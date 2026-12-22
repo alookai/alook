@@ -286,6 +286,12 @@ const SURFACES: Record<BotWebhookProvider, SurfaceSpec> = {
     surface: "bg-white text-[#14331f] dark:bg-[#101713] dark:text-[#ecfdf3]",
     border: "border-[#c8eed5] dark:border-[#1f442d]",
   }),
+  gmail: brandSurface({
+    bar: "bg-[#fef2f2] text-[#7f1d1d] border-[#fecaca] dark:bg-[#2a1215] dark:text-[#fee2e2] dark:border-[#5c1d24]",
+    accent: "text-[#ea4335] dark:text-[#f87171]",
+    surface: "bg-white text-[#1f2328] dark:bg-[#141416] dark:text-[#f5f5f5]",
+    border: "border-[#fecaca] dark:border-[#5c1d24]",
+  }),
   openai: brandSurface({
     bar: "bg-[#fafafa] text-[#171717] border-[#e5e5e5] dark:bg-[#171717] dark:text-[#fafafa] dark:border-[#2e2e2e]",
     accent: "text-[#10a37f]",

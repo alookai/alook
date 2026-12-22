@@ -48,6 +48,9 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
     if (platform === "wechat") {
       return c.json({ error: "WeChat replies must be routed through the local daemon proxy" }, 400)
     }
+    if (platform === "gmail") {
+      return c.json({ error: "Email replies must be routed through the local daemon proxy" }, 400)
+    }
 
     const db = getPrimaryDb(c.env.DB)
     const refRow = await queries.communityBotWebhook.getBotImReplyRef(

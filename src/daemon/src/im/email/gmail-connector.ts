@@ -1,0 +1,484 @@
+import {
+  DEFAULT_EMAIL_FOLDER_OR_LABEL,
+  DEFAULT_EMAIL_OUTBOUND_POLICY,
+  DEFAULT_EMAIL_READ_SCOPE,
+  EMAIL_MESSAGE_LIST_DEFAULT_LIMIT,
+  EMAIL_MESSAGE_LIST_MAX_LIMIT,
+  EMAIL_SNIPPET_MAX_LENGTH,
+  EMAIL_WAKEUP_TEXT_MAX_LENGTH,
+  buildEmailWakeupLine,
+  normalizeStrictEmailAddress,
+  type EmailAccountSummary,
+  type EmailConnectErrorCode,
+  type EmailMessageDetail,
+  type EmailMessageSummary,
+  type EmailOutboundPolicy,
+  type EmailReadScope,
+  type EmailWakeupPayload,
+  type MailMessagesQuery,
+  type MailMessagesResponse,
+} from "@alook/shared";
+import type { Logger } from "../../logger.js";
+import type { DaemonImTriggerConfig } from "../../server/contract.js";
+import { GMAIL_DRAFTS_MAILBOX, isEmailSenderAllowed, reconcileImapCursor, sanitizeEmailTransportError } from "./email-protocol.js";
+import { EmailStore, type StoredEmailCredentials, type StoredEmailReplyRef } from "./email-store.js";
+import { GmailImapClient, IMAP_MAX_LITERAL_BYTES, type ImapSelectInfo, type ImapTransportOverride } from "./imap-client.js";
+import { parseEmailHeaderBlock, parseRawEmail, type ParsedEmailHeaders } from "./mime-parser.js";
+import { GmailSmtpClient, buildRfc5322Message, type SmtpAttachmentInput, type SmtpTransportOverride } from "./smtp-client.js";
+
+const DEFAULT_POLL_INTERVAL_MS = 30_000;
+const LIST_SCAN_WINDOW_UIDS = 200;
+const MAX_SCAN_WINDOWS = 15;
+
+export interface GmailInboundEvent { trigger: DaemonImTriggerConfig; wakeupLine: string; payload: EmailWakeupPayload; externalDeliveryId: string; }
+export interface GmailBlockedEvent { trigger: DaemonImTriggerConfig; senderAddress: string; senderLabel: string; subject: string; externalDeliveryId: string; }
+export interface GmailConnectorOpts {
+  onInboundEmail: (event: GmailInboundEvent) => Promise<void>;
+  onBlockedEmail: (event: GmailBlockedEvent) => Promise<void>;
+  pollIntervalMs?: number;
+  imapTestTransport?: ImapTransportOverride;
+  smtpTestTransport?: SmtpTransportOverride;
+  disableBackgroundLoop?: boolean;
+  logger?: Pick<Logger, "debug" | "info" | "warn" | "error">;
+}
+export interface ResolvedOutboundTarget {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  inReplyTo?: string;
+  references: string[];
+  replyRef: StoredEmailReplyRef | null;
+}
+export interface GmailOutboundBody {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  inReplyTo?: string;
+  references?: string[];
+  attachments?: SmtpAttachmentInput[];
+}
+
+function isAutoOrLoopMessage(parsed: ParsedEmailHeaders, store: EmailStore): boolean {
+  const from = parsed.from.address.toLowerCase();
+  return (
+    /^(?:mailer-daemon|postmaster|noreply|no-reply)@/i.test(from)
+    || Boolean(parsed.messageIdHeader && (/^<alook\./i.test(parsed.messageIdHeader) || store.hasSentMessageId(parsed.messageIdHeader)))
+    || Boolean(parsed.autoSubmitted && parsed.autoSubmitted.toLowerCase() !== "no")
+    || Boolean(parsed.precedence && /^(?:bulk|list|junk|auto_reply)$/i.test(parsed.precedence))
+    || Boolean(parsed.xAutoreply && parsed.xAutoreply.toLowerCase() !== "no")
+  );
+}
+
+export class GmailConnector {
+  readonly store: EmailStore;
+  private config: DaemonImTriggerConfig;
+  private stopped = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private polling = false;
+  private lastError: string | null = null;
+
+  constructor(stateRootDir: string, config: DaemonImTriggerConfig, private readonly opts: GmailConnectorOpts) {
+    this.config = { ...config };
+    this.store = new EmailStore(stateRootDir, config.botId, config.triggerId);
+  }
+
+  get triggerConfig(): DaemonImTriggerConfig { return this.config; }
+  get folderOrLabel(): string { return this.config.folderOrLabel?.trim() || DEFAULT_EMAIL_FOLDER_OR_LABEL; }
+  get outboundPolicy(): EmailOutboundPolicy { return this.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY; }
+  get readScope(): EmailReadScope { return this.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE; }
+  private isFolderScope(): boolean { return this.readScope === "folder"; }
+  getAccountEmail(): string | null { return this.store.loadCredentials()?.accountEmail ?? this.config.accountEmail ?? null; }
+  hasReplyRef(ref: string): boolean { return this.store.hasReplyRef(ref); }
+
+  getAccountSummary(): EmailAccountSummary {
+    const creds = this.store.loadCredentials();
+    return {
+      triggerId: this.config.triggerId,
+      name: this.config.name,
+      provider: "gmail",
+      accountEmail: creds?.accountEmail ?? this.config.accountEmail ?? null,
+      status: !this.config.enabled ? "paused" : !creds ? "setup_required" : this.lastError ? "error" : "connected",
+      outboundPolicy: this.outboundPolicy,
+      folderOrLabel: this.folderOrLabel,
+      readScope: this.readScope,
+    };
+  }
+
+  updateConfig(next: DaemonImTriggerConfig): void {
+    const wasEnabled = this.config.enabled;
+    this.config = { ...next };
+    if (!next.enabled && wasEnabled) this.clearTimer();
+    else if (next.enabled && !this.stopped && !this.timer) this.scheduleNextPoll();
+  }
+
+  start(): void {
+    this.stopped = false;
+    if (this.config.enabled && !this.opts.disableBackgroundLoop && this.store.loadCredentials()) this.scheduleNextPoll(0);
+  }
+
+  stop(clearState = false): void {
+    this.stopped = true;
+    this.clearTimer();
+    if (clearState) this.store.clearAll();
+  }
+
+  private clearTimer(): void {
+    if (!this.timer) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private scheduleNextPoll(delayMs = this.opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS): void {
+    if (this.stopped || !this.config.enabled || this.opts.disableBackgroundLoop) return;
+    this.clearTimer();
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.pollOnce().catch(() => undefined).finally(() => this.scheduleNextPoll());
+    }, delayMs);
+    this.timer.unref?.();
+  }
+
+  private imapClient(): GmailImapClient {
+    return new GmailImapClient(this.opts.imapTestTransport ? { testTransport: this.opts.imapTestTransport } : undefined);
+  }
+
+  private smtpClient(): GmailSmtpClient {
+    return new GmailSmtpClient(this.opts.smtpTestTransport ? { testTransport: this.opts.smtpTestTransport } : undefined);
+  }
+
+  private async withImapSession<T>(
+    fn: (client: GmailImapClient, info: ImapSelectInfo, creds: StoredEmailCredentials) => Promise<T>,
+  ): Promise<T> {
+    const creds = this.store.loadCredentials();
+    if (!creds) throw new Error("Gmail account is not connected");
+    const client = this.imapClient();
+    try {
+      await client.connect();
+      await client.login(creds.accountEmail, creds.appPassword);
+      return await fn(client, await client.selectMailbox(this.folderOrLabel), creds);
+    } finally {
+      await client.logout();
+    }
+  }
+
+  private upsertReplyRef(parsed: ParsedEmailHeaders, uid: number, uidValidity: number, threadId?: string): StoredEmailReplyRef {
+    return this.store.createReplyRef("gmail", {
+      uid,
+      uidValidity,
+      folder: this.folderOrLabel,
+      ...(parsed.messageIdHeader ? { messageIdHeader: parsed.messageIdHeader } : {}),
+      references: parsed.references,
+      threadId: threadId ?? parsed.messageIdHeader ?? `uid_${uidValidity}_${uid}`,
+      fromAddress: parsed.from.address,
+      ...(parsed.from.name ? { fromName: parsed.from.name } : {}),
+      ...(parsed.replyTo ? { replyToAddress: parsed.replyTo.address } : {}),
+      toAddresses: parsed.to.map((p) => p.address),
+      ccAddresses: parsed.cc.map((p) => p.address),
+      subject: parsed.subject,
+    });
+  }
+
+  private advanceCursor(uidValidity: number, uid: number): void {
+    this.store.saveCursor({ uidValidity, lastUid: uid, updatedAt: new Date().toISOString() });
+  }
+
+  async connectWithAppPassword(
+    accountEmail: string,
+    appPassword: string,
+  ): Promise<{ ok: true; accountEmail: string } | { ok: false; code: EmailConnectErrorCode; error: string }> {
+    const email = normalizeStrictEmailAddress(accountEmail);
+    if (!email) return { ok: false, code: "invalid_request", error: "Invalid email address." };
+
+    const fail = (err: unknown): { ok: false; code: EmailConnectErrorCode; error: string } => {
+      const code: EmailConnectErrorCode = (err as { code?: string })?.code === "invalid_credentials" ? "invalid_credentials" : "connection_failed";
+      this.lastError = sanitizeEmailTransportError(err);
+      return { ok: false, code, error: this.lastError };
+    };
+
+    const imap = this.imapClient();
+    try {
+      await imap.connect();
+      await imap.login(email, appPassword);
+      await imap.selectMailbox(this.folderOrLabel);
+    } catch (err) {
+      return fail(err);
+    } finally {
+      await imap.logout();
+    }
+
+    try {
+      await this.smtpClient().verifyCredentials(email, appPassword);
+    } catch (err) {
+      return fail(err);
+    }
+
+    this.store.saveCredentials(email, appPassword);
+    this.config = { ...this.config, accountEmail: email };
+    this.lastError = null;
+    if (!this.stopped && this.config.enabled && !this.opts.disableBackgroundLoop) this.scheduleNextPoll(0);
+    return { ok: true, accountEmail: email };
+  }
+
+  async pollOnce(): Promise<{ reanchored: boolean; delivered: number; blocked: number }> {
+    if (this.polling || this.stopped || !this.config.enabled || !this.store.loadCredentials()) {
+      return { reanchored: false, delivered: 0, blocked: 0 };
+    }
+    this.polling = true;
+    try {
+      return await this.withImapSession(async (client, info) => {
+        const maxMailboxUid = Math.max(0, info.uidNext - 1);
+        const reconciled = reconcileImapCursor(this.store.loadCursor(), info.uidValidity, maxMailboxUid, new Date().toISOString());
+        if (reconciled.reanchored) {
+          this.store.saveCursor(reconciled.cursor);
+          this.lastError = null;
+          return { reanchored: true, delivered: 0, blocked: 0 };
+        }
+        const lastUid = reconciled.cursor.lastUid;
+        if (lastUid >= maxMailboxUid) {
+          this.lastError = null;
+          return { reanchored: false, delivered: 0, blocked: 0 };
+        }
+        const newUids: number[] = [];
+        let windowsScanned = 0;
+        let highestScannedUid = lastUid;
+        for (
+          let lo = lastUid + 1;
+          lo <= maxMailboxUid && newUids.length < LIST_SCAN_WINDOW_UIDS && windowsScanned < MAX_SCAN_WINDOWS;
+          lo += LIST_SCAN_WINDOW_UIDS
+        ) {
+          const hi = Math.min(maxMailboxUid, lo + LIST_SCAN_WINDOW_UIDS - 1);
+          windowsScanned += 1;
+          highestScannedUid = hi;
+          const found = await client.searchUids(`UID ${lo}:${hi}`);
+          for (const u of found) {
+            if (u > lastUid && u <= hi) newUids.push(u);
+          }
+        }
+        const batchUids = [...new Set(newUids)].sort((a, b) => a - b).slice(0, LIST_SCAN_WINDOW_UIDS);
+        if (!batchUids.length) {
+          if (highestScannedUid > lastUid) this.advanceCursor(info.uidValidity, highestScannedUid);
+          this.lastError = null;
+          return { reanchored: false, delivered: 0, blocked: 0 };
+        }
+
+        const headers = (await client.fetchHeaders(batchUids)).sort((a, b) => a.uid - b.uid);
+        let delivered = 0;
+        let blocked = 0;
+        const folderScope = this.isFolderScope();
+
+        for (const hdr of headers) {
+          let parsedHdr: ParsedEmailHeaders;
+          try {
+            parsedHdr = parseEmailHeaderBlock(hdr.rawHeaders);
+          } catch {
+            this.opts.logger?.warn("skipping malformed inbound email headers", { triggerId: this.config.triggerId, uid: hdr.uid });
+            this.advanceCursor(info.uidValidity, hdr.uid);
+            continue;
+          }
+          const deliveryId = `imap:${info.uidValidity}:${hdr.uid}`;
+          if (isAutoOrLoopMessage(parsedHdr, this.store)) {
+            this.advanceCursor(info.uidValidity, hdr.uid);
+            continue;
+          }
+          if (!folderScope && !isEmailSenderAllowed(parsedHdr.rawFrom, this.config.allowedSenders)) {
+            await this.opts.onBlockedEmail({
+              trigger: this.config,
+              senderAddress: parsedHdr.from.address,
+              senderLabel: parsedHdr.from.name || parsedHdr.from.address,
+              subject: parsedHdr.subject,
+              externalDeliveryId: deliveryId,
+            });
+            blocked += 1;
+            this.advanceCursor(info.uidValidity, hdr.uid);
+            continue;
+          }
+          if (hdr.size > IMAP_MAX_LITERAL_BYTES) {
+            this.opts.logger?.warn("skipping oversized inbound email", { triggerId: this.config.triggerId, uid: hdr.uid, size: hdr.size });
+            this.advanceCursor(info.uidValidity, hdr.uid);
+            continue;
+          }
+          const fetched = await client.fetchMessage(hdr.uid);
+          if (!fetched) {
+            this.advanceCursor(info.uidValidity, hdr.uid);
+            continue;
+          }
+          let wakeupLine: string;
+          let payload: EmailWakeupPayload;
+          try {
+            const parsed = parseRawEmail(fetched.raw);
+            const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, fetched.threadId ?? hdr.threadId);
+            payload = {
+              kind: "email",
+              platform: "gmail",
+              trigger: this.config.name || "Gmail",
+              ref: replyRef.ref,
+              threadId: replyRef.threadId,
+              from: parsed.from,
+              to: parsed.to,
+              cc: parsed.cc,
+              subject: parsed.subject,
+              snippet: parsed.snippet.slice(0, EMAIL_SNIPPET_MAX_LENGTH),
+              text: parsed.text.slice(0, EMAIL_WAKEUP_TEXT_MAX_LENGTH),
+              attachments: parsed.attachments,
+              outboundPolicy: this.outboundPolicy,
+              time: parsed.dateIso,
+              untrustedExternalContent: true,
+              ...(this.config.instruction.trim() ? { instruction: this.config.instruction.trim() } : {}),
+            };
+            wakeupLine = buildEmailWakeupLine(payload);
+          } catch {
+            this.opts.logger?.warn("skipping unparseable inbound email poison pill", { triggerId: this.config.triggerId, uid: hdr.uid });
+            this.advanceCursor(info.uidValidity, hdr.uid);
+            continue;
+          }
+          await this.opts.onInboundEmail({ trigger: this.config, wakeupLine, payload, externalDeliveryId: deliveryId });
+          delivered += 1;
+          this.advanceCursor(info.uidValidity, hdr.uid);
+        }
+        this.lastError = null;
+        return { reanchored: false, delivered, blocked };
+      });
+    } catch (err) {
+      this.lastError = sanitizeEmailTransportError(err);
+      throw err;
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  async listMessages(query: MailMessagesQuery): Promise<MailMessagesResponse> {
+    const limit = Math.min(EMAIL_MESSAGE_LIST_MAX_LIMIT, Math.max(1, query.limit ?? EMAIL_MESSAGE_LIST_DEFAULT_LIMIT));
+    const beforeUid = query.cursor?.match(/^uid:(\d+)$/) ? Number.parseInt(query.cursor.slice(4), 10) : null;
+    const needle = query.query?.trim().toLowerCase() ?? "";
+    const folderScope = this.isFolderScope();
+
+    return this.withImapSession(async (client, info) => {
+      const maxMailboxUid = Math.max(0, info.uidNext - 1);
+      let hi = beforeUid !== null ? Math.min(beforeUid - 1, maxMailboxUid) : maxMailboxUid;
+      if (hi < 1) return { messages: [] };
+
+      const messages: EmailMessageSummary[] = [];
+      let scannedUids = 0;
+      let windowsScanned = 0;
+      let lowestScannedUid = hi;
+
+      while (hi >= 1 && messages.length < limit && scannedUids < LIST_SCAN_WINDOW_UIDS && windowsScanned < MAX_SCAN_WINDOWS) {
+        const lo = Math.max(1, hi - LIST_SCAN_WINDOW_UIDS + 1);
+        windowsScanned += 1;
+        const criteria = query.unread ? `UID ${lo}:${hi} UNSEEN` : `UID ${lo}:${hi}`;
+        const chunkUids = (await client.searchUids(criteria))
+          .filter((u) => u >= lo && u <= hi)
+          .sort((a, b) => b - a);
+        lowestScannedUid = lo;
+        if (chunkUids.length > 0) {
+          const remaining = LIST_SCAN_WINDOW_UIDS - scannedUids;
+          const toFetch = chunkUids.slice(0, remaining);
+          scannedUids += toFetch.length;
+          const fetched = (await client.fetchHeaders(toFetch)).sort((a, b) => b.uid - a.uid);
+          for (const hdr of fetched) {
+            lowestScannedUid = hdr.uid;
+            const parsed = parseEmailHeaderBlock(hdr.rawHeaders);
+            if (!folderScope && !isEmailSenderAllowed(parsed.rawFrom, this.config.allowedSenders)) continue;
+            if (needle) {
+              const hay = [parsed.from.address, parsed.from.name ?? "", parsed.subject, ...parsed.to.map((p) => p.address), ...parsed.cc.map((p) => p.address)].join(" ").toLowerCase();
+              if (!hay.includes(needle)) continue;
+            }
+            const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, hdr.threadId);
+            messages.push({
+              mailRef: replyRef.ref,
+              triggerId: this.config.triggerId,
+              threadId: replyRef.threadId,
+              from: parsed.from,
+              to: parsed.to,
+              subject: parsed.subject,
+              snippet: "",
+              time: parsed.dateIso,
+              unread: !hdr.flags.some((f) => f.toLowerCase() === "\\seen"),
+              hasAttachments: false,
+            });
+            if (messages.length >= limit) break;
+          }
+        }
+        hi = lo - 1;
+      }
+
+      return { messages, ...(lowestScannedUid > 1 ? { nextCursor: `uid:${lowestScannedUid}` } : {}) };
+    });
+  }
+
+  async getMessageDetail(mailRef: string): Promise<EmailMessageDetail | null> {
+    const ref = this.store.getReplyRef(mailRef);
+    if (!ref || (!this.isFolderScope() && !isEmailSenderAllowed(ref.fromAddress, this.config.allowedSenders))) return null;
+    return this.withImapSession(async (client, info) => {
+      if (info.uidValidity !== ref.uidValidity) return null;
+      const fetched = await client.fetchMessage(ref.uid);
+      if (!fetched) return null;
+      const parsed = parseRawEmail(fetched.raw);
+      return {
+        mailRef: ref.ref,
+        externalRef: ref.ref,
+        triggerId: this.config.triggerId,
+        provider: "gmail",
+        threadId: fetched.threadId ?? ref.threadId,
+        ...(parsed.messageIdHeader ? { messageIdHeader: parsed.messageIdHeader } : {}),
+        from: parsed.from,
+        to: parsed.to,
+        cc: parsed.cc,
+        subject: parsed.subject,
+        snippet: parsed.snippet,
+        text: parsed.text,
+        attachments: parsed.attachments,
+        time: parsed.dateIso,
+        unread: !fetched.flags.some((f) => f.toLowerCase() === "\\seen"),
+        hasAttachments: parsed.attachments.length > 0,
+      };
+    });
+  }
+
+  resolveOutboundTarget(input: {
+    replyRef?: string;
+    to?: readonly string[];
+    cc?: readonly string[];
+    bcc?: readonly string[];
+    subject?: string;
+  }): { ok: true; target: ResolvedOutboundTarget } | { ok: false; status: number; code: string; error: string } {
+    const ref = input.replyRef ? this.store.getReplyRef(input.replyRef) : null;
+    if (input.replyRef && !ref) return { ok: false, status: 404, code: "reply_ref_not_found", error: "Email reply ref not found" };
+    const to = input.to ? [...input.to] : [];
+    const cc = input.cc ? [...input.cc] : [];
+    const bcc = input.bcc ? [...input.bcc] : [];
+
+    if (ref) {
+      if (ref.replyToAddress && ref.replyToAddress !== ref.fromAddress) {
+        const replyToAllowed = isEmailSenderAllowed(ref.replyToAddress, this.config.allowedSenders);
+        if (!replyToAllowed && (to.length === 0 || [...to, ...cc, ...bcc].includes(ref.replyToAddress))) {
+          return { ok: false, status: 403, code: "reply_to_hijack_blocked", error: "Blocked Reply-To redirect to an unallowlisted address" };
+        }
+      }
+      if (!to.length) to.push(ref.fromAddress);
+    }
+
+    const subject = input.subject !== undefined ? input.subject : ref ? (/^re:/i.test(ref.subject) ? ref.subject : `Re: ${ref.subject}`) : "";
+    const references = ref ? [...ref.references, ...(ref.messageIdHeader ? [ref.messageIdHeader] : [])] : [];
+    return { ok: true, target: { to, cc, bcc, subject, ...(ref?.messageIdHeader ? { inReplyTo: ref.messageIdHeader } : {}), references, replyRef: ref } };
+  }
+
+  async createDraft(input: GmailOutboundBody): Promise<{ draftId: string; accountEmail: string }> {
+    return this.withImapSession(async (client, _info, creds) => {
+      const { raw, messageId } = buildRfc5322Message({ ...input, from: creds.accountEmail, includeBccHeader: true });
+      const res = await client.appendDraft(raw, GMAIL_DRAFTS_MAILBOX);
+      return { draftId: res.draftUid ? `draft_uid_${res.draftUid}` : messageId.replace(/[<>]/g, ""), accountEmail: creds.accountEmail };
+    });
+  }
+
+  async sendDirect(input: GmailOutboundBody): Promise<{ messageId: string; accountEmail: string }> {
+    const creds = this.store.loadCredentials();
+    if (!creds) throw new Error("Gmail account is not connected");
+    const res = await this.smtpClient().sendMessage(creds.accountEmail, creds.appPassword, { ...input, from: creds.accountEmail, includeBccHeader: false });
+    this.store.recordSentMessageId(res.messageId);
+    return { messageId: res.messageId, accountEmail: creds.accountEmail };
+  }
+}

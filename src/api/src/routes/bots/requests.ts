@@ -1,4 +1,4 @@
-import { BOT_CREATION_BODY_MAX_BYTES, BOT_TRIGGER_REQUEST_BODY_MAX_BYTES, BotCreationDecisionSchema, BotCreationSubmitSchema, BotTriggerDecisionSchema, BotTriggerRequestSubmitSchema, BotWebhookCreateSchema, BotWebhookUpdateSchema, findForbiddenBotSecretField, formatHandle, readBoundedJsonRequest, WS_EVENTS, type BotTriggerStoredResult, type BotWebhookSummary } from "@alook/shared"
+import { BOT_CREATION_BODY_MAX_BYTES, BOT_TRIGGER_REQUEST_BODY_MAX_BYTES, BotCreationDecisionSchema, BotCreationSubmitSchema, BotTriggerDecisionSchema, BotTriggerRequestSubmitSchema, BotWebhookCreateSchema, BotWebhookUpdateSchema, EmailSendApprovalCardCreateSchema, V26BotTriggerRequestPayloadSchema, findForbiddenBotSecretField, formatHandle, readBoundedJsonRequest, WS_EVENTS, type BotTriggerStoredResult, type BotWebhookSummary } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
@@ -58,6 +58,13 @@ function toStoredTriggerResult(
     transport: webhook.transport,
     connectionStatus: webhook.connectionStatus,
     ...(includeBotUsername && webhook.botUsername ? { botUsername: webhook.botUsername } : {}),
+    ...(webhook.category === "email"
+      ? {
+          ...(webhook.accountEmail !== undefined ? { accountEmail: webhook.accountEmail } : {}),
+          ...(webhook.machineName !== undefined ? { machineName: webhook.machineName } : {}),
+          ...(webhook.outboundPolicy !== undefined ? { outboundPolicy: webhook.outboundPolicy } : {}),
+        }
+      : {}),
   }
 }
 
@@ -280,12 +287,15 @@ export const botsRequestRoutes = new Hono<AppEnv>()
         )
         const botTrigger = queries.communityBotTriggerRequest.projectBotTriggerRequest(declined.row)
         if (declined.changed) {
-          void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
-            type: WS_EVENTS.MESSAGE_UPDATED,
-            channelId: declined.row.channelId,
-            messageId: declined.row.messageId,
-            botTrigger,
-          })
+          const v26Trigger = V26BotTriggerRequestPayloadSchema.safeParse(botTrigger)
+          if (v26Trigger.success) {
+            void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
+              type: WS_EVENTS.MESSAGE_UPDATED,
+              channelId: declined.row.channelId,
+              messageId: declined.row.messageId,
+              botTrigger: v26Trigger.data,
+            })
+          }
           await notifyBotTriggerDecision(
             c.env,
             db,
@@ -481,12 +491,15 @@ export const botsRequestRoutes = new Hono<AppEnv>()
         const botTrigger = queries.communityBotTriggerRequest.projectBotTriggerRequest(finalized.row)
 
         if (finalized.changed) {
-          void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
-            type: WS_EVENTS.MESSAGE_UPDATED,
-            channelId: finalized.row.channelId,
-            messageId: finalized.row.messageId,
-            botTrigger,
-          })
+          const v26Trigger = V26BotTriggerRequestPayloadSchema.safeParse(botTrigger)
+          if (v26Trigger.success) {
+            void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
+              type: WS_EVENTS.MESSAGE_UPDATED,
+              channelId: finalized.row.channelId,
+              messageId: finalized.row.messageId,
+              botTrigger: v26Trigger.data,
+            })
+          }
           await notifyBotTriggerDecision(
             c.env,
             db,
@@ -536,4 +549,45 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       }
       return botTriggerRequestFailure(error)
     }
+  })
+  .post("/email-approvals", requireCommunityActor(), async (c) => {
+    const gate = requireBotActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+    const [body, bodyErr] = await parseValidatedJsonBody(c.req.raw, EmailSendApprovalCardCreateSchema)
+    if (bodyErr) return bodyErr
+    const db = getPrimaryDb(c.env.DB)
+    const trigger = await queries.communityBotWebhook.getBotWebhookById(
+      db,
+      gate.bot.ownerUserId,
+      gate.bot.userId,
+      body.triggerId,
+    )
+    if (!trigger || trigger.category !== "email") {
+      return c.json({ error: "email trigger not found" }, 404)
+    }
+    const created = await queries.communityBotWebhook.createEmailSendApprovalDmCard(
+      db,
+      gate.bot.ownerUserId,
+      gate.bot.userId,
+      {
+        kind: "email_send_approval",
+        approvalId: body.approvalId,
+        triggerId: body.triggerId,
+        botId: gate.bot.userId,
+        accountEmail: body.accountEmail,
+        digest: body.digest,
+        summary: body.summary,
+        expiresAt: body.expiresAt,
+        status: "pending",
+      },
+    )
+    await dispatchCommittedMessage(makeDispatchDeps(c, db), created.messageId)
+    const owner = await queries.user.getUserPublic(db, gate.bot.ownerUserId)
+    return c.json(
+      {
+        cardMessageId: created.messageId,
+        dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
+      },
+      201,
+    )
   })

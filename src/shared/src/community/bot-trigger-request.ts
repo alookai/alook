@@ -1,5 +1,12 @@
 import { z } from "zod"
 import {
+  EMAIL_FOLDER_MAX_LENGTH,
+  EmailOutboundPolicySchema,
+  EmailReadScopeSchema,
+  SafeEmailHeaderStringSchema,
+  StrictEmailAddressSchema,
+} from "../contracts/email-trigger-contract"
+import {
   BOT_IM_ACCESS_POLICIES,
   BOT_IM_MAX_ALLOWED_SENDERS,
   BOT_IM_SENDER_ID_MAX_LENGTH,
@@ -23,6 +30,7 @@ import {
   BotTriggerTransportSchema,
   BotWebhookEventFilterSchema,
   BotWebhookProviderSchema,
+  type BotTriggerCategory,
   type BotWebhookProvider,
 } from "./bot-webhook"
 
@@ -44,6 +52,7 @@ export const BOT_TRIGGER_FORBIDDEN_BOT_SECRET_FIELDS = [
   "feishuAppSecret",
   "feishuVerificationToken",
   "feishuEncryptKey",
+  "appPassword",
 ] as const
 
 export function findForbiddenBotSecretField(value: unknown): string | null {
@@ -94,6 +103,10 @@ export const BotTriggerCreateFieldsSchema = z.strictObject({
   accessPolicy: BotImAccessPolicySchema.optional(),
   allowedSenders: AllowedSendersSchema.optional(),
   requireMentionInGroups: z.boolean().optional(),
+  accountEmail: StrictEmailAddressSchema.optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+  outboundPolicy: EmailOutboundPolicySchema.optional(),
+  readScope: EmailReadScopeSchema.optional(),
 })
 
 export const BotTriggerUpdateFieldsSchema = z.strictObject({
@@ -112,6 +125,10 @@ export const BotTriggerUpdateFieldsSchema = z.strictObject({
   allowedSenders: AllowedSendersSchema.optional(),
   requireMentionInGroups: z.boolean().optional(),
   regeneratePairingCode: z.boolean().optional(),
+  accountEmail: StrictEmailAddressSchema.optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+  outboundPolicy: EmailOutboundPolicySchema.optional(),
+  readScope: EmailReadScopeSchema.optional(),
 })
 
 function hasAnyTriggerUpdateField(v: z.infer<typeof BotTriggerUpdateFieldsSchema>): boolean {
@@ -130,7 +147,11 @@ function hasAnyTriggerUpdateField(v: z.infer<typeof BotTriggerUpdateFieldsSchema
     v.accessPolicy !== undefined ||
     v.allowedSenders !== undefined ||
     v.requireMentionInGroups !== undefined ||
-    v.regeneratePairingCode === true
+    v.regeneratePairingCode === true ||
+    v.accountEmail !== undefined ||
+    v.folderOrLabel !== undefined ||
+    v.outboundPolicy !== undefined ||
+    v.readScope !== undefined
   )
 }
 
@@ -176,7 +197,22 @@ export const BotTriggerRequestSubmitSchema = z.discriminatedUnion("action", [
 ])
 export type BotTriggerRequestSubmit = z.infer<typeof BotTriggerRequestSubmitSchema>
 
-export const BotTriggerStoredCreateSpecSchema = z.strictObject({
+const V26_BOT_WEBHOOK_PROVIDERS = [
+  "telegram", "feishu", "lark", "slack", "wechat",
+  "github", "linear", "sentry", "stripe", "vercel", "gitlab",
+  "openai", "resend", "clerk", "polar", "cloudflare", "grafana", "datadog", "n8n", "generic",
+] as const
+const V26BotTriggerCategorySchema = z.enum(["webhook", "im"])
+const V26BotWebhookProviderSchema = z.enum(V26_BOT_WEBHOOK_PROVIDERS)
+
+const emailTriggerFields = {
+  accountEmail: StrictEmailAddressSchema.optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+  outboundPolicy: EmailOutboundPolicySchema.optional(),
+  readScope: EmailReadScopeSchema.optional(),
+}
+
+const V26BotTriggerStoredCreateSpecSchema = z.strictObject({
   name: z.string().min(1),
   eventFilter: z.array(z.string()).nullable().optional(),
   payloadFilter: BotWebhookPayloadFilterSchema.nullable().optional(),
@@ -190,7 +226,7 @@ export const BotTriggerStoredCreateSpecSchema = z.strictObject({
   requireMentionInGroups: z.boolean().optional(),
 })
 
-export const BotTriggerStoredUpdateSpecSchema = z.strictObject({
+const V26BotTriggerStoredUpdateSpecSchema = z.strictObject({
   name: z.string().min(1).optional(),
   enabled: z.boolean().optional(),
   eventFilter: z.array(z.string()).nullable().optional(),
@@ -207,6 +243,9 @@ export const BotTriggerStoredUpdateSpecSchema = z.strictObject({
   requireMentionInGroups: z.boolean().optional(),
   regeneratePairingCode: z.boolean().optional(),
 })
+
+export const BotTriggerStoredCreateSpecSchema = V26BotTriggerStoredCreateSpecSchema.extend(emailTriggerFields)
+export const BotTriggerStoredUpdateSpecSchema = V26BotTriggerStoredUpdateSpecSchema.extend(emailTriggerFields)
 
 export const BotTriggerStoredAllowSenderSpecSchema = z.strictObject({
   senderId: z.string().min(1),
@@ -228,11 +267,11 @@ export const BotTriggerStoredSpecSchema = z.strictObject({
 })
 export type BotTriggerStoredSpec = z.infer<typeof BotTriggerStoredSpecSchema>
 
-export const BotTriggerStoredResultSchema = z.strictObject({
+const V26BotTriggerStoredResultSchema = z.strictObject({
   triggerId: z.string().min(1),
   name: z.string().min(1),
-  provider: BotWebhookProviderSchema,
-  category: BotTriggerCategorySchema,
+  provider: V26BotWebhookProviderSchema,
+  category: V26BotTriggerCategorySchema,
   transport: BotTriggerTransportSchema,
   connectionStatus: BotTriggerConnectionStatusSchema.optional(),
   deleted: z.boolean().optional(),
@@ -240,9 +279,17 @@ export const BotTriggerStoredResultSchema = z.strictObject({
   senderId: z.string().optional(),
   botUsername: z.string().nullable().optional(),
 })
+
+export const BotTriggerStoredResultSchema = V26BotTriggerStoredResultSchema.extend({
+  provider: BotWebhookProviderSchema,
+  category: BotTriggerCategorySchema,
+  accountEmail: StrictEmailAddressSchema.nullable().optional(),
+  machineName: z.string().nullable().optional(),
+  outboundPolicy: EmailOutboundPolicySchema.nullable().optional(),
+})
 export type BotTriggerStoredResult = z.infer<typeof BotTriggerStoredResultSchema>
 
-export const BotTriggerRequestPayloadSchema = z.strictObject({
+export const V26BotTriggerRequestPayloadSchema = z.strictObject({
   requestId: z.string().min(1),
   status: z.enum(["pending", "approved", "declined"]),
   requesterId: z.string().min(1),
@@ -250,18 +297,45 @@ export const BotTriggerRequestPayloadSchema = z.strictObject({
   createdAt: z.string().min(1),
   resolvedAt: z.string().nullable(),
   action: BotTriggerRequestActionSchema,
-  provider: BotWebhookProviderSchema,
-  category: BotTriggerCategorySchema,
+  provider: V26BotWebhookProviderSchema,
+  category: V26BotTriggerCategorySchema,
   transport: BotTriggerTransportSchema,
   targetTriggerId: z.string().min(1).nullable(),
   targetName: z.string().min(1),
   reason: z.string().min(1),
+  create: V26BotTriggerStoredCreateSpecSchema.optional(),
+  update: V26BotTriggerStoredUpdateSpecSchema.optional(),
+  allowSender: BotTriggerStoredAllowSenderSpecSchema.optional(),
+  result: V26BotTriggerStoredResultSchema.nullable().optional(),
+})
+export type V26BotTriggerRequestPayload = z.infer<typeof V26BotTriggerRequestPayloadSchema>
+
+export const BotTriggerRequestPayloadSchema = V26BotTriggerRequestPayloadSchema.extend({
+  provider: BotWebhookProviderSchema,
+  category: BotTriggerCategorySchema,
   create: BotTriggerStoredCreateSpecSchema.optional(),
   update: BotTriggerStoredUpdateSpecSchema.optional(),
-  allowSender: BotTriggerStoredAllowSenderSpecSchema.optional(),
   result: BotTriggerStoredResultSchema.nullable().optional(),
 })
 export type BotTriggerRequestPayload = z.infer<typeof BotTriggerRequestPayloadSchema>
+
+export const BotTriggerRequestEmbedSchema = z.strictObject({
+  kind: z.literal("bot_trigger_request"),
+  payload: BotTriggerRequestPayloadSchema,
+})
+export type BotTriggerRequestEmbed = z.infer<typeof BotTriggerRequestEmbedSchema>
+
+export function extractBotTriggerRequestEmbed(
+  embeds: readonly unknown[] | undefined,
+): BotTriggerRequestPayload | null {
+  for (const item of embeds ?? []) {
+    if (item && typeof item === "object" && (item as { kind?: unknown }).kind === "bot_trigger_request") {
+      const parsed = BotTriggerRequestEmbedSchema.safeParse(item)
+      if (parsed.success) return parsed.data.payload
+    }
+  }
+  return null
+}
 
 export const BotTriggerDecisionSchema = z.strictObject({
   decision: z.enum(["approve", "decline"]),
@@ -289,7 +363,7 @@ export class BotTriggerRequestError extends Error {
 export interface BotTriggerProviderCatalogEntry {
   id: BotWebhookProvider
   label: string
-  category: "webhook" | "im"
+  category: BotTriggerCategory
   transport: "cloud_webhook" | "daemon_poll"
   supportsGroups: boolean
   shortDescription: string
@@ -317,6 +391,9 @@ function ownerApprovalSecretFieldsFor(provider: BotWebhookProvider): readonly st
     ]
   }
   if (provider === "wechat") return ["QR scan on DM approval card after approval"]
+  if (meta.category === "email") {
+    return ["Gmail address & 16-letter App Password (entered by owner directly on the DM approval card; connects via owner's online computer)"]
+  }
   if (meta.secretMode === "external") return ["signingSecret (entered by owner on DM approval card or after approval)"]
   if (meta.secretMode === "optional") return ["signingSecret (optional; auto-generated when requireSecret=true)"]
   return []
@@ -325,6 +402,16 @@ function ownerApprovalSecretFieldsFor(provider: BotWebhookProvider): readonly st
 function botCreateFieldsFor(provider: BotWebhookProvider): readonly string[] {
   const meta = BOT_WEBHOOK_PROVIDER_META[provider]
   const common = ["provider", "name", "reason", "instruction?"]
+  if (meta.category === "email") {
+    return [
+      ...common,
+      "accountEmail?",
+      "folderOrLabel?",
+      "outboundPolicy? (approval_required|auto_send)",
+      "readScope? (allowed_senders|folder)",
+      "allowedSenders?",
+    ]
+  }
   if (meta.category === "im") {
     const imFields = [
       ...common,

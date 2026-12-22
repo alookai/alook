@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest"
 import {
   BOT_IM_PROVIDERS,
   BOT_IM_TEXT_MAX_LENGTH,
+  BOT_TRIGGER_CATEGORIES,
   BOT_WEBHOOK_PROMPT_MAX_LENGTH,
   BOT_WEBHOOK_PROVIDER_META,
   BOT_WEBHOOK_PROVIDERS,
   BotWebhookCreateSchema,
   BotWebhookUpdateSchema,
   DEFAULT_BOT_IM_CONFIG,
+  IM_REPLY_REF_PREFIX,
   buildBotImEventLine,
   buildBotWebhookEventPrompt,
   computeBotTriggerConnectionStatus,
@@ -345,7 +347,24 @@ describe("bot-webhook schemas and formatters", () => {
     expect(parseImReplyRefPlatform("ext_lk_1")).toBe("lark")
     expect(parseImReplyRefPlatform("ext_sl_1")).toBe("slack")
     expect(parseImReplyRefPlatform("ext_wx_1")).toBe("wechat")
+    expect(parseImReplyRefPlatform("ext_gm_1")).toBe("gmail")
     expect(parseImReplyRefPlatform("bad_ref")).toBeNull()
+    expect(IM_REPLY_REF_PREFIX.gmail).toBe("ext_gm_")
+    expect(BOT_TRIGGER_CATEGORIES).toEqual(["webhook", "im", "email"])
+    expect(BOT_WEBHOOK_PROVIDER_META.gmail.category).toBe("email")
+    expect(BOT_WEBHOOK_PROVIDER_META.gmail.transport).toBe("daemon_poll")
+    expect(
+      computeBotTriggerConnectionStatus({
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        enabled: true,
+        hasSigningSecret: false,
+        hasOutboundCredentials: false,
+        config: DEFAULT_BOT_IM_CONFIG,
+        machineOnline: true,
+      }),
+    ).toBe("setup_required")
 
     // Inbound IM line supports attachments (cloud id or local WeChat path).
     const withAtts = JSON.parse(

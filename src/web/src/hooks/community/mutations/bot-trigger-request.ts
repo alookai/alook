@@ -8,11 +8,17 @@ import {
   BotTriggerRequestPayloadSchema,
   BotWebhookSummarySchema,
   BotWebhookUpdateResponseSchema,
+  EmailConnectResultSchema,
+  EmailSendApprovalDecideRequestSchema,
+  V26BotTriggerRequestPayloadSchema,
   type BotImQrStartResponse,
   type BotImQrStatusResponse,
   type BotTriggerDecisionInput,
   type BotWebhookSummary,
   type BotWebhookUpdateResponse,
+  type EmailConnectRequest,
+  type EmailConnectResult,
+  type EmailSendApprovalEmbed,
 } from "@alook/shared"
 import { completeCommunityPublication, publishCommunityMessageFields } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
@@ -85,11 +91,14 @@ export function useBotTriggerDecision() {
         throw new Error("The request changed. Reload this conversation before trying again.")
       }
       origin.assert(original)
+      const v26Trigger = V26BotTriggerRequestPayloadSchema.safeParse(parsed.botTrigger)
       await completeCommunityPublication(client, () =>
         publishCommunityMessageFields(
           client,
           messageId,
-          { botTrigger: parsed.botTrigger },
+          v26Trigger.success
+            ? { botTrigger: v26Trigger.data }
+            : { embeds: [{ kind: "bot_trigger_request", payload: parsed.botTrigger }] },
           { token: original },
         ),
       )
@@ -216,6 +225,94 @@ export function useBotTriggerStartImQr(botId: string) {
         botAccountLabel: current?.botAccountLabel ?? null,
         error: null,
       }))
+    },
+  })
+}
+
+export function useBotTriggerConnectEmail(botId: string) {
+  const origin = useCommunityMutationOrigin()
+  const client = useQueryClient()
+  return useCommunityCommandMutation<
+    EmailConnectResult,
+    Error,
+    { triggerId: string } & EmailConnectRequest
+  >(origin, {
+    mutationKey: ["community", "bot-trigger", "connect-email", botId],
+    retry: false,
+    mutationFn: async ({ triggerId, accountEmail, appPassword, original }) => {
+      const raw = await origin.request<unknown>(
+        original,
+        `/api/community/bots/${encodeURIComponent(botId)}/triggers/${encodeURIComponent(triggerId)}/email/connect`,
+        {
+          method: "POST",
+          body: JSON.stringify({ accountEmail, appPassword }),
+        },
+      )
+      const result = EmailConnectResultSchema.parse(raw)
+      origin.assert(original)
+      return result
+    },
+    onSuccess: () => {
+      void client
+        .invalidateQueries({ queryKey: communityKeys.botWebhooks(botId), exact: true })
+        .catch(() => undefined)
+    },
+  })
+}
+
+const EmailSendApprovalDecideResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.enum(["approved", "rejected"]),
+  messageId: z.string().optional(),
+  threadId: z.string().optional(),
+})
+
+export type EmailSendApprovalDecideResponse = z.infer<typeof EmailSendApprovalDecideResponseSchema>
+
+export function useEmailSendApprovalDecision(botId: string) {
+  const origin = useCommunityMutationOrigin()
+  const client = useQueryClient()
+  return useCommunityCommandMutation<
+    EmailSendApprovalDecideResponse,
+    Error,
+    { embed: EmailSendApprovalEmbed; messageId: string; decision: "approve" | "reject" }
+  >(origin, {
+    mutationKey: ["community", "email-send-approval", "decide", botId],
+    retry: false,
+    mutationFn: async ({ embed, messageId, decision, original }) => {
+      const payload = EmailSendApprovalDecideRequestSchema.parse({
+        decision,
+        digest: embed.digest,
+        messageId,
+      })
+      const raw = await origin.request<unknown>(
+        original,
+        `/api/community/bots/${encodeURIComponent(botId)}/email-approvals/${encodeURIComponent(embed.approvalId)}/decide`,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+      )
+      const parsed = EmailSendApprovalDecideResponseSchema.parse(raw)
+      origin.assert(original)
+      await completeCommunityPublication(client, () =>
+        publishCommunityMessageFields(
+          client,
+          messageId,
+          {
+            embeds: [
+              {
+                ...embed,
+                status: parsed.status,
+                decidedAt: new Date().toISOString(),
+                sentMessageId: parsed.messageId ?? null,
+              },
+            ],
+          },
+          { token: original },
+        ),
+      )
+      return parsed
     },
   })
 }

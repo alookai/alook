@@ -1,5 +1,9 @@
 import {
   createLogger,
+  type EmailApproveSendCommand,
+  type EmailApproveSendResultFrame,
+  type EmailConnectCommand,
+  type EmailConnectResultFrame,
   type ImConfigSyncCommand,
   type ImQrStartCommand,
   type ImStatusFrame,
@@ -145,7 +149,7 @@ async function wsDoImPost(
   env: ApiWsDoEnv,
   machineId: string,
   query: string,
-  command: ImConfigSyncCommand | ImQrStartCommand,
+  command: ImConfigSyncCommand | ImQrStartCommand | EmailConnectCommand | EmailApproveSendCommand,
 ): Promise<Response> {
   return wsDoFetch(
     env,
@@ -196,6 +200,56 @@ export async function startImQrLoginOnMachine(
     return { ok: false, code: data?.code ?? "unavailable" }
   } catch (err) {
     log.warn("im:qr_start push failed", { machineId, err: String(err) })
+    return { ok: false, code: "unavailable" }
+  }
+}
+
+export async function connectEmailOnMachine(
+  env: ApiWsDoEnv,
+  machineId: string,
+  command: EmailConnectCommand,
+): Promise<
+  | { ok: true; frame: EmailConnectResultFrame }
+  | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
+> {
+  try {
+    const res = await wsDoImPost(env, machineId, "?wait=1", command)
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean
+      code?: "machine_offline" | "unsupported" | "timeout"
+      frame?: EmailConnectResultFrame
+    } | null
+    if (res.ok && data?.ok && data.frame) {
+      return { ok: true, frame: data.frame }
+    }
+    return { ok: false, code: data?.code ?? "unavailable" }
+  } catch {
+    log.warn("email:connect push failed", { machineId })
+    return { ok: false, code: "unavailable" }
+  }
+}
+
+export async function approveEmailSendOnMachine(
+  env: ApiWsDoEnv,
+  machineId: string,
+  command: EmailApproveSendCommand,
+): Promise<
+  | { ok: true; frame: EmailApproveSendResultFrame }
+  | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
+> {
+  try {
+    const res = await wsDoImPost(env, machineId, "?wait=1", command)
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean
+      code?: "machine_offline" | "unsupported" | "timeout"
+      frame?: EmailApproveSendResultFrame
+    } | null
+    if (res.ok && data?.ok && data.frame) {
+      return { ok: true, frame: data.frame }
+    }
+    return { ok: false, code: data?.code ?? "unavailable" }
+  } catch {
+    log.warn("email:approve_send push failed", { machineId })
     return { ok: false, code: "unavailable" }
   }
 }

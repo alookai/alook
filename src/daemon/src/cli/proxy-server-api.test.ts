@@ -1122,6 +1122,11 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         ack: (c) => run("ack", () => c.ack({ agentId: "a1", cursors: [{ channel: "/Studio#0042/general", seq: 1 }] })),
         send: (c) => run("send", () => c.send({ agentId: "a1", channel: "/Studio#0042/general", content: { text: "hi" } })),
         externalSend: (c) => run("externalSend", () => c.externalSend!({ externalRef: "telegram:1", content: { text: "hi" } } as never)),
+        mailAccounts: (c) => run("mailAccounts", () => c.mailAccounts!()),
+        mailList: (c) => run("mailList", () => c.mailList!({ limit: 5 })),
+        mailRead: (c) => run("mailRead", () => c.mailRead!({ mailRef: "ext_gm_1" })),
+        mailDraft: (c) => run("mailDraft", () => c.mailDraft!({ to: ["alice@example.com"], subject: "Draft", text: "Hello" })),
+        mailSend: (c) => run("mailSend", () => c.mailSend!({ to: ["alice@example.com"], subject: "Hello", text: "World" })),
         pageList: (c) => run("pageList", () => c.pageList({ limit: 10 })),
         pageDelete: (c) => run("pageDelete", () => c.pageDelete({ id: "page_1" })),
         pageCover: (c) => run("pageCover", () => c.pageCover({ id: "page_1", data: new Uint8Array([1, 2]), contentType: "image/png" })),
@@ -1186,6 +1191,9 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
       > = {
         "POST channels.messages.send": "piiSend",
         "POST messages.externalSend": "piiExternalSend",
+        // `handleLocalMailRoute` enforces `runEmailPiiGuard` directly on subject + body for both drafts and sends.
+        "POST local.mail.drafts": null,
+        "POST local.mail.send": null,
         "PUT pages.doc.write": "piiDocWrite",
         "POST local.memoryCommit": null,
         "POST platform.feedback": "piiJsonStrings",

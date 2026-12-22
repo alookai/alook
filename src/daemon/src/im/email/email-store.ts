@@ -1,0 +1,368 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  EMAIL_REPLY_REF_PREFIX,
+  EmailApprovalPayloadSchema,
+  GmailAppPasswordSchema,
+  StrictEmailAddressSchema,
+  computeEmailApprovalPayloadDigest,
+  type BotEmailProvider,
+  type EmailApprovalPayload,
+} from "@alook/shared";
+import { ensurePrivateDir, writePrivateJsonAtomic } from "../../cli/private-json-file.js";
+import { EmailImapSyncCursorSchema, type EmailImapSyncCursor } from "./email-protocol.js";
+
+const MAX_REPLY_REFS = 2_000;
+const MAX_APPROVALS = 100;
+const MAX_SENT_MESSAGE_IDS = 500;
+
+export interface StoredEmailCredentials {
+  accountEmail: string;
+  appPassword: string;
+  updatedAt: string;
+}
+
+export interface StoredEmailReplyRef {
+  ref: string;
+  uid: number;
+  uidValidity: number;
+  folder: string;
+  messageIdHeader?: string;
+  references: string[];
+  threadId: string;
+  fromAddress: string;
+  fromName?: string;
+  replyToAddress?: string;
+  toAddresses: string[];
+  ccAddresses: string[];
+  subject: string;
+  createdAt: string;
+}
+
+export interface StoredEmailApprovalAttachmentMeta {
+  filename: string;
+  contentType: string;
+  sha256: string;
+  blobFile: string;
+}
+
+export interface StoredEmailApproval {
+  approvalId: string;
+  payload: EmailApprovalPayload;
+  digest: string;
+  consumed: boolean;
+  rejected?: boolean;
+  consumedAt?: string;
+  attachments: StoredEmailApprovalAttachmentMeta[];
+  createdAt: string;
+}
+
+export interface ResolvedApprovalAttachment {
+  filename: string;
+  contentType: string;
+  sha256: string;
+  data: Buffer;
+}
+
+const safeSegment = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96) || "default";
+
+function ensurePrivateChain(baseDir: string, segments: readonly string[]): string {
+  let cur = baseDir;
+  ensurePrivateDir(cur);
+  for (const seg of segments) {
+    cur = path.join(cur, safeSegment(seg));
+    ensurePrivateDir(cur);
+  }
+  return cur;
+}
+
+function readPrivateNoFollow(filePath: string): Buffer | null {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return null;
+    if (process.platform !== "win32") {
+      if (typeof process.getuid === "function" && stat.uid !== process.getuid()) return null;
+      if ((stat.mode & 0o077) !== 0) return null;
+    }
+    return fs.readFileSync(fd);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function writePrivateBytesAtomic(filePath: string, data: Buffer): void {
+  ensurePrivateDir(path.dirname(filePath));
+  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
+  try {
+    fs.renameSync(tmp, filePath);
+    try { fs.chmodSync(filePath, 0o600); } catch { /* win32 */ }
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+function readPrivateJson<T>(filePath: string): T | null {
+  const buf = readPrivateNoFollow(filePath);
+  if (!buf) return null;
+  try { return JSON.parse(buf.toString("utf8")) as T; } catch { return null; }
+}
+
+function hydrateMap<T extends object>(filePath: string, keyField: keyof T): Map<string, T> {
+  const raw = readPrivateJson<Record<string, T>>(filePath);
+  const map = new Map<string, T>();
+  if (raw && typeof raw === "object") {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && typeof v === "object" && typeof (v as Record<string, unknown>)[keyField as string] === "string") map.set(k, v);
+    }
+  }
+  return map;
+}
+
+export class EmailStore {
+  private readonly rootDir: string;
+  private readonly blobDir: string;
+  private readonly inFlightApprovals = new Set<string>();
+  private replyRefCache: Map<string, StoredEmailReplyRef> | null = null;
+  private approvalCache: Map<string, StoredEmailApproval> | null = null;
+  private sentMessageIdCache: Set<string> | null = null;
+
+  constructor(stateRootDir: string, botId: string, triggerId: string) {
+    this.rootDir = ensurePrivateChain(stateRootDir, ["email", botId, triggerId]);
+    this.blobDir = ensurePrivateChain(this.rootDir, ["approval-blobs"]);
+  }
+
+  private file(name: string): string { return path.join(this.rootDir, name); }
+
+  loadCredentials(): StoredEmailCredentials | null {
+    const raw = readPrivateJson<Record<string, unknown>>(this.file("credentials.json"));
+    if (!raw) return null;
+    const email = StrictEmailAddressSchema.safeParse(raw.accountEmail);
+    const pwd = GmailAppPasswordSchema.safeParse(raw.appPassword);
+    if (!email.success || !pwd.success) return null;
+    return {
+      accountEmail: email.data,
+      appPassword: pwd.data,
+      updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString(),
+    };
+  }
+
+  saveCredentials(accountEmail: string, appPassword: string): StoredEmailCredentials {
+    const creds: StoredEmailCredentials = {
+      accountEmail: StrictEmailAddressSchema.parse(accountEmail),
+      appPassword: GmailAppPasswordSchema.parse(appPassword),
+      updatedAt: new Date().toISOString(),
+    };
+    writePrivateJsonAtomic(this.file("credentials.json"), creds);
+    return creds;
+  }
+
+  loadCursor(): EmailImapSyncCursor | null {
+    const parsed = EmailImapSyncCursorSchema.safeParse(readPrivateJson<unknown>(this.file("cursor.json")));
+    return parsed.success ? parsed.data : null;
+  }
+
+  saveCursor(cursor: EmailImapSyncCursor): void {
+    writePrivateJsonAtomic(this.file("cursor.json"), EmailImapSyncCursorSchema.parse(cursor));
+  }
+
+  private replyRefs(): Map<string, StoredEmailReplyRef> {
+    if (!this.replyRefCache) this.replyRefCache = hydrateMap<StoredEmailReplyRef>(this.file("reply-refs.json"), "ref");
+    return this.replyRefCache;
+  }
+
+  createReplyRef(provider: BotEmailProvider, data: Omit<StoredEmailReplyRef, "ref" | "createdAt">): StoredEmailReplyRef {
+    const map = this.replyRefs();
+    for (const ex of map.values()) {
+      if (ex.uid === data.uid && ex.uidValidity === data.uidValidity && ex.folder === data.folder) return ex;
+    }
+    const entry: StoredEmailReplyRef = {
+      ...data,
+      ref: `${EMAIL_REPLY_REF_PREFIX[provider]}${crypto.randomBytes(9).toString("base64url")}`,
+      createdAt: new Date().toISOString(),
+    };
+    map.set(entry.ref, entry);
+    while (map.size > MAX_REPLY_REFS) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+    writePrivateJsonAtomic(this.file("reply-refs.json"), Object.fromEntries(map.entries()));
+    return entry;
+  }
+
+  getReplyRef(ref: string): StoredEmailReplyRef | null { return this.replyRefs().get(ref) ?? null; }
+  hasReplyRef(ref: string): boolean { return this.replyRefs().has(ref); }
+
+  private approvals(): Map<string, StoredEmailApproval> {
+    if (!this.approvalCache) this.approvalCache = hydrateMap<StoredEmailApproval>(this.file("approvals.json"), "approvalId");
+    return this.approvalCache;
+  }
+
+  private removeBlobs(entry: StoredEmailApproval): void {
+    for (const att of entry.attachments ?? []) {
+      try { fs.unlinkSync(path.join(this.blobDir, path.basename(att.blobFile))); } catch { /* ignore */ }
+    }
+  }
+
+  private flushApprovals(map: Map<string, StoredEmailApproval>, nowMs = Date.now()): void {
+    const staleBefore = nowMs - 24 * 60 * 60 * 1000;
+    for (const [id, item] of map.entries()) {
+      const exp = Date.parse(item.payload.expiresAt);
+      if (Number.isFinite(exp) && exp < staleBefore) {
+        this.removeBlobs(item);
+        map.delete(id);
+      }
+    }
+    while (map.size > MAX_APPROVALS) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      const item = map.get(oldest);
+      if (item) this.removeBlobs(item);
+      map.delete(oldest);
+    }
+    writePrivateJsonAtomic(this.file("approvals.json"), Object.fromEntries(map.entries()));
+  }
+
+  saveApproval(input: {
+    approvalId: string;
+    payload: EmailApprovalPayload;
+    digest: string;
+    attachments: ResolvedApprovalAttachment[];
+  }): StoredEmailApproval {
+    const map = this.approvals();
+    const safeId = safeSegment(input.approvalId);
+    const meta = input.attachments.map((att, idx) => {
+      const blobFile = `${safeId}-${idx}.bin`;
+      writePrivateBytesAtomic(path.join(this.blobDir, blobFile), att.data);
+      return { filename: att.filename, contentType: att.contentType, sha256: att.sha256, blobFile };
+    });
+    const entry: StoredEmailApproval = {
+      approvalId: input.approvalId,
+      payload: EmailApprovalPayloadSchema.parse(input.payload),
+      digest: input.digest,
+      consumed: false,
+      attachments: meta,
+      createdAt: new Date().toISOString(),
+    };
+    map.set(entry.approvalId, entry);
+    this.flushApprovals(map);
+    return entry;
+  }
+
+  getApproval(approvalId: string): StoredEmailApproval | null { return this.approvals().get(approvalId) ?? null; }
+
+  tryClaimApproval(approvalId: string): boolean {
+    if (this.inFlightApprovals.has(approvalId)) return false;
+    const entry = this.approvals().get(approvalId);
+    if (entry?.consumed) return false;
+    this.inFlightApprovals.add(approvalId);
+    return true;
+  }
+
+  releaseApprovalClaim(approvalId: string): void {
+    this.inFlightApprovals.delete(approvalId);
+  }
+
+  private sentMessageIds(): Set<string> {
+    if (!this.sentMessageIdCache) {
+      const raw = readPrivateJson<unknown>(this.file("sent-message-ids.json"));
+      const set = new Set<string>();
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (typeof item === "string" && item.trim()) set.add(item.trim().toLowerCase());
+        }
+      }
+      this.sentMessageIdCache = set;
+    }
+    return this.sentMessageIdCache;
+  }
+
+  recordSentMessageId(messageId: string): void {
+    const normalized = messageId.trim().toLowerCase();
+    if (!normalized) return;
+    const set = this.sentMessageIds();
+    set.delete(normalized);
+    set.add(normalized);
+    while (set.size > MAX_SENT_MESSAGE_IDS) {
+      const oldest = set.values().next().value;
+      if (oldest === undefined) break;
+      set.delete(oldest);
+    }
+    writePrivateJsonAtomic(this.file("sent-message-ids.json"), [...set]);
+  }
+
+  hasSentMessageId(messageId: string): boolean {
+    const normalized = messageId.trim().toLowerCase();
+    return Boolean(normalized && this.sentMessageIds().has(normalized));
+  }
+
+  async verifyApprovalForDecision(
+    approvalId: string,
+    digest: string,
+    nowMs = Date.now(),
+  ): Promise<
+    | { ok: true; approval: StoredEmailApproval; attachments: ResolvedApprovalAttachment[] }
+    | { ok: false; code: "not_found" | "already_consumed" | "expired" | "digest_mismatch" }
+  > {
+    const entry = this.approvals().get(approvalId);
+    if (!entry) return { ok: false, code: "not_found" };
+    if (entry.consumed) return { ok: false, code: "already_consumed" };
+    const exp = Date.parse(entry.payload.expiresAt);
+    if (!Number.isFinite(exp) || nowMs > exp) {
+      this.removeBlobs(entry);
+      return { ok: false, code: "expired" };
+    }
+    const recomputed = await computeEmailApprovalPayloadDigest(entry.payload);
+    const a = Buffer.from(digest.toLowerCase(), "utf8");
+    const b = Buffer.from(recomputed, "utf8");
+    const c = Buffer.from(entry.digest, "utf8");
+    if (a.length !== b.length || a.length !== c.length || !crypto.timingSafeEqual(a, b) || !crypto.timingSafeEqual(b, c)) {
+      return { ok: false, code: "digest_mismatch" };
+    }
+    const attKey = (att: { filename: string; contentType: string; sha256: string }) =>
+      `${att.sha256}\0${att.contentType}\0${att.filename}`;
+    const expectedAtts = entry.payload.attachments.map(attKey).sort();
+    const storedAtts = (entry.attachments ?? []).map(attKey).sort();
+    if (expectedAtts.length !== storedAtts.length || expectedAtts.some((val, idx) => val !== storedAtts[idx])) {
+      return { ok: false, code: "digest_mismatch" };
+    }
+    const attachments: ResolvedApprovalAttachment[] = [];
+    for (const att of entry.attachments ?? []) {
+      const data = readPrivateNoFollow(path.join(this.blobDir, path.basename(att.blobFile)));
+      if (!data || crypto.createHash("sha256").update(data).digest("hex") !== att.sha256) {
+        return { ok: false, code: "digest_mismatch" };
+      }
+      attachments.push({ filename: att.filename, contentType: att.contentType, sha256: att.sha256, data });
+    }
+    return { ok: true, approval: entry, attachments };
+  }
+
+  markApprovalConsumed(approvalId: string, rejected = false): void {
+    const map = this.approvals();
+    const entry = map.get(approvalId);
+    if (!entry) return;
+    entry.consumed = true;
+    entry.rejected = rejected;
+    entry.consumedAt = new Date().toISOString();
+    this.removeBlobs(entry);
+    this.flushApprovals(map);
+  }
+
+  clearAll(): void {
+    this.inFlightApprovals.clear();
+    this.replyRefCache = null;
+    this.approvalCache = null;
+    this.sentMessageIdCache = null;
+    try { fs.rmSync(this.rootDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}

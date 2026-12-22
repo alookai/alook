@@ -2,6 +2,7 @@ import { type SQLWrapper, aliasedTable, and, desc, eq, inArray, isNull, lt, sql 
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { user } from "../../schema"
+import { communityMessage } from "../../community-schema"
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk"
 import {
   communityBotImReplyRef,
@@ -13,6 +14,14 @@ import {
   type BotWebhookPayloadFilter,
   type BotWebhookRuntimeConfig,
 } from "../../../community/bot-webhook-payload-filter"
+import { createOrGetDM } from "./dm"
+import { createMessage } from "./message"
+import {
+  EmailSendApprovalEmbedSchema,
+  normalizeStrictEmailAddress,
+  type EmailSendApprovalEmbed,
+  type EmailSendApprovalStatus,
+} from "../../../contracts/email-trigger-contract"
 import {
   BOT_IM_MAX_ALLOWED_SENDERS,
   BOT_IM_REPLY_REF_TTL_MS,
@@ -281,7 +290,7 @@ export async function createBotWebhook(
   const payloadFilter = category === "webhook" ? (input.payloadFilter ?? null) : null
   const coalesce = category === "webhook" ? (input.coalesce ?? null) : null
   const configJson =
-    category === "im"
+    category === "im" || category === "email"
       ? JSON.stringify(config)
       : serializeWebhookRuntimeConfig(payloadFilter, coalesce)
   const outboundCredsEnc = input.outboundCredsEnc ?? null
@@ -406,13 +415,17 @@ export async function allowBotImTriggerSender(
   nowMs = Date.now(),
 ): Promise<
   | { ok: true; webhook: StoredBotWebhook; added: boolean }
-  | { ok: false; code: "not_found" | "not_im" | "limit_exceeded" }
+  | { ok: false; code: "not_found" | "not_im" | "limit_exceeded" | "invalid_sender" }
 > {
   const existing = await getBotWebhookById(db, ownerUserId, botUserId, triggerId)
   if (!existing) return { ok: false, code: "not_found" }
-  if (existing.category !== "im") return { ok: false, code: "not_im" }
+  if (existing.category !== "im" && existing.category !== "email") return { ok: false, code: "not_im" }
 
-  const normalized = senderId.trim()
+  const normalized =
+    existing.category === "email"
+      ? normalizeStrictEmailAddress(senderId)
+      : senderId.trim()
+  if (!normalized) return { ok: false, code: "invalid_sender" }
   if (existing.config.allowedSenders.includes(normalized)) {
     return { ok: true, webhook: existing, added: false }
   }
@@ -443,17 +456,19 @@ export async function updateBotImDaemonStatus(
   patch: {
     daemonStatus: BotImDaemonStatus
     botAccountLabel?: string | null
+    accountEmail?: string | null
     daemonLastError?: string | null
     nowMs?: number
   },
 ): Promise<StoredBotWebhook | null> {
   const existing = await getBotWebhookById(db, ownerUserId, botUserId, triggerId)
-  if (!existing || existing.category !== "im") return null
+  if (!existing || (existing.category !== "im" && existing.category !== "email")) return null
   const nowMs = patch.nowMs ?? Date.now()
   const nextConfig: BotImConfig = {
     ...existing.config,
     daemonStatus: patch.daemonStatus,
     ...(patch.botAccountLabel !== undefined ? { botAccountLabel: patch.botAccountLabel } : {}),
+    ...(patch.accountEmail !== undefined ? { accountEmail: patch.accountEmail } : {}),
     daemonLastError: patch.daemonLastError ?? null,
     daemonUpdatedAtMs: nowMs,
   }
@@ -658,4 +673,71 @@ export async function getBotImReplyRef(
     expiresAtMs: row.expiresAtMs,
     createdAtMs: row.createdAtMs,
   }
+}
+
+export async function createEmailSendApprovalDmCard(
+  db: Database,
+  ownerUserId: string,
+  botUserId: string,
+  embed: EmailSendApprovalEmbed,
+): Promise<{ messageId: string; channelId: string }> {
+  const dm = await createOrGetDM(db, { userId1: ownerUserId, userId2: botUserId })
+  const messageId = nanoid()
+  const recipients = embed.summary.to.slice(0, 3).join(", ")
+  const content = `Approve email to ${recipients || "recipient"}: ${embed.summary.subject || "(no subject)"}`.slice(0, 240)
+  await createMessage(db, {
+    id: messageId,
+    authorId: botUserId,
+    channelId: dm.id,
+    content,
+    type: "chat",
+    clientNonce: `email-approval:${embed.approvalId}`,
+    embeds: JSON.stringify([embed]),
+  })
+  return { messageId, channelId: dm.id }
+}
+
+export async function updateEmailSendApprovalDmCardStatus(
+  db: Database,
+  ownerUserId: string,
+  botUserId: string,
+  messageId: string,
+  approvalId: string,
+  digest: string,
+  status: EmailSendApprovalStatus,
+  sentMessageId?: string | null,
+): Promise<boolean> {
+  const dm = await createOrGetDM(db, { userId1: ownerUserId, userId2: botUserId })
+  const rows = await db
+    .select({ id: communityMessage.id, embeds: communityMessage.embeds })
+    .from(communityMessage)
+    .where(and(eq(communityMessage.id, messageId), eq(communityMessage.channelId, dm.id), isNull(communityMessage.deletedAt)))
+    .limit(1)
+  const row = rows[0]
+  if (!row?.embeds) return false
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(row.embeds)
+  } catch {
+    return false
+  }
+  if (!Array.isArray(parsed)) return false
+  let updated = false
+  const next = parsed.map((item) => {
+    const check = EmailSendApprovalEmbedSchema.safeParse(item)
+    if (!check.success || check.data.approvalId !== approvalId || check.data.digest !== digest) return item
+    updated = true
+    return {
+      ...check.data,
+      status,
+      decidedAt: new Date().toISOString(),
+      ...(sentMessageId !== undefined ? { sentMessageId } : {}),
+    }
+  })
+  if (!updated) return false
+  await db
+    .update(communityMessage)
+    .set({ embeds: JSON.stringify(next) })
+    .where(eq(communityMessage.id, messageId))
+  return true
 }

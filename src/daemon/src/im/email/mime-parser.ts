@@ -1,0 +1,222 @@
+import crypto from "node:crypto";
+import {
+  EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
+  EMAIL_BODY_MAX_LENGTH,
+  EMAIL_MAX_ATTACHMENTS,
+  EMAIL_SNIPPET_MAX_LENGTH,
+  EMAIL_SUBJECT_MAX_LENGTH,
+  type EmailAttachmentMetadata,
+  type EmailParticipant,
+} from "@alook/shared";
+import { parseMailboxHeader } from "./email-protocol.js";
+import { sanitizeHtmlToPlainText, stripInvisibleAndBidi } from "./html-sanitizer.js";
+
+const MAX_MIME_DEPTH = 8;
+const MAX_MIME_PARTS = 64;
+const CTRL_STRIP_RE = /[\x00-\x08\x0a-\x1f\x7f]/g;
+
+function sanitizeHeaderField(value: string, maxLen: number): string {
+  return stripInvisibleAndBidi(value).replace(CTRL_STRIP_RE, " ").trim().slice(0, maxLen);
+}
+
+function clampParticipant(p: EmailParticipant): EmailParticipant {
+  const name = p.name ? sanitizeHeaderField(p.name, 200) : "";
+  return name ? { address: p.address, name } : { address: p.address };
+}
+
+export interface ParsedEmailHeaders {
+  from: EmailParticipant;
+  rawFrom: string;
+  replyTo?: EmailParticipant;
+  rawReplyTo?: string;
+  to: EmailParticipant[];
+  cc: EmailParticipant[];
+  subject: string;
+  dateIso: string;
+  messageIdHeader?: string;
+  inReplyTo?: string;
+  references: string[];
+  autoSubmitted?: string;
+  precedence?: string;
+  xAutoreply?: string;
+}
+
+export interface ParsedEmailMessage extends ParsedEmailHeaders {
+  text: string;
+  snippet: string;
+  attachments: EmailAttachmentMetadata[];
+}
+
+function decodeRfc2047(value: string): string {
+  return value.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (full, _cs: string, enc: string, payload: string) => {
+    try {
+      if (enc.toUpperCase() === "B") return Buffer.from(payload, "base64").toString("utf8");
+      const bytes: number[] = [];
+      for (let i = 0; i < payload.length; i += 1) {
+        if (payload[i] === "_") bytes.push(0x20);
+        else if (payload[i] === "=" && /^[0-9a-fA-F]{2}$/.test(payload.slice(i + 1, i + 3))) {
+          bytes.push(Number.parseInt(payload.slice(i + 1, i + 3), 16));
+          i += 2;
+        } else bytes.push(payload.charCodeAt(i));
+      }
+      return Buffer.from(bytes).toString("utf8");
+    } catch { return full; }
+  });
+}
+
+function parseHeadersMap(raw: string): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const line of raw.replace(/\r\n|\r/g, "\n").replace(/\n[ \t]+/g, " ").split("\n")) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const list = map.get(key) ?? [];
+    list.push(line.slice(colon + 1).trim());
+    map.set(key, list);
+  }
+  return map;
+}
+
+function parseParticipants(raw?: string): EmailParticipant[] {
+  if (!raw) return [];
+  const entries: string[] = [];
+  let cur = "";
+  let inQ = false;
+  let esc = false;
+  for (const ch of raw) {
+    if (inQ) {
+      cur += ch;
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inQ = false;
+    } else if (ch === '"') {
+      inQ = true;
+      cur += ch;
+    } else if (ch === ",") {
+      if (cur.trim()) entries.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) entries.push(cur.trim());
+  return entries.map((e) => parseMailboxHeader(decodeRfc2047(e))).filter((p): p is EmailParticipant => p !== null).map(clampParticipant);
+}
+
+function decodeBody(raw: string, encoding: string): Buffer {
+  const enc = encoding.trim().toLowerCase();
+  if (enc === "base64") return Buffer.from(raw.replace(/\s+/g, ""), "base64");
+  if (enc === "quoted-printable") {
+    const joined = raw.replace(/=\r?\n/g, "");
+    const bytes: number[] = [];
+    for (let i = 0; i < joined.length; i += 1) {
+      if (joined[i] === "=" && /^[0-9a-fA-F]{2}$/.test(joined.slice(i + 1, i + 3))) {
+        bytes.push(Number.parseInt(joined.slice(i + 1, i + 3), 16));
+        i += 2;
+      } else bytes.push(joined.charCodeAt(i) & 0xff);
+    }
+    return Buffer.from(bytes);
+  }
+  return Buffer.from(raw, "utf8");
+}
+
+const headerParam = (header: string, key: string): string | undefined => {
+  const m = header.match(new RegExp(`(?:;|^)\\s*${key}\\s*=\\s*(?:"([^"]*)"|([^;\\s]+))`, "i"));
+  return (m?.[1] ?? m?.[2])?.trim();
+};
+
+function walkMimePart(
+  rawPart: string,
+  out: { plain: string[]; html: string[]; attachments: EmailAttachmentMetadata[]; partsSeen: number },
+  depth: number,
+): void {
+  if (depth > MAX_MIME_DEPTH || out.partsSeen >= MAX_MIME_PARTS) return;
+  out.partsSeen += 1;
+  const normalized = rawPart.replace(/\r\n/g, "\n");
+  const split = normalized.indexOf("\n\n");
+  const headers = parseHeadersMap(split === -1 ? "" : normalized.slice(0, split));
+  const body = split === -1 ? normalized : normalized.slice(split + 2);
+  const ct = headers.get("content-type")?.[0] ?? "text/plain; charset=utf-8";
+  const mimeType = ct.split(";", 1)[0]!.trim().toLowerCase();
+  const disp = headers.get("content-disposition")?.[0] ?? "";
+  const enc = headers.get("content-transfer-encoding")?.[0] ?? "7bit";
+
+  if (mimeType.startsWith("multipart/")) {
+    const boundary = headerParam(ct, "boundary");
+    if (!boundary) return;
+    for (const chunk of body.split(`--${boundary}`, MAX_MIME_PARTS + 2).slice(1)) {
+      if (out.partsSeen >= MAX_MIME_PARTS) break;
+      const trimmed = chunk.replace(/^\n/, "");
+      if (trimmed.startsWith("--")) break;
+      walkMimePart(trimmed.replace(/\n$/, ""), out, depth + 1);
+    }
+    return;
+  }
+
+  const filename = headerParam(disp, "filename") ?? headerParam(ct, "name");
+  if (disp.toLowerCase().startsWith("attachment") || (filename && !mimeType.startsWith("text/"))) {
+    if (out.attachments.length >= EMAIL_MAX_ATTACHMENTS) return;
+    const decoded = decodeBody(body, enc);
+    const sha256 = crypto.createHash("sha256").update(decoded).digest("hex");
+    const safeFilename = sanitizeHeaderField(decodeRfc2047(filename || "attachment"), EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH) || "attachment";
+    const safeContentType = sanitizeHeaderField(mimeType || "application/octet-stream", 128) || "application/octet-stream";
+    out.attachments.push({
+      id: `ematt_${sha256.slice(0, 16)}`,
+      filename: safeFilename,
+      contentType: safeContentType,
+      size: decoded.byteLength,
+      sha256,
+    });
+    return;
+  }
+
+  const text = decodeBody(body, enc).toString("utf8");
+  if (mimeType === "text/plain") out.plain.push(stripInvisibleAndBidi(text));
+  else if (mimeType === "text/html") out.html.push(text);
+}
+
+export function parseEmailHeaderBlock(rawHeaderBlock: string): ParsedEmailHeaders {
+  const h = parseHeadersMap(rawHeaderBlock);
+  const first = (k: string) => h.get(k)?.[0]?.trim();
+  const rawFrom = h.get("from")?.[0] ?? "";
+  const rawReplyTo = h.get("reply-to")?.[0];
+  const from = clampParticipant(parseMailboxHeader(decodeRfc2047(rawFrom)) ?? { address: "unknown@invalid.test" });
+  const rawReplyParsed = rawReplyTo ? parseMailboxHeader(decodeRfc2047(rawReplyTo)) : null;
+  const replyTo = rawReplyParsed ? clampParticipant(rawReplyParsed) : undefined;
+  const subject = sanitizeHeaderField(decodeRfc2047(first("subject") ?? ""), EMAIL_SUBJECT_MAX_LENGTH);
+  const dateMs = Date.parse(first("date") ?? "");
+  const refsRaw = h.get("references")?.join(" ") ?? "";
+  const msgId = first("message-id");
+  const inReplyTo = first("in-reply-to");
+  const autoSubmitted = first("auto-submitted");
+  const precedence = first("precedence");
+  const xAutoreply = first("x-autoreply");
+  return {
+    from,
+    rawFrom,
+    ...(replyTo ? { replyTo } : {}),
+    ...(rawReplyTo ? { rawReplyTo } : {}),
+    to: parseParticipants(h.get("to")?.join(", ")),
+    cc: parseParticipants(h.get("cc")?.join(", ")),
+    subject,
+    dateIso: Number.isFinite(dateMs) ? new Date(dateMs).toISOString() : new Date().toISOString(),
+    ...(msgId ? { messageIdHeader: msgId } : {}),
+    ...(inReplyTo ? { inReplyTo } : {}),
+    references: refsRaw ? refsRaw.split(/\s+/).filter((r) => r.startsWith("<") && r.endsWith(">")) : [],
+    ...(autoSubmitted ? { autoSubmitted } : {}),
+    ...(precedence ? { precedence } : {}),
+    ...(xAutoreply ? { xAutoreply } : {}),
+  };
+}
+
+export function parseRawEmail(raw: string): ParsedEmailMessage {
+  const normalized = raw.replace(/\r\n/g, "\n");
+  const split = normalized.indexOf("\n\n");
+  const headers = parseEmailHeaderBlock(split === -1 ? normalized : normalized.slice(0, split));
+  const out = { plain: [] as string[], html: [] as string[], attachments: [] as EmailAttachmentMetadata[], partsSeen: 0 };
+  walkMimePart(raw, out, 0);
+  const text = (
+    out.plain.length
+      ? out.plain.join("\n\n").trim()
+      : out.html.length ? sanitizeHtmlToPlainText(out.html.join("\n"), EMAIL_BODY_MAX_LENGTH) : ""
+  ).slice(0, EMAIL_BODY_MAX_LENGTH);
+  return { ...headers, text, snippet: text.replace(/\s+/g, " ").trim().slice(0, EMAIL_SNIPPET_MAX_LENGTH), attachments: out.attachments };
+}

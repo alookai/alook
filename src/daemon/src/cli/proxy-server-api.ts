@@ -2,8 +2,17 @@ import { LOCAL_CLONES_PATH, LOCAL_MEMORY_COMMIT_PATH } from "../credentials/loca
 import { communityProxyRoutes } from "../credentials/route-policy.js";
 import { normalizeProxyBaseUrl, resolveProxyEnv } from "./proxy-env.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
+import { LOCAL_MAIL_PROXY_ROUTES } from "@alook/shared/email-trigger-contract";
 import type {
   BotFeedbackInput,
+  EmailMessageDetail,
+  MailAccountsResponse,
+  MailDraftCreateRequest,
+  MailDraftCreateResponse,
+  MailMessagesQuery,
+  MailMessagesResponse,
+  MailSendRequest,
+  MailSendResponse,
   PlatformBotRequest,
   PlatformMachineRequest,
   PlatformServerRequest,
@@ -236,6 +245,33 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     req: Parameters<NonNullable<ServerApi["externalSend"]>>[0],
   ): Promise<Awaited<ReturnType<NonNullable<ServerApi["externalSend"]>>>> {
     return requestJson(communityProxyRoutes.externalSend, "POST", "externalSend", req);
+  }
+
+  function callMailAccounts(): Promise<MailAccountsResponse> {
+    return requestJson<MailAccountsResponse>(LOCAL_MAIL_PROXY_ROUTES.accounts, "GET", "mailAccounts");
+  }
+
+  function callMailList(req: MailMessagesQuery): Promise<MailMessagesResponse> {
+    const params = new URLSearchParams();
+    if (req.account !== undefined) params.set("account", req.account);
+    if (req.query !== undefined) params.set("query", req.query);
+    if (req.unread !== undefined) params.set("unread", req.unread ? "true" : "false");
+    if (req.limit !== undefined) params.set("limit", String(req.limit));
+    if (req.cursor !== undefined) params.set("cursor", req.cursor);
+    const suffix = params.size > 0 ? `?${params.toString()}` : "";
+    return requestJson<MailMessagesResponse>(`${LOCAL_MAIL_PROXY_ROUTES.messages}${suffix}`, "GET", "mailList");
+  }
+
+  function callMailRead(req: { mailRef: string }): Promise<EmailMessageDetail> {
+    return requestJson<EmailMessageDetail>(LOCAL_MAIL_PROXY_ROUTES.message(req.mailRef), "GET", "mailRead");
+  }
+
+  function callMailDraft(req: MailDraftCreateRequest): Promise<MailDraftCreateResponse> {
+    return requestJson<MailDraftCreateResponse>(LOCAL_MAIL_PROXY_ROUTES.drafts, "POST", "mailDraft", req);
+  }
+
+  function callMailSend(req: MailSendRequest): Promise<MailSendResponse> {
+    return requestJson<MailSendResponse>(LOCAL_MAIL_PROXY_ROUTES.send, "POST", "mailSend", req);
   }
 
   function callRead(req: ReadRequest): Promise<Page<Message>> {
@@ -750,6 +786,11 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     ack: callAck,
     send: callSend,
     externalSend: callExternalSend,
+    mailAccounts: callMailAccounts,
+    mailList: callMailList,
+    mailRead: callMailRead,
+    mailDraft: callMailDraft,
+    mailSend: callMailSend,
     pageList: async (req) => {
       const query = new URLSearchParams();
       if (req.limit !== undefined) query.set("limit", String(req.limit));

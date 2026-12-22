@@ -1,4 +1,18 @@
 import { z } from "zod";
+import {
+  BOT_EMAIL_PROVIDERS,
+  EMAIL_BODY_MAX_LENGTH,
+  EMAIL_FOLDER_MAX_LENGTH,
+  EMAIL_MAX_ATTACHMENTS,
+  EmailApproveSendCommandSchema,
+  EmailConnectCommandSchema,
+  EmailOutboundPolicySchema,
+  EmailReadScopeSchema,
+  MailSendApprovalSummarySchema,
+  SafeEmailHeaderStringSchema,
+  StrictEmailAddressSchema,
+  isEmailReplyRef,
+} from "./email-trigger-contract";
 
 export const IM_CONNECTOR_CAPABILITY = "im-connector-v1";
 
@@ -9,6 +23,10 @@ export type BotImProvider = z.infer<typeof BotImProviderSchema>;
 export const BOT_DAEMON_IM_PROVIDERS = ["wechat"] as const;
 export const BotDaemonImProviderSchema = z.enum(BOT_DAEMON_IM_PROVIDERS);
 export type BotDaemonImProvider = z.infer<typeof BotDaemonImProviderSchema>;
+
+export const BOT_DAEMON_TRIGGER_PROVIDERS = ["wechat", "gmail"] as const;
+export const BotDaemonTriggerProviderSchema = z.enum(BOT_DAEMON_TRIGGER_PROVIDERS);
+export type BotDaemonTriggerProvider = z.infer<typeof BotDaemonTriggerProviderSchema>;
 
 export const BOT_IM_ACCESS_POLICIES = ["allowlist", "anyone"] as const;
 export const BotImAccessPolicySchema = z.enum(BOT_IM_ACCESS_POLICIES);
@@ -75,19 +93,25 @@ export const ImConfigSyncCommandSchema = z.strictObject({
   type: z.literal("im:config_sync"),
   botId: z.string().min(1).max(128),
   triggerId: z.string().min(1).max(128),
-  provider: BotDaemonImProviderSchema,
+  provider: BotDaemonTriggerProviderSchema,
   action: z.enum(["upsert", "delete"]),
   enabled: z.boolean().optional(),
   name: z.string().min(1).max(80).optional(),
   accessPolicy: BotImAccessPolicySchema.optional(),
   allowedSenders: z.array(z.string().min(1).max(BOT_IM_SENDER_ID_MAX_LENGTH)).max(BOT_IM_MAX_ALLOWED_SENDERS).optional(),
   instruction: z.string().max(500).optional(),
+  accountEmail: StrictEmailAddressSchema.nullable().optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+  outboundPolicy: EmailOutboundPolicySchema.optional(),
+  readScope: EmailReadScopeSchema.optional(),
 });
 export type ImConfigSyncCommand = z.infer<typeof ImConfigSyncCommandSchema>;
 
 export const ImCommandSchema = z.discriminatedUnion("type", [
   ImQrStartCommandSchema,
   ImConfigSyncCommandSchema,
+  EmailConnectCommandSchema,
+  EmailApproveSendCommandSchema,
 ]);
 export type ImCommand = z.infer<typeof ImCommandSchema>;
 
@@ -109,42 +133,88 @@ export type ImStatusFrame = z.infer<typeof ImStatusFrameSchema>;
 export const ExternalSendRequestSchema = z
   .strictObject({
     externalRef: z.string().trim().min(1).max(BOT_IM_EXTERNAL_REF_MAX_LENGTH),
-    text: z.string().trim().max(BOT_IM_EXTERNAL_SEND_MAX_BYTES).optional().default(""),
+    text: z.string().trim().max(EMAIL_BODY_MAX_LENGTH).optional().default(""),
     attachments: z
       .array(z.string().trim().min(1).max(128))
-      .max(BOT_IM_MAX_ATTACHMENTS)
+      .max(EMAIL_MAX_ATTACHMENTS)
       .optional(),
   })
-  .refine((value) => value.text.length > 0 || (value.attachments?.length ?? 0) > 0, {
-    error: "Either text or at least one attachment is required",
+  .superRefine((value, ctx) => {
+    const attachmentCount = value.attachments?.length ?? 0;
+    if (value.text.length === 0 && attachmentCount === 0) {
+      ctx.addIssue({ code: "custom", message: "Either text or at least one attachment is required" });
+    }
+    if (!isEmailReplyRef(value.externalRef)) {
+      if (value.text.length > BOT_IM_EXTERNAL_SEND_MAX_BYTES) {
+        ctx.addIssue({
+          code: "too_big",
+          origin: "string",
+          maximum: BOT_IM_EXTERNAL_SEND_MAX_BYTES,
+          inclusive: true,
+          path: ["text"],
+          message: `External IM text must be at most ${BOT_IM_EXTERNAL_SEND_MAX_BYTES} characters`,
+        });
+      }
+      if (attachmentCount > BOT_IM_MAX_ATTACHMENTS) {
+        ctx.addIssue({
+          code: "too_big",
+          origin: "array",
+          maximum: BOT_IM_MAX_ATTACHMENTS,
+          inclusive: true,
+          path: ["attachments"],
+          message: `External IM send supports at most ${BOT_IM_MAX_ATTACHMENTS} attachments`,
+        });
+      }
+    }
   });
 export type ExternalSendRequest = z.input<typeof ExternalSendRequestSchema>;
 export type ParsedExternalSendRequest = z.output<typeof ExternalSendRequestSchema>;
 
-export const ExternalSendResponseSchema = z.strictObject({
-  state: z.literal("sent"),
-  externalRef: z.string().min(1),
-  platform: BotImProviderSchema,
-  messageId: z.string().nullable(),
-  attachmentCount: z.number().int().nonnegative().optional(),
-  pii: z.strictObject({
-    triggeredFilters: z.array(z.strictObject({
-      id: z.string().min(1),
-      name: z.string().min(1),
-    })),
-  }).optional(),
+const ExternalSendPlatformSchema = z.enum([...BOT_IM_PROVIDERS, ...BOT_EMAIL_PROVIDERS]);
+const ExternalSendPiiSchema = z.strictObject({
+  triggeredFilters: z.array(z.strictObject({
+    id: z.string().min(1),
+    name: z.string().min(1),
+  })),
 });
+
+export const ExternalSendResponseSchema = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("sent"),
+    externalRef: z.string().min(1),
+    platform: ExternalSendPlatformSchema,
+    messageId: z.string().nullable(),
+    attachmentCount: z.number().int().nonnegative().optional(),
+    pii: ExternalSendPiiSchema.optional(),
+  }),
+  z.strictObject({
+    state: z.literal("approval_pending"),
+    externalRef: z.string().min(1),
+    platform: z.enum(BOT_EMAIL_PROVIDERS),
+    approvalId: z.string().min(1).max(128),
+    approvalRef: z.string().min(1).max(256).optional(),
+    expiresAt: z.iso.datetime(),
+    digest: z.string().regex(/^[0-9a-f]{64}$/),
+    summary: MailSendApprovalSummarySchema,
+    triggerId: z.string().min(1).max(128),
+    pii: ExternalSendPiiSchema.optional(),
+  }),
+]);
 export type ExternalSendResponse = z.infer<typeof ExternalSendResponseSchema>;
 
 export const DaemonImTriggerConfigSchema = z.strictObject({
   triggerId: z.string().min(1).max(128),
   botId: z.string().min(1).max(128),
-  provider: BotDaemonImProviderSchema,
+  provider: BotDaemonTriggerProviderSchema,
   name: z.string().min(1).max(80),
   enabled: z.boolean(),
   accessPolicy: BotImAccessPolicySchema,
   allowedSenders: z.array(z.string().min(1).max(BOT_IM_SENDER_ID_MAX_LENGTH)).max(BOT_IM_MAX_ALLOWED_SENDERS),
   instruction: z.string().max(500),
+  accountEmail: StrictEmailAddressSchema.nullable().optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+  outboundPolicy: EmailOutboundPolicySchema.optional(),
+  readScope: EmailReadScopeSchema.optional(),
 });
 export type DaemonImTriggerConfig = z.infer<typeof DaemonImTriggerConfigSchema>;
 

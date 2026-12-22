@@ -2713,6 +2713,120 @@ describe("message send --external-ref", () => {
     expect(externalSend).toHaveBeenLastCalledWith({ externalRef: "ext_wx_att", text: "", attachments: ["att_1", "att_2"] });
   });
 
+  it("handles email --external-ref (ext_gm_*) sent and approval_pending states without misreporting", async () => {
+    const externalSend = vi.fn<NonNullable<ServerApi["externalSend"]>>()
+      .mockResolvedValueOnce({
+        state: "approval_pending",
+        approvalId: "appr_1",
+        approvalRef: "/.dm/gus#1813#55",
+        expiresAt: "2026-12-22T02:00:00.000Z",
+        digest: "b".repeat(64),
+        summary: {
+          to: ["alice@example.com"],
+          cc: [],
+          bcc: [],
+          subject: "Re: Status",
+          attachmentCount: 0,
+          attachments: [],
+          snippet: "Reply awaiting approval",
+          bodyTruncated: false,
+          bodyCharLength: 23,
+        },
+        triggerId: "trg_gm_1",
+        pii: { triggeredFilters: [{ id: "f1", name: "ssn" }] },
+      })
+      .mockResolvedValueOnce({
+        state: "sent",
+        messageId: "<m_9@mail.gmail.com>",
+        threadId: "thr_9",
+        accountEmail: "gus@gmail.com",
+        triggerId: "trg_gm_1",
+      });
+
+    const pending = await runStdinWithCode(
+      ["message", "send", "--external-ref", "ext_gm_abc", "--stdin"],
+      "Reply awaiting approval",
+      { externalSend },
+    );
+    expect(pending.code).toBe(0);
+    expect(pending.env.success).toEqual({
+      state: "approval_pending",
+      externalRef: "ext_gm_abc",
+      platform: "gmail",
+      approvalId: "appr_1",
+      approvalRef: "/.dm/gus#1813#55",
+      expiresAt: "2026-12-22T02:00:00.000Z",
+      digest: "b".repeat(64),
+      summary: {
+        to: ["alice@example.com"],
+        cc: [],
+        bcc: [],
+        subject: "Re: Status",
+        attachmentCount: 0,
+        attachments: [],
+        snippet: "Reply awaiting approval",
+        bodyTruncated: false,
+        bodyCharLength: 23,
+      },
+      triggerId: "trg_gm_1",
+      pii: { triggeredFilters: [{ id: "f1", name: "ssn" }] },
+    });
+    expect(pending.env.success?.sent).toBeUndefined();
+
+    const sent = await runStdinWithCode(
+      ["message", "send", "--external-ref", "ext_gm_abc", "--stdin"],
+      "Auto-sent email reply",
+      { externalSend },
+    );
+    expect(sent.code).toBe(0);
+    expect(sent.env.success).toEqual({
+      state: "sent",
+      sent: "ext_gm_abc",
+      platform: "gmail",
+      messageId: "<m_9@mail.gmail.com>",
+      threadId: "thr_9",
+      accountEmail: "gus@gmail.com",
+      triggerId: "trg_gm_1",
+    });
+
+    const { out: helpText } = await runHelp(["message", "send", "-h"]);
+    const flatHelp = helpText.replace(/\s+/g, " ");
+    expect(flatHelp).toContain("64 KiB");
+    expect(flatHelp).toContain("approval_pending");
+    expect(flatHelp).toContain("18 MiB");
+    expect(flatHelp).toContain("replies to sender only");
+    expect(flatHelp).toContain("no automatic wakeup/reply");
+    expect(flatHelp).not.toContain("draft_created");
+    expect(flatHelp).not.toContain("ext_ol_");
+
+    const { out: dlHelp } = await runHelp(["message", "attachment", "download", "-h"]);
+    expect(dlHelp.replace(/\s+/g, " ")).toContain("not inbound email attachments from `mail read`");
+
+    // Email --external-ref allows up to 10 attachments, rejecting 11
+    const elevenAtts = Array.from({ length: 11 }, (_, i) => ["-a", `att_${i}`]).flat();
+    const attErr = await runStdin(
+      ["message", "send", "--external-ref", "ext_gm_abc", ...elevenAtts, "--stdin"],
+      "Too many files",
+      { externalSend },
+    );
+    expect(attErr.error).toContain("at most 10");
+
+    // message send -h documents email refs and mail draft/send distinction
+    const { out } = await runHelp(["message", "send", "-h"]);
+    expect(out).toContain("ext_gm_*");
+    expect(out).toContain("approval_pending");
+    expect(out).toContain("alook mail draft");
+
+    // mail subcommand is registered on root main() with self-consistent help
+    const mailHelp = await runHelp(["mail", "-h"]);
+    expect(mailHelp.out).toContain("accounts");
+    expect(mailHelp.out).toContain("list");
+    expect(mailHelp.out).toContain("read");
+    expect(mailHelp.out).toContain("draft");
+    expect(mailHelp.out).toContain("send");
+    expect(mailHelp.out).toContain("message send --external-ref");
+  });
+
   it("supports --ack <id> on inbox pull (single-request ackPulled:true with zero separate ack call) and message send", async () => {
     const inboxPull = vi.fn(async () => ({
       messages: [],

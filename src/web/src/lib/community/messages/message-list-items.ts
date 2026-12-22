@@ -215,7 +215,7 @@ function isFoldableBotErrorMessage(
   if (unfoldableMessageIds?.has(message.id)) return false
   if (message.replyTo || message.thread) return false
   if (message.reactions?.length || message.attachments?.length || message.embeds?.length || message.pages?.length) return false
-  if (message.decisionCard || message.approval || message.botCreation || message.serverSetup || message.botTrigger) return false
+  if (message.decisionCard || message.approval || message.botCreation || message.serverSetup || message.botTrigger || message.emailSendApproval) return false
   return true
 }
 

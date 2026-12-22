@@ -192,14 +192,15 @@ describe("platform server setup transport", () => {
 });
 
 describe("platform trigger CLI transport and zero-secret guard", () => {
-  it("lists all 20 providers locally with zero network calls and rejects unknown provider names", async () => {
+  it("lists all 21 providers locally with zero network calls and rejects unknown provider names", async () => {
     const fetchImpl = vi.fn();
     const all = await run(["platform", "trigger", "--providers"], fetchImpl);
     expect(fetchImpl).not.toHaveBeenCalled();
     const providers = all.output.mock.calls[0][0].success.providers as Array<{ id: string }>;
-    expect(providers.length).toBe(20);
+    expect(providers.length).toBe(21);
     expect(providers.some((p) => p.id === "telegram")).toBe(true);
     expect(providers.some((p) => p.id === "lark")).toBe(true);
+    expect(providers.some((p) => p.id === "gmail")).toBe(true);
     expect(providers.some((p) => p.id === "github")).toBe(true);
 
     const one = await run(["platform", "trigger", "--providers", "feishu"], fetchImpl);

@@ -1,8 +1,21 @@
-import { BOT_WEBHOOK_DELIVERY_LIST_DEFAULT, BotImAllowSenderRequestSchema, BotWebhookCreateSchema, BotWebhookUpdateSchema, buildBotWebhookEventPrompt, computeBotTriggerConnectionStatus } from "@alook/shared"
+import {
+  BOT_WEBHOOK_DELIVERY_LIST_DEFAULT,
+  BotImAllowSenderRequestSchema,
+  BotWebhookCreateSchema,
+  BotWebhookUpdateSchema,
+  EMAIL_APPROVE_SEND_COMMAND_TYPE,
+  EMAIL_CONNECT_COMMAND_TYPE,
+  EmailConnectRequestSchema,
+  EmailSendApprovalDecideRequestSchema,
+  buildBotWebhookEventPrompt,
+  computeBotTriggerConnectionStatus,
+} from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
+  approveEmailSendOnMachine,
+  connectEmailOnMachine,
   fetchImQrStatusFromMachine,
   startImQrLoginOnMachine,
 } from "../../services/bot-im-control"
@@ -24,7 +37,14 @@ import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
 import { parseValidatedJsonBody, resolveOwnedBotPrimary } from "../route-helpers"
 
+const enforceNoStore = async (c: { header: (k: string, v: string) => void; res: Response }, next: () => Promise<void>) => {
+  await next()
+  c.res.headers.set("Cache-Control", "no-store")
+}
+
 export const botsWebhookRoutes = new Hono<AppEnv>()
+  .use("/:id/triggers/:triggerId/email/connect", enforceNoStore)
+  .use("/:id/email-approvals/:approvalId/decide", enforceNoStore)
   .get("/:id/webhooks", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
@@ -343,6 +363,125 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
         error: cached?.error ?? trigger.config.daemonLastError ?? null,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
+    )
+  })
+  .post("/:id/triggers/:triggerId/email/connect", requireHumanAuth(), async (c) => {
+    const noStore = (body: unknown, status: number) =>
+      Response.json(body, { status, headers: { "Cache-Control": "no-store" } })
+    const withNoStore = (res: Response) => {
+      const headers = new Headers(res.headers)
+      headers.set("Cache-Control", "no-store")
+      return new Response(res.body, { status: res.status, headers })
+    }
+    const [ctx, err] = await resolveOwnedBotPrimary(c)
+    if (err) return withNoStore(err)
+    const [data, bodyErr] = await parseValidatedJsonBody(c.req.raw, EmailConnectRequestSchema)
+    if (bodyErr) return withNoStore(bodyErr)
+
+    const { bot, botId, userId, db } = ctx
+    const trigger = await queries.communityBotWebhook.getBotWebhookById(db, userId, botId, c.req.param("triggerId"))
+    if (!trigger) return noStore({ error: "trigger not found" }, 404)
+    if (trigger.category !== "email" || trigger.provider !== "gmail") {
+      return noStore({ ok: false, code: "invalid_request", error: "App Password connect is only supported for Gmail triggers." }, 400)
+    }
+    const machine = bot.machineId
+      ? await queries.communityMachine.getMachineByIdForUser(db, userId, bot.machineId)
+      : null
+    if (!bot.machineId || !machine || machine.status !== "online") {
+      return noStore({ ok: false, code: "machine_offline", error: "This computer is offline." }, 409)
+    }
+
+    const connected = await connectEmailOnMachine(c.env, bot.machineId, {
+      type: EMAIL_CONNECT_COMMAND_TYPE,
+      requestId: `emcn_${generateApiId(12)}`,
+      botId,
+      triggerId: trigger.id,
+      provider: "gmail",
+      accountEmail: data.accountEmail,
+      appPassword: data.appPassword,
+    })
+    if (!connected.ok) {
+      const status = connected.code === "timeout" ? 504 : connected.code === "unavailable" ? 503 : 409
+      const error =
+        connected.code === "unsupported"
+          ? "Update Alook on this computer to connect Gmail."
+          : connected.code === "timeout"
+            ? "Timed out waiting for this computer to verify Gmail credentials."
+            : "This computer is offline."
+      return noStore({ ok: false, code: connected.code === "unavailable" ? "connection_failed" : connected.code, error }, status)
+    }
+    if (!connected.frame.ok) {
+      const invalid = connected.frame.code === "invalid_credentials"
+      return noStore(
+        {
+          ok: false,
+          code: connected.frame.code,
+          error: invalid ? "Gmail rejected the email address or App Password." : "Couldn't connect to Gmail from this computer.",
+        },
+        invalid ? 401 : 502,
+      )
+    }
+    return noStore({ ok: true, accountEmail: connected.frame.accountEmail, status: "connected" }, 200)
+  })
+  .post("/:id/email-approvals/:approvalId/decide", requireCommunityActor(), async (c) => {
+    const noStore = (body: unknown, status: number) =>
+      Response.json(body, { status, headers: { "Cache-Control": "no-store" } })
+    const actor = c.get("actor")!
+    if (actor.kind !== "human" || actor.isBot) {
+      return noStore({ ok: false, code: "forbidden", error: "Only the human owner can decide email approvals." }, 403)
+    }
+    const [body, bodyErr] = await parseValidatedJsonBody(c.req.raw, EmailSendApprovalDecideRequestSchema)
+    if (bodyErr) {
+      const headers = new Headers(bodyErr.headers)
+      headers.set("Cache-Control", "no-store")
+      return new Response(bodyErr.body, { status: bodyErr.status, headers })
+    }
+    const botId = c.req.param("id")
+    const approvalId = c.req.param("approvalId")
+    const db = getPrimaryDb(c.env.DB)
+    const bot = await queries.communityBot.getBotOwnedBy(db, botId, actor.userId)
+    if (!bot) return noStore({ error: "bot not found" }, 404)
+    const machine = bot.machineId
+      ? await queries.communityMachine.getMachineByIdForUser(db, actor.userId, bot.machineId)
+      : null
+    if (!bot.machineId || !machine || machine.status !== "online") {
+      return noStore({ ok: false, code: "machine_offline", error: "This computer is offline." }, 409)
+    }
+
+    const result = await approveEmailSendOnMachine(c.env, bot.machineId, {
+      type: EMAIL_APPROVE_SEND_COMMAND_TYPE,
+      requestId: `emap_${generateApiId(12)}`,
+      botId,
+      approvalId,
+      decision: body.decision,
+      digest: body.digest,
+    })
+    if (!result.ok) {
+      const status = result.code === "timeout" ? 504 : result.code === "unavailable" ? 503 : 409
+      return noStore({ ok: false, code: result.code, error: "Could not complete email approval on this computer." }, status)
+    }
+    if (!result.frame.ok) {
+      if (body.messageId && result.frame.code === "expired") {
+        await queries.communityBotWebhook
+          .updateEmailSendApprovalDmCardStatus(db, actor.userId, botId, body.messageId, approvalId, body.digest, "expired")
+          .catch(() => {})
+      }
+      const statusMap: Record<string, number> = { not_found: 404, expired: 410, already_consumed: 409, digest_mismatch: 409, pii_blocked: 422, invalid_request: 400 }
+      return noStore({ ok: false, code: result.frame.code, error: result.frame.error }, statusMap[result.frame.code] ?? 502)
+    }
+    if (body.messageId) {
+      await queries.communityBotWebhook
+        .updateEmailSendApprovalDmCardStatus(db, actor.userId, botId, body.messageId, approvalId, body.digest, result.frame.status, result.frame.messageId ?? null)
+        .catch(() => {})
+    }
+    return noStore(
+      {
+        ok: true,
+        status: result.frame.status,
+        ...(result.frame.messageId ? { messageId: result.frame.messageId } : {}),
+        ...(result.frame.threadId ? { threadId: result.frame.threadId } : {}),
+      },
+      200,
     )
   })
   .post("/:id/webhooks/:webhookId/test", requireHumanAuth(), async (c) => {

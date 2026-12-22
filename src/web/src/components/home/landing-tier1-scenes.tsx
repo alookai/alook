@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, type ReactNode } from "react"
-import type { BotTriggerRequestPayload } from "@alook/shared"
+import type { V26BotTriggerRequestPayload } from "@alook/shared"
 import { BarChart3, Bot, Monitor } from "@/components/icons/lucide"
 import { AgentAvatar } from "@/components/avatar"
 import { BotActiveSummary } from "@/components/community/bots/bot-active-summary"
@@ -125,7 +125,7 @@ function buildLandingScheduleFixtures(): { anchorDate: Date; occurrences: Schedu
   }
 }
 
-function makeTriggerRequestPayload(isWebhook: boolean, approved: boolean): BotTriggerRequestPayload {
+function makeTriggerRequestPayload(isWebhook: boolean, approved: boolean): V26BotTriggerRequestPayload {
   const provider = isWebhook ? "github" : "telegram"
   const category = isWebhook ? "webhook" : "im"
   const targetName = isWebhook ? "alook CI" : "Telegram"
@@ -151,7 +151,7 @@ function makeTriggerRequestPayload(isWebhook: boolean, approved: boolean): BotTr
 }
 
 function buildAgentSetupDmMessages(kind: "automation" | "schedules" | "chat-apps", approved: boolean): RenderMsg[] {
-  const msg = (id: string, author: "gus" | "alli", content: string, seq: number, botTrigger?: BotTriggerRequestPayload): RenderMsg => ({
+  const msg = (id: string, author: "gus" | "alli", content: string, seq: number, botTrigger?: V26BotTriggerRequestPayload): RenderMsg => ({
     id,
     type: "chat",
     authorId: author,

@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractBotMemoryUpdateFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, messagePreview, stripPiiRedactionEmbeds, type CommunityMessageResource } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractBotMemoryUpdateFromEmbeds, extractBotTriggerRequestEmbed, extractDecisionCardFromEmbeds, extractEmailSendApprovalEmbed, extractForwardedMessageFromEmbeds, messagePreview, stripPiiRedactionEmbeds, type CommunityMessageResource } from "@alook/shared"
 import { WorkTurnEmbedSchema, type WorkTurnEmbed } from "@alook/shared/community-work-turn-embed"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -40,7 +40,7 @@ function extractWorkTurnFromEmbeds(embeds: readonly unknown[]): { workTurn?: Wor
   return { workTurn, otherEmbeds }
 }
 
-type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "botError" | "botMemoryUpdate" | "forwarded" | "workTurn">
+type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "botTrigger" | "emailSendApproval" | "decisionCard" | "botError" | "botMemoryUpdate" | "forwarded" | "workTurn">
 const NO_REPLY_TARGET: object = {}
 const richContentCache = new WeakMap<CommunityMessageResource, RichContentProjection>()
 const presentedMessageCache = new WeakMap<CommunityMessageResource, WeakMap<object, Msg>>()
@@ -55,6 +55,8 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
   const extractedBotMemory = extractBotMemoryUpdateFromEmbeds(extractedBotError.otherEmbeds)
   const extractedForward = extractForwardedMessageFromEmbeds(extractedBotMemory.otherEmbeds)
   const extractedWorkTurn = extractWorkTurnFromEmbeds(extractedForward.otherEmbeds)
+  const extractedBotTrigger = extractBotTriggerRequestEmbed(embeds)
+  const extractedEmailApproval = extractEmailSendApprovalEmbed(embeds)
   const remainingEmbeds = stripPiiRedactionEmbeds(extractedWorkTurn.otherEmbeds) ?? []
   const genericEmbeds = remainingEmbeds.flatMap((entry) => {
     const embed = projectEmbed(entry)
@@ -66,6 +68,8 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
       ? { embeds: genericEmbeds }
       : {}),
     ...(extractedPages.pages.length > 0 ? { pages: extractedPages.pages } : {}),
+    ...(extractedBotTrigger ? { botTrigger: extractedBotTrigger } : {}),
+    ...(extractedEmailApproval ? { emailSendApproval: extractedEmailApproval } : {}),
     ...(extracted.card ? { decisionCard: extracted.card } : {}),
     ...(extractedBotError.card ? { botError: extractedBotError.card } : {}),
     ...(extractedBotMemory.card ? { botMemoryUpdate: extractedBotMemory.card } : {}),

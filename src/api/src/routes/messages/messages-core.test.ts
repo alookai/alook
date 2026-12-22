@@ -429,4 +429,76 @@ describe("community/messages core, channel messages, batch, and forward routes",
       error: { message: "page not found or not attachable to this target" },
     })
   })
+
+  it("blocks forwarding sensitive email_send_approval and bot_trigger_request cards (P2-2)", async () => {
+    const targetSurface = {
+      ...makeChannelSurfaceContext(),
+      channel: { ...makeChannelSurfaceContext().channel, id: "ch_2", name: "target" },
+    }
+    q.communityChannel.isChannelPrivate.mockResolvedValue(false)
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
+    q.communityMessage.getMessageByAuthorAndNonce.mockResolvedValue(null)
+    for (const badMsg of [
+      {
+        id: "m_email_ap",
+        channelId: "ch_1",
+        authorId: "bot_1",
+        authorName: "Bot",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        type: "default",
+        seq: 1,
+        content: "Approval needed",
+        embeds: [{
+          kind: "email_send_approval",
+          approvalId: "emap_1",
+          triggerId: "tr_1",
+          botId: "bot_1",
+          accountEmail: "owner@example.test",
+          digest: "a".repeat(64),
+          status: "pending",
+          expiresAt: "2026-12-22T06:00:00.000Z",
+          summary: {
+            to: ["boss@example.test"],
+            cc: [],
+            bcc: [],
+            subject: "Secret",
+            attachmentCount: 0,
+            attachments: [],
+            snippet: "Hi",
+            bodyTruncated: false,
+            bodyCharLength: 2,
+          },
+        }],
+        createdAt: "2026-12-22T05:00:00.000Z",
+      },
+      {
+        id: "m_trig_req",
+        channelId: "ch_1",
+        authorId: "bot_1",
+        authorName: "Bot",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        type: "bot_trigger_request",
+        seq: 2,
+        content: "Trigger request",
+        embeds: null,
+        createdAt: "2026-12-22T05:00:00.000Z",
+      },
+    ]) {
+      q.communityChannel.getMessageSurfaceAccessContext
+        .mockResolvedValueOnce(makeChannelSurfaceContext())
+        .mockResolvedValueOnce(targetSurface)
+      q.communityMessage.getMessagesByIdsInScope.mockResolvedValueOnce([badMsg])
+      const res = await req.human("POST", "/api/community/messages/forward", {
+        body: {
+          sourceChannelId: "ch_1",
+          targetChannelId: "ch_2",
+          messageIds: [badMsg.id],
+          nonce: `nonce_${badMsg.id}`,
+        },
+      })
+      expect(res.status).toBe(400)
+    }
+  })
 })

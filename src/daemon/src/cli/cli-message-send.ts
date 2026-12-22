@@ -1,5 +1,11 @@
 import type { Command } from "commander";
 import { randomUUID } from "node:crypto";
+import {
+  EMAIL_BODY_MAX_LENGTH,
+  EMAIL_MAX_ATTACHMENTS,
+  isEmailReplyRef,
+  parseEmailReplyRefPlatform,
+} from "@alook/shared/email-trigger-contract";
 import type { ServerApi } from "../server/contract.js";
 import {
   LOCAL_CLONES_MAX_TEXT_BYTES,
@@ -109,33 +115,63 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
     if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
     if (ack !== undefined) throw new CliError("message send: cannot combine --external-ref with --ack");
-    if (attachmentIds.length > 4) {
-      throw new CliError("message send --external-ref: at most 4 --attachment flags are allowed per send");
+    const isEmailRef = isEmailReplyRef(externalRef);
+    const maxAttachments = isEmailRef ? EMAIL_MAX_ATTACHMENTS : 4;
+    const maxBodyBytes = isEmailRef ? EMAIL_BODY_MAX_LENGTH : 4096;
+    if (attachmentIds.length > maxAttachments) {
+      throw new CliError(`message send --external-ref: at most ${maxAttachments} --attachment flags are allowed per send`);
     }
     if (!api.externalSend) throw new CliError("message send: --external-ref is unavailable in this environment");
     const literalText = await readLiteralInput({
       command: "message send --external-ref",
       stdinSelected: opts.stdin === true,
       stdin,
-      maxBytes: 4096,
+      maxBytes: maxBodyBytes,
     });
     const text = stripMalformedAlookHeredocTail(literalText ?? "").trim();
     if (!text && attachmentIds.length === 0) {
       throw new CliError("message send --external-ref: --stdin must contain text unless --attachment <id> is present");
     }
-    const res = await withTransientMutationRetry(() =>
-      api.externalSend!({
-        externalRef,
-        text,
-        ...(attachmentIds.length > 0 ? { attachments: attachmentIds } : {}),
-      }),
-    );
+    const sendPayload = {
+      externalRef,
+      text,
+      ...(attachmentIds.length > 0 ? { attachments: attachmentIds } : {}),
+    };
+    const res = isEmailRef
+      ? await api.externalSend!(sendPayload)
+      : await withTransientMutationRetry(() => api.externalSend!(sendPayload));
+    const resolvedRef = ("externalRef" in res && res.externalRef) ? res.externalRef : externalRef;
+    const resolvedPlatform =
+      ("platform" in res && res.platform)
+        ? res.platform
+        : parseEmailReplyRefPlatform(externalRef) ?? undefined;
+    const pii = res.pii?.triggeredFilters.length ? { pii: res.pii } : {};
+
+    if (res.state === "approval_pending") {
+      return {
+        state: "approval_pending",
+        externalRef: resolvedRef,
+        ...(resolvedPlatform ? { platform: resolvedPlatform } : {}),
+        approvalId: res.approvalId,
+        ...(res.approvalRef ? { approvalRef: res.approvalRef } : {}),
+        expiresAt: res.expiresAt,
+        digest: res.digest,
+        summary: res.summary,
+        triggerId: res.triggerId,
+        ...pii,
+      };
+    }
+
     return {
-      sent: res.externalRef,
-      platform: res.platform,
-      ...(res.messageId ? { messageId: res.messageId } : {}),
-      ...(res.attachmentCount !== undefined ? { attachmentCount: res.attachmentCount } : {}),
-      ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}),
+      ...(isEmailRef ? { state: "sent" as const } : {}),
+      sent: resolvedRef,
+      ...(resolvedPlatform ? { platform: resolvedPlatform } : {}),
+      ...("messageId" in res && res.messageId ? { messageId: res.messageId } : {}),
+      ...("threadId" in res && res.threadId ? { threadId: res.threadId } : {}),
+      ...("accountEmail" in res && res.accountEmail ? { accountEmail: res.accountEmail } : {}),
+      ...("triggerId" in res && res.triggerId ? { triggerId: res.triggerId } : {}),
+      ...("attachmentCount" in res && res.attachmentCount !== undefined ? { attachmentCount: res.attachmentCount } : {}),
+      ...pii,
     };
   }
 
@@ -269,14 +305,14 @@ export function registerMessageSendCommand(message: Command, program: Command, s
   silentCommand(
     message,
     "send",
-    "send plain text (max 1 KiB via --stdin; up to 256 KiB in /.local/*), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM reply (--external-ref, max 4 KiB / 4 attachments); pass --ack <id> to align in one step",
+    "send plain text (max 1 KiB Alook / 4 KiB IM / 64 KiB email / 256 KiB /.local/* via --stdin), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM/email reply (--external-ref); pass --ack <id> to align in one step",
   )
     .option("--target <ref>", "destination conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
     .option(
       "--external-ref <ref>",
-      "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; max 4 KiB UTF-8 and 4 attachments; read inbound attachments via message attachment download or local path for WeChat)",
+      "external IM (`ext_tg_*`, `ext_fs_*`, `ext_lk_*`, `ext_sl_*`, `ext_wx_*`, max 4 KiB / 4 attachments) or email reply ref (`ext_gm_*`, max 64 KiB UTF-8 / 10 attachments / 18 MiB cumulative raw bytes; replies to sender only; use `alook mail send` for Cc/Bcc/custom To or Subject; mutually exclusive with --target). Email replies return `state: \"sent\" | \"approval_pending\"` — if `approval_pending`, a confirmation card was sent to owner DM: do NOT retry, tell the owner to approve in DM (no automatic wakeup/reply is sent back to the bot after owner decision). Local PII filters check subject, body, recipients, and attachments and block on match/error (`alook pii list`). Use `alook mail draft` for safe drafts",
     )
-    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, 8 KiB JSON with --ask, or up to 256 KiB in /.local/*)")
+    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB Alook, 4 KiB IM, 64 KiB email, 8 KiB JSON with --ask, or 256 KiB in /.local/*)")
     .option(
       "--page <id>",
       "attach or forward an uploaded Alook Page or Markdown Doc by id across channels without re-uploading",

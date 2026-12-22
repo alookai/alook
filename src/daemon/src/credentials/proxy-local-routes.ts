@@ -1,7 +1,9 @@
+import { isEmailReplyRef } from "@alook/shared";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
+import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import { handleLocalMemoryCommit, type LocalCommitResult } from "../memory/proxy.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import {
@@ -28,6 +30,12 @@ import {
   type ComputerProxyController,
 } from "./proxy-local-computer.js";
 import {
+  handleLocalMailExternalSend,
+  handleLocalMailRoute,
+  type EmailOutboundRateLimiter,
+  type SendOwnerApprovalCardFn,
+} from "./proxy-local-mail.js";
+import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   type LocalityPredicateContext,
   type MatchedProxyRoute,
@@ -53,6 +61,18 @@ export interface LocalOnlyRouteContext {
   selfMachineId?: string;
   remoteTunnel?: RemoteTunnelClient;
   computerController: ComputerProxyController;
+  imConnectorManager?: ImConnectorManager;
+  emailRateLimiter: EmailOutboundRateLimiter;
+  resolveOwnerHandle?: (agentId: string) => string | undefined;
+  piiAlertCooldowns?: Map<string, number>;
+  piiErrorAlertCooldownMs?: number;
+  sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
+  emitProxyRequestObservation?: (
+    agentId: string,
+    method: string,
+    pathname: string,
+    matched: MatchedProxyRoute | null,
+  ) => void;
 }
 
 export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<void> {
@@ -72,6 +92,13 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     selfMachineId,
     remoteTunnel,
     computerController,
+    imConnectorManager,
+    emailRateLimiter,
+    resolveOwnerHandle,
+    piiAlertCooldowns,
+    piiErrorAlertCooldownMs,
+    sendOwnerApprovalCard,
+    emitProxyRequestObservation,
   } = ctx;
   if (matched.queryMismatchStatus) {
     writeJson(
@@ -136,6 +163,9 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
+  if (!localVerdict.reg.clone && !localVerdict.reg.workThread && matched.auditOperation) {
+    emitProxyRequestObservation?.(localVerdict.reg.agentId, method, requestUrl.pathname, matched);
+  }
   switch (matched.spec.locality.handler) {
     case "memoryCommit":
       await handleLocalMemoryCommit(req, res, localVerdict.reg, memoryCommit, memoryCommitResetError);
@@ -176,6 +206,25 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     case "computerLocal":
       await handleLocalComputerRoute(req, res, localVerdict.reg, computerController);
       return;
+    case "mailLocal":
+      await handleLocalMailRoute({
+        req,
+        res,
+        method,
+        requestUrl,
+        matched,
+        reg: localVerdict.reg,
+        broker,
+        imConnectorManager,
+        piiProxy,
+        selfUploads,
+        rateLimiter: emailRateLimiter,
+        resolveOwnerHandle,
+        piiAlertCooldowns,
+        piiErrorAlertCooldownMs,
+        sendOwnerApprovalCard,
+      });
+      return;
     default:
       writeJson(res, 404, { error: "unknown local route", code: "not_found" });
       req.resume();
@@ -211,6 +260,12 @@ export interface LocalFirstRouteContext {
   selfUploads: DaemonLocalServices["selfUploads"] | undefined;
   piiProxy?: PiiProxy;
   localExternalSend: LocalExternalSendHandler | undefined;
+  imConnectorManager?: ImConnectorManager;
+  emailRateLimiter: EmailOutboundRateLimiter;
+  resolveOwnerHandle?: (agentId: string) => string | undefined;
+  piiAlertCooldowns?: Map<string, number>;
+  piiErrorAlertCooldownMs?: number;
+  sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
   piiTriggeredFilters: { id: string; name: string }[];
   emitProxyRequestObservation: (
@@ -240,6 +295,12 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
     selfUploads,
     piiProxy,
     localExternalSend,
+    imConnectorManager,
+    emailRateLimiter,
+    resolveOwnerHandle,
+    piiAlertCooldowns,
+    piiErrorAlertCooldownMs,
+    sendOwnerApprovalCard,
     extFiltered,
     piiTriggeredFilters,
     emitProxyRequestObservation,
@@ -263,6 +324,46 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
     case "localExternalSend": {
       if (!extFiltered) {
         writeJson(res, 400, { error: "invalid external send request" });
+        return true;
+      }
+      if (isEmailReplyRef(extFiltered.externalRef)) {
+        const mailResult = await handleLocalMailExternalSend(
+          {
+            reg,
+            broker,
+            imConnectorManager,
+            piiProxy,
+            selfUploads,
+            rateLimiter: emailRateLimiter,
+            resolveOwnerHandle,
+            piiAlertCooldowns,
+            piiErrorAlertCooldownMs,
+            sendOwnerApprovalCard,
+          },
+          {
+            externalRef: extFiltered.externalRef,
+            text: extFiltered.text,
+            ...(extFiltered.attachments.length > 0 ? { attachmentIds: extFiltered.attachments } : {}),
+          },
+        );
+        if (!mailResult.ok) {
+          if (mailResult.piiError) {
+            writePiiError(res, mailResult.piiError);
+            return true;
+          }
+          writeJson(res, mailResult.status, {
+            error: mailResult.error,
+            code: mailResult.code,
+            ...(mailResult.retryAfterMs !== undefined
+              ? { retryAfterMs: mailResult.retryAfterMs }
+              : {}),
+          });
+          return true;
+        }
+        writeJson(res, 200, {
+          ...mailResult.response,
+          ...(piiTriggeredFilters.length > 0 ? { pii: { triggeredFilters: piiTriggeredFilters } } : {}),
+        });
         return true;
       }
       if (!localExternalSend) {

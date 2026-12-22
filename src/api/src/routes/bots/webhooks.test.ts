@@ -43,6 +43,7 @@ const q = vi.hoisted(() => ({
     deleteBotWebhook: vi.fn(),
     getLatestDeliveryForWebhook: vi.fn(),
     allowBotImTriggerSender: vi.fn(),
+    updateBotImDaemonStatus: vi.fn(),
     listBotWebhookDeliveries: vi.fn(),
     createBotWebhookDelivery: vi.fn(),
   },
@@ -361,7 +362,7 @@ describe("community bots webhook and IM trigger routes", () => {
     })
     expect(whAllowSenderRes.status).toBe(400)
     await expect(whAllowSenderRes.json()).resolves.toMatchObject({
-      error: { code: "invalid_input", message: "Allow-sender is only supported on IM triggers" },
+      error: { code: "invalid_input", message: "Allow-sender is only supported on IM and email triggers" },
     })
 
     // 4. POST /:id/webhooks/:webhookId/test bypasses payloadFilter and coalesce
@@ -422,6 +423,213 @@ describe("community bots webhook and IM trigger routes", () => {
     expect(q.communityBotWebhook.updateBotWebhook).toHaveBeenCalledWith(
       expect.anything(), "owner-1", "bot-1", "wh_fs_1",
       expect.objectContaining({ hasConfig: true, config: expect.objectContaining({ feishuVerifiedAtMs: null }) }),
+    )
+  })
+
+  it("handles ephemeral Gmail App Password connect (online -> 200 connected, offline -> 409, zero cloud password persistence)", async () => {
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "owner-1" }))
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
+      id: "bot-1",
+      ownerId: "owner-1",
+      machineId: "mach-1",
+    })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeWebhookRow({
+        id: "wh_gm_1",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+      }),
+    )
+    q.communityBotWebhook.updateBotImDaemonStatus.mockResolvedValue({})
+
+    // Invalid request body & 404 still include Cache-Control: no-store (P0-4)
+    const badRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_1/email/connect", {
+      body: { accountEmail: "bad", appPassword: "short" },
+    })
+    expect(badRes.status).toBe(400)
+    expect(badRes.headers.get("cache-control")).toContain("no-store")
+
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(null)
+    const missingRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_missing/email/connect", {
+      body: { accountEmail: "Owner@Example.TEST", appPassword: "ABCD efgh IJKL mnop" },
+    })
+    expect(missingRes.status).toBe(404)
+    expect(missingRes.headers.get("cache-control")).toContain("no-store")
+
+    // Offline machine -> 409 machine_offline immediately with no-store
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({
+      id: "mach-1",
+      status: "offline",
+      displayName: "Mac",
+      hostname: "mac.local",
+    })
+    const offlineRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_1/email/connect", {
+      body: { accountEmail: "Owner@Example.TEST", appPassword: "ABCD efgh IJKL mnop" },
+    })
+    expect(offlineRes.status).toBe(409)
+    expect(offlineRes.headers.get("cache-control")).toContain("no-store")
+    expect(await offlineRes.json()).toMatchObject({ error: { message: "This computer is offline." } })
+
+    // Online machine -> ephemeral pass-through -> 200 connected, zero password in D1/response, no redundant D1 rewrite
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({
+      id: "mach-1",
+      status: "online",
+      displayName: "Mac",
+      hostname: "mac.local",
+    })
+    let forwardedCommand: Record<string, unknown> | null = null
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      forwardedCommand = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      return Response.json({
+        ok: true,
+        frame: {
+          type: "email:connect_result",
+          requestId: forwardedCommand.requestId,
+          botId: "bot-1",
+          triggerId: "wh_gm_1",
+          provider: "gmail",
+          ok: true,
+          accountEmail: "owner@example.test",
+          status: "connected",
+        },
+      })
+    })
+    const onlineReq = createRouteRequester(app, SECRET, { token: "tok_wh", makeEnv: () => makeEnv(wsFetch) })
+    const okRes = await onlineReq.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_1/email/connect", {
+      body: { accountEmail: "Owner@Example.TEST", appPassword: "ABCD\u00A0efgh IJKL mnop" },
+    })
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("cache-control")).toContain("no-store")
+    const okText = await okRes.text()
+    expect(JSON.parse(okText)).toEqual({ ok: true, accountEmail: "owner@example.test", status: "connected" })
+    expect(okText).not.toContain("abcdefghijklmnop")
+    expect(forwardedCommand).toMatchObject({
+      type: "email:connect",
+      botId: "bot-1",
+      triggerId: "wh_gm_1",
+      provider: "gmail",
+      accountEmail: "owner@example.test",
+      appPassword: "abcdefghijklmnop",
+    })
+    expect(q.communityBotWebhook.updateBotImDaemonStatus).not.toHaveBeenCalled()
+  })
+
+  it("enforces owner-only auth and WS-DO dispatch on POST /:id/email-approvals/:approvalId/decide (P0-1)", async () => {
+    const digest = "a".repeat(64)
+    // Bot caller rejected with 403
+    const botRes = await req.bot("POST", "/api/community/bots/bot-1/email-approvals/emap_1/decide", {
+      bearer: "crk_runner",
+      body: { decision: "approve", digest },
+    })
+    expect(botRes.status).toBe(403)
+    expect(botRes.headers.get("cache-control")).toContain("no-store")
+
+    // Human owner approves -> forwarded via WS-DO -> 200 approved
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "owner-1" }))
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", ownerId: "owner-1", machineId: "mach-1" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "online", displayName: "Mac", hostname: "mac.local" })
+    let sentCmd: Record<string, unknown> | null = null
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      sentCmd = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      return Response.json({
+        ok: true,
+        frame: {
+          type: "email:approve_send_result",
+          requestId: sentCmd.requestId,
+          botId: "bot-1",
+          approvalId: "emap_1",
+          ok: true,
+          status: "approved",
+          messageId: "<approved@example.test>",
+        },
+      })
+    })
+    const ownerReq = createRouteRequester(app, SECRET, { token: "tok_wh", makeEnv: () => makeEnv(wsFetch) })
+    const approveRes = await ownerReq.human("POST", "/api/community/bots/bot-1/email-approvals/emap_1/decide", {
+      body: { decision: "approve", digest },
+    })
+    expect(approveRes.status).toBe(200)
+    expect(approveRes.headers.get("cache-control")).toContain("no-store")
+    expect(await approveRes.json()).toEqual({ ok: true, status: "approved", messageId: "<approved@example.test>" })
+    expect(sentCmd).toMatchObject({
+      type: "email:approve_send",
+      botId: "bot-1",
+      approvalId: "emap_1",
+      decision: "approve",
+      digest,
+    })
+
+    // Unauthenticated 401 still carries route-level Cache-Control: no-store (P2-2)
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce(null)
+    const unauthRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_1/email/connect", {
+      body: { accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop" },
+    })
+    expect(unauthRes.status).toBe(401)
+    expect(unauthRes.headers.get("cache-control")).toContain("no-store")
+  })
+
+  it("derives email accessPolicy strictly from readScope on create and downgrade update (P1-2)", async () => {
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "owner-1" }))
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", ownerId: "owner-1", machineId: "mach-1" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "offline", displayName: "Mac", hostname: "mac.local" })
+    q.communityBotWebhook.createBotWebhook.mockImplementation(async (_db: unknown, input: Record<string, unknown>) => ({
+      ok: true,
+      webhook: makeWebhookRow({
+        id: "wh_gm_scope",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        config: input.config as StoredBotWebhook["config"],
+      }),
+    }))
+    const createRes = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
+      body: {
+        name: "Inbox",
+        provider: "gmail",
+        readScope: "folder",
+        allowedSenders: ["boss@example.test"],
+      },
+    })
+    expect(createRes.status).toBe(201)
+    expect(q.communityBotWebhook.createBotWebhook).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        config: expect.objectContaining({ readScope: "folder", accessPolicy: "anyone" }),
+      }),
+    )
+
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeWebhookRow({
+        id: "wh_gm_scope",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        config: { ...DEFAULT_BOT_IM_CONFIG, readScope: "folder", accessPolicy: "anyone", allowedSenders: ["boss@example.test"] },
+      }),
+    )
+    q.communityBotWebhook.updateBotWebhook.mockImplementation(async (_db: unknown, _o: unknown, _b: unknown, _id: unknown, input: Record<string, unknown>) =>
+      makeWebhookRow({
+        id: "wh_gm_scope",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        config: input.config as StoredBotWebhook["config"],
+      }),
+    )
+    const patchRes = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh_gm_scope", {
+      body: { readScope: "allowed_senders" },
+    })
+    expect(patchRes.status).toBe(200)
+    expect(q.communityBotWebhook.updateBotWebhook).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      "bot-1",
+      "wh_gm_scope",
+      expect.objectContaining({
+        hasConfig: true,
+        config: expect.objectContaining({ readScope: "allowed_senders", accessPolicy: "allowlist" }),
+      }),
     )
   })
 })

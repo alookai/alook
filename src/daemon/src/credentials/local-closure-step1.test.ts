@@ -556,6 +556,10 @@ describe("Step 1.4: LocalSelfUploadCache + ext_wx_* zero-download + ACL isolatio
     const proxy = await startCredentialProxy(broker, {
       localServices: {
         selfUploads,
+        pii: {
+          filterWithResult: async (_botId, text) => ({ text, triggeredFilters: [] }),
+          local: async () => ({ filters: [] }),
+        },
         im: {
           sendExternalReply: async ({ agentId, externalRef, text, attachments }) => {
             receivedExternalSends.push({

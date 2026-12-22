@@ -185,13 +185,20 @@ function mapMessageResource(
       ? ctx.dismissedQuestionMessageIds.has(row.id)
       : undefined
   let embeds: unknown[] | undefined = Array.isArray(row.embeds)
-    ? stripPiiRedactionEmbeds(row.embeds)
+    ? stripPiiRedactionEmbeds(row.embeds)?.filter(
+        (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "bot_trigger_request"),
+      )
     : undefined
   if (embeds !== undefined && checkedResponders !== undefined) {
     embeds = attachDecisionCardResponders(embeds, checkedResponders)
   }
   if (embeds !== undefined && checkedDismissed !== undefined) {
     embeds = attachDecisionCardViewerDismissed(embeds, checkedDismissed)
+  }
+  const rawBotTrigger = ctx.botTriggerByMessageId?.get(row.id)
+  const isV26BotTrigger = rawBotTrigger !== undefined && rawBotTrigger.category !== "email"
+  if (rawBotTrigger && !isV26BotTrigger) {
+    embeds = [...(embeds ?? []), { kind: "bot_trigger_request", payload: rawBotTrigger }]
   }
   const attachments = (ctx.attachmentsByMessage[row.id] ?? []).map(stripAllPiiFlagsFromAttachment)
   return CommunityMessageResourceSchema.parse({
@@ -206,7 +213,7 @@ function mapMessageResource(
     approval: ctx.approvalByMessageId?.get(row.id),
     botCreation: ctx.botCreationByMessageId?.get(row.id),
     serverSetup: ctx.serverSetupByMessageId?.get(row.id),
-    botTrigger: ctx.botTriggerByMessageId?.get(row.id),
+    botTrigger: isV26BotTrigger ? rawBotTrigger : undefined,
   })
 }
 

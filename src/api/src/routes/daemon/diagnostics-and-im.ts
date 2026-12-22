@@ -1,4 +1,15 @@
-import { createLogger, DaemonImDeliveryReportSchema, DIAGNOSTIC_GZIP_MAX_BYTES, DiagnosticReportIdSchema, type DaemonImTriggerConfig, type DiagnosticReportFailureCode } from "@alook/shared"
+import {
+  DEFAULT_EMAIL_FOLDER_OR_LABEL,
+  DEFAULT_EMAIL_OUTBOUND_POLICY,
+  DEFAULT_EMAIL_READ_SCOPE,
+  DIAGNOSTIC_GZIP_MAX_BYTES,
+  DaemonImDeliveryReportSchema,
+  DiagnosticReportIdSchema,
+  createLogger,
+  type BotDaemonTriggerProvider,
+  type DaemonImTriggerConfig,
+  type DiagnosticReportFailureCode,
+} from "@alook/shared"
 import { dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
@@ -189,16 +200,27 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
       botIds,
     )
     const triggers: DaemonImTriggerConfig[] = rows
-      .filter((row) => row.provider === "wechat")
+      .filter(
+        (row): row is typeof row & { provider: BotDaemonTriggerProvider } =>
+          row.provider === "wechat" || row.provider === "gmail",
+      )
       .map((row) => ({
         triggerId: row.id,
         botId: row.botUserId,
-        provider: "wechat",
+        provider: row.provider,
         name: row.name,
         enabled: row.enabled,
         accessPolicy: row.config.accessPolicy,
         allowedSenders: row.config.allowedSenders,
         instruction: row.instruction,
+        ...(row.category === "email"
+          ? {
+              accountEmail: row.config.accountEmail ?? null,
+              folderOrLabel: row.config.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
+              outboundPolicy: row.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
+              readScope: row.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
+            }
+          : {}),
       }))
     return c.json({ triggers }, 200)
   })

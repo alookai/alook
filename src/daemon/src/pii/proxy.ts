@@ -5,10 +5,12 @@ import {
   CommunityAgentSendRequestSchema,
   DecisionCardInputSchema,
   ExternalSendRequestSchema,
+  isEmailReplyRef,
   PiiLocalRequestSchema,
   type DecisionCardInput,
 } from "@alook/shared";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
+import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanTextForPii } from "./attachment-filter.js";
 import type { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
 import { LOCAL_PII_PATH } from "./constants.js";
@@ -243,11 +245,15 @@ export async function filterPiiExternalSendRequest(
   attachments: string[];
   triggeredFilters: { id: string; name: string }[];
 }> {
-  const raw = await readJson(request);
+  const raw = await readJson(request, 128 * 1024);
   const parsed = ExternalSendRequestSchema.safeParse(raw);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
   const attachments = parsed.data.attachments ?? [];
-  if (pii && parsed.data.text.length > 0) {
+  if (!pii) {
+    if (isEmailReplyRef(parsed.data.externalRef)) throw new PiiError("PII_UNAVAILABLE");
+  } else if (parsed.data.text.length > 16_384) {
+    await scanTextForPii(pii, botId, parsed.data.text, Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS);
+  } else if (parsed.data.text.length > 0) {
     const { triggeredFilters } = await pii.filterWithResult(botId, parsed.data.text);
     if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
   }

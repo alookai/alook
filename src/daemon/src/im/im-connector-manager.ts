@@ -1,4 +1,16 @@
-import { defaultBotImAccessPolicy } from "@alook/shared";
+import {
+  EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE,
+  EMAIL_CONNECT_RESULT_FRAME_TYPE,
+  defaultBotImAccessPolicy,
+  isEmailReplyRef,
+  type EmailAccountSummary,
+  type EmailApproveSendCommand,
+  type EmailApproveSendResultFrame,
+  type EmailConnectResultFrame,
+  type EmailMessageDetail,
+  type MailMessagesQuery,
+  type MailMessagesResponse,
+} from "@alook/shared";
 import type { Logger } from "../logger.js";
 import type {
   DaemonImDeliveryReport,
@@ -7,23 +19,23 @@ import type {
   ImCommand,
   ImStatusFrame,
 } from "../server/contract.js";
-import {
-  WeChatIlinkAdapter,
-  type WeChatBlockedEvent,
-  type WeChatInboundEvent,
-  type WeChatOutboundAttachment,
-} from "./wechat-ilink-adapter.js";
+import { GmailConnector } from "./email/gmail-connector.js";
+import type { ImapTransportOverride } from "./email/imap-client.js";
+import type { SmtpTransportOverride } from "./email/smtp-client.js";
+import { WeChatIlinkAdapter, type WeChatInboundEvent, type WeChatOutboundAttachment } from "./wechat-ilink-adapter.js";
 
 const IM_TEXT_MAX_LENGTH = 4_096;
 const IM_SUMMARY_MAX_LENGTH = 240;
 
-function truncate(value: string, maxLen: number): string {
-  if (value.length <= maxLen) return value;
-  return `${value.slice(0, Math.max(0, maxLen - 1))}…`;
-}
+type DaemonTriggerConnector = WeChatIlinkAdapter | GmailConnector;
 
-function summarize(value: string): string {
-  return truncate(value.replace(/\s+/g, " ").trim(), IM_SUMMARY_MAX_LENGTH);
+const truncate = (v: string, max: number) => (v.length <= max ? v : `${v.slice(0, Math.max(0, max - 1))}…`);
+const summarize = (v: string) => truncate(v.replace(/\s+/g, " ").trim(), IM_SUMMARY_MAX_LENGTH);
+
+function summarizeWeChat(text: string, filenames: readonly string[]): string {
+  const c = text.replace(/\s+/g, " ").trim();
+  const base = c ? (filenames.length ? `${c} [${filenames.join(", ")}]` : c) : filenames.length ? `[${filenames.join(", ")}]` : "(attachment)";
+  return truncate(base, IM_SUMMARY_MAX_LENGTH);
 }
 
 function buildCompactWeChatLine(event: WeChatInboundEvent): string {
@@ -35,197 +47,263 @@ function buildCompactWeChatLine(event: WeChatInboundEvent): string {
     chat: { type: "dm" },
     sender: { id: event.senderId, name: event.senderLabel },
     text: truncate(event.text, IM_TEXT_MAX_LENGTH),
-    ...(event.attachments.length > 0
-      ? {
-          attachments: event.attachments.map((att) => ({
-            path: att.path,
-            filename: att.filename,
-            contentType: att.contentType,
-            size: att.size,
-          })),
-        }
-      : {}),
+    ...(event.attachments.length ? { attachments: event.attachments.map(({ path, filename, contentType, size }) => ({ path, filename, contentType, size })) } : {}),
     mentioned: true,
     time: event.timeIso,
+    ...(event.trigger.instruction.trim() ? { instruction: event.trigger.instruction.trim() } : {}),
   };
-  const instruction = event.trigger.instruction.trim();
-  if (instruction) payload.instruction = instruction;
   return JSON.stringify(payload);
 }
 
-function summarizeWeChatMessage(text: string, filenames: readonly string[]): string {
-  const collapsed = text.replace(/\s+/g, " ").trim();
-  const base = collapsed
-    ? filenames.length > 0
-      ? `${collapsed} [${filenames.join(", ")}]`
-      : collapsed
-    : filenames.length > 0
-      ? `[${filenames.join(", ")}]`
-      : "(attachment)";
-  return truncate(base, IM_SUMMARY_MAX_LENGTH);
-}
+export type EmailApproveSendExecutor = (command: EmailApproveSendCommand) => Promise<EmailApproveSendResultFrame>;
 
 export interface ImConnectorManagerOpts {
   stateRootDir: string;
   onStatus: (frame: ImStatusFrame) => void;
+  onEmailConnectResult?: (frame: EmailConnectResultFrame) => void;
+  onEmailApproveSendResult?: (frame: EmailApproveSendResultFrame) => void;
   onDeliverImEvent: (botId: string, promptLine: string) => Promise<void>;
   onReportDelivery: (report: DaemonImDeliveryReport) => Promise<void>;
   fetchImpl?: typeof fetch;
   qrPollIntervalMs?: number;
   pollTimeoutMs?: number;
   inboundRetryDelayMs?: number;
+  gmailImapTestTransport?: ImapTransportOverride;
+  gmailSmtpTestTransport?: SmtpTransportOverride;
+  disableEmailBackgroundLoop?: boolean;
   logger?: Pick<Logger, "debug" | "info" | "warn" | "error">;
 }
 
 export class ImConnectorManager {
-  private readonly adapters = new Map<string, WeChatIlinkAdapter>();
+  private readonly connectors = new Map<string, DaemonTriggerConnector>();
+  private emailApproveSendExecutor: EmailApproveSendExecutor | null = null;
   private stopped = false;
 
   constructor(private readonly opts: ImConnectorManagerOpts) {}
 
-  private key(botId: string, triggerId: string): string {
-    return `${botId}:${triggerId}`;
+  setEmailApproveSendExecutor(executor: EmailApproveSendExecutor): void {
+    this.emailApproveSendExecutor = executor;
   }
 
-  private createAdapter(config: DaemonImTriggerConfig): WeChatIlinkAdapter {
-    return new WeChatIlinkAdapter(this.opts.stateRootDir, config, {
-      onStatus: (frame) => this.opts.onStatus(frame),
-      onInboundMessage: (event) => this.handleInbound(event),
-      onBlockedMessage: (event) => this.handleBlocked(event),
-      fetchImpl: this.opts.fetchImpl,
-      pollIntervalMs: this.opts.qrPollIntervalMs,
-      pollTimeoutMs: this.opts.pollTimeoutMs,
-      inboundRetryDelayMs: this.opts.inboundRetryDelayMs,
-      logger: this.opts.logger,
-    });
+  private key(botId: string, triggerId: string): string { return `${botId}:${triggerId}`; }
+
+  private report(report: DaemonImDeliveryReport): void {
+    void this.opts.onReportDelivery(report).catch(() => undefined);
   }
 
-  private async handleInbound(event: WeChatInboundEvent): Promise<void> {
-    const line = buildCompactWeChatLine(event);
-    await this.opts.onDeliverImEvent(event.trigger.botId, line);
-    void this.opts
-      .onReportDelivery({
-        triggerId: event.trigger.triggerId,
-        botId: event.trigger.botId,
-        direction: "inbound",
-        status: "dispatched",
-        eventType: "im.message",
-        summary: summarizeWeChatMessage(
-          event.text,
-          event.attachments.map((a) => a.filename),
-        ),
-        senderId: event.senderId,
-        senderLabel: event.senderLabel,
-        chatLabel: "DM",
-        externalDeliveryId: event.externalDeliveryId,
-        occurredAtMs: Date.now(),
-        recordAuditWake: true,
-      })
-      .catch((err: unknown) => {
-        this.opts.logger?.warn("failed to report inbound wechat delivery", {
-          triggerId: event.trigger.triggerId,
-          err: err instanceof Error ? err.message : String(err),
-        });
+  private createConnector(config: DaemonImTriggerConfig): DaemonTriggerConnector | null {
+    if (config.provider === "wechat") {
+      return new WeChatIlinkAdapter(this.opts.stateRootDir, config, {
+        onStatus: (frame) => this.opts.onStatus(frame),
+        onInboundMessage: async (ev) => {
+          await this.opts.onDeliverImEvent(ev.trigger.botId, buildCompactWeChatLine(ev));
+          this.report({
+            triggerId: ev.trigger.triggerId, botId: ev.trigger.botId, direction: "inbound", status: "dispatched",
+            eventType: "im.message", summary: summarizeWeChat(ev.text, ev.attachments.map((a) => a.filename)),
+            senderId: ev.senderId, senderLabel: ev.senderLabel, chatLabel: "DM",
+            externalDeliveryId: ev.externalDeliveryId, occurredAtMs: Date.now(), recordAuditWake: true,
+          });
+        },
+        onBlockedMessage: async (ev) => {
+          this.report({
+            triggerId: ev.trigger.triggerId, botId: ev.trigger.botId, direction: "inbound", status: "blocked",
+            eventType: "im.message", summary: summarize(ev.text), senderId: ev.senderId, senderLabel: ev.senderLabel,
+            chatLabel: "DM", externalDeliveryId: ev.externalDeliveryId, lastError: "sender_not_allowed",
+            occurredAtMs: Date.now(), recordAuditWake: false,
+          });
+        },
+        fetchImpl: this.opts.fetchImpl,
+        pollIntervalMs: this.opts.qrPollIntervalMs,
+        pollTimeoutMs: this.opts.pollTimeoutMs,
+        inboundRetryDelayMs: this.opts.inboundRetryDelayMs,
+        logger: this.opts.logger,
       });
+    }
+    if (config.provider === "gmail") {
+      return new GmailConnector(this.opts.stateRootDir, config, {
+        onInboundEmail: async (ev) => {
+          await this.opts.onDeliverImEvent(ev.trigger.botId, ev.wakeupLine);
+          this.report({
+            triggerId: ev.trigger.triggerId, botId: ev.trigger.botId, direction: "inbound", status: "dispatched",
+            eventType: "email.message", summary: summarize(`${ev.payload.subject || "(no subject)"} — ${ev.payload.snippet}`),
+            senderId: ev.payload.from.address, senderLabel: ev.payload.from.name || ev.payload.from.address,
+            chatLabel: ev.trigger.folderOrLabel ?? "INBOX", externalDeliveryId: ev.externalDeliveryId,
+            occurredAtMs: Date.now(), recordAuditWake: false,
+          });
+        },
+        onBlockedEmail: async (ev) => {
+          this.report({
+            triggerId: ev.trigger.triggerId, botId: ev.trigger.botId, direction: "inbound", status: "blocked",
+            eventType: "email.message", summary: summarize(ev.subject || "(no subject)"),
+            senderId: ev.senderAddress, senderLabel: ev.senderLabel, chatLabel: ev.trigger.folderOrLabel ?? "INBOX",
+            externalDeliveryId: ev.externalDeliveryId, lastError: "sender_not_allowed",
+            occurredAtMs: Date.now(), recordAuditWake: false,
+          });
+        },
+        imapTestTransport: this.opts.gmailImapTestTransport,
+        smtpTestTransport: this.opts.gmailSmtpTestTransport,
+        disableBackgroundLoop: this.opts.disableEmailBackgroundLoop,
+        logger: this.opts.logger,
+      });
+    }
+    return null;
   }
 
-  private async handleBlocked(event: WeChatBlockedEvent): Promise<void> {
-    void this.opts
-      .onReportDelivery({
-        triggerId: event.trigger.triggerId,
-        botId: event.trigger.botId,
-        direction: "inbound",
-        status: "blocked",
-        eventType: "im.message",
-        summary: summarize(event.text),
-        senderId: event.senderId,
-        senderLabel: event.senderLabel,
-        chatLabel: "DM",
-        externalDeliveryId: event.externalDeliveryId,
-        lastError: "sender_not_allowed",
-        occurredAtMs: Date.now(),
-        recordAuditWake: false,
-      })
-      .catch(() => undefined);
+  private upsertConnector(config: DaemonImTriggerConfig): DaemonTriggerConnector | null {
+    const k = this.key(config.botId, config.triggerId);
+    const existing = this.connectors.get(k);
+    if (existing && existing.triggerConfig.provider === config.provider) {
+      existing.updateConfig(config);
+      return existing;
+    }
+    if (existing) {
+      existing.stop(true);
+      this.connectors.delete(k);
+    }
+    const created = this.createConnector(config);
+    if (!created) return null;
+    this.connectors.set(k, created);
+    created.start();
+    return created;
+  }
+
+  private gmails(botId?: string): GmailConnector[] {
+    return [...this.connectors.values()].filter((c): c is GmailConnector => c instanceof GmailConnector && (!botId || c.triggerConfig.botId === botId));
+  }
+
+  private wechats(botId?: string): WeChatIlinkAdapter[] {
+    return [...this.connectors.values()].filter((c): c is WeChatIlinkAdapter => c instanceof WeChatIlinkAdapter && (!botId || c.triggerConfig.botId === botId));
   }
 
   syncTriggers(triggers: readonly DaemonImTriggerConfig[]): void {
     if (this.stopped) return;
     const seen = new Set<string>();
-    for (const config of triggers) {
-      if (config.provider !== "wechat") continue;
-      const k = this.key(config.botId, config.triggerId);
-      seen.add(k);
-      const existing = this.adapters.get(k);
-      if (existing) {
-        existing.updateConfig(config);
-      } else {
-        const adapter = this.createAdapter(config);
-        this.adapters.set(k, adapter);
-        adapter.start();
-      }
+    for (const cfg of triggers) {
+      if (this.upsertConnector(cfg)) seen.add(this.key(cfg.botId, cfg.triggerId));
     }
-    for (const [k, adapter] of this.adapters) {
+    for (const [k, c] of this.connectors.entries()) {
       if (!seen.has(k)) {
-        adapter.stop(false);
-        this.adapters.delete(k);
+        c.stop(true);
+        this.connectors.delete(k);
       }
     }
   }
 
   async handleCommand(command: ImCommand): Promise<void> {
     if (this.stopped) return;
-    const k = this.key(command.botId, command.triggerId);
     if (command.type === "im:config_sync") {
+      const k = this.key(command.botId, command.triggerId);
       if (command.action === "delete") {
-        const existing = this.adapters.get(k);
-        if (existing) {
-          existing.stop(true);
-          this.adapters.delete(k);
-        }
+        this.connectors.get(k)?.stop(true);
+        this.connectors.delete(k);
         return;
       }
-      const existing = this.adapters.get(k);
-      const nextConfig: DaemonImTriggerConfig = {
+      const prev = this.connectors.get(k)?.triggerConfig;
+      this.upsertConnector({
         triggerId: command.triggerId,
         botId: command.botId,
         provider: command.provider,
-        name: command.name ?? existing?.triggerConfig.name ?? "WeChat",
-        enabled: command.enabled ?? existing?.triggerConfig.enabled ?? true,
-        accessPolicy:
-          command.accessPolicy ??
-          existing?.triggerConfig.accessPolicy ??
-          defaultBotImAccessPolicy(command.provider),
-        allowedSenders: command.allowedSenders ?? existing?.triggerConfig.allowedSenders ?? [],
-        instruction: command.instruction ?? existing?.triggerConfig.instruction ?? "",
-      };
-      if (existing) {
-        existing.updateConfig(nextConfig);
-      } else {
-        const adapter = this.createAdapter(nextConfig);
-        this.adapters.set(k, adapter);
-        adapter.start();
-      }
+        name: command.name ?? prev?.name ?? (command.provider === "gmail" ? "Gmail" : "WeChat"),
+        enabled: command.enabled ?? prev?.enabled ?? true,
+        accessPolicy: command.accessPolicy ?? prev?.accessPolicy ?? defaultBotImAccessPolicy(command.provider),
+        allowedSenders: command.allowedSenders ?? prev?.allowedSenders ?? [],
+        instruction: command.instruction ?? prev?.instruction ?? "",
+        ...(command.accountEmail !== undefined ? { accountEmail: command.accountEmail } : prev?.accountEmail !== undefined ? { accountEmail: prev.accountEmail } : {}),
+        ...(command.folderOrLabel !== undefined ? { folderOrLabel: command.folderOrLabel } : prev?.folderOrLabel !== undefined ? { folderOrLabel: prev.folderOrLabel } : {}),
+        ...(command.outboundPolicy !== undefined ? { outboundPolicy: command.outboundPolicy } : prev?.outboundPolicy !== undefined ? { outboundPolicy: prev.outboundPolicy } : {}),
+        ...(command.readScope !== undefined ? { readScope: command.readScope } : prev?.readScope !== undefined ? { readScope: prev.readScope } : {}),
+      });
       return;
     }
 
     if (command.type === "im:qr_start") {
-      let adapter = this.adapters.get(k);
-      if (!adapter) {
-        adapter = this.createAdapter({
-          triggerId: command.triggerId,
-          botId: command.botId,
-          provider: command.provider,
-          name: "WeChat",
-          enabled: true,
-          accessPolicy: defaultBotImAccessPolicy(command.provider),
-          allowedSenders: [],
-          instruction: "",
-        });
-        this.adapters.set(k, adapter);
+      const k = this.key(command.botId, command.triggerId);
+      let adapter = this.connectors.get(k);
+      if (!(adapter instanceof WeChatIlinkAdapter)) {
+        adapter = this.createConnector({
+          triggerId: command.triggerId, botId: command.botId, provider: command.provider,
+          name: "WeChat", enabled: true, accessPolicy: defaultBotImAccessPolicy(command.provider), allowedSenders: [], instruction: "",
+        })!;
+        this.connectors.set(k, adapter);
       }
-      await adapter.startQrLogin(command.requestId);
+      await (adapter as WeChatIlinkAdapter).startQrLogin(command.requestId);
+      return;
     }
+
+    if (command.type === "email:connect") {
+      const base = { type: EMAIL_CONNECT_RESULT_FRAME_TYPE, requestId: command.requestId, botId: command.botId, triggerId: command.triggerId, provider: command.provider };
+      if (command.provider !== "gmail") {
+        this.opts.onEmailConnectResult?.({ ...base, ok: false, code: "unsupported", error: "Only Gmail App Password connect is supported." });
+        return;
+      }
+      const k = this.key(command.botId, command.triggerId);
+      let connector = this.connectors.get(k);
+      if (!(connector instanceof GmailConnector)) {
+        connector = this.createConnector({
+          triggerId: command.triggerId, botId: command.botId, provider: "gmail", name: "Gmail", enabled: true,
+          accessPolicy: defaultBotImAccessPolicy("gmail"), allowedSenders: [], instruction: "", accountEmail: command.accountEmail,
+        })!;
+        this.connectors.set(k, connector);
+      }
+      const res = await (connector as GmailConnector).connectWithAppPassword(command.accountEmail, command.appPassword);
+      this.opts.onEmailConnectResult?.(
+        res.ok
+          ? { ...base, provider: "gmail", ok: true, accountEmail: res.accountEmail, status: "connected" }
+          : { ...base, provider: "gmail", ok: false, code: res.code, error: res.error },
+      );
+      return;
+    }
+
+    if (command.type === "email:approve_send") {
+      const frame: EmailApproveSendResultFrame = this.emailApproveSendExecutor
+        ? await this.emailApproveSendExecutor(command)
+        : {
+            type: EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE, requestId: command.requestId, botId: command.botId,
+            approvalId: command.approvalId, ok: false, code: "unsupported", error: "Email approval execution is not configured on this computer.",
+          };
+      this.opts.onEmailApproveSendResult?.(frame);
+    }
+  }
+
+  listEmailAccounts(botId: string): EmailAccountSummary[] {
+    return this.gmails(botId).map((c) => c.getAccountSummary());
+  }
+
+  resolveGmailConnector(botId: string, selector?: { account?: string; mailRef?: string }): GmailConnector | null {
+    const candidates = this.gmails(botId);
+    if (!candidates.length) return null;
+    if (selector?.mailRef) return candidates.find((c) => c.hasReplyRef(selector.mailRef!)) ?? null;
+    if (selector?.account) {
+      const n = selector.account.trim().toLowerCase();
+      return candidates.find((c) => c.triggerConfig.triggerId.toLowerCase() === n || (c.getAccountEmail()?.toLowerCase() ?? "") === n || c.triggerConfig.name.toLowerCase() === n) ?? null;
+    }
+    return candidates[0] ?? null;
+  }
+
+  findGmailConnectorByApproval(botId: string, approvalId: string): GmailConnector | null {
+    return this.gmails(botId).find((c) => c.store.getApproval(approvalId) !== null) ?? null;
+  }
+
+  async listEmailMessages(botId: string, query: MailMessagesQuery): Promise<MailMessagesResponse> {
+    const c = this.resolveGmailConnector(botId, { account: query.account });
+    if (!c) throw new Error("No connected Gmail trigger found for this bot");
+    return c.listMessages(query);
+  }
+
+  async getEmailMessageDetail(botId: string, mailRef: string): Promise<EmailMessageDetail | null> {
+    return this.resolveGmailConnector(botId, { mailRef })?.getMessageDetail(mailRef) ?? null;
+  }
+
+  reportEmailOutboundDelivery(input: { botId: string; triggerId: string; ok: boolean; summary: string; lastError?: string | null }): void {
+    this.report({
+      triggerId: input.triggerId, botId: input.botId, direction: "outbound", status: input.ok ? "dispatched" : "failed",
+      eventType: "email.reply", summary: summarize(input.summary), lastError: input.lastError ? truncate(input.lastError, 240) : null,
+      occurredAtMs: Date.now(), recordAuditWake: false,
+    });
+  }
+
+  hasEmailReplyRef(botId: string, externalRef: string): boolean {
+    return isEmailReplyRef(externalRef) && this.resolveGmailConnector(botId, { mailRef: externalRef }) !== null;
   }
 
   async sendExternalReply(
@@ -233,60 +311,28 @@ export class ImConnectorManager {
     externalRef: string,
     text: string,
     attachments: readonly WeChatOutboundAttachment[] = [],
-  ): Promise<
-    | { ok: true; response: ExternalSendResponse }
-    | { ok: false; status: number; error: string }
-  > {
-    let targetAdapter: WeChatIlinkAdapter | null = null;
-    for (const adapter of this.adapters.values()) {
-      if (adapter.triggerConfig.botId === botId && adapter.hasReplyRef(externalRef)) {
-        targetAdapter = adapter;
-        break;
-      }
-    }
-    if (!targetAdapter) {
-      return { ok: false, status: 404, error: "WeChat reply ref not found for this bot" };
-    }
-
-    const result = await targetAdapter.sendMessage(externalRef, text, attachments);
-    void this.opts
-      .onReportDelivery({
-        triggerId: targetAdapter.triggerConfig.triggerId,
-        botId,
-        direction: "outbound",
-        status: result.ok ? "dispatched" : "failed",
-        eventType: "im.reply",
-        summary: summarizeWeChatMessage(
-          text,
-          attachments.map((a) => a.filename),
-        ),
-        lastError: result.ok ? null : truncate(result.error, 240),
-        occurredAtMs: Date.now(),
-        recordAuditWake: false,
-      })
-      .catch(() => undefined);
-
-    if (!result.ok) {
-      return result;
-    }
-
+  ): Promise<{ ok: true; response: ExternalSendResponse } | { ok: false; status: number; error: string }> {
+    const adapter = this.wechats(botId).find((a) => a.hasReplyRef(externalRef));
+    if (!adapter) return { ok: false, status: 404, error: "WeChat reply ref not found for this bot" };
+    const result = await adapter.sendMessage(externalRef, text, attachments);
+    this.report({
+      triggerId: adapter.triggerConfig.triggerId, botId, direction: "outbound", status: result.ok ? "dispatched" : "failed",
+      eventType: "im.reply", summary: summarizeWeChat(text, attachments.map((a) => a.filename)),
+      lastError: result.ok ? null : truncate(result.error, 240), occurredAtMs: Date.now(), recordAuditWake: false,
+    });
+    if (!result.ok) return result;
     return {
       ok: true,
       response: {
-        state: "sent",
-        externalRef,
-        platform: "wechat",
-        messageId: result.messageId,
-        ...(attachments.length > 0 ? { attachmentCount: attachments.length } : {}),
+        state: "sent", externalRef, platform: "wechat", messageId: result.messageId,
+        ...(attachments.length ? { attachmentCount: attachments.length } : {}),
       },
     };
   }
 
   stopAll(): void {
     this.stopped = true;
-    for (const adapter of this.adapters.values()) {
-      adapter.stop(false);
-    }
-    this.adapters.clear();
+    for (const c of this.connectors.values()) c.stop(false);
+    this.connectors.clear();
   }
 }

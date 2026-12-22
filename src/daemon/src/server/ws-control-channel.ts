@@ -1,5 +1,12 @@
 
-import { AgentWakeCommandSchema, type HostMachineTelemetry, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
+import {
+  AgentWakeCommandSchema,
+  BotAuditEventAckFrameSchema,
+  type EmailApproveSendResultFrame,
+  type EmailConnectResultFrame,
+  type HostMachineTelemetry,
+  type PiiResultFrame,
+} from "@alook/shared";
 import type { WorkUplinkFrame } from "@alook/shared/community-cli-contract";
 import type {
   HostControlChannel,
@@ -118,6 +125,8 @@ export type AgentCommandAckStatus = "ok" | "error";
 export type AgentCommandAckError = { code: string; message: string };
 
 type OutboundFrame =
+  | EmailConnectResultFrame
+  | EmailApproveSendResultFrame
   | ({ type: "ready" } & HostReady)
   | { type: "agent_session"; agentId: AgentId; sessionId: string; launchId: string }
   | ({ type: "agent_activity" } & HostAgentActivity)
@@ -446,6 +455,10 @@ export class WsControlChannel implements HostControlChannel {
   reportPiiResult(frame: PiiResultFrame): void { this.sendFrame(frame); }
 
   reportImStatus(frame: ImStatusFrame): void { this.sendFrame(frame); }
+
+  reportEmailConnectResult(frame: EmailConnectResultFrame): void { this.sendFrame(frame); }
+
+  reportEmailApproveSendResult(frame: EmailApproveSendResultFrame): void { this.sendFrame(frame); }
 
   reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): boolean {
     return this.sendFrame(frame);

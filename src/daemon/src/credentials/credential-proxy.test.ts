@@ -1383,7 +1383,15 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const { proxy, reg } = await createTestProxy({
       server,
       agentId: "agent-wx",
-      proxyOptions: { onLocalExternalSend },
+      proxyOptions: {
+        onLocalExternalSend,
+        localServices: {
+          pii: {
+            filterWithResult: async (_botId, text) => ({ text, triggeredFilters: [] }),
+            local: async () => ({ filters: [] }),
+          },
+        },
+      },
     });
 
     const res = await proxyRequest(proxy.url, reg.voucher, "/api/community/messages/external-send", {

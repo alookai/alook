@@ -22,6 +22,7 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
     || m.botCreation
     || m.serverSetup
     || m.botTrigger
+    || m.emailSendApproval
     || m.decisionCard
     || m.botError
     || m.botMemoryUpdate

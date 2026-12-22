@@ -17,10 +17,10 @@ import {
   type BotWebhookProvider,
   type BotWebhookSummary,
   type BotWebhookUpdateInput,
+  type EmailConnectRequest,
 } from "@alook/shared"
 import {
   ChevronLeft,
-  CircleCheck,
   Play,
 } from "@/components/icons/lucide"
 import { toast } from "sonner"
@@ -51,7 +51,6 @@ import {
   CopyableWellField,
   DisclosureToggle,
   ExternalSecretSaveForm,
-  ImPairingCodeWell,
   ImProviderCredentialFields,
   MonoInputField,
   SetupStepsList,
@@ -59,6 +58,7 @@ import {
   triggerUrlLabel,
   WeChatQrStage,
 } from "./bot-trigger-shared"
+import { ImPairingPanel, ImPairingSection } from "./bot-im-pairing-panel"
 import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import {
   BotTriggerHistoryList,
@@ -76,6 +76,14 @@ import {
   parseEventFilterInput,
   serializeWebhookFilterDraft,
 } from "./bot-webhook-filter-fields"
+import {
+  BotEmailTriggerFields,
+  createEmailTriggerDraft,
+  isEmailTriggerDraftDirty,
+  parseAllowedSendersInput,
+  runEmailConnectSafely,
+  validateEmailTriggerDraft,
+} from "./bot-email-trigger-fields"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
 const control = TRIGGER_CONTROL_CLASS
@@ -84,7 +92,7 @@ type SheetView =
   | { kind: "list" }
   | { kind: "choose"; category: BotTriggerCategory }
   | { kind: "create"; provider: BotWebhookProvider }
-  | { kind: "edit"; webhook: BotWebhookSummary }
+  | { kind: "edit"; webhook: BotWebhookSummary; initialError?: string }
   | { kind: "pair"; webhookId: string; fallbackWebhook: BotWebhookSummary }
   | { kind: "qr"; webhookId: string; fallbackWebhook: BotWebhookSummary }
 
@@ -105,131 +113,6 @@ type DoneDialogState = {
 type ConfirmWebhookDialogState = {
   open: boolean
   webhook: BotWebhookSummary | null
-}
-
-function parseAllowedSendersInput(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[\n,]+/)
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0),
-    ),
-  ]
-}
-
-function ImPairingSection({
-  botName,
-  webhook,
-  refreshing,
-  onRefreshCode,
-}: {
-  botName: string
-  webhook: BotWebhookSummary
-  refreshing: boolean
-  onRefreshCode: (webhookId: string) => Promise<void>
-}) {
-  const [refreshError, setRefreshError] = useAtom(useCreateAtom<string | null>(null))
-  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
-  const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
-  const code = webhook.pairingCode
-  const isExpired = !code && Boolean(webhook.pairingExpiresAt)
-
-  const triggerRefresh = async () => {
-    setRefreshError(null)
-    try {
-      await onRefreshCode(webhook.id)
-    } catch (cause) {
-      if (!isAbortError(cause)) {
-        setRefreshError(getErrorMessage(cause, "Could not generate a new pairing code. Try again."))
-      }
-    }
-  }
-
-  if (isPaired) {
-    return (
-      <div
-        data-testid={tid.botImPairingPanel}
-        className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-muted/40 p-3.5"
-      >
-        <CircleCheck className="mt-0.5 size-4 shrink-0 text-status-online" aria-hidden />
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-sm font-medium text-foreground">Account verified</p>
-          <p className="text-xs leading-5 text-muted-foreground">
-            You can chat with {botName} in {meta.label} right away.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div data-testid={tid.botImPairingPanel} className="space-y-3">
-      <Separator />
-      <ImPairingCodeWell
-        sourceKey={`im-pair:${webhook.id}`}
-        provider={webhook.provider}
-        code={code}
-        isExpired={isExpired}
-        botUsername={webhook.botUsername}
-        refreshing={refreshing}
-        refreshError={refreshError}
-        onRefresh={() => {
-          void triggerRefresh()
-        }}
-        codeTestId={tid.botImPairingCode}
-        refreshTestId={tid.botImPairingRefresh}
-      />
-    </div>
-  )
-}
-
-function ImPairingPanel({
-  botName,
-  webhook,
-  refreshing,
-  onRefreshCode,
-  onDone,
-}: {
-  botName: string
-  webhook: BotWebhookSummary
-  refreshing: boolean
-  onRefreshCode: (webhookId: string) => Promise<void>
-  onDone: () => void
-}) {
-  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
-  const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
-
-  return (
-    <section className="space-y-6">
-      <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <WebhookProviderIcon provider={webhook.provider} className="size-5 shrink-0" />
-          <h3 className="text-base font-medium">
-            {isPaired ? `${webhook.name} is ready` : `Verify ${webhook.name}`}
-          </h3>
-        </div>
-        <p className="text-sm leading-6 text-muted-foreground">
-          {isPaired
-            ? `Your ${meta.label} account is linked to ${botName}.`
-            : `Complete this quick check so only your messages can wake ${botName}.`}
-        </p>
-      </div>
-
-      <ImPairingSection
-        botName={botName}
-        webhook={webhook}
-        refreshing={refreshing}
-        onRefreshCode={onRefreshCode}
-      />
-
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant={isPaired ? "default" : "ghost"} className={control} onClick={onDone}>
-          {isPaired ? "Done" : "Skip for now"}
-        </Button>
-      </div>
-    </section>
-  )
 }
 
 function CredentialsReveal({
@@ -455,6 +338,7 @@ function TriggerForm({
   botName,
   provider,
   webhook,
+  initialError = null,
   pending,
   onDirtyChange,
   onChangeProvider,
@@ -465,22 +349,21 @@ function TriggerForm({
   botName: string
   provider: BotWebhookProvider
   webhook?: BotWebhookSummary
+  initialError?: string | null
   pending: boolean
   onDirtyChange?: (dirty: boolean) => void
   onChangeProvider?: () => void
   onCancel: () => void
-  onSubmitCreate: (input: BotWebhookCreateInput) => Promise<void>
-  onSubmitUpdate: (webhookId: string, input: BotWebhookUpdateInput) => Promise<void>
+  onSubmitCreate: (input: BotWebhookCreateInput, emailConnect?: EmailConnectRequest) => Promise<void>
+  onSubmitUpdate: (webhookId: string, input: BotWebhookUpdateInput, emailConnect?: EmailConnectRequest) => Promise<void>
 }) {
   const effectiveProvider = webhook ? effectiveWebhookProvider(webhook) : provider
   const meta = BOT_WEBHOOK_PROVIDER_META[effectiveProvider]
   const isIm = meta.category === "im"
+  const isEmail = meta.category === "email"
+  const isWebhook = meta.category === "webhook"
   const isFeishuFamily = isFeishuFamilyProvider(effectiveProvider)
-  const defaultName = webhook
-    ? webhook.name
-    : provider === "generic"
-      ? ""
-      : meta.label
+  const defaultName = webhook ? webhook.name : provider === "generic" ? "" : meta.label
   const initialRequireSecret = webhook?.hasSigningSecret ?? false
   const initialFeishuAppId = webhook?.feishuAppId ?? ""
   const initialAccessPolicy: BotImAccessPolicy = webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)
@@ -488,6 +371,7 @@ function TriggerForm({
   const initialRequireMentionInGroups = webhook?.requireMentionInGroups ?? true
   const initialEventFilterText = (webhook?.eventFilter ?? []).join(", ")
   const initialFilterDraft = useMemo(() => createWebhookFilterDraft(webhook), [webhook])
+  const initialEmailDraft = useMemo(() => createEmailTriggerDraft(webhook), [webhook])
   const hasInitialFilterConfig =
     initialEventFilterText.length > 0 ||
     initialFilterDraft.payloadRules.length > 0 ||
@@ -501,31 +385,16 @@ function TriggerForm({
   const [feishuAppSecret, setFeishuAppSecret] = useAtom(useCreateAtom(""))
   const [feishuVerificationToken, setFeishuVerificationToken] = useAtom(useCreateAtom(""))
   const [feishuEncryptKey, setFeishuEncryptKey] = useAtom(useCreateAtom(""))
-  const [accessPolicy, setAccessPolicy] = useAtom(
-    useCreateAtom<BotImAccessPolicy>(initialAccessPolicy),
-  )
-  const [allowedSendersText, setAllowedSendersText] = useAtom(
-    useCreateAtom(initialAllowedSendersText),
-  )
-  const [eventFilterText, setEventFilterText] = useAtom(
-    useCreateAtom(initialEventFilterText),
-  )
-  const [filterDraft, setFilterDraft] = useAtom(
-    useCreateAtom(initialFilterDraft),
-  )
-  const [allowedSendersOpen, setAllowedSendersOpen] = useAtom(
-    useCreateAtom(Boolean(initialAllowedSendersText.trim())),
-  )
-  const [eventFilterOpen, setEventFilterOpen] = useAtom(
-    useCreateAtom(!isIm && hasInitialFilterConfig),
-  )
-  const [requireMentionInGroups, setRequireMentionInGroups] = useAtom(
-    useCreateAtom(initialRequireMentionInGroups),
-  )
-  const [error, setError] = useAtom(useCreateAtom<string | null>(null))
-  const [pendingLeaveAction, setPendingLeaveAction] = useAtom(
-    useCreateAtom<"cancel" | "change-provider" | null>(null),
-  )
+  const [accessPolicy, setAccessPolicy] = useAtom(useCreateAtom<BotImAccessPolicy>(initialAccessPolicy))
+  const [allowedSendersText, setAllowedSendersText] = useAtom(useCreateAtom(initialAllowedSendersText))
+  const [eventFilterText, setEventFilterText] = useAtom(useCreateAtom(initialEventFilterText))
+  const [filterDraft, setFilterDraft] = useAtom(useCreateAtom(initialFilterDraft))
+  const [emailDraft, setEmailDraft] = useAtom(useCreateAtom(initialEmailDraft))
+  const [allowedSendersOpen, setAllowedSendersOpen] = useAtom(useCreateAtom(Boolean(initialAllowedSendersText.trim())))
+  const [eventFilterOpen, setEventFilterOpen] = useAtom(useCreateAtom(isWebhook && hasInitialFilterConfig))
+  const [requireMentionInGroups, setRequireMentionInGroups] = useAtom(useCreateAtom(initialRequireMentionInGroups))
+  const [error, setError] = useAtom(useCreateAtom<string | null>(initialError))
+  const [pendingLeaveAction, setPendingLeaveAction] = useAtom(useCreateAtom<"cancel" | "change-provider" | null>(null))
 
   const dirty =
     name !== defaultName ||
@@ -538,8 +407,9 @@ function TriggerForm({
     feishuEncryptKey.length > 0 ||
     accessPolicy !== initialAccessPolicy ||
     allowedSendersText !== initialAllowedSendersText ||
-    (!isIm && eventFilterText !== initialEventFilterText) ||
-    (!isIm && isWebhookFilterDraftDirty(filterDraft, initialFilterDraft)) ||
+    (isWebhook && eventFilterText !== initialEventFilterText) ||
+    (isWebhook && isWebhookFilterDraftDirty(filterDraft, initialFilterDraft)) ||
+    (isEmail && isEmailTriggerDraftDirty(emailDraft, initialEmailDraft)) ||
     requireMentionInGroups !== initialRequireMentionInGroups
 
   useSyncUnsavedDirty(dirty && !pending, onDirtyChange)
@@ -590,16 +460,29 @@ function TriggerForm({
         const trimmedVerifyToken = feishuVerificationToken.trim()
         const trimmedEncryptKey = feishuEncryptKey.trim()
         const allowedSenders = isIm ? parseAllowedSendersInput(allowedSendersText) : undefined
-        const eventFilter = !isIm ? parseEventFilterInput(eventFilterText) : null
-        const payloadFilterDirty = !isIm && isPayloadFilterDraftDirty(filterDraft, initialFilterDraft)
-        const coalesceDirty = !isIm && isCoalesceDraftDirty(filterDraft, initialFilterDraft)
-        const serializedFilters = !isIm
+        const eventFilter = isWebhook ? parseEventFilterInput(eventFilterText) : null
+        const payloadFilterDirty = isWebhook && isPayloadFilterDraftDirty(filterDraft, initialFilterDraft)
+        const coalesceDirty = isWebhook && isCoalesceDraftDirty(filterDraft, initialFilterDraft)
+        const serializedFilters = isWebhook
           ? serializeWebhookFilterDraft(filterDraft, { validatePayload: !webhook || payloadFilterDirty, validateCoalesce: !webhook || coalesceDirty })
           : ({ ok: true as const, payloadFilter: null, coalesce: null })
         if (!serializedFilters.ok) {
           setError(serializedFilters.error)
           return
         }
+
+        const emailValidation = isEmail
+          ? validateEmailTriggerDraft(emailDraft, {
+              isEdit: Boolean(webhook),
+              alreadyConnected: webhook?.connectionStatus === "connected",
+            })
+          : null
+        if (emailValidation && !emailValidation.ok) {
+          setError(emailValidation.error)
+          return
+        }
+        const emailFields = emailValidation?.ok ? emailValidation.fields : null
+        const emailConnect = emailValidation?.ok ? emailValidation.connect : undefined
 
         if (!webhook && isIm) {
           if (provider === "telegram" && !trimmedBotToken) {
@@ -631,27 +514,18 @@ function TriggerForm({
                 ...(trimmedEncryptKey.length > 0 ? { feishuEncryptKey: trimmedEncryptKey } : {}),
               }
             : {}),
-          ...(isIm
-            ? {
-                accessPolicy,
-                allowedSenders,
-                ...(meta.supportsGroups ? { requireMentionInGroups } : {}),
-              }
-            : {}),
+          ...(isIm ? { accessPolicy, allowedSenders, ...(meta.supportsGroups ? { requireMentionInGroups } : {}) } : {}),
+          ...(emailFields ?? {}),
         }
 
         if (webhook) {
           const updatePayload: BotWebhookUpdateInput = {
             ...commonFields,
-            ...(!isIm && eventFilterText !== initialEventFilterText ? { eventFilter } : {}),
+            ...(isWebhook && eventFilterText !== initialEventFilterText ? { eventFilter } : {}),
             ...(payloadFilterDirty ? { payloadFilter: serializedFilters.payloadFilter } : {}),
             ...(coalesceDirty ? { coalesce: serializedFilters.coalesce } : {}),
-            ...((meta.secretMode === "external" || provider === "slack") && trimmedSecret.length > 0
-              ? { signingSecret: trimmedSecret }
-              : {}),
-            ...((provider === "telegram" || provider === "slack") && trimmedBotToken.length > 0
-              ? { botToken: trimmedBotToken }
-              : {}),
+            ...((meta.secretMode === "external" || provider === "slack") && trimmedSecret.length > 0 ? { signingSecret: trimmedSecret } : {}),
+            ...((provider === "telegram" || provider === "slack") && trimmedBotToken.length > 0 ? { botToken: trimmedBotToken } : {}),
             ...(isFeishuFamily
               ? {
                   ...(trimmedAppId.length > 0 ? { feishuAppId: trimmedAppId } : {}),
@@ -665,11 +539,10 @@ function TriggerForm({
             return
           }
           try {
-            await onSubmitUpdate(webhook.id, parsed.data)
+            await onSubmitUpdate(webhook.id, parsed.data, emailConnect)
+            if (emailConnect) setEmailDraft((cur) => ({ ...cur, appPassword: "" }))
           } catch (cause) {
-            if (!isAbortError(cause)) {
-              setError(getErrorMessage(cause, "Could not update this trigger. Try again."))
-            }
+            if (!isAbortError(cause)) setError(getErrorMessage(cause, "Could not update this trigger. Try again."))
           }
           return
         }
@@ -679,12 +552,8 @@ function TriggerForm({
           provider,
           instruction: "",
           eventFilter,
-          ...(!isIm && serializedFilters.payloadFilter
-            ? { payloadFilter: serializedFilters.payloadFilter }
-            : {}),
-          ...(!isIm && serializedFilters.coalesce
-            ? { coalesce: serializedFilters.coalesce }
-            : {}),
+          ...(isWebhook && serializedFilters.payloadFilter ? { payloadFilter: serializedFilters.payloadFilter } : {}),
+          ...(isWebhook && serializedFilters.coalesce ? { coalesce: serializedFilters.coalesce } : {}),
           ...(provider === "slack" ? { signingSecret: trimmedSecret, botToken: trimmedBotToken } : {}),
           ...(provider === "telegram" ? { botToken: trimmedBotToken } : {}),
           ...(isFeishuFamily ? { feishuAppId: trimmedAppId, feishuAppSecret: trimmedAppSecret } : {}),
@@ -695,11 +564,10 @@ function TriggerForm({
           return
         }
         try {
-          await onSubmitCreate(parsed.data)
+          await onSubmitCreate(parsed.data, emailConnect)
+          if (emailConnect) setEmailDraft((cur) => ({ ...cur, appPassword: "" }))
         } catch (cause) {
-          if (!isAbortError(cause)) {
-            setError(getErrorMessage(cause, "Could not create this trigger. Try again."))
-          }
+          if (!isAbortError(cause)) setError(getErrorMessage(cause, "Could not create this trigger. Try again."))
         }
       }}
     >
@@ -721,17 +589,15 @@ function TriggerForm({
           ) : null}
           <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
           <h3 className="text-base font-medium">
-            {webhook
-              ? `Edit ${meta.label}`
-              : isIm
-                ? `Connect ${meta.label}`
-                : `New ${meta.label} trigger`}
+            {webhook ? `Edit ${meta.label}` : isIm || isEmail ? `Connect ${meta.label}` : `New ${meta.label} trigger`}
           </h3>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
           {provider === "wechat"
             ? "Runs on your bot's machine while online. Supports 1:1 DMs only — group chats aren't supported."
-            : meta.shortDescription}
+            : isEmail
+              ? "Connects from your computer so your bot can read selected emails and save drafts."
+              : meta.shortDescription}
         </p>
       </div>
 
@@ -780,7 +646,16 @@ function TriggerForm({
             }[field](value))}
           />
         </div>
-      ) : provider === "wechat" ? null : meta.secretMode === "optional" ? (
+      ) : provider === "wechat" ? null : isEmail ? (
+        <BotEmailTriggerFields
+          botName={botName}
+          draft={emailDraft}
+          onChange={setEmailDraft}
+          isEdit={Boolean(webhook)}
+          alreadyConnected={webhook?.connectionStatus === "connected"}
+          disabled={pending}
+        />
+      ) : meta.secretMode === "optional" ? (
         <div className="space-y-2">
           <Label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
             <span>Protect with a key</span>
@@ -823,7 +698,7 @@ function TriggerForm({
         </p>
       ) : null}
 
-      {!isIm ? (
+      {isWebhook ? (
         <div className="flex flex-col gap-1.5">
           <DisclosureToggle
             open={eventFilterOpen}
@@ -972,7 +847,7 @@ function TriggerForm({
               ? "Save changes"
               : provider === "wechat"
                 ? "Continue to QR"
-                : isIm
+                : isIm || isEmail
                   ? `Connect ${meta.label}`
                   : "Create trigger"}
         </Button>
@@ -1078,10 +953,11 @@ function BotWebhooksSheetContent({
   const webhooksApi = useBotWebhooks(bot.id, open, { pollWhile: pollForPairing })
 
   const imTriggers = webhooksApi.webhooks.filter((item) => item.category === "im")
+  const emailTriggers = webhooksApi.webhooks.filter((item) => item.category === "email")
   const webhookTriggers = webhooksApi.webhooks.filter((item) => item.category === "webhook")
   const activeTab: BotTriggerCategory =
     selectedTab ??
-    (imTriggers.length > 0 ? "im" : webhookTriggers.length > 0 ? "webhook" : "im")
+    (imTriggers.length > 0 ? "im" : emailTriggers.length > 0 ? "email" : webhookTriggers.length > 0 ? "webhook" : "im")
   const atLimit = webhooksApi.webhooks.length >= BOT_WEBHOOK_MAX_PER_BOT
 
   const runWebhookAction = async (fallbackMsg: string, action: () => Promise<void>, onError?: () => void) => {
@@ -1154,7 +1030,7 @@ function BotWebhooksSheetContent({
     updateRevealedWebhook(webhookId, updated.webhook)
   }
 
-  const sheetDirty = formDirty && !webhooksApi.creating && !webhooksApi.updating
+  const sheetDirty = formDirty && !webhooksApi.creating && !webhooksApi.updating && !webhooksApi.connectingEmail
 
   return (
     <>
@@ -1254,11 +1130,11 @@ function BotWebhooksSheetContent({
             key={`create:${view.provider}`}
             botName={bot.name}
             provider={view.provider}
-            pending={webhooksApi.creating}
+            pending={webhooksApi.creating || webhooksApi.connectingEmail}
             onDirtyChange={setFormDirty}
             onChangeProvider={() => {
               const category = BOT_WEBHOOK_PROVIDER_META[view.provider].category
-              const categoryTriggers = category === "im" ? imTriggers : webhookTriggers
+              const categoryTriggers = category === "im" ? imTriggers : category === "email" ? emailTriggers : webhookTriggers
               if (categoryTriggers.length === 0) {
                 setSelectedTab(category)
                 setView({ kind: "list" })
@@ -1267,9 +1143,28 @@ function BotWebhooksSheetContent({
               }
             }}
             onCancel={() => setView({ kind: "list" })}
-            onSubmitCreate={async (input) => {
+            onSubmitCreate={async (input, emailConnect) => {
               const created = await webhooksApi.createWebhook(input)
               setSelectedTab(created.webhook.category)
+              if (created.webhook.category === "email") {
+                if (emailConnect) {
+                  const res = await runEmailConnectSafely(
+                    webhooksApi.connectEmail,
+                    created.webhook.id,
+                    emailConnect,
+                    "Saved trigger, but could not verify your Google App Password. Try again.",
+                  )
+                  if (!res.ok) {
+                    if (!res.aborted) {
+                      setView({ kind: "edit", webhook: created.webhook, initialError: res.error })
+                    }
+                    return
+                  }
+                }
+                setView({ kind: "list" })
+                toast.success(`${created.webhook.name} connected`)
+                return
+              }
               if (created.webhook.provider === "wechat") {
                 setView({ kind: "qr", webhookId: created.webhook.id, fallbackWebhook: created.webhook })
                 if (created.webhook.machineOnline !== false) {
@@ -1312,12 +1207,25 @@ function BotWebhooksSheetContent({
             botName={bot.name}
             provider={view.webhook.provider}
             webhook={view.webhook}
-            pending={webhooksApi.updating}
+            initialError={view.initialError ?? null}
+            pending={webhooksApi.updating || webhooksApi.connectingEmail}
             onDirtyChange={setFormDirty}
             onCancel={() => setView({ kind: "list" })}
             onSubmitCreate={async () => {}}
-            onSubmitUpdate={async (webhookId, input) => {
+            onSubmitUpdate={async (webhookId, input, emailConnect) => {
               const updated = await webhooksApi.updateWebhook(webhookId, input)
+              if (emailConnect) {
+                const res = await runEmailConnectSafely(
+                  webhooksApi.connectEmail,
+                  webhookId,
+                  emailConnect,
+                  "Could not verify your Google App Password. Try again.",
+                )
+                if (!res.ok) {
+                  if (!res.aborted) throw new Error(res.error)
+                  return
+                }
+              }
               setView({ kind: "list" })
               if (updated.webhook.provider !== "telegram" && (updated.webhookUrl || updated.signingSecret)) {
                 setRevealed({
@@ -1364,6 +1272,7 @@ function BotWebhooksSheetContent({
                 botName={bot.name}
                 activeTab={activeTab}
                 imTriggers={imTriggers}
+                emailTriggers={emailTriggers}
                 webhookTriggers={webhookTriggers}
                 atLimit={atLimit}
                 expandedDeliveriesId={expandedDeliveriesId}
@@ -1426,13 +1335,13 @@ function BotWebhooksSheetContent({
 
       <ConfirmDialog
         open={open && confirmDone.open}
-        onOpenChange={(next) => setConfirmDone((current) => ({ ...current, open: next }))}
+        onOpenChange={(next) => setConfirmDone((cur) => ({ ...cur, open: next }))}
         title={confirmDone.title}
         description={confirmDone.description}
         confirmLabel={confirmDone.confirmLabel}
         confirmVariant="default"
         onConfirm={() => {
-          setConfirmDone((current) => ({ ...current, open: false }))
+          setConfirmDone((cur) => ({ ...cur, open: false }))
           setRevealed(null)
         }}
       />
@@ -1441,7 +1350,7 @@ function BotWebhooksSheetContent({
         open={open && confirmRotate.open}
         onOpenChange={(next) => {
           if (!next && !webhooksApi.updating) {
-            setConfirmRotate((current) => ({ ...current, open: false }))
+            setConfirmRotate((cur) => ({ ...cur, open: false }))
           }
         }}
         title={`Reset link for “${confirmRotate.webhook?.name ?? "trigger"}”?`}
@@ -1453,11 +1362,12 @@ function BotWebhooksSheetContent({
         onConfirm={async () => {
           const target = confirmRotate.webhook
           if (!target || webhooksApi.updating) return
+          const closeRotate = () => setConfirmRotate((cur) => ({ ...cur, open: false }))
           await runWebhookAction(
             "Could not reset link. Try again.",
             async () => {
               const rotated = await webhooksApi.updateWebhook(target.id, { rotateCredentials: true })
-              setConfirmRotate((current) => ({ ...current, open: false }))
+              closeRotate()
               if (rotated.webhook.provider === "telegram") {
                 toast.success("Telegram link reset and re-registered")
               } else {
@@ -1469,7 +1379,7 @@ function BotWebhooksSheetContent({
                 })
               }
             },
-            () => setConfirmRotate((current) => ({ ...current, open: false })),
+            closeRotate,
           )
         }}
       />
@@ -1478,14 +1388,16 @@ function BotWebhooksSheetContent({
         open={open && confirmDelete.open}
         onOpenChange={(next) => {
           if (!next && !webhooksApi.deleting) {
-            setConfirmDelete((current) => ({ ...current, open: false }))
+            setConfirmDelete((cur) => ({ ...cur, open: false }))
           }
         }}
         title={`Delete “${confirmDelete.webhook?.name ?? "trigger"}”?`}
         description={
           confirmDelete.webhook?.category === "im"
             ? `Messages from this app will stop reaching ${bot.name} right away.`
-            : "This trigger link will stop working right away and its history will be removed."
+            : confirmDelete.webhook?.category === "email"
+              ? `Emails from this account will stop reaching ${bot.name} right away.`
+              : "This trigger link will stop working right away and its history will be removed."
         }
         confirmLabel="Delete trigger"
         loadingLabel="Deleting…"
@@ -1494,15 +1406,16 @@ function BotWebhooksSheetContent({
         onConfirm={async () => {
           const target = confirmDelete.webhook
           if (!target || webhooksApi.deleting) return
+          const closeDelete = () => setConfirmDelete((cur) => ({ ...cur, open: false }))
           await runWebhookAction(
             "Could not delete this trigger. Try again.",
             async () => {
               await webhooksApi.deleteWebhook(target.id)
               if (expandedDeliveriesId === target.id) setExpandedDeliveriesId(null)
-              setConfirmDelete((current) => ({ ...current, open: false }))
+              closeDelete()
               toast.success(`Deleted ${target.name}`)
             },
-            () => setConfirmDelete((current) => ({ ...current, open: false })),
+            closeDelete,
           )
         }}
       />

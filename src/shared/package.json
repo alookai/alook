@@ -45,6 +45,7 @@
     "./safe-redirect": "./src/lib/safe-redirect.ts",
     "./server-theme": "./src/community/server-theme.ts",
     "./email-templates": "./src/lib/email-templates.ts",
+    "./email-trigger-contract": "./src/contracts/email-trigger-contract.ts",
     "./r2-retry": "./src/lib/r2-retry.ts",
     "./content-disposition": "./src/lib/content-disposition.ts",
     "./ws-do-client": "./src/community/ws-do-client.ts",

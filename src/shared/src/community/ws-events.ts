@@ -8,7 +8,7 @@ import { ProviderQuotaSnapshotSchema } from "../models/provider-telemetry"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
-import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
+import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, CommunityMemberRelationSchema, CommunityResourceProfileSchema, validateMessageProfileGraph } from "./resources"
 import { WorkStreamPatchSchema, WorkThreadSummarySchema } from "./work-threads"
 
@@ -41,7 +41,7 @@ const communityMessageUpdatedSchema = z.strictObject({
   approval: FriendApprovalPayloadSchema.optional(),
   botCreation: BotCreationPayloadSchema.optional(),
   serverSetup: ServerSetupPayloadSchema.optional(),
-  botTrigger: BotTriggerRequestPayloadSchema.optional(),
+  botTrigger: V26BotTriggerRequestPayloadSchema.optional(),
 }).refine((event) => event.approval !== undefined || event.botCreation !== undefined || event.serverSetup !== undefined || event.botTrigger !== undefined)
 
 const communityMessageDeleteSchema = z.strictObject({

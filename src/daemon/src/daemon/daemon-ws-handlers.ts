@@ -61,6 +61,12 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
     onStatus: (frame) => {
       deps.getChannel()?.reportImStatus?.(frame);
     },
+    onEmailConnectResult: (frame) => {
+      deps.getChannel()?.reportEmailConnectResult?.(frame);
+    },
+    onEmailApproveSendResult: (frame) => {
+      deps.getChannel()?.reportEmailApproveSendResult?.(frame);
+    },
     onDeliverImEvent: async (botId, promptLine) => {
       const manager = deps.getManager();
       if (!manager) {
@@ -358,7 +364,14 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
-    if (command.type !== "im:qr_start" && command.type !== "im:config_sync") return;
+    if (
+      command.type !== "im:qr_start"
+      && command.type !== "im:config_sync"
+      && command.type !== "email:connect"
+      && command.type !== "email:approve_send"
+    ) {
+      return;
+    }
     imCommandGeneration += 1;
     void imConnectorManager.handleCommand(command).catch(() => {
       log.warn("im command failed", { type: command.type });

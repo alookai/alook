@@ -1,6 +1,7 @@
 import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
+  LOCAL_MAIL_PATH,
   LOCAL_MEMORY_COMMIT_PATH,
   LOCAL_PII_PATH,
 } from "./local-paths.js";
@@ -29,6 +30,7 @@ export type LocalHandlerId =
   | "clonesManage"
   | "clonesChat"
   | "computerLocal"
+  | "mailLocal"
   | "localExternalSend"
   | "machineInfo"
   | "machineModels"
@@ -202,6 +204,47 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "local_only", handler: "clonesManage" },
   },
   {
+    id: "local.mail.accounts",
+    methods: ["GET"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/accounts$`),
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "mailLocal" },
+  },
+  {
+    id: "local.mail.messages",
+    methods: ["GET"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/messages$`),
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "mailLocal" },
+  },
+  {
+    id: "local.mail.message",
+    methods: ["GET"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/messages/([^/]+)$`),
+    params: (match) => ({ mailRef: decodeSegment(match[1]!) }),
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "mailLocal" },
+  },
+  {
+    id: "local.mail.drafts",
+    methods: ["POST"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/drafts$`),
+    capability: "send",
+    auditOperation: "send",
+    locality: { kind: "local_only", handler: "mailLocal" },
+  },
+  {
+    id: "local.mail.send",
+    methods: ["POST"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/send$`),
+    capability: "send",
+    auditOperation: "send",
+    locality: { kind: "local_only", handler: "mailLocal" },
+  },
+  {
     id: "local.deniedFallback",
     methods: "*",
     pattern: /^\/__alook\/local(?:\/|$)/,
@@ -316,7 +359,11 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     responseTransform: ["annotatePii"],
     locality: {
       kind: "local_first",
-      shouldHandleLocally: (ctx) => Boolean(ctx.externalRef?.startsWith("ext_wx_")),
+      shouldHandleLocally: (ctx) =>
+        Boolean(
+          ctx.externalRef?.startsWith("ext_wx_")
+          || ctx.externalRef?.startsWith("ext_gm_"),
+        ),
       handler: "localExternalSend",
     },
   },

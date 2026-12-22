@@ -1,3 +1,4 @@
+import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { PiiProxy } from "../pii/proxy.js";
@@ -51,6 +52,7 @@ export interface DaemonLocalServices {
   machine: LocalMachineService;
   pii: PiiProxy;
   im: LocalImService;
+  imConnectorManager?: ImConnectorManager;
   follow: LocalChannelFollowService;
   memory: LocalMemoryService;
   clones?: LocalCloneRuntime;

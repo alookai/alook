@@ -23,6 +23,7 @@ import { tid } from "@/lib/community/testids"
 vi.mock("./message-rich-blocks-bundle", async () => ({
   WorkTurnBlocks: (await import("../work/work-turn-blocks")).WorkTurnBlocks,
   BotTriggerRequestCard: (await import("../social/bot-trigger-request-card")).BotTriggerRequestCard,
+  LiveEmailSendApprovalCard: (await import("../social/email-send-approval-card")).LiveEmailSendApprovalCard,
 }))
 
 beforeAll(async () => {
@@ -33,14 +34,18 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
   useCanonicalCommunityProfile: (userId: string | null | undefined) => userId === "u1"
     ? { userId, name: "Alice", discriminator: "", avatar: "A", avatarVersion: 0 }
-    : userId === "u_photo"
-      ? { userId, name: "Bob", discriminator: "", avatar: "https://cdn.example.test/bob.png", avatarVersion: 1 }
-      : undefined,
+    : userId === "bot-1"
+      ? { userId, name: "Maia", discriminator: "0001", avatar: "M", avatarVersion: 0, kind: "bot", ownerUserId: "u1" }
+      : userId === "u_photo"
+        ? { userId, name: "Bob", discriminator: "", avatar: "https://cdn.example.test/bob.png", avatarVersion: 1 }
+        : undefined,
   useCanonicalCommunityIdentity: (userId: string | null | undefined) => userId === "u1"
     ? { userId, name: "Alice", discriminator: "", avatar: "A", avatarVersion: 0 }
-    : userId === "u_photo"
-      ? { userId, name: "Bob", discriminator: "", avatar: "https://cdn.example.test/bob.png", avatarVersion: 1 }
-      : undefined,
+    : userId === "bot-1"
+      ? { userId, name: "Maia", discriminator: "0001", avatar: "M", avatarVersion: 0, kind: "bot", ownerUserId: "u1" }
+      : userId === "u_photo"
+        ? { userId, name: "Bob", discriminator: "", avatar: "https://cdn.example.test/bob.png", avatarVersion: 1 }
+        : undefined,
 }))
 vi.mock("./emoji-picker-interactive", async () => {
   const ReactModule = await import("react")
@@ -1782,6 +1787,73 @@ describe("Message selected-text menu focus", () => {
     )
     expect(view.getByTestId(tid.botTriggerRequestCard)).toBeInTheDocument()
     expect(view.queryByTestId(tid.botTriggerApprove)).toBeNull()
+  })
+
+  it("enforces botId === authorId defense-in-depth before enabling EmailSendApprovalCard actions (P2-3)", () => {
+    const emailSendApproval = {
+      kind: "email_send_approval" as const,
+      botId: "bot-1",
+      approvalId: "emap_p2_3",
+      triggerId: "bwh_gm_1",
+      accountEmail: "owner@gmail.com",
+      digest: "a".repeat(64),
+      expiresAt: "2026-12-22T09:00:00.000Z",
+      status: "pending" as const,
+      decidedAt: null,
+      summary: {
+        to: ["alice@example.com"],
+        cc: [],
+        bcc: [],
+        subject: "Status update",
+        attachmentCount: 0,
+        attachments: [],
+        snippet: "Ready to ship.",
+        bodyTruncated: false,
+        bodyCharLength: 14,
+      },
+    }
+
+    const validView = mount({
+      m: baseMsg({ authorId: "bot-1", authorName: "Maia", content: "", emailSendApproval }),
+      viewerUserId: "u1",
+    })
+    expect(validView.getByTestId(tid.emailSendApprovalCard)).toBeInTheDocument()
+    expect(validView.getByTestId(tid.emailSendApprove)).toBeInTheDocument()
+
+    validView.rerender(
+      makeTree({
+        m: baseMsg({
+          authorId: "bot-1",
+          authorName: "Maia",
+          content: "",
+          emailSendApproval: { ...emailSendApproval, botId: "bot-other" },
+        }),
+        viewerUserId: "u1",
+        onOpenThread: vi.fn(),
+      }),
+    )
+    expect(validView.getByTestId(tid.emailSendApprovalCard)).toBeInTheDocument()
+    expect(validView.queryByTestId(tid.emailSendApprove)).toBeNull()
+    expect(validView.queryByTestId(tid.emailSendDecline)).toBeNull()
+
+    // P2-B: email send approval cards cannot be shared/forwarded even with fallback text
+    const approvalMsgWithFallback = baseMsg({
+      authorId: "bot-1",
+      authorName: "Maia",
+      content: "Email send approval fallback text",
+      emailSendApproval,
+    })
+    expect(messageCanShare(approvalMsgWithFallback)).toBe(false)
+    validView.rerender(
+      makeTree({
+        m: approvalMsgWithFallback,
+        viewerUserId: "u1",
+        onOpenThread: vi.fn(),
+        onShareSingle: vi.fn(),
+      }),
+    )
+    expect(validView.queryByRole("menuitem", { name: /share|forward/i })).toBeNull()
+    expect(validView.queryByRole("button", { name: /share|forward/i })).toBeNull()
   })
 
   it("renders the thread pill wrapper without extra bottom margin", () => {

@@ -1,4 +1,5 @@
 import type { LocalCloneRuntime } from "../clones/runtime.js";
+import { executeEmailApproveSendCommand } from "../credentials/proxy-local-mail.js";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
@@ -70,6 +71,16 @@ export interface DaemonLocalServicesDeps {
 }
 
 export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): DaemonLocalServices {
+  const pii = {
+    hasEnabledFilters: (botId: string) => deps.localPiiStore.hasEnabledFilters(botId),
+    filterWithResult: (botId: string, text: string) => deps.localPiiStore.filterWithResult(botId, text),
+    filterBatchWithResult: (botId: string, texts: readonly string[], options?: Parameters<PiiStore["filterBatchWithResult"]>[2]) =>
+      deps.localPiiStore.filterBatchWithResult(botId, texts, options),
+    local: (botId: string, input: Parameters<PiiStore["local"]>[1]) => deps.localPiiStore.local(botId, input),
+  };
+  deps.imConnectorManager?.setEmailApproveSendExecutor?.((command) =>
+    executeEmailApproveSendCommand(deps.imConnectorManager, pii, command),
+  );
   return {
     ...(deps.machineId ? { machineId: deps.machineId } : {}),
     ...(deps.machineApiKey ? { machineApiKey: deps.machineApiKey } : {}),
@@ -77,16 +88,12 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.ownerUserId ? { ownerUserId: deps.ownerUserId } : {}),
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
-    pii: {
-      hasEnabledFilters: (botId) => deps.localPiiStore.hasEnabledFilters(botId),
-      filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),
-      filterBatchWithResult: (botId, texts, options) => deps.localPiiStore.filterBatchWithResult(botId, texts, options),
-      local: (botId, input) => deps.localPiiStore.local(botId, input),
-    },
+    pii,
     im: {
       sendExternalReply: ({ agentId, externalRef, text, attachments }) =>
         deps.imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
     },
+    imConnectorManager: deps.imConnectorManager,
     follow: deps.localFollowService,
     memory: {
       commit: ({ agentId, launchId }, input) => {

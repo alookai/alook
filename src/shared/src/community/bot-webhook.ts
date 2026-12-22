@@ -27,8 +27,18 @@ import {
   type BotImProvider,
   type BotImQrStatus,
 } from "../contracts/im-contract"
+import {
+  EMAIL_FOLDER_MAX_LENGTH,
+  EMAIL_REPLY_REF_PREFIX,
+  EmailOutboundPolicySchema,
+  EmailReadScopeSchema,
+  SafeEmailHeaderStringSchema,
+  StrictEmailAddressSchema,
+  parseEmailReplyRefPlatform,
+  type BotEmailProvider,
+} from "../contracts/email-trigger-contract"
 
-export const BOT_TRIGGER_CATEGORIES = ["webhook", "im"] as const
+export const BOT_TRIGGER_CATEGORIES = ["webhook", "im", "email"] as const
 export const BotTriggerCategorySchema = z.enum(BOT_TRIGGER_CATEGORIES)
 export type BotTriggerCategory = z.infer<typeof BotTriggerCategorySchema>
 
@@ -62,6 +72,7 @@ export const BOT_WEBHOOK_PROVIDERS = [
   "lark",
   "slack",
   "wechat",
+  "gmail",
   "github",
   "linear",
   "sentry",
@@ -108,6 +119,7 @@ export type BotWebhookProtocol =
   | "feishu"
   | "slack"
   | "wechat"
+  | "gmail"
   | "github"
   | "linear"
   | "sentry"
@@ -223,6 +235,25 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
       "Make sure your bot's machine is online.",
       "Generate a QR code and scan it with WeChat on your phone to connect.",
       "Send a 1:1 message to the linked WeChat bot to chat.",
+    ],
+  },
+  gmail: {
+    id: "gmail",
+    label: "Gmail",
+    category: "email",
+    transport: "daemon_poll",
+    supportsGroups: false,
+    shortDescription: "Owner Gmail inbox sync, drafts, and policy-gated replies on your machine",
+    defaultNamePlaceholder: "e.g. Work Gmail",
+    protocol: "gmail",
+    secretMode: "none",
+    secretLabel: "App Password",
+    secretPlaceholder: "xxxx xxxx xxxx xxxx",
+    setupSteps: [
+      "Open your Google Account (myaccount.google.com) → Security, and turn on 2-Step Verification if it isn't on yet.",
+      'In the Google Account search bar at the top, search "App passwords" (or go directly to myaccount.google.com/apppasswords).',
+      'Type "Alook" as the app name, click Create, and copy the 16-letter code Google shows.',
+      "Paste the 16-letter code below (spaces are fine). Your computer must be online — Alook saves the code only on your machine.",
     ],
   },
   github: {
@@ -533,6 +564,10 @@ export const BotImConfigSchema = z.object({
   daemonStatus: BotImDaemonStatusSchema.nullable().optional(),
   daemonLastError: z.string().max(512).nullable().optional(),
   daemonUpdatedAtMs: z.number().int().nonnegative().nullable().optional(),
+  accountEmail: StrictEmailAddressSchema.nullable().optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).nullable().optional(),
+  outboundPolicy: EmailOutboundPolicySchema.nullable().optional(),
+  readScope: EmailReadScopeSchema.nullable().optional(),
 })
 export type BotImConfig = z.infer<typeof BotImConfigSchema>
 
@@ -595,7 +630,7 @@ export function computeBotTriggerConnectionStatus(input: {
     if (daemonStatus === "connected") return "connected"
     if (daemonStatus === "session_expired") return "session_expired"
     if (daemonStatus === "error") return "error"
-    return "scan_required"
+    return input.category === "email" ? "setup_required" : "scan_required"
   }
 
   if (input.category === "im") {
@@ -674,6 +709,10 @@ export const BotWebhookSummarySchema = z.strictObject({
   machineName: z.string().nullable(),
   machineOnline: z.boolean().nullable(),
   daemonLastError: z.string().nullable(),
+  accountEmail: StrictEmailAddressSchema.nullable().optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).nullable().optional(),
+  outboundPolicy: EmailOutboundPolicySchema.nullable().optional(),
+  readScope: EmailReadScopeSchema.nullable().optional(),
   eventFilter: z.array(z.string()).nullable(),
   payloadFilter: BotWebhookPayloadFilterSchema.nullable().default(null),
   coalesce: BotWebhookCoalesceSchema.nullable().default(null),
@@ -706,6 +745,10 @@ export const BotWebhookCreateSchema = z.strictObject({
   accessPolicy: BotImAccessPolicySchema.optional(),
   allowedSenders: BotImAllowedSendersSchema.optional(),
   requireMentionInGroups: z.boolean().optional(),
+  accountEmail: StrictEmailAddressSchema.optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+  outboundPolicy: EmailOutboundPolicySchema.optional(),
+  readScope: EmailReadScopeSchema.optional(),
 })
 export type BotWebhookCreateInput = z.infer<typeof BotWebhookCreateSchema>
 
@@ -730,6 +773,10 @@ export const BotWebhookUpdateSchema = z
     allowedSenders: BotImAllowedSendersSchema.optional(),
     requireMentionInGroups: z.boolean().optional(),
     regeneratePairingCode: z.boolean().optional(),
+    accountEmail: StrictEmailAddressSchema.optional(),
+    folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+    outboundPolicy: EmailOutboundPolicySchema.optional(),
+    readScope: EmailReadScopeSchema.optional(),
   })
   .refine(
     (v) =>
@@ -751,7 +798,11 @@ export const BotWebhookUpdateSchema = z
       v.accessPolicy !== undefined ||
       v.allowedSenders !== undefined ||
       v.requireMentionInGroups !== undefined ||
-      v.regeneratePairingCode === true,
+      v.regeneratePairingCode === true ||
+      v.accountEmail !== undefined ||
+      v.folderOrLabel !== undefined ||
+      v.outboundPolicy !== undefined ||
+      v.readScope !== undefined,
     { error: "At least one field must be provided" },
   )
 export type BotWebhookUpdateInput = z.infer<typeof BotWebhookUpdateSchema>
@@ -816,15 +867,20 @@ export const BotImQrStatusResponseSchema = z.strictObject({
 })
 export type BotImQrStatusResponse = z.infer<typeof BotImQrStatusResponseSchema>
 
-export const IM_REPLY_REF_PREFIX: Record<BotImProvider, string> = {
+export type BotExternalReplyPlatform = BotImProvider | BotEmailProvider
+
+export const IM_REPLY_REF_PREFIX: Record<BotExternalReplyPlatform, string> = {
   telegram: "ext_tg_",
   feishu: "ext_fs_",
   lark: "ext_lk_",
   slack: "ext_sl_",
   wechat: "ext_wx_",
+  ...EMAIL_REPLY_REF_PREFIX,
 }
 
-export function parseImReplyRefPlatform(ref: string): BotImProvider | null {
+export function parseImReplyRefPlatform(ref: string): BotExternalReplyPlatform | null {
+  const emailPlatform = parseEmailReplyRefPlatform(ref)
+  if (emailPlatform) return emailPlatform
   const trimmed = ref.trim()
   if (trimmed.startsWith(IM_REPLY_REF_PREFIX.telegram)) return "telegram"
   if (trimmed.startsWith(IM_REPLY_REF_PREFIX.feishu)) return "feishu"

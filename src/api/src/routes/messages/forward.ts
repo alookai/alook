@@ -1,4 +1,4 @@
-import { ALOOK_FORWARD_EMBED_KIND, ALOOK_PAGE_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, getAlookPageEmbeds, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, requestedCommunityContract, type AlookPageEmbed, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
+import { ALOOK_FORWARD_EMBED_KIND, ALOOK_PAGE_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractBotTriggerRequestEmbed, extractDecisionCardFromEmbeds, extractEmailSendApprovalEmbed, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, getAlookPageEmbeds, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, requestedCommunityContract, type AlookPageEmbed, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -84,8 +84,11 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       }
       const rawEmbeds = Array.isArray(message.embeds) ? message.embeds : undefined
       if (
-        extractDecisionCardFromEmbeds(rawEmbeds).card
+        message.type === "bot_trigger_request"
+        || extractDecisionCardFromEmbeds(rawEmbeds).card
         || extractBotErrorFromEmbeds(rawEmbeds).card
+        || extractEmailSendApprovalEmbed(rawEmbeds)
+        || extractBotTriggerRequestEmbed(rawEmbeds)
       ) {
         return c.json({ error: "interactive or system cards cannot be forwarded" }, 400)
       }
