@@ -149,7 +149,7 @@ export function createApplicationIdbPersister(
     onRestoreTimeoutCheck: () => isCurrentFn(),
   })
   isCurrentFn = () => withIdbTimeout(
-    withEligiblePersister(key, userId, core.eligibility, "readonly", false, async () => true),
+    withEligiblePersister(key, userId, core.eligibility, "readonly", false, async () => true).catch(() => false),
     IDB_RESTORE_TIMEOUT_MS,
     false,
   )

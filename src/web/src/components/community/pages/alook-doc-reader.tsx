@@ -6,6 +6,7 @@ import { MessageExternalLink } from "@/components/community/messages/markdown/me
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import {
   extractDocHeadings,
   extractPlainText,
@@ -24,10 +25,12 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = useCallback(() => {
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    }).catch(() => undefined)
+    void copyTextWithFeedback(code, {
+      onSuccess: () => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      },
+    })
   }, [code])
 
   return (
@@ -74,18 +77,25 @@ function renderInlineNodes(nodes: readonly DocNode[] | undefined, keyPrefix: str
     const linkMark = marks.find((m) => m.type === "link")
     const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href.trim() : ""
     if (href && isSafeDocUrl(href, true)) {
-      const external = /^https?:\/\//i.test(href)
-      element = external ? (
-        <MessageExternalLink
-          href={href.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {element}
-        </MessageExternalLink>
-      ) : (
-        <a href={href}>{element}</a>
-      )
+      if (/^https?:\/\//i.test(href)) {
+        element = (
+          <MessageExternalLink
+            href={href.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {element}
+          </MessageExternalLink>
+        )
+      } else if (/^mailto:/i.test(href)) {
+        element = (
+          <MessageExternalLink href={href.replace(/^mailto:/i, "mailto:")}>
+            {element}
+          </MessageExternalLink>
+        )
+      } else {
+        element = <a href={href}>{element}</a>
+      }
     }
     return <Fragment key={key}>{element}</Fragment>
   })

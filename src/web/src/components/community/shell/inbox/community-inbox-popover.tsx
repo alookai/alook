@@ -1,4 +1,4 @@
-
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import { CheckCheck } from "lucide-react"
 import { ArrowUpRight, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { messagePreviewText, type CommunityChannelResource } from "@alook/shared"
@@ -128,8 +128,7 @@ function InboxIconAction({ children, className, compact, ...props }:
 function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
   const content = selectedText ?? message.content ?? ""
   if (!content) return
-  void navigator.clipboard?.writeText(content)
-  toast("Copied to clipboard")
+  void copyTextWithFeedback(content, { onSuccess: () => toast("Copied to clipboard"), onError: () => toast.error("Couldn't copy to clipboard") })
 }
 
 function InboxUnreadMessagesSlot({

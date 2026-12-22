@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { copyTextToClipboard } from "./clipboard"
+import { copyTextToClipboard, copyTextWithFeedback } from "./clipboard"
 
 describe("copyTextToClipboard", () => {
   const originalClipboard = navigator.clipboard
@@ -75,5 +75,77 @@ describe("copyTextToClipboard", () => {
     })
 
     await expect(copyTextToClipboard("fail")).rejects.toBe(primaryError)
+  })
+})
+
+describe("copyTextWithFeedback", () => {
+  const originalClipboard = navigator.clipboard
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  const originalExecCommand = document.execCommand
+
+  afterEach(() => {
+    Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true })
+    Object.defineProperty(document, "execCommand", { value: originalExecCommand, configurable: true })
+    vi.restoreAllMocks()
+  })
+
+  it("invokes onSuccess only when clipboard write succeeds", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    })
+    const onSuccess = vi.fn()
+    const onError = vi.fn()
+
+    const copied = await copyTextWithFeedback("ok", { onSuccess, onError })
+    expect(copied).toBe(true)
+    expect(onSuccess).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it("invokes onError and never onSuccess when clipboard and fallback fail", async () => {
+    const err = new Error("Denied")
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(err) },
+      configurable: true,
+    })
+    Object.defineProperty(document, "execCommand", {
+      value: vi.fn().mockReturnValue(false),
+      configurable: true,
+    })
+    const onSuccess = vi.fn()
+    const onError = vi.fn()
+
+    const copied = await copyTextWithFeedback("fail", { onSuccess, onError })
+    expect(copied).toBe(false)
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledExactlyOnceWith(err)
+  })
+
+  it("suppresses callbacks when assertActive throws after async settlement", async () => {
+    let active = true
+    let resolveWrite!: () => void
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: vi.fn(() => new Promise<void>((resolve) => { resolveWrite = resolve })),
+      },
+      configurable: true,
+    })
+    const onSuccess = vi.fn()
+    const onError = vi.fn()
+
+    const pending = copyTextWithFeedback("stale", {
+      assertActive: () => {
+        if (!active) throw new Error("inactive")
+      },
+      onSuccess,
+      onError,
+    })
+    active = false
+    resolveWrite()
+
+    expect(await pending).toBe(false)
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
   })
 })

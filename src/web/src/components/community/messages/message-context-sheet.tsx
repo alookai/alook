@@ -15,6 +15,7 @@ import { useDesktopSlotId, useOptionalDesktopTabActions } from "@/contexts/commu
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { toast } from "sonner"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CommunityMessageResourcesSchema, communityMessageProfileIds, deriveThreadName } from "@alook/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
@@ -345,8 +346,10 @@ function MessageContextSheetContent({
     const m = findMessage(id)
     const content = m ? (selectedText ?? m.content ?? "") : ""
     if (content) {
-      void navigator.clipboard?.writeText(content)
-      toast("Copied to clipboard")
+      void copyTextWithFeedback(content, {
+        onSuccess: () => toast("Copied to clipboard"),
+        onError: () => toast.error("Couldn't copy to clipboard"),
+      })
     }
   }, [findMessage])
 

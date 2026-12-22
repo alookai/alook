@@ -894,6 +894,8 @@
       "prefixes": [
         "src/web/src/app/c/",
         "src/web/src/app/(auth)/",
+        "src/web/src/app/(public-community)/",
+        "src/web/src/app/demo/",
         "src/web/src/components/community/",
         "src/web/src/hooks/",
         "src/web/src/lib/community/"
@@ -1025,6 +1027,16 @@
         "src/web/src/app/",
         "src/web/blog/src/app/",
         "src/web/blog/src/components/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/webview-route-policy-contract.test.ts",
+      "prefixes": [
+        "src/web/src/app/",
+        "src/web/src/lib/native-app-routes.ts",
+        "src/web/src/hooks/use-native-route-guard.tsx",
+        "src/web/src/lib/seo/site-metadata.ts",
+        "src/web/src/lib/worker-runtime.ts"
       ]
     },
     {

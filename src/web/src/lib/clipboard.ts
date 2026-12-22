@@ -48,3 +48,29 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   if (copyViaExecCommand(text)) return
   throw primaryError ?? new Error("Clipboard copy failed")
 }
+
+export async function copyTextWithFeedback(
+  text: string,
+  options: {
+    assertActive?: () => void
+    onSuccess?: () => void
+    onError?: (error: unknown) => void
+  } = {},
+): Promise<boolean> {
+  try {
+    options.assertActive?.()
+    await copyTextToClipboard(text)
+    options.assertActive?.()
+    options.onSuccess?.()
+    return true
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return false
+    try {
+      options.assertActive?.()
+    } catch {
+      return false
+    }
+    options.onError?.(error)
+    return false
+  }
+}

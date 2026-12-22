@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react"
 import { Forward } from "lucide-react"
 import { toast } from "sonner"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import type {
   ForwardedMessageAttachmentSummary,
   ForwardedMessageItem,
@@ -130,8 +131,10 @@ export function ForwardedMessagesSheet({
     const row = rows.find((entry) => entry.id === id)
     const text = row ? (selectedText ?? row.content ?? "") : ""
     if (text) {
-      void navigator.clipboard?.writeText(text)
-      toast("Copied to clipboard")
+      void copyTextWithFeedback(text, {
+        onSuccess: () => toast("Copied to clipboard"),
+        onError: () => toast.error("Couldn't copy to clipboard"),
+      })
     }
   }, [rows])
 

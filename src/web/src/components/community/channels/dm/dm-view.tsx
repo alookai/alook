@@ -22,6 +22,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { toast } from "sonner"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import { isAbortError } from "@/lib/errors"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { DmHeader, DmHeaderSkeleton } from "@/components/community/channels/dm/dm-header"
@@ -493,7 +494,14 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     onCopy: (id: string, selectedText?: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
       const content = m ? (selectedText ?? m.content ?? "") : ""
-      if (content) { void navigator.clipboard?.writeText(content); toast("Copied to clipboard") }
+      if (content) {
+        const assertActive = sendView.capture()
+        void copyTextWithFeedback(content, {
+          assertActive,
+          onSuccess: () => toast("Copied to clipboard"),
+          onError: () => toast.error("Couldn't copy to clipboard"),
+        })
+      }
     },
     // A DM is a channel (type='dm'), so its id IS the mark route's channelId.
     onMark: (id: string) => toggleMark(dmId, id),

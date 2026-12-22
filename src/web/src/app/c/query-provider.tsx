@@ -247,7 +247,12 @@ function ScopedQueryProvider({
       client={queryClient}
       onSuccess={async () => {
         const input = restore.takeCollections()
-        const current = await persister.isCurrent()
+        let current = false
+        try {
+          current = await persister.isCurrent()
+        } catch {
+          current = false
+        }
         await settleRestoredAccount(current ? input : {}, current)
       }}
       onError={async () => { restore.takeCollections(); await settleRestoredAccount({}, false) }}

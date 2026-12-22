@@ -7,6 +7,7 @@
 @source not "../../blog";
 @source not "../../app-store-capture";
 @source not "../../readme-capture";
+@source not "../../scripts";
 @source not "../components/compare";
 @source not "../components/tools";
 @source not "../components/agents";

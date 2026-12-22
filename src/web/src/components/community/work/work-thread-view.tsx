@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import {
   isDesktop,
   isHiddenWorkTurn,
@@ -456,8 +457,10 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       ? (selectedText ?? ((msg.content ?? "").trim() || (msg.workTurn ? formatWorkTurnFallbackText(msg.workTurn) : "")))
       : ""
     if (content) {
-      void navigator.clipboard?.writeText(content)
-      toast("Copied to clipboard")
+      void copyTextWithFeedback(content, {
+        onSuccess: () => toast("Copied to clipboard"),
+        onError: () => toast.error("Couldn't copy to clipboard"),
+      })
     }
   }, [dmFeed.messages])
   const handleDeleteMessage = useCallback(async (messageId: string) => { await deleteMessage.mutateAsync({ channelId, messageId }) }, [channelId, deleteMessage])
