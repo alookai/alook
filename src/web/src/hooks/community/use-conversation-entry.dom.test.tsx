@@ -22,7 +22,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { ConversationActivityContext } from "@/contexts/view-activity"
-import { appendContiguousTailMessageToWindow, reconcileWindow } from "@/lib/community/messages/message-reconcile"
+import { appendContiguousTailMessageToWindow, isMessageWindowRetained, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 import { useConversationEntry, useConversationResource } from "./use-conversation-entry"
 import { useChannelMetadata } from "./use-channel-metadata"
 import { useDmMessages, useMessages } from "./use-messages"
@@ -2663,14 +2663,35 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
         expect(repair?.state.status).toBe("success")
       })
       const data = owner.client.getQueryData<{
-        pages: Array<{ messages: Array<{ seq?: number }>; hasMoreNewer?: boolean }>
+        pages: Array<{ messages: Array<{ seq?: number }>; hasMoreNewer?: boolean; newestCursor?: string }>
       }>(original.windowKey)!
       const seqs = data.pages.flatMap((p) => p.messages.map((m) => m.seq!))
       // Must NOT pull user to 121..140 and must NOT stitch 121..140 onto 1..53 with a hole!
       expect(seqs).toEqual(Array.from({ length: 53 }, (_, i) => i + 1))
       expect(data.pages[0]?.hasMoreNewer).toBe(true)
+      expect(data.pages[0]?.newestCursor).toBe(`${sinceMsgs.at(-1)!.createdAt}|${sinceMsgs.at(-1)!.id}`)
     } finally {
       hook.unmount()
     }
+  })
+
+  it("releases retainedWindowOwners synchronously on fast unmount or channel switch and ignores stale retainWindow calls", async () => {
+    const owner = await setup()
+    const packet = fixture()
+    const original = await owner.publish(packet)
+    load.mockReturnValue(new Promise(() => {}))
+
+    const hook = renderHook(() => useConversationEntry(target), { wrapper: owner.wrapper })
+    const retain = hook.result.current.retainWindow
+    act(() => {
+      retain()
+      expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(true)
+      hook.unmount()
+    })
+    expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(false)
+
+    // Calling a stale retainWindow reference after unmount must not leak the owner back.
+    act(() => { retain() })
+    expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(false)
   })
 })

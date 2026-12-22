@@ -8,7 +8,7 @@ import {
   type SharedConversationResource,
 } from "./conversation-resource-context"
 import { createStore, useSelector } from "@tanstack/react-store"
-import { hashKey, replaceEqualDeep, useIsRestoring, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { hashKey, replaceEqualDeep, useIsRestoring, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import { useConversationActivity, useConversationPresentation } from "@/contexts/view-activity"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { channelHref, normalizeCommunityHref } from "@/lib/community/navigation/community-route"
@@ -24,7 +24,7 @@ import {
   assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationEntry, getQualifiedConversationScope,
   type ConversationEntryResource, type ConversationEntryTarget, type ConversationWindowScope,
 } from "@/lib/community/navigation/conversation-entry"
-import { messageWindowIdentity, pageHasEvictedNewer, type MessageWindowData } from "@/lib/community/messages/message-window"
+import { messageWindowIdentity, pageCoversNewestTail, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
 import { markMessageWindowRetained, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 import { isConversationAccessError, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
@@ -386,7 +386,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     const anchor = input.anchorMessageId ?? (input.anchorSeq != null ? query.data.selection.anchorMessageId : (input.preferTail !== false ? null : pointer?.lastReadMessageId))
     const receivedHasTarget = anchor
       ? received?.pages?.some(page => Array.isArray(page.messages) && page.messages.some(message => message.id === anchor))
-      : Boolean(received?.pages?.[0] && received.pages[0].hasMoreNewer === false && !pageHasEvictedNewer(received.pages[0], received.pageParams?.[0]))
+      : pageCoversNewestTail(received?.pages?.[0], received?.pageParams?.[0])
     if (receivedHasTarget) return
     if (pointer && !findConversationEntryWindow(client, input, query.data, pointer)) void client.query({ ...options, select: undefined }).catch(() => undefined)
   }, [client, channelId, intent, input, options, query.data, query.isFetching, query.isError, revoked, target, presented, restoring])
@@ -737,17 +737,31 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
       && selected.provisionalNewTarget?.afterSeq === provisionalNewTarget?.afterSeq) return
     entry.state.setState(current => ({ ...current, window, snapshot, covered: targetCovered, newBoundary: frozenBoundary, provisionalNewTarget }))
   }, [window, snapshot, targetCovered, frozenBoundary, provisionalNewTarget, entry, selected])
+  const retainedMarkerRef = useRef<{ client: QueryClient; key: QueryKey; owner: object } | null>(null)
+  const mountedEntryRef = useRef<object | null>(null)
+  const releaseRetainedMarker = useCallback(() => {
+    const active = retainedMarkerRef.current
+    if (!active) return
+    retainedMarkerRef.current = null
+    markMessageWindowRetained(active.client, active.key, false, active.owner)
+  }, [])
+  useLayoutEffect(() => {
+    mountedEntryRef.current = entry
+    return () => {
+      if (mountedEntryRef.current === entry) mountedEntryRef.current = null
+      releaseRetainedMarker()
+    }
+  }, [client, entry, releaseRetainedMarker])
   const retainWindow = useCallback(() => {
-    if (!canRead || !window) return
-    markMessageWindowRetained(client, window.key, true, entry)
-    entry.state.setState(current => current.retained ? current : { ...current, window, retained: true })
-  }, [canRead, client, entry, window])
-  useEffect(() => {
-    if (!selected.retained || !selected.window) return
-    const key = selected.window.key
-    markMessageWindowRetained(client, key, true, entry)
-    return () => markMessageWindowRetained(client, key, false, entry)
-  }, [client, entry, selected.retained, selected.window])
+    if (!canRead || !window || mountedEntryRef.current !== entry) return
+    const current = retainedMarkerRef.current
+    if (!current || current.client !== client || current.key !== window.key || current.owner !== entry) {
+      releaseRetainedMarker()
+      retainedMarkerRef.current = { client, key: window.key, owner: entry }
+      markMessageWindowRetained(client, window.key, true, entry)
+    }
+    entry.state.setState(prev => prev.retained ? prev : { ...prev, window, retained: true })
+  }, [canRead, client, entry, releaseRetainedMarker, window])
   useEffect(() => {
     if (!presented || query.isFetching || !canRead || !selected.covered || !window || !resource || hashKey(window.key) === hashKey(resource.windowKey)) return
     if (client.getQueryData(entryOptions.queryKey) !== resource) return

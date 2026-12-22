@@ -99,7 +99,8 @@ function mergeWindow(
 ): MessageWindowData {
   if (!cache.pages.length) return cache
   cache = mergeHistoryBoundary(cache, refreshed)
-  const incoming = new Map(messageWindowPage({ ...refreshed, messages: [refreshed, ...catchUp].flatMap((page) => page.messages) }).messages.map((message) => [message.id, message]))
+  const mergedIncoming = messageWindowPage({ ...refreshed, messages: [refreshed, ...catchUp].flatMap((page) => page.messages) })
+  const incoming = new Map(mergedIncoming.messages.map((message) => [message.id, message]))
   const pages = cache.pages.map((page) => ({ ...page, messages: page.messages.map((message) => { const replacement = incoming.get(message.id); incoming.delete(message.id); return replacement ?? message }) }))
   const newest = catchUp.at(-1) ?? refreshed
   const window = messageWindowPage(newest)
@@ -114,7 +115,7 @@ function mergeWindow(
     latestSeq: Math.max(latest(cache), refreshed.latestSeq ?? 0, ...catchUp.map((page) => page.latestSeq ?? 0)),
     hasMoreNewer,
     newerCursor: newest.newerCursor,
-    newestCursor: [pages[0].newestCursor, window.newestCursor].filter((value): value is string => !!value).sort().at(-1),
+    newestCursor: [pages[0].newestCursor, mergedIncoming.newestCursor, window.newestCursor, newest.newerCursor].filter((value): value is string => !!value).sort().at(-1),
   }
   return normalizeLeadingNewestTailParam({ ...cache, pages }, initialMode)
 }
@@ -429,9 +430,13 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
             for (const page of pending) published.add(page)
           }
           const initialMode = messageWindowIdentity(key)?.initial.mode
-          const refreshedSeqs = refreshed.messages.flatMap((m) => (typeof m.seq === "number" && Number.isSafeInteger(m.seq) ? [m.seq] : []))
-          const refreshedMinSeq = refreshedSeqs.length > 0 ? Math.min(...refreshedSeqs) : null
-          const refreshedMaxSeq = refreshedSeqs.length > 0 ? Math.max(...refreshedSeqs) : null
+          let refreshedMinSeq: number | null = null
+          let refreshedMaxSeq: number | null = null
+          for (const m of refreshed.messages) {
+            if (typeof m.seq !== "number" || !Number.isSafeInteger(m.seq)) continue
+            if (refreshedMinSeq === null || m.seq < refreshedMinSeq) refreshedMinSeq = m.seq
+            if (refreshedMaxSeq === null || m.seq > refreshedMaxSeq) refreshedMaxSeq = m.seq
+          }
           const curData = originalQuery?.state.data
           const hasUnbridgedGap = tag === null && refreshedMinSeq !== null && refreshedMaxSeq !== null && (cached
             ? cached.hasMoreNewer === true && refreshedMaxSeq > cachedCovered

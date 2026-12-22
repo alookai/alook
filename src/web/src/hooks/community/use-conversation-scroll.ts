@@ -432,7 +432,7 @@ function createScrollEngine(
         snapshotGeometry(root, geo)
         return true
       }
-      const unshiftedUpward = trigger === "content-resize" && !!prevGeo && prevGeo.clientHeight === geo.clientHeight && prevGeo.clientWidth === geo.clientWidth && prevGeo.tailPaddingEnd === props.tailPaddingEnd && Math.abs(geo.scrollHeight - prevGeo.scrollHeight) <= 0.5 && geo.scrollTop < prevGeo.scrollTop - 0.5 && performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS
+      const unshiftedUpward = trigger === "content-resize" && !!prevGeo && prevGeo.clientHeight === geo.clientHeight && prevGeo.clientWidth === geo.clientWidth && prevGeo.tailPaddingEnd === props.tailPaddingEnd && Math.abs(geo.scrollHeight - prevGeo.scrollHeight) <= 0.5 && geo.scrollTop < Math.max(0, prevGeo.scrollTop - resolveClampDrop(baselineTotalSize, minTotalSizeSinceSnapshot)) - 0.5 && performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS
       if (unshiftedUpward) {
         state.tailOffsetPx = Math.max(0, Math.min(maxScroll - geo.scrollTop, CONVERSATION_TAIL_SPACE_PX))
         snapshotGeometry(root, geo)
@@ -696,7 +696,7 @@ function createScrollEngine(
       } else if (props.hasMoreNewer || props.presentPending) {
         setResumeValidated(false)
       } else if (props.dataState === "ready" && props.initialScrollReady && hasMessages && !props.isFetchingNewer && !props.isFetchingOlder && root && root.clientHeight > 0) {
-        hiddenResumeFollowing = null; reconcileScroll("resume"); setResumeValidated(true); setReadReady(true)
+        pendingReadReady = false; hiddenResumeFollowing = null; reconcileScroll("resume"); setResumeValidated(true); setReadReady(true)
       } else if (props.initialScrollReady && hasMessages && root && root.clientHeight > 0) {
         reconcileScroll("resume"); setResumeValidated(false)
       }
@@ -1019,11 +1019,11 @@ function createScrollEngine(
           if (props.initialScrollReady && props.items.some((item) => item.kind === "message") && !props.hasMoreNewer && !props.presentPending) reconcileScroll("resume", { knownGeo: geo })
           scheduleScrollBookkeeping(false, false); return
         }
-        if (Math.abs(delta) > 0.5) lastScrollInput = performance.now()
         const clampDrop = resolveClampDrop(baselineTotalSize, minTotalSizeSinceSnapshot)
         if ((shChanged || clampDrop > 0) && state.mode === "following" && !isUpwardScrollAwayFromTail(root, prevGeo, geo) && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
           reconcileScroll("content-resize", { knownGeo: geo }); scheduleScrollBookkeeping(false, false); return
         }
+        if (Math.abs(delta) > 0.5) lastScrollInput = performance.now()
         if (Math.abs(delta) > 0.5) {
           const upwardAwayFromBottom = delta < 0 && dist > PHYSICAL_BOTTOM_TOLERANCE_PX
           if (activeTouch) {

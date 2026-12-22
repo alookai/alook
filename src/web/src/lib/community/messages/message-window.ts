@@ -103,6 +103,13 @@ export function freshMessageWindowQueryKey(queryKey: QueryKey): QueryKey {
   return [...queryKey, "fresh"]
 }
 
+export function pageCoversNewestTail(
+  page: MessagesPage | undefined,
+  pageParam: MessagesPageParam | undefined,
+): boolean {
+  return !!page && page.hasMoreNewer === false && !pageHasEvictedNewer(page, pageParam)
+}
+
 export function normalizeLeadingNewestTailParam(
   data: MessageWindowData,
   initialMode?: InitialMessageWindow["mode"],
@@ -113,7 +120,7 @@ export function normalizeLeadingNewestTailParam(
     initialMode !== "newest"
     || !firstPage
     || data.pages.length !== data.pageParams.length
-    || firstPage.hasMoreNewer !== false
+    || !pageCoversNewestTail(firstPage, firstParam)
     || (firstParam?.mode !== "older" && firstParam?.mode !== "newer")
   ) {
     return data

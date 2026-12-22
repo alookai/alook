@@ -19,7 +19,7 @@ import {
   publishCommunityForumFeed, getCanonicalCommunityAttentionScopes,
 } from "@/lib/community-db/sync"
 import { messageWindowPage, type MessagesPageParam } from "../models/message"
-import { messageWindowIdentity, pageHasEvictedNewer, type InitialMessageWindow, type MessageWindowData } from "../messages/message-window"
+import { messageWindowIdentity, pageCoversNewestTail, pageHasEvictedNewer, type InitialMessageWindow, type MessageWindowData } from "../messages/message-window"
 import { isConversationAnchorMissingError, retryConversationRead, withConversationReadDeadline } from "./conversation-read"
 import { forumFeedWindow, normalizeThreadResources, reconcileForumFeedFirstPage, type ForumFeedPage } from "@/lib/community/channels/forum-feed-window"
 
@@ -420,7 +420,7 @@ export function deriveLocalConversationNewBoundary(
   if (!Array.isArray(data?.pages) || !data.pages.length || !Array.isArray(data.pageParams) || data.pages.length !== data.pageParams.length) return
   const newestPage = data.pages[0]
   const oldestPage = data.pages.at(-1)!
-  if (newestPage.hasMoreNewer !== false || pageHasEvictedNewer(newestPage, data.pageParams[0])) return
+  if (!pageCoversNewestTail(newestPage, data.pageParams[0])) return
   const repairQuery = client.getQueryCache().find({ queryKey: [...windowKey, "reconcile"], exact: true })
   if (repairQuery?.state.fetchStatus === "fetching" || repairQuery && isFailedMessageRepair(client, repairQuery)) return
   const messages = registry.collections.messages
@@ -471,7 +471,7 @@ export function contiguousWindowLatestSeq(
     page.latestSeq ?? 0,
     ...(Array.isArray(page?.messages) ? page.messages.map(message => message.seq ?? 0) : []),
   ]))
-  if (data.pages[0]?.hasMoreNewer !== false || pageHasEvictedNewer(data.pages[0], data.pageParams?.[0])) return { latestSeq: windowMaxSeq, liveGap: false }
+  if (!pageCoversNewestTail(data.pages[0], data.pageParams?.[0])) return { latestSeq: windowMaxSeq, liveGap: false }
   const registry = getCommunityDbRegistry(client)
   if (!registry) return { latestSeq: windowMaxSeq, liveGap: false }
   const { latestSeq, liveGap } = computeContiguousWindowTail(registry, target, windowMaxSeq)
@@ -492,7 +492,7 @@ export function findConversationEntryWindow(client: QueryClient, target: Convers
         : contiguousWindowLatestSeq(client, target, data).latestSeq
       if (pointer && pointer.lastReadSeq > latest && (resource.readStateAtEntry?.lastReadSeq ?? -1) < pointer.lastReadSeq) return false
     }
-    const hasTail = data.pages[0].hasMoreNewer === false && !pageHasEvictedNewer(data.pages[0], data.pageParams[0])
+    const hasTail = pageCoversNewestTail(data.pages[0], data.pageParams[0])
     const anchored = (!!anchor && data.pages.some(page => page.messages.some(message => message.id === anchor)))
       || (target.anchorSeq != null && data.pages.some(page => page.messages.some(message => message.seq === target.anchorSeq)))
     const missingPointer = !hasExplicitAnchor && pointer?.lastReadMessageId === resource.readStateAtEntry?.lastReadMessageId && resource.selection?.reason === "read_pointer_missing"

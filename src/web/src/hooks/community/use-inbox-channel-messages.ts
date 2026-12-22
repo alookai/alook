@@ -38,7 +38,7 @@ export function useInboxChannelMessages(
   const { readState, hasSnapshot } = useChannelReadStateProjection(channelId)
   const afterSeq = readState?.lastReadSeq ?? 0
   const enabled = fetchEnabled && onlineAccount && hasSnapshot && accessAllowed && !restoring && afterSeq < throughSeq
-  const options = messageWindowOptions(client, channelId, { mode: "newest" })
+  const options = useMemo(() => messageWindowOptions(client, channelId, { mode: "newest" }), [client, channelId])
   const query = useInfiniteQuery({
     ...options,
     enabled,
@@ -110,7 +110,7 @@ export function useInboxChannelMessages(
       if (!result.isError && hasPreviousPage && data) {
         const normalized = normalizeLeadingNewestTailParam(data, "newest")
         if (normalized !== data) {
-          client.setQueryData<MessageWindowData>(communityKeys.channelMessagesWindow(channelId, { mode: "newest" }), (current) => (
+          client.setQueryData<MessageWindowData>(options.queryKey, (current) => (
             current === data ? normalized : current
           ))
           data = normalized
@@ -129,7 +129,7 @@ export function useInboxChannelMessages(
     }
     await refetch({ cancelRefetch: false })
     return { head: null, fetchedOlder: false }
-  }, [channelId, client, fetchNextPage, fetchPreviousPage, first, hasPreviousPage, needsNewer, needsOlder, refetch])
+  }, [client, fetchNextPage, fetchPreviousPage, first, hasPreviousPage, needsNewer, needsOlder, options.queryKey, refetch])
   useEffect(() => {
     if (!enabled || isFetching) return
     let active = true

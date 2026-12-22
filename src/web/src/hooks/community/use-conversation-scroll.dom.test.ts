@@ -1910,6 +1910,33 @@ describe("useConversationScroll", () => {
     expect(onTakeover).toHaveBeenCalledTimes(1)
   })
 
+  it("re-pins to maxScroll on net-zero same-frame shrink-then-grow (-500 -> +500) even when scroll event fires before rAF", () => {
+    const onTakeover = vi.fn()
+    const items = makeSizedMessages(24, "m", 200)
+    const h = mount({ items, onUserTakeover: onTakeover })
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expectAtBottom(h.root)
+    const beforeTop = h.root.scrollTop
+    const beforeHeight = h.root.scrollHeight
+
+    // Shrink by 500px (browser clamps scrollTop by -500px), then grow by +500px back to exact original scrollHeight.
+    for (let i = 1; i <= 5; i += 1) scrollFixture.bodyHeights.set(`m${i}`, 100)
+    h.root.scrollTop = Math.max(0, beforeTop - 500)
+    act(() => {
+      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({ defer: true, totalSize: beforeHeight - 500 })
+    })
+    scrollFixture.bodyHeights.set("m24", 700)
+    act(() => {
+      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({ defer: true, totalSize: beforeHeight })
+    })
+
+    // Browser delivers scroll event for the clamped scrollTop with shChanged === false.
+    setScrollAndDispatch(h.root)
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(onTakeover).not.toHaveBeenCalled()
+    expectAtBottom(h.root)
+  })
+
   it("stays pinned at bottom on fenced isOwn scroll with height growth and -0.25px subpixel dip", () => {
     const onTakeover = vi.fn()
     const items = makeMessages(18)
@@ -1959,6 +1986,8 @@ describe("useConversationScroll", () => {
     h.update({ active: true })
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.readPositionReady).toBe(true)
+    expect(scrollFixture.latest.paginationEnabled).toBe(true)
+    expect(scrollFixture.latest.underfillEnabled).toBe(true)
     expect(onTakeover).not.toHaveBeenCalled()
     expectAtBottom(h.root)
 

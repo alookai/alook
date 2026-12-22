@@ -260,6 +260,19 @@ describe("native message window identity", () => {
       latestSeq: 6,
     })
     expect(collapsed.pages[1]).toBe(split.pages[2])
+
+    // Evicted older page with hasMoreNewer: false and latestSeq > maxPageSeq must never be overwritten to newest.
+    const evictedOlder = {
+      pages: [{
+        messages: [{ id: "m50", seq: 50 }],
+        hasMoreOlder: true,
+        hasMoreNewer: false,
+        newestCursor: "2026-10-01T00:00:50.000Z|m50",
+        latestSeq: 120,
+      }],
+      pageParams: [{ mode: "older" as const, cursor: "2026-10-01T00:00:51.000Z|m51" }],
+    }
+    expect(normalizeLeadingNewestTailParam(evictedOlder, "newest")).toBe(evictedOlder)
   })
 
   it("normalizes anchorSeq mode to valid anchor_seq WAE surface instead of dropping telemetry", async () => {
