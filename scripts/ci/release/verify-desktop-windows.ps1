@@ -59,8 +59,9 @@ function Assert-Authenticode {
     }
 
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
-    $output = & $resolvedSignTool verify /pa /all /v $Path 2>&1 | Out-String
+    $rawOutput = & $resolvedSignTool verify /pa /all /v $Path 2>&1
     $exitCode = $LASTEXITCODE
+    $output = ($rawOutput | Out-String).Trim()
 
     Assert-AuthenticodeVerificationResult `
         -Signature $signature `

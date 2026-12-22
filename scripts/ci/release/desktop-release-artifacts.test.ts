@@ -145,16 +145,32 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
   const preparePath = resolve(import.meta.dirname, "prepare-desktop-windows-signing.ps1")
   const signPath = resolve(import.meta.dirname, "sign-desktop-windows.ps1")
 
+  const ansiPattern = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g")
+
   function runPwsh(command: string, extraEnv: Record<string, string> = {}) {
-    const result = spawnSync("pwsh", [
-      "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command,
-    ], {
+    const wrapped = [
+      "$ErrorView = 'NormalView'",
+      "$PSStyle.OutputRendering = 'PlainText'",
+      "try {",
+      command,
+      "} catch {",
+      "  [Console]::Error.WriteLine($_.Exception.Message)",
+      "  exit 1",
+      "}",
+    ].join("\n")
+    const args = [
+      "-NoLogo", "-NoProfile", "-NonInteractive",
+      ...(process.platform === "win32" ? ["-ExecutionPolicy", "Bypass"] : []),
+      "-Command", wrapped,
+    ]
+    const result = spawnSync("pwsh", args, {
       encoding: "utf8",
-      env: { ...process.env, ...extraEnv },
+      env: { ...process.env, NO_COLOR: "1", ...extraEnv },
       timeout: 20_000,
     })
     if (result.error) throw result.error
-    return { status: result.status, output: result.stdout + result.stderr }
+    const output = (result.stdout + result.stderr).replace(ansiPattern, "")
+    return { status: result.status, output }
   }
 
   it("enforces exact CN and O RDNs and rejects spoofed, missing, or duplicate RDNs", () => {
@@ -274,14 +290,12 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
     writeFileSync(fakeDlib, "dlib")
     writeFileSync(fakeMeta, "{}")
 
-    const fakeSignTool = process.platform === "win32"
-      ? join(dir, "signtool.cmd")
-      : join(dir, "signtool.sh")
-    if (process.platform === "win32") {
-      writeFileSync(fakeSignTool, `@echo off\r\necho %*>>"${callLog}"\r\nexit /b 0\r\n`)
-    } else {
-      writeFileSync(fakeSignTool, `#!/bin/sh\necho "$@" >> "${callLog}"\nexit 0\n`, { mode: 0o755 })
-    }
+    const psQuote = (value: string) => `'${value.replaceAll("'", "''")}'`
+    const fakeSignTool = join(dir, "signtool.ps1")
+    writeFileSync(
+      fakeSignTool,
+      `Add-Content -LiteralPath ${psQuote(callLog)} -Value ($args -join ' ')\nexit 0\n`,
+    )
 
     const nstFile = join(tempRoot, "nst12AB.tmp")
     const evilFile = join(tempRoot, "evil.tmp")
@@ -311,14 +325,11 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
     expect(readdirSync(tempRoot).sort()).toEqual(["evil.tmp", "nst12AB.tmp"])
 
     const authFailLog = join(dir, "signtool-403.log")
-    const authFailSignTool = process.platform === "win32"
-      ? join(dir, "signtool-403.cmd")
-      : join(dir, "signtool-403.sh")
-    if (process.platform === "win32") {
-      writeFileSync(authFailSignTool, `@echo off\r\necho attempt>>"${authFailLog}"\r\necho HTTP 403 Forbidden AADSTS700016 1>&2\r\nexit /b 1\r\n`)
-    } else {
-      writeFileSync(authFailSignTool, `#!/bin/sh\necho attempt >> "${authFailLog}"\necho "HTTP 403 Forbidden AADSTS700016" >&2\nexit 1\n`, { mode: 0o755 })
-    }
+    const authFailSignTool = join(dir, "signtool-403.ps1")
+    writeFileSync(
+      authFailSignTool,
+      `Add-Content -LiteralPath ${psQuote(authFailLog)} -Value 'attempt'\nWrite-Output 'HTTP 403 Forbidden AADSTS700016'\nexit 1\n`,
+    )
     const authFailResult = runPwsh(`& '${signPath}' '${nstFile}'`, {
       ...env,
       ALOOK_WINDOWS_SIGNTOOL_PATH: authFailSignTool,

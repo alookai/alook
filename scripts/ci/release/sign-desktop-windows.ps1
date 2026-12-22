@@ -65,10 +65,11 @@ try {
     $lastExitCode = 1
 
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-        $lastOutput = & $signTool sign /v /debug /fd SHA256 `
+        $rawOutput = & $signTool sign /v /debug /fd SHA256 `
             /tr "http://timestamp.acs.microsoft.com" /td SHA256 `
-            /dlib $dlibPath /dmdf $metadataPath $signTarget 2>&1 | Out-String
+            /dlib $dlibPath /dmdf $metadataPath $signTarget 2>&1
         $lastExitCode = $LASTEXITCODE
+        $lastOutput = ($rawOutput | Out-String).Trim()
         if ($lastExitCode -eq 0) {
             $signed = $true
             break
@@ -100,9 +101,11 @@ try {
         throw "Artifact Signing returned without an RFC 3161 timestamp certificate: $resolved"
     }
 
-    $verifyOutput = & $signTool verify /pa /all /v $signTarget 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        throw "Post-sign signtool verify /pa failed for $resolved (exit $LASTEXITCODE)`n$verifyOutput"
+    $verifyRaw = & $signTool verify /pa /all /v $signTarget 2>&1
+    $verifyExitCode = $LASTEXITCODE
+    $verifyOutput = ($verifyRaw | Out-String).Trim()
+    if ($verifyExitCode -ne 0) {
+        throw "Post-sign signtool verify /pa failed for $resolved (exit $verifyExitCode)`n$verifyOutput"
     }
 
     if ($isTempUninstaller) {
