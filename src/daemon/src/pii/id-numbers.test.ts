@@ -72,6 +72,10 @@ it.each([
   "IdNr.: 36 574 261 809",
   "Steuer-ID: 65929970489",
   "a123456(3), 12345678z.",
+  "12345678-Z",
+  "12345678 Z",
+  "HKID: A1234563",
+  "香港身份证：A1234563",
 ])("recognizes labeled, JSON, local-language and case variants: %s", async (input) => {
   expect(await matches(input)).toBe(true);
 });
@@ -92,6 +96,16 @@ it.each([
   "order-12345678Z", "12345678Z-part", "/files/12345678Z/data", "12345678Z.json",
   "SSN: 12190999990", "SIN: 0123456782", "00000000-0000-0000-0000-123456782000",
   "aabbccdd11010519491231002Xaabbccdd", "SSN: 219-09-9999-01", "SIN: 123 456 782 9", "TFN: 876 543 210 9",
+  '<w:p w14:paraId="A1234563" w:rsidR="00A12345">Hello</w:p>',
+  "color: #a1234563;",
+  "commit a1234563 fixed the issue",
+  "Kubernetes CNI container networking",
+  "Configure CNI interface and CNI benchmark",
+  "Personalausweis: CFGHJKLMN",
+  "In 20240118 a new release shipped.",
+  "Placeholder 00000000T in spec",
+  "Order 202501199912310014",
+  "build a123456789 succeeded",
 ])("allows non-IDs, invalid structure and token/label boundaries: %s", async (input) => {
   expect(await matches(input)).toBe(false);
 });

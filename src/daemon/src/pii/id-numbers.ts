@@ -22,22 +22,25 @@ export const ID_NUMBERS_SOURCE = String.raw`export default (text: string): boole
   };
   const varied = (value: string) => !/^(\d)\1+$/.test(value);
 
-  if (match(/[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]/g, value =>
-    date(+value.slice(6, 10), +value.slice(10, 12), +value.slice(12, 14)) && value.slice(14, 17) !== "000" &&
-    "10X98765432"[weighted(value.slice(0, 17), [7,9,10,5,8,4,2,1,6,3,7,9,10,5,8,4,2]) % 11] === value[17])) return true;
-
-  if (match(/[A-Z]{1,2}\d{6}(?:\([\dA]\)|[\dA])/gi, value => {
+  const validHkid = (value: string) => {
     const body = value.slice(0, -1).padStart(8, " ");
     const sum = [...body].reduce((sum, c, i) => sum + (c === " " ? 36 : /[A-Z]/.test(c) ? c.charCodeAt(0) - 55 : +c) * (9 - i), 0);
     return "0123456789A"[(11 - sum % 11) % 11] === value.at(-1);
-  })) return true;
-  if (match(/[A-Z][12]\d{8}/gi, value => {
+  };
+
+  if (match(/(?:1[1-5]|2[1-3]|3[1-7]|4[1-6]|5[0-4]|6[1-5]|71|8[1-3])\d{4}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]/g, value =>
+    date(+value.slice(6, 10), +value.slice(10, 12), +value.slice(12, 14)) && value.slice(14, 17) !== "000" &&
+    "10X98765432"[weighted(value.slice(0, 17), [7,9,10,5,8,4,2,1,6,3,7,9,10,5,8,4,2]) % 11] === value[17])) return true;
+
+  if (match(/[A-Z]{1,2}\d{6}\([\dA]\)/gi, validHkid)) return true;
+  if (match(/[A-Z]{1,2}\d{6}[\dA]/gi, validHkid, label("hkid|hong[ _-]+kong[ _-]+id|香港身份[证證]|身份[证證]"))) return true;
+  if (match(/[A-Z][12]\d{8}/g, value => {
     const code = [10,11,12,13,14,15,16,17,34,18,19,20,21,22,35,23,24,25,26,27,28,29,32,30,31,33][value.charCodeAt(0) - 65];
-    return (Math.floor(code / 10) + code % 10 * 9 + weighted(value.slice(1), [8,7,6,5,4,3,2,1,1])) % 10 === 0;
+    return varied(value.slice(1)) && (Math.floor(code / 10) + code % 10 * 9 + weighted(value.slice(1), [8,7,6,5,4,3,2,1,1])) % 10 === 0;
   })) return true;
-  if (match(/(?:\d{8}|[XYZ]\d{7})[ -]?[A-Z]/gi, value => {
+  if (match(/(?:\d{8}|[XYZxyz]\d{7})(?:[A-Za-z]|[ -][A-Z])/g, value => {
     const body = value.slice(0, -1).replace(/^[XYZ]/, c => String("XYZ".indexOf(c)));
-    return "TRWAGMYFPDXBNJZSQVHLCKE"[+body % 23] === value.at(-1);
+    return varied(body) && "TRWAGMYFPDXBNJZSQVHLCKE"[+body % 23] === value.at(-1);
   })) return true;
   if (match(/[A-Z]{6}[\dLMNPQRSTUV]{2}[ABCDEHLMPRST][\dLMNPQRSTUV]{2}[A-Z][\dLMNPQRSTUV]{3}[A-Z]/gi, value => {
     const decode = (s: string) => +s.replace(/[LMNPQRSTUV]/g, c => String("LMNPQRSTUV".indexOf(c)));
@@ -70,14 +73,14 @@ export const ID_NUMBERS_SOURCE = String.raw`export default (text: string): boole
     for (const n of value.slice(0, 10)) product = 2 * ((+n + product) % 10 || 10) % 11;
     return (11 - product) % 10 === +value[10];
   }, label("steuer[ -]?id|steueridentifikationsnummer|idnr\\.?|german[ ]+tax[ ]+id"))) return true;
-  if (match(/[CFGHJKLMNPRTVWXYZ][0-9CFGHJKLMNPRTVWXYZ]{8}/gi, () => true,
+  if (match(/[CFGHJKLMNPRTVWXYZ][0-9CFGHJKLMNPRTVWXYZ]{8}/gi, value => /\d/.test(value),
     label("personalausweis(?:nummer)?|ausweisnummer|german[ ]+id"))) return true;
   if (match(/[12] ?\d{2} ?\d{2} ?(?:\d{2}|2[AB]) ?\d{3} ?\d{3} ?\d{2}/gi, value => {
     const month = +value.slice(3, 5);
     const numeric = value.slice(0, 13).replace("2A", "19").replace("2B", "18");
     return (month >= 1 && month <= 12 || month >= 20 && month <= 99) && 97 - +numeric % 97 === +value.slice(13);
   }, label("nir|numéro[ ]+(?:de[ ]+)?sécurité[ ]+sociale|french[ ]+social[ ]+security"))) return true;
-  if (match(/(?:\d{12}|[A-Z0-9]{9})/gi, () => true,
+  if (match(/(?:\d{12}|[A-Z0-9]{9})/gi, value => /\d/.test(value),
     label("cni|carte[ ]+nationale[ ]+d['’]identité|french[ ]+id"))) return true;
   if (match(/[A-Z]{2}\d{5}[A-Z]{2}/gi, () => true,
     label("cie|carta[ ]+d['’]identità|italian[ ]+id"))) return true;

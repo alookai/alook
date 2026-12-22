@@ -423,4 +423,39 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       "PII_BLOCKED",
     );
   });
+
+  it("allows clean English/Chinese .docx archives with Word XML RSIDs, floats, and prose while blocking embedded secrets", async () => {
+    const store = createStore();
+    const contentTypes = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>';
+    const docXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">',
+      '  <w:body>',
+      '    <w:p w14:paraId="A1234563" w:rsidR="00A12345"><w:r><w:t>This describes the basic framework. We follow basic principles and Basic Information guidelines.</w:t></w:r></w:p>',
+      '    <w:p w14:paraId="B2345678" w:rsidR="D0123456"><w:r><w:t>Bearer authentication overview, municipal bearer instruments, and Kubernetes CNI container networking.</w:t></w:r></w:p>',
+      '    <w:p><w:r><w:t>In 20240118 a release shipped with hero@2x.avif, draft@2.docx, pi 3.14159265358, metric 0.4111111111111111, delta +49.1234%, and SVG 313.597 1133.</w:t></w:r></w:p>',
+      '    <w:p><w:r><w:t>中文说明：系统架构遵循基础原则，表格单元格 cell 2024-01-15 数值 0.15839201948，tokenizer: cl100k_base。</w:t></w:r></w:p>',
+      '  </w:body>',
+      '</w:document>',
+    ].join("\n");
+    const cleanDocx = createPageZip([
+      { path: "[Content_Types].xml", data: new TextEncoder().encode(contentTypes) },
+      { path: "word/document.xml", data: new TextEncoder().encode(docXml) },
+    ], "docx");
+    const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("architecture-notes.docx", cleanDocx, docxMime), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    const leakyDocXml = docXml.replace("basic principles", `Basic ${Buffer.from("abc:def").toString("base64")}`);
+    const leakyDocx = createPageZip([
+      { path: "[Content_Types].xml", data: new TextEncoder().encode(contentTypes) },
+      { path: "word/document.xml", data: new TextEncoder().encode(leakyDocXml) },
+    ], "docx");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("architecture-notes.docx", leakyDocx, docxMime), botId, store),
+      "PII_BLOCKED",
+    );
+  });
 });

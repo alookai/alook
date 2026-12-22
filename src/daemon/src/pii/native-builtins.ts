@@ -12,17 +12,67 @@ const PEM_BEGIN_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
 const PEM_END_RE = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
 const API_KEY_RE = /(?<![A-Za-z0-9_-])(?:sk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|[a-z]{2,4}_sk_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9_+\/-]{20,}={0,2}|sb_(?:publishable|secret)_[A-Za-z0-9_-]{20,}|whsec_[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|dop_v1_[a-f0-9]{64}|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|(?:cmk|cmt|crk|vch)_[A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])/;
 const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/;
-const AUTH_TOKEN_RE = /(\b(?:Authorization\s*:\s*)?(?:Bearer|Basic)\s+)[A-Za-z0-9._~+\/-]+={0,2}/gi;
-const AUTH_HEADER_RE = /Authorization/i;
-const URL_PASSWORD_RE = /(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:@/?#"'<>]*:[^\s@/?#"'<>]{3,}@/;
+const AUTH_TOKEN_RE = /\b(Authorization["']?[ \t]*:[ \t]*["']?)?(Bearer|Basic)[ \t]+((?:[A-Za-z0-9_~+\/-]|\.(?=[A-Za-z0-9_~+\/-]))+={0,2})/gi;
+const AUTH_BASIC_SCHEME_RE = /^basic$/i;
+const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const TITLE_WORD_RE = /^[A-Z][a-z]+$/;
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BEARER_SYMBOL_RE = /[_+\/=~.]/;
+const BEARER_UPPER2_RE = /[A-Z][^A-Z]*[A-Z]/;
+const BEARER_LOWER2_RE = /[a-z][^a-z]*[a-z]/;
+const BEARER_WORD_CASE_RE = /^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[A-Z][a-z]+(?:-[A-Z][a-z]+)*)$/;
+const URL_PASSWORD_RE = /(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:@/?#"'<>]*:([^\s@/?#"'<>]{3,})@/g;
+const URL_ENV_VAR_RE = /^\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/;
 const SECRET_FIELD_RUN_RE = /[A-Za-z0-9_.-]+/g;
 const SECRET_LEADING_PUNCT_RE = /^[.-]+/;
-const SECRET_KEYWORD_RE = /(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credential)/i;
-const SECRET_ASSIGN_SUFFIX_RE = /(["']?\s*[:=]\s*["']?)([A-Za-z0-9_\-./+=~!@#%^&*]{8,})/y;
-const IGNORED_FIELD_SUFFIX_RE = /(?:id|ids|uuid|guid|hash|digest|checksum|cursor)$/i;
-const ENV_REF_RE = /^(?:process\.env|os\.)/;
+const SECRET_KEYWORD_RE = /(?:password(?!less)|passwd|secret(?!ar(?:y|iat)|ion)|token(?!iz)|api[_-]?key|access[_-]?key|credential)/i;
+const SECRET_ASSIGN_SUFFIX_RE = /(["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_\-./+=~!@#%^&*]{8,})/y;
+const IGNORED_FIELD_CI_RE = /(?:id|ids|uuid|guid|hash|digest|checksum|cursor|[_.-](?:at|date|time|timestamp|ttl|expir(?:y|es|ation)|timeout|duration|count|len|length|size|limit|min|max|path|file|dir|url|uri|endpoint|type|kind|status|state|mode|version|format|policy|enabled|disabled|required|created|updated|modified|deleted|rotated|revoked))$/i;
+const IGNORED_FIELD_CS_RE = /(?:At|Date|Time|Timestamp|Ttl|Expiry|Expires|Expiration|Timeout|Duration|Count|Len|Length|Size|Limit|Min|Max|Path|File|Dir|Url|Uri|Endpoint|Type|Kind|Status|State|Mode|Version|Format|Policy|Enabled|Disabled|Required|Created|Updated|Modified|Deleted|Rotated|Revoked)$/;
+const ENV_REF_RE = /^(?:process\.env|import\.meta\.env|os\.|Bun\.env|Deno\.env)/;
+const ISO_TS_PREFIX_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2})?$/;
 const HAS_LETTER_RE = /[A-Za-z]/;
 const HAS_DIGIT_RE = /\d/;
+
+function isBasicAuthToken(tok: string): boolean {
+  const len = tok.length;
+  if (len < 8 || len % 4 === 1) return false;
+  let end = len;
+  if (tok[end - 1] === "=") {
+    if (len % 4 !== 0) return false;
+    end--;
+    if (tok[end - 1] === "=") end--;
+  }
+  let colon = -1;
+  let outLen = 0;
+  let cred = false;
+  for (let i = 0; i < end; i += 4) {
+    const rem = end - i;
+    const v0 = B64_CHARS.indexOf(tok[i]!);
+    const v1 = B64_CHARS.indexOf(tok[i + 1]!);
+    const v2 = rem > 2 ? B64_CHARS.indexOf(tok[i + 2]!) : 0;
+    const v3 = rem > 3 ? B64_CHARS.indexOf(tok[i + 3]!) : 0;
+    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0 || (rem === 2 && (v1 & 15) !== 0) || (rem === 3 && (v2 & 3) !== 0)) return false;
+    const bytes = rem > 3
+      ? [(v0 << 2) | (v1 >> 4), ((v1 & 15) << 4) | (v2 >> 2), ((v2 & 3) << 6) | v3]
+      : rem > 2
+        ? [(v0 << 2) | (v1 >> 4), ((v1 & 15) << 4) | (v2 >> 2)]
+        : [(v0 << 2) | (v1 >> 4)];
+    for (const b of bytes) {
+      if (b < 32 || b > 126) return false;
+      if (b === 58 && colon === -1) colon = outLen;
+      else if (b !== 32) cred = true;
+      outLen++;
+    }
+  }
+  return colon !== -1 && cred && (colon > 0 || !TITLE_WORD_RE.test(tok));
+}
+
+function isStandaloneBearerToken(tok: string): boolean {
+  if (tok.length < 8 || ISO_DATE_ONLY_RE.test(tok)) return false;
+  if (HAS_DIGIT_RE.test(tok) || BEARER_SYMBOL_RE.test(tok)) return true;
+  return BEARER_UPPER2_RE.test(tok) && BEARER_LOWER2_RE.test(tok) && !BEARER_WORD_CASE_RE.test(tok);
+}
 
 function hasSecretAssignment(text: string): boolean {
   if (!text.includes(":") && !text.includes("=")) return false;
@@ -38,8 +88,10 @@ function hasSecretAssignment(text: string): boolean {
     const value = suffixMatch[2]!;
     SECRET_FIELD_RUN_RE.lastIndex = runEnd + suffixMatch[0].length;
     if (
-      !IGNORED_FIELD_SUFFIX_RE.test(field)
+      !IGNORED_FIELD_CI_RE.test(field)
+      && !IGNORED_FIELD_CS_RE.test(field)
       && !ENV_REF_RE.test(value)
+      && !ISO_TS_PREFIX_RE.test(value)
       && HAS_LETTER_RE.test(value)
       && HAS_DIGIT_RE.test(value)
     ) {
@@ -64,21 +116,33 @@ function runBuiltinSecrets(text: string): boolean {
   AUTH_TOKEN_RE.lastIndex = 0;
   let authMatch: RegExpExecArray | null;
   while ((authMatch = AUTH_TOKEN_RE.exec(text)) !== null) {
-    if (AUTH_HEADER_RE.test(authMatch[1]!) || authMatch[0].length - authMatch[1]!.length >= 8) return true;
+    if (
+      authMatch[1]
+      || (AUTH_BASIC_SCHEME_RE.test(authMatch[2]!) ? isBasicAuthToken(authMatch[3]!) : isStandaloneBearerToken(authMatch[3]!))
+    ) {
+      return true;
+    }
   }
-  if (text.includes("://") && text.includes("@") && URL_PASSWORD_RE.test(text)) return true;
+  if (text.includes("://") && text.includes("@")) {
+    URL_PASSWORD_RE.lastIndex = 0;
+    let urlMatch: RegExpExecArray | null;
+    while ((urlMatch = URL_PASSWORD_RE.exec(text)) !== null) {
+      if (!URL_ENV_VAR_RE.test(urlMatch[1]!)) return true;
+    }
+  }
   return hasSecretAssignment(text);
 }
 
 const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9_%+-]|\.[A-Za-z0-9-])/g;
-const EMAIL_IGNORED_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|txt|md|tsx?|jsx?|json|css|log)$/i;
+const EMAIL_IGNORED_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg|ico|bmp|tiff?|pdf|woff2?|ttf|otf|txt|mdx?|docx|xlsx|pptx|csv|tsv|tsx?|jsx?|mjs|cjs|mts|cts|json|ya?ml|toml|xml|html?|css|scss|less|wasm|log|lock|map)$/i;
+const EMAIL_PRERELEASE_VER_RE = /@(?:v\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)\.(?:alpha|beta|rc|canary|nightly|snapshot|next|latest|dev|pre)$/i;
 
 function runBuiltinEmails(text: string): boolean {
   if (!text.includes("@")) return false;
   EMAIL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = EMAIL_RE.exec(text)) !== null) {
-    if (!EMAIL_IGNORED_EXT_RE.test(m[0])) return true;
+    if (!EMAIL_IGNORED_EXT_RE.test(m[0]) && !EMAIL_PRERELEASE_VER_RE.test(m[0])) return true;
   }
   return false;
 }
@@ -140,9 +204,19 @@ function makeIdLabel(names: string): readonly [RegExp, RegExp] {
   ];
 }
 
+function isValidHkid(value: string): boolean {
+  const body = value.slice(0, -1).padStart(8, " ");
+  let sum = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!;
+    sum += (c === " " ? 36 : ID_UPPER_LETTER_RE.test(c) ? c.charCodeAt(0) - 55 : +c) * (9 - i);
+  }
+  return "0123456789A"[(11 - sum % 11) % 11] === value.at(-1);
+}
+
 const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; context?: readonly [RegExp, RegExp] }[] = [
   {
-    pattern: /[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]/g,
+    pattern: /(?:1[1-5]|2[1-3]|3[1-7]|4[1-6]|5[0-4]|6[1-5]|71|8[1-3])\d{4}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]/g,
     valid: (value) => (
       isValidDate(+value.slice(6, 10), +value.slice(10, 12), +value.slice(12, 14))
       && value.slice(14, 17) !== "000"
@@ -150,29 +224,26 @@ const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; c
     ),
   },
   {
-    pattern: /[A-Z]{1,2}\d{6}(?:\([\dA]\)|[\dA])/gi,
-    valid: (value) => {
-      const body = value.slice(0, -1).padStart(8, " ");
-      let sum = 0;
-      for (let i = 0; i < body.length; i++) {
-        const c = body[i]!;
-        sum += (c === " " ? 36 : ID_UPPER_LETTER_RE.test(c) ? c.charCodeAt(0) - 55 : +c) * (9 - i);
-      }
-      return "0123456789A"[(11 - sum % 11) % 11] === value.at(-1);
-    },
+    pattern: /[A-Z]{1,2}\d{6}\([\dA]\)/gi,
+    valid: isValidHkid,
   },
   {
-    pattern: /[A-Z][12]\d{8}/gi,
+    pattern: /[A-Z]{1,2}\d{6}[\dA]/gi,
+    valid: isValidHkid,
+    context: makeIdLabel("hkid|hong[ _-]+kong[ _-]+id|香港身份[证證]|身份[证證]"),
+  },
+  {
+    pattern: /[A-Z][12]\d{8}/g,
     valid: (value) => {
       const code = TW_CODES[value.charCodeAt(0) - 65]!;
-      return (Math.floor(code / 10) + (code % 10) * 9 + idWeighted(value.slice(1), TW_WEIGHTS)) % 10 === 0;
+      return isVaried(value.slice(1)) && (Math.floor(code / 10) + (code % 10) * 9 + idWeighted(value.slice(1), TW_WEIGHTS)) % 10 === 0;
     },
   },
   {
-    pattern: /(?:\d{8}|[XYZ]\d{7})[ -]?[A-Z]/gi,
+    pattern: /(?:\d{8}|[XYZxyz]\d{7})(?:[A-Za-z]|[ -][A-Z])/g,
     valid: (value) => {
       const body = value.slice(0, -1).replace(ID_ES_PREFIX_RE, (c) => String("XYZ".indexOf(c)));
-      return "TRWAGMYFPDXBNJZSQVHLCKE"[+body % 23] === value.at(-1);
+      return isVaried(body) && "TRWAGMYFPDXBNJZSQVHLCKE"[+body % 23] === value.at(-1);
     },
   },
   {
@@ -231,7 +302,7 @@ const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; c
   },
   {
     pattern: /[CFGHJKLMNPRTVWXYZ][0-9CFGHJKLMNPRTVWXYZ]{8}/gi,
-    valid: () => true,
+    valid: (value) => ID_DIGIT_CHAR_RE.test(value),
     context: makeIdLabel("personalausweis(?:nummer)?|ausweisnummer|german[ ]+id"),
   },
   {
@@ -245,7 +316,7 @@ const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; c
   },
   {
     pattern: /(?:\d{12}|[A-Z0-9]{9})/gi,
-    valid: () => true,
+    valid: (value) => ID_DIGIT_CHAR_RE.test(value),
     context: makeIdLabel("cni|carte[ ]+nationale[ ]+d['’]identité|french[ ]+id"),
   },
   {
@@ -340,16 +411,25 @@ const COMPILED_PHONE_PLANS = PHONE_NUMBER_PLANS.map(([callingCode, pattern, nati
 const PHONE_TRUNK_ZERO_RE = /\(0\)/g;
 const PHONE_NON_DIGIT_RE = /\D/g;
 const PHONE_PLUS_START_RE = /^[+＋]/;
+const PHONE_SINGLE_DECIMAL_RE = /^[+＋]?\d+\.\d+$/;
+const PHONE_NON_PHONE_PUNCT_RE = /\s-\s|\.\s/;
+const PHONE_YEAR_RANGE_RE = /^(?:19|20)\d{2}-(?:19|20)\d{2}$/;
+const PHONE_BARE_CELL_RE = /^cell$/i;
 const PHONE_INTL_RE = /(?<![\p{L}\p{N}_@/.-])[+＋]\d[\d ().-]{3,48}\d(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/gu;
 const PHONE_LABELED_RE = /(?<![\p{L}\p{N}_])((?:phone(?:[ _-]?(?:number|no))?|telephone|tel|mobile(?:[ _-]?(?:number|no))?|cell(?:[ _-]?(?:phone|number|no))?|telefon|téléphone|teléfono|telefone|celular|телефон|手机号?|电话|電話|携帯|휴대폰|전화)["']?(?:[ \t]*[:=：](?:[ \t]*["'])?[ \t]*|[ \t]+))((?:[+＋]?\d|\(\d{1,5}\))[\d ().-]{3,48}\d)(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/giu;
-const PHONE_NANP_RE = /(?<![A-Za-z0-9_./-])(?:1[ .-]?)?(?:\([2-9]\d{2}\)[ .-]?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]\d{4}(?![A-Za-z0-9_/-])/;
-const PHONE_CN_MOBILE_RE = /(?<![A-Za-z0-9])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9])/g;
+const PHONE_NANP_RE = /(?<![A-Za-z0-9_./-])(?:(?:1[ .-]?)?\([2-9]\d{2}\)[ .-]?[2-9]\d{2}[ .-]\d{4}|1([ .-])[2-9]\d{2}\1[2-9]\d{2}\1\d{4}|[2-9]\d{2}([ .-])[2-9]\d{2}\2\d{4})(?![A-Za-z0-9_/-]|\.[A-Za-z0-9-])/;
+const PHONE_CN_MOBILE_RE = /(?<![A-Za-z0-9_./-])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9_/-]|\.\d)/g;
 const HEX_END_RE = /[a-fA-F0-9-]+$/;
 const HEX_START_RE = /^[a-fA-F0-9-]+/;
 const UUID_RE = /^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$/;
 const HEX_32_RE = /^[a-fA-F0-9]{32,}$/;
 
+function isNonPhoneShape(value: string): boolean {
+  return PHONE_SINGLE_DECIMAL_RE.test(value) || PHONE_NON_PHONE_PUNCT_RE.test(value);
+}
+
 function isValidInternationalPhone(value: string): boolean {
+  if (isNonPhoneShape(value)) return false;
   const digits = value.replace(PHONE_TRUNK_ZERO_RE, "").replace(PHONE_NON_DIGIT_RE, "");
   if (digits.length > 15) return false;
   for (const plan of COMPILED_PHONE_PLANS) {
@@ -360,6 +440,7 @@ function isValidInternationalPhone(value: string): boolean {
 
 function isValidNationalPhone(value: string): boolean {
   if (PHONE_PLUS_START_RE.test(value)) return isValidInternationalPhone(value);
+  if (isNonPhoneShape(value) || ISO_DATE_ONLY_RE.test(value) || PHONE_YEAR_RANGE_RE.test(value)) return false;
   const digits = value.replace(PHONE_NON_DIGIT_RE, "");
   if (digits.startsWith("00")) return isValidInternationalPhone(digits.slice(2));
   if (digits.length < 6 || digits.length > 15) return false;
@@ -377,7 +458,9 @@ function runBuiltinPhones(text: string): boolean {
     while ((m = PHONE_INTL_RE.exec(text)) !== null) if (isValidInternationalPhone(m[0])) return true;
   }
   PHONE_LABELED_RE.lastIndex = 0;
-  while ((m = PHONE_LABELED_RE.exec(text)) !== null) if (isValidNationalPhone(m[2]!)) return true;
+  while ((m = PHONE_LABELED_RE.exec(text)) !== null) {
+    if (!PHONE_BARE_CELL_RE.test(m[1]!.trim()) && isValidNationalPhone(m[2]!)) return true;
+  }
   if (PHONE_NANP_RE.test(text)) return true;
   PHONE_CN_MOBILE_RE.lastIndex = 0;
   while ((m = PHONE_CN_MOBILE_RE.exec(text)) !== null) {
@@ -391,7 +474,8 @@ function runBuiltinPhones(text: string): boolean {
   return false;
 }
 
-const BANK_CARD_RE = /(?<![A-Za-z0-9])[3-6](?:[ -]?\d){12,18}(?![A-Za-z0-9])/g;
+const BANK_CARD_RE = /(?<![A-Za-z0-9]|\d\.|\d-)(?:[3-6]\d{12,18}|[3-6]\d{3}([- ])\d{4}\1\d{4}\1\d{1,4}(?:\1\d{1,3})?|[3-6]\d{3}([- ])\d{6}\2\d{4,5})(?![A-Za-z0-9]|\.\d|-\d)/g;
+const BANK_CARD_BIN_RE = /^(?:4(?:\d{12}|\d{15}|\d{18})|5[1-5]\d{14}|3[47]\d{13}|62\d{14,17}|(?:6011|64[4-9]\d|65\d\d)\d{12,15}|35(?:2[89]|[3-8]\d)\d{12,15}|3(?:0[0-5]\d|095|[689]\d\d)\d{10,15}|(?:50(?:18|20|38|8\d)|5[6-8]\d\d|6(?:0\d\d|304|759|76[1-3]))\d{12,15}|67677[04]\d{10,13})$/;
 const BANK_CARD_SEP_RE = /[ -]/g;
 
 function runBuiltinBankCards(text: string): boolean {
@@ -402,8 +486,10 @@ function runBuiltinBankCards(text: string): boolean {
     const offset = m.index;
     const before = text.slice(Math.max(0, offset - 37), offset).match(HEX_END_RE)?.[0] ?? "";
     const after = text.slice(offset + value.length, offset + value.length + 37).match(HEX_START_RE)?.[0] ?? "";
-    if (UUID_RE.test(before + value + after)) continue;
+    const whole = before + value + after;
+    if (UUID_RE.test(whole) || HEX_32_RE.test(whole)) continue;
     const digits = value.replace(BANK_CARD_SEP_RE, "");
+    if (!BANK_CARD_BIN_RE.test(digits)) continue;
     let sum = 0;
     let twice = false;
     for (let i = digits.length - 1; i >= 0; i--) {
