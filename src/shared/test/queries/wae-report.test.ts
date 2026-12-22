@@ -57,6 +57,9 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.topOperationErrors).toContain(`${uniqReg} AS affected_registered_users`);
     expect(queries.upgradeRecovery).toContain("blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery'");
     expect(queries.upgradeRecovery).toContain(`${uniq} AS unique_actors`);
+    expect(queries.desktopOnboarding).toContain("blob1 = 'lifecycle' AND blob2 = 'desktop.onboarding'");
+    expect(queries.desktopOnboarding).toContain(`${uniq} AS unique_actors`);
+    expect(queries.desktopOnboarding).toContain("blob7 AS stage");
     expect(queries.featureAdoption).toContain("blob1 = 'feature' AND blob2 = 'feature.use'");
     expect(queries.featureAdoption).toContain(`${uniq} AS unique_actors`);
     expect(queries.versionCompare).toContain("blob6 IN ('0.1.108', '0.1.109')");
@@ -143,7 +146,8 @@ describe("wae-report.mjs CLI & SQL builder", () => {
         withD1: false,
         sqlitePath: dbFile,
       }, runner);
-      expect(runner).toHaveBeenCalledTimes(7);
+      expect(runner).toHaveBeenCalledTimes(8);
+      expect(report.desktopOnboarding).toEqual([]);
       expect(report.maxSampleInterval).toBe(2);
       expect(report.retentionSummary.truncated).toBe(false);
       expect(report.channelRetention).toEqual([
