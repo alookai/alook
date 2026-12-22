@@ -619,10 +619,11 @@ describe("Community lazy chunk transient rejection recovery", () => {
     queryClient.clear()
   })
 
-  it("routes dirty-doc LazyWorkTurnBlocks and LazyBotTriggerRequestCard stale-build ChunkLoadError through LazyFeedback Reload instead of dead Try again", async () => {
+  it("preserves dirty-doc LazyWorkTurnBlocks and LazyBotTriggerRequestCard without scattered Reload prompts, and auto-updates once clean", async () => {
     const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared")
     const {
       businessSchemaLifecycle,
+      notifyAutoReloadBlockerChanged,
       registerAutoReloadBlocker,
       registerAutoReloadCleanlinessProbe,
     } = await import("@/lib/business-schema-lifecycle")
@@ -640,8 +641,9 @@ describe("Community lazy chunk transient rejection recovery", () => {
       buildId: "build-rich-blocks-next",
     }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } })))
     businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+    let dirty = true
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
-    const removeBlocker = registerAutoReloadBlocker(() => true)
+    const removeBlocker = registerAutoReloadBlocker(() => dirty)
 
     try {
       vi.doMock("./message-rich-blocks-bundle", () => Promise.reject(
@@ -656,12 +658,15 @@ describe("Community lazy chunk transient rejection recovery", () => {
         </>,
       )
 
-      const reloadButtons = await screen.findAllByRole("button", { name: "Reload" })
-      expect(reloadButtons).toHaveLength(2)
-      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+      const retryButtons = await screen.findAllByRole("button", { name: "Try again" })
+      expect(retryButtons).toHaveLength(2)
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
       expect(replace).not.toHaveBeenCalled()
 
-      fireEvent.click(reloadButtons[0]!)
+      // Once unsaved draft clears, clicking Try again re-triggers forced chunk recovery cleanly
+      dirty = false
+      notifyAutoReloadBlockerChanged()
+      fireEvent.click(retryButtons[0]!)
       await waitFor(() => expect(replace).toHaveBeenCalledOnce())
       expect(new URL(replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
         .toBe(`${BUSINESS_SCHEMA_VERSION}:build-rich-blocks-next`)
@@ -674,7 +679,7 @@ describe("Community lazy chunk transient rejection recovery", () => {
     }
   })
 
-  it("keeps ImageLightbox Reload accessible on stale-build dirty doc and switches ErrorContent ChunkLoadError from reset to Reload", async () => {
+  it("closes ImageLightbox on chunk error without scattered Reload prompts and keeps ErrorContent ChunkLoadError auto-discovering with Try again", async () => {
     const {
       businessSchemaLifecycle,
       noteAvailableDocumentBuild,
@@ -713,10 +718,8 @@ describe("Community lazy chunk transient rejection recovery", () => {
       const photo = { key: "stale:0", originalUrl: "/photo", name: "photo.png" }
       const controller = { currentUser: { id: "self" }, preview: photo, closePreview, editingProfile: false }
       const overlayView = render(<ShellFrameOverlays controller={controller as never} breakpoint="desktop" />)
-      const reloadBtn = await screen.findByRole("button", { name: "Reload" })
-      expect(closePreview).not.toHaveBeenCalled()
-      fireEvent.click(reloadBtn)
-      await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+      await waitFor(() => expect(closePreview).toHaveBeenCalledOnce())
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
       overlayView.unmount()
 
       replace.mockClear()
@@ -729,9 +732,9 @@ describe("Community lazy chunk transient rejection recovery", () => {
           homeHref="/c/me"
         />,
       )
-      fireEvent.click(errView.getByRole("button", { name: "Reload" }))
-      await waitFor(() => expect(replace).toHaveBeenCalledOnce())
-      expect(reset).not.toHaveBeenCalled()
+      expect(errView.queryByRole("button", { name: "Reload" })).toBeNull()
+      fireEvent.click(errView.getByRole("button", { name: "Try again" }))
+      expect(reset).toHaveBeenCalledOnce()
       errView.unmount()
     } finally {
       removeBlocker()

@@ -726,6 +726,12 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
         if (unregistered) reregisterServiceWorker(); return
       }
       const saved = writeAttemptMarker(marker, budget.nextTotal)
+      const enteredUpdating = mode === "foreground"
+      const restoreForegroundPhase = () => {
+        if (!enteredUpdating) return
+        businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => (rest.phase === "updating" && rest.expectedVersion === BUSINESS_SCHEMA_VERSION ? { ...rest, phase: "current" } : rest))
+      }
+      if (enteredUpdating) businessSchemaLifecycle.setState(curr => ({ ...curr, phase: "updating", ready: true, availableBuildId: buildId }))
       writeUpdateTimingHandoff({
         startedAt,
         readyAt: startedAt,
@@ -744,6 +750,7 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
           recoveryAttempt: budget.nextAttempt,
           error: err,
         })
+        restoreForegroundPhase()
         restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return
       }
       armed = true
@@ -754,10 +761,12 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
             availableBuildId: buildId,
             recoveryAttempt: budget.nextAttempt,
           })
+          restoreForegroundPhase()
           restoreAttemptMarker(saved); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker()
         },
         (event) => {
           autoUpdateInFlight = false
+          restoreForegroundPhase()
           if ((event as PageTransitionEvent).persisted) {
             restoreAttemptMarker(saved)
             if (unregistered) reregisterServiceWorker()

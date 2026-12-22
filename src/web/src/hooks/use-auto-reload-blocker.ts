@@ -3,41 +3,14 @@ import {
   installGlobalClientErrorListeners,
   recordClientErrorBreadcrumb,
 } from "@alook/shared/client-errors/collector"
-import { useSelector } from "@tanstack/react-store"
 import {
-  businessSchemaLifecycle,
   discoverDocumentUpdate,
   notifyAutoReloadBlockerChanged,
   registerAutoReloadBlocker,
   registerAutoReloadCleanlinessProbe,
-  reloadForLatestDocument,
   rememberBusinessUpdateAttempt,
 } from "@/lib/business-schema-lifecycle"
 import { isBusinessDocumentPath, isCurrentBusinessDocument } from "@/lib/service-worker/business-upgrade"
-import { WEB_BUILD_ID } from "@/lib/web-build"
-
-export function hasAvailableDocumentUpdate(): boolean {
-  const available = businessSchemaLifecycle.get().availableBuildId
-  return Boolean(available && available !== WEB_BUILD_ID)
-}
-
-export function useHasDocumentUpdate(): boolean {
-  return useSelector(businessSchemaLifecycle, state => Boolean(state.availableBuildId && state.availableBuildId !== WEB_BUILD_ID))
-}
-
-export function discoverAndToastDocumentUpdate(
-  notify: (message: string, options: { id: string; action: { label: string; onClick: () => void } }) => unknown,
-  toastId: string,
-): void {
-  void discoverDocumentUpdate({ reloadIfClean: true }).then(() => {
-    if (hasAvailableDocumentUpdate() && typeof notify === "function") {
-      notify("A newer version is available.", {
-        id: toastId,
-        action: { label: "Reload", onClick: () => { void reloadForLatestDocument() } },
-      })
-    }
-  })
-}
 
 export function useAutoReloadBlocker(isBlocked: () => boolean, active = true): void {
   const blockerRef = useRef(isBlocked)

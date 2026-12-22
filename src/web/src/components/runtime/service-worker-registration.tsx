@@ -278,12 +278,13 @@ export function ServiceWorkerRegistration() {
       role={phase === "failed" ? "alert" : "status"}
       aria-busy={phase === "updating"}
     >
-      <UpdateOverlayErrorBoundary fallback={renderOverlayFallback(phase, !update.ready)}>
+      <UpdateOverlayErrorBoundary fallback={renderOverlayFallback(phase, Boolean(update.budgetExhausted))}>
         <Suspense fallback={renderOverlayFallback(phase, false)}>
           <LazyBusinessSchemaUpdateOverlayContent
             phase={phase}
             ready={Boolean(update.ready)}
             edgeReady={Boolean(update.edgeReady)}
+            budgetExhausted={Boolean(update.budgetExhausted)}
             onRetry={retryBusinessSchemaUpdate}
             onReload={reloadBusinessSchemaUpdate}
           />

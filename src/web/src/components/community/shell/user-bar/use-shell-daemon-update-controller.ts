@@ -124,14 +124,12 @@ export function useShellDaemonUpdateController({
   userId,
   extensionState,
   dispatch,
-  hasDocumentUpdate = false,
   latestDaemonVersion: latestDaemonVersionProp,
   requestUpdate = requestMachineUpdate,
 }: {
   userId: string
   extensionState: UserBarExtensionState
   dispatch: Dispatch<UserBarExtensionAction>
-  hasDocumentUpdate?: boolean
   latestDaemonVersion?: string
   requestUpdate?: (machineId: string) => Promise<unknown>
 }) {
@@ -203,28 +201,27 @@ export function useShellDaemonUpdateController({
       return
     }
     if (versionChanged && ![...getMachineUpdateSnapshot(queryClient).values()].some(isMachineUpdateActive)) {
-      dispatch({ type: "update.clear", preserveActive: hasDocumentUpdate })
+      dispatch({ type: "update.clear" })
     }
-  }, [accountScope, candidateLatestVersion, dispatch, hasDocumentUpdate, latestDaemonVersion, latestDaemonVersionProp, queryClient])
+  }, [accountScope, candidateLatestVersion, dispatch, latestDaemonVersion, latestDaemonVersionProp, queryClient])
 
   useEffect(() => {
-    if (extensionState.active === "update" && !update && !hasDocumentUpdate) {
+    if (extensionState.active === "update" && !update) {
       dispatch({ type: "extension.close", extension: "update" })
     }
     if (!latestDaemonVersion || !parseReleaseVersion(latestDaemonVersion) || !machinesQualified) return
     if (shouldCheckLiveNpm && liveNpmVersionQuery.isPending) return
     if (eligibleMachineIds.length === 0) {
       writeCollapsed(userId, latestDaemonVersion, false)
-      dispatch({ type: "update.clear", preserveActive: hasDocumentUpdate })
+      dispatch({ type: "update.clear" })
       return
     }
     dispatch({
       type: "update.sync",
       collapsed: readCollapsed(userId, latestDaemonVersion),
       eligibleMachineIds,
-      preserveActive: hasDocumentUpdate,
     })
-  }, [dispatch, eligibleMachineIds, extensionState.active, hasDocumentUpdate, latestDaemonVersion, liveNpmVersionQuery.isPending, machinesQualified, shouldCheckLiveNpm, update, userId])
+  }, [dispatch, eligibleMachineIds, extensionState.active, latestDaemonVersion, liveNpmVersionQuery.isPending, machinesQualified, shouldCheckLiveNpm, update, userId])
 
   const hasTargets = extensionState.updateTargetMachineIds.length > 0
   const collapse = useCallback(() => {
@@ -235,9 +232,9 @@ export function useShellDaemonUpdateController({
 
   const open = useCallback(() => {
     if (hasTargets && latestDaemonVersion) writeCollapsed(userId, latestDaemonVersion, false)
-    if (!hasTargets && !hasDocumentUpdate) return
-    dispatch({ type: "update.open", allowAppUpdate: hasDocumentUpdate })
-  }, [dispatch, hasDocumentUpdate, hasTargets, latestDaemonVersion, userId])
+    if (!hasTargets) return
+    dispatch({ type: "update.open" })
+  }, [dispatch, hasTargets, latestDaemonVersion, userId])
 
   const request = useCallback(async () => {
     if (!update || update.pendingMachineIds.length > 0) return

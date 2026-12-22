@@ -3,7 +3,7 @@ import {
   BUSINESS_SCHEMA_PROGRESS_CAP,
   BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR,
   BUSINESS_SCHEMA_PROGRESS_INITIAL,
-  BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS,
+  BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS,
   computeBusinessSchemaUpdateProgress,
 } from "./use-business-schema-update-progress"
 
@@ -13,16 +13,17 @@ describe("computeBusinessSchemaUpdateProgress", () => {
     expect(computeBusinessSchemaUpdateProgress(0, false)).toBe(BUSINESS_SCHEMA_PROGRESS_INITIAL)
 
     const at10s = computeBusinessSchemaUpdateProgress(10_000, false)
-    const at30s = computeBusinessSchemaUpdateProgress(BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS, false)
+    const at25s = computeBusinessSchemaUpdateProgress(BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS, false)
     const at60s = computeBusinessSchemaUpdateProgress(60_000, false)
     const at180s = computeBusinessSchemaUpdateProgress(180_000, false)
     const at300s = computeBusinessSchemaUpdateProgress(300_000, false)
     const atExtreme = computeBusinessSchemaUpdateProgress(10_000_000, false)
 
+    expect(BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS).toBe(25_000)
     expect(at10s).toBeGreaterThan(BUSINESS_SCHEMA_PROGRESS_INITIAL)
-    expect(at30s).toBeGreaterThan(at10s)
-    expect(at30s).toBeCloseTo(46.88, 1)
-    expect(at60s).toBeGreaterThan(at30s)
+    expect(at25s).toBeGreaterThan(at10s)
+    expect(at25s).toBeCloseTo(41.8, 1)
+    expect(at60s).toBeGreaterThan(at25s)
     expect(at180s).toBeGreaterThan(at60s)
     expect(at180s).toBeGreaterThan(85)
     expect(at300s).toBeGreaterThan(at180s)

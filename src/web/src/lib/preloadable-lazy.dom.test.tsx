@@ -394,7 +394,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
     }
   })
 
-  it("preserves unsaved drafts when auto-reload is blocked and replaces dead Try again with a working Reload button", async () => {
+  it("preserves unsaved drafts when auto-reload is blocked and never renders scattered Reload prompts", async () => {
     const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-next-dirty" })
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
     const removeBlocker = registerAutoReloadBlocker(() => true)
@@ -407,15 +407,11 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       const dismiss = vi.fn()
       const view = render(<lazy.Component loadControl={{ dismiss }} />)
 
-      const reloadButton = await screen.findByRole("button", { name: "Reload" })
-      expect(screen.getByRole("alert")).toHaveTextContent("A newer version is available.")
-      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+      const retryButton = await screen.findByRole("button", { name: "Try again" })
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load settings.")
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
       expect(env.replace).not.toHaveBeenCalled()
-
-      fireEvent.click(reloadButton)
-      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
-      expect(new URL(env.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
-        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-next-dirty`)
+      expect(retryButton).toBeVisible()
       view.unmount()
     } finally {
       removeBlocker()
@@ -423,7 +419,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
     }
   })
 
-  it("stops auto-reload looping when loop guard already tripped and exposes manual Reload recovery", async () => {
+  it("stops auto-reload looping when loop guard already tripped without scattered Reload prompts", async () => {
     const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-loop-guard" })
     sessionStorage.setItem("alook:business-schema-update-attempt", businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "build-loop-guard"))
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
@@ -434,11 +430,9 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
         { label: "Inbox" },
       )
       const view = render(<lazy.Component loadControl={{ dismiss: vi.fn() }} />)
-      const reloadButton = await screen.findByRole("button", { name: "Reload" })
+      expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible()
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
       expect(env.replace).not.toHaveBeenCalled()
-
-      fireEvent.click(reloadButton)
-      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
       view.unmount()
     } finally {
       removeProbe()
@@ -515,7 +509,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
     }
   })
 
-  it("unregisters stale SW via reloadForLatestDocument on Reload even when control.reload is provided (cold-entry before QueryProvider mounts)", async () => {
+  it("keeps explicit control.reload working on cold-entry failure without rendering A newer version is available copy", async () => {
     const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-cold-entry-next" })
     const rawReload = vi.fn()
     const lazy = createPreloadableLazy(
@@ -524,38 +518,32 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       { label: "the app" },
     )
     const view = render(<lazy.Component loadControl={{ reload: rawReload }} />)
-    const reloadButton = await screen.findByRole("button", { name: "Reload" })
-    expect(screen.getByRole("alert")).toHaveTextContent("A newer version is available.")
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible()
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the app.")
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+    expect(rawReload).toHaveBeenCalledOnce()
     expect(env.replace).not.toHaveBeenCalled()
-
-    fireEvent.click(reloadButton)
-    await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
-    expect(env.unregister).not.toHaveBeenCalled()
-    expect(rawReload).not.toHaveBeenCalled()
-    expect(new URL(env.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
-      .toBe(`${BUSINESS_SCHEMA_VERSION}:build-cold-entry-next`)
     view.unmount()
   })
 
-  it("hides dead Try again on ViewRecovery for stale builds, respects compact mode, resets LazyRenderBoundary across Dismiss/scope, catches sync loader throws, and avoids reopen error flash", async () => {
+  it("keeps ViewRecovery centered on Try again without scattered Reload prompts, respects compact mode, resets LazyRenderBoundary across Dismiss/scope, catches sync loader throws, and avoids reopen error flash", async () => {
     const env = setupBusinessWindow({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-view-next" })
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
     const removeBlocker = registerAutoReloadBlocker(() => true)
     const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
-      // 1. ViewRecovery compact + stale build hides dead Try again and renders <div> landmark
+      // 1. ViewRecovery compact renders <div> landmark with Try again and zero Reload prompt
       const compactView = createPreloadableLazy(
         () => Promise.reject(Object.assign(new Error("Loading chunk view failed"), { name: "ChunkLoadError" })),
         undefined,
         { view: ViewRecovery, compact: true },
       )
       const view1 = render(<compactView.Component />)
-      await waitFor(() => expect(screen.getByText("A newer version is available")).toBeVisible())
-      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+      await waitFor(() => expect(screen.getByText("Couldn't load this view")).toBeVisible())
+      expect(screen.getByRole("button", { name: "Try again" })).toBeVisible()
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
       expect(view1.container.querySelector("main")).toBeNull()
-      fireEvent.click(screen.getByRole("button", { name: "Reload" }))
-      await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
+      expect(env.replace).not.toHaveBeenCalled()
       view1.unmount()
 
       // 2. Sync throw from loader() fails locally instead of crashing React tree

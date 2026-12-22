@@ -73,7 +73,7 @@ async function mount() {
 }
 
 describe("BusinessSchemaUpdateOverlay UI & ARIA", () => {
-  it("renders all states (updating, rollout >=30s, edgeReady, ready, failed) with a single role=status on updating and none on failed", async () => {
+  it("renders unified button-free Updating… for <25s (including edgeReady), reveals single converged fallback at >=25s or budgetExhausted, and hides it on ready/failed", async () => {
     vi.useFakeTimers()
     const onRetry = vi.fn()
     const onReload = vi.fn()
@@ -88,18 +88,23 @@ describe("BusinessSchemaUpdateOverlay UI & ARIA", () => {
       expect(Number(progressbar.getAttribute("aria-valuenow"))).toBe(6)
       expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
 
-      // >=30s rollout wait: shows calm rollout copy and Reload now escape hatch
-      await act(async () => { await vi.advanceTimersByTimeAsync(35_000) })
-      expect(screen.getByText(/A new version is rolling out/i)).toBeVisible()
-      expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
-
-      // edgeReady: progress lifts to >=86 and Reload now button appears
+      // edgeReady before 25s lifts progress bar but MUST NOT prematurely reveal Reload now
       view.rerender(<BusinessSchemaUpdateOverlay phase="updating" edgeReady onRetry={onRetry} onReload={onReload} />)
-      expect(screen.getAllByRole("status")).toHaveLength(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(24_000) })
       expect(Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(86)
-      expect(screen.getByText(/The new version is ready/i)).toBeVisible()
+      expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+
+      // >=25s timeout fallback: reveals single converged Reload now button
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_500) })
+      expect(screen.getByText(/taking longer than expected/i)).toBeVisible()
+      expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
       fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
       expect(onReload).toHaveBeenCalledOnce()
+
+      // budgetExhausted immediately reveals single converged Reload now fallback
+      view.rerender(<BusinessSchemaUpdateOverlay phase="updating" budgetExhausted onRetry={onRetry} onReload={onReload} />)
+      expect(screen.getByText(/Automatic retries paused/i)).toBeVisible()
+      expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
 
       // ready: fills to 100%, shows Refreshing…, hides Reload now
       view.rerender(<BusinessSchemaUpdateOverlay phase="updating" edgeReady ready onRetry={onRetry} onReload={onReload} />)
@@ -177,10 +182,12 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(hasNativeBackOwner(document)).toBe(true)
       expect(requestNativeBack(document)).toBe("blocked")
 
-      // Flip /version.json -> edgeReady shows Reload now while owner retirement is pending
+      // Flip /version.json -> edgeReady lifts progress while staying button-free for <25s; >=25s reveals Reload now
       liveSchema = BUSINESS_SCHEMA_VERSION + 1
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
       expect(screen.getAllByRole("status")).toHaveLength(1)
+      expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(21_000) })
       expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
 
       // Release owner -> progresses to ready=true & replaces location
@@ -220,6 +227,9 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       try {
         await act(async () => isolatedLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
         await waitFor(() => expect(screen.getByText("Updating…")).toBeVisible())
+        expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+
+        await act(async () => isolatedLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, budgetExhausted: true })))
         expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
         fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
         await waitFor(() => expect(replace).toHaveBeenCalledOnce())

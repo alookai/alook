@@ -84,37 +84,6 @@ describe("userBarExtensionReducer", () => {
       extension: "profile",
     })).toEqual({ active: "inbox", updateTargetMachineIds: [] })
   })
-
-  it("supports unified app-update open state and preserves active across update null <-> non-null transitions", () => {
-    const appOnlyOpen = reduce([{ type: "update.open", allowAppUpdate: true }])
-    expect(appOnlyOpen).toEqual({ active: "update", updateTargetMachineIds: [] })
-
-    const bothOpen = userBarExtensionReducer(appOnlyOpen, {
-      type: "update.sync",
-      collapsed: true,
-      eligibleMachineIds: ["m1"],
-      preserveActive: true,
-    })
-    expect(bothOpen).toEqual({ active: "update", updateTargetMachineIds: ["m1"] })
-
-    const backToAppOnly = userBarExtensionReducer(bothOpen, {
-      type: "update.sync",
-      collapsed: false,
-      eligibleMachineIds: [],
-      preserveActive: true,
-    })
-    expect(backToAppOnly).toEqual({ active: "update", updateTargetMachineIds: [] })
-
-    expect(userBarExtensionReducer(bothOpen, { type: "update.clear", preserveActive: true })).toEqual({
-      active: "update",
-      updateTargetMachineIds: [],
-    })
-    expect(userBarExtensionReducer(backToAppOnly, { type: "update.collapse" })).toEqual(initialUserBarExtensionState)
-    expect(userBarExtensionReducer(backToAppOnly, { type: "extension.open", extension: "inbox" })).toEqual({
-      active: "inbox",
-      updateTargetMachineIds: [],
-    })
-  })
 })
 
 describe("deriveUserBarUpdateState", () => {

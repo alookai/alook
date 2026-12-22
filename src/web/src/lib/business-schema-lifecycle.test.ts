@@ -1699,4 +1699,35 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       removeProbe()
     }
   })
+
+  it("enters unified Updating… surface during foreground chunk-recovery navigation and restores current phase on bfcache or stall", async () => {
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-fg-unified" } })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      await discoverDocumentUpdate({ reloadIfClean: true, force: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledOnce()
+      expect(businessSchemaLifecycle.get()).toMatchObject({
+        phase: "updating",
+        ready: true,
+        availableBuildId: "build-fg-unified",
+      })
+
+      // bfcache persisted pagehide restores phase cleanly
+      const persistedPagehide = new Event("pagehide")
+      Object.defineProperty(persistedPagehide, "persisted", { value: true })
+      h.windowEvents.dispatchEvent(persistedPagehide)
+      expect(businessSchemaLifecycle.get().phase).toBe("current")
+
+      // Navigation stall also restores phase cleanly
+      h.replace.mockClear()
+      await discoverDocumentUpdate({ reloadIfClean: true, force: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get().phase).toBe("updating")
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(businessSchemaLifecycle.get().phase).toBe("current")
+    } finally {
+      removeProbe()
+    }
+  })
 })

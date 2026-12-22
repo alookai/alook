@@ -7200,7 +7200,6 @@
       "source": "src/web/src/components/community/shell/rail/daemon-update-rail-alert.tsx",
       "application": "Web",
       "candidates": [
-        "AppUpdatePanel",
         "DaemonUpdatePanel",
         "DaemonUpdateRailAlert"
       ],
@@ -11148,15 +11147,15 @@
       "examples": [
         {
           "story": "web-business-service-worker-update-overlay--updating",
-          "region": "Fullscreen updating overlay (<30s) with AlookLoading visual, Caveat brand title, and recessed Technostalgia progress bar"
+          "region": "Fullscreen button-free unified updating overlay (<25s) with AlookLoading visual, Caveat brand title, and recessed Technostalgia progress bar"
         },
         {
-          "story": "web-business-service-worker-update-overlay--updating-rollout",
-          "region": "Fullscreen updating overlay (>=30s rollout wait) with calm rollout reassurance copy and no premature Reload now button"
+          "story": "web-business-service-worker-update-overlay--updating-timeout-fallback",
+          "region": "Fullscreen updating overlay (>=25s timeout fallback) revealing calm reassurance copy and the single converged Reload now button"
         },
         {
-          "story": "web-business-service-worker-update-overlay--updating-edge-ready",
-          "region": "Fullscreen updating overlay after edge confirms new build with reassurance copy and raised Technostalgia Reload now button"
+          "story": "web-business-service-worker-update-overlay--updating-budget-exhausted",
+          "region": "Fullscreen updating overlay after retry budget exhaustion revealing the single converged Reload now fallback button"
         },
         {
           "story": "web-business-service-worker-update-overlay--ready",
@@ -11167,7 +11166,7 @@
           "region": "Fullscreen failed update alert with paused AlookLoading visual, background check reassurance, and raised Technostalgia Try again button"
         }
       ],
-      "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component across updating (<30s, rollout wait, edge-ready), ready, and failed states."
+      "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component across updating (<25s button-free, >=25s timeout fallback, budget-exhausted), ready, and failed states."
     },
     {
       "source": "src/web/src/components/runtime/file-download-button.tsx",
@@ -14406,15 +14405,15 @@
       "source": "src/storybook/stories/business/service-worker-update-overlay.stories.tsx"
     },
     {
-      "id": "web-business-service-worker-update-overlay--updating-rollout",
+      "id": "web-business-service-worker-update-overlay--updating-timeout-fallback",
       "title": "Web/Business/Service worker update overlay",
-      "name": "Updating Rollout",
+      "name": "Updating Timeout Fallback",
       "source": "src/storybook/stories/business/service-worker-update-overlay.stories.tsx"
     },
     {
-      "id": "web-business-service-worker-update-overlay--updating-edge-ready",
+      "id": "web-business-service-worker-update-overlay--updating-budget-exhausted",
       "title": "Web/Business/Service worker update overlay",
-      "name": "Updating Edge Ready",
+      "name": "Updating Budget Exhausted",
       "source": "src/storybook/stories/business/service-worker-update-overlay.stories.tsx"
     },
     {

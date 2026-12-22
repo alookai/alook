@@ -6,16 +6,10 @@ import { DaemonUpdatePanel, DaemonUpdateRailAlert } from "./daemon-update-rail-a
 
 const mocks = vi.hoisted(() => ({
   isMobile: false,
-  reloadForLatestDocument: vi.fn(),
 }))
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.isMobile }))
-vi.mock("@/lib/business-schema-lifecycle", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/business-schema-lifecycle")>(),
-  reloadForLatestDocument: (...args: unknown[]) => mocks.reloadForLatestDocument(...args),
-}))
 afterEach(() => {
   mocks.isMobile = false
-  mocks.reloadForLatestDocument.mockReset()
 })
 
 function makeUpdate(values: Partial<UserBarUpdateState> = {}): UserBarUpdateState {
@@ -288,119 +282,17 @@ describe("DaemonUpdateRailAlert", () => {
     expect(composer).toHaveFocus()
   })
 
-  it("renders App update available + Reload alone when hasDocumentUpdate is true and combines with Daemon update", async () => {
-    mocks.reloadForLatestDocument.mockResolvedValue(true)
-    const onRequestUpdate = vi.fn()
-    const onOpenChange = vi.fn()
-    const user = setupUser()
-
-    const alone = render(
+  it("returns null when no machine daemon update is active (never renders document-update prompts)", () => {
+    const view = render(
       <DaemonUpdateRailAlert
         update={null}
         eligibleMachines={[]}
         open={false}
-        onOpenChange={onOpenChange}
-        onRequestUpdate={onRequestUpdate}
-        hasDocumentUpdate
-      />,
-    )
-
-    const trigger = screen.getByTestId(tid.daemonUpdateBadge)
-    expect(trigger).toHaveAttribute("aria-label", "App update available")
-    expect(trigger).toHaveAttribute("data-update-phase", "app-update")
-    await user.click(trigger)
-    expect(onOpenChange).toHaveBeenCalledOnce()
-    expect(onOpenChange.mock.calls[0]?.[0]).toBe(true)
-
-    alone.rerender(
-      <DaemonUpdateRailAlert
-        update={null}
-        eligibleMachines={[]}
-        open
-        onOpenChange={onOpenChange}
-        onRequestUpdate={onRequestUpdate}
-        hasDocumentUpdate
-      />,
-    )
-    expect(await screen.findByText("App update available")).toBeVisible()
-    expect(screen.queryByTestId(tid.daemonUpdateNotice)).not.toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Reload" }))
-    expect(mocks.reloadForLatestDocument).toHaveBeenCalledOnce()
-
-    alone.rerender(
-      <DaemonUpdateRailAlert
-        update={makeUpdate()}
-        eligibleMachines={machines}
-        open
-        onOpenChange={onOpenChange}
-        onRequestUpdate={onRequestUpdate}
-        hasDocumentUpdate
-      />,
-    )
-    expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute("aria-label", "App & machine update available")
-    expect(screen.getByText("App update available")).toBeVisible()
-    expect(screen.getByText("Machine update available")).toBeVisible()
-    await user.click(screen.getByTestId(tid.daemonUpdateAction))
-    expect(onRequestUpdate).toHaveBeenCalledOnce()
-
-    alone.rerender(
-      <DaemonUpdateRailAlert
-        update={makeUpdate({ phase: "updating", acceptedMachineIds: ["machine-1"] })}
-        eligibleMachines={machines}
-        open
-        onOpenChange={onOpenChange}
-        onRequestUpdate={onRequestUpdate}
-        hasDocumentUpdate
-      />,
-    )
-    expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute(
-      "aria-label",
-      "Machine update in progress · App update available",
-    )
-
-    alone.rerender(
-      <DaemonUpdateRailAlert
-        update={makeUpdate({ phase: "retry", failedMachineIds: ["machine-1"] })}
-        eligibleMachines={machines}
-        open
-        onOpenChange={onOpenChange}
-        onRequestUpdate={onRequestUpdate}
-        hasDocumentUpdate
-      />,
-    )
-    expect(screen.getByTestId(tid.daemonUpdateBadge)).toHaveAttribute(
-      "aria-label",
-      "Retry machine update · App update available",
-    )
-    alone.unmount()
-  })
-
-  it("shows Reloading… busy feedback and resets if reloadForLatestDocument returns false or rejects", async () => {
-    const user = setupUser()
-    let resolveFirst!: (value: boolean) => void
-    mocks.reloadForLatestDocument
-      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveFirst = resolve }))
-      .mockRejectedValueOnce(new Error("reload blocked"))
-
-    render(
-      <DaemonUpdateRailAlert
-        update={null}
-        eligibleMachines={[]}
-        open
         onOpenChange={vi.fn()}
         onRequestUpdate={vi.fn()}
-        hasDocumentUpdate
       />,
     )
-
-    await user.click(await screen.findByRole("button", { name: "Reload" }))
-    expect(screen.getByRole("button", { name: "Reloading…" })).toBeDisabled()
-
-    resolveFirst(false)
-    expect(await screen.findByRole("button", { name: "Reload" })).toBeEnabled()
-
-    await user.click(screen.getByRole("button", { name: "Reload" }))
-    expect(await screen.findByRole("button", { name: "Reload" })).toBeEnabled()
-    expect(mocks.reloadForLatestDocument).toHaveBeenCalledTimes(2)
+    expect(view.container.firstChild).toBeNull()
+    expect(screen.queryByTestId(tid.daemonUpdateBadge)).not.toBeInTheDocument()
   })
 })

@@ -23,10 +23,9 @@ export type UserBarExtensionAction =
       type: "update.sync"
       collapsed: boolean
       eligibleMachineIds: readonly string[]
-      preserveActive?: boolean
     }
-  | { type: "update.clear"; preserveActive?: boolean }
-  | { type: "update.open"; allowAppUpdate?: boolean }
+  | { type: "update.clear" }
+  | { type: "update.open" }
   | { type: "update.collapse" }
   | { type: "extension.open"; extension: "inbox" | "profile" }
   | { type: "extension.close"; extension?: UserBarExtensionKind }
@@ -90,11 +89,11 @@ export function userBarExtensionReducer(
     case "update.sync": {
       const nextIds = unique(action.eligibleMachineIds)
       if (nextIds.length === 0) {
-        if (state.updateTargetMachineIds.length === 0 && (state.active !== "update" || action.preserveActive)) {
+        if (state.updateTargetMachineIds.length === 0 && state.active !== "update") {
           return state
         }
         return {
-          active: state.active === "update" && !action.preserveActive ? "none" : state.active,
+          active: state.active === "update" ? "none" : state.active,
           updateTargetMachineIds: [],
         }
       }
@@ -111,12 +110,12 @@ export function userBarExtensionReducer(
       return { active: nextActive, updateTargetMachineIds: nextIds }
     }
     case "update.clear": {
-      const nextActive = state.active === "update" && !action.preserveActive ? "none" : state.active
+      const nextActive = state.active === "update" ? "none" : state.active
       if (state.updateTargetMachineIds.length === 0 && nextActive === state.active) return state
       return { active: nextActive, updateTargetMachineIds: [] }
     }
     case "update.open":
-      if (state.updateTargetMachineIds.length === 0 && !action.allowAppUpdate) return state
+      if (state.updateTargetMachineIds.length === 0) return state
       return state.active === "update" ? state : { ...state, active: "update" }
     case "update.collapse":
       return state.active === "update" ? { ...state, active: "none" } : state

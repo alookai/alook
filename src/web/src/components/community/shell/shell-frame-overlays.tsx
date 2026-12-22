@@ -4,7 +4,7 @@ import { overlayLoad } from "@/lib/overlay-load"
 import { useCallback, useId, useState, type ReactNode } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
 import { toast } from "sonner"
-import { discoverAndToastDocumentUpdate, hasAvailableDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -78,10 +78,9 @@ export function ShellFrameOverlays({
   const pendingAvatarCrop = controller.pendingAvatarCrop
   const { preview, closePreview } = controller
   const handlePreviewError = useCallback(() => {
-    if (hasAvailableDocumentUpdate()) return
     closePreview()
     toast.error("Couldn’t load the image preview. Open the image to try again.")
-    discoverAndToastDocumentUpdate(toast, "alook-lightbox-update")
+    void discoverDocumentUpdate({ reloadIfClean: true, force: true })
   }, [closePreview])
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
   const hasOverlayAboveForwarded = Boolean(

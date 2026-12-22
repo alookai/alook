@@ -60,19 +60,22 @@ describe("CommunityChunkErrorBoundary", () => {
     expect(mocks.discoverDocumentUpdate).not.toHaveBeenCalled()
   })
 
-  it("calls reloadForLatestDocument when clicking Reload instead of raw location.reload", () => {
+  it("retries in place when clicking Try again instead of raw location.reload", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const rawReload = vi.fn()
     vi.stubGlobal("location", { reload: rawReload })
+    const onRetry = vi.fn()
 
     render(
-      <CommunityChunkErrorBoundary resetKey="k1">
+      <CommunityChunkErrorBoundary resetKey="k1" onRetry={onRetry}>
         <Thrower error={new Error("Loading chunk 7 failed")} />
       </CommunityChunkErrorBoundary>,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: "Reload" }))
-    expect(mocks.reloadForLatestDocument).toHaveBeenCalledOnce()
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(onRetry).toHaveBeenCalledOnce()
+    expect(mocks.reloadForLatestDocument).not.toHaveBeenCalled()
     expect(rawReload).not.toHaveBeenCalled()
   })
 })

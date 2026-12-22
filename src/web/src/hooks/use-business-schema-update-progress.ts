@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 
-export const BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS = 30_000
+export const BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS = 25_000
 export const BUSINESS_SCHEMA_PROGRESS_INITIAL = 6
 export const BUSINESS_SCHEMA_PROGRESS_CAP = 90
 export const BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR = 86
@@ -36,7 +36,7 @@ export function useBusinessSchemaUpdateProgress({
 }): {
   elapsedMs: number
   progress: number
-  showRolloutHint: boolean
+  showTimeoutFallback: boolean
 } {
   const [liveElapsedMs, setLiveElapsedMs] = useState(0)
 
@@ -90,7 +90,7 @@ export function useBusinessSchemaUpdateProgress({
 
   const elapsedMs = Math.max(0, initialElapsedMs) + liveElapsedMs
   const progress = computeBusinessSchemaUpdateProgress(elapsedMs, ready, edgeReady)
-  const showRolloutHint = !ready && elapsedMs >= BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS
+  const showTimeoutFallback = !ready && elapsedMs >= BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS
 
-  return { elapsedMs, progress, showRolloutHint }
+  return { elapsedMs, progress, showTimeoutFallback }
 }
