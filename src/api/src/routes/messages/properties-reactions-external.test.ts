@@ -39,6 +39,9 @@ const q = vi.hoisted(() => ({
   communityBot: {
     getBotBinding: vi.fn(),
   },
+  communityBotTask: {
+    appendBotTaskEvent: vi.fn(),
+  },
   communityMember: {
     listMemberUserIds: vi.fn(async () => ["human_1"]),
   },

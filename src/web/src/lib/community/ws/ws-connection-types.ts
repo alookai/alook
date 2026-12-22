@@ -21,6 +21,7 @@ export type CommunityWsReconcilePolicy =
   | "ephemeral-typing"
   | "machines"
   | "bot-audits"
+  | "bot-tasks"
   | "schedule"
   | "work-threads"
 

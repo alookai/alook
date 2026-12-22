@@ -216,6 +216,7 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
 
     expect(referencingTables).toEqual([
       "community_bot_creation_request",
+      "community_bot_task_event",
       "community_bot_trigger_request",
       "community_channel",
       "community_mention",

@@ -250,6 +250,11 @@ export function handleMessageDelete(
   if (event.wasPinned) {
     invalidatePins(context.projection, event.channelId)
   }
+  const cachedBotTasks = context.queryClient.getQueryData<{ tasks?: Array<{ messageId: string }> }>(communityKeys.botTasks())
+  if (cachedBotTasks?.tasks?.some((t) => t.messageId === event.messageId)) {
+    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), refetchType: "active" })
+    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTaskDetail(event.messageId), refetchType: "active" })
+  }
   const registry = getCommunityDbRegistry(context.queryClient)
   const needsAttentionReconcile = !registry || (
     [...registry.collections.attentionScopes.values()].some(

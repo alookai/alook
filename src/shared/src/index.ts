@@ -412,6 +412,7 @@ export type {
   OwnedBotRuntimeEntry,
   ActiveWorkThreadSnapshot,
   CommunityBotFollowUpdate,
+  CommunityBotTaskUpdate,
   CommunityBotImStatus,
   CommunityWorkStream,
   CommunityWorkThreadUpdated,
@@ -419,6 +420,7 @@ export type {
   CommunityBrowserEventEnvelope,
   CommunityBrowserEventFailureReason,
 } from "./community/ws-events";
+export type { BotTaskEventKind } from "./db/queries/community/bot-task";
 export {
   CommunityInviteCreateSchema,
   CommunityWsEventSchema,

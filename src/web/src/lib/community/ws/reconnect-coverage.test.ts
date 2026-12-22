@@ -153,6 +153,8 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   botAuditPreview: () => communityKeys.botAuditPreview("bot_1"),
   botWakeTriggers: () => communityKeys.botWakeTriggers("bot_1"),
   botMarks: () => communityKeys.botMarks("bot_1"),
+  botTasks: () => communityKeys.botTasks(),
+  botTaskDetail: () => communityKeys.botTaskDetail("m_1"),
   notificationSettings: () => communityKeys.notificationSettings(),
   botMemberships: () => communityKeys.botMemberships("bot_1"),
   botWebhooks: () => communityKeys.botWebhooks("bot_1"),

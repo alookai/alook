@@ -3,8 +3,8 @@
   "policy": "monotonic_1000_line_production_file_ratchet",
   "maxLines": 1000,
   "maxLinesByFile": {
-    "src/shared/src/community/cli-contract.ts": 1665,
-    "src/shared/src/db/queries/community/bot.ts": 1274,
+    "src/shared/src/community/cli-contract.ts": 1662,
+    "src/shared/src/db/queries/community/bot.ts": 1264,
     "src/shared/src/db/queries/community/channel.ts": 2520,
     "src/shared/src/db/queries/community/friendship.ts": 1165,
     "src/web/eslint.config.mjs": 1477,

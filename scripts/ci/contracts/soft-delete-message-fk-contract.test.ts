@@ -14,6 +14,7 @@ describe("softDeleteMessage foreign-key exhaustive contract", () => {
     expect(audit.violations).toEqual([])
     expect(audit.schemaForeignKeys.map((fk) => fk.sqlTable)).toEqual([
       "community_bot_creation_request",
+      "community_bot_task_event",
       "community_bot_trigger_request",
       "community_channel",
       "community_mention",

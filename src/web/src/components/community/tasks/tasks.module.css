@@ -1,4 +1,4 @@
-/* ── Combo 2-Card Stack (Inbox-style fan, pure-GPU compositor transform + opacity only) ── */
+/* ── Combo 2-Card Stack (pure-GPU compositor transform + opacity only) ── */
 .comboDeckStage {
   --combo-fan-x: 8px;
   --combo-fan-y: -50px;
@@ -9,7 +9,6 @@
   overflow: visible;
   contain: layout;
 }
-
 @media (min-width: 640px) {
   .comboDeckStage {
     --combo-fan-x: 12px;
@@ -30,11 +29,8 @@
   overscroll-behavior: contain;
   contain: layout;
 }
-
 @media (min-width: 640px) {
-  .comboDeckViewport {
-    height: min(30.5rem, calc(100dvh - 12.5rem));
-  }
+  .comboDeckViewport { height: min(30.5rem, calc(100dvh - 12.5rem)); }
 }
 
 .comboDeckSlot {
@@ -45,406 +41,79 @@
   will-change: transform;
   contain: layout style;
 }
-
 .comboDeckSlot[data-deck-role="front"] {
   z-index: 20;
   transform: translate3d(var(--combo-drag-x), calc(var(--combo-drag-p) * -8px), 0)
-    scale(calc(1 - var(--combo-drag-p) * 0.035))
-    rotate(calc(var(--combo-drag-p) * -2.2deg));
+    scale(calc(1 - var(--combo-drag-p) * 0.035)) rotate(calc(var(--combo-drag-p) * -2.2deg));
 }
-
 .comboDeckSlot[data-deck-role="back"] {
   z-index: 10;
-  transform: translate3d(
-      calc(var(--combo-fan-x) * (1 - var(--combo-drag-p))),
-      calc(var(--combo-fan-y) * (1 - var(--combo-drag-p))),
-      0
-    )
+  transform: translate3d(calc(var(--combo-fan-x) * (1 - var(--combo-drag-p))), calc(var(--combo-fan-y) * (1 - var(--combo-drag-p))), 0)
     scale(calc(var(--combo-fan-s) + var(--combo-drag-p) * (1 - var(--combo-fan-s))))
     rotate(calc(var(--combo-fan-r) * (1 - var(--combo-drag-p))));
 }
-
 .comboDeckViewport[data-deck-phase="idle"] .comboDeckSlot[data-deck-role="back"] {
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-
 .comboDeckViewport[data-deck-phase="settling"] .comboDeckSlot {
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-
 @media (hover: hover) and (pointer: fine) {
   .comboDeckViewport[data-deck-phase="idle"] .comboDeckSlot[data-deck-role="back"]:hover {
-    transform: translate3d(
-        calc(var(--combo-fan-x) + 3px),
-        calc(var(--combo-fan-y) - 6px),
-        0
-      )
-      scale(calc(var(--combo-fan-s) + 0.008))
-      rotate(calc(var(--combo-fan-r) + 0.45deg));
+    transform: translate3d(calc(var(--combo-fan-x) + 3px), calc(var(--combo-fan-y) - 6px), 0)
+      scale(calc(var(--combo-fan-s) + 0.008)) rotate(calc(var(--combo-fan-r) + 0.45deg));
   }
 }
 
-/* One-shot subtle unfurl when Combo opens with 2 cards */
 @keyframes comboDeckUnfurl {
-  from {
-    transform: translate3d(0, 6px, 0) scale(0.96) rotate(0deg);
-  }
+  from { transform: translate3d(0, 6px, 0) scale(0.96) rotate(0deg); }
 }
-
 .comboDeckViewport[data-deck-entering="true"] .comboDeckSlot[data-deck-role="back"] {
   animation: comboDeckUnfurl 250ms cubic-bezier(0.22, 1, 0.36, 1) 20ms backwards;
 }
 
-/* Alternating-name pure-GPU compositor 2-card swap arc (literal transforms -> zero main-thread layout) */
+/* Literal GPU transforms keep Chrome LayoutCount === 0 during swap */
 @keyframes comboSwapToFrontA {
-  0% {
-    transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg);
-  }
-  42% {
-    transform: translate3d(34px, -22px, 0) scale(0.985) rotate(3.8deg);
-  }
-  100% {
-    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-  }
+  0% { transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg); }
+  42% { transform: translate3d(34px, -22px, 0) scale(0.985) rotate(3.8deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
 }
-
 @keyframes comboSwapToFrontB {
-  0% {
-    transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg);
-  }
-  42% {
-    transform: translate3d(34px, -22px, 0) scale(0.985) rotate(3.8deg);
-  }
-  100% {
-    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-  }
+  0% { transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg); }
+  42% { transform: translate3d(34px, -22px, 0) scale(0.985) rotate(3.8deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
 }
-
 @keyframes comboSwapToBackA {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-  }
-  42% {
-    transform: translate3d(-26px, -12px, 0) scale(0.968) rotate(-2.5deg);
-  }
-  100% {
-    transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg);
-  }
+  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  42% { transform: translate3d(-26px, -12px, 0) scale(0.968) rotate(-2.5deg); }
+  100% { transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg); }
 }
-
 @keyframes comboSwapToBackB {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-  }
-  42% {
-    transform: translate3d(-26px, -12px, 0) scale(0.968) rotate(-2.5deg);
-  }
-  100% {
-    transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg);
-  }
+  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  42% { transform: translate3d(-26px, -12px, 0) scale(0.968) rotate(-2.5deg); }
+  100% { transform: translate3d(12px, -54px, 0) scale(0.955) rotate(2.3deg); }
 }
+.comboDeckSlot[data-deck-role="front"][data-swap-tick="a"] { animation: comboSwapToFrontA 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.comboDeckSlot[data-deck-role="front"][data-swap-tick="b"] { animation: comboSwapToFrontB 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.comboDeckSlot[data-deck-role="back"][data-swap-tick="a"] { animation: comboSwapToBackA 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.comboDeckSlot[data-deck-role="back"][data-swap-tick="b"] { animation: comboSwapToBackB 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 
-.comboDeckSlot[data-deck-role="front"][data-swap-tick="a"] {
-  animation: comboSwapToFrontA 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-.comboDeckSlot[data-deck-role="front"][data-swap-tick="b"] {
-  animation: comboSwapToFrontB 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-.comboDeckSlot[data-deck-role="back"][data-swap-tick="a"] {
-  animation: comboSwapToBackA 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-.comboDeckSlot[data-deck-role="back"][data-swap-tick="b"] {
-  animation: comboSwapToBackB 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-.comboDeckCard {
-  position: relative;
-  display: flex;
-  height: 100%;
-  width: 100%;
-  min-height: 0;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 1rem;
-}
-
-.comboDeckBackScrim {
-  position: absolute;
-  inset: 0;
-  z-index: 25;
-  pointer-events: none;
-  border-radius: inherit;
-  background: rgb(60 45 20 / 0.045);
-  opacity: 0;
-  transition: opacity 220ms ease-out;
-}
-
-.comboDeckSlot[data-deck-role="back"] .comboDeckBackScrim {
-  opacity: 1;
-}
-
+.comboDeckCard { position: relative; display: flex; height: 100%; width: 100%; min-height: 0; flex-direction: column; overflow: hidden; border-radius: 1rem; }
+.comboDeckBackScrim { position: absolute; inset: 0; z-index: 25; pointer-events: none; border-radius: inherit; background: rgb(60 45 20 / 0.045); opacity: 0; transition: opacity 220ms ease-out; }
+.comboDeckSlot[data-deck-role="back"] .comboDeckBackScrim { opacity: 1; }
 :global(.alook-tn[data-tn-mode="dark"]) .comboDeckBackScrim,
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .comboDeckBackScrim {
-  background: rgb(0 0 0 / 0.28);
-}
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .comboDeckBackScrim { background: rgb(0 0 0 / 0.28); }
 
-/* ── In-chat non-Thread Task Status Chip ── */
-.taskChip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  border-radius: 0.5rem;
-  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
-  background: var(--card);
-  padding: 0.25rem 0.5625rem 0.25rem 0.625rem;
-  text-align: left;
-  font-size: 0.75rem;
-  line-height: 1.125rem;
-  color: var(--foreground);
-  cursor: pointer;
-  transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out,
-    transform 90ms ease-out;
-}
-
-.taskChipAccent {
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 3px;
-  pointer-events: none;
-  background: var(--muted-foreground);
-}
-
-.taskChip[data-task-status="needs_you"] .taskChipAccent {
-  background: var(--warning);
-}
-
-.taskChip[data-task-status="working"] .taskChipAccent {
-  background: var(--status-online);
-}
-
-.taskChip[data-task-status="waiting"] .taskChipAccent {
-  background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
-}
-
-.taskChip[data-task-status="done"] .taskChipAccent {
-  background: var(--approval-pass);
-}
-
-.taskChip[data-active="true"] {
-  border-color: color-mix(in oklab, var(--primary) 52%, var(--border));
-  background: color-mix(in oklab, var(--accent) 72%, var(--card));
-}
-
-.taskChip:active {
-  transform: translate3d(0, 1px, 0);
-}
-
-.taskChipAction {
-  color: var(--muted-foreground);
-  opacity: 0.6;
-  transition:
-    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 140ms ease-out;
-}
-
+/* ── In-chat non-Thread Task Chip ── */
+.taskChip { position: relative; display: inline-flex; align-items: center; gap: 0.375rem; min-width: 0; max-width: 100%; overflow: hidden; border-radius: 0.5rem; border: 1px solid color-mix(in oklab, var(--border) 78%, transparent); background: var(--card); padding: 0.25rem 0.5625rem 0.25rem 0.625rem; text-align: left; font-size: 0.75rem; line-height: 1.125rem; color: var(--foreground); cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 90ms ease-out; }
+.taskChipAccent { position: absolute; inset-block: 0; left: 0; width: 3px; pointer-events: none; background: var(--status-online); }
+.taskChip[data-task-status="blocked"] .taskChipAccent { background: var(--warning); }
+.taskChip[data-task-status="done"] .taskChipAccent { background: var(--approval-pass); }
+.taskChip:active { transform: translate3d(0, 1px, 0); }
 @media (hover: hover) and (pointer: fine) {
-  .taskChip:hover {
-    border-color: color-mix(in oklab, var(--foreground) 24%, var(--border));
-    background: color-mix(in oklab, var(--muted) 42%, var(--card));
-  }
-
-  .taskChip:hover .taskChipAction {
-    opacity: 1;
-    transform: translate3d(1.5px, -1.5px, 0);
-  }
+  .taskChip:hover { border-color: color-mix(in oklab, var(--foreground) 24%, var(--border)); background: color-mix(in oklab, var(--muted) 42%, var(--card)); }
 }
-
-/* ── Airy Orca-style Flat Hairline Task Rows ── */
-.taskFlatRow {
-  position: relative;
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 0.5rem;
-  border-radius: 0.5rem;
-  border: 0;
-  background: transparent;
-  padding: 0.5rem 0.5rem;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 140ms ease-out,
-    transform 90ms ease-out;
-}
-
-.taskFlatRow[data-selected="true"] {
-  background: color-mix(in oklab, var(--accent) 55%, transparent);
-}
-
-.taskFlatRow:active {
-  transform: translate3d(0, 1px, 0);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .taskFlatRow:hover {
-    background: var(--tn-paper, color-mix(in oklab, var(--muted) 45%, transparent));
-  }
-}
-
-/* ── On-demand Filter Popover Panel ── */
-.filterMenuPanel {
-  position: absolute;
-  top: 2.5rem;
-  right: 0.625rem;
-  z-index: 30;
-  width: 12.5rem;
-  border-radius: 0.875rem;
-  border: 1px solid var(--tn-line, var(--border));
-  background: var(--tn-paper-raised, var(--popover));
-  padding: 0.375rem;
-  box-shadow: 0 12px 28px -12px rgb(46 34 20 / 0.26);
-  animation: filterMenuIn 150ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-@keyframes filterMenuIn {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.97);
-  }
-}
-
-.filterMenuItem {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  border-radius: 0.5rem;
-  border: 0;
-  background: transparent;
-  padding: 0.375rem 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--foreground);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 120ms ease-out,
-    transform 90ms ease-out;
-}
-
-.filterMenuItem:active {
-  transform: scale(0.98);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .filterMenuItem:hover {
-    background: color-mix(in oklab, var(--muted) 65%, transparent);
-  }
-}
-
-.groupToggle {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 0.375rem;
-  border-radius: 0.5rem;
-  padding: 0.25rem 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  transition:
-    background-color 140ms ease-out,
-    color 140ms ease-out;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .groupToggle:hover {
-    background: color-mix(in oklab, var(--muted) 50%, transparent);
-    color: var(--foreground);
-  }
-}
-
-.groupChevron {
-  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.groupChevron[data-expanded="true"] {
-  transform: rotate(90deg);
-}
-
-/* ── Dark Mode Surfaces ── */
-:global(.alook-tn[data-tn-mode="dark"]) .taskChip,
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .taskChip {
-  border-color: rgb(255 255 255 / 11%);
-  background: #0e0e11;
-}
-
-:global(.alook-tn[data-tn-mode="dark"]) .taskChip[data-active="true"],
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .taskChip[data-active="true"] {
-  border-color: rgb(125 152 255 / 48%);
-  background: rgb(91 124 255 / 14%);
-}
-
-:global(.alook-tn[data-tn-mode="dark"]) .taskFlatRow[data-selected="true"],
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .taskFlatRow[data-selected="true"] {
-  background: rgb(91 124 255 / 14%);
-}
-
-:global(.alook-tn[data-tn-mode="dark"]) .filterMenuPanel,
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .filterMenuPanel {
-  border-color: rgb(255 255 255 / 12%);
-  background: #141417;
-  box-shadow: 0 18px 36px -12px rgb(0 0 0 / 0.85);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  :global(.alook-tn[data-tn-mode="dark"]) .taskChip:hover,
-  :global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .taskChip:hover {
-    border-color: rgb(255 255 255 / 20%);
-    background: #16161b;
-  }
-
-  :global(.alook-tn[data-tn-mode="dark"]) .taskFlatRow:hover,
-  :global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .taskFlatRow:hover {
-    background: var(--tn-surface-2, #151515);
-  }
-
-  :global(.alook-tn[data-tn-mode="dark"]) .filterMenuItem:hover,
-  :global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .filterMenuItem:hover {
-    background: rgb(255 255 255 / 8%);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .comboDeckSlot,
-  .comboDeckBackScrim,
-  .filterMenuPanel,
-  .taskChip,
-  .taskChipAction,
-  .taskFlatRow,
-  .filterMenuItem,
-  .groupToggle,
-  .groupChevron {
-    animation: none !important;
-    transition: none !important;
-  }
-
-  .taskChip:active,
-  .taskFlatRow:active,
-  .filterMenuItem:active {
-    transform: none;
-  }
+  .comboDeckSlot, .comboDeckBackScrim, .taskChip { animation: none !important; transition: none !important; }
+  .taskChip:active { transform: none; }
 }

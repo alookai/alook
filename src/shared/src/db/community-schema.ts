@@ -693,6 +693,7 @@ export const communityMessageMark = sqliteTable(
       .references(() => communityMessage.id, { onDelete: "cascade" }),
     note: text("note"),
     following: integer("following").notNull().default(1),
+    blocked: integer("blocked").notNull().default(0),
     updatedAt: text("updated_at"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
@@ -702,6 +703,37 @@ export const communityMessageMark = sqliteTable(
     index("idx_mark_user_created").on(t.userId, t.createdAt),
     index("idx_mark_message_user").on(t.messageId, t.userId),
     index("idx_mark_user_following_channel").on(t.userId, t.following, t.channelId),
+  ]
+);
+
+// Append-only bot task progress log keyed by (owner, bot, message). Physically
+// separate from human Inbox -> Marked; no FK to community_message_mark so
+// clearing a mark preserves history while recording a terminal 'done' event.
+export const communityBotTaskEvent = sqliteTable(
+  "community_bot_task_event",
+  {
+    id: text("id").primaryKey().$defaultFn(() => nanoid()),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    botId: text("bot_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => communityChannel.id, { onDelete: "cascade" }),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => communityMessage.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    note: text("note"),
+    createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
+  },
+  (t) => [
+    index("idx_bot_task_event_owner_kind_created").on(t.ownerUserId, t.kind, desc(t.createdAt)),
+    index("idx_bot_task_event_message_owner_created").on(t.messageId, t.ownerUserId, t.createdAt),
+    index("idx_bot_task_event_bot_message_created").on(t.botId, t.messageId, desc(t.createdAt), desc(t.id)),
+    index("idx_bot_task_event_channel_id").on(t.channelId),
   ]
 );
 

@@ -75,6 +75,7 @@ vi.mock("./presence-machine-events", () => ({
   handleBotAuditEvent: handlers.handleBotAuditEvent,
   handleBotRuntimeSnapshot: handlers.handleBotRuntimeSnapshot,
   handleBotRuntimeUpdate: handlers.handleBotRuntimeUpdate,
+  handleBotTaskUpdate: handlers.handleBotTaskUpdate,
   handleMachineCreated: handlers.handleMachineCreated,
   handleMachineQuotaUpdated: handlers.handleMachineQuotaUpdated,
   handleMachineRemoved: handlers.handleMachineRemoved,
@@ -115,8 +116,8 @@ describe("community WebSocket registry", () => {
   })
 
   it("deduplicates the complete policy set", () => {
-    expect(communityWsReconnectPolicies).toHaveLength(18)
-    expect(new Set(communityWsReconnectPolicies).size).toBe(18)
+    expect(communityWsReconnectPolicies).toHaveLength(19)
+    expect(new Set(communityWsReconnectPolicies).size).toBe(19)
   })
 
   it.each([

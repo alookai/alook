@@ -1,71 +1,18 @@
-import { buildMessageTimeline } from "@/lib/community/messages/message-timeline"
+import type { BotTaskEventKind } from "@alook/shared"
+import type { BotTask, BotTaskEvent, BotTaskStatus } from "@/lib/community/models/bot-task"
 import type { Msg } from "@/lib/community/models/message"
 
-export type BotTaskStatus = "needs_you" | "working" | "waiting" | "done"
+export {
+  countOpenBotTasks,
+  type BotTask,
+  type BotTaskEvent,
+  type BotTaskParticipant,
+  type BotTaskStatus,
+  type TaskOverviewGroupBy,
+} from "@/lib/community/models/bot-task"
 
-export type BotTaskEntry = {
-  id: string
-  status?: BotTaskStatus
-  text?: string
-  createdAt: string
-}
-
-export type BotTask = {
-  id: string
-  botId: string
-  botName: string
-  botAvatar?: string
-  channelId: string
-  channelName?: string
-  messageId: string
-  messageSeq?: number
-  title: string
-  status: BotTaskStatus
-  latestNote?: string
-  entryCount: number
-  updatedAt: string
-  createdAt: string
-  entries?: BotTaskEntry[]
-}
-
-export type TaskOverviewGroupBy = "status" | "bot"
-
-export function countOpenBotTasks(tasks: readonly BotTask[] | undefined): number {
-  if (!tasks?.length) return 0
-  let count = 0
-  for (const task of tasks) {
-    if (task.status !== "done") count += 1
-  }
-  return count
-}
-
-export const TASK_STATUS_ORDER: readonly BotTaskStatus[] = [
-  "needs_you",
-  "working",
-  "waiting",
-  "done",
-]
-
-const STATUS_PRIORITY: Record<BotTaskStatus, number> = {
-  needs_you: 0,
-  working: 1,
-  waiting: 2,
-  done: 3,
-}
-
-export type TaskStatusGroup = {
-  status: BotTaskStatus
-  tasks: BotTask[]
-}
-
-export type TaskBotGroup = {
-  botId: string
-  botName: string
-  botAvatar?: string
-  activeTasks: BotTask[]
-  doneTasks: BotTask[]
-  needsYouCount: number
-}
+const TASK_STATUS_ORDER: readonly BotTaskStatus[] = ["blocked", "running", "done"]
+const STATUS_PRIORITY: Record<BotTaskStatus, number> = { blocked: 0, running: 1, done: 2 }
 
 function parseTimestamp(iso: string | undefined): number {
   if (!iso) return 0
@@ -73,175 +20,102 @@ function parseTimestamp(iso: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-export function groupTasksByStatus(tasks: readonly BotTask[]): TaskStatusGroup[] {
-  const buckets = new Map<BotTaskStatus, BotTask[]>()
-  for (const status of TASK_STATUS_ORDER) buckets.set(status, [])
-
-  for (const task of tasks) {
-    buckets.get(task.status)?.push(task)
-  }
-
+export function groupTasksByStatus(tasks: readonly BotTask[]): Array<{ status: BotTaskStatus; tasks: BotTask[] }> {
+  const buckets = new Map<BotTaskStatus, BotTask[]>(TASK_STATUS_ORDER.map((s) => [s, []]))
+  for (const task of tasks) buckets.get(task.status)?.push(task)
   return TASK_STATUS_ORDER.map((status) => {
-    const groupTasks = buckets.get(status) ?? []
-    groupTasks.sort((a, b) => parseTimestamp(b.updatedAt) - parseTimestamp(a.updatedAt))
-    return { status, tasks: groupTasks }
+    const list = buckets.get(status) ?? []
+    list.sort((a, b) => parseTimestamp(b.updatedAt) - parseTimestamp(a.updatedAt))
+    return { status, tasks: list }
   })
+}
+
+type TaskBotGroup = {
+  botId: string
+  botName: string
+  botAvatar?: string
+  activeTasks: BotTask[]
+  doneTasks: BotTask[]
+  blockedCount: number
 }
 
 export function groupTasksByBot(tasks: readonly BotTask[]): TaskBotGroup[] {
   const map = new Map<string, TaskBotGroup>()
   for (const task of tasks) {
-    let group = map.get(task.botId)
-    if (!group) {
-      group = {
-        botId: task.botId,
-        botName: task.botName,
-        botAvatar: task.botAvatar,
-        activeTasks: [],
-        doneTasks: [],
-        needsYouCount: 0,
+    for (const p of task.participants) {
+      let group = map.get(p.botId)
+      if (!group) {
+        group = { botId: p.botId, botName: p.botName, botAvatar: p.botAvatar, activeTasks: [], doneTasks: [], blockedCount: 0 }
+        map.set(p.botId, group)
       }
-      map.set(task.botId, group)
-    }
-    if (task.status === "done") {
-      group.doneTasks.push(task)
-    } else {
-      group.activeTasks.push(task)
-      if (task.status === "needs_you") group.needsYouCount += 1
+      const botScoped: BotTask = {
+        ...task,
+        status: p.status,
+        latestNote: p.latestNote ?? task.latestNote,
+        updatedAt: p.updatedAt,
+        participants: [p],
+      }
+      if (p.status === "done") group.doneTasks.push(botScoped)
+      else {
+        group.activeTasks.push(botScoped)
+        if (p.status === "blocked") group.blockedCount += 1
+      }
     }
   }
-
   const groups = [...map.values()]
   for (const group of groups) {
-    group.activeTasks.sort((a, b) => {
-      const rankDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]
-      return rankDiff !== 0 ? rankDiff : parseTimestamp(b.updatedAt) - parseTimestamp(a.updatedAt)
-    })
+    group.activeTasks.sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status] || parseTimestamp(b.updatedAt) - parseTimestamp(a.updatedAt))
     group.doneTasks.sort((a, b) => parseTimestamp(b.updatedAt) - parseTimestamp(a.updatedAt))
   }
-
-  groups.sort((a, b) => {
-    if (b.needsYouCount !== a.needsYouCount) return b.needsYouCount - a.needsYouCount
-    if (b.activeTasks.length !== a.activeTasks.length) return b.activeTasks.length - a.activeTasks.length
-    return a.botName.localeCompare(b.botName)
-  })
-
-  return groups
+  return groups.sort((a, b) => b.blockedCount - a.blockedCount || b.activeTasks.length - a.activeTasks.length || a.botName.localeCompare(b.botName))
 }
 
-export function formatTaskUpdateCount(count: number): string | undefined {
-  if (count <= 0) return undefined
-  return count === 1 ? "1 update" : `${count} updates`
-}
+type TaskTimelineItem =
+  | { kind: "message"; id: string; createdAt: string; message: Msg; isSource: boolean }
+  | { kind: "event"; id: string; createdAt: string; event: BotTaskEvent; actionLabel: string }
 
-export function extractTaskReplyChain(
-  messages: readonly Msg[],
-  sourceMessageId: string,
-): Msg[] {
-  if (!messages.length || !sourceMessageId) return []
-
-  const timeline = buildMessageTimeline(messages)
-  const targetRootId = timeline.rootByMessageId.get(sourceMessageId) ?? sourceMessageId
-  const matched: Msg[] = []
-  const seen = new Set<string>()
-
-  for (const message of messages) {
-    if (message.failed || message.deletedAt || message.type === "system") continue
-    const belongs =
-      message.id === sourceMessageId
-      || message.replyTo?.id === sourceMessageId
-      || (timeline.rootByMessageId.get(message.id) === targetRootId
-        && (targetRootId === sourceMessageId || message.id === targetRootId))
-    if (!belongs || seen.has(message.id)) continue
-    seen.add(message.id)
-    matched.push(message)
+function eventActionLabel(kind: BotTaskEventKind): string {
+  switch (kind) {
+    case "marked": return "started working"
+    case "blocked": return "is blocked"
+    case "resumed": return "resumed working"
+    case "done": return "finished"
+    case "progress": return "posted an update"
   }
-
-  matched.sort((a, b) => {
-    if (a.id === sourceMessageId && b.id !== sourceMessageId) return -1
-    if (b.id === sourceMessageId && a.id !== sourceMessageId) return 1
-    return parseTimestamp(a.createdAt) - parseTimestamp(b.createdAt)
-  })
-
-  return matched
-}
-
-export type TaskTimelineItem =
-  | {
-      kind: "message"
-      id: string
-      createdAt: string
-      message: Msg
-      isSource: boolean
-    }
-  | {
-      kind: "entry"
-      id: string
-      createdAt: string
-      entry: BotTaskEntry
-      actionLabel: string
-    }
-
-function entryActionLabel(entry: BotTaskEntry, seenWorking: boolean): string {
-  if (entry.status === "needs_you") return "needs your input"
-  if (entry.status === "working") return seenWorking ? "resumed working" : "started working"
-  if (entry.status === "waiting") return "is waiting"
-  if (entry.status === "done") return "marked done"
-  return "posted an update"
 }
 
 export function buildTaskDetailTimeline(
-  task: BotTask,
-  replyChainMessages: readonly Msg[],
+  sourceMessage: Msg | null,
+  replies: readonly Msg[],
+  events: readonly BotTaskEvent[],
 ): TaskTimelineItem[] {
   const items: Array<{ item: TaskTimelineItem; ts: number; rank: number; order: number }> = []
   let order = 0
-
-  for (const message of replyChainMessages) {
-    const isSource = message.id === task.messageId
+  if (sourceMessage) {
     items.push({
-      item: {
-        kind: "message",
-        id: `msg:${message.id}`,
-        createdAt: message.createdAt ?? task.createdAt,
-        message,
-        isSource,
-      },
-      ts: parseTimestamp(message.createdAt ?? task.createdAt),
-      rank: isSource ? 0 : 1,
+      item: { kind: "message", id: `msg:${sourceMessage.id}`, createdAt: sourceMessage.createdAt ?? "", message: sourceMessage, isSource: true },
+      ts: parseTimestamp(sourceMessage.createdAt),
+      rank: 0,
       order: order++,
     })
   }
-
-  const orderedEntries = [...(task.entries ?? [])].sort(
-    (a, b) => parseTimestamp(a.createdAt) - parseTimestamp(b.createdAt),
-  )
-
-  let seenWorking = false
-  for (const entry of orderedEntries) {
-    const actionLabel = entryActionLabel(entry, seenWorking)
-    if (entry.status === "working") seenWorking = true
+  for (const message of replies) {
+    if (sourceMessage && message.id === sourceMessage.id) continue
     items.push({
-      item: {
-        kind: "entry",
-        id: `entry:${entry.id}`,
-        createdAt: entry.createdAt,
-        entry,
-        actionLabel,
-      },
-      ts: parseTimestamp(entry.createdAt),
+      item: { kind: "message", id: `msg:${message.id}`, createdAt: message.createdAt ?? "", message, isSource: false },
+      ts: parseTimestamp(message.createdAt),
+      rank: 1,
+      order: order++,
+    })
+  }
+  for (const event of events) {
+    items.push({
+      item: { kind: "event", id: `ev:${event.id}`, createdAt: event.createdAt, event, actionLabel: eventActionLabel(event.kind) },
+      ts: parseTimestamp(event.createdAt),
       rank: 2,
       order: order++,
     })
   }
-
-  items.sort((a, b) => {
-    if (a.rank === 0 && b.rank !== 0) return -1
-    if (b.rank === 0 && a.rank !== 0) return 1
-    if (a.ts !== b.ts) return a.ts - b.ts
-    if (a.rank !== b.rank) return a.rank - b.rank
-    return a.order - b.order
-  })
-
+  items.sort((a, b) => (a.rank === 0 ? -1 : b.rank === 0 ? 1 : a.ts !== b.ts ? a.ts - b.ts : a.rank !== b.rank ? a.rank - b.rank : a.order - b.order))
   return items.map((entry) => entry.item)
 }

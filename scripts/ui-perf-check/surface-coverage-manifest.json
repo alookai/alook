@@ -77,6 +77,10 @@
     "overlay:src/web/src/components/community/social/profile-card.tsx": [
       "member_profile_card"
     ],
+    "overlay:src/web/src/components/community/tasks/task-detail-sheet.tsx": [
+      "offline_machine_alert",
+      "docs_sheet"
+    ],
     "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
       "work_threads"
     ],

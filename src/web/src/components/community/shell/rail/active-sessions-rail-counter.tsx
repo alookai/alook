@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, type CSSProperties } from "react"
+import { useCallback, useId, type CSSProperties } from "react"
 import { ClipboardCheck } from "@/components/icons/lucide"
 import { countOpenBotTasks, type BotTask, type TaskOverviewGroupBy } from "@/components/community/tasks"
 import type { ActiveSessionsComboCard } from "./active-sessions-popover-content"
@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
+import { useBotTasks } from "@/hooks/community/use-bot-tasks"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -358,5 +359,19 @@ export function ActiveSessionsRailCounter({ isWorkThreadsRoute = false }: { isWo
   const registry = useOptionalCommunityDbRegistry()
   const enabled = !isPreview && hydratedClient && Boolean(registry)
   const snapshot = useActiveSessions({ enabled, isWorkThreadsRoute })
-  return enabled && snapshot.total > 0 ? <ActiveSessionsRailCounterView snapshot={snapshot} live /> : null
+  const { tasks } = useBotTasks({ enabled })
+  const openTasksCount = countOpenBotTasks(tasks)
+  const handleSelectTask = useCallback((task: BotTask) => {
+    registry?.runtime.ui.actions.setActiveTaskMessageId(task.messageId)
+  }, [registry])
+  return enabled && (snapshot.total > 0 || openTasksCount > 0)
+    ? (
+        <ActiveSessionsRailCounterView
+          snapshot={snapshot}
+          live
+          tasks={tasks.length > 0 ? tasks : undefined}
+          onSelectTask={handleSelectTask}
+        />
+      )
+    : null
 }
