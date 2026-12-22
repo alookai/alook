@@ -2458,6 +2458,16 @@ describe("alook-api Wrangler route contract", () => {
     expect(apiModule!.packageJson.scripts.dev).toContain("--infer-origin-from-routes=false")
     expect(apiModule!.packageJson.scripts.dev).toContain("--var NODE_ENV:development")
   })
+
+  it("runs remote D1 migrations exclusively in deploy:api before deploying alook-api", () => {
+    expect(rootPackageJson.scripts["deploy:api"]).toMatch(/^pnpm db:migrate:remote && /)
+    const otherDeployScripts = Object.entries(rootPackageJson.scripts)
+      .filter(([name]) => name.startsWith("deploy:") && name !== "deploy:api")
+    expect(otherDeployScripts.length).toBeGreaterThan(0)
+    for (const [name, script] of otherDeployScripts) {
+      expect(script, name).not.toContain("db:migrate:remote")
+    }
+  })
 })
 
 describe("CodeQL Advanced Setup contract", () => {
