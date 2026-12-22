@@ -209,4 +209,62 @@ describe("InboxUnreadMessages message-chain folding", () => {
     )
     expect(screen.queryAllByTestId(tid.messageChainFold)).toHaveLength(0)
   })
+
+  it("folds 1-by-1 interleaved replyTo chains with external link embeds and reactions in Inbox cards with single-open accordion", () => {
+    const qc = makeQueryClientWithVisibleBots()
+    mocks.messages = [
+      { id: "ix-a1", type: "chat", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Topic A", createdAt: atSec(0) },
+      { id: "ix-b1", type: "chat", seq: 2, authorId: "human-tracy", authorName: "Tracy", content: "Topic B", createdAt: atSec(5) },
+      {
+        id: "ix-a2", type: "chat", seq: 3, authorId: "bot-alli", authorName: "Alli",
+        replyTo: { id: "ix-a1", authorId: "human-gus", authorName: "Gus", text: "Topic A" },
+        embeds: [{ title: "PR #2513", url: "https://github.com/alookai/alook/pull/2513" }],
+        content: "PR opened", createdAt: atSec(10),
+      },
+      {
+        id: "ix-b2", type: "chat", seq: 4, authorId: "bot-maya", authorName: "Maya",
+        replyTo: { id: "ix-b1", authorId: "human-tracy", authorName: "Tracy", text: "Topic B" },
+        reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["human-tracy"] }],
+        content: "Draft updated", createdAt: atSec(15),
+      },
+      {
+        id: "ix-a3", type: "chat", seq: 5, authorId: "bot-claudette", authorName: "Claudette",
+        replyTo: { id: "ix-a2", authorId: "bot-alli", authorName: "Alli", text: "PR opened" },
+        content: "CI green", createdAt: atSec(20),
+      },
+      {
+        id: "ix-b3", type: "chat", seq: 6, authorId: "bot-maya", authorName: "Maya",
+        replyTo: { id: "ix-b2", authorId: "bot-maya", authorName: "Maya", text: "Draft updated" },
+        content: "Captures refreshed", createdAt: atSec(25),
+      },
+      {
+        id: "ix-a4", type: "chat", seq: 7, authorId: "bot-alli", authorName: "Alli",
+        replyTo: { id: "ix-a3", authorId: "bot-claudette", authorName: "Claudette", text: "CI green" },
+        content: "Topic A done", createdAt: atSec(30),
+      },
+      {
+        id: "ix-b4", type: "chat", seq: 8, authorId: "bot-maya", authorName: "Maya",
+        replyTo: { id: "ix-b3", authorId: "bot-maya", authorName: "Maya", text: "Captures refreshed" },
+        content: "Topic B done", createdAt: atSec(35),
+      },
+    ]
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages channelId="ch-inbox-chain-1" channelType="text" throughSeq={8} mentions={[]} viewerUserId="human-gus" />
+      </QueryClientProvider>,
+    )
+    const buttons = screen.getAllByTestId(tid.messageChainFold)
+    expect(buttons.map((b) => b.textContent)).toEqual(["2 hidden messages", "2 hidden messages"])
+    expect(container.querySelector('[data-inbox-message-key="msg:id:ix-a2"]')).toBeNull()
+    expect(container.querySelector('[data-inbox-message-key="msg:id:ix-b2"]')).toBeNull()
+
+    fireEvent.click(buttons[0]!)
+    expect(screen.getAllByTestId(tid.messageChainFold).map((b) => b.textContent)).toEqual(["Hide 2 messages", "2 hidden messages"])
+    expect(container.querySelector('[data-inbox-message-key="msg:id:ix-a2"]')).not.toBeNull()
+
+    fireEvent.click(screen.getAllByTestId(tid.messageChainFold)[1]!)
+    expect(screen.getAllByTestId(tid.messageChainFold).map((b) => b.textContent)).toEqual(["2 hidden messages", "Hide 2 messages"])
+    expect(container.querySelector('[data-inbox-message-key="msg:id:ix-a2"]')).toBeNull()
+    expect(container.querySelector('[data-inbox-message-key="msg:id:ix-b2"]')).not.toBeNull()
+  })
 })

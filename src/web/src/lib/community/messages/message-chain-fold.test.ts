@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { findMessageIndex } from "@/hooks/community/use-conversation-scroll-geometry"
 import { estimateFlatItemSize } from "@/components/community/messages/list/message-list-height-cache"
+import { foldMergeableMessageChains } from "./message-chain-fold"
 import { resolveItemCacheKey, resolveItemHeightFingerprint } from "./message-list-height-key"
 import { computeBelowCount, flattenMessageItems, type FlatItem } from "./message-list-items"
-import type { Msg } from "../models/message"
+import type { Msg, RenderMsg } from "../models/message"
 
 const BOTS = new Set(["bot-alli", "bot-claudette", "bot-maya", "bot-cecilia"])
 
@@ -94,26 +95,186 @@ describe("message chain folding", () => {
     expect(computeBelowCount(items, a1Index)).toBe(8)
   })
 
-  it("never reorders or folds strictly alternating 1-by-1 interleaved topics", () => {
-    const interleavedOneByOne: Msg[] = [
+  it("folds interleaved 1-by-1 multi-topic replyTo chains (2 and 3 concurrent topics) independently above each anchor", () => {
+    const interleavedThreeTopics: Msg[] = [
       msg({ id: "a1", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Topic A", createdAt: atSec(0) }),
       msg({ id: "b1", seq: 2, authorId: "human-tracy", authorName: "Tracy", content: "Topic B", createdAt: atSec(5) }),
-      msg({ id: "a2", seq: 3, authorId: "bot-alli", replyTo: { id: "a1", authorId: "human-gus", authorName: "Gus", text: "Topic A" }, createdAt: atSec(10) }),
-      msg({ id: "b2", seq: 4, authorId: "bot-maya", replyTo: { id: "b1", authorId: "human-tracy", authorName: "Tracy", text: "Topic B" }, createdAt: atSec(15) }),
-      msg({ id: "a3", seq: 5, authorId: "bot-claudette", replyTo: { id: "a2", authorId: "bot-alli", authorName: "Alli", text: "a2" }, createdAt: atSec(20) }),
-      msg({ id: "b3", seq: 6, authorId: "bot-maya", replyTo: { id: "b2", authorId: "bot-maya", authorName: "Maya", text: "b2" }, createdAt: atSec(25) }),
-      msg({ id: "a4", seq: 7, authorId: "bot-alli", replyTo: { id: "a3", authorId: "bot-claudette", authorName: "Claudette", text: "a3" }, createdAt: atSec(30) }),
-      msg({ id: "b4", seq: 8, authorId: "bot-maya", replyTo: { id: "b3", authorId: "bot-maya", authorName: "Maya", text: "b3" }, createdAt: atSec(35) }),
+      msg({ id: "c1", seq: 3, authorId: "human-alice", authorName: "Alice", content: "Topic C", createdAt: atSec(8) }),
+      msg({ id: "a2", seq: 4, authorId: "bot-alli", replyTo: { id: "a1", authorId: "human-gus", authorName: "Gus", text: "Topic A" }, createdAt: atSec(10) }),
+      msg({ id: "b2", seq: 5, authorId: "bot-maya", replyTo: { id: "b1", authorId: "human-tracy", authorName: "Tracy", text: "Topic B" }, createdAt: atSec(15) }),
+      msg({ id: "c2", seq: 6, authorId: "bot-cecilia", replyTo: { id: "c1", authorId: "human-alice", authorName: "Alice", text: "Topic C" }, createdAt: atSec(18) }),
+      msg({ id: "u1", seq: 7, authorId: "human-tracy", authorName: "Tracy", content: "Standalone unrelated note", createdAt: atSec(19) }),
+      msg({ id: "a3", seq: 8, authorId: "bot-claudette", replyTo: { id: "a2", authorId: "bot-alli", authorName: "Alli", text: "a2" }, createdAt: atSec(20) }),
+      msg({ id: "b3", seq: 9, authorId: "bot-maya", replyTo: { id: "b2", authorId: "bot-maya", authorName: "Maya", text: "b2" }, createdAt: atSec(25) }),
+      msg({ id: "c3", seq: 10, authorId: "bot-cecilia", replyTo: { id: "c2", authorId: "bot-cecilia", authorName: "Cecilia", text: "c2" }, createdAt: atSec(28) }),
+      msg({ id: "a4", seq: 11, authorId: "bot-alli", replyTo: { id: "a3", authorId: "bot-claudette", authorName: "Claudette", text: "a3" }, createdAt: atSec(30) }),
+      msg({ id: "b4", seq: 12, authorId: "bot-maya", replyTo: { id: "b3", authorId: "bot-maya", authorName: "Maya", text: "b3" }, createdAt: atSec(35) }),
+      msg({ id: "c4", seq: 13, authorId: "bot-cecilia", replyTo: { id: "c3", authorId: "bot-cecilia", authorName: "Cecilia", text: "c3" }, createdAt: atSec(38) }),
     ]
-    const items = flattenMessageItems(interleavedOneByOne, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+    const collapsed = flattenMessageItems(interleavedThreeTopics, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
       enabled: true,
       botAuthorIds: BOTS,
     })
-    expect(items.some((item) => item.kind === "message_chain_fold")).toBe(false)
-    expect(items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual([
-      "a1", "b1", "a2", "b2", "a3", "b3", "a4", "b4",
+    const folds = collapsed.filter((item): item is Extract<FlatItem, { kind: "message_chain_fold" }> => item.kind === "message_chain_fold")
+    expect(folds.map((f) => ({ groupId: f.groupId, hidden: f.hiddenMessageIds, replyToId: f.replyTo?.id }))).toEqual([
+      { groupId: "a2", hidden: ["a2", "a3"], replyToId: "a1" },
+      { groupId: "b2", hidden: ["b2", "b3"], replyToId: "b1" },
+      { groupId: "c2", hidden: ["c2", "c3"], replyToId: "c1" },
     ])
-    assertMonotonicOrder(interleavedOneByOne, items)
+    // Unrelated standalone human message stays untouched at its chronological slot; each anchor stays at its slot.
+    expect(collapsed.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual([
+      "a1", "b1", "c1", "u1", "a4", "b4", "c4",
+    ])
+    assertMonotonicOrder(interleavedThreeTopics, collapsed)
+
+    // Strict single-open accordion: revealMessageId targeting Topic B overrides an already-open Topic A on render 1.
+    const revealedB = flattenMessageItems(interleavedThreeTopics, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+      expandedGroups: new Set(["a2"]),
+      revealMessageId: "b3",
+    })
+    expect(revealedB.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", false],
+      ["b2", true],
+      ["c2", false],
+    ])
+    expect(revealedB.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual([
+      "a1", "b1", "c1", "u1", "a4", "b2", "b3", "b4", "c4",
+    ])
+    expect(findMessageIndex(revealedB, "b3")).toBeGreaterThan(0)
+
+    // Even if a caller supplies multiple expandedGroups IDs, at most 1 chain fold is expanded.
+    const multiPassed = flattenMessageItems(interleavedThreeTopics, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+      expandedGroups: new Set(["a2", "b2", "c2"]),
+    })
+    expect(multiPassed.filter((i) => i.kind === "message_chain_fold" && i.expanded)).toHaveLength(1)
+
+    // Bot-to-bot fan-out replies to an intermediate bot status message fold cleanly without artificial splits.
+    const botFanOut: Msg[] = [
+      msg({ id: "fo-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Ship v0.1.112", createdAt: atSec(0) }),
+      msg({ id: "fo-1", seq: 2, authorId: "bot-alli", replyTo: { id: "fo-root", authorId: "human-gus", authorName: "Gus", text: "Ship v0.1.112" }, createdAt: atSec(10) }),
+      msg({ id: "fo-2", seq: 3, authorId: "bot-claudette", replyTo: { id: "fo-1", authorId: "bot-alli", authorName: "Alli", text: "fo-1" }, createdAt: atSec(20) }),
+      msg({ id: "fo-3", seq: 4, authorId: "bot-maya", replyTo: { id: "fo-1", authorId: "bot-alli", authorName: "Alli", text: "fo-1" }, createdAt: atSec(30) }),
+      msg({ id: "fo-4", seq: 5, authorId: "bot-alli", replyTo: { id: "fo-3", authorId: "bot-maya", authorName: "Maya", text: "fo-3" }, createdAt: atSec(40) }),
+    ]
+    const fanOutFolded = flattenMessageItems(botFanOut, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(fanOutFolded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual(["fo-root", "fo-4"])
+    expect(fanOutFolded.find((i) => i.kind === "message_chain_fold")).toMatchObject({
+      groupId: "fo-1",
+      hiddenMessageIds: ["fo-1", "fo-2", "fo-3"],
+    })
+  })
+
+  it("never pulls interleaved steps across day dividers or newDividerBefore, keeps zero orphan dividers, respects same-chain human breaks and Hide My Bots, and resets orphaned grouped messages", () => {
+    // Cross-day boundary (24h+ apart so it crosses a local calendar day in every timezone):
+    // Day 1 has 2 steps and Day 2 has 2 steps -> neither pulls across the date divider.
+    const crossDay: Msg[] = [
+      msg({ id: "cd-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Root", createdAt: "2026-12-20T10:00:00.000Z" }),
+      msg({ id: "cd-1", seq: 2, authorId: "bot-alli", replyTo: { id: "cd-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, createdAt: "2026-12-20T10:01:00.000Z" }),
+      msg({ id: "cd-2", seq: 3, authorId: "bot-claudette", replyTo: { id: "cd-1", authorId: "bot-alli", authorName: "Alli", text: "cd-1" }, createdAt: "2026-12-20T10:02:00.000Z" }),
+      msg({ id: "cd-3", seq: 4, authorId: "bot-alli", replyTo: { id: "cd-2", authorId: "bot-claudette", authorName: "Claudette", text: "cd-2" }, createdAt: "2026-12-22T10:01:00.000Z" }),
+      msg({ id: "cd-4", seq: 5, authorId: "bot-maya", replyTo: { id: "cd-3", authorId: "bot-alli", authorName: "Alli", text: "cd-3" }, createdAt: "2026-12-22T10:02:00.000Z" }),
+    ]
+    const crossDayItems = flattenMessageItems(crossDay, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(crossDayItems.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    const dayDividers = crossDayItems.map((item, idx) => ({ item, idx })).filter(({ item }) => item.kind === "divider")
+    expect(dayDividers).toHaveLength(2)
+    for (const { idx } of dayDividers) {
+      expect(crossDayItems[idx + 1]?.kind).toBe("message")
+    }
+
+    // newDividerBefore boundary: steps before unread divider NEVER pull into post-unread conclusion.
+    const crossUnread: Msg[] = [
+      msg({ id: "cu-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Root", createdAt: atSec(0) }),
+      msg({ id: "cu-1", seq: 2, authorId: "bot-alli", replyTo: { id: "cu-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, createdAt: atSec(10) }),
+      msg({ id: "cu-2", seq: 3, authorId: "bot-claudette", replyTo: { id: "cu-1", authorId: "bot-alli", authorName: "Alli", text: "cu-1" }, createdAt: atSec(20) }),
+      msg({ id: "cu-other", seq: 4, authorId: "human-tracy", authorName: "Tracy", content: "Unread starts here", createdAt: atSec(30) }),
+      msg({ id: "cu-3", seq: 5, authorId: "bot-alli", replyTo: { id: "cu-2", authorId: "bot-claudette", authorName: "Claudette", text: "cu-2" }, createdAt: atSec(40) }),
+    ]
+    const crossUnreadItems = flattenMessageItems(crossUnread, "cu-other", false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(crossUnreadItems.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    const newDividerIdx = crossUnreadItems.findIndex((i) => i.kind === "divider" && i.newDivider)
+    expect(newDividerIdx).toBeGreaterThan(0)
+    expect(crossUnreadItems[newDividerIdx + 1]?.kind === "message" && crossUnreadItems[newDividerIdx + 1]?.m.id).toBe("cu-other")
+
+    // Same-chain human reply with interleaved unrelated topic breaks the chain cleanly without reordering.
+    const interleavedHumanBreak: Msg[] = [
+      msg({ id: "ih-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Root", createdAt: atSec(0) }),
+      msg({ id: "ih-b1", seq: 2, authorId: "bot-alli", replyTo: { id: "ih-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, createdAt: atSec(10) }),
+      msg({ id: "ih-other1", seq: 3, authorId: "human-tracy", authorName: "Tracy", content: "Side chat 1", createdAt: atSec(15) }),
+      msg({ id: "ih-b2", seq: 4, authorId: "bot-claudette", replyTo: { id: "ih-b1", authorId: "bot-alli", authorName: "Alli", text: "ih-b1" }, createdAt: atSec(20) }),
+      msg({ id: "ih-b3", seq: 5, authorId: "bot-alli", replyTo: { id: "ih-b2", authorId: "bot-claudette", authorName: "Claudette", text: "ih-b2" }, createdAt: atSec(30) }),
+      msg({ id: "ih-h1", seq: 6, authorId: "human-gus", authorName: "Gus", replyTo: { id: "ih-b3", authorId: "bot-alli", authorName: "Alli", text: "ih-b3" }, content: "Also check mobile", createdAt: atSec(40) }),
+      msg({ id: "ih-b4", seq: 7, authorId: "bot-claudette", replyTo: { id: "ih-h1", authorId: "human-gus", authorName: "Gus", text: "Also check mobile" }, createdAt: atSec(50) }),
+      msg({ id: "ih-other2", seq: 8, authorId: "human-tracy", authorName: "Tracy", content: "Side chat 2", createdAt: atSec(55) }),
+      msg({ id: "ih-b5", seq: 9, authorId: "bot-maya", replyTo: { id: "ih-b4", authorId: "bot-claudette", authorName: "Claudette", text: "ih-b4" }, createdAt: atSec(60) }),
+      msg({ id: "ih-b6", seq: 10, authorId: "bot-alli", replyTo: { id: "ih-b5", authorId: "bot-maya", authorName: "Maya", text: "ih-b5" }, createdAt: atSec(70) }),
+    ]
+    const ihCollapsed = flattenMessageItems(interleavedHumanBreak, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(ihCollapsed.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual([
+      "ih-root", "ih-other1", "ih-b3", "ih-h1", "ih-other2", "ih-b6",
+    ])
+    expect(ihCollapsed.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.hiddenMessageIds])).toEqual([
+      ["ih-b1", ["ih-b1", "ih-b2"]],
+      ["ih-b4", ["ih-b4", "ih-b5"]],
+    ])
+
+    // Hide My Bots: a hidden bot omitted from botAuthorIds acts as a human (never folded/pulled, breaks run).
+    const hiddenBotItems = flattenMessageItems(interleavedHumanBreak, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: new Set(["bot-alli"]),
+    })
+    expect(hiddenBotItems.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    expect(hiddenBotItems.filter((i) => i.kind === "message").map((i) => i.m.id)).toContain("ih-b2")
+
+    // Orphaned grouped: true immediately after a pulled bot step resets to grouped: false with full top padding.
+    const orphanMsgs: Msg[] = [
+      msg({ id: "og-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Root", createdAt: atSec(0) }),
+      msg({ id: "og-b1", seq: 2, authorId: "bot-alli", replyTo: { id: "og-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, createdAt: atSec(10) }),
+      msg({ id: "og-next", seq: 3, authorId: "bot-alli", content: "Standalone follow-up", createdAt: atSec(15) }),
+      msg({ id: "og-b2", seq: 4, authorId: "bot-claudette", replyTo: { id: "og-b1", authorId: "bot-alli", authorName: "Alli", text: "og-b1" }, createdAt: atSec(20) }),
+      msg({ id: "og-b3", seq: 5, authorId: "bot-alli", replyTo: { id: "og-b2", authorId: "bot-claudette", authorName: "Claudette", text: "og-b2" }, createdAt: atSec(30) }),
+    ]
+    const prebuiltItems: FlatItem[] = orphanMsgs.map((m) => ({
+      kind: "message" as const,
+      key: `msg:id:${m.id}`,
+      m: { ...m, grouped: m.id === "og-next" } as RenderMsg,
+      paddingTop: m.id === "og-next" ? 4 : 8,
+      paddingBottom: 8,
+    }))
+    const repaired = foldMergeableMessageChains(
+      orphanMsgs,
+      prebuiltItems,
+      { enabled: true, botAuthorIds: BOTS },
+      undefined,
+      undefined,
+      {
+        groupWindowMs: 7 * 60 * 1000,
+        rowVerticalPaddingPx: 8,
+        groupedRowPaddingPx: 4,
+        toRenderMsg: (m, grouped, hideReply) => ({ ...m, grouped, ...(hideReply ? { replyTo: undefined } : {}) }),
+      },
+    )
+    const survivingNext = repaired.find((i) => i.kind === "message" && i.m.id === "og-next")
+    expect(survivingNext?.kind === "message" && { grouped: survivingNext.m.grouped, paddingTop: survivingNext.paddingTop }).toEqual({
+      grouped: false,
+      paddingTop: 8,
+    })
   })
 
   it("expands Topic A independently while leaving Topic B collapsed, preserving monotonic timeline order", () => {
@@ -340,15 +501,69 @@ describe("message chain folding", () => {
     })
   })
 
-  it("never folds safety-protected messages (pinned, Decision Card, Page, attachment, embed, forwarded, reaction, thread, New divider, @everyone, or disabled preference)", () => {
-    const protectedMiddleVariants: Array<{ label: string; override: Partial<Msg>; pinned?: boolean; newDivider?: boolean }> = [
-      { label: "pinned", override: {}, pinned: true },
+  it("folds external link embeds and reactions while protecting attachments, Pages, Decision Cards, approvals, threads, botTask/pins, New divider, @everyone, and disabled preference", () => {
+    // External link embeds & reactions MUST fold cleanly in both interleaved replyTo chains and standalone streaks.
+    const foldableWithEmbedsAndReactions: Msg[] = [
+      msg({ id: "er-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Check PR links", createdAt: atSec(0) }),
+      msg({
+        id: "er-1",
+        seq: 2,
+        authorId: "bot-alli",
+        replyTo: { id: "er-root", authorId: "human-gus", authorName: "Gus", text: "Check PR links" },
+        embeds: [{ title: "PR #2513", url: "https://github.com/alookai/alook/pull/2513" }],
+        createdAt: atSec(10),
+      }),
+      msg({ id: "er-side", seq: 3, authorId: "human-tracy", authorName: "Tracy", content: "Unrelated topic", createdAt: atSec(15) }),
+      msg({
+        id: "er-2",
+        seq: 4,
+        authorId: "bot-claudette",
+        replyTo: { id: "er-1", authorId: "bot-alli", authorName: "Alli", text: "er-1" },
+        reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["human-gus"] }],
+        createdAt: atSec(20),
+      }),
+      msg({
+        id: "er-3",
+        seq: 5,
+        authorId: "bot-alli",
+        replyTo: { id: "er-2", authorId: "bot-claudette", authorName: "Claudette", text: "er-2" },
+        content: "PR verified and ready.",
+        createdAt: atSec(30),
+      }),
+    ]
+    const erFolded = flattenMessageItems(foldableWithEmbedsAndReactions, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(erFolded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual(["er-root", "er-side", "er-3"])
+    expect(erFolded.find((i) => i.kind === "message_chain_fold")).toMatchObject({
+      groupId: "er-1",
+      count: 2,
+      hiddenMessageIds: ["er-1", "er-2"],
+    })
+    const standaloneEmbedReactionStreak: Msg[] = [
+      msg({ id: "sr-1", seq: 1, embeds: [{ title: "Docs", url: "https://alook.ai/docs" }], createdAt: atSec(0) }),
+      msg({ id: "sr-2", seq: 2, reactions: [{ emoji: "🔥", count: 2, me: true, userIds: ["human-gus", "human-tracy"] }], createdAt: atSec(10) }),
+      msg({ id: "sr-3", seq: 3, content: "Done", createdAt: atSec(20) }),
+    ]
+    const srFolded = flattenMessageItems(standaloneEmbedReactionStreak, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(srFolded.find((i) => i.kind === "message_chain_fold")).toMatchObject({
+      groupId: "sr-1",
+      count: 2,
+      hiddenMessageIds: ["sr-1", "sr-2"],
+    })
+
+    const protectedMiddleVariants: Array<{ label: string; override: Partial<Msg>; unfoldable?: boolean; newDivider?: boolean }> = [
+      { label: "pinned or botTask or @you", override: {}, unfoldable: true },
       { label: "decisionCard", override: { decisionCard: { kind: "question", requestId: "req-1", questions: [] } as unknown as Msg["decisionCard"] } },
+      { label: "approval", override: { approval: { id: "ap-1" } as unknown as Msg["approval"] } },
+      { label: "botTrigger approval card", override: { botTrigger: { requestId: "bt-1", botId: "bot-alli", requesterId: "human-gus", ownerUserId: "human-gus" } as unknown as Msg["botTrigger"] } },
       { label: "pages", override: { pages: [{ id: "pg-1", title: "Spec", kind: "doc", url: "/p/1" }] as unknown as Msg["pages"] } },
       { label: "attachments", override: { attachments: [{ kind: "file", name: "a.txt", url: "/a.txt", size: "1 KB" }] } },
-      { label: "embeds", override: { embeds: [{ title: "Link" }] } },
       { label: "forwarded", override: { forwarded: { sourceChannelName: "general", items: [] } as unknown as Msg["forwarded"] } },
-      { label: "reactions", override: { reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["human-gus"] }] } },
       { label: "thread", override: { thread: { id: "th-1", name: "Details", messageCount: 2 } } },
       { label: "everyone mention", override: { mentionType: "everyone" } },
       { label: "newDivider", override: {}, newDivider: true },
@@ -373,7 +588,7 @@ describe("message chain folding", () => {
         undefined,
         false,
         undefined,
-        variant.pinned ? new Set(["m2"]) : undefined,
+        variant.unfoldable ? new Set(["m2"]) : undefined,
         false,
         { enabled: true, botAuthorIds: BOTS },
       )

@@ -383,4 +383,89 @@ describe("useMessageListController message-chain integration", () => {
       projectionMocks.identitiesOverride = null
     }
   })
+
+  it("folds 1-by-1 interleaved replyTo topics with embeds/reactions and enforces single-open accordion on manual toggle and jumpTo", () => {
+    const interleaved: Msg[] = [
+      { id: "ia-root", type: "chat", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Topic A", createdAt: atSec(0) },
+      { id: "ib-root", type: "chat", seq: 2, authorId: "human-tracy", authorName: "Tracy", content: "Topic B", createdAt: atSec(5) },
+      {
+        id: "ia-1", type: "chat", seq: 3, authorId: "bot-alli", authorName: "Alli",
+        replyTo: { id: "ia-root", authorId: "human-gus", authorName: "Gus", text: "Topic A" },
+        embeds: [{ title: "PR #2513", url: "https://github.com/alookai/alook/pull/2513" }],
+        content: "Opened PR", createdAt: atSec(10),
+      },
+      {
+        id: "ib-1", type: "chat", seq: 4, authorId: "bot-maya", authorName: "Maya",
+        replyTo: { id: "ib-root", authorId: "human-tracy", authorName: "Tracy", text: "Topic B" },
+        reactions: [{ emoji: "👀", count: 1, me: false, userIds: ["human-tracy"] }],
+        content: "Auditing screenshots", createdAt: atSec(15),
+      },
+      {
+        id: "ia-2", type: "chat", seq: 5, authorId: "bot-claudette", authorName: "Claudette",
+        replyTo: { id: "ia-1", authorId: "bot-alli", authorName: "Alli", text: "Opened PR" },
+        content: "Reviewed diff", createdAt: atSec(20),
+      },
+      {
+        id: "ib-2", type: "chat", seq: 6, authorId: "bot-maya", authorName: "Maya",
+        replyTo: { id: "ib-1", authorId: "bot-maya", authorName: "Maya", text: "Auditing screenshots" },
+        content: "Retook 390px dark", createdAt: atSec(25),
+      },
+      {
+        id: "ia-3", type: "chat", seq: 7, authorId: "bot-alli", authorName: "Alli",
+        replyTo: { id: "ia-2", authorId: "bot-claudette", authorName: "Claudette", text: "Reviewed diff" },
+        content: "PR merged", createdAt: atSec(30),
+      },
+      {
+        id: "ib-3", type: "chat", seq: 8, authorId: "bot-maya", authorName: "Maya",
+        replyTo: { id: "ib-2", authorId: "bot-maya", authorName: "Maya", text: "Retook 390px dark" },
+        content: "Release notes done", createdAt: atSec(35),
+      },
+    ]
+
+    const { result } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
+      initialProps: {
+        channelId: "ch-chain-interleaved",
+        channel: "design-review",
+        messages: interleaved,
+        viewerUserId: "human-gus",
+        botAuthorIds: BOTS,
+        variant: "channel",
+        initialScrollReady: true,
+        hoverCapable: true,
+        historyStartKnown: true,
+        onOpenThread: vi.fn(),
+      },
+    })
+
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.count, f.expanded])).toEqual([
+      ["ia-1", 2, false],
+      ["ib-1", 2, false],
+    ])
+
+    // Expand group 1, then expanding group 2 collapses group 1 (strict max-1 open).
+    act(() => {
+      result.current.toggleMessageChainGroup("ia-1", ["ia-1", "ia-2"])
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["ia-1", true],
+      ["ib-1", false],
+    ])
+    act(() => {
+      result.current.toggleMessageChainGroup("ib-1", ["ib-1", "ib-2"])
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["ia-1", false],
+      ["ib-1", true],
+    ])
+
+    // Jumping to pulled step "ia-2" collapses group 2 and expands ONLY group 1 cleanly.
+    act(() => {
+      result.current.jumpTo("ia-2")
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["ia-1", true],
+      ["ib-1", false],
+    ])
+    expect(result.current.items.some((i) => i.kind === "message" && i.m.id === "ia-2")).toBe(true)
+  })
 })
