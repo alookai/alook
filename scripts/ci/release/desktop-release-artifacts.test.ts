@@ -1,7 +1,7 @@
 import { parseArgs as parseDesktopReleaseArgs } from "./cli-args.mjs"
 import { spawnSync } from "node:child_process"
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -95,11 +95,11 @@ function verifyWindowsStage(fixture: Awaited<ReturnType<typeof createAllStages>>
 }
 
 describe.skipIf(!hasPowerShell)("actual Windows staged installer verifier (requires pwsh)", { timeout: 35_000 }, () => {
-  it("accepts both installers with valid updater signatures and no Authenticode signatures", async () => {
+  it("rejects unsigned installers fail-closed even when updater signatures match", async () => {
     const result = verifyWindowsStage(await createAllStages())
     expect(result.error).toBeUndefined()
-    expect(result.status, result.stdout + result.stderr).toBe(0)
-    expect(result.stdout).toContain("not Authenticode code-signed")
+    expect(result.status, result.stdout + result.stderr).not.toBe(0)
+    expect(result.stdout + result.stderr).toMatch(/Authenticode|signtool/i)
   })
 
   it.each(["x64-setup.exe", "x64_en-US.msi"])("rejects tampered %s even if its manifest digest was updated", async suffix => {
@@ -137,6 +137,233 @@ describe.skipIf(!hasPowerShell)("actual Windows staged installer verifier (requi
     expect(result.error).toBeUndefined()
     expect(result.status).not.toBe(0)
     expect(result.stdout + result.stderr).toContain("files directory contains an unexpected entry")
+  })
+})
+
+describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpers (requires pwsh)", { timeout: 35_000 }, () => {
+  const helpersPath = resolve(import.meta.dirname, "windows-signing-helpers.ps1")
+  const preparePath = resolve(import.meta.dirname, "prepare-desktop-windows-signing.ps1")
+  const signPath = resolve(import.meta.dirname, "sign-desktop-windows.ps1")
+
+  const ansiPattern = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*m`, "g")
+
+  function runPwsh(command: string, extraEnv: Record<string, string> = {}) {
+    const wrapped = [
+      "$ErrorView = 'NormalView'",
+      "$PSStyle.OutputRendering = 'PlainText'",
+      "try {",
+      command,
+      "} catch {",
+      "  [Console]::Error.WriteLine($_.Exception.Message)",
+      "  exit 1",
+      "}",
+    ].join("\n")
+    const args = [
+      "-NoLogo", "-NoProfile", "-NonInteractive",
+      ...(process.platform === "win32" ? ["-ExecutionPolicy", "Bypass"] : []),
+      "-Command", wrapped,
+    ]
+    const result = spawnSync("pwsh", args, {
+      encoding: "utf8",
+      env: { ...process.env, NO_COLOR: "1", ...extraEnv },
+      timeout: 20_000,
+    })
+    if (result.error) throw result.error
+    const output = (result.stdout + result.stderr).replace(ansiPattern, "")
+    return { status: result.status, output }
+  }
+
+  it("enforces exact CN and O RDNs and rejects spoofed, missing, or duplicate RDNs", () => {
+    const pass = runPwsh(`
+      . '${helpersPath}'
+      Assert-ExpectedSignerSubject -FormattedSubject "CN=MEMODB PTE. LTD.\`nOU=Engineering\`nOU=Desktop\`nO=MEMODB PTE. LTD.\`nL=Singapore\`nC=SG" -Label "test" -CommonName "MEMODB PTE. LTD." -Organization "MEMODB PTE. LTD."
+      Assert-ExpectedSignerSubject -FormattedSubject ('O="MEMODB PTE. LTD."' + "\`n" + 'CN="MEMODB PTE. LTD."') -Label "quoted" -CommonName "MEMODB PTE. LTD." -Organization "MEMODB PTE. LTD."
+    `)
+    expect(pass.status, pass.output).toBe(0)
+
+    for (const [label, subject, expectedErr] of [
+      ["spoofed-ou", "CN=Evil Corp`nOU=CN=MEMODB PTE. LTD.`nO=MEMODB PTE. LTD.", "signer CN mismatch"],
+      ["spoofed-org-suffix", "CN=MEMODB PTE. LTD.`nO=MEMODB PTE. LTD. LLC", "signer O mismatch"],
+      ["missing-org", "CN=MEMODB PTE. LTD.`nL=Singapore`nC=SG", "signer O mismatch"],
+      ["duplicate-cn", "CN=MEMODB PTE. LTD.`nCN=Evil Corp`nO=MEMODB PTE. LTD.", "signer CN mismatch"],
+      ["malformed", "not-an-rdn-entry", "malformed RDN entry"],
+    ]) {
+      const result = runPwsh(`
+        . '${helpersPath}'
+        Assert-ExpectedSignerSubject -FormattedSubject "${subject}" -Label "${label}" -CommonName "MEMODB PTE. LTD." -Organization "MEMODB PTE. LTD."
+      `)
+      expect(result.status, `${label}: ${result.output}`).not.toBe(0)
+      expect(result.output).toContain(expectedErr)
+    }
+  })
+
+  it("validates Authenticode status, timestamp certificate, and signtool verify /pa output fail-closed", () => {
+    const validOutput = [
+      "Signing Certificate Chain:",
+      "    Issued to: MEMODB PTE. LTD.",
+      "Hash of file (sha256): 0123456789abcdef",
+      "The signature is timestamped: Tue Dec 22 09:00:00 2026",
+      "Timestamp Verified by:",
+      "    Issued to: Microsoft Public RSA Timestamping CA 2020",
+    ].join("`n")
+
+    const validScript = `
+      . '${helpersPath}'
+      $subject = [PSCustomObject]@{}
+      $subject | Add-Member -MemberType ScriptMethod -Name Format -Value { param($m) "CN=MEMODB PTE. LTD.\`nO=MEMODB PTE. LTD.\`nL=Singapore\`nC=SG" }
+      $sig = [PSCustomObject]@{
+        Status = "Valid"
+        StatusMessage = "Signature verified."
+        SignatureType = "Authenticode"
+        SignerCertificate = [PSCustomObject]@{ SubjectName = $subject }
+        TimeStamperCertificate = [PSCustomObject]@{ Subject = "CN=Microsoft Timestamp" }
+      }
+      Assert-AuthenticodeVerificationResult -Signature $sig -SignToolOutput "${validOutput}" -SignToolExitCode 0 -Label "msi" -ExpectedCommonName "MEMODB PTE. LTD." -ExpectedOrganization "MEMODB PTE. LTD."
+    `
+    const valid = runPwsh(validScript)
+    expect(valid.status, valid.output).toBe(0)
+
+    const missingTimestamp = runPwsh(validScript.replace(
+      'TimeStamperCertificate = [PSCustomObject]@{ Subject = "CN=Microsoft Timestamp" }',
+      "TimeStamperCertificate = $null",
+    ))
+    expect(missingTimestamp.status).not.toBe(0)
+    expect(missingTimestamp.output).toContain("no RFC 3161 timestamp certificate")
+
+    const notSigned = runPwsh(validScript.replace('Status = "Valid"', 'Status = "NotSigned"'))
+    expect(notSigned.status).not.toBe(0)
+    expect(notSigned.output).toContain("Authenticode status is NotSigned")
+
+    const signtoolFailed = runPwsh(validScript.replace("-SignToolExitCode 0", "-SignToolExitCode 1"))
+    expect(signtoolFailed.status).not.toBe(0)
+    expect(signtoolFailed.output).toContain("signtool verify /pa rejected")
+
+    const duplicateChain = runPwsh(validScript.replace(
+      "Signing Certificate Chain:",
+      "Signing Certificate Chain:`nSigning Certificate Chain:",
+    ))
+    expect(duplicateChain.status).not.toBe(0)
+    expect(duplicateChain.output).toContain("exactly one Authenticode signing certificate chain")
+  })
+
+  it("enforces signing target path containment, SHA-512 base64 conversion, and transient retry classification", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-win-sign-helper-"))
+    temporaryDirectories.push(dir)
+    const releaseRoot = join(dir, "release")
+    const tempRoot = join(dir, "temp")
+    const result = runPwsh(`
+      . '${helpersPath}'
+      $parent = '${dir}'
+      $release = '${releaseRoot}'
+      $temp = '${tempRoot}'
+      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'alook-desktop.exe'))) { throw 'main exe rejected' }
+      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'bundle\\msi\\Alook_0.1.110_x64_en-US.msi'))) { throw 'msi rejected' }
+      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'bundle\\nsis\\Alook_0.1.110_x64-setup.exe'))) { throw 'nsis rejected' }
+      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'wix\\x64\\wix\\WixUIExtension.dll'))) { throw 'wix dll rejected' }
+      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'nstA1B2.tmp'))) { throw 'nsis temp nstA1B2.tmp rejected' }
+      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'nstf.tmp'))) { throw 'nsis temp nstf.tmp rejected' }
+      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'nst09af.tmp'))) { throw 'nsis temp nst09af.tmp rejected' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'evil.tmp')) { throw 'arbitrary evil.tmp accepted' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'nst12345.tmp')) { throw 'overlong nst12345.tmp accepted' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'sub\\nstA1B2.tmp')) { throw 'nested nstA1B2.tmp accepted' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp '..\\nstA1B2.tmp')) { throw 'traversal nstA1B2.tmp accepted' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp '~nsu.tmp\\Un_A.exe')) { throw 'legacy ~nsu.tmp path accepted' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $parent 'outside.exe')) { throw 'outside path accepted' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'unexpected.exe')) { throw 'unexpected exe accepted' }
+      if ((Convert-HexHashToBase64 -HexHash '00ff') -cne 'AP8=') { throw 'hex base64 mismatch' }
+      if (-not (Test-TransientSignToolFailure -Output 'HTTP 503 Service Unavailable from timestamp server')) { throw 'transient 503 missed' }
+      if (Test-TransientSignToolFailure -Output 'HTTP 403 Forbidden AADSTS700016') { throw 'auth 403 marked transient' }
+    `)
+    expect(result.status, result.output).toBe(0)
+  })
+
+  it("stages NSIS nstXXXX.tmp targets to a sibling .exe, cleans up, and rejects evil.tmp before invoking signtool", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-win-sign-e2e-"))
+    temporaryDirectories.push(dir)
+    const releaseRoot = join(dir, "release")
+    const tempRoot = join(dir, "temp")
+    mkdirSync(releaseRoot, { recursive: true })
+    mkdirSync(tempRoot, { recursive: true })
+
+    const fakeDlib = join(dir, "Azure.CodeSigning.Dlib.dll")
+    const fakeMeta = join(dir, "metadata.json")
+    const callLog = join(dir, "signtool-calls.log")
+    writeFileSync(fakeDlib, "dlib")
+    writeFileSync(fakeMeta, "{}")
+
+    const psQuote = (value: string) => `'${value.replaceAll("'", "''")}'`
+    const fakeSignTool = join(dir, "signtool.ps1")
+    writeFileSync(
+      fakeSignTool,
+      `Add-Content -LiteralPath ${psQuote(callLog)} -Value ($args -join ' ')\nexit 0\n`,
+    )
+
+    const nstFile = join(tempRoot, "nst12AB.tmp")
+    const evilFile = join(tempRoot, "evil.tmp")
+    writeFileSync(nstFile, "MZ-stub")
+    writeFileSync(evilFile, "MZ-stub")
+
+    const env = {
+      ALOOK_WINDOWS_SIGNTOOL_PATH: fakeSignTool,
+      ALOOK_ARTIFACT_SIGNING_DLIB_PATH: fakeDlib,
+      ALOOK_ARTIFACT_SIGNING_METADATA_PATH: fakeMeta,
+      ALOOK_WINDOWS_SIGNING_ROOT: releaseRoot,
+      ALOOK_WINDOWS_SIGNING_TEMP: tempRoot,
+    }
+
+    const evilResult = runPwsh(`& '${signPath}' '${evilFile}'`, env)
+    expect(evilResult.status).not.toBe(0)
+    expect(evilResult.output).toContain("Refusing unexpected Tauri signing path")
+    expect(existsSync(callLog)).toBe(false)
+
+    const nstResult = runPwsh(`& '${signPath}' '${nstFile}'`, env)
+    expect(nstResult.status).not.toBe(0)
+    expect(nstResult.output).toMatch(/valid Authenticode signature|Get-AuthenticodeSignature/i)
+    expect(existsSync(callLog)).toBe(true)
+    const loggedCall = readFileSync(callLog, "utf8")
+    expect(loggedCall).toContain("sign /v /debug /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256")
+    expect(loggedCall).toMatch(/alook-uninst-sign-[0-9a-f]{32}\.exe/)
+    expect(readdirSync(tempRoot).sort()).toEqual(["evil.tmp", "nst12AB.tmp"])
+
+    const authFailLog = join(dir, "signtool-403.log")
+    const authFailSignTool = join(dir, "signtool-403.ps1")
+    writeFileSync(
+      authFailSignTool,
+      `Add-Content -LiteralPath ${psQuote(authFailLog)} -Value 'attempt'\nWrite-Output 'HTTP 403 Forbidden AADSTS700016'\nexit 1\n`,
+    )
+    const authFailResult = runPwsh(`& '${signPath}' '${nstFile}'`, {
+      ...env,
+      ALOOK_WINDOWS_SIGNTOOL_PATH: authFailSignTool,
+    })
+    expect(authFailResult.status).not.toBe(0)
+    expect(authFailResult.output).toContain("signtool.exe sign failed")
+    expect(authFailResult.output).toContain("HTTP 403 Forbidden")
+    expect(readFileSync(authFailLog, "utf8").trim().split(/\r?\n/)).toHaveLength(1)
+    expect(readdirSync(tempRoot).sort()).toEqual(["evil.tmp", "nst12AB.tmp"])
+  })
+
+  it("fails closed on unapproved package source, non-Azure endpoint, or missing signing env vars", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-win-sign-neg-"))
+    temporaryDirectories.push(dir)
+    const badSource = runPwsh(`& '${preparePath}' -DestinationRoot '${join(dir, "fresh1")}' -PackageSource 'https://evil.example.com/pkg.nupkg'`)
+    expect(badSource.status).not.toBe(0)
+    expect(badSource.output).toContain("Unapproved Artifact Signing NuGet package source")
+
+    const badEndpoint = runPwsh(`& '${preparePath}' -DestinationRoot '${join(dir, "fresh2")}' -Endpoint 'http://eus.codesigning.azure.net/'`)
+    expect(badEndpoint.status).not.toBe(0)
+    expect(badEndpoint.output).toContain("HTTPS regional codesigning.azure.net root URL")
+
+    const dummyFile = join(dir, "dummy.exe")
+    writeFileSync(dummyFile, "dummy")
+    const missingEnv = runPwsh(`& '${signPath}' '${dummyFile}'`, {
+      ALOOK_WINDOWS_SIGNTOOL_PATH: "",
+      ALOOK_ARTIFACT_SIGNING_DLIB_PATH: "",
+      ALOOK_ARTIFACT_SIGNING_METADATA_PATH: "",
+      ALOOK_WINDOWS_SIGNING_ROOT: "",
+      ALOOK_WINDOWS_SIGNING_TEMP: "",
+    })
+    expect(missingEnv.status).not.toBe(0)
+    expect(missingEnv.output).toContain("Required Windows signing environment variable is missing")
   })
 })
 

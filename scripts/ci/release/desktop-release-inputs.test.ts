@@ -37,6 +37,9 @@ const macInputs: Record<string, string> = {
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "",
 }
 const windowsInputs: Record<string, string> = {
+  AZURE_CLIENT_ID: "11111111-2222-3333-4444-555555555555",
+  AZURE_TENANT_ID: "66666666-7777-8888-9999-aaaaaaaaaaaa",
+  AZURE_SUBSCRIPTION_ID: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
   TAURI_SIGNING_PRIVATE_KEY: "offline-updater-private-key",
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "",
 }
@@ -79,13 +82,32 @@ describe.skipIf(!hasPowerShell)("Windows actual release preflight (requires pwsh
     expect(run("pwsh", windowsScript, { ...windowsInputs, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: password }).status).toBe(0)
   })
 
-  it.each(["TAURI_SIGNING_PRIVATE_KEY"])(
+  it.each([
+    "AZURE_CLIENT_ID",
+    "AZURE_TENANT_ID",
+    "AZURE_SUBSCRIPTION_ID",
+    "TAURI_SIGNING_PRIVATE_KEY",
+  ])(
     "rejects missing required %s even with an empty updater password",
     name => {
       const inputs = { ...windowsInputs, [name]: "" }
       const result = run("pwsh", windowsScript, inputs)
       expect(result.status).not.toBe(0)
       expect(result.output).toContain(`Missing required Windows release input: ${name}`)
+    },
+  )
+
+  it.each([
+    "AZURE_CLIENT_ID",
+    "AZURE_TENANT_ID",
+    "AZURE_SUBSCRIPTION_ID",
+  ])(
+    "rejects non-GUID %s values fail-closed",
+    name => {
+      const inputs = { ...windowsInputs, [name]: "not-a-valid-guid" }
+      const result = run("pwsh", windowsScript, inputs)
+      expect(result.status).not.toBe(0)
+      expect(result.output).toContain(`Invalid GUID format for Windows release input: ${name}`)
     },
   )
 })

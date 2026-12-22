@@ -271,8 +271,10 @@ jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
+    environment: windows-signing
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -309,21 +311,54 @@ jobs:
       - name: Preflight Windows release inputs
         shell: pwsh
         env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-            throw "Missing required Windows release input: TAURI_SIGNING_PRIVATE_KEY"
+          $required = @(
+            "AZURE_CLIENT_ID",
+            "AZURE_TENANT_ID",
+            "AZURE_SUBSCRIPTION_ID",
+            "TAURI_SIGNING_PRIVATE_KEY"
+          )
+          foreach ($name in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing required Windows release input: $name"
+            }
+          }
+          foreach ($name in @("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID")) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
+              throw "Invalid GUID format for Windows release input: $name"
+            }
           }
 
-      - name: Build Windows app
+      - name: Login to Azure with GitHub OIDC
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          enable-AzPSSession: false
+
+      - name: Prepare Windows Azure Artifact Signing
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP "alook-windows-signing-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          ./scripts/ci/release/prepare-desktop-windows-signing.ps1 -DestinationRoot $destination
+
+      - name: Build signed Windows app
         uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TEMP: ${{ env.ALOOK_WINDOWS_SIGNING_TEMP }}
+          TMP: ${{ env.ALOOK_WINDOWS_SIGNING_TEMP }}
         with:
           projectPath: src/desktop
-          args: --target x86_64-pc-windows-msvc
+          args: --target x86_64-pc-windows-msvc --config "${{ env.ALOOK_WINDOWS_SIGNING_TAURI_CONFIG }}"
 
       - name: Stage exact Windows release bytes
         shell: pwsh
@@ -340,7 +375,11 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          ./scripts/ci/release/verify-desktop-windows.ps1 -StageDirectory $env:DESKTOP_STAGE -ExpectedVersion $env:VERSION -TauriConfigPath "src/desktop/src-tauri/tauri.conf.json"
+          ./scripts/ci/release/verify-desktop-windows.ps1 `
+            -StageDirectory $env:DESKTOP_STAGE `
+            -ExpectedVersion $env:VERSION `
+            -TauriConfigPath "src/desktop/src-tauri/tauri.conf.json" `
+            -SignToolPath $env:ALOOK_WINDOWS_SIGNTOOL_PATH
 
       - name: Upload private verified Windows stage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -349,6 +388,18 @@ jobs:
           path: ${{ env.DESKTOP_STAGE }}
           if-no-files-found: error
           retention-days: 7
+
+      - name: Clean temporary Windows signing state
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "SilentlyContinue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          az logout 2>$null
+          az account clear 2>$null
+          if ($env:ALOOK_WINDOWS_SIGNING_WORK_DIR) {
+            Remove-Item -LiteralPath $env:ALOOK_WINDOWS_SIGNING_WORK_DIR -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
   verify-upgrade-gate:
     name: Verify release upgrade gate
@@ -502,7 +553,7 @@ jobs:
           ### Windows
           [.exe Installer](${base}/Alook_${VERSION}_x64-setup.exe) | [.msi](${base}/Alook_${VERSION}_x64_en-US.msi)
 
-          These Windows builds are not Authenticode code-signed. Windows may show an unknown publisher or a SmartScreen warning. Exact-byte updater signatures are verified before publication.
+          Authenticode signed (MEMODB PTE. LTD.) with SHA-256 and an RFC 3161 timestamp. Embedded application executables and exact-byte updater signatures are verified before publication.
 
           ### Linux
           [.deb](${base}/Alook_${VERSION}_amd64.deb) | [.rpm](${base}/Alook-${VERSION}-1.x86_64.rpm) | [.AppImage](${base}/Alook_${VERSION}_amd64.AppImage)
