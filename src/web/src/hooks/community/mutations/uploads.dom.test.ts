@@ -41,60 +41,106 @@ function Owner({ children }: PropsWithChildren) {
 
 const okResult = { id: "att_1", filename: "a.png", contentType: "image/png", size: 4 }
 const sampleFile = () => new File(["data"], "a.png", { type: "image/png" })
+const sizedFile = (size: number) => {
+  const file = new File(["x"], "large.bin", { type: "application/octet-stream" })
+  Object.defineProperty(file, "size", { value: size })
+  return file
+}
+const stallUntilAbort = (_path: string, options?: { signal?: AbortSignal }) =>
+  new Promise((_resolve, reject) => {
+    const onAbort = () => reject(options?.signal?.reason ?? new DOMException("Aborted", "AbortError"))
+    if (options?.signal?.aborted) { onAbort(); return }
+    options?.signal?.addEventListener("abort", onAbort, { once: true })
+  })
 
 describe("useUploadFile timeout and transient retry", () => {
-  it("retries once on retryable 5xx CommunityApiError and network ApiError(0) with a fresh FormData body", async () => {
+  it("retries once after backoff on network drop ApiError(0) with a fresh FormData body and respects abort during backoff", async () => {
+    vi.useFakeTimers()
     api
-      .mockRejectedValueOnce(new CommunityApiError({ code: "temporarily_unavailable", message: "down", retryable: true }, 503))
+      .mockRejectedValueOnce(new ApiError("Unable to connect", 0))
       .mockResolvedValueOnce(okResult)
 
     const { result } = renderHook(() => useUploadFile(), { wrapper: Owner })
-    const uploaded = await result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sampleFile() })
+    const uploadPromise = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sampleFile() })
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    const uploaded = await uploadPromise
     expect(uploaded).toEqual(okResult)
     expect(api).toHaveBeenCalledTimes(2)
     expect(api.mock.calls[0]?.[1]?.body).toBeInstanceOf(FormData)
     expect(api.mock.calls[1]?.[1]?.body).toBeInstanceOf(FormData)
     expect(api.mock.calls[0]?.[1]?.body).not.toBe(api.mock.calls[1]?.[1]?.body)
 
+    // Caller abort during retry backoff cancels immediately without launching attempt 2
     api.mockReset()
-    api
-      .mockRejectedValueOnce(new ApiError("Unable to connect", 0))
-      .mockResolvedValueOnce(okResult)
-    await expect(result.current.mutateAsync({ target: { dmId: "dm_1" }, file: sampleFile() })).resolves.toEqual(okResult)
-    expect(api).toHaveBeenCalledTimes(2)
+    const abortCtrl = new AbortController()
+    const assertActive = Object.assign(() => {}, { signal: abortCtrl.signal })
+    api.mockRejectedValueOnce(new ApiError("Unable to connect", 0))
+    const pendingBackoff = result.current.mutateAsync({ target: { dmId: "dm_1" }, file: sampleFile(), assertActive })
+    const settledAbort = expect(pendingBackoff).rejects.toMatchObject({ name: "AbortError" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    abortCtrl.abort(new DOMException("Cancelled during backoff", "AbortError"))
+    await settledAbort
+    expect(api).toHaveBeenCalledTimes(1)
   })
 
-  it("times out a stalled upload at 30s, retries once, and records timeout when both attempts stall", async () => {
+  it("scales timeout with payload size: retries small TimeoutError once after backoff, extends large-file timeout without blind retry", async () => {
     vi.useFakeTimers()
-    const stallOnce = (_path: string, options?: { signal?: AbortSignal }) =>
-      new Promise((_resolve, reject) => {
-        options?.signal?.addEventListener("abort", () => reject(options.signal?.reason ?? new DOMException("Aborted", "AbortError")), { once: true })
-      })
-
-    api.mockImplementationOnce(stallOnce).mockResolvedValueOnce(okResult)
     const { result } = renderHook(() => useUploadFile(), { wrapper: Owner })
+
+    // Small file (4 bytes -> 31s timeout): times out once, waits 350ms backoff, retries and succeeds
+    api.mockImplementationOnce(stallUntilAbort).mockResolvedValueOnce(okResult)
     const recoverPromise = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sampleFile() })
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+    expect(api).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
     await expect(recoverPromise).resolves.toEqual(okResult)
     expect(api).toHaveBeenCalledTimes(2)
 
+    // Small file timing out twice records timeout outcome
     api.mockReset()
     flushAnalyticsEvents()
     sendBeacon.mockClear()
-    api.mockImplementation(stallOnce)
-    const failPromise = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sampleFile() })
-    const settled = expect(failPromise).rejects.toMatchObject({ name: "TimeoutError" })
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    await settled
+    api.mockImplementation(stallUntilAbort)
+    const failSmall = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sampleFile() })
+    const settledSmall = expect(failSmall).rejects.toMatchObject({ name: "TimeoutError" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000 + 350 + 31_000) })
+    await settledSmall
     expect(api).toHaveBeenCalledTimes(2)
 
     flushAnalyticsEvents()
     const batches = await Promise.all(sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }))
-    const events = batches.flatMap((batch) => batch.events)
-    expect(events).toContainEqual(expect.objectContaining({ name: "attachment.upload", outcome: "timeout", errorCode: "timeout" }))
+    expect(batches.flatMap((b) => b.events)).toContainEqual(expect.objectContaining({ name: "attachment.upload", outcome: "timeout", errorCode: "timeout" }))
+
+    // Large file (5 MiB > 2 MiB -> 30s + 20s = 50s timeout): stays alive past 31s and NEVER blind-retries on TimeoutError
+    api.mockReset()
+    api.mockImplementation(stallUntilAbort)
+    let largeSettled = false
+    const failLarge = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sizedFile(5 * 1024 * 1024) })
+    const settledLarge = expect(failLarge).rejects.toMatchObject({ name: "TimeoutError" }).finally(() => { largeSettled = true })
+    await act(async () => { await vi.advanceTimersByTimeAsync(40_000) })
+    expect(largeSettled).toBe(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await settledLarge
+    expect(api).toHaveBeenCalledTimes(1)
   })
 
-  it("never retries 4xx errors (including 429) or caller aborts (pre-aborted and mid-flight)", async () => {
+  it("reports cancelled (not timeout) when the account origin retires concurrently with an upload timeout", async () => {
+    vi.useFakeTimers()
+    const { result } = renderHook(() => useUploadFile(), { wrapper: Owner })
+
+    api.mockImplementationOnce(stallUntilAbort)
+    const uploadPromise = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sampleFile() })
+    const settled = expect(uploadPromise).rejects.toMatchObject({ name: "AbortError" })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+      registry.runtime.lifecycle.setState((s) => ({ active: false, generation: s.generation + 1 }))
+      await vi.advanceTimersByTimeAsync(31_000)
+    })
+    await settled
+    expect(api).toHaveBeenCalledTimes(1)
+  })
+
+  it("never retries HTTP 4xx/5xx responses (including CommunityApiError 503), plain errors, or caller aborts", async () => {
     const { result } = renderHook(() => useUploadFile(), { wrapper: Owner })
 
     const nonRetryableErrors = [
@@ -102,6 +148,9 @@ describe("useUploadFile timeout and transient retry", () => {
       new CommunityApiError({ code: "not_allowed", message: "forbidden", retryable: false }, 403),
       new ApiError("too large", 413),
       new CommunityApiError({ code: "rate_limited", message: "slow down", retryable: true }, 429),
+      new ApiError("server error", 500),
+      new ApiError("upload 503", 503),
+      new CommunityApiError({ code: "temporarily_unavailable", message: "down", retryable: true }, 503),
       new Error("unexpected"),
     ]
     for (const err of nonRetryableErrors) {

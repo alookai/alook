@@ -355,7 +355,17 @@ describe("readCommunityMessageWindow — forum thread archived metadata", () => 
     expect(queryMocks.listUserServers).not.toHaveBeenCalled()
 
     const nearFullBase = {
-      servers: [],
+      servers: [{
+        id: "srv_1",
+        position: 7,
+        name: "Studio",
+        discriminator: "1234",
+        description: "",
+        ownerId: "usr_alice",
+        icon: null,
+        official: false,
+        isOwner: true,
+      }],
       channels: [],
       resolvedRefs: Array.from({ length: 99 }, (_, i) => ({ ref: `/studio#1234/c${i}`, status: "missing" as const })),
     }
@@ -363,6 +373,8 @@ describe("readCommunityMessageWindow — forum thread archived metadata", () => 
       { content: "Skip /.dm/alice#0001 keep /Studio#1234/general drop /Studio#1234/design" },
     ])
     expect(capped.resolvedRefs).toHaveLength(100)
+    // Existing base server rail position (7) must never be overwritten by added server entry (0)
+    expect(capped.servers.find((s) => s.id === "srv_1")?.position).toBe(7)
     expect(queryMocks.resolveTopLevelChannelsForRefBatch).toHaveBeenCalledWith(expect.anything(), "srv_1", "usr_viewer", ["general"])
   })
 })

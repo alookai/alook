@@ -553,9 +553,13 @@ export async function mergeIncrementalMessagePageRefs(
   if (extraRawRefs.length === 0) return base
   const added = await resolveChannelRefTargetsBatch(db, viewerId, extraRawRefs)
   const servers = new Map(base.servers.map((server) => [server.id, server]))
-  for (const server of added.servers) servers.set(server.id, server)
+  for (const server of added.servers) {
+    if (!servers.has(server.id)) servers.set(server.id, server)
+  }
   const channels = new Map(base.channels.map((channel) => [channel.id, channel]))
-  for (const channel of added.channels) channels.set(channel.id, channel)
+  for (const channel of added.channels) {
+    if (!channels.has(channel.id)) channels.set(channel.id, channel)
+  }
   return CommunityMessageRefsSchema.parse({
     servers: [...servers.values()],
     channels: [...channels.values()],

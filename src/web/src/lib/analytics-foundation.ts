@@ -240,6 +240,8 @@ function cancelPendingRaf(key: string): void {
 export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsTimerMeta): number {
   try {
     if (typeof window === "undefined" || !key || !name) return 0
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return 0
+    ensureLifecycle()
     const now = nowMs()
     for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
     const cur = pendingTimers.get(key)

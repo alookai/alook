@@ -593,17 +593,18 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     ).toBe(403)
   })
 
-  it("retries transient R2 network loss on put and dedup head with intact Uint8Array bytes", async () => {
-    const seenBodies: Uint8Array[] = []
+  it("retries transient R2 network loss on File put (via fresh Blob slice) and dedup head with intact bytes", async () => {
+    const seenBodies: string[] = []
     let putAttempts = 0
-    const r2Put = vi.fn(async (_key: string, value: Uint8Array, opts?: { sha256?: string }) => {
+    const r2Put = vi.fn(async (_key: string, value: Blob | Uint8Array, opts?: { sha256?: string }) => {
       putAttempts += 1
-      expect(value).toBeInstanceOf(Uint8Array)
-      seenBodies.push(new Uint8Array(value))
+      expect(value).toBeInstanceOf(Blob)
+      const buf = new Uint8Array(await (value as Blob).arrayBuffer())
+      seenBodies.push(Buffer.from(buf).toString("utf8"))
       if (putAttempts === 1) throw new Error("Network connection lost")
       return {
         httpEtag: '"etag-retry"',
-        size: value.byteLength,
+        size: buf.byteLength,
         checksums: { sha256: opts?.sha256 ? Buffer.from(opts.sha256, "hex") : undefined },
       }
     })
@@ -626,8 +627,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(res.status).toBe(200)
     expect(r2Put).toHaveBeenCalledTimes(2)
-    expect(Buffer.from(seenBodies[0]!).toString("utf8")).toBe("hello-retry-bytes")
-    expect(Buffer.from(seenBodies[1]!).toString("utf8")).toBe("hello-retry-bytes")
+    expect(seenBodies).toEqual(["hello-retry-bytes", "hello-retry-bytes"])
 
     // Dedup hit (put returns null) retries head on transient network loss
     let headAttempts = 0

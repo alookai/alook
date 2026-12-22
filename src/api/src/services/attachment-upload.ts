@@ -174,14 +174,31 @@ async function putAttachmentContent(
   contentType?: string,
   knownDigest?: string,
 ): Promise<string> {
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer())
-  const digest = knownDigest ?? sha256Hex(bytes)
-  const size = bytes.byteLength
+  let digest = knownDigest
+  if (!digest) {
+    if (data instanceof Uint8Array) {
+      digest = sha256Hex(data)
+    } else {
+      const hash = createHash("sha256")
+      const reader = data.stream().getReader()
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          hash.update(value)
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      digest = hash.digest("hex")
+    }
+  }
+  const size = data instanceof Uint8Array ? data.byteLength : data.size
   const key = `${prefix}/sha256/${digest}`
   const stored =
     (await withR2Retry(
       () =>
-        bucket.put(key, bytes, {
+        bucket.put(key, data instanceof Uint8Array ? data : data.slice(), {
           onlyIf: { etagDoesNotMatch: "*" },
           sha256: digest,
           ...(contentType ? { httpMetadata: { contentType } } : {}),
