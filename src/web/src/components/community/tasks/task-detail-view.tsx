@@ -6,9 +6,10 @@ import { Composer } from "@/components/community/messages/composer/composer"
 import { ChannelPill } from "@/components/community/messages/markdown/inline-marks"
 import { Message } from "@/components/community/messages/message"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { buildTaskDetailTimeline, type BotTask, type BotTaskEvent, type BotTaskStatus } from "@/lib/community/models/bot-task"
+import { buildTaskDetailTimeline, taskChannelPillMeta, type BotTask, type BotTaskEvent, type BotTaskStatus } from "@/lib/community/models/bot-task"
 import type { Msg } from "@/lib/community/models/message"
 import { cn } from "@/lib/utils"
 import { BotAvatarStack, TaskStatusBadge, TaskStatusGlyph } from "./task-status-indicator"
@@ -17,22 +18,16 @@ const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
   blocked: "blocked", marked: "running", resumed: "running", done: "done",
 }
 
-function channelPillMeta(task: BotTask) {
-  if (task.channelName) return { showIcon: true, serverPrefix: undefined, label: task.channelName }
-  if (task.channelType === "work") return { showIcon: false, serverPrefix: "Workbench", label: "Work thread" }
-  if (task.channelType === "group_dm") return { showIcon: false, serverPrefix: "Group", label: "Group chat" }
-  if (task.channelType === "dm") return { showIcon: false, serverPrefix: "DM", label: `@${task.participants[0]?.botName ?? "Bot"}` }
-  return { showIcon: true, serverPrefix: undefined, label: "channel" }
-}
-
 export function TaskDetailView({
   task, sourceMessage = null, replies = [], events = [], canReply = true, onJumpToMessage, onSendReply, className,
 }: {
   task: BotTask; sourceMessage?: Msg | null; replies?: readonly Msg[]; events?: readonly BotTaskEvent[]
   canReply?: boolean; onJumpToMessage?: (task: BotTask) => void; onSendReply?: (task: BotTask, text: string) => void | Promise<void>; className?: string
 }) {
+  const serversById = useCanonicalServersById()
+  const serverName = (task.serverId ? serversById.get(task.serverId)?.name : undefined) ?? task.serverName ?? undefined
   const timeline = useMemo(() => buildTaskDetailTimeline(sourceMessage, replies, events), [sourceMessage, replies, events])
-  const pill = channelPillMeta(task)
+  const pill = taskChannelPillMeta(task, serverName)
   const primaryBot = task.participants[0]
 
   return (
@@ -60,7 +55,7 @@ export function TaskDetailView({
             </span>
           )}
           <span aria-hidden="true" className="text-muted-foreground/50">·</span>
-          <ChannelPill state="ready" showIcon={pill.showIcon} icon="channel" serverPrefix={pill.serverPrefix} seqSuffix={task.messageSeq} testId="task-detail-jump" onClick={onJumpToMessage ? () => onJumpToMessage(task) : undefined}>
+          <ChannelPill state="ready" showIcon={pill.showIcon} icon={pill.icon ?? "channel"} serverPrefix={pill.serverPrefix} seqSuffix={task.messageSeq} testId="task-detail-jump" onClick={onJumpToMessage ? () => onJumpToMessage(task) : undefined}>
             {pill.label}
           </ChannelPill>
           <span aria-hidden="true" className="text-muted-foreground/50">·</span>

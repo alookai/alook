@@ -5242,14 +5242,10 @@ describe("createDaemon — follow hydration", () => {
     }
   });
 
-  it("retries failed DELETE /api/community/daemon/follow after 60m auto-unfollow and blocks stale reconnect hydration from resurrecting pending channels", async () => {
-    const workingDirectoryBase = makeTempWorkdir("daemon-auto-unfollow-retry-");
+  it("keeps open non-blocked channel follow active across max-backoff reminders and reconnects without calling DELETE /api/community/daemon/follow", async () => {
+    const workingDirectoryBase = makeTempWorkdir("daemon-follow-no-autocancel-");
     const sockets: FakeSocket[] = [];
     let deleteAttempts = 0;
-    let firstDeleteSeen!: () => void;
-    const firstDeleteSeenPromise = new Promise<void>((resolve) => { firstDeleteSeen = resolve; });
-    let releaseFirstDelete!: () => void;
-    const firstDeleteGate = new Promise<void>((resolve) => { releaseFirstDelete = resolve; });
     const followClock = makeFakeFollowClock({ scheduleMs: [60_000] });
 
     stubDaemonFetch({
@@ -5261,11 +5257,6 @@ describe("createDaemon — follow hydration", () => {
         ["/api/community/daemon/follow", async (_url, init) => {
           if ((init?.method ?? "GET").toUpperCase() === "DELETE") {
             deleteAttempts += 1;
-            if (deleteAttempts === 1) {
-              firstDeleteSeen();
-              await firstDeleteGate;
-              return new Response("unavailable", { status: 503 });
-            }
             return { ok: true, cleared: ["ch_auto"] };
           }
           return {
@@ -5274,6 +5265,7 @@ describe("createDaemon — follow hydration", () => {
                 channelId: "ch_auto",
                 channel: "/Alook#5620/auto-chan",
                 updatedAt: "2026-12-10T06:00:00Z",
+                lastActivityAt: "2026-12-09T00:00:00Z",
                 markRefs: ["/Alook#5620/auto-chan#1"],
               }],
             },
@@ -5283,7 +5275,7 @@ describe("createDaemon — follow hydration", () => {
     });
 
     const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_auto_unfollow",
+      machineKey: "cmk_no_auto_unfollow",
       serverUrl: "http://server.invalid",
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
@@ -5298,19 +5290,28 @@ describe("createDaemon — follow hydration", () => {
     try {
       const ws = sockets[0]!;
       ws.emit("open");
-      await vi.waitFor(() => expect(followClock.timers).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(followClock.activeTimers()).toHaveLength(1), { timeout: 3000 });
 
-      followClock.timers[0]!.callback();
-      await firstDeleteSeenPromise;
-      expect(deleteAttempts).toBe(1);
+      // Fire two consecutive max-backoff reminders -> channel stays followed, 0 DELETE calls.
+      const fireCurrentTimer = (atMs: number) => {
+        followClock.setNow(atMs);
+        const current = followClock.activeTimers()[0]!;
+        current.cancelled = true;
+        current.callback();
+      };
+      fireCurrentTimer(1000 + 60_000);
+      await vi.waitFor(() => expect(followClock.activeTimers()).toHaveLength(1), { timeout: 3000 });
+      fireCurrentTimer(1000 + 120_000);
+      await vi.waitFor(() => expect(followClock.activeTimers()).toHaveLength(1), { timeout: 3000 });
+      expect(followClock.timers).toHaveLength(3);
+      expect(deleteAttempts).toBe(0);
+
+      // Reconnect hydration keeps the timer active and still never sends DELETE.
       ws.emit("open");
       await new Promise((r) => setTimeout(r, 30));
-      expect(followClock.timers).toHaveLength(1);
-      releaseFirstDelete();
-      await vi.waitFor(() => expect(deleteAttempts).toBe(2), { timeout: 3000 });
-      expect(followClock.timers).toHaveLength(1);
+      expect(deleteAttempts).toBe(0);
+      expect(followClock.activeTimers()).toHaveLength(1);
     } finally {
-      releaseFirstDelete();
       await daemon.stop();
     }
   });

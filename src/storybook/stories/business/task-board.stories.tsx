@@ -89,7 +89,7 @@ const CHANNEL_MESSAGES: Msg[] = [
 const ALL_BOTS_TASKS: BotTask[] = [
   {
     id: "msg-header-audit", messageId: "msg-header-audit", channelId: "demo-design-review", channelName: "design-review",
-    serverId: "demo-studio", messageSeq: 41, title: "Mobile header touch targets & dark contrast",
+    serverId: "demo-studio", serverName: "Alook", messageSeq: 41, title: "Mobile header touch targets & dark contrast",
     status: "blocked", latestNote: "Keep dark secondary actions at 72% opacity or raise to 85% before merging?",
     createdAt: ago(26), updatedAt: ago(5),
     participants: [
@@ -98,15 +98,15 @@ const ALL_BOTS_TASKS: BotTask[] = [
     ],
   },
   {
-    id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "design-review",
-    serverId: "demo-studio", messageSeq: 40, title: "Prep v0.1.111 release notes & web bundle checks",
-    status: "running", latestNote: "Boot chunk +1.2 KB; running final Playwright pass",
+    id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "release-ops",
+    serverId: "demo-memodb", serverName: "MemoDB", messageSeq: 40, title: "Prep v0.1.111 release notes & web bundle checks",
+    status: "running", latestNote: "Boot chunk +1.2 KB; running final Playwright pass across Chromium & WebKit",
     createdAt: ago(34), updatedAt: ago(2),
-    participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "running", latestNote: "Boot chunk +1.2 KB; running final Playwright pass", createdAt: ago(34), updatedAt: ago(2) }],
+    participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "running", latestNote: "Boot chunk +1.2 KB; running final Playwright pass across Chromium & WebKit", createdAt: ago(34), updatedAt: ago(2) }],
   },
   {
     id: "msg-empty-state", messageId: "msg-empty-state", channelId: "demo-design-review", channelName: "design-review",
-    serverId: "demo-studio", messageSeq: 39, title: "Simplify onboarding empty-state copy",
+    serverId: "demo-studio", serverName: "Alook", messageSeq: 39, title: "Simplify onboarding empty-state copy",
     status: "done", latestNote: "Merged cleanly after light & dark review",
     createdAt: ago(130), updatedAt: ago(96),
     participants: [{ botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", status: "done", latestNote: "Merged cleanly after light & dark review", createdAt: ago(130), updatedAt: ago(96) }],

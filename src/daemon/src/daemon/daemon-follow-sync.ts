@@ -54,8 +54,6 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
   const followHydrationRetryDelaysMs = deps.followHydrationRetryDelaysMs && deps.followHydrationRetryDelaysMs.length > 0
     ? deps.followHydrationRetryDelaysMs
     : FOLLOW_HYDRATION_RETRY_DELAYS_MS;
-  const pendingAutoUnfollowByBot = new Map<string, Set<string>>();
-  const autoUnfollowRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   function cancelFollowHydrationRetry(): void {
     if (followHydrationRetryTimer !== null) {
@@ -64,123 +62,16 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
     }
   }
 
-  function clearPendingAutoUnfollow(botId: string, channelIds: readonly string[]): void {
-    const pending = pendingAutoUnfollowByBot.get(botId);
-    if (!pending) return;
-    for (const id of channelIds) {
-      pending.delete(id);
-    }
-    if (pending.size === 0) {
-      pendingAutoUnfollowByBot.delete(botId);
-      const timer = autoUnfollowRetryTimers.get(botId);
-      if (timer) {
-        clearTimeout(timer);
-        autoUnfollowRetryTimers.delete(botId);
-      }
-    }
-  }
-
-  function cancelAllAutoUnfollowRetries(): void {
-    for (const timer of autoUnfollowRetryTimers.values()) {
-      clearTimeout(timer);
-    }
-    autoUnfollowRetryTimers.clear();
-    pendingAutoUnfollowByBot.clear();
-  }
-
-  function filterPendingAutoUnfollows(
-    botId: string,
-    entries: DaemonFollowedChannelEntry[],
-  ): DaemonFollowedChannelEntry[] {
-    const pending = pendingAutoUnfollowByBot.get(botId);
-    if (!pending || pending.size === 0) return entries;
-    return entries.filter((entry) => !entry.channelId || !pending.has(entry.channelId));
-  }
-
   function applyFollowSnapshot(followSnapshot: Record<string, DaemonFollowedChannelEntry[]>): void {
     const manager = deps.getManager();
     if (!manager) return;
-    const filteredSnapshot: Record<string, DaemonFollowedChannelEntry[]> = {};
-    for (const [agentId, entries] of Object.entries(followSnapshot)) {
-      filteredSnapshot[agentId] = filterPendingAutoUnfollows(agentId, entries);
-    }
     const agentsSnapshot = manager.snapshot().agents;
     const localClones = deps.getLocalClones?.() ?? null;
-    for (const agentId of Object.keys(filteredSnapshot)) {
+    for (const agentId of Object.keys(followSnapshot)) {
       const busy = isAgentBusy(agentsSnapshot[agentId]) || Boolean(localClones?.hasWorkingClones(agentId));
       followWatchdogRef?.observeAgentActivity(agentId, busy);
     }
-    followWatchdogRef?.hydrateAll(filteredSnapshot);
-  }
-
-  function scheduleAutoUnfollowRetry(botId: string, attempt: number): void {
-    if (deps.isStopping()) return;
-    const pending = pendingAutoUnfollowByBot.get(botId);
-    if (!pending || pending.size === 0) return;
-    const existing = autoUnfollowRetryTimers.get(botId);
-    if (existing) clearTimeout(existing);
-    const delayMs = followHydrationRetryDelaysMs[Math.min(attempt, followHydrationRetryDelaysMs.length - 1)]!;
-    const timer = setTimeout(() => {
-      autoUnfollowRetryTimers.delete(botId);
-      const ids = [...(pendingAutoUnfollowByBot.get(botId) ?? [])];
-      if (deps.isStopping() || ids.length === 0) return;
-      void unfollowBotChannelsHttp(botId, ids, attempt + 1);
-    }, delayMs);
-    timer.unref?.();
-    autoUnfollowRetryTimers.set(botId, timer);
-  }
-
-  async function unfollowBotChannelsHttp(
-    botId: string,
-    channelIds: string[],
-    attempt = 0,
-  ): Promise<void> {
-    const uniqueIds = [...new Set(channelIds.map((id) => id.trim()).filter(Boolean))];
-    if (uniqueIds.length === 0 || deps.isStopping()) return;
-    let pending = pendingAutoUnfollowByBot.get(botId);
-    if (!pending) {
-      pending = new Set();
-      pendingAutoUnfollowByBot.set(botId, pending);
-    }
-    for (const id of uniqueIds) pending.add(id);
-
-    try {
-      const res = await fetch(`${deps.serverUrl}/api/community/daemon/follow`, {
-        method: "DELETE",
-        headers: {
-          authorization: `Bearer ${deps.machineKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ botId, channelIds: uniqueIds }),
-        signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(FOLLOW_HYDRATION_TIMEOUT_MS)]),
-      });
-      if (res.ok || res.status === 400 || res.status === 403 || res.status === 404) {
-        clearPendingAutoUnfollow(botId, uniqueIds);
-        if (!res.ok && !deps.isStopping()) {
-          log.warn("follow auto-unfollow request rejected", { botId, channelIds: uniqueIds, status: res.status });
-        }
-        return;
-      }
-      if (!deps.isStopping()) {
-        log.warn("follow auto-unfollow request failed; scheduling retry", {
-          botId,
-          channelIds: uniqueIds,
-          status: res.status,
-          attempt,
-        });
-        scheduleAutoUnfollowRetry(botId, attempt);
-      }
-    } catch (err) {
-      if (!deps.isStopping()) {
-        log.warn("follow auto-unfollow request errored; scheduling retry", {
-          botId,
-          channelIds: uniqueIds,
-          attempt,
-          err: err instanceof Error ? err.message : String(err),
-        });
-        scheduleAutoUnfollowRetry(botId, attempt);
-      }
-    }
+    followWatchdogRef?.hydrateAll(followSnapshot);
   }
 
   function scheduleFollowHydrationRetry(epoch: number, attempt: number): void {
@@ -265,9 +156,6 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
   const localFollowService: LocalChannelFollowService = {
     applyMutation: (input: ChannelFollowMutation) => {
       followMutationGeneration += 1;
-      if (input.state === "following" && input.channelId) {
-        clearPendingAutoUnfollow(input.agentId, [input.channelId]);
-      }
       followWatchdogRef?.applyMutation(input);
     },
   };
@@ -288,16 +176,7 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
         syncAgentFollow: async (agentId) => {
           const result = await fetchBotFollowsHttp(agentId);
           if (!result.ok) return null;
-          return filterPendingAutoUnfollows(agentId, result.follows[agentId] ?? []);
-        },
-        onAutoUnfollow: async (agentId, entries) => {
-          followMutationGeneration += 1;
-          const channelIds = entries
-            .map((entry) => entry.channelId)
-            .filter((channelId): channelId is string => Boolean(channelId));
-          if (channelIds.length > 0) {
-            await unfollowBotChannelsHttp(agentId, channelIds);
-          }
+          return result.follows[agentId] ?? [];
         },
         ...deps.channelFollowClock,
       });
@@ -309,7 +188,6 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
     fetchBotFollowsHttp,
     stop: () => {
       cancelFollowHydrationRetry();
-      cancelAllAutoUnfollowRetries();
       followWatchdogRef?.stop();
     },
   };

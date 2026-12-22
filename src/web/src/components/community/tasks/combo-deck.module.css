@@ -1,9 +1,9 @@
-/* ── Combo 2-Card Stack (lazy-only; literal GPU transforms keep LayoutCount === 0) ── */
+/* ── Combo 2-Card Stack (aligned 1-for-1 with InboxUnreadCardDeck; pure-GPU transform/opacity ONLY -> LayoutCount === 0) ── */
 .comboDeckStage {
-  --combo-fan-x: 8px;
-  --combo-fan-y: -50px;
+  --combo-fan-x: 11px;
+  --combo-fan-y: -48px;
   --combo-fan-s: 0.955;
-  --combo-fan-r: 1.8deg;
+  --combo-fan-r: 2.2deg;
   position: relative;
   padding: 50px 14px 0 14px;
   overflow-x: clip;
@@ -11,52 +11,141 @@
   contain: layout;
 }
 @media (min-width: 640px) {
-  .comboDeckStage { padding: 52px 16px 0 10px; overflow: visible; }
+  .comboDeckStage {
+    --combo-fan-x: 16px;
+    --combo-fan-y: -50px;
+    --combo-fan-r: 2.6deg;
+    padding: 52px 22px 0 22px;
+    overflow: visible;
+  }
 }
 
 .comboDeckViewport {
-  --combo-drag-x: 0px;
-  --combo-drag-p: 0;
+  --deck-front-x: 0px;
+  --deck-next-p: 0;
+  --deck-prev-p: 0;
   position: relative;
   width: 100%;
-  height: min(28rem, calc(100dvh - 12rem));
+  height: min(29rem, calc(100dvh - 12rem));
   touch-action: pan-y;
   overscroll-behavior: contain;
   contain: layout;
 }
-@media (min-width: 640px) { .comboDeckViewport { height: min(30.5rem, calc(100dvh - 12.5rem)); } }
+.comboDeckViewport[data-deck-phase="dragging"] :global([data-slot="combo-card-scroll"]) {
+  touch-action: none;
+}
+@media (min-width: 640px) {
+  .comboDeckViewport { height: min(31.5rem, calc(100dvh - 12.5rem)); }
+}
 
-.comboDeckSlot { position: absolute; inset: 0; transform-origin: 50% 100%; backface-visibility: hidden; will-change: transform; contain: layout style; }
-.comboDeckSlot[data-deck-role="front"] {
+.comboDeckSlot {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+  backface-visibility: hidden;
+  will-change: transform;
+  contain: layout style;
+}
+
+.comboDeckViewport[data-deck-phase="settling"] .comboDeckSlot {
+  transition: transform 290ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.comboDeckSlot[data-deck-slot="0"] {
+  z-index: 30;
+  transform: translate3d(
+      var(--deck-front-x),
+      calc((var(--deck-next-p) + var(--deck-prev-p)) * -10px),
+      0
+    )
+    scale(calc(1 - (var(--deck-next-p) + var(--deck-prev-p)) * 0.045))
+    rotate(calc(var(--deck-next-p) * -4.2deg + var(--deck-prev-p) * 4.2deg));
+}
+
+.comboDeckSlot[data-deck-slot="1"] {
   z-index: 20;
-  transform: translate3d(var(--combo-drag-x), calc(var(--combo-drag-p) * -8px), 0) scale(calc(1 - var(--combo-drag-p) * 0.035)) rotate(calc(var(--combo-drag-p) * -2.2deg));
+  transform: translate3d(
+      calc(var(--combo-fan-x) - var(--deck-next-p) * var(--combo-fan-x)),
+      calc(var(--combo-fan-y) - var(--deck-next-p) * var(--combo-fan-y)),
+      0
+    )
+    scale(calc(var(--combo-fan-s) + var(--deck-next-p) * (1 - var(--combo-fan-s))))
+    rotate(calc(var(--combo-fan-r) - var(--deck-next-p) * var(--combo-fan-r)));
 }
-.comboDeckSlot[data-deck-role="back"] {
-  z-index: 10;
-  transform: translate3d(calc(var(--combo-fan-x) * (1 - var(--combo-drag-p))), calc(var(--combo-fan-y) * (1 - var(--combo-drag-p))), 0) scale(calc(var(--combo-fan-s) + var(--combo-drag-p) * (1 - var(--combo-fan-s)))) rotate(calc(var(--combo-fan-r) * (1 - var(--combo-drag-p))));
+
+.comboDeckSlot[data-deck-slot="-1"] {
+  z-index: 20;
+  transform: translate3d(
+      calc(var(--combo-fan-x) * -1 + var(--deck-prev-p) * var(--combo-fan-x)),
+      calc(var(--combo-fan-y) - var(--deck-prev-p) * var(--combo-fan-y)),
+      0
+    )
+    scale(calc(var(--combo-fan-s) + var(--deck-prev-p) * (1 - var(--combo-fan-s))))
+    rotate(calc(var(--combo-fan-r) * -1 + var(--deck-prev-p) * var(--combo-fan-r)));
 }
-.comboDeckViewport[data-deck-phase="idle"] .comboDeckSlot[data-deck-role="back"] { transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1); }
-.comboDeckViewport[data-deck-phase="settling"] .comboDeckSlot { transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+
 @media (hover: hover) and (pointer: fine) {
-  .comboDeckViewport[data-deck-phase="idle"] .comboDeckSlot[data-deck-role="back"]:hover {
-    transform: translate3d(calc(var(--combo-fan-x) + 3px), calc(var(--combo-fan-y) - 6px), 0) scale(calc(var(--combo-fan-s) + 0.008)) rotate(calc(var(--combo-fan-r) + 0.45deg));
+  .comboDeckViewport[data-deck-phase="idle"] .comboDeckSlot[data-deck-slot="1"],
+  .comboDeckViewport[data-deck-phase="idle"] .comboDeckSlot[data-deck-slot="-1"] {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .comboDeckViewport[data-deck-phase="idle"][data-deck-hover="next"] .comboDeckSlot[data-deck-slot="1"] {
+    transform: translate3d(calc(var(--combo-fan-x) + 3px), calc(var(--combo-fan-y) - 7px), 0)
+      scale(calc(var(--combo-fan-s) + 0.008))
+      rotate(calc(var(--combo-fan-r) + 0.4deg));
+  }
+  .comboDeckViewport[data-deck-phase="idle"][data-deck-hover="prev"] .comboDeckSlot[data-deck-slot="-1"] {
+    transform: translate3d(calc(var(--combo-fan-x) * -1 - 3px), calc(var(--combo-fan-y) - 7px), 0)
+      scale(calc(var(--combo-fan-s) + 0.008))
+      rotate(calc(var(--combo-fan-r) * -1 - 0.4deg));
   }
 }
 
-@keyframes comboDeckUnfurl { from { transform: translate3d(0, 6px, 0) scale(0.96) rotate(0deg); } }
-.comboDeckViewport[data-deck-entering="true"] .comboDeckSlot[data-deck-role="back"] { animation: comboDeckUnfurl 250ms cubic-bezier(0.22, 1, 0.36, 1) 20ms backwards; }
+/* On commit, incoming card rises cleanly in front while outgoing settles to its post-commit slot (zero pop on idle reset) */
+.comboDeckViewport[data-deck-commit="next"] .comboDeckSlot[data-deck-slot="1"] { z-index: 35; }
+.comboDeckViewport[data-deck-commit="next"] .comboDeckSlot[data-deck-slot="0"] {
+  z-index: 20;
+  transform: translate3d(calc(var(--combo-fan-x) * -1), var(--combo-fan-y), 0)
+    scale(var(--combo-fan-s))
+    rotate(calc(var(--combo-fan-r) * -1));
+}
+.comboDeckViewport[data-deck-commit="prev"] .comboDeckSlot[data-deck-slot="-1"] { z-index: 35; }
+.comboDeckViewport[data-deck-commit="prev"] .comboDeckSlot[data-deck-slot="0"] {
+  z-index: 20;
+  transform: translate3d(var(--combo-fan-x), var(--combo-fan-y), 0)
+    scale(var(--combo-fan-s))
+    rotate(var(--combo-fan-r));
+}
 
-@keyframes comboSwapToFrontA { 0% { transform: translate3d(8px, -50px, 0) scale(0.955) rotate(1.8deg); } 42% { transform: translate3d(12px, -22px, 0) scale(0.985) rotate(2.6deg); } 100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); } }
-@keyframes comboSwapToFrontB { 0% { transform: translate3d(8px, -50px, 0) scale(0.955) rotate(1.8deg); } 42% { transform: translate3d(12px, -22px, 0) scale(0.985) rotate(2.6deg); } 100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); } }
-@keyframes comboSwapToBackA { 0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); } 42% { transform: translate3d(-10px, -12px, 0) scale(0.968) rotate(-1.8deg); } 100% { transform: translate3d(8px, -50px, 0) scale(0.955) rotate(1.8deg); } }
-@keyframes comboSwapToBackB { 0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); } 42% { transform: translate3d(-10px, -12px, 0) scale(0.968) rotate(-1.8deg); } 100% { transform: translate3d(8px, -50px, 0) scale(0.955) rotate(1.8deg); } }
-.comboDeckSlot[data-deck-role="front"][data-swap-tick="a"] { animation: comboSwapToFrontA 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-.comboDeckSlot[data-deck-role="front"][data-swap-tick="b"] { animation: comboSwapToFrontB 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-.comboDeckSlot[data-deck-role="back"][data-swap-tick="a"] { animation: comboSwapToBackA 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-.comboDeckSlot[data-deck-role="back"][data-swap-tick="b"] { animation: comboSwapToBackB 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@keyframes comboDeckUnfurl {
+  from { transform: translate3d(0, 8px, 0) scale(0.95) rotate(0deg); }
+}
+.comboDeckViewport[data-deck-entering="true"] .comboDeckSlot[data-deck-slot="1"],
+.comboDeckViewport[data-deck-entering="true"] .comboDeckSlot[data-deck-slot="-1"] {
+  animation: comboDeckUnfurl 270ms cubic-bezier(0.22, 1, 0.36, 1) 25ms backwards;
+}
 
-.comboDeckCard { position: relative; display: flex; height: 100%; width: 100%; min-height: 0; flex-direction: column; overflow: hidden; border-radius: 1rem; }
-.comboDeckBackScrim { position: absolute; inset: 0; z-index: 25; pointer-events: none; border-radius: inherit; background: rgb(60 45 20 / 0.045); opacity: 0; transition: opacity 220ms ease-out; }
+.comboDeckCard {
+  position: relative;
+  display: flex;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 1rem;
+}
+
+.comboDeckBackScrim {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  border-radius: inherit;
+  background: rgb(60 45 20 / 0.045);
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
 .comboDeckSlot[data-deck-role="back"] .comboDeckBackScrim { opacity: 1; }
 :global(.alook-tn[data-tn-mode="dark"]) .comboDeckBackScrim,
 :global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .comboDeckBackScrim,

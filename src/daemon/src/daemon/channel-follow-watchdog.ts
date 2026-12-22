@@ -8,7 +8,6 @@ export const FOLLOW_BACKOFF_SCHEDULE_MS = [
   60 * 60_000,
 ] as const;
 
-export const FOLLOW_HARD_TTL_MS = 3 * 60 * 60_000;
 export const DEFAULT_MAX_CONSECUTIVE_FOLLOW_ERRORS = 3;
 export const MAX_FOLLOW_MARK_REFS_PER_CHANNEL = 10;
 
@@ -28,9 +27,7 @@ export interface ChannelFollowWatchdogOptions {
     message: { id: string; text: string },
   ): unknown;
   syncAgentFollow?: (agentId: string) => Promise<readonly DaemonFollowedChannelEntry[] | null>;
-  onAutoUnfollow?: (agentId: string, entries: DaemonFollowedChannelEntry[]) => Promise<void> | void;
   scheduleMs?: readonly number[];
-  hardTtlMs?: number;
   maxConsecutiveErrors?: number;
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
@@ -62,7 +59,6 @@ interface DueFollowReminderItem {
   entry: DaemonFollowedChannelEntry;
   firedStep: number;
   idleMs: number;
-  autoUnfollowed: boolean;
 }
 
 function normalizeChannelRef(channel: string): string {
@@ -114,10 +110,7 @@ function formatIdleDuration(ms: number): string {
 function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
   const lines: string[] = [];
   for (const item of items) {
-    const status = item.autoUnfollowed
-      ? `idle ${formatIdleDuration(item.idleMs)} — auto-unfollowed; marks kept`
-      : `idle ${formatIdleDuration(item.idleMs)}`;
-    lines.push(`- ${item.entry.channel} (${status})`);
+    lines.push(`- ${item.entry.channel} (idle ${formatIdleDuration(item.idleMs)})`);
     for (const msgRef of item.entry.markRefs ?? []) {
       lines.push(`  • ${msgRef}`);
     }
@@ -138,7 +131,6 @@ function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
 export class ChannelFollowWatchdog {
   private readonly agents = new Map<string, AgentFollowState>();
   private readonly scheduleMs: readonly number[];
-  private readonly hardTtlMs: number;
   private readonly maxConsecutiveErrors: number;
   private readonly now: () => number;
   private readonly setTimer: NonNullable<ChannelFollowWatchdogOptions["setTimer"]>;
@@ -150,7 +142,6 @@ export class ChannelFollowWatchdog {
       ? options.scheduleMs
       : FOLLOW_BACKOFF_SCHEDULE_MS;
     this.scheduleMs = schedule;
-    this.hardTtlMs = Math.max(1, options.hardTtlMs ?? FOLLOW_HARD_TTL_MS);
     this.maxConsecutiveErrors = Math.max(1, options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_FOLLOW_ERRORS);
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
@@ -258,13 +249,6 @@ export class ChannelFollowWatchdog {
     }
   }
 
-  private isExpiredByHardTtl(entry: DaemonFollowedChannelEntry, nowMs: number): boolean {
-    if (!entry.lastActivityAt) return false;
-    const activityMs = Date.parse(entry.lastActivityAt);
-    if (Number.isNaN(activityMs)) return false;
-    return nowMs - activityMs >= this.hardTtlMs;
-  }
-
   private armTimer(agentId: string, state: AgentFollowState): void {
     this.cancelTimer(state);
     if (this.stopped || state.busy || state.syncing || state.pausedByError || state.channels.size === 0) {
@@ -295,27 +279,14 @@ export class ChannelFollowWatchdog {
     state.timer = timer;
   }
 
-  private triggerAutoUnfollow(agentId: string, entries: DaemonFollowedChannelEntry[]): void {
-    if (entries.length === 0 || !this.options.onAutoUnfollow) return;
-    void Promise.resolve(this.options.onAutoUnfollow(agentId, entries)).catch((err) => {
-      this.options.onLog?.("warn", "follow auto-unfollow callback failed", {
-        agentId,
-        channels: entries.map((e) => e.channel),
-        err: err instanceof Error ? err.message : String(err),
-      });
-    });
-  }
-
   private applyServerSnapshotToAgent(
     agentId: string,
     state: AgentFollowState,
     entries: readonly DaemonFollowedChannelEntry[],
     nowMs: number,
-    options: { enforceHardTtl: boolean },
-  ): DaemonFollowedChannelEntry[] {
+  ): void {
     const previous = new Map(state.channels);
     const next = new Map<string, ChannelFollowSlot>();
-    const expired: DaemonFollowedChannelEntry[] = [];
     let addedNewChannel = false;
     const paused = this.isPaused(state);
 
@@ -329,10 +300,6 @@ export class ChannelFollowWatchdog {
         ...(raw.lastActivityAt ? { lastActivityAt: raw.lastActivityAt } : {}),
         ...(raw.markRefs?.length ? { markRefs: normalizeMarkRefs(raw.markRefs) } : {}),
       };
-      if (options.enforceHardTtl && this.isExpiredByHardTtl(entry, nowMs)) {
-        expired.push(entry);
-        continue;
-      }
       const key = entryKey(entry);
       const prevKey = findMatchingKey(previous, entry);
       const prevSlot = prevKey ? previous.get(prevKey) : undefined;
@@ -366,7 +333,6 @@ export class ChannelFollowWatchdog {
         this.armTimer(agentId, state);
       }
     }
-    return expired;
   }
 
   private async handleTimerFired(agentId: string, scheduledFireAtMs: number): Promise<void> {
@@ -390,9 +356,7 @@ export class ChannelFollowWatchdog {
         }
         if (this.stopped) return;
         if (refreshed !== null) {
-          this.applyServerSnapshotToAgent(agentId, state, refreshed, this.now(), {
-            enforceHardTtl: false,
-          });
+          this.applyServerSnapshotToAgent(agentId, state, refreshed, this.now());
         }
       }
       if (this.stopped || state.busy || state.pausedByError || state.channels.size === 0) {
@@ -406,14 +370,12 @@ export class ChannelFollowWatchdog {
         if (slot.nextDueAtMs !== null && slot.nextDueAtMs <= dueCutoffMs) {
           const firedStep = slot.backoffStep;
           const idleMs = this.stepDelayMs(firedStep);
-          const autoUnfollowed = firedStep >= this.scheduleMs.length - 1;
           dueItems.push({
             key,
             slot,
             entry: slot.entry,
             firedStep,
             idleMs,
-            autoUnfollowed,
           });
         }
       }
@@ -422,21 +384,12 @@ export class ChannelFollowWatchdog {
         return;
       }
 
-      const autoUnfollowedEntries: DaemonFollowedChannelEntry[] = [];
+      const maxStep = this.scheduleMs.length - 1;
       for (const item of dueItems) {
-        if (item.autoUnfollowed) {
-          state.channels.delete(item.key);
-          autoUnfollowedEntries.push(item.entry);
-        } else {
-          item.slot.backoffStep = item.firedStep + 1;
-          const nextDelayMs = this.stepDelayMs(item.slot.backoffStep);
-          item.slot.nextDueAtMs = nowMs + nextDelayMs;
-          item.slot.remainingMs = null;
-        }
-      }
-
-      if (autoUnfollowedEntries.length > 0) {
-        this.triggerAutoUnfollow(agentId, autoUnfollowedEntries);
+        item.slot.backoffStep = Math.min(item.firedStep + 1, maxStep);
+        const nextDelayMs = this.stepDelayMs(item.slot.backoffStep);
+        item.slot.nextDueAtMs = nowMs + nextDelayMs;
+        item.slot.remainingMs = null;
       }
 
       const prompt = buildFollowPrompt(dueItems);
@@ -448,7 +401,6 @@ export class ChannelFollowWatchdog {
       if (delivered === false) {
         state.awaitingFollowTurnOutcome = false;
         for (const item of dueItems) {
-          if (item.autoUnfollowed) continue;
           item.slot.backoffStep = item.firedStep;
           const retryDelayMs = this.stepDelayMs(item.firedStep);
           item.slot.nextDueAtMs = nowMs + retryDelayMs;
@@ -466,7 +418,6 @@ export class ChannelFollowWatchdog {
         channels: dueItems.map((i) => ({
           channel: i.entry.channel,
           step: i.firedStep,
-          autoUnfollowed: i.autoUnfollowed,
         })),
       });
     } catch (err) {
@@ -489,16 +440,7 @@ export class ChannelFollowWatchdog {
     for (const [agentId, entries] of Object.entries(snapshot)) {
       seenAgents.add(agentId);
       const state = this.getOrCreate(agentId);
-      const expired = this.applyServerSnapshotToAgent(agentId, state, entries, nowMs, {
-        enforceHardTtl: true,
-      });
-      if (expired.length > 0) {
-        this.options.onLog?.("info", "follow channels expired by hard TTL on hydrate", {
-          agentId,
-          channels: expired.map((e) => e.channel),
-        });
-        this.triggerAutoUnfollow(agentId, expired);
-      }
+      this.applyServerSnapshotToAgent(agentId, state, entries, nowMs);
     }
     for (const [agentId, state] of this.agents) {
       if (seenAgents.has(agentId)) continue;

@@ -87,11 +87,12 @@ function ActiveSessionsLiveList({
   const hasBots = snapshot.botGroups.length > 0
 
   return (
-    <ScrollAreaRoot className="min-h-0 flex-1">
+    <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
       <ScrollAreaViewport
+        data-slot="combo-card-scroll"
         aria-label="Active sessions"
         className={cn(
-          "w-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4",
+          "h-full w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain scroll-fade-y scroll-fade-4",
           !stacked && "max-h-[min(32rem,calc(100dvh-7.5rem))]",
         )}
       >
