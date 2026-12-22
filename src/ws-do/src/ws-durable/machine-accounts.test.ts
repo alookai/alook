@@ -2,7 +2,15 @@ import { COMMUNITY_BROWSER_EVENT_MAX_BYTES, encodeCommunityBrowserEvent } from "
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 
-const mocks = vi.hoisted(() => ({ epoch: vi.fn(), notify: vi.fn() }))
+const mocks = vi.hoisted(() => ({ epoch: vi.fn(), notify: vi.fn(), encodeOverride: null as null | ((e: unknown) => { ok: boolean }) }))
+vi.mock("@alook/shared", async (original) => {
+  const actual = await original<typeof import("@alook/shared")>()
+  return {
+    ...actual,
+    encodeCommunityBrowserEvent: (event: unknown) =>
+      mocks.encodeOverride ? mocks.encodeOverride(event) : actual.encodeCommunityBrowserEvent(event),
+  }
+})
 vi.mock("@alook/shared/db", async (original) => ({
   ...(await original<typeof import("@alook/shared/db")>()),
   createDb: () => ({}),
@@ -39,6 +47,7 @@ const solicitedFrame = {
 describe("machine accounts_result uplink", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.encodeOverride = null
     mocks.epoch.mockResolvedValue({ type: "transitioned" })
   })
 
@@ -81,23 +90,33 @@ describe("machine accounts_result uplink", () => {
     })
   })
 
-  it("relays unsolicited pushes without requestId (e.g. auto_switched event)", async () => {
+  it("relays unsolicited pushes without requestId (e.g. auto_switched event) across all 5 pools including devin and opencode", async () => {
+    const fivePoolSnapshot = {
+      revision: 5,
+      pools: (["claude", "codex", "agy", "devin", "opencode"] as const).map((poolId) => ({
+        poolId,
+        activeAccountId: poolId === "devin" ? "acct_2" : "acct_1",
+        autoSwitchEnabled: true,
+        switchThresholdPercent: 10,
+        accounts: [{ id: "acct_1", label: "Default", isDefault: true, order: 0, status: "ready" as const }],
+      })),
+    }
     const unsolicited = {
       type: "accounts_result",
-      snapshot,
+      snapshot: fivePoolSnapshot,
       event: {
         kind: "auto_switched",
-        poolId: "claude",
+        poolId: "devin",
         fromAccountId: "acct_1",
         toAccountId: "acct_2",
-        reason: "quota threshold reached",
+        reason: "rate_limited",
       },
     }
     expect(await handleAccountsResultFrame(context, unsolicited, identity)).toBe(true)
     expect(mocks.notify).toHaveBeenCalledWith(context, "owner_1", {
       type: "community:machine_accounts",
       machineId: "mach_1",
-      snapshot,
+      snapshot: fivePoolSnapshot,
       event: unsolicited.event,
     })
     expect(mocks.notify.mock.calls[0]![2]).not.toHaveProperty("requestId")
@@ -154,8 +173,8 @@ describe("machine accounts_result uplink", () => {
     ).toBe(true)
 
     expect(context.log.warn).toHaveBeenCalledWith(
-      "machine accounts event oversized; stripped quota details",
-      { machineId: "mach_1" },
+      "machine accounts event oversized; degraded snapshot",
+      { machineId: "mach_1", stage: 1 },
     )
     expect(mocks.notify).toHaveBeenCalledTimes(1)
     const relayed = mocks.notify.mock.calls[0]![2] as { snapshot: { pools: Array<{ accounts: Array<{ quota?: unknown }> }> } }
@@ -164,6 +183,84 @@ describe("machine accounts_result uplink", () => {
     const degradedEncoded = encodeCommunityBrowserEvent(relayed)
     expect(degradedEncoded.ok).toBe(true)
     if (degradedEncoded.ok) expect(degradedEncoded.byteLength).toBeLessThan(COMMUNITY_BROWSER_EVENT_MAX_BYTES)
+
+    // Stage 2 & Stage 3 stress test: 5 pools x 32 accounts with 64-char CJK labels + 5 loginFlows (> 80 KiB even without quotas)
+    mocks.notify.mockClear()
+    const cjkLabel = "\u8d26".repeat(64)
+    const extremeSnapshot = {
+      revision: 12,
+      pools: (["claude", "codex", "agy", "devin", "opencode"] as const).map((poolId) => ({
+        poolId,
+        activeAccountId: `acct_1_${"k".repeat(40)}`,
+        autoSwitchEnabled: true,
+        switchThresholdPercent: 10,
+        loginFlow: {
+          flowId: `flow_${poolId}`,
+          status: "awaiting_code" as const,
+          verificationUrl: `https://auth.example.com/${"u".repeat(1800)}`,
+          userCode: "ABCD-1234",
+          error: "e".repeat(250),
+        },
+        accounts: Array.from({ length: 32 }, (_, i) => ({
+          id: `acct_${i}_${"k".repeat(40)}`,
+          label: cjkLabel,
+          isDefault: i === 0,
+          order: i,
+          status: "ready" as const,
+          cooldownUntil: "2026-12-22T12:00:00.000Z",
+        })),
+      })),
+    }
+    expect(encodeCommunityBrowserEvent({
+      type: "community:machine_accounts",
+      machineId: "mach_1",
+      requestId: "req_extreme",
+      snapshot: extremeSnapshot,
+    })).toMatchObject({ ok: false, reason: "oversized" })
+
+    expect(
+      await handleAccountsResultFrame(
+        context,
+        { type: "accounts_result", requestId: "req_extreme", snapshot: extremeSnapshot },
+        identity,
+      ),
+    ).toBe(true)
+    const extremeRelayed = mocks.notify.mock.calls[0]![2] as {
+      snapshot: { pools: Array<{ loginFlow?: unknown; accounts: Array<{ id: string; isDefault: boolean; label: string }> }> }
+    }
+    expect(encodeCommunityBrowserEvent(extremeRelayed).ok).toBe(true)
+    for (const pool of extremeRelayed.snapshot.pools) {
+      expect(pool.loginFlow).toBeUndefined()
+      expect(pool.accounts.some((a) => a.isDefault)).toBe(true)
+      expect(pool.accounts.some((a) => a.id.startsWith("acct_1_"))).toBe(true)
+    }
+
+    // Stage 3 fallback: if even Stage 2 exceeds wire budget, retain only default + active accounts per pool
+    mocks.notify.mockClear()
+    mocks.encodeOverride = () => ({ ok: false })
+    try {
+      expect(
+        await handleAccountsResultFrame(
+          context,
+          { type: "accounts_result", requestId: "req_stage3", snapshot: extremeSnapshot },
+          identity,
+        ),
+      ).toBe(true)
+    } finally {
+      mocks.encodeOverride = null
+    }
+    expect(context.log.warn).toHaveBeenCalledWith(
+      "machine accounts event oversized; degraded snapshot",
+      { machineId: "mach_1", stage: 3 },
+    )
+    const stage3Relayed = mocks.notify.mock.calls[0]![2] as {
+      snapshot: { pools: Array<{ accounts: Array<{ id: string; isDefault: boolean }> }> }
+    }
+    for (const pool of stage3Relayed.snapshot.pools) {
+      expect(pool.accounts.length).toBeLessThanOrEqual(2)
+      expect(pool.accounts.some((a) => a.isDefault)).toBe(true)
+    }
+    expect(encodeCommunityBrowserEvent(stage3Relayed).ok).toBe(true)
   })
 
   it("drops stale epochs without notifying owner", async () => {

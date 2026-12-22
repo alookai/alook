@@ -525,4 +525,59 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await runtime.closeAll();
     }
   });
+
+  it("reports turn_failed runtime errors with backendId and accountId to onRuntimeError for reactive auto-switch", async () => {
+    const stateDir = makeTmpDir("alook-rt-rate-limit-");
+    const mainDir = makeTmpDir("alook-rt-rate-limit-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-rl-") });
+    const sessions: FakeCloneSession[] = [];
+    const runtimeErrors: Array<{ agentId: string; backendId: string; code: string; message: string; accountId?: string | null }> = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Main#1234",
+        name: "Main",
+        runnerKey: "rk_devin",
+        online: true,
+        workingDirectory: mainDir,
+        backendId: "devin",
+      }),
+      activeAccountIdFor: () => "acct_devin_1",
+      onRuntimeError: (info) => {
+        runtimeErrors.push(info);
+      },
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        s.backendId = "devin";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+    try {
+      const clone = await runtime.createClone("bot-devin", "rate-limit check");
+      runtime.sendMessage("bot-devin", { isMain: true }, { threadSeq: null, text: `@${clone.handle} run check` });
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+
+      sessions[0]!.emit({
+        type: "turn_failed",
+        code: "devin.rate_limited",
+        reason: "Reached free model rate limit. Try again in 30 minutes.",
+      });
+      await vi.waitFor(() => expect(runtimeErrors).toHaveLength(1));
+      expect(runtimeErrors[0]).toEqual({
+        agentId: "bot-devin",
+        backendId: "devin",
+        code: "devin.rate_limited",
+        message: "Reached free model rate limit. Try again in 30 minutes.",
+        accountId: "acct_devin_1",
+      });
+    } finally {
+      await runtime.closeAll();
+    }
+  });
 });

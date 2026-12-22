@@ -1,7 +1,7 @@
 "use client"
 
 import { useId, useRef, useState } from "react"
-import { resolveMachineAccountPoolId, type MachineAccountLoginFlow, type MachineAccountPoolId, type MachineAccountPoolState, type MachineAccountSummary } from "@alook/shared"
+import { isReactiveOnlyAccountPool, resolveMachineAccountPoolId, type MachineAccountLoginFlow, type MachineAccountPoolId, type MachineAccountPoolState, type MachineAccountSummary } from "@alook/shared"
 import { ArrowDown, ArrowUp, Check, ChevronDown, CircleAlert, Copy, ExternalLink, Loader2, Lock, MoreVertical, Pencil, Plus, RefreshCw, Trash2, X, XIcon } from "@/components/icons/lucide"
 import { toast } from "sonner"
 import { ProviderLogo } from "@/components/brand/provider-logo"
@@ -24,16 +24,14 @@ import { copyTextToClipboard } from "@/lib/clipboard"
 import { remainingPercent, resetLabel } from "@/lib/community/bots/quota-helpers"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { tid } from "@/lib/community/testids"
-import { accountPrimaryLimit, formatLoginFlowError, isAccountInCooldown, resolveActiveAccountId, type MachineAccountPoolActions } from "@/lib/community/ws/machine-accounts-events"
+import { accountPrimaryLimit, formatCooldownReset, formatLoginFlowError, isAccountInCooldown, resolveActiveAccountId, type MachineAccountPoolActions } from "@/lib/community/ws/machine-accounts-events"
 import { cn } from "@/lib/utils"
 
 const AUTO_SWITCH_THRESHOLD_OPTIONS = [5, 10, 15, 20] as const
+const POOL_TAB_LABELS: Readonly<Record<MachineAccountPoolId, string>> = { claude: "Claude", codex: "Codex", agy: "Antigravity", devin: "Devin", opencode: "OpenCode" }
 
 const createFallbackPool = (poolId: MachineAccountPoolId): MachineAccountPoolState => ({
-  poolId,
-  activeAccountId: null,
-  autoSwitchEnabled: false,
-  switchThresholdPercent: 5,
+  poolId, activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5,
   accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }],
 })
 
@@ -43,13 +41,14 @@ function quotaTextTone(pct: number, threshold: number): string {
 
 function accountTabLabel(runtimeId: string): string {
   const poolId = resolveMachineAccountPoolId(runtimeId)
-  return poolId === "claude" ? "Claude" : poolId === "codex" ? "Codex" : poolId === "agy" ? "Antigravity" : compactRuntimeLabel(runtimeId)
+  return poolId ? POOL_TAB_LABELS[poolId] : compactRuntimeLabel(runtimeId)
 }
 
-function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch, thresholdPercent }: {
-  account: MachineAccountSummary; isActive: boolean; autoSwitchEnabled: boolean; canAutoSwitch: boolean; thresholdPercent: number
+function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch, thresholdPercent, reactiveOnly }: {
+  account: MachineAccountSummary; isActive: boolean; autoSwitchEnabled: boolean; canAutoSwitch: boolean; thresholdPercent: number; reactiveOnly: boolean
 }) {
-  if (account.status === "auth_required") {
+  const { status } = account
+  if (status === "auth_required") {
     return (
       <span className="flex min-w-0 items-center gap-1.5 text-xs">
         <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
@@ -59,21 +58,27 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
       </span>
     )
   }
-  if (account.status === "logging_in") {
+  if (status === "logging_in" || status === "error") {
+    const isErr = status === "error"
     return (
-      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
-        <span className="truncate">Signing in…</span>
+      <span className={cn("flex min-w-0 items-center gap-1.5 text-xs", isErr ? "text-warning" : "text-muted-foreground")}>
+        {isErr ? <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" /> : <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />}
+        <span className="truncate">{isErr ? "Needs attention" : "Signing in…"}</span>
       </span>
     )
   }
-  if (account.status === "error") {
-    return (
-      <span className="flex min-w-0 items-center gap-1.5 text-xs text-warning">
-        <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="truncate">Needs attention</span>
-      </span>
-    )
+  if (reactiveOnly) {
+    if (isAccountInCooldown(account)) {
+      const countdown = formatCooldownReset(account.cooldownUntil)
+      return (
+        <span className="flex min-w-0 items-center gap-1.5 text-xs">
+          <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+          <span className="shrink-0 font-medium text-warning">Rate limited</span>
+          {countdown ? <><span aria-hidden="true" className="text-muted-foreground/60">·</span><span className="truncate text-muted-foreground">{countdown}</span></> : null}
+        </span>
+      )
+    }
+    return <span className="truncate text-xs text-muted-foreground">Ready</span>
   }
   const limit = accountPrimaryLimit(account)
   if (!limit) return <span className="truncate text-xs text-muted-foreground">Quota unavailable</span>
@@ -100,8 +105,8 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
   )
 }
 
-function InlineSignInCard({ flow, disabled, cancelDisabled, onSubmitCode, onCancel }: {
-  flow: MachineAccountLoginFlow; disabled?: boolean; cancelDisabled?: boolean
+function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode, onCancel }: {
+  poolId: MachineAccountPoolId; flow: MachineAccountLoginFlow; disabled?: boolean; cancelDisabled?: boolean
   onSubmitCode?: (flowId: string, code: string) => unknown | Promise<unknown>
   onCancel?: (flowId?: string) => unknown | Promise<unknown>
 }) {
@@ -165,13 +170,13 @@ function InlineSignInCard({ flow, disabled, cancelDisabled, onSubmitCode, onCanc
             if (trimmed) void onSubmitCode?.(flow.flowId, trimmed)
           }}
         >
-          <Input value={codeDraft} maxLength={512} disabled={disabled} placeholder="Paste verification code" aria-label="Paste verification code" className="h-10 min-w-0 flex-1 font-mono text-xs sm:h-8" onChange={(event) => setCodeDraft(event.target.value)} />
+          <Input value={codeDraft} maxLength={512} disabled={disabled} placeholder={poolId === "devin" ? "Paste sign-in token" : poolId === "opencode" ? "Paste OpenCode API key (or provider:key)" : "Paste verification code"} aria-label={poolId === "devin" ? "Paste sign-in token" : poolId === "opencode" ? "Paste OpenCode API key (or provider:key)" : "Paste verification code"} className="h-10 min-w-0 flex-1 font-mono text-xs sm:h-8" onChange={(event) => setCodeDraft(event.target.value)} />
           <Button type="submit" size="sm" disabled={disabled || !codeDraft.trim()} className="min-h-10 shrink-0 sm:min-h-8">Submit</Button>
         </form>
       ) : null}
       {safeError ? <p className="text-xs text-destructive">{safeError}</p> : null}
       <p className="text-xs leading-relaxed text-muted-foreground">
-        {needsCodeInput ? "Sign in with the link above, then paste the code shown in your browser." : "Finish signing in your browser — this list updates automatically."}
+        {needsCodeInput ? (poolId === "devin" ? "Sign in with the link above, then paste the token shown in your browser." : poolId === "opencode" ? "Create an API key at opencode.ai/auth, then paste it above." : "Sign in with the link above, then paste the code shown in your browser.") : "Finish signing in your browser — this list updates automatically."}
       </p>
     </div>
   )
@@ -191,6 +196,7 @@ export function MachineRuntimeAccountsSection({
 
   const sortedAccounts = [...pool.accounts].sort((a, b) => a.order - b.order)
   const activeId = resolveActiveAccountId(pool)
+  const reactiveOnly = isReactiveOnlyAccountPool(pool.poolId)
   const canAutoSwitch = sortedAccounts.length > 1
   const notice = unavailableNotice ?? error
   const structurallyDisabled = !machineOnline || Boolean(unavailableNotice)
@@ -204,7 +210,6 @@ export function MachineRuntimeAccountsSection({
     sectionRef.current?.focus()
     setRenamingId(null)
   }
-
   const commitRename = async (accountId: string) => {
     const trimmed = renameDraft.trim()
     exitRename()
@@ -286,7 +291,7 @@ export function MachineRuntimeAccountsSection({
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="truncate text-sm font-medium text-foreground">{account.label}</span>
-                        <AccountStatusLine account={account} isActive={isActive} autoSwitchEnabled={pool.autoSwitchEnabled} canAutoSwitch={canAutoSwitch} thresholdPercent={pool.switchThresholdPercent} />
+                        <AccountStatusLine account={account} isActive={isActive} autoSwitchEnabled={pool.autoSwitchEnabled} canAutoSwitch={canAutoSwitch} thresholdPercent={pool.switchThresholdPercent} reactiveOnly={reactiveOnly} />
                       </span>
                     </button>
                   )}
@@ -346,9 +351,9 @@ export function MachineRuntimeAccountsSection({
 
       <div className="flex min-w-0 flex-col gap-1.5">
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <label htmlFor={autoSwitchId} className="cursor-pointer text-sm font-medium text-foreground select-none">Auto-switch</label>
+          <label htmlFor={autoSwitchId} className="cursor-pointer text-sm font-medium text-foreground select-none">{reactiveOnly ? "Auto-switch on rate limit" : "Auto-switch"}</label>
           <div className="flex shrink-0 items-center gap-2">
-            {pool.autoSwitchEnabled ? (
+            {!reactiveOnly && pool.autoSwitchEnabled ? (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -375,7 +380,7 @@ export function MachineRuntimeAccountsSection({
             <Switch id={autoSwitchId} checked={pool.autoSwitchEnabled} disabled={disabled} data-testid={machineId ? tid.machineRuntimeAutoSwitch(machineId, runtimeId) : undefined} onCheckedChange={(checked) => void actions?.onSetAutoSwitch?.(checked, pool.switchThresholdPercent)} />
           </div>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">Switches to the next account with quota left on the next turn.</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{reactiveOnly ? "Switches to the next account when a rate limit is hit." : "Switches to the next account with quota left on the next turn."}</p>
       </div>
 
       <Separator />
@@ -385,7 +390,7 @@ export function MachineRuntimeAccountsSection({
           <p role="alert" data-slot="runtime-account-login-error" className="text-xs text-destructive">{failedFlowError}</p>
         ) : null}
         {activeFlow ? (
-          <InlineSignInCard key={activeFlow.flowId} flow={activeFlow} disabled={disabled} cancelDisabled={structurallyDisabled} onSubmitCode={actions?.onSubmitLoginCode} onCancel={actions?.onCancelLogin} />
+          <InlineSignInCard key={activeFlow.flowId} poolId={pool.poolId} flow={activeFlow} disabled={disabled} cancelDisabled={structurallyDisabled} onSubmitCode={actions?.onSubmitLoginCode} onCancel={actions?.onCancelLogin} />
         ) : (
           <Button type="button" variant="outline" size="sm" disabled={disabled} data-testid={machineId ? tid.machineRuntimeAddAccount(machineId, runtimeId) : undefined} className="min-h-11 w-full gap-1.5 sm:min-h-9" onClick={() => void actions?.onStartLogin?.()}>
             <Plus className="size-3.5" aria-hidden="true" />
@@ -404,7 +409,7 @@ export function MachineRuntimeAccountsSection({
 export function MachineAccountsDialog({
   open, onOpenChange, machineId, machineName, machineOnline = true,
   supportedRuntimeIds, selectedRuntimeId, onSelectRuntimeId,
-  getPool, getPoolActions, busy = false, error, unavailableNotice, onRefresh,
+  getPool, getPoolActions, busy = false, error, unavailableNotice, getPoolUnavailableNotice, onRefresh,
 }: {
   open: boolean; onOpenChange: (open: boolean) => void
   machineId: string; machineName: string; machineOnline?: boolean
@@ -413,22 +418,25 @@ export function MachineAccountsDialog({
   getPool?: (runtimeId: string) => MachineAccountPoolState | undefined
   getPoolActions?: (runtimeId: string) => MachineAccountPoolActions | undefined
   busy?: boolean; error?: string; unavailableNotice?: string
+  getPoolUnavailableNotice?: (runtimeId: string) => string | undefined
   onRefresh?: () => unknown | Promise<unknown>
 }) {
   const isMobile = useIsMobile()
   const activeRuntimeId = selectedRuntimeId && supportedRuntimeIds.includes(selectedRuntimeId) ? selectedRuntimeId : (supportedRuntimeIds[0] ?? "claude")
   const activePool = getPool?.(activeRuntimeId) ?? createFallbackPool(resolveMachineAccountPoolId(activeRuntimeId) ?? "claude")
+  const activeReactive = isReactiveOnlyAccountPool(activePool.poolId)
+  const activeNotice = getPoolUnavailableNotice?.(activeRuntimeId) ?? unavailableNotice
 
   const body = (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-start justify-between gap-2">
         {supportedRuntimeIds.length > 1 ? (
-          <Tabs value={activeRuntimeId} onValueChange={(v) => { if (typeof v === "string") onSelectRuntimeId?.(v) }}>
-            <TabsList className="w-fit max-w-full">
+          <Tabs className="min-w-0 flex-1" value={activeRuntimeId} onValueChange={(v) => { if (typeof v === "string") onSelectRuntimeId?.(v) }}>
+            <TabsList className="flex w-full flex-wrap justify-start gap-1 p-1 group-data-horizontal/tabs:h-auto overflow-visible">
               {supportedRuntimeIds.map((runtimeId) => {
                 const count = getPool?.(runtimeId)?.accounts.length ?? 1
                 return (
-                  <TabsTrigger key={runtimeId} value={runtimeId} className="gap-1.5 max-sm:min-h-9">
+                  <TabsTrigger key={runtimeId} value={runtimeId} className="h-auto gap-1.5 max-sm:min-h-9">
                     <ProviderLogo provider={runtimeId} className="size-3.5 shrink-0" />
                     <span>{accountTabLabel(runtimeId)}</span>
                     {count > 1 ? <span className="font-mono text-xs text-muted-foreground tabular-nums">{count}</span> : null}
@@ -443,13 +451,13 @@ export function MachineAccountsDialog({
             <span className="truncate">{accountTabLabel(activeRuntimeId)}</span>
           </span>
         )}
-        {onRefresh && machineOnline ? (
-          <IconButton type="button" variant="ghost" size="icon-xs" disabled={busy || Boolean(unavailableNotice)} tooltip="Refresh quotas" aria-label="Refresh quotas" className="size-9 shrink-0 text-muted-foreground hover:text-foreground sm:size-7" onClick={() => void onRefresh()}>
+        {onRefresh && machineOnline && !activeReactive ? (
+          <IconButton type="button" variant="ghost" size="icon-xs" disabled={busy || Boolean(activeNotice)} tooltip="Refresh quotas" aria-label="Refresh quotas" className="size-9 shrink-0 text-muted-foreground hover:text-foreground sm:size-7" onClick={() => void onRefresh()}>
             <RefreshCw aria-hidden="true" className={cn("size-3.5", busy && "animate-spin motion-reduce:animate-none")} />
           </IconButton>
         ) : null}
       </div>
-      <MachineRuntimeAccountsSection machineId={machineId} runtimeId={activeRuntimeId} pool={activePool} actions={getPoolActions?.(activeRuntimeId)} machineOnline={machineOnline} isMobile={isMobile} busy={busy} error={error} unavailableNotice={unavailableNotice} />
+      <MachineRuntimeAccountsSection machineId={machineId} runtimeId={activeRuntimeId} pool={activePool} actions={getPoolActions?.(activeRuntimeId)} machineOnline={machineOnline} isMobile={isMobile} busy={busy} error={error} unavailableNotice={activeNotice} />
     </div>
   )
 
@@ -479,7 +487,7 @@ export function MachineAccountsDialog({
       <DialogContent data-testid={tid.machineManageAccountsDialog(machineId)} className="flex max-h-[min(44rem,calc(var(--app-overlay-safe-height)-2rem))] flex-col overflow-hidden sm:max-w-md">
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>Manage accounts</DialogTitle>
-          <DialogDescription>{machineName} · Add extra accounts and switch automatically when quota runs low.</DialogDescription>
+          <DialogDescription>{machineName} · {activeReactive ? "Add extra accounts and switch automatically when a rate limit is hit." : "Add extra accounts and switch automatically when quota runs low."}</DialogDescription>
         </DialogHeader>
         <ScrollArea className="-mx-2 flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" contentClassName="px-2 pb-1">{body}</ScrollArea>
       </DialogContent>

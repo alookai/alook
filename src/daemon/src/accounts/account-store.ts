@@ -13,16 +13,23 @@ const execFileAsync = promisify(execFile);
 const ACCOUNT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const RESERVED_WIN_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 const MARKER_FILE = ".alook-account";
-const MAX_ACCOUNTS = 32;
+export const MAX_ACCOUNTS = 32;
 const MAX_LABEL_LEN = 64;
 
 export type AccountPool = MachineAccountPoolId;
-export const ACCOUNT_POOLS: readonly AccountPool[] = ["claude", "codex", "agy"] as const;
+export const ACCOUNT_POOLS: readonly AccountPool[] = ["claude", "codex", "agy", "devin", "opencode"] as const;
 export const DEFAULT_ACCOUNT_ID = "default";
 export const backendToAccountPool = (backend: string | undefined): AccountPool | null =>
   backend ? resolveMachineAccountPoolId(backend) : null;
-export const poolToBackends = (pool: AccountPool): readonly BuiltinBackendId[] =>
-  pool === "claude" ? ["claude"] : pool === "codex" ? ["codex-cli", "codex-app"] : ["agy"];
+export const poolToBackends = (pool: AccountPool): readonly BuiltinBackendId[] => {
+  switch (pool) {
+    case "claude": return ["claude"];
+    case "codex": return ["codex-cli", "codex-app"];
+    case "agy": return ["agy"];
+    case "devin": return ["devin"];
+    case "opencode": return ["opencode"];
+  }
+};
 
 export interface PersistedAccountEntry {
   id: string; label: string; email?: string; order: number; createdAt: string; signedOutAt?: string; cooldownUntil?: string;
@@ -72,7 +79,7 @@ export function lstatIfExists(filePath: string): ReturnType<typeof lstatSync> | 
   }
 }
 
-function resolveNearestRealpath(targetPath: string): string {
+export function resolveNearestRealpath(targetPath: string): string {
   let cur = resolve(targetPath);
   const tail: string[] = [];
   for (;;) {
@@ -134,7 +141,11 @@ export class AccountStore {
     const rb = resolveNearestRealpath(base);
     const rt = resolveNearestRealpath(target);
     if (rb !== rt && !isWithin(rb, rt)) throw new AccountStoreError("UNSAFE_PATH", "Resolved path escapes managed accounts directory");
-    for (const sub of [".claude", ".codex", ".gemini"]) {
+    for (const sub of [
+      ".claude", ".codex", ".gemini",
+      join(".local", "share", "devin"), join(".local", "share", "opencode"),
+      join("AppData", "Roaming", "devin"), join("AppData", "Roaming", "opencode"),
+    ]) {
       const nat = resolve(join(this.hostHomeDir, sub));
       const rnat = resolveNearestRealpath(nat);
       if (target === nat || isWithin(target, nat) || isWithin(nat, target) || rt === rnat || isWithin(rt, rnat) || isWithin(rnat, rt)) {
@@ -266,8 +277,15 @@ export class AccountStore {
   }
 
   readAllPools(): { revision: number; states: Record<AccountPool, PersistedPoolState> } {
-    const states = { claude: this.getState("claude"), codex: this.getState("codex"), agy: this.getState("agy") };
-    return { revision: states.claude.revision + states.codex.revision + states.agy.revision, states };
+    const states = {
+      claude: this.getState("claude"),
+      codex: this.getState("codex"),
+      agy: this.getState("agy"),
+      devin: this.getState("devin"),
+      opencode: this.getState("opencode"),
+    };
+    const revision = ACCOUNT_POOLS.reduce((sum, pool) => sum + states[pool].revision, 0);
+    return { revision, states };
   }
   getRevision(): number { return this.readAllPools().revision; }
   getPoolRevision(pool: AccountPool): number { return this.getState(pool).revision; }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
+  isReactiveOnlyAccountPool,
   MACHINE_ACCOUNTS_CAPABILITY,
+  MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
   MACHINE_ACCOUNTS_ERROR_CODES,
   MACHINE_ACCOUNTS_MAX_PER_POOL,
   MachineAccountLoginFlowSchema,
@@ -68,15 +70,23 @@ const sampleSnapshot = {
 describe("machine-accounts-contract", () => {
   it("exports capability, exact 20 error codes, and resolves backend ids to pool ids", () => {
     expect(MACHINE_ACCOUNTS_CAPABILITY).toBe("accounts-v1")
+    expect(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY).toBe("accounts-v1-reactive")
     expect(MACHINE_ACCOUNTS_MAX_PER_POOL).toBe(32)
     expect(MACHINE_ACCOUNTS_ERROR_CODES).toHaveLength(20)
     expect(MachineAccountsErrorCodeSchema.options).toEqual([...MACHINE_ACCOUNTS_ERROR_CODES])
-    expect(MachineAccountPoolIdSchema.options).toEqual(["claude", "codex", "agy"])
+    expect(MachineAccountPoolIdSchema.options).toEqual(["claude", "codex", "agy", "devin", "opencode"])
     expect(resolveMachineAccountPoolId("claude")).toBe("claude")
     expect(resolveMachineAccountPoolId("codex-cli")).toBe("codex")
     expect(resolveMachineAccountPoolId("codex-app")).toBe("codex")
     expect(resolveMachineAccountPoolId("agy")).toBe("agy")
-    for (const unsupported of ["codex", "cursor", "grok", "opencode", "pi", "", "CLAUDE", "toString"]) {
+    expect(resolveMachineAccountPoolId("devin")).toBe("devin")
+    expect(resolveMachineAccountPoolId("opencode")).toBe("opencode")
+    expect(isReactiveOnlyAccountPool("devin")).toBe(true)
+    expect(isReactiveOnlyAccountPool("opencode")).toBe(true)
+    expect(isReactiveOnlyAccountPool("claude")).toBe(false)
+    expect(isReactiveOnlyAccountPool("codex")).toBe(false)
+    expect(isReactiveOnlyAccountPool("agy")).toBe(false)
+    for (const unsupported of ["codex", "cursor", "grok", "pi", "", "CLAUDE", "toString"]) {
       expect(resolveMachineAccountPoolId(unsupported)).toBeNull()
     }
   })
@@ -161,7 +171,7 @@ describe("machine-accounts-contract", () => {
     }
   })
 
-  it("bounds pools (max 3, unique poolId) and accounts (max 32, unique id)", () => {
+  it("bounds pools (max 5, unique poolId) and accounts (max 32, unique id)", () => {
     expect(MachineAccountsSnapshotSchema.safeParse(sampleSnapshot).success).toBe(true)
     expect(
       MachineAccountPoolStateSchema.safeParse({
@@ -196,6 +206,20 @@ describe("machine-accounts-contract", () => {
           sampleSnapshot.pools[0],
           { ...sampleSnapshot.pools[0], poolId: "codex" },
           { ...sampleSnapshot.pools[0], poolId: "agy" },
+          { ...sampleSnapshot.pools[0], poolId: "devin" },
+          { ...sampleSnapshot.pools[0], poolId: "opencode" },
+        ],
+      }).success,
+    ).toBe(true)
+    expect(
+      MachineAccountsSnapshotSchema.safeParse({
+        revision: 0,
+        pools: [
+          sampleSnapshot.pools[0],
+          { ...sampleSnapshot.pools[0], poolId: "codex" },
+          { ...sampleSnapshot.pools[0], poolId: "agy" },
+          { ...sampleSnapshot.pools[0], poolId: "devin" },
+          { ...sampleSnapshot.pools[0], poolId: "opencode" },
           { ...sampleSnapshot.pools[0], poolId: "claude" },
         ],
       }).success,
@@ -214,6 +238,8 @@ describe("machine-accounts-contract", () => {
       { type: "remove", poolId: "agy", accountId: "a", expectedRevision: 3 },
       { type: "login_start", poolId: "claude", accountId: "  acct_1  ", label: "  Backup  " },
       { type: "login_start", poolId: "codex" },
+      { type: "login_start", poolId: "devin", label: "  Devin Alt  " },
+      { type: "login_start", poolId: "opencode", label: "  OpenCode Team  " },
       { type: "login_submit_code", poolId: "claude", flowId: "  flow_1  ", code: "  oauth-code-123  " },
       { type: "login_cancel", poolId: "claude", flowId: "flow_1" },
     ] as const

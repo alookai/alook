@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MACHINE_ACCOUNTS_CAPABILITY,
+  MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
   WS_EVENTS,
   type MachineAccountPoolState,
   type MachineAccountsSnapshot,
@@ -65,7 +66,7 @@ const BASE_MACHINE: MachineWithOptionalCapabilities = {
   daemonVersion: "0.1.110",
   status: "online",
   lastSeenAt: "2026-12-22T06:00:00Z",
-  capabilities: [MACHINE_ACCOUNTS_CAPABILITY],
+  capabilities: [MACHINE_ACCOUNTS_CAPABILITY, MACHINE_ACCOUNTS_REACTIVE_CAPABILITY],
   availableRuntimes: [
     { id: "claude", version: "1.0.5", status: "healthy", installMethod: "native", updateCapability: "supported" },
     { id: "codex-cli", version: "0.130.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
@@ -430,5 +431,87 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     const failedDialog = await failedView.findByTestId(tid.machineManageAccountsDialog("m1"))
     expect(failedDialog).toHaveTextContent("Sign-in timed out. Try again.")
     expect(screen.getByRole("button", { name: "Refresh quotas" })).toBeDisabled()
+    failedView.unmount()
+
+    // All 5 pools (Claude, Codex, Antigravity, Devin, OpenCode) render wrapped TabsList without clipping,
+    // reactive pools show "Ready" / "Rate limited", OpenCode awaiting_code prompts for API key,
+    // and legacy accounts-v1-only daemon shows DAEMON_UPDATE_REQUIRED on reactive tabs without wedging.
+    const allFiveMachine: MachineWithOptionalCapabilities = {
+      ...BASE_MACHINE,
+      availableRuntimes: [
+        ...BASE_MACHINE.availableRuntimes!,
+        { id: "devin", version: "0.16.0", status: "healthy", installMethod: "native", updateCapability: "manual" },
+        { id: "opencode", version: "2.0.28", status: "healthy", installMethod: "native", updateCapability: "manual" },
+      ],
+    }
+    const allFiveSnapshot: MachineAccountsSnapshot = {
+      revision: 8,
+      pools: [
+        ...MULTI_SNAPSHOT.pools,
+        { poolId: "codex", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(80) }] },
+        { poolId: "agy", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85) }] },
+        {
+          poolId: "devin",
+          activeAccountId: "devin-work",
+          autoSwitchEnabled: true,
+          switchThresholdPercent: 5,
+          accounts: [
+            { id: "default", label: "Default", isDefault: true, order: 0, status: "ready", cooldownUntil: new Date(Date.now() + 900_000).toISOString() },
+            { id: "devin-work", label: "Work", isDefault: false, order: 1, status: "ready" },
+          ],
+          loginFlow: { flowId: "flow-devin", status: "awaiting_code", verificationUrl: "https://app.devin.ai/cli-login" },
+        },
+        {
+          poolId: "opencode",
+          activeAccountId: null,
+          autoSwitchEnabled: false,
+          switchThresholdPercent: 5,
+          accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }],
+          loginFlow: { flowId: "flow-oc", status: "awaiting_code", verificationUrl: "https://opencode.ai/auth" },
+        },
+      ],
+    }
+    const reactiveView = renderWithClient(allFiveMachine, { snapshot: allFiveSnapshot })
+    fireEvent.click(reactiveView.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await reactiveView.findByTestId(tid.machineManageAccounts("m1")))
+    const reactiveDialog = await reactiveView.findByTestId(tid.machineManageAccountsDialog("m1"))
+    const tabList = screen.getByRole("tablist")
+    expect(tabList.className).toContain("flex-wrap")
+    expect(tabList.className).not.toContain("group-data-horizontal/tabs:h-8")
+    expect(tabList.className).toContain("group-data-horizontal/tabs:h-auto")
+    expect(tabList.className).toContain("overflow-visible")
+    expect(screen.getAllByRole("tab")).toHaveLength(5)
+
+    fireEvent.click(screen.getByRole("tab", { name: /Devin/ }))
+    expect(reactiveDialog).toHaveTextContent("Rate limited")
+    expect(reactiveDialog).toHaveTextContent("Ready")
+    expect(reactiveDialog).not.toHaveTextContent("Quota unavailable")
+    expect(reactiveDialog).toHaveTextContent("Auto-switch on rate limit")
+    expect(reactiveDialog).not.toHaveTextContent("Below 5%")
+    expect(screen.queryByRole("button", { name: "Refresh quotas" })).toBeNull()
+    expect(screen.getByLabelText("Paste sign-in token")).toBeInTheDocument()
+    for (const banned of BANNED_INTERNAL_WORDS) {
+      expect(reactiveDialog.textContent ?? "").not.toMatch(banned)
+    }
+
+    fireEvent.click(screen.getByRole("tab", { name: /OpenCode/ }))
+    expect(reactiveDialog).toHaveTextContent("Ready")
+    expect(reactiveDialog).toHaveTextContent("Auto-switch on rate limit")
+    expect(screen.getByLabelText("Paste OpenCode API key (or provider:key)")).toBeInTheDocument()
+    expect(reactiveDialog).toHaveTextContent("opencode.ai/auth")
+    reactiveView.unmount()
+
+    // Old accounts-v1-only daemon disables reactive-only Devin/OpenCode tabs with DAEMON_UPDATE_REQUIRED notice
+    const legacyReactiveView = renderWithClient(
+      { ...allFiveMachine, capabilities: [MACHINE_ACCOUNTS_CAPABILITY] },
+      { snapshot: SINGLE_SNAPSHOT },
+    )
+    fireEvent.click(legacyReactiveView.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await legacyReactiveView.findByTestId(tid.machineManageAccounts("m1")))
+    const legacyDialog = await legacyReactiveView.findByTestId(tid.machineManageAccountsDialog("m1"))
+    fireEvent.click(screen.getByRole("tab", { name: /Devin/ }))
+    expect(legacyDialog).toHaveTextContent("Update Alook on this machine to manage accounts.")
+    expect(legacyReactiveView.getByTestId(tid.machineRuntimeAddAccount("m1", "devin"))).toBeDisabled()
+    legacyReactiveView.unmount()
   })
 })

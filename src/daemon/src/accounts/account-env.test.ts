@@ -206,4 +206,61 @@ describe("account-env & dual launch injection", () => {
       error: expect.objectContaining({ code: "AGY_VERSION_UNSUPPORTED", retryable: false }),
     });
   });
+
+  it("isolates Devin (POSIX XDG + Windows APPDATA) and OpenCode (XDG + OPENCODE_DB + empty OPENCODE_AUTH_CONTENT)", () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const { account: devinAcct, homeDir: devinHome } = store.addOrUpdateAccount("devin", { id: "acc_devin", label: "Devin Alt" });
+    store.switchAccount("devin", devinAcct.id);
+
+    const devinPosix = resolveAccountEnvPatch(store, "devin", { hostHomeDir: root, platform: "darwin" });
+    expect(devinPosix).toEqual({
+      pool: "devin",
+      accountId: devinAcct.id,
+      env: {
+        XDG_DATA_HOME: join(devinHome, "data"),
+        XDG_STATE_HOME: join(devinHome, "state"),
+      },
+      stripKeys: ["WINDSURF_API_KEY", "DEVIN_HOME"],
+    });
+    expect(existsSync(join(devinHome, "data"))).toBe(true);
+    expect(existsSync(join(devinHome, "state"))).toBe(true);
+    expect(applyAccountEnvToBase({ windsurf_api_key: "secret", DEVIN_HOME: "/host", KEEP: "1" }, devinPosix)).toEqual({
+      KEEP: "1",
+      XDG_DATA_HOME: join(devinHome, "data"),
+      XDG_STATE_HOME: join(devinHome, "state"),
+    });
+
+    const devinWin = resolveAccountEnvPatch(store, "devin", { hostHomeDir: root, platform: "win32" });
+    expect(devinWin.env).toEqual({
+      APPDATA: join(devinHome, "data"),
+      XDG_DATA_HOME: join(devinHome, "data"),
+      XDG_STATE_HOME: join(devinHome, "state"),
+    });
+
+    const { account: ocAcct, homeDir: ocHome } = store.addOrUpdateAccount("opencode", { id: "acc_oc", label: "OpenCode Alt" });
+    store.switchAccount("opencode", ocAcct.id);
+    const ocLaunch = resolveAccountEnvPatch(store, "opencode", { hostHomeDir: root, platform: "linux" });
+    expect(ocLaunch).toEqual({
+      pool: "opencode",
+      accountId: ocAcct.id,
+      env: {
+        XDG_DATA_HOME: join(ocHome, "data"),
+        XDG_STATE_HOME: join(ocHome, "state"),
+        OPENCODE_DB: "opencode.db",
+        OPENCODE_AUTH_CONTENT: "",
+      },
+      stripKeys: ["OPENCODE_API_KEY"],
+    });
+    expect(applyAccountEnvToBase({
+      OPENCODE_API_KEY: "sk-host",
+      OPENCODE_AUTH_CONTENT: '{"openai":{"type":"api","key":"host"}}',
+      OPENCODE_DB: "/other/custom.db",
+    }, ocLaunch)).toEqual({
+      XDG_DATA_HOME: join(ocHome, "data"),
+      XDG_STATE_HOME: join(ocHome, "state"),
+      OPENCODE_DB: "opencode.db",
+      OPENCODE_AUTH_CONTENT: "",
+    });
+  });
 });

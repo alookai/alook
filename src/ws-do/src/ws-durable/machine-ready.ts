@@ -1,5 +1,12 @@
 import { publishMachinePresence } from "./machine-presence"
-import { EMAIL_CONNECTOR_CAPABILITY, IM_CONNECTOR_CAPABILITY, MACHINE_ACCOUNTS_CAPABILITY, PII_CAPABILITY, REMOTE_CLONES_CAPABILITY } from "@alook/shared"
+import {
+  EMAIL_CONNECTOR_CAPABILITY,
+  IM_CONNECTOR_CAPABILITY,
+  MACHINE_ACCOUNTS_CAPABILITY,
+  MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
+  PII_CAPABILITY,
+  REMOTE_CLONES_CAPABILITY,
+} from "@alook/shared"
 import {
   COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
   CONTROL_HEARTBEAT_CAPABILITY,
@@ -155,6 +162,7 @@ export async function handleReadyFrame(
       controlHeartbeat,
       pii: ready.capabilities.includes(PII_CAPABILITY),
       accounts: ready.capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY),
+      accountsReactive: ready.capabilities.includes(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY),
       imConnector: ready.capabilities.includes(IM_CONNECTOR_CAPABILITY),
       emailConnector: ready.capabilities.includes(EMAIL_CONNECTOR_CAPABILITY),
       modelDiscovery: ready.capabilities.includes(RUNTIME_MODEL_DISCOVERY_CAPABILITY),

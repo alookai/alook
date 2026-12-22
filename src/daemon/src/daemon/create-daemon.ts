@@ -10,6 +10,7 @@ import {
   createAccountEnvResolver,
   MachineAccountsService,
   poolToBackends,
+  type AccountPool,
 } from "../accounts/index.js";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
@@ -169,7 +170,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
     return cachedAgyVersion;
   };
-  const isPoolInstalled = (pool: "claude" | "codex" | "agy"): boolean =>
+  const isPoolInstalled = (pool: AccountPool): boolean =>
     poolToBackends(pool).some((b) => getLiveRuntime(b)?.status === "healthy");
   const activeAccountIdFor = (backendId: string): string | null => {
     const pool = backendToAccountPool(backendId);
@@ -457,6 +458,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onRuntimeSessionEstablished: (runtimeId) => {
       router?.markRuntimeHealthy(runtimeId);
+    },
+    onRuntimeError: (info) => {
+      if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
     },
     ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     ...(opts.cloneSoftDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.cloneSoftDeleteTtlMs } : {}),

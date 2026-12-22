@@ -4,7 +4,9 @@ import { useCallback, useMemo, useRef } from "react"
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   isPresenceOnline,
+  isReactiveOnlyAccountPool,
   MACHINE_ACCOUNTS_CAPABILITY,
+  MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
   resolveMachineAccountPoolId,
   type MachineAccountPoolState,
   type MachineAccountsOperation,
@@ -24,6 +26,10 @@ import { useMachineCommandRpc } from "./use-machine-command-rpc"
 
 export function hasMachineAccountsCapability(capabilities: readonly string[] | undefined): boolean {
   return capabilities === undefined || capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY)
+}
+
+export function hasReactiveAccountsCapability(capabilities: readonly string[] | undefined): boolean {
+  return capabilities === undefined || capabilities.includes(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY)
 }
 
 function extractApiErrorCode(error: unknown): string | undefined {
@@ -48,6 +54,7 @@ export function useMachineAccounts(
   const wsConnected = useCommunityWsStore((state) => state.connectionStatus === "connected")
   const isOnline = isPresenceOnline(machine.status)
   const capabilitySupported = hasMachineAccountsCapability(machine.capabilities)
+  const reactiveCapabilitySupported = hasReactiveAccountsCapability(machine.capabilities)
   const canQuery = enabled && !preview && isOnline && wsConnected && capabilitySupported
   const key = useMemo(() => communityKeys.machineAccounts(machine.id), [machine.id])
   const { data } = useQuery<MachineAccountsCacheEntry>({ queryKey: key, queryFn: skipToken, gcTime: 5 * 60_000 })
@@ -66,6 +73,7 @@ export function useMachineAccounts(
       client.setQueryData<MachineAccountsCacheEntry>(key, (prev) => ({
         snapshot: prev?.snapshot,
         lastEvent: prev?.lastEvent,
+        ...(prev?.reactiveUpdateRequired ? { reactiveUpdateRequired: true } : {}),
         pendingRequestId: requestId,
         pendingOperation: operation.type,
       }))
@@ -82,23 +90,37 @@ export function useMachineAccounts(
       const silent = silentRequestsRef.current.delete(requestId)
       if (!silent && current?.error && !current.pendingRequestId) toast.error(current.error)
     },
-    onFail: (requestId, _op, reason, error) => {
+    onFail: (requestId, op, reason, error) => {
       const silent = silentRequestsRef.current.delete(requestId)
       const code = reason === "request" ? extractApiErrorCode(error) : undefined
+      const isReactiveUpgradeOnly =
+        code === "DAEMON_UPDATE_REQUIRED" && "poolId" in op && isReactiveOnlyAccountPool(op.poolId)
       const fallback = reason === "timeout" ? "Request timed out. Check this machine is online and try again." : undefined
       const message = formatMachineAccountsError(code, fallback)
       let matched = false
       client.setQueryData<MachineAccountsCacheEntry>(key, (prev) => {
         if (prev?.pendingRequestId !== requestId) return prev
         matched = true
-        return { snapshot: prev.snapshot, lastEvent: prev.lastEvent, error: message, errorCode: code }
+        return {
+          snapshot: prev.snapshot,
+          lastEvent: prev.lastEvent,
+          error: message,
+          errorCode: isReactiveUpgradeOnly ? undefined : code,
+          ...(isReactiveUpgradeOnly || prev.reactiveUpdateRequired ? { reactiveUpdateRequired: true } : {}),
+        }
       })
       if (!silent && matched) toast.error(message)
     },
     onAbort: (requestId) => {
       silentRequestsRef.current.delete(requestId)
       client.setQueryData<MachineAccountsCacheEntry>(key, (prev) =>
-        prev?.pendingRequestId === requestId ? { snapshot: prev.snapshot, lastEvent: prev.lastEvent } : prev,
+        prev?.pendingRequestId === requestId
+          ? {
+              snapshot: prev.snapshot,
+              lastEvent: prev.lastEvent,
+              ...(prev.reactiveUpdateRequired ? { reactiveUpdateRequired: true } : {}),
+            }
+          : prev,
       )
     },
   })
@@ -113,12 +135,22 @@ export function useMachineAccounts(
         if (!opts.silentError) toast.error(message)
         return false
       }
+      if ("poolId" in operation && isReactiveOnlyAccountPool(operation.poolId)) {
+        const entry = client.getQueryData<MachineAccountsCacheEntry>(key)
+        const snap = entry?.snapshot
+        const missingFromSnapshot = Boolean(snap && snap.pools.length > 0 && !snap.pools.some((p) => p.poolId === operation.poolId))
+        if (!reactiveCapabilitySupported || entry?.reactiveUpdateRequired || missingFromSnapshot) {
+          const message = formatMachineAccountsError("DAEMON_UPDATE_REQUIRED")
+          if (!opts.silentError) toast.error(message)
+          return false
+        }
+      }
       silentNextRef.current = Boolean(opts.silentError)
       const ok = await runRpc(operation)
       silentNextRef.current = false
       return ok
     },
-    [capabilitySupported, client, enabled, isOnline, key, preview, runRpc, wsConnected],
+    [capabilitySupported, client, enabled, isOnline, key, preview, reactiveCapabilitySupported, runRpc, wsConnected],
   )
 
   const refresh = useCallback(
@@ -186,12 +218,27 @@ export function useMachineAccounts(
         ? "Connection lost. Reconnect to manage accounts."
         : undefined
 
+  const getPoolUnavailableNotice = useCallback(
+    (runtimeId: string): string | undefined => {
+      if (unavailableNotice) return unavailableNotice
+      const poolId = resolveMachineAccountPoolId(runtimeId)
+      if (!poolId || !isReactiveOnlyAccountPool(poolId)) return undefined
+      const snap = data?.snapshot
+      const missingFromSnapshot = Boolean(snap && snap.pools.length > 0 && !snap.pools.some((p) => p.poolId === poolId))
+      return !reactiveCapabilitySupported || data?.reactiveUpdateRequired || missingFromSnapshot
+        ? formatMachineAccountsError("DAEMON_UPDATE_REQUIRED")
+        : undefined
+    },
+    [data?.reactiveUpdateRequired, data?.snapshot, reactiveCapabilitySupported, unavailableNotice],
+  )
+
   return {
     snapshot: data?.snapshot,
     busy: Boolean(data?.pendingRequestId),
     error: data?.error,
     errorCode: data?.errorCode,
     unavailableNotice,
+    getPoolUnavailableNotice,
     getPool,
     getPoolActions,
     refresh,

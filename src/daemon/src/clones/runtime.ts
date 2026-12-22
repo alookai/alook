@@ -133,6 +133,7 @@ export interface LocalCloneRuntimeOptions {
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
+  onRuntimeError?: CloneEventHost["onRuntimeError"];
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
   sendRetryBaseMs?: number;
   maxConsecutiveSendFailures?: number;
@@ -228,6 +229,7 @@ export class LocalCloneRuntime {
       onCloneProviderQuota: opts.onCloneProviderQuota,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
       onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
+      onRuntimeError: opts.onRuntimeError,
       onError: opts.onError,
     };
     this.lifecycleHost = {

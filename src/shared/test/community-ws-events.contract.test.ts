@@ -335,13 +335,15 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 
 // Contract rule: any breaking wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
-// Purely additive standalone events (e.g. community:machine.update_status, community:machine_accounts)
-// are harmlessly dropped by older v25/v26 browsers, and purely additive optional fields inside non-strict
-// z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived}) are cleanly stripped by N-1 v26
-// browsers without forcing a fleet-wide HTTP 426 hard reload or IndexedDB wipe.
+// Purely additive standalone events (e.g. community:machine.update_status, community:machine_accounts
+// including additive reactive-only pool enum members devin/opencode gated behind accounts-v1-reactive)
+// require WS-DO to deploy before daemon so 5-pool validation and capability gating are live first;
+// pre-reload v25/v26 browser tabs harmlessly drop 5-pool events until reload, and purely additive
+// optional fields inside non-strict z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived})
+// are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "fc646462770cff2f4ec95cbf42b83fa904438010f66b254b0b67e8e2199b8b0a",
+  fingerprint: "41388a90de7e8e7d5e29471059f85a0b4660b3e5f2bd6578194f4ef55d8b310d",
 } as const
 
 function assertCommunityWsContractLock(

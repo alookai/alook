@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderQuotaObservation } from "@alook/agent-driver";
 import {
   MACHINE_ACCOUNTS_CAPABILITY,
+  MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
   MachineAccountsResultFrameSchema,
   type MachineAccountsResultFrame,
 } from "@alook/shared";
@@ -307,6 +308,7 @@ describe("MachineAccountsService & WS contract", () => {
 
     const withoutAccounts = new AgentRouter({ manager: mgr, channel: baseChannel as never, runtimeReport: [], logger: stubLogger() });
     expect(withoutAccounts.buildReady().capabilities).not.toContain(MACHINE_ACCOUNTS_CAPABILITY);
+    expect(withoutAccounts.buildReady().capabilities).not.toContain(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY);
 
     const withAccounts = new AgentRouter({
       manager: mgr,
@@ -315,6 +317,7 @@ describe("MachineAccountsService & WS contract", () => {
       logger: stubLogger(),
     });
     expect(withAccounts.buildReady().capabilities).toContain(MACHINE_ACCOUNTS_CAPABILITY);
+    expect(withAccounts.buildReady().capabilities).toContain(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY);
   });
 
   it("pushes initial unsolicited accounts_result on WS connect only when a pool has >= 2 accounts and handles accounts:manage over WS", async () => {
@@ -348,9 +351,10 @@ describe("MachineAccountsService & WS contract", () => {
       const pushed = MachineAccountsResultFrameSchema.parse(await initialPush);
       expect(pushed.snapshot.pools.find((p) => p.poolId === "claude")?.accounts).toHaveLength(2);
 
-      // Verify ready frame advertises accounts-v1
+      // Verify ready frame advertises accounts-v1 and accounts-v1-reactive
       const readyFrames = ws.sent.map((s) => JSON.parse(s) as { type?: string; capabilities?: string[] }).filter((f) => f.type === "ready");
       expect(readyFrames.at(-1)?.capabilities).toContain(MACHINE_ACCOUNTS_CAPABILITY);
+      expect(readyFrames.at(-1)?.capabilities).toContain(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY);
 
       // Send accounts:manage over WS and receive matching accounts_result
       const replyPromise = ws.waitForFrame((f) => f.type === "accounts_result" && f.requestId === "ws_req_1");

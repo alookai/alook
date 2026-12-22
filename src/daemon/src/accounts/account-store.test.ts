@@ -23,8 +23,12 @@ describe("AccountStore", () => {
     expect(backendToAccountPool("codex-app")).toBe("codex");
     expect(backendToAccountPool("claude")).toBe("claude");
     expect(backendToAccountPool("agy")).toBe("agy");
-    expect(backendToAccountPool("opencode")).toBeNull();
+    expect(backendToAccountPool("devin")).toBe("devin");
+    expect(backendToAccountPool("opencode")).toBe("opencode");
+    expect(backendToAccountPool("cursor")).toBeNull();
     expect(poolToBackends("codex")).toEqual(["codex-cli", "codex-app"]);
+    expect(poolToBackends("devin")).toEqual(["devin"]);
+    expect(poolToBackends("opencode")).toEqual(["opencode"]);
   });
 
   it("persists state with 0700/0600 permissions (including root & pool dirs), ownership markers, and synthesized Default row", () => {
@@ -185,5 +189,25 @@ describe("AccountStore", () => {
     expect(existsSync(homeDir)).toBe(false);
     expect(deleteClaudeKeychainItem).toHaveBeenCalledTimes(1);
     expect(deleteClaudeKeychainItem).toHaveBeenCalledWith(claudeKeychainServiceName(homeDir));
+
+    // Devin and OpenCode pools persist, switch, sum into global revision, and reject native directory overlap
+    const devinAdded = store.addOrUpdateAccount("devin", { id: "acc_devin", label: "Devin Pro" });
+    const ocAdded = store.addOrUpdateAccount("opencode", { id: "acc_oc", label: "OpenCode Team" });
+    store.switchAccount("devin", devinAdded.account.id);
+    store.switchAccount("opencode", ocAdded.account.id);
+    expect(store.getActiveAccount("devin").accountId).toBe("acc_devin");
+    expect(store.getActiveAccount("opencode").accountId).toBe("acc_oc");
+    expect(store.readAllPools().revision).toBe(
+      store.getPoolRevision("claude")
+      + store.getPoolRevision("codex")
+      + store.getPoolRevision("agy")
+      + store.getPoolRevision("devin")
+      + store.getPoolRevision("opencode"),
+    );
+
+    const nativeOverlap = new AccountStore({ accountsDir: join(root, ".local", "share", "devin"), hostHomeDir: root });
+    expect(() => nativeOverlap.addOrUpdateAccount("devin", { id: "acc_bad", label: "Bad" })).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
+    const winOverlap = new AccountStore({ accountsDir: join(root, "AppData", "Roaming", "opencode"), hostHomeDir: root });
+    expect(() => winOverlap.addOrUpdateAccount("opencode", { id: "acc_bad2", label: "Bad2" })).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
   });
 });

@@ -63,6 +63,7 @@ export interface CloneEventHost {
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
+  onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
 }
 
@@ -248,6 +249,15 @@ export function handleCloneSessionEvent(
     }
     case "turn_failed": {
       if (!entry.busy) return;
+      if (entry.backendId) {
+        host.onRuntimeError?.({
+          agentId: entry.agentId,
+          backendId: entry.backendId,
+          code: typeof event.code === "string" ? event.code : "turn_failed",
+          message: event.reason,
+          accountId: entry.accountId,
+        });
+      }
       if (!entry.sessionEstablished && entry.backendId && typeof event.code === "string") {
         host.onRuntimeSpawnFailed?.(entry.backendId, event.code);
       }

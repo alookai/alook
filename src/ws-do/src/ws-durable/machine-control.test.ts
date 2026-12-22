@@ -67,6 +67,20 @@ describe("WebSocketDurableObject", () => {
       body: JSON.stringify({ ...command, extra: true }),
     }))
     expect(bad.status).toBe(400)
+
+    // Reactive-only pools (devin/opencode) require accountsReactive capability; accounts-v1-only sockets return unsupported
+    const devinCmd = {
+      type: "accounts:manage",
+      requestId: "req_devin",
+      operation: { type: "login_start", poolId: "devin" },
+    }
+    const oldRes = await durable.fetch(new Request("http://internal/accounts", { method: "POST", body: JSON.stringify(devinCmd) }))
+    expect(await oldRes.json()).toEqual({ sent: 0, unsupported: 3 })
+
+    supported2.serializeAttachment({ type: "community-machine", authenticated: true, machineId: "machine", userId: "owner", accounts: true, accountsReactive: true })
+    const newRes = await durable.fetch(new Request("http://internal/accounts", { method: "POST", body: JSON.stringify(devinCmd) }))
+    expect(await newRes.json()).toEqual({ sent: 1, unsupported: 2 })
+    expect(JSON.parse(supported2.send.mock.calls[0]![0] as string)).toEqual(devinCmd)
   })
 
   it("forwards the fixed Refresh command only to authenticated Refresh-capable daemon sockets", async () => {

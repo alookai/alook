@@ -8,7 +8,7 @@ const RESET_FMT = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 })
 
-export function resetLabel(limit: QuotaLimit, nowMs = Date.now()): string {
+export function resetLabel(limit: Pick<QuotaLimit, "resetsAt">, nowMs = Date.now()): string {
   if (!limit.resetsAt) return "Reset unavailable"
   const parsed = new Date(limit.resetsAt)
   const resetMs = parsed.getTime()

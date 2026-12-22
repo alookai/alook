@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MACHINE_ACCOUNTS_CAPABILITY,
+  MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
   WS_EVENTS,
   type CommunityMachineAccounts,
   type MachineAccountsSnapshot,
@@ -14,13 +15,14 @@ import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { shouldDehydrateCommunityQuery } from "@/lib/query-persister"
 import {
+  formatCooldownReset,
   formatLoginFlowError,
   formatMachineAccountsError,
   handleMachineAccounts,
   type MachineAccountsCacheEntry,
 } from "@/lib/community/ws/machine-accounts-events"
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
-import { hasMachineAccountsCapability, useMachineAccounts } from "./use-machine-accounts"
+import { hasMachineAccountsCapability, hasReactiveAccountsCapability, useMachineAccounts } from "./use-machine-accounts"
 import type { MachineWithOptionalCapabilities } from "@/lib/community/bots/runtime-updates"
 
 const mocks = vi.hoisted(() => ({
@@ -48,7 +50,7 @@ const MACHINE: MachineWithOptionalCapabilities = {
   daemonVersion: "0.1.110",
   status: "online",
   lastSeenAt: "2026-12-22T06:00:00Z",
-  capabilities: [MACHINE_ACCOUNTS_CAPABILITY],
+  capabilities: [MACHINE_ACCOUNTS_CAPABILITY, MACHINE_ACCOUNTS_REACTIVE_CAPABILITY],
   availableRuntimes: [
     { id: "claude", version: "1.0.5", status: "healthy" },
     { id: "codex-cli", version: "0.130.0", status: "healthy" },
@@ -117,9 +119,18 @@ describe("useMachineAccounts & handleMachineAccounts", () => {
     expect(hasMachineAccountsCapability(undefined)).toBe(true)
     expect(hasMachineAccountsCapability([MACHINE_ACCOUNTS_CAPABILITY])).toBe(true)
     expect(hasMachineAccountsCapability([])).toBe(false)
+    expect(hasReactiveAccountsCapability(undefined)).toBe(true)
+    expect(hasReactiveAccountsCapability([MACHINE_ACCOUNTS_CAPABILITY])).toBe(false)
+    expect(hasReactiveAccountsCapability([MACHINE_ACCOUNTS_CAPABILITY, MACHINE_ACCOUNTS_REACTIVE_CAPABILITY])).toBe(true)
     expect(result.current.getPool("codex-cli")).toEqual(result.current.getPool("codex-app"))
-    expect(result.current.getPool("opencode")).toBeUndefined()
-    expect(result.current.getPoolActions("opencode")).toBeUndefined()
+    expect(result.current.getPoolActions("devin")).toBeDefined()
+    expect(result.current.getPoolActions("opencode")).toBeDefined()
+    expect(result.current.getPool("cursor")).toBeUndefined()
+    expect(result.current.getPoolActions("cursor")).toBeUndefined()
+    // Snapshot with only claude+codex (missing devin) flags DAEMON_UPDATE_REQUIRED on devin without firing HTTP
+    expect(result.current.getPoolUnavailableNotice("devin")).toBe("Update Alook on this machine to manage accounts.")
+    expect(await result.current.getPoolActions("devin")!.onStartLogin!()).toBe(false)
+    expect(apiFetch).not.toHaveBeenCalled()
   })
 
   it("handles WS pushes: preserves pendingRequestId on unsolicited push, ignores stale revisions & late unrelated errors, and allows rewind only on list", () => {
@@ -408,6 +419,9 @@ describe("useMachineAccounts & handleMachineAccounts", () => {
     expect(formatLoginFlowError("LOGIN_CODE_INVALID")).toBe(formatMachineAccountsError("LOGIN_CODE_INVALID"))
     expect(formatLoginFlowError("ENOENT /Users/secret/.alook/accounts/claude")).toBe("Sign-in didn't finish. Try again.")
     expect(formatLoginFlowError(undefined)).toBeNull()
+    expect(formatCooldownReset(undefined)).toBeNull()
+    expect(formatCooldownReset("not-a-date")).toBeNull()
+    expect(formatCooldownReset(new Date(Date.now() + 15 * 60_000).toISOString())).toMatch(/^resets in \d+m$/)
 
     // Unmount during pending request cleans up without unhandled rejections.
     apiFetch.mockImplementationOnce(() => new Promise(() => {}))
@@ -463,5 +477,32 @@ describe("useMachineAccounts & handleMachineAccounts", () => {
       client.removeQueries({ queryKey: key, exact: true })
       expect(await removedOp).toBe(false)
     })
+  })
+
+  it("scopes reactive-only 409 DAEMON_UPDATE_REQUIRED to reactive pools without disabling claude/codex/agy", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const noCapsMachine: MachineWithOptionalCapabilities = { ...MACHINE, capabilities: undefined }
+    const upgradeErr = Object.assign(new ApiError("Update Alook", 409), { code: "DAEMON_UPDATE_REQUIRED" })
+    apiFetch.mockRejectedValueOnce(upgradeErr)
+
+    const { result } = renderHook(() => useMachineAccounts(noCapsMachine), { wrapper: makeWrapper(client) })
+    await act(async () => {
+      expect(await result.current.getPoolActions("devin")!.onStartLogin!()).toBe(false)
+    })
+
+    await waitFor(() =>
+      expect(result.current.getPoolUnavailableNotice("devin")).toBe("Update Alook on this machine to manage accounts."),
+    )
+    expect(result.current.unavailableNotice).toBeUndefined()
+    expect(result.current.getPoolUnavailableNotice("claude")).toBeUndefined()
+    expect(result.current.getPoolUnavailableNotice("opencode")).toBe("Update Alook on this machine to manage accounts.")
+    expect(mocks.toastError).toHaveBeenCalledWith("Update Alook on this machine to manage accounts.")
+
+    // Subsequent reactive dispatch short-circuits locally without another HTTP round-trip
+    apiFetch.mockReset()
+    await act(async () => {
+      expect(await result.current.getPoolActions("opencode")!.onStartLogin!()).toBe(false)
+    })
+    expect(apiFetch).not.toHaveBeenCalled()
   })
 })

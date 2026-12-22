@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
-import { readBuiltinProviderQuota, readCodexQuota, type QuotaReadOptions } from "@alook/agent-driver/host";
+import { classifyDevinRateLimitError, readBuiltinProviderQuota, readCodexQuota, type QuotaReadOptions } from "@alook/agent-driver/host";
+import { isReactiveOnlyAccountPool } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { applyAccountEnvToBase, assertAgyIsolationSupported, buildPoolIsolationEnv } from "./account-env.js";
 import {
@@ -11,7 +12,8 @@ import {
 const HYSTERESIS_MARGIN = 5;
 const WARNING_MARGIN = 10;
 const MAX_PROBE_CONCURRENCY = 3;
-const RATE_LIMIT_RE = /(?:rate[ _-]?limit|usage[ _-]?limit|quota[ _-]?exceeded|too[ _-]?many[ _-]?requests|hit your (?:usage |rate )?limit|\b429\b)/i;
+const MAX_RATE_LIMIT_COOLDOWN_MS = 14 * 24 * 60 * 60_000;
+const RATE_LIMIT_RE = /(?:rate[ _-]?limit|usage[ _-]?limit|quota[ _-]?(?:exceeded|exhausted)|usage[ _-]?quota.{0,24}exhausted|too[ _-]?many[ _-]?requests|hit your (?:usage |rate )?limit|\b429\b)/i;
 
 export function deriveAccountSourceEpoch(accountId: string | null, baseEpoch: string): string {
   if (!accountId || accountId === DEFAULT_ACCOUNT_ID) return baseEpoch;
@@ -84,7 +86,7 @@ export class AccountAutoSwitchCoordinator {
     | { kind: "blocked" }
     | { kind: "active"; accountId: string | null; readOptions?: QuotaReadOptions } {
     const pool = backendToAccountPool(backend);
-    if (!pool) return { kind: "unmanaged" };
+    if (!pool || isReactiveOnlyAccountPool(pool)) return { kind: "unmanaged" };
     const activeId = this.opts.store.getActiveAccount(pool).accountId;
     if (!activeId) return { kind: "active", accountId: null };
     try { return { kind: "active", accountId: activeId, readOptions: this.buildQuotaReadOptions(pool, activeId) }; }
@@ -118,13 +120,14 @@ export class AccountAutoSwitchCoordinator {
   }
 
   async probeAccount(pool: AccountPool, rawId: string | null, opts?: { force?: boolean }): Promise<CachedAccountQuota> {
+    const empty = (): CachedAccountQuota => ({ observation: null, minRemainingPercent: null, earliestResetAt: null, fetchedAt: this.now() });
+    if (isReactiveOnlyAccountPool(pool)) return empty();
     const accountId = rawId === DEFAULT_ACCOUNT_ID ? null : rawId;
     const key = cacheKey(pool, accountId);
     const cached = this.quotaCache.get(key);
     if (!opts?.force && cached && this.opts.store.getState(pool).activeAccountId !== accountId && this.now() - cached.fetchedAt < this.inactiveTtlMs) return cached;
     const existing = this.inFlightProbes.get(key);
     if (existing) return existing;
-    const empty = (): CachedAccountQuota => ({ observation: null, minRemainingPercent: null, earliestResetAt: null, fetchedAt: this.now() });
     let readOptions: QuotaReadOptions;
     try { readOptions = this.buildQuotaReadOptions(pool, accountId); }
     catch {
@@ -146,6 +149,7 @@ export class AccountAutoSwitchCoordinator {
 
   async refreshPoolQuotas(pool: AccountPool, opts?: { force?: boolean; includeActive?: boolean }): Promise<Map<string, CachedAccountQuota>> {
     const results = new Map<string, CachedAccountQuota>();
+    if (isReactiveOnlyAccountPool(pool)) return results;
     if (this.opts.isPoolInstalled && !this.opts.isPoolInstalled(pool)) return results;
     const targets = this.opts.store.list(pool).accounts.filter((row) => opts?.includeActive !== false || !row.active);
     let next = 0;
@@ -169,6 +173,7 @@ export class AccountAutoSwitchCoordinator {
     if (opts?.pinManual === false) this.manualPinnedAccountByPool.delete(pool);
     else this.manualPinnedAccountByPool.set(pool, nextAccountId);
     await this.opts.onAccountSwitched?.({ pool, previousAccountId, nextAccountId, reason: "manual", cachedObservation: this.getCachedQuota(pool, nextAccountId)?.observation ?? null });
+    if (isReactiveOnlyAccountPool(pool)) return;
     void this.probeAccount(pool, nextAccountId, { force: true }).then((entry) => {
       if (this.opts.store.getActiveAccount(pool).accountId === nextAccountId) {
         this.opts.onQuotaRefreshed?.(pool, nextAccountId, entry.observation);
@@ -193,15 +198,19 @@ export class AccountAutoSwitchCoordinator {
   }
 
   async handleRuntimeError(info: { backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }): Promise<boolean> {
-    if (!RATE_LIMIT_RE.test(info.code) && !RATE_LIMIT_RE.test(info.message)) return false;
     const pool = backendToAccountPool(info.backendId);
     if (!pool) return false;
+    const devinLimit = pool === "devin" ? classifyDevinRateLimitError(info.message, this.now()) : null;
+    if (!devinLimit && !RATE_LIMIT_RE.test(info.code) && !RATE_LIMIT_RE.test(info.message)) return false;
     const state = this.opts.store.getState(pool);
     if (!state.autoSwitchEnabled || (info.accountId !== undefined && info.accountId !== state.activeAccountId)) return false;
     this.manualPinnedAccountByPool.delete(pool);
-    const resetAt = this.getCachedQuota(pool, state.activeAccountId)?.earliestResetAt;
+    const nowMs = this.now();
+    const resetAt = devinLimit?.resetsAt ?? this.getCachedQuota(pool, state.activeAccountId)?.earliestResetAt;
     const resetMs = resetAt ? Date.parse(resetAt) : Number.NaN;
-    const until = Number.isFinite(resetMs) && resetMs > this.now() ? resetMs : this.now() + this.defaultCooldownMs;
+    const until = Number.isFinite(resetMs) && resetMs > nowMs
+      ? Math.min(resetMs, nowMs + MAX_RATE_LIMIT_COOLDOWN_MS)
+      : nowMs + this.defaultCooldownMs;
     this.opts.store.markAccountStatus(pool, state.activeAccountId, { cooldownUntil: new Date(until).toISOString() });
     return this.runSerializedSwitch(pool, "auto_rate_limit");
   }
