@@ -2,6 +2,7 @@
 
 import { runInDurableObject } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { describe, expect, it } from "vitest"
 import { resolveRateLimitShardName } from "../src/rate-limit-sharding"
 
@@ -25,6 +26,35 @@ describe("ws-do workerd runtime", () => {
     const response = await worker.fetch(new Request("https://worker.test/health"))
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ status: "ok" })
+
+    const ready = await worker.fetch(new Request("https://worker.test/internal/ready"))
+    expect(ready.status).toBe(200)
+    expect(ready.headers.get("Cache-Control")).toBe("no-store")
+    const readyBody = (await ready.json()) as {
+      ok: boolean
+      service: string
+      schemaVersion: number
+      versionId: string | null
+      versionTimestamp: string | null
+    }
+    expect(readyBody).toEqual({
+      ok: true,
+      service: "alook-ws-do",
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      versionId: expect.any(String),
+      versionTimestamp: expect.any(String),
+    })
+    expect(readyBody.versionId?.length).toBeGreaterThan(0)
+
+    const readyHead = await worker.fetch(new Request("https://worker.test/internal/ready", { method: "HEAD" }))
+    expect(readyHead.status).toBe(200)
+    expect(readyHead.headers.get("Cache-Control")).toBe("no-store")
+    expect(await readyHead.text()).toBe("")
+
+    const readyCrossOrigin = await worker.fetch(new Request("https://worker.test/internal/ready", {
+      headers: { Origin: "https://evil.example" },
+    }))
+    expect(readyCrossOrigin.status).toBe(403)
   })
 
   it("uses a real Durable Object for strongly consistent rate limits", async () => {

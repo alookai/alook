@@ -1,6 +1,7 @@
 import path from "node:path"
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin"
 import { defineProject } from "vitest/config"
+import { BUSINESS_SCHEMA_VERSION } from "../shared/src/business-schema-version.ts"
 
 const migrations = await readD1Migrations(path.resolve(import.meta.dirname, "../web/migrations"))
 
@@ -24,6 +25,25 @@ export default {
       }));
       server.close(1000, "done");
       return new Response(null, { status: 101, webSocket: client });
+    }
+    if (url.pathname === "/internal/ready" && (request.method === "GET" || request.method === "HEAD")) {
+      const headers = {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/json; charset=utf-8",
+      };
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers });
+      }
+      return Response.json(
+        {
+          ok: true,
+          service: "alook-ws-do",
+          schemaVersion: ${BUSINESS_SCHEMA_VERSION},
+          versionId: "ws-do-runtime-v1",
+          versionTimestamp: null,
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
     }
     if (url.pathname === "/presence/users") {
       return Response.json({ online: [], offline: [] });

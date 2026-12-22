@@ -4,4 +4,5 @@ interface Env {
   RATE_LIMIT_DO: DurableObjectNamespace
   OWNER_SCHEDULE_DO: DurableObjectNamespace
   ALOOK_INTERNAL_TOKEN?: string
+  CF_VERSION_METADATA?: WorkerVersionMetadata
 }

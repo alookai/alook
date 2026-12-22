@@ -2614,13 +2614,116 @@ describe("alook-api Wrangler route contract", () => {
     expect(apiModule!.packageJson.scripts.dev).toContain("--var NODE_ENV:development")
   })
 
-  it("runs remote D1 migrations exclusively in deploy:api before deploying alook-api", () => {
+  it("runs remote D1 migrations exclusively in deploy:api and deploy:api:staging before deploying alook-api", () => {
+    expect(rootPackageJson.scripts["db:migrate:remote"]).toBe(
+      "pnpm --filter @alook/api exec wrangler d1 migrations apply alook-app --remote",
+    )
+    expect(rootPackageJson.scripts["db:migrate:remote:staging"]).toBe(
+      "pnpm --filter @alook/api exec wrangler d1 migrations apply alook-app-staging --remote --env staging",
+    )
     expect(rootPackageJson.scripts["deploy:api"]).toMatch(/^pnpm db:migrate:remote && /)
-    const otherDeployScripts = Object.entries(rootPackageJson.scripts)
-      .filter(([name]) => name.startsWith("deploy:") && name !== "deploy:api")
-    expect(otherDeployScripts.length).toBeGreaterThan(0)
-    for (const [name, script] of otherDeployScripts) {
-      expect(script, name).not.toContain("db:migrate:remote")
+    expect(rootPackageJson.scripts["deploy:api:staging"]).toMatch(/^pnpm db:migrate:remote:staging && /)
+    expect(rootPackageJson.scripts["deploy:api:staging"]).toContain("--env staging")
+
+    const webPackageJson = JSON.parse(readFileSync(resolve(repositoryRoot, "src/web/package.json"), "utf8")) as {
+      scripts: Record<string, string>
+    }
+    const otherRootDeployScripts = Object.entries(rootPackageJson.scripts)
+      .filter(([name]) => name.startsWith("deploy:") && name !== "deploy:api" && name !== "deploy:api:staging")
+    expect(otherRootDeployScripts.length).toBeGreaterThan(0)
+    for (const [name, script] of otherRootDeployScripts) {
+      expect(script, `root ${name}`).not.toContain("db:migrate:remote")
+      expect(script, `root ${name}`).not.toContain("d1 migrations apply")
+    }
+    for (const [name, script] of Object.entries(webPackageJson.scripts).filter(([k]) => k.startsWith("deploy"))) {
+      expect(script, `src/web ${name}`).not.toContain("db:migrate:remote")
+      expect(script, `src/web ${name}`).not.toContain("d1 migrations apply")
+    }
+  })
+
+  it("gates every web and blog deploy script behind wait-for-backend-ready.mjs after any build and before wrangler deploy while keeping auth and page-host independent", () => {
+    const webPackageJson = JSON.parse(readFileSync(resolve(repositoryRoot, "src/web/package.json"), "utf8")) as {
+      scripts: Record<string, string>
+    }
+    const pageHostPackageJson = JSON.parse(readFileSync(resolve(repositoryRoot, "src/page-host/package.json"), "utf8")) as {
+      scripts: Record<string, string>
+    }
+
+    const assertGatedOrder = (
+      label: string,
+      script: string | undefined,
+      expectedGate: string,
+      expectedDeploy: string,
+      expectedBuild?: string,
+    ) => {
+      expect(script, label).toBeDefined()
+      const gateIdx = script!.indexOf(expectedGate)
+      const deployIdx = script!.indexOf(expectedDeploy)
+      expect(gateIdx, `${label} must invoke ${expectedGate}`).toBeGreaterThanOrEqual(0)
+      expect(deployIdx, `${label} must invoke ${expectedDeploy}`).toBeGreaterThan(gateIdx)
+      if (expectedBuild) {
+        const buildIdx = script!.indexOf(expectedBuild)
+        expect(buildIdx, `${label} must run ${expectedBuild} first`).toBeGreaterThanOrEqual(0)
+        expect(buildIdx, `${label} build must precede readiness gate`).toBeLessThan(gateIdx)
+      }
+    }
+
+    const rootGatedScripts: Array<[string, string, string, string?]> = [
+      ["deploy:web", "node scripts/deploy/wait-for-backend-ready.mjs", "pnpm --filter @alook/web exec wrangler deploy", "pnpm --filter @alook/web build"],
+      ["deploy:web:only", "node scripts/deploy/wait-for-backend-ready.mjs", "pnpm --filter @alook/web exec wrangler deploy"],
+      ["deploy:web:staging", "node scripts/deploy/wait-for-backend-ready.mjs --env staging", "pnpm --filter @alook/web exec wrangler deploy --env staging", "pnpm --filter @alook/web build"],
+      ["deploy:web:staging:only", "node scripts/deploy/wait-for-backend-ready.mjs --env staging", "pnpm --filter @alook/web exec wrangler deploy --env staging"],
+      ["deploy:blog", "node scripts/deploy/wait-for-backend-ready.mjs", "pnpm --filter @alook/web exec wrangler deploy --config blog/wrangler.toml --keep-vars --strict", "pnpm --filter @alook/web build:blog"],
+      ["deploy:blog:only", "node scripts/deploy/wait-for-backend-ready.mjs", "pnpm --filter @alook/web exec wrangler deploy --config blog/wrangler.toml --keep-vars --strict"],
+    ]
+    for (const [name, gate, deploy, build] of rootGatedScripts) {
+      assertGatedOrder(`root ${name}`, rootPackageJson.scripts[name], gate, deploy, build)
+    }
+
+    // Ensure no new deploy:web* or deploy:blog* script in root bypasses the gate.
+    for (const [name, script] of Object.entries(rootPackageJson.scripts)) {
+      if (name.startsWith("deploy:web") || name.startsWith("deploy:blog")) {
+        expect(script, `root ${name}`).toContain("wait-for-backend-ready.mjs")
+      }
+    }
+
+    const webGatedScripts: Array<[string, string, string, string?]> = [
+      ["deploy", "node ../../scripts/deploy/wait-for-backend-ready.mjs", "wrangler deploy", "pnpm build"],
+      ["deploy:only", "node ../../scripts/deploy/wait-for-backend-ready.mjs", "wrangler deploy"],
+      ["deploy:staging:only", "node ../../scripts/deploy/wait-for-backend-ready.mjs --env staging", "wrangler deploy --env staging"],
+      ["deploy:blog", "node ../../scripts/deploy/wait-for-backend-ready.mjs", "wrangler deploy --config blog/wrangler.toml --keep-vars --strict", "pnpm build:blog"],
+      ["deploy:blog:only", "node ../../scripts/deploy/wait-for-backend-ready.mjs", "wrangler deploy --config blog/wrangler.toml --keep-vars --strict"],
+    ]
+    for (const [name, gate, deploy, build] of webGatedScripts) {
+      assertGatedOrder(`src/web ${name}`, webPackageJson.scripts[name], gate, deploy, build)
+    }
+
+    // Standalone workers and preview uploads remain independent / ungated.
+    expect(webPackageJson.scripts["deploy:auth"]).toBe("wrangler deploy --config auth/wrangler.toml")
+    expect(webPackageJson.scripts["upload"]).not.toContain("wait-for-backend-ready.mjs")
+    expect(webPackageJson.scripts["upload:blog"]).not.toContain("wait-for-backend-ready.mjs")
+    expect(webPackageJson.scripts["upload:auth"]).not.toContain("wait-for-backend-ready.mjs")
+    expect(pageHostPackageJson.scripts["deploy"]).toBe("wrangler deploy")
+    expect(rootPackageJson.scripts["deploy:api"]).not.toContain("wait-for-backend-ready.mjs")
+    expect(rootPackageJson.scripts["deploy:api:staging"]).not.toContain("wait-for-backend-ready.mjs")
+    expect(rootPackageJson.scripts["deploy:ws-do"]).not.toContain("wait-for-backend-ready.mjs")
+  })
+
+  it("keeps Cloudflare and D1 deployment secrets and deploy commands completely out of GitHub Actions workflows", () => {
+    const forbiddenTokens = [
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "CF_API_TOKEN",
+      "wrangler deploy",
+      "db:migrate:remote",
+    ]
+    const workflowFiles = readdirSync(workflowRoot).filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+    expect(workflowFiles.length).toBeGreaterThan(0)
+    for (const filename of workflowFiles) {
+      const content = readFileSync(resolve(workflowRoot, filename), "utf8")
+      for (const token of forbiddenTokens) {
+        expect(content, `${filename} must not reference ${token}`).not.toContain(token)
+      }
     }
   })
 })

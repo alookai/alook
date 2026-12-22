@@ -30,7 +30,7 @@ import {
   handleMachineProviderSwitch,
   handleMachineRuntimeConfigUpdate,
 } from "./routes/community-machine-switch"
-import { handleHealth } from "./routes/health"
+import { handleHealth, handleInternalReady } from "./routes/health"
 import { handleOwnerSchedule } from "./routes/owner-schedule"
 import { handleBatchPresence } from "./routes/presence"
 import { handleRateLimit } from "./routes/rate-limit"
@@ -87,6 +87,9 @@ export default {
       requireJson: isWriteMethod && !allowMissingJsonType,
     })
     if (blocked) return blocked
+
+    response = handleInternalReady(request, env, url)
+    if (response) return response
 
     response = await handleRateLimit(request, env, url)
     if (response) return response

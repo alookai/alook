@@ -62,6 +62,9 @@ function parseCommunityReadError(body: unknown, contractVersion: number): Commun
 const API_BASE = "";
 export const ACCOUNT_DELETED_SIGN_IN_PATH = "/sign-in?account_deleted=1";
 const SW_UPDATE_ON_PARSE_ERROR_COOLDOWN_MS = 30_000;
+const SERVER_BEHIND_RETRY_BASE_DELAYS_MS = [150, 400, 900] as const;
+const SERVER_BEHIND_RETRY_MAX_JITTER_MS = 50;
+const POSITIVE_CONTRACT_INTEGER_RE = /^[1-9]\d*$/;
 let lastSwUpdateOnParseErrorAt = Number.NEGATIVE_INFINITY;
 
 function triggerServiceWorkerUpdateBestEffort(): void {
@@ -182,6 +185,30 @@ async function apiFetchResponse(path: string, options?: ApiRequestOptions): Prom
   return fetchQualifiedResponse(path, options);
 }
 
+function isLaggingCommunityContract(response: Response): boolean {
+  const raw = response.headers.get(COMMUNITY_CONTRACT_HEADER);
+  if (!raw || !POSITIVE_CONTRACT_INTEGER_RE.test(raw)) return false;
+  const version = Number(raw);
+  return Number.isSafeInteger(version) && version > 0 && version < COMMUNITY_CONTRACT_VERSION;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Cancelled request", "AbortError"));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Cancelled request", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions): Promise<Response> {
   const endpoint = sanitizeClientErrorEndpoint(path) || undefined;
   const { assertActive, onUnauthorized, authenticationAccount, ...request } = options ?? {};
@@ -198,44 +225,74 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
     await new Promise((r) => setTimeout(r, MOCK_NETWORK_DELAY_MS));
   }
 
+  const isCommunityPath = path.startsWith("/api/community/");
+  const normalizedMethod = (request.method ?? "GET").toUpperCase();
+  const isSafeCommunityRead = isCommunityPath && (normalizedMethod === "GET" || normalizedMethod === "HEAD");
+  const headers = new Headers(request.headers);
+  if (isCommunityPath) {
+    headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_CONTRACT_VERSION));
+    if (authenticationAccount) headers.set(SESSION_ACCOUNT_HEADER, authenticationAccount);
+  }
+  if (!headers.has("Content-Type") && !(typeof FormData !== "undefined" && request.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
+
   let res: Response;
-  try {
-    assertEligible();
-    const headers = new Headers(request.headers);
-    if (path.startsWith("/api/community/")) {
-      headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_CONTRACT_VERSION));
-      if (authenticationAccount) headers.set(SESSION_ACCOUNT_HEADER, authenticationAccount);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      assertEligible();
+      res = await fetch(API_BASE + path, {
+        ...request,
+        ...(isCommunityPath ? { cache: "no-store" as const } : {}),
+        credentials: "include",
+        headers,
+      });
+    } catch (err) {
+      assertEligible();
+      if (err instanceof TypeError) {
+        throw new ApiError("Unable to connect — check your network", 0, undefined, endpoint);
+      }
+      throw err;
     }
-    if (!headers.has("Content-Type") && !(typeof FormData !== "undefined" && request.body instanceof FormData)) headers.set("Content-Type", "application/json");
-    res = await fetch(API_BASE + path, {
-      ...request,
-      ...(path.startsWith("/api/community/") ? { cache: "no-store" as const } : {}),
-      credentials: "include",
-      headers,
-    });
-  } catch (err) {
+
     assertEligible();
-    if (err instanceof TypeError) {
-      throw new ApiError("Unable to connect — check your network", 0, undefined, endpoint);
+
+    if (res.status === 409 && res.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
+      throw new DOMException("Request account no longer matches session", "AbortError");
     }
-    throw err;
-  }
 
-  assertEligible();
+    if (res.status === 401) {
+      if (hasAccountDeletionAuthTransition(authenticationAccount)) throw new ApiError("Unauthorized", 401, undefined, endpoint);
+      if (onUnauthorized && !await onUnauthorized()) throw new DOMException("Retired authentication transition", "AbortError");
+      redirectToSignIn(authenticationAccount);
+      throw new UnauthorizedError(endpoint);
+    }
 
-  if (res.status === 409 && res.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
-    throw new DOMException("Request account no longer matches session", "AbortError");
-  }
+    if (res.status === 429) {
+      break;
+    }
 
-  if (res.status === 401) {
-    if (hasAccountDeletionAuthTransition(authenticationAccount)) throw new ApiError("Unauthorized", 401, undefined, endpoint);
-    if (onUnauthorized && !await onUnauthorized()) throw new DOMException("Retired authentication transition", "AbortError");
-    redirectToSignIn(authenticationAccount);
-    throw new UnauthorizedError(endpoint);
+    const attemptContentType = res.headers.get("Content-Type") ?? "";
+    if (
+      isSafeCommunityRead
+      && (attemptContentType.includes("json") || res.status === 204)
+      && isLaggingCommunityContract(res)
+      && attempt < SERVER_BEHIND_RETRY_BASE_DELAYS_MS.length
+    ) {
+      void res.body?.cancel?.().catch(() => {});
+      const baseDelay = SERVER_BEHIND_RETRY_BASE_DELAYS_MS[attempt]!;
+      const jitter = Math.floor(Math.random() * (SERVER_BEHIND_RETRY_MAX_JITTER_MS + 1));
+      assertEligible();
+      await sleepAbortable(baseDelay + jitter, request.signal);
+      assertEligible();
+      continue;
+    }
+
+    break;
   }
 
   const contentType = res.headers.get("Content-Type") ?? "";
-  if (path.startsWith("/api/community/") && (contentType.includes("json") || res.status === 204)) {
+  if (isCommunityPath && res.status !== 429 && (contentType.includes("json") || res.status === 204)) {
     assertCommunityContractHeader(res, path);
   }
 
@@ -243,7 +300,7 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
     let serverError: string | undefined;
     let details: string[] | undefined;
     let communityError: CommunityApiErrorPayload | undefined;
-    const currentCommunityError = path.startsWith("/api/community/") && contentType.includes("json");
+    const currentCommunityError = isCommunityPath && contentType.includes("json");
     let text: string | undefined;
     try {
       text = await readEligibleResponseText(res, assertEligible);
@@ -270,7 +327,7 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
     } catch (error) {
       assertEligible();
       if (isAbortError(error)) throw error;
-      if (currentCommunityError) {
+      if (currentCommunityError && res.status !== 429) {
         if (error instanceof BusinessSchemaMismatch) throw requestBusinessSchemaUpdate(error.expectedVersion);
         triggerServiceWorkerUpdateBestEffort();
         throw new CommunityResourceError(error, res.status, endpoint);

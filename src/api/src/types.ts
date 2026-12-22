@@ -138,3 +138,34 @@ export interface AppEnv {
 export interface ApiHealthResponse {
   status: "ok"
 }
+
+interface ApiReadinessChecks {
+  api: true
+  wsDo: boolean
+  d1: boolean
+}
+
+export type ApiReadinessFailureReason =
+  | "ws_do_unreachable"
+  | "ws_do_unhealthy"
+  | "schema_mismatch"
+  | "d1_unhealthy"
+
+export type ApiReadinessResponse =
+  | {
+      ok: true
+      schemaVersion: number
+      apiVersionId: string | null
+      wsVersionId: string | null
+      wsSchemaVersion: number
+      checks: { api: true; wsDo: true; d1: true }
+    }
+  | {
+      ok: false
+      reason: ApiReadinessFailureReason
+      schemaVersion: number
+      apiVersionId: string | null
+      wsVersionId: string | null
+      wsSchemaVersion: number | null
+      checks: ApiReadinessChecks
+    }

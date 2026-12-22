@@ -212,6 +212,7 @@ describe("registerCommunityReadDecoder", () => {
 
 describe("HTTP community contract direction", () => {
   it("triggers schema update only when server version is greater, and throws retryable CommunityResourceError when server lags behind", async () => {
+    vi.useFakeTimers()
     const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
     const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
     const { apiFetch } = await import("./client")
@@ -220,7 +221,7 @@ describe("HTTP community contract direction", () => {
     )
     const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
     const stubCommunityJson = (body: unknown, status: number, headerVersion: number) => {
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+      vi.stubGlobal("fetch", vi.fn(async () =>
         Response.json(body, { status, headers: { [COMMUNITY_CONTRACT_HEADER]: String(headerVersion) } }),
       ))
     }
@@ -236,7 +237,10 @@ describe("HTTP community contract direction", () => {
         upgrade.mockClear()
         discover.mockClear()
         stubCommunityJson(body, status, headerVersion)
-        await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({
+        const pending = apiFetch("/api/community/servers").catch((err) => err)
+        await vi.advanceTimersByTimeAsync(2_000)
+        const failure = await pending
+        expect(failure).toMatchObject({
           name: errorName,
           ...(expectedUpgrade !== null ? { expectedVersion: expectedUpgrade } : {}),
         })
@@ -248,6 +252,274 @@ describe("HTTP community contract direction", () => {
       discover.mockRestore()
       upgrade.mockRestore()
       vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe("safe-read skew retry on server < client", () => {
+  it("retries GET on lagging contract, cancels unread body, and recovers with zero telemetry or SW update", async () => {
+    vi.useFakeTimers()
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
+    const clientErrors = await import("@/lib/client-errors")
+    const { apiFetch } = await import("./client")
+
+    const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const cancelSpy = vi.fn(async () => undefined)
+    let calls = 0
+
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      calls += 1
+      if (calls <= 2) {
+        const lagging = Response.json({ stale: true }, {
+          status: 200,
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
+        })
+        Object.defineProperty(lagging, "body", { value: { cancel: cancelSpy } })
+        return lagging
+      }
+      return Response.json({ ok: true, recovered: true }, {
+        status: 200,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION) },
+      })
+    }))
+
+    try {
+      const pending = apiFetch<{ ok: boolean; recovered: boolean }>("/api/community/users/me/read-state")
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(pending).resolves.toEqual({ ok: true, recovered: true })
+      expect(calls).toBe(3)
+      expect(cancelSpy).toHaveBeenCalledTimes(2)
+      expect(report).not.toHaveBeenCalled()
+      expect(discover).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      discover.mockRestore()
+      report.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it("retries HEAD safely and recovers when backend catches up", async () => {
+    vi.useFakeTimers()
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const { apiFetch } = await import("./client")
+    let calls = 0
+
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      calls += 1
+      return new Response(null, {
+        status: 204,
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(calls === 1 ? COMMUNITY_CONTRACT_VERSION - 1 : COMMUNITY_CONTRACT_VERSION),
+        },
+      })
+    }))
+
+    try {
+      const pending = apiFetch("/api/community/users/me/read-state", { method: "HEAD" })
+      await vi.advanceTimersByTimeAsync(300)
+      await expect(pending).resolves.toBeUndefined()
+      expect(calls).toBe(2)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(["POST", "PUT", "PATCH", "DELETE"] as const)("never replays %s mutations on server < client", async (method) => {
+    vi.useFakeTimers()
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const clientErrors = await import("@/lib/client-errors")
+    const { apiFetch } = await import("./client")
+
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const fetchMock = vi.fn(async () =>
+      Response.json({ ok: true }, {
+        status: 200,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      await expect(apiFetch("/api/community/servers", { method, body: JSON.stringify({ name: "x" }) }))
+        .rejects.toMatchObject({ name: "CommunityResourceError" })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(report).toHaveBeenCalledOnce()
+      expect(report.mock.calls[0]?.[1]).toMatchObject({ code: "server_behind_client" })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      report.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it("exhausts after 4 GET attempts (bounded <= 1600ms total sleep), emitting server_behind_client and discoverDocumentUpdate once", async () => {
+    vi.useFakeTimers()
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
+    const clientErrors = await import("@/lib/client-errors")
+    const { apiFetch } = await import("./client")
+
+    // Advance past SW update cooldown from earlier tests.
+    vi.setSystemTime(Date.now() + 120_000)
+    const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const fetchMock = vi.fn(async () =>
+      Response.json({ ok: true }, {
+        status: 200,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const pending = apiFetch("/api/community/servers").catch((err) => err)
+      await vi.advanceTimersByTimeAsync(1_600)
+      const failure = await pending
+      expect(failure).toMatchObject({ name: "CommunityResourceError" })
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+      expect(report).toHaveBeenCalledTimes(1)
+      expect(report.mock.calls[0]?.[1]).toMatchObject({ code: "server_behind_client" })
+      expect(discover).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      discover.mockRestore()
+      report.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it("cancels immediately when AbortSignal fires mid-backoff with zero extra fetches and zero dangling timers", async () => {
+    vi.useFakeTimers()
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const clientErrors = await import("@/lib/client-errors")
+    const { apiFetch } = await import("./client")
+
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const fetchMock = vi.fn(async () =>
+      Response.json({ ok: true }, {
+        status: 200,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    const controller = new AbortController()
+
+    try {
+      const pending = apiFetch("/api/community/servers", { signal: controller.signal }).catch((err) => err)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(1)
+
+      controller.abort()
+      const failure = await pending
+      expect(failure).toMatchObject({ name: "AbortError" })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(report).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      report.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it("stops retrying when assertActive retires mid-backoff with zero extra fetches", async () => {
+    vi.useFakeTimers()
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const clientErrors = await import("@/lib/client-errors")
+    const { apiFetch } = await import("./client")
+
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const fetchMock = vi.fn(async () =>
+      Response.json({ ok: true }, {
+        status: 200,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION - 1) },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    let active = true
+    const assertActive = () => {
+      if (!active) throw new DOMException("retired", "AbortError")
+    }
+
+    try {
+      const pending = apiFetch("/api/community/servers", { assertActive }).catch((err) => err)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      active = false
+      await vi.advanceTimersByTimeAsync(250)
+      const failure = await pending
+      expect(failure).toMatchObject({ name: "AbortError" })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(report).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      report.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it("preserves 401, 409 session mismatch, and 429 immediately without skew retry or false server_behind_client telemetry", async () => {
+    vi.useFakeTimers()
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const schemaLifecycle = await import("@/lib/business-schema-lifecycle")
+    const clientErrors = await import("@/lib/client-errors")
+    const { apiFetch } = await import("./client")
+
+    const discover = vi.spyOn(schemaLifecycle, "discoverDocumentUpdate").mockResolvedValue(undefined)
+    const report = vi.spyOn(clientErrors, "reportClientError").mockImplementation(() => {})
+    const assign = vi.fn()
+    vi.stubGlobal("window", { location: { origin: "https://alook.test", assign } })
+    const lower = String(COMMUNITY_CONTRACT_VERSION - 1)
+
+    try {
+      const mismatchFetch = vi.fn(async () =>
+        Response.json({ error: "mismatch" }, {
+          status: 409,
+          headers: { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1", [COMMUNITY_CONTRACT_HEADER]: lower },
+        }),
+      )
+      vi.stubGlobal("fetch", mismatchFetch)
+      await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({ name: "AbortError" })
+      expect(mismatchFetch).toHaveBeenCalledTimes(1)
+
+      const unauthFetch = vi.fn(async () =>
+        Response.json({ error: "unauth" }, {
+          status: 401,
+          headers: { [COMMUNITY_CONTRACT_HEADER]: lower },
+        }),
+      )
+      vi.stubGlobal("fetch", unauthFetch)
+      await expect(apiFetch("/api/community/servers")).rejects.toMatchObject({ status: 401 })
+      expect(unauthFetch).toHaveBeenCalledTimes(1)
+
+      const rateLimitedLaggingFetch = vi.fn(async () =>
+        Response.json({ contractVersion: COMMUNITY_CONTRACT_VERSION - 1, error: { code: "rate_limited", message: "slow down", retryable: true } }, {
+          status: 429,
+          headers: { [COMMUNITY_CONTRACT_HEADER]: lower },
+        }),
+      )
+      vi.stubGlobal("fetch", rateLimitedLaggingFetch)
+      const rateLimitErr = await apiFetch("/api/community/servers").catch((err) => err)
+      expect(rateLimitErr).toBeInstanceOf(ApiError)
+      expect(rateLimitErr).toMatchObject({ status: 429 })
+      expect(rateLimitedLaggingFetch).toHaveBeenCalledTimes(1)
+      expect(report).not.toHaveBeenCalled()
+      expect(discover).not.toHaveBeenCalled()
+    } finally {
+      discover.mockRestore()
+      report.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
     }
   })
 })

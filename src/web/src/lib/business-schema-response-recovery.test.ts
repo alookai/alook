@@ -53,16 +53,25 @@ function install(headerVersion: number, liveVersion: { schemaVersion: number; bu
 }
 
 describe("actual confirmation rejection and /version.json lifecycle", () => {
-  it("treats a lower backend contract header as a retryable CommunityResourceError with best-effort version discovery and without triggering schema update", async () => {
+  it("treats a lower backend contract header as a retryable CommunityResourceError after bounded safe-read retries with best-effort version discovery and without triggering schema update", async () => {
     const h = install(BUSINESS_SCHEMA_VERSION - 1, { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "current" })
-    const error = await apiFetch("/api/community/channels/channel").catch(err => err)
+    const pending = apiFetch("/api/community/channels/channel").catch(err => err)
+    await vi.advanceTimersByTimeAsync(1_600)
+    const error = await pending
     expect(error).toBeInstanceOf(CommunityResourceError)
-    expect(businessSchemaLifecycle.get()).toEqual({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })
+    expect(businessSchemaLifecycle.get()).toMatchObject({
+      phase: "current",
+      expectedVersion: BUSINESS_SCHEMA_VERSION,
+    })
     expect(h.replace).not.toHaveBeenCalled()
     expect(h.fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
       "/api/community/channels/channel",
+      "/api/community/channels/channel",
+      "/api/community/channels/channel",
+      "/api/community/channels/channel",
       "https://alook.test/version.json",
     ])
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("triggers updating on a higher backend contract header, fails finitely when /version.json is unreachable, and recovers via Try again", async () => {
