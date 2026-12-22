@@ -568,7 +568,11 @@ setInterval(() => {}, 1000);
     expect(await realMgr.cancelLogin("agy", started.flow.flowId)).toEqual({ ok: true });
 
     // Exercise default resolvePoolSpawn (no resolveCommand override) for claude/codex/agy with isolated PATH
-    vi.stubEnv("PATH", binDir);
+    const isolatedPath = process.platform === "win32"
+      ? `${binDir};${join(process.env.SystemRoot ?? "C:\\Windows", "System32")}`
+      : binDir;
+    vi.stubEnv("PATH", isolatedPath);
+    if (process.platform === "win32") vi.stubEnv("Path", isolatedPath);
     const defaultResolveMgr = new AccountLoginManager({
       store,
       hostHomeDir: root,
