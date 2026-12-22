@@ -4,6 +4,11 @@ import { useEffect, useState } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { useAutoReloadCleanlinessProbe } from "@/hooks/use-auto-reload-blocker"
+import {
+  reportOnlineRetryAction,
+  useOnlineErrorSurfaceTelemetry,
+} from "@/hooks/use-client-error-telemetry"
+import { useCommunityBootStageSignal, useCommunityBootStallMonitor } from "@/hooks/use-community-boot-stall"
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useSession } from "@/lib/auth-session"
@@ -26,9 +31,11 @@ const entry = createPreloadableLazy(
 export function CommunityLayoutClient() {
   const hydrated = useHydratedClient()
   const pathname = usePathname()
+  const unknownRoute = hydrated && resolveCommunityModulePlan(pathname).route === "unknown"
   useDocumentAttribute("data-community-shell-active", "true", { notifyThemeSurface: true })
+  useCommunityBootStallMonitor(hydrated ? "session_check" : "hydration", unknownRoute)
   if (!hydrated) return <CommunityAccountPendingFrame pathname="/c" />
-  if (resolveCommunityModulePlan(pathname).route === "unknown") notFound()
+  if (unknownRoute) notFound()
   return <CommunityApplicationNavigation value={true}><CommunityAccountEntry pathname={pathname} /></CommunityApplicationNavigation>
 }
 
@@ -54,9 +61,23 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
   const currentUserId = currentUser?.id
   const [retry, setRetry] = useState(0)
   const [signOutFailedFor, setSignOutFailedFor] = useState<number | null>(null)
+  const [entryLoadFailedFor, setEntryLoadFailedFor] = useState<string | null>(null)
   const signOutFailed = signOutFailedFor === retry
+  const entryLoadFailed = Boolean(currentUserId && entryLoadFailedFor === currentUserId)
+  const redirectingToSignIn = authoritative && !currentUserId && !signOutFailed
+  const sessionEntryError = Boolean(session.error || signOutFailed)
 
   useAutoReloadCleanlinessProbe()
+  useOnlineErrorSurfaceTelemetry(
+    !currentUser && sessionEntryError,
+    "community_session_entry",
+    signOutFailed ? "sign_out_failed" : "session_check_failed",
+  )
+  useCommunityBootStageSignal(
+    currentUser ? "entry_chunk" : "session_check",
+    sessionEntryError || entryLoadFailed,
+    redirectingToSignIn,
+  )
 
   useEffect(() => {
     if (authoritative) return
@@ -92,7 +113,16 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
   if (!currentUser) return <CommunityAccountPendingFrame pathname={pathname}>
     {session.error || signOutFailed ? <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
       <p>Couldn&apos;t check your account.</p>
-      <Button variant="outline" onClick={() => { setRetry(value => value + 1); void session.refetch() }}>Retry</Button>
+      <Button
+        variant="outline"
+        onClick={() => {
+          reportOnlineRetryAction("community_session_entry", "retry")
+          setRetry(value => value + 1)
+          void session.refetch()
+        }}
+      >
+        Retry
+      </Button>
     </div> : undefined}
   </CommunityAccountPendingFrame>
 
@@ -101,6 +131,7 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
     loadControl={{
       fallback: <CommunityAccountPendingFrame pathname={pathname} />,
       wrapStatus: status => <CommunityAccountPendingFrame pathname={pathname}>{status}</CommunityAccountPendingFrame>,
+      onFailure: () => { setEntryLoadFailedFor(currentUser.id) },
       reload: () => { void reloadForLatestDocument() },
     }}
     currentUser={currentUser}

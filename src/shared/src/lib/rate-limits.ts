@@ -35,6 +35,8 @@ export const RATE_LIMITS = {
    * overridable via `AUTH_OTP_RATE_LIMIT_MAX` / `_WINDOW_SEC` (clamped <= 60s).
    */
   "analytics:ingestIp": { windowMs: 60_000, max: 120, failClosed: false, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "clientError:ingestIp": { windowMs: 60_000, max: 30, failClosed: false, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "clientError:ingestUser": { windowMs: 60_000, max: 20, failClosed: false, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "auth:otpSend": { windowMs: 60_000, max: 5, failClosed: true, auth: "unauthenticated", keyKind: "email", storage: "sharded", maxWindowMs: SHARDED_RATE_LIMIT_WINDOW_MAX_MS },
   /**
    * IP-scoped OTP send limit (`/email-otp/send-verification-otp` and

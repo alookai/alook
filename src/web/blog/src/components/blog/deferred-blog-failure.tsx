@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { Component, type ReactNode } from "react";
 import { ZoneLink } from "@/components/layout/public-layout";
+import { reportClientError } from "@/lib/client-errors";
 
 function FailureText({ missing = false }: { missing?: boolean }) {
   return <div className="mx-auto flex max-w-xl flex-1 flex-col justify-center gap-6 px-6 py-24">
@@ -15,6 +16,9 @@ function FailureText({ missing = false }: { missing?: boolean }) {
 export class BlogFailureBoundary extends Component<{ children: ReactNode; missing?: boolean }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: Error) {
+    reportClientError(error, { boundary: "blog_failure_boundary" });
+  }
   render() { return this.state.failed ? <FailureText missing={this.props.missing} /> : this.props.children; }
 }
 
@@ -30,6 +34,6 @@ const FailedContent = dynamic(() => import("@/components/layout/error-content").
 export function DeferredBlogNotFound() {
   return <BlogFailureBoundary missing><MissingContent hardHomeNavigation /></BlogFailureBoundary>;
 }
-export function DeferredBlogError({ reset }: { reset: () => void }) {
-  return <BlogFailureBoundary><FailedContent reset={reset} hardHomeNavigation /></BlogFailureBoundary>;
+export function DeferredBlogError({ error, reset }: { error?: Error & { digest?: string }; reset: () => void }) {
+  return <BlogFailureBoundary><FailedContent error={error} reset={reset} hardHomeNavigation boundary="blog_error" /></BlogFailureBoundary>;
 }

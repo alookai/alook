@@ -17,7 +17,8 @@ import {
 import { isBusinessDocumentPath, isCurrentBusinessDocument } from "@/lib/service-worker/business-upgrade"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { useBlockingNativeBack } from "@/hooks/use-blocking-native-back"
-import { useBusinessRouteEntryCheck } from "@/hooks/use-auto-reload-blocker"
+import { useBusinessRouteEntryCheck, useClientErrorTelemetry } from "@/hooks/use-auto-reload-blocker"
+import { reportClientError } from "@alook/shared/client-errors/collector"
 import { tid } from "@/lib/community/testids"
 
 const VISIBLE_UPDATE_CHECK_INTERVAL_MS = 600_000
@@ -35,7 +36,9 @@ class UpdateOverlayErrorBoundary extends Component<
 > {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
-  componentDidCatch() {}
+  componentDidCatch(error: Error) {
+    reportClientError(error, { boundary: "update_overlay_boundary" })
+  }
   render() { return this.state.failed ? this.props.fallback : this.props.children }
 }
 
@@ -74,6 +77,7 @@ export function ServiceWorkerRegistration() {
   const getOverlayElement = useCallback(() => (overlayVisible ? overlayRef.current : null), [overlayVisible])
   useBlockingNativeBack(getOverlayElement, overlayVisible)
   useBusinessRouteEntryCheck(pathname)
+  useClientErrorTelemetry(pathname)
 
   useEffect(() => {
     if (rememberBusinessUpdateAttempt()) pendingForceRegisterRef.current = true

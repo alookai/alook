@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
-import { basename, join, resolve } from "node:path"
+import { basename, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
@@ -96,6 +96,19 @@ function assertIngressAbsent(paths: string[]): void {
   }
 }
 
+function assertNoSourceMapsInOutput(outputDir: string, label: string): void {
+  const found: string[] = []
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith(".map")) found.push(relative(outputDir, full))
+    }
+  }
+  walk(outputDir)
+  assert(found.length === 0, `${label} must not contain source map files: ${found.join(", ")}`)
+}
+
 export function verifyZoneOutput(webRoot: string): void {
   const mainNext = join(webRoot, ".next")
   const mainOut = join(webRoot, "out")
@@ -160,6 +173,9 @@ export function verifyZoneOutput(webRoot: string): void {
   for (const asset of ["alook.svg", "apple-touch-icon.png", "favicon.ico", "icon-192.png", "fonts/dm-sans-600.ttf"]) {
     assert(existsSync(join(blogOut, asset)), `Staged Blog asset is missing: ${asset}`)
   }
+
+  assertNoSourceMapsInOutput(mainOut, "Main static export")
+  assertNoSourceMapsInOutput(blogOut, "Blog static export")
 
   assertIngressAbsent([
     join(webRoot, "custom-worker.ts"),

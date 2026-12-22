@@ -56,6 +56,11 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
           <h4 className="mt-6 mb-2 text-base font-medium">Usage Data</h4>
           <p className="text-foreground/80">
             Necessary diagnostic data may be processed to keep the Service secure and reliable.
+            This includes mandatory, redacted client error and crash diagnostics (such as platform,
+            app or build version, sanitized route template, error type, truncated stack frames, and
+            update recovery state) sent automatically regardless of optional analytics preferences.
+            These diagnostics exclude message content, emails, tokens, local file paths, and account
+            identifiers, and are not linked to user accounts or advertising.
             Google receives page and feature signals when You use our public website and Blog,
             even without analytics cookies. We use Google Ads on our public pages to measure
             whether an ad click led to a new Alook account. Google may receive ad click identifiers

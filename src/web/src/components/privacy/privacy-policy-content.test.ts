@@ -23,6 +23,8 @@ describe("shared Privacy policy", () => {
     expect(html).toContain("support@alook.ai")
     expect(html).not.toContain("durable background job")
     expect(html).toContain("even without analytics cookies")
+    expect(html).toContain("mandatory, redacted client error and crash diagnostics")
+    expect(html).toContain("not linked to user accounts or advertising")
     expect(html).toContain("ad click identifiers and a registration conversion signal")
     expect(html).toContain("180 days")
     expect(html).toContain("optional analytics and Google Ads conversion measurement by default")

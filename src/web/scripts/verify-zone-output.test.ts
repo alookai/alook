@@ -149,5 +149,21 @@ describe("verifyZoneOutput version.json contract", () => {
       latestDaemonVersion: "0.1.104",
     })
     expect(() => verifyZoneOutput(mismatched)).toThrow("version.json")
+
+    const withMainMap = buildOutputFixture({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "build-105",
+      latestDaemonVersion: "0.1.105",
+    })
+    writeFileSync(join(withMainMap, "out/app.js.map"), "{}")
+    expect(() => verifyZoneOutput(withMainMap)).toThrow("source map")
+
+    const withBlogMap = buildOutputFixture({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      buildId: "build-105",
+      latestDaemonVersion: "0.1.105",
+    })
+    writeFileSync(join(withBlogMap, "blog/out/_next/static/app.js.map"), "{}")
+    expect(() => verifyZoneOutput(withBlogMap)).toThrow("source map")
   })
 })

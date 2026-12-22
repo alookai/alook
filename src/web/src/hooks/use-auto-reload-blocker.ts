@@ -1,4 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react"
+import {
+  installGlobalClientErrorListeners,
+  recordClientErrorBreadcrumb,
+  sanitizeClientErrorRoute,
+} from "@alook/shared/client-errors/collector"
 import { useSelector } from "@tanstack/react-store"
 import {
   businessSchemaLifecycle,
@@ -86,5 +91,13 @@ export function useBusinessRouteEntryCheck(pathname: string | null): void {
       rememberBusinessUpdateAttempt()
       if (document.visibilityState !== "hidden") void discoverDocumentUpdate()
     }
+  }, [pathname])
+}
+
+export function useClientErrorTelemetry(pathname: string | null): void {
+  useEffect(() => installGlobalClientErrorListeners(), [])
+  useEffect(() => {
+    const rawPath = pathname ?? (typeof window !== "undefined" ? window.location?.pathname : null)
+    if (rawPath) recordClientErrorBreadcrumb(`route:${sanitizeClientErrorRoute(rawPath)}`)
   }, [pathname])
 }

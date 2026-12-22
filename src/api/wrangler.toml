@@ -106,6 +106,10 @@ id = "3aaa92b4c2c74185b888977e5552e9bf"
 binding = "ANALYTICS"
 dataset = "alook_analytics"
 
+[[analytics_engine_datasets]]
+binding = "CLIENT_ERRORS"
+dataset = "alook_client_errors"
+
 [vars]
 RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'
 MIN_CLI_VERSION = "0.1.47"
@@ -183,6 +187,10 @@ id = "7d61a5184cc64cb4b43f7f9770470f19"
 [[env.staging.analytics_engine_datasets]]
 binding = "ANALYTICS"
 dataset = "alook_analytics_staging"
+
+[[env.staging.analytics_engine_datasets]]
+binding = "CLIENT_ERRORS"
+dataset = "alook_client_errors_staging"
 
 [env.staging.vars]
 RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'

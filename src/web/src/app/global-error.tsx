@@ -1,26 +1,38 @@
 "use client"
 
 import { isTauri } from "@alook/shared/mode"
+import { useReportClientError } from "@/hooks/use-client-error-telemetry"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
+import { reportClientError } from "@/lib/client-errors"
 import { resolveErrorHomeHref } from "@/lib/native-app-routes"
 
 function reloadSafely() {
+  reportClientError(new Error("Global error reload clicked"), {
+    kind: "react_boundary",
+    boundary: "global_error",
+    code: "reload",
+    force: true,
+  })
   try {
-    void Promise.resolve(reloadForLatestDocument()).catch(() => {
+    void Promise.resolve(reloadForLatestDocument()).catch((err: unknown) => {
+      reportClientError(err, { kind: "sw_update_failed", boundary: "global_error", code: "probe", force: true })
       window.location.reload()
     })
-  } catch {
+  } catch (err) {
+    reportClientError(err, { kind: "sw_update_failed", boundary: "global_error", code: "probe", force: true })
     window.location.reload()
   }
 }
 
 export default function GlobalError({
+  error,
   reset,
 }: {
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  useReportClientError(error, "global_error", { kind: "react_boundary" })
   const hydrated = useHydratedClient()
   const pathname = hydrated && typeof window !== "undefined" ? window.location.pathname : null
   const homeHref = resolveErrorHomeHref(undefined, pathname, hydrated && isTauri())
@@ -60,7 +72,10 @@ export default function GlobalError({
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <button
               type="button"
-              onClick={reset}
+              onClick={() => {
+                reportClientError(error, { kind: "react_boundary", boundary: "global_error", code: "try_again", force: true })
+                reset()
+              }}
               style={{
                 height: "40px",
                 padding: "0 16px",
