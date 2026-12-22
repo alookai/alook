@@ -56,6 +56,25 @@ describe("model pricing", () => {
   });
 
   it("uses verified official list rates for updated and newly added models", () => {
+    expect(resolveModelPricing("claude-opus-5-6", "claude")).toEqual({
+      inputPerM: 4,
+      outputPerM: 20,
+      cacheReadPerM: 0.2,
+      cacheWritePerM: 5,
+    });
+    expect(resolveModelPricing("claude-sonnet-5-6", "claude")).toEqual({
+      inputPerM: 2,
+      outputPerM: 10,
+      cacheReadPerM: 0.1,
+      cacheWritePerM: 2.5,
+    });
+    expect(resolveModelPricing("kimi-k2.6", "opencode")).toEqual({
+      inputPerM: 0.95,
+      outputPerM: 4,
+      cacheReadPerM: 0.16,
+      cacheWritePerM: 0.95,
+    });
+    expect(resolveModelPricing("kimi-k2-6", "opencode")).toBe(resolveModelPricing("kimi-k2.6"));
     expect(resolveModelPricing("gemini-4-carbon", "agy")).toEqual({
       inputPerM: 4,
       outputPerM: 20,
@@ -158,6 +177,61 @@ describe("model pricing", () => {
     expect(resolveModelPricing("claude-4.6-sonnet-thinking", "pi")).toBe(resolveModelPricing("claude-sonnet-4-6"));
     expect(resolveModelPricing("claude-opus-4-6-thinking", "claude")).toBe(resolveModelPricing("claude-opus-4-6"));
     expect(resolveModelPricing("claude-mythos-5.2-high", "claude")).toBe(resolveModelPricing("claude-mythos-5-2"));
+
+    const opus56 = resolveModelPricing("claude-opus-5-6");
+    const sonnet56 = resolveModelPricing("claude-sonnet-5-6");
+    for (const backendId of ["claude", "agy", "opencode", "devin", "cursor-sdk"]) {
+      for (const variant of [
+        "claude-opus-5-6",
+        "claude-opus-5.6-thinking",
+        "claude-5.6-opus-ultra",
+        "anthropic/claude-opus-5-6#high",
+        "anthropic/claude-opus-5-6#xhigh",
+        "anthropic/claude-opus-5-6#ultra",
+        "anthropic/claude-opus-5-6#thinking",
+        "anthropic/claude-opus-5-6:thinking",
+      ]) {
+        expect(resolveModelPricing(variant, backendId), `${variant} (${backendId})`).toBe(opus56);
+      }
+      expect(resolveModelPricing("claude-sonnet-5.6-ultra", backendId)).toBe(sonnet56);
+      expect(resolveModelPricing("anthropic/claude-sonnet-5-6#thinking", backendId)).toBe(sonnet56);
+      expect(resolveModelPricing("moonshotai/kimi-k2.6", backendId)).toBe(MODEL_PRICING["kimi-k2.6"]);
+      expect(resolveModelPricing("moonshotai/kimi-k2-6#high", backendId)).toBe(MODEL_PRICING["kimi-k2.6"]);
+    }
+  });
+
+  it("normalizes -ultra, OpenCode #variant, Cursor fast=true bracket tags, and colon variant suffixes", () => {
+    expect(resolveModelPricing("gemini-4-carbon-ultra", "agy")).toBe(MODEL_PRICING["gemini-4-carbon"]);
+    expect(resolveModelPricing("gpt-6.3-astra-ultra", "devin")).toBe(MODEL_PRICING["gpt-6.3-astra"]);
+    expect(resolveModelPricing("google/gemini-helium#xhigh", "opencode")).toBe(MODEL_PRICING["gemini-helium"]);
+    expect(resolveModelPricing("openai/gpt-6.3-astra#high", "opencode")).toBe(MODEL_PRICING["gpt-6.3-astra"]);
+
+    expect(resolveModelPricing("grok-4.6[effort=high,fast=true]", "cursor-sdk")).toBe(
+      MODEL_PRICING["cursor/grok-4.6-fast"],
+    );
+    expect(resolveModelPricing("grok-4.6-fast[effort=high,fast=true]", "cursor-sdk")).toBe(
+      MODEL_PRICING["cursor/grok-4.6-fast"],
+    );
+    expect(resolveModelPricing("composer-2.5[fast=true]", "cursor-sdk")).toBe(
+      MODEL_PRICING["cursor/composer-2.5-fast"],
+    );
+    expect(resolveModelPricing("grok-4.6[effort=high]", "cursor-sdk")).toBe(MODEL_PRICING["cursor/grok-4.6"]);
+    expect(resolveModelPricing("grok-4.6[effort=high,fast=false]", "cursor-sdk")).toBe(
+      MODEL_PRICING["cursor/grok-4.6"],
+    );
+
+    expect(resolveModelPricing("anthropic/claude-sonnet-4-6:thinking", "opencode")).toBe(
+      MODEL_PRICING["claude-sonnet-4-6"],
+    );
+    expect(resolveModelPricing("claude-sonnet-4-6:thinking", "opencode")).toBe(MODEL_PRICING["claude-sonnet-4-6"]);
+    expect(resolveModelPricing("anthropic:claude-sonnet-4-6", "opencode")).toBe(MODEL_PRICING["claude-sonnet-4-6"]);
+    expect(resolveModelPricing("anthropic:claude-sonnet-4-6:thinking", "opencode")).toBe(
+      MODEL_PRICING["claude-sonnet-4-6"],
+    );
+    expect(resolveModelPricing("anthropic/claude-sonnet-4-6:exacto", "opencode")).toBe(
+      MODEL_PRICING["claude-sonnet-4-6"],
+    );
+    expect(resolveModelPricing("moonshotai/kimi-k2.6:free", "opencode")).toBe(MODEL_PRICING["kimi-k2.6"]);
   });
 
   it("resolves exact canonical, Bedrock, date-stamped, and provider-qualified variants", () => {
@@ -213,6 +287,11 @@ describe("model pricing", () => {
     expect(resolveModelPricing("<synthetic>", "claude")).toBeNull();
     expect(resolveModelPricing("auto", "opencode")).toBeNull();
     expect(resolveModelPricing("grok-4.6-fast", "opencode")).toBeNull();
+    expect(resolveModelPricing("grok-4.6[effort=high,fast=true]", "opencode")).toBeNull();
+    expect(resolveModelPricing("claude-opus-5-6#unknown", "opencode")).toBeNull();
+    expect(resolveModelPricing("opus#high", "opencode")).toBeNull();
+    expect(resolveModelPricing("vendor/model:auto", "cursor-sdk")).toBeNull();
+    expect(resolveModelPricing("anthropic/claude-sonnet-4-6:unknown", "opencode")).toBeNull();
     expect(resolveModelPricing("gpt-oss-120b", "opencode")).toBeNull();
     expect(resolveModelPricing("claude-sonnet-4-6[1m][2m]", "claude")).toBeNull();
     expect(resolveModelPricing("gpt-5.4-experimental-unknown", "codex")).toBeNull();

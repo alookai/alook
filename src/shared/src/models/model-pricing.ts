@@ -40,8 +40,10 @@ export const MODEL_PRICING = {
   "claude-mythos-5-2": { inputPerM: 8, outputPerM: 40, cacheReadPerM: 0.2, cacheWritePerM: 10 },
   "claude-mythos-5-1": { inputPerM: 10, outputPerM: 50, cacheReadPerM: 0.25, cacheWritePerM: 12.5 },
   "claude-mythos-5": { inputPerM: 10, outputPerM: 50, cacheReadPerM: 1, cacheWritePerM: 12.5 },
+  "claude-opus-5-6": { inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2, cacheWritePerM: 5 },
   "claude-opus-5-5": { inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2, cacheWritePerM: 5 },
   "claude-opus-5": { inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5, cacheWritePerM: 6.25 },
+  "claude-sonnet-5-6": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.1, cacheWritePerM: 2.5 },
   "claude-sonnet-5-5": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.1, cacheWritePerM: 2.5 },
   "claude-sonnet-5": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2, cacheWritePerM: 2.5 },
   "claude-haiku-5-5": { inputPerM: 0.1, outputPerM: 0.5, cacheReadPerM: 0.01, cacheWritePerM: 0.125 },
@@ -137,6 +139,7 @@ export const MODEL_PRICING = {
   "kimi-k3.1-pro": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2, cacheWritePerM: 2 },
   "kimi-k3.1-pro-highspeed": { inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2, cacheWritePerM: 4 },
   "kimi-k3": { inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3 },
+  "kimi-k2.6": { inputPerM: 0.95, outputPerM: 4, cacheReadPerM: 0.16, cacheWritePerM: 0.95 },
   "minimax-m4": { inputPerM: 0.8, outputPerM: 3.1, cacheReadPerM: 0.05, cacheWritePerM: 0.8 },
   "minimax-m4-highspeed": { inputPerM: 1.6, outputPerM: 6.2, cacheReadPerM: 0.1, cacheWritePerM: 1.6 },
   "minimax-m3": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.06, cacheWritePerM: 0.3 },
@@ -202,6 +205,7 @@ export const MODEL_ALIASES: Readonly<Record<string, CanonicalModelId>> = {
   "k3": "kimi-k3",
   "k3.1-pro": "kimi-k3.1-pro",
   "k3.1-pro-highspeed": "kimi-k3.1-pro-highspeed",
+  "kimi-k2-6": "kimi-k2.6",
 };
 
 const UNPRICEABLE_MODELS: ReadonlySet<string> = new Set([
@@ -219,7 +223,9 @@ const UNPRICEABLE_MODELS: ReadonlySet<string> = new Set([
 const BEDROCK_ANTHROPIC_RE = /^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global)\.)?anthropic\.(claude-.+)$/;
 const BEDROCK_VERSION_RE = /-v\d+:\d+$/;
 const DATE_OR_LATEST_RE = /(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest)$/;
-const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max)$/;
+const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra)$/;
+const OPENCODE_VARIANT_SUFFIX_RE = /#(?:minimal|low|medium|high|xhigh|max|ultra|thinking)$/;
+const COLON_VARIANT_SUFFIX_RE = /:(?:thinking|free|exacto|extended|nitro|floor|online|beta)$/;
 const CLAUDE_THINKING_SUFFIX_RE = /-thinking$/;
 const CLAUDE_FAMILY_FIRST_RE = /^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[.-](\d+))?$/;
 const CLAUDE_VERSION_FIRST_RE = /^claude-(\d+)(?:[.-](\d+))?-(opus|sonnet|haiku|fable|mythos)$/;
@@ -248,14 +254,19 @@ function stripSingleContextTag(value: string): string | null {
   if (tagStart === -1) return value;
   const stripped = value.slice(0, tagStart);
   // Reject double-tagged ids (e.g. `claude-sonnet-4-6[1m][2m]`) rather than guessing.
-  return findTrailingContextTagStart(stripped) !== -1 ? null : stripped;
+  if (findTrailingContextTagStart(stripped) !== -1) return null;
+  const tag = value.slice(tagStart + 1, -1);
+  const isFast = tag.split(",").some((part) => part.trim() === "fast=true");
+  return isFast && !stripped.endsWith("-fast") ? `${stripped}-fast` : stripped;
 }
 
 function stripRoutingPrefix(value: string): string {
   const slash = value.lastIndexOf("/");
   const afterSlash = slash === -1 ? value : value.slice(slash + 1);
-  const colon = afterSlash.lastIndexOf(":");
-  return colon === -1 ? afterSlash : afterSlash.slice(colon + 1);
+  const withoutVariant = afterSlash.replace(COLON_VARIANT_SUFFIX_RE, "");
+  if (slash !== -1) return withoutVariant;
+  const colon = withoutVariant.lastIndexOf(":");
+  return colon === -1 ? withoutVariant : withoutVariant.slice(colon + 1);
 }
 
 function stripEffortSuffix(value: string): string {
@@ -278,8 +289,9 @@ function normalizeClaudeId(form: string): string | null {
 }
 
 function normalizeCanonicalModel(raw: string, namespace: string | null): string[] {
-  const bedrock = BEDROCK_ANTHROPIC_RE.exec(raw);
-  const base = bedrock?.[1] ? bedrock[1].replace(BEDROCK_VERSION_RE, "") : stripRoutingPrefix(raw);
+  const withoutHashVariant = raw.replace(OPENCODE_VARIANT_SUFFIX_RE, "");
+  const bedrock = BEDROCK_ANTHROPIC_RE.exec(withoutHashVariant);
+  const base = bedrock?.[1] ? bedrock[1].replace(BEDROCK_VERSION_RE, "") : stripRoutingPrefix(withoutHashVariant);
   if (!base || UNPRICEABLE_MODELS.has(base)) return [];
 
   const forms: string[] = [];
