@@ -127,14 +127,14 @@ export function BotTasksOverview({
   }, [tasks])
 
   // Auto-release stale filters when WS updates remove the filtered bot or resolve all blockers (P1-8)
-  const activeBotId = selectedBotId && bots.some((b) => b.id === selectedBotId) ? selectedBotId : null
+  const activeBotId = bots.length > 1 && selectedBotId && bots.some((b) => b.id === selectedBotId) ? selectedBotId : null
   const openTotalCount = useMemo(() => countOpenBotTasks(tasks), [tasks])
   const botScoped = useMemo(() => (activeBotId ? tasks.filter((t) => t.participants.some((p) => p.botId === activeBotId)) : tasks), [activeBotId, tasks])
   const blockedCount = useMemo(() => botScoped.reduce((n, t) => (t.status === "blocked" ? n + 1 : n), 0), [botScoped])
   const activeOnlyBlocked = onlyBlocked && blockedCount > 0
   const filtered = useMemo(() => (activeOnlyBlocked ? botScoped.filter((t) => t.status === "blocked") : botScoped), [activeOnlyBlocked, botScoped])
-  const statusGroups = useMemo(() => groupTasksByStatus(filtered), [filtered])
-  const botGroups = useMemo(() => groupTasksByBot(filtered), [filtered])
+  const statusGroups = useMemo(() => (groupBy === "status" ? groupTasksByStatus(filtered) : []), [filtered, groupBy])
+  const botGroups = useMemo(() => (groupBy === "bot" ? groupTasksByBot(filtered) : []), [filtered, groupBy])
   const hasActiveFilter = groupBy !== "status" || activeBotId !== null || activeOnlyBlocked
   const filterSummary = [bots.find((b) => b.id === activeBotId)?.name, activeOnlyBlocked && "Blocked", groupBy === "bot" && "By bot"].filter(Boolean).join(" · ")
   const toggleSet = (setter: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>, key: string) =>

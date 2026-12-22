@@ -120,7 +120,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
         .mockReturnValueOnce(threadPinsStatement)
         .mockReturnValueOnce(taskEventsStatement),
       select: vi.fn(() => selectStatement),
-      batch: vi.fn().mockResolvedValue([[], [], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }, { rowsAffected: 0 }]),
+      batch: vi.fn().mockResolvedValue([[], [], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, { rowsAffected: 0 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }]),
     };
 
     await expect(channelQueries.deleteChannelMemberAndChildParticipants(
@@ -135,10 +135,10 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       accessStatement,
       notifyStatement,
       marksStatement,
+      taskEventsStatement,
       botFollowsStatement,
       posterGrantsStatement,
       threadPinsStatement,
-      taskEventsStatement,
     ]);
   });
 

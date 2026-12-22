@@ -123,6 +123,9 @@ async function persistAndBroadcastBotTaskUpdate(
       { route: "community/messages/properties:bot-task-event" },
     )
   }
+  // Intentional privacy & fanout boundary: only notify the mutating bot's owner.
+  // Collaborating peer owners never receive push WS events for another user's bot
+  // (preventing Hide-My-Bots inference on live WS frames); peers see updates on focus/refetch.
   const wsWork = broadcastToUserSafe(fanoutDeps, input.ownerUserId, {
     type: WS_EVENTS.BOT_TASK_UPDATE, botId: input.botId, channelId: input.channelId,
     messageId: input.messageId, state: input.state, updatedAt: input.at,

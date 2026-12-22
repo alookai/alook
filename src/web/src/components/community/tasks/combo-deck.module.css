@@ -59,7 +59,8 @@
 .comboDeckBackScrim { position: absolute; inset: 0; z-index: 25; pointer-events: none; border-radius: inherit; background: rgb(60 45 20 / 0.045); opacity: 0; transition: opacity 220ms ease-out; }
 .comboDeckSlot[data-deck-role="back"] .comboDeckBackScrim { opacity: 1; }
 :global(.alook-tn[data-tn-mode="dark"]) .comboDeckBackScrim,
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .comboDeckBackScrim { background: rgb(0 0 0 / 0.28); }
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .comboDeckBackScrim,
+:global(.dark) .comboDeckBackScrim { background: rgb(0 0 0 / 0.28); }
 
 @media (prefers-reduced-motion: reduce) {
   .comboDeckSlot, .comboDeckBackScrim { animation: none !important; transition: none !important; }

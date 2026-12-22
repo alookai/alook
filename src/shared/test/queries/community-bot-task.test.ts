@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
+import { banUserFromServer } from "../../src/db/queries/community/ban"
 import { softDeleteBot } from "../../src/db/queries/community/bot"
 import {
   appendBotTaskEvent,
@@ -8,6 +9,8 @@ import {
   hasOwnerBotTasks,
   listOwnerBotTaskData,
 } from "../../src/db/queries/community/bot-task"
+import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel"
+import { cleanupDroppedPermissionState } from "../../src/db/queries/community/channel-permission-cleanup"
 import { getMessageMark, listOtherBotMarks, markMessage, unmarkMessage } from "../../src/db/queries/community/mark"
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete"
 import { createMigratedDb } from "../helpers/migrated-db"
@@ -62,8 +65,8 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
 
     expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli", "b_sam"], "2026-12-15T00:00:00.000Z")).toBe(false)
     expect(await listOwnerBotTaskData(db, { ownerUserId: "u_owner", botIds: [], visibleAnchorChannelIds: ["ch_pub"], doneSinceIso: "2026-12-15T00:00:00.000Z" }))
-      .toEqual({ activeMarks: [], recentDoneEvents: [], activeDoneParticipants: [] })
-    expect(await getOwnerBotTaskDetailData(db, { ownerUserId: "u_owner", botIds: [], messageId: "m_pub", channelId: "ch_pub" }))
+      .toEqual({ activeMarks: [], activePeerMarks: [], recentDoneEvents: [], activeDoneParticipants: [] })
+    expect(await getOwnerBotTaskDetailData(db, { botIds: [], messageId: "m_pub", channelId: "ch_pub" }))
       .toEqual({ activeMarks: [], events: [], directReplies: [], threadReplies: [], threadArchived: false })
 
     // Mark -> unmark -> re-mark (re-open) + side-thread mark inheritance (th_pub inherits anchor ch_pub)
@@ -97,7 +100,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       ownerUserId: "u_owner", botIds: ["b_alli", "b_sam"], visibleAnchorChannelIds: ["ch_pub"], doneSinceIso: "2026-12-15T00:00:00.000Z",
     })
     expect(overview.activeMarks.map((r) => [r.botId, r.messageId, r.blocked]).sort()).toEqual([["b_alli", "m_pub", 1], ["b_alli", "m_thread_msg", 0]])
-    expect(overview.activeDoneParticipants.map((r) => [r.botId, r.messageId])).toEqual([["b_sam", "m_pub"]])
+    expect(overview.activeDoneParticipants.map((r) => [r.botId, r.messageId]).sort()).toEqual([["b_sam", "m_done"], ["b_sam", "m_pub"]])
     expect(overview.recentDoneEvents.map((r) => r.messageId)).toEqual(["m_done", "m_pub"])
     expect(overview.activeMarks.some((r) => r.messageId === "m_priv")).toBe(false)
     expect(overview.recentDoneEvents.some((r) => r.messageId === "m_priv")).toBe(false)
@@ -115,14 +118,26 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_owner_kind_created"))).toBe(false)
     expect(eqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
+    // P1-1 EQP: directReplies uses partial composite index idx_message_channel_reply_seq (0 SCAN, 0 TEMP B-TREE)
+    const repliesEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT id FROM community_message
+      WHERE channel_id = 'ch_pub' AND reply_to_id IS NOT NULL AND reply_to_id = 'm_pub' AND deleted_at IS NULL
+      ORDER BY seq DESC
+      LIMIT 50
+    `).all() as Array<{ detail: string }>
+    expect(repliesEqp.some((r) => r.detail.includes("idx_message_channel_reply_seq"))).toBe(true)
+    expect(repliesEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(repliesEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
     // Detail with thread replies (m_pub) and without thread (m_done)
-    const detail = await getOwnerBotTaskDetailData(db, { ownerUserId: "u_owner", botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub" })
+    const detail = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub" })
     expect(detail.activeMarks).toHaveLength(1)
     expect(detail.events.map((e) => [e.botId, e.kind])).toEqual([["b_alli", "blocked"], ["b_sam", "done"]])
     expect(detail.directReplies.map((r) => r.id)).toEqual(["m_reply"])
     expect(detail.threadReplies.map((r) => r.id)).toEqual(["m_thread_msg"])
 
-    const doneDetail = await getOwnerBotTaskDetailData(db, { ownerUserId: "u_owner", botIds: ["b_sam"], messageId: "m_done", channelId: "ch_pub" })
+    const doneDetail = await getOwnerBotTaskDetailData(db, { botIds: ["b_sam"], messageId: "m_done", channelId: "ch_pub" })
     expect(doneDetail.threadReplies).toEqual([])
   })
 
@@ -140,7 +155,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
         createdAt: `2026-12-20T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
       })
     }
-    const recentDetail = await getOwnerBotTaskDetailData(db, { ownerUserId: "u_owner", botIds: [...bots], messageId: "m_pub", channelId: "ch_pub" })
+    const recentDetail = await getOwnerBotTaskDetailData(db, { botIds: [...bots], messageId: "m_pub", channelId: "ch_pub" })
     expect(recentDetail.events).toHaveLength(100)
     expect(recentDetail.events[0]!.note).toBe("Step 10")
     expect(recentDetail.events[99]!.note).toBe("Step 109")
@@ -172,5 +187,48 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_done", kind: "done", note: "Cascade test" })
     sqlite.prepare("DELETE FROM community_message WHERE id = 'm_done'").run()
     expect((sqlite.prepare("SELECT COUNT(*) as c FROM community_bot_task_event WHERE message_id = 'm_done'").get() as { c: number }).c).toBe(0)
+  })
+
+  it("cleans community_bot_task_event on private-channel leave with extra bots (P1-2), server ban (P1-3), and dropped permissions (P1-3)", async () => {
+    const { sqlite, db } = seedFixture()
+    const t0 = "2026-12-20T00:00:00.000Z"
+    sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES (?, ?, ?, 'access', ?)")
+      .run("cm_owner_priv", "ch_priv", "u_owner", t0)
+    sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES (?, ?, ?, 'access', ?)")
+      .run("cm_other_priv", "ch_priv", "u_other", t0)
+    sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES (?, ?, ?, 'access', ?)")
+      .run("cm_alli_priv", "ch_priv", "b_alli", t0)
+
+    const countEvents = (channelId: string, botId: string) =>
+      (sqlite.prepare("SELECT COUNT(*) as c FROM community_bot_task_event WHERE channel_id = ? AND bot_id = ?").get(channelId, botId) as { c: number }).c
+
+    // P1-2: deleteChannelMemberAndChildParticipants with extraBotUserIds deletes bot task events BEFORE removing access
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_priv", messageId: "m_priv", kind: "done", note: "Private task" })
+    expect(countEvents("ch_priv", "b_alli")).toBe(1)
+    const left = await deleteChannelMemberAndChildParticipants(db, "ch_priv", "u_owner", { extraBotUserIds: ["b_alli"], requireSurvivingHuman: false })
+    expect(left.status).toBe("removed")
+    expect(countEvents("ch_priv", "b_alli")).toBe(0)
+
+    // P1-3 (channel-permission-cleanup): cleanupDroppedPermissionState(..., { clearMarks: true }) clears bot task events in channel tree
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_pub", kind: "done", note: "Public task" })
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "th_pub", messageId: "m_thread_msg", kind: "done", note: "Thread task" })
+    expect(countEvents("ch_pub", "b_alli")).toBe(1)
+    expect(countEvents("th_pub", "b_alli")).toBe(1)
+    await cleanupDroppedPermissionState(db, "ch_pub", ["u_owner", "b_alli"], {
+      clearMarks: true, clearBotFollows: false, clearChildNotify: false, clearThreadPins: false,
+    })
+    expect(countEvents("ch_pub", "b_alli")).toBe(0)
+    expect(countEvents("th_pub", "b_alli")).toBe(0)
+
+    // P1-3 (ban): banUserFromServer clears server-scoped community_bot_task_event for target + owned bots
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_pub", kind: "done", note: "Before ban" })
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_sam", channelId: "ch_pub", messageId: "m_done", kind: "done", note: "Before ban 2" })
+    expect(countEvents("ch_pub", "b_alli")).toBe(1)
+    expect(countEvents("ch_pub", "b_sam")).toBe(1)
+    await banUserFromServer(db, {
+      serverId: "srv_1", targetUserId: "u_owner", bannedBy: "u_other", reason: "Policy", botUserIds: ["b_alli", "b_sam"],
+    })
+    expect(countEvents("ch_pub", "b_alli")).toBe(0)
+    expect(countEvents("ch_pub", "b_sam")).toBe(0)
   })
 })

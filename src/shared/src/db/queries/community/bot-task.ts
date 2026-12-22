@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { communityBotTaskEvent, communityChannel, communityMessage, communityMessageMark } from "../../community-schema";
 import { user } from "../../schema";
@@ -154,7 +154,7 @@ export async function listOwnerBotTaskData(
   const uniqueBotIds = [...new Set(opts.botIds)];
   const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
   if (uniqueBotIds.length === 0 || uniqueAnchorIds.length === 0) {
-    return { activeMarks: [], recentDoneEvents: [], activeDoneParticipants: [] };
+    return { activeMarks: [], activePeerMarks: [], recentDoneEvents: [], activeDoneParticipants: [] };
   }
   const maxActivePerBot = opts.maxActivePerBot ?? 100;
   const maxDone = opts.maxDone ?? 60;
@@ -204,8 +204,11 @@ export async function listOwnerBotTaskData(
 
   const [recentDoneEvents, ...perBotResults] = await runBatch(db, [recentDoneQuery, ...perBotQueries]);
   const activeMarks = (perBotResults as Array<Awaited<(typeof perBotQueries)[number]>>).flat();
-  const activeMessageIds = [...new Set(activeMarks.map((m) => m.messageId))];
-  const [activePeerMarks, activeDoneParticipants] = activeMessageIds.length > 0
+  const taskMessageIds = [...new Set([
+    ...activeMarks.map((m) => m.messageId),
+    ...(recentDoneEvents as Array<{ messageId: string }>).map((e) => e.messageId),
+  ])];
+  const [activePeerMarks, activeDoneParticipants] = taskMessageIds.length > 0
     ? await runBatch(db, [
         db
           .select({
@@ -216,7 +219,7 @@ export async function listOwnerBotTaskData(
             createdAt: communityMessageMark.createdAt,
             updatedAt: communityMessageMark.updatedAt,
           })
-          .from(sql`json_each(${JSON.stringify(activeMessageIds)}) AS active_msg`)
+          .from(sql`json_each(${JSON.stringify(taskMessageIds)}) AS active_msg`)
           .crossJoin(communityMessageMark)
           .innerJoin(user, eq(communityMessageMark.userId, user.id))
           .where(and(
@@ -230,7 +233,7 @@ export async function listOwnerBotTaskData(
             note: communityBotTaskEvent.note,
             createdAt: communityBotTaskEvent.createdAt,
           })
-          .from(sql`json_each(${JSON.stringify(activeMessageIds)}) AS active_msg`)
+          .from(sql`json_each(${JSON.stringify(taskMessageIds)}) AS active_msg`)
           .crossJoin(communityBotTaskEvent)
           .where(and(
             eq(communityBotTaskEvent.messageId, sql<string>`CAST(active_msg.value AS TEXT)`),
@@ -244,7 +247,7 @@ export async function listOwnerBotTaskData(
 
 export async function getOwnerBotTaskDetailData(
   db: Database,
-  opts: { ownerUserId: string; botIds: readonly string[]; messageId: string; channelId: string },
+  opts: { botIds: readonly string[]; messageId: string; channelId: string },
 ) {
   const uniqueBotIds = [...new Set(opts.botIds)];
   if (uniqueBotIds.length === 0) return { activeMarks: [], events: [], directReplies: [], threadReplies: [], threadArchived: false };
@@ -277,7 +280,12 @@ export async function getOwnerBotTaskDetailData(
       .select(replyCols)
       .from(communityMessage)
       .innerJoin(user, eq(communityMessage.authorId, user.id))
-      .where(and(eq(communityMessage.channelId, opts.channelId), eq(communityMessage.replyToId, opts.messageId), isNull(communityMessage.deletedAt)))
+      .where(and(
+        eq(communityMessage.channelId, opts.channelId),
+        isNotNull(communityMessage.replyToId),
+        eq(communityMessage.replyToId, opts.messageId),
+        isNull(communityMessage.deletedAt),
+      ))
       .orderBy(desc(communityMessage.seq))
       .limit(50),
     db

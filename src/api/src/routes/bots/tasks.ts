@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage } from "@alook/shared"
+import { canonicalCommunityUserImage, scopeForChannel } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -74,35 +74,39 @@ function upsertDoneParticipant(byBot: Map<string, ApiBotTaskParticipant>, bot: B
   })
 }
 
+type PeerScopeEntry = { serverId: string | null; channelType: string | null; ids: Set<string> }
+const peerScopeKey = (serverId: string | null, channelType: string | null) => `${serverId ?? ""}:${channelType ?? ""}`
+
 // Fail-closed Hide-My-Bots gate: collaborating non-owned bots are ONLY visible when
-// explicitly verified as active bots AND not hidden for the viewer in the channel's scope.
+// explicitly verified as active (non-deleted) bots AND not hidden for the viewer via canonical scopeForChannel.
 async function resolveVisiblePeerBotsByScope(
   db: Database,
   viewerId: string,
   ownedBotMap: ReadonlyMap<string, BotMeta>,
-  peerBotIdsByScope: ReadonlyMap<string | null, Set<string>>,
-): Promise<Map<string | null, Map<string, BotMeta>>> {
-  const allForeignIds = [...new Set([...peerBotIdsByScope.values()].flatMap((set) => [...set]))]
+  peerScopes: ReadonlyMap<string, PeerScopeEntry>,
+): Promise<Map<string, Map<string, BotMeta>>> {
+  const allForeignIds = [...new Set([...peerScopes.values()].flatMap((entry) => [...entry.ids]))]
     .filter((id) => !ownedBotMap.has(id))
-  const out = new Map<string | null, Map<string, BotMeta>>()
+  const out = new Map<string, Map<string, BotMeta>>()
   if (allForeignIds.length === 0) return out
   const users = await withD1Retry(() => queries.user.getUsersByIdsInternal(db, allForeignIds), { route: "community/bots/tasks:peer-users" })
-  const foreignUserById = new Map(users.filter((u) => u.isBot === true).map((u) => [u.id, u]))
-  const resolveHidden = queries.communityUserProfile?.resolveHiddenBotIdsForViewer
+  const foreignUserById = new Map(users.filter((u) => u.isBot === true && u.deletedAt == null).map((u) => [u.id, u]))
+  const resolveHidden = queries.communityUserProfile?.resolveHiddenBotIds
   if (!resolveHidden) return out
 
-  await Promise.all([...peerBotIdsByScope.entries()].map(async ([serverId, ids]) => {
+  await Promise.all([...peerScopes.entries()].map(async ([key, { serverId, channelType, ids }]) => {
     const candidates = [...ids].map((id) => foreignUserById.get(id)).filter((u): u is NonNullable<typeof u> => Boolean(u))
     if (candidates.length === 0) return
+    const scope = scopeForChannel(viewerId, { serverId, type: channelType ?? undefined })
     const hidden = await withD1Retry(
-      () => resolveHidden(db, viewerId, candidates, serverId ? { serverId, revealToOwner: true } : { alwaysHideNonFriends: true }),
+      () => resolveHidden(db, scope, candidates),
       { route: "community/bots/tasks:peer-mask" },
     )
     const visible = new Map<string, BotMeta>()
     for (const u of candidates) {
       if (!hidden.has(u.id)) visible.set(u.id, { id: u.id, name: u.name, avatar: formatAvatar(u) })
     }
-    out.set(serverId, visible)
+    out.set(key, visible)
   }))
   return out
 }
@@ -171,36 +175,38 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       if (bot) applyActiveMark(ensureBucket(m).byBot, bot, m, 280)
     }
     const activeIds = new Set(buckets.keys())
-
-    // Resolve collaborating non-owned bots strictly through Hide-My-Bots per channel scope
-    const peerIdsByScope = new Map<string | null, Set<string>>()
-    const recordPeer = (messageId: string, botId: string) => {
-      if (botById.has(botId)) return
-      const b = buckets.get(messageId)
-      if (!b) return
-      let set = peerIdsByScope.get(b.meta.serverId)
-      if (!set) { set = new Set(); peerIdsByScope.set(b.meta.serverId, set) }
-      set.add(botId)
-    }
-    for (const m of activePeerMarks) recordPeer(m.messageId, m.botId)
-    for (const d of activeDoneParticipants) recordPeer(d.messageId, d.botId)
-    const visiblePeersByScope = await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerIdsByScope)
-    const resolveBot = (serverId: string | null, botId: string) => botById.get(botId) ?? visiblePeersByScope.get(serverId)?.get(botId)
-
-    for (const m of activePeerMarks) {
-      const b = buckets.get(m.messageId)
-      const bot = b ? resolveBot(b.meta.serverId, m.botId) : undefined
-      if (b && bot && !b.byBot.has(bot.id)) applyActiveMark(b.byBot, bot, m, 280)
-    }
-    for (const d of activeDoneParticipants) {
-      const b = buckets.get(d.messageId)
-      const bot = b ? resolveBot(b.meta.serverId, d.botId) : undefined
-      if (b && bot) upsertDoneParticipant(b.byBot, bot, clip(d.note, 280), d.createdAt)
-    }
     for (const d of recentDoneEvents) {
       if (activeIds.has(d.messageId)) continue
       const bot = botById.get(d.botId)
       if (bot) upsertDoneParticipant(ensureBucket(d).byBot, bot, clip(d.note, 280), d.createdAt)
+    }
+
+    // Resolve collaborating non-owned bots strictly through Hide-My-Bots per canonical channel scope
+    const peerScopes = new Map<string, PeerScopeEntry>()
+    const recordPeer = (messageId: string, botId: string) => {
+      if (botById.has(botId)) return
+      const b = buckets.get(messageId)
+      if (!b) return
+      const key = peerScopeKey(b.meta.serverId, b.meta.channelType)
+      let entry = peerScopes.get(key)
+      if (!entry) { entry = { serverId: b.meta.serverId, channelType: b.meta.channelType, ids: new Set() }; peerScopes.set(key, entry) }
+      entry.ids.add(botId)
+    }
+    for (const m of activePeerMarks) recordPeer(m.messageId, m.botId)
+    for (const d of activeDoneParticipants) recordPeer(d.messageId, d.botId)
+    const visiblePeersByScope = await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerScopes)
+    const resolveBot = (meta: TaskTargetMeta, botId: string) =>
+      botById.get(botId) ?? visiblePeersByScope.get(peerScopeKey(meta.serverId, meta.channelType))?.get(botId)
+
+    for (const m of activePeerMarks) {
+      const b = buckets.get(m.messageId)
+      const bot = b ? resolveBot(b.meta, m.botId) : undefined
+      if (b && bot && !b.byBot.has(bot.id)) applyActiveMark(b.byBot, bot, m, 280)
+    }
+    for (const d of activeDoneParticipants) {
+      const b = buckets.get(d.messageId)
+      const bot = b ? resolveBot(b.meta, d.botId) : undefined
+      if (b && bot) upsertDoneParticipant(b.byBot, bot, clip(d.note, 280), d.createdAt)
     }
 
     const tasks = [...buckets.values()]
@@ -235,14 +241,15 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const [detailData, authors] = await withD1Retry(
       () => Promise.all([
         queries.communityBotTask.getOwnerBotTaskDetailData(db, {
-          ownerUserId: authUser.userId, botIds: [...botById.keys()], messageId, channelId: sourceMessage.channelId,
+          botIds: [...botById.keys()], messageId, channelId: sourceMessage.channelId,
         }),
         queries.user.getUsersByIdsInternal(db, [sourceMessage.authorId]),
       ]),
       { route: "community/bots/tasks/[messageId]:hydrate" },
     )
 
-    // Viewer's OWN bot must have participated (active mark or terminal 'done' event)
+    // Viewer's OWN bot must have participated (active mark or terminal 'done' event;
+    // events are capped at the 100 most recent per task).
     const ownerParticipated =
       detailData.activeMarks.some((m) => botById.has(m.botId))
       || detailData.events.some((ev) => ev.kind === "done" && botById.has(ev.botId))
@@ -252,8 +259,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const peerIds = new Set<string>()
     for (const m of detailData.activeMarks) if (!botById.has(m.botId)) peerIds.add(m.botId)
     for (const ev of detailData.events) if (!botById.has(ev.botId)) peerIds.add(ev.botId)
+    const detailScopeKey = peerScopeKey(channel.serverId ?? null, channel.type ?? null)
     const visiblePeers = peerIds.size > 0
-      ? (await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, new Map([[channel.serverId ?? null, peerIds]]))).get(channel.serverId ?? null)
+      ? (await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, new Map([[detailScopeKey, { serverId: channel.serverId ?? null, channelType: channel.type ?? null, ids: peerIds }]]))).get(detailScopeKey)
       : undefined
     const resolveBot = (botId: string) => botById.get(botId) ?? visiblePeers?.get(botId)
 

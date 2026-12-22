@@ -76,7 +76,12 @@ function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): boolean {
   if (prev.kind !== next.kind || prev.key !== next.key) return false
   switch (prev.kind) {
     case "message":
-      return next.kind === "message" && prev.m === next.m && prev.chainRole === next.chainRole && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
+      return next.kind === "message"
+        && prev.m === next.m
+        && prev.chainRole === next.chainRole
+        && Boolean(prev.hasBotTask) === Boolean(next.hasBotTask)
+        && prev.paddingTop === next.paddingTop
+        && prev.paddingBottom === next.paddingBottom
     case "leading":
       return next.kind === "leading"
         && Boolean(prev.hidden) === Boolean(next.hidden)
@@ -846,25 +851,26 @@ export function useMessageListVirtualizer({
       mountedCandidateKeys.add(item.key)
     }
 
-    let unmountedLeadingChanged = false
-    const firstItem = items[0]
-    if (firstItem?.kind === "leading" && !mountedCandidateKeys.has(firstItem.key)) {
-      const prevLeading = prevItemsByKey.get(firstItem.key)
-      if (prevLeading && !isFlatItemLayoutEquivalent(prevLeading, firstItem)) {
-        virtualizer.itemSizeCache.delete(firstItem.key)
-        virtualizer.resizeItem(0, virtualizer.options.estimateSize(0))
-        unmountedLeadingChanged = true
+    let unmountedChanged = false
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!
+      if (mountedCandidateKeys.has(item.key)) continue
+      const prevItem = prevItemsByKey.get(item.key)
+      if (prevItem && !isFlatItemLayoutEquivalent(prevItem, item)) {
+        virtualizer.itemSizeCache.delete(item.key)
+        virtualizer.resizeItem(i, virtualizer.options.estimateSize(i))
+        unmountedChanged = true
       }
     }
     if (candidateNodes.length === 0) {
-      if (unmountedLeadingChanged) flushTotalSizeNotification(virtualizer)
+      if (unmountedChanged) flushTotalSizeNotification(virtualizer)
       return
     }
 
     const viewport = readScrollViewportRect(virtualizer, false)
     if (viewport.width <= 0 || viewport.height <= 0) {
       wasHiddenRef.current = true
-      if (unmountedLeadingChanged) flushTotalSizeNotification(virtualizer)
+      if (unmountedChanged) flushTotalSizeNotification(virtualizer)
       return
     }
 
@@ -881,7 +887,7 @@ export function useMessageListVirtualizer({
       }
     }
     if (changedNodes.length === 0) {
-      if (unmountedLeadingChanged) flushTotalSizeNotification(virtualizer)
+      if (unmountedChanged) flushTotalSizeNotification(virtualizer)
       return
     }
 

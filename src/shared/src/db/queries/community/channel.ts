@@ -1444,14 +1444,14 @@ export async function deleteChannelMemberAndChildParticipants(
   const removeThreadPins = buildDeleteChannelPinsForUsersInChannelsStatement(db, removedTargetIds, childIds, cascadeGuards);
   const removeChannelBotTaskEvents = buildDeleteBotTaskEventsForUsersInChannelTree(db, channelId, childIds, userId, removedUserIds, cascadeGuards);
   const batch: any[] = removeBotAccess
-    ? [selectProjectedBotFollows, removeChildParticipants, removeChannelMarks, removeChannelBotFollows, removePosterGrants, removeBotAccess, handoffCreators, removeUserAccess, ...(stillMemberOrCreator ? [stillMemberOrCreator] : []), removeThreadPins, removeChannelBotTaskEvents]
-    : [selectProjectedBotFollows, handoffCreators, removeUserAccess, removeChildParticipants, removeChannelMarks, removeChannelBotFollows, removePosterGrants, ...(stillMemberOrCreator ? [stillMemberOrCreator] : []), removeThreadPins, removeChannelBotTaskEvents];
+    ? [selectProjectedBotFollows, removeChildParticipants, removeChannelMarks, removeChannelBotTaskEvents, removeChannelBotFollows, removePosterGrants, removeBotAccess, handoffCreators, removeUserAccess, ...(stillMemberOrCreator ? [stillMemberOrCreator] : []), removeThreadPins]
+    : [selectProjectedBotFollows, handoffCreators, removeUserAccess, removeChildParticipants, removeChannelMarks, removeChannelBotTaskEvents, removeChannelBotFollows, removePosterGrants, ...(stillMemberOrCreator ? [stillMemberOrCreator] : []), removeThreadPins];
   const results = (await db.batch(batch as any)) as any[];
-  const followsIdx = removeBotAccess ? 3 : 5;
-  const botAccessIdx = removeBotAccess ? 5 : -1;
-  const handoffIdx = removeBotAccess ? 6 : 1;
-  const userAccessIdx = removeBotAccess ? 7 : 2;
-  const stillIdx = removeBotAccess ? 8 : 7;
+  const followsIdx = removeBotAccess ? 4 : 6;
+  const botAccessIdx = removeBotAccess ? 6 : -1;
+  const handoffIdx = removeBotAccess ? 7 : 1;
+  const userAccessIdx = removeBotAccess ? 8 : 2;
+  const stillIdx = removeBotAccess ? 9 : 8;
 
   const removedUserAccessRows = (results[userAccessIdx] as Array<typeof communityChannelMember.$inferSelect>) ?? [];
   const removed = removedUserAccessRows[0]

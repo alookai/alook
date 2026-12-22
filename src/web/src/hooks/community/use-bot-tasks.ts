@@ -73,7 +73,7 @@ function sameChannelTaskMap(prev: ReadonlyMap<string, BotTask> | undefined, next
   if (!prev || !next || prev.size !== next.size) return false
   for (const [id, task] of next) {
     const prior = prev.get(id)
-    if (!prior || prior.status !== task.status || prior.updatedAt !== task.updatedAt || prior.latestNote !== task.latestNote || prior.participants.length !== task.participants.length) {
+    if (!prior || prior.status !== task.status || prior.updatedAt !== task.updatedAt || prior.latestNote !== task.latestNote || prior.title !== task.title || prior.participants.length !== task.participants.length) {
       return false
     }
   }

@@ -220,6 +220,9 @@ export const communityMessage = sqliteTable(
     index("idx_community_message_channel_reply_author")
       .on(t.channelId, t.replyToId, t.authorId)
       .where(sql`${t.replyToId} IS NOT NULL`),
+    index("idx_message_channel_reply_seq")
+      .on(t.channelId, t.replyToId, t.seq)
+      .where(sql`${t.replyToId} IS NOT NULL`),
   ]
 );
 

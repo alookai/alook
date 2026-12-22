@@ -17,7 +17,7 @@ import { flattenMessageItems } from "@/lib/community/messages/message-list-items
 import type { BotTask, BotTaskEvent } from "@/lib/community/models/bot-task"
 import { EMPTY_ACTIVE_SESSIONS_SNAPSHOT, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { handleBotRuntimeUpdate, handleBotTaskUpdate } from "@/lib/community/ws/presence-machine-events"
-import { handleMessageCreate, handleMessageDelete } from "@/lib/community/ws/message-events"
+import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "@/lib/community/ws/message-events"
 import { communityKeys } from "@/lib/query-keys"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
 import { BotTasksOverview } from "./bot-tasks-overview"
@@ -59,30 +59,47 @@ vi.mock("../shell/shell-overlays-bundle", async () => {
   return { TaskDetailSheet: mod.TaskDetailSheet }
 })
 
+function makeTask(overrides: Partial<BotTask> & { id: string }): BotTask {
+  const createdAt = overrides.createdAt ?? "2026-12-22T01:00:00.000Z"
+  const updatedAt = overrides.updatedAt ?? createdAt
+  const status = overrides.status ?? "running"
+  return {
+    messageId: overrides.id,
+    channelId: "ch1",
+    channelName: "design-review",
+    serverId: "srv1",
+    messageSeq: 41,
+    title: `Task ${overrides.id}`,
+    status,
+    latestNote: "Working",
+    createdAt,
+    updatedAt,
+    participants: [{ botId: "b3", botName: "Alex", status, latestNote: "Working", createdAt, updatedAt }],
+    ...overrides,
+  }
+}
+
 const MULTI_BOT_TASKS: BotTask[] = [
-  {
-    id: "m1", messageId: "m1", channelId: "ch1", channelName: "design-review", serverId: "srv1", messageSeq: 41,
-    title: "Tighten mobile header contrast", status: "blocked", latestNote: "Pick 72% or 85% opacity",
-    createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z",
+  makeTask({
+    id: "m1", title: "Tighten mobile header contrast", status: "blocked", latestNote: "Pick 72% or 85% opacity",
+    updatedAt: "2026-12-22T01:10:00.000Z",
     participants: [
       { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Pick 72% or 85% opacity", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z" },
       { botId: "b2", botName: "Sam", status: "done", latestNote: "Verified 390px overflow", createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:08:00.000Z" },
       { botId: "b3", botName: "Alex", status: "running", latestNote: "Checking perf", createdAt: "2026-12-22T01:03:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z" },
       { botId: "b4", botName: "Nova", status: "running", latestNote: "Audit", createdAt: "2026-12-22T01:04:00.000Z", updatedAt: "2026-12-22T01:09:30.000Z" },
     ],
-  },
-  ...Array.from({ length: 6 }, (_, i): BotTask => ({
-    id: `r${i}`, messageId: `r${i}`, channelId: "ch1", channelName: "design-review", serverId: "srv1", messageSeq: 50 + i,
-    title: `Running task ${i}`, status: "running", latestNote: "Working",
+  }),
+  ...Array.from({ length: 6 }, (_, i) => makeTask({
+    id: `r${i}`, messageSeq: 50 + i, title: `Running task ${i}`,
     createdAt: "2026-12-22T01:01:00.000Z", updatedAt: `2026-12-22T01:1${i}:00.000Z`,
-    participants: [{ botId: "b3", botName: "Alex", status: "running", latestNote: "Working", createdAt: "2026-12-22T01:01:00.000Z", updatedAt: `2026-12-22T01:1${i}:00.000Z` }],
   })),
-  {
-    id: "m3", messageId: "m3", channelId: "ch2", channelName: null, channelType: "group_dm", serverId: null, messageSeq: 39,
+  makeTask({
+    id: "m3", channelId: "ch2", channelName: null, channelType: "group_dm", serverId: null, messageSeq: 39,
     title: "Simplify empty state", status: "done", latestNote: "Merged",
     createdAt: "2026-12-22T00:10:00.000Z", updatedAt: "2026-12-22T00:30:00.000Z",
     participants: [{ botId: "b1", botName: "Alli", status: "done", latestNote: "Merged", createdAt: "2026-12-22T00:10:00.000Z", updatedAt: "2026-12-22T00:30:00.000Z" }],
-  },
+  }),
 ]
 
 const LIVE_SNAPSHOT: ActiveSessionsSnapshot = {
@@ -156,6 +173,18 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     fireEvent.click(view.getByTestId("overview-bot-done-toggle-b1"))
     fireEvent.click(view.getByTestId("overview-task-row-m1-b1"))
     expect(onSelect).toHaveBeenCalled()
+
+    // P2: switch back to By status, filter to b1, then shrink to a single bot -> activeBotId clears cleanly
+    fireEvent.click(view.getByTestId("tasks-filter-trigger"))
+    fireEvent.click(view.getByTestId("overview-groupby-status"))
+    fireEvent.click(view.getByTestId("tasks-filter-trigger"))
+    fireEvent.click(view.getByTestId("overview-filter-blocked"))
+    fireEvent.click(view.getByTestId("tasks-filter-trigger"))
+    fireEvent.click(view.getByTestId("overview-bot-filter-b1"))
+    const singleBotTasks = [makeTask({ id: "solo", title: "Solo bot task" })]
+    view.rerender(<BotTasksOverview tasks={singleBotTasks} onSelectTask={onSelect} showClose onClose={onClose} />)
+    expect(view.getByTestId("overview-task-row-solo")).toBeTruthy()
+    expect(view.getByTestId("tasks-filter-trigger").getAttribute("data-filtered")).toBeNull()
 
     // Empty state
     const empty = render(<BotTasksOverview tasks={[]} onSelectTask={onSelect} />)
@@ -315,19 +344,25 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(hook.result.current.ch2?.get("m3")?.id).toBe("m3")
     expect(hook.result.current.none).toBeUndefined()
 
-    // P2-6: updating an unrelated channel (ch2) preserves exact ch1 Map reference
+    // P2-6: updating an unrelated channel (ch2) preserves exact ch1 Map reference; title edit on ch1 updates ch1 Map
     act(() => {
       client.setQueryData(communityKeys.botTasks(), {
         tasks: MULTI_BOT_TASKS.map((t) => (t.channelId === "ch2" ? { ...t, updatedAt: "2026-12-22T02:00:00.000Z" } : t)),
       })
     })
     expect(hook.result.current.ch1).toBe(ch1MapBefore)
+    act(() => {
+      client.setQueryData(communityKeys.botTasks(), {
+        tasks: MULTI_BOT_TASKS.map((t) => (t.id === "m1" ? { ...t, title: "Renamed task title" } : t)),
+      })
+    })
+    expect(hook.result.current.ch1?.get("m1")?.title).toBe("Renamed task title")
 
     // useBotTaskDetail fetches /api/community/bots/tasks/:messageId
     const detailHook = renderHook(() => useBotTaskDetail("m1"), { wrapper })
     await waitFor(() => expect(detailHook.result.current.data?.task.id).toBe("m1"))
 
-    // P2-5 & P0-4: WS invalidations pass exact: true, and handleMessageCreate invalidates open botTaskDetail(replyTo.id)
+    // P2-5 & P0-4 & P2: WS invalidations pass exact: true, and reply create/edit/delete invalidate open channel botTaskDetail
     const invSpy = vi.spyOn(client, "invalidateQueries")
     handleBotTaskUpdate({ type: "community:bot_task.update", botId: "b1", channelId: "ch1", messageId: "m1", state: "blocked", updatedAt: "2026-12-22T01:10:00.000Z" }, { queryClient: client } as never)
     expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks(), exact: true }))
@@ -336,8 +371,10 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     handleBotRuntimeUpdate({ type: "community:bot.runtime_update", bots: [], removedBotIds: ["b1"] }, { queryClient: client } as never)
     expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks(), exact: true }))
     invSpy.mockClear()
-    handleMessageDelete({ type: "community:message.delete", channelId: "ch1", messageId: "m1", seq: 41, deletedAt: "2026-12-22T01:12:00.000Z", lastMessageAt: null }, { queryClient: client } as never)
-    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTasks(), exact: true }))
+    handleMessageDelete({ type: "community:message.delete", channelId: "ch1", messageId: "r_other", seq: 42, deletedAt: "2026-12-22T01:12:00.000Z", lastMessageAt: null }, { queryClient: client } as never)
+    expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTaskDetail("m1"), exact: true }))
+    invSpy.mockClear()
+    handleMessageUpdated({ type: "community:message.updated", channelId: "ch1", messageId: "r_other" } as never, { queryClient: client } as never)
     expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.botTaskDetail("m1"), exact: true }))
     invSpy.mockClear()
     handleMessageCreate(
@@ -353,7 +390,7 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
           content: "Live update",
           type: "chat",
           seq: 45,
-          replyToId: "m1",
+          replyToId: "reply_depth_2",
           clientNonce: "nonce_1",
           attachments: [],
           createdAt: "2026-12-22T01:13:00.000Z",

@@ -27,7 +27,7 @@ export function TaskStatusGlyph({ status, size = "sm", className }: { status: Bo
   }
   return status === "blocked"
     ? <CircleAlert isAnimated={false} strokeWidth={2.25} aria-hidden="true" data-task-status-glyph="blocked" className={cn(iconSize, "shrink-0", styles.taskGlyphBlocked, className)} />
-    : <CircleCheck isAnimated={false} aria-hidden="true" data-task-status-glyph="done" className={cn(iconSize, "shrink-0 text-(--approval-pass)/80", className)} />
+    : <CircleCheck isAnimated={false} aria-hidden="true" data-task-status-glyph="done" className={cn(iconSize, "shrink-0", styles.taskGlyphDone, className)} />
 }
 
 export function TaskStatusBadge({ status, className }: { status: BotTaskStatus; className?: string }) {

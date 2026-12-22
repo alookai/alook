@@ -215,9 +215,10 @@ export function useMessageListController({
   const leadingState: LeadingItemState = historyStartKnown
     ? "hero"
     : (showOlderLoadingIndicator || !!olderLoadError ? "loading" : "hidden")
+  const botTaskKeysSig = tasksByMessageId?.size ? [...tasksByMessageId.keys()].sort().join("\0") : ""
   const botTaskMessageIds = useMemo(
-    () => (tasksByMessageId?.size ? new Set(tasksByMessageId.keys()) : undefined),
-    [tasksByMessageId],
+    () => (botTaskKeysSig ? new Set(botTaskKeysSig.split("\0")) : undefined),
+    [botTaskKeysSig],
   )
   const unfoldableMessageIds = useMemo(() => {
     if (!botTaskMessageIds?.size) return pinnedIds
