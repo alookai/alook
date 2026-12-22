@@ -141,6 +141,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   dms: () => communityKeys.dms(),
   folders: () => communityKeys.folders(),
   machines: () => communityKeys.machines(),
+  machineAccounts: () => communityKeys.machineAccounts("mach_1"),
   runtimeModels: () => communityKeys.runtimeModels("mach_1", "codex"),
   bots: () => communityKeys.bots(),
   botUsage: () => communityKeys.botUsage(),

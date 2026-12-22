@@ -1,0 +1,279 @@
+import { useEffect, useState, type ReactNode } from "react"
+import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, fn, userEvent, waitFor } from "storybook/test"
+import type {
+  MachineAccountPoolState,
+  MachineAccountsSnapshot,
+  MachineCapacitySummary,
+  ProviderQuotaObservation,
+} from "@alook/shared"
+import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
+import { CurrentUserProvider } from "../../../web/src/contexts/community/current-user"
+import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
+import { MachineList } from "../../../web/src/components/community/machines/machine-list"
+import { AppSurface } from "../../../web/src/components/ui/app-surface"
+import { communityKeys } from "../../../web/src/lib/query-keys"
+import type { MachineSummary } from "../../../web/src/lib/community/bots/machines"
+import type { MachineAccountsCacheEntry } from "../../../web/src/lib/community/ws/machine-accounts-events"
+import { tid } from "../../../web/src/lib/community/testids"
+
+const FRESH = { updatedAt: Date.now() + 365 * 86_400_000 }
+const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
+const minsFromNow = (m: number) => new Date(Date.now() + m * 60_000).toISOString()
+
+const STORY_USER = { id: "demo-lin", email: "lin@acme.dev", name: "Lin", discriminator: "1813", avatar: "/landing/people/lin.webp" }
+const HOUSE_CAPACITY: MachineCapacitySummary = { isFounder: false, plan: { id: "house", displayName: "House" }, limit: 3, ownedCount: 2, onlineCount: 2 }
+
+const WORK_MACBOOK: MachineSummary = {
+  id: "m-work-mbp", displayName: "Work MacBook", hostname: "work-macbook.local",
+  platform: "darwin", arch: "arm64", osRelease: "24.2.0", daemonVersion: "0.1.110",
+  status: "online", lastSeenAt: minsAgo(0), createdAt: minsAgo(43_200), updatedAt: minsAgo(1),
+  availableRuntimes: [
+    { id: "claude", version: "1.0.5", status: "healthy", installMethod: "native", updateCapability: "supported" },
+    { id: "codex-cli", version: "0.130.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+    { id: "agy", version: "1.5.18", status: "healthy", installMethod: "native", updateCapability: "manual" },
+  ],
+}
+
+const STUDIO_LINUX: MachineSummary = {
+  id: "m-studio-linux", displayName: "Studio Linux Box", hostname: "studio-box",
+  platform: "linux", arch: "x64", osRelease: "6.8.0", daemonVersion: "0.1.110",
+  status: "online", lastSeenAt: minsAgo(1), createdAt: minsAgo(17_280), updatedAt: minsAgo(2),
+  availableRuntimes: [
+    { id: "claude", version: "1.0.5", status: "healthy", installMethod: "native", updateCapability: "supported" },
+    { id: "codex-cli", version: "0.130.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+  ],
+}
+
+function quota(remainingPct: number, resetMins: number): ProviderQuotaObservation {
+  return {
+    status: "available",
+    sourceEpoch: `demo-${remainingPct}`,
+    freshForSeconds: 300,
+    limits: [{
+      bucket: {
+        product: { kind: "reported", id: "claude", displayName: "Claude" },
+        model: { kind: "not_applicable" },
+        window: { kind: "rolling", durationSeconds: 18_000, displayName: "5h limit" },
+        limitId: "five-hour",
+      },
+      usedPercent: 100 - remainingPct,
+      resetsAt: minsFromNow(resetMins),
+    }],
+  }
+}
+
+const SIGN_IN_FLOW: NonNullable<MachineAccountPoolState["loginFlow"]> = {
+  flowId: "flow-demo",
+  status: "pending",
+  verificationUrl: "https://claude.ai/oauth/authorize",
+  userCode: "K7M9-4X2P",
+}
+
+function buildSnapshots(kind: "single" | "single-signin" | "multi-signin" | "multi" | "low-quota"): Record<string, MachineAccountsSnapshot> {
+  const studio: MachineAccountsSnapshot = {
+    revision: 1,
+    pools: [{ poolId: "claude", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(81, 211) }] }],
+  }
+  if (kind === "single" || kind === "single-signin") {
+    return {
+      [WORK_MACBOOK.id]: {
+        revision: 1,
+        pools: [
+          { poolId: "claude", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(74, 121) }], ...(kind === "single-signin" ? { loginFlow: SIGN_IN_FLOW } : {}) },
+          { poolId: "codex", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(86, 181) }] },
+          { poolId: "agy", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85, 151) }] },
+        ],
+      },
+      [STUDIO_LINUX.id]: studio,
+    }
+  }
+  const claudeAccounts: MachineAccountPoolState["accounts"] = kind === "low-quota"
+    ? [
+        { id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(3, 35) },
+        { id: "work", label: "Work", isDefault: false, order: 1, status: "ready", quota: quota(84, 241) },
+        { id: "personal", label: "Personal", isDefault: false, order: 2, status: "auth_required" },
+        { id: "studio", label: "Studio", isDefault: false, order: 3, status: "error" },
+      ]
+    : [
+        { id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(74, 121) },
+        { id: "work", label: "Work", isDefault: false, order: 1, status: "ready", quota: quota(92, 241) },
+        { id: "personal", label: "Personal", isDefault: false, order: 2, status: "ready", quota: quota(48, 181) },
+      ]
+  return {
+    [WORK_MACBOOK.id]: {
+      revision: 3,
+      pools: [
+        { poolId: "claude", activeAccountId: null, autoSwitchEnabled: true, switchThresholdPercent: 5, accounts: claudeAccounts, ...(kind === "multi-signin" ? { loginFlow: SIGN_IN_FLOW } : {}) },
+        { poolId: "codex", activeAccountId: null, autoSwitchEnabled: true, switchThresholdPercent: 10, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(61, 181) }, { id: "team", label: "Team", isDefault: false, order: 1, status: "ready", quota: quota(88, 271) }] },
+        { poolId: "agy", activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5, accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85, 151) }] },
+      ],
+    },
+    [STUDIO_LINUX.id]: studio,
+  }
+}
+
+function seedAccountsFixtures(
+  client: NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>["queryClient"],
+  machines: MachineSummary[],
+  snapshots: Record<string, MachineAccountsSnapshot>,
+) {
+  client.setQueryData(communityKeys.machines(), { machines, complete: true, observed: true, source: "network" }, FRESH)
+  client.setQueryData([...communityKeys.machines(), "observations"], { quotas: [], machineCapacity: HOUSE_CAPACITY }, FRESH)
+  client.setQueryData(communityKeys.bots(), { bots: [], observed: true, source: "network" }, FRESH)
+  client.setQueryData(["community", "latest-daemon-version"], { version: "0.1.110" }, FRESH)
+  for (const [machineId, snapshot] of Object.entries(snapshots)) {
+    client.setQueryData<MachineAccountsCacheEntry>(communityKeys.machineAccounts(machineId), { snapshot }, FRESH)
+  }
+}
+
+function SeededAccountsScope({
+  machines,
+  snapshots,
+  children,
+}: {
+  machines: MachineSummary[]
+  snapshots: Record<string, MachineAccountsSnapshot>
+  children: ReactNode
+}) {
+  const registry = useOptionalCommunityDbRegistry()
+  const client = registry?.queryClient
+  useState(() => {
+    if (client) seedAccountsFixtures(client, machines, snapshots)
+    return true
+  })
+  useEffect(() => {
+    if (client) seedAccountsFixtures(client, machines, snapshots)
+  }, [client, machines, snapshots])
+  return <>{children}</>
+}
+
+function MachinesAccountsSurface({
+  mobile = false,
+  machines = [WORK_MACBOOK, STUDIO_LINUX],
+  preset = "multi",
+}: {
+  mobile?: boolean
+  machines?: MachineSummary[]
+  preset?: "single" | "single-signin" | "multi-signin" | "multi" | "low-quota"
+}) {
+  const [snapshots] = useState(() => buildSnapshots(preset))
+  return (
+    <Fixtures accountId={STORY_USER.id}>
+      <CurrentUserProvider initialUser={STORY_USER}>
+        <SeededAccountsScope machines={machines} snapshots={snapshots}>
+          <AppSurface className={mobile ? "flex h-dvh w-full min-w-0 flex-col overflow-hidden" : "flex h-screen min-h-190 w-full min-w-0 flex-col overflow-hidden"}>
+            <MachineList onBack={mobile ? fn() : undefined} />
+          </AppSurface>
+        </SeededAccountsScope>
+      </CurrentUserProvider>
+    </Fixtures>
+  )
+}
+
+async function clickTestId(root: { querySelector: ParentNode["querySelector"] }, testId: string) {
+  const el = await waitFor(async () => {
+    const node = root.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    await expect(node).not.toBeNull()
+    return node!
+  })
+  await userEvent.click(el)
+}
+
+const meta = {
+  title: "Web/Business/Machines Multi-Account",
+  component: MachinesAccountsSurface,
+  tags: ["ai-generated"],
+  parameters: {
+    layout: "fullscreen",
+    docs: {
+      description: {
+        component: "Progressive disclosure for Machine multi-account management: zero clutter for single-account users (hidden in MachineCard ⋮ → Manage accounts…), quick-switcher directly on runtime chips once ≥2 accounts are configured.",
+      },
+    },
+  },
+} satisfies Meta<typeof MachinesAccountsSurface>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const FirstTimeSingleAccountCleanPopover: Story = {
+  render: () => <MachinesAccountsSurface preset="single" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineRuntimeChip(WORK_MACBOOK.id, "claude"))
+    await waitFor(async () => {
+      const popover = document.querySelector(`[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`)
+      await expect(popover).not.toBeNull()
+      await expect(popover?.textContent).not.toContain("Auto-switch")
+      await expect(popover?.textContent).not.toContain("Add account")
+    })
+  },
+}
+
+export const FirstTimeOverflowMenuEntry: Story = {
+  render: () => <MachinesAccountsSurface preset="single" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.machineManageAccounts(WORK_MACBOOK.id)}"]`)).not.toBeNull()
+    })
+  },
+}
+
+export const FirstTimeManageAccountsDialogSignIn: Story = {
+  render: () => <MachinesAccountsSurface preset="single-signin" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
+    await waitFor(async () => {
+      const dialog = document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+      await expect(dialog?.textContent).toContain("Waiting for sign-in")
+    })
+  },
+}
+
+export const PowerUserLightQuickSwitcherSignIn: Story = {
+  render: () => <MachinesAccountsSurface preset="multi-signin" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineRuntimeChip(WORK_MACBOOK.id, "claude"))
+    await waitFor(async () => {
+      const popover = document.querySelector(`[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`)
+      await expect(popover?.textContent).toContain("Waiting for sign-in")
+    })
+  },
+}
+
+export const PowerUserDarkMenuAndLowQuota: Story = {
+  globals: { theme: "dark" },
+  render: () => <MachinesAccountsSurface machines={[STUDIO_LINUX, WORK_MACBOOK]} preset="low-quota" />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => { await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark") })
+    await clickTestId(canvasElement, tid.machineRuntimeChip(WORK_MACBOOK.id, "claude"))
+    await clickTestId(document, tid.machineRuntimeAccountMenu(WORK_MACBOOK.id, "claude", "work"))
+    await waitFor(async () => { await expect(document.querySelector('[data-slot="dropdown-menu-content"]')).not.toBeNull() })
+  },
+}
+
+export const MobileLightManageAccountsSheet: Story = {
+  render: () => <MachinesAccountsSurface mobile preset="multi" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
+    await waitFor(async () => { await expect(document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)).not.toBeNull() })
+  },
+}
+
+export const MobileDarkSignInSheet: Story = {
+  globals: { theme: "dark" },
+  render: () => <MachinesAccountsSurface mobile preset="multi-signin" />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => { await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark") })
+    await clickTestId(canvasElement, tid.machineRuntimeChip(WORK_MACBOOK.id, "claude"))
+    await waitFor(async () => {
+      const overlay =
+        document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+        ?? document.querySelector(`[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`)
+      await expect(overlay?.textContent).toContain("Waiting for sign-in")
+    })
+  },
+}

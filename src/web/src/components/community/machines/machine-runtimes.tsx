@@ -1,13 +1,21 @@
 "use client"
 
 import { useState, type CSSProperties } from "react"
-import { hasNewerSemver, type CommunityMachineRuntime } from "@alook/shared"
+import {
+  hasNewerSemver,
+  resolveMachineAccountPoolId,
+  type CommunityMachineRuntime,
+  type MachineAccountPoolState,
+} from "@alook/shared"
 import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Badge } from "@/components/ui/badge"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { toast } from "sonner"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
@@ -21,19 +29,22 @@ import {
   getManualRuntimeUpdateCommand,
   type RuntimeUpdateTarget,
 } from "@/lib/community/bots/runtime-updates"
+import { overlayLoad } from "@/lib/overlay-load"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { tid } from "@/lib/community/testids"
+import { hasPoolAttention, type MachineAccountPoolActions } from "@/lib/community/ws/machine-accounts-events"
 
-const chipBase = "h-auto max-w-44 gap-2 px-2 py-1 text-xs"
+const MachineRuntimeAccountsSection = createPreloadableLazy(
+  () => import("./machine-runtime-accounts").then((m) => m.MachineRuntimeAccountsSection),
+).Component
+Object.assign(MachineRuntimeAccountsSection, { displayName: "MachineRuntimeAccountsSection" })
+
+const chipBase = "h-auto max-w-52 gap-2 px-2 py-1 text-xs"
 
 export function HealthyRuntimePopoverChip({
-  runtime,
-  machineId,
-  machineName,
-  machineOnline = false,
-  machineCapabilities,
-  latestVersion,
-  stickerStyle,
-  onTriggerUpdate,
+  runtime, machineId, machineName, machineOnline = false, machineCapabilities, latestVersion,
+  stickerStyle, onTriggerUpdate, accountsPool, accountsActions, accountsBusy = false,
+  accountsError, accountsUnavailableNotice, onOpenAccounts, onOpenMobileAccounts,
 }: {
   runtime: CommunityMachineRuntime
   machineId?: string
@@ -43,18 +54,23 @@ export function HealthyRuntimePopoverChip({
   latestVersion?: string | null
   stickerStyle: CSSProperties
   onTriggerUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
+  accountsPool?: MachineAccountPoolState
+  accountsActions?: MachineAccountPoolActions
+  accountsBusy?: boolean
+  accountsError?: string
+  accountsUnavailableNotice?: string
+  onOpenAccounts?: () => unknown | Promise<unknown>
+  onOpenMobileAccounts?: (runtimeId: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [isPending, setIsPending] = useState(false)
   const [copiedCmd, setCopiedCmd] = useState(false)
+  const isMobile = useIsMobile()
   const label = runtimeLabel(runtime.id)
   const currentLabel = formatRuntimeVersion(runtime.version)
   const latestLabel = formatRuntimeVersion(latestVersion)
   const isAppManaged = runtime.updateCapability === "app_managed"
-  const supportsAuto = canTriggerOneClickRuntimeUpdate(runtime, {
-    machineOnline,
-    capabilities: machineCapabilities,
-  })
+  const supportsAuto = canTriggerOneClickRuntimeUpdate(runtime, { machineOnline, capabilities: machineCapabilities })
   const hasUpdate = supportsAuto && hasNewerSemver(runtime.version, latestVersion)
   const manualCommand = canShowManualRuntimeUpdate(runtime, { machineOnline })
     ? getManualRuntimeUpdateCommand(runtime.id, runtime.installMethod)
@@ -62,6 +78,10 @@ export function HealthyRuntimePopoverChip({
   const hasManualUpdate = Boolean(manualCommand) && hasNewerSemver(runtime.version, latestVersion)
   const canClick = supportsAuto && Boolean(machineId) && Boolean(onTriggerUpdate)
   const methodCaption = !isAppManaged ? formatInstallMethodLabel(runtime.installMethod) : null
+  const accountCount = resolveMachineAccountPoolId(runtime.id) ? (accountsPool?.accounts.length ?? 0) : 0
+  const hasMultipleAccounts = accountCount >= 2
+  const hasAccountsPanel = Boolean(accountsPool) && hasMultipleAccounts
+  const hasAccountWarning = hasMultipleAccounts && hasPoolAttention(accountsPool)
 
   const copyManualCommand = async () => {
     if (!manualCommand) return
@@ -74,11 +94,12 @@ export function HealthyRuntimePopoverChip({
     }
   }
 
-  const ariaLabel = hasUpdate && latestLabel
+  const baseAriaLabel = hasUpdate && latestLabel
     ? `${label}${currentLabel ? ` ${currentLabel}` : ""} — update available to ${latestLabel}`
     : currentLabel
       ? `${label} ${currentLabel}`
       : label
+  const ariaLabel = hasMultipleAccounts ? `${baseAriaLabel} · ${accountCount} accounts` : baseAriaLabel
 
   const handleTrigger = async () => {
     if (!machineId || !onTriggerUpdate || isPending) return
@@ -92,14 +113,107 @@ export function HealthyRuntimePopoverChip({
   }
   const btnTestId = machineId ? tid.machineRuntimeUpdateButton(machineId, runtime.id) : undefined
 
+  const handleOpenChange = (nextOpen: boolean, details?: { reason?: string }) => {
+    if (!nextOpen && hasAccountsPanel && details?.reason === "focus-out") return
+    setOpen(nextOpen)
+    if (nextOpen && hasAccountsPanel) void onOpenAccounts?.()
+    if (!nextOpen) setCopiedCmd(false)
+  }
+
+  const versionAndUpdateHeader = (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <ProviderLogo provider={runtime.id} className="size-4 shrink-0" />
+            <PopoverTitle className="truncate text-sm font-semibold text-foreground">{label}</PopoverTitle>
+          </div>
+          {hasAccountsPanel && currentLabel && !hasUpdate && !hasManualUpdate ? (
+            <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{currentLabel}</span>
+          ) : null}
+        </div>
+        {(hasUpdate || hasManualUpdate) && currentLabel && latestLabel ? (
+          <p className="font-mono text-xs text-muted-foreground">
+            <span>{currentLabel}</span>
+            <span aria-hidden className="mx-1.5 text-warning">→</span>
+            <span className="font-medium text-foreground">{latestLabel}</span>
+          </p>
+        ) : currentLabel && !hasAccountsPanel ? (
+          <p className="text-xs text-muted-foreground">
+            <span className="font-mono">{currentLabel}</span>
+            {supportsAuto && Boolean(latestLabel) ? <span> · Up to date</span> : null}
+          </p>
+        ) : !currentLabel ? (
+          <p className="text-xs text-muted-foreground">Installed on {machineName || "this computer"}</p>
+        ) : null}
+        {hasAccountsPanel ? (
+          (supportsAuto && Boolean(latestLabel) && !hasUpdate) || methodCaption ? (
+            <p className="text-xs text-muted-foreground">
+              {[supportsAuto && Boolean(latestLabel) && !hasUpdate ? "Up to date" : null, methodCaption].filter(Boolean).join(" · ")}
+            </p>
+          ) : null
+        ) : methodCaption ? (
+          <p className="text-xs text-muted-foreground">{methodCaption}</p>
+        ) : null}
+      </div>
+
+      {isAppManaged ? (
+        <p className="text-xs text-muted-foreground">Managed by its desktop app</p>
+      ) : hasUpdate && canClick ? (
+        <Button type="button" size="sm" disabled={isPending} className="w-full gap-1.5" data-testid={btnTestId} onClick={() => void handleTrigger()}>
+          {isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
+          {isPending ? "Requesting…" : "Update"}
+        </Button>
+      ) : hasManualUpdate && manualCommand ? (
+        <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
+          <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{manualCommand}</code>
+          <IconButton type="button" variant="ghost" size="icon-xs" tooltip={copiedCmd ? "Copied" : "Copy update command"} aria-label="Copy update command" onClick={() => void copyManualCommand()}>
+            {copiedCmd ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+          </IconButton>
+        </div>
+      ) : null}
+    </div>
+  )
+
+  const chipContent = (
+    <>
+      <ProviderLogo provider={runtime.id} className="size-3.5 shrink-0" />
+      <span className="truncate font-medium">{label}</span>
+      {hasMultipleAccounts ? (
+        <span aria-hidden="true" data-slot="runtime-account-count" className="shrink-0 font-mono text-xs font-medium text-muted-foreground tabular-nums">
+          {accountCount}
+        </span>
+      ) : null}
+      {hasUpdate || hasAccountWarning ? (
+        <span aria-hidden data-slot={hasUpdate ? "runtime-update-dot" : "runtime-account-dot"} className="size-1.5 shrink-0 rounded-full bg-warning" />
+      ) : null}
+    </>
+  )
+
+  const chipClassName = cn(
+    chipBase,
+    "cursor-pointer transition-colors",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+  )
+
+  if (isMobile && hasAccountsPanel && onOpenMobileAccounts) {
+    return (
+      <Badge
+        variant="ghost"
+        style={stickerStyle}
+        data-machine-runtime
+        data-testid={machineId ? tid.machineRuntimeChip(machineId, runtime.id) : undefined}
+        render={<button type="button" onClick={() => onOpenMobileAccounts(runtime.id)} />}
+        aria-label={ariaLabel}
+        className={chipClassName}
+      >
+        {chipContent}
+      </Badge>
+    )
+  }
+
   return (
-    <Popover
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen)
-        if (!nextOpen) setCopiedCmd(false)
-      }}
-    >
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         data-slot="badge"
         render={
@@ -110,101 +224,52 @@ export function HealthyRuntimePopoverChip({
             data-testid={machineId ? tid.machineRuntimeChip(machineId, runtime.id) : undefined}
             render={<button type="button" />}
             aria-label={ariaLabel}
-            className={cn(
-              chipBase,
-              "cursor-pointer transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            )}
+            className={chipClassName}
           >
-            <ProviderLogo provider={runtime.id} className="size-3.5 shrink-0" />
-            <span className="truncate font-medium">{label}</span>
-            {hasUpdate ? (
-              <span
-                aria-hidden
-                data-slot="runtime-update-dot"
-                className="size-1.5 shrink-0 rounded-full bg-warning"
-              />
-            ) : null}
+            {chipContent}
           </Badge>
         }
       />
       <PopoverContent
         side="bottom"
         align="start"
+        initialFocus={false}
         data-testid={machineId ? tid.machineRuntimePopover(machineId, runtime.id) : undefined}
-        className="w-76 max-w-[calc(var(--app-safe-width)-2rem)] p-4"
+        className={cn(
+          hasAccountsPanel
+            ? "flex max-h-[min(42rem,calc(var(--app-overlay-safe-height)-2rem))] w-88 max-w-[calc(var(--app-safe-width)-2rem)] flex-col overflow-hidden p-0"
+            : "w-76 max-w-[calc(var(--app-safe-width)-2rem)] p-4",
+        )}
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <ProviderLogo provider={runtime.id} className="size-4 shrink-0" />
-              <PopoverTitle className="truncate text-sm font-semibold text-foreground">
-                {label}
-              </PopoverTitle>
-            </div>
-            {(hasUpdate || hasManualUpdate) && currentLabel && latestLabel ? (
-              <p className="font-mono text-xs text-muted-foreground">
-                <span>{currentLabel}</span>
-                <span aria-hidden className="mx-1.5 text-warning">→</span>
-                <span className="font-medium text-foreground">{latestLabel}</span>
-              </p>
-            ) : currentLabel ? (
-              <p className="text-xs text-muted-foreground">
-                <span className="font-mono">{currentLabel}</span>
-                {supportsAuto && Boolean(latestLabel) ? <span> · Up to date</span> : null}
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Installed on {machineName || "this computer"}
-              </p>
-            )}
-            {methodCaption ? (
-              <p className="text-xs text-muted-foreground">{methodCaption}</p>
-            ) : null}
-          </div>
-
-          {isAppManaged ? (
-            <p className="text-xs text-muted-foreground">Managed by its desktop app</p>
-          ) : hasUpdate && canClick ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={isPending}
-              className="w-full gap-1.5"
-              data-testid={btnTestId}
-              onClick={() => void handleTrigger()}
-            >
-              {isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
-              {isPending ? "Requesting…" : "Update"}
-            </Button>
-          ) : hasManualUpdate && manualCommand ? (
-            <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
-              <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{manualCommand}</code>
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                tooltip={copiedCmd ? "Copied" : "Copy update command"}
-                aria-label="Copy update command"
-                onClick={() => void copyManualCommand()}
-              >
-                {copiedCmd ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-              </IconButton>
-            </div>
-          ) : null}
-        </div>
+        {hasAccountsPanel && accountsPool ? (
+          <ScrollArea
+            className="flex min-h-0 flex-1 flex-col"
+            viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+            contentClassName="flex flex-col gap-3 p-4"
+          >
+            {versionAndUpdateHeader}
+            <Separator />
+            <MachineRuntimeAccountsSection
+              loadControl={overlayLoad(() => setOpen(false), open)}
+              machineId={machineId}
+              runtimeId={runtime.id}
+              pool={accountsPool}
+              actions={accountsActions}
+              machineOnline={machineOnline}
+              busy={accountsBusy}
+              error={accountsError}
+              unavailableNotice={accountsUnavailableNotice}
+            />
+          </ScrollArea>
+        ) : (
+          versionAndUpdateHeader
+        )}
       </PopoverContent>
     </Popover>
   )
 }
 
-function UnhealthyRuntimesDisclosure({
-  runtimes,
-  machineName,
-}: {
-  runtimes: CommunityMachineRuntime[]
-  machineName?: string
-}) {
+function UnhealthyRuntimesDisclosure({ runtimes, machineName }: { runtimes: CommunityMachineRuntime[]; machineName?: string }) {
   const [expanded, setExpanded] = useState(false)
   return (
     <>
@@ -223,16 +288,10 @@ function UnhealthyRuntimesDisclosure({
 }
 
 export function MachineRuntimes({
-  runtimes,
-  machineId,
-  machineName,
-  machineOnline,
-  machineCapabilities,
-  latestVersions,
-  onTriggerRuntimeUpdate,
-  onRefresh,
-  refreshing = false,
-  suppressEmptyNotice = false,
+  runtimes, machineId, machineName, machineOnline, machineCapabilities, latestVersions,
+  onTriggerRuntimeUpdate, getRuntimePool, getRuntimePoolActions, accountsBusy = false,
+  accountsError, accountsUnavailableNotice, onOpenAccounts, onOpenMobileAccounts,
+  onRefresh, refreshing = false, suppressEmptyNotice = false,
 }: {
   runtimes: CommunityMachineRuntime[] | undefined
   machineId?: string
@@ -241,6 +300,13 @@ export function MachineRuntimes({
   machineCapabilities?: readonly string[]
   latestVersions?: Readonly<Record<string, string | null>>
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
+  getRuntimePool?: (runtimeId: string) => MachineAccountPoolState | undefined
+  getRuntimePoolActions?: (runtimeId: string) => MachineAccountPoolActions | undefined
+  accountsBusy?: boolean
+  accountsError?: string
+  accountsUnavailableNotice?: string
+  onOpenAccounts?: () => unknown | Promise<unknown>
+  onOpenMobileAccounts?: (runtimeId: string) => void
   onRefresh?: () => void
   refreshing?: boolean
   suppressEmptyNotice?: boolean
@@ -249,10 +315,7 @@ export function MachineRuntimes({
   if (list.length === 0) {
     if (machineOnline === true && Array.isArray(runtimes) && !suppressEmptyNotice) {
       return (
-        <div
-          data-slot="machine-runtimes-empty"
-          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/5 px-2.5 py-2 text-xs text-foreground"
-        >
+        <div data-slot="machine-runtimes-empty" className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/5 px-2.5 py-2 text-xs text-foreground">
           <span className="flex min-w-0 flex-1 items-start gap-2">
             <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
             <span className="leading-relaxed text-muted-foreground">
@@ -260,18 +323,8 @@ export function MachineRuntimes({
             </span>
           </span>
           {onRefresh ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={refreshing}
-              className="min-h-11 shrink-0 gap-1.5 sm:min-h-7"
-              onClick={onRefresh}
-            >
-              <RefreshCw
-                aria-hidden="true"
-                className={cn("size-3", refreshing && "animate-spin motion-reduce:animate-none")}
-              />
+            <Button type="button" variant="outline" size="sm" disabled={refreshing} className="min-h-11 shrink-0 gap-1.5 sm:min-h-7" onClick={onRefresh}>
+              <RefreshCw aria-hidden="true" className={cn("size-3", refreshing && "animate-spin motion-reduce:animate-none")} />
               {refreshing ? "Refreshing…" : "Refresh"}
             </Button>
           ) : null}
@@ -296,6 +349,13 @@ export function MachineRuntimes({
             machineCapabilities={machineCapabilities}
             latestVersion={latestVersions?.[runtime.id]}
             onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
+            accountsPool={getRuntimePool?.(runtime.id)}
+            accountsActions={getRuntimePoolActions?.(runtime.id)}
+            accountsBusy={accountsBusy}
+            accountsError={accountsError}
+            accountsUnavailableNotice={accountsUnavailableNotice}
+            onOpenAccounts={onOpenAccounts}
+            onOpenMobileAccounts={onOpenMobileAccounts}
           />
         )),
         ...(unhealthy.length > 0
@@ -333,12 +393,7 @@ function UnhealthyRuntimePopoverChip({
   const [copied, setCopied] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const label = runtimeLabel(runtime.id)
-  const fixPrompt = buildRuntimeFixPrompt({
-    runtimeLabel: label,
-    runtimeId: runtime.id,
-    machineName,
-    error: runtime.lastError,
-  })
+  const fixPrompt = buildRuntimeFixPrompt({ runtimeLabel: label, runtimeId: runtime.id, machineName, error: runtime.lastError })
 
   const copyFixPrompt = async () => {
     try {
@@ -390,13 +445,7 @@ function UnhealthyRuntimePopoverChip({
                 onClick={() => setDetailsOpen((open) => !open)}
                 className="-ml-2 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
               >
-                <ChevronDown
-                  aria-hidden
-                  className={cn(
-                    "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                    detailsOpen ? "rotate-0" : "-rotate-90",
-                  )}
-                />
+                <ChevronDown aria-hidden className={cn("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", detailsOpen ? "rotate-0" : "-rotate-90")} />
                 Technical details
               </Button>
               {detailsOpen ? (
@@ -424,22 +473,17 @@ function RuntimeChip(props: {
   machineCapabilities?: readonly string[]
   latestVersion?: string | null
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
+  accountsPool?: MachineAccountPoolState
+  accountsActions?: MachineAccountPoolActions
+  accountsBusy?: boolean
+  accountsError?: string
+  accountsUnavailableNotice?: string
+  onOpenAccounts?: () => unknown | Promise<unknown>
+  onOpenMobileAccounts?: (runtimeId: string) => void
 }) {
   const stickerStyle = runtimeStickerTilt(runtimeLabel(props.runtime.id))
   if (props.runtime.status === "unhealthy") {
-    return (
-      <UnhealthyRuntimePopoverChip
-        runtime={props.runtime}
-        machineName={props.machineName}
-        stickerStyle={stickerStyle}
-      />
-    )
+    return <UnhealthyRuntimePopoverChip runtime={props.runtime} machineName={props.machineName} stickerStyle={stickerStyle} />
   }
-  return (
-    <HealthyRuntimePopoverChip
-      {...props}
-      stickerStyle={stickerStyle}
-      onTriggerUpdate={props.onTriggerRuntimeUpdate}
-    />
-  )
+  return <HealthyRuntimePopoverChip {...props} stickerStyle={stickerStyle} onTriggerUpdate={props.onTriggerRuntimeUpdate} />
 }

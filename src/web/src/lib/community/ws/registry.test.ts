@@ -26,6 +26,7 @@ const handlers = vi.hoisted(() => new Proxy({} as Record<string, ReturnType<type
 }))
 
 vi.mock("./im-status-events", () => ({ handleBotImStatus: handlers.handleBotImStatus }))
+vi.mock("./machine-accounts-events", () => ({ handleMachineAccounts: handlers.handleMachineAccounts }))
 vi.mock("./machine-update-status-events", () => ({ handleMachineUpdateStatus: handlers.handleMachineUpdateStatus }))
 vi.mock("./pii-events", () => ({ handleBotPii: handlers.handleBotPii }))
 vi.mock("./schedule-events", () => ({ handleScheduleChanged: handlers.handleScheduleChanged }))
@@ -101,7 +102,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(61)
+    expect(eventTypes).toHaveLength(62)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -154,6 +155,7 @@ describe("community WebSocket registry", () => {
     ["community:presence.update", "handlePresenceUpdate"],
     ["community:machine.created", "handleMachineCreated"],
     ["community:machine.update_status", "handleMachineUpdateStatus"],
+    ["community:machine_accounts", "handleMachineAccounts"],
     ["community:runtime.models", "handleRuntimeModels"],
     ["community:bot.im_status", "handleBotImStatus"],
     ["community:bot.pii", "handleBotPii"],

@@ -10,6 +10,10 @@
     "overlay:src/web/src/components/community/channels/forum/forum-post-item.tsx": [
       "forum_channel"
     ],
+    "overlay:src/web/src/components/community/machines/machine-runtime-accounts.tsx": [
+      "home_module_routes",
+      "mobile_viewport"
+    ],
     "overlay:src/web/src/components/community/messages/composer/composer-view.tsx": [
       "composer_typing"
     ],

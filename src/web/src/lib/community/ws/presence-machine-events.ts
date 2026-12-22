@@ -196,6 +196,7 @@ export async function handleMachineRemoved(
   event: CommunityMachineRemoved,
   { queryClient }: PresenceMachineEventContext,
 ) {
+  queryClient.removeQueries({ queryKey: communityKeys.machineAccounts(event.machineId), exact: true })
   await publishMachines(queryClient, captureMachinesPublication(queryClient),
     (prev) =>
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,

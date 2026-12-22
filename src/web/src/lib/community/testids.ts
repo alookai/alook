@@ -118,6 +118,20 @@ export const tid = {
     `community-machine-runtime-update-${machineId}-${runtimeId}`,
   machineRuntimeUpdateAllButton: (machineId: string) =>
     `community-machine-runtime-update-all-${machineId}`,
+  machineRuntimeAccountsSection: (machineId: string, runtimeId: string) =>
+    `community-machine-runtime-accounts-${machineId}-${runtimeId}`,
+  machineRuntimeAccountRow: (machineId: string, runtimeId: string, accountId: string) =>
+    `community-machine-runtime-account-${machineId}-${runtimeId}-${accountId}`,
+  machineRuntimeAccountMenu: (machineId: string, runtimeId: string, accountId: string) =>
+    `community-machine-runtime-account-menu-${machineId}-${runtimeId}-${accountId}`,
+  machineRuntimeAutoSwitch: (machineId: string, runtimeId: string) =>
+    `community-machine-runtime-autoswitch-${machineId}-${runtimeId}`,
+  machineRuntimeAddAccount: (machineId: string, runtimeId: string) =>
+    `community-machine-runtime-add-account-${machineId}-${runtimeId}`,
+  machineManageAccounts: (machineId: string) =>
+    `community-machine-manage-accounts-${machineId}`,
+  machineManageAccountsDialog: (machineId: string) =>
+    `community-machine-manage-accounts-dialog-${machineId}`,
   serverRailEnd: "community-server-rail-end",
   serverRailDragPreview: "community-server-rail-drag-preview",
   serverRailDragName: "community-server-rail-drag-name",
