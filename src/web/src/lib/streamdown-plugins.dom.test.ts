@@ -214,6 +214,66 @@ describe("streamdown-plugins off-flow mermaid scratch host", () => {
     expect(rendered.svg).toContain("<text>Safe</text>")
   })
 
+  it("initializes every fresh per-render handle with live theme and fontFamily across repeated same-theme renders", async () => {
+    const renderedConfigs: Array<Record<string, unknown>> = []
+    let pluginDefaults: Record<string, unknown> = {}
+    mocks.create.mockImplementation((opts?: { config?: Record<string, unknown> }) => {
+      pluginDefaults = { ...(opts?.config ?? {}) }
+      return {
+        getMermaid() {
+          let localConfig: Record<string, unknown> = { ...pluginDefaults }
+          return {
+            initialize(next: Record<string, unknown>) {
+              mocks.initialize(next)
+              localConfig = { ...pluginDefaults, ...next }
+            },
+            async render() {
+              renderedConfigs.push(localConfig)
+              return { svg: "<svg><text>Diagram</text></svg>" }
+            },
+          }
+        },
+      }
+    })
+
+    document.documentElement.classList.add("dark")
+    document.body.style.setProperty("--font-sans", '"Plus Jakarta Sans", sans-serif')
+    document.body.style.setProperty("--diagram-surface", "#141414")
+    document.body.style.setProperty("--diagram-text", "#ededed")
+    try {
+      const { mermaid } = await import("./streamdown-plugins")
+      await mermaid.getMermaid().render("dark-1", "graph TD; A-->B")
+      await mermaid.getMermaid().render("dark-2", "graph TD; C-->D")
+
+      expect(renderedConfigs).toHaveLength(2)
+      for (const config of renderedConfigs) {
+        expect(config.fontFamily).toBe('"Plus Jakarta Sans", sans-serif')
+        expect((config.themeVariables as Record<string, string> | undefined)?.primaryColor).toBe("#141414")
+        expect((config.themeVariables as Record<string, string> | undefined)?.textColor).toBe("#ededed")
+        expect(config.htmlLabels).toBe(false)
+      }
+
+      document.documentElement.classList.remove("dark")
+      document.body.style.setProperty("--diagram-surface", "#eceae6")
+      document.body.style.setProperty("--diagram-text", "#2d2a26")
+      await mermaid.getMermaid().render("light-1", "graph TD; E-->F")
+      await mermaid.getMermaid().render("light-2", "graph TD; G-->H")
+
+      expect(renderedConfigs).toHaveLength(4)
+      for (const config of renderedConfigs.slice(2)) {
+        expect(config.fontFamily).toBe('"Plus Jakarta Sans", sans-serif')
+        expect((config.themeVariables as Record<string, string> | undefined)?.primaryColor).toBe("#eceae6")
+        expect((config.themeVariables as Record<string, string> | undefined)?.textColor).toBe("#2d2a26")
+        expect(config.htmlLabels).toBe(false)
+      }
+    } finally {
+      document.documentElement.classList.remove("dark")
+      document.body.style.removeProperty("--font-sans")
+      document.body.style.removeProperty("--diagram-surface")
+      document.body.style.removeProperty("--diagram-text")
+    }
+  })
+
   it("fails closed with empty SVG when DOMParser is unavailable", async () => {
     mocks.render.mockResolvedValue({ svg: '<svg><script>alert(1)</script><text>Leak</text></svg>' })
     const { mermaid, renderMermaidForShare } = await import("./streamdown-plugins")

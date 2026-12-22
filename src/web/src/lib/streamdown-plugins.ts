@@ -175,9 +175,6 @@ const options: MermaidPluginOptions = {
 
 let engine: Promise<DiagramPlugin> | undefined;
 let configuration: MermaidConfig | undefined;
-let revision = 0;
-let appliedRevision = -1;
-let appliedLiveSignature = "";
 
 const activeMermaidScratchCounts = new Map<string, number>();
 let mermaidScratchStyle: HTMLStyleElement | null = null;
@@ -241,11 +238,9 @@ async function withOffFlowMermaidRender<T>(id: string, run: () => Promise<T>): P
 const instance: MermaidInstance = {
   initialize(next) {
     configuration = next;
-    revision += 1;
   },
   async render(id, source) {
     const renderConfiguration = configuration;
-    const renderRevision = revision;
     engine ??= import("@streamdown/mermaid")
       .then(({ createMermaidPlugin }) => createMermaidPlugin(options))
       .catch((error: unknown) => {
@@ -253,20 +248,14 @@ const instance: MermaidInstance = {
         throw error;
       });
     const plugin = await engine;
+    // @streamdown/mermaid >=1.0.6 returns an isolated per-call config closure from
+    // plugin.getMermaid() and calls mermaid.initialize(localConfig) on every render,
+    // so always initialize this renderer with the active security/theme config.
     const renderer = plugin.getMermaid();
     if (renderConfiguration) {
-      if (appliedRevision !== renderRevision) {
-        renderer.initialize(withPinnedMermaidSecurity(renderConfiguration));
-        appliedRevision = renderRevision;
-        appliedLiveSignature = "";
-      }
+      renderer.initialize(withPinnedMermaidSecurity(renderConfiguration));
     } else if (typeof document !== "undefined") {
-      const liveConfig = readLiveMermaidConfig();
-      const signature = JSON.stringify(liveConfig);
-      if (appliedLiveSignature !== signature) {
-        renderer.initialize(liveConfig);
-        appliedLiveSignature = signature;
-      }
+      renderer.initialize(readLiveMermaidConfig());
     }
     const rendered = await withOffFlowMermaidRender(id, () => renderer.render(id, source));
     return { ...rendered, svg: sanitizeMermaidSvg(rendered.svg) };
@@ -283,8 +272,6 @@ export async function renderMermaidForShare(id: string, source: string) {
   const plugin = await engine
   const renderer = plugin.getMermaid()
   renderer.initialize(readLiveMermaidConfig())
-  appliedRevision = -1
-  appliedLiveSignature = ""
   const rendered = await withOffFlowMermaidRender(id, () => renderer.render(id, source))
   return { ...rendered, svg: sanitizeMermaidSvg(rendered.svg) }
 }
