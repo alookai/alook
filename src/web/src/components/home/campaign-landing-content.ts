@@ -24,7 +24,6 @@ type CampaignLandingContent = {
     subline: string
     loggedOutCta: string
     loggedInCta: string
-    secondaryCta: string
     trustPoints: readonly string[]
   }
   demoHeading: {
@@ -91,7 +90,6 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         "Chat free with teammates and friends in shared rooms, and bring local OpenAI Codex or Claude Code inside.",
       loggedOutCta: "Start free",
       loggedInCta: "Open Alook",
-      secondaryCta: "See how it works",
       trustPoints: LANDING_HERO.trustPoints,
     },
     demoHeading: {
@@ -168,7 +166,6 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         "Chat free with teammates and clients in shared rooms, and bring local Claude Code into the thread.",
       loggedOutCta: "Start free",
       loggedInCta: "Open Alook",
-      secondaryCta: "See how it works",
       trustPoints: [
         "Free to start",
         "Keep your own Claude",

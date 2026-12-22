@@ -9,11 +9,10 @@ import { useCallback, useRef, useState, type ReactNode } from "react"
 import { CHANGELOG_ENTRIES } from "@/lib/changelog"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
-import { HeroSection, type HeroSecondaryCta } from "./hero-section"
+import { HeroSection } from "./hero-section"
 import { PaperFlurry } from "./landing-sky"
 import { HomepageFaq, LandingFaqSection, type LandingFaqItem } from "./homepage-faq"
 import { LandingTestimonials } from "./landing-testimonials"
-import type { LandingTestimonial } from "./landing-testimonials-data"
 import { LandingUseCases } from "./landing-use-cases"
 import { LandingFeatureGallery } from "./landing-feature-gallery"
 import { MarketingNav } from "./marketing-nav"
@@ -38,6 +37,13 @@ const CLOSING_COMPANIONS = [
   { seed: "Gus", className: styles.closingCompanionRight },
 ] as const
 
+export type LandingPageFaq = {
+  faqs: readonly LandingFaqItem[]
+  kicker: string
+  heading: ReactNode
+  description: string
+}
+
 type LandingPageShellProps = {
   isLoggedIn: boolean
   hero?: {
@@ -47,21 +53,15 @@ type LandingPageShellProps = {
     loggedInCta: string
     trustPoints?: readonly string[]
   }
-  secondaryCta: HeroSecondaryCta | null
   primaryCtaMode?: "app" | "download"
   showOpenSourceTrustLink?: boolean
-  afterTestimonials?: ReactNode
   demoHeading?: ReactNode
   showUseCases?: boolean
+  showTestimonialsAndGallery?: boolean
   valuesBeforeTestimonials?: boolean
   values?: readonly LandingValue[]
-  testimonials?: readonly LandingTestimonial[]
-  faq?: {
-    faqs: readonly LandingFaqItem[]
-    kicker: string
-    heading: ReactNode
-    description: string
-  }
+  bodySlot?: ReactNode
+  faq?: LandingPageFaq
   closing?: {
     kicker: string
     heading: ReactNode
@@ -70,36 +70,20 @@ type LandingPageShellProps = {
 }
 
 export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
-  const releaseSection = (
-    <LandingReleaseSection
-      entries={CHANGELOG_ENTRIES}
-      containerClassName={styles.siteContainer}
-    />
-  )
-
-  return (
-    <LandingPageShell
-      isLoggedIn={isLoggedIn}
-      primaryCtaMode="download"
-      showOpenSourceTrustLink
-      secondaryCta={null}
-      afterTestimonials={releaseSection}
-    />
-  )
+  return <LandingPageShell isLoggedIn={isLoggedIn} />
 }
 
 export function LandingPageShell({
   isLoggedIn,
   hero,
-  secondaryCta,
-  primaryCtaMode = "app",
-  showOpenSourceTrustLink = false,
-  afterTestimonials,
+  primaryCtaMode = "download",
+  showOpenSourceTrustLink = true,
   demoHeading,
   showUseCases = true,
+  showTestimonialsAndGallery = true,
   valuesBeforeTestimonials = false,
   values,
-  testimonials,
+  bodySlot,
   faq,
   closing,
 }: LandingPageShellProps) {
@@ -125,6 +109,12 @@ export function LandingPageShell({
     </>
   )
   const valueSections = <LandingValueSections isLoggedIn={isLoggedIn} values={values} />
+  const releaseSection = (
+    <LandingReleaseSection
+      entries={CHANGELOG_ENTRIES}
+      containerClassName={styles.siteContainer}
+    />
+  )
 
   return (
     <main ref={page} className={`landing ${styles.page}`}>
@@ -160,7 +150,7 @@ export function LandingPageShell({
         primaryCtaMode={primaryCtaMode}
         primaryCtaLabel={primaryCtaMode === "download" ? LANDING_HERO.downloadCta : ctaLabel}
         webCtaLabel={isLoggedIn ? LANDING_HERO.webCtaLoggedIn : LANDING_HERO.webCtaLoggedOut}
-        secondaryCta={secondaryCta}
+        secondaryCta={null}
         ctaFootnote={heroTrustPoints && heroTrustPoints.length > 0 ? (
           <ul
             aria-label="Key highlights"
@@ -218,20 +208,30 @@ export function LandingPageShell({
 
       {showUseCases && <LandingUseCases isLoggedIn={isLoggedIn} />}
 
-      {valuesBeforeTestimonials ? (
-        <>
-          {valueSections}
-          <LandingTestimonials testimonials={testimonials} />
-        </>
+      {showTestimonialsAndGallery ? (
+        valuesBeforeTestimonials ? (
+          <>
+            {valueSections}
+            <LandingTestimonials />
+            {releaseSection}
+          </>
+        ) : (
+          <>
+            <LandingTestimonials />
+            {releaseSection}
+            {valueSections}
+          </>
+        )
       ) : (
         <>
-          <LandingTestimonials testimonials={testimonials} />
-          {afterTestimonials}
           {valueSections}
+          {releaseSection}
         </>
       )}
 
-      <LandingFeatureGallery isLoggedIn={isLoggedIn} />
+      {bodySlot}
+
+      {showTestimonialsAndGallery && <LandingFeatureGallery isLoggedIn={isLoggedIn} />}
 
       {faq ? (
         <LandingFaqSection

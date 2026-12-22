@@ -64,7 +64,7 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         assertStandardHeroLinks(hero!, isLoggedIn)
 
         const trustItems = Array.from(hero!.querySelectorAll('ul[aria-label="Key highlights"] li')).map(li => li.textContent?.trim())
-        expect(trustItems).toEqual([...content.hero.trustPoints])
+        expect(trustItems).toEqual([...content.hero.trustPoints, "100% Open Source↗"])
 
         const workspaceHeading = doc.querySelector("#workspace-heading")?.textContent ?? ""
         expect(workspaceHeading).toContain(content.demoHeading.lead)
@@ -75,6 +75,15 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         expect(doc.querySelector("#testimonials")).toBeNull()
         expect(doc.querySelector("#product")).toBeNull()
         expect(extractTestimonialHandles(doc)).toEqual([])
+        // Dynamic 30-day release heatmap stays synced across all landing pages in #value -> release -> pillar order
+        const valueEl = doc.querySelector("#value")
+        const releaseEl = doc.querySelector('[data-testid="landing-release-section"]')
+        const pillarEl = doc.querySelector('[data-testid="campaign-pillar-sections"]')
+        expect(valueEl).not.toBeNull()
+        expect(releaseEl).not.toBeNull()
+        expect(pillarEl).not.toBeNull()
+        expect(valueEl!.compareDocumentPosition(releaseEl!) & 4).toBe(4)
+        expect(releaseEl!.compareDocumentPosition(pillarEl!) & 4).toBe(4)
 
         const valueHeadings = Array.from(doc.querySelectorAll('[data-testid^="landing-value-"] h2'))
         expect(valueHeadings.map(h => h.textContent)).toEqual(content.values.map(v => v.title))
@@ -145,8 +154,10 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
           expect(text.endsWith("."), `Heading should not end with period: ${text}`).toBe(false)
         }
 
-        // Content red-line checks
-        const bodyText = doc.body.textContent ?? ""
+        // Content red-line checks (exclude dynamic changelog summaries so release notes never flake campaign copy checks)
+        const campaignBodyClone = doc.body.cloneNode(true) as HTMLElement
+        campaignBodyClone.querySelector('[data-testid="landing-release-section"]')?.remove()
+        const bodyText = campaignBodyClone.textContent ?? ""
         expect(bodyText).not.toContain("—")
         expect(bodyText).not.toMatch(/hide personal details/i)
         expect(bodyText).not.toMatch(/\bscrub\b/i)

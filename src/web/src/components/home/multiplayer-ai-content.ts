@@ -14,7 +14,6 @@ export const MULTIPLAYER_AI_HERO = {
     "Teams, clients, and friends chat free in shared rooms, and bring local AI agents in whenever they want.",
   loggedOutCta: "Start free",
   loggedInCta: "Open Alook",
-  secondaryCta: "See how it works",
   trustPoints: LANDING_HERO.trustPoints,
 } as const
 

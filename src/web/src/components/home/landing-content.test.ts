@@ -83,8 +83,8 @@ describe("landing content contract", () => {
   it("uses Download Desktop as primary CTA and keeps the tracked GitHub link in the hero trust strip", () => {
     const landingPageSource = staticContractInput0
 
-    expect(landingPageSource).toContain('primaryCtaMode="download"')
-    expect(landingPageSource).toContain("showOpenSourceTrustLink")
+    expect(landingPageSource).toContain('primaryCtaMode = "download"')
+    expect(landingPageSource).toContain("showOpenSourceTrustLink = true")
     expect(landingPageSource).not.toContain('secondaryCta={{ href: "#product"')
     expect(landingPageSource).toMatch(
       /<GithubOutboundLink[\s\S]*?surface="landing"[\s\S]*?target="_blank"[\s\S]*?rel="noopener noreferrer"[\s\S]*?<\/GithubOutboundLink>/,

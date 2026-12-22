@@ -38,11 +38,6 @@ export function DiscordAlternativePage() {
         loggedInCta: DISCORD_ALTERNATIVE_HERO.loggedInCta,
         trustPoints: LANDING_HERO.trustPoints,
       }}
-      secondaryCta={{
-        kind: "link",
-        href: "#workspace",
-        label: DISCORD_ALTERNATIVE_HERO.secondaryCta,
-      }}
       demoHeading={(
         <>
           Feels like Discord. <HandAccent>Look inside</HandAccent>
