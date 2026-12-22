@@ -289,6 +289,18 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     )
     await waitFor(() => expect(stacked.getByTestId("combo-card-deck")).toBeTruthy())
     expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("live")
+    // Live header omits any green status dot and matches Tasks header baseline + gap-2 spacing
+    const liveHeader = stacked.getByTestId("combo-card-live").querySelector('[data-slot="combo-card-header"]') as HTMLElement
+    const tasksHeader = stacked.getByTestId("combo-card-tasks").querySelector('[data-slot="combo-card-header"]') as HTMLElement
+    expect(liveHeader.querySelector('[class*="status-online"]')).toBeNull()
+    expect(liveHeader.querySelector(".rounded-full")).toBeNull()
+    const liveTitleGroup = liveHeader.querySelector('[data-slot="active-sessions-section-heading"]')?.parentElement as HTMLElement
+    const tasksTitleGroup = tasksHeader.querySelector('[data-slot="active-sessions-section-heading"]')?.parentElement as HTMLElement
+    expect(liveTitleGroup.className).toContain("items-baseline")
+    expect(liveTitleGroup.className).toContain("gap-2")
+    expect(liveTitleGroup.className).not.toContain("items-center")
+    expect(tasksTitleGroup.className).toContain("items-baseline")
+    expect(tasksTitleGroup.className).toContain("gap-2")
     // Back card inner wrapper is aria-hidden + inert (P1-9)
     const tasksBackContent = stacked.getByTestId("combo-card-tasks").firstElementChild as HTMLElement
     expect(tasksBackContent.getAttribute("aria-hidden")).toBe("true")

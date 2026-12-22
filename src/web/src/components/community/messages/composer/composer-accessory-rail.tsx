@@ -103,6 +103,7 @@ function ComposerAccessoryRailView({
   const hasScroll = scrollError || scrollMode === "jump" || (scrollCount ?? 0) > 0
   const hasMyLastMessage = Boolean(myLastMessageDirection && onJumpToMyLastMessage)
   const hasTrailing = Boolean(trailingAccessory)
+  const shouldStackTrailingWhenSqueezed = hasTrailing && (hasMyLastMessage || scrollError)
   const layout = allocateComposerAccessoryRail({
     left: hasTyping,
     center: hasScroll,
@@ -120,7 +121,7 @@ function ComposerAccessoryRailView({
     >
       <div
         className={cn(
-          "grid h-full w-full items-center gap-1 sm:gap-2",
+          "relative grid h-full w-full items-center gap-1 sm:gap-2",
           layout === "centered" && "grid-cols-[minmax(0,1fr)_minmax(0,max-content)_minmax(0,1fr)]",
           layout === "left-only" && "grid-cols-[minmax(0,1fr)]",
           layout === "edges" && "grid-cols-[minmax(0,1fr)_max-content]",
@@ -144,7 +145,11 @@ function ComposerAccessoryRailView({
             )}
           >
             {hasTrailing && (
-              <div className="alook-fade-in pointer-events-auto flex h-full shrink-0 items-center">
+              <div
+                data-slot="composer-accessory-trailing"
+                data-stack-when-squeezed={shouldStackTrailingWhenSqueezed ? "true" : undefined}
+                className="alook-fade-in pointer-events-auto flex h-full shrink-0 items-center"
+              >
                 {trailingAccessory}
               </div>
             )}

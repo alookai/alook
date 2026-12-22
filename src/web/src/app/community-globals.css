@@ -994,3 +994,8 @@ html[data-preview-root] .chat-composer .tiptap li,
 html[data-preview-root] .chat-placeholder-overlay {
   line-height: 1.5rem;
 }
+
+[data-testid="community-composer-accessory-rail"] { container: accessory-rail / inline-size; }
+@container accessory-rail (max-width: 520px) {
+  [data-slot="composer-accessory-trailing"][data-stack-when-squeezed="true"] { position: absolute; right: 0; bottom: calc(100% + 6px); height: 2rem; }
+}

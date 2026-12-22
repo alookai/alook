@@ -153,7 +153,7 @@ export function BotTasksOverview({
   return (
     <div data-slot="bot-tasks-overview" data-testid="bot-tasks-overview" data-group-by={groupBy} className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", className)}>
       <header data-slot="combo-card-header" className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border/45 px-3 sm:h-10 sm:min-h-10">
-        <div className="flex min-w-0 items-baseline gap-1.5">
+        <div className="flex min-w-0 items-baseline gap-2">
           <h3 data-slot="active-sessions-section-heading" className="shrink-0 text-sm font-semibold text-foreground">Tasks</h3>
           {openTotalCount > 0 && <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/75">{openTotalCount}</span>}
           {filterSummary && !hideActions && <span className="min-w-0 truncate text-xs text-muted-foreground/75">· {filterSummary}</span>}
