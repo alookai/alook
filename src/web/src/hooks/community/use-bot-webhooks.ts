@@ -269,8 +269,15 @@ export function useBotWebhooks(
       view()
       return BotImQrStartResponseSchema.parse(raw)
     },
+    onMutate: (triggerId) => {
+      void client.cancelQueries({
+        queryKey: communityKeys.botImQrStatus(botId, triggerId),
+        exact: true,
+      })
+    },
     onSuccess: (started, triggerId) => {
       const qrKey = communityKeys.botImQrStatus(botId, triggerId)
+      void client.cancelQueries({ queryKey: qrKey, exact: true })
       client.setQueryData<BotImQrStatusResponse>(qrKey, (current) => ({
         triggerId,
         connectionStatus: current?.connectionStatus ?? "scan_required",

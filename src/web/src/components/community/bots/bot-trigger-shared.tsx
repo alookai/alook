@@ -519,7 +519,7 @@ export function WeChatQrStage({
   laterAction?: ReactNode
   doneAction?: ReactNode
 }) {
-  const qrQuery = useBotImQrStatus(botId, triggerId, true)
+  const qrQuery = useBotImQrStatus(botId, triggerId, !starting)
   const qrState = qrQuery.qrState
   const machineLabel = machineName ?? "your machine"
   const isOffline = machineOnline === false || qrState?.connectionStatus === "machine_offline"

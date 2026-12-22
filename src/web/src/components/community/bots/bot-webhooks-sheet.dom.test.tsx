@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   connectEmail: vi.fn(),
   startingQrTriggerId: null as string | null,
   qrState: null as BotImQrStatusResponse | null,
+  imQrStatusCalls: [] as Array<[string, string | null, boolean]>,
   deliveries: [] as BotWebhookDelivery[],
   deliveriesPending: false,
   deliveriesError: false,
@@ -69,14 +70,17 @@ vi.mock("@/hooks/community/use-bot-webhooks", () => ({
     isFetching: false,
     refetch: mocks.deliveriesRefetch,
   }),
-  useBotImQrStatus: () => ({
-    data: mocks.qrState ?? undefined,
-    qrState: mocks.qrState,
-    isPending: false,
-    isError: false,
-    isFetching: false,
-    refetch: vi.fn(),
-  }),
+  useBotImQrStatus: (botId: string, triggerId: string | null, open: boolean) => {
+    mocks.imQrStatusCalls.push([botId, triggerId, open])
+    return {
+      data: mocks.qrState ?? undefined,
+      qrState: mocks.qrState,
+      isPending: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    }
+  },
 }))
 
 vi.mock("@/hooks/community/use-community-view-source", () => ({
@@ -227,6 +231,7 @@ describe("BotWebhooksSheet", () => {
     mocks.isFetching = false
     mocks.startingQrTriggerId = null
     mocks.qrState = null
+    mocks.imQrStatusCalls = []
     mocks.deliveries = []
     mocks.deliveriesPending = false
     mocks.deliveriesError = false
@@ -613,9 +618,17 @@ describe("BotWebhooksSheet", () => {
     )
 
     expect(view.getByText("Session expired")).toBeInTheDocument()
+    mocks.startingQrTriggerId = "im_wx_1"
     fireEvent.click(view.getByTestId(tid.botImRescan("im_wx_1")))
 
     expect(view.getByTestId(tid.botImQrPanel)).toBeInTheDocument()
+    expect(mocks.imQrStatusCalls.at(-1)).toEqual(["bot_1", "im_wx_1", false])
+
+    mocks.startingQrTriggerId = null
+    view.rerender(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+    expect(mocks.imQrStatusCalls.at(-1)).toEqual(["bot_1", "im_wx_1", true])
     expect(view.getByTestId(tid.botImQrSvg)).toBeInTheDocument()
     expect(view.getByText("Scan with WeChat on your phone.")).toBeInTheDocument()
 

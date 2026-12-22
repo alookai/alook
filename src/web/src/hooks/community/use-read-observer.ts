@@ -416,12 +416,14 @@ export function useTimelineReadObserver({
       return false
     }
     const syncBindings = () => {
-      if (!observerActive) return
+      if (!observerActive || !presentationReadable) return
       if (checkBoundIdentityChanges(true)) return
       scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
     }
     syncBindingsRef.current = syncBindings
-    scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
+    if (presentationReadable) {
+      scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
+    }
 
     const observedContainers = new WeakSet<Element>()
     let observedContentEl: HTMLElement | null = null
