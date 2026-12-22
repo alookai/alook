@@ -1,8 +1,10 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
+import styles from "./invite-shell-frame.module.css"
 
 export function InviteShellFrame({
   className,
@@ -23,15 +25,21 @@ export function InviteShellFrame({
     <div
       data-alook="invite-landing"
       {...scopeDomProps}
-      className={`relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background px-6 text-center${scopeClassName ? ` ${scopeClassName}` : ""}${className ? ` ${className}` : ""}`}
+      className={`relative flex h-dvh flex-col overflow-hidden bg-background text-center${scopeClassName ? ` ${scopeClassName}` : ""}${className ? ` ${className}` : ""}`}
     >
       {backdrop}
-      <div
-        data-alook="invite-landing-card"
-        className="relative z-10 flex w-full max-w-sm flex-col items-center"
+      <ScrollArea
+        className="relative z-10 min-h-0 w-full flex-1"
+        viewportClassName="size-full"
+        contentClassName={`${styles.safeContent} flex min-h-full w-full flex-col items-center`}
       >
-        {children}
-      </div>
+        <div
+          data-alook="invite-landing-card"
+          className="my-auto flex w-full max-w-sm flex-col items-center"
+        >
+          {children}
+        </div>
+      </ScrollArea>
     </div>
   )
 }

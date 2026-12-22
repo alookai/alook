@@ -357,6 +357,14 @@
   visibility: hidden;
 }
 
+@media (pointer: coarse) {
+  .chat-composer .tiptap,
+  .chat-composer .tiptap p,
+  .chat-placeholder-overlay {
+    font-size: max(16px, 1rem);
+  }
+}
+
 [data-share-card] [data-slot="message-block-action-bar-overlay"],
 [data-share-card-source] [data-slot="message-block-action-bar-overlay"],
 [data-share-detached-tree] [data-slot="message-block-action-bar-overlay"],

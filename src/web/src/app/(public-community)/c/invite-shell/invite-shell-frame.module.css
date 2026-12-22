@@ -1,0 +1,7 @@
+.safeContent {
+  padding:
+    max(1.5rem, var(--app-shell-top))
+    max(1.5rem, var(--app-safe-area-right))
+    max(1.5rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))
+    max(1.5rem, var(--app-safe-area-left));
+}
