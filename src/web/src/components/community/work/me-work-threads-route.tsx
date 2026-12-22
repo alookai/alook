@@ -35,7 +35,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   const uiHandlers = useUiHandlers()
   const currentUser = useCurrentUser()
   const breakpoint = useBreakpoint()
-  const { data, isPending: threadsPending, isError: threadsError, isFetching: threadsFetching, refetch: refetchThreads } = useWorkThreads()
+  const { data, isPending: threadsPending, isError: threadsError, error: threadsQueryError, isFetching: threadsFetching, refetch: refetchThreads } = useWorkThreads()
   const { machines } = useMachines()
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const defaultMachine = useMemo(() => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0], [machines])
@@ -156,6 +156,8 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
         <ConversationResolutionErrorFrame
           as="div"
           title="Couldn't load threads"
+          source="work_threads"
+          error={threadsQueryError}
           retrying={threadsFetching}
           onRetry={() => { void refetchThreads({ cancelRefetch: false }) }}
         />

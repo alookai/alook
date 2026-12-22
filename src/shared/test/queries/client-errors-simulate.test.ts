@@ -34,15 +34,23 @@ describe("client-errors-simulate.mjs safety guard & simulation runner", () => {
     expect(() => parseSimulateCliArgs(["--bad"])).toThrow(/Unknown flag/)
   })
 
-  it("executes all 5 scenarios (valid, updateFailed, oversize413, redactionZeroLeak, burstRateLimit) and passes on both 429 and fail-open 204", async () => {
+  it("executes all 6 scenarios (valid, updateFailed, oversize413, redactionZeroLeak, diagnosticPhase11, burstRateLimit) and passes on both 429 and fail-open 204", async () => {
     let burstHits = 0
+    const isRejectedEvent = (e: Record<string, unknown>) => {
+      if ("userId" in e || "browser" in e || "os" in e) return true
+      const state = e.state as Record<string, unknown> | undefined
+      if (typeof state?.assetPath === "string" && !state.assetPath.startsWith("/_next/static/") && !state.assetPath.startsWith("/blog-static/_next/static/")) {
+        return true
+      }
+      return false
+    }
     const mockFetchRateLimited = vi.fn(async (_url: string, init?: RequestInit) => {
       const raw = String(init?.body ?? "")
       if (Buffer.byteLength(raw, "utf8") > 8192) {
         return new Response(null, { status: 413, headers: { "Cache-Control": "no-store, max-age=0" } })
       }
       const parsed = JSON.parse(raw) as { events?: Array<Record<string, unknown>> }
-      if (parsed.events?.some((e) => "userId" in e)) {
+      if (parsed.events?.some(isRejectedEvent)) {
         return new Response(null, { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } })
       }
       if (parsed.events?.[0]?.boundary === "sim_burst") {
@@ -63,6 +71,7 @@ describe("client-errors-simulate.mjs safety guard & simulation runner", () => {
     expect(res.scenarios.updateFailed).toMatchObject({ passed: true, status: 204 })
     expect(res.scenarios.oversize413).toMatchObject({ passed: true, status: 413 })
     expect(res.scenarios.redactionZeroLeak).toMatchObject({ passed: true, redactionStatus: 204, unknownKeyStatus: 400, leakedInResponse: [] })
+    expect(res.scenarios.diagnosticPhase11).toMatchObject({ passed: true, diagStatus: 204, spoofBrowserStatus: 400, badAssetPathStatus: 400 })
     expect(res.scenarios.burstRateLimit).toMatchObject({ passed: true, status204: 30, status429: 5, failOpenOnly: false })
 
     // Also passes when rate-limit DO is offline (fail-open 204)
@@ -70,7 +79,7 @@ describe("client-errors-simulate.mjs safety guard & simulation runner", () => {
       const raw = String(init?.body ?? "")
       if (Buffer.byteLength(raw, "utf8") > 8192) return new Response(null, { status: 413 })
       const parsed = JSON.parse(raw) as { events?: Array<Record<string, unknown>> }
-      if (parsed.events?.some((e) => "userId" in e)) return new Response(null, { status: 400 })
+      if (parsed.events?.some(isRejectedEvent)) return new Response(null, { status: 400 })
       return new Response(null, { status: 204, headers: { "Cache-Control": "no-store, max-age=0" } })
     })
     const resFailOpen = await runClientErrorSimulation(

@@ -134,4 +134,79 @@ describe("POST /api/client-errors workerd runtime", () => {
     const afterList = await runtimeEnv.BUG_REPORTS.list()
     expect(afterList.objects.length).toBe(beforeList.objects.length)
   })
+
+  it("parses browser/os from UA without logging raw UA, logs Phase 1.1 diagnostic fields, and rejects spoofed browser/bad assetPath in workerd", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const rawUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
+
+    const okRes = await worker.fetch(
+      new Request("https://alook.ai/api/client-errors", {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          "User-Agent": rawUa,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          events: [
+            {
+              platform: "web",
+              kind: "react_boundary",
+              appVersion: "0.1.110",
+              webBuildId: "rt-build-1",
+              schemaVersion: 3,
+              surface: "/c/channel",
+              boundary: "community_chunk_boundary",
+              name: "ChunkLoadError",
+              code: "chunk_load",
+              message: "Loading chunk failed",
+              stack: [],
+              componentStack: ["at MessageList", "at ChannelRoute"],
+              state: {
+                assetPath: "/_next/static/chunks/channel-rt.js",
+                digest: "NEXT_RT_DIGEST_1",
+                cause: "ApiError(503): gateway timeout",
+                httpStatus: 503,
+                endpoint: "/api/community/channels/:id/messages",
+              },
+            },
+          ],
+        }),
+      }),
+    )
+    expect(okRes.status).toBe(204)
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    const logged = String(warnSpy.mock.calls[0]?.[0])
+    expect(logged).not.toContain(rawUa)
+    expect(JSON.parse(logged)).toMatchObject({
+      browser: "safari/18",
+      os: "ios/18",
+      componentStack: ["at MessageList", "at ChannelRoute"],
+      state: {
+        assetPath: "/_next/static/chunks/channel-rt.js",
+        digest: "NEXT_RT_DIGEST_1",
+        cause: "ApiError(503): gateway timeout",
+        httpStatus: 503,
+        endpoint: "/api/community/channels/:id/messages",
+      },
+    })
+
+    const spoofRes = await worker.fetch(
+      new Request("https://alook.ai/api/client-errors", {
+        method: "POST",
+        headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+        body: JSON.stringify({ events: [{ platform: "web", kind: "js_error", browser: "chrome/134" }] }),
+      }),
+    )
+    expect(spoofRes.status).toBe(400)
+
+    const badAssetRes = await worker.fetch(
+      new Request("https://alook.ai/api/client-errors", {
+        method: "POST",
+        headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+        body: JSON.stringify({ events: [{ platform: "web", kind: "chunk_load", state: { assetPath: "https://evil.example/x.js" } }] }),
+      }),
+    )
+    expect(badAssetRes.status).toBe(400)
+  })
 })

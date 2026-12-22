@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES } from "@alook/shared/client-errors"
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import {
   installGlobalClientErrorListeners,
   recordClientErrorBreadcrumb,
   reportClientError,
-  resetClientErrorTelemetryForTests,
 } from "./client-errors"
 
 const ORIG_WINDOW = window
@@ -142,7 +142,7 @@ describe("Web client error collector", () => {
       })
 
       const script = document.createElement("script")
-      script.src = "https://alook.ai/_next/static/chunks/stale-404.js"
+      script.src = "https://alook.ai/_next/static/chunks/stale-404.js?v=1"
       document.body.appendChild(script)
       script.dispatchEvent(new Event("error", { bubbles: false }))
       script.remove()
@@ -151,14 +151,65 @@ describe("Web client error collector", () => {
         kind: "chunk_load",
         boundary: "window_error",
         code: "chunk_resource_error",
+        stack: [],
+        state: expect.objectContaining({ assetPath: "/_next/static/chunks/stale-404.js" }),
       })
 
-      const rej = Object.assign(new Event("unhandledrejection"), { reason: new Error("Async failure") })
-      window.dispatchEvent(rej)
+      // Inline empty <script> and cross-origin <script> MUST NOT fire false-positive chunk_load
+      const inlineScript = document.createElement("script")
+      document.body.appendChild(inlineScript)
+      inlineScript.dispatchEvent(new Event("error", { bubbles: false }))
+      inlineScript.remove()
+      const thirdPartyScript = document.createElement("script")
+      thirdPartyScript.src = "https://cdn.evil.example/_next/static/chunks/x.js"
+      document.body.appendChild(thirdPartyScript)
+      thirdPartyScript.dispatchEvent(new Event("error", { bubbles: false }))
+      thirdPartyScript.remove()
+      expect(sendBeaconMock).toHaveBeenCalledTimes(2)
+
+      // window.onerror with null ev.error captures filename:lineno:colno, and CORS "Script error." gets cross_origin_script_error
+      window.dispatchEvent(new ErrorEvent("error", {
+        message: "Uncaught SyntaxError: bad token",
+        filename: "https://alook.ai/_next/static/chunks/page.js?token=abc",
+        lineno: 42,
+        colno: 9,
+      }))
       expect(sendBeaconMock).toHaveBeenCalledTimes(3)
       expect((await readSentPayload(sendBeaconMock, 2)).json.events[0]).toMatchObject({
+        kind: "js_error",
+        boundary: "window_error",
+        stack: ["at /_next/static/chunks/page.js:42:9"],
+      })
+
+      window.dispatchEvent(new ErrorEvent("error", { message: "Script error." }))
+      expect(sendBeaconMock).toHaveBeenCalledTimes(4)
+      expect((await readSentPayload(sendBeaconMock, 3)).json.events[0]).toMatchObject({
+        kind: "js_error",
+        boundary: "window_error",
+        code: "cross_origin_script_error",
+        stack: [],
+      })
+
+      // AbortError unhandledrejection is dropped; Response rejection captures httpStatus & endpoint
+      const abortRej = Object.assign(new Event("unhandledrejection"), { reason: new DOMException("cancelled", "AbortError") })
+      window.dispatchEvent(abortRej)
+      expect(sendBeaconMock).toHaveBeenCalledTimes(4)
+
+      const respRej = Object.assign(new Event("unhandledrejection"), {
+        reason: { status: 502, statusText: "Bad Gateway", url: "https://alook.ai/api/community/channels/ch_123/messages?limit=50" },
+      })
+      window.dispatchEvent(respRej)
+      expect(sendBeaconMock).toHaveBeenCalledTimes(5)
+      expect((await readSentPayload(sendBeaconMock, 4)).json.events[0]).toMatchObject({
         kind: "unhandled_rejection",
         boundary: "unhandled_rejection",
+        name: "HttpResponse",
+        code: "http_502",
+        message: "HTTP 502 Bad Gateway",
+        state: expect.objectContaining({
+          httpStatus: 502,
+          endpoint: "/api/community/channels/:id/messages",
+        }),
       })
     } finally {
       dispose()

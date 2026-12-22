@@ -81,10 +81,11 @@ export function ErrorContent({
 				{shouldReload ? (
 					<Button
 						onClick={() => {
-							reportClientError(error ?? new Error("Error fallback reload"), {
-								kind: isChunk ? "chunk_load" : "react_boundary",
+							reportClientError(error ?? "Error fallback reload", {
+								kind: "ui_retry",
 								boundary,
 								code: "reload",
+								noStack: !error,
 								force: true,
 							});
 							void reloadForLatestDocument();
@@ -97,10 +98,11 @@ export function ErrorContent({
 				) : (
 					<Button
 						onClick={() => {
-							reportClientError(error ?? new Error("Error fallback retry"), {
-								kind: isChunk ? "chunk_load" : "react_boundary",
+							reportClientError(error ?? "Error fallback retry", {
+								kind: "ui_retry",
 								boundary,
 								code: "try_again",
+								noStack: !error,
 								force: true,
 							});
 							reset();

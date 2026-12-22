@@ -7,11 +7,12 @@ import { reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { reportClientError } from "@/lib/client-errors"
 import { resolveErrorHomeHref } from "@/lib/native-app-routes"
 
-function reloadSafely() {
-  reportClientError(new Error("Global error reload clicked"), {
-    kind: "react_boundary",
+function reloadSafely(error?: Error & { digest?: string }) {
+  reportClientError(error ?? "Global error reload clicked", {
+    kind: "ui_retry",
     boundary: "global_error",
     code: "reload",
+    noStack: !error,
     force: true,
   })
   try {
@@ -32,7 +33,7 @@ export default function GlobalError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
-  useReportClientError(error, "global_error", { kind: "react_boundary" })
+  useReportClientError(error, "global_error", { defaultKind: "react_boundary" })
   const hydrated = useHydratedClient()
   const pathname = hydrated && typeof window !== "undefined" ? window.location.pathname : null
   const homeHref = resolveErrorHomeHref(undefined, pathname, hydrated && isTauri())
@@ -73,7 +74,13 @@ export default function GlobalError({
             <button
               type="button"
               onClick={() => {
-                reportClientError(error, { kind: "react_boundary", boundary: "global_error", code: "try_again", force: true })
+                reportClientError(error ?? "Global error retry clicked", {
+                  kind: "ui_retry",
+                  boundary: "global_error",
+                  code: "try_again",
+                  noStack: !error,
+                  force: true,
+                })
                 reset()
               }}
               style={{
@@ -92,7 +99,7 @@ export default function GlobalError({
             </button>
             <button
               type="button"
-              onClick={reloadSafely}
+              onClick={() => reloadSafely(error)}
               style={{
                 height: "40px",
                 padding: "0 16px",

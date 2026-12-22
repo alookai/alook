@@ -1,6 +1,7 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 import { BusinessSchemaMismatch, discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { reportClientError } from "@/lib/client-errors"
+import { sanitizeClientErrorEndpoint } from "@alook/shared/client-errors"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { communityReadTarget } from "@/lib/community/read-response-target"
 import { createStore } from "@tanstack/store";
@@ -154,8 +155,9 @@ async function readEligibleResponseText(response: Response, qualify: () => void)
   }
 }
 
-export function assertCommunityContractHeader(response: Response): void {
+export function assertCommunityContractHeader(response: Response, path?: string): void {
   if (response.headers.get(COMMUNITY_CONTRACT_HEADER) === String(COMMUNITY_CONTRACT_VERSION)) return;
+  const endpoint = sanitizeClientErrorEndpoint(path || response.url) || undefined;
   const version = Number(response.headers.get(COMMUNITY_CONTRACT_HEADER));
   if (Number.isSafeInteger(version) && version > COMMUNITY_CONTRACT_VERSION) throw requestBusinessSchemaUpdate(version);
   if (Number.isSafeInteger(version) && version > 0 && version < COMMUNITY_CONTRACT_VERSION) {
@@ -165,11 +167,15 @@ export function assertCommunityContractHeader(response: Response): void {
       kind: "sw_update_failed",
       boundary: "community_contract_header",
       code: "server_behind_client",
-      state: { expectedSchemaVersion: version },
+      state: {
+        expectedSchemaVersion: version,
+        httpStatus: response.status,
+        ...(endpoint ? { endpoint } : {}),
+      },
     });
-    throw new CommunityResourceError(err, response.status);
+    throw new CommunityResourceError(err, response.status, endpoint);
   }
-  throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), response.status);
+  throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), response.status, endpoint);
 }
 
 async function apiFetchResponse(path: string, options?: ApiRequestOptions): Promise<Response> {
@@ -177,6 +183,7 @@ async function apiFetchResponse(path: string, options?: ApiRequestOptions): Prom
 }
 
 async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions): Promise<Response> {
+  const endpoint = sanitizeClientErrorEndpoint(path) || undefined;
   const { assertActive, onUnauthorized, authenticationAccount, ...request } = options ?? {};
   const assertEligible = () => {
     assertActive?.();
@@ -209,7 +216,7 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
   } catch (err) {
     assertEligible();
     if (err instanceof TypeError) {
-      throw new ApiError("Unable to connect — check your network", 0);
+      throw new ApiError("Unable to connect — check your network", 0, undefined, endpoint);
     }
     throw err;
   }
@@ -221,15 +228,15 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
   }
 
   if (res.status === 401) {
-    if (hasAccountDeletionAuthTransition(authenticationAccount)) throw new ApiError("Unauthorized", 401);
+    if (hasAccountDeletionAuthTransition(authenticationAccount)) throw new ApiError("Unauthorized", 401, undefined, endpoint);
     if (onUnauthorized && !await onUnauthorized()) throw new DOMException("Retired authentication transition", "AbortError");
     redirectToSignIn(authenticationAccount);
-    throw new UnauthorizedError();
+    throw new UnauthorizedError(endpoint);
   }
 
   const contentType = res.headers.get("Content-Type") ?? "";
   if (path.startsWith("/api/community/") && (contentType.includes("json") || res.status === 204)) {
-    assertCommunityContractHeader(res);
+    assertCommunityContractHeader(res, path);
   }
 
   if (!res.ok) {
@@ -266,15 +273,15 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
       if (currentCommunityError) {
         if (error instanceof BusinessSchemaMismatch) throw requestBusinessSchemaUpdate(error.expectedVersion);
         triggerServiceWorkerUpdateBestEffort();
-        throw new CommunityResourceError(error, res.status);
+        throw new CommunityResourceError(error, res.status, endpoint);
       }
     }
 
     assertEligible();
 
     const responseError = (message: string) => communityError
-      ? new CommunityApiError(communityError, res.status, message)
-      : new ApiError(message, res.status, details);
+      ? new CommunityApiError(communityError, res.status, message, endpoint)
+      : new ApiError(message, res.status, details, endpoint);
     if (res.status === 429) {
       throw responseError("Please wait a moment before trying again");
     }
@@ -360,7 +367,7 @@ export async function apiFetch<T>(path: string, options?: ApiRequestOptions): Pr
     if (path.startsWith("/api/community/")) {
       if (error instanceof BusinessSchemaMismatch) throw requestBusinessSchemaUpdate(error.expectedVersion);
       triggerServiceWorkerUpdateBestEffort();
-      throw new CommunityResourceError(error, res.status);
+      throw new CommunityResourceError(error, res.status, sanitizeClientErrorEndpoint(path) || undefined);
     }
     throw error;
   }

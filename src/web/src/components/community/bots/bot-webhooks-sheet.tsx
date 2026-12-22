@@ -1243,7 +1243,7 @@ function BotWebhooksSheetContent({
           <>
             {webhooksApi.isError && webhooksApi.data ? (
               <ConversationResolutionErrorFrame
-                as="div"
+                as="div" source="bot_webhooks_refresh" error={webhooksApi.error}
                 title="Could not refresh triggers."
                 retrying={webhooksApi.isFetching}
                 onRetry={() => { void webhooksApi.refetch() }}
@@ -1262,7 +1262,7 @@ function BotWebhooksSheetContent({
               </div>
             ) : webhooksApi.isError && !webhooksApi.data ? (
               <ConversationResolutionErrorFrame
-                as="div"
+                as="div" source="bot_webhooks" error={webhooksApi.error}
                 title="Could not load triggers."
                 retrying={webhooksApi.isFetching}
                 onRetry={() => { void webhooksApi.refetch() }}

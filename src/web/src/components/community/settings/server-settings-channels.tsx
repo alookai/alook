@@ -63,6 +63,7 @@ function groupChannels(channels: AdminChannel[]) {
 export function ServerSettingsChannelsView({
   channels,
   isError = false,
+  error,
   isFetching = false,
   forbidden = false,
   onRetry,
@@ -72,6 +73,7 @@ export function ServerSettingsChannelsView({
 }: {
   channels?: AdminChannel[]
   isError?: boolean
+  error?: unknown
   isFetching?: boolean
   forbidden?: boolean
   onRetry?: () => void
@@ -86,7 +88,7 @@ export function ServerSettingsChannelsView({
   const serverDefaultDisplay = serverDefaultNotificationLabel(serverDefaultNotificationLevel)
 
   if (forbidden) return <div role="alert" className="flex flex-1 flex-col"><EmptyState icon={Lock} label="Only server administrators can view channels." /></div>
-  if (isError && !channels) return <ConversationResolutionErrorFrame as="div" title="Couldn’t load channels." retrying={isFetching} onRetry={onRetry ?? (() => undefined)} />
+  if (isError && !channels) return <ConversationResolutionErrorFrame as="div" title="Couldn’t load channels." source="server_channels" error={error} retrying={isFetching} onRetry={onRetry ?? (() => undefined)} />
 
   return (
     <div data-slot="community-settings-channels" data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
@@ -231,7 +233,7 @@ export function ServerSettingsChannelsView({
 }
 
 export function ServerSettingsChannels({ serverId, serverDefaultNotificationLevel = "all" }: { serverId: string; serverDefaultNotificationLevel?: ServerDefaultNotificationLevel }) {
-  const { channels, isError, isFetching, refetch, forbidden } = useServerAdminChannels(serverId, true)
+  const { channels, isError, error, isFetching, refetch, forbidden } = useServerAdminChannels(serverId, true)
   const renameChannel = useRenameChannel()
   const [pendingByChannelId, setPendingByChannelId] = useAtom(useCreateAtom<Map<string, ChannelDefaultNotificationLevel | null>>(new Map()))
   const onSetDefault = useCallback((channelId: string, level: ChannelDefaultNotificationLevel | null) => {
@@ -244,6 +246,7 @@ export function ServerSettingsChannels({ serverId, serverDefaultNotificationLeve
     <ServerSettingsChannelsView
       channels={channels}
       isError={isError}
+      error={error}
       isFetching={isFetching}
       forbidden={forbidden}
       onRetry={() => { void refetch() }}

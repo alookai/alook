@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Component, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { ZoneLink } from "@/components/layout/public-layout";
 import { reportClientError } from "@/lib/client-errors";
 
@@ -16,8 +16,12 @@ function FailureText({ missing = false }: { missing?: boolean }) {
 export class BlogFailureBoundary extends Component<{ children: ReactNode; missing?: boolean }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(error: Error) {
-    reportClientError(error, { boundary: "blog_failure_boundary" });
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    reportClientError(error, {
+      defaultKind: "react_boundary",
+      boundary: "blog_failure_boundary",
+      componentStack: errorInfo.componentStack,
+    });
   }
   render() { return this.state.failed ? <FailureText missing={this.props.missing} /> : this.props.children; }
 }

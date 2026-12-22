@@ -41,9 +41,9 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
   const servers = memberships.data?.servers ?? []
   return <>
     <CommunitySheet open={open} onOpenChange={(next) => { if (!next) setTarget(null); onOpenChange(next) }} title="Servers & channels" description={<span className="flex min-w-0 items-center gap-2"><AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={24} /><span className="min-w-0 truncate" title={bot.name}>{bot.name}</span></span>} contentTestId={tid.botMembershipsSheet} bodyClassName="flex flex-col">
-      {memberships.isError && memberships.data && <ConversationResolutionErrorFrame as="div" title="Could not refresh servers and channels." retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }} />}
+      {memberships.isError && memberships.data && <ConversationResolutionErrorFrame as="div" title="Could not refresh servers and channels." source="bot_memberships_refresh" error={memberships.error} retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }} />}
       {memberships.isPending && !memberships.data ? <div className="space-y-6" aria-label="Loading servers and channels" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="space-y-3"><Skeleton className="h-4 w-36" /><Skeleton className="ml-6 h-9 w-3/4" /><Skeleton className="ml-6 h-9 w-2/3" /></div>)}</div>
-        : memberships.isError && !memberships.data ? <ConversationResolutionErrorFrame as="div" title="Could not load servers and channels." retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }} />
+        : memberships.isError && !memberships.data ? <ConversationResolutionErrorFrame as="div" title="Could not load servers and channels." source="bot_memberships" error={memberships.error} retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }} />
         : servers.length === 0 && groupDms.length === 0 ? <EmptyState icon={Network} label={`${bot.name} hasn't joined any servers or group chats.`} />
         : <div className="space-y-6">
           {servers.map((server) => <section key={server.id} data-testid={tid.botMembershipsServer(server.id)}>

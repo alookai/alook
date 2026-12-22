@@ -1,14 +1,22 @@
 import {
   CLIENT_ERROR_KINDS,
+  CLIENT_ERROR_MAX_ASSET_PATH_LENGTH,
   CLIENT_ERROR_MAX_BATCH_EVENTS,
   CLIENT_ERROR_MAX_BREADCRUMBS,
   CLIENT_ERROR_MAX_BREADCRUMB_LENGTH,
+  CLIENT_ERROR_MAX_CAUSE_LENGTH,
+  CLIENT_ERROR_MAX_COMPONENT_FRAME_LENGTH,
+  CLIENT_ERROR_MAX_COMPONENT_STACK_FRAMES,
+  CLIENT_ERROR_MAX_ENDPOINT_LENGTH,
   CLIENT_ERROR_MAX_FRAME_LENGTH,
   CLIENT_ERROR_MAX_MESSAGE_LENGTH,
   CLIENT_ERROR_MAX_STACK_FRAMES,
   CLIENT_ERROR_PLATFORMS,
   normalizeClientErrorEvent,
+  sanitizeClientErrorAssetPath,
+  sanitizeClientErrorEndpoint,
   toClientErrorWaeDataPoint,
+  type ClientErrorPlatform,
   type NormalizedClientErrorEvent,
 } from "@alook/shared/client-errors"
 import { z } from "zod"
@@ -27,6 +35,18 @@ const clientErrorStateSchema = z.strictObject({
   availableBuildId: z.string().max(64).optional(),
   elapsedMs: z.number().int().min(0).max(86_400_000).optional(),
   stallStage: z.string().max(32).optional(),
+  assetPath: z.string().max(CLIENT_ERROR_MAX_ASSET_PATH_LENGTH).refine(
+    (v) => sanitizeClientErrorAssetPath(v) === v,
+    { error: "invalid assetPath" },
+  ).optional(),
+  digest: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  cause: z.string().max(CLIENT_ERROR_MAX_CAUSE_LENGTH * 2).optional(),
+  httpStatus: z.number().int().min(0).max(599).optional(),
+  endpoint: z.string().max(CLIENT_ERROR_MAX_ENDPOINT_LENGTH).refine(
+    (v) => sanitizeClientErrorEndpoint(v) === v,
+    { error: "invalid endpoint" },
+  ).optional(),
+  probeReason: z.string().regex(/^[a-z0-9_]{1,24}$/).optional(),
 })
 
 const clientErrorEventSchema = z.strictObject({
@@ -42,6 +62,7 @@ const clientErrorEventSchema = z.strictObject({
   code: z.string().max(64).optional(),
   message: z.string().max(CLIENT_ERROR_MAX_MESSAGE_LENGTH * 2).optional(),
   stack: z.array(z.string().max(CLIENT_ERROR_MAX_FRAME_LENGTH * 2)).max(CLIENT_ERROR_MAX_STACK_FRAMES).optional(),
+  componentStack: z.array(z.string().max(CLIENT_ERROR_MAX_COMPONENT_FRAME_LENGTH + 32)).max(CLIENT_ERROR_MAX_COMPONENT_STACK_FRAMES).optional(),
   breadcrumbs: z.array(z.string().max(CLIENT_ERROR_MAX_BREADCRUMB_LENGTH * 2)).max(CLIENT_ERROR_MAX_BREADCRUMBS).optional(),
   state: clientErrorStateSchema.optional(),
 })
@@ -49,6 +70,11 @@ const clientErrorEventSchema = z.strictObject({
 const clientErrorBatchSchema = z.strictObject({
   events: z.array(clientErrorEventSchema).min(1).max(CLIENT_ERROR_MAX_BATCH_EVENTS),
 })
+
+export interface ApiClientUserAgentInfo {
+  browser: string
+  os: string
+}
 
 export type ApiClientErrorParseResult =
   | { ok: true; events: NormalizedClientErrorEvent[] }
@@ -67,12 +93,109 @@ interface LogSampleBucket {
 
 const logSampleBuckets = new Map<string, LogSampleBucket>()
 
-export function parseApiClientErrorBatch(raw: unknown): ApiClientErrorParseResult {
+function clampMajor(raw: string | undefined): string {
+  if (!raw) return ""
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 1 && n <= 999 ? String(n) : ""
+}
+
+function withMajor(family: string, major: string | undefined): string {
+  const m = clampMajor(major)
+  return m ? `${family}/${m}` : family
+}
+
+function parseChUaBrand(chUa: string): string {
+  if (!chUa) return ""
+  const edg = /"Microsoft Edge";\s*v="(\d{1,3})"/i.exec(chUa)
+  if (edg) return withMajor("edge", edg[1])
+  const opr = /"Opera";\s*v="(\d{1,3})"/i.exec(chUa)
+  if (opr) return withMajor("opera", opr[1])
+  const chrome = /"Google Chrome";\s*v="(\d{1,3})"/i.exec(chUa)
+  if (chrome) return withMajor("chrome", chrome[1])
+  const chromium = /"Chromium";\s*v="(\d{1,3})"/i.exec(chUa)
+  if (chromium) return withMajor("chrome", chromium[1])
+  return ""
+}
+
+export function parseApiClientUserAgent(
+  headers: Headers | undefined,
+  platform?: ClientErrorPlatform,
+): ApiClientUserAgentInfo {
+  if (!headers) return { browser: "other", os: "other" }
+  const ua = (headers.get("user-agent") ?? "").slice(0, 512)
+  const chUa = (headers.get("sec-ch-ua") ?? "").slice(0, 256)
+  const chPlatRaw = (headers.get("sec-ch-ua-platform") ?? "").slice(0, 64).replaceAll('"', "").trim().toLowerCase()
+
+  let os = "other"
+  if (/\b(?:iPhone|iPad|iPod)\b/i.test(ua) || chPlatRaw === "ios") {
+    const m = /\bOS (\d{1,2})[_.\d]{0,10}/i.exec(ua)
+    os = withMajor("ios", m?.[1])
+  } else if (/\bAndroid\b/i.test(ua) || chPlatRaw === "android") {
+    const m = /\bAndroid (\d{1,2})\b/i.exec(ua)
+    os = withMajor("android", m?.[1])
+  } else if (/\bWindows\b/i.test(ua) || chPlatRaw === "windows") {
+    os = "windows"
+  } else if (/\b(?:Macintosh|Mac OS X)\b/i.test(ua) || chPlatRaw === "macos") {
+    os = "macos"
+  } else if (/\bCrOS\b/i.test(ua) || chPlatRaw === "chrome os") {
+    os = "chromeos"
+  } else if (/\bLinux\b/i.test(ua) || chPlatRaw === "linux") {
+    os = "linux"
+  }
+
+  let browser = "other"
+  const isWv = /;\s*wv\)/i.test(ua)
+  const edg = /\bEdg(?:A|iOS)?\/(\d{1,3})\b/.exec(ua)
+  const opr = /\b(?:OPR|Opera|OPiOS)\/(\d{1,3})\b/.exec(ua)
+  const samsung = /\bSamsungBrowser\/(\d{1,3})\b/.exec(ua)
+  const crios = /\bCriOS\/(\d{1,3})\b/.exec(ua)
+  const fxios = /\bFxiOS\/(\d{1,3})\b/.exec(ua)
+  const chrome = /\b(?:Chrome|Chromium)\/(\d{1,3})\b/.exec(ua)
+  const firefox = /\bFirefox\/(\d{1,3})\b/.exec(ua)
+  const safariVer = /\bVersion\/(\d{1,3})\b/.exec(ua)
+
+  if (edg) {
+    const family = platform === "desktop_windows" || isWv || /\bWebView2\b/i.test(ua) ? "webview2" : "edge"
+    browser = withMajor(family, edg[1])
+  } else if (os.startsWith("android") && (isWv || (safariVer && chrome && /\bMobile\b/i.test(ua)))) {
+    browser = withMajor("android_webview", chrome?.[1])
+  } else if (crios) {
+    browser = withMajor("chrome_ios", crios[1])
+  } else if (fxios) {
+    browser = withMajor("firefox_ios", fxios[1])
+  } else if (opr) {
+    browser = withMajor("opera", opr[1])
+  } else if (samsung) {
+    browser = withMajor("samsung", samsung[1])
+  } else if (firefox) {
+    browser = withMajor("firefox", firefox[1])
+  } else if (chrome) {
+    const chBrand = parseChUaBrand(chUa)
+    browser = chBrand && chBrand.startsWith("edge/")
+      ? (platform === "desktop_windows" ? chBrand.replace("edge/", "webview2/") : chBrand)
+      : withMajor("chrome", chrome[1])
+  } else if (/\bWebKitGTK\b/i.test(ua) || (platform === "desktop_linux" && /\bAppleWebKit\//i.test(ua))) {
+    browser = "webkitgtk"
+  } else if (/\bAppleWebKit\//i.test(ua) && /\bSafari\//i.test(ua)) {
+    browser = withMajor("safari", safariVer?.[1])
+  } else if (/\bAppleWebKit\//i.test(ua) && (os.startsWith("ios") || platform === "ios" || platform === "desktop_macos")) {
+    browser = "wkwebview"
+  } else {
+    const chBrand = parseChUaBrand(chUa)
+    if (chBrand) browser = chBrand
+  }
+
+  return { browser, os }
+}
+
+export function parseApiClientErrorBatch(raw: unknown, headers?: Headers): ApiClientErrorParseResult {
   const parsed = clientErrorBatchSchema.safeParse(raw)
   if (!parsed.success) return { ok: false }
   return {
     ok: true,
-    events: parsed.data.events.map((item) => normalizeClientErrorEvent(item)),
+    events: parsed.data.events.map((item) =>
+      normalizeClientErrorEvent(item, parseApiClientUserAgent(headers, item.platform)),
+    ),
   }
 }
 
@@ -120,6 +243,8 @@ export function ingestApiClientErrors(
       console.warn(JSON.stringify({
         event: "client_error",
         platform: event.platform,
+        browser: event.browser,
+        os: event.os,
         appVersion: event.appVersion,
         webBuildId: event.webBuildId,
         schemaVersion: event.schemaVersion,
@@ -131,6 +256,7 @@ export function ingestApiClientErrors(
         code: event.code,
         message: event.message,
         stack: event.stack,
+        ...(event.componentStack?.length ? { componentStack: event.componentStack } : {}),
         breadcrumbs: event.breadcrumbs,
         ...(event.state ? { state: event.state } : {}),
         ...(sample.suppressedCount > 0 ? { suppressedCount: sample.suppressedCount } : {}),

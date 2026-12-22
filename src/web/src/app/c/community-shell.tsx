@@ -106,7 +106,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredRef = useRef(false)
-  const { isSuccess, isFetching, isError, fetchStatus, refetch } = useQuery({
+  const { isSuccess, isFetching, isError, error: selfProfileError, fetchStatus, refetch } = useQuery({
     queryKey: communityKeys.selfProfile(),
     queryFn: async ({ signal }) => {
       const timeoutController = new AbortController()
@@ -169,11 +169,16 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   })
   const stalled = useBootGateTimeout(!selfReady && !projection.isError && !isError, SELF_PROFILE_BOOT_STALL_TIMEOUT_MS, stallRetry)
   const bootstrapFailed = projection.isError || isError || fetchStatus === "paused" || stalled
+  const bootstrapContext = {
+    error: selfProfileError,
+    endpoint: "/api/community/users/me/profile",
+  }
   useCommunityBootStageSignal("profile_bootstrap", bootstrapFailed, selfReady)
   useOnlineErrorSurfaceTelemetry(
     !selfReady && bootstrapFailed,
     "community_shell_bootstrap",
     stalled ? "profile_stall" : projection.isError ? "projection_error" : "profile_load_failed",
+    bootstrapContext,
   )
 
   useEffect(() => {
@@ -185,11 +190,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   if (!selfReady) {
     const failed = bootstrapFailed
     const handleReload = () => {
-      reportOnlineRetryAction("community_shell_bootstrap", "reload")
+      reportOnlineRetryAction("community_shell_bootstrap", "reload", bootstrapContext)
       window.location.reload()
     }
     const handleRetry = () => {
-      reportOnlineRetryAction("community_shell_bootstrap", "try_again")
+      reportOnlineRetryAction("community_shell_bootstrap", "try_again", bootstrapContext)
       setStallRetry(value => value + 1)
       void refetch()
     }

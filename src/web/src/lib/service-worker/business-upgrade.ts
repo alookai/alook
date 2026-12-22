@@ -8,6 +8,17 @@ export const WARM_COMMUNITY_ENTRY_ASSETS = "alook:warm-community-entry-assets"
 
 export type LiveWebVersion = { schemaVersion: number; buildId: string; latestDaemonVersion?: string }
 export type BusinessDocumentIdentity = { schemaVersion: number; buildId?: string }
+export type VersionProbeFailure = { reason: string; httpStatus?: number }
+
+let lastVersionProbeFailure: VersionProbeFailure | null = null
+
+export function getLastVersionProbeFailure(): VersionProbeFailure | null {
+  return lastVersionProbeFailure
+}
+
+export function resetLastVersionProbeFailureForTests(): void {
+  lastVersionProbeFailure = null
+}
 
 const WEB_BUILD_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/
 const RELEASE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -153,18 +164,32 @@ export async function fetchLiveVersion(
   timeoutMs = 5_000,
   signal?: AbortSignal,
 ): Promise<LiveWebVersion | null> {
-  if (typeof fetch !== "function" || signal?.aborted) return null
+  if (typeof fetch !== "function") {
+    lastVersionProbeFailure = { reason: "no_fetch" }
+    return null
+  }
+  if (signal?.aborted) {
+    lastVersionProbeFailure = { reason: "aborted" }
+    return null
+  }
   let targetUrl: string
-  try { targetUrl = new URL("/version.json", origin).href } catch { return null }
+  try { targetUrl = new URL("/version.json", origin).href } catch {
+    lastVersionProbeFailure = { reason: "invalid_url" }
+    return null
+  }
   const controller = typeof AbortController === "function" ? new AbortController() : null
   let timer: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
+  let aborted = false
   let onAbort = () => controller?.abort()
   const cancelPromise = new Promise<never>((_, reject) => {
     onAbort = () => {
+      aborted = true
       controller?.abort()
       reject(new Error("Version check aborted"))
     }
     timer = setTimeout(() => {
+      timedOut = true
       controller?.abort()
       reject(new Error("Version check timed out"))
     }, timeoutMs)
@@ -181,15 +206,33 @@ export async function fetchLiveVersion(
       }),
       cancelPromise,
     ])
-    if (!response.ok || response.status !== 200 || response.redirected) return null
+    if (response.redirected) {
+      lastVersionProbeFailure = { reason: "redirected", httpStatus: response.status }
+      return null
+    }
+    if (!response.ok || response.status !== 200) {
+      lastVersionProbeFailure = { reason: "http_error", httpStatus: response.status }
+      return null
+    }
     const mediaType = (response.headers?.get("content-type") ?? "").split(";", 1)[0]?.trim().toLowerCase()
-    if (mediaType !== "application/json") return null
+    if (mediaType !== "application/json") {
+      lastVersionProbeFailure = { reason: "non_json", httpStatus: response.status }
+      return null
+    }
     const data: unknown = await Promise.race([response.json(), cancelPromise])
-    if (!data || typeof data !== "object" || Array.isArray(data)) return null
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      lastVersionProbeFailure = { reason: "invalid_payload", httpStatus: response.status }
+      return null
+    }
     const { schemaVersion, buildId, latestDaemonVersion } = data as { schemaVersion?: unknown; buildId?: unknown; latestDaemonVersion?: unknown }
-    if (!Number.isSafeInteger(schemaVersion) || Number(schemaVersion) <= 0 || !isValidWebBuildId(buildId)) return null
+    if (!Number.isSafeInteger(schemaVersion) || Number(schemaVersion) <= 0 || !isValidWebBuildId(buildId)) {
+      lastVersionProbeFailure = { reason: "invalid_payload", httpStatus: response.status }
+      return null
+    }
+    lastVersionProbeFailure = null
     return { schemaVersion: Number(schemaVersion), buildId, ...(isValidReleaseVersion(latestDaemonVersion) ? { latestDaemonVersion } : {}) }
   } catch {
+    lastVersionProbeFailure = { reason: timedOut ? "timeout" : aborted ? "aborted" : "network" }
     return null
   } finally {
     if (timer !== undefined) clearTimeout(timer)

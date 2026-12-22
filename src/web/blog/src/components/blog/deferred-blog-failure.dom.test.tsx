@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@/test/react-dom-harness";
-import { resetClientErrorTelemetryForTests } from "@/lib/client-errors";
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors";
 import BlogError from "@blog/app/error";
 import { BlogFailureBoundary } from "./deferred-blog-failure";
 
@@ -23,7 +23,7 @@ describe("Blog failure fallback", () => {
     } finally { log.mockRestore(); }
   });
 
-  it("reports client error telemetry from blog/src/app/error.tsx and BlogFailureBoundary", async () => {
+  it("reports client error telemetry from blog/src/app/error.tsx (deduping chunk errors) and captures componentStack in BlogFailureBoundary", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const sendBeacon = vi.fn(() => true);
     const origWindow = window;
@@ -35,15 +35,30 @@ describe("Blog failure fallback", () => {
     try {
       const v1 = render(<BlogError error={new Error("blog route crash")} reset={vi.fn()} />);
       v1.unmount();
+      const vChunk = render(
+        <BlogError
+          error={Object.assign(new Error("Loading chunk /blog-static/_next/static/chunks/post-1.js failed"), { name: "ChunkLoadError" })}
+          reset={vi.fn()}
+        />,
+      );
+      vChunk.unmount();
       const v2 = render(<BlogFailureBoundary><Broken /></BlogFailureBoundary>);
       v2.unmount();
     } finally { log.mockRestore(); }
 
-    expect(sendBeacon).toHaveBeenCalledTimes(2);
+    expect(sendBeacon).toHaveBeenCalledTimes(3);
     const events = await Promise.all(
       sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()).events[0]),
     );
     expect(events[0]).toMatchObject({ boundary: "blog_error", surface: "/blog/:slug", kind: "react_boundary" });
-    expect(events[1]).toMatchObject({ boundary: "blog_failure_boundary", surface: "/blog/:slug" });
+    expect(events[1]).toMatchObject({
+      boundary: "blog_error",
+      surface: "/blog/:slug",
+      kind: "chunk_load",
+      state: expect.objectContaining({ assetPath: "/blog-static/_next/static/chunks/post-1.js" }),
+    });
+    expect(events[2]).toMatchObject({ boundary: "blog_failure_boundary", surface: "/blog/:slug", kind: "react_boundary" });
+    expect(Array.isArray(events[2].componentStack)).toBe(true);
+    expect(events[2].componentStack.length).toBeGreaterThan(0);
   });
 });

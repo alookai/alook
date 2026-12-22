@@ -127,7 +127,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     origin,
     source,
   })
-  const { machines, capacityPending, data: machinesData, isPending: queryLoading, isError: queryError, isFetching: retryingMachines, refetch: retryMachines } = useMachines()
+  const { machines, capacityPending, data: machinesData, isPending: queryLoading, isError: queryError, error: machinesError, isFetching: retryingMachines, refetch: retryMachines } = useMachines()
   const machinesLoading = queryLoading || machinesData?.complete === false && machines.length === 0
   const capacity = machinesData?.machineCapacity ?? null
   const isSelfHosted = isSelfHostedPlan(capacity?.plan)
@@ -417,7 +417,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {backBar}
-        <ConversationResolutionErrorFrame as="div" title="Couldn't load your machines" retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
+        <ConversationResolutionErrorFrame as="div" title="Couldn't load your machines" source="machines" error={machinesError} retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
       </div>
     )
   }

@@ -7,6 +7,13 @@ import {
   reportClientError,
 } from "@/lib/client-errors"
 
+export interface OnlineErrorTelemetryContext {
+  detail?: string
+  error?: unknown
+  endpoint?: string
+  source?: string
+}
+
 export function isTelemetryPreviewEnvironment(): boolean {
   if (typeof window === "undefined") return true
   try {
@@ -34,17 +41,32 @@ function isOnlineForTelemetry(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === true
 }
 
+function normalizeContext(detailOrContext?: string | OnlineErrorTelemetryContext): OnlineErrorTelemetryContext {
+  if (typeof detailOrContext === "string") return { detail: detailOrContext }
+  return detailOrContext ?? {}
+}
+
+function resolveBoundary(boundary: string, source?: string): string {
+  return source ? `${boundary}:${source}` : boundary
+}
+
 export function reportOnlineRetryAction(
   boundary: string,
   code: string,
-  detail?: string,
+  detailOrContext?: string | OnlineErrorTelemetryContext,
 ): boolean {
   if (!isOnlineForTelemetry() || isTelemetryPreviewEnvironment()) return false
-  recordClientErrorBreadcrumb(`retry:${boundary}:${code}`)
-  return reportClientError(new Error(detail ? `${boundary}: ${detail}` : `${boundary} ${code}`), {
-    kind: "react_boundary",
-    boundary,
+  const ctx = normalizeContext(detailOrContext)
+  const resolvedBoundary = resolveBoundary(boundary, ctx.source)
+  recordClientErrorBreadcrumb(`retry:${resolvedBoundary}:${code}`)
+  const hasError = ctx.error !== undefined && ctx.error !== null
+  const fallbackMessage = ctx.detail ? `${resolvedBoundary}: ${ctx.detail}` : `${resolvedBoundary} ${code}`
+  return reportClientError(hasError ? ctx.error : fallbackMessage, {
+    kind: "ui_retry",
+    boundary: resolvedBoundary,
     code,
+    noStack: !hasError,
+    ...(ctx.endpoint ? { state: { endpoint: ctx.endpoint } } : {}),
     force: true,
   })
 }
@@ -53,8 +75,13 @@ export function useOnlineErrorSurfaceTelemetry(
   visible: boolean,
   boundary: string,
   code: string,
-  detail?: string,
+  detailOrContext?: string | OnlineErrorTelemetryContext,
 ): void {
+  const ctx = normalizeContext(detailOrContext)
+  const detail = ctx.detail
+  const error = ctx.error
+  const endpoint = ctx.endpoint
+  const source = ctx.source
   const reportedForShowRef = useRef(false)
   useEffect(() => {
     if (!visible) {
@@ -64,35 +91,47 @@ export function useOnlineErrorSurfaceTelemetry(
     if (reportedForShowRef.current) return
     if (!isOnlineForTelemetry() || isTelemetryPreviewEnvironment()) return
     reportedForShowRef.current = true
-    recordClientErrorBreadcrumb(`err_surface:${boundary}:${code}`)
-    reportClientError(new Error(detail ? `${boundary}: ${detail}` : `${boundary} ${code}`), {
-      kind: "react_boundary",
-      boundary,
-      code,
+    const resolvedBoundary = resolveBoundary(boundary, source)
+    recordClientErrorBreadcrumb(`err_surface:${resolvedBoundary}:${code}`)
+    const hasError = error !== undefined && error !== null
+    const fallbackMessage = detail ? `${resolvedBoundary}: ${detail}` : `${resolvedBoundary} ${code}`
+    reportClientError(hasError ? error : fallbackMessage, {
+      kind: "ui_load_failed",
+      boundary: resolvedBoundary,
+      defaultCode: code,
+      noStack: !hasError,
+      ...(endpoint ? { state: { endpoint } } : {}),
     })
-  }, [visible, boundary, code, detail])
+  }, [visible, boundary, code, detail, error, endpoint, source])
 }
 
 export function useReportClientError(
   error: unknown,
   boundary: string,
-  options?: { kind?: ClientErrorKind; code?: string },
+  options?: { kind?: ClientErrorKind; defaultKind?: ClientErrorKind; code?: string },
 ): void {
   const kind = options?.kind
+  const defaultKind = options?.defaultKind
   const code = options?.code
   useEffect(() => {
     if (!error) return
-    reportClientError(error, { boundary, kind, code })
-  }, [error, boundary, kind, code])
+    reportClientError(error, { boundary, kind, defaultKind, code })
+  }, [error, boundary, kind, defaultKind, code])
 }
 
-export function useReportLazyFeedbackFailure(phase: "failed" | "render", label?: string): void {
+export function useReportLazyFeedbackFailure(
+  phase: "failed" | "render",
+  label?: string,
+  error?: unknown,
+): void {
   useEffect(() => {
     if (phase !== "failed") return
-    reportClientError(new Error(`Lazy view load failed: ${label ?? "view"}`), {
+    const hasError = error !== undefined && error !== null
+    reportClientError(hasError ? error : `Lazy view load failed: ${label ?? "view"}`, {
       kind: "chunk_load",
       boundary: "lazy_feedback",
       code: "chunk_load",
+      noStack: !hasError,
     })
-  }, [phase, label])
+  }, [phase, label, error])
 }

@@ -40,10 +40,11 @@ export function ViewRecovery({ compact, chunk, retry }: { compact?: boolean; chu
         <Button
           size={compact ? "sm" : "lg"}
           onClick={() => {
-            reportClientError(new Error("View recovery reload"), {
-              kind: chunk ? "chunk_load" : "react_boundary",
+            reportClientError("View recovery reload", {
+              kind: "ui_retry",
               boundary: "view_recovery",
               code: "reload",
+              noStack: true,
               force: true,
             })
             void reloadForLatestDocument()

@@ -13,15 +13,31 @@ export function ConversationResolutionErrorFrame({
   onRetry,
   as: Element = "main",
   title = "Couldn't verify this conversation",
+  error,
+  source,
+  endpoint,
 }: {
   retrying: boolean
   onRetry: () => void
   as?: "main" | "div"
   title?: string
+  error?: unknown
+  source?: string
+  endpoint?: string
 }) {
-  useOnlineErrorSurfaceTelemetry(true, "conversation_resolution_error", "load_failed", title)
+  useOnlineErrorSurfaceTelemetry(true, "conversation_resolution_error", "load_failed", {
+    detail: title,
+    error,
+    source,
+    endpoint,
+  })
   const handleRetry = () => {
-    reportOnlineRetryAction("conversation_resolution_error", "retry", title)
+    reportOnlineRetryAction("conversation_resolution_error", "retry", {
+      detail: title,
+      error,
+      source,
+      endpoint,
+    })
     onRetry()
   }
   return (

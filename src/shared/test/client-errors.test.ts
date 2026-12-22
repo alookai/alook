@@ -9,6 +9,10 @@ import {
   normalizeClientErrorEvent,
   redactClientErrorText,
   resolveClientErrorPlatform,
+  sanitizeClientErrorAssetPath,
+  sanitizeClientErrorComponentStack,
+  sanitizeClientErrorDigest,
+  sanitizeClientErrorEndpoint,
   sanitizeClientErrorRoute,
   sanitizeClientErrorStack,
   serializeBoundedClientErrorBatch,
@@ -210,5 +214,160 @@ describe("@alook/shared/client-errors", () => {
     expect(paddedValid.code).toBe("e_test-code.1")
     expect(longNonEmail).toBe("a".repeat(256))
     expect(elapsedMs).toBeLessThan(200)
+  })
+
+  it("sanitizes assetPath, endpoint templates, componentStack, and digest strictly", () => {
+    expect(sanitizeClientErrorAssetPath("https://alook.ai/_next/static/chunks/app-a1b2.js?v=1", "https://alook.ai"))
+      .toBe("/_next/static/chunks/app-a1b2.js")
+    expect(sanitizeClientErrorAssetPath("https://alook.ai/blog-static/_next/static/chunks/post-99.js", "https://alook.ai"))
+      .toBe("/blog-static/_next/static/chunks/post-99.js")
+    expect(sanitizeClientErrorAssetPath("https://evil.example/_next/static/chunks/app.js", "https://alook.ai")).toBe("")
+    expect(sanitizeClientErrorAssetPath("https://alook.ai/_next/static/chunks/../secret.js")).toBe("")
+    expect(sanitizeClientErrorAssetPath("ChunkLoadError: Loading chunk https://alook.ai/_next/static/chunks/feed-77.js failed"))
+      .toBe("/_next/static/chunks/feed-77.js")
+
+    expect(sanitizeClientErrorEndpoint("/api/community/channels/ch_123/messages?limit=50")).toBe("/api/community/channels/:id/messages")
+    expect(sanitizeClientErrorEndpoint("/api/community/users/me/profile")).toBe("/api/community/users/me/profile")
+    expect(sanitizeClientErrorEndpoint("/api/community/invites/abcdef")).toBe("/api/community/invites/:id")
+    expect(sanitizeClientErrorEndpoint("https://alook.ai/not-api/secret")).toBe("")
+
+    const compStack = sanitizeClientErrorComponentStack(
+      Array.from({ length: 10 }, (_, i) => `    at Comp${i} (https://alook.ai/_next/static/chunks/c.js?tok=1:1:1)`).join("\n"),
+    )
+    expect(compStack).toHaveLength(6)
+    expect(compStack[0]).not.toContain("https://alook.ai")
+    expect(compStack[0]).not.toContain("tok=1")
+
+    expect(sanitizeClientErrorDigest("NEXT_DIGEST_123")).toBe("NEXT_DIGEST_123")
+    expect(sanitizeClientErrorDigest("bad digest!")).toBe("")
+  })
+
+  it("extracts cycle-safe depth-2 cause chains, wrapped ApiError metadata, and non-Error rejections (Response, plain objects, DOMException, Event)", () => {
+    const inner = Object.assign(new Error("Upstream failed for alice@example.com"), {
+      name: "ApiError",
+      status: 502,
+      code: "temporarily_unavailable",
+      endpoint: "/api/community/channels/ch_99/messages",
+    })
+    const wrapper = new Error("Couldn't load this content.", { cause: inner })
+    wrapper.name = "CommunityResourceError"
+    const extracted = extractSafeErrorFields(wrapper)
+    expect(extracted.name).toBe("CommunityResourceError")
+    expect(extracted.httpStatus).toBe(502)
+    expect(extracted.code).toBe("temporarily_unavailable")
+    expect(extracted.endpoint).toBe("/api/community/channels/:id/messages")
+    expect(extracted.cause).toContain("ApiError(502,temporarily_unavailable)")
+    expect(extracted.cause).not.toContain("alice@example.com")
+
+    // Cycle-safe
+    const cyclic: Record<string, unknown> = { name: "CycleError", message: "loop" }
+    cyclic.cause = cyclic
+    expect(extractSafeErrorFields(cyclic).cause).toBe("")
+
+    // Non-Error rejections: Response, plain object, Event, AbortError drop
+    const respFields = extractSafeErrorFields({ status: 503, statusText: "Service Unavailable", url: "https://alook.ai/api/community/dms/dm_42/messages?x=1" })
+    expect(respFields).toMatchObject({ name: "HttpResponse", message: "HTTP 503 Service Unavailable", httpStatus: 503, endpoint: "/api/community/dms/:id/messages" })
+
+    const plainFields = extractSafeErrorFields({ status: 429, error: { code: "rate_limited", message: "Too fast" } })
+    expect(plainFields).toMatchObject({ message: "Too fast", httpStatus: 429, code: "rate_limited" })
+
+    const eventFields = extractSafeErrorFields({ type: "error" })
+    expect(eventFields).toMatchObject({ name: "Event", message: "Event(error)" })
+
+    const droppedAbort = buildClientErrorEvent(new DOMException("aborted", "AbortError"), {
+      platform: "web",
+      defaultKind: "unhandled_rejection",
+      pathname: "/c",
+    })
+    expect(droppedAbort).toBeNull()
+
+    // WAE blob10 code precedence: extracted ex.code > http_<status> > defaultCode ("load_failed")
+    const withCode = buildClientErrorEvent(wrapper, {
+      platform: "web",
+      kind: "ui_load_failed",
+      boundary: "conversation_resolution_error:message_list",
+      defaultCode: "load_failed",
+      pathname: "/c/channels/s1/c1",
+    })
+    expect(withCode?.code).toBe("temporarily_unavailable")
+
+    const withStatusOnly = buildClientErrorEvent({ status: 503, statusText: "Service Unavailable" }, {
+      platform: "web",
+      kind: "ui_load_failed",
+      boundary: "conversation_resolution_error:message_list",
+      defaultCode: "load_failed",
+      pathname: "/c/channels/s1/c1",
+    })
+    expect(withStatusOnly?.code).toBe("http_503")
+
+    const withFallbackOnly = buildClientErrorEvent("Generic load error", {
+      platform: "web",
+      kind: "ui_load_failed",
+      boundary: "conversation_resolution_error:message_list",
+      defaultCode: "load_failed",
+      pathname: "/c/channels/s1/c1",
+    })
+    expect(withFallbackOnly?.code).toBe("load_failed")
+  })
+
+  it("keeps chunk_load fingerprints hash-invariant across deploys, honors noStack/fallbackFrame, and writes blob12/blob13 without leaking diagnostic fields into WAE", () => {
+    const chunkA = buildClientErrorEvent("Chunk load (SCRIPT): /_next/static/chunks/app-aaa111.js", {
+      platform: "web",
+      kind: "chunk_load",
+      boundary: "window_error",
+      code: "chunk_resource_error",
+      pathname: "/c/channels/s1/c1",
+      noStack: true,
+    })
+    const chunkB = buildClientErrorEvent("Chunk load (SCRIPT): /_next/static/chunks/app-bbb222.js", {
+      platform: "web",
+      kind: "chunk_load",
+      boundary: "window_error",
+      code: "chunk_resource_error",
+      pathname: "/c/channels/s1/c1",
+      noStack: true,
+    })
+    expect(chunkA?.stack).toEqual([])
+    expect(chunkA?.state?.assetPath).toBe("/_next/static/chunks/app-aaa111.js")
+    expect(chunkB?.state?.assetPath).toBe("/_next/static/chunks/app-bbb222.js")
+    expect(chunkA?.fingerprint).toBe(chunkB?.fingerprint)
+
+    const fallbackEv = buildClientErrorEvent("Uncaught boom", {
+      platform: "web",
+      pathname: "/c",
+      boundary: "window_error",
+      fallbackFrame: "at https://alook.ai/_next/static/chunks/main.js:12:4",
+    })
+    expect(fallbackEv?.stack).toEqual(["at /_next/static/chunks/main.js:12:4"])
+
+    const normalized = normalizeClientErrorEvent({
+      platform: "web",
+      kind: "react_boundary",
+      appVersion: "0.1.110",
+      webBuildId: "b1",
+      schemaVersion: 3,
+      surface: "/c/channel",
+      boundary: "community_chunk_boundary",
+      name: "TypeError",
+      code: "render",
+      message: "crash",
+      componentStack: ["at MessageRow", "at MessageList"],
+      state: {
+        assetPath: "/_next/static/chunks/app-aaa111.js",
+        digest: "NEXT_DIGEST_9",
+        cause: "ApiError(502): upstream",
+        endpoint: "/api/community/channels/:id/messages",
+      },
+    }, { browser: "chrome/134", os: "macos" })
+    const point = toClientErrorWaeDataPoint(normalized)
+    expect(point.blobs).toHaveLength(13)
+    expect(point.blobs[11]).toBe("chrome/134")
+    expect(point.blobs[12]).toBe("macos")
+    const serialized = JSON.stringify(point)
+    expect(serialized).not.toContain("app-aaa111.js")
+    expect(serialized).not.toContain("MessageRow")
+    expect(serialized).not.toContain("NEXT_DIGEST_9")
+    expect(serialized).not.toContain("ApiError(502)")
+    expect(serialized).not.toContain("/api/community/channels/:id/messages")
   })
 })

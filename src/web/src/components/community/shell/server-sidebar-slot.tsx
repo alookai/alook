@@ -202,6 +202,7 @@ function ServerSidebar({
     server: currentServer,
     data: authoritativeServer,
     isError: serverReadFailed,
+    error: serverReadError,
     isFetching: serverReadPending,
     refetch: retryServerRead,
   } = serverQuery
@@ -576,6 +577,8 @@ function ServerSidebar({
       <ConversationResolutionErrorFrame
         as="div"
         title={serverReadFailed && !currentServer ? "Couldn't load server channels." : "Couldn't load threads."}
+        source={serverReadFailed && !currentServer ? "server_sidebar" : "server_forum_sidebar"}
+        error={serverReadFailed && !currentServer ? serverReadError : forumSidebar.error}
         retrying={!routeCommitted || serverReadPending || forumSidebar.isFetching}
         onRetry={() => { if (!currentServer) void retryServerRead(); else void forumSidebar.refetch() }}
       />

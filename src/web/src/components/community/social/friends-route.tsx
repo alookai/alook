@@ -28,7 +28,7 @@ export default function MeFriendsPage() {
   const navigation = useContext(CommunityRouteContext)?.navigation
   const dmOpenSeqRef = useRef(0)
   const activeTab = searchParams.get("tab") === "new" ? "new" : "all"
-  const { friends, pending, blocked, isDisplayReady, isInitialError, isFetching, refetch } = useFriends({ enabled: false })
+  const { friends, pending, blocked, isDisplayReady, isInitialError, error: friendsError, isFetching, refetch } = useFriends({ enabled: false })
   const uiHandlers = useUiHandlers()
 
 
@@ -42,7 +42,7 @@ export default function MeFriendsPage() {
   const createOrGetDm = useCreateOrGetDm()
 
   if (isInitialError) {
-    return <ConversationResolutionErrorFrame title="Couldn't load friends" retrying={isFetching} onRetry={() => { void refetch({ cancelRefetch: false }) }} />
+    return <ConversationResolutionErrorFrame title="Couldn't load friends" source="friends" error={friendsError} retrying={isFetching} onRetry={() => { void refetch({ cancelRefetch: false }) }} />
   }
 
   return (

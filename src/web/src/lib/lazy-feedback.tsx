@@ -1,6 +1,6 @@
 "use client"
 
-import { Component, type ReactNode } from "react"
+import { Component, type ErrorInfo, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import { useReportLazyFeedbackFailure } from "@/hooks/use-client-error-telemetry"
@@ -25,15 +25,16 @@ type FeedbackProps = {
   control: LoadControl
   phase: "failed" | "render"
   retry: () => void
+  error?: unknown
   view?: typeof ViewRecovery
   compact?: boolean
   label?: string
 }
 
-export function LazyFeedback({ control, phase, retry, view: Recovery, compact, label = "this view" }: FeedbackProps) {
+export function LazyFeedback({ control, phase, retry, error, view: Recovery, compact, label = "this view" }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
   const hasDocumentUpdate = useHasDocumentUpdate()
-  useReportLazyFeedbackFailure(phase, label)
+  useReportLazyFeedbackFailure(phase, label, error)
   if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={retry} />
   const updateAvailable = phase === "failed" && hasDocumentUpdate
   const message = phase === "render"
@@ -41,20 +42,23 @@ export function LazyFeedback({ control, phase, retry, view: Recovery, compact, l
     : updateAvailable
       ? "A newer version is available."
       : `Couldn't load ${label}.`
+  const hasError = error !== undefined && error !== null
   const handleRetry = () => {
-    reportClientError(new Error(`Lazy fallback retry: ${label}`), {
-      kind: phase === "failed" ? "chunk_load" : "react_boundary",
+    reportClientError(hasError ? error : `Lazy fallback retry: ${label}`, {
+      kind: "ui_retry",
       boundary: "lazy_feedback",
       code: "try_again",
+      noStack: !hasError,
       force: true,
     })
     retry()
   }
   const handleReload = () => {
-    reportClientError(new Error(`Lazy fallback reload: ${label}`), {
-      kind: phase === "failed" ? "chunk_load" : "react_boundary",
+    reportClientError(hasError ? error : `Lazy fallback reload: ${label}`, {
+      kind: "ui_retry",
       boundary: "lazy_feedback",
       code: "reload",
+      noStack: !hasError,
       force: true,
     })
     if (updateAvailable || !control.reload) void reloadForLatestDocument()
@@ -90,6 +94,8 @@ type RenderBoundaryProps = { children: ReactNode; control: LoadControl; silent?:
 type RenderBoundaryState = { failed: boolean; chunk: boolean; prevScope?: string; prevActive?: boolean }
 
 export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBoundaryState> {
+  private lastError: Error | null = null
+
   state: RenderBoundaryState = {
     failed: false,
     chunk: false,
@@ -113,10 +119,12 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
     return null
   }
 
-  override componentDidCatch(error: Error) {
+  override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    this.lastError = error
     reportClientError(error, {
       kind: isChunkLoadError(error) ? "chunk_load" : "react_boundary",
       boundary: "lazy_render_boundary",
+      componentStack: errorInfo.componentStack,
     })
     if (isChunkLoadError(error)) {
       void discoverDocumentUpdate({ reloadIfClean: true })
@@ -131,7 +139,11 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
       <LazyFeedback
         control={this.props.control}
         phase={this.state.chunk ? "failed" : "render"}
-        retry={() => this.setState({ failed: false, chunk: false })}
+        error={this.lastError}
+        retry={() => {
+          this.lastError = null
+          this.setState({ failed: false, chunk: false })
+        }}
       />
     )
   }

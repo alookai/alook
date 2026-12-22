@@ -15,7 +15,8 @@ export function assertSafeSimulationBaseUrl(rawUrl) {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`Unsupported protocol for simulation target: ${parsed.protocol}`);
   }
-  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  let host = parsed.hostname.toLowerCase();
+  while (host.endsWith(".")) host = host.slice(0, -1);
   if (FORBIDDEN_PROD_HOSTS.has(host) || !ALLOWED_HOSTS.has(host)) {
     throw new Error(
       `Refusing to run client-error simulation against non-allowed or production host "${host}". Target local workerd (http://127.0.0.1:8791) or https://staging.alook.ai only.`,
@@ -41,13 +42,14 @@ export function parseSimulateCliArgs(argv) {
   return { baseUrl: assertSafeSimulationBaseUrl(baseUrl), burst, json };
 }
 
-async function postClientErrors(fetchImpl, origin, bodyString) {
+async function postClientErrors(fetchImpl, origin, bodyString, extraHeaders = {}) {
   const res = await fetchImpl(`${origin}/api/client-errors`, {
     method: "POST",
     headers: {
       Origin: origin,
       "Sec-Fetch-Site": "same-origin",
       "Content-Type": "application/json",
+      ...extraHeaders,
     },
     body: bodyString,
     signal: AbortSignal.timeout(15_000),
@@ -125,6 +127,8 @@ export async function runClientErrorSimulation(
             expectedSchemaVersion: 4,
             availableBuildId: "sim-build-2",
             elapsedMs: 15_000,
+            probeReason: "http_error",
+            httpStatus: 503,
           },
         },
         {
@@ -216,6 +220,99 @@ export async function runClientErrorSimulation(
     redactionStatus: redactRes.status,
     unknownKeyStatus: unknownKeyRes.status,
     leakedInResponse: leaked,
+  };
+
+  // (f) Phase 1.1 diagnostic payload (UA/browser+os, assetPath, componentStack, digest, cause, ui_load_failed) + strict rejections
+  const simUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+  const diagRes = await postClientErrors(
+    fetchImpl,
+    origin,
+    JSON.stringify({
+      events: [
+        {
+          platform: "web",
+          kind: "chunk_load",
+          appVersion: "0.1.110",
+          webBuildId: "sim-build-1",
+          schemaVersion: 3,
+          surface: "/c/channel",
+          boundary: "window_error",
+          name: "ChunkLoadError",
+          code: "chunk_resource_error",
+          message: "Chunk load (SCRIPT): /_next/static/chunks/app-sim123.js",
+          stack: [],
+          state: {
+            assetPath: "/_next/static/chunks/app-sim123.js",
+            online: true,
+          },
+        },
+        {
+          platform: "web",
+          kind: "react_boundary",
+          appVersion: "0.1.110",
+          webBuildId: "sim-build-1",
+          schemaVersion: 3,
+          surface: "/c/channel",
+          boundary: "community_chunk_boundary",
+          name: "TypeError",
+          code: "render_crash",
+          message: "Cannot read properties of undefined",
+          stack: ["at MessageRow (/_next/static/chunks/app.js:42:7)"],
+          componentStack: ["at MessageRow", "at MessageList", "at ChannelRoute"],
+          state: {
+            digest: "NEXT_DIGEST_SIM_1",
+            cause: "ApiError(502): upstream gateway error",
+          },
+        },
+        {
+          platform: "web",
+          kind: "ui_load_failed",
+          appVersion: "0.1.110",
+          webBuildId: "sim-build-1",
+          schemaVersion: 3,
+          surface: "/c/channel",
+          boundary: "conversation_resolution_error:channel_metadata",
+          name: "ApiError",
+          code: "load_failed",
+          message: "Something went wrong",
+          stack: [],
+          state: {
+            httpStatus: 503,
+            endpoint: "/api/community/channels/:id",
+            online: true,
+          },
+        },
+      ],
+    }),
+    {
+      "User-Agent": simUserAgent,
+      "Sec-CH-UA": '"Google Chrome";v="134", "Chromium";v="134"',
+      "Sec-CH-UA-Platform": '"macOS"',
+    },
+  );
+  const spoofBrowserRes = await postClientErrors(
+    fetchImpl,
+    origin,
+    JSON.stringify({
+      events: [{ platform: "web", kind: "js_error", browser: "chrome/134" }],
+    }),
+  );
+  const badAssetPathRes = await postClientErrors(
+    fetchImpl,
+    origin,
+    JSON.stringify({
+      events: [{ platform: "web", kind: "chunk_load", state: { assetPath: "https://evil.example/evil.js" } }],
+    }),
+  );
+  scenarios.diagnosticPhase11 = {
+    passed: diagRes.status === 204
+      && diagRes.bodyLength === 0
+      && spoofBrowserRes.status === 400
+      && badAssetPathRes.status === 400
+      && !diagRes.bodyText.includes(simUserAgent),
+    diagStatus: diagRes.status,
+    spoofBrowserStatus: spoofBrowserRes.status,
+    badAssetPathStatus: badAssetPathRes.status,
   };
 
   // (d) Burst rate-limit + fail-open 204 verification

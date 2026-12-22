@@ -13,16 +13,23 @@ export type ClientErrorKind =
   | "chunk_load"
   | "sw_update_failed"
   | "boot_stall"
+  | "ui_load_failed"
+  | "ui_retry"
   | "webview_terminated"
   | "rust_panic"
   | "native_exception"
 
 export const CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024
 export const CLIENT_ERROR_MAX_STACK_FRAMES = 8
+export const CLIENT_ERROR_MAX_COMPONENT_STACK_FRAMES = 6
+export const CLIENT_ERROR_MAX_COMPONENT_FRAME_LENGTH = 96
 export const CLIENT_ERROR_MAX_BREADCRUMBS = 15
 export const CLIENT_ERROR_MAX_MESSAGE_LENGTH = 256
 export const CLIENT_ERROR_MAX_FRAME_LENGTH = 160
 export const CLIENT_ERROR_MAX_BREADCRUMB_LENGTH = 64
+export const CLIENT_ERROR_MAX_ASSET_PATH_LENGTH = 128
+export const CLIENT_ERROR_MAX_ENDPOINT_LENGTH = 96
+export const CLIENT_ERROR_MAX_CAUSE_LENGTH = 160
 
 export interface ClientErrorState {
   swState?: string
@@ -33,6 +40,12 @@ export interface ClientErrorState {
   availableBuildId?: string
   elapsedMs?: number
   stallStage?: string
+  assetPath?: string
+  digest?: string
+  cause?: string
+  httpStatus?: number
+  endpoint?: string
+  probeReason?: string
 }
 
 export interface ClientErrorEventInput {
@@ -48,6 +61,7 @@ export interface ClientErrorEventInput {
   code?: string
   message?: string
   stack?: string[]
+  componentStack?: string[]
   breadcrumbs?: string[]
   state?: ClientErrorState
 }
@@ -57,6 +71,11 @@ export interface SafeExtractedErrorFields {
   message: string
   stack: string
   code: string
+  digest: string
+  cause: string
+  httpStatus?: number
+  endpoint: string
+  assetPath: string
 }
 
 export interface BuildClientErrorContext {
@@ -69,6 +88,10 @@ export interface BuildClientErrorContext {
   pathname?: string | null
   boundary?: string
   code?: string
+  defaultCode?: string
+  componentStack?: string | readonly string[] | null
+  noStack?: boolean
+  fallbackFrame?: string
   breadcrumbs?: string[]
   state?: ClientErrorState
 }
@@ -77,102 +100,182 @@ const C_SUB_RE = /^(?:me|invite|preview|channel|dm|work|server)$/
 const TOP_STATIC_RE = /^(?:pricing|download|privacy|security|contact|tools|auth)$/
 const TOP_SLUG_RE = /^(?:blog|tutorials|usecases)$/
 const PATH_TOK_RE = /(\/(?:c\/(?:invite|preview|channels?|dms?|work|servers?)|p))\/[^\s)"'<>]+/gi
-const SENSITIVE_RE = /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}\b|\bBearer\s+[\w.~+/=-]{6,}|\b(?:alook|cmk|cmt|crk|sk|anon)_[\w-]{4,}|\b(?:(?:access|refresh|id)_)?token=[^\s&"'<>)]+|\btarget=[^\s&"'<>)]+|\b[\w.%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,6}[A-Za-z]{2,24}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s):"'<>]+|\/(?:var\/mobile\/Containers|data\/user\/\d+)\/[^\s):"'<>]+/gi
+const SENSITIVE_RE = /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}\b|\bbearer\s+[\w.~+/=-]{6,}|\b(?:alook|cmk|cmt|crk|sk|anon)_[\w-]{4,}|\b(?:(?:(?:access|refresh|id)_)?token|target)=[^\s&"'<>)]+|\b[\w.%+-]{1,64}@(?:[a-z0-9-]{1,63}\.){1,6}[a-z]{2,24}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:\/(?:users|home)\/|[a-z]:[\\/]+users[\\/]+)[^\\/\s):"'<>]+|\/(?:var\/mobile\/containers|data\/user\/\d+)\/[^\s):"'<>]+/gi
 const ORIGIN_RE = /(?:https?|file|webpack-internal|capacitor|tauri):\/\/[^/\s):"'<>]+/gi
 const CHUNK_RE = /ChunkLoadError|Loading chunk|dynamically imported|module script|CSS chunk/i
 export const CLIENT_ERROR_NAME_RE = /^[\w.-]{1,48}$/
-const SLUG_RE = /^[a-z0-9][a-z0-9_.:/-]{0,47}$/
+const DIGEST_RE = /^[\w-]{1,64}$/
+const ASSET_PATH_RE = /(?:\/blog-static)?\/_next\/static\/[\w./-]{1,120}/
+const COLL_SEG_RE = /(?:invite|channel|dm|server|bot|machine|webhook|message|thread|user)s$/
 
 export function resolveClientErrorPlatform(
   tauri: boolean,
   mobile: boolean,
   ua: string,
-  nativePlatform?: unknown,
+  np?: unknown,
 ): ClientErrorPlatform {
   if (!tauri) return "web"
-  if (nativePlatform === "ios" || nativePlatform === "android") return nativePlatform
-  if (nativePlatform === "macos" || nativePlatform === "windows" || nativePlatform === "linux") {
-    return `desktop_${nativePlatform}`
-  }
-  return mobile
-    ? (/android/i.test(ua) ? "android" : "ios")
-    : /win/i.test(ua) ? "desktop_windows" : /linux/i.test(ua) ? "desktop_linux" : "desktop_macos"
+  const s = typeof np === "string" && /^(?:ios|android|macos|windows|linux)$/.test(np)
+    ? np
+    : mobile
+      ? (/android/i.test(ua) ? "android" : "ios")
+      : /win/i.test(ua) ? "windows" : /linux/i.test(ua) ? "linux" : "macos"
+  return (/^[ia]/.test(s) ? s : `desktop_${s}`) as ClientErrorPlatform
+}
+
+function toPathname(raw: unknown, origin?: string): string {
+  const s = typeof raw === "string" ? raw.trim().slice(0, 512) : ""
+  if (!s) return ""
+  try {
+    const u = new URL(s, origin || "https://a")
+    return origin && u.origin !== origin ? "" : u.pathname
+  } catch { return "" }
 }
 
 export function sanitizeClientErrorRoute(raw: string | undefined | null): string {
-  if (!raw || typeof raw !== "string") return "/other"
-  let p = raw.trim()
-  if (/^[a-z][\w+.-]{0,24}:\/\//i.test(p)) try { p = new URL(p).pathname } catch { return "/other" }
-  const [a, b] = p.split(/[?#]/, 1)[0]!.split("/").filter(Boolean)
-  if (!a) return "/"
+  const p = toPathname(raw)
+  const [a, b] = p.split("/").filter(Boolean)
+  if (!a) return p ? "/" : "/other"
   if (a === "c") {
     const sub = b?.replace(/-shell$|s$/, "")
-    return !b ? "/c" : sub && C_SUB_RE.test(sub) ? `/c/${sub}` : "/c/other"
+    return !b ? "/c" : C_SUB_RE.test(sub!) ? `/c/${sub}` : "/c/other"
   }
   if (a === "p") return "/p/:token"
   if (a === "sign-in" || a === "login") return "/sign-in"
   if (TOP_STATIC_RE.test(a)) return `/${a}`
-  if (TOP_SLUG_RE.test(a)) return b ? `/${a}/:slug` : `/${a}`
-  return "/other"
+  return TOP_SLUG_RE.test(a) ? `/${a}${b ? "/:slug" : ""}` : "/other"
+}
+
+export function sanitizeClientErrorAssetPath(raw: string | undefined | null, origin?: string): string {
+  if (typeof raw !== "string") return ""
+  const src = origin ? toPathname(raw, origin) : raw.slice(0, 512)
+  const m = ASSET_PATH_RE.exec(src)?.[0] ?? ""
+  return m.length <= 128 && !m.includes("..") && (!origin || m === src) ? m : ""
+}
+
+export function sanitizeClientErrorEndpoint(raw: string | undefined | null): string {
+  const p = toPathname(raw)
+  if (!p.startsWith("/api/")) return ""
+  const s = p.split("/").filter(Boolean).slice(0, 8)
+  return s[1]
+    ? `/${s.map((v, i) => (v === ":id" || v === "me" || (/^[a-z][a-z-]{1,22}$/.test(v) && !COLL_SEG_RE.test(s[i - 1] ?? "")) ? v : ":id")).join("/")}`.slice(0, 96)
+    : ""
 }
 
 export function redactClientErrorText(raw: string | undefined | null, maxLen = CLIENT_ERROR_MAX_MESSAGE_LENGTH): string {
-  if (!raw || typeof raw !== "string") return ""
-  return raw
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/[?#][^\s)"'<>]+/g, "")
-    .replace(PATH_TOK_RE, "$1/[r]")
-    .replace(SENSITIVE_RE, "[r]")
-    .replace(/\s{2,}/g, " ")
-    .trim()
-    .slice(0, maxLen)
+  return typeof raw === "string"
+    ? raw.replace(/[?#][^\s)"'<>]+/g, "").replace(PATH_TOK_RE, "$1/[r]").replace(SENSITIVE_RE, "[r]").replace(/\s+/g, " ").trim().slice(0, maxLen)
+    : ""
 }
 
-export function sanitizeClientErrorStack(rawStack: string | readonly string[] | undefined | null): string[] {
-  if (!rawStack) return []
-  const lines = typeof rawStack === "string" ? rawStack.split(/\r?\n/) : rawStack
+function sanitizeLines(raw: string | readonly string[] | undefined | null, max: number, maxLen: number, skipHeader = false): string[] {
+  if (!raw) return []
+  const isStr = typeof raw === "string"
+  const lines = isStr ? raw.split("\n") : raw
   const out: string[] = []
-  for (let i = 0; i < lines.length && out.length < CLIENT_ERROR_MAX_STACK_FRAMES; i += 1) {
-    const t = typeof lines[i] === "string" ? lines[i]!.trim() : ""
-    if (!t || (i === 0 && typeof rawStack === "string" && lines.length > 1 && !/^(?:at\s|@|\S+@)/.test(t))) continue
-    const clean = redactClientErrorText(t.replace(ORIGIN_RE, ""), CLIENT_ERROR_MAX_FRAME_LENGTH)
+  let i = skipHeader && isStr && lines.length > 1 && !/^(?:at\s|@|\S+@)/.test(lines[0]!.trim()) ? 1 : 0
+  for (; i < lines.length && out.length < max; i += 1) {
+    const l = lines[i]
+    const clean = typeof l === "string" ? redactClientErrorText(l.replace(ORIGIN_RE, ""), maxLen) : ""
     if (clean) out.push(clean)
   }
   return out
 }
 
-export function sanitizeClientErrorBreadcrumb(raw: string | undefined | null): string {
-  return redactClientErrorText(raw, CLIENT_ERROR_MAX_BREADCRUMB_LENGTH)
-}
+export const sanitizeClientErrorStack = (rawStack: string | readonly string[] | undefined | null): string[] =>
+  sanitizeLines(rawStack, 8, 160, true)
+
+export const sanitizeClientErrorComponentStack = (raw: string | readonly string[] | undefined | null): string[] =>
+  sanitizeLines(raw, 6, 96)
+
+export const sanitizeClientErrorBreadcrumb = (raw: string | undefined | null): string =>
+  redactClientErrorText(raw, 64)
+
+export const sanitizeClientErrorDigest = (raw: string | undefined | null): string =>
+  typeof raw === "string" && DIGEST_RE.test(raw) ? raw : ""
 
 export function sanitizeClientErrorSlug(raw: string | undefined): string {
-  if (!raw || typeof raw !== "string") return ""
-  const normalized = raw.trim().toLowerCase().replace(/[^a-z0-9_.:/-]+/g, "_")
-  let start = 0
-  let end = normalized.length
-  while (start < end && normalized.charCodeAt(start) === 95) start += 1
-  while (end > start && normalized.charCodeAt(end - 1) === 95) end -= 1
-  const clean = normalized.slice(start, Math.min(end, start + 48))
-  return SLUG_RE.test(clean) ? clean : ""
+  if (typeof raw !== "string") return ""
+  const n = raw.toLowerCase().replace(/[^a-z0-9_.:/-]+/g, "_")
+  let a = 0
+  let b = n.length
+  while (a < b && n[a] === "_") a += 1
+  while (b > a && n[b - 1] === "_") b -= 1
+  const c = n.slice(a, b).slice(0, 48)
+  return /^[a-z0-9]/.test(c) ? c : ""
 }
 
-function readStr(obj: object, key: string): string {
-  try {
-    const v = (obj as Record<string, unknown>)[key]
-    return typeof v === "string" ? v : ""
-  } catch { return "" }
+const get = (o: object, k: string): unknown => {
+  try { return (o as Record<string, unknown>)[k] } catch { return undefined }
+}
+const str = (o: object, k: string): string => {
+  const v = get(o, k)
+  return typeof v === "string" ? v : ""
 }
 
 export function extractSafeErrorFields(error: unknown): SafeExtractedErrorFields {
-  if (typeof error === "string") return { name: "Error", message: redactClientErrorText(error), stack: "", code: "" }
-  if (!error || typeof error !== "object") return { name: "Error", message: "", stack: "", code: "" }
-  const n = readStr(error, "name")
-  return {
-    name: CLIENT_ERROR_NAME_RE.test(n) ? n : "Error",
-    message: redactClientErrorText(readStr(error, "message")),
-    stack: readStr(error, "stack"),
-    code: sanitizeClientErrorSlug(readStr(error, "code") || readStr(error, "digest")),
+  const res: SafeExtractedErrorFields = { name: "Error", message: "", stack: "", code: "", digest: "", cause: "", endpoint: "", assetPath: "" }
+  let prev: unknown = null
+  let cur: unknown = error
+  for (let d = 0; d < 3 && cur != null && (!d || (cur !== error && cur !== prev)); d += 1) {
+    let part = ""
+    if (typeof cur === "string") {
+      const m = redactClientErrorText(cur, d ? 80 : 256)
+      if (!d) {
+        res.message = m
+        res.assetPath = sanitizeClientErrorAssetPath(cur)
+      } else part = m
+      cur = null
+    } else if (typeof cur !== "object") break
+    else {
+      let name = str(cur, "name")
+      let msg = str(cur, "message")
+      const ep = msg ? undefined : get(cur, "error")
+      const src = ep && typeof ep === "object" ? ep : cur
+      const rawSt = get(cur, "status") ?? get(src, "status")
+      const st = typeof rawSt === "number" && (rawSt | 0) === rawSt && rawSt >= 0 && rawSt <= 599 ? rawSt : undefined
+      if (!msg) {
+        msg = typeof ep === "string" ? ep : str(src, "message")
+        if (!msg) {
+          const ty = str(cur, "type")
+          if (st != null) { msg = `HTTP ${st} ${str(src, "statusText")}`.trim(); name ||= "HttpResponse" }
+          else if (CLIENT_ERROR_NAME_RE.test(ty)) { msg = `Event(${ty})`; name ||= "Event" }
+        }
+      }
+      if (!CLIENT_ERROR_NAME_RE.test(name)) name = "Error"
+      const cm = redactClientErrorText(msg)
+      const cc = sanitizeClientErrorSlug(str(cur, "code") || str(src, "code"))
+      if (!d) {
+        const dg = str(cur, "digest")
+        res.name = name
+        res.message = cm
+        res.stack = str(cur, "stack")
+        res.digest = DIGEST_RE.test(dg) ? dg : ""
+      } else {
+        const tag = st != null ? (cc ? `${st},${cc}` : `${st}`) : cc
+        part = `${tag ? `${name}(${tag})` : name}${cm ? `: ${cm}` : ""}`
+      }
+      res.httpStatus ??= st
+      res.code ||= cc
+      res.endpoint ||= sanitizeClientErrorEndpoint(str(cur, "endpoint") || str(cur, "url"))
+      res.assetPath ||= sanitizeClientErrorAssetPath(str(cur, "request") || msg)
+      prev = cur
+      cur = get(cur, "cause")
+    }
+    if (part) res.cause = (res.cause ? `${res.cause} <- ${part}` : part).slice(0, 160)
   }
+  return res
+}
+
+function hashFingerprint(s: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b1
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b)
+  }
+  return `fp_${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`
 }
 
 export function computeClientErrorFingerprint(parts: {
@@ -184,27 +287,32 @@ export function computeClientErrorFingerprint(parts: {
   frame?: string
   message?: string
 }): string {
-  const s = `${parts.kind}|${parts.boundary ?? ""}|${parts.name ?? ""}|${parts.code ?? ""}|${parts.surface ?? ""}|${parts.frame || (parts.message ?? "").slice(0, 80)}`
-  let h1 = 0x811c9dc5
-  let h2 = 0x9e3779b1
-  for (let i = 0; i < s.length; i += 1) {
-    const c = s.charCodeAt(i)
-    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
-    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0
-  }
-  return `fp_${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`
+  return hashFingerprint(`${parts.kind}|${parts.boundary ?? ""}|${parts.name ?? ""}|${parts.code ?? ""}|${parts.surface ?? ""}|${parts.frame || (parts.message ?? "").slice(0, 80)}`)
 }
 
 export function buildClientErrorEvent(error: unknown, ctx: BuildClientErrorContext): ClientErrorEventInput | null {
   const ex = extractSafeErrorFields(error)
-  if (/ResizeObserver loop/i.test(ex.message)) return null
-  const stack = sanitizeClientErrorStack(ex.stack)
+  if (/ResizeObserver loop/i.test(ex.message) || (ctx.defaultKind === "unhandled_rejection" && ex.name === "AbortError")) {
+    return null
+  }
+  let stack: string[] = []
+  if (!ctx.noStack) {
+    stack = sanitizeLines(ex.stack, 8, 160, true)
+    if (!stack.length && ctx.fallbackFrame) stack = sanitizeLines(ctx.fallbackFrame, 1, 160)
+  }
+  const componentStack = sanitizeLines(ctx.componentStack, 6, 96)
   const surface = sanitizeClientErrorRoute(ctx.pathname)
   const boundary = ctx.boundary ?? ""
-  const code = ctx.code ?? ex.code
-  const kind: ClientErrorKind = ctx.kind ?? (CHUNK_RE.test(ex.name) || CHUNK_RE.test(ex.message) ? "chunk_load" : (ctx.defaultKind ?? "js_error"))
-  const fingerprint = computeClientErrorFingerprint({ kind, boundary, name: ex.name, code, surface, frame: stack[0], message: ex.message })
-  return {
+  const code = ctx.code ?? (ex.code || (ex.httpStatus != null ? `http_${ex.httpStatus}` : "") || ctx.defaultCode || "")
+  const kind: ClientErrorKind = ctx.kind ?? (CHUNK_RE.test(`${ex.name} ${ex.message}`) ? "chunk_load" : (ctx.defaultKind ?? "js_error"))
+  const state: ClientErrorState = { ...ctx.state }
+  ex.assetPath = sanitizeClientErrorAssetPath(state.assetPath) || ex.assetPath
+  delete state.assetPath
+  for (const k of ["digest", "cause", "httpStatus", "endpoint", "assetPath"] as const) {
+    const v = ex[k]
+    if (state[k] == null && (v || v === 0)) (state as Record<string, unknown>)[k] = v
+  }
+  const out: ClientErrorEventInput = {
     platform: ctx.platform,
     kind,
     appVersion: ctx.appVersion ?? "",
@@ -212,28 +320,33 @@ export function buildClientErrorEvent(error: unknown, ctx: BuildClientErrorConte
     schemaVersion: ctx.schemaVersion ?? 0,
     surface,
     boundary,
-    fingerprint,
+    fingerprint: hashFingerprint(`${kind}|${boundary}|${ex.name}|${code}|${surface}|${kind === "chunk_load" ? "" : (stack[0] || ex.message.slice(0, 80))}`),
     name: ex.name,
     code,
     message: ex.message,
     stack,
-    breadcrumbs: (ctx.breadcrumbs ?? []).slice(-CLIENT_ERROR_MAX_BREADCRUMBS),
-    ...(ctx.state ? { state: ctx.state } : {}),
+    breadcrumbs: (ctx.breadcrumbs ?? []).slice(-15),
   }
+  if (componentStack.length) out.componentStack = componentStack
+  if (Object.keys(state).length) out.state = state
+  return out
 }
 
 export function serializeBoundedClientErrorBatch(event: ClientErrorEventInput): string | null {
-  const copy: ClientErrorEventInput = { ...event }
-  const sizeOf = (s: string) => (typeof Blob !== "undefined" ? new Blob([s]).size : s.length * 2)
-  let body = JSON.stringify({ events: [copy] })
-  if (sizeOf(body) > CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES) {
-    copy.breadcrumbs = []
-    body = JSON.stringify({ events: [copy] })
+  const c: ClientErrorEventInput = { ...event }
+  for (const step of [
+    () => {},
+    () => { c.breadcrumbs = [] },
+    () => { delete c.componentStack },
+    () => {
+      c.stack = c.stack?.slice(0, 2)
+      c.message = c.message?.slice(0, 96)
+      if (c.state?.cause) c.state = { ...c.state, cause: c.state.cause.slice(0, 80) }
+    },
+  ]) {
+    step()
+    const b = JSON.stringify({ events: [c] })
+    if (new Blob([b]).size <= 4096) return b
   }
-  if (sizeOf(body) > CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES) {
-    copy.stack = copy.stack?.slice(0, 2)
-    copy.message = copy.message?.slice(0, 96)
-    body = JSON.stringify({ events: [copy] })
-  }
-  return sizeOf(body) <= CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES ? body : null
+  return null
 }

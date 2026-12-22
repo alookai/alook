@@ -122,7 +122,7 @@ function ForumSurfaceContent({
     catchUp,
   })
   if (initialLoadError) {
-    return <ConversationResolutionErrorFrame as="div" retrying={retrying || feed.isFetching || readState.retrying} onRetry={() => {
+    return <ConversationResolutionErrorFrame as="div" source="forum_feed" error={feed.error ?? feed.initialLoadError ?? readState.error} retrying={retrying || feed.isFetching || readState.retrying} onRetry={() => {
       if (retrying || retryRef.current?.scope === retryScope || feed.isFetching || readState.retrying) return
       const attempt = { scope: retryScope }
       retryRef.current = attempt

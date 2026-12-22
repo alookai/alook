@@ -256,7 +256,7 @@ export function ServerSettings({
               onUnbanMember={onUnbanMember}
               bans={onBanMember || onUnbanMember ? bansQuery.bans : undefined}
               bansLoading={bansQuery.loading}
-              bansFailed={bansQuery.failed}
+              bansFailed={bansQuery.failed} bansError={bansQuery.error}
               bansRetrying={bansQuery.isFetching}
               onRetryBans={() => { void bansQuery.refetch() }}
               onSetRole={onSetRole}
@@ -264,7 +264,7 @@ export function ServerSettings({
           </SettingsShellPanel>
         )}
         {isAdmin && (
-          <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
+          <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." source="server_invites" error={invitesQuery.error} retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
             {(invitesQuery.refreshFailed || invitesFailed) && <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><span>Could not {invitesKnown ? "refresh" : "load"} invites.</span><Button variant="ghost" size="sm" disabled={invitesFetching} onClick={() => { void retryInvites() }}>Retry</Button></div>}
             <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
           </>}</SettingsShellPanel>
@@ -453,7 +453,7 @@ export function SettingsMembers({
   onUnbanMember,
   bans,
   bansLoading,
-  bansFailed,
+  bansFailed, bansError,
   bansRetrying,
   onRetryBans,
   onSetRole,
@@ -478,7 +478,7 @@ export function SettingsMembers({
   onUnbanMember?: (userId: string) => void
   bans?: ServerBanRow[]
   bansLoading?: boolean
-  bansFailed?: boolean
+  bansFailed?: boolean; bansError?: unknown
   bansRetrying?: boolean
   onRetryBans?: () => void
   onSetRole?: (memberId: string, role: Role) => void
@@ -662,7 +662,7 @@ export function SettingsMembers({
     <SettingsMembersSkeleton showSearch={false} />
   ) : bansFailed && banRows.length === 0 ? (
     <ConversationResolutionErrorFrame
-      as="div"
+      as="div" source="server_bans" error={bansError}
       title="Could not load banned users."
       retrying={Boolean(bansRetrying)}
       onRetry={() => onRetryBans?.()}
@@ -946,7 +946,7 @@ export function SettingsNotifications({
         </div>
       )}
       {botId && botSetting.isError && (
-        <ConversationResolutionErrorFrame as="div" title={botSetting.forbidden ? "This bot cannot access this server." : "Could not refresh bot notifications."} retrying={botSetting.isFetching} onRetry={() => { void botSetting.refetch() }} />
+        <ConversationResolutionErrorFrame as="div" title={botSetting.forbidden ? "This bot cannot access this server." : "Could not refresh bot notifications."} source="server_bot_notifications" error={botSetting.error} retrying={botSetting.isFetching} onRetry={() => { void botSetting.refetch() }} />
       )}
       <RadioGroup value={selectedLevel} aria-label={botId ? `Notifications for ${botDisplayName}` : "Your server notifications"} onValueChange={(value) => {
         const choice = levels.find((item) => item.value === value)
