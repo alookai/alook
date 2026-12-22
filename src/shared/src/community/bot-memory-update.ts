@@ -45,7 +45,7 @@ const fitsMemoryByteBudget = (value: unknown) =>
 
 export const BotMemoryUpdatePayloadSchema = z.strictObject(BotMemoryUpdateFieldsShape).refine(
   fitsMemoryByteBudget,
-  { message: `memory_updated payload exceeds ${BOT_MEMORY_UPDATE_MAX_BYTES} bytes` },
+  { error: `memory_updated payload exceeds ${BOT_MEMORY_UPDATE_MAX_BYTES} bytes` },
 );
 export type BotMemoryUpdatePayload = z.infer<typeof BotMemoryUpdatePayloadSchema>;
 
@@ -61,7 +61,7 @@ export const BotMemoryUpdateEmbedSchema = z.strictObject({
 }).refine(
   ({ kind: _k, version: _v, botId: _b, eventId: _e, occurredAt: _o, ...payload }) =>
     fitsMemoryByteBudget(payload),
-  { message: `memory_updated payload exceeds ${BOT_MEMORY_UPDATE_MAX_BYTES} bytes` },
+  { error: `memory_updated payload exceeds ${BOT_MEMORY_UPDATE_MAX_BYTES} bytes` },
 );
 export type BotMemoryUpdateEmbed = z.infer<typeof BotMemoryUpdateEmbedSchema>;
 
