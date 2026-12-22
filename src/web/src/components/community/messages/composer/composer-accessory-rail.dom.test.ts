@@ -164,8 +164,11 @@ describe("ComposerAccessoryRail", () => {
     }))
     const edgesRail = edges.getByTestId(tid.composerAccessoryRail)
     expect(edgesRail).toHaveAttribute("data-layout", "edges")
+    expect(edgesRail).toHaveClass("relative")
     expect(slotClassName(edges, tid.typingIndicator)).toContain("col-start-1")
     expect(slotClassName(edges, tid.channelReadOnlyManagePosters)).toContain("col-start-2")
+    const inlineTrailing = edgesRail.querySelector('[data-slot="composer-accessory-trailing"]')!
+    expect(inlineTrailing).not.toHaveAttribute("data-stack-when-squeezed")
     fireEvent.click(edges.getByTestId(tid.channelReadOnlyManagePosters))
     expect(onManage).toHaveBeenCalledOnce()
     edges.unmount()
@@ -179,12 +182,35 @@ describe("ComposerAccessoryRail", () => {
       onJumpToMyLastMessage: vi.fn(),
       trailingAccessory: trailing,
     }))
-    expect(centered.getByTestId(tid.composerAccessoryRail)).toHaveAttribute("data-layout", "centered")
+    const centeredRail = centered.getByTestId(tid.composerAccessoryRail)
+    expect(centeredRail).toHaveAttribute("data-layout", "centered")
     expect(slotClassName(centered, tid.typingIndicator)).toContain("col-start-1")
     expect(slotClassName(centered, tid.scrollToPresent)).toContain("col-start-2")
     expect(slotClassName(centered, tid.channelReadOnlyManagePosters)).toContain("col-start-3")
     expect(slotClassName(centered, tid.scrollToMyLastMessage)).toContain("col-start-3")
+    expect(centeredRail.querySelector('[data-slot="composer-accessory-trailing"]')).toHaveAttribute("data-stack-when-squeezed", "true")
     centered.unmount()
+
+    const scrollErrorStacked = render(React.createElement(ComposerAccessoryRail, {
+      ...baseProps,
+      scrollCount: 0,
+      scrollMode: "scroll",
+      scrollError: true,
+      trailingAccessory: trailing,
+    }))
+    expect(scrollErrorStacked.getByTestId(tid.composerAccessoryRail).querySelector('[data-slot="composer-accessory-trailing"]'))
+      .toHaveAttribute("data-stack-when-squeezed", "true")
+    scrollErrorStacked.unmount()
+
+    const soloTrailing = render(React.createElement(ComposerAccessoryRail, {
+      ...baseProps,
+      scrollCount: 0,
+      scrollMode: "scroll",
+      trailingAccessory: trailing,
+    }))
+    expect(soloTrailing.getByTestId(tid.composerAccessoryRail).querySelector('[data-slot="composer-accessory-trailing"]'))
+      .not.toHaveAttribute("data-stack-when-squeezed")
+    soloTrailing.unmount()
   })
 })
 

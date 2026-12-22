@@ -307,8 +307,7 @@ function ActiveSessionsPopoverBodyView({
       renderLive={(liveRole) => (
         <>
           <header data-slot="combo-card-header" className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border/45 px-3 sm:h-10 sm:min-h-10">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--status-online)" />
+            <div className="flex min-w-0 items-baseline gap-2">
               <h3 data-slot="active-sessions-section-heading" className="shrink-0 text-sm font-semibold text-foreground">Live</h3>
               <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/75">{formatActiveSessionsCount(snapshot.total)}</span>
             </div>
