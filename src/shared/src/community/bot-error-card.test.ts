@@ -250,5 +250,29 @@ describe("community-bot-error-card", () => {
       message: "You hit your usage limit. Upgrade at https:/[redacted-path] or try again at 11:15 PM.",
     });
     expect(limitA.signature).toBe(limitB.signature);
+
+    expect(formatBotErrorFallbackContent(buildBotErrorEmbed({
+      botId: "bot_1",
+      code: "devin.quota_exhausted",
+      message: "Your daily usage quota has been exhausted. Resets at 14:15 UTC.",
+      occurredAt: "2026-12-22T10:00:00.000Z",
+    }))).toBe("Usage limit exceeded: Your daily usage quota has been exhausted. Resets at 14:15 UTC.");
+    const devinA = classifyBotErrorAlert({
+      scope: "runtime",
+      code: "devin.quota_exhausted",
+      message: "Your daily usage quota has been exhausted. Resets at 14:15 UTC.",
+    });
+    const devinB = classifyBotErrorAlert({
+      scope: "runtime",
+      code: "devin.quota_exhausted",
+      message: "Your daily usage quota has been exhausted. Resets at 18:00 UTC.",
+    });
+    expect(devinA.disposition).toBe("actionable");
+    expect(devinA.signature).toBe(devinB.signature);
+    expect(classifyBotErrorAlert({
+      scope: "runtime",
+      code: "devin.rate_limited",
+      message: "Reached free model rate limit. Try again in 10 minutes.",
+    }).disposition).toBe("actionable");
   });
 });

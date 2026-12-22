@@ -10,6 +10,7 @@ import { AgyDriver } from "./adapters/agy/index.js";
 import { ClaudeDriver } from "./adapters/claude/index.js";
 import { CodexDriver } from "./adapters/codex/index.js";
 import { CursorDriver } from "./adapters/cursor/index.js";
+import { DevinDriver } from "./adapters/devin/index.js";
 import { GrokDriver } from "./adapters/grok/index.js";
 import { OpenCodeDriver } from "./adapters/opencode/index.js";
 import { PiDriver } from "./adapters/pi/index.js";
@@ -189,7 +190,7 @@ export function assertAdapterCompatibility(
   }
 }
 
-export const BUILTIN_BACKEND_IDS = ["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const;
+export const BUILTIN_BACKEND_IDS = ["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const;
 
 const codexCapabilities = {
   modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: true,
@@ -227,6 +228,10 @@ const capabilities = {
     modelSelection: "launchable", providerConfiguration: false, reasoningEffort: false, fastMode: false,
     disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "steer", interrupt: true,
   },
+  devin: {
+    modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: false,
+    disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "safe_boundary_queue", interrupt: true,
+  },
   grok: {
     modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: false,
     disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "safe_boundary_queue", interrupt: true,
@@ -247,6 +252,7 @@ export function createBuiltinAgentDriverRegistry(): AgentDriverRegistry<BuiltinB
     { id: "codex-app", contractVersion: 2, capabilities: capabilities["codex-app"], createAdapter: () => new CodexDriver("codex-app") },
     { id: "codex-cli", contractVersion: 2, capabilities: capabilities["codex-cli"], createAdapter: () => new CodexDriver("codex-cli") },
     { id: "cursor", contractVersion: 2, capabilities: capabilities.cursor, createAdapter: () => new CursorDriver() },
+    { id: "devin", contractVersion: 2, capabilities: capabilities.devin, createAdapter: () => new DevinDriver() },
     { id: "grok", contractVersion: 2, capabilities: capabilities.grok, createAdapter: () => new GrokDriver() },
     { id: "opencode", contractVersion: 2, capabilities: capabilities.opencode, createAdapter: () => new OpenCodeDriver() },
     { id: "pi", contractVersion: 2, capabilities: capabilities.pi, createAdapter: () => new PiDriver() },

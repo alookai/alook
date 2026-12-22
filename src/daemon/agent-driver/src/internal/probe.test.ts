@@ -569,4 +569,29 @@ describe("Windows shim paths with spaces", () => {
 
     expect(execFileSync).not.toHaveBeenCalled();
   });
+
+  it("resolves devin user-local fallback paths on POSIX and Windows", () => {
+    const winLocal = "C:\\Users\\dev\\AppData\\Local\\devin\\cli\\devin.exe";
+    const winHomeBin = "C:\\Users\\dev\\.local\\bin\\devin.exe";
+    expect(resolveSpawnSpec("devin", ["acp"], undefined, {
+      homeDir: "C:\\Users\\dev",
+      env: { LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local" },
+      which: () => null,
+      existsSync: (p) => p === winLocal,
+    }, "win32")).toEqual({ command: winLocal, args: ["acp"], shell: false });
+
+    expect(resolveSpawnSpec("devin", ["acp"], undefined, {
+      homeDir: "C:\\Users\\dev",
+      env: {},
+      which: () => null,
+      existsSync: (p) => p === winHomeBin,
+    }, "win32")).toEqual({ command: winHomeBin, args: ["acp"], shell: false });
+
+    expect(resolveSpawnSpec("devin", ["acp"], undefined, {
+      homeDir: "/Users/dev",
+      env: {},
+      which: () => null,
+      existsSync: (p) => p === "/Users/dev/.local/bin/devin",
+    }, "darwin")).toEqual({ command: "/Users/dev/.local/bin/devin", args: ["acp"], shell: false });
+  });
 });

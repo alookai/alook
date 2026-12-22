@@ -556,6 +556,17 @@ export abstract class AcpLaneBase<
       const text = stderr.end().trim();
       if (text) this.events.emit("stderr", text);
     });
+    proc.stdin?.on?.("error", (error) => {
+      if (this.process !== proc || this.processTerminal) return;
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      this.rejectAllPending(normalized);
+      if (!this.processActivated) {
+        this.processStartError ??= normalized;
+        return;
+      }
+      if (this.requestedStopReason) return;
+      if (this.events.listenerCount("error") > 0) this.events.emit("error", normalized);
+    });
     proc.on("error", (error) => {
       if (this.process !== proc || this.processTerminal) return;
       const normalized = error instanceof Error ? error : new Error(String(error));

@@ -40,7 +40,9 @@ describe("runtime-update-contract", () => {
     expect(RUNTIME_LATEST_VERSION_SOURCES.grok).toEqual({ kind: "npm", packageName: "@xai-official/grok" });
     expect(RUNTIME_LATEST_VERSION_SOURCES.agy.kind).toBe("json-version");
     expect(RUNTIME_LATEST_VERSION_SOURCES.cursor).toMatchObject({ kind: "acp-registry", agentId: "cursor" });
+    expect(RUNTIME_LATEST_VERSION_SOURCES.devin).toMatchObject({ kind: "acp-registry", agentId: "devin" });
     expect(isKnownRuntimeId("claude")).toBe(true);
+    expect(isKnownRuntimeId("devin")).toBe(true);
     expect(isKnownRuntimeId("not-a-runtime")).toBe(false);
 
     expect(RuntimeLatestVersionsResponseSchema.parse({

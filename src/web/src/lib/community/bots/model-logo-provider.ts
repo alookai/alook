@@ -18,6 +18,7 @@ const KNOWN_PROVIDER_LOGOS = new Set([
   "copilot",
   "cursor",
   "cursor-sdk",
+  "devin",
   "gemini",
   "antigravity",
   "agy",
@@ -37,6 +38,7 @@ export function modelLogoProvider(model: string | null, backendId: string): stri
     if (/(^|[\s/:_.-])gemini/.test(normalized)) return "gemini"
     if (/(^|[\s/:_.-])grok/.test(normalized)) return "grok"
     if (/(^|[\s/:_.-])(kimi|moonshot)/.test(normalized)) return "kimi"
+    if (/(^|[\s/:_.-])(swe(?=$|[\s/:_.-]|\d)|devin)/.test(normalized)) return "devin"
   }
   return backendId
 }

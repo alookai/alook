@@ -58,7 +58,7 @@ function sdkTestLane(receipt = "fresh-receipt") {
 
 describe("createAgentDriverSdk", () => {
   it("exposes the built-ins with default options", () => {
-    expect(createAgentDriverSdk().backendIds).toEqual(["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"]);
+    expect(createAgentDriverSdk().backendIds).toEqual(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"]);
     expect(SESSION_FILE_DISCOVERY_CAPABILITIES).toEqual(["supported", "unavailable"]);
   });
 
@@ -100,15 +100,17 @@ describe("createAgentDriverSdk", () => {
     });
   });
 
-  it.each(["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode"] as const)(
+  it.each(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "opencode"] as const)(
     "forwards an explicit command override through the real %s probe",
     async (backend) => {
       const result = await createAgentDriverSdk().probe({ backend, command: process.execPath });
       expect(result).toMatchObject(backend === "grok"
         ? { status: "unhealthy", error: { code: "grok_acp_process_failed" } }
-        : backend === "opencode"
-          ? { status: "unhealthy", error: { code: "unsupported_opencode_cli_version" } }
-          : { status: "healthy" });
+        : backend === "devin"
+          ? { status: "unhealthy", error: { code: "devin_acp_process_failed" } }
+          : backend === "opencode"
+            ? { status: "unhealthy", error: { code: "unsupported_opencode_cli_version" } }
+            : { status: "healthy" });
     },
   );
 
@@ -128,7 +130,7 @@ describe("createAgentDriverSdk", () => {
   });
 
   it("public SDK factory delegates to the built-in logical SDK", () => {
-    expect(createPublicAgentDriverSdk().backendIds).toEqual(["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"]);
+    expect(createPublicAgentDriverSdk().backendIds).toEqual(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"]);
   });
 
   it.each(["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi"] as const)(
@@ -149,8 +151,8 @@ describe("createAgentDriverSdk", () => {
     },
   );
 
-  it("reports AGY recent-context discovery as unsupported", async () => {
-    expect(await createAgentDriverSdk().discoverRecentContext({ backend: "agy", recentSessionFilesTopK: 0, recentProjectsTopK: 0 }))
+  it.each(["agy", "devin"] as const)("reports %s recent-context discovery as unsupported", async (backend) => {
+    expect(await createAgentDriverSdk().discoverRecentContext({ backend, recentSessionFilesTopK: 0, recentProjectsTopK: 0 }))
       .toMatchObject({ ok: false, error: { code: "recent_context_discovery_unsupported" } });
   });
 

@@ -83,24 +83,23 @@ async function fetchJsonPayload(url: string, fetchFn: typeof fetch, timeoutMs: n
 
 async function fetchSourceLatest(
   source: Exclude<RuntimeLatestVersionSource, { readonly kind: "none" }>,
-  fetchFn: typeof fetch,
-  timeoutMs: number,
+  loadJson: (url: string) => Promise<unknown>,
 ): Promise<string> {
   if (source.kind === "npm") {
     const pkg = source.packageName;
     const pkgPath = pkg.startsWith("@") && pkg.includes("/")
       ? `@${pkg.slice(1).split("/").map(encodeURIComponent).join("/")}`
       : encodeURIComponent(pkg);
-    const data = (await fetchJsonPayload(`https://registry.npmjs.org/${pkgPath}/latest`, fetchFn, timeoutMs)) as { version?: unknown };
+    const data = (await loadJson(`https://registry.npmjs.org/${pkgPath}/latest`)) as { version?: unknown };
     if (!isValidVer(data?.version)) throw new Error("invalid npm latest version payload");
     return data.version;
   }
   if (source.kind === "json-version") {
-    const data = (await fetchJsonPayload(source.url, fetchFn, timeoutMs)) as { version?: unknown };
+    const data = (await loadJson(source.url)) as { version?: unknown };
     if (!isValidVer(data?.version)) throw new Error("invalid json-version payload");
     return data.version;
   }
-  const data = (await fetchJsonPayload(source.url, fetchFn, timeoutMs)) as { agents?: unknown };
+  const data = (await loadJson(source.url)) as { agents?: unknown };
   const agent = Array.isArray(data?.agents)
     ? (data.agents as Array<{ id?: unknown; version?: unknown }>).find((entry) => entry?.id === source.agentId)
     : undefined;
@@ -132,8 +131,17 @@ export async function getRuntimeLatestVersions(
     const source = RUNTIME_LATEST_VERSION_SOURCES[id];
     return source.kind !== "none" ? [{ id, source }] : [];
   });
+  const inflightByUrl = new Map<string, Promise<unknown>>();
+  const loadJson = (url: string): Promise<unknown> => {
+    let pending = inflightByUrl.get(url);
+    if (!pending) {
+      pending = fetchJsonPayload(url, fetchFn, timeoutMs);
+      inflightByUrl.set(url, pending);
+    }
+    return pending;
+  };
   const settled = await Promise.allSettled(
-    targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, fetchFn, timeoutMs) })),
+    targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, loadJson) })),
   );
 
   const fresh = new Map<KnownRuntimeId, string>();

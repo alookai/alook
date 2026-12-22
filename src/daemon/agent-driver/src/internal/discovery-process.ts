@@ -1,6 +1,8 @@
 import { StringDecoder } from "node:string_decoder";
 import type { SpawnedProcessHandle } from "./adapter.js";
-import { killProcessTree } from "./kill-tree.js";
+import { killProcessTree, spawnAgentProcess } from "./kill-tree.js";
+import { resolveSpawnSpec, scrubbedProbeEnv } from "./probe.js";
+import { asRecord, jsonRpcRequest, tryParseJsonLine } from "./utils.js";
 
 export type DiscoverySpawn = (
   command: string,
@@ -165,4 +167,114 @@ export function runBoundedDiscoveryProcess<Result>(options: DiscoveryProcessOpti
     options.process.on(options.exitEvent, (code, signal) => observe(() => options.onExit(code, signal, control)));
     observe(() => options.onStart?.(control));
   });
+}
+
+type AcpProbeErrorSuffix =
+  | "probe_timeout"
+  | "output_limit"
+  | "transport_unavailable"
+  | "process_failed"
+  | "probe_failed";
+
+export function mapAcpDiscoveryError<Prefix extends string>(
+  prefix: Prefix,
+  error: unknown,
+): `${Prefix}_acp_${AcpProbeErrorSuffix}` {
+  const code = error instanceof DiscoveryProcessError ? error.code : undefined;
+  const suffix: AcpProbeErrorSuffix = code === "timeout" ? "probe_timeout"
+    : code === "output_limit" ? "output_limit"
+    : code === "transport_unavailable" || code === "write_failed" ? "transport_unavailable"
+    : code === "process_failed" || code === "transport_failed" ? "process_failed"
+    : "probe_failed";
+  return `${prefix}_acp_${suffix}`;
+}
+
+interface AcpProbeSession<Result> {
+  readonly settled: boolean;
+  readonly expectedId: number;
+  readonly expectedMethod: string;
+  finish(result: Result): void;
+  write(payload: Record<string, unknown>): void;
+  request(method: string, params: Record<string, unknown>): number;
+}
+
+interface AcpProbeProcessOptions<Result> {
+  readonly binary: string;
+  readonly args: string[];
+  readonly label: string;
+  readonly command?: string;
+  readonly envOverrides?: NodeJS.ProcessEnv;
+  readonly deps?: DiscoveryProcessDependencies;
+  readonly defaultTimeoutMs?: number;
+  readonly defaultOutputMaxBytes?: number;
+  readonly onSpawnError: () => Result;
+  readonly onMalformedJson: (session: AcpProbeSession<Result>) => void;
+  readonly onStart: (session: AcpProbeSession<Result>) => void;
+  readonly onMessage: (message: Record<string, unknown>, session: AcpProbeSession<Result>) => void;
+  readonly onExit: (session: AcpProbeSession<Result>) => void;
+  readonly onError: (error: unknown) => Result;
+  readonly onFinally?: () => void;
+}
+
+export async function runAcpProbeProcess<Result>(options: AcpProbeProcessOptions<Result>): Promise<Result> {
+  const deps = options.deps ?? {};
+  const cwd = deps.cwd ?? process.cwd();
+  const spec = resolveSpawnSpec(options.binary, options.args, options.command);
+  let processHandle: SpawnedProcessHandle;
+  try {
+    processHandle = (deps.spawn ?? spawnAgentProcess)(spec.command, spec.args, {
+      cwd,
+      env: scrubbedProbeEnv(options.envOverrides),
+      shell: spec.shell,
+    });
+  } catch {
+    return options.onSpawnError();
+  }
+
+  let control!: DiscoveryProcessControl<Result>;
+  let requestSeq = 0;
+  let expectedId = 0;
+  let expectedMethod = "";
+  const session: AcpProbeSession<Result> = {
+    get settled() { return control.settled; },
+    get expectedId() { return expectedId; },
+    get expectedMethod() { return expectedMethod; },
+    finish: (result) => control.finish(result),
+    write: (payload) => control.write(`${JSON.stringify(payload)}\n`),
+    request: (method, params) => {
+      const id = ++requestSeq;
+      expectedId = id;
+      expectedMethod = method;
+      if (!control.settled) control.write(`${jsonRpcRequest(method, params, id)}\n`);
+      return id;
+    },
+  };
+
+  try {
+    return await runBoundedDiscoveryProcess<Result>({
+      process: processHandle,
+      label: options.label,
+      timeoutMs: deps.timeoutMs ?? options.defaultTimeoutMs ?? 15_000,
+      outputMaxBytes: deps.outputMaxBytes ?? options.defaultOutputMaxBytes ?? 1024 * 1024,
+      cleanup: deps.cleanup,
+      exitEvent: "exit",
+      onStdout: createLineStdoutHandler((line) => {
+        const message = asRecord(tryParseJsonLine(line));
+        if (!message) {
+          options.onMalformedJson(session);
+          return;
+        }
+        options.onMessage(message, session);
+      }),
+      onExit: () => options.onExit(session),
+      onStart: (transport) => {
+        control = transport;
+        options.onStart(session);
+      },
+    });
+  } catch (error) {
+    return options.onError(error);
+  } finally {
+    options.onFinally?.();
+  }
 }

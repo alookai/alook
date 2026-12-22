@@ -77,6 +77,7 @@ const KNOWN_BOT_ERROR_TITLES: Record<string, string> = {
   provider_overloaded: "AI service is busy",
   server_overloaded: "AI service is busy",
   rate_limited: "Rate limited",
+  quota_exhausted: "Usage limit exceeded",
   model_not_found: "Model not found",
   usage_limit_exceeded: "Usage limit exceeded",
   unauthorized: "Authentication required",
@@ -201,6 +202,8 @@ const ACTIONABLE_BOT_ERROR_CODES = new Set([
   "enospc",
   "codex.unauthorized",
   "codex.usage_limit_exceeded",
+  "devin.quota_exhausted",
+  "devin.rate_limited",
 ]);
 
 const ACTIONABLE_MESSAGE_PATTERNS: readonly RegExp[] = [

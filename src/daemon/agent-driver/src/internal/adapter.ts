@@ -202,6 +202,7 @@ export interface SpawnedProcessHandle {
     readonly writable?: boolean;
     readonly writableEnded?: boolean;
     write(chunk: string): unknown;
+    on?(event: "error", listener: (error: unknown) => void): unknown;
   } | null;
   readonly pid?: number;
   readonly exitCode: number | null;

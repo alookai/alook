@@ -24,6 +24,9 @@ describe("model-logo-provider", () => {
     expect(modelLogoProvider("x-ai/grok-4", "opencode")).toBe("grok")
     expect(modelLogoProvider("xai.grok-4", "opencode")).toBe("grok")
     expect(modelLogoProvider("moonshot/kimi-k2", "opencode")).toBe("kimi")
+    expect(modelLogoProvider("swe-2-1-medium", "devin")).toBe("devin")
+    expect(modelLogoProvider("cognition/swe-1-6-fast", "opencode")).toBe("devin")
+    expect(modelLogoProvider("sweet-llm", "opencode")).toBe("opencode")
 
     expect(modelLogoProvider("o365-custom", "opencode")).toBe("opencode")
     expect(modelLogoProvider("custom-o100", "cursor")).toBe("cursor")
@@ -37,6 +40,7 @@ describe("model-logo-provider", () => {
     expect(hasKnownProviderLogo("claude")).toBe(true)
     expect(hasKnownProviderLogo("codex-app")).toBe(true)
     expect(hasKnownProviderLogo("agy")).toBe(true)
+    expect(hasKnownProviderLogo("devin")).toBe(true)
     expect(hasKnownProviderLogo("unknown-agent")).toBe(false)
     expect(hasKnownProviderLogo(null)).toBe(false)
     expect(hasKnownProviderLogo(undefined)).toBe(false)

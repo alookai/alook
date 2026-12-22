@@ -21,6 +21,7 @@ describe("Codex source choices", () => {
   it("normalizes known backend display names with consistent capitalization", () => {
     expect(runtimeLabel("claude")).toBe("Claude")
     expect(runtimeLabel("cursor")).toBe("Cursor")
+    expect(runtimeLabel("devin")).toBe("Devin")
     expect(runtimeLabel("grok")).toBe("Grok")
     expect(runtimeLabel("opencode")).toBe("OpenCode")
     expect(runtimeLabel("pi")).toBe("Pi")

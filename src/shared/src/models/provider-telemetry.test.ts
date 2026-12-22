@@ -28,6 +28,8 @@ describe("provider telemetry schemas", () => {
 
   it("supports agy quota and token usage while keeping legacy antigravity and codex unsupported", () => {
     expect(providerQuotaCapability("agy")).toBe("supported")
+    expect(providerQuotaCapability("devin")).toBe("unsupported")
+    expect(tokenUsageCapability("devin")).toBe("unsupported")
     expect(providerQuotaCapability("antigravity")).toBe("unsupported")
     expect(providerQuotaCapability("codex")).toBe("unsupported")
     expect(tokenUsageCapability("agy")).toBe("supported")
