@@ -146,9 +146,14 @@ describe("hover-edge stability CSS contracts", () => {
       expect(baselineActive![1]).toContain(sel)
       expect(baselineTransition![1]).toContain(sel)
     }
+    expect(baselineActive![1]).toContain('[data-slot="server-rail-home"]')
     expect(baseCss).toMatch(
       /\.alook-tn\s+\[data-slot="kbd"\]:active\s*\{[^}]*transform:\s*translateY\(2px\)[^}]*box-shadow:\s*0 0 0 var\(--tn-plastic-side\)/,
     )
+
+    const communityCss = readCss("components/brand/technostalgia-community.css")
+    expect(communityCss).toMatch(/\[data-slot="server-rail-home"\][^\n]*>\s*div::after\s*\{[\s\S]*?pointer-events:\s*none/)
+    expect(communityCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\[data-slot="server-rail-home"\][^\n]*>\s*div\s*\{\s*transition:\s*none;/)
 
     const quickSwitcherCss = readCss("components/community/shell/quick-switcher-dialog.module.css")
     expect(quickSwitcherCss).toMatch(/\.keycap:hover::after\s*\{[^}]*bottom:\s*-2px/)

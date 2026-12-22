@@ -146,4 +146,30 @@ describe("Home Logo width and native inset", () => {
       expectCharacterOnly(other, false)
     }
   })
+
+  it("wraps the Home mark in a keycap surface with bg-card only when characterOnly and keeps outer link hover/focus motion", () => {
+    geometryState = { status: "ready", insets: { top: 47 } }
+    const view = renderRail()
+    const home = view.getByTestId(tid.homeButton)
+    const cap = home.querySelector<HTMLDivElement>(":scope > div")!
+    const orange = home.querySelector('[data-face="orange"]')!
+
+    expect(home).toHaveAttribute("data-slot", "server-rail-home")
+    expect(home.className).toContain("rounded-xl")
+    expect(home.className).toContain("focus-visible:ring-2")
+    expect(cap.className).toContain("rounded-xl")
+    expect(cap.className).toContain("overflow-hidden")
+    expect(cap.className).not.toContain("bg-card")
+
+    fireEvent.pointerEnter(home)
+    expect(orange).toHaveAttribute("transform", transformForProgress(1))
+    fireEvent.pointerLeave(home)
+    expect(orange).toHaveAttribute("transform", transformForProgress(0))
+
+    act(() => {
+      geometryState = { status: "ready", insets: { top: 0 } }
+      for (const subscriber of geometrySubscribers) subscriber()
+    })
+    expect(home.querySelector<HTMLDivElement>(":scope > div")!.className).toContain("bg-card")
+  })
 })

@@ -5,6 +5,7 @@ import { type ReactNode } from "react"
 import { flushSync } from "react-dom"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { userEvent } from "vitest/browser"
 
 vi.mock("@/hooks/community/mutations", () => ({
   useServerRailCommit: () => ({
@@ -279,6 +280,66 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
         }
       })
     }
+  }
+
+  for (const dark of [false, true]) {
+    it(`gives ServerRail Home, Workbench, and Server buttons matching 3D keycap bevels in Technostalgia ${dark ? "Dark" : "Light"}`, async () => {
+      const activeServerId = DEMO_SERVERS[0]!.id
+      const host = mountRailSurface({
+        shellClassName: technostalgia.theme,
+        dark,
+        children: (
+          <ServerRail
+            servers={DEMO_SERVERS.map((server) => ({ ...server, active: server.id === activeServerId }))}
+            folders={[]}
+            activeServerId={activeServerId}
+            view="server"
+            bottomInset={0}
+            onHome={vi.fn()}
+            onThreads={vi.fn()}
+            onServer={vi.fn()}
+            onServerNavigate={vi.fn()}
+          />
+        ),
+      })
+
+      await settleFrames()
+      const nav = host.querySelector<HTMLElement>('[data-alook="server-rail"]')!
+      const home = nav.querySelector<HTMLElement>(`[data-testid="${tid.homeButton}"]`)!
+      const homeCap = home.querySelector<HTMLElement>(":scope > div")!
+      const workbench = nav.querySelector<HTMLElement>('[data-slot="community-server-rail-threads"]')!
+      const activeServerCap = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverIcon(activeServerId)}"] > div`)!
+      const restingServerCap = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverIcon(DEMO_SERVERS[1]!.id)}"] > div`)!
+
+      const homeStyle = getComputedStyle(homeCap)
+      const restingServerStyle = getComputedStyle(restingServerCap)
+      const activeServerStyle = getComputedStyle(activeServerCap)
+      const homeAfter = getComputedStyle(homeCap, "::after")
+      const restingAfter = getComputedStyle(restingServerCap, "::after")
+      const activeAfter = getComputedStyle(activeServerCap, "::after")
+      const wbStyle = getComputedStyle(workbench)
+
+      expect(homeStyle.borderRadius).toBe("12px")
+      expect(homeStyle.boxShadow).toBe(restingServerStyle.boxShadow)
+      expect(homeStyle.boxShadow).not.toBe("none")
+      expect(homeStyle.boxShadow).not.toBe(activeServerStyle.boxShadow)
+      expect(homeAfter.boxShadow).toBe(restingAfter.boxShadow)
+      expect(homeAfter.boxShadow).toContain("inset")
+      expect(homeAfter.backgroundImage).toContain("linear-gradient")
+      expect(activeAfter.boxShadow).toContain("inset")
+      expect(activeAfter.boxShadow).not.toBe(restingAfter.boxShadow)
+      expect(wbStyle.boxShadow).toContain("inset")
+      expect(wbStyle.boxShadow).toContain(dark ? "2.5px" : "2px")
+
+      await userEvent.tab()
+      expect(document.activeElement).toBe(home)
+      expect(home.matches(":focus-visible")).toBe(true)
+      const homeFocusStyle = getComputedStyle(home)
+      expect(homeFocusStyle.outlineStyle).toBe("solid")
+      expect(homeFocusStyle.outlineWidth).toBe("2px")
+      expect(homeFocusStyle.outlineOffset).toBe("2px")
+      expect(homeFocusStyle.boxShadow).toBe("none")
+    })
   }
 
   it("preserves vertical scroll-fade behavior and top clearance under overflow in Technostalgia", async () => {
