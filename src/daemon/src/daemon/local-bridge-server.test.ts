@@ -12,8 +12,8 @@ import {
   WORK_TURN_PROMPT_MAX_LENGTH,
   type LocalBridgeWorkFrame,
 } from "@alook/shared";
-import { resolveLocalBridgePath, LOCAL_BRIDGE_PATH_ENV } from "../credentials/local-paths.js";
-import { startLocalBridgeServer } from "./local-bridge-server.js";
+import { resolveLocalBridgePath, resolvePerMachineLocalBridgePaths, LOCAL_BRIDGE_PATH_ENV } from "../credentials/local-paths.js";
+import { LOCAL_BRIDGE_EXPECTED_OWNER_HEADER, LOCAL_BRIDGE_V2_PROTOCOL_VERSION, startLocalBridgeServer } from "./local-bridge-server.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import type { HostCommand, WebSocketLike } from "../server/contract.js";
 import { WorkThreadManager, type WorkSession } from "../work-threads/index.js";
@@ -70,7 +70,7 @@ function makeWakeFrame(overrides: Partial<{
 
 function ipcRequest(
   socketPath: string,
-  opts: { method: string; path: string; body?: string; token?: string },
+  opts: { method: string; path: string; body?: string; token?: string; expectedOwner?: string },
 ): Promise<{ status: number; json: unknown; raw: string }> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -80,6 +80,7 @@ function ipcRequest(
       "Host: localhost",
       "Connection: close",
       ...(opts.token !== undefined ? [`Authorization: Bearer ${opts.token}`] : []),
+      ...(opts.expectedOwner !== undefined ? [`${LOCAL_BRIDGE_EXPECTED_OWNER_HEADER}: ${opts.expectedOwner}`] : []),
       ...(bodyBuf !== null
         ? ["Content-Type: application/json", `Content-Length: ${bodyBuf.byteLength}`]
         : []),
@@ -199,6 +200,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(health.json).toEqual({
       ok: true,
       protocolVersion: 1,
+      installSource: "npm",
       machineId: "cm_machine_a",
       ownerUserId: null,
       counters: { localWin: 0, wsWin: 0, localErr: 2 },
@@ -279,6 +281,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(health.json).toEqual({
       ok: true,
       protocolVersion: 1,
+      installSource: "npm",
       machineId: "cm_race_1",
       ownerUserId: null,
       counters: { localWin: 1, wsWin: 1, localErr: 0 },
@@ -441,6 +444,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(health.json).toEqual({
       ok: true,
       protocolVersion: 1,
+      installSource: "npm",
       machineId: "cm_work_1",
       ownerUserId: "u_owner_42",
       counters: { localWin: 0, wsWin: 0, localErr: 0 },
@@ -920,5 +924,197 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
 
     expect(openSession).not.toHaveBeenCalled();
+  });
+
+  it("enforces X-Alook-Expected-Owner ownership checks with mixed-version compatibility and per-machine isolation", async () => {
+    const dir = makeTempDir("alook-lb-owner-");
+    const legacySocket = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "legacy"),
+      env: {},
+    })!;
+    const legacyBridge = await startLocalBridgeServer({
+      socketPath: legacySocket,
+      localServices: {
+        machineId: "cm_legacy_owner",
+        ownerUserId: "u_alice",
+        installSource: "npm",
+        wakeIngress: async () => "accepted",
+      },
+    });
+    expect(legacyBridge).not.toBeNull();
+    cleanups.push(() => legacyBridge!.close());
+
+    // Legacy npm v1 tolerates missing X-Alook-Expected-Owner for older Desktop builds.
+    const legacyNoHeader = await ipcRequest(legacySocket, {
+      method: "GET",
+      path: "/v1/health",
+      token: legacyBridge!.authToken,
+    });
+    expect(legacyNoHeader.status).toBe(200);
+    expect(legacyNoHeader.json).toMatchObject({
+      ok: true,
+      protocolVersion: 1,
+      installSource: "npm",
+      ownerUserId: "u_alice",
+    });
+
+    // Legacy npm v1 STILL rejects a present but mismatched X-Alook-Expected-Owner header.
+    const legacyMismatch = await ipcRequest(legacySocket, {
+      method: "GET",
+      path: "/v1/health",
+      token: legacyBridge!.authToken,
+      expectedOwner: "u_bob",
+    });
+    expect(legacyMismatch.status).toBe(403);
+    expect(legacyMismatch.json).toEqual({ error: "owner_mismatch", code: "owner_mismatch" });
+
+    // Unknown owner on server fails closed when header is present.
+    const unknownOwnerSocket = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "unknown-owner"),
+      env: {},
+    })!;
+    const unknownOwnerBridge = await startLocalBridgeServer({
+      socketPath: unknownOwnerSocket,
+      localServices: {
+        machineId: "cm_unknown_owner",
+        installSource: "npm",
+        wakeIngress: async () => "accepted",
+      },
+    });
+    cleanups.push(() => unknownOwnerBridge!.close());
+    const unknownRes = await ipcRequest(unknownOwnerSocket, {
+      method: "GET",
+      path: "/v1/health",
+      token: unknownOwnerBridge!.authToken,
+      expectedOwner: "u_alice",
+    });
+    expect(unknownRes.status).toBe(403);
+    expect(unknownRes.json).toEqual({ error: "owner_unknown", code: "owner_unknown" });
+
+    // Per-machine managed-slot v2 endpoints for Account A and Account B stay completely isolated.
+    const machineADir = path.join(dir, "daemons", "cm_account_a");
+    const machineBDir = path.join(dir, "daemons", "cm_account_b");
+    const pathsA = resolvePerMachineLocalBridgePaths({ daemonDir: machineADir });
+    const pathsB = resolvePerMachineLocalBridgePaths({ daemonDir: machineBDir });
+
+    const bridgeA = await startLocalBridgeServer({
+      socketPath: pathsA.socketPath,
+      authTokenPath: pathsA.tokenPath,
+      descriptorPath: pathsA.descriptorPath,
+      protocolVersion: LOCAL_BRIDGE_V2_PROTOCOL_VERSION,
+      localServices: {
+        machineId: "cm_account_a",
+        ownerUserId: "u_alice",
+        installSource: "managed-slot",
+        wakeIngress: async () => "accepted",
+      },
+    });
+    const bridgeB = await startLocalBridgeServer({
+      socketPath: pathsB.socketPath,
+      authTokenPath: pathsB.tokenPath,
+      descriptorPath: pathsB.descriptorPath,
+      protocolVersion: LOCAL_BRIDGE_V2_PROTOCOL_VERSION,
+      localServices: {
+        machineId: "cm_account_b",
+        ownerUserId: "u_bob",
+        installSource: "managed-slot",
+        wakeIngress: async () => "accepted",
+      },
+    });
+    expect(bridgeA).not.toBeNull();
+    expect(bridgeB).not.toBeNull();
+    cleanups.push(() => bridgeA!.close());
+    cleanups.push(() => bridgeB!.close());
+
+    // Descriptor JSON exists with protocol v2 metadata for both machines simultaneously.
+    const descriptorA = JSON.parse(fs.readFileSync(pathsA.descriptorPath, "utf8"));
+    const descriptorB = JSON.parse(fs.readFileSync(pathsB.descriptorPath, "utf8"));
+    expect(descriptorA).toMatchObject({
+      protocolVersion: 2,
+      endpoint: pathsA.socketPath,
+      machineId: "cm_account_a",
+      ownerUserId: "u_alice",
+      installSource: "managed-slot",
+    });
+    expect(descriptorB).toMatchObject({
+      protocolVersion: 2,
+      endpoint: pathsB.socketPath,
+      machineId: "cm_account_b",
+      ownerUserId: "u_bob",
+      installSource: "managed-slot",
+    });
+    if (process.platform !== "win32") {
+      expect(fs.lstatSync(pathsA.descriptorPath).mode & 0o777).toBe(0o600);
+      expect(fs.lstatSync(pathsA.tokenPath).mode & 0o777).toBe(0o600);
+    }
+
+    // Managed-slot v2 REQUIRES X-Alook-Expected-Owner across health, wake, and work/SSE routes.
+    const missingOnHealth = await ipcRequest(pathsA.socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridgeA!.authToken,
+    });
+    expect(missingOnHealth.status).toBe(403);
+    expect(missingOnHealth.json).toEqual({ error: "owner_header_required", code: "owner_header_required" });
+
+    const missingOnWake = await ipcRequest(pathsA.socketPath, {
+      method: "POST",
+      path: "/v1/wake",
+      token: bridgeA!.authToken,
+      body: JSON.stringify({ machineId: "cm_account_a", frames: [makeWakeFrame()] }),
+    });
+    expect(missingOnWake.status).toBe(403);
+    expect(missingOnWake.json).toEqual({ error: "owner_header_required", code: "owner_header_required" });
+
+    const mismatchOnEvents = await ipcRequest(pathsA.socketPath, {
+      method: "GET",
+      path: "/v1/work/events?channelId=ch_1",
+      token: bridgeA!.authToken,
+      expectedOwner: "u_bob",
+    });
+    expect(mismatchOnEvents.status).toBe(403);
+    expect(mismatchOnEvents.json).toEqual({ error: "owner_mismatch", code: "owner_mismatch" });
+
+    const okA = await ipcRequest(pathsA.socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridgeA!.authToken,
+      expectedOwner: "u_alice",
+    });
+    expect(okA.status).toBe(200);
+    expect(okA.json).toMatchObject({
+      ok: true,
+      protocolVersion: 2,
+      installSource: "managed-slot",
+      machineId: "cm_account_a",
+      ownerUserId: "u_alice",
+    });
+
+    const okB = await ipcRequest(pathsB.socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridgeB!.authToken,
+      expectedOwner: "u_bob",
+    });
+    expect(okB.status).toBe(200);
+    expect(okB.json).toMatchObject({
+      ok: true,
+      protocolVersion: 2,
+      installSource: "managed-slot",
+      machineId: "cm_account_b",
+      ownerUserId: "u_bob",
+    });
+
+    // Closing Account A removes A's descriptor/token without touching Account B.
+    await bridgeA!.close();
+    expect(fs.existsSync(pathsA.descriptorPath)).toBe(false);
+    expect(fs.existsSync(pathsB.descriptorPath)).toBe(true);
+    const stillOkB = await ipcRequest(pathsB.socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridgeB!.authToken,
+      expectedOwner: "u_bob",
+    });
+    expect(stillOkB.status).toBe(200);
   });
 });

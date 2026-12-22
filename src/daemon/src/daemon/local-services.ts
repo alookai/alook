@@ -1,3 +1,4 @@
+import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
@@ -49,6 +50,7 @@ export interface DaemonLocalServices {
   machineApiKey?: string;
   hostFingerprint?: string;
   ownerUserId?: string;
+  installSource?: DaemonInstallSource;
   machine: LocalMachineService;
   pii: PiiProxy;
   im: LocalImService;

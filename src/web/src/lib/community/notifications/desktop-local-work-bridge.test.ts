@@ -104,9 +104,12 @@ describe("desktop-local-work-bridge", () => {
     expect(isLocalWorkThread(healthyBridge, "cm_1", "u_other")).toBe(false)
     expect(isLocalWorkThread(healthyBridge, "cm_1", null)).toBe(false)
     expect(isLocalWorkThread({ available: false, machineId: "cm_1", ownerUserId: "u_1" }, "cm_1", "u_1")).toBe(false)
-    // Backward compatibility when ownerUserId is omitted or null
-    expect(isLocalWorkThread({ available: true, machineId: "cm_1", ownerUserId: null }, "cm_1", "u_1")).toBe(true)
-    expect(isLocalWorkThread({ available: true, machineId: "cm_1" }, "cm_1", null)).toBe(true)
+    // Fail closed when ownerUserId is missing, null, or empty (cross-account isolation)
+    expect(isLocalWorkThread({ available: true, machineId: "cm_1", ownerUserId: null }, "cm_1", "u_1")).toBe(false)
+    expect(isLocalWorkThread({ available: true, machineId: "cm_1", ownerUserId: "" }, "cm_1", "u_1")).toBe(false)
+    expect(isLocalWorkThread({ available: true, machineId: "cm_1" }, "cm_1", "u_1")).toBe(false)
+    expect(isLocalWorkThread({ available: true, machineId: "cm_1" }, "cm_1", null)).toBe(false)
+    expect(isLocalWorkThread({ available: true, machineId: "cm_1", ownerUserId: "u_2" }, "cm_1", "u_1")).toBe(false)
   })
 
   it("generates turnId and steerId values matching WORK_TURN_ID_REGEX", () => {

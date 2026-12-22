@@ -62,13 +62,17 @@ export function isLocalWorkThread(
   threadMachineId: string | null | undefined,
   currentUserId: string | null | undefined,
 ): boolean {
+  const bridgeOwner = typeof bridge?.ownerUserId === "string" ? bridge.ownerUserId.trim() : ""
+  const currentOwner = typeof currentUserId === "string" ? currentUserId.trim() : ""
   return Boolean(
     isDesktopBridgeRuntime()
     && !workBridgeOutdated
     && bridge?.available
     && threadMachineId
     && bridge.machineId === threadMachineId
-    && (!bridge.ownerUserId || bridge.ownerUserId === currentUserId),
+    && bridgeOwner.length > 0
+    && currentOwner.length > 0
+    && bridgeOwner === currentOwner,
   )
 }
 

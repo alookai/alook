@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import type { DaemonInfo } from "./daemon-start.js";
+import { parseDaemonInstallSource } from "./daemon-install-source.js";
 import { silentCommand } from "./command-helpers.js";
 import { CliError, printEnvelope } from "./cli-runtime.js";
 import { consumeEnvVarCaseInsensitive } from "@alook/shared/child-env";
@@ -46,19 +47,31 @@ export function registerDaemonCommands(program: Command): void {
 
   silentCommand(daemon, "start", "start the daemon (connects to server, manages agent lifecycles)")
     .option("--machine-key <key>", "machine key for first-time pairing (or ALOOK_MACHINE_KEY env)")
+    .option("--credential-stdin", "read JSON credential or auto-pair bootstrap payload from stdin")
     .option("--id <machineId>", "restart a previously paired machine by id")
     .option("--server-url <url>", "server HTTP URL (or ALOOK_SERVER_URL; defaults to production)")
     .option("--ws-url <url>", "server WebSocket URL (or ALOOK_SERVER_WS_URL; defaults to production)")
     .option("--base-dir <path>", "data directory for agent workspaces and pidfile (or ALOOK_DATA_DIR env)")
+    .option("--startup-receipt <path>", "write versioned private startup milestone receipt JSON to path")
+    .option("--install-source <source>", "daemon install source (npm or managed-slot)")
     .option("--foreground", "run in the current process and tee daemon logs to the terminal")
     .action(async function (this: Command) {
       const localOpts = this.opts();
       const explicitMachineKey = localOpts.machineKey as string | undefined;
+      const credentialStdin = localOpts.credentialStdin === true;
       const id = localOpts.id as string | undefined;
       const envMachineKey = consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
-      const machineKey = explicitMachineKey ?? (!id ? envMachineKey : undefined);
-      if ((!machineKey && !id) || (explicitMachineKey && id)) {
-        throw new CliError("daemon start requires exactly one of --machine-key <key> or --id <machineId>");
+      const startupReceiptPath = localOpts.startupReceipt as string | undefined;
+      const rawInstallSource = localOpts.installSource as string | undefined;
+      const installSource = rawInstallSource !== undefined
+        ? parseDaemonInstallSource(rawInstallSource)
+        : undefined;
+      if (rawInstallSource !== undefined && !installSource) {
+        throw new CliError("invalid --install-source value; expected 'npm' or 'managed-slot'");
+      }
+      const explicitModes = [Boolean(explicitMachineKey), Boolean(id), credentialStdin].filter(Boolean).length;
+      if (explicitModes > 1) {
+        throw new CliError("daemon start requires exactly one of --machine-key <key>, --id <machineId>, or --credential-stdin");
       }
       const { daemonStart, daemonStartById } = await import("./daemon-start.js");
       if (id) {
@@ -66,15 +79,53 @@ export function registerDaemonCommands(program: Command): void {
           id,
           baseDir: localOpts.baseDir as string | undefined,
           foreground: localOpts.foreground === true,
+          ...(startupReceiptPath ? { startupReceiptPath } : {}),
+          ...(installSource ? { installSource } : {}),
         });
         return;
       }
+      if (credentialStdin) {
+        const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
+        const stdinPayload = await readCredentialFromStdin();
+        if (stdinPayload.type === "machine-key") {
+          await daemonStart({
+            machineKey: stdinPayload.machineKey,
+            serverUrl: localOpts.serverUrl as string | undefined,
+            wsUrl: localOpts.wsUrl as string | undefined,
+            baseDir: localOpts.baseDir as string | undefined,
+            foreground: localOpts.foreground === true,
+            ...(startupReceiptPath ? { startupReceiptPath } : {}),
+            ...(installSource ? { installSource } : {}),
+          });
+          return;
+        }
+        await daemonStart({
+          autoPairBootstrap: {
+            machineId: stdinPayload.machineId,
+            bootstrapToken: stdinPayload.bootstrapToken,
+            deviceFingerprint: stdinPayload.deviceFingerprint,
+          },
+          serverUrl: (localOpts.serverUrl as string | undefined) ?? stdinPayload.serverUrl,
+          wsUrl: (localOpts.wsUrl as string | undefined) ?? stdinPayload.wsUrl,
+          baseDir: localOpts.baseDir as string | undefined,
+          foreground: localOpts.foreground === true,
+          ...(startupReceiptPath ? { startupReceiptPath } : {}),
+          ...(installSource ? { installSource } : {}),
+        });
+        return;
+      }
+      const machineKey = explicitMachineKey ?? envMachineKey;
+      if (!machineKey) {
+        throw new CliError("daemon start requires exactly one of --machine-key <key>, --id <machineId>, or --credential-stdin");
+      }
       await daemonStart({
-        machineKey: machineKey!,
+        machineKey,
         serverUrl: localOpts.serverUrl as string | undefined,
         wsUrl: localOpts.wsUrl as string | undefined,
         baseDir: localOpts.baseDir as string | undefined,
         foreground: localOpts.foreground === true,
+        ...(startupReceiptPath ? { startupReceiptPath } : {}),
+        ...(installSource ? { installSource } : {}),
       });
     });
 

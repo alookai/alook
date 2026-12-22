@@ -221,7 +221,6 @@ function readReplacementLock(filePath: string): DaemonReplacementLock | null {
   try {
     const stat = fs.lstatSync(filePath);
     if (!stat.isFile()) throw new Error("unsafe daemon replacement lock type");
-    fs.chmodSync(filePath, 0o600);
     const content = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<DaemonReplacementLock>;
     if (
       !isValidExternalPid(content.pid)
@@ -472,7 +471,6 @@ export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { cr
   if (!fs.existsSync(filePath)) return null;
   const stat = fs.lstatSync(filePath);
   if (!stat.isFile()) throw new Error("unsafe daemon credential file type");
-  fs.chmodSync(filePath, 0o600);
   try {
     const content = JSON.parse(fs.readFileSync(filePath, "utf8"));
     if (

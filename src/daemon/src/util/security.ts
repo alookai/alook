@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
-export const ALOOK_TOKEN_REDACTION_RE = /\b(?:cmk|cmt|crk|vch|aac)_[A-Za-z0-9_-]+\b/g;
+export const ALOOK_TOKEN_REDACTION_RE = /\b(?:cmk|cmt|cmbp|crk|vch|aac)_[A-Za-z0-9_-]+\b/g;
 
 export function sanitizePathSegment(value: string, label = "path"): string {
   const sanitized = value.replace(/[^A-Za-z0-9._-]/g, "_");

@@ -30,7 +30,10 @@ import {
   removeLastUpdateStatusMarker,
   type DaemonUpdateStatusEvent,
 } from "./daemon-self-update.js";
-import { cleanupStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
+import { cleanupOwnStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
+import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
+import { createStartupReceiptWriter } from "./daemon-startup-receipt.js";
+import { refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 
 const CAPABILITIES = ["send", "read", "mentions", "tasks", "reactions", "server", "channels", "knowledge", "attach", "friend", "profile"];
 export const DAEMON_LOG_MAX_BYTES = 8 * 1024 * 1024;
@@ -55,6 +58,8 @@ export interface PreparedDaemon {
   arch: string;
   osRelease: string;
   daemonVersion: string;
+  installSource?: DaemonInstallSource;
+  startupReceiptPath?: string;
   deviceFingerprint?: string;
   ownerToken: string;
   startedAt: string;
@@ -105,7 +110,7 @@ export function logDaemonUp(log: Logger, proxyUrl: string, controlUrl: string): 
 function scrubDaemonErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   return scrubRuntimeErrorDiagnosticText(raw)
-    .replace(/\b(?:cmk|cmt)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
+    .replace(/\b(?:cmk|cmt|cmbp)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
     .slice(0, DAEMON_ERROR_MESSAGE_MAX_CHARS);
 }
 
@@ -254,10 +259,23 @@ export async function runPreparedDaemon(
   prepared: PreparedDaemon,
   opts: RunPreparedDaemonOptions,
 ): Promise<never> {
+  const installSource = resolveDaemonInstallSource({ explicit: prepared.installSource });
+  const startupReceipt = createStartupReceiptWriter({
+    receiptPath: prepared.startupReceiptPath,
+    machineId: prepared.machineId,
+    ownerUserId: prepared.ownerUserId,
+    pid: process.pid,
+    startedAt: prepared.startedAt,
+    installSource,
+    daemonVersion: prepared.daemonVersion,
+  });
+
   let processLogger: ReturnType<typeof createDaemonProcessLogger>;
   try {
     processLogger = createDaemonProcessLogger(prepared.daemonDir, opts.foreground);
   } catch (error) {
+    const safeErr = safeDaemonError(error);
+    startupReceipt.writePhase("failed", { error: { errorClass: safeErr.errorClass, error: safeErr.error } });
     opts.releaseOwnership();
     throw error;
   }
@@ -369,6 +387,7 @@ export async function runPreparedDaemon(
   });
   process.once("SIGINT", () => { void shutdown(0); });
   process.once("SIGTERM", () => { void shutdown(0); });
+  startupReceipt.writePhase("accepted", { logPath });
   opts.onAccepted?.();
 
   const reportUpdateStatus = (status: DaemonUpdateStatusEvent): boolean =>
@@ -390,6 +409,7 @@ export async function runPreparedDaemon(
     daemon = await createDaemon({
       machineId: prepared.machineId,
       ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),
+      installSource,
       daemonDir: prepared.daemonDir,
       daemonDataDir: prepared.baseDir,
       accountsDir: path.join(process.env.ALOOK_HOME || path.join(os.homedir(), ".alook"), "accounts"),
@@ -476,9 +496,16 @@ export async function runPreparedDaemon(
   } catch (error) {
     clearInterval(keepAlive);
     await diagnosticLifecycle.coordinator?.shutdown().catch(() => {});
-    log.error("daemon runner initialization failed", safeDaemonError(error));
+    const safeErr = safeDaemonError(error);
+    startupReceipt.writePhase("failed", { error: { errorClass: safeErr.errorClass, error: safeErr.error } });
+    log.error("daemon runner initialization failed", safeErr);
     opts.releaseOwnership();
     throw error;
+  }
+
+  startupReceipt.writePhase("runner_ready", { logPath });
+  if (daemon.localBridge) {
+    startupReceipt.writePhase("bridge_up", { logPath, bridge: daemon.localBridge });
   }
 
   if (diagnosticLifecycle.coordinator) {
@@ -489,11 +516,23 @@ export async function runPreparedDaemon(
 
   logDaemonUp(log, daemon.proxyUrl, prepared.wsUrl);
   setImmediate(() => {
-    try { cleanupStaleDaemonLogs({ baseDir: prepared.baseDir, currentMachineId: prepared.machineId }); } catch {}
+    try { cleanupOwnStaleDaemonLogs({ baseDir: prepared.baseDir, machineId: prepared.machineId }); } catch {}
+    if (process.env.NODE_ENV !== "test") {
+      void refreshPathSnapshotInBackground({
+        baseDir: prepared.baseDir,
+        targetEnv: process.env,
+        platform: process.platform,
+      });
+    }
   });
   let reportedLastUpdateStatus = false;
+  let wroteCloudOnlineReceipt = false;
   daemon.onOpen(() => {
     log.info("control plane OPEN");
+    if (!wroteCloudOnlineReceipt) {
+      wroteCloudOnlineReceipt = true;
+      startupReceipt.writePhase("cloud_online", { logPath });
+    }
     if (reportedLastUpdateStatus) return;
     const lastStatus = peekLastUpdateStatusMarker(prepared.baseDir, prepared.machineId, {
       currentVersion: prepared.daemonVersion,

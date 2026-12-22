@@ -145,7 +145,7 @@ function pickFallthroughTarget(input: unknown): string | undefined {
 
 const ALOOK_CLI_ENV_VAR = "ALOOK_CLI";
 const ALOOK_SHELL_INVOCATION_RE = new RegExp(
-  `^(?:alook|\\$\\{?${ALOOK_CLI_ENV_VAR}\\}?)(\\s|$)`,
+  `^(?:alook|\\$\\{?${ALOOK_CLI_ENV_VAR}\\}?|"\\$\\{?${ALOOK_CLI_ENV_VAR}\\}?")(\\s|$)`,
 );
 
 export function isAlookShellInvocation(command: string | undefined): boolean {

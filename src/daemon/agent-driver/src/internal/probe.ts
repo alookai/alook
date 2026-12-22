@@ -56,7 +56,7 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
       // `powershell -Command` here instead cost 1-3s of interpreter cold-start
       // PER call — with ~9 runtimes probed sequentially at daemon startup /
       // in `detectRuntimes()` tests, that added up to 30s+ wall time.
-      const out = execFileSync("where", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env), timeout: probeTimeoutMs("win32") });
+      const out = execFileSync("where", [command], { encoding: "utf8", env: scrubbedProbeEnv(deps.env), timeout: probeTimeoutMs("win32"), windowsHide: true });
       const first = out.split(/\r?\n/).map((line) => line.trim())
         .find((line) => /\.(exe|com|cmd|bat)$/i.test(line));
       return first || null;
@@ -153,6 +153,7 @@ export function probeCommandVersion(
       timeout: probeTimeoutMs(platform),
       shell,
       input: "",
+      windowsHide: true,
       env: scrubbedProbeEnv(deps.env),
     });
     const line = out.split("\n")[0]?.trim();
@@ -183,6 +184,7 @@ export function probeCommandOutput(
       shell,
       stdio: ["pipe", "pipe", "ignore"],
       input: "",
+      windowsHide: true,
       env: scrubbedProbeEnv(),
     });
     return { ok: true, output };

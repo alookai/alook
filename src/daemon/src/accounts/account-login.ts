@@ -102,7 +102,7 @@ export class AccountLoginManager {
         const spec = this.resolvePoolSpawn("agy", ["--version"]);
         if (spec) {
           try {
-            version = (await execFileAsync(spec.command, spec.args, { encoding: "utf8", timeout: 5_000, shell: spec.shell, env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true", CI: "1" }) })).stdout.trim() || null;
+            version = (await execFileAsync(spec.command, spec.args, { encoding: "utf8", timeout: 5_000, shell: spec.shell, windowsHide: true, env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true", CI: "1" }) })).stdout.trim() || null;
           } catch {}
         }
       }

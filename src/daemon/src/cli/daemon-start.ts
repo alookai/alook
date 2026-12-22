@@ -2,7 +2,11 @@ import { DEFAULT_BASE_DIR, daemonsDir, daemonDirById, validateMachineId, isDaemo
 
 import { sameDaemonOwnership } from "./daemon-ownership.js";
 import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
-import { refreshProcessPathFromShell, type readShellEnvironment } from "./shell-environment.js";
+import { type readShellEnvironment } from "./shell-environment.js";
+import { exchangeAutoPairBootstrap } from "./daemon-bootstrap-exchange.js";
+import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
+import { writeDaemonStartupReceipt } from "./daemon-startup-receipt.js";
+import { applyCachedPathSnapshot, refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 /**
  * `alook daemon start|stop|list` — daemon lifecycle commands.
  *
@@ -24,7 +28,7 @@ import {
   sanitizeChildEnv,
   scrubSensitiveProcessEnv,
 } from "@alook/shared/child-env";
-import { runPreparedDaemon, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
+import { runPreparedDaemon, safeDaemonError, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   CommunityDaemonActivateErrorResponseSchema,
@@ -285,11 +289,18 @@ export async function daemonStop(opts: DaemonStopOpts): Promise<void> {
 }
 
 export interface DaemonStartOpts {
-  machineKey: string;
+  machineKey?: string;
+  autoPairBootstrap?: {
+    machineId: string;
+    bootstrapToken: string;
+    deviceFingerprint: string;
+  };
   serverUrl?: string;
   wsUrl?: string;
   baseDir?: string;
   foreground?: boolean;
+  startupReceiptPath?: string;
+  installSource?: DaemonInstallSource;
   /** Internal-only replacement lock bypass. Never exposed on normal start. */
   resumeRequestId?: string;
   /** Internal reconnect guard sent to /activate before any credential rotate. */
@@ -302,6 +313,8 @@ export interface DaemonStartOpts {
   readEnvironment?: typeof readShellEnvironment;
   /** Internal test/DI platform override. */
   platform?: NodeJS.Platform;
+  /** Internal test/DI fetch override for bootstrap exchange. */
+  fetchImpl?: typeof fetch;
 }
 
 export interface DaemonReconnectOpts {
@@ -450,17 +463,24 @@ interface PreparedStart {
 async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart> {
   const serverUrl = opts.serverUrl || process.env.ALOOK_SERVER_URL || DEFAULT_SERVER_URL;
   const wsUrl = opts.wsUrl || process.env.ALOOK_SERVER_WS_URL || DEFAULT_WS_URL;
-  if (!opts.machineKey.startsWith("cmt_") && !opts.machineKey.startsWith("cmk_")) {
+  const bootstrap = opts.autoPairBootstrap;
+  const rawKey = opts.machineKey ?? "";
+  if (!bootstrap && !rawKey.startsWith("cmt_") && !rawKey.startsWith("cmk_")) {
     throw new Error("invalid machine key format — expected `cmt_` or `cmk_`");
   }
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
   const daemonVersion = readDaemonVersion();
   if (!parseReleaseVersion(daemonVersion)) throw new Error("daemon package version is not a strict release version");
+  const installSource = resolveDaemonInstallSource({
+    explicit: opts.installSource,
+    env: opts.runnerEnv ?? process.env,
+  });
   const ownerToken = crypto.randomBytes(24).toString("base64url");
-  const persisted = opts.machineKey.startsWith("cmk_")
-    ? findExistingCredentialForBearer(baseDir, opts.machineKey)
+  const persisted = !bootstrap && rawKey.startsWith("cmk_")
+    ? findExistingCredentialForBearer(baseDir, rawKey)
     : null;
-  const reconnectMachineId = opts.machineKey.startsWith("cmt_")
+  const reconnectMachineId = !bootstrap
+    && rawKey.startsWith("cmt_")
     && opts.expectedMachineId
     && opts.resumeRequestId
     ? validateMachineId(opts.expectedMachineId)
@@ -469,22 +489,31 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
   let launchLockPath: string | null = null;
   try {
     let machineKey = persisted?.credential;
-    let machineId = persisted
-      ? validateMachineId(persisted.machineId)
-      : reconnectMachineId;
+    let machineId = bootstrap
+      ? validateMachineId(bootstrap.machineId)
+      : persisted
+        ? validateMachineId(persisted.machineId)
+        : reconnectMachineId;
     let ownerUserId = persisted?.ownerUserId;
     if (machineId) {
       launchLockPath = acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
     } else {
       coarseLockPath = acquireCoarseLock(baseDir, ownerToken);
-      if (opts.machineKey.startsWith("cmk_")) {
-        reconcileLegacyMachineKeyOwnership(baseDir, opts.machineKey);
+      if (rawKey.startsWith("cmk_")) {
+        reconcileLegacyMachineKeyOwnership(baseDir, rawKey);
       }
     }
     const platform = opts.platform ?? process.platform;
     const runnerEnv = opts.runnerEnv ? { ...opts.runnerEnv } : undefined;
-    if (platform === "win32" && (opts.readEnvironment || process.env.NODE_ENV !== "test")) {
-      await refreshProcessPathFromShell({
+    const cachedPath = applyCachedPathSnapshot({
+      baseDir,
+      targetEnv: process.env,
+      extraTargetEnv: runnerEnv,
+      platform,
+    });
+    if (!cachedPath.hit && platform === "win32" && (opts.readEnvironment || process.env.NODE_ENV !== "test")) {
+      await refreshPathSnapshotInBackground({
+        baseDir,
         targetEnv: process.env,
         extraTargetEnv: runnerEnv,
         platform,
@@ -492,15 +521,32 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       });
     }
     const runtimeReport: RuntimeInfo[] = await detectRuntimes();
-    const deviceFingerprint = readDeviceFingerprint();
+    const deviceFingerprint = bootstrap?.deviceFingerprint || readDeviceFingerprint();
     const healthyRuntimeIds = runtimeReport
       .filter((runtime) => runtime.status === "healthy")
       .map((runtime) => runtime.id);
-    if (opts.machineKey.startsWith("cmt_")) {
+    if (bootstrap) {
+      const exchanged = await exchangeAutoPairBootstrap({
+        serverUrl,
+        machineId: bootstrap.machineId,
+        bootstrapToken: bootstrap.bootstrapToken,
+        deviceFingerprint: bootstrap.deviceFingerprint,
+        hostname: os.hostname(),
+        platform: process.platform,
+        arch: process.arch,
+        osRelease: os.release(),
+        daemonVersion,
+        runtimeReport,
+        fetchImpl: opts.fetchImpl,
+      });
+      machineKey = exchanged.credential;
+      machineId = validateMachineId(exchanged.machineId);
+      ownerUserId = exchanged.ownerUserId;
+    } else if (rawKey.startsWith("cmt_")) {
       opts.onActivationAttempt?.();
       const activated = await activatePairingToken(
         serverUrl,
-        opts.machineKey,
+        rawKey,
         os.hostname(),
         process.platform,
         process.arch,
@@ -520,9 +566,9 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         throw new Error("activate returned a different machine identity");
       }
     } else {
-      machineKey ??= opts.machineKey;
+      machineKey ??= rawKey;
       if (!machineId) {
-        const identity = await resolveMachineIdentity(serverUrl, opts.machineKey);
+        const identity = await resolveMachineIdentity(serverUrl, rawKey);
         machineId = validateMachineId(identity.machineId);
         ownerUserId = identity.ownerUserId ?? ownerUserId;
       } else if (!ownerUserId && !opts.resumeRequestId) {
@@ -579,6 +625,8 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         arch: process.arch,
         osRelease: os.release(),
         daemonVersion,
+        installSource,
+        ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
         ...(deviceFingerprint ? { deviceFingerprint } : {}),
         ownerToken,
         startedAt,
@@ -619,6 +667,8 @@ export async function daemonStartById(opts: {
   id: string;
   baseDir?: string;
   foreground?: boolean;
+  startupReceiptPath?: string;
+  installSource?: DaemonInstallSource;
 }): Promise<void> {
   consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
@@ -629,6 +679,8 @@ export async function daemonStartById(opts: {
     wsUrl: record.wsUrl,
     baseDir,
     foreground: opts.foreground,
+    ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
+    ...(opts.installSource ? { installSource: opts.installSource } : {}),
   });
 }
 
@@ -723,6 +775,7 @@ function spawnBlockedRunner(runnerEnv?: NodeJS.ProcessEnv): ChildProcess {
   return spawn(process.execPath, daemonProcessArguments("run"), {
     env: sanitizeChildEnv(runnerEnv ?? process.env),
     detached: true,
+    windowsHide: true,
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
 }
@@ -856,6 +909,23 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
     child.unref();
     log.info(`daemon started in background (pid ${receipt.pid}); log ${receipt.logPath}`);
   } catch (error) {
+    if (prepared.startupReceiptPath) {
+      const safeErr = safeDaemonError(error);
+      try {
+        writeDaemonStartupReceipt(prepared.startupReceiptPath, {
+          schemaVersion: 1,
+          phase: "failed",
+          machineId: prepared.machineId,
+          ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),
+          pid: child.pid,
+          startedAt: prepared.startedAt,
+          updatedAt: new Date().toISOString(),
+          installSource: prepared.installSource ?? "npm",
+          daemonVersion: prepared.daemonVersion,
+          error: { errorClass: safeErr.errorClass, error: safeErr.error },
+        });
+      } catch {}
+    }
     await terminateRunnerAndWait(child);
     removeOwnedFile(finalPidfile, child.pid, prepared.ownerToken);
     removeOwnedFile(launchLockPath, process.pid, prepared.ownerToken);
