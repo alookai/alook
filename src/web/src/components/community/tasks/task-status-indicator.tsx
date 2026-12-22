@@ -4,7 +4,7 @@ import { CircleAlert, CircleCheck } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import type { BotTaskParticipant, BotTaskStatus } from "@/lib/community/models/bot-task"
+import type { BotTaskBlocker, BotTaskParticipant, BotTaskStatus } from "@/lib/community/models/bot-task"
 import { cn } from "@/lib/utils"
 import styles from "./message-task-pill.module.css"
 
@@ -51,6 +51,19 @@ export function BotAvatarStack({ participants, size = 14, max = 3 }: { participa
         </span>
       ))}
       {extra > 0 && <span className="pl-1.5 text-xs font-medium tabular-nums text-muted-foreground">+{extra}</span>}
+    </span>
+  )
+}
+
+export function BlockerAvatarStack({ blockers, size = 14, max = 2 }: { blockers: readonly BotTaskBlocker[]; size?: number; max?: number }) {
+  const visible = blockers.slice(0, max)
+  return (
+    <span aria-hidden="true" className="inline-flex shrink-0 items-center -space-x-1">
+      {visible.map((b) => (
+        <span key={b.id} className="inline-flex rounded-full ring-1 ring-background">
+          <Avatar label={b.avatar || avatarInitial(b.name)} seed={b.id} size={size} />
+        </span>
+      ))}
     </span>
   )
 }

@@ -25,6 +25,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
+import { serializeBlockedByIds } from "./mark";
 
 export const BOT_TASK_EVENT_KINDS = ["marked", "progress", "blocked", "resumed", "done"] as const;
 export type BotTaskEventKind = (typeof BOT_TASK_EVENT_KINDS)[number];
@@ -67,6 +68,7 @@ export async function appendBotTaskEvent(
     messageId: string;
     kind: BotTaskEventKind;
     note?: string | null;
+    blockedBy?: readonly string[] | null;
     createdAt?: string;
   },
 ) {
@@ -80,6 +82,7 @@ export async function appendBotTaskEvent(
     messageId: input.messageId,
     kind: input.kind,
     note: input.note ?? null,
+    blockedBy: serializeBlockedByIds(input.blockedBy),
     createdAt,
   });
   // Stateless probabilistic 1-in-10 prune (plus guaranteed prune on terminal 'done')
@@ -179,6 +182,7 @@ const eventCols = {
   botId: communityBotTaskEvent.botId,
   kind: communityBotTaskEvent.kind,
   note: communityBotTaskEvent.note,
+  blockedBy: communityBotTaskEvent.blockedBy,
   createdAt: communityBotTaskEvent.createdAt,
   ...botProfileCols,
 };
@@ -313,6 +317,7 @@ export async function listOwnerBotTaskData(
         messageId: communityMessageMark.messageId,
         note: communityMessageMark.note,
         blocked: communityMessageMark.blocked,
+        blockedBy: communityMessageMark.blockedBy,
         createdAt: communityMessageMark.createdAt,
         updatedAt: communityMessageMark.updatedAt,
         ...taskTargetCols,
@@ -368,6 +373,7 @@ export async function listOwnerBotTaskData(
             messageId: communityMessageMark.messageId,
             note: communityMessageMark.note,
             blocked: communityMessageMark.blocked,
+            blockedBy: communityMessageMark.blockedBy,
             createdAt: communityMessageMark.createdAt,
             updatedAt: communityMessageMark.updatedAt,
           })
@@ -453,6 +459,7 @@ export async function getOwnerBotTaskDetailData(
         botId: communityMessageMark.userId,
         note: communityMessageMark.note,
         blocked: communityMessageMark.blocked,
+        blockedBy: communityMessageMark.blockedBy,
         createdAt: communityMessageMark.createdAt,
         updatedAt: communityMessageMark.updatedAt,
         ...botProfileCols,

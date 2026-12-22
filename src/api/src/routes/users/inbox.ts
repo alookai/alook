@@ -5,6 +5,7 @@ import {
   CommunityAgentInboxPullRequestSchema,
   DECISION_CARD_MESSAGE_TYPE,
   DEFAULT_INBOX_PAGE_SIZE,
+  formatHandle,
   MAX_INBOX_PAGE_SIZE,
   WS_EVENTS,
   type AgentAttachmentRef,
@@ -185,32 +186,59 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           })
         }
       }
-      const [marked, peers] = await withD1Retry(
-        () =>
-          Promise.all([
+      const rowBlockerIds = rows.map((row) =>
+        row.mark && row.mark.blocked !== 0 && queries.communityMessageMark?.parseBlockedByIds
+          ? queries.communityMessageMark.parseBlockedByIds(row.mark.blockedBy)
+          : [],
+      )
+      const uniqueBlockerIds = [...new Set(rowBlockerIds.flat())]
+      const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
+      const [marked, peers, blockerUsers] = await withD1Retry(
+        async () => {
+          const attachmentsByMessageIdPromise = queries.communityAttachment
+            .listByMessageIds(db, messageIds)
+            .then(groupAttachmentRefsByMessageId)
+          const attachmentsArg = isRealDb
+            ? attachmentsByMessageIdPromise
+            : await attachmentsByMessageIdPromise
+          return Promise.all([
             queries.communityAgentInbox.toAgentMessages(
               db,
               rows.map((row) => row.message),
               userId,
-              queries.communityAttachment
-                .listByMessageIds(db, messageIds)
-                .then(groupAttachmentRefsByMessageId),
+              attachmentsArg,
               prefetchedChannels.size > 0 ? { prefetchedChannels } : undefined,
             ),
             queries.communityMessageMark.listOtherBotMarks(db, userId, messageIds),
-          ]),
+            uniqueBlockerIds.length > 0 && queries.user?.getUsersByIdsInternal
+              ? queries.user.getUsersByIdsInternal(db, uniqueBlockerIds)
+              : Promise.resolve([]),
+          ])
+        },
         { route: "community/users/me/marks:hydrate" },
+      )
+      const blockerHandleById = new Map(
+        blockerUsers
+          .filter((u) => u.deletedAt == null && typeof u.discriminator === "string" && u.discriminator.length > 0)
+          .map((u) => [u.id, `@${formatHandle(u.name, u.discriminator)}`]),
       )
       return c.json(
         {
-          marked: marked.map((message, index) => ({
-            ...message,
-            following: rows[index]!.mark.following !== 0,
-            blocked: rows[index]!.mark.blocked !== 0,
-            note: rows[index]!.mark.note ?? null,
-            updatedAt: rows[index]!.mark.updatedAt ?? null,
-            otherBotMarks: peers.get(rows[index]!.message.id) ?? [],
-          })),
+          marked: marked.map((message, index) => {
+            const blocked = rows[index]!.mark.blocked !== 0
+            const blockedBy = blocked
+              ? rowBlockerIds[index]!.map((id) => blockerHandleById.get(id)).filter((h): h is string => Boolean(h))
+              : []
+            return {
+              ...message,
+              following: rows[index]!.mark.following !== 0,
+              blocked,
+              ...(blocked && blockedBy.length > 0 ? { blockedBy } : {}),
+              note: rows[index]!.mark.note ?? null,
+              updatedAt: rows[index]!.mark.updatedAt ?? null,
+              otherBotMarks: peers.get(rows[index]!.message.id) ?? [],
+            }
+          }),
         },
         200,
       )

@@ -2,7 +2,7 @@
 
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
-import { formatTaskBotLabel, formatTaskPlainText, formatTaskPreviewText, formatTaskTitle, type BotTask } from "@/lib/community/models/bot-task"
+import { formatTaskBlockerLabel, formatTaskBotLabel, formatTaskPlainText, formatTaskPreviewText, formatTaskTitle, type BotTask } from "@/lib/community/models/bot-task"
 import { cn } from "@/lib/utils"
 import { BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph } from "./task-status-indicator"
 import styles from "./message-task-pill.module.css"
@@ -17,11 +17,12 @@ export function MessageTaskPill({ task, onOpen, className }: {
     ? formatTaskPlainText(rawNote)
     : formatTaskPlainText(task.title, task.participants.map((p) => p.botName))
   const botLabel = formatTaskBotLabel(task.participants) || "Bot"
+  const blockerLabel = task.status === "blocked" ? formatTaskBlockerLabel(task.blockedBy) : ""
   return (
     <div data-slot="message-task-pill-wrap" className={cn("-mt-0.5 flex w-full min-w-0 items-start", className)}>
       <button
         type="button" data-slot="message-task-pill" data-testid={`message-task-pill-${task.id}`} data-task-id={task.id} data-task-status={task.status}
-        onClick={() => onOpen?.(task)} aria-label={`${botLabel} task: ${meta.label}. ${plainSummary}`}
+        onClick={() => onOpen?.(task)} aria-label={`${botLabel} task: ${meta.label}${blockerLabel ? `, waiting on ${blockerLabel}` : ""}. ${plainSummary}`}
         className={cn(styles.taskChip, "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}
       >
         <BotAvatarStack participants={task.participants} size={16} />
@@ -29,7 +30,7 @@ export function MessageTaskPill({ task, onOpen, className }: {
         {task.status === "blocked" ? (
           <span className={styles.taskChipBlockedPill}>
             <TaskStatusGlyph status="blocked" size="sm" />
-            <span>{meta.label}</span>
+            <span>{blockerLabel ? `${meta.label} · ${blockerLabel}` : meta.label}</span>
           </span>
         ) : (
           <>

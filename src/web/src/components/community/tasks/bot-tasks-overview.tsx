@@ -18,6 +18,7 @@ import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import {
+  formatTaskBlockerLabel,
   formatTaskBotLabel,
   formatTaskLocationLabel,
   formatTaskPreviewText,
@@ -29,7 +30,7 @@ import {
 } from "@/lib/community/models/bot-task"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph } from "./task-status-indicator"
+import { BlockerAvatarStack, BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph } from "./task-status-indicator"
 
 const MAX_VISIBLE_ROWS = 5
 
@@ -65,6 +66,7 @@ function FlatTaskRow({
   )
   const location = useMemo(() => formatTaskLocationLabel(task, serverName), [serverName, task])
   const botNames = showBotMeta ? formatTaskBotLabel(task.participants) || null : null
+  const blockerLabel = isBlocked ? formatTaskBlockerLabel(task.blockedBy) : ""
 
   return (
     <button
@@ -138,6 +140,14 @@ function FlatTaskRow({
       >
         {cleanNote ? <InlineMarkdown text={cleanNote} /> : "Working…"}
       </p>
+
+      {isBlocked && blockerLabel && task.blockedBy && (
+        <div data-slot="overview-task-waiting-on" className="mt-2 flex w-full min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="shrink-0">Waiting on</span>
+          <BlockerAvatarStack blockers={task.blockedBy} size={14} max={2} />
+          <span className="min-w-0 truncate font-medium text-foreground/85">{blockerLabel}</span>
+        </div>
+      )}
     </button>
   )
 }

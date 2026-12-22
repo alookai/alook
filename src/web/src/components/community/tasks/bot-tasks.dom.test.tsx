@@ -20,9 +20,11 @@ import { acceptMessageIntent } from "@/lib/community/messages/message-send-inten
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import {
   buildTaskDetailTimeline,
+  formatTaskBlockerLabel,
   formatTaskLocationLabel,
   formatTaskPlainText,
   formatTaskPreviewText,
+  groupTasksByBot,
   taskChannelPillMeta,
   type BotTask,
   type BotTaskEvent,
@@ -188,6 +190,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(formatTaskPreviewText("@Alli#6011", ["Alli"])).toBe("@Alli")
     expect(formatTaskPreviewText("# Heading\n> quote")).toBe("Heading > quote")
     expect(formatTaskPlainText("Fix `task_detail.load` and _italic_ **bold**", ["Alli"])).toBe("Fix task_detail.load and italic bold")
+    expect(formatTaskBlockerLabel([])).toBe("")
+    expect(formatTaskBlockerLabel([{ name: "Gus" }])).toBe("Gus")
+    expect(formatTaskBlockerLabel([{ name: "Gus" }, { name: "Jordan" }])).toBe("Gus +1")
+    const botGrouped = groupTasksByBot([
+      {
+        ...MULTI_BOT_TASKS[0]!,
+        blockedBy: [{ id: "u1", name: "Gus" }],
+        participants: [
+          { ...MULTI_BOT_TASKS[0]!.participants[0]!, blockedBy: [{ id: "u1", name: "Gus" }] },
+          { botId: "b2", botName: "Sam", status: "running", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:02:00.000Z" },
+        ],
+      },
+    ])
+    expect(botGrouped.find((g) => g.botId === "b1")?.activeTasks[0]?.blockedBy).toEqual([{ id: "u1", name: "Gus" }])
+    expect(botGrouped.find((g) => g.botId === "b2")?.activeTasks[0]?.blockedBy).toBeUndefined()
 
     // P2: work_thread/group_dm/dm checked BEFORE generic channelName
     expect(taskChannelPillMeta({ channelName: "Custom Work", channelType: "work_thread", participants: [] }))
@@ -1251,6 +1268,34 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const afterDel = clientDel.getQueryData<{ pages: Array<{ replies: Array<{ id: string }> }> }>(communityKeys.botTaskDetail("m_del_root"))
       expect(afterDel?.pages[0]?.replies.map((r) => r.id)).toEqual(["r_new"])
       expect(afterDel?.pages[1]?.replies).toEqual([])
+
+      // #9110: UI surfaces render blockedBy ("Waiting on Gus" / "Gus +1") across BotTasksOverview, TaskDetailView, and MessageTaskPill
+      const blockedWithOwners: BotTask = {
+        ...MULTI_BOT_TASKS[0]!,
+        blockedBy: [{ id: "u_gus", name: "Gus" }, { id: "u_jordan", name: "Jordan" }],
+        participants: [{ ...MULTI_BOT_TASKS[0]!.participants[0]!, blockedBy: [{ id: "u_gus", name: "Gus" }, { id: "u_jordan", name: "Jordan" }] }],
+      }
+      const overviewView = render(<BotTasksOverview tasks={[blockedWithOwners, MULTI_BOT_TASKS[1]!]} onSelectTask={vi.fn()} />, { wrapper: makeWrapper(clientDel, registryDel) })
+      expect(overviewView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Waiting on")
+      expect(overviewView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Gus +1")
+      overviewView.unmount()
+
+      const pillView = render(<MessageTaskPill task={blockedWithOwners} onOpen={vi.fn()} />)
+      expect(pillView.getByTestId(`message-task-pill-${blockedWithOwners.id}`).textContent).toContain("Blocked · Gus +1")
+      expect(pillView.getByTestId(`message-task-pill-${blockedWithOwners.id}`).getAttribute("aria-label")).toContain("waiting on Gus +1")
+      pillView.unmount()
+
+      const detailWithBlocker = render(
+        <TaskDetailView
+          task={blockedWithOwners}
+          events={[{ id: "ev_blk", botId: "b1", botName: "Alli", kind: "blocked", note: "Need choice", blockedBy: [{ id: "u_gus", name: "Gus" }], createdAt: "2026-12-22T01:05:00.000Z" }]}
+        />,
+        { wrapper: makeWrapper(clientDel, registryDel) },
+      )
+      expect(detailWithBlocker.container.querySelector('[data-slot="task-detail-waiting-on"]')?.textContent).toContain("Gus +1")
+      expect(detailWithBlocker.container.querySelector('[data-slot="task-event-waiting-on"]')?.textContent).toContain("waiting on")
+      expect(detailWithBlocker.container.querySelector('[data-slot="task-event-waiting-on"]')?.textContent).toContain("Gus")
+      detailWithBlocker.unmount()
     } finally {
       resetAnalyticsFoundationForTests()
       Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
@@ -1578,5 +1623,33 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(apiFetchMock.mock.calls.some(([u]) => typeof u === "string" && u.includes("/channels/gdm_parent/members"))).toBe(true),
     )
     groupSheet.unmount()
+  })
+
+  it("hides Reply on messages inside an archived side thread while keeping Reply on messages in the unarchived parent channel", () => {
+    const onAcceptSend = vi.fn(() => true)
+    const view = render(
+      <TaskDetailView
+        task={makeTask({ id: "m_arch", channelId: "ch_parent", channelName: "design-review", channelType: "text", serverId: "s1", messageSeq: 12 })}
+        sourceMessage={{ id: "m_arch", channelId: "ch_parent", type: "chat", seq: 12, authorId: "u1", authorName: "Gus", content: "Parent message", createdAt: "2026-12-22T01:00:00.000Z" }}
+        replies={[
+          { id: "r_parent", channelId: "ch_parent", type: "chat", seq: 13, authorId: "b1", authorName: "Alli", content: "Parent reply", createdAt: "2026-12-22T01:02:00.000Z" },
+          { id: "r_archived_th", channelId: "th_archived", type: "chat", seq: 1, authorId: "b1", authorName: "Alli", content: "Archived side-thread reply", createdAt: "2026-12-22T01:03:00.000Z" },
+        ]}
+        events={[]}
+        canReply
+        replyChannelId="ch_parent"
+        threadChannelId="th_archived"
+        threadArchived
+        onAcceptSend={onAcceptSend}
+      />,
+    )
+    const archivedThreadRow = view.container.querySelector('[data-task-message-id="r_archived_th"] [data-page-swipe-reply-row]') as HTMLElement
+    fireEvent.pointerEnter(archivedThreadRow, { pointerType: "mouse" })
+    expect(view.queryByRole("button", { name: "Reply" })).toBeNull()
+
+    const parentRow = view.container.querySelector('[data-task-message-id="r_parent"] [data-page-swipe-reply-row]') as HTMLElement
+    fireEvent.pointerEnter(parentRow, { pointerType: "mouse" })
+    expect(view.queryByRole("button", { name: "Reply" })).not.toBeNull()
+    view.unmount()
   })
 })

@@ -386,6 +386,7 @@ export function TaskDetailSheet({
           viewerUserId={viewerId}
           replyChannelId={replyChannelId}
           threadChannelId={threadChannelId}
+          threadArchived={Boolean(resolved?.threadArchived)}
           hasMoreOlder={!previewData ? detail.hasMoreOlder : Boolean(previewData.hasMoreOlder)}
           isLoadingOlder={!previewData ? detail.isLoadingOlder : false}
           onLoadOlder={!previewData ? detail.loadOlder : undefined}

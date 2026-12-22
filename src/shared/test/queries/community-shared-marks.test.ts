@@ -37,18 +37,29 @@ describe("shared bot progress with real SQLite permissions", () => {
     queryParams = []
   })
   afterEach(() => { sqlite?.close(); vi.useRealTimers() })
-  const entry = { handle: "@b#0001", note: "QA", updatedAt: createdAt }
+  const entry = { handle: "@b#0001", note: "QA", blocked: false, updatedAt: createdAt }
   async function mark(userId: string, messageId: string, note: string | null = "QA") {
     return markMessage(db, { userId, messageId, channelId: messageId, note })
   }
   it("shares existing notes, excludes self/humans/deleted bots, and needs no own mark", async () => {
     for (const id of ["a", "b", "human", "gone"]) await mark(id, "public")
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([entry])
-    expect(Object.keys((await listOtherBotMarks(db, "a", ["public"])).get("public")![0]).sort()).toEqual(["handle", "note", "updatedAt"])
+    expect(Object.keys((await listOtherBotMarks(db, "a", ["public"])).get("public")![0]).sort()).toEqual(["blocked", "handle", "note", "updatedAt"])
     await unmarkMessage(db, { userId: "a", messageId: "public" })
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([entry])
     await mark("b", "public", null)
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([{ ...entry, note: null }])
+
+    // #9114: blocked otherBotMarks expose blocked:true and resolved active blockedBy @handles (filtering deleted users)
+    await markMessage(db, { userId: "b", messageId: "public", channelId: "public", note: "Need review", blocked: true, following: false, blockedBy: ["human", "gone", "human2"] })
+    expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([
+      { handle: "@b#0001", note: "Need review", blocked: true, blockedBy: ["@human#0001", "@human2#0001"], updatedAt: createdAt },
+    ])
+    // Clearing blocked clears blockedBy
+    await markMessage(db, { userId: "b", messageId: "public", channelId: "public", blocked: false, following: true, blockedBy: null })
+    expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([
+      { handle: "@b#0001", note: "Need review", blocked: false, updatedAt: createdAt },
+    ])
   })
   it("keeps independent concurrent marks; update and removal never change the other bot", async () => {
     await Promise.all([mark("a", "public", "implementation"), mark("b", "public")])

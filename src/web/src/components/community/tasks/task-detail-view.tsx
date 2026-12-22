@@ -32,6 +32,7 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import {
   buildTaskDetailTimeline,
+  formatTaskBlockerLabel,
   formatTaskPreviewText,
   formatTaskTitle,
   taskChannelPillMeta,
@@ -44,7 +45,7 @@ import type { FileAttachment, ImagePreview } from "@/lib/community/models/messag
 import type { Member } from "@/lib/community/models/people"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
-import { TaskStatusBadge, TaskStatusGlyph } from "./task-status-indicator"
+import { BlockerAvatarStack, TaskStatusBadge, TaskStatusGlyph } from "./task-status-indicator"
 
 const EMPTY_MEMBERS: Member[] = []
 const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
@@ -169,6 +170,7 @@ type TaskDetailViewProps = {
   viewerUserId?: string | null
   replyChannelId?: string | null
   threadChannelId?: string | null
+  threadArchived?: boolean
   hasMoreOlder?: boolean
   isLoadingOlder?: boolean
   onLoadOlder?: () => void
@@ -194,6 +196,7 @@ export function TaskDetailView({
   viewerUserId = null,
   replyChannelId,
   threadChannelId = null,
+  threadArchived = false,
   hasMoreOlder = false,
   isLoadingOlder = false,
   onLoadOlder,
@@ -221,6 +224,7 @@ export function TaskDetailView({
   )
   const pill = taskChannelPillMeta(task, serverName)
   const cleanTitle = useMemo(() => formatTaskTitle(task), [task])
+  const headerBlockerLabel = task.status === "blocked" ? formatTaskBlockerLabel(task.blockedBy) : ""
   const composerRef = useRef<ComposerHandle>(null)
   const [replyState, setReplyState] = useState<{ taskId: string; target: TaskSelectedReply | null }>(
     () => ({ taskId: task.messageId, target: initialReplyTarget }),
@@ -250,10 +254,10 @@ export function TaskDetailView({
       if (!channelId) return true
       return (
         channelId === effectiveReplyChannelId
-        || Boolean(threadChannelId && channelId === threadChannelId)
+        || Boolean(threadChannelId && !threadArchived && channelId === threadChannelId)
       )
     },
-    [effectiveReplyChannelId, threadChannelId],
+    [effectiveReplyChannelId, threadArchived, threadChannelId],
   )
 
   const toReplyTarget = useCallback(
@@ -387,9 +391,16 @@ export function TaskDetailView({
         data-slot="task-detail-header"
         className="flex shrink-0 flex-col gap-2 border-b border-border/50 px-4 py-4"
       >
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <TaskStatusBadge status={task.status} />
+            {task.status === "blocked" && headerBlockerLabel && task.blockedBy && (
+              <span data-slot="task-detail-waiting-on" className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <span className="shrink-0">Waiting on</span>
+                <BlockerAvatarStack blockers={task.blockedBy} size={16} max={2} />
+                <span className="truncate font-medium text-foreground">{headerBlockerLabel}</span>
+              </span>
+            )}
             <ChannelPill
               state="ready"
               showIcon={pill.showIcon}
@@ -404,7 +415,7 @@ export function TaskDetailView({
           </div>
           <time
             dateTime={task.updatedAt}
-            className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground"
+            className="shrink-0 whitespace-nowrap pt-0.5 font-mono text-xs tabular-nums text-muted-foreground"
             suppressHydrationWarning
           >
             {formatRelativeTime(task.updatedAt)}
@@ -491,6 +502,8 @@ export function TaskDetailView({
                 const cleanEventNote = item.event.note?.trim()
                   ? formatTaskPreviewText(item.event.note)
                   : null
+                const eventBlockerLabel =
+                  item.event.kind === "blocked" ? formatTaskBlockerLabel(item.event.blockedBy) : ""
                 return (
                   <div
                     key={item.id}
@@ -510,9 +523,22 @@ export function TaskDetailView({
                           />
                         )}
                       </span>
-                      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-snug">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
                         <span className="font-medium text-foreground/85">{item.event.botName}</span>
                         <span>{item.actionLabel}</span>
+                        {eventBlockerLabel && item.event.blockedBy && (
+                          <>
+                            <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+                            <span
+                              data-slot="task-event-waiting-on"
+                              className="inline-flex min-w-0 items-center gap-1"
+                            >
+                              <span>waiting on</span>
+                              <BlockerAvatarStack blockers={item.event.blockedBy} size={14} max={2} />
+                              <span className="font-medium text-foreground/85">{eventBlockerLabel}</span>
+                            </span>
+                          </>
+                        )}
                         <span aria-hidden="true" className="text-muted-foreground/50">·</span>
                         <time
                           dateTime={item.event.createdAt}

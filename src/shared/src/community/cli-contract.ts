@@ -474,48 +474,24 @@ export type SendResponse =
     }
   | { state: "blocked"; reason: "unaligned"; unreadCount: number; latestSeq: Seq };
 
-export type MessagePropertyMutation =
-  | { type: "tag"; value: string[] }
-  | { type: "emoji"; value: string }
-  | { type: "mark"; value: true; note?: string | null; follow?: boolean; blocked?: boolean };
-
-export interface MessagePropertyRequest {
-  channel: ChannelRef;
-  seq: Seq;
-  property: unknown;
-}
-
-export const MAX_MARK_NOTE_BYTES = 10 * 1024;
-
-export interface OtherBotMark { handle: string; note: string | null; blocked?: boolean; updatedAt: string | null; }
-
-export type MessagePropertyMutationResult = MessagePropertyMutation & {
-  changed: boolean;
-  following?: boolean;
-  blocked?: boolean;
-  otherBotMarks?: OtherBotMark[];
-  updatedAt?: string | null;
-};
-
-export interface MessagePropertyEmojiEntry {
-  emoji: string;
-  actors: string[];
-  me: boolean;
-}
-
-export type MessagePropertyValue =
-  | { type: "tag"; value: string[] }
-  | { type: "emoji"; value: MessagePropertyEmojiEntry[] }
-  | { type: "mark"; value: boolean; following: boolean; blocked?: boolean; note: string | null; updatedAt: string | null; otherBotMarks: OtherBotMark[] };
-
-export interface MessagePropertyListResult {
-  capabilities: Array<MessagePropertyMutation["type"]>;
-  properties: MessagePropertyValue[];
-}
-
-export interface MessageMarkListResponse {
-  marked: Array<Message & { following: boolean; blocked?: boolean; note: string | null; updatedAt: string | null; otherBotMarks: OtherBotMark[] }>;
-}
+import type {
+  MessageMarkListResponse,
+  MessagePropertyListResult,
+  MessagePropertyMutationResult,
+  MessagePropertyRequest,
+} from "./cli-mark-contract";
+export {
+  MAX_MARK_BLOCKED_BY,
+  MAX_MARK_NOTE_BYTES,
+  type MessageMarkListResponse,
+  type MessagePropertyEmojiEntry,
+  type MessagePropertyListResult,
+  type MessagePropertyMutation,
+  type MessagePropertyMutationResult,
+  type MessagePropertyRequest,
+  type MessagePropertyValue,
+  type OtherBotMark,
+} from "./cli-mark-contract";
 
 export interface ReadRequest {
   agentId: AgentId;
