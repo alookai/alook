@@ -1,4 +1,5 @@
 import { PiiResultSchema } from "../contracts/pii-contract"
+import { MachineAccountsErrorSchema, MachineAccountsEventSchema, MachineAccountsSnapshotSchema } from "../contracts/machine-accounts-contract"
 import { BotDaemonImProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-contract"
 import { DaemonUpdateStatusCodeSchema, DaemonUpdateStatusPhaseSchema } from "../contracts/machine-update-contract"
 import { z } from "zod"
@@ -471,6 +472,15 @@ const communityBotPiiSchema = z.strictObject({
   result: PiiResultSchema,
 })
 
+const communityMachineAccountsSchema = z.object({
+  type: z.literal("community:machine_accounts"),
+  machineId: z.string().min(1),
+  requestId: z.string().trim().min(1).max(64).optional(),
+  snapshot: MachineAccountsSnapshotSchema,
+  event: MachineAccountsEventSchema.optional(),
+  error: MachineAccountsErrorSchema.optional(),
+})
+
 const communityBotImStatusSchema = z.strictObject({
   type: z.literal("community:bot.im_status"),
   machineId: z.string().min(1),
@@ -554,6 +564,7 @@ const communityWorkThreadUpdatedSchema = z.strictObject({
 
 const commonCommunityEventSchemas = [
   communityBotPiiSchema,
+  communityMachineAccountsSchema,
   communityBotImStatusSchema,
   communityMessageUpdatedSchema,
   communityMessageDeleteSchema,
@@ -688,6 +699,7 @@ export type CommunityMachineUpdated = Extract<CommunityWsEvent, { type: "communi
 export type CommunityMachineRemoved = Extract<CommunityWsEvent, { type: "community:machine.removed" }>
 export type CommunityMachineQuotaUpdated = Extract<CommunityWsEvent, { type: "community:machine.quota_updated" }>
 export type CommunityMachineUpdateStatus = Extract<CommunityWsEvent, { type: "community:machine.update_status" }>
+export type CommunityMachineAccounts = Extract<CommunityWsEvent, { type: "community:machine_accounts" }>
 export type CommunityBotAuditEvent = Extract<CommunityWsEvent, { type: "community:bot.audit_event" }>
 export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "community:bot.runtime_snapshot" }>
 export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
@@ -770,6 +782,7 @@ export const WS_EVENTS = {
   MACHINE_UPDATED: "community:machine.updated",
   RUNTIME_MODELS: "community:runtime.models",
   BOT_PII: "community:bot.pii",
+  MACHINE_ACCOUNTS: "community:machine_accounts",
   BOT_IM_STATUS: "community:bot.im_status",
   MACHINE_REMOVED: "community:machine.removed",
   MACHINE_QUOTA_UPDATED: "community:machine.quota_updated",

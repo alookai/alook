@@ -402,6 +402,7 @@ export type {
   CommunityMachineRemoved,
   CommunityMachineQuotaUpdated,
   CommunityMachineUpdateStatus,
+  CommunityMachineAccounts,
   CommunityBotAuditEvent,
   CommunityBotRuntimeSnapshot,
   CommunityBotRuntimeUpdate,
@@ -668,6 +669,7 @@ export { channelReorderRequestSchema, type ChannelCategoryMove } from "./communi
 export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./community/platform";
 
 export * from "./contracts/pii-contract";
+export * from "./contracts/machine-accounts-contract";
 export * from "./contracts/im-contract";
 export * from "./contracts/email-trigger-contract";
 export type { EmailConnectRequest, EmailConnectResult, MailAccountsResponse, MailDraftCreateRequest, MailSendRequest } from "./community/cli-mail-contract";

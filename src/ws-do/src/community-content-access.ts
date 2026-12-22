@@ -54,6 +54,7 @@ export const communityContentAccessKinds = {
   "community:machine.updated": "control",
   "community:runtime.models": "control",
   "community:bot.pii": "control",
+  "community:machine_accounts": "control",
   "community:bot.im_status": "control",
   "community:machine.removed": "control",
   "community:machine.quota_updated": "control",

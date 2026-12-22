@@ -1,17 +1,22 @@
 import {
   formatHandle,
   isKnownRuntimeId,
+  MACHINE_ACCOUNTS_REQUEST_MAX_BYTES,
+  MachineAccountsRequestSchema,
+  type MachineAccountsErrorCode,
   makeRuntimeConfig,
+  readBoundedJsonRequest,
   releaseVersionGte,
   resolveModelConfig,
   SELF_UPDATE_MIN_DAEMON_VERSION,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
-import { requireHumanAuth } from "../../middleware/auth"
+import { requireCookieHumanAuth, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import {
   pushBatchResetToMachine,
+  pushMachineManageCommand,
   pushMachineRefresh,
   pushMachineRuntimeUpdate,
   pushMachineStop,
@@ -20,27 +25,32 @@ import {
 } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
+import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
 import { buildMachinePairPayload } from "./core"
 
 type OwnedMachine = NonNullable<
   Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
 >
+type ErrorBody = string | { error: string; code?: string }
+const toErrorBody = (body: ErrorBody) => (typeof body === "string" ? { error: body } : body)
+const accountsErr = (code: MachineAccountsErrorCode) => ({ error: code, code })
 
 async function resolveOnlineMachine(
   c: Context<AppEnv>,
-  offlineMessage = "This machine is offline.",
+  offlineBody: ErrorBody = "This machine is offline.",
+  primary = false,
 ): Promise<{ machine: OwnedMachine; machineId: string } | { response: Response }> {
   const human = c.get("humanAuth")!
   const machineId = c.req.param("id")
   if (!machineId) return { response: c.json({ error: "machine id is required" }, 400) }
   const machine = await queries.communityMachine.getMachineByIdForUser(
-    getDb(c.env.DB),
+    primary ? getPrimaryDb(c.env.DB) : getDb(c.env.DB),
     human.userId,
     machineId,
   )
   if (!machine) return { response: c.json({ error: "machine not found" }, 404) }
-  if (machine.status !== "online") return { response: c.json({ error: offlineMessage }, 409) }
+  if (machine.status !== "online") return { response: c.json(toErrorBody(offlineBody), 409) }
   return { machine, machineId }
 }
 
@@ -48,18 +58,19 @@ function lifecycleCommandResponse(
   c: Context<AppEnv>,
   result: ApiMachineLifecyclePushResult,
   messages: {
-    deliveryError: string
+    deliveryError: ErrorBody
     unsupported: { error: string; code?: string }
-    offline: string
+    offline: ErrorBody
+    ok?: { body: Record<string, unknown>; status?: 200 | 202 }
   },
 ): Response {
-  if (result.deliveryError) return c.json({ error: messages.deliveryError }, 503)
+  if (result.deliveryError) return c.json(toErrorBody(messages.deliveryError), 503)
   if (result.sent === 0) {
     return result.unsupported > 0
       ? c.json(messages.unsupported, 409)
-      : c.json({ error: messages.offline }, 409)
+      : c.json(toErrorBody(messages.offline), 409)
   }
-  return c.json({ dispatched: true }, 200)
+  return c.json(messages.ok?.body ?? { dispatched: true }, messages.ok?.status ?? 200)
 }
 
 export const machineControlRoutes = new Hono<AppEnv>()
@@ -202,6 +213,42 @@ export const machineControlRoutes = new Hono<AppEnv>()
           code: "DAEMON_UPDATE_REQUIRED",
         },
         offline: offlineMessage,
+      })
+    },
+  )
+  .post(
+    "/:id/accounts",
+    async (c, next) => {
+      await next()
+      if (!c.res.headers.get("Cache-Control")?.includes("no-store")) {
+        const headers = new Headers(c.res.headers)
+        headers.set("Cache-Control", "no-store")
+        c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers })
+      }
+    },
+    requireCookieHumanAuth(),
+    async (c) => {
+      const rate = await checkRateLimit(c.env, "community:machine_accounts", c.get("humanAuth")!.userId)
+      if (!rate.allowed) {
+        return c.json(accountsErr("RATE_LIMITED"), 429, { "Retry-After": String(rate.retryAfterSec) })
+      }
+      const input = await readBoundedJsonRequest(c.req.raw, MACHINE_ACCOUNTS_REQUEST_MAX_BYTES)
+      const payload = MachineAccountsRequestSchema.safeParse(input.ok ? input.value : null)
+      if (!payload.success) return c.json(accountsErr("INVALID_REQUEST"), 400)
+      const resolved = await resolveOnlineMachine(c, accountsErr("MACHINE_OFFLINE"), true)
+      if ("response" in resolved) return resolved.response
+      const result = await pushMachineManageCommand(
+        c.env,
+        resolved.machineId,
+        "accounts",
+        "accounts:manage",
+        { type: "accounts:manage", ...payload.data },
+      )
+      return lifecycleCommandResponse(c, result, {
+        deliveryError: accountsErr("ACCOUNTS_UNAVAILABLE"),
+        unsupported: accountsErr("DAEMON_UPDATE_REQUIRED"),
+        offline: accountsErr("MACHINE_OFFLINE"),
+        ok: { body: { dispatched: true, requestId: payload.data.requestId }, status: 202 },
       })
     },
   )

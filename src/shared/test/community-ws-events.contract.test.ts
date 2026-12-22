@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 61-event inventory", () => {
-    expect(names).toHaveLength(61)
+  it("locks the exact 62-event inventory", () => {
+    expect(names).toHaveLength(62)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -335,13 +335,13 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 
 // Contract rule: any breaking wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
-// Purely additive standalone events (e.g. community:machine.update_status) are harmlessly dropped
-// by older v25 browsers, and purely additive optional fields inside non-strict z.object sub-schemas
-// (e.g. m.thread.{creatorId, createdAt, archived}) are cleanly stripped by N-1 v26 browsers without
-// forcing a fleet-wide HTTP 426 hard reload or IndexedDB wipe.
+// Purely additive standalone events (e.g. community:machine.update_status, community:machine_accounts)
+// are harmlessly dropped by older v25/v26 browsers, and purely additive optional fields inside non-strict
+// z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived}) are cleanly stripped by N-1 v26
+// browsers without forcing a fleet-wide HTTP 426 hard reload or IndexedDB wipe.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "6a4c0a4bbdd383bacc04a72baf435a3c9d4a21d8e5fe7f1c302d25cc8f55a9aa",
+  fingerprint: "fc646462770cff2f4ec95cbf42b83fa904438010f66b254b0b67e8e2199b8b0a",
 } as const
 
 function assertCommunityWsContractLock(
@@ -520,6 +520,29 @@ it("keeps community:machine.update_status standalone and outside message-deliver
     communityContract: BUSINESS_SCHEMA_VERSION,
     messageId: "msg-1",
     messageEvent: statusFixture,
+    contentUserIds: ["u-1"],
+    unreadPlainUserIds: [],
+    unreadMentionUserIds: [],
+    mentionUserIds: [],
+  })).toEqual({ ok: false, reason: "invalid-payload" })
+
+  // Purely additive community:machine_accounts stays standalone, strips N+1 extra fields, and stays outside MessageDeliveryBatch.
+  const accountsFixture = communityWsEventFixtures[WS_EVENTS.MACHINE_ACCOUNTS]
+  expect(isCommunityEventType(WS_EVENTS.MACHINE_ACCOUNTS)).toBe(true)
+  expect(validateCommunityWsEvent(accountsFixture)).toEqual({ ok: true, event: accountsFixture })
+  expect(
+    validateCommunityWsEvent({
+      ...accountsFixture,
+      futureTopLevel: "strip",
+      snapshot: { ...accountsFixture.snapshot, futureNested: "strip" },
+    }),
+  ).toEqual({ ok: true, event: accountsFixture })
+  const { requestId: _omitReqId, ...unsolicitedAccounts } = accountsFixture
+  expect(validateCommunityWsEvent(unsolicitedAccounts)).toEqual({ ok: true, event: unsolicitedAccounts })
+  expect(parseMessageDeliveryBatch({
+    communityContract: BUSINESS_SCHEMA_VERSION,
+    messageId: "msg-2",
+    messageEvent: accountsFixture,
     contentUserIds: ["u-1"],
     unreadPlainUserIds: [],
     unreadMentionUserIds: [],

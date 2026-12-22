@@ -45,6 +45,7 @@ export type ConnectionState =
     authenticated: boolean
     connectedAt?: number
     pii?: boolean
+    accounts?: boolean
     imConnector?: boolean
     emailConnector?: boolean
     modelDiscovery?: boolean

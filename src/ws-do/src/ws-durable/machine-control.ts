@@ -13,6 +13,8 @@ import {
   ImCommandSchema,
   isSamePhysicalHost,
   isValidCommunityUserTarget,
+  MACHINE_ACCOUNTS_REQUEST_MAX_BYTES,
+  MachineAccountsManageCommandSchema,
   MachineRefreshCommandSchema,
   MachineTunnelReqFrameSchema,
   MachineTunnelResFrameSchema,
@@ -146,6 +148,13 @@ export async function handleMachineControlFetch(
     const command = PiiCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii"))
+  }
+
+  if (url.pathname === "/accounts" && request.method === "POST") {
+    const input = await readBoundedJsonRequest(request, MACHINE_ACCOUNTS_REQUEST_MAX_BYTES)
+    const command = MachineAccountsManageCommandSchema.safeParse(input.ok ? input.value : null)
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "accounts", true))
   }
 
   const workResponse = await handleMachineWorkFetch(context, request, url, (frame) =>
@@ -486,6 +495,7 @@ type MachineForwardCapability =
   | "machineStop"
   | "machineRefresh"
   | "pii"
+  | "accounts"
   | "imConnector"
   | "emailConnector"
   | "remoteClones"

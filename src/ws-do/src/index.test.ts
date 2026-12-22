@@ -106,6 +106,7 @@ describe("ws-do router", () => {
       "/community-machine/%E0%A4%A/force-close",
       "/community-machine/by-id/%E0%A4%A/discover-models",
       "/community-machine/by-id/%E0%A4%A/pii",
+      "/community-machine/by-id/%E0%A4%A/accounts",
       "/community-machine/by-id/%E0%A4%A/forward-agent-model-switch",
       "/community-machine/by-id/%E0%A4%A/forward-agent-provider-switch",
       "/community-machine/by-id/%E0%A4%A/forward-agent-runtime-config-update",

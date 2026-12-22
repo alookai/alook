@@ -35,6 +35,40 @@ describe("WebSocketDurableObject", () => {
     expect(JSON.stringify([...store])).not.toContain(command.operation.text)
   })
 
+  it("forwards accounts:manage to at most one authenticated accounts-capable socket without persisting OAuth codes", async () => {
+    const { durable, getWebSockets, storage, store } = createDO()
+    const legacy = createMockWebSocket()
+    const unauthed = createMockWebSocket()
+    const supported1 = createMockWebSocket()
+    const supported2 = createMockWebSocket()
+    legacy.serializeAttachment({ type: "community-machine", authenticated: true, machineId: "machine", userId: "owner" })
+    unauthed.serializeAttachment({ type: "community-machine", authenticated: false, machineId: "machine", userId: "owner", accounts: true })
+    supported1.serializeAttachment({ type: "community-machine", authenticated: true, machineId: "machine", userId: "owner", accounts: true })
+    supported2.serializeAttachment({ type: "community-machine", authenticated: true, machineId: "machine", userId: "owner", accounts: true })
+    getWebSockets.mockReturnValue([legacy, unauthed, supported1, supported2])
+
+    const command = {
+      type: "accounts:manage",
+      requestId: "req_code",
+      operation: { type: "login_submit_code", poolId: "claude", flowId: "flow_1", code: "SECRET_OAUTH_CODE" },
+    }
+    const response = await durable.fetch(new Request("http://internal/accounts", { method: "POST", body: JSON.stringify(command) }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ sent: 1, unsupported: 1 })
+    expect(JSON.parse(supported1.send.mock.calls[0]![0] as string)).toEqual(command)
+    expect(supported2.send).not.toHaveBeenCalled()
+    expect(legacy.send).not.toHaveBeenCalled()
+    expect(unauthed.send).not.toHaveBeenCalled()
+    expect(storage.put).not.toHaveBeenCalled()
+    expect(JSON.stringify([...store])).not.toContain("SECRET_OAUTH_CODE")
+
+    const bad = await durable.fetch(new Request("http://internal/accounts", {
+      method: "POST",
+      body: JSON.stringify({ ...command, extra: true }),
+    }))
+    expect(bad.status).toBe(400)
+  })
+
   it("forwards the fixed Refresh command only to authenticated Refresh-capable daemon sockets", async () => {
     const { durable, getWebSockets } = createDO()
     const supported = createMockWebSocket(), legacy = createMockWebSocket(), unauthed = createMockWebSocket()

@@ -148,6 +148,7 @@ export async function fanOutStrictGatedMachineCommand(
   doNames: readonly string[],
   destination: string,
   payload: unknown,
+  opts?: { singleSocket?: boolean },
 ): Promise<{ sent: number; unsupported: number }> {
   let sent = 0
   let unsupported = 0
@@ -169,6 +170,7 @@ export async function fanOutStrictGatedMachineCommand(
     }
     sent += receipt.sent as number
     unsupported += receipt.unsupported as number
+    if (opts?.singleSocket && sent > 0) break
   }
   return { sent, unsupported }
 }
