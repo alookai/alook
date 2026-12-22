@@ -275,7 +275,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
       '  alook message property list --target "/demo#1234/general#42"',
       '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"emoji","value":"👍"}\'',
       '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"note":"Investigating bug; ETA 10m"}\'',
-      '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"blocked":true,"note":"Waiting on owner decision (A vs B)"}\'',
+      '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"blocked":true,"blockedBy":["@gus#1813"],"note":"Waiting on owner decision (A vs B)"}\'',
       '  alook message property remove --target "/demo#1234/general#42" --json \'{"type":"mark","value":true}\'',
     ].join("\n"),
   );
@@ -284,7 +284,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     .requiredOption("--target <ref>", "full message ref (e.g. /demo#1234/general#42 or /demo#1234/general/#10#4)")
     .requiredOption(
       "--json <json>",
-      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"...","blocked":true|false} (shared across bots; open mark = running by default; note <= 10 KiB UTF-8 is visible on the task board, never notifies, each change appends a progress entry, omit to keep, null to clear; pass blocked:true when waiting on input/blockers to pause reminders and blocked:false to resume reminders and reset backoff, omit to keep current state; remove mark with `message property remove --json \'{"type":"mark","value":true}\'`)',
+      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"...","blocked":true|false,"blockedBy":["@handle#NNNN"]} (shared across bots; open mark = running by default; note <= 10 KiB UTF-8 is visible on the task board, never notifies, each change appends a progress entry, omit to keep, null to clear; pass blocked:true WITH required blockedBy (1-10 active @handle#NNNN handles) when waiting on input/blockers to pause reminders, and blocked:false to resume reminders, clear blockedBy, and reset backoff, omit to keep current state; remove mark with `message property remove --json \'{"type":"mark","value":true}\'`)',
     )
     .action(jsonAction(cmdMessagePropertySet));
 

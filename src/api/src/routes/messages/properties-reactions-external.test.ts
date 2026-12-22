@@ -36,6 +36,7 @@ const q = vi.hoisted(() => ({
   user: {
     getUserInternal: vi.fn(),
     getUsersByIds: vi.fn(async () => []),
+    getUsersByHandlesInternal: vi.fn(),
   },
   communityBot: {
     getBotBinding: vi.fn(),
@@ -45,6 +46,10 @@ const q = vi.hoisted(() => ({
   },
   communityMember: {
     listMemberUserIds: vi.fn(async () => ["human_1"]),
+    getMembersByUserIds: vi.fn(async () => []),
+  },
+  communityFriendship: {
+    checkFriendshipRelationsBatch: vi.fn(async () => ({ acceptedTargetIds: new Set<string>(), blockedTargetIds: new Set<string>(), usersById: new Map() })),
   },
   communityChannel: {
     getChannel: vi.fn(),
@@ -639,14 +644,16 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
     })
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 1, updatedAt: "2026-12-21T10:01:00.000Z" })
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "u_gus", name: "gus", discriminator: "1813", ownerUserId: null }])
+    q.communityChannel.filterChannelVisibleUserIds.mockResolvedValueOnce(new Set(["u_gus"]))
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 1, blockedBy: '["u_gus"]', updatedAt: "2026-12-21T10:01:00.000Z" })
     q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
     q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_1", serverId: "srv_1", archived: 0 })
     expect(
       (await req.bot("PUT", "/api/community/messages/resolve/properties", {
         env,
-        body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, blocked: true } },
+        body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"] } },
       })).status,
     ).toBe(200)
     await new Promise((resolve) => setTimeout(resolve, 10))

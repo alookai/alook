@@ -24,6 +24,11 @@ type BotMeta = {
   name: string
   avatar: string
 }
+type ApiBotTaskBlocker = {
+  id: string
+  name: string
+  avatar: string
+}
 type CursorItem = {
   createdAt: string
   id: string
@@ -41,6 +46,7 @@ type ApiBotTaskParticipant = {
   botAvatar: string
   status: ApiBotTaskStatus
   latestNote: string | null
+  blockedBy?: ApiBotTaskBlocker[]
   updatedAt: string
   createdAt: string
 }
@@ -218,18 +224,52 @@ function formatMessage(
   }
 }
 
+function parseMarkBlockedBy(raw: string | null | undefined): string[] {
+  return raw ? queries.communityMessageMark.parseBlockedByIds(raw) : []
+}
+
+// Hydrate blocker display metadata in one batched query — NEVER exposes isBot or #NNNN discriminators to Web UI.
+async function resolveBlockerMap(db: Database, rawIds: Iterable<string>): Promise<Map<string, ApiBotTaskBlocker>> {
+  const uniqueIds = [...new Set(rawIds)]
+  const out = new Map<string, ApiBotTaskBlocker>()
+  if (uniqueIds.length === 0 || !queries.user?.getUsersByIdsInternal) return out
+  const users = await withD1Retry(
+    () => queries.user.getUsersByIdsInternal(db, uniqueIds),
+    { route: "community/bots/tasks:blockers" },
+  )
+  for (const u of users) {
+    if (u.deletedAt != null) continue
+    out.set(u.id, { id: u.id, name: u.name, avatar: formatAvatar(u) })
+  }
+  return out
+}
+
+function hydrateBlockers(raw: string | null | undefined, blockerById: ReadonlyMap<string, ApiBotTaskBlocker>): ApiBotTaskBlocker[] {
+  const ids = parseMarkBlockedBy(raw)
+  const out: ApiBotTaskBlocker[] = []
+  for (const id of ids) {
+    const meta = blockerById.get(id)
+    if (meta) out.push(meta)
+  }
+  return out
+}
+
 function applyActiveMark(
   byBot: Map<string, ApiBotTaskParticipant>,
   bot: BotMeta,
-  m: { blocked: number; note: string | null; createdAt: string; updatedAt: string | null },
+  m: { blocked: number; blockedBy?: string | null; note: string | null; createdAt: string; updatedAt: string | null },
+  blockerById: ReadonlyMap<string, ApiBotTaskBlocker>,
   noteMax?: number,
 ) {
+  const isBlocked = m.blocked !== 0
+  const blockedBy = isBlocked ? hydrateBlockers(m.blockedBy, blockerById) : []
   byBot.set(bot.id, {
     botId: bot.id,
     botName: bot.name,
     botAvatar: bot.avatar,
-    status: m.blocked !== 0 ? "blocked" : "running",
+    status: isBlocked ? "blocked" : "running",
     latestNote: noteMax ? clip(m.note, noteMax) : (m.note ?? null),
+    ...(blockedBy.length > 0 ? { blockedBy } : {}),
     updatedAt: m.updatedAt ?? m.createdAt,
     createdAt: m.createdAt,
   })
@@ -357,7 +397,19 @@ function buildSummary(meta: TaskTargetMeta, byBot: Map<string, ApiBotTaskPartici
     ? [...pool].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!.latestNote
     : null
   const updatedAt = participants.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), meta.createdAt)
-  return { id: meta.messageId, ...meta, status, latestNote, updatedAt, participants }
+  const blockedBy: ApiBotTaskBlocker[] = []
+  if (status === "blocked") {
+    const seen = new Set<string>()
+    for (const p of participants) {
+      if (p.status !== "blocked" || !p.blockedBy?.length) continue
+      for (const b of p.blockedBy) {
+        if (seen.has(b.id)) continue
+        seen.add(b.id)
+        blockedBy.push(b)
+      }
+    }
+  }
+  return { id: meta.messageId, ...meta, status, latestNote, ...(blockedBy.length > 0 ? { blockedBy } : {}), updatedAt, participants }
 }
 
 type TaskBucketTargetRow = {
@@ -422,12 +474,13 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       return b
     }
 
+    const activeIds = new Set<string>()
     for (const m of activeMarks) {
-      const bot = botById.get(m.botId)
-      if (bot) applyActiveMark(ensureBucket(m).byBot, bot, m, 280)
+      if (botById.has(m.botId)) {
+        ensureBucket(m)
+        activeIds.add(m.messageId)
+      }
     }
-
-    const activeIds = new Set(buckets.keys())
     for (const d of recentDoneEvents) {
       if (activeIds.has(d.messageId)) continue
       const bot = botById.get(d.botId)
@@ -449,14 +502,54 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       peerScopes.set(key, entry)
     }
 
-    const visiblePeersByScope = await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerScopes)
+    const ownBlockerIds = new Set<string>()
+    for (const m of activeMarks) {
+      if (m.blocked !== 0 && botById.has(m.botId)) {
+        for (const id of parseMarkBlockedBy(m.blockedBy)) {
+          ownBlockerIds.add(id)
+        }
+      }
+    }
+
+    const hasBlockedPeerMarks = activePeerMarks.some(
+      (m) => m.blocked !== 0 && !botById.has(m.botId) && buckets.has(m.messageId),
+    )
+
+    let visiblePeersByScope: Map<string, Map<string, BotMeta>>
+    let blockerById: Map<string, ApiBotTaskBlocker>
+    if (!hasBlockedPeerMarks) {
+      ;[visiblePeersByScope, blockerById] = await Promise.all([
+        resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerScopes),
+        resolveBlockerMap(db, ownBlockerIds),
+      ])
+    } else {
+      visiblePeersByScope = await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerScopes)
+      const blockerIdsToHydrate = new Set(ownBlockerIds)
+      for (const m of activePeerMarks) {
+        if (m.blocked === 0) continue
+        const b = buckets.get(m.messageId)
+        if (!b) continue
+        const isVisiblePeer =
+          botById.has(m.botId)
+          || visiblePeersByScope.get(peerScopeKey(b.meta.serverId, b.meta.channelType))?.has(m.botId)
+        if (!isVisiblePeer) continue
+        for (const id of parseMarkBlockedBy(m.blockedBy)) {
+          blockerIdsToHydrate.add(id)
+        }
+      }
+      blockerById = await resolveBlockerMap(db, blockerIdsToHydrate)
+    }
     const resolveBot = (meta: TaskTargetMeta, botId: string) =>
       botById.get(botId) ?? visiblePeersByScope.get(peerScopeKey(meta.serverId, meta.channelType))?.get(botId)
 
+    for (const m of activeMarks) {
+      const bot = botById.get(m.botId)
+      if (bot) applyActiveMark(ensureBucket(m).byBot, bot, m, blockerById, 280)
+    }
     for (const m of activePeerMarks) {
       const b = buckets.get(m.messageId)
       const bot = b ? resolveBot(b.meta, m.botId) : undefined
-      if (b && bot && !b.byBot.has(bot.id)) applyActiveMark(b.byBot, bot, m, 280)
+      if (b && bot && !b.byBot.has(bot.id)) applyActiveMark(b.byBot, bot, m, blockerById, 280)
     }
     for (const d of activeDoneParticipants) {
       const b = buckets.get(d.messageId)
@@ -581,6 +674,28 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     let currentEvents = detailData.events
     let hasMoreEvents = Boolean(detailData.hasMoreEvents)
 
+    const collectDetailBlockerIds = (
+      eventsList: ReadonlyArray<{ kind: string; rawBlockedBy?: string | null }>,
+      marksList: ReadonlyArray<{ botId: string; blocked: number; blockedBy?: string | null }>,
+    ) => {
+      const ids = new Set<string>()
+      for (const m of marksList) {
+        if (m.blocked !== 0) {
+          for (const id of parseMarkBlockedBy(m.blockedBy)) {
+            ids.add(id)
+          }
+        }
+      }
+      for (const ev of eventsList) {
+        if (ev.kind === "blocked") {
+          for (const id of parseMarkBlockedBy(ev.rawBlockedBy)) {
+            ids.add(id)
+          }
+        }
+      }
+      return ids
+    }
+
     const slicePage = () => {
       const visibleEvents = currentEvents.flatMap((ev) => {
         const bot = resolveBot(ev.botId)
@@ -592,6 +707,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
           botAvatar: bot.avatar,
           kind: ev.kind,
           note: ev.note,
+          rawBlockedBy: ev.blockedBy ?? null,
           createdAt: ev.createdAt,
         }]
       })
@@ -647,15 +763,25 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     }
 
     const peerEventsExist = eventBotIds.some((id) => !botById.has(id))
+    const hasBlockedPeerActiveMark = detailData.activeMarks.some(
+      (m) => m.blocked !== 0 && !botById.has(m.botId),
+    )
     let sliced: ReturnType<typeof slicePage>
     let attachmentRows: AttachmentRows
     let hydratedReplyTargets: HydratedReplyRows
+    let blockerById: Map<string, ApiBotTaskBlocker>
 
-    if (!peerEventsExist) {
+    if (!peerEventsExist && !hasBlockedPeerActiveMark) {
       sliced = slicePage()
-      const [, [attRows, replyRows]] = await Promise.all([resolvePeersOnce(), hydrateFor(sliced.pageRawReplies)])
+      const ownedActiveMarks = detailData.activeMarks.filter((m) => botById.has(m.botId))
+      const [, [attRows, replyRows], resolvedBlockers] = await Promise.all([
+        resolvePeersOnce(),
+        hydrateFor(sliced.pageRawReplies),
+        resolveBlockerMap(db, collectDetailBlockerIds(sliced.pageEvents, ownedActiveMarks)),
+      ])
       attachmentRows = attRows
       hydratedReplyTargets = replyRows
+      blockerById = resolvedBlockers
     } else {
       await resolvePeersOnce()
       // Single SQL re-fetch excluding every hidden bot BEFORE LIMIT+1 so hidden bots never leak via +1 sentinels
@@ -673,13 +799,20 @@ export const botsTasksRoutes = new Hono<AppEnv>()
         hasMoreEvents = nextPage.hasMoreEvents
       }
       sliced = slicePage()
-      ;[attachmentRows, hydratedReplyTargets] = await hydrateFor(sliced.pageRawReplies)
+      const visibleActiveMarks = detailData.activeMarks.filter((m) => Boolean(resolveBot(m.botId)))
+      const [[attRows, replyRows], resolvedBlockers] = await Promise.all([
+        hydrateFor(sliced.pageRawReplies),
+        resolveBlockerMap(db, collectDetailBlockerIds(sliced.pageEvents, visibleActiveMarks)),
+      ])
+      attachmentRows = attRows
+      hydratedReplyTargets = replyRows
+      blockerById = resolvedBlockers
     }
 
     const byBot = new Map<string, ApiBotTaskParticipant>()
     for (const m of detailData.activeMarks) {
       const bot = resolveBot(m.botId)
-      if (bot) applyActiveMark(byBot, bot, m)
+      if (bot) applyActiveMark(byBot, bot, m, blockerById)
     }
     for (const ev of doneEvents) {
       const bot = resolveBot(ev.botId)
@@ -704,6 +837,11 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       },
       byBot,
     )
+
+    const pageEvents = sliced.pageEvents.map(({ rawBlockedBy, ...ev }) => {
+      const blockedBy = ev.kind === "blocked" ? hydrateBlockers(rawBlockedBy, blockerById) : []
+      return blockedBy.length > 0 ? { ...ev, blockedBy } : ev
+    })
 
     const attachmentsByMessage = groupAttachments(attachmentRows)
     for (const target of hydratedReplyTargets) {
@@ -742,10 +880,11 @@ export const botsTasksRoutes = new Hono<AppEnv>()
         replyPreviewById,
       ),
       replies,
-      events: sliced.pageEvents,
+      events: pageEvents,
       canReply: Boolean(access.value.canSend !== false && replyChannelId !== null && !replyTargetArchived),
       replyChannelId,
       threadChannelId,
+      threadArchived: Boolean(detailData.threadArchived),
       hasMoreOlder: sliced.hasMoreOlder,
       nextBeforeCursor: sliced.nextBeforeCursor,
     }, 200)

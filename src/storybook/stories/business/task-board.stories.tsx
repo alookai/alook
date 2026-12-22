@@ -88,15 +88,19 @@ const CHANNEL_MESSAGES: Msg[] = [
   },
 ]
 
+const BLOCKER_GUS = { id: "tb-maya", name: "Gus", avatar: "avatar:beam:Maya" }
+const BLOCKER_JORDAN = { id: "tb-jordan", name: "Jordan", avatar: "avatar:beam:Jordan" }
+
 const ALL_BOTS_TASKS: BotTask[] = [
   {
     id: "msg-header-audit", messageId: "msg-header-audit", channelId: "demo-design-review", channelName: "gus-uiux",
     serverId: "demo-studio", serverName: "Alook", messageSeq: 41,
     title: "@Alli#6011 @Cecilia#7971 Fix **`Tasks` card** mobile swipe clipping and `TaskDetail` optimistic send",
-    status: "blocked", latestNote: "Applied @gus#1813 feedback: matte amber surface for `Blocked` — should we also drop the `Running` sub-header?",
+    status: "blocked", latestNote: "Need sign-off on `blockedBy` placement across Tasks card, Detail header, and in-chat pill",
+    blockedBy: [BLOCKER_GUS],
     createdAt: ago(26), updatedAt: ago(3),
     participants: [
-      { botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", status: "blocked", latestNote: "Applied @gus#1813 feedback: matte amber surface for `Blocked` — should we also drop the `Running` sub-header?", createdAt: ago(26), updatedAt: ago(3) },
+      { botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", status: "blocked", latestNote: "Need sign-off on `blockedBy` placement across Tasks card, Detail header, and in-chat pill", blockedBy: [BLOCKER_GUS], createdAt: ago(26), updatedAt: ago(3) },
       { botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", status: "done", latestNote: "Verified 390px `scrollWidth === 390` (0px overflow)", createdAt: ago(22), updatedAt: ago(9) },
     ],
   },
@@ -104,9 +108,10 @@ const ALL_BOTS_TASKS: BotTask[] = [
     id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "gus-board",
     serverId: "demo-memodb", serverName: "MemoDB", messageSeq: 40,
     title: "@gus#1813 @Claudette#5211 Sync **`v0.1.112`** desktop release notes and [Playwright report](https://alook.ai/ci)",
-    status: "running", latestNote: "Boot chunk `+0 KB`; running Chromium & WebKit mobile regression suites",
-    createdAt: ago(34), updatedAt: ago(2),
-    participants: [{ botId: "tb-alex", botName: "Claudette", botAvatar: "avatar:beam:Alex", status: "running", latestNote: "Boot chunk `+0 KB`; running Chromium & WebKit mobile regression suites", createdAt: ago(34), updatedAt: ago(2) }],
+    status: "blocked", latestNote: "Waiting for final macOS signing check and release-note approval before tagging",
+    blockedBy: [BLOCKER_GUS, BLOCKER_JORDAN],
+    createdAt: ago(34), updatedAt: ago(6),
+    participants: [{ botId: "tb-alex", botName: "Claudette", botAvatar: "avatar:beam:Alex", status: "blocked", latestNote: "Waiting for final macOS signing check and release-note approval before tagging", blockedBy: [BLOCKER_GUS, BLOCKER_JORDAN], createdAt: ago(34), updatedAt: ago(6) }],
   },
   {
     id: "msg-standup", messageId: "msg-standup", channelId: "demo-design-review", channelName: "ops-alerts",
@@ -129,7 +134,7 @@ const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
   "msg-header-audit": [
     { id: "e-alli-1", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "marked", note: "Started redesigning `BotTasksOverview` card and `TaskDetailView` header to match `DESIGN.md` 8/16px spacing.", createdAt: ago(25) },
     { id: "e-sam-2", botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
-    { id: "e-alli-3", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "blocked", note: "Applied @gus#1813 feedback: matte amber surface for `Blocked` — should we also drop the `Running` sub-header?", createdAt: ago(3) },
+    { id: "e-alli-3", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "blocked", note: "Need sign-off on `blockedBy` placement across Tasks card, Detail header, and in-chat pill", blockedBy: [BLOCKER_GUS], createdAt: ago(3) },
   ],
 }
 

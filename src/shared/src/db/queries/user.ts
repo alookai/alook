@@ -2,6 +2,7 @@ import { eq, inArray, sql, and, ne, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { account, user } from "../schema";
 import type { Database } from "..";
+import { runBatch } from "../batch";
 import { escapeLikePattern } from "../../lib/sql-like";
 import { computeDiscriminator } from "../../lib/discriminator";
 import { isUniqueConstraintError } from "../../lib/db-errors";
@@ -349,6 +350,50 @@ export async function getUserByNameAndDiscriminator(
     )
     .limit(1);
   return (rows[0] as PublicUser | undefined) ?? null;
+}
+
+export interface HandleLookupUser {
+  id: string;
+  name: string;
+  discriminator: string;
+  ownerUserId: string | null;
+}
+
+/**
+ * Resolve up to 10 (name, discriminator) handles in a single D1 batch using
+ * exact case-insensitive equality on `idx_user_name_discriminator`
+ * (`user(name COLLATE NOCASE, discriminator) WHERE deletedAt IS NULL`).
+ */
+export async function getUsersByHandlesInternal(
+  db: Database,
+  handles: ReadonlyArray<{ name: string; discriminator: string }>,
+): Promise<Array<HandleLookupUser | null>> {
+  if (handles.length === 0) return [];
+  const queries = handles.map((h) =>
+    db
+      .select({
+        id: user.id,
+        name: user.name,
+        discriminator: user.discriminator,
+        ownerUserId: user.ownerUserId,
+      })
+      .from(user)
+      .where(
+        and(
+          sql`${user.name} = ${h.name} COLLATE NOCASE`,
+          eq(user.discriminator, h.discriminator),
+          isNull(user.deletedAt),
+        ),
+      )
+      .limit(1),
+  );
+  const [first, ...rest] = queries;
+  if (first === undefined) return [];
+  const results = await runBatch(db, [first, ...rest]);
+  return results.map((rows) => {
+    const row = (rows as HandleLookupUser[])[0];
+    return row ?? null;
+  });
 }
 
 /**

@@ -34,6 +34,7 @@ const m = vi.hoisted(() => ({
   getAccountAttentionProjectionWithChannels: vi.fn(),
   listAccessVisibleAnchorScopeForUser: vi.fn(),
   listMarksForUser: vi.fn(),
+  listOtherBotMarks: vi.fn(),
   getInboxSnapshotForAgent: vi.fn(),
   toInboxRows: vi.fn(),
   listUnreadMessagesForAgent: vi.fn(),
@@ -164,7 +165,16 @@ vi.mock("@alook/shared/db", () =>
     communityMessageMark: {
       listMarksForUser: m.listMarksForUser,
       countMarksForUser: m.countMarksForUser,
-      listOtherBotMarks: vi.fn(async () => new Map()),
+      listOtherBotMarks: m.listOtherBotMarks,
+      parseBlockedByIds: (raw: string | null | undefined): string[] => {
+        if (!raw) return []
+        try {
+          const parsed: unknown = JSON.parse(raw)
+          return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0) : []
+        } catch {
+          return []
+        }
+      },
     },
     communityNotificationEligibility: {
       loadUserNotificationSettingLookup: m.loadUserNotificationSettingLookup,
@@ -231,6 +241,7 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     m.getUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
     m.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
     m.listByMessageIds.mockResolvedValue([])
+    m.listOtherBotMarks.mockResolvedValue(new Map())
   })
 
   it("serves GET /me/dms, GET /me/dms/following-bots, PUT/DELETE /me/dms/:id/pin, POST /me/group-dms, and PUT/DELETE /me/threads/:id/pin", async () => {
@@ -526,5 +537,88 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     expect(oversize.ackApplied).toEqual([])
     expect(oversize.ackFailed).toEqual([])
     expect(m.bumpReadCursor).not.toHaveBeenCalled()
+  })
+
+  it("hydrates own blockedBy handles and forwards otherBotMarks blocked/blockedBy on bot GET /me/marks", async () => {
+    const env = makeEnv()
+    m.listAccessVisibleAnchorScopeForUser.mockResolvedValue({ anchorChannelIds: ["ch_1"], topLevelServerChannels: [], dmAndGroupChannels: [] })
+    m.listByMessageIds.mockResolvedValue([])
+    m.listOtherBotMarks.mockResolvedValueOnce(
+      new Map([
+        ["msg_b1", [{ handle: "@Peer#0002", note: "Waiting on Gus", blocked: true, blockedBy: ["@gus#1813"], updatedAt: "2026-12-15T00:02:00.000Z" }]],
+      ]),
+    )
+    m.listMarksForUser.mockResolvedValueOnce([
+      {
+        message: { id: "msg_b1", channelId: "ch_1", seq: 1, authorId: "u_alice", content: "Ship it?", createdAt: "2026-12-15T00:00:00.000Z" },
+        mark: {
+          note: "Need sign-off",
+          following: 0,
+          blocked: 1,
+          blockedBy: '["u_gus","u_deleted"]',
+          updatedAt: "2026-12-15T00:01:00.000Z",
+          createdAt: "2026-12-15T00:00:00.000Z",
+        },
+      },
+      {
+        message: { id: "msg_b2", channelId: "ch_1", seq: 2, authorId: "u_alice", content: "Active task", createdAt: "2026-12-15T00:02:00.000Z" },
+        mark: {
+          note: "Working",
+          following: 1,
+          blocked: 0,
+          blockedBy: null,
+          updatedAt: "2026-12-15T00:02:00.000Z",
+          createdAt: "2026-12-15T00:02:00.000Z",
+        },
+      },
+    ])
+    m.toAgentMessages.mockResolvedValueOnce([
+      { msg_ref: "/s#0001/gen#1", sender: "@alice#0001", content: { text: "Ship it?" }, time: "2026-12-15T00:00:00.000Z" },
+      { msg_ref: "/s#0001/gen#2", sender: "@alice#0001", content: { text: "Active task" }, time: "2026-12-15T00:02:00.000Z" },
+    ])
+    m.getUsersByIdsInternal.mockResolvedValueOnce([
+      { id: "u_gus", name: "gus", discriminator: "1813", deletedAt: null },
+      { id: "u_deleted", name: "gone", discriminator: "9999", deletedAt: "2026-12-14T00:00:00.000Z" },
+    ])
+
+    const res = await botReq("GET", "/api/community/users/me/marks", undefined, undefined, env)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { marked: Array<Record<string, unknown>> }
+    expect(body.marked).toEqual([
+      expect.objectContaining({
+        msg_ref: "/s#0001/gen#1",
+        blocked: true,
+        blockedBy: ["@gus#1813"],
+        otherBotMarks: [{ handle: "@Peer#0002", note: "Waiting on Gus", blocked: true, blockedBy: ["@gus#1813"], updatedAt: "2026-12-15T00:02:00.000Z" }],
+      }),
+      expect.objectContaining({
+        msg_ref: "/s#0001/gen#2",
+        blocked: false,
+      }),
+    ])
+    expect("blockedBy" in body.marked[1]!).toBe(false)
+
+    // Unblocked-only marks skip getUsersByIdsInternal completely (0 extra queries)
+    m.getUsersByIdsInternal.mockClear()
+    m.listOtherBotMarks.mockResolvedValueOnce(new Map())
+    m.listMarksForUser.mockResolvedValueOnce([
+      {
+        message: { id: "msg_b2", channelId: "ch_1", seq: 2, authorId: "u_alice", content: "Active task", createdAt: "2026-12-15T00:02:00.000Z" },
+        mark: {
+          note: "Working",
+          following: 1,
+          blocked: 0,
+          blockedBy: null,
+          updatedAt: "2026-12-15T00:02:00.000Z",
+          createdAt: "2026-12-15T00:02:00.000Z",
+        },
+      },
+    ])
+    m.toAgentMessages.mockResolvedValueOnce([
+      { msg_ref: "/s#0001/gen#2", sender: "@alice#0001", content: { text: "Active task" }, time: "2026-12-15T00:02:00.000Z" },
+    ])
+    const resUnblocked = await botReq("GET", "/api/community/users/me/marks", undefined, undefined, env)
+    expect(resUnblocked.status).toBe(200)
+    expect(m.getUsersByIdsInternal).not.toHaveBeenCalled()
   })
 })

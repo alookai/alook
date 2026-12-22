@@ -29,7 +29,7 @@ import {
 } from "@/lib/community/models/bot-task"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph } from "./task-status-indicator"
+import { BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
 const MAX_VISIBLE_ROWS = 5
 
@@ -138,6 +138,16 @@ function FlatTaskRow({
       >
         {cleanNote ? <InlineMarkdown text={cleanNote} /> : "Working…"}
       </p>
+
+      {isBlocked && (
+        <TaskWaitingOn
+          blockers={task.blockedBy}
+          dataSlot="overview-task-waiting-on"
+          avatarSize={14}
+          className="mt-2 flex w-full text-xs text-muted-foreground"
+          nameClassName="text-foreground/85"
+        />
+      )}
     </button>
   )
 }

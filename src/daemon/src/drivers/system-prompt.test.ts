@@ -97,6 +97,7 @@ describe("buildCliSystemPrompt", () => {
     const mainBytes = Buffer.byteLength(mainRendered, "utf8");
     expect(mainBytes).toBeGreaterThan(0);
     expect(mainBytes).toBeLessThanOrEqual(14_280);
+    expect(mainRendered).toContain('"blockedBy": ["@handle#NNNN"]');
 
     const remoteCloneRendered = buildCliSystemPrompt(realistic, {
       clone: {

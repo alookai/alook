@@ -8075,9 +8075,11 @@
       "source": "src/web/src/components/community/tasks/task-status-indicator.tsx",
       "application": "Web",
       "candidates": [
+        "BlockerAvatarStack",
         "BotAvatarStack",
         "TaskStatusBadge",
-        "TaskStatusGlyph"
+        "TaskStatusGlyph",
+        "TaskWaitingOn"
       ],
       "kind": "composition",
       "examples": [

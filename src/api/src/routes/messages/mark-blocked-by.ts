@@ -1,0 +1,223 @@
+import {
+  formatHandle,
+  MAX_MARK_BLOCKED_BY,
+  parseNameAndTag,
+  type BotTaskEventKind,
+} from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
+
+export type ParsedBlockedByHandle = {
+  raw: string
+  name: string
+  discriminator: string
+}
+
+const MAX_BLOCKED_BY_RAW_ENTRIES = 50
+
+export const BLOCKED_BY_HINT =
+  'Use {"type":"mark","value":true,"blocked":true,"blockedBy":["@handle#NNNN"],"note":"..."} with 1-10 valid active @handle#NNNN handles.'
+
+export function parseBlockedByHandles(
+  raw: unknown,
+): { ok: true; handles: ParsedBlockedByHandle[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { ok: false, error: "blockedBy must be a non-empty array of @handle#NNNN strings" }
+  }
+  if (raw.length > MAX_BLOCKED_BY_RAW_ENTRIES) {
+    return { ok: false, error: `blockedBy supports at most ${MAX_MARK_BLOCKED_BY} handles` }
+  }
+  const seen = new Set<string>()
+  const handles: ParsedBlockedByHandle[] = []
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      return { ok: false, error: "blockedBy entries must be @handle#NNNN strings" }
+    }
+    const trimmed = item.trim()
+    const normalized = trimmed.startsWith("@") ? trimmed.slice(1).trim() : trimmed
+    const parsed = parseNameAndTag(normalized)
+    if (!parsed) {
+      return { ok: false, error: `invalid blockedBy handle '${trimmed}'` }
+    }
+    const dedupeKey = `${parsed.name.toLowerCase()}#${parsed.discriminator}`
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    handles.push({ raw: trimmed, name: parsed.name, discriminator: parsed.discriminator })
+    if (handles.length > MAX_MARK_BLOCKED_BY) {
+      return { ok: false, error: `blockedBy supports at most ${MAX_MARK_BLOCKED_BY} handles` }
+    }
+  }
+  return { ok: true, handles }
+}
+
+export async function lookupBlockedByHandleUsers(
+  db: Database,
+  handles: readonly ParsedBlockedByHandle[],
+): Promise<Array<{ raw: string; user: queries.user.HandleLookupUser | null }>> {
+  const rows = await withD1Retry(
+    () => queries.user.getUsersByHandlesInternal(db, handles),
+    { route: "community/messages/properties:lookup-blocked-by" },
+  )
+  return handles.map((h, i) => ({ raw: h.raw, user: rows[i] ?? null }))
+}
+
+export async function authorizeBlockedByCandidates(
+  db: Database,
+  input: {
+    botId: string
+    ownerUserId: string | null
+    channelId: string
+    serverId: string | null
+    resolvedRows: ReadonlyArray<{ raw: string; user: queries.user.HandleLookupUser | null }>
+  },
+): Promise<{ ok: true; ids: string[]; handles: string[] } | { ok: false; error: string }> {
+  const selfMatch = input.resolvedRows.find((r) => r.user?.id === input.botId)
+  if (selfMatch) {
+    return { ok: false, error: "blockedBy cannot include your own handle" }
+  }
+
+  const triviallyAllowed = new Set<string>()
+  const needsScopeCheck: string[] = []
+  for (const r of input.resolvedRows) {
+    if (!r.user) continue
+    const isOwnerOrSibling =
+      input.ownerUserId !== null
+      && (r.user.id === input.ownerUserId || r.user.ownerUserId === input.ownerUserId)
+    if (isOwnerOrSibling) {
+      triviallyAllowed.add(r.user.id)
+    } else {
+      needsScopeCheck.push(r.user.id)
+    }
+  }
+
+  const authorized = new Set<string>(triviallyAllowed)
+  if (needsScopeCheck.length > 0) {
+    const uniqueNeedCheck = [...new Set(needsScopeCheck)]
+    const [visibleInChannel, friendshipRelations, serverMembers] = await withD1Retry(
+      () => Promise.all([
+        queries.communityChannel.filterChannelVisibleUserIds(db, input.channelId, uniqueNeedCheck),
+        queries.communityFriendship?.checkFriendshipRelationsBatch
+          ? queries.communityFriendship.checkFriendshipRelationsBatch(db, input.botId, uniqueNeedCheck)
+          : Promise.resolve({ acceptedTargetIds: new Set<string>() }),
+        input.serverId && queries.communityMember?.getMembersByUserIds
+          ? queries.communityMember.getMembersByUserIds(db, input.serverId, uniqueNeedCheck)
+          : Promise.resolve([]),
+      ]),
+      { route: "community/messages/properties:authorize-blocked-by" },
+    )
+    for (const id of visibleInChannel) authorized.add(id)
+    for (const id of friendshipRelations.acceptedTargetIds) authorized.add(id)
+    for (const member of serverMembers) authorized.add(member.userId)
+  }
+
+  // Missing, deleted, and out-of-scope stranger handles MUST collapse into the exact same error
+  // (zero stranger enumeration and zero Hide-My-Bots side-channel).
+  const unavailable = input.resolvedRows
+    .filter((r) => !r.user || !authorized.has(r.user.id))
+    .map((r) => r.raw)
+  if (unavailable.length > 0) {
+    return {
+      ok: false,
+      error: `unknown or unavailable blockedBy handle(s): ${unavailable.join(", ")}`,
+    }
+  }
+
+  const seenUserIds = new Set<string>()
+  const ids: string[] = []
+  const handles: string[] = []
+  for (const r of input.resolvedRows) {
+    const u = r.user!
+    if (seenUserIds.has(u.id)) continue
+    seenUserIds.add(u.id)
+    ids.push(u.id)
+    handles.push(`@${formatHandle(u.name, u.discriminator)}`)
+  }
+  return { ok: true, ids, handles }
+}
+
+export function parseStoredBlockedBy(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+  }
+  if (typeof raw === "string") {
+    return queries.communityMessageMark?.parseBlockedByIds
+      ? queries.communityMessageMark.parseBlockedByIds(raw)
+      : []
+  }
+  return []
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
+export async function resolveUserIdsToHandles(db: Database, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0 || !queries.user?.getUsersByIdsInternal) return []
+  const users = await withD1Retry(
+    () => queries.user.getUsersByIdsInternal(db, [...new Set(ids)]),
+    { route: "community/messages/properties:blocked-by-handles" },
+  )
+  const byId = new Map(
+    users
+      .filter((u) => u.deletedAt == null && typeof u.discriminator === "string" && u.discriminator.length > 0)
+      .map((u) => [u.id, `@${formatHandle(u.name, u.discriminator)}`]),
+  )
+  return ids.map((id) => byId.get(id)).filter((h): h is string => Boolean(h))
+}
+
+export function normalizeMarkNote(note: string | null | undefined): string | null {
+  if (typeof note !== "string") return null
+  const trimmed = note.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+type BotTaskMutationDerived = {
+  kind: BotTaskEventKind | null
+  broadcast: boolean
+  state: "running" | "blocked"
+  note: string | null
+  blockedBy: readonly string[] | null
+}
+
+export function deriveBotTaskMutation(
+  prevMark: {
+    blocked?: boolean
+    blockedBy?: readonly string[]
+    note?: string | null
+  } | null,
+  hasBlocked: boolean,
+  blockedArg: boolean,
+  hasNote: boolean,
+  normalizedNoteArg: string | null | undefined,
+  nextBlockedByArg?: readonly string[] | null,
+): BotTaskMutationDerived {
+  const prevBlocked = Boolean(prevMark?.blocked)
+  const nextBlocked = hasBlocked ? blockedArg : prevBlocked
+  const prevNote = normalizeMarkNote(prevMark?.note)
+  const nextNote = hasNote ? normalizeMarkNote(normalizedNoteArg) : prevNote
+  const noteChanged = hasNote && nextNote !== prevNote
+  const prevBlockedBy = prevMark?.blockedBy ?? []
+  const nextBlockedBy = !nextBlocked
+    ? []
+    : nextBlockedByArg !== undefined
+      ? (nextBlockedByArg ?? [])
+      : prevBlockedBy
+  const blockedByChanged = nextBlocked && prevBlocked && !sameStringList(prevBlockedBy, nextBlockedBy)
+  const kind: BotTaskEventKind | null = !prevMark
+    ? (nextBlocked ? "blocked" : "marked")
+    : !prevBlocked && nextBlocked
+      ? "blocked"
+      : prevBlocked && !nextBlocked
+        ? "resumed"
+        : blockedByChanged
+          ? "blocked"
+          : noteChanged && nextNote !== null
+            ? "progress"
+            : null
+  return {
+    kind,
+    broadcast: kind !== null || noteChanged,
+    state: nextBlocked ? "blocked" : "running",
+    note: nextNote,
+    blockedBy: kind === "blocked" ? nextBlockedBy : null,
+  }
+}

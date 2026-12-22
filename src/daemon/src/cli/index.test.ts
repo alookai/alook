@@ -417,6 +417,7 @@ describe("message send without follow flags & mark-based follow hints", () => {
     expect(env.error).toContain(removedFlag);
     expect(env.hint).toContain("message property set");
     expect(env.hint).toContain('"blocked":true');
+    expect(env.hint).toContain('"blockedBy"');
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -427,10 +428,12 @@ describe("message send without follow flags & mark-based follow hints", () => {
     expect(sendHelp).not.toContain("--remind-after");
 
     const { out: propHelp } = await runHelp(["message", "property", "set", "-h"]);
-    expect(propHelp).not.toContain('"follow":true|false');
-    expect(propHelp).toContain('"blocked":true|false');
-    expect(propHelp).toContain("pause reminders");
-    expect(propHelp).toContain("resume reminders");
+    const normalizedPropHelp = propHelp.replace(/\s+/g, " ");
+    expect(normalizedPropHelp).not.toContain('"follow":true|false');
+    expect(normalizedPropHelp).toContain('"blocked":true|false');
+    expect(normalizedPropHelp).toContain('"blockedBy":["@handle#NNNN"]');
+    expect(normalizedPropHelp).toContain("pause reminders");
+    expect(normalizedPropHelp).toContain("resume reminders");
   });
 
   it.each([
@@ -1363,18 +1366,18 @@ describe("channel history", () => {
 });
 
 describe("message property", () => {
-  it("preserves other bots' mark notes in set and property list", async () => {
-    const otherBotMarks = [{ handle: "@Peer#0002", note: "QA", updatedAt: "2026-11-11T12:00:00.000Z" }];
+  it("preserves other bots' mark notes, blocked state, and blockedBy handles in set and property list", async () => {
+    const otherBotMarks = [{ handle: "@Peer#0002", note: "QA", blocked: true, blockedBy: ["@gus#1813"], updatedAt: "2026-11-11T12:00:00.000Z" }];
     const setEnv = await runCli(
-      ["message", "property", "set", "--target", "/demo#0042/general#42", "--json", '{"type":"mark","value":true}'],
+      ["message", "property", "set", "--target", "/demo#0042/general#42", "--json", '{"type":"mark","value":true,"blocked":true,"blockedBy":["@gus#1813"]}'],
       {
-        messagePropertySet: async () => ({ type: "mark", value: true, changed: false, otherBotMarks }),
-        messagePropertyList: async () => ({ capabilities: ["mark"], properties: [{ type: "mark", value: false, note: null, otherBotMarks }] }),
+        messagePropertySet: async () => ({ type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"], changed: true, otherBotMarks }),
+        messagePropertyList: async () => ({ capabilities: ["mark"], properties: [{ type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"], note: null, otherBotMarks }] }),
       },
     );
-    expect(setEnv).toMatchObject({ success: { changed: false, otherBotMarks } });
+    expect(setEnv).toMatchObject({ success: { changed: true, blocked: true, blockedBy: ["@gus#1813"], otherBotMarks } });
     expect(await runCli(["message", "property", "list", "--target", "/demo#0042/general#42"]))
-      .toMatchObject({ success: { properties: [{ type: "mark", value: false, otherBotMarks }] } });
+      .toMatchObject({ success: { properties: [{ type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"], otherBotMarks }] } });
   });
 
   it("set parses the full message ref and forwards parsed JSON without business filtering", async () => {

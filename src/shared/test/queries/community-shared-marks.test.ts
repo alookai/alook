@@ -37,18 +37,29 @@ describe("shared bot progress with real SQLite permissions", () => {
     queryParams = []
   })
   afterEach(() => { sqlite?.close(); vi.useRealTimers() })
-  const entry = { handle: "@b#0001", note: "QA", updatedAt: createdAt }
+  const entry = { handle: "@b#0001", note: "QA", blocked: false, updatedAt: createdAt }
   async function mark(userId: string, messageId: string, note: string | null = "QA") {
     return markMessage(db, { userId, messageId, channelId: messageId, note })
   }
   it("shares existing notes, excludes self/humans/deleted bots, and needs no own mark", async () => {
     for (const id of ["a", "b", "human", "gone"]) await mark(id, "public")
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([entry])
-    expect(Object.keys((await listOtherBotMarks(db, "a", ["public"])).get("public")![0]).sort()).toEqual(["handle", "note", "updatedAt"])
+    expect(Object.keys((await listOtherBotMarks(db, "a", ["public"])).get("public")![0]).sort()).toEqual(["blocked", "handle", "note", "updatedAt"])
     await unmarkMessage(db, { userId: "a", messageId: "public" })
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([entry])
     await mark("b", "public", null)
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([{ ...entry, note: null }])
+
+    // #9114: blocked otherBotMarks expose blocked:true and resolved active blockedBy @handles (filtering deleted users)
+    await markMessage(db, { userId: "b", messageId: "public", channelId: "public", note: "Need review", blocked: true, following: false, blockedBy: ["human", "gone", "human2"] })
+    expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([
+      { handle: "@b#0001", note: "Need review", blocked: true, blockedBy: ["@human#0001", "@human2#0001"], updatedAt: createdAt },
+    ])
+    // Clearing blocked clears blockedBy
+    await markMessage(db, { userId: "b", messageId: "public", channelId: "public", blocked: false, following: true, blockedBy: null })
+    expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([
+      { handle: "@b#0001", note: "Need review", blocked: false, updatedAt: createdAt },
+    ])
   })
   it("keeps independent concurrent marks; update and removal never change the other bot", async () => {
     await Promise.all([mark("a", "public", "implementation"), mark("b", "public")])
@@ -95,14 +106,18 @@ describe("shared bot progress with real SQLite permissions", () => {
     }
     seed.insert(communityMessage).values({ id: "gdm_msg", channelId: "gdm", authorId: "human", seq: 1, content: "hi", createdAt }).run()
     seed.insert(communityMessage).values({ id: "gdm_th_msg", channelId: "gdm_thread", authorId: "human", seq: 1, content: "side", createdAt }).run()
-    await markMessage(db, { userId: "b", messageId: "gdm_msg", channelId: "gdm", note: "secret-gdm" })
+    await markMessage(db, { userId: "b", messageId: "gdm_msg", channelId: "gdm", note: "secret-gdm", blocked: true, blockedBy: ["human"] })
     await markMessage(db, { userId: "b", messageId: "gdm_th_msg", channelId: "gdm_thread", note: "secret-thread" })
 
-    // Unrelated non-friend bot `a` and non-friend human `human` MUST NOT see `b`'s marks!
+    // Unrelated non-friend bot `a` and non-friend human `human` MUST NOT see `b`'s marks (nor blocked/blockedBy)!
     expect(await listOtherBotMarks(db, "a", ["gdm_msg", "gdm_th_msg"])).toEqual(new Map())
     expect(await listOtherBotMarks(db, "human", ["gdm_msg", "gdm_th_msg"])).toEqual(new Map())
-    // Bot's own owner (`human2`) and same-owner sibling bot (`b2`) DO see `b`'s marks!
-    expect((await listOtherBotMarks(db, "human2", ["gdm_msg", "gdm_th_msg"])).get("gdm_msg")?.[0]?.note).toBe("secret-gdm")
+    // Bot's own owner (`human2`) and same-owner sibling bot (`b2`) DO see `b`'s marks + blockedBy!
+    expect((await listOtherBotMarks(db, "human2", ["gdm_msg", "gdm_th_msg"])).get("gdm_msg")?.[0]).toMatchObject({
+      note: "secret-gdm",
+      blocked: true,
+      blockedBy: ["@human#0001"],
+    })
     expect((await listOtherBotMarks(db, "b2", ["gdm_msg", "gdm_th_msg"])).get("gdm_th_msg")?.[0]?.note).toBe("secret-thread")
     // After accepted friendship, `a` sees `b`'s marks!
     seed.insert(communityFriendship).values({ requesterId: "a", addresseeId: "b", status: "accepted", createdAt, updatedAt: createdAt }).run()

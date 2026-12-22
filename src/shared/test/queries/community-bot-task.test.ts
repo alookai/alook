@@ -12,7 +12,14 @@ import {
 } from "../../src/db/queries/community/bot-task"
 import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel"
 import { cleanupDroppedPermissionState } from "../../src/db/queries/community/channel-permission-cleanup"
-import { getMessageMark, listOtherBotMarks, markMessage, unmarkMessage } from "../../src/db/queries/community/mark"
+import {
+  getMessageMark,
+  getMessageMarkWithBlockedByHandles,
+  listOtherBotMarks,
+  markMessage,
+  unmarkMessage,
+} from "../../src/db/queries/community/mark"
+import { getUsersByHandlesInternal } from "../../src/db/queries/user"
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete"
 import { createMigratedDb } from "../helpers/migrated-db"
 
@@ -90,15 +97,15 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Investigating" })
     await markMessage(db, { userId: "b_alli", channelId: "th_pub", messageId: "m_thread_msg", note: "Thread task" })
     expect((await getMessageMark(db, "b_alli", "m_pub"))?.blocked).toBe(false)
-    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Blocked on decision", blocked: true, following: false })
-    expect((await getMessageMark(db, "b_alli", "m_pub"))).toMatchObject({ blocked: true, following: false, note: "Blocked on decision" })
-    expect(await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", blocked: true })).toBeNull()
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Blocked on decision", blocked: true, following: false, blockedBy: ["u_owner"] })
+    expect((await getMessageMark(db, "b_alli", "m_pub"))).toMatchObject({ blocked: true, blockedBy: ["u_owner"], following: false, note: "Blocked on decision" })
+    expect(await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", blocked: true, blockedBy: ["u_owner"] })).toBeNull()
 
-    // Other bot sees blocked: true in listOtherBotMarks
+    // Other bot sees blocked: true and resolved blockedBy handle in listOtherBotMarks
     const peerMarks = await listOtherBotMarks(db, "b_sam", ["m_pub"])
-    expect(peerMarks.get("m_pub")).toEqual([expect.objectContaining({ handle: "@Alli#6011", blocked: true, note: "Blocked on decision" })])
+    expect(peerMarks.get("m_pub")).toEqual([expect.objectContaining({ handle: "@Alli#6011", blocked: true, blockedBy: ["@Owner#0001"], note: "Blocked on decision" })])
 
-    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_pub", kind: "blocked", note: "Blocked on decision", createdAt: "2026-12-20T00:10:00.000Z" })
+    await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", channelId: "ch_pub", messageId: "m_pub", kind: "blocked", note: "Blocked on decision", blockedBy: ["u_owner"], createdAt: "2026-12-20T00:10:00.000Z" })
 
     // Second bot finishes m_pub while b_alli remains active
     await markMessage(db, { userId: "b_sam", channelId: "ch_pub", messageId: "m_pub", note: "Checks done" })
@@ -187,6 +194,48 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(eventBotsEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(eventBotsEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
+    // #9114 EQP: listOtherBotMarks batched blocker handle lookup via json_each uses PK autoindex (0 SCAN, 0 TEMP B-TREE)
+    const blockerLookupEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT id, name, discriminator FROM user
+      WHERE id IN (SELECT CAST(value AS TEXT) FROM json_each('["u_owner","b_alli"]'))
+        AND deletedAt IS NULL
+    `).all() as Array<{ detail: string }>
+    expect(blockerLookupEqp.some((r) => r.detail.includes("SEARCH user USING INDEX sqlite_autoindex_user_1"))).toBe(true)
+    expect(blockerLookupEqp.some((r) => /\bSCAN user\b/.test(r.detail))).toBe(false)
+    expect(blockerLookupEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    // P1-1 EQP + behavior: getUsersByHandlesInternal seeks partial unique index idx_user_name_discriminator (0 SCAN, 0 TEMP B-TREE)
+    const handleLookupEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT id, name, discriminator, ownerUserId FROM user
+      WHERE name = 'owner' COLLATE NOCASE AND discriminator = '0001' AND deletedAt IS NULL
+      LIMIT 1
+    `).all() as Array<{ detail: string }>
+    expect(handleLookupEqp.some((r) => r.detail.includes("idx_user_name_discriminator"))).toBe(true)
+    expect(handleLookupEqp.some((r) => /\bSCAN user\b/.test(r.detail))).toBe(false)
+    expect(handleLookupEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    const resolvedHandles = await getUsersByHandlesInternal(db, [
+      { name: "OWNER", discriminator: "0001" },
+      { name: "Alli", discriminator: "6011" },
+      { name: "ghost", discriminator: "9999" },
+    ])
+    expect(resolvedHandles).toEqual([
+      { id: "u_owner", name: "Owner", discriminator: "0001", ownerUserId: null },
+      { id: "b_alli", name: "Alli", discriminator: "6011", ownerUserId: "u_owner" },
+      null,
+    ])
+
+    // P1-2: getMessageMarkWithBlockedByHandles hydrates active blockedBy handles in 1 single query (skipping deleted users)
+    const markWithHandles = await getMessageMarkWithBlockedByHandles(db, "b_alli", "m_pub")
+    expect(markWithHandles).toMatchObject({
+      blocked: true,
+      blockedBy: ["u_owner"],
+      blockedByHandles: ["@Owner#0001"],
+    })
+    expect(await getMessageMarkWithBlockedByHandles(db, "b_alli", "m_nonexistent")).toBeNull()
+
     // P1-1: Reply cycle m_pub -> m_cyc_b -> m_cyc_c -> m_pub terminates cleanly via INSTR path guard without exhausting 500-row cap
     sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
       .run("m_cyc_b", "b_alli", "Cycle B", "m_pub", "2026-12-20T01:04:51.000Z", "ch_pub", 9)
@@ -227,9 +276,9 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     // Detail with multi-turn reply chain + deleted intermediate bridge + side thread (m_pub) and without thread (m_done)
     const detail = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub" })
     expect(detail.activeMarks).toHaveLength(1)
-    expect(detail.activeMarks[0]).toMatchObject({ botId: "b_alli", botName: "Alli", botIsBot: true, botOwnerUserId: "u_owner" })
+    expect(detail.activeMarks[0]).toMatchObject({ botId: "b_alli", botName: "Alli", botIsBot: true, botOwnerUserId: "u_owner", blockedBy: '["u_owner"]' })
     expect(detail.events.map((e) => [e.botId, e.kind])).toEqual([["b_alli", "blocked"], ["b_sam", "done"]])
-    expect(detail.events[0]).toMatchObject({ botName: "Alli", botIsBot: true })
+    expect(detail.events[0]).toMatchObject({ botName: "Alli", botIsBot: true, blockedBy: '["u_owner"]' })
     expect(detail.directReplies.map((r) => r.id).sort()).toEqual(["m_reply", "m_reply_2", "m_reply_3", "m_reply_4", "m_reply_after_deleted"])
     expect(detail.directReplies.some((r) => r.id === "m_reply_deleted")).toBe(false)
     expect(detail.directReplies.every((r) => r.hasAttachments === false)).toBe(true)

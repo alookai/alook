@@ -93,7 +93,7 @@ describe("ChannelFollowWatchdog", () => {
       "If marked work is still progressing, follow up to ask for results or move it forward — keep the mark open and running.",
     );
     expect(delivered[0]!.text).toContain(
-      "Only set `\"blocked\": true` (`alook message property set -h`) when waiting on external input/blockers (pauses reminders automatically).",
+      "Only set `\"blocked\": true` with `\"blockedBy\": [\"@handle#NNNN\"]` (`alook message property set -h`) when waiting on external input/blockers (pauses reminders automatically).",
     );
     expect(delivered[0]!.text).toContain(
       "If finished, remove the mark (`alook message property remove -h`).",

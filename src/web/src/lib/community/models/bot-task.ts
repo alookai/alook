@@ -3,12 +3,19 @@ import type { Msg } from "@/lib/community/models/message"
 
 export type BotTaskStatus = "blocked" | "running" | "done"
 
+export type BotTaskBlocker = {
+  id: string
+  name: string
+  avatar?: string
+}
+
 export type BotTaskParticipant = {
   botId: string
   botName: string
   botAvatar?: string
   status: BotTaskStatus
   latestNote?: string | null
+  blockedBy?: readonly BotTaskBlocker[]
   updatedAt: string
   createdAt: string
 }
@@ -20,6 +27,7 @@ export type BotTaskEvent = {
   botAvatar?: string
   kind: BotTaskEventKind
   note?: string | null
+  blockedBy?: readonly BotTaskBlocker[]
   createdAt: string
 }
 
@@ -36,6 +44,7 @@ export type BotTask = {
   title: string
   status: BotTaskStatus
   latestNote?: string | null
+  blockedBy?: readonly BotTaskBlocker[]
   updatedAt: string
   createdAt: string
   participants: readonly BotTaskParticipant[]
@@ -56,6 +65,7 @@ export type BotTaskDetailResponse = {
   canReply: boolean
   replyChannelId?: string | null
   threadChannelId?: string | null
+  threadArchived?: boolean
   hasMoreOlder?: boolean
   nextBeforeCursor?: string | null
 }
@@ -98,7 +108,17 @@ export function groupTasksByBot(tasks: readonly BotTask[]) {
       if (p.status === "done") continue
       const g = map.get(p.botId) ?? { botId: p.botId, botName: p.botName, botAvatar: p.botAvatar, activeTasks: [], blockedCount: 0 }
       map.set(p.botId, g)
-      const scoped: BotTask = { ...task, status: p.status, latestNote: p.latestNote ?? task.latestNote, updatedAt: p.updatedAt, participants: [p] }
+      const scoped: BotTask = {
+        ...task,
+        status: p.status,
+        latestNote: p.latestNote ?? task.latestNote,
+        blockedBy:
+          p.status === "blocked"
+            ? (p.blockedBy ?? (task.participants.length === 1 ? task.blockedBy : undefined))
+            : undefined,
+        updatedAt: p.updatedAt,
+        participants: [p],
+      }
       g.activeTasks.push(scoped)
       if (p.status === "blocked") g.blockedCount += 1
     }
@@ -173,6 +193,19 @@ export function formatTaskBotLabel(participants: readonly Pick<BotTaskParticipan
   if (participants.length === 0) return ""
   if (participants.length === 1) return participants[0]!.botName
   return `${participants[0]!.botName} +${participants.length - 1}`
+}
+
+export function formatTaskBlockerLabel(blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined): string {
+  if (!blockers || blockers.length === 0) return ""
+  const first = blockers[0]!.name
+  return blockers.length === 1 ? first : `${first} +${blockers.length - 1}`
+}
+
+export function formatTaskBlockerTooltip(
+  blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined,
+): string | undefined {
+  if (!blockers || blockers.length === 0) return undefined
+  return `Waiting on ${blockers.map((b) => b.name).join(", ")}`
 }
 
 export function formatTaskLocationLabel(

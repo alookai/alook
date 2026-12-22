@@ -695,6 +695,7 @@ export const communityMessageMark = sqliteTable(
     note: text("note"),
     following: integer("following").notNull().default(1),
     blocked: integer("blocked").notNull().default(0),
+    blockedBy: text("blocked_by"),
     updatedAt: text("updated_at"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
@@ -728,6 +729,7 @@ export const communityBotTaskEvent = sqliteTable(
       .references(() => communityMessage.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
     note: text("note"),
+    blockedBy: text("blocked_by"),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
