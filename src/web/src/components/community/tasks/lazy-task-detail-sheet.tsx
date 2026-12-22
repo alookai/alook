@@ -10,23 +10,12 @@ import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { communityKeys } from "@/lib/query-keys"
 
-const taskDetailSheetLazy = createPreloadableLazy(
-  () => import("../shell/shell-overlays-bundle").then((m) => m.TaskDetailSheet),
-)
-
+const taskDetailSheetLazy = createPreloadableLazy(() => import("../shell/shell-overlays-bundle").then((m) => m.TaskDetailSheet))
 const ABSENT_UI_STORE = createStore<{ activeTaskMessageId: string | null }>({ activeTaskMessageId: null })
 
 function TaskDetailPaneBody({ messageId, close }: { messageId: string; close: () => void }) {
   const active = Boolean(useDesktopPaneItem()?.active)
-  return (
-    <taskDetailSheetLazy.Component
-      messageId={messageId}
-      open
-      embedded
-      onOpenChange={(next) => { if (!next) close() }}
-      loadControl={overlayLoad(close, active)}
-    />
-  )
+  return <taskDetailSheetLazy.Component messageId={messageId} open embedded onOpenChange={(next) => { if (!next) close() }} loadControl={overlayLoad(close, active)} />
 }
 
 export function LazyTaskDetailSheet() {
@@ -34,34 +23,18 @@ export function LazyTaskDetailSheet() {
   const queryClient = useContext(QueryClientContext)
   const messageId = useSelector(registry ? registry.runtime.ui : ABSENT_UI_STORE, (s) => s.activeTaskMessageId)
   const openPane = useOpenDesktopPane()
-
-  const close = useCallback(() => {
-    registry?.runtime.ui.actions.setActiveTaskMessageId(null)
-  }, [registry])
-
+  const close = useCallback(() => { registry?.runtime.ui.actions.setActiveTaskMessageId(null) }, [registry])
   const cachedTask = messageId && queryClient
     ? queryClient.getQueryData<BotTasksResponse>(communityKeys.botTasks())?.tasks.find((t) => t.messageId === messageId)
     : undefined
 
-  useDesktopPaneRequest(
-    openPane,
-    messageId,
-    () => ({
-      key: `task:${messageId}`,
-      title: cachedTask?.title ?? "Task",
-      icon: "tasks",
-      body: (dismiss) => <TaskDetailPaneBody messageId={messageId!} close={dismiss} />,
-    }),
-    close,
-  )
+  useDesktopPaneRequest(openPane, messageId, () => ({
+    key: `task:${messageId}`,
+    title: cachedTask?.title ?? "Task",
+    icon: "tasks",
+    body: (dismiss) => <TaskDetailPaneBody messageId={messageId!} close={dismiss} />,
+  }), close)
 
   if (openPane || !messageId) return null
-  return (
-    <taskDetailSheetLazy.Component
-      messageId={messageId}
-      open
-      onOpenChange={(next) => { if (!next) close() }}
-      loadControl={overlayLoad(close, true)}
-    />
-  )
+  return <taskDetailSheetLazy.Component messageId={messageId} open onOpenChange={(next) => { if (!next) close() }} loadControl={overlayLoad(close, true)} />
 }

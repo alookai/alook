@@ -360,9 +360,6 @@
     "key": "src/shared/src/db/queries/community/bot-task.ts:listOwnerBotTaskData:inArray:2"
   },
   {
-    "key": "src/shared/src/db/queries/community/bot-task.ts:listOwnerBotTaskData:inArray:3"
-  },
-  {
     "key": "src/shared/src/db/queries/community/bot-trigger-request.ts:hydrateBotTriggerRequestsForDmMessages:inArray:1"
   },
   {

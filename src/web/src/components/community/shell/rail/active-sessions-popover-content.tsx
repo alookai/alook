@@ -301,40 +301,50 @@ function ActiveSessionsLiveList({
   )
 }
 
+function DeckCardSlot({ card, role, swapTick, label, onFocusBack, children }: {
+  card: ActiveSessionsComboCard
+  role: "front" | "back"
+  swapTick: "a" | "b" | undefined
+  label: string
+  onFocusBack: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <div data-slot="combo-deck-slot" data-deck-card={card} data-deck-role={role} data-swap-tick={swapTick} className={taskStyles.comboDeckSlot}>
+      <article data-slot="combo-deck-card" data-testid={`combo-card-${card}`} className={taskStyles.comboDeckCard}>
+        {children}
+        <span aria-hidden="true" className={taskStyles.comboDeckBackScrim} />
+        <button
+          type="button"
+          data-testid={`combo-deck-peek-${card}`}
+          aria-label={label}
+          aria-hidden={role === "front" || undefined}
+          tabIndex={role === "back" ? 0 : -1}
+          onClick={onFocusBack}
+          className={cn(
+            "absolute inset-0 z-30 rounded-2xl bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
+            role === "back" ? "cursor-pointer" : "pointer-events-none",
+          )}
+        />
+      </article>
+    </div>
+  )
+}
+
 function ActiveSessionsPopoverBodyView({
-  snapshot,
-  showClose = false,
-  onClose,
-  onOpenBot,
-  onOpenThread,
-  tasks,
-  initialCard,
-  initialGroupBy = "status",
-  initialFilterOpen = false,
-  selectedTaskId = null,
-  onSelectTask,
+  snapshot, showClose = false, onClose, onOpenBot, onOpenThread,
+  tasks, initialCard, initialGroupBy = "status", initialFilterOpen = false, selectedTaskId = null, onSelectTask,
 }: ActiveSessionsPopoverBodyProps) {
   const hasRunning = snapshot.total > 0
   const hasTasks = Boolean(tasks && tasks.length > 0)
   const isStacked = hasRunning && hasTasks
-
-  const [frontCard, setFrontCard] = useState<ActiveSessionsComboCard>(() => {
-    if (initialCard) return initialCard
-    return hasRunning ? "live" : "tasks"
-  })
+  const [frontCard, setFrontCard] = useState<ActiveSessionsComboCard>(() => initialCard ?? (hasRunning ? "live" : "tasks"))
   const [swapCount, setSwapCount] = useState(0)
   const [entering, setEntering] = useState(true)
   const [groupBy, setGroupBy] = useState<TaskOverviewGroupBy>(initialGroupBy)
-
   const viewportRef = useRef<HTMLDivElement>(null)
   const settleTimerRef = useRef<number | null>(null)
-  const gestureRef = useRef<{
-    pointerId: number
-    startX: number
-    startY: number
-    startTime: number
-    axis: "pending" | "horizontal" | "vertical"
-  } | null>(null)
+  const gestureRef = useRef<{ pointerId: number; startX: number; startY: number; startTime: number; axis: "pending" | "horizontal" | "vertical" } | null>(null)
 
   const swapCards = useCallback((target?: ActiveSessionsComboCard) => {
     setEntering(false)
@@ -344,281 +354,108 @@ function ActiveSessionsPopoverBodyView({
       return next
     })
   }, [])
-
-  const openTask = useCallback((task: BotTask) => {
-    onSelectTask?.(task)
-    onClose?.()
-  }, [onClose, onSelectTask])
-
+  const openTask = useCallback((task: BotTask) => { onSelectTask?.(task); onClose?.() }, [onClose, onSelectTask])
   const bindViewportRef = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
-    if (!node && settleTimerRef.current !== null) {
-      window.clearTimeout(settleTimerRef.current)
-      settleTimerRef.current = null
-    }
+    if (!node && settleTimerRef.current !== null) { window.clearTimeout(settleTimerRef.current); settleTimerRef.current = null }
   }, [])
-
   const applyDragVars = useCallback((dx: number, progress: number) => {
-    const el = viewportRef.current
-    if (!el) return
-    el.style.setProperty("--combo-drag-x", `${dx}px`)
-    el.style.setProperty("--combo-drag-p", `${progress}`)
+    viewportRef.current?.style.setProperty("--combo-drag-x", `${dx}px`)
+    viewportRef.current?.style.setProperty("--combo-drag-p", `${progress}`)
   }, [])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!isStacked || !event.isPrimary) return
-    if (event.pointerType !== "touch" && event.pointerType !== "pen") return
-    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) {
-      return
-    }
+    if (!isStacked || !event.isPrimary || (event.pointerType !== "touch" && event.pointerType !== "pen")) return
+    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) return
     setEntering(false)
-    if (settleTimerRef.current !== null) {
-      window.clearTimeout(settleTimerRef.current)
-      settleTimerRef.current = null
-    }
-    gestureRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startTime: event.timeStamp || Date.now(),
-      axis: "pending",
-    }
+    if (settleTimerRef.current !== null) { window.clearTimeout(settleTimerRef.current); settleTimerRef.current = null }
+    gestureRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startTime: event.timeStamp || Date.now(), axis: "pending" }
   }, [isStacked])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const gesture = gestureRef.current
-    if (!gesture || gesture.pointerId !== event.pointerId) return
-    const dx = event.clientX - gesture.startX
-    const dy = event.clientY - gesture.startY
-    if (gesture.axis === "pending") {
+    const g = gestureRef.current
+    if (!g || g.pointerId !== event.pointerId) return
+    const dx = event.clientX - g.startX
+    const dy = event.clientY - g.startY
+    if (g.axis === "pending") {
       if (Math.hypot(dx, dy) < SWIPE_AXIS_LOCK_PX) return
       if (Math.abs(dx) > Math.abs(dy) * SWIPE_AXIS_RATIO) {
-        gesture.axis = "horizontal"
+        g.axis = "horizontal"
         event.currentTarget.setPointerCapture?.(event.pointerId)
         viewportRef.current?.setAttribute("data-deck-phase", "dragging")
-      } else {
-        gesture.axis = "vertical"
-        gestureRef.current = null
-        return
-      }
+      } else { g.axis = "vertical"; gestureRef.current = null; return }
     }
-    if (gesture.axis !== "horizontal") return
-    const width = viewportRef.current?.clientWidth || 340
-    const clampedDx = Math.max(-width * 0.45, Math.min(width * 0.45, dx))
-    const progress = Math.min(1, Math.abs(clampedDx) / (width * 0.45))
-    applyDragVars(clampedDx, progress)
+    if (g.axis !== "horizontal") return
+    const limit = (viewportRef.current?.clientWidth || 340) * 0.45
+    const clamped = Math.max(-limit, Math.min(limit, dx))
+    applyDragVars(clamped, Math.min(1, Math.abs(clamped) / limit))
   }, [applyDragVars])
 
   const finishGesture = useCallback((event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
-    const gesture = gestureRef.current
-    if (!gesture || gesture.pointerId !== event.pointerId) return
+    const g = gestureRef.current
+    if (!g || g.pointerId !== event.pointerId) return
     gestureRef.current = null
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture?.(event.pointerId)
-    }
-    if (gesture.axis !== "horizontal") return
-    const dx = event.clientX - gesture.startX
-    const elapsed = Math.max(1, (event.timeStamp || Date.now()) - gesture.startTime)
-    const velocity = Math.abs(dx) / elapsed
-    const committed = !cancelled && (
-      Math.abs(dx) >= SWIPE_COMMIT_PX
-      || (Math.abs(dx) >= SWIPE_FLICK_PX && velocity >= SWIPE_FLICK_VELOCITY)
-    )
-    const el = viewportRef.current
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture?.(event.pointerId)
+    if (g.axis !== "horizontal") return
+    const dx = event.clientX - g.startX
+    const velocity = Math.abs(dx) / Math.max(1, (event.timeStamp || Date.now()) - g.startTime)
+    const committed = !cancelled && (Math.abs(dx) >= SWIPE_COMMIT_PX || (Math.abs(dx) >= SWIPE_FLICK_PX && velocity >= SWIPE_FLICK_VELOCITY))
     applyDragVars(0, 0)
-    if (committed) {
-      el?.setAttribute("data-deck-phase", "idle")
-      swapCards()
-    } else if (el) {
-      el.setAttribute("data-deck-phase", "settling")
-      settleTimerRef.current = window.setTimeout(() => {
-        settleTimerRef.current = null
-        viewportRef.current?.setAttribute("data-deck-phase", "idle")
-      }, 250)
+    if (committed) { viewportRef.current?.setAttribute("data-deck-phase", "idle"); swapCards() }
+    else if (viewportRef.current) {
+      viewportRef.current.setAttribute("data-deck-phase", "settling")
+      settleTimerRef.current = window.setTimeout(() => { settleTimerRef.current = null; viewportRef.current?.setAttribute("data-deck-phase", "idle") }, 250)
     }
   }, [applyDragVars, swapCards])
 
   const onDeckKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!isStacked) return
-    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) {
-      return
-    }
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      event.preventDefault()
-      swapCards()
-    }
+    if (!isStacked || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) return
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); swapCards() }
   }, [isStacked, swapCards])
 
-  // Single-card mode: Live only (100% identical to original Combo when tasks omitted or empty)
   if (!hasTasks) {
-    return (
-      <ActiveSessionsLiveList
-        snapshot={snapshot}
-        showClose={showClose}
-        onClose={onClose}
-        onOpenBot={onOpenBot}
-        onOpenThread={onOpenThread}
-      />
-    )
+    return <ActiveSessionsLiveList snapshot={snapshot} showClose={showClose} onClose={onClose} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
   }
-
-  // Single-card mode: Tasks only (running === 0 && openTasksCount > 0, zero phantom back card)
   if (!hasRunning && tasks) {
-    return (
-      <BotTasksOverview
-        tasks={tasks}
-        selectedTaskId={selectedTaskId}
-        onSelectTask={openTask}
-        groupBy={groupBy}
-        onGroupByChange={setGroupBy}
-        showClose={showClose}
-        onClose={onClose}
-        initialFilterOpen={initialFilterOpen}
-      />
-    )
+    return <BotTasksOverview tasks={tasks} selectedTaskId={selectedTaskId} onSelectTask={openTask} groupBy={groupBy} onGroupByChange={setGroupBy} showClose={showClose} onClose={onClose} initialFilterOpen={initialFilterOpen} />
   }
 
-  // 2-Card Inbox-Style Fanned Stack (Live + Tasks)
   const swapTick = swapCount === 0 ? undefined : swapCount % 2 === 1 ? "a" : "b"
   const liveRole = frontCard === "live" ? "front" : "back"
   const tasksRole = frontCard === "tasks" ? "front" : "back"
-  const liveDisplayCount = formatActiveSessionsCount(snapshot.total)
 
   return (
-    <div
-      data-slot="combo-card-deck"
-      data-testid="combo-card-deck"
-      data-front-card={frontCard}
-      data-base-ui-swipe-ignore="x"
-      className={taskStyles.comboDeckStage}
-      onKeyDown={onDeckKeyDown}
-    >
+    <div data-slot="combo-card-deck" data-testid="combo-card-deck" data-front-card={frontCard} data-base-ui-swipe-ignore="x" className={taskStyles.comboDeckStage} onKeyDown={onDeckKeyDown}>
       <div
-        ref={bindViewportRef}
-        data-slot="combo-card-deck-viewport"
-        data-deck-phase="idle"
-        data-deck-entering={entering ? "true" : undefined}
-        className={taskStyles.comboDeckViewport}
-        onAnimationEnd={() => { if (entering) setEntering(false) }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={(e) => finishGesture(e, false)}
-        onPointerCancel={(e) => finishGesture(e, true)}
+        ref={bindViewportRef} data-slot="combo-card-deck-viewport" data-deck-phase="idle" data-deck-entering={entering ? "true" : undefined}
+        className={taskStyles.comboDeckViewport} onAnimationEnd={() => { if (entering) setEntering(false) }}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={(e) => finishGesture(e, false)} onPointerCancel={(e) => finishGesture(e, true)}
       >
-        {/* Card 1: Live */}
-        <div
-          data-slot="combo-deck-slot"
-          data-deck-card="live"
-          data-deck-role={liveRole}
-          data-swap-tick={swapTick}
-          className={taskStyles.comboDeckSlot}
-        >
-          <article
-            data-slot="combo-deck-card"
-            data-testid="combo-card-live"
-            className={taskStyles.comboDeckCard}
-          >
-            <header
-              data-slot="combo-card-header"
-              className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/45 px-3"
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--status-online)" />
-                <h3 data-slot="active-sessions-section-heading" className="shrink-0 text-sm font-semibold text-foreground">
-                  Live
-                </h3>
-                <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/75">
-                  {liveDisplayCount}
-                </span>
-              </div>
-              {showClose && onClose && (
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  tabIndex={liveRole === "back" ? -1 : undefined}
-                  data-slot="active-sessions-close"
-                  data-testid={tid.serverRailActiveSessionsClose}
-                  aria-label="Close active sessions"
-                  tooltip="Close"
-                  className={cn(
-                    "isolate shrink-0 rounded-md text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none sm:size-6",
-                    liveRole === "back" && "pointer-events-none opacity-0",
-                  )}
-                  onClick={onClose}
-                >
-                  <X className="size-3.5" />
-                </IconButton>
-              )}
-            </header>
+        <DeckCardSlot card="live" role={liveRole} swapTick={swapTick} label="Show Live card" onFocusBack={() => swapCards("live")}>
+          <header data-slot="combo-card-header" className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/45 px-3">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--status-online)" />
+              <h3 data-slot="active-sessions-section-heading" className="shrink-0 text-sm font-semibold text-foreground">Live</h3>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/75">{formatActiveSessionsCount(snapshot.total)}</span>
+            </div>
+            {showClose && onClose && (
+              <IconButton
+                type="button" variant="ghost" size="icon-sm" tabIndex={liveRole === "back" ? -1 : undefined}
+                data-slot="active-sessions-close" data-testid={tid.serverRailActiveSessionsClose} aria-label="Close active sessions" tooltip="Close"
+                className={cn("isolate shrink-0 rounded-md text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none sm:size-6", liveRole === "back" && "pointer-events-none opacity-0")}
+                onClick={onClose}
+              >
+                <X className="size-3.5" />
+              </IconButton>
+            )}
+          </header>
+          <ActiveSessionsLiveList snapshot={snapshot} showClose={false} onClose={onClose} onOpenBot={onOpenBot} onOpenThread={onOpenThread} stacked />
+        </DeckCardSlot>
 
-            <ActiveSessionsLiveList
-              snapshot={snapshot}
-              showClose={false}
-              onClose={onClose}
-              onOpenBot={onOpenBot}
-              onOpenThread={onOpenThread}
-              stacked
-            />
-
-            <span aria-hidden="true" className={taskStyles.comboDeckBackScrim} />
-            <button
-              type="button"
-              data-testid="combo-deck-peek-live"
-              aria-label="Show Live card"
-              aria-hidden={liveRole === "front" || undefined}
-              tabIndex={liveRole === "back" ? 0 : -1}
-              onClick={() => swapCards("live")}
-              className={cn(
-                "absolute inset-0 z-30 rounded-2xl bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
-                liveRole === "back" ? "cursor-pointer" : "pointer-events-none",
-              )}
-            />
-          </article>
-        </div>
-
-        {/* Card 2: Tasks */}
-        <div
-          data-slot="combo-deck-slot"
-          data-deck-card="tasks"
-          data-deck-role={tasksRole}
-          data-swap-tick={swapTick}
-          className={taskStyles.comboDeckSlot}
-        >
-          <article
-            data-slot="combo-deck-card"
-            data-testid="combo-card-tasks"
-            className={taskStyles.comboDeckCard}
-          >
-            <BotTasksOverview
-              tasks={tasks!}
-              selectedTaskId={selectedTaskId}
-              onSelectTask={openTask}
-              groupBy={groupBy}
-              onGroupByChange={setGroupBy}
-              showClose={showClose}
-              onClose={onClose}
-              isBackCard={tasksRole === "back"}
-              initialFilterOpen={initialFilterOpen}
-              stacked
-            />
-
-            <span aria-hidden="true" className={taskStyles.comboDeckBackScrim} />
-            <button
-              type="button"
-              data-testid="combo-deck-peek-tasks"
-              aria-label="Show Tasks card"
-              aria-hidden={tasksRole === "front" || undefined}
-              tabIndex={tasksRole === "back" ? 0 : -1}
-              onClick={() => swapCards("tasks")}
-              className={cn(
-                "absolute inset-0 z-30 rounded-2xl bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
-                tasksRole === "back" ? "cursor-pointer" : "pointer-events-none",
-              )}
-            />
-          </article>
-        </div>
+        <DeckCardSlot card="tasks" role={tasksRole} swapTick={swapTick} label="Show Tasks card" onFocusBack={() => swapCards("tasks")}>
+          <BotTasksOverview tasks={tasks!} selectedTaskId={selectedTaskId} onSelectTask={openTask} groupBy={groupBy} onGroupByChange={setGroupBy} showClose={showClose} onClose={onClose} isBackCard={tasksRole === "back"} initialFilterOpen={initialFilterOpen} stacked />
+        </DeckCardSlot>
       </div>
     </div>
   )

@@ -219,29 +219,13 @@ function DotMatrixNumeral({ text, total, tier, band, ascent, sparkSpec, transiti
 }
 
 export function ActiveSessionsRailCounterView({
-  snapshot,
-  initialOpen = false,
-  live = false,
-  onOpenBot,
-  onOpenThread,
-  tasks,
-  initialCard,
-  initialGroupBy,
-  initialFilterOpen = false,
-  selectedTaskId,
-  onSelectTask,
+  snapshot, initialOpen = false, live = false, onOpenBot, onOpenThread,
+  tasks, initialCard, initialGroupBy, initialFilterOpen = false, selectedTaskId, onSelectTask,
 }: {
-  snapshot: ActiveSessionsSnapshot
-  initialOpen?: boolean
-  live?: boolean
-  onOpenBot?: (botId: string) => void
-  onOpenThread?: (channelId: string) => void
-  tasks?: readonly BotTask[]
-  initialCard?: ActiveSessionsComboCard
-  initialGroupBy?: TaskOverviewGroupBy
-  initialFilterOpen?: boolean
-  selectedTaskId?: string | null
-  onSelectTask?: (task: BotTask) => void
+  snapshot: ActiveSessionsSnapshot; initialOpen?: boolean; live?: boolean
+  onOpenBot?: (botId: string) => void; onOpenThread?: (channelId: string) => void
+  tasks?: readonly BotTask[]; initialCard?: ActiveSessionsComboCard; initialGroupBy?: TaskOverviewGroupBy
+  initialFilterOpen?: boolean; selectedTaskId?: string | null; onSelectTask?: (task: BotTask) => void
 }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
@@ -333,19 +317,10 @@ export function ActiveSessionsRailCounterView({
       >
         {open && (
           <LazyPopoverBody.Component
-            loadControl={{ dismiss: close }}
-            snapshot={snapshot}
-            live={live}
-            showClose={pinned && !isMobile}
-            onClose={close}
-            onOpenBot={onOpenBot}
-            onOpenThread={onOpenThread}
-            tasks={tasks}
-            initialCard={initialCard}
-            initialGroupBy={initialGroupBy}
-            initialFilterOpen={initialFilterOpen}
-            selectedTaskId={selectedTaskId}
-            onSelectTask={onSelectTask}
+            loadControl={{ dismiss: close }} snapshot={snapshot} live={live} showClose={pinned && !isMobile}
+            onClose={close} onOpenBot={onOpenBot} onOpenThread={onOpenThread} tasks={tasks}
+            initialCard={initialCard} initialGroupBy={initialGroupBy} initialFilterOpen={initialFilterOpen}
+            selectedTaskId={selectedTaskId} onSelectTask={onSelectTask}
           />
         )}
       </PopoverContent>
@@ -360,18 +335,10 @@ export function ActiveSessionsRailCounter({ isWorkThreadsRoute = false }: { isWo
   const enabled = !isPreview && hydratedClient && Boolean(registry)
   const snapshot = useActiveSessions({ enabled, isWorkThreadsRoute })
   const { tasks } = useBotTasks({ enabled })
-  const openTasksCount = countOpenBotTasks(tasks)
   const handleSelectTask = useCallback((task: BotTask) => {
     registry?.runtime.ui.actions.setActiveTaskMessageId(task.messageId)
   }, [registry])
-  return enabled && (snapshot.total > 0 || openTasksCount > 0)
-    ? (
-        <ActiveSessionsRailCounterView
-          snapshot={snapshot}
-          live
-          tasks={tasks.length > 0 ? tasks : undefined}
-          onSelectTask={handleSelectTask}
-        />
-      )
+  return enabled && (snapshot.total > 0 || countOpenBotTasks(tasks) > 0)
+    ? <ActiveSessionsRailCounterView snapshot={snapshot} live tasks={tasks.length > 0 ? tasks : undefined} onSelectTask={handleSelectTask} />
     : null
 }

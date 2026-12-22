@@ -71,6 +71,42 @@ function normalizeMarkNote(note: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
+function scheduleBotTaskUpdate(
+  c: Context<AppEnv>,
+  db: Database,
+  fanoutDeps: ApiFanoutDeps,
+  input: {
+    ownerUserId: string
+    botId: string
+    channelId: string
+    messageId: string
+    kind: "marked" | "progress" | "blocked" | "resumed" | "done"
+    state: "running" | "blocked" | "done"
+    note: string | null
+    at: string
+  },
+): Promise<unknown> {
+  const wsWork = broadcastToUserSafe(fanoutDeps, input.ownerUserId, {
+    type: WS_EVENTS.BOT_TASK_UPDATE,
+    botId: input.botId,
+    channelId: input.channelId,
+    messageId: input.messageId,
+    state: input.state,
+    updatedAt: input.at,
+  }).catch(() => undefined)
+  tryGetExecutionCtx(c)?.waitUntil(wsWork)
+  if (typeof queries.communityBotTask?.appendBotTaskEvent !== "function") return Promise.resolve(null)
+  return queries.communityBotTask.appendBotTaskEvent(db, {
+    ownerUserId: input.ownerUserId,
+    botId: input.botId,
+    channelId: input.channelId,
+    messageId: input.messageId,
+    kind: input.kind,
+    note: input.note,
+    createdAt: input.at,
+  })
+}
+
 function hasExactMutationKeys(raw: unknown): raw is {
   channel: string
   seq: number
@@ -491,7 +527,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         .catch(() => null))
 
     if (action === "remove") {
-      const doneAt = new Date().toISOString()
       const finalNote =
         changedRow && typeof changedRow === "object" && "note" in changedRow && typeof changedRow.note === "string"
           ? normalizeMarkNote(changedRow.note)
@@ -504,29 +539,19 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           resetBackoff: false,
           loadBotProfile,
         }),
-        changed && agentActor.ownerUserId && typeof queries.communityBotTask?.appendBotTaskEvent === "function"
-          ? queries.communityBotTask.appendBotTaskEvent(db, {
+        changed && agentActor.ownerUserId
+          ? scheduleBotTaskUpdate(c, db, fanoutDeps, {
               ownerUserId: agentActor.ownerUserId,
               botId: agentActor.userId,
               channelId: target.channelId,
               messageId: target.messageId,
               kind: "done",
+              state: "done",
               note: finalNote,
-              createdAt: doneAt,
+              at: new Date().toISOString(),
             })
           : Promise.resolve(null),
       ])
-      if (changed && agentActor.ownerUserId) {
-        const work = broadcastToUserSafe(fanoutDeps, agentActor.ownerUserId, {
-          type: WS_EVENTS.BOT_TASK_UPDATE,
-          botId: agentActor.userId,
-          channelId: target.channelId,
-          messageId: target.messageId,
-          state: "done",
-          updatedAt: doneAt,
-        }).catch(() => undefined)
-        tryGetExecutionCtx(c)?.waitUntil(work)
-      }
       syncProjectedSideThreadFollow(fanoutDeps, c, {
         botId: agentActor.userId,
         ownerUserId: agentActor.ownerUserId,
@@ -571,30 +596,18 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           : hasNote && nextNote !== null && nextNote !== prevNote
             ? "progress"
             : null
-    const eventAt = knownMark?.updatedAt ?? new Date().toISOString()
-    const appendTaskEventPromise =
-      changed && taskEventKind && agentActor.ownerUserId && typeof queries.communityBotTask?.appendBotTaskEvent === "function"
-        ? queries.communityBotTask.appendBotTaskEvent(db, {
-            ownerUserId: agentActor.ownerUserId,
-            botId: agentActor.userId,
-            channelId: target.channelId,
-            messageId: target.messageId,
-            kind: taskEventKind,
-            note: nextNote,
-            createdAt: eventAt,
-          })
-        : Promise.resolve(null)
-    if (changed && taskEventKind && agentActor.ownerUserId) {
-      const work = broadcastToUserSafe(fanoutDeps, agentActor.ownerUserId, {
-        type: WS_EVENTS.BOT_TASK_UPDATE,
-        botId: agentActor.userId,
-        channelId: target.channelId,
-        messageId: target.messageId,
-        state: nextBlocked ? "blocked" : "running",
-        updatedAt: eventAt,
-      }).catch(() => undefined)
-      tryGetExecutionCtx(c)?.waitUntil(work)
-    }
+    const appendTaskEventPromise = changed && taskEventKind && agentActor.ownerUserId
+      ? scheduleBotTaskUpdate(c, db, fanoutDeps, {
+          ownerUserId: agentActor.ownerUserId,
+          botId: agentActor.userId,
+          channelId: target.channelId,
+          messageId: target.messageId,
+          kind: taskEventKind,
+          state: nextBlocked ? "blocked" : "running",
+          note: nextNote,
+          at: knownMark?.updatedAt ?? new Date().toISOString(),
+        })
+      : Promise.resolve(null)
     const [peers, resolvedMark, follow] = knownMark
       ? await Promise.all([
           queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
