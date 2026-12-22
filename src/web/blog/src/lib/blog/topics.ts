@@ -41,6 +41,7 @@ export const blogTopics = [
       { slug: "claude-cowork-alternatives", userJob: "Compare open-source, cross-platform, and team-ready Claude Cowork alternatives by local file privacy, model freedom, and pricing" },
       { slug: "claude-duet-alternatives", userJob: "Compare open-source, EEA/UK-accessible, and team-ready Claude Duet alternatives by local privacy, schedules, and pricing" },
       { slug: "chatgpt-dots-alternatives", userJob: "Compare open-source, local-first, and team-ready ChatGPT Dots alternatives by multi-model freedom, privacy, and per-seat cost" },
+      { slug: "chatgpt-group-chat-retired-alternatives", userJob: "Migrate off retired ChatGPT group chats with export steps and verified team alternatives" },
       { slug: "open-source-slack-alternatives", userJob: "Compare open-source Slack alternatives by real license, self-hosting limits, and fit for human teams and local coding agents" },
     ],
   },
