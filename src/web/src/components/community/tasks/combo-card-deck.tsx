@@ -5,31 +5,56 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react"
+import { flushSync } from "react-dom"
+import { useCancelActiveSwipe } from "@/components/ui/swipe-container"
+import { prefersReducedMotion } from "@/hooks/community/use-inbox-card-exit"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { cn } from "@/lib/utils"
+import {
+  attachDeckTouchLockListeners,
+  computeHorizontalDragState,
+  evaluateDeckGestureStart,
+  FALLBACK_DECK_WIDTH_PX,
+  hasActiveSelection,
+  isHorizontalSwipeCommitted,
+  isInteractiveSwipeExclusion,
+  isTouchLikePointer,
+  resolveDeckSwipeAxis,
+  SETTLE_DURATION_MS,
+  type DeckSwipeAxis,
+} from "../shell/inbox/inbox-deck-gesture"
 import styles from "./combo-deck.module.css"
 
 export type ActiveSessionsComboCard = "live" | "tasks"
 
-const SWIPE_AXIS_LOCK_PX = 8
-const SWIPE_AXIS_RATIO = 1.25
-const SWIPE_COMMIT_PX = 48
-const SWIPE_FLICK_PX = 22
-const SWIPE_FLICK_VELOCITY = 0.28
+const CARDS: readonly ActiveSessionsComboCard[] = ["live", "tasks"]
 
-function DeckCardSlot({ card, role, swapTick, label, onFocusBack, children }: {
+type PendingCommit = { nextIndex: number; commit: () => void }
+
+function DeckCardSlot({
+  card, slot, label, onFocusBack, onHoverPeek, children,
+}: {
   card: ActiveSessionsComboCard
-  role: "front" | "back"
-  swapTick: "a" | "b" | undefined
+  slot: -1 | 0 | 1
   label: string
   onFocusBack: () => void
+  onHoverPeek: (hover: "next" | "prev" | null) => void
   children: ReactNode
 }) {
-  const isBack = role === "back"
+  const isBack = slot !== 0
+  const hoverKey = slot === 1 ? "next" : slot === -1 ? "prev" : null
   return (
-    <div data-slot="combo-deck-slot" data-deck-card={card} data-deck-role={role} data-swap-tick={swapTick} className={styles.comboDeckSlot}>
+    <div
+      data-slot="combo-deck-slot"
+      data-deck-card={card}
+      data-deck-slot={String(slot)}
+      data-deck-role={isBack ? "back" : "front"}
+      className={styles.comboDeckSlot}
+    >
       <article data-slot="combo-deck-card" data-testid={`combo-card-${card}`} className={styles.comboDeckCard}>
         <div
           className="flex min-h-0 flex-1 flex-col"
@@ -46,6 +71,8 @@ function DeckCardSlot({ card, role, swapTick, label, onFocusBack, children }: {
           aria-hidden={!isBack || undefined}
           tabIndex={isBack ? 0 : -1}
           onClick={onFocusBack}
+          onMouseEnter={() => { if (hoverKey) onHoverPeek(hoverKey) }}
+          onMouseLeave={() => { if (hoverKey) onHoverPeek(null) }}
           className={cn(
             "absolute inset-0 z-30 rounded-2xl bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
             isBack ? "cursor-pointer" : "pointer-events-none",
@@ -65,98 +92,356 @@ export function ComboCardDeck({
   renderLive: (role: "front" | "back") => ReactNode
   renderTasks: (role: "front" | "back") => ReactNode
 }) {
-  const [frontCard, setFrontCard] = useState<ActiveSessionsComboCard>(initialCard)
-  const [swapCount, setSwapCount] = useState(0)
+  const [activeIndex, setActiveIndex] = useState<number>(() => (initialCard === "tasks" ? 1 : 0))
   const [entering, setEntering] = useState(true)
+  const cancelParentSwipe = useCancelActiveSwipe()
   const viewportRef = useRef<HTMLDivElement>(null)
+  const suppressClickRef = useRef(false)
   const settleTimerRef = useRef<number | null>(null)
-  const gestureRef = useRef<{ pointerId: number; startX: number; startY: number; startTime: number; axis: "pending" | "horizontal" | "vertical" } | null>(null)
+  const settleCleanupRef = useRef<(() => void) | null>(null)
+  const blurCleanupRef = useRef<(() => void) | null>(null)
+  const pendingCommitRef = useRef<PendingCommit | null>(null)
+  const settlingRef = useRef(false)
+  const rafRef = useRef<number | null>(null)
+  const gestureRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    startTime: number
+    axis: DeckSwipeAxis
+  } | null>(null)
 
-  const swapCards = useCallback((target?: ActiveSessionsComboCard) => {
-    setEntering(false)
-    setFrontCard((prev) => {
-      const next = target ?? (prev === "live" ? "tasks" : "live")
-      if (next !== prev) setSwapCount((c) => c + 1)
-      return next
-    })
+  const hasPrev = activeIndex > 0
+  const hasNext = activeIndex < CARDS.length - 1
+  const frontCard = CARDS[activeIndex] ?? "live"
+
+  const applyVars = useCallback((vars: { frontX: number; nextP: number; prevP: number }) => {
+    const el = viewportRef.current
+    if (!el) return
+    el.style.setProperty("--deck-front-x", `${vars.frontX}px`)
+    el.style.setProperty("--deck-next-p", `${vars.nextP}`)
+    el.style.setProperty("--deck-prev-p", `${vars.prevP}`)
   }, [])
+
+  const clearSettleResources = useCallback(() => {
+    settleCleanupRef.current?.()
+    settleCleanupRef.current = null
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = null
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+  }, [])
+
+  const resetDeckImmediate = useCallback(() => {
+    pendingCommitRef.current = null
+    clearSettleResources()
+    settlingRef.current = false
+    const el = viewportRef.current
+    if (el) {
+      el.setAttribute("data-deck-phase", "idle")
+      el.removeAttribute("data-deck-commit")
+      el.removeAttribute("data-deck-dir")
+    }
+    applyVars({ frontX: 0, nextP: 0, prevP: 0 })
+  }, [applyVars, clearSettleResources])
+
+  const detachBlurGuard = useCallback(() => {
+    blurCleanupRef.current?.()
+    blurCleanupRef.current = null
+  }, [])
+
+  const attachBlurGuard = useCallback(() => {
+    if (blurCleanupRef.current || typeof window === "undefined" || typeof document === "undefined") return
+    const abort = () => {
+      detachBlurGuard()
+      if (gestureRef.current) {
+        gestureRef.current = null
+        resetDeckImmediate()
+      }
+    }
+    const onVisibilityChange = () => { if (document.visibilityState === "hidden") abort() }
+    window.addEventListener("blur", abort)
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    blurCleanupRef.current = () => {
+      window.removeEventListener("blur", abort)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+  }, [detachBlurGuard, resetDeckImmediate])
+
+  const flushPendingSettle = useCallback((): number => {
+    const pending = pendingCommitRef.current
+    if (pending) {
+      pendingCommitRef.current = null
+      pending.commit()
+      return pending.nextIndex
+    }
+    if (settlingRef.current) resetDeckImmediate()
+    return activeIndex
+  }, [activeIndex, resetDeckImmediate])
+
+  const animateToStep = useCallback((
+    direction: "next" | "prev" | "cancel",
+    fromGesture = false,
+    baseIndex = activeIndex,
+  ) => {
+    clearSettleResources()
+    setEntering(false)
+    const el = viewportRef.current
+    const measuredWidth = el?.clientWidth ?? 0
+    const nextIndex = direction === "next" ? baseIndex + 1 : direction === "prev" ? baseIndex - 1 : baseIndex
+
+    if (direction === "next" && baseIndex >= CARDS.length - 1) return
+    if (direction === "prev" && baseIndex <= 0) return
+
+    if (direction === "cancel") {
+      if (!el || measuredWidth === 0 || prefersReducedMotion()) {
+        resetDeckImmediate()
+        return
+      }
+      settlingRef.current = true
+      el.setAttribute("data-deck-phase", "settling")
+      el.removeAttribute("data-deck-commit")
+      applyVars({ frontX: 0, nextP: 0, prevP: 0 })
+      settleTimerRef.current = window.setTimeout(resetDeckImmediate, SETTLE_DURATION_MS)
+      return
+    }
+
+    if (!el || measuredWidth === 0 || prefersReducedMotion()) {
+      resetDeckImmediate()
+      setActiveIndex(nextIndex)
+      return
+    }
+
+    settlingRef.current = true
+    el.setAttribute("data-deck-phase", "settling")
+
+    let completed = false
+    const completeCommit = () => {
+      if (completed) return
+      completed = true
+      if (pendingCommitRef.current?.commit === completeCommit) pendingCommitRef.current = null
+      clearSettleResources()
+      flushSync(() => setActiveIndex(nextIndex))
+      resetDeckImmediate()
+    }
+    pendingCommitRef.current = { nextIndex, commit: completeCommit }
+
+    const commitMotion = () => {
+      if (completed) return
+      el.setAttribute("data-deck-dir", direction)
+      el.setAttribute("data-deck-commit", direction)
+      applyVars(direction === "next" ? { frontX: -22, nextP: 1, prevP: 0 } : { frontX: 22, nextP: 0, prevP: 1 })
+      const incoming = el.querySelector<HTMLElement>(`[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`)
+      if (incoming) {
+        const onEnd = (ev: TransitionEvent) => {
+          if (ev.target !== incoming || ev.propertyName !== "transform") return
+          completeCommit()
+        }
+        incoming.addEventListener("transitionend", onEnd)
+        settleCleanupRef.current = () => incoming.removeEventListener("transitionend", onEnd)
+      }
+      settleTimerRef.current = window.setTimeout(completeCommit, SETTLE_DURATION_MS + 60)
+    }
+
+    if (!fromGesture) {
+      applyVars({ frontX: 0, nextP: 0, prevP: 0 })
+      void el.offsetWidth
+      rafRef.current = window.requestAnimationFrame(() => { rafRef.current = null; commitMotion() })
+    } else {
+      commitMotion()
+    }
+  }, [activeIndex, applyVars, clearSettleResources, resetDeckImmediate])
+
+  const cancelActiveGesture = useCallback(() => {
+    const active = gestureRef.current
+    if (!active) return
+    gestureRef.current = null
+    detachBlurGuard()
+    if (viewportRef.current?.hasPointerCapture?.(active.pointerId)) {
+      viewportRef.current.releasePointerCapture?.(active.pointerId)
+    }
+    if (active.axis === "horizontal") animateToStep("cancel", true)
+  }, [animateToStep, detachBlurGuard])
+
+  const latestRef = useLatestRef({ cancelParentSwipe, cancelActiveGesture, activeKey: frontCard })
 
   const bindViewportRef = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
-    if (!node && settleTimerRef.current !== null) { window.clearTimeout(settleTimerRef.current); settleTimerRef.current = null }
-  }, [])
-
-  const applyDragVars = useCallback((dx: number, progress: number) => {
-    viewportRef.current?.style.setProperty("--combo-drag-x", `${dx}px`)
-    viewportRef.current?.style.setProperty("--combo-drag-p", `${progress}`)
-  }, [])
+    if (!node) return
+    const detachTouchLock = attachDeckTouchLockListeners(node, () => ({
+      itemCount: CARDS.length,
+      activeKey: latestRef.current.activeKey,
+      hasSwipeUpAction: false,
+      isExitingUp: false,
+      cancelParentSwipe: latestRef.current.cancelParentSwipe,
+      cancelActiveGesture: latestRef.current.cancelActiveGesture,
+    }))
+    return () => {
+      detachTouchLock()
+      detachBlurGuard()
+      pendingCommitRef.current = null
+      clearSettleResources()
+      settlingRef.current = false
+    }
+  }, [clearSettleResources, detachBlurGuard, latestRef])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!event.isPrimary || (event.pointerType !== "touch" && event.pointerType !== "pen")) return
-    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) return
-    setEntering(false)
-    if (settleTimerRef.current !== null) { window.clearTimeout(settleTimerRef.current); settleTimerRef.current = null }
-    gestureRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startTime: event.timeStamp || Date.now(), axis: "pending" }
-  }, [])
+    suppressClickRef.current = false
+    if (!event.isPrimary) {
+      cancelActiveGesture()
+      return
+    }
+    if (!isTouchLikePointer(event) || hasActiveSelection(event.target)) return
+    const root = viewportRef.current
+    if (!root) return
+    const { canHorizontal } = evaluateDeckGestureStart({
+      target: event.target,
+      clientX: event.clientX,
+      root,
+      itemCount: CARDS.length,
+      hasSwipeUpAction: false,
+    })
+    if (!canHorizontal) return
+    if (entering) setEntering(false)
+    flushPendingSettle()
+    gestureRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startTime: event.timeStamp || Date.now(),
+      axis: "pending",
+    }
+    attachBlurGuard()
+  }, [attachBlurGuard, cancelActiveGesture, entering, flushPendingSettle])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const g = gestureRef.current
-    if (!g || g.pointerId !== event.pointerId) return
-    const dx = event.clientX - g.startX
-    const dy = event.clientY - g.startY
-    if (g.axis === "pending") {
-      if (Math.hypot(dx, dy) < SWIPE_AXIS_LOCK_PX) return
-      if (Math.abs(dx) > Math.abs(dy) * SWIPE_AXIS_RATIO) {
-        g.axis = "horizontal"
-        event.currentTarget.setPointerCapture?.(event.pointerId)
-        viewportRef.current?.setAttribute("data-deck-phase", "dragging")
-      } else { g.axis = "vertical"; gestureRef.current = null; return }
+    const gesture = gestureRef.current
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    if (hasActiveSelection(event.target)) {
+      gestureRef.current = null
+      detachBlurGuard()
+      resetDeckImmediate()
+      return
     }
-    if (g.axis !== "horizontal") return
-    const limit = (viewportRef.current?.clientWidth || 340) * 0.45
-    const clamped = Math.max(-limit, Math.min(limit, dx))
-    applyDragVars(clamped, Math.min(1, Math.abs(clamped) / limit))
-  }, [applyDragVars])
+    const dx = event.clientX - gesture.startX
+    const dy = event.clientY - gesture.startY
+    if (gesture.axis === "pending") {
+      const nextAxis = resolveDeckSwipeAxis(dx, dy, true, false)
+      if (nextAxis === "pending") return
+      gesture.axis = nextAxis
+      if (nextAxis !== "horizontal") {
+        gestureRef.current = null
+        detachBlurGuard()
+        return
+      }
+      suppressClickRef.current = true
+      latestRef.current.cancelParentSwipe()
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      viewportRef.current?.setAttribute("data-deck-phase", "dragging")
+    }
+    if (gesture.axis !== "horizontal") return
+    const el = viewportRef.current
+    const drag = computeHorizontalDragState({
+      dx,
+      width: el?.clientWidth || FALLBACK_DECK_WIDTH_PX,
+      hasNext,
+      hasPrev,
+    })
+    if (drag.dir) el?.setAttribute("data-deck-dir", drag.dir)
+    else el?.removeAttribute("data-deck-dir")
+    applyVars({ frontX: drag.frontX, nextP: drag.nextP, prevP: drag.prevP })
+  }, [applyVars, detachBlurGuard, hasNext, hasPrev, latestRef, resetDeckImmediate])
 
   const finishGesture = useCallback((event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
-    const g = gestureRef.current
-    if (!g || g.pointerId !== event.pointerId) return
+    const gesture = gestureRef.current
+    if (!gesture || gesture.pointerId !== event.pointerId) return
     gestureRef.current = null
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture?.(event.pointerId)
-    if (g.axis !== "horizontal") return
-    const dx = event.clientX - g.startX
-    const velocity = Math.abs(dx) / Math.max(1, (event.timeStamp || Date.now()) - g.startTime)
-    const committed = !cancelled && (Math.abs(dx) >= SWIPE_COMMIT_PX || (Math.abs(dx) >= SWIPE_FLICK_PX && velocity >= SWIPE_FLICK_VELOCITY))
-    applyDragVars(0, 0)
-    if (committed) { viewportRef.current?.setAttribute("data-deck-phase", "idle"); swapCards() }
-    else if (viewportRef.current) {
-      viewportRef.current.setAttribute("data-deck-phase", "settling")
-      settleTimerRef.current = window.setTimeout(() => { settleTimerRef.current = null; viewportRef.current?.setAttribute("data-deck-phase", "idle") }, 250)
+    detachBlurGuard()
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture?.(event.pointerId)
     }
-  }, [applyDragVars, swapCards])
+    if (gesture.axis !== "horizontal") return
+    if (cancelled) {
+      animateToStep("cancel", true)
+      return
+    }
+    const dx = event.clientX - gesture.startX
+    const committed = isHorizontalSwipeCommitted({
+      dx,
+      elapsedMs: (event.timeStamp || Date.now()) - gesture.startTime,
+      width: viewportRef.current?.clientWidth || FALLBACK_DECK_WIDTH_PX,
+    })
+    if (committed && dx < 0 && hasNext) animateToStep("next", true)
+    else if (committed && dx > 0 && hasPrev) animateToStep("prev", true)
+    else animateToStep("cancel", true)
+  }, [animateToStep, detachBlurGuard, hasNext, hasPrev])
+
+  const onClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return
+    suppressClickRef.current = false
+    event.preventDefault()
+    event.stopPropagation()
+  }, [])
 
   const onDeckKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (isInteractiveSwipeExclusion(event.target)) return
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true']")) return
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); swapCards() }
-  }, [swapCards])
+    if (event.key === "ArrowRight") {
+      const current = flushPendingSettle()
+      if (current < CARDS.length - 1) { event.preventDefault(); animateToStep("next", false, current) }
+    } else if (event.key === "ArrowLeft") {
+      const current = flushPendingSettle()
+      if (current > 0) { event.preventDefault(); animateToStep("prev", false, current) }
+    }
+  }, [animateToStep, flushPendingSettle])
 
-  const swapTick = swapCount === 0 ? undefined : swapCount % 2 === 1 ? "a" : "b"
-  const liveRole = frontCard === "live" ? "front" : "back"
-  const tasksRole = frontCard === "tasks" ? "front" : "back"
+  const activatePeek = useCallback((targetIndex: number) => {
+    viewportRef.current?.removeAttribute("data-deck-hover")
+    const current = flushPendingSettle()
+    if (targetIndex === current) return
+    animateToStep(targetIndex > current ? "next" : "prev", false, current)
+  }, [animateToStep, flushPendingSettle])
+
+  const handleHoverPeek = useCallback((hover: "next" | "prev" | null) => {
+    if (hover) viewportRef.current?.setAttribute("data-deck-hover", hover)
+    else viewportRef.current?.removeAttribute("data-deck-hover")
+  }, [])
+
+  const liveSlot: -1 | 0 | 1 = activeIndex === 0 ? 0 : -1
+  const tasksSlot: -1 | 0 | 1 = activeIndex === 1 ? 0 : 1
 
   return (
-    <div data-slot="combo-card-deck" data-testid="combo-card-deck" data-front-card={frontCard} data-base-ui-swipe-ignore="x" className={styles.comboDeckStage} onKeyDown={onDeckKeyDown}>
+    <div
+      data-slot="combo-card-deck"
+      data-testid="combo-card-deck"
+      data-front-card={frontCard}
+      data-base-ui-swipe-ignore="x"
+      className={styles.comboDeckStage}
+      onKeyDown={onDeckKeyDown}
+    >
       <div
-        ref={bindViewportRef} data-slot="combo-card-deck-viewport" data-deck-phase="idle" data-deck-entering={entering ? "true" : undefined}
-        className={styles.comboDeckViewport} onAnimationEnd={() => { if (entering) setEntering(false) }}
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={(e) => finishGesture(e, false)} onPointerCancel={(e) => finishGesture(e, true)}
+        ref={bindViewportRef}
+        data-slot="combo-card-deck-viewport"
+        data-deck-phase="idle"
+        data-deck-entering={entering ? "true" : undefined}
+        className={styles.comboDeckViewport}
+        onAnimationEnd={() => { if (entering) setEntering(false) }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => finishGesture(e, false)}
+        onPointerCancel={(e) => finishGesture(e, true)}
+        onLostPointerCapture={(e) => { if (e.target === e.currentTarget) finishGesture(e, true) }}
+        onClickCapture={onClickCapture}
       >
-        <DeckCardSlot card="live" role={liveRole} swapTick={swapTick} label="Show Live card" onFocusBack={() => swapCards("live")}>
-          {renderLive(liveRole)}
+        <DeckCardSlot card="live" slot={liveSlot} label="Show Live card" onFocusBack={() => activatePeek(0)} onHoverPeek={handleHoverPeek}>
+          {renderLive(liveSlot === 0 ? "front" : "back")}
         </DeckCardSlot>
-        <DeckCardSlot card="tasks" role={tasksRole} swapTick={swapTick} label="Show Tasks card" onFocusBack={() => swapCards("tasks")}>
-          {renderTasks(tasksRole)}
+        <DeckCardSlot card="tasks" slot={tasksSlot} label="Show Tasks card" onFocusBack={() => activatePeek(1)} onHoverPeek={handleHoverPeek}>
+          {renderTasks(tasksSlot === 0 ? "front" : "back")}
         </DeckCardSlot>
       </div>
     </div>

@@ -30,6 +30,7 @@ export type BotTask = {
   channelName?: string | null
   channelType?: string | null
   serverId?: string | null
+  serverName?: string | null
   parentChannelId?: string | null
   messageSeq?: number
   title: string
@@ -42,7 +43,7 @@ export type BotTask = {
 
 export type TaskOverviewGroupBy = "status" | "bot"
 
-const STATUS_ORDER: readonly BotTaskStatus[] = ["blocked", "running", "done"]
+const OPEN_STATUS_ORDER: readonly ("blocked" | "running")[] = ["blocked", "running"]
 const STATUS_RANK: Record<BotTaskStatus, number> = { blocked: 0, running: 1, done: 2 }
 const EVENT_LABELS: Record<BotTaskEventKind, string> = {
   marked: "started working",
@@ -64,32 +65,57 @@ export function countOpenBotTasks(tasks: readonly BotTask[] | undefined): number
 }
 
 export function groupTasksByStatus(tasks: readonly BotTask[]) {
-  const buckets = new Map<BotTaskStatus, BotTask[]>(STATUS_ORDER.map((s) => [s, []]))
-  for (const t of tasks) buckets.get(t.status)?.push(t)
-  return STATUS_ORDER.map((status) => ({
+  const buckets = new Map<"blocked" | "running", BotTask[]>(OPEN_STATUS_ORDER.map((s) => [s, []]))
+  for (const t of tasks) if (t.status !== "done") buckets.get(t.status)?.push(t)
+  return OPEN_STATUS_ORDER.map((status) => ({
     status,
     tasks: (buckets.get(status) ?? []).sort((a, b) => ts(b.updatedAt) - ts(a.updatedAt)),
   }))
 }
 
 export function groupTasksByBot(tasks: readonly BotTask[]) {
-  const map = new Map<string, { botId: string; botName: string; botAvatar?: string; activeTasks: BotTask[]; doneTasks: BotTask[]; blockedCount: number }>()
+  const map = new Map<string, { botId: string; botName: string; botAvatar?: string; activeTasks: BotTask[]; blockedCount: number }>()
   for (const task of tasks) {
+    if (task.status === "done") continue
     for (const p of task.participants) {
-      const g = map.get(p.botId) ?? { botId: p.botId, botName: p.botName, botAvatar: p.botAvatar, activeTasks: [], doneTasks: [], blockedCount: 0 }
+      if (p.status === "done") continue
+      const g = map.get(p.botId) ?? { botId: p.botId, botName: p.botName, botAvatar: p.botAvatar, activeTasks: [], blockedCount: 0 }
       map.set(p.botId, g)
       const scoped: BotTask = { ...task, status: p.status, latestNote: p.latestNote ?? task.latestNote, updatedAt: p.updatedAt, participants: [p] }
-      if (p.status === "done") g.doneTasks.push(scoped)
-      else { g.activeTasks.push(scoped); if (p.status === "blocked") g.blockedCount += 1 }
+      g.activeTasks.push(scoped)
+      if (p.status === "blocked") g.blockedCount += 1
     }
   }
   return [...map.values()]
     .map((g) => ({
       ...g,
       activeTasks: g.activeTasks.sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || ts(b.updatedAt) - ts(a.updatedAt)),
-      doneTasks: g.doneTasks.sort((a, b) => ts(b.updatedAt) - ts(a.updatedAt)),
     }))
     .sort((a, b) => b.blockedCount - a.blockedCount || b.activeTasks.length - a.activeTasks.length || a.botName.localeCompare(b.botName))
+}
+
+export function taskChannelPillMeta(
+  task: Pick<BotTask, "channelName" | "channelType" | "participants">,
+  serverName?: string | null,
+): { showIcon: boolean; icon?: "channel" | "group"; serverPrefix?: string; label: string } {
+  if (task.channelName) {
+    return {
+      showIcon: true,
+      icon: task.channelType === "group_dm" ? "group" : "channel",
+      serverPrefix: task.channelType === "group_dm" ? "Group" : (serverName || undefined),
+      label: task.channelName,
+    }
+  }
+  if (task.channelType === "work" || task.channelType === "work_thread") {
+    return { showIcon: false, serverPrefix: "Workbench", label: "Work thread" }
+  }
+  if (task.channelType === "group_dm") {
+    return { showIcon: true, icon: "group", serverPrefix: "Group", label: "Group chat" }
+  }
+  if (task.channelType === "dm") {
+    return { showIcon: false, serverPrefix: "DM", label: `@${task.participants[0]?.botName ?? "Bot"}` }
+  }
+  return { showIcon: true, serverPrefix: serverName || undefined, label: "channel" }
 }
 
 type TaskTimelineItem =

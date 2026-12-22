@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ChannelFollowWatchdog,
   FOLLOW_BACKOFF_SCHEDULE_MS,
-  FOLLOW_HARD_TTL_MS,
 } from "./channel-follow-watchdog";
 
 function createFakeClock(startMs = 1_000_000) {
@@ -52,10 +51,9 @@ function createFakeClock(startMs = 1_000_000) {
 }
 
 describe("ChannelFollowWatchdog", () => {
-  it("runs independent per-channel 5m -> 15m -> 30m -> 45m -> 60m backoff, includes markRefs only, and auto-unfollows at 60m", async () => {
+  it("runs independent per-channel 5m -> 15m -> 30m -> 45m -> 60m backoff, repeats steadily at 60m without auto-unfollowing, and stops only on explicit unfollow", async () => {
     const clock = createFakeClock();
     const delivered: Array<{ agentId: string; text: string }> = [];
-    const autoUnfollowed: Array<{ agentId: string; channels: string[] }> = [];
     const watchdog = new ChannelFollowWatchdog({
       now: clock.now,
       setTimer: clock.setTimer,
@@ -63,9 +61,6 @@ describe("ChannelFollowWatchdog", () => {
       deliver: (agentId, msg) => {
         delivered.push({ agentId, text: msg.text });
         return true;
-      },
-      onAutoUnfollow: (agentId, entries) => {
-        autoUnfollowed.push({ agentId, channels: entries.map((e) => e.channel) });
       },
     });
 
@@ -89,7 +84,7 @@ describe("ChannelFollowWatchdog", () => {
     expect(clock.activeCount()).toBe(1);
     expect(clock.nextDelayMs()).toBe(5 * 60_000);
 
-    // 5m -> 15m -> 30m -> 45m -> 60m (auto-unfollow)
+    // 5m -> 15m -> 30m -> 45m -> 60m -> steady 60m repeats (never auto-unfollows)
     await clock.advanceBy(5 * 60_000);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]!.text).toContain("/Alook#5620/gus-infra (idle 5m)");
@@ -118,14 +113,43 @@ describe("ChannelFollowWatchdog", () => {
     await clock.advanceBy(45 * 60_000);
     expect(delivered).toHaveLength(4);
     expect(clock.nextDelayMs()).toBe(60 * 60_000);
-    expect(autoUnfollowed).toEqual([]);
 
     await clock.advanceBy(60 * 60_000);
     expect(delivered).toHaveLength(5);
-    expect(delivered[4]!.text).toContain("idle 60m — auto-unfollowed; marks kept");
-    expect(autoUnfollowed).toEqual([{ agentId: "bot_1", channels: ["/Alook#5620/gus-infra"] }]);
+    expect(delivered[4]!.text).toContain("/Alook#5620/gus-infra (idle 60m)");
+    expect(delivered[4]!.text).not.toContain("auto-unfollowed");
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
+    expect(watchdog.getBackoffStep("bot_1", { channelId: "c1" })).toBe(4);
+    expect(clock.activeCount()).toBe(1);
+    expect(clock.nextDelayMs()).toBe(60 * 60_000);
+
+    // Additional idle hours keep reminding steadily every 60m until the bot pushes forward, marks blocked, or removes mark.
+    await clock.advanceBy(2 * 60 * 60_000);
+    expect(delivered).toHaveLength(7);
+    expect(delivered[5]!.text).toContain("/Alook#5620/gus-infra (idle 60m)");
+    expect(delivered[6]!.text).toContain("/Alook#5620/gus-infra (idle 60m)");
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
+    expect(clock.nextDelayMs()).toBe(60 * 60_000);
+
+    // Explicit unfollow (bot marked blocked:true or removed mark) clears immediately; re-following resumes from 5m.
+    watchdog.applyMutation({
+      agentId: "bot_1",
+      state: "unfollowed",
+      channelId: "c1",
+      channel: "/Alook#5620/gus-infra",
+    });
     expect(watchdog.hasFollowedChannels("bot_1")).toBe(false);
     expect(clock.activeCount()).toBe(0);
+
+    watchdog.applyMutation({
+      agentId: "bot_1",
+      state: "following",
+      channelId: "c1",
+      channel: "/Alook#5620/gus-infra",
+      resetBackoff: true,
+    });
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
+    expect(clock.nextDelayMs()).toBe(5 * 60_000);
 
     watchdog.stop();
   });
@@ -304,31 +328,50 @@ describe("ChannelFollowWatchdog", () => {
     watchdog.stop();
   });
 
-  it("expires stale follows exceeding the 3h cross-restart hard TTL immediately on hydrateAll", () => {
+  it("keeps long-lived followed channels across hydrateAll restarts without TTL auto-expiry and retries deferred max-step delivery", async () => {
     const startMs = Date.parse("2026-12-10T10:00:00.000Z");
     const clock = createFakeClock(startMs);
-    const expiredCalls: Array<{ agentId: string; channels: string[] }> = [];
+    let allowDeliver = true;
+    const delivered: string[] = [];
     const watchdog = new ChannelFollowWatchdog({
       now: clock.now,
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
-      deliver: () => true,
-      onAutoUnfollow: (agentId, entries) => {
-        expiredCalls.push({ agentId, channels: entries.map((e) => e.channel) });
+      scheduleMs: [5 * 60_000, 60 * 60_000],
+      deliver: (_agentId, msg) => {
+        if (!allowDeliver) return false;
+        delivered.push(msg.text);
+        return true;
       },
     });
 
-    const staleAt = new Date(startMs - FOLLOW_HARD_TTL_MS - 60_000).toISOString();
+    const dayOldAt = new Date(startMs - 24 * 60 * 60_000).toISOString();
     const freshAt = new Date(startMs - 10 * 60_000).toISOString();
     watchdog.hydrateAll({
       bot_1: [
-        { channelId: "c_stale", channel: "/Alook#5620/stale", updatedAt: staleAt, lastActivityAt: staleAt },
+        { channelId: "c_old", channel: "/Alook#5620/long-running", updatedAt: dayOldAt, lastActivityAt: dayOldAt },
         { channelId: "c_fresh", channel: "/Alook#5620/fresh", updatedAt: freshAt, lastActivityAt: freshAt },
       ],
     });
 
-    expect(expiredCalls).toEqual([{ agentId: "bot_1", channels: ["/Alook#5620/stale"] }]);
     expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
+    await clock.advanceBy(5 * 60_000);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toContain("/Alook#5620/long-running");
+    expect(delivered[0]).toContain("/Alook#5620/fresh");
+    expect(watchdog.getBackoffStep("bot_1", { channelId: "c_old" })).toBe(1);
+
+    // Deferred delivery at max step preserves both channels and retries at 60m.
+    allowDeliver = false;
+    await clock.advanceBy(60 * 60_000);
+    expect(delivered).toHaveLength(1);
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
+    expect(clock.nextDelayMs()).toBe(60 * 60_000);
+
+    allowDeliver = true;
+    await clock.advanceBy(60 * 60_000);
+    expect(delivered).toHaveLength(2);
+    expect(delivered[1]).toContain("/Alook#5620/long-running (idle 60m)");
     watchdog.stop();
   });
 

@@ -130,9 +130,11 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     const view = render(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} showClose onClose={onClose} />)
 
     expect(view.getByLabelText("Close tasks")).toBeTruthy()
+    // Done tasks are omitted completely from the Combo Tasks card (Blocked & Running only)
     expect(view.queryByTestId("overview-task-row-m3")).toBeNull()
-    fireEvent.click(view.getByTestId("overview-group-toggle-done"))
-    expect(view.getByTestId("overview-task-row-m3")).toBeTruthy()
+    expect(view.queryByTestId("overview-group-toggle-done")).toBeNull()
+    // Non-interactive ChannelPill inside row button: zero nested <button> elements
+    expect(view.getByTestId("overview-task-row-m1").querySelectorAll("button")).toHaveLength(0)
 
     // Running has 6 items -> capped at 5 with "Show 1 more"
     fireEvent.click(view.getByTestId("overview-show-more-running"))
@@ -163,14 +165,15 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     view.rerender(<BotTasksOverview tasks={resolvedTasks} onSelectTask={onSelect} showClose onClose={onClose} />)
     expect(view.getByTestId("overview-task-row-r5")).toBeTruthy()
 
-    // Restore blocked tasks, switch to By bot -> unique testids per (task, bot)
+    // Restore blocked tasks, switch to By bot -> unique testids per (task, bot), zero Done toggles
     view.rerender(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={onSelect} showClose onClose={onClose} />)
     fireEvent.click(view.getByTestId("tasks-filter-trigger"))
     fireEvent.click(view.getByTestId("overview-filter-blocked"))
     fireEvent.click(view.getByTestId("tasks-filter-trigger"))
     fireEvent.click(view.getByTestId("overview-groupby-bot"))
     expect(view.getByTestId("bot-tasks-overview").getAttribute("data-group-by")).toBe("bot")
-    fireEvent.click(view.getByTestId("overview-bot-done-toggle-b1"))
+    expect(view.queryByTestId("overview-bot-done-toggle-b1")).toBeNull()
+    expect(view.queryByTestId("overview-task-row-m3-b1")).toBeNull()
     fireEvent.click(view.getByTestId("overview-task-row-m1-b1"))
     expect(onSelect).toHaveBeenCalled()
 
@@ -181,10 +184,17 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     fireEvent.click(view.getByTestId("overview-filter-blocked"))
     fireEvent.click(view.getByTestId("tasks-filter-trigger"))
     fireEvent.click(view.getByTestId("overview-bot-filter-b1"))
-    const singleBotTasks = [makeTask({ id: "solo", title: "Solo bot task" })]
+    const singleBotTasks = [makeTask({ id: "solo", title: "Solo bot task", latestNote: null, channelType: "group_dm", channelName: "Release Ops", serverId: null })]
     view.rerender(<BotTasksOverview tasks={singleBotTasks} onSelectTask={onSelect} showClose onClose={onClose} />)
-    expect(view.getByTestId("overview-task-row-solo")).toBeTruthy()
+    expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Working…")
+    expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Group /")
+    expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Release Ops")
     expect(view.getByTestId("tasks-filter-trigger").getAttribute("data-filtered")).toBeNull()
+
+    // Done-only tasks also render the empty state inside Combo Tasks card
+    const doneOnlyEmpty = render(<BotTasksOverview tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />)
+    expect(doneOnlyEmpty.getByText(/When a bot takes something on/i)).toBeTruthy()
+    doneOnlyEmpty.unmount()
 
     // Empty state
     const empty = render(<BotTasksOverview tasks={[]} onSelectTask={onSelect} />)
@@ -195,7 +205,18 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const registry = createCommunityDbRegistry(client, "owner_1")
     registerCommunityDbRegistry(registry)
+    registry.collections.servers.utils.writeInsert({
+      id: "srv1", name: "Alook", icon: null, description: "", ownerId: "owner_1",
+      discriminator: "5620", official: false, isOwner: true, position: 0,
+    } as never)
     const wrapper = makeWrapper(client, registry)
+
+    // BotTasksOverview resolves serverName O(1) from community-db servers collection (0 extra HTTP requests)
+    const overviewWithServer = render(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={vi.fn()} />, { wrapper })
+    expect(overviewWithServer.getByTestId("overview-task-row-m1").textContent).toContain("Alook /")
+    expect(overviewWithServer.getByTestId("overview-task-row-m1").textContent).toContain("design-review")
+    expect(apiFetchMock).not.toHaveBeenCalled()
+    overviewWithServer.unmount()
 
     const onOpen = vi.fn()
     const pill = render(<MessageTaskPill task={MULTI_BOT_TASKS[0]!} onOpen={onOpen} />)
@@ -227,6 +248,7 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
       { wrapper },
     )
     expect(detail.getByTestId("mock-composer").getAttribute("data-hide-attach")).toBe("true")
+    expect(detail.getByTestId("task-detail-jump").textContent).toContain("Alook /")
     expect(detail.getByTestId("task-event-e4").textContent).toContain("finished")
     expect(detail.getByTestId("task-event-e4").textContent).not.toContain("marked done")
     fireEvent.click(detail.getByTestId("task-detail-jump"))
@@ -252,7 +274,7 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(dmView.getByTestId("task-detail-jump").textContent).toContain("@Alli")
     dmView.unmount()
 
-    const workView = render(<TaskDetailView task={{ ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "wk1", channelType: "work" }} canReply={false} />, { wrapper })
+    const workView = render(<TaskDetailView task={{ ...MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!, id: "wk1", channelType: "work_thread" }} canReply={false} />, { wrapper })
     expect(workView.getByTestId("task-detail-jump").textContent).toContain("Work thread")
     workView.unmount()
 
@@ -277,23 +299,86 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     expect(tasksBackContent.getAttribute("aria-hidden")).toBeNull()
     expect(tasksBackContent.hasAttribute("inert")).toBe(false)
 
-    fireEvent.keyDown(stacked.getByTestId("combo-card-deck"), { key: "ArrowRight" })
+    // Keyboard navigation mirrors InboxUnreadCardDeck (ArrowLeft returns to Live, ArrowRight advances to Tasks)
+    fireEvent.keyDown(stacked.getByTestId("combo-card-deck"), { key: "ArrowLeft" })
     expect(stacked.getByTestId("combo-card-deck").getAttribute("data-front-card")).toBe("live")
 
     const deck = stacked.getByTestId("combo-card-deck")
     const viewport = deck.querySelector("[data-slot='combo-card-deck-viewport']") as HTMLElement
+    // Left swipe on Live advances to Tasks AND suppresses follow-up click (no accidental tap after drag!)
     fireEvent.pointerDown(viewport, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 200, clientY: 100 })
-    fireEvent.pointerMove(viewport, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 120, clientY: 102 })
-    fireEvent.pointerUp(viewport, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 120, clientY: 102 })
+    fireEvent.pointerMove(viewport, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 100, clientY: 102 })
+    fireEvent.pointerUp(viewport, { pointerId: 1, isPrimary: true, pointerType: "touch", clientX: 100, clientY: 102 })
     expect(deck.getAttribute("data-front-card")).toBe("tasks")
+    const clickAfterDrag = new MouseEvent("click", { bubbles: true, cancelable: true })
+    viewport.dispatchEvent(clickAfterDrag)
+    expect(clickAfterDrag.defaultPrevented).toBe(true)
+
+    // Multi-touch cancels active drag cleanly
     fireEvent.pointerDown(viewport, { pointerId: 2, isPrimary: true, pointerType: "touch", clientX: 120, clientY: 100 })
-    fireEvent.pointerMove(viewport, { pointerId: 2, isPrimary: true, pointerType: "touch", clientX: 140, clientY: 100 })
-    fireEvent.pointerCancel(viewport, { pointerId: 2, isPrimary: true, pointerType: "touch", clientX: 140, clientY: 100 })
+    fireEvent.pointerDown(viewport, { pointerId: 3, isPrimary: false, pointerType: "touch", clientX: 160, clientY: 100 })
     expect(deck.getAttribute("data-front-card")).toBe("tasks")
-    fireEvent.pointerDown(viewport, { pointerId: 3, isPrimary: true, pointerType: "touch", clientX: 100, clientY: 100 })
-    fireEvent.pointerMove(viewport, { pointerId: 3, isPrimary: true, pointerType: "touch", clientX: 102, clientY: 140 })
-    fireEvent.pointerUp(viewport, { pointerId: 3, isPrimary: true, pointerType: "touch", clientX: 102, clientY: 140 })
+
+    // Vertical scroll yields immediately (pan-y, zero setPointerCapture, never enters dragging)
+    const setPointerCapture = vi.fn()
+    const releasePointerCapture = vi.fn()
+    viewport.setPointerCapture = setPointerCapture
+    viewport.releasePointerCapture = releasePointerCapture
+    viewport.hasPointerCapture = () => true
+    fireEvent.pointerDown(viewport, { pointerId: 4, isPrimary: true, pointerType: "touch", clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(viewport, { pointerId: 4, isPrimary: true, pointerType: "touch", clientX: 102, clientY: 140 })
+    fireEvent.pointerUp(viewport, { pointerId: 4, isPrimary: true, pointerType: "touch", clientX: 102, clientY: 140 })
+    expect(setPointerCapture).not.toHaveBeenCalled()
+    expect(viewport.getAttribute("data-deck-phase")).toBe("idle")
     expect(deck.getAttribute("data-front-card")).toBe("tasks")
+
+    // Right swipe on Tasks returns to Live
+    fireEvent.pointerDown(viewport, { pointerId: 5, isPrimary: true, pointerType: "touch", clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(viewport, { pointerId: 5, isPrimary: true, pointerType: "touch", clientX: 210, clientY: 102 })
+    fireEvent.pointerUp(viewport, { pointerId: 5, isPrimary: true, pointerType: "touch", clientX: 210, clientY: 102 })
+    expect(setPointerCapture).toHaveBeenCalledWith(5)
+    expect(deck.getAttribute("data-front-card")).toBe("live")
+
+    // With real non-zero clientWidth: hover peek, animated settle + transitionend, cancel, lostPointerCapture, blur & rapid flush
+    Object.defineProperty(viewport, "clientWidth", { value: 340, configurable: true })
+    fireEvent.animationEnd(viewport)
+    expect(viewport.getAttribute("data-deck-entering")).toBeNull()
+    fireEvent.mouseEnter(stacked.getByTestId("combo-deck-peek-tasks"))
+    expect(viewport.getAttribute("data-deck-hover")).toBe("next")
+    fireEvent.mouseLeave(stacked.getByTestId("combo-deck-peek-tasks"))
+    expect(viewport.getAttribute("data-deck-hover")).toBeNull()
+
+    // Drag left past threshold -> settling -> transitionend completes commit synchronously
+    fireEvent.pointerDown(viewport, { pointerId: 6, isPrimary: true, pointerType: "touch", clientX: 220, clientY: 100 })
+    fireEvent.pointerMove(viewport, { pointerId: 6, isPrimary: true, pointerType: "touch", clientX: 110, clientY: 102 })
+    expect(viewport.getAttribute("data-deck-phase")).toBe("dragging")
+    expect(viewport.getAttribute("data-deck-dir")).toBe("next")
+    fireEvent.pointerUp(viewport, { pointerId: 6, isPrimary: true, pointerType: "touch", clientX: 110, clientY: 102 })
+    expect(viewport.getAttribute("data-deck-phase")).toBe("settling")
+    expect(viewport.getAttribute("data-deck-commit")).toBe("next")
+    const incomingSlot = viewport.querySelector('[data-deck-slot="1"]') as HTMLElement
+    const trEv = new Event("transitionend", { bubbles: true })
+    Object.defineProperty(trEv, "propertyName", { value: "transform" })
+    act(() => { incomingSlot.dispatchEvent(trEv) })
+    expect(deck.getAttribute("data-front-card")).toBe("tasks")
+    expect(viewport.getAttribute("data-deck-phase")).toBe("idle")
+
+    // Below-threshold drag -> cancel settle; lostPointerCapture & window blur abort cleanly
+    fireEvent.pointerDown(viewport, { pointerId: 7, isPrimary: true, pointerType: "touch", clientX: 120, clientY: 100 })
+    fireEvent.pointerMove(viewport, { pointerId: 7, isPrimary: true, pointerType: "touch", clientX: 140, clientY: 101 })
+    fireEvent.pointerUp(viewport, { pointerId: 7, isPrimary: true, pointerType: "touch", clientX: 140, clientY: 101 })
+    expect(viewport.getAttribute("data-deck-phase")).toBe("settling")
+    fireEvent.keyDown(deck, { key: "ArrowLeft" })
+    // Rapid ArrowRight flushes pending settle cleanly
+    fireEvent.keyDown(deck, { key: "ArrowRight" })
+    fireEvent.pointerDown(viewport, { pointerId: 8, isPrimary: true, pointerType: "touch", clientX: 120, clientY: 100 })
+    fireEvent.pointerMove(viewport, { pointerId: 8, isPrimary: true, pointerType: "touch", clientX: 180, clientY: 101 })
+    fireEvent.lostPointerCapture(viewport, { pointerId: 8 })
+    expect(viewport.getAttribute("data-deck-phase")).toBe("settling")
+    fireEvent.pointerDown(viewport, { pointerId: 9, isPrimary: true, pointerType: "touch", clientX: 120, clientY: 100 })
+    fireEvent.pointerMove(viewport, { pointerId: 9, isPrimary: true, pointerType: "touch", clientX: 180, clientY: 101 })
+    act(() => { window.dispatchEvent(new Event("blur")) })
+    expect(viewport.getAttribute("data-deck-phase")).toBe("idle")
     stacked.unmount()
 
     // P2-9: when only old done tasks exist alongside running sessions, do NOT stack a 2-card deck
@@ -520,10 +605,15 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     const dir = dirname(fileURLToPath(import.meta.url))
     const deckCss = readFileSync(resolve(dir, "combo-deck.module.css"), "utf8")
     const keyframes = deckCss.match(/@keyframes[\s\S]*?\}/g) ?? []
-    expect(keyframes.length).toBeGreaterThanOrEqual(4)
+    expect(keyframes.length).toBeGreaterThanOrEqual(1)
     for (const block of keyframes) {
       expect(block).not.toMatch(/\b(width|height|top|left|right|bottom|inset|box-shadow|filter)\s*:/i)
       expect(block).not.toMatch(/var\(--/)
+    }
+    const transitions = deckCss.match(/transition\s*:[^;]+;/g) ?? []
+    expect(transitions.length).toBeGreaterThanOrEqual(2)
+    for (const rule of transitions) {
+      expect(rule).not.toMatch(/\b(width|height|top|left|right|bottom|inset|box-shadow|filter)\b/i)
     }
     const pillCss = readFileSync(resolve(dir, "message-task-pill.module.css"), "utf8")
     expect(pillCss).not.toContain("comboDeck")
