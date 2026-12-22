@@ -1,0 +1,202 @@
+export const metadata = {
+  slug: "grok-build-alternatives",
+  title: "6 Best Grok Build Alternatives in 2026 (Teams, IDEs & Open CLIs)",
+  seoTitle: "6 Best Grok Build Alternatives in 2026 (Open & Team-Ready)",
+  date: "2026-12-22",
+  author: "Alook Team",
+  excerpt:
+    "Compare 6 active Grok Build (formerly Cursor) alternatives in 2026 across $0/seat team rooms, AI IDEs, and open CLIs, with verified pricing and BYOK rules.",
+  readingTime: "11 min read",
+  image: "/blog/grok-build-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Is Cursor now Grok Build, and what changed for pricing and limits?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. On November 30, 2026, SpaceXSI renamed Cursor to Grok Build and folded new plans into The X Subscription: Free ($0/mo), Plus ($8/mo), Premium ($30/mo), Super ($100/mo), and Ultra ($200/mo), with Teams at $30, $100, or $200/seat/month (no Plus seat tier). Paid plans share one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot; third-party models like Claude or GPT are excluded from that pool and draw from prepaid credit at API list price on Premium and above, plus a $0.25/M Grok Build Token Rate on eligible Teams and Enterprise requests including BYOK.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How does Grok Build compare to OpenAI Codex for daily repo work?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Grok Build combines an AI-native IDE, a rewritten Agents Window, and the grok terminal UI under The X Subscription, where first-party Grok and Composer models share a weekly pool with Grok Chat and Grok Bot. OpenAI Codex (CLI, Desktop, and Cloud; Apache 2.0 CLI on GitHub) runs directly on ChatGPT Plus ($20/mo), Pro, Business, or OpenAI API keys without tying coding capacity to an X subscription or charging a separate prepaid layer for OpenAI models.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What is the best free or open-source Grok Build CLI alternative?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "For a solo developer who wants a model-agnostic terminal agent with zero vendor lock-in, OpenCode (MIT, 235k+ GitHub stars) runs free with direct API keys, local Ollama models, rotating free models, or optional OpenCode Go ($10/mo). For teams that want open-source shared rooms over existing CLIs at $0 per seat, Alook is Apache 2.0 and starts at $0/month hosted or self-hosted.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Which Grok Build alternative keeps inline Tab autocomplete inside an IDE?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "VS Code with GitHub Copilot ($0 Free; $10/mo Pro with unlimited Tab completions, next-edit suggestions, and $15/mo AI credits; $19/user/mo Business) and Windsurf, now integrated into Devin Desktop ($0 Free with unlimited Tab completions; $20/mo Pro; $80/mo flat Teams plan for up to 100 members on shared credits), both preserve inline Tab editing without buying The X Subscription.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "When does switching directly to Claude Code save money over Grok Build?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Because third-party Claude requests sit outside Grok Build's weekly pool and bill from prepaid API credit (plus the $0.25/M Grok Build Token Rate on eligible Teams seats), developers who run Claude Sonnet or Opus most of the day often pay twice: once for the $30 to $200 X Subscription seat and again for API credits. Moving directly to Claude Pro ($20/mo), Max ($100/mo), or Ultra ($200/mo) folds Claude Code into one Anthropic allowance with no third-party surcharge.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How does Alook handle non-coding teammates, local repos, and privacy?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Non-technical teammates, including founders, PMs, designers, and clients, can join unlimited servers and channels at $0 per seat without installing any agent tooling. Repositories and CLI credentials remain on each developer's own computer instead of syncing to a cloud workspace; command execution follows your local CLI's sandbox settings, and Alook's on-device privacy filter blocks secrets, tokens, emails, and phone numbers before any reply leaves the machine.",
+        },
+      },
+    ],
+  },
+];
+
+![Side-by-side comparison diagram of Grok Build (formerly Cursor) on the left and six active 2026 alternatives (VS Code Copilot, Windsurf, Claude Code, Codex, OpenCode, and Alook) on the right, contrasting shared weekly pools and $30 to $200 per-seat Teams tiers against $0/seat team rooms and open CLIs.](/blog/grok-build-alternatives/hero.webp)
+
+After Cursor was [renamed Grok Build](https://grok.com/news/cursor-is-now-grok-build) on November 30, 2026, new individual and team plans moved onto **The X Subscription**: **$0 Free, $8 Plus, $30 Premium, $100 Super, and $200 Ultra**, with Teams seats starting at **$30/seat/month** (Plus is not offered for teams). Six active Grok Build alternatives in December 2026 cover the three jobs developers actually migrate for: **IDEs with unlimited Tab autocomplete** (VS Code + GitHub Copilot, Windsurf / Devin Desktop), **direct terminal agents decoupled from X's shared weekly pool** (Claude Code, OpenAI Codex, OpenCode), and **$0/seat team and community IM rooms over 9+ local CLIs** (Alook).
+
+Three billing details in [Grok Build's models and pricing documentation](https://docs.grok.com/build/agents-window/models-and-pricing) drive most team switches. First, every paid plan draws from **one shared weekly usage pool** covering Grok Build editor agents, the [Grok Build TUI](https://docs.grok.com/build/overview) (`grok`), Cloud Agents, Grok Bot, and Grok Chat. Heavy Grok Bot runs or chat sessions drain your coding quota too, so active agent users hit 100% earlier in the week. Second, **third-party models (Claude, GPT, Gemini) sit outside the weekly pool**: they are unavailable on Free and Plus, and on Premium ($30/mo) and above they bill from **prepaid credit at API list price** from request one. Third, on Teams and Enterprise, eligible third-party and **bring-your-own-key (BYOK)** requests add a **$0.25 per million token Grok Build Token Rate** on input, output, and cached tokens (unless using Cost mode or a model with cache-read pricing strictly under $0.10/M).
+
+> **Scenario Match: Which Grok Build alternative fits your workflow**
+> - **Drop-in IDE Tab autocomplete & next-edit suggestions at lower seat cost:** **VS Code + GitHub Copilot** ($0 Free, $10/mo Pro, $19/user/mo Business) or **Windsurf / Devin Desktop** ($0 Free, $20/mo Pro, $80/mo flat Teams for up to 100 members).
+> - **Direct Anthropic or OpenAI coding without prepaid top-ups or X bundles:** **Claude Code** ($20/mo Pro to $200/mo Ultra, or API) or **OpenAI Codex** ($20/mo ChatGPT Plus, Pro, or Apache 2.0 CLI + API).
+> - **MIT open-source terminal agent with zero subscription lock-in:** **OpenCode** ($0 CLI + BYOK / Ollama, or optional OpenCode Go from $10/mo).
+> - **$0/seat team & community IM rooms over 9+ local CLIs (no agent needed to join):** **Alook** (Apache 2.0, hosted Free $0/mo, Studio $20/mo, House $40/mo, or self-host free; zero token markup). See [multiplayer AI rooms](/multiplayer-ai).
+
+*Pricing, plan rules, and GitHub repository activity (`archived: false`) verified December 22, 2026 against official vendor pricing pages and GitHub API metadata.*
+
+## The 6 best Grok Build alternatives at a glance
+
+Pick based on what actually hurts after the Cursor-to-Grok-Build change: paying $30+/seat just to loop reviewers in, paying extra on third-party models and BYOK, losing coding quota to a shared X weekly pool, or wanting a lighter local tool.
+
+| Tool | Best fit | Models & BYOK | Pricing (Dec 2026) |
+|---|---|---|---|
+| **VS Code + Copilot** (IDE · Proprietary) | Unlimited Tab edits & org spend caps | Multi-model + Claude/Codex (AI credits) | Free $0, Pro $10, Biz $19/seat |
+| **Windsurf / Devin** (AI IDE · Proprietary) | AI-native Tab IDE + flat team plan | OpenAI, Claude, Gemini, SpaceXSI | Free $0, Pro $20; Teams **$80 flat** |
+| **Claude Code** (CLI/IDE · Proprietary) | Deep Anthropic repo work, no top-ups | Claude plans or Anthropic API | Pro $20, Max $100, Team $25/$125/seat |
+| **OpenAI Codex** (CLI Apache 2.0 / Desktop) | Diff-first work off X's weekly pool | ChatGPT plans or OpenAI API | Plus $20+, or API |
+| **OpenCode** (CLI/Desktop · MIT) | Open-source agent across APIs & Ollama | Direct BYOK, Ollama, or Go | $0 CLI; Go $10, Teams $20/seat |
+| **Alook** (Team IM · Apache 2.0) | $0/seat rooms over 9+ local CLIs | Reuses local CLIs (**0% markup**) | Free $0, Studio $20; **$0/seat** |
+
+## When staying on Grok Build is still the right choice
+
+Switching an editor or CI setup takes real time. Keep Grok Build when these three conditions hold:
+
+- **You rely on Cursor's inline Tab autocomplete plus native Grok 4.7 or Composer 2.5 models.** If you code solo, stay inside included first-party models, and already want X perks on [The X Subscription](https://grok.com/pricing), $8/month Plus (fixed medium effort) or $30/month Premium covers editor completions, Grok Chat, and Grok Build TUI under one bill.
+- **You are grandfathered on a legacy Cursor Pro ($20/month) or legacy Teams seat.** Per [Grok Build's pricing docs](https://docs.grok.com/build/agents-window/models-and-pricing), legacy Hobby, Pro, Pro+, and Teams seats keep their older two-pool monthly billing until you manually switch or cancel.
+- **Your org standardizes on Grok Build's Origin hosting, Bugbot reviews, and multiplayer Projects.** When every contributor already holds a paid Grok Build Teams seat and mostly runs Cost mode or included Grok models, staying put avoids retraining the team.
+
+Move off (or layer beside) Grok Build when you pay $30 to $200/seat for people who only review work, when Claude or OpenAI models trigger prepaid top-ups plus the $0.25/M Teams token rate, or when shared weekly limits cut coding sessions short. If your friction is with the cloud personal agent side instead of the IDE or CLI, see our separate [7 best Grok Bot alternatives](/blog/grok-bot-alternatives) guide.
+
+## Comparing the 6 Grok Build alternatives by workflow
+
+### VS Code + GitHub Copilot: Familiar editor with unlimited Tab edits and spend caps
+
+If you want to keep inline Tab autocomplete without an X subscription, [VS Code](https://code.visualstudio.com/) with [GitHub Copilot](https://github.com/features/copilot/plans) is the most direct drop-in. Copilot Free ($0/mo) gives 2,000 completions per month; **Pro ($10/mo)** includes unlimited completions, next-edit suggestions, cloud code reviews, third-party agent access (including Claude Code and Codex), and $15/mo in GitHub AI Credits ($10 base plus $5 flex).
+
+Heavier individual tiers run Pro+ ($39/mo, $70 credits) and Max ($100/mo, $200 credits). On **Copilot Business ($19/user/mo)** and **Enterprise ($39/user/mo)**, admins set hard usage budgets with alerts at 75%, 90%, and 100%, keeping per-seat costs well below Grok Build Teams' $30 to $200/seat floor while staying inside standard GitHub governance.
+
+**Trade-off:** Multi-model agent runs draw from monthly AI credits instead of the unlimited completions pool, so heavy autonomous edits can exhaust Pro's $15 allowance quickly.
+
+### Windsurf (Devin Desktop): AI-native IDE with flat $80/month Teams option
+
+For teams that liked Cursor's AI-native editor and want to stay in a dedicated IDE outside X's bundle, Windsurf has moved under Cognition's [Devin Desktop](https://devin.ai/desktop) and [Devin pricing](https://devin.ai/pricing). Automatic daily and weekly resetting quotas replaced the old monthly prompt-credit cap, while **Tab autocomplete and inline edits stay unlimited on Free ($0/mo)**.
+
+Individual **Pro is $20/mo** (frontier models across OpenAI, Claude, Gemini, and SpaceXSI plus Devin Cloud and optional reuse of your ChatGPT plan) and Max is $200/mo. For growing teams, **Devin Teams costs a flat $80/month** for up to 100 members on shared on-demand credits with SAML/OIDC SSO and 3-tier cost controls, avoiding $30/seat multiplication for occasional reviewers.
+
+**Trade-off:** Devin Teams' $80/month flat fee covers platform seats only; shared on-demand model credits still meter separately at API rates, and the editor stays proprietary.
+
+### Claude Code: Direct Anthropic terminal and extension without prepaid top-ups
+
+When most of your prepaid credit inside Grok Build goes straight to Claude Sonnet or Opus, running [Claude Code](https://code.claude.com/docs/en/overview) directly removes the middle layer. One [Claude plan](https://claude.com/pricing) covers both Claude chat and Claude Code with no third-party surcharge: **Pro ($20/mo, or $17/mo billed annually)**, **Max ($100/mo, 5x usage plus $100 monthly API credits)**, **Ultra ($200/mo, 10x weekly usage, no 5-hour cap for verified accounts, plus $200 API credits)**, or Team ($25 standard / $125 premium per seat).
+
+You keep your preferred editor via the official VS Code extension or terminal CLI, get native auto memory and lifecycle hooks, and can check the full 1v1 breakdown in our [Cursor (Grok Build) vs Claude Code guide](/blog/cursor-vs-claude-code).
+
+**Trade-off:** Claude Code is locked to Anthropic models, includes no inline Tab autocomplete, and hits usage caps fast during long Opus sessions on Pro.
+
+### OpenAI Codex: Apache 2.0 CLI and ChatGPT-bundled engineering
+
+For Grok Build vs Codex, the split comes down to whether you already pay for ChatGPT and want coding usage separated from Grok Chat and Grok Bot. [OpenAI Codex CLI](https://learn.chatgpt.com/docs/cli) ([`openai/codex`](https://github.com/openai/codex), Apache 2.0, 139k+ GitHub stars, verified active Dec 22, 2026), Codex Desktop, and Codex Cloud run directly on [ChatGPT plans](https://chatgpt.com/pricing/) (starting at Plus $20/mo) or direct OpenAI API keys.
+
+Codex handles diff-first repo workflows and isolated Git worktree runs cleanly. When half your engineering team runs Codex and the other half runs Claude Code, see our [Claude Code vs Codex comparison](/blog/claude-code-vs-codex) and [how to use Claude Code and Codex together](/blog/claude-code-and-codex-same-team).
+
+**Trade-off:** Codex is limited to OpenAI models, skips inline Tab autocomplete in your editor, and caps weekly usage tightly on the $20 Plus tier.
+
+### OpenCode: MIT open-source terminal agent with zero vendor lock-in
+
+Developers who want full control over prompts, providers, and local models without a proprietary IDE or X subscription pick [OpenCode](https://opencode.ai/) ([`anomalyco/opencode`](https://github.com/anomalyco/opencode), MIT, 235k+ GitHub stars, verified active Dec 22, 2026). The CLI, desktop, and web app cost $0 and connect directly to Anthropic, OpenAI, Google, local Ollama models, or rotating free models with zero token markup.
+
+If you want managed open-weight coding models under a flat fee, optional [OpenCode Go](https://opencode.ai/docs/console/go/) starts at **$10/mo** (Go Plus $40/mo; Go Teams $20/member/mo) with workspace region and privacy controls. Share project rules across OpenCode, Claude Code, and Grok Build via `AGENTS.md` (convert legacy `.cursorrules` files offline with our [agent rules converter](/tools/agent-rules-converter)), or browse more terminal options in our [OpenCode alternatives guide](/blog/opencode-alternatives).
+
+**Trade-off:** OpenCode has no built-in inline Tab editor, and running direct BYOK means managing your own API keys, rate limits, and provider config hygiene.
+
+### Alook: $0/seat team and community IM workspace over 9+ local CLIs
+
+[Alook](https://github.com/alookai/alook) is a team and community chat app first, so nobody needs to install a coding agent just to join. Founders, product managers, designers, and external clients join unlimited servers and channels at **$0 per seat** in any browser or desktop app.
+
+Engineers connect local CLIs from their own computers with **zero token markup** and no $0.25/M BYOK fee, while local privacy filters block passwords, API keys, emails, and phone numbers before replies leave the machine. Hosted plans start at Free ($0/mo for 3 bots on 1 machine per user; Studio $20/mo; House $40/mo; see [Alook pricing](/pricing) and [compare Alook](/compare)), or self-host under Apache 2.0.
+
+**Trade-off:** Alook has no built-in code editor or inline Tab autocomplete, so engineers still edit in VS Code or Neovim; hosting a bot requires a local CLI on an online computer, and shell isolation follows your CLI's sandbox rules.
+
+## Monthly cost comparison for a 6-person product team
+
+Take a realistic six-person team: three engineers (mixing Claude, OpenAI, and open-source models) plus three non-coding collaborators (a founder, product manager, and designer or client lead) who review progress and ask technical questions. Both Grok Build rows use the $30/seat Premium tier ($100/seat Super adds $210/month for three engineers). The individual CLI stack below uses personal plans (no enterprise SSO or centralized billing); moving to team-governed developer tiers (such as Claude Team Premium at $125/seat or OpenCode Go Teams at $20/member) raises model spend accordingly, and Alook Studio ($20/month) expands bot and machine limits when needed.
+
+| 6-person setup | Platform & reviewer seats | Models & BYOK | Est. monthly total |
+|---|---|---|---|
+| **Grok Build Teams (all 6)** | $180/mo (6 × $30; $90 is 3 reviewers) | Prepaid API + **$0.25/M Token Rate** | **$180/mo + API & $0.25/M** |
+| **Grok Build Teams (3 devs)** | $90/mo (3 × $30); reviewers use Slack | Prepaid API + $0.25/M Teams fee | **$90/mo + API & $0.25/M** |
+| **VS Code + Copilot Biz (3 devs)** | $57/mo (3 × $19); no non-coder room | Included credits + overage | **$57+/mo** (devs only) |
+| **Windsurf / Devin Teams (6)** | **$80/mo flat** (up to 100 members) | Shared on-demand API credits | **$80/mo + shared credits** |
+| **Standalone CLIs (3 devs)** | **$0/mo** (no shared reviewer room) | Claude $20 + ChatGPT $20 + Go $10 | **$50/mo** (devs only, personal) |
+| **Alook Free + 3 dev CLIs** | **$0/mo** ($0/seat unlimited humans) | Same $50/mo personal plans, 0% markup | **$50/mo ($0 platform)** |
+
+You can model your exact headcount, seat tiers, and token spend offline with our [AI agent cost calculator](/tools/ai-agent-cost-calculator).
+
+## Keeping Grok Build alongside Claude Code and Codex in one room
+
+Teams rarely switch every engineer off an editor in one week. One developer can keep [Grok Build](/agents/grok) (or legacy [Cursor CLI](/agents/cursor)) for fast UI edits while teammates run [Claude Code](/agents/claude-code), [Codex](/agents/codex), or [OpenCode](/agents/opencode) in the terminal. Putting all of them into one shared [human-agent collaboration](/blog/human-agent-collaboration) workspace lets a product manager or client ask a question in plain chat and get answers straight from whichever local CLI owns that repo, without paying $30/seat for every human who wants to join the thread.
+
+To try that mixed setup without changing your editor, [download the Alook desktop app](/download) and pair one local CLI, or walk through the [Grok Build and Claude Code tutorial](/tutorials/grok-and-claude-code) and [Grok Build and Codex tutorial](/tutorials/grok-and-codex).
+
+## Grok Build alternatives FAQ
+
+### Is Cursor now Grok Build, and what changed for pricing and limits?
+
+Yes. On November 30, 2026, SpaceXSI renamed Cursor to Grok Build and folded new plans into The X Subscription: Free ($0/mo), Plus ($8/mo), Premium ($30/mo), Super ($100/mo), and Ultra ($200/mo), with Teams at $30, $100, or $200/seat/month (no Plus seat tier). Paid plans share one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot; third-party models like Claude or GPT are excluded from that pool and draw from prepaid credit at API list price on Premium and above, plus a $0.25/M Grok Build Token Rate on eligible Teams and Enterprise requests including BYOK.
+
+### How does Grok Build compare to OpenAI Codex for daily repo work?
+
+Grok Build combines an AI-native IDE, a rewritten Agents Window, and the grok terminal UI under The X Subscription, where first-party Grok and Composer models share a weekly pool with Grok Chat and Grok Bot. OpenAI Codex (CLI, Desktop, and Cloud; Apache 2.0 CLI on GitHub) runs directly on ChatGPT Plus ($20/mo), Pro, Business, or OpenAI API keys without tying coding capacity to an X subscription or charging a separate prepaid layer for OpenAI models.
+
+### What is the best free or open-source Grok Build CLI alternative?
+
+For a solo developer who wants a model-agnostic terminal agent with zero vendor lock-in, OpenCode (MIT, 235k+ GitHub stars) runs free with direct API keys, local Ollama models, rotating free models, or optional OpenCode Go ($10/mo). For teams that want open-source shared rooms over existing CLIs at $0 per seat, Alook is Apache 2.0 and starts at $0/month hosted or self-hosted.
+
+### Which Grok Build alternative keeps inline Tab autocomplete inside an IDE?
+
+VS Code with GitHub Copilot ($0 Free; $10/mo Pro with unlimited Tab completions, next-edit suggestions, and $15/mo AI credits; $19/user/mo Business) and Windsurf, now integrated into Devin Desktop ($0 Free with unlimited Tab completions; $20/mo Pro; $80/mo flat Teams plan for up to 100 members on shared credits), both preserve inline Tab editing without buying The X Subscription.
+
+### When does switching directly to Claude Code save money over Grok Build?
+
+Because third-party Claude requests sit outside Grok Build's weekly pool and bill from prepaid API credit (plus the $0.25/M Grok Build Token Rate on eligible Teams seats), developers who run Claude Sonnet or Opus most of the day often pay twice: once for the $30 to $200 X Subscription seat and again for API credits. Moving directly to Claude Pro ($20/mo), Max ($100/mo), or Ultra ($200/mo) folds Claude Code into one Anthropic allowance with no third-party surcharge.
+
+### How does Alook handle non-coding teammates, local repos, and privacy?
+
+Non-technical teammates, including founders, PMs, designers, and clients, can join unlimited servers and channels at $0 per seat without installing any agent tooling. Repositories and CLI credentials remain on each developer's own computer instead of syncing to a cloud workspace; command execution follows your local CLI's sandbox settings, and Alook's on-device privacy filter blocks secrets, tokens, emails, and phone numbers before any reply leaves the machine.
