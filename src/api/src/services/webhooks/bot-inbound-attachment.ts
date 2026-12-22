@@ -65,7 +65,7 @@ export async function storeBotInboundAttachment(
     filename: safeName,
     contentType: safeContentType,
     size: input.bytes.byteLength,
-    uploadScope: "human",
+    uploadScope: "bot",
   })
   return {
     ok: true,

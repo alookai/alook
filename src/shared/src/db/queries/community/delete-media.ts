@@ -1,12 +1,12 @@
 import { advanceReadStateRevisionsForUsersBuilder } from "./read-state-revision";
 import { and, eq, exists, inArray, isNotNull, isNull, lte, or, notExists, notInArray, sql, type SQL } from "drizzle-orm"
 import {
+  accountChannelCursor,
   communityAttachment,
   communityChannel,
   communityMention,
   communityMessage,
   communityMessageAttachment,
-  communityReadState,
   communityServer,
   communityServerFolder,
   communityServerFolderItem,
@@ -47,12 +47,12 @@ async function prepareImpactedHumanGuards<TExtra>(
     .from(communityMessage)
     .where(inArray(communityMessage.channelId, scopedChannelIds))
   const impactedReadStatesQuery = db
-    .selectDistinct({ userId: communityReadState.userId })
-    .from(communityReadState)
+    .selectDistinct({ userId: accountChannelCursor.accountId })
+    .from(accountChannelCursor)
     .crossJoin(user)
     .where(and(
-      inArray(communityReadState.channelId, scopedChannelIds),
-      eq(user.id, communityReadState.userId),
+      inArray(accountChannelCursor.channelId, scopedChannelIds),
+      eq(user.id, accountChannelCursor.accountId),
       eq(user.isBot, false),
     ))
   const impactedMentionsQuery = db
@@ -79,8 +79,8 @@ async function prepareImpactedHumanGuards<TExtra>(
   )
   const enumeratedUserHasEffect = sql<boolean>`(
     EXISTS (
-      SELECT 1 FROM ${communityReadState} AS current_state
-      WHERE current_state.user_id = CAST(value AS TEXT)
+      SELECT 1 FROM ${accountChannelCursor} AS current_state
+      WHERE current_state.account_id = CAST(value AS TEXT)
         AND current_state.channel_id IN (
           SELECT scoped_channel.id FROM ${communityChannel} AS scoped_channel
           WHERE ${scopedChannelWhereSql}
@@ -112,11 +112,14 @@ async function runGuardedDeleteBatch<TDeleted>(
   const deleteIndex = impactedUserIds.length > 0 ? 1 : 0
   const results = (await db.batch([
     ...(impactedUserIds.length > 0
-      ? [advanceReadStateRevisionsForUsersBuilder(
-          db,
-          impactedUserIds,
-          and(rootStillExists, impactedHumansStable, enumeratedUserHasEffect)!,
-        )]
+      ? [
+          advanceReadStateRevisionsForUsersBuilder(
+            db,
+            impactedUserIds,
+            and(rootStillExists, impactedHumansStable, enumeratedUserHasEffect)!,
+            { bumpFullSync: true },
+          ),
+        ]
       : []),
     deleteStatement,
     ...trailingStatements,

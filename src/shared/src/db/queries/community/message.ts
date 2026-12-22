@@ -1,56 +1,26 @@
-import { aliasedTable, eq, ne, and, asc, desc, gt, gte, isNotNull, isNull, lt, lte, or, notExists, sql, inArray, count, type GetColumnData } from "drizzle-orm";
+import { eq, ne, and, asc, desc, gt, gte, isNull, lt, lte, or, sql, inArray, type GetColumnData } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
-  communityMessage,
   communityChannel,
-  communityReadState,
-  communityReadStateRevision,
-  communityMessageSeq,
+  communityMessage,
   communityChannelMember,
-  communityMention,
-  communityQuestionTodo,
   communityMessageTag,
-  communityAttachment,
-  communityMessageAttachment,
-  communityServerMember,
-  communityUserProfile,
 } from "../../community-schema";
 import { user } from "../../schema";
-import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import type { CommunityMessagePosition } from "../../../community/resources";
+import { appendMessage } from "../../../community/kernel/append";
+import type { KernelAppendMessageCommand, KernelMessageRecord } from "../../../community/kernel/types";
 import {
   isMessageAttachmentConflict, isMessagePageConflict,
-  isMessageSeqConflict,
-  parseInsertedAuthorProfile,
-  parseUpdatedChannelMetrics,
-  type AuthorProfileQueryRow,
   type InsertedMessageAuthorProfile,
 } from "./message-insert-helpers";
 
 export { isMessageAttachmentConflict, isMessagePageConflict, type InsertedMessageAuthorProfile };
-import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
-import { attachmentReadableSql } from "./attachment";
-import { markChannelMentionsReadBuilder, markMessageMentionReadBuilder } from "./mention";
-import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";
-import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
-
-// The canonical sender admits bursts of up to 30 requests per actor. Keep the
-// ordinary-send retry budget above a full admitted collision wave so a hot
-// channel drains to distinct seqs instead of surfacing a false 500, while
-// still bounding pathological contention. Aligned sends remain single-shot:
-// their first seq conflict returns null below.
-const MAX_SEQ_CLAIM_ATTEMPTS = 64;
-
-export async function getIssuedSeq(db: Database, channelId: string): Promise<number> {
-  const rows = await db
-    .select({ nextSeq: communityMessageSeq.nextSeq })
-    .from(communityMessageSeq)
-    .where(eq(communityMessageSeq.channelId, channelId));
-  return rows[0]?.nextSeq ?? 0;
-}
+import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 
 const DEFAULT_LIMIT = 50;
 
@@ -66,378 +36,69 @@ function safeParseEmbeds(raw: string | null, messageId: string): unknown | undef
   }
 }
 
-export type CreateMessageData = {
-  id?: string;
-  authorId: string;
+export type CreateMessageData = Omit<
+  KernelAppendMessageCommand,
+  | "authorKind"
+  | "extraStatements"
+  | "attachmentUploadScope"
+  | "expectedSeq"
+  | "advanceAuthorRead"
+  | "skipNoncePrecheck"
+  | "rethrowNonceConflict"
+> & {
   authorKind?: "human" | "bot";
-  content: string;
-  channelId: string;
-  type?: string;
-  mentionType?: string;
-  replyToId?: string;
-  embeds?: string;
-  friendshipId?: string;
-  clientNonce?: string;
   extraStatements?: unknown[];
-  attachmentIds?: string[];
   attachmentUploadScope?: "bot" | "work_thread";
-  mentions?: { userId: string; kind: string }[];
-  participants?: { userId: string; source: string }[];
-  forumThread?: {
-    id: string;
-    serverId: string;
-    name: string;
-  };
-  questionAssigneeUserIds?: string[];
-  preserveReadStateWhenOtherUnread?: { serverId?: string };
-  markReplyMentionRead?: boolean;
-  includeAuthorProfile?: boolean;
   skipAuthorWatermark?: boolean;
+};
+
+export type CreatedMessageRow = KernelMessageRecord & {
+  readStateRevision?: number;
+  authorProfile?: InsertedMessageAuthorProfile;
+  updatedChannelMetrics?: { messageCount: number; lastMessageAt: string | null };
+  joinedParticipantUserIds: string[];
+  createdThread?: { id: string; name: string; createdAt: string };
 };
 
 export async function createMessage(
   db: Database,
   data: CreateMessageData & { expectedSeq?: undefined; initialSeq?: number }
-): Promise<Awaited<ReturnType<typeof insertMessageRow>>>;
+): Promise<CreatedMessageRow>;
 export async function createMessage(
   db: Database,
   data: CreateMessageData & { expectedSeq: number; initialSeq?: undefined }
-): Promise<Awaited<ReturnType<typeof insertMessageRow>> | null>;
+): Promise<CreatedMessageRow | null>;
 export async function createMessage(
   db: Database,
-  data: CreateMessageData & { expectedSeq?: number; initialSeq?: number }
-) {
-  const aligned = data.expectedSeq !== undefined;
-  let expectedSeq = data.expectedSeq ?? data.initialSeq ?? await getIssuedSeq(db, data.channelId);
-
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await insertMessageRow(db, data, expectedSeq);
-    } catch (error) {
-      if (!isMessageSeqConflict(error)) throw error;
-      if (aligned) return null;
-      if (attempt === MAX_SEQ_CLAIM_ATTEMPTS - 1) throw error;
-      expectedSeq = await getIssuedSeq(db, data.channelId);
-    }
-  }
-}
-
-async function insertMessageRow(db: Database, data: CreateMessageData, expectedSeq: number) {
-  const seq = expectedSeq + 1;
-  const now = new Date().toISOString();
-  const messageId = data.id ?? nanoid();
+  data: CreateMessageData & { expectedSeq?: number; initialSeq?: number },
+): Promise<CreatedMessageRow | null> {
+  const { skipAuthorWatermark, extraStatements, ...rest } = data;
   const authorIsHuman = data.authorKind === "human";
-
-  // A failed counter claim must abort the batch even when old message rows
-  // have been deleted. next_seq is NOT NULL; a stale claim violates it.
-  const currentCounter = db.select({ value: communityMessageSeq.nextSeq })
-    .from(communityMessageSeq)
-    .where(eq(communityMessageSeq.channelId, data.channelId));
-  const claimSeq = db
-    .insert(communityMessageSeq)
-    .values({
-      channelId: data.channelId,
-      nextSeq: sql`CASE WHEN coalesce((${currentCounter}), 0) = ${expectedSeq} THEN ${seq} ELSE NULL END`,
-    })
-    .onConflictDoUpdate({
-      target: communityMessageSeq.channelId,
-      set: { nextSeq: sql`CASE WHEN ${communityMessageSeq.nextSeq} = ${expectedSeq} THEN ${seq} ELSE NULL END` },
-    })
-    .returning({ nextSeq: communityMessageSeq.nextSeq });
-
-  const attachmentIds = data.attachmentIds ?? [];
-  if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
-    throw new Error("too many message attachments");
+  const result = await appendMessage(db, {
+    ...rest,
+    authorKind: authorIsHuman ? "human" : "bot",
+    attachmentUploadScope: data.attachmentUploadScope ?? (data.authorKind === "bot" ? "bot" : null),
+    ...(extraStatements?.length ? { extraStatements: extraStatements as BatchItem<"sqlite">[] } : {}),
+    advanceAuthorRead: !skipAuthorWatermark,
+    skipNoncePrecheck: true,
+    rethrowNonceConflict: true,
+  });
+  if (result.kind === "unaligned") return null;
+  if (result.kind !== "committed") throw new Error(`unexpected createMessage kernel result: ${result.kind}`);
+  if (authorIsHuman && !skipAuthorWatermark && result.readStateRevision === null) {
+    throw new Error("human author read-state revision missing");
   }
-  const requiredUploadScope =
-    data.attachmentUploadScope ?? (data.authorKind === "bot" ? "bot" : undefined);
-  const eligibleAttachments = (ids: string[]) => db.select({ value: count() })
-    .from(communityAttachment)
-    .where(and(
-      inArray(communityAttachment.id, ids),
-      requiredUploadScope
-        ? attachmentReadableSql(db, data.authorId, {
-            excludeDmExceptChannelId: data.channelId,
-            ownUploadScope: requiredUploadScope,
-          })
-        : and(
-            attachmentReadableSql(db, data.authorId),
-            ne(communityAttachment.uploadScope, "remote_clone"),
-          )!,
-    ));
-  const attachmentChecks = [attachmentIds]
-    .filter((ids) => ids.length > 0)
-    .map((ids) => sql`(${eligibleAttachments(ids)}) = ${ids.length}`);
-  const checkedContent = attachmentChecks.length === 0 ? data.content
-    : sql<string>`CASE WHEN ${and(...attachmentChecks)} THEN ${data.content} ELSE NULL END`;
-
-  const insertMsg = db
-    .insert(communityMessage)
-    .values({
-      id: messageId,
-      authorId: data.authorId,
-      content: checkedContent,
-      channelId: data.channelId,
-      type: data.type ?? "default",
-      mentionType: data.mentionType ?? null,
-      replyToId: data.replyToId ?? null,
-      embeds: data.embeds ?? null,
-      friendshipId: data.friendshipId ?? null,
-      clientNonce: data.clientNonce ?? null,
-      createdAt: now,
-      seq,
-    })
-    .returning();
-
-  const scopeUpdateBase = db
-    .update(communityChannel)
-    .set({
-      ...((data.type ?? "default") === "system" ? {} : { lastMessageAt: now }),
-      messageCount: sql`${communityChannel.messageCount} + 1`,
-    })
-    .where(eq(communityChannel.id, data.channelId));
-  const scopeUpdate =
-    typeof (scopeUpdateBase as { returning?: unknown }).returning === "function"
-      ? scopeUpdateBase.returning({
-          messageCount: communityChannel.messageCount,
-          lastMessageAt: communityChannel.lastMessageAt,
-        })
-      : scopeUpdateBase;
-
-  type InsertedMessage = Awaited<typeof insertMsg>[number];
-  const buildAuthorWatermark = () => {
-    const preserve = data.preserveReadStateWhenOtherUnread;
-    if (!preserve || !data.replyToId) {
-      return db
-        .insert(communityReadState)
-        .values({
-          userId: data.authorId,
-          channelId: data.channelId,
-          lastReadAt: now,
-          lastReadMessageId: messageId,
-          lastReadSeq: seq,
-        })
-        .onConflictDoUpdate({
-          target: [communityReadState.userId, communityReadState.channelId],
-          set: { lastReadAt: now, lastReadMessageId: messageId, lastReadSeq: seq },
-          setWhere: sql`${communityReadState.lastReadSeq} < ${seq}`,
-        });
-    }
-
-    const existingReadState = aliasedTable(communityReadState, "preserve_existing_read_state");
-    const otherMsg = aliasedTable(communityMessage, "preserve_other_unread");
-    const answeredReply = aliasedTable(communityMessage, "preserve_answered_reply");
-    const notAnsweredByAuthor = or(
-      ne(otherMsg.type, DECISION_CARD_MESSAGE_TYPE),
-      notExists(
-        db
-          .select({ one: sql<number>`1` })
-          .from(answeredReply)
-          .where(
-            and(
-              eq(answeredReply.channelId, otherMsg.channelId),
-              eq(answeredReply.replyToId, otherMsg.id),
-              eq(answeredReply.authorId, data.authorId),
-            ),
-          ),
-      ),
-    )!;
-    const baseSelectFields = {
-      id: sql<string>`lower(hex(randomblob(16)))`.as("id"),
-      userId: sql<string>`${data.authorId}`.as("user_id"),
-      channelId: communityMessage.channelId,
-      lastReadAt: communityMessage.createdAt,
-      lastReadMessageId: communityMessage.id,
-      lastReadSeq: communityMessage.seq,
-      revision: sql<number>`0`.as("revision"),
-    };
-    const unreadGuard = preserve.serverId
-      ? or(
-          and(
-            isNotNull(existingReadState.id),
-            gt(otherMsg.seq, sql<number>`COALESCE(${existingReadState.lastReadSeq}, 0)`),
-          ),
-          and(
-            isNull(existingReadState.id),
-            isNotNull(communityServerMember.id),
-            gt(otherMsg.createdAt, communityServerMember.joinedAt),
-          ),
-        )
-      : gt(otherMsg.seq, sql<number>`COALESCE(${existingReadState.lastReadSeq}, 0)`);
-    const baseSelect = db
-      .select(baseSelectFields)
-      .from(communityMessage)
-      .leftJoin(
-        existingReadState,
-        and(eq(existingReadState.userId, data.authorId), eq(existingReadState.channelId, data.channelId)),
-      );
-    const joinedSelect = preserve.serverId
-      ? baseSelect.leftJoin(
-          communityServerMember,
-          and(eq(communityServerMember.serverId, preserve.serverId), eq(communityServerMember.userId, data.authorId)),
-        )
-      : baseSelect;
-    const selected = joinedSelect
-      .where(
-        and(
-          eq(communityMessage.id, messageId),
-          notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(otherMsg)
-              .where(
-                and(
-                  eq(otherMsg.channelId, data.channelId),
-                  ne(otherMsg.authorId, data.authorId),
-                  ne(otherMsg.id, messageId),
-                  ne(otherMsg.id, data.replyToId),
-                  unreadGuard,
-                  notAnsweredByAuthor,
-                ),
-              ),
-          ),
-        ),
-      )
-      .limit(1);
-
-    return db
-      .insert(communityReadState)
-      .select(selected)
-      .onConflictDoUpdate({
-        target: [communityReadState.userId, communityReadState.channelId],
-        set: {
-          lastReadAt: sql`excluded.last_read_at`,
-          lastReadMessageId: sql`excluded.last_read_message_id`,
-          lastReadSeq: sql`excluded.last_read_seq`,
-        },
-        setWhere: sql`${communityReadState.lastReadSeq} < excluded.last_read_seq`,
-      });
+  return {
+    ...result.message,
+    ...(authorIsHuman && !skipAuthorWatermark ? { readStateRevision: result.readStateRevision! } : {}),
+    ...(result.authorProfile ? { authorProfile: result.authorProfile } : {}),
+    updatedChannelMetrics: {
+      messageCount: result.channelHead.messageCount,
+      lastMessageAt: result.channelHead.lastMessageAt,
+    },
+    joinedParticipantUserIds: result.joinedParticipantUserIds ?? [],
+    createdThread: result.createdThread,
   };
-  const authorWatermarkStatements = data.skipAuthorWatermark ? [] : [buildAuthorWatermark()];
-  const markReplyMentionStatements = authorIsHuman && !data.skipAuthorWatermark && !data.preserveReadStateWhenOtherUnread
-    ? [markChannelMentionsReadBuilder(db, data.authorId, data.channelId)]
-    : data.markReplyMentionRead && data.replyToId
-      ? [markMessageMentionReadBuilder(db, data.authorId, data.replyToId)]
-      : [];
-  const attachmentStatements = attachmentIds.length === 0 ? [] : [
-    db.insert(communityMessageAttachment).values(attachmentIds.map((attachmentId, position) => ({ messageId, attachmentId, position }))),
-  ];
-  const threadStatements = data.forumThread ? [
-    db.insert(communityChannel).values({
-      id: data.forumThread.id,
-      serverId: data.forumThread.serverId,
-      parentChannelId: data.channelId,
-      parentMessageId: messageId,
-      name: data.forumThread.name,
-      type: "thread",
-      topic: "",
-      creatorId: data.authorId,
-      createdAt: now,
-    }),
-    db.insert(communityChannelMember).values({
-      channelId: data.forumThread.id,
-      userId: data.authorId,
-      relation: "notify",
-      source: "spoke",
-      hasUnread: 0,
-    }),
-  ] : [];
-  const mentionStatements = chunk(data.mentions ?? [], maxRowsPerInsert(8)).map((mentions) =>
-    db.insert(communityMention).values(mentions.map((mention) => ({ messageId, channelId: data.channelId, messageSeq: seq, createdAt: now, ...mention })))
-  );
-  const questionAssigneeIds = data.type === DECISION_CARD_MESSAGE_TYPE
-    ? [...new Set((data.questionAssigneeUserIds ?? []).filter((userId) => userId !== data.authorId))]
-    : [];
-  const questionTodoStatements = chunk(questionAssigneeIds, maxRowsPerInsert(5)).map((assigneeUserIds) =>
-    db.insert(communityQuestionTodo).values(
-      assigneeUserIds.map((userId) => ({
-        userId,
-        messageId,
-        channelId: data.channelId,
-        createdAt: now,
-        dismissedAt: null,
-      })),
-    ).onConflictDoNothing({
-      target: [communityQuestionTodo.userId, communityQuestionTodo.messageId],
-    })
-  );
-  const participantStatements = chunk(data.participants ?? [], maxRowsPerInsert(7)).map((participants) =>
-    db.insert(communityChannelMember).values(participants.map((participant) => ({
-      channelId: data.channelId,
-      relation: "notify",
-      ...participant,
-    }))).onConflictDoNothing({
-      target: [communityChannelMember.channelId, communityChannelMember.userId, communityChannelMember.relation],
-    }).returning({ userId: communityChannelMember.userId })
-  );
-  const selectAuthorProfile = data.includeAuthorProfile
-    ? db
-        .select({
-          id: user.id, name: user.name, email: user.email, discriminator: user.discriminator,
-          image: user.image, avatarVersion: user.avatarVersion, isBot: user.isBot, ownerUserId: user.ownerUserId,
-          profileUserId: communityUserProfile.userId,
-          aboutMe: communityUserProfile.aboutMe,
-          bannerColor: communityUserProfile.bannerColor,
-          statusEmoji: communityUserProfile.statusEmoji,
-          statusText: communityUserProfile.statusText,
-        })
-        .from(user)
-        .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-        .where(eq(user.id, data.authorId))
-        .limit(1)
-    : null;
-  const humanRevision = authorIsHuman && !data.skipAuthorWatermark
-    ? db
-        .insert(communityReadStateRevision)
-        .values({ userId: data.authorId, revision: 1 })
-        .onConflictDoUpdate({
-          target: communityReadStateRevision.userId,
-          set: { revision: sql`${communityReadStateRevision.revision} + 1` },
-        })
-        .returning({ revision: communityReadStateRevision.revision })
-    : null;
-  const authorProfileStatements = selectAuthorProfile ? [selectAuthorProfile] : [];
-  const humanRevisionStatements = humanRevision ? [humanRevision] : [];
-  const baseStatements = [
-    claimSeq,
-    insertMsg,
-    scopeUpdate,
-    ...authorProfileStatements,
-    // Bump account revision BEFORE author watermark upsert so the
-    // community_read_state revision-stamping trigger records the new revision.
-    ...humanRevisionStatements,
-    ...authorWatermarkStatements,
-    ...markReplyMentionStatements,
-    ...attachmentStatements,
-    ...threadStatements,
-    ...(data.extraStatements ?? []),
-    ...mentionStatements,
-    ...questionTodoStatements,
-    ...participantStatements,
-  ];
-  const authorProfileIndex = selectAuthorProfile ? 3 : -1;
-  const humanRevisionIndex = humanRevision ? 3 + authorProfileStatements.length : -1;
-  const participantStart = baseStatements.length - participantStatements.length;
-  const joinedParticipants = (results: any[]): string[] => results
-    .slice(participantStart, participantStart + participantStatements.length)
-    .flatMap((rows: Array<{ userId: string }>) => rows.map((row) => row.userId));
-  const createdThread = data.forumThread ? { id: data.forumThread.id, name: data.forumThread.name, createdAt: now } : undefined;
-  const results = (await db.batch(baseStatements as any)) as any[];
-  const msg = (results[1] as InsertedMessage[])[0]!;
-  const updatedChannelMetrics = parseUpdatedChannelMetrics(results[2]);
-  const authorProfile = authorProfileIndex >= 0
-    ? parseInsertedAuthorProfile(results[authorProfileIndex] as AuthorProfileQueryRow[] | undefined)
-    : undefined;
-  const extra = {
-    ...(authorProfile ? { authorProfile } : {}),
-    ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}),
-    joinedParticipantUserIds: joinedParticipants(results),
-    createdThread,
-  };
-  if (!humanRevision) return { ...msg, ...extra };
-  const revision = (results[humanRevisionIndex] as Array<{ revision: number }> | undefined)?.[0]?.revision;
-  if (revision === undefined) throw new Error("human author read-state revision missing");
-  return { ...msg, readStateRevision: revision, ...extra };
 }
 
 export const messageProjection = {
@@ -580,10 +241,11 @@ export async function getLatestMessageSeq(
   target: { channelId: string }
 ): Promise<number> {
   const rows = await db
-    .select({ maxSeq: sql<number | null>`MAX(${communityMessage.seq})` })
-    .from(communityMessage)
-    .where(eq(communityMessage.channelId, target.channelId));
-  return rows[0]?.maxSeq ?? 0;
+    .select({ lastSeq: communityChannel.lastSeq })
+    .from(communityChannel)
+    .where(eq(communityChannel.id, target.channelId))
+    .limit(1);
+  return rows[0]?.lastSeq ?? 0;
 }
 
 /**
@@ -679,24 +341,75 @@ export async function getMessageByChannelAndSeq(
   return rows[0] ?? null;
 }
 
-export async function listMessagesByChannelAndSeqs(
+export type RawSeqMessage = {
+  id: string;
+  authorId: string;
+  content: string;
+  createdAt: string;
+  channelId: string;
+  seq: number;
+  replyToId: string | null;
+  type?: string | null;
+  embeds?: unknown;
+};
+
+export const SEQ_MESSAGE_COLUMNS = {
+  id: communityMessage.id,
+  authorId: communityMessage.authorId,
+  content: communityMessage.content,
+  createdAt: communityMessage.createdAt,
+  channelId: communityMessage.channelId,
+  seq: communityMessage.seq,
+  replyToId: communityMessage.replyToId,
+  type: communityMessage.type,
+  embeds: communityMessage.embeds,
+} as const;
+
+export async function listMessagesBySeq(
   db: Database,
-  channelId: string,
-  seqs: readonly number[],
-): Promise<Array<{ id: string; channelId: string; seq: number }>> {
-  return queryInChunks(
-    seqs.filter((seq) => Number.isInteger(seq) && seq > 0),
-    D1_MAX_IN_PARAMS - 1,
-    (batch) =>
-      db
-        .select({
-          id: communityMessage.id,
-          channelId: communityMessage.channelId,
-          seq: communityMessage.seq,
-        })
-        .from(communityMessage)
-        .where(and(eq(communityMessage.channelId, channelId), inArray(communityMessage.seq, batch))),
+  target: { channelId: string },
+  opts: { before?: number; after?: number; around?: number; limit?: number },
+): Promise<{ items: RawSeqMessage[]; hasMore: boolean; latestSeq?: number }> {
+  const limit = Math.min(opts.limit ?? 50, 200);
+  const scopeCond = and(
+    eq(communityMessage.channelId, target.channelId),
+    isNull(communityMessage.deletedAt),
+    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
   );
+  const positiveSeq = gt(communityMessage.seq, 0);
+  const q = (cond: ReturnType<typeof and>, order?: ReturnType<typeof asc>, n?: number) => {
+    const base = db.select(SEQ_MESSAGE_COLUMNS).from(communityMessage).where(cond);
+    const ord = order ? base.orderBy(order) : base;
+    return n !== undefined ? ord.limit(n) : ord;
+  };
+  const latestOf = (list: RawSeqMessage[]) => list[list.length - 1]?.seq;
+
+  if (opts.around !== undefined) {
+    const half = Math.floor(limit / 2);
+    const [at, before, after] = await runBatch(db, [
+      q(and(scopeCond, positiveSeq, eq(communityMessage.seq, opts.around))),
+      q(and(scopeCond, positiveSeq, lt(communityMessage.seq, opts.around)), desc(communityMessage.seq), half + 1),
+      q(and(scopeCond, gt(communityMessage.seq, Math.max(0, opts.around))), asc(communityMessage.seq), limit - half + 1),
+    ]);
+    const bLim = Math.floor((limit - (at.length > 0 ? 1 : 0)) / 2);
+    const aLim = limit - (at.length > 0 ? 1 : 0) - bLim;
+    const items = [...before.slice(0, bLim).reverse(), ...at, ...after.slice(0, aLim)];
+    return { items, hasMore: before.length > bLim || after.length > aLim, latestSeq: latestOf(items) };
+  }
+
+  const raw =
+    opts.after !== undefined
+      ? await q(and(scopeCond, gt(communityMessage.seq, Math.max(0, opts.after))), asc(communityMessage.seq), limit + 1)
+      : (
+          await q(
+            opts.before !== undefined ? and(scopeCond, positiveSeq, lt(communityMessage.seq, opts.before)) : and(scopeCond, positiveSeq),
+            desc(communityMessage.seq),
+            limit + 1,
+          )
+        ).reverse();
+  const hasMore = raw.length > limit;
+  const items = hasMore ? (opts.after !== undefined ? raw.slice(0, limit) : raw.slice(raw.length - limit)) : raw;
+  return { items, hasMore, latestSeq: latestOf(items) };
 }
 
 export async function getFirstPeerMessageAfterSeq(

@@ -3,10 +3,10 @@ import { drizzle } from "drizzle-orm/better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
 import {
-  listDmChannelIdsForUser,
   listDmPeerUserIds,
   listGroupDmPeerUserIds,
 } from "../../src/db/queries/community/dm"
+import { listReadableDmChannelIds } from "../../src/db/queries/community/inbox"
 
 describe("listDmChannelIdsForUser — readable mark scope", () => {
   let sqlite: Sqlite.Database
@@ -21,11 +21,13 @@ describe("listDmChannelIdsForUser — readable mark scope", () => {
         type TEXT NOT NULL
       );
       CREATE TABLE community_channel_member (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         channel_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
         relation TEXT NOT NULL
       );
       CREATE TABLE community_friendship (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         requester_id TEXT NOT NULL,
         addressee_id TEXT NOT NULL,
         status TEXT NOT NULL
@@ -60,7 +62,7 @@ describe("listDmChannelIdsForUser — readable mark scope", () => {
   afterEach(() => sqlite.close())
 
   it("excludes both peer-to-viewer and viewer-to-peer blocks with one batched anti-join", async () => {
-    await expect(listDmChannelIdsForUser(db, "me")).resolves.toEqual(["dm_open"])
+    await expect(listReadableDmChannelIds(db, "me")).resolves.toEqual(["dm_open"])
   })
 
   it("uses the same readable-DM boundary for identity fanout peers", async () => {

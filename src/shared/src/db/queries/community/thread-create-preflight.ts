@@ -6,12 +6,13 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { buildMessageSurfaceAccessContext, type ChannelPermissionOverrideRelation } from "../../../lib/community-capabilities";
-import { CHANNEL_COLUMNS, type CommunityChannelRow, type MessageSurfaceAccessContext } from "./channel";
+import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
+import type { PrefetchedSurfaceAccessContext } from "../../../community/permissions";
 
 export interface ThreadCreatePreflightResult {
   message: { id: string; channelId: string | null; authorId: string; content: string; deletedAt: string | null } | null;
-  surfaceContext: MessageSurfaceAccessContext | null;
-  authorSurfaceContext: MessageSurfaceAccessContext | null;
+  surfaceContext: PrefetchedSurfaceAccessContext | null;
+  authorSurfaceContext: PrefetchedSurfaceAccessContext | null;
   actorIsActiveOwnerBot: boolean;
   existingThread: CommunityChannelRow | null;
 }
@@ -56,21 +57,25 @@ function projectPreflightSurfaceContext(
   s: SubjectAccessFields,
   meta: {
     anchorCategoryPrivate: boolean;
-    parentId?: string | null; parentServerId?: string | null; parentCreatorId?: string | null;
-    parentPostingPolicy?: string | null; parentBotDefaultPermission?: string | null;
+    parentId?: string | null; parentType?: string | null; parentServerId?: string | null;
+    parentCreatorId?: string | null; parentPostingPolicy?: string | null;
+    parentBotDefaultPermission?: string | null;
     dmOtherUserId?: string | null; dmBlocked?: boolean;
   },
-): MessageSurfaceAccessContext {
+): PrefetchedSurfaceAccessContext {
   const permissionOverride: ChannelPermissionOverrideRelation | null =
     s.permNoneId !== null ? "perm_none" : s.permReadId !== null ? "perm_read" : s.posterId !== null ? "poster" : null;
-  return buildMessageSurfaceAccessContext({
-    channel, ...meta,
-    serverMemberId: s.serverMemberId, serverMemberRole: s.serverMemberRole,
-    selfAccessId: s.accessId, permissionOverride,
-    selfIsBot: s.isBot, selfOwnerUserId: s.ownerUserId,
-    botOwnerHideMyBots: s.botOwnerHideMyBots, botOwnerAllowInPrivate: s.botOwnerAllowInPrivate,
-    botOwnerAccessId: s.botOwnerAccessId,
-  });
+  return {
+    ...buildMessageSurfaceAccessContext({
+      channel, ...meta,
+      serverMemberId: s.serverMemberId, serverMemberRole: s.serverMemberRole,
+      selfAccessId: s.accessId, permissionOverride,
+      selfIsBot: s.isBot, selfOwnerUserId: s.ownerUserId,
+      botOwnerHideMyBots: s.botOwnerHideMyBots, botOwnerAllowInPrivate: s.botOwnerAllowInPrivate,
+      botOwnerAccessId: s.botOwnerAccessId,
+    }),
+    ...(meta.parentType !== undefined ? { parentType: meta.parentType } : {}),
+  };
 }
 
 /**
@@ -104,6 +109,7 @@ export async function batchReadThreadCreatePreflight(
       msgContent: sql<string>`${communityMessage.content}`.as("preflight_msg_content"),
       msgDeletedAt: sql<string | null>`${communityMessage.deletedAt}`.as("preflight_msg_deleted_at"),
       parentId: sql<string | null>`${parentChannel.id}`.as("preflight_parent_id"),
+      parentType: sql<string | null>`${parentChannel.type}`.as("preflight_parent_type"),
       parentServerId: sql<string | null>`${parentChannel.serverId}`.as("preflight_parent_server_id"),
       parentCreatorId: sql<string | null>`${parentChannel.creatorId}`.as("preflight_parent_creator_id"),
       parentPostingPolicy: sql<string | null>`${parentChannel.postingPolicy}`.as("preflight_parent_posting_policy"),
@@ -166,8 +172,9 @@ export async function batchReadThreadCreatePreflight(
   if (!row) return { message: null, surfaceContext: null, authorSurfaceContext: null, actorIsActiveOwnerBot: false, existingThread: null };
   const anchorCategoryPrivate = Boolean(row.anchorCategoryPrivate);
   const surfaceContext = row.channel ? projectPreflightSurfaceContext(row.channel, row, {
-    anchorCategoryPrivate, parentId: row.parentId, parentServerId: row.parentServerId,
-    parentCreatorId: row.parentCreatorId, parentPostingPolicy: row.parentPostingPolicy,
+    anchorCategoryPrivate, parentId: row.parentId, parentType: row.parentType,
+    parentServerId: row.parentServerId, parentCreatorId: row.parentCreatorId,
+    parentPostingPolicy: row.parentPostingPolicy,
     parentBotDefaultPermission: row.parentBotDefaultPermission,
     dmOtherUserId: row.dmOtherUserId, dmBlocked: row.blockFwdId !== null || row.blockRevId !== null,
   }) : null;

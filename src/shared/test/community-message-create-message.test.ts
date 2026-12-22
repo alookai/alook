@@ -14,6 +14,7 @@ type BuilderTag =
   | { kind: "insert-msg"; values: Record<string, unknown> }
   | { kind: "update-channel" }
   | { kind: "update-mention" }
+  | { kind: "insert-cursor"; values: Record<string, unknown> }
   | { kind: "insert-readstate"; values: Record<string, unknown> }
   | { kind: "insert-revision" };
 
@@ -23,6 +24,7 @@ interface MockDb {
 
 function makeMockDb(currentSeq: number): { db: Database; state: MockDb } {
   const state: MockDb = { batchCalls: [] };
+  let seq = currentSeq;
 
   const builder = (tag: BuilderTag) => {
     const value: any = { __tag: tag };
@@ -30,6 +32,7 @@ function makeMockDb(currentSeq: number): { db: Database; state: MockDb } {
       if ("values" in tag) tag.values = values;
       return value;
     };
+    value.select = () => value;
     value.set = () => value;
     value.where = () => value;
     value.onConflictDoUpdate = () => value;
@@ -41,14 +44,17 @@ function makeMockDb(currentSeq: number): { db: Database; state: MockDb } {
     select: () => {
       const value: any = {};
       value.from = () => value;
+      value.leftJoin = () => value;
       value.crossJoin = () => value;
-      value.where = () => Promise.resolve([{ nextSeq: currentSeq }]);
+      value.where = () => value;
+      value.limit = () => Promise.resolve([{ type: "text", archived: 0, lastSeq: seq, legacySeq: seq }]);
       return value;
     },
     insert: (table: any) => {
       const name = getTableName(table);
       if (name.includes("message_seq")) return builder({ kind: "insert-seq" });
       if (name.includes("read_state_revision")) return builder({ kind: "insert-revision" });
+      if (name.includes("account_channel_cursor")) return builder({ kind: "insert-cursor", values: {} });
       if (name.includes("read_state")) {
         return builder({ kind: "insert-readstate", values: {} });
       }
@@ -62,8 +68,12 @@ function makeMockDb(currentSeq: number): { db: Database; state: MockDb } {
     batch: async (statements: any[]) => {
       const tags = statements.map((statement) => statement.__tag as BuilderTag);
       state.batchCalls.push(tags);
+      seq += 1;
       return tags.map((tag) => {
-        if (tag.kind === "insert-msg") return [tag.values];
+        if (tag.kind === "update-channel") {
+          return [{ lastSeq: seq, lastVisibleSeq: seq, lastMessageAt: "now", messageCount: seq }];
+        }
+        if (tag.kind === "insert-msg") return [{ ...tag.values, seq }];
         if (tag.kind === "insert-revision") return [{ revision: 3 }];
         return undefined;
       });
@@ -81,7 +91,7 @@ describe("createMessage — atomic batch composition", () => {
   it.each([
     ["channel", "chan_1"],
     ["DM channel", "dm_chan_1"],
-  ])("%s bot send batches seq, message, scope, and read-state together", async (_, channelId) => {
+  ])("%s bot send batches channel seq claim, message, cursor, and mention clear together", async (_, channelId) => {
     const { db, state } = makeMockDb(41);
     const msg = await queries.communityMessage.createMessage(db, {
       id: "msg_test",
@@ -93,19 +103,18 @@ describe("createMessage — atomic batch composition", () => {
 
     expect(state.batchCalls).toHaveLength(1);
     expect(state.batchCalls[0]!.map((tag) => tag.kind)).toEqual([
-      "insert-seq",
-      "insert-msg",
       "update-channel",
-      "insert-readstate",
+      "insert-msg",
+      "insert-cursor",
+      "update-mention",
     ]);
     const cursor = state.batchCalls[0]!.find(
-      (tag): tag is Extract<BuilderTag, { kind: "insert-readstate" }> =>
-        tag.kind === "insert-readstate"
+      (tag): tag is Extract<BuilderTag, { kind: "insert-cursor" }> =>
+        tag.kind === "insert-cursor"
     );
     expect(cursor?.values).toMatchObject({
       channelId,
-      lastReadSeq: 42,
-      lastReadMessageId: "msg_test",
+      readMessageId: "msg_test",
     });
     expect(msg).toMatchObject({ id: "msg_test", seq: 42, channelId });
   });
@@ -121,11 +130,10 @@ describe("createMessage — atomic batch composition", () => {
     });
 
     expect(state.batchCalls[0]!.map((tag) => tag.kind)).toEqual([
-      "insert-seq",
-      "insert-msg",
       "update-channel",
+      "insert-msg",
       "insert-revision",
-      "insert-readstate",
+      "insert-cursor",
       "update-mention",
     ]);
     expect(msg).toMatchObject({ id: "human_msg", seq: 9, readStateRevision: 3 });
@@ -142,14 +150,13 @@ describe("createMessage — atomic batch composition", () => {
     });
 
     const cursor = state.batchCalls[0]!.find(
-      (tag): tag is Extract<BuilderTag, { kind: "insert-readstate" }> =>
-        tag.kind === "insert-readstate"
+      (tag): tag is Extract<BuilderTag, { kind: "insert-cursor" }> =>
+        tag.kind === "insert-cursor"
     );
     expect(cursor?.values).toMatchObject({
-      userId: "human_1",
+      accountId: "human_1",
       channelId: "forum_1",
-      lastReadMessageId: "forum_msg",
-      lastReadSeq: 13,
+      readMessageId: "forum_msg",
     });
     expect(msg).toMatchObject({ seq: 13, readStateRevision: 3 });
   });

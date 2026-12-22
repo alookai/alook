@@ -1,4 +1,4 @@
-import { eq, and, or, isNull, inArray, desc, sql, getTableColumns } from "drizzle-orm";
+import { eq, and, or, isNull, inArray, sql, getTableColumns } from "drizzle-orm";
 import {
   communityFriendship,
   communityUserProfile,
@@ -821,34 +821,6 @@ export async function listPending(db: Database, userId: string) {
     merged.push({ ...r, kind: "outgoing" });
   }
   return merged;
-}
-
-/**
- * Incoming friend requests the viewer can act on immediately. This is kept
- * separate from `listPending`: Inbox must not perform the own-bot lookup or
- * include outgoing and owner-gated rows from the Friends aggregate.
- */
-export function listActionableIncomingRequests(db: Database, userId: string) {
-  return db
-    .select({
-      id: communityFriendship.id,
-      userId: communityFriendship.requesterId,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      createdAt: communityFriendship.createdAt,
-    })
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-    .where(
-      and(
-        eq(communityFriendship.addresseeId, userId),
-        eq(communityFriendship.status, "pending"),
-        isNull(communityFriendship.needsOwnerApproval)
-      )
-    )
-    .orderBy(desc(communityFriendship.createdAt), desc(communityFriendship.id));
 }
 
 // ─── Owner decision (approve / deny) ─────────────────────────────────────────

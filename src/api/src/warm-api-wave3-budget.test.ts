@@ -121,8 +121,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
        VALUES (?, ?, ?, ?, 'default', NULL, ?, NULL, ?, ?)`,
     )
     const insertSeq = sqlite.prepare(
-      `INSERT INTO community_message_seq (channel_id, next_seq) VALUES (?, ?)`,
+      `UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = ?`,
     )
+    const setSeq = (channelId: string, seq: number) => insertSeq.run(seq, seq, channelId)
 
     insertUser.run("u-alice", "alice", "alice@example.com", oldIso, oldIso, "1001", 0, null)
     insertUser.run("u-bob", "bob", "bob@example.com", oldIso, oldIso, "1002", 0, null)
@@ -164,11 +165,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     insertMessage.run("msg-2", "ch-gen", "u-bob", "Reply message 2", "msg-1", new Date(nowMs - 4000).toISOString(), 2)
     insertMessage.run("msg-3", "ch-gen", "u-alice", "Delete target message", null, new Date(nowMs - 3000).toISOString(), 3)
     insertMessage.run("msg-4", "ch-gen", "u-alice", "Latest message 4", null, new Date(nowMs - 2000).toISOString(), 4)
-    insertSeq.run("ch-gen", 4)
+    setSeq("ch-gen", 4)
 
     insertChannel.run("ch-thread-1", "srv-1", "cat-pub", "thread-1", "thread", 0, "ch-gen", "u-alice", 1, "msg-1", nowIso, oldIso)
     insertMessage.run("msg-t1", "ch-thread-1", "u-alice", "Inside thread", null, nowIso, 1)
-    insertSeq.run("ch-thread-1", 1)
+    setSeq("ch-thread-1", 1)
 
     for (let i = 1; i <= 10; i++) {
       const chId = `ch-sched-${i}`
@@ -189,7 +190,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         oldIso,
       )
       insertMessage.run(msgId, chId, "u-alice", `Schedule source ${i}`, null, nowIso, 1)
-      insertSeq.run(chId, 1)
+      setSeq(chId, 1)
     }
 
     const insertScheduleEvent = sqlite.prepare(
@@ -216,13 +217,13 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     insertChannelMember.run("cm-dm-sched-ok-1", "ch-dm-sched-ok", "u-sched-refs", "access", oldIso)
     insertChannelMember.run("cm-dm-sched-ok-2", "ch-dm-sched-ok", "u-alice", "access", oldIso)
     insertMessage.run("msg-dm-sched-ok", "ch-dm-sched-ok", "u-alice", "DM schedule source", null, nowIso, 1)
-    insertSeq.run("ch-dm-sched-ok", 1)
+    setSeq("ch-dm-sched-ok", 1)
 
     insertChannel.run("ch-dm-sched-blocked", null, null, null, "dm", 0, null, "u-sched-refs", 1, null, nowIso, oldIso)
     insertChannelMember.run("cm-dm-sched-blk-1", "ch-dm-sched-blocked", "u-sched-refs", "access", oldIso)
     insertChannelMember.run("cm-dm-sched-blk-2", "ch-dm-sched-blocked", "u-bob", "access", oldIso)
     insertMessage.run("msg-dm-sched-blocked", "ch-dm-sched-blocked", "u-bob", "Blocked DM source", null, nowIso, 1)
-    insertSeq.run("ch-dm-sched-blocked", 1)
+    setSeq("ch-dm-sched-blocked", 1)
     sqlite.prepare(
       `INSERT INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval, blocker_id, created_at, updated_at, resolved_at)
        VALUES (?, ?, ?, 'blocked', NULL, ?, ?, ?, ?)`,
@@ -232,11 +233,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     insertChannelMember.run("cm-gdm-sched-1", "ch-gdm-sched", "u-sched-refs", "access", oldIso)
     insertChannelMember.run("cm-gdm-sched-2", "ch-gdm-sched", "u-alice", "access", oldIso)
     insertMessage.run("msg-gdm-root", "ch-gdm-sched", "u-alice", "Group root", null, oldIso, 1)
-    insertSeq.run("ch-gdm-sched", 1)
+    setSeq("ch-gdm-sched", 1)
     insertChannel.run("ch-gdm-thread", null, null, "Group thread", "thread", 0, "ch-gdm-sched", "u-sched-refs", 1, "msg-gdm-root", nowIso, oldIso)
     insertChannelMember.run("cm-gdm-th-1", "ch-gdm-thread", "u-sched-refs", "participant", oldIso)
     insertMessage.run("msg-gdm-t1", "ch-gdm-thread", "u-alice", "Inside group thread", null, nowIso, 1)
-    insertSeq.run("ch-gdm-thread", 1)
+    setSeq("ch-gdm-thread", 1)
 
     insertScheduleEvent.run("ev-ref-dm-ok", "u-sched-refs", "u-sched-refs", "DM Event", nowMs + 60_000, nowMs + 60_000, "msg-dm-sched-ok", "ch-dm-sched-ok", nowMs, nowMs)
     insertScheduleEvent.run("ev-ref-dm-blocked", "u-sched-refs", "u-sched-refs", "Blocked DM Event", nowMs + 120_000, nowMs + 120_000, "msg-dm-sched-blocked", "ch-dm-sched-blocked", nowMs, nowMs)
@@ -262,14 +263,14 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
        VALUES (?, ?, ?, ?, 'note', 1, ?, ?)`,
     ).run("mk-main-1", "b-main", "ch-gen", "msg-1", oldIso, oldIso)
     sqlite.prepare(
-      `INSERT INTO community_read_state (id, user_id, channel_id, last_read_seq, last_read_at)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).run("rs-main-gen", "b-main", "ch-gen", 4, nowIso)
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+       VALUES (?, ?, 0, 0, ?, 'msg-4', ?, 0, 0)`,
+    ).run("b-main", "ch-gen", 4, nowIso)
     for (let i = 1; i <= 10; i++) {
       sqlite.prepare(
-        `INSERT INTO community_read_state (id, user_id, channel_id, last_read_seq, last_read_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).run(`rs-main-sched-${i}`, "b-main", `ch-sched-${i}`, 1, nowIso)
+        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+         VALUES (?, ?, 0, 0, ?, ?, ?, 0, 0)`,
+      ).run("b-main", `ch-sched-${i}`, 1, `msg-sched-${i}`, nowIso)
     }
 
     sqlite.exec(`UPDATE product_plan_entitlement SET value_json = '20' WHERE entitlement_key = 'bots.max'`)
@@ -280,14 +281,14 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       insertBinding.run(botId, "mach-10", oldIso)
       insertServerMember.run(`sm-scale-${i}`, "srv-1", botId, "member", oldIso)
       sqlite.prepare(
-        `INSERT INTO community_read_state (id, user_id, channel_id, last_read_seq, last_read_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).run(`rs-scale-${i}-gen`, botId, "ch-gen", 4, nowIso)
+        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+         VALUES (?, ?, 0, 0, ?, 'msg-4', ?, 0, 0)`,
+      ).run(botId, "ch-gen", 4, nowIso)
       for (let c = 1; c <= 10; c++) {
         sqlite.prepare(
-          `INSERT INTO community_read_state (id, user_id, channel_id, last_read_seq, last_read_at)
-           VALUES (?, ?, ?, ?, ?)`,
-        ).run(`rs-scale-${i}-sched-${c}`, botId, `ch-sched-${c}`, 1, nowIso)
+          `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+           VALUES (?, ?, 0, 0, ?, ?, ?, 0, 0)`,
+        ).run(botId, `ch-sched-${c}`, 1, `msg-sched-${c}`, nowIso)
       }
       if (i % 2 === 1) {
         sqlite.prepare(
@@ -783,7 +784,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       )
       .run(oldIso)
     const latestSeq = (
-      sqlite.prepare(`SELECT COALESCE(next_seq, 0) AS s FROM community_message_seq WHERE channel_id = 'ch-gen'`).get() as { s: number }
+      sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gen'`).get() as { s: number }
     ).s
     slowDoGate = createDeferred()
 
@@ -884,7 +885,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
          VALUES ('msg-priv-1', 'ch-priv', 'u-alice', 'Secret opener', 'default', NULL, NULL, NULL, ?, 1)`,
       )
       .run(oldIso)
-    sqlite.prepare(`INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch-priv', 1)`).run()
+    sqlite.prepare(`UPDATE community_channel SET last_seq = 1, last_visible_seq = 1 WHERE id = 'ch-priv'`).run()
     sqlite
       .prepare(
         `INSERT OR IGNORE INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission)
@@ -897,7 +898,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
          VALUES ('msg-priv-t1', 'ch-priv-thread', 'u-alice', 'Inside secret thread', 'default', NULL, NULL, NULL, ?, 1)`,
       )
       .run(oldIso)
-    sqlite.prepare(`INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch-priv-thread', 1)`).run()
+    sqlite.prepare(`UPDATE community_channel SET last_seq = 1, last_visible_seq = 1 WHERE id = 'ch-priv-thread'`).run()
 
     try {
       budgeted.reset()
@@ -1030,7 +1031,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     const existingDmIds = new Set(
       (sqlite.prepare(`SELECT id FROM community_channel WHERE type = 'dm'`).all() as Array<{ id: string }>).map((r) => r.id),
     )
-    sqlite.prepare(`INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch-dm-bots', 0)`).run()
+    sqlite.prepare(`UPDATE community_channel SET last_seq = 0, last_visible_seq = 0 WHERE id = 'ch-dm-bots'`).run()
     try {
       const res = await callApi("/api/community/channels/resolve/messages", {
         method: "POST",
@@ -1356,8 +1357,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3C O(1) scaling: POST /daemon/resync-wakes uses identical O(1) D1 waves for N=1 vs N=10 bots", async () => {
-    const latestGenSeq = (sqlite.prepare(`SELECT COALESCE(next_seq, 0) AS s FROM community_message_seq WHERE channel_id = 'ch-gen'`).get() as { s: number }).s
-    sqlite.prepare(`UPDATE community_read_state SET last_read_seq = ? WHERE channel_id = 'ch-gen'`).run(latestGenSeq)
+    const latestGenSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gen'`).get() as { s: number }).s
+    sqlite.prepare(`UPDATE account_channel_cursor SET read_seq = ? WHERE channel_id = 'ch-gen'`).run(latestGenSeq)
 
     budgeted.reset()
     const res1 = await callApi("/api/community/daemon/resync-wakes", {

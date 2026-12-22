@@ -5,6 +5,7 @@ import type { Database } from "../..";
 import { runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { communityChannel, communityChannelMember } from "../../community-schema";
+import { upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { workProject, workThreadMeta } from "../../work-threads-schema";
 import { isUniqueConstraintError } from "../../../lib/db-errors";
 import {
@@ -215,6 +216,7 @@ export async function createWorkThread(
           totalUsageJson: null,
           metaMessageIdsJson: "[]",
         }),
+        upsertParticipatingCursorsBuilder(db, candidateId, [ownerUserId]),
       ]);
       channelId = candidateId;
       break;
@@ -896,7 +898,6 @@ export {
   buildEnrollOwnerBotStatements,
   countConsecutiveBotWorkTurnsSinceLastHuman,
   enrollAndExtractOwnerBotMentions,
-  isActiveOwnerBot,
   listAccessibleWorkThreadsForUser,
   listActiveOwnerBotsForWorkThread,
   listExistingWorkThreadChannelIds,

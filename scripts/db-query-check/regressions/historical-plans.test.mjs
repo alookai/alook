@@ -17,15 +17,15 @@ test('historical regression: detects origin/main unread partition scans and corr
   const db = openAlookDb(t)
 
   const oldAgentUnread = `
-    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0)
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.read_seq, 0)
     FROM community_channel c
     INNER JOIN community_message m ON m.channel_id = c.id
-    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN account_channel_cursor rs ON rs.account_id = ? AND rs.channel_id = c.id
     LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
     LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
       AND m.author_id <> ?
-      AND m.seq > COALESCE(rs.last_read_seq, 0)
+      AND m.seq > COALESCE(rs.read_seq, 0)
       AND m.created_at > COALESCE(cm.added_at, sm.joined_at, '')
     ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
   `
@@ -34,18 +34,18 @@ test('historical regression: detects origin/main unread partition scans and corr
   assert.equal(oldAgentRes.unscopedSearches.some(r => r.table === 'community_message' && r.index === 'idx_message_channel_seq' && r.unboundedColumn === 'seq'), true)
 
   const fixedAgentUnread = `
-    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0)
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.read_seq, 0)
     FROM community_channel c
-    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN account_channel_cursor rs ON rs.account_id = ? AND rs.channel_id = c.id
     LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
     LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
     CROSS JOIN community_message m
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
       AND m.author_id <> ?
       AND (
-        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0) AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        (rs.read_message_id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.read_seq, 0) AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
         OR
-        (rs.id IS NULL AND m.channel_id = c.id AND +m.seq > 0 AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        (rs.read_message_id IS NULL AND m.channel_id = c.id AND +m.seq > 0 AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
       )
     ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
   `
@@ -62,11 +62,11 @@ test('historical regression: detects origin/main unread partition scans and corr
     INNER JOIN community_message m ON m.channel_id = c.id
     INNER JOIN community_server s ON s.id = c.server_id
     INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
-    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
       AND c.archived = 0
       AND m.author_id <> ?
-      AND ((rs.id IS NOT NULL AND m.seq > COALESCE(rs.last_read_seq, 0)) OR (rs.id IS NULL AND m.created_at > sm.joined_at))
+      AND ((rs.read_message_id IS NOT NULL AND m.seq > COALESCE(rs.read_seq, 0)) OR (rs.read_message_id IS NULL AND m.created_at > sm.joined_at))
     GROUP BY c.id
   `
   const oldAttentionRes = analyzeQuery(db, oldAttention, ['u1', 'u1', 'u1', 'u1', '["c1"]', 'u1'])
@@ -81,15 +81,15 @@ test('historical regression: detects origin/main unread partition scans and corr
     FROM community_channel c
     INNER JOIN community_server s ON s.id = c.server_id
     INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
-    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
     CROSS JOIN community_message m
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
       AND c.archived = 0
       AND m.author_id <> ?
       AND (
-        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
+        (rs.read_message_id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.read_seq, 0))
         OR
-        (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at)
+        (rs.read_message_id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at)
       )
     GROUP BY c.id
   `
@@ -105,9 +105,9 @@ test('historical regression: detects origin/main unread partition scans and corr
     INNER JOIN community_message m ON m.channel_id = c.id
     INNER JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.relation = 'access' AND cm.user_id <> ?
     INNER JOIN user u ON u.id = cm.user_id
-    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
-      AND u.deletedAt IS NULL AND m.author_id <> ? AND m.seq > COALESCE(rs.last_read_seq, 0)
+      AND u.deletedAt IS NULL AND m.author_id <> ? AND m.seq > COALESCE(rs.read_seq, 0)
     GROUP BY c.id, u.id
   `
   const oldDmRes = analyzeQuery(db, oldDmUnread, ['u1', 'u1', '["dm1"]', 'u1'])
@@ -118,10 +118,10 @@ test('historical regression: detects origin/main unread partition scans and corr
     FROM community_channel c
     INNER JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.relation = 'access' AND cm.user_id <> ?
     INNER JOIN user u ON u.id = cm.user_id
-    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
     CROSS JOIN community_message m
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
-      AND u.deletedAt IS NULL AND m.channel_id = c.id AND m.author_id <> ? AND m.seq > COALESCE(rs.last_read_seq, 0)
+      AND u.deletedAt IS NULL AND m.channel_id = c.id AND m.author_id <> ? AND m.seq > COALESCE(rs.read_seq, 0)
     GROUP BY c.id, u.id
   `
   const fixedDmRes = analyzeQuery(db, fixedDmUnread, ['u1', 'u1', '["dm1"]', 'u1'])
@@ -165,10 +165,10 @@ test('dropped cursor range bounds and full-partition GROUP BY MAX/MIN are flagge
 
   const coalesceCorrelated = `
     SELECT m.id FROM community_message m
-    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = ?
+    LEFT JOIN account_channel_cursor rs ON rs.account_id = ? AND rs.channel_id = ?
     WHERE m.id = ? AND NOT EXISTS (
       SELECT 1 FROM community_message om
-      WHERE om.channel_id = ? AND om.seq > COALESCE(rs.last_read_seq, 0)
+      WHERE om.channel_id = ? AND om.seq > COALESCE(rs.read_seq, 0)
     )
   `
   assert.deepEqual(analyzeQuery(db, coalesceCorrelated, ['u1', 'c1', 'm1', 'c1']).unscopedSearches, [])
@@ -258,11 +258,11 @@ test('historical regression (Batch 2): detects OFFSET, post-seek PK, Cartesian j
     CROSS JOIN community_message m
     INNER JOIN community_channel child ON child.parent_channel_id = c.id AND child.parent_message_id = m.id
     INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
-    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
     WHERE c.id = forum_ids.value AND m.channel_id = c.id
       AND c.parent_channel_id IS NULL AND c.type = 'forum' AND c.archived = 0 AND child.archived = 0
-      AND ((rs.id IS NOT NULL AND m.seq > COALESCE(rs.last_read_seq, 0))
-        OR (rs.id IS NULL AND m.created_at > sm.joined_at))
+      AND ((rs.read_message_id IS NOT NULL AND m.seq > COALESCE(rs.read_seq, 0))
+        OR (rs.read_message_id IS NULL AND m.created_at > sm.joined_at))
     ORDER BY m.created_at DESC, m.seq DESC, m.id DESC
     LIMIT ?
   `
@@ -276,14 +276,14 @@ test('historical regression (Batch 2): detects OFFSET, post-seek PK, Cartesian j
     FROM forum_ids
     CROSS JOIN community_channel c
     INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
-    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
     CROSS JOIN community_message m
     CROSS JOIN community_channel child
     WHERE c.id = forum_ids.value
       AND child.parent_channel_id = c.id AND child.parent_message_id = m.id
       AND c.parent_channel_id IS NULL AND c.type = 'forum' AND c.archived = 0 AND child.archived = 0
-      AND ((rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
-        OR (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at))
+      AND ((rs.read_message_id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.read_seq, 0))
+        OR (rs.read_message_id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at))
     ORDER BY m.created_at DESC, m.seq DESC, m.id DESC
     LIMIT ?
   `
@@ -380,18 +380,18 @@ test('historical regression (2026-12-16): detects mentionsOnly community_message
   const db = openAlookDb(t)
 
   const preFixAgentMentions = `
-    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0) AS last_read_seq
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.read_seq, 0) AS last_read_seq
     FROM community_channel c
-    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN account_channel_cursor rs ON rs.account_id = ? AND rs.channel_id = c.id
     LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
     LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
     CROSS JOIN community_message m
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
       AND m.author_id <> ?
       AND (
-        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.deleted_at IS NULL AND m.seq > COALESCE(rs.last_read_seq, 0) AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        (rs.read_message_id IS NOT NULL AND m.channel_id = c.id AND m.deleted_at IS NULL AND m.seq > COALESCE(rs.read_seq, 0) AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
         OR
-        (rs.id IS NULL AND m.channel_id = c.id AND m.deleted_at IS NULL AND +m.seq > 0 AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        (rs.read_message_id IS NULL AND m.channel_id = c.id AND m.deleted_at IS NULL AND +m.seq > 0 AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
       )
       AND EXISTS (SELECT 1 FROM community_mention men WHERE men.user_id = ? AND men.message_id = m.id)
     ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
@@ -404,15 +404,15 @@ test('historical regression (2026-12-16): detects mentionsOnly community_message
   )
 
   const fixedAgentMentions = `
-    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0) AS last_read_seq
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.read_seq, 0) AS last_read_seq
     FROM community_channel c
-    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN account_channel_cursor rs ON rs.account_id = ? AND rs.channel_id = c.id
     LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
     LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
     CROSS JOIN community_mention men
     CROSS JOIN community_message m
     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
-      AND men.user_id = ? AND men.channel_id = c.id AND men.message_seq > COALESCE(rs.last_read_seq, 0)
+      AND men.user_id = ? AND men.channel_id = c.id AND men.message_seq > COALESCE(rs.read_seq, 0)
       AND m.id = men.message_id AND m.channel_id = c.id AND m.deleted_at IS NULL AND m.author_id <> ?
       AND m.created_at > COALESCE(cm.added_at, sm.joined_at, '')
     GROUP BY m.id

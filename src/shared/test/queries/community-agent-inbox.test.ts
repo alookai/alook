@@ -42,8 +42,8 @@ function createSequentialDb(responses: unknown[][]) {
 }
 
 describe("getLatestSeqForScope", () => {
-  it("returns the counter's nextSeq when a row exists", async () => {
-    const db = createSequentialDb([[{ nextSeq: 42 }]]);
+  it("returns the channel's lastSeq when a row exists", async () => {
+    const db = createSequentialDb([[{ lastSeq: 42 }]]);
     const result = await agentInbox.getLatestSeqForScope(db, "c1");
     expect(result).toBe(42);
   });
@@ -126,7 +126,28 @@ function dmChannelRow(id = "dm_ch_1") {
 }
 
 function visibleTopLevelChannel(id = "ch_1", overrides: Record<string, unknown> = {}) {
-  return { id, type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0, ...overrides };
+  return {
+    id,
+    name: id,
+    type: "text",
+    serverId: "srv_1",
+    srvId: "srv_1",
+    srvName: "studio",
+    srvDiscriminator: "0042",
+    srvDefaultNotificationLevel: "all",
+    categoryId: null,
+    categoryPrivate: null,
+    creatorId: "u_other",
+    parentChannelId: null,
+    parentMessageId: null,
+    archived: 0,
+    lastSeq: 5,
+    lastVisibleSeq: 5,
+    cursorReadSeq: 0,
+    cursorReadMessageId: null,
+    memberRole: "member",
+    ...overrides,
+  };
 }
 
 function createMessageHydrationDb(options: {
@@ -150,16 +171,15 @@ function createUnreadScopeDb(options: {
   threads?: unknown[];
   tail?: unknown[][];
 } = {}) {
+  // discoverAgentInboxPull batch: [topLevel, memOverrides, homeChannels, blockedPeers, unreadThreads, notifSettings, marks]
   return createSequentialDb([
     options.topLevel ?? [visibleTopLevelChannel()],
     [],
     [],
     [],
-    [],
-    [],
-    [],
-    options.candidates ?? [{ channelId: "ch_1" }],
     options.threads ?? [],
+    [],
+    [],
     ...(options.tail ?? [[]]),
   ]);
 }
@@ -707,11 +727,14 @@ describe("listUnreadMessagesForAgent", () => {
   //  8. `filterChannelIdsWithPotentialUnread` → non-thread unread candidate IDs
   //  9. `listParticipatingUnreadCandidateThreads` → participating unread thread metadata
   // 10. The messages SQL itself
-  it("strips the internal lastReadSeq column before returning rows", async () => {
-    const db = createUnreadScopeDb({ tail: [[{ ...rawMsg(), lastReadSeq: 0 }]] });
+  it("strips internal author join columns before returning rows", async () => {
+    const db = createUnreadScopeDb({
+      tail: [[{ ...rawMsg(), authorName: "Alice", authorDiscriminator: "0001" }]],
+    });
     const result = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
     expect(result).toEqual([rawMsg()]);
-    expect(result[0]).not.toHaveProperty("lastReadSeq");
+    expect(result[0]).not.toHaveProperty("authorName");
+    expect(result[0]).not.toHaveProperty("authorDiscriminator");
   });
 
   it("passes opts.max through to .limit()", async () => {
@@ -1140,7 +1163,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
     const db = createScopeDeliverableDb(THREAD_SCOPE, []);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "thread_x", 0);
     expect(result).toBe(false);
-    expect(db.select).toHaveBeenCalledTimes(5);
+    expect(db.select).toHaveBeenCalledTimes(6);
   });
 
   it("returns true for a participated thread with a deliverable message (mention isn't dropped)", async () => {
@@ -1204,7 +1227,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       await expect(
         agentInbox.getLatestUnreadMessageForAgent(db, "bot_1", { settings: batched.get("bot_1") }),
       ).resolves.toEqual({ messageId: "m_ping" });
-      sqlite.exec("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_seq) VALUES ('rs_1', 'bot_1', 'ch_default', '2026-09-02T00:02:30Z', 2)");
+      sqlite.exec("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES ('bot_1', 'ch_default', 0, 0, 2, 'm_ping', '2026-09-02T00:02:30Z', 0, 0)");
       await expect(
         agentInbox.getLatestUnreadMessageForAgent(db, "bot_1", { settings: batched.get("bot_1") }),
       ).resolves.toBeNull();
@@ -1281,10 +1304,9 @@ describe("hasDeliverableUnreadForAgentScope", () => {
         INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
           ('cm_h', 'dm_1', 'human_1', 'access', '2026-09-01T00:00:00Z'),
           ('cm_b', 'dm_1', 'bot_1', 'access', '2026-09-01T00:00:00Z');
-        INSERT INTO community_message_seq (channel_id, next_seq) VALUES
-          ('dm_1', 4);
-        INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_seq) VALUES
-          ('rs_b', 'bot_1', 'dm_1', '2026-09-01T00:00:00Z', 4);
+        UPDATE community_channel SET last_seq = 4, last_visible_seq = 4 WHERE id = 'dm_1';
+        INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES
+          ('bot_1', 'dm_1', 1, 0, 4, 'm_dm_4', '2026-09-01T00:00:00Z', 0, 0);
       `);
 
       // Owner sends DM #5 while the bot is failing to start.
@@ -1318,7 +1340,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
 
       // Bot watermark remains at seq 4 so owner message #5 is NOT swallowed.
       const readState = sqlite
-        .prepare("SELECT last_read_seq FROM community_read_state WHERE user_id = ? AND channel_id = ?")
+        .prepare("SELECT read_seq AS last_read_seq FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?")
         .get("bot_1", "dm_1") as { last_read_seq: number } | undefined;
       expect(readState?.last_read_seq).toBe(4);
 
@@ -1332,7 +1354,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
 
       // Once bot reads #5, self-authored #6 still produces zero unread/alignment drift.
       sqlite
-        .prepare("UPDATE community_read_state SET last_read_seq = 5 WHERE user_id = ? AND channel_id = ?")
+        .prepare("UPDATE account_channel_cursor SET read_seq = 5, has_unread = 0 WHERE account_id = ? AND channel_id = ?")
         .run("bot_1", "dm_1");
       await expect(agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 20 })).resolves.toEqual([]);
       await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "dm_1", 5)).resolves.toBe(false);

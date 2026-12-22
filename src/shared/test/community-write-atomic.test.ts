@@ -53,7 +53,7 @@ describe("Community durable writes — real SQLite transactions", () => {
     await send();
     await send();
     fixture.sqlite.exec("DELETE FROM community_message WHERE seq = 1");
-    const tables = ["community_message", "community_message_seq", "community_channel", "community_read_state", "community_read_state_revision", "activity"];
+    const tables = ["community_message", "community_channel", "account_channel_cursor", "community_read_state_revision", "activity"];
     const before = tables.map(rows);
     await expect(send({ expectedSeq: 0, extraStatements: [bump()] })).resolves.toBeNull();
     expect(tables.map(rows)).toEqual(before);
@@ -64,7 +64,7 @@ describe("Community durable writes — real SQLite transactions", () => {
 
   it("rejects an ahead-of-counter claim even before the counter exists", async () => {
     await expect(send({ expectedSeq: 1 })).resolves.toBeNull();
-    expect(rows("community_message_seq")).toEqual([]);
+    expect(fixture.sqlite.prepare("SELECT last_seq FROM community_channel WHERE id = 'channel'").get()).toEqual({ last_seq: 0 });
     expect(rows("community_message")).toEqual([]);
   });
 
@@ -102,7 +102,7 @@ describe("Community durable writes — real SQLite transactions", () => {
     expect(rows("community_channel_member")).toHaveLength(2);
     await expect(send({ clientNonce: "nonce", extraStatements: [bump()] })).rejects.toThrow();
     expect(rows("activity")).toEqual([{ sent: 1 }]);
-    expect(rows("community_message_seq")).toEqual([{ channel_id: "channel", next_seq: 1 }]);
+    expect(fixture.sqlite.prepare("SELECT last_seq FROM community_channel WHERE id = 'channel'").get()).toEqual({ last_seq: 1 });
   });
 
   it("rejects missing, unreadable and duplicate attachments without partial writes; permits reuse", async () => {
@@ -111,7 +111,7 @@ describe("Community durable writes — real SQLite transactions", () => {
       const error = await send({ attachmentIds: ids }).catch((error) => error);
       expect(isMessageAttachmentConflict(error)).toBe(true);
       expect(rows("community_message")).toEqual([]);
-      expect(rows("community_message_seq")).toEqual([]);
+      expect(fixture.sqlite.prepare("SELECT last_seq FROM community_channel WHERE id = 'channel'").get()).toEqual({ last_seq: 0 });
     }
     await send({ attachmentIds: ["a"] });
     await send({ attachmentIds: ["a"] });
@@ -125,7 +125,7 @@ describe("Community durable writes — real SQLite transactions", () => {
     fixture.sqlite.exec("CREATE TRIGGER fail_late_mention BEFORE INSERT ON community_mention WHEN NEW.user_id = 'u85' BEGIN SELECT RAISE(ABORT, 'injected mention failure'); END");
     const data = { clientNonce: "retry", mentions, extraStatements: [bump()] };
     await expect(send(data)).rejects.toThrow("injected mention failure");
-    for (const table of ["community_message", "community_message_seq", "community_mention", "community_read_state", "community_read_state_revision"]) expect(rows(table)).toEqual([]);
+    for (const table of ["community_message", "community_mention", "account_channel_cursor", "community_read_state_revision"]) expect(rows(table)).toEqual([]);
     expect(rows("activity")).toEqual([{ sent: 0 }]);
     fixture.sqlite.exec("DROP TRIGGER fail_late_mention");
     await send(data);
@@ -155,7 +155,7 @@ describe("Community durable writes — real SQLite transactions", () => {
     await expect(send({ participants })).rejects.toThrow("injected participant failure");
     expect(rows("community_channel_member")).toEqual([]);
     expect(rows("community_message")).toEqual([]);
-    expect(rows("community_read_state")).toEqual([]);
+    expect(rows("account_channel_cursor")).toEqual([]);
     fixture.sqlite.exec("DROP TRIGGER fail_late_participant");
     await send({ participants });
     expect(rows("community_channel_member")).toHaveLength(100);
@@ -166,7 +166,7 @@ describe("Community durable writes — real SQLite transactions", () => {
     fixture.sqlite.exec("INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES ('a', 'author', 'original', 'file', 'now')");
     fixture.sqlite.exec("CREATE TRIGGER fail_attachment BEFORE INSERT ON community_message_attachment BEGIN SELECT RAISE(ABORT, 'injected attachment failure'); END");
     await expect(send({ attachmentIds: ["a"], extraStatements: [bump()] })).rejects.toThrow("injected attachment failure");
-    for (const table of ["community_message", "community_message_seq", "community_read_state", "community_read_state_revision"]) expect(rows(table)).toEqual([]);
+    for (const table of ["community_message", "account_channel_cursor", "community_read_state_revision"]) expect(rows(table)).toEqual([]);
     expect(rows("activity")).toEqual([{ sent: 0 }]);
     expect(rows("community_attachment")).toHaveLength(1);
     expect(rows("community_message_attachment")).toEqual([]);

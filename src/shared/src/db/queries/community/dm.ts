@@ -2,7 +2,7 @@ import { eq, and, asc, desc, exists, getTableColumns, inArray, isNull, ne, notEx
 import { nanoid } from "nanoid";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityChannel, communityChannelMember, communityFriendship, communityUserProfile } from "../../community-schema";
-import { communityBotBinding } from "../../community-machine-schema";
+import { upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { user } from "../../schema";
 import { PARTICIPANT_SOURCE } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
@@ -100,6 +100,8 @@ export async function createOrGetDM(
       postingPolicy: sql<string>`'everyone'`.as("posting_policy"),
       botDefaultPermission: sql<string>`'write'`.as("bot_default_permission"),
       defaultNotificationLevel: sql`NULL`.as("default_notification_level"),
+      lastSeq: sql<number>`0`.as("last_seq"),
+      lastVisibleSeq: sql<number>`0`.as("last_visible_seq"),
     }).from(sql`(SELECT 1)`)
       .where(notExists(dmChannelQuery(db, data.userId1, data.userId2)))
   ).returning();
@@ -117,17 +119,17 @@ export async function createOrGetDM(
       }).from(communityChannel).where(eq(communityChannel.id, id))
     )
   );
-  const [inserted] = await db.batch([insertChannel, ...members] as any);
+  const [inserted] = await db.batch([
+    insertChannel,
+    ...members,
+    upsertParticipatingCursorsBuilder(db, id, [data.userId1, data.userId2]),
+  ] as any);
   if (Array.isArray(inserted) && inserted[0]) return inserted[0];
   const winner = await findDmChannel(db, data.userId1, data.userId2);
   if (!winner) throw new Error("DM missing after atomic creation");
   return winner;
 }
 
-// The ids of every readable DM channel for the user. Access membership is
-// necessary but not sufficient: a block in either direction makes the DM
-// message surface unreadable. The correlated anti-join excludes blocked peers
-// in this one batched query rather than running isBlocked once per DM.
 export type ReadableHomeAnchorChannel = {
   id: string;
   name?: string | null;
@@ -135,135 +137,6 @@ export type ReadableHomeAnchorChannel = {
   serverId: null;
   parentChannelId: null;
 };
-
-async function listReadableHomeAnchorRows(
-  db: Database,
-  userId: string,
-  includeGroupDms: boolean,
-  includeWorkThreads = false,
-) {
-  const peer = alias(communityChannelMember, "readable_dm_peer");
-  const friendship = alias(communityFriendship, "readable_dm_block");
-  const buildDmPredicate = () => and(
-    eq(communityChannel.type, "dm"),
-    notExists(
-      db
-        .select({ requesterId: friendship.requesterId })
-        .from(peer)
-        .innerJoin(
-          friendship,
-          and(
-            eq(friendship.status, "blocked"),
-            or(
-              and(
-                eq(friendship.requesterId, userId),
-                eq(friendship.addresseeId, peer.userId)
-              ),
-              and(
-                eq(friendship.requesterId, peer.userId),
-                eq(friendship.addresseeId, userId)
-              )
-            )
-          )
-        )
-        .where(
-          and(
-            eq(peer.channelId, communityChannelMember.channelId),
-            eq(peer.relation, "access"),
-            ne(peer.userId, userId)
-          )
-        )
-    )
-  );
-  const wtViewer = alias(user, "wt_home_viewer");
-  const wtBinding = alias(communityBotBinding, "wt_home_binding");
-  const workThreadPred = and(
-    eq(communityChannel.type, "work_thread"),
-    or(
-      eq(communityChannel.creatorId, communityChannelMember.userId),
-      and(
-        sql`+${wtViewer.isBot} = 1`,
-        eq(wtViewer.ownerUserId, communityChannel.creatorId),
-        isNull(wtViewer.deletedAt),
-        eq(wtBinding.isActive, true),
-      ),
-    ),
-  );
-  const baseQuery = db
-    .select({
-      channelId: communityChannelMember.channelId,
-      name: communityChannel.name,
-      type: communityChannel.type,
-    })
-    .from(communityChannelMember)
-    .innerJoin(
-      communityChannel,
-      eq(communityChannel.id, communityChannelMember.channelId)
-    );
-  const joinedQuery = includeWorkThreads
-    ? baseQuery
-        .leftJoin(
-          wtViewer,
-          and(eq(communityChannel.type, "work_thread"), eq(wtViewer.id, communityChannelMember.userId)),
-        )
-        .leftJoin(
-          wtBinding,
-          and(eq(communityChannel.type, "work_thread"), eq(wtBinding.userId, wtViewer.id)),
-        )
-    : baseQuery;
-  return joinedQuery
-    .where(
-      and(
-        eq(communityChannelMember.userId, userId),
-        eq(communityChannelMember.relation, "access"),
-        includeGroupDms && includeWorkThreads
-          ? or(eq(communityChannel.type, "group_dm"), workThreadPred, buildDmPredicate())
-          : includeGroupDms
-            ? or(eq(communityChannel.type, "group_dm"), buildDmPredicate())
-            : includeWorkThreads
-              ? or(workThreadPred, buildDmPredicate())
-              : buildDmPredicate(),
-      )
-    );
-}
-
-export async function listReadableDmAndGroupAnchorChannelsForUser(
-  db: Database,
-  userId: string,
-): Promise<ReadableHomeAnchorChannel[]> {
-  const rows = await listReadableHomeAnchorRows(db, userId, true, true);
-  return rows.map((row) => ({
-    id: row.channelId,
-    ...(row.name !== undefined ? { name: row.name } : {}),
-    type: row.type,
-    serverId: null,
-    parentChannelId: null,
-  }));
-}
-
-export async function listDmChannelIdsForUser(
-  db: Database,
-  userId: string,
-  opts?: { includeGroupDms?: boolean },
-): Promise<string[]> {
-  const rows = await listReadableHomeAnchorRows(db, userId, opts?.includeGroupDms === true);
-  const ids = rows.map((r) => r.channelId);
-  if (!opts?.includeGroupDms) return ids;
-
-  const groupIds = rows.filter((r) => r.type === "group_dm").map((r) => r.channelId);
-  if (groupIds.length === 0) return ids;
-
-  const threadRows = await db
-    .select({ id: communityChannel.id })
-    .from(communityChannel)
-    .where(
-      and(
-        inArray(communityChannel.parentChannelId, jsonTextSet(db, groupIds)),
-        eq(communityChannel.type, "thread"),
-      ),
-    );
-  return [...new Set([...ids, ...threadRows.map((r) => r.id)])];
-}
 
 export async function listDmPeerUserIds(
   db: Database,

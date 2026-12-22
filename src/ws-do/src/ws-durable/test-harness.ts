@@ -197,6 +197,80 @@ const mockToSummary = vi.fn((row: any) => ({
   updatedAt: row.updatedAt ?? "",
 }))
 
+vi.mock("@alook/shared/messaging-kernel", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/messaging-kernel")>(
+    "@alook/shared/messaging-kernel",
+  )
+  return {
+    ...actual,
+    resolveAndAuthorize: async (
+      db: unknown,
+      input: { kind: string; channelId?: string; accountId: string; includeCommunicationChecks?: boolean },
+    ) => {
+      if (input.kind !== "channel_id" || !input.channelId) {
+        return { ok: false, status: 404, code: "not_found", error: "not found" }
+      }
+      const [membership, canWrite] = await Promise.all([
+        mockGetChannelForMember(db, input.channelId, input.accountId),
+        mockCanUserWriteChannel(db, input.channelId, input.accountId),
+      ])
+      if (!membership) return { ok: false, status: 403, code: "forbidden", error: "forbidden" }
+      let dmOtherUserId: string | null = null
+      let dmAreFriends = true
+      if (membership.type === "dm") {
+        const peer = await mockGetDMPeer(db, input.channelId, input.accountId)
+        if (!peer) return { ok: false, status: 404, code: "not_found", error: "dm not found" }
+        dmOtherUserId = peer.otherUserId
+        if (await mockIsBlocked(db, input.accountId, peer.otherUserId)) {
+          return { ok: false, status: 403, code: "blocked", error: "blocked" }
+        }
+        if (input.includeCommunicationChecks) {
+          dmAreFriends = Boolean(await mockAreFriends(db, input.accountId, peer.otherUserId))
+        }
+      }
+      return {
+        ok: true,
+        resolved: {
+          channel: {
+            id: input.channelId,
+            serverId: membership.serverId ?? null,
+            categoryId: null,
+            parentChannelId: membership.parentChannelId ?? null,
+            parentMessageId: null,
+            creatorId: null,
+            name: membership.name ?? null,
+            type: membership.type ?? "text",
+            topic: null,
+            position: 0,
+            createdAt: "",
+            isPrivate: false,
+            archived: false,
+            lastSeq: 0,
+            lastVisibleSeq: 0,
+            lastMessageAt: null,
+            messageCount: 0,
+            postingPolicy: "everyone",
+            botDefaultPermission: "write",
+            defaultNotificationLevel: null,
+            parentDefaultNotificationLevel: null,
+            serverDefaultLevel: null,
+          },
+          caps: actual.getChannelCaps(membership.type ?? "text", false),
+          canRead: true,
+          canWrite: Boolean(canWrite),
+          canManage: false,
+          isBot: false,
+          isHiddenBot: false,
+          isUnattendedPrivateBot: false,
+          dmOtherUserId,
+          dmBlocked: false,
+          dmAreFriends,
+        },
+      }
+    },
+  }
+})
+
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   mockEncodeCommunityBrowserEventBatchForContract.mockImplementation(

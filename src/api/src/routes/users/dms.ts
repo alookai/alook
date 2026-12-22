@@ -64,60 +64,30 @@ export const usersDmsRoutes = new Hono<AppEnv>()
   .get("/me/dms", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
-    const canShareUnreadContext =
-      typeof (db as unknown as { select?: unknown })?.select === "function"
-      && typeof queries.communityInbox.listReadableDmChannelIds === "function"
-      && typeof queries.communityNotificationEligibility?.loadUserNotificationSettingLookup
-        === "function"
-
-    let rows: Awaited<ReturnType<typeof queries.communityDm.listDMs>>
-    let unreadRows: Awaited<ReturnType<typeof queries.communityInbox.listEligibleUnreadDms>>
-    let groupRows: Awaited<ReturnType<typeof queries.communityGroupDm.listGroupDMs>>
-    let unreadGroupRows: Awaited<
-      ReturnType<typeof queries.communityInbox.listEligibleUnreadGroupDms>
-    >
-    let pinnedRows: Awaited<ReturnType<typeof queries.communityDmPin.listPinnedDmChannels>>
-
-    if (canShareUnreadContext) {
-      let readableDmIds: string[]
-      let settings: Awaited<
-        ReturnType<typeof queries.communityNotificationEligibility.loadUserNotificationSettingLookup>
-      >
-      ;[rows, groupRows, pinnedRows, readableDmIds, settings] = await Promise.all([
-        queries.communityDm.listDMs(db, auth.userId),
-        queries.communityGroupDm.listGroupDMs(db, auth.userId),
-        queries.communityDmPin.listPinnedDmChannels(db, auth.userId),
-        queries.communityInbox.listReadableDmChannelIds(db, auth.userId),
-        queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, auth.userId),
-      ])
-      const groupDmChannelIds = groupRows.map((g) => g.id)
-      ;[unreadRows, unreadGroupRows] = await Promise.all([
-        readableDmIds.length > 0
-          ? queries.communityInbox.listEligibleUnreadDms(db, auth.userId, {
-              settings,
-              dmChannelIds: readableDmIds,
-              includePassive: true,
-            })
-          : Promise.resolve([]),
-        groupDmChannelIds.length > 0
-          ? queries.communityInbox.listEligibleUnreadGroupDms(db, auth.userId, {
-              settings,
-              groupDmChannelIds,
-              includePassive: true,
-            })
-          : Promise.resolve([]),
-      ])
-    } else {
-      ;[rows, unreadRows, groupRows, unreadGroupRows, pinnedRows] = await Promise.all([
-        queries.communityDm.listDMs(db, auth.userId),
-        queries.communityInbox.listEligibleUnreadDms(db, auth.userId, { includePassive: true }),
-        queries.communityGroupDm.listGroupDMs(db, auth.userId),
-        queries.communityInbox.listEligibleUnreadGroupDms(db, auth.userId, {
-          includePassive: true,
-        }),
-        queries.communityDmPin.listPinnedDmChannels(db, auth.userId),
-      ])
-    }
+    const [rows, groupRows, pinnedRows, readableDmIds, settings] = await Promise.all([
+      queries.communityDm.listDMs(db, auth.userId),
+      queries.communityGroupDm.listGroupDMs(db, auth.userId),
+      queries.communityDmPin.listPinnedDmChannels(db, auth.userId),
+      queries.communityInbox.listReadableDmChannelIds(db, auth.userId),
+      queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, auth.userId),
+    ])
+    const groupDmChannelIds = groupRows.map((g) => g.id)
+    const [unreadRows, unreadGroupRows] = await Promise.all([
+      readableDmIds.length > 0
+        ? queries.communityInbox.listEligibleUnreadDms(db, auth.userId, {
+            settings,
+            dmChannelIds: readableDmIds,
+            includePassive: true,
+          })
+        : Promise.resolve([]),
+      groupDmChannelIds.length > 0
+        ? queries.communityInbox.listEligibleUnreadGroupDms(db, auth.userId, {
+            settings,
+            groupDmChannelIds,
+            includePassive: true,
+          })
+        : Promise.resolve([]),
+    ])
 
     const unreadByChannelId = new Map(unreadRows.map((row) => [row.channelId, row.lastUnreadSeq]))
     const unreadGroupByChannelId = new Map(

@@ -8,9 +8,32 @@ import { user } from "../../src/db/schema";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 const mockResolveChannelAccessContext = vi.fn();
-vi.mock("../../src/db/queries/community/channel", () => ({
-  resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),
-}));
+vi.mock("../../src/community/kernel/authorize", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/community/kernel/authorize")>();
+  return {
+    ...actual,
+    resolveAndAuthorize: async (db: unknown, input: { kind: string; channelId?: string; accountId: string }) => {
+      if (typeof (db as { select?: unknown })?.select === "function") {
+        return actual.resolveAndAuthorize(db as never, input as never);
+      }
+      const c = await mockResolveChannelAccessContext(db, input.channelId, input.accountId);
+      if (!c) return { ok: false, status: 404, code: "not_found", error: "not found" };
+      if (c.isPrivate && !c.isChannelMember && !c.isCreator) {
+        return { ok: false, status: 403, code: "forbidden", error: "forbidden" };
+      }
+      return {
+        ok: true,
+        resolved: {
+          channel: { id: input.channelId ?? "ch", type: c.channel.type },
+          caps: { isPrivate: Boolean(c.isPrivate) },
+          canRead: true,
+          canWrite: true,
+          canManage: false,
+        },
+      };
+    },
+  };
+});
 
 const mockIsThreadParticipant = vi.fn();
 vi.mock("../../src/db/queries/community/thread", () => ({

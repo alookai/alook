@@ -2,7 +2,7 @@ import { createRequire } from "module"
 import { resolve } from "path"
 import type { Database } from "../../../../../shared/src/db/index"
 import { createMessage } from "../../../../../shared/src/db/queries/community/message"
-import { communityChannel, communityMessage, communityMessageAttachment, communityMessageSeq, communityReadState, communityReadStateRevision } from "../../../../../shared/src/db/community-schema"
+import { accountChannelCursor, communityChannel, communityMessage, communityMessageAttachment, communityReadStateRevision } from "../../../../../shared/src/db/community-schema"
 import { user } from "../../../../../shared/src/db/schema"
 import type { UserKey } from "../_setup/users"
 
@@ -40,19 +40,18 @@ export async function fillHistoricalProfile(db: Database, input: {
   const actorIds = actors.map(actor => actor.id)
   const actualActors = await db.select({ id: user.id, email: user.email }).from(user).where(inArray(user.id, actorIds))
   if (actualActors.length !== actors.length || actors.some(actor => !actualActors.some(actual => actual.id === actor.id && actual.email === actor.email))) throw new Error("History DB does not contain this case's actor identities")
-  const readChannel = async () => (await db.select({ id: communityChannel.id, count: communityChannel.messageCount, lastMessageAt: communityChannel.lastMessageAt })
+  const readChannel = async () => (await db.select({ id: communityChannel.id, count: communityChannel.messageCount, lastSeq: communityChannel.lastSeq, lastMessageAt: communityChannel.lastMessageAt })
     .from(communityChannel).where(eq(communityChannel.id, channelId)))[0]
   const readMessages = () => db.select().from(communityMessage).where(eq(communityMessage.channelId, channelId))
     .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
-  const readStates = () => db.select().from(communityReadState)
-    .where(and(eq(communityReadState.channelId, channelId), inArray(communityReadState.userId, actorIds)))
+  const readStates = () => db.select().from(accountChannelCursor)
+    .where(and(eq(accountChannelCursor.channelId, channelId), inArray(accountChannelCursor.accountId, actorIds)))
   const readRevisions = () => db.select().from(communityReadStateRevision).where(inArray(communityReadStateRevision.userId, actorIds))
   const channel = await readChannel()
-  const existingCounter = await db.select().from(communityMessageSeq).where(eq(communityMessageSeq.channelId, channelId))
-  if (!channel || channel.count !== 0 || existingCounter.some(row => row.nextSeq !== 0) || (await readMessages()).length !== 0) throw new Error("History requires this case's existing empty channel")
+  if (!channel || channel.count !== 0 || channel.lastSeq !== 0 || (await readMessages()).length !== 0) throw new Error("History requires this case's existing empty channel")
   const beforeStates = await readStates()
   const beforeRevisions = await readRevisions()
-  if (beforeStates.some(state => state.lastReadSeq !== 0)) throw new Error("History requires the original unread case baseline")
+  if (beforeStates.some(state => state.readSeq !== 0)) throw new Error("History requires the original unread case baseline")
   const ids: string[] = []
   const attachments = new Map<string, string>()
   for (const [index, row] of rows.entries()) {
@@ -79,24 +78,31 @@ export async function fillHistoricalProfile(db: Database, input: {
       || message.content !== (expected.create ? `[alook-html-preview](${attachments.get(message.id)})` : expected.content)
   })) throw new Error("History readback violates complete profile, cursor order, author or sequence")
   const finalChannel = await readChannel()
-  const counter = await db.select().from(communityMessageSeq).where(eq(communityMessageSeq.channelId, channelId))
-  if (finalChannel?.count !== rows.length || finalChannel.lastMessageAt !== actual.at(-1)?.createdAt || counter.length !== 1 || counter[0]!.nextSeq !== rows.length) throw new Error("History canonical channel/counter readback failed")
+  if (finalChannel?.count !== rows.length || finalChannel.lastMessageAt !== actual.at(-1)?.createdAt || finalChannel.lastSeq !== rows.length) throw new Error("History canonical channel/counter readback failed")
   const actualAttachments = await db.select({ messageId: communityMessageAttachment.messageId, attachmentId: communityMessageAttachment.attachmentId, position: communityMessageAttachment.position })
     .from(communityMessageAttachment).innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
     .where(eq(communityMessage.channelId, channelId))
   if (actualAttachments.length !== attachments.size || actualAttachments.some(row => attachments.get(row.messageId) !== row.attachmentId || row.position !== 0)) throw new Error("History attachment relationship readback failed")
   const states = await readStates()
   const revisions = await readRevisions()
+  const readWatermark = (row: (typeof states)[number] | undefined) => ({
+    readSeq: row?.readSeq ?? 0,
+    readMessageId: row?.readMessageId ?? null,
+    readAt: row?.readAt ?? null,
+    floorSeq: row?.floorSeq ?? 0,
+  })
   for (const actor of actors) {
     const authored = actual.filter(message => message.authorId === actor.id)
     const last = authored.at(-1)
-    const state = states.find(state => state.userId === actor.id)
+    const state = states.find(state => state.accountId === actor.id)
     const revision = revisions.find(row => row.userId === actor.id)?.revision ?? 0
     const beforeRevision = beforeRevisions.find(row => row.userId === actor.id)?.revision ?? 0
     if (revision !== beforeRevision + authored.length) throw new Error("History human read revision readback failed")
     if (last) {
-      if (state?.lastReadSeq !== last.seq || state.lastReadMessageId !== last.id || state.lastReadAt !== last.createdAt) throw new Error("History author watermark readback failed")
-    } else if (JSON.stringify(state) !== JSON.stringify(beforeStates.find(state => state.userId === actor.id))) throw new Error("History advanced a nonauthor's read state")
+      if (state?.readSeq !== last.seq || state.readMessageId !== last.id || state.readAt !== last.createdAt) throw new Error("History author watermark readback failed")
+    } else if (JSON.stringify(readWatermark(state)) !== JSON.stringify(readWatermark(beforeStates.find(s => s.accountId === actor.id)))) {
+      throw new Error("History advanced a nonauthor's read state")
+    }
   }
   return { ids, count: actual.length, firstSeq: actual[0]!.seq, lastSeq: actual.at(-1)!.seq }
 }

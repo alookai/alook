@@ -68,7 +68,12 @@ export async function broadcastWakeTyping(context: WsDurableContext, commands: r
     const handle = typeof cfg?.agentHandle === "string" ? cfg.agentHandle : ""
     const hash = handle.lastIndexOf("#")
     const discriminator = hash >= 0 && hash < handle.length - 1 ? handle.slice(hash + 1).trim() || undefined : undefined
-    dedup.set(`${cmd.agentId}\u0000${notice.channelId}`, { agentId: cmd.agentId, channelId: notice.channelId, ...(name ? { name } : {}), ...(discriminator ? { discriminator } : {}) })
+    dedup.set(`${cmd.agentId}\u0000${notice.channelId}`, {
+      agentId: cmd.agentId,
+      channelId: notice.channelId,
+      ...(name ? { name } : {}),
+      ...(discriminator ? { discriminator } : {}),
+    })
   }
   if (dedup.size === 0) return
   const routed = await resolveWakeTypingTargets(context, [...dedup.values()])

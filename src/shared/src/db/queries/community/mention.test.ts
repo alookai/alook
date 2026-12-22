@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
-import { listUnreadMentionScopes } from "./mention"
+import { buildUnreadMentionScopesAnchorScopedQuery } from "./mention"
 
-describe("listUnreadMentionScopes", () => {
-  it("short-circuits an empty visibility scope and queries a non-empty scope", async () => {
+describe("buildUnreadMentionScopesAnchorScopedQuery", () => {
+  it("builds a grouped unread mention scope query over anchor channel ids", async () => {
     const rows = [{
       channelId: "channel_1",
       serverId: "server_1",
@@ -19,9 +19,8 @@ describe("listUnreadMentionScopes", () => {
     chain.groupBy = vi.fn().mockResolvedValue(rows)
     const db = { select: vi.fn(() => chain) }
 
-    await expect(listUnreadMentionScopes(db as never, "user_1", [])).resolves.toEqual([])
-    await expect(listUnreadMentionScopes(db as never, "user_1", ["channel_1"])).resolves.toEqual(rows)
-    expect(db.select).toHaveBeenCalledOnce()
+    await expect(buildUnreadMentionScopesAnchorScopedQuery(db as never, "user_1", ["channel_1"])).resolves.toEqual(rows)
+    expect(db.select).toHaveBeenCalledTimes(2)
     expect(chain.groupBy).toHaveBeenCalledOnce()
   })
 })

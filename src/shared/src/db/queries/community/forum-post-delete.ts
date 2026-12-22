@@ -1,10 +1,10 @@
 import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
 import { and, eq, inArray, or, notExists, notInArray, sql } from "drizzle-orm";
 import {
+  accountChannelCursor,
   communityChannel,
   communityMention,
   communityMessage,
-  communityReadState,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -51,27 +51,15 @@ async function deleteForumPostAttempt(
     WHERE prior_message.channel_id = ${input.forumChannelId}
       AND prior_message.seq < ${input.openerSeq}
   )`;
-  // Drizzle has no scalar-subquery setter that can project three columns from
-  // the same ordered prior row. Keep the three SQL expressions adjacent and
-  // identical in scope/order so the read-state invariant is explicit.
-  const priorId = sql<string>`(
-    SELECT prior_message.id FROM community_message AS prior_message
+  const priorCol = <T>(col: "id" | "seq" | "created_at") => sql<T>`(
+    SELECT prior_message.${sql.raw(col)} FROM community_message AS prior_message
     WHERE prior_message.channel_id = ${input.forumChannelId}
       AND prior_message.seq < ${input.openerSeq}
     ORDER BY prior_message.seq DESC LIMIT 1
   )`;
-  const priorSeq = sql<number>`(
-    SELECT prior_message.seq FROM community_message AS prior_message
-    WHERE prior_message.channel_id = ${input.forumChannelId}
-      AND prior_message.seq < ${input.openerSeq}
-    ORDER BY prior_message.seq DESC LIMIT 1
-  )`;
-  const priorCreatedAt = sql<string>`(
-    SELECT prior_message.created_at FROM community_message AS prior_message
-    WHERE prior_message.channel_id = ${input.forumChannelId}
-      AND prior_message.seq < ${input.openerSeq}
-    ORDER BY prior_message.seq DESC LIMIT 1
-  )`;
+  const priorId = priorCol<string>("id");
+  const priorSeq = priorCol<number>("seq");
+  const priorCreatedAt = priorCol<string>("created_at");
 
   const childMessageIds = db
     .select({ id: communityMessage.id })
@@ -80,16 +68,16 @@ async function deleteForumPostAttempt(
 
   const impactedHumanQueries = [
     db
-      .selectDistinct({ userId: communityReadState.userId })
-      .from(communityReadState)
+      .selectDistinct({ userId: accountChannelCursor.accountId })
+      .from(accountChannelCursor)
       .where(and(
-        humanUserExistsCondition(db, communityReadState.userId),
+        humanUserExistsCondition(db, accountChannelCursor.accountId),
         or(
           and(
-            eq(communityReadState.channelId, input.forumChannelId),
-            eq(communityReadState.lastReadMessageId, input.openerId),
+            eq(accountChannelCursor.channelId, input.forumChannelId),
+            eq(accountChannelCursor.readMessageId, input.openerId),
           ),
-          eq(communityReadState.channelId, input.childChannelId),
+          eq(accountChannelCursor.channelId, input.childChannelId),
         ),
       )),
     db
@@ -110,14 +98,6 @@ async function deleteForumPostAttempt(
     ...impactedMentions,
   ].map((row) => row.userId))];
   const impactedIdsJson = JSON.stringify(impactedUserIds);
-  // The affected-human set is discovered before batch() because D1 cannot
-  // pipe one statement's RETURNING rows into later statements. Close that
-  // window optimistically inside the atomic batch: if a new human row enters
-  // either destructive scope, every mutation (including the root delete)
-  // becomes a no-op and this function re-enumerates. Rows for already-known
-  // humans may change safely: their account revision still covers the result,
-  // and clients pull the bounded account snapshot from the primary endpoint.
-  // Bot rows remain outside this account contract.
   const impactedHumansStable = notExists(db.select({ one: sql<number>`1` })
     .from(currentImpactedUserIds)
     .where(notInArray(currentImpactedUserIds.userId, jsonTextSet(db, impactedUserIds))));
@@ -127,11 +107,11 @@ async function deleteForumPostAttempt(
       AND enumerated_user."isBot" = 0
       AND (
         EXISTS (
-          SELECT 1 FROM ${communityReadState} AS current_state
-          WHERE current_state.user_id = enumerated_user.id
+          SELECT 1 FROM ${accountChannelCursor} AS current_state
+          WHERE current_state.account_id = enumerated_user.id
             AND (
               (current_state.channel_id = ${input.forumChannelId}
-                AND current_state.last_read_message_id = ${input.openerId})
+                AND current_state.read_message_id = ${input.openerId})
               OR current_state.channel_id = ${input.childChannelId}
             )
         )
@@ -148,39 +128,36 @@ async function deleteForumPostAttempt(
       )
   )`;
   const rowBelongsToKnownHumanOrBot = sql<boolean>`(
-    ${communityReadState.userId} IN (
+    ${accountChannelCursor.accountId} IN (
       SELECT CAST(value AS TEXT) FROM json_each(${impactedIdsJson})
     )
     OR EXISTS (
       SELECT 1 FROM ${user} AS state_user
-      WHERE state_user.id = ${communityReadState.userId}
+      WHERE state_user.id = ${accountChannelCursor.accountId}
         AND state_user."isBot" = 1
     )
   )`;
 
-  const repairReadStates = db
-    .update(communityReadState)
+  const repairOrClearReadStates = db
+    .update(accountChannelCursor)
     .set({
-      lastReadMessageId: priorId,
-      lastReadSeq: priorSeq,
-      lastReadAt: priorCreatedAt,
+      readMessageId: sql<string | null>`CASE WHEN ${priorMessageExists} THEN ${priorId} ELSE NULL END`,
+      readSeq: sql<number>`CASE WHEN ${priorMessageExists} THEN ${priorSeq} ELSE 0 END`,
+      readAt: sql<string | null>`CASE WHEN ${priorMessageExists} THEN ${priorCreatedAt} ELSE NULL END`,
+      updatedRev: sql<number>`
+        CASE
+          WHEN ${priorMessageExists} THEN COALESCE(
+            (SELECT r.revision FROM community_read_state_revision r WHERE r.user_id = ${accountChannelCursor.accountId}),
+            0
+          )
+          ELSE ${accountChannelCursor.updatedRev}
+        END
+      `,
     })
     .where(and(
-      eq(communityReadState.channelId, input.forumChannelId),
-      eq(communityReadState.lastReadMessageId, input.openerId),
+      eq(accountChannelCursor.channelId, input.forumChannelId),
+      eq(accountChannelCursor.readMessageId, input.openerId),
       openerStillExists,
-      priorMessageExists,
-      impactedHumansStable,
-      rowBelongsToKnownHumanOrBot,
-    ));
-
-  const removeEmptyReadStates = db
-    .delete(communityReadState)
-    .where(and(
-      eq(communityReadState.channelId, input.forumChannelId),
-      eq(communityReadState.lastReadMessageId, input.openerId),
-      openerStillExists,
-      sql<boolean>`NOT (${priorMessageExists})`,
       impactedHumansStable,
       rowBelongsToKnownHumanOrBot,
     ));
@@ -193,11 +170,20 @@ async function deleteForumPostAttempt(
           THEN ${communityChannel.messageCount} - 1
         ELSE 0
       END`,
+      lastVisibleSeq: sql<number>`COALESCE((
+        SELECT MAX(surviving_message.seq)
+        FROM community_message AS surviving_message
+        WHERE surviving_message.channel_id = ${input.forumChannelId}
+          AND surviving_message.id != ${input.openerId}
+          AND surviving_message.deleted_at IS NULL
+          AND COALESCE(surviving_message.type, 'default') != 'system'
+      ), 0)`,
       lastMessageAt: sql<string | null>`(
         SELECT MAX(surviving_message.created_at)
         FROM community_message AS surviving_message
         WHERE surviving_message.channel_id = ${input.forumChannelId}
           AND surviving_message.id != ${input.openerId}
+          AND surviving_message.deleted_at IS NULL
           AND COALESCE(surviving_message.type, 'default') != 'system'
       )`,
     })
@@ -217,17 +203,19 @@ async function deleteForumPostAttempt(
     .returning({ id: communityMessage.id });
 
   const revisionIndex = 0;
-  const deleteIndex = impactedUserIds.length > 0 ? 4 : 3;
+  const deleteIndex = impactedUserIds.length > 0 ? 3 : 2;
   const results = (await db.batch([
     ...(impactedUserIds.length > 0
-      ? [advanceReadStateRevisionsForUsersBuilder(
-          db,
-          impactedUserIds,
-          and(openerStillExists, impactedHumansStable, enumeratedUserHasEffect)!,
-        )]
+      ? [
+          advanceReadStateRevisionsForUsersBuilder(
+            db,
+            impactedUserIds,
+            and(openerStillExists, impactedHumansStable, enumeratedUserHasEffect)!,
+            { bumpFullSync: true },
+          ),
+        ]
       : []),
-    repairReadStates,
-    removeEmptyReadStates,
+    repairOrClearReadStates,
     updateForum,
     deleteOpener,
   ] as any)) as unknown[];

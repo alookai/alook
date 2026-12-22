@@ -8,13 +8,13 @@ import {
   verification,
 } from "../schema"
 import {
+  accountChannelCursor,
   communityAttachment,
   communityMessageAttachment,
   communityChannel,
   communityFriendship,
   communityMention,
   communityMessage,
-  communityReadState,
   communityServer,
   communityServerMember,
   communityUserMeme,
@@ -208,16 +208,16 @@ export async function getAccountDeletionSnapshot(
     db.select({ serverId: communityServerMember.serverId, userId: communityServerMember.userId })
       .from(communityServerMember)
       .where(inArray(communityServerMember.serverId, ownedServerIdsQuery)),
-    db.selectDistinct({ userId: communityReadState.userId })
-      .from(communityReadState)
+    db.selectDistinct({ userId: accountChannelCursor.accountId })
+      .from(accountChannelCursor)
       .where(and(
         exists(db.select({ id: user.id }).from(user).where(and(
-          eq(user.id, communityReadState.userId), eq(user.isBot, false), isNull(user.deletedAt),
+          eq(user.id, accountChannelCursor.accountId), eq(user.isBot, false), isNull(user.deletedAt),
         ))),
         or(
-          inArray(communityReadState.channelId, doomedChannelIdsQuery),
-          inArray(communityReadState.channelId, authoredChannelIdsQuery),
-          inArray(communityReadState.lastReadMessageId, doomedMessageIdsQuery),
+          inArray(accountChannelCursor.channelId, doomedChannelIdsQuery),
+          inArray(accountChannelCursor.channelId, authoredChannelIdsQuery),
+          inArray(accountChannelCursor.readMessageId, doomedMessageIdsQuery),
         ),
       )),
     db.selectDistinct({ userId: communityMention.userId })
@@ -364,63 +364,81 @@ export async function deleteAccountRows(
         SELECT MAX(remaining_message.created_at) FROM ${communityMessage} AS remaining_message
         WHERE remaining_message.channel_id = ${communityChannel.id}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
+          AND remaining_message.deleted_at IS NULL
           AND COALESCE(remaining_message.type, 'default') != 'system'
       )`,
+      lastVisibleSeq: sql<number>`COALESCE((
+        SELECT MAX(remaining_message.seq) FROM ${communityMessage} AS remaining_message
+        WHERE remaining_message.channel_id = ${communityChannel.id}
+          AND remaining_message.author_id NOT IN (${identitiesQuery})
+          AND remaining_message.deleted_at IS NULL
+          AND COALESCE(remaining_message.type, 'default') != 'system'
+      ), 0)`,
     }).where(and(
       inArray(communityChannel.id, affectedChannelIdsQuery),
       or(isNull(communityChannel.serverId), sql`${communityChannel.serverId} NOT IN (${ownedServerIdsQuery})`),
     )),
-    db.update(communityReadState).set({
-      lastReadMessageId: sql<string>`(
+    db.update(accountChannelCursor).set({
+      readMessageId: sql<string | null>`(
         SELECT remaining_message.id FROM ${communityMessage} AS remaining_message
-        WHERE remaining_message.channel_id = ${communityReadState.channelId}
-          AND remaining_message.seq <= ${communityReadState.lastReadSeq}
+        WHERE remaining_message.channel_id = ${accountChannelCursor.channelId}
+          AND remaining_message.seq <= ${accountChannelCursor.readSeq}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
         ORDER BY remaining_message.seq DESC LIMIT 1
       )`,
-      lastReadSeq: sql<number>`(
+      readSeq: sql<number>`COALESCE((
         SELECT remaining_message.seq FROM ${communityMessage} AS remaining_message
-        WHERE remaining_message.channel_id = ${communityReadState.channelId}
-          AND remaining_message.seq <= ${communityReadState.lastReadSeq}
+        WHERE remaining_message.channel_id = ${accountChannelCursor.channelId}
+          AND remaining_message.seq <= ${accountChannelCursor.readSeq}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
         ORDER BY remaining_message.seq DESC LIMIT 1
-      )`,
-      lastReadAt: sql<string>`(
+      ), 0)`,
+      readAt: sql<string | null>`(
         SELECT remaining_message.created_at FROM ${communityMessage} AS remaining_message
-        WHERE remaining_message.channel_id = ${communityReadState.channelId}
-          AND remaining_message.seq <= ${communityReadState.lastReadSeq}
+        WHERE remaining_message.channel_id = ${accountChannelCursor.channelId}
+          AND remaining_message.seq <= ${accountChannelCursor.readSeq}
           AND remaining_message.author_id NOT IN (${identitiesQuery})
         ORDER BY remaining_message.seq DESC LIMIT 1
       )`,
-    }).where(and(
-      inArray(communityReadState.lastReadMessageId, authoredMessagesQuery),
-      sql<boolean>`EXISTS (
-        SELECT 1 FROM ${communityMessage} AS remaining_message
-        WHERE remaining_message.channel_id = ${communityReadState.channelId}
-          AND remaining_message.seq <= ${communityReadState.lastReadSeq}
-          AND remaining_message.author_id NOT IN (${identitiesQuery})
-      )`,
-    )),
-    db.delete(communityReadState).where(and(
-      inArray(communityReadState.lastReadMessageId, authoredMessagesQuery),
-      sql<boolean>`NOT EXISTS (
-        SELECT 1 FROM ${communityMessage} AS remaining_message
-        WHERE remaining_message.channel_id = ${communityReadState.channelId}
-          AND remaining_message.seq <= ${communityReadState.lastReadSeq}
-          AND remaining_message.author_id NOT IN (${identitiesQuery})
-      )`,
+    }).where(inArray(accountChannelCursor.readMessageId, authoredMessagesQuery)),
+    db.update(accountChannelCursor).set({ hasUnread: 0 }).where(and(
+      inArray(accountChannelCursor.channelId, affectedChannelIdsQuery),
+      eq(accountChannelCursor.participating, 1),
+      eq(accountChannelCursor.hasUnread, 1),
+      sql`
+        MAX(${accountChannelCursor.readSeq}, ${accountChannelCursor.floorSeq}) >= COALESCE((
+          SELECT MAX(m.seq)
+          FROM community_message m
+          INNER JOIN community_channel c ON c.id = ${accountChannelCursor.channelId}
+          WHERE m.channel_id = ${accountChannelCursor.channelId}
+            AND m.deleted_at IS NULL
+            AND COALESCE(m.type, 'default') != 'system'
+            AND (
+              m.author_id != ${accountChannelCursor.accountId}
+              OR (c.type = 'work_thread' AND m.author_role = 'work_agent')
+            )
+            AND NOT (
+              c.type = 'work_thread'
+              AND m.author_role = 'work_agent'
+              AND trim(COALESCE(m.content, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
+            )
+        ), 0)
+      `,
     )),
     ...(snapshot.readStateUserIds.length > 0
-      ? [advanceReadStateRevisionsForUsersBuilder(
-        db,
-        snapshot.readStateUserIds,
-        sql<boolean>`EXISTS (
-          SELECT 1 FROM ${user} AS revision_user
-          WHERE revision_user.id = CAST(value AS TEXT)
-            AND revision_user.isBot = 0
-            AND revision_user.deletedAt IS NULL
-        )`,
-      )]
+      ? [
+          advanceReadStateRevisionsForUsersBuilder(
+            db,
+            snapshot.readStateUserIds,
+            sql<boolean>`EXISTS (
+              SELECT 1 FROM ${user} AS revision_user
+              WHERE revision_user.id = CAST(value AS TEXT)
+                AND revision_user.isBot = 0
+                AND revision_user.deletedAt IS NULL
+            )`,
+            { bumpFullSync: true },
+          ),
+        ]
       : []),
     deleteOwnedPagesBuilder(db, identitiesQuery),
     deleteOwnedMemesBuilder(db, identitiesQuery),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
+  accountChannelCursor,
   communityBotChannelFollow,
   communityCategory,
   communityChannel,
@@ -19,6 +20,10 @@ import { user } from "../../src/db/schema";
 import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
 import * as batchResyncQueries from "../../src/db/queries/community/batch-resync";
 import * as botFollowQueries from "../../src/db/queries/community/bot-follow";
+import {
+  discoverVisibleTopLevelChannelsForUser,
+  resolveAndAuthorize,
+} from "../../src/community/kernel";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import * as markQueries from "../../src/db/queries/community/mark";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
@@ -166,19 +171,28 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       // - b_admin: readable & writable on anchor + child thread
       // - b_peer: readable (`perm_read`), NOT writable, keeps normal visibility & notification policy
       // - b_member: NOT readable (`none`) on anchor + child thread, hidden from visible channels & scope members
-      expect(await channelQueries.canUserWriteChannel(db, chText.id, "b_admin")).toBe(true);
-      expect(await channelQueries.canUserWriteChannel(db, chTextThread.id, "b_admin")).toBe(true);
-      expect(await channelQueries.canUserWriteChannel(db, chText.id, "b_peer")).toBe(false);
-      expect(await channelQueries.canUserWriteChannel(db, chText.id, "b_member")).toBe(false);
-      expect(await channelQueries.canUserWriteChannel(db, chDm.id, "b_member")).toBe(true);
-      expect(await channelQueries.canUserWriteChannel(db, chGroup.id, "b_member")).toBe(true);
+      const canWrite = async (channelId: string, accountId: string) => {
+        const res = await resolveAndAuthorize(db, { kind: "channel_id", channelId, accountId });
+        return res.ok && res.resolved.canWrite;
+      };
+      const canRead = async (channelId: string, accountId: string) => {
+        const res = await resolveAndAuthorize(db, { kind: "channel_id", channelId, accountId });
+        return res.ok;
+      };
+      expect(await canWrite(chText.id, "b_admin")).toBe(true);
+      expect(await canWrite(chTextThread.id, "b_admin")).toBe(true);
+      expect(await canWrite(chText.id, "b_peer")).toBe(false);
+      expect(await canWrite(chText.id, "b_member")).toBe(false);
+      expect(await canWrite(chDm.id, "b_member")).toBe(true);
+      expect(await canWrite(chGroup.id, "b_member")).toBe(true);
 
-      expect(await channelQueries.resolveChannelAccessContext(db, chText.id, "b_member")).toBeNull();
-      expect(await channelQueries.resolveChannelAccessContext(db, chTextThread.id, "b_member")).toBeNull();
-      expect(await channelQueries.resolveChannelAccessContext(db, chForum.id, "b_member")).toBeNull();
-      expect(await channelQueries.resolveChannelAccessContext(db, chForumPost.id, "b_member")).toBeNull();
-      expect((await channelQueries.resolveChannelAccessContext(db, chText.id, "b_peer"))?.permission).toBe("read");
-      expect((await channelQueries.resolveChannelAccessContext(db, chTextThread.id, "b_admin"))?.permission).toBe("write");
+      expect(await canRead(chText.id, "b_member")).toBe(false);
+      expect(await canRead(chTextThread.id, "b_member")).toBe(false);
+      expect(await canRead(chForum.id, "b_member")).toBe(false);
+      expect(await canRead(chForumPost.id, "b_member")).toBe(false);
+      expect(await canRead(chText.id, "b_peer")).toBe(true);
+      expect(await canWrite(chText.id, "b_peer")).toBe(false);
+      expect(await canWrite(chTextThread.id, "b_admin")).toBe(true);
 
       // Readable member IDs & scope resolution exclude `none` bots (`b_member`).
       const readableIds = await channelQueries.listReadableServerChannelMemberUserIds(db, "srv", chText.id, "none");
@@ -200,8 +214,8 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(elig.get("b_peer")).toMatchObject({ isReadable: true, currentLevel: "all" });
       expect(elig.get("b_member")).toMatchObject({ isReadable: false });
 
-      // listVisibleTopLevelChannelsForUser hides `none` channels (`chText`, `chForum`) from `b_member`, keeps `chPriv` (`read`).
-      const visibleForMemberBot = await channelQueries.listVisibleTopLevelChannelsForUser(db, "b_member");
+      // discoverVisibleTopLevelChannelsForUser hides `none` channels (`chText`, `chForum`) from `b_member`, keeps `chPriv` (`read`).
+      const visibleForMemberBot = await discoverVisibleTopLevelChannelsForUser(db, "b_member");
       expect(visibleForMemberBot.map((c) => ({ id: c.id, permission: c.permission }))).toEqual([
         { id: chPriv.id, permission: "read" },
       ]);
@@ -246,7 +260,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         addedBy: "u_owner",
         targetIsBot: false,
       });
-      expect(await channelQueries.resolveChannelAccessContext(db, chPriv.id, "u_member")).toBeNull();
+      expect(await canRead(chPriv.id, "u_member")).toBe(false);
       const privTightened = await channelQueries.transitionChannelBotDefaultPermission(db, {
         channelId: chPriv.id,
         serverId: "srv",
@@ -268,7 +282,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         targetIsBot: true,
       });
       expect(promoted.previousPermission).toBe("read");
-      expect(await channelQueries.canUserWriteChannel(db, chText.id, "b_peer")).toBe(true);
+      expect(await canWrite(chText.id, "b_peer")).toBe(true);
 
       const demoted = await channelQueries.setChannelPermissionOverride(db, {
         channelId: chText.id,
@@ -278,7 +292,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         targetIsBot: true,
       });
       expect(demoted.previousPermission).toBe("write");
-      expect(await channelQueries.resolveChannelAccessContext(db, chText.id, "b_peer")).toBeNull();
+      expect(await canRead(chText.id, "b_peer")).toBe(false);
 
       // Clear onlyRelation='poster' does NOT remove `perm_none`.
       const wrongClear = await channelQueries.clearChannelPermissionOverride(db, {
@@ -578,6 +592,13 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         { id: "ntf_ba", channelId: thFeed.id, userId: "b_all", relation: "notify", source: "reply" },
         { id: "ntf_bm", channelId: thFeed.id, userId: "b_mentions", relation: "notify", source: "reply" },
       ]).run();
+      await db.insert(accountChannelCursor).values([
+        { accountId: "b_all", channelId: thFeed.id, participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+        { accountId: "b_mentions", channelId: thFeed.id, participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+      ]).onConflictDoUpdate({
+        target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+        set: { participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+      }).run();
       await db.insert(communityMessage).values({ id: "m_th", channelId: thFeed.id, authorId: "u_owner", content: "thread msg", seq: 1, createdAt: "2026-12-11T00:02:00.000Z" }).run();
       await db.insert(communityMention).values({ id: "mn_bm", messageId: "m_ann", channelId: chAdminsOnly.id, userId: "b_mentions", kind: "mention", messageSeq: 1 }).run();
 

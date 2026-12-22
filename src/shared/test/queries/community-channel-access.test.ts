@@ -16,6 +16,7 @@ vi.mock("../../src/logger", () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
+import { resolveAndAuthorize } from "../../src/community/kernel";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import { resolveScopeMembers } from "../../src/db/queries/community/members-resolver";
 
@@ -51,10 +52,8 @@ it("tracks inherited private channel access and scoped writes on the migrated sc
     await expect(resolveScopeMembers(db, "public")).resolves.toEqual([
       { userId: "viewer", role: "admin", source: "admin" },
     ]);
-    await expect(channelQueries.resolveChannelAccessContext(db, "thread", "outsider")).resolves.toBeNull();
-    await expect(channelQueries.resolveChannelAccessContext(db, "thread", "viewer")).resolves.toMatchObject({
-      channel: { id: "thread" }, anchor: { id: "private" }, role: "admin", isPrivate: true, isChannelMember: false,
-    });
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: "thread", accountId: "outsider" })).ok).toBe(false);
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: "thread", accountId: "viewer" })).ok).toBe(false);
 
     const membership = { channelId: "private", userId: "viewer" };
     await channelQueries.createChannelMember(db, { ...membership, relation: "notify" });
@@ -62,7 +61,10 @@ it("tracks inherited private channel access and scoped writes on the migrated sc
     await expect(channelQueries.createChannelMember(db, membership)).resolves.toMatchObject({ ...membership, relation: "access" });
     await expect(channelQueries.createChannelMember(db, membership)).resolves.toBeNull();
     await expect(visible()).resolves.toEqual(["public", "private"]);
-    await expect(channelQueries.resolveChannelAccessContext(db, "thread", "viewer")).resolves.toMatchObject({ isChannelMember: true });
+    expect(await resolveAndAuthorize(db, { kind: "channel_id", channelId: "thread", accountId: "viewer" })).toMatchObject({
+      ok: true,
+      resolved: { channel: { id: "thread" }, parentChannel: { id: "private" }, caps: { isPrivate: true } },
+    });
     expect((await resolveScopeMembers(db, "thread")).toSorted((a, b) => a.userId.localeCompare(b.userId))).toEqual([
       { userId: "owner", role: "member", source: "explicit" },
       { userId: "viewer", role: "admin", source: "explicit" },
@@ -120,7 +122,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
         .mockReturnValueOnce(threadPinsStatement)
         .mockReturnValueOnce(taskEventsStatement),
       select: vi.fn(() => selectStatement),
-      batch: vi.fn().mockResolvedValue([[], [], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, { rowsAffected: 0 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }]),
+      batch: vi.fn().mockResolvedValue([[], [], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, { rowsAffected: 0 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }, { rowsAffected: 0 }, { rowsAffected: 0 }]),
     };
 
     await expect(channelQueries.deleteChannelMemberAndChildParticipants(
@@ -139,6 +141,8 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       botFollowsStatement,
       posterGrantsStatement,
       threadPinsStatement,
+      handoffStatement,
+      handoffStatement,
     ]);
   });
 
@@ -255,45 +259,57 @@ describe("deleteChannelMemberAndChildParticipants", () => {
 });
 
 describe("canonical scoped channel visibility through real SQLite", () => {
-  let fixture: ReturnType<typeof communityWriteDb>;
+  let fixture: ReturnType<typeof createMigratedDb>;
+  const getChannelForMember = async (channelId: string, accountId: string) => {
+    const res = await resolveAndAuthorize(fixture.db, { kind: "channel_id", channelId, accountId });
+    return res.ok ? res.resolved.channel : null;
+  };
   beforeEach(() => {
-    fixture = communityWriteDb();
+    fixture = createMigratedDb({ foreignKeys: false });
     fixture.sqlite.exec(`
-      INSERT INTO user(id) VALUES ('viewer'), ('creator'), ('outsider');
-      INSERT INTO community_server_member(id, server_id, user_id, role) VALUES ('viewer-member', 'server', 'viewer', 'member'), ('creator-member', 'server', 'creator', 'member');
-      INSERT INTO community_category(id, private) VALUES ('private', 1);
+      INSERT INTO user(id, email, name, discriminator) VALUES
+        ('viewer', 'v@t.local', 'V', '0001'),
+        ('creator', 'c@t.local', 'C', '0002'),
+        ('outsider', 'o@t.local', 'O', '0003');
+      INSERT INTO community_server(id, name, discriminator, owner_id, created_at) VALUES ('server', 'Srv', '0001', 'creator', 'now');
+      INSERT INTO community_server_member(id, server_id, user_id, role, joined_at) VALUES
+        ('viewer-member', 'server', 'viewer', 'member', 'now'),
+        ('creator-member', 'server', 'creator', 'member', 'now');
+      INSERT INTO community_category(id, server_id, name, private) VALUES ('private', 'server', 'Private', 1);
       INSERT INTO community_channel(id, server_id, category_id, creator_id, type, created_at) VALUES
         ('public', 'server', NULL, 'creator', 'text', 'now'),
         ('private', 'server', 'private', 'creator', 'text', 'now'),
         ('dm', NULL, NULL, NULL, 'dm', 'now');
+      INSERT INTO community_channel_member(id, channel_id, user_id, relation, added_at) VALUES
+        ('dm-peer', 'dm', 'creator', 'access', 'now');
       INSERT INTO community_channel(id, server_id, parent_channel_id, creator_id, type, created_at) VALUES ('child', 'server', 'private', 'outsider', 'thread', 'now');
     `);
   });
   afterEach(() => fixture.sqlite.close());
   it("admits a public server member, denies an outsider, and returns only channel columns", async () => {
-    const channel = await channelQueries.getChannelForMember(fixture.db, 'public', 'viewer');
+    const channel = await getChannelForMember('public', 'viewer');
     expect(channel).toMatchObject({ id: 'public', serverId: 'server' });
     expect(channel).not.toHaveProperty('memberRole');
-    expect(await channelQueries.getChannelForMember(fixture.db, 'public', 'outsider')).toBeNull();
+    expect(await getChannelForMember('public', 'outsider')).toBeNull();
   });
   it.each(['member', 'admin', 'owner'])("denies private content to %s without access, then admits an explicit access grant", async role => {
     fixture.sqlite.prepare('UPDATE community_server_member SET role = ? WHERE user_id = ?').run(role, 'viewer');
-    for (const id of ['private', 'child']) expect(await channelQueries.getChannelForMember(fixture.db, id, 'viewer')).toBeNull();
+    for (const id of ['private', 'child']) expect(await getChannelForMember(id, 'viewer')).toBeNull();
     fixture.sqlite.exec("INSERT INTO community_channel_member(id,channel_id,user_id,relation,added_at) VALUES ('notify','private','viewer','notify','now')");
-    expect(await channelQueries.getChannelForMember(fixture.db, 'private', 'viewer')).toBeNull();
+    expect(await getChannelForMember('private', 'viewer')).toBeNull();
     fixture.sqlite.exec("INSERT INTO community_channel_member(id,channel_id,user_id,relation,added_at) VALUES ('access','private','viewer','access','now')");
-    for (const id of ['private', 'child']) expect(await channelQueries.getChannelForMember(fixture.db, id, 'viewer')).toMatchObject({ id });
+    for (const id of ['private', 'child']) expect(await getChannelForMember(id, 'viewer')).toMatchObject({ id });
   });
   it("inherits the private anchor creator and denies a child creator without anchor access", async () => {
-    expect(await channelQueries.getChannelForMember(fixture.db, 'child', 'creator')).toMatchObject({ id: 'child' });
-    fixture.sqlite.exec("INSERT INTO community_server_member(id,server_id,user_id) VALUES ('outside-member','server','outsider')");
-    expect(await channelQueries.getChannelForMember(fixture.db, 'child', 'outsider')).toBeNull();
+    expect(await getChannelForMember('child', 'creator')).toMatchObject({ id: 'child' });
+    fixture.sqlite.exec("INSERT INTO community_server_member(id,server_id,user_id,joined_at) VALUES ('outside-member','server','outsider','now')");
+    expect(await getChannelForMember('child', 'outsider')).toBeNull();
   });
   it("requires a DM access relation rather than notification membership", async () => {
     fixture.sqlite.exec("INSERT INTO community_channel_member(id,channel_id,user_id,relation,added_at) VALUES ('dm-notify','dm','viewer','notify','now')");
-    expect(await channelQueries.getChannelForMember(fixture.db, 'dm', 'viewer')).toBeNull();
+    expect(await getChannelForMember('dm', 'viewer')).toBeNull();
     fixture.sqlite.exec("INSERT INTO community_channel_member(id,channel_id,user_id,relation,added_at) VALUES ('dm-access','dm','viewer','access','now')");
-    expect(await channelQueries.getChannelForMember(fixture.db, 'dm', 'viewer')).toMatchObject({ id: 'dm', serverId: null });
+    expect(await getChannelForMember('dm', 'viewer')).toMatchObject({ id: 'dm', serverId: null });
   });
 });
 
@@ -341,11 +357,11 @@ describe("read-only channel allowed posters through real SQLite", () => {
         creatorId: "owner",
       });
 
-      // Before grant: isAllowedPoster is false on both anchor and child thread.
-      const beforeAnchor = await channelQueries.getMessageSurfaceAccessContext(db, ch.id, "member", { includeCommunicationChecks: true });
-      const beforeThread = await channelQueries.getMessageSurfaceAccessContext(db, thread.id, "member", { includeCommunicationChecks: true });
-      expect(beforeAnchor?.isAllowedPoster).toBe(false);
-      expect(beforeThread?.isAllowedPoster).toBe(false);
+      // Before grant: canWrite is false on both anchor and child thread.
+      const beforeAnchor = await resolveAndAuthorize(db, { kind: "channel_id", channelId: ch.id, accountId: "member", includeCommunicationChecks: true });
+      const beforeThread = await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.id, accountId: "member", includeCommunicationChecks: true });
+      expect(beforeAnchor.ok && beforeAnchor.resolved.canWrite).toBe(false);
+      expect(beforeThread.ok && beforeThread.resolved.canWrite).toBe(false);
 
       // Grant poster to member and bot.
       await channelQueries.addChannelPoster(db, { channelId: ch.id, userId: "member", addedBy: "owner" });
@@ -361,20 +377,36 @@ describe("read-only channel allowed posters through real SQLite", () => {
         { userId: "member", isBot: false },
       ]);
 
-      // After grant: isAllowedPoster is true on both anchor and child thread.
-      const afterAnchor = await channelQueries.getMessageSurfaceAccessContext(db, ch.id, "member", { includeCommunicationChecks: true });
-      const afterThread = await channelQueries.getMessageSurfaceAccessContext(db, thread.id, "member", { includeCommunicationChecks: true });
-      expect(afterAnchor?.isAllowedPoster).toBe(true);
-      expect(afterThread?.isAllowedPoster).toBe(true);
+      // After grant: canWrite is true on both anchor and child thread.
+      const afterAnchor = await resolveAndAuthorize(db, { kind: "channel_id", channelId: ch.id, accountId: "member", includeCommunicationChecks: true });
+      const afterThread = await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.id, accountId: "member", includeCommunicationChecks: true });
+      expect(afterAnchor.ok && afterAnchor.resolved.canWrite).toBe(true);
+      expect(afterThread.ok && afterThread.resolved.canWrite).toBe(true);
 
       // listChannelMembershipsForUserInChannels must only return access/notify, never poster.
       const attentionMemberships = await channelQueries.listChannelMembershipsForUserInChannels(db, "member", [ch.id]);
       expect(attentionMemberships.map((row) => row.relation)).toEqual(["access"]);
 
       // Explicit remove revokes poster.
-      const removedBot = await channelQueries.removeChannelPoster(db, ch.id, "bot");
-      expect(removedBot?.userId).toBe("bot");
-      expect(await channelQueries.removeChannelPoster(db, ch.id, "bot")).toBeNull();
+      const removedBot = await channelQueries.clearChannelPermissionOverride(db, {
+        channelId: ch.id,
+        userId: "bot",
+        targetIsBot: true,
+        resultingPermission: "read",
+        onlyRelation: "poster",
+      });
+      expect(removedBot.removed).toBe(true);
+      expect(
+        (
+          await channelQueries.clearChannelPermissionOverride(db, {
+            channelId: ch.id,
+            userId: "bot",
+            targetIsBot: true,
+            resultingPermission: "read",
+            onlyRelation: "poster",
+          })
+        ).removed,
+      ).toBe(false);
 
       // Removing member from private channel also cleans up their poster row.
       await expect(

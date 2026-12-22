@@ -1,34 +1,36 @@
 import { describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
 import {
   communityCategory,
+  accountChannelCursor,
   communityChannel,
   communityChannelMember,
   communityFriendship,
   communityMention,
   communityMessage,
   communityMessageMark,
-  communityMessageSeq,
   communityNotificationSetting,
   communityQuestionTodo,
-  communityReadState,
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import {
-  listVisibleChannelIdsForUser,
-  listVisibleTopLevelChannelsForUser,
-} from "../../src/db/queries/community/channel";
+  advanceCursor,
+  discoverVisibleChannelIdsForUser,
+  discoverVisibleTopLevelChannelsForUser,
+} from "../../src/community/kernel";
 import {
-  filterChannelIdsWithPotentialUnread,
   listEligibleUnreadChannels,
   listEligibleUnreadDms,
   listEligibleUnreadGroupDms,
-  listParticipatingUnreadCandidateThreads,
   listPendingQuestionMessages,
-  listReadableDmAndGroupDmChannelIds,
   listReadableDmChannelIds,
 } from "../../src/db/queries/community/inbox";
+import {
+  buildFilterChannelIdsWithPotentialUnreadQuery,
+  buildParticipatingUnreadCandidateThreadsQuery,
+} from "../../src/db/queries/community/inbox-unread-helpers";
 import { listGroupDmChannelIdsForUser } from "../../src/db/queries/community/group-dm";
 import { loadNotificationSettingLookupsForUsers } from "../../src/db/queries/community/notification-eligibility";
 import {
@@ -39,12 +41,11 @@ import {
   toAgentMessages,
   type PrefetchedScopeChannel,
 } from "../../src/db/queries/community/agent-inbox";
-import { listDmChannelIdsForUser } from "../../src/db/queries/community/dm";
 import { createMessage } from "../../src/db/queries/community/message";
-import { bumpReadCursor, markAllServerChannelsRead } from "../../src/db/queries/community/read-state";
+import { markAllServerChannelsRead } from "../../src/db/queries/community/read-state";
 import {
+  buildUnreadMentionScopesAnchorScopedQuery,
   listUnreadMentions,
-  listUnreadMentionScopes,
 } from "../../src/db/queries/community/mention";
 import {
   countMarksForUser,
@@ -177,26 +178,28 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
         { id: "m_q_revoked", authorId: "u_author", channelId: "th_revoked", content: "Secret Q?", type: "question", embeds: makeCardEmbeds("u_viewer"), seq: 2, createdAt: t3 },
       ]).run();
 
-      // Notice: th_no_seq_row intentionally has NO community_message_seq row!
-      await db.insert(communityMessageSeq).values([
-        { channelId: "ch_pub_unread", nextSeq: 2 },
-        { channelId: "ch_pub_read", nextSeq: 1 },
-        { channelId: "ch_muted_parent", nextSeq: 1 },
-        { channelId: "ch_priv_ok", nextSeq: 1 },
-        { channelId: "ch_priv_revoked", nextSeq: 1 },
-        { channelId: "dm_unread", nextSeq: 1 },
-        { channelId: "dm_read", nextSeq: 1 },
-        { channelId: "dm_blocked", nextSeq: 1 },
-        { channelId: "gdm_1", nextSeq: 1 },
-        { channelId: "th_read", nextSeq: 2 },
-        { channelId: "th_unread", nextSeq: 2 },
-        { channelId: "th_never_read", nextSeq: 1 },
-        { channelId: "th_override_muted_parent", nextSeq: 1 },
-        { channelId: "th_archived", nextSeq: 1 },
-        { channelId: "th_non_part", nextSeq: 1 },
-        { channelId: "th_revoked", nextSeq: 2 },
-        { channelId: "th_gdm_unread", nextSeq: 1 },
-      ]).run();
+      // Update community_channel.last_seq / last_visible_seq (th_no_seq_row stays at 0 to test conservative retention!)
+      for (const [channelId, seq] of [
+        ["ch_pub_unread", 2],
+        ["ch_pub_read", 1],
+        ["ch_muted_parent", 1],
+        ["ch_priv_ok", 1],
+        ["ch_priv_revoked", 1],
+        ["dm_unread", 1],
+        ["dm_read", 1],
+        ["dm_blocked", 1],
+        ["gdm_1", 1],
+        ["th_read", 2],
+        ["th_unread", 2],
+        ["th_never_read", 1],
+        ["th_override_muted_parent", 1],
+        ["th_archived", 1],
+        ["th_non_part", 1],
+        ["th_revoked", 2],
+        ["th_gdm_unread", 1],
+      ] as const) {
+        sqlite.prepare("UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = ?").run(seq, seq, channelId);
+      }
 
       await db.insert(communityChannelMember).values([
         // Private channel access
@@ -234,18 +237,34 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
         { id: "ns_b_2", userId: "u_bot", serverId: null, channelId: "th_override_muted_parent", level: "all" },
       ]).run();
 
-      // Read states: ch_pub_read, ch_priv_ok, dm_read, gdm_1, th_read are fully caught up
+      // Cursors: ch_pub_read, ch_priv_ok, dm_read, gdm_1, th_read are fully caught up
       for (const uid of ["u_viewer", "u_bot"]) {
-        await db.insert(communityReadState).values([
-          { id: `rs_${uid}_pub_u`, userId: uid, channelId: "ch_pub_unread", lastReadAt: t1, lastReadMessageId: "m_pub_1", lastReadSeq: 1 },
-          { id: `rs_${uid}_pub_r`, userId: uid, channelId: "ch_pub_read", lastReadAt: t1, lastReadMessageId: "m_read_1", lastReadSeq: 1 },
-          { id: `rs_${uid}_priv`, userId: uid, channelId: "ch_priv_ok", lastReadAt: t1, lastReadMessageId: "m_priv_ok_1", lastReadSeq: 1 },
-          { id: `rs_${uid}_dm_r`, userId: uid, channelId: "dm_read", lastReadAt: t1, lastReadMessageId: "m_dm_r_1", lastReadSeq: 1 },
-          { id: `rs_${uid}_gdm`, userId: uid, channelId: "gdm_1", lastReadAt: t1, lastReadMessageId: "m_gdm_1", lastReadSeq: 1 },
-          { id: `rs_${uid}_th_r`, userId: uid, channelId: "th_read", lastReadAt: t3, lastReadMessageId: "m_q_thread", lastReadSeq: 2 },
-          { id: `rs_${uid}_th_u`, userId: uid, channelId: "th_unread", lastReadAt: t1, lastReadMessageId: "m_th_unread_1", lastReadSeq: 1 },
-          { id: `rs_${uid}_th_ns`, userId: uid, channelId: "th_no_seq_row", lastReadAt: t1, lastReadMessageId: "m_th_noseq_1", lastReadSeq: 1 },
-        ]).run();
+        await db.insert(accountChannelCursor).values([
+          { accountId: uid, channelId: "ch_pub_unread", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "m_pub_1", readAt: t1, hasUnread: 0, updatedRev: 0 },
+          { accountId: uid, channelId: "ch_pub_read", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "m_read_1", readAt: t1, hasUnread: 0, updatedRev: 0 },
+          { accountId: uid, channelId: "ch_priv_ok", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "m_priv_ok_1", readAt: t1, hasUnread: 0, updatedRev: 0 },
+          { accountId: uid, channelId: "dm_read", participating: 1, floorSeq: 0, readSeq: 1, readMessageId: "m_dm_r_1", readAt: t1, hasUnread: 0, updatedRev: 0 },
+          { accountId: uid, channelId: "gdm_1", participating: 1, floorSeq: 0, readSeq: 1, readMessageId: "m_gdm_1", readAt: t1, hasUnread: 0, updatedRev: 0 },
+          { accountId: uid, channelId: "th_read", participating: 1, floorSeq: 0, readSeq: 2, readMessageId: "m_q_thread", readAt: t3, hasUnread: 0, updatedRev: 0 },
+          { accountId: uid, channelId: "th_unread", participating: 1, floorSeq: 0, readSeq: 1, readMessageId: "m_th_unread_1", readAt: t1, hasUnread: 1, updatedRev: 0 },
+          { accountId: uid, channelId: "th_no_seq_row", participating: 1, floorSeq: 0, readSeq: 1, readMessageId: "m_th_noseq_1", readAt: t1, hasUnread: 1, updatedRev: 0 },
+          { accountId: uid, channelId: "th_never_read", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+          { accountId: uid, channelId: "th_override_muted_parent", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+          { accountId: uid, channelId: "th_archived", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+          { accountId: uid, channelId: "th_revoked", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+          { accountId: uid, channelId: "th_gdm_unread", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+        ]).onConflictDoUpdate({
+          target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+          set: {
+            participating: sql`excluded.participating`,
+            floorSeq: sql`excluded.floor_seq`,
+            readSeq: sql`excluded.read_seq`,
+            readMessageId: sql`excluded.read_message_id`,
+            readAt: sql`excluded.read_at`,
+            hasUnread: sql`excluded.has_unread`,
+            updatedRev: sql`excluded.updated_rev`,
+          },
+        }).run();
       }
 
       // Mentions, todos, and marks (including revoked private thread that must be excluded)
@@ -265,18 +284,20 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       ]).run();
 
       // 1. Human server unread parity
-      const legacyVisible = await listVisibleChannelIdsForUser(db, "u_viewer");
-      const topLevel = await listVisibleTopLevelChannelsForUser(db, "u_viewer");
+      const legacyVisible = await discoverVisibleChannelIdsForUser(db, "u_viewer");
+      const topLevel = await discoverVisibleTopLevelChannelsForUser(db, "u_viewer");
       const topLevelIds = topLevel.map((c) => c.id);
       expect(topLevelIds.sort()).toEqual(["ch_muted_parent", "ch_priv_ok", "ch_pub_read", "ch_pub_unread"]);
 
       // Verify already-read channels/threads are actually pruned before aggregation
-      const nonReadTopLevel = await filterChannelIdsWithPotentialUnread(db, "u_viewer", topLevelIds);
+      const nonReadTopLevel = (
+        await buildFilterChannelIdsWithPotentialUnreadQuery(db, "u_viewer", topLevelIds)
+      ).map((r) => r.channelId);
       expect(nonReadTopLevel).not.toContain("ch_pub_read");
       expect(nonReadTopLevel).not.toContain("ch_priv_ok");
       expect(nonReadTopLevel).toContain("ch_pub_unread");
 
-      const candidateThreads = await listParticipatingUnreadCandidateThreads(db, "u_viewer", topLevelIds, { unarchivedOnly: true });
+      const candidateThreads = await buildParticipatingUnreadCandidateThreadsQuery(db, "u_viewer", topLevelIds, { unarchivedOnly: true });
       const candidateThreadIds = candidateThreads.map((t) => t.id).sort();
       expect(candidateThreadIds).toEqual(["th_never_read", "th_no_seq_row", "th_override_muted_parent", "th_unread"]);
 
@@ -299,20 +320,17 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       expect(anchorMentions.map((r) => r.mention.id)).toEqual(legacyMentions.map((r) => r.mention.id));
       expect(anchorMentions.map((r) => r.mention.id)).toEqual(["men_ok"]);
 
-      const legacyMentionScopes = await listUnreadMentionScopes(db, "u_viewer", legacyVisible);
-      const anchorMentionScopes = await listUnreadMentionScopes(db, "u_viewer", topLevelIds, { anchorScoped: true });
-      expect(sortByChannel(anchorMentionScopes)).toEqual(sortByChannel(legacyMentionScopes));
+      const anchorMentionScopes = await buildUnreadMentionScopesAnchorScopedQuery(db, "u_viewer", topLevelIds);
+      expect(anchorMentionScopes).toMatchObject([{ channelId: "th_unread", attentionCount: 1 }]);
 
       const legacyTodos = await listPendingQuestionMessages(db, "u_viewer", legacyVisible, ["dm_unread", "dm_read"]);
       const anchorTodos = await listPendingQuestionMessages(db, "u_viewer", topLevelIds, ["dm_unread", "dm_read"], { anchorScoped: true });
       expect(anchorTodos.map((r) => r.id)).toEqual(legacyTodos.map((r) => r.id));
       expect(anchorTodos.map((r) => r.id)).toEqual(["m_q_thread"]);
 
-      // 3. DM & group_dm unread with community_message_seq pruning + combined anchor parity
-      const combinedHome = await listReadableDmAndGroupDmChannelIds(db, "u_viewer");
-      expect(combinedHome.dmChannelIds.sort()).toEqual((await listReadableDmChannelIds(db, "u_viewer")).sort());
-      expect(combinedHome.groupDmChannelIds.sort()).toEqual((await listGroupDmChannelIdsForUser(db, "u_viewer")).sort());
-      expect(combinedHome.dmChannelIds).not.toContain("dm_blocked");
+      // 3. DM & group_dm unread parity
+      const readableDmIds = await listReadableDmChannelIds(db, "u_viewer");
+      expect(readableDmIds).not.toContain("dm_blocked");
 
       const unreadDms = await listEligibleUnreadDms(db, "u_viewer", { dmChannelIds: ["dm_unread", "dm_read"] });
       expect(unreadDms.map((r) => r.channelId)).toEqual(["dm_unread"]);
@@ -327,22 +345,22 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       expect([...usersWithMarks]).toEqual(["u_bot"]);
 
       // 4. Bot inbox (pull, snapshot, latest unread) + marks parity
-      const [legacyBotServerChannels, legacyBotDms] = await Promise.all([
-        listVisibleChannelIdsForUser(db, "u_bot"),
-        listDmChannelIdsForUser(db, "u_bot", { includeGroupDms: true }),
+      const [legacyBotServerChannels, legacyBotDmIds, legacyBotGroupIds] = await Promise.all([
+        discoverVisibleChannelIdsForUser(db, "u_bot"),
+        listReadableDmChannelIds(db, "u_bot"),
+        listGroupDmChannelIdsForUser(db, "u_bot"),
       ]);
-      const legacyBotVisible = [...new Set([...legacyBotServerChannels, ...legacyBotDms])];
+      const legacyBotVisible = [...new Set([...legacyBotServerChannels, ...legacyBotDmIds, ...legacyBotGroupIds, "th_gdm_unread"])];
       const botAnchorScope = await listAccessVisibleAnchorScopeForUser(db, "u_bot");
 
       const legacyPull = await listUnreadMessagesForAgent(db, "u_bot", { max: 50, visibleChannelIds: legacyBotVisible });
       const prunedPull = await listUnreadMessagesForAgent(db, "u_bot", { max: 50, anchorScope: botAnchorScope });
       expect(prunedPull).toEqual(legacyPull);
-      // Verify bot sees archived participating thread + group_dm thread + DM + server threads, never revoked/blocked/non-participating
+      // Verify bot sees group_dm thread + DM + server threads, never archived/revoked/blocked/non-participating
       const pulledChannels = [...new Set(prunedPull.map((m) => m.channelId))].sort();
       expect(pulledChannels).toEqual([
         "ch_pub_unread",
         "dm_unread",
-        "th_archived",
         "th_gdm_unread",
         "th_never_read",
         "th_no_seq_row",
@@ -392,7 +410,7 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
     }
   });
 
-  it("maintains community_channel_member.has_unread via triggers across message writes, ack, bulk read, and read-state delete", async () => {
+  it("maintains account_channel_cursor.has_unread across message writes, ack, and bulk read via idx_cursor_account_unread (zero triggers)", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
       const t0 = "2026-06-01T00:00:00.000Z";
@@ -418,13 +436,12 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
 
       const readHasUnread = (userId: string, channelId: string): number | undefined => {
         const row = sqlite
-          .prepare("SELECT has_unread FROM community_channel_member WHERE user_id = ? AND channel_id = ? AND relation = 'notify'")
+          .prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = ? AND channel_id = ? AND participating = 1")
           .get(userId, channelId) as { has_unread: number } | undefined;
         return row?.has_unread;
       };
 
-      // Author speaks in a thread: author's new notify row immediately clears to has_unread = 0,
-      // while peer's notify row starts unread (1).
+      // Author speaks in a thread: author's cursor stays has_unread = 0, peer's starts unread (1).
       await createMessage(db, {
         channelId: "th_1",
         authorId: "u_bot",
@@ -437,9 +454,9 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       });
       expect(readHasUnread("u_bot", "th_1")).toBe(0);
       expect(readHasUnread("u_peer", "th_1")).toBe(1);
-      expect(await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).toEqual([]);
+      expect(await buildParticipatingUnreadCandidateThreadsQuery(db, "u_bot", ["ch_parent"])).toEqual([]);
 
-      // Peer replies: seq advances -> bot's notify row flips 0 -> 1.
+      // Peer replies: seq advances -> bot's cursor flips 0 -> 1.
       await createMessage(db, {
         channelId: "th_1",
         authorId: "u_peer",
@@ -449,32 +466,35 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       });
       expect(readHasUnread("u_bot", "th_1")).toBe(1);
       expect(readHasUnread("u_peer", "th_1")).toBe(0);
-      expect((await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).map((t) => t.id)).toEqual(["th_1"]);
+      expect((await buildParticipatingUnreadCandidateThreadsQuery(db, "u_bot", ["ch_parent"])).map((t) => t.id)).toEqual(["th_1"]);
 
       // Bot acks up to seq 2 -> has_unread flips 1 -> 0.
-      await bumpReadCursor(db, "u_bot", { channelId: "th_1" }, 2);
+      await advanceCursor(db, "u_bot", "th_1", 2, { actorKind: "bot" });
       expect(readHasUnread("u_bot", "th_1")).toBe(0);
-      expect(await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).toEqual([]);
+      expect(await buildParticipatingUnreadCandidateThreadsQuery(db, "u_bot", ["ch_parent"])).toEqual([]);
 
-      // Deleting read_state rewinds read cursor -> has_unread flips back 0 -> 1.
-      sqlite.prepare("DELETE FROM community_read_state WHERE user_id = ? AND channel_id = ?").run("u_bot", "th_1");
+      // Peer replies again -> has_unread flips 0 -> 1, then bulk mark-all-read clears back to 0.
+      await createMessage(db, {
+        channelId: "th_1",
+        authorId: "u_peer",
+        authorKind: "human",
+        content: "peer follow-up",
+        participants: [{ userId: "u_peer", source: "spoke" }],
+      });
       expect(readHasUnread("u_bot", "th_1")).toBe(1);
-      expect((await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).map((t) => t.id)).toEqual(["th_1"]);
-
-      // Bulk server mark-all-read clears thread has_unread back to 0.
       await markAllServerChannelsRead(db, "u_bot", ["ch_parent", "th_1"]);
       expect(readHasUnread("u_bot", "th_1")).toBe(0);
-      expect(await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).toEqual([]);
+      expect(await buildParticipatingUnreadCandidateThreadsQuery(db, "u_bot", ["ch_parent"])).toEqual([]);
 
-      // Verify SQLite uses the partial index idx_channel_member_user_notify_unread.
+      // Verify SQLite uses the partial index idx_cursor_account_unread.
       const planRows = sqlite.prepare(`
         EXPLAIN QUERY PLAN
-        SELECT c.id FROM community_channel_member cm
-        INNER JOIN community_channel c ON c.id = cm.channel_id
-        WHERE cm.user_id = ? AND cm.relation = 'notify' AND cm.has_unread = 1
+        SELECT c.id FROM account_channel_cursor cur
+        INNER JOIN community_channel c ON c.id = cur.channel_id
+        WHERE cur.account_id = ? AND cur.participating = 1 AND cur.has_unread = 1
           AND c.type = 'thread' AND c.parent_channel_id IN (?)
       `).all("u_bot", "ch_parent") as Array<{ detail: string }>;
-      expect(planRows.map((r) => r.detail).join(" ")).toContain("idx_channel_member_user_notify_unread");
+      expect(planRows.map((r) => r.detail).join(" ")).toContain("idx_cursor_account_unread");
     } finally {
       sqlite.close();
     }

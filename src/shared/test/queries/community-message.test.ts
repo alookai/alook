@@ -2,11 +2,11 @@ import { describe, it, expect, vi } from "vitest";
 import { createSelectMock as baseSelectMock } from "../helpers/mock-db";
 import { nanoid } from "nanoid";
 import * as messageQueries from "../../src/db/queries/community/message";
+import * as readState from "../../src/db/queries/community/read-state";
 import {
+  accountChannelCursor,
   communityMessage,
   communityChannel,
-  communityReadState,
-  communityMessageSeq,
 } from "../../src/db/community-schema";
 
 vi.mock("nanoid", () => ({ nanoid: vi.fn(() => "m_generated") }));
@@ -138,26 +138,16 @@ function createCreateMessageDbMock(opts?: {
     select: vi.fn(() => {
       const chain: any = {};
       chain.from = vi.fn(() => chain);
-      chain.where = vi.fn(() => {
+      chain.leftJoin = vi.fn(() => chain);
+      chain.where = vi.fn(() => chain);
+      chain.limit = vi.fn(() => {
         const first = seqByScope.entries().next().value as [string, number] | undefined;
-        return Promise.resolve(first ? [{ nextSeq: first[1] }] : []);
+        const seq = first ? first[1] : 0;
+        return Promise.resolve([{ type: "text", archived: 0, lastSeq: seq, legacySeq: seq }]);
       });
       return chain;
     }),
     insert: vi.fn((table: unknown) => {
-      // Keep the counter statement out of `__inserts`: assertions below use
-      // that collection for the message and read-state payloads only.
-      if (table === communityMessageSeq) {
-        return {
-          values: vi.fn((v: any) => ({
-            onConflictDoUpdate: vi.fn(() => ({
-              returning: vi.fn(() =>
-                mockStatement([{ nextSeq: v.nextSeq }], "seq", v.nextSeq)
-              ),
-            })),
-          })),
-        };
-      }
       const rec: { table: unknown; values?: any; onConflict?: any } = { table };
       inserts.push(rec);
       return {
@@ -165,11 +155,11 @@ function createCreateMessageDbMock(opts?: {
           rec.values = v;
           return {
             returning: vi.fn(() =>
-              mockStatement([{ ...v, id: v.id ?? generatedId }], "message", v.seq)
+              mockStatement([{ ...v, id: v.id ?? generatedId }], "message")
             ),
             onConflictDoUpdate: vi.fn((cfg: any) => {
               rec.onConflict = cfg;
-              return mockStatement(undefined, "read-state", v.lastReadSeq);
+              return mockStatement(undefined, table === accountChannelCursor ? "cursor" : "read-state");
             }),
           };
         }),
@@ -184,7 +174,9 @@ function createCreateMessageDbMock(opts?: {
           return {
             where: vi.fn((w: any) => {
               rec.where = w;
-              return mockStatement(undefined, "channel-update");
+              const stmt = mockStatement(undefined, table === communityChannel ? "channel-update" : "mention-update");
+              (stmt as any).returning = vi.fn(() => mockStatement([{ lastSeq: 1, lastVisibleSeq: 1, lastMessageAt: s.lastMessageAt ?? null, messageCount: 1 }], "channel-update"));
+              return stmt;
             }),
           };
         }),
@@ -195,27 +187,30 @@ function createCreateMessageDbMock(opts?: {
       const scriptedFailure = opts?.batchFailures?.[batchAttempt++];
       if (scriptedFailure) {
         if (scriptedFailure.issuedSeqAfter !== undefined) {
-          const seqStmt = stmts.find((stmt) => stmt.__kind === "seq");
           const channelId = inserts.find((rec) => rec.table === communityMessage)?.values
             ?.channelId ?? "ch_1";
           seqByScope.set(channelId, scriptedFailure.issuedSeqAfter);
-          if (seqStmt?.__seq !== undefined && scriptedFailure.issuedSeqAfter < seqStmt.__seq) {
-            seqByScope.set(channelId, seqStmt.__seq);
-          }
         }
         throw scriptedFailure.error;
       }
 
-      const messageStmt = stmts.find((stmt) => stmt.__kind === "message");
       const messageInsert = inserts.filter((rec) => rec.table === communityMessage).at(-1);
       const channelId = messageInsert?.values?.channelId ?? "ch_1";
-      const currentSeq = seqByScope.get(channelId) ?? 0;
-      const proposedSeq = messageStmt?.__seq ?? 0;
-      if (proposedSeq <= currentSeq) throw seqUniqueError();
-
-      seqByScope.set(channelId, proposedSeq);
+      const nextSeq = (seqByScope.get(channelId) ?? 0) + 1;
+      seqByScope.set(channelId, nextSeq);
       committedBatches.push(stmts);
-      return Promise.all(stmts);
+      return Promise.all(
+        stmts.map(async (stmt) => {
+          const val = await stmt;
+          if (stmt.__kind === "channel-update") {
+            return [{ lastSeq: nextSeq, lastVisibleSeq: nextSeq, lastMessageAt: messageInsert?.values?.createdAt ?? null, messageCount: nextSeq }];
+          }
+          if (stmt.__kind === "message" && Array.isArray(val) && val[0]) {
+            return [{ ...val[0], seq: nextSeq }];
+          }
+          return val;
+        }),
+      );
     }),
     __inserts: inserts,
     __updates: updates,
@@ -247,28 +242,25 @@ describe("createMessage — channel path", () => {
     expect(db.__updates[0].table).toBe(communityChannel);
     expect(db.__updates[0].set.lastMessageAt).toBe(msg.createdAt);
 
-    // Insert #2: the author's own read-state watermark. Upsert against the
-    // (userId, channelId) unique index. This is the whole point of
-    // the fix — the sender's own send never surfaces as unread.
-    expect(db.__inserts[1].table).toBe(communityReadState);
+    // Insert #2: the author's own cursor watermark. Upsert against the
+    // (accountId, channelId) primary key.
+    expect(db.__inserts[1].table).toBe(accountChannelCursor);
     expect(db.__inserts[1].values).toMatchObject({
-      userId: "u_author",
+      accountId: "u_author",
       channelId: "ch_1",
-      lastReadAt: msg.createdAt,
-      lastReadMessageId: msg.id,
+      readAt: msg.createdAt,
+      readMessageId: msg.id,
     });
     expect(db.__inserts[1].onConflict).toBeDefined();
     expect(db.__inserts[1].onConflict.set).toMatchObject({
-      lastReadAt: msg.createdAt,
-      lastReadMessageId: msg.id,
+      readAt: msg.createdAt,
+      readMessageId: msg.id,
     });
     expect(db.__inserts[1].onConflict.setWhere).toBeDefined();
-    // The read-state unique is now a plain unique on (userId, channelId) — no
-    // partial-index targetWhere clause.
     expect(db.__inserts[1].onConflict.targetWhere).toBeUndefined();
   });
 
-  it("timestamp alignment invariant: msg.createdAt === channel.lastMessageAt === readState.lastReadAt", async () => {
+  it("timestamp alignment invariant: msg.createdAt === channel.lastMessageAt === cursor.readAt", async () => {
     const db = createCreateMessageDbMock();
     const msg = await messageQueries.createMessage(db, {
       authorId: "u_1",
@@ -278,19 +270,15 @@ describe("createMessage — channel path", () => {
 
     const messageCreatedAt = msg.createdAt;
     const channelLastMessageAt = db.__updates[0].set.lastMessageAt;
-    const readStateLastReadAt = db.__inserts[1].values.lastReadAt;
-    const readStateSetLastReadAt = db.__inserts[1].onConflict.set.lastReadAt;
+    const readStateLastReadAt = db.__inserts[1].values.readAt;
+    const readStateSetLastReadAt = db.__inserts[1].onConflict.set.readAt;
 
-    // All four strings must be byte-identical. If they diverge (e.g. because
-    // createdAt fell through to $defaultFn instead of the pinned `now`), the
-    // inbox `lastMessageAt > lastReadAt` predicate will misfire for the sender.
     expect(channelLastMessageAt).toBe(messageCreatedAt);
     expect(readStateLastReadAt).toBe(messageCreatedAt);
     expect(readStateSetLastReadAt).toBe(messageCreatedAt);
   });
 
   it("second consecutive send in same channel: both upserts hit the same conflict target, second carries the newer msg id", async () => {
-    // First send
     const db1 = createCreateMessageDbMock({ messageId: "m_first" });
     const first = await messageQueries.createMessage(db1, {
       authorId: "u_1",
@@ -298,11 +286,6 @@ describe("createMessage — channel path", () => {
       channelId: "ch_1",
     });
 
-    // Second send — different mock instance, same author + channel. Both
-    // read-state upserts land on the same (userId, channelId) partial-unique
-    // row in real SQLite — that is enforced by `onConflictDoUpdate` against
-    // `idx_read_state_user_channel`. We assert the shape here; the D1
-    // integration path enforces the uniqueness.
     const db2 = createCreateMessageDbMock({ messageId: "m_second" });
     const second = await messageQueries.createMessage(db2, {
       authorId: "u_1",
@@ -310,30 +293,23 @@ describe("createMessage — channel path", () => {
       channelId: "ch_1",
     });
 
-    // Both writes are upserts, not blind inserts.
     expect(db1.__inserts[1].onConflict).toBeDefined();
     expect(db2.__inserts[1].onConflict).toBeDefined();
-
-    // Both conflict clauses share the same target columns (userId, channelId)
-    // — i.e. both writes will collapse into the one row per (author, channel).
     expect(db1.__inserts[1].onConflict.target).toEqual(
       db2.__inserts[1].onConflict.target
     );
     expect(db1.__inserts[1].onConflict.target).toEqual([
-      communityReadState.userId,
-      communityReadState.channelId,
+      accountChannelCursor.accountId,
+      accountChannelCursor.channelId,
     ]);
-
-    // The second send's `set` clause carries the NEWER message id — that's
-    // the "watermark advances forward" contract.
-    expect(db1.__inserts[1].onConflict.set.lastReadMessageId).toBe(first.id);
-    expect(db2.__inserts[1].onConflict.set.lastReadMessageId).toBe(second.id);
+    expect(db1.__inserts[1].onConflict.set.readMessageId).toBe(first.id);
+    expect(db2.__inserts[1].onConflict.set.readMessageId).toBe(second.id);
     expect(first.id).not.toBe(second.id);
   });
 });
 
 describe("createMessage — DM path (a DM is a type=dm channel)", () => {
-  it("bumps the DM channel's lastMessageAt and upserts author's read-state watermark (channelId-scoped)", async () => {
+  it("bumps the DM channel's lastMessageAt and upserts author's cursor watermark (channelId-scoped)", async () => {
     const db = createCreateMessageDbMock({ messageId: "m_dm" });
     const msg = await messageQueries.createMessage(db, {
       authorId: "u_author",
@@ -341,37 +317,33 @@ describe("createMessage — DM path (a DM is a type=dm channel)", () => {
       channelId: "dm_ch_1",
     });
 
-    // Insert #1: the message itself, on the DM's channel.
     expect(db.__inserts[0].table).toBe(communityMessage);
     expect(db.__inserts[0].values.channelId).toBe("dm_ch_1");
     expect(db.__inserts[0].values.createdAt).toBe(msg.createdAt);
 
-    // Update: DM channels are channels now — the lastMessageAt bump always
-    // targets communityChannel.
     expect(db.__updates[0].table).toBe(communityChannel);
     expect(db.__updates[0].set.lastMessageAt).toBe(msg.createdAt);
 
-    // Insert #2: author read-state, keyed on (userId, channelId).
-    expect(db.__inserts[1].table).toBe(communityReadState);
+    expect(db.__inserts[1].table).toBe(accountChannelCursor);
     expect(db.__inserts[1].values).toMatchObject({
-      userId: "u_author",
+      accountId: "u_author",
       channelId: "dm_ch_1",
-      lastReadAt: msg.createdAt,
-      lastReadMessageId: msg.id,
+      readAt: msg.createdAt,
+      readMessageId: msg.id,
     });
     expect(db.__inserts[1].onConflict.target).toEqual([
-      communityReadState.userId,
-      communityReadState.channelId,
+      accountChannelCursor.accountId,
+      accountChannelCursor.channelId,
     ]);
     expect(db.__inserts[1].onConflict.set).toMatchObject({
-      lastReadAt: msg.createdAt,
-      lastReadMessageId: msg.id,
+      readAt: msg.createdAt,
+      readMessageId: msg.id,
     });
     expect(db.__inserts[1].onConflict.setWhere).toBeDefined();
     expect(db.__inserts[1].onConflict.targetWhere).toBeUndefined();
   });
 
-  it("timestamp alignment holds for a DM channel: msg.createdAt === channel.lastMessageAt === readState.lastReadAt", async () => {
+  it("timestamp alignment holds for a DM channel: msg.createdAt === channel.lastMessageAt === cursor.readAt", async () => {
     const db = createCreateMessageDbMock();
     const msg = await messageQueries.createMessage(db, {
       authorId: "u_1",
@@ -379,26 +351,26 @@ describe("createMessage — DM path (a DM is a type=dm channel)", () => {
       channelId: "dm_ch_1",
     });
     expect(db.__updates[0].set.lastMessageAt).toBe(msg.createdAt);
-    expect(db.__inserts[1].values.lastReadAt).toBe(msg.createdAt);
-    expect(db.__inserts[1].onConflict.set.lastReadAt).toBe(msg.createdAt);
+    expect(db.__inserts[1].values.readAt).toBe(msg.createdAt);
+    expect(db.__inserts[1].onConflict.set.readAt).toBe(msg.createdAt);
   });
 });
 
 describe("createMessage — seq assignment", () => {
   it("claims the seq scoped to the channelId for a channel send", async () => {
     const db = createCreateMessageDbMock();
-    await messageQueries.createMessage(db, { authorId: "u_1", content: "hi", channelId: "ch_1" });
-    expect(db.insert).toHaveBeenNthCalledWith(1, communityMessageSeq);
-    expect(db.__inserts[0].values.seq).toBe(1);
+    const msg = await messageQueries.createMessage(db, { authorId: "u_1", content: "hi", channelId: "ch_1" });
+    expect(db.update).toHaveBeenNthCalledWith(1, communityChannel);
+    expect(msg.seq).toBe(1);
   });
 
   it("claims the seq scoped to the DM's channelId for a DM send", async () => {
     const db = createCreateMessageDbMock();
-    await messageQueries.createMessage(db, { authorId: "u_1", content: "hi", channelId: "dm_ch_1" });
-    expect(db.__inserts[0].values).toMatchObject({ channelId: "dm_ch_1", seq: 1 });
+    const msg = await messageQueries.createMessage(db, { authorId: "u_1", content: "hi", channelId: "dm_ch_1" });
+    expect(msg).toMatchObject({ channelId: "dm_ch_1", seq: 1 });
   });
 
-  it("passes the claimed seq through to the message row AND the read-state watermark", async () => {
+  it("passes the claimed seq through to the message row AND the cursor watermark", async () => {
     const db = createCreateMessageDbMock({ currentSeq: 4 });
     const msg = await messageQueries.createMessage(db, {
       authorId: "u_1",
@@ -406,12 +378,12 @@ describe("createMessage — seq assignment", () => {
       channelId: "ch_1",
     });
     expect(msg.seq).toBe(5);
-    expect(db.__inserts[0].values.seq).toBe(5);
-    expect(db.__inserts[1].values.lastReadSeq).toBe(5);
-    expect(db.__inserts[1].onConflict.set.lastReadSeq).toBe(5);
+    expect(db.__inserts[1].table).toBe(accountChannelCursor);
+    expect(db.__inserts[1].values.readMessageId).toBe(msg.id);
+    expect(db.__inserts[1].onConflict.set.readMessageId).toBe(msg.id);
   });
 
-  it("passes the claimed seq through for the DM channel read-state watermark too", async () => {
+  it("passes the claimed seq through for the DM channel cursor watermark too", async () => {
     const db = createCreateMessageDbMock({ currentSeq: 8 });
     const msg = await messageQueries.createMessage(db, {
       authorId: "u_1",
@@ -419,8 +391,8 @@ describe("createMessage — seq assignment", () => {
       channelId: "dm_ch_1",
     });
     expect(msg.seq).toBe(9);
-    expect(db.__inserts[1].values.lastReadSeq).toBe(9);
-    expect(db.__inserts[1].onConflict.set.lastReadSeq).toBe(9);
+    expect(db.__inserts[1].table).toBe(accountChannelCursor);
+    expect(db.__inserts[1].values.readMessageId).toBe(msg.id);
   });
 
   it("consecutive sends in the same channel scope get strictly increasing seqs", async () => {
@@ -443,15 +415,15 @@ describe("createMessage — seq assignment", () => {
     expect([first.seq, second.seq, third.seq]).toEqual([1, 2, 3]);
   });
 
-  it("commits seq claim, message, channel bump, and read-state in one ordered batch", async () => {
+  it("commits channel seq claim, message, cursor, and mention clear in one ordered batch", async () => {
     const db = createCreateMessageDbMock();
     await messageQueries.createMessage(db, { authorId: "u_1", content: "hi", channelId: "ch_1" });
     expect(db.__batches).toHaveLength(1);
     expect(db.__batches[0].map((stmt: MockStatement) => stmt.__kind)).toEqual([
-      "seq",
-      "message",
       "channel-update",
-      "read-state",
+      "message",
+      "cursor",
+      "mention-update",
     ]);
     expect(db.__committedBatches).toHaveLength(1);
   });
@@ -485,7 +457,7 @@ describe("createMessage — CAS claim with expectedSeq", () => {
       expectedSeq: 19,
     });
     expect(result).toBeNull();
-    expect(db.__batches).toHaveLength(1);
+    expect(db.__batches).toHaveLength(0);
     expect(db.__committedBatches).toHaveLength(0);
   });
 
@@ -505,7 +477,7 @@ describe("createMessage — CAS claim with expectedSeq", () => {
     });
     expect(first?.seq).toBe(20);
     expect(second).toBeNull();
-    expect(db.__batches).toHaveLength(2);
+    expect(db.__batches).toHaveLength(1);
     expect(db.__committedBatches).toHaveLength(1);
   });
 
@@ -521,53 +493,16 @@ describe("createMessage — CAS claim with expectedSeq", () => {
     expect(msg!.seq).toBe(1);
   });
 
-  it("ordinary sends retry a lost seq race using the refreshed counter", async () => {
-    const db = createCreateMessageDbMock({
-      batchFailures: [{ error: seqUniqueError(), issuedSeqAfter: 1 }, null],
-    });
+  it("unaligned ordinary sends commit atomically in 1 batch with 0 CAS retries", async () => {
+    const db = createCreateMessageDbMock();
     const msg = await messageQueries.createMessage(db, {
       authorId: "u_1",
-      content: "hi",
+      content: "atomic single-batch send",
       channelId: "ch_1",
     });
-    expect(msg.seq).toBe(2);
-    expect(db.__batches).toHaveLength(2);
+    expect(msg.seq).toBe(1);
+    expect(db.__batches).toHaveLength(1);
     expect(db.__committedBatches).toHaveLength(1);
-  });
-
-  it("drains a full 30-send collision wave without exhausting ordinary retries", async () => {
-    const batchFailures = Array.from({ length: 30 }, (_, index) => ({
-      error: seqUniqueError(),
-      issuedSeqAfter: index + 1,
-    }));
-    const db = createCreateMessageDbMock({ batchFailures });
-
-    const msg = await messageQueries.createMessage(db, {
-      authorId: "u_1",
-      content: "after the burst",
-      channelId: "ch_1",
-    });
-
-    expect(msg.seq).toBe(31);
-    expect(db.__batches).toHaveLength(31);
-    expect(db.__committedBatches).toHaveLength(1);
-  });
-
-  it("stops an ordinary send after the bounded collision retry budget", async () => {
-    const lastError = seqUniqueError();
-    const batchFailures = Array.from({ length: 64 }, (_, index) => ({
-      error: index === 63 ? lastError : seqUniqueError(),
-      issuedSeqAfter: index + 1,
-    }));
-    const db = createCreateMessageDbMock({ batchFailures });
-
-    await expect(messageQueries.createMessage(db, {
-      authorId: "u_1",
-      content: "too much contention",
-      channelId: "ch_1",
-    })).rejects.toBe(lastError);
-    expect(db.__batches).toHaveLength(64);
-    expect(db.__committedBatches).toHaveLength(0);
   });
 
   it("recognizes a primitive D1 seq-conflict rejection", async () => {
@@ -764,23 +699,24 @@ describe("getLatestMessageSeq", () => {
     const chain: any = {};
     chain.select = vi.fn(() => chain);
     chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => Promise.resolve(rows));
+    chain.where = vi.fn(() => chain);
+    chain.limit = vi.fn(() => Promise.resolve(rows));
     return chain;
   }
   it("returns 0 when the scope is empty (MAX() over 0 rows yields NULL)", async () => {
-    const db = createSeqMock([{ maxSeq: null }]);
+    const db = createSeqMock([{ lastSeq: 0 }]);
     const result = await messageQueries.getLatestMessageSeq(db, { channelId: "c_empty" });
     expect(result).toBe(0);
   });
 
   it("returns the MAX(seq) value for a non-empty scope", async () => {
-    const db = createSeqMock([{ maxSeq: 42 }]);
+    const db = createSeqMock([{ lastSeq: 42 }]);
     const result = await messageQueries.getLatestMessageSeq(db, { channelId: "c_1" });
     expect(result).toBe(42);
   });
 
   it("also accepts a DM channel scope", async () => {
-    const db = createSeqMock([{ maxSeq: 7 }]);
+    const db = createSeqMock([{ lastSeq: 7 }]);
     const result = await messageQueries.getLatestMessageSeq(db, { channelId: "dm_ch_1" });
     expect(result).toBe(7);
   });
@@ -880,25 +816,16 @@ describe("read-state invariant property — every write path", () => {
   function makePropertyDb() {
     let seqCounter = 0;
     const db: any = {
-      insert: vi.fn((table: unknown) => {
+      insert: vi.fn((_table: unknown) => {
         const insert: any = {
           values: vi.fn((v: any) => {
-          if (table === communityMessageSeq) {
-            // `claimNextSeq`'s counter row — not a read-state write, doesn't
-            // carry lastReadAt/lastReadMessageId, so it's a no-op for `writes`.
-            return {
-              onConflictDoUpdate: vi.fn(() => ({
-                returning: vi.fn(() => Promise.resolve([{ nextSeq: ++seqCounter }])),
-              })),
-            };
-          }
           if (Array.isArray(v)) {
             for (const row of v) writes.push({
-              lastReadAt: row.lastReadAt,
-              lastReadMessageId: row.lastReadMessageId,
+              lastReadAt: row.readAt,
+              lastReadMessageId: row.readMessageId,
             });
           } else {
-            writes.push({ lastReadAt: v.lastReadAt, lastReadMessageId: v.lastReadMessageId });
+            writes.push({ lastReadAt: v.readAt, lastReadMessageId: v.readMessageId });
           }
           const chain: any = {};
           chain.returning = vi.fn(() =>
@@ -906,8 +833,8 @@ describe("read-state invariant property — every write path", () => {
           );
           chain.onConflictDoUpdate = vi.fn((cfg: any) => {
               writes.push({
-                lastReadAt: cfg.set.lastReadAt,
-                lastReadMessageId: cfg.set.lastReadMessageId,
+                lastReadAt: cfg.set.readAt,
+                lastReadMessageId: cfg.set.readMessageId,
               });
               return chain;
             });
@@ -925,7 +852,13 @@ describe("read-state invariant property — every write path", () => {
       update: vi.fn(() => ({
         set: vi.fn((s: any) => {
           writes.push({ lastReadAt: s.lastReadAt, lastReadMessageId: s.lastReadMessageId });
-          return { where: vi.fn(() => Promise.resolve()) };
+          return {
+            where: vi.fn(() => {
+              const p: any = Promise.resolve();
+              p.returning = vi.fn(() => Promise.resolve([{ lastSeq: ++seqCounter, lastVisibleSeq: seqCounter, lastMessageAt: s.lastMessageAt ?? null, messageCount: seqCounter }]));
+              return p;
+            }),
+          };
         }),
       })),
       delete: vi.fn(() => ({
@@ -935,10 +868,11 @@ describe("read-state invariant property — every write path", () => {
         const chain: any = {};
         chain.from = vi.fn(() => chain);
         chain.innerJoin = vi.fn(() => chain);
+        chain.leftJoin = vi.fn(() => chain);
         chain.groupBy = vi.fn(() => chain);
         chain.as = vi.fn(() => chain);
         chain.orderBy = vi.fn(() => chain);
-        chain.limit = vi.fn(() => Promise.resolve([]));
+        chain.limit = vi.fn(() => Promise.resolve([{ type: "text", archived: 0, lastSeq: seqCounter, legacySeq: seqCounter }]));
         chain.where = vi.fn(() => chain);
         chain.then = (resolve: (value: unknown[]) => unknown) =>
           Promise.resolve([]).then(resolve);
@@ -954,24 +888,7 @@ describe("read-state invariant property — every write path", () => {
 
   it("every mark-read write path only ever produces aligned (lastReadAt, lastReadMessageId) tuples", async () => {
     writes.length = 0;
-    const readState = await import("../../src/db/queries/community/read-state");
     const msg = await import("../../src/db/queries/community/message");
-
-    // Path A: markReadToMessageBuilder — channel
-    const dbA = makePropertyDb();
-    readState.markReadToMessageBuilder(dbA, {
-      userId: "u_1",
-      channelId: "c_1",
-      message: CHANNEL_MSG,
-    });
-
-    // Path B: markReadToMessageBuilder — DM channel (a DM is a type=dm channel)
-    const dbB = makePropertyDb();
-    readState.markReadToMessageBuilder(dbB, {
-      userId: "u_1",
-      channelId: "dm_ch_1",
-      message: DM_MSG,
-    });
 
     // Path D: createMessage — channel branch (author read-watermark upsert)
     const dbD = makePropertyDb();

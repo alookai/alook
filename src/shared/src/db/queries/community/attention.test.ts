@@ -22,69 +22,150 @@ const mocks = vi.hoisted(() => ({
   listAttentionWorkThreadsForOwner: vi.fn(),
 }))
 
+vi.mock("../../../community/kernel/discovery", () => ({
+  addAccountDiscoverySlots: (plan: any) => {
+    const slot = plan.add(
+      Promise.resolve().then(async () => {
+        const [visibleTopLevelChannels, dmChannelIds, dmSummaries, unreadDms, groupDmChannelIds, settings, friends] =
+          await Promise.all([
+            mocks.listVisibleTopLevelChannelsForUser(),
+            mocks.listReadableDmChannelIds(),
+            mocks.listReadableDmSummariesByChannelIds(),
+            mocks.listEligibleUnreadDms(),
+            mocks.listGroupDmChannelIdsForUser(),
+            mocks.loadUserNotificationSettingLookup(),
+            mocks.listActionableIncomingRequests(),
+          ])
+        const dmPeerByChannelId = new Map<string, any>()
+        for (const r of [...(unreadDms ?? []), ...(dmSummaries ?? [])]) {
+          if (r.channelId) dmPeerByChannelId.set(r.channelId, r)
+        }
+        return {
+          rawFriendships: (friends ?? []).map((f: any) => ({
+            id: f.id,
+            status: "pending",
+            requesterId: f.userId,
+            addresseeId: "user_1",
+            createdAt: f.createdAt,
+            reqName: f.name,
+            reqDiscriminator: f.discriminator,
+            reqImage: f.image,
+            reqAvatarVersion: f.avatarVersion,
+          })),
+          discovery: {
+            visibleTopLevelChannels: visibleTopLevelChannels ?? [],
+            candidateTopLevelIds: (visibleTopLevelChannels ?? []).map((c: any) => c.id),
+            dmChannelIds: dmChannelIds ?? [],
+            candidateDmIds: dmChannelIds ?? [],
+            dmPeerByChannelId,
+            groupDmChannelIds: groupDmChannelIds ?? [],
+            candidateGroupDmIds: groupDmChannelIds ?? [],
+            workThreadChannelIds: [],
+            candidateWorkThreadIds: [],
+            candidateServerThreads: [],
+            candidateGroupDmThreads: [],
+            channelById: new Map(),
+            serverSummaryById: new Map(),
+            notificationSettings: {
+              byChannelId: settings?.byChannelId ?? new Map(),
+              byServerId: settings?.byServerId ?? new Map(),
+              serverDefaultByServerId: settings?.serverDefaultByServerId ?? new Map(),
+              channelDefaultByChannelId: settings?.channelDefaultByChannelId ?? new Map(),
+            },
+          },
+        }
+      }),
+    )
+    return (res: any) => res.get(slot)
+  },
+}))
+vi.mock("./inbox-unread-helpers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./inbox-unread-helpers")>()
+  let callIndex = 0
+  return {
+    ...actual,
+    addUnreadBucketSlots: (plan: any) => {
+      const idx = callIndex++ % 4
+      const fn = [
+        mocks.listEligibleUnreadChannels,
+        mocks.listEligibleUnreadDms,
+        mocks.listEligibleUnreadGroupDms,
+        mocks.listEligibleUnreadGroupDmThreads,
+      ][idx]!
+      const slot = plan.add(Promise.resolve().then(() => fn()))
+      return (res: any) => res.get(slot) ?? []
+    },
+  }
+})
 vi.mock("./channel", () => ({
   CHANNEL_COLUMNS: {},
-  listVisibleTopLevelChannelsForUser: mocks.listVisibleTopLevelChannelsForUser,
   getChannelsByIds: mocks.getChannelsByIds,
-}))
-let lastJsonIds: string[] = []
-vi.mock("../json-set", () => ({
-  jsonTextSet: (_db: unknown, ids: readonly string[]) => {
-    lastJsonIds = [...ids]
-    return ids
-  },
 }))
 vi.mock("./group-dm", () => ({
   listGroupDmChannelIdsForUser: mocks.listGroupDmChannelIdsForUser,
   listGroupDmSummariesByChannelIds: mocks.listGroupDmSummariesByChannelIds,
 }))
 vi.mock("./inbox", () => ({
-  listEligibleUnreadChannels: mocks.listEligibleUnreadChannels,
-  listEligibleUnreadDms: mocks.listEligibleUnreadDms,
-  listEligibleUnreadGroupDms: mocks.listEligibleUnreadGroupDms,
-  listEligibleUnreadGroupDmThreads: mocks.listEligibleUnreadGroupDmThreads,
+  buildThreadOpenersByChildIdsQuery: () => Promise.resolve([]),
+  mapThreadOpenerRows: (rows: unknown[]) => rows,
   listPendingQuestionMessages: mocks.listPendingQuestionMessages,
-  listReadableDmChannelIds: mocks.listReadableDmChannelIds,
-  listReadableDmAndGroupDmChannelIds: async (...args: unknown[]) => ({
-    dmChannelIds: await mocks.listReadableDmChannelIds(...args),
-    groupDmChannelIds: await mocks.listGroupDmChannelIdsForUser(...args),
-  }),
-  listReadableDmSummariesByChannelIds: mocks.listReadableDmSummariesByChannelIds,
   listUnreadForumOpeners: mocks.listUnreadForumOpeners,
   listThreadOpenersByChildIds: mocks.listThreadOpenersByChildIds,
 }))
-vi.mock("./notification-eligibility", () => ({
-  loadUserNotificationSettingLookup: mocks.loadUserNotificationSettingLookup,
-}))
-vi.mock("./friendship", () => ({
-  listActionableIncomingRequests: mocks.listActionableIncomingRequests,
-}))
-vi.mock("./mention", () => ({
-  listUnreadMentionScopes: mocks.listUnreadMentionScopes,
-  buildUnreadMentionScopesAnchorScopedQuery: mocks.listUnreadMentionScopes,
-  filterUnreadMentionScopes: (rows: unknown[]) => rows,
-  listUnreadMentions: mocks.listUnreadMentions,
-}))
+vi.mock("./notification-eligibility", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./notification-eligibility")>()
+  return {
+    ...actual,
+    loadUserNotificationSettingLookup: mocks.loadUserNotificationSettingLookup,
+  }
+})
+vi.mock("./mention", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./mention")>()
+  return {
+    ...actual,
+    buildUnreadMentionsBatchQuery: () =>
+      Promise.resolve().then(async () => {
+        const rows = (await mocks.listUnreadMentions()) ?? []
+        return rows.map((r: any) => ({
+          mentionId: r.mention.id,
+          mentionKind: r.mention.kind,
+          mentionCreatedAt: r.message.createdAt,
+          msgId: r.message.id,
+          msgChannelId: r.message.channelId,
+          msgType: r.message.type,
+          msgSeq: r.message.seq,
+          msgCreatedAt: r.message.createdAt,
+          msgContent: r.message.content,
+          channelServerId: null,
+          channelParentChannelId: null,
+          authorId: r.author.id,
+          authorName: r.author.name,
+          authorDiscriminator: r.author.discriminator,
+          authorImage: r.author.image,
+          authorAvatarVersion: r.author.avatarVersion,
+        }))
+      }),
+    buildUnreadMentionScopesAnchorScopedQuery: mocks.listUnreadMentionScopes,
+    filterUnreadMentionScopes: (rows: unknown[]) => rows,
+    deriveMentionScopesFromRows: (rows: any[]) =>
+      mocks.listUnreadMentionScopes.mock.calls.length > 0 || mocks.listUnreadMentionScopes.getMockImplementation()
+        ? actual.deriveMentionScopesFromRows(rows)
+        : actual.deriveMentionScopesFromRows(rows),
+    listUnreadMentions: mocks.listUnreadMentions,
+  }
+})
 vi.mock("./server", () => ({ getServersByIds: mocks.getServersByIds }))
 vi.mock("./work-thread-attention", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./work-thread-attention")>()
   return {
     ...actual,
     buildAttentionWorkThreadsQuery: mocks.listAttentionWorkThreadsForOwner,
-    listAttentionWorkThreadsForOwner: mocks.listAttentionWorkThreadsForOwner,
+    mapAttentionWorkThreadRows: (rows: any[]) => ({ workThreads: rows ?? [], channels: [] }),
   }
 })
 
-import { communityChannel } from "../../community-schema"
 const mockDb = {
-  select: () => ({
-    from: (table: unknown) => ({
-      where: () => {
-        const ids = lastJsonIds
-        return table === communityChannel ? mocks.getChannelsByIds(mockDb, ids) : mocks.getServersByIds(mockDb, ids)
-      },
-    }),
-  }),
+  batch: (stmts: Promise<unknown>[]) => Promise.all(stmts),
 } as never
 
 import { DEFAULT_ATTENTION_ITEM_LIMIT, getAccountAttentionProjection } from "./attention"
@@ -438,9 +519,9 @@ describe("getAccountAttentionProjection", () => {
     expect(mocks.listPendingQuestionMessages).toHaveBeenCalledWith(
       mockDb,
       "user_1",
-      ["c1", "c2", "c3"],
       [],
-      { limit: 3, anchorScoped: true, asBatchItem: true },
+      [],
+      { limit: 3, unscoped: true, asBatchItem: true },
     )
     expect(snapshot.truncated).toBe(false)
     expect(snapshot.todosTruncated).toBe(true)

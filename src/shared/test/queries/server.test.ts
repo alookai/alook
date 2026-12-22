@@ -5,6 +5,7 @@ import { listFolders } from "../../src/db/queries/community/server-folder";
 import { user } from "../../src/db/schema";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
+  accountChannelCursor,
   communityServer,
   communityCategory,
   communityChannel,
@@ -14,7 +15,6 @@ import {
   communityServerFolderItem,
   communityMention,
   communityMessage,
-  communityReadState,
 } from "../../src/db/community-schema";
 
 it("keeps server metadata, invites, folders and unread sources scoped on SQLite", async () => {
@@ -38,8 +38,8 @@ it("keeps server metadata, invites, folders and unread sources scoped on SQLite"
       { id: "recent", authorId: "author", channelId: "visible", seq: 2 },
       { id: "hidden", authorId: "author", channelId: "hidden", seq: 3 },
     ]).run();
-    await db.insert(communityReadState).values({
-      userId: "reader", channelId: "visible", lastReadAt: "2026-09-07T06:00:00Z", lastReadMessageId: "old", lastReadSeq: 1,
+    await db.insert(accountChannelCursor).values({
+      accountId: "reader", channelId: "visible", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "old", readAt: "2026-09-07T06:00:00Z", hasUnread: 0, updatedRev: 0,
     }).run();
     await db.insert(communityMention).values(["old", "recent", "hidden"].map(messageId => ({ messageId, userId: "reader" }))).run();
     await expect(serverQueries.listUnreadMentionSources(db, "reader")).resolves.toEqual([
@@ -472,7 +472,7 @@ describe("listUserServers — mention aggregate for the rail badge", () => {
     expect(joinedTables).toContain(communityMessage);
     expect(joinedTables).toContain(communityChannel);
     expect(sub.leftJoins).toHaveLength(1);
-    expect(sub.leftJoins[0].table).toBe(communityReadState);
+    expect(sub.leftJoins[0].table).toBe(accountChannelCursor);
     // groupBy on channel.serverId so the row shape is (serverId, count).
     expect(sub.groupBy).toBe(communityChannel.serverId);
     expect(sub.aliased).toBe("mention_counts");
@@ -568,7 +568,7 @@ describe("listUnreadMentionSources", () => {
       communityChannel,
     ]);
     expect(call.leftJoins).toHaveLength(1);
-    expect((call.leftJoins[0] as any).table).toBe(communityReadState);
+    expect((call.leftJoins[0] as any).table).toBe(accountChannelCursor);
     expect(call.grouped).toEqual([communityChannel.serverId, communityChannel.id]);
   });
 });

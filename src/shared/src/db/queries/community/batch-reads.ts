@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, isNull, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
+  accountChannelCursor,
   communityAttachment,
   communityCategory,
   communityChannel,
@@ -8,8 +9,6 @@ import {
   communityForumPostCount,
   communityMessage,
   communityMessageAttachment,
-  communityMessageSeq,
-  communityReadState,
   communityServer,
   communityServerMember,
 } from "../../community-schema";
@@ -29,10 +28,13 @@ import type { StoredChannelType } from "../../../lib/community-roles";
 import { CHANNEL_COLUMNS } from "./channel";
 import { listedMessageProjection } from "./message";
 import {
-  buildSummarizeReactionQueries,
+  buildSummarizeReactionsQuery,
   foldSummarizedReactions,
   type SummarizedReaction,
 } from "./reaction";
+import { buildNotificationEligibilityQuery, mapNotificationEligibilityRows } from "./notification-eligibility";
+import { buildWakeCandidatesQuery, mapWakeCandidateRows } from "./bot";
+import { buildActivePushTargetsQuery, mapActivePushTargetRows } from "./push-device";
 import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildGetProfileQuery,
@@ -86,8 +88,15 @@ export function buildMessageAttachmentsQuery(db: Database, uniqueMessageIds: rea
         eq(communityAttachment.id, communityMessageAttachment.attachmentId),
         eq(communityMessage.id, communityMessageAttachment.messageId),
       ),
-    )
-    .orderBy(asc(communityMessageAttachment.position), asc(communityAttachment.createdAt));
+    );
+}
+
+export function sortBatchedAttachments<T extends { position: number; createdAt: string }>(
+  rows: readonly T[],
+): T[] {
+  return rows.length <= 1
+    ? [...rows]
+    : [...rows].sort((a, b) => a.position - b.position || (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 }
 
 export function buildMessagesByIdsInChannelsQuery(
@@ -141,12 +150,9 @@ export function addReactionSummarySlots(
   if (uniqueMessageIds.length === 0) {
     return { read: (): Record<string, SummarizedReaction[]> => ({}) };
   }
-  const rx = buildSummarizeReactionQueries(db, uniqueMessageIds, viewerId);
-  const aggSlot = plan.add(rx.aggQuery);
-  const sampleSlot = plan.add(rx.sampleQuery);
+  const rxSlot = plan.add(buildSummarizeReactionsQuery(db, uniqueMessageIds));
   return {
-    read: (res: BatchPlanResults) =>
-      foldSummarizedReactions(res.get(aggSlot), res.get(sampleSlot), viewerId, rx.boundedSample),
+    read: (res: BatchPlanResults) => foldSummarizedReactions(res.get(rxSlot), viewerId),
   };
 }
 
@@ -177,7 +183,7 @@ function addBaseMessageEnrichmentSlots(
   );
   return {
     read: (res: BatchPlanResults) => ({
-      attachments: res.get(attSlot),
+      attachments: sortBatchedAttachments(res.get(attSlot)),
       reactionsByMessage: reactionSlots.read(res),
       replyRows: mapParsedMessages(res.get(replySlot)),
     }),
@@ -881,18 +887,18 @@ export async function batchBotSendPreflight(
     input.requireAlignment,
     () =>
       db
-        .select({ nextSeq: communityMessageSeq.nextSeq })
-        .from(communityMessageSeq)
-        .where(eq(communityMessageSeq.channelId, input.channelId))
+        .select({ nextSeq: communityChannel.lastSeq })
+        .from(communityChannel)
+        .where(eq(communityChannel.id, input.channelId))
         .limit(1),
   );
   const readStateSlot = plan.addIf(
     input.requireAlignment,
     () =>
       db
-        .select({ lastReadSeq: communityReadState.lastReadSeq })
-        .from(communityReadState)
-        .where(and(eq(communityReadState.userId, input.authorId), eq(communityReadState.channelId, input.channelId)))
+        .select({ lastReadSeq: accountChannelCursor.readSeq })
+        .from(accountChannelCursor)
+        .where(and(eq(accountChannelCursor.accountId, input.authorId), eq(accountChannelCursor.channelId, input.channelId)))
         .limit(1),
   );
   const replySlot = plan.addIf(
@@ -928,5 +934,42 @@ export async function batchReadSelfProfile(
     profile: res.get(profileSlot)?.[0] ?? null,
     viewer: (res.get(viewerSlot)?.[0] as PublicUser | undefined) ?? null,
     pendingFirstHumanMessage: res.get(pendingSlot)?.[0] ?? null,
+  };
+}
+
+export async function batchResolveAudienceAndPush(
+  db: Database,
+  input: {
+    eligibilityUserIds: readonly string[];
+    notificationUserIds: readonly string[];
+    messageId: string;
+    channelId: string;
+    newSeq: number;
+    includePushTargets: boolean;
+  },
+) {
+  const uniqueElig = dedupNonEmptyIds(input.eligibilityUserIds);
+  const uniqueNotif = dedupNonEmptyIds(input.notificationUserIds);
+  const plan = createBatchPlan();
+  const eligSlot = plan.addIf(
+    uniqueElig.length > 0,
+    () => buildNotificationEligibilityQuery(db, uniqueElig, input.messageId),
+    [],
+  );
+  const wakeSlot = plan.addIf(
+    uniqueNotif.length > 0,
+    () => buildWakeCandidatesQuery(db, uniqueNotif, input.channelId),
+    [],
+  );
+  const pushSlot = plan.addIf(
+    input.includePushTargets && uniqueNotif.length > 0,
+    () => buildActivePushTargetsQuery(db, uniqueNotif),
+  );
+  const res = await plan.execute(db);
+  const rawPush = res.get(pushSlot);
+  return {
+    eligibility: mapNotificationEligibilityRows(res.get(eligSlot)),
+    wakeCandidates: mapWakeCandidateRows(res.get(wakeSlot), input.newSeq),
+    ...(rawPush !== undefined ? { pushTargets: mapActivePushTargetRows(rawPush) } : {}),
   };
 }

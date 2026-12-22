@@ -1,4 +1,5 @@
 import { createLogger, isReservedServerName, isServerDefaultNotificationLevel, isServerOwner, isServerPolicyScope, isValidServerTheme, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, slugify, WS_EVENTS, type ServerCapability, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
+import { discoverVisibleTopLevelChannelsForUser } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -69,10 +70,9 @@ export const serverCoreRoutes = new Hono<AppEnv>()
         withD1Retry(() => queries.communityServer.listUserServers(db, actor.userId), {
           route: "community/servers:list",
         }),
-        withD1Retry(
-          () => queries.communityChannel.listVisibleTopLevelChannelsForUser(db, actor.userId),
-          { route: "community/servers:visible-channels" },
-        ),
+        withD1Retry(() => discoverVisibleTopLevelChannelsForUser(db, actor.userId), {
+          route: "community/servers:visible-channels",
+        }),
         withD1Retry(() => queries.communityServer.listUnreadMentionSources(db, actor.userId), {
           route: "community/servers:mention-sources",
         }),

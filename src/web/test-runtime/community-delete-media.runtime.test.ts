@@ -92,14 +92,14 @@ describe("existing delete media real D1 batches", () => {
     ]) await run("INSERT INTO community_attachment(id,uploader_id,r2_key,thumbnail_r2_key,filename,created_at) VALUES (?,?,?,?,?,'now')", id, owner, r2Key, thumbnailR2Key, filename)
     await run("INSERT INTO community_message_attachment VALUES (?,?,0),(?,?,0),(?,?,0)", rootMessage, `att_root_${stamp}`, childMessage, `att_child_${stamp}`, unrelatedMessage, `att_other_${stamp}`)
     await run(
-      `INSERT INTO community_read_state
-        (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES
-        (?, ?, ?, '2026-08-23T00:00:00.000Z', ?, 1),
-        (?, ?, ?, '2026-08-23T00:00:00.000Z', ?, 1),
-        (?, ?, ?, '2026-08-23T00:00:00.000Z', ?, 1)`,
-      `rs_root_${stamp}`, owner, root, rootMessage,
-      `rs_child_${stamp}`, owner, child, childMessage,
-      `rs_other_${stamp}`, owner, unrelated, unrelatedMessage,
+      `INSERT OR REPLACE INTO account_channel_cursor
+        (account_id, channel_id, read_at, read_message_id, read_seq) VALUES
+        (?, ?, '2026-08-23T00:00:00.000Z', ?, 1),
+        (?, ?, '2026-08-23T00:00:00.000Z', ?, 1),
+        (?, ?, '2026-08-23T00:00:00.000Z', ?, 1)`,
+      owner, root, rootMessage,
+      owner, child, childMessage,
+      owner, unrelated, unrelatedMessage,
     )
 
     const db = createDb(runtimeEnv.DB)
@@ -142,10 +142,10 @@ describe("existing delete media real D1 batches", () => {
     await run("INSERT INTO community_attachment(id,uploader_id,r2_key,thumbnail_r2_key,filename,created_at) VALUES (?,?, 'server/original','server/thumb','linked.png','now'),(?,?,'server/pending',NULL,'pending.png','now')", `att_server_${stamp}`, owner, `att_server_pending_${stamp}`, owner)
     await run("INSERT INTO community_message_attachment VALUES (?,?,0)", message, `att_server_${stamp}`)
     await run(
-      `INSERT INTO community_read_state
-        (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-       VALUES (?, ?, ?, '2026-08-23T00:00:00.000Z', ?, 1)`,
-      `rs_server_${stamp}`, owner, channel, message,
+      `INSERT OR REPLACE INTO account_channel_cursor
+        (account_id, channel_id, read_at, read_message_id, read_seq)
+       VALUES (?, ?, '2026-08-23T00:00:00.000Z', ?, 1)`,
+      owner, channel, message,
     )
 
     const db = createDb(runtimeEnv.DB)

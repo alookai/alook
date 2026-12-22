@@ -16,6 +16,7 @@ import {
   buildMessageAttachmentsQuery,
   buildMessagesByIdsInChannelsQuery,
   mapParsedMessages,
+  sortBatchedAttachments,
   type BatchedAttachmentRow,
   type BatchedMessageRow,
 } from "./batch-reads";
@@ -207,7 +208,7 @@ export async function batchReadEntryCore(
     ...(rawTail !== undefined ? { tailRows: rawTail.map(parseEmbeds) } : {}),
     ...(rawAnchor !== undefined ? { anchorRow: rawAnchor[0] ?? null } : {}),
     ...(rawOpener !== undefined ? { openerRow: mapParsedMessages(rawOpener)[0] ?? null } : {}),
-    openerAttachments: res.get(openerAttSlot),
+    openerAttachments: sortBatchedAttachments(res.get(openerAttSlot)),
     openerReactionsByMessage: openerReactionSlots.read(res),
     ...(rawPin !== undefined ? { threadPinnedAt: rawPin[0]?.pinnedAt ?? null } : {}),
     ...(peerProfile !== undefined ? { peerProfile } : {}),

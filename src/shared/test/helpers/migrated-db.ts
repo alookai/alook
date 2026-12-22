@@ -13,17 +13,19 @@ type NativeStatement = {
 
 let cachedMigratedSnapshot: Buffer | null = null
 
-function getMigratedSnapshot(): Buffer {
-  if (cachedMigratedSnapshot) return cachedMigratedSnapshot
+function getMigratedSnapshot(throughMigration?: string): Buffer {
+  if (!throughMigration && cachedMigratedSnapshot) return cachedMigratedSnapshot
   const seed = new Sqlite(":memory:")
   try {
     seed.pragma("foreign_keys = ON")
     const root = new URL("../../../web/migrations/", import.meta.url)
     for (const name of readdirSync(fileURLToPath(root.href)).filter(name => name.endsWith(".sql")).sort()) {
+      if (throughMigration && name > throughMigration) break
       seed.exec(readFileSync(fileURLToPath(new URL(name, root).href), "utf8"))
     }
-    cachedMigratedSnapshot = seed.serialize()
-    return cachedMigratedSnapshot
+    const buf = seed.serialize()
+    if (!throughMigration) cachedMigratedSnapshot = buf
+    return buf
   } finally {
     seed.close()
   }
@@ -32,8 +34,9 @@ function getMigratedSnapshot(): Buffer {
 export function createMigratedDb(options?: {
   logQuery?(sql: string, params: unknown[]): void
   foreignKeys?: boolean
+  throughMigration?: string
 }) {
-  const sqlite = new Sqlite(getMigratedSnapshot())
+  const sqlite = new Sqlite(getMigratedSnapshot(options?.throughMigration))
   try {
     sqlite.pragma(`foreign_keys = ${options?.foreignKeys === false ? "OFF" : "ON"}`)
     const errors: unknown[] = []

@@ -331,9 +331,9 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
         insMsg.run("nors_seq0", "ch_no_rs", 0, "legacy zero", "2026-09-12T01:00:00Z");
       })();
       sqlite.exec(`
-        INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES
-          ('rs_1', 'viewer', 'ch_with_rs', '2026-09-11T00:49:00Z', 'rs_m_49', 49),
-          ('rs_2', 'viewer', 'dm_with_rs', '2026-09-11T00:49:00Z', 'dm_m_49', 49);
+        INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES
+          ('viewer', 'ch_with_rs', 0, 0, 49, 'rs_m_49', '2026-09-11T00:49:00Z', 0, 0),
+          ('viewer', 'dm_with_rs', 1, 0, 49, 'dm_m_49', '2026-09-11T00:49:00Z', 1, 0);
         INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES
           ('men_old', 'rs_m_10', 'viewer', 'mention', 0),
           ('men_new', 'rs_m_50', 'viewer', 'mention', 0),
@@ -467,10 +467,10 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
 
       // Mark the active post read (seq 1) so ONLY the archived post (seq 2) sits above lastReadSeq.
       sqlite.exec(`
-        INSERT INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq) VALUES
-          ('rs_af_v', 'viewer', 'forum_af', 'op_active', '2026-09-02T00:01:00Z', 1),
-          ('rs_af_vm', 'viewer_muted', 'forum_af', 'op_active', '2026-09-02T00:01:00Z', 1),
-          ('rs_af_vmen', 'viewer_mentions', 'forum_af', 'op_active', '2026-09-02T00:01:00Z', 1);
+        INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES
+          ('viewer', 'forum_af', 0, 0, 1, 'op_active', '2026-09-02T00:01:00Z', 0, 0),
+          ('viewer_muted', 'forum_af', 0, 0, 1, 'op_active', '2026-09-02T00:01:00Z', 0, 0),
+          ('viewer_mentions', 'forum_af', 0, 0, 1, 'op_active', '2026-09-02T00:01:00Z', 0, 0);
       `);
       for (const uid of ["viewer", "viewer_muted", "viewer_mentions"]) {
         const onlyArchivedAhead = await getAccountAttentionProjection(db, uid, 20);
@@ -480,7 +480,7 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
 
       // Archive the remaining active post too (0 active posts, no read_state case for a fresh member).
       sqlite.exec(`
-        DELETE FROM community_read_state WHERE channel_id = 'forum_af';
+        DELETE FROM account_channel_cursor WHERE channel_id = 'forum_af';
         INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES
           ('tag_op_active', 'op_active', 'forum_af', 'archived');
         UPDATE community_channel SET archived = 1 WHERE id = 'post_active';

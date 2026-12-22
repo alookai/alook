@@ -98,6 +98,8 @@ export const communityChannel: SQLiteTableWithColumns<any> = sqliteTable(
     postingPolicy: text("posting_policy").notNull().default("everyone"),
     botDefaultPermission: text("bot_default_permission").notNull().default("write"),
     defaultNotificationLevel: text("default_notification_level"),
+    lastSeq: integer("last_seq").notNull().default(0),
+    lastVisibleSeq: integer("last_visible_seq").notNull().default(0),
   },
   (t) => [
     index("idx_community_channel_creator_id_lookup").on(t.creatorId),
@@ -207,6 +209,8 @@ export const communityMessage = sqliteTable(
     // express partial indexes — same as the seq partial indexes above).
     clientNonce: text("client_nonce"),
     deletedAt: text("deleted_at"),
+    authorRole: text("author_role").$type<MessageAuthorRole>().notNull().default("member"),
+    mentionIdsJson: text("mention_ids_json"),
   },
   (t) => [
     index("idx_community_message_author_id_lookup").on(t.authorId),
@@ -250,17 +254,6 @@ export const communityQuestionTodo = sqliteTable(
     index("idx_community_question_todo_channel_id_lookup").on(t.channelId),
   ]
 );
-
-// 6. community_message_seq — atomic per-channel sequence counter.
-// `nextSeq` holds the most recently issued value, not "the next value to hand
-// out" despite the name.
-// Because DMs are channels now, the PK is the channel id directly.
-export const communityMessageSeq = sqliteTable("community_message_seq", {
-  channelId: text("channel_id")
-    .primaryKey()
-    .references(() => communityChannel.id, { onDelete: "cascade" }),
-  nextSeq: integer("next_seq").notNull(),
-});
 
 export const communityServerMember = sqliteTable(
   "community_server_member",
@@ -401,34 +394,39 @@ export const communityFriendship = sqliteTable(
   ]
 );
 
-// A read-state row points to one actual message: id, createdAt and seq align.
-// Empty scopes have no row. Erase a pointer by deleting its row, never a now/null pair.
-// (userId, channelId) is unique; the unique index is enforced by migration SQL.
-export const communityReadState = sqliteTable(
-  "community_read_state",
+export type MessageAuthorRole = "member" | "work_agent";
+
+export const accountChannelCursor = sqliteTable(
+  "account_channel_cursor",
   {
-    id: text("id").primaryKey().$defaultFn(() => nanoid()),
-    userId: text("user_id")
+    accountId: text("account_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     channelId: text("channel_id")
       .notNull()
-      .references(() => communityChannel.id, {
-        onDelete: "cascade",
-      }),
-    lastReadAt: text("last_read_at").notNull(),
-    lastReadMessageId: text("last_read_message_id"),
-    lastReadSeq: integer("last_read_seq").notNull().default(0),
-    revision: integer("revision").notNull().default(0),
+      .references(() => communityChannel.id, { onDelete: "cascade" }),
+    participating: integer("participating").notNull().default(0),
+    floorSeq: integer("floor_seq").notNull().default(0),
+    readSeq: integer("read_seq").notNull().default(0),
+    readMessageId: text("read_message_id"),
+    readAt: text("read_at"),
+    hasUnread: integer("has_unread").notNull().default(0),
+    updatedRev: integer("updated_rev").notNull().default(0),
   },
   (t) => [
-    index("idx_community_read_state_channel_id_lookup").on(t.channelId),
-    index("idx_community_read_state_last_read_message_id_lookup").on(t.lastReadMessageId),
-    index("idx_read_state_user").on(t.userId),
-    index("idx_read_state_user_channel_seq").on(t.userId, t.channelId, t.lastReadSeq),
-    index("idx_read_state_user_revision").on(t.userId, t.revision),
-  ]
+    primaryKey({ columns: [t.accountId, t.channelId] }),
+    index("idx_cursor_account_unread")
+      .on(t.accountId, t.channelId)
+      .where(sql`${t.participating} = 1 AND ${t.hasUnread} = 1`),
+    index("idx_cursor_channel_part_account").on(t.channelId, t.participating, t.accountId),
+    index("idx_cursor_account_rev").on(t.accountId, t.updatedRev),
+    index("idx_cursor_read_message_id")
+      .on(t.readMessageId)
+      .where(sql`${t.readMessageId} IS NOT NULL`),
+  ],
 );
+
+export type AccountChannelCursorRow = typeof accountChannelCursor.$inferSelect;
 
 export const communityReadStateRevision = sqliteTable("community_read_state_revision", {
   userId: text("user_id")

@@ -58,6 +58,22 @@ export async function runBatchDynamic(db: Database, statements: readonly BatchIt
   return results;
 }
 
+/**
+ * Atomic transactional batch for write pipelines. Runs D1 duplicate-column
+ * safety checks on local SQLite drivers while preserving sqlite.transaction
+ * atomicity via `db.batch(...)`.
+ */
+export async function runAtomicBatch(db: Database, statements: readonly BatchItem<"sqlite">[]): Promise<unknown[]> {
+  if (statements.length === 0) return [];
+  if (!supportsNativeBatch(db)) assertUniqueBatchSelectColumns(db, statements);
+  if (typeof db.batch === "function") {
+    return db.batch(statements as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]) as unknown as Promise<unknown[]>;
+  }
+  const results: unknown[] = [];
+  for (const statement of statements as unknown as readonly PromiseLike<unknown>[]) results.push(await statement);
+  return results;
+}
+
 export function dedupNonEmptyIds(ids: readonly string[] | undefined): string[] {
   if (!ids || ids.length === 0) return [];
   return [...new Set(ids.filter((id) => id.length > 0))];

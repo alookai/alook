@@ -7,7 +7,7 @@ import { user } from "../../src/db/schema"
 import {
   dismissMentionWithRevision,
   markAllMentionsReadWithRevision,
-  unreadChannelMentionThroughSeqCondition,
+  unreadAnyChannelMentionThroughSeqCondition,
 } from "../../src/db/queries/community/mention"
 
 describe("community mention revision effects", () => {
@@ -26,6 +26,8 @@ describe("community mention revision effects", () => {
       CREATE TABLE community_mention (
         id TEXT PRIMARY KEY,
         message_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        message_seq INTEGER NOT NULL,
         user_id TEXT NOT NULL,
         read INTEGER NOT NULL DEFAULT 0,
         created_at TEXT
@@ -39,9 +41,9 @@ describe("community mention revision effects", () => {
       INSERT INTO community_message (id, channel_id, seq) VALUES
         ('m1', 'c1', 1),
         ('m5', 'c1', 5);
-      INSERT INTO community_mention (id, message_id, user_id, read) VALUES
-        ('mention-1', 'm1', 'u1', 0),
-        ('mention-5', 'm5', 'u1', 0);
+      INSERT INTO community_mention (id, message_id, channel_id, message_seq, user_id, read) VALUES
+        ('mention-1', 'm1', 'c1', 1, 'u1', 0),
+        ('mention-5', 'm5', 'c1', 5, 'u1', 0);
     `)
     const betterDb = drizzle(sqlite)
     ;(betterDb as any).batch = async (statements: any[]) =>
@@ -63,7 +65,9 @@ describe("community mention revision effects", () => {
   function conditions() {
     return (db as any)
       .select({
-        throughOne: unreadChannelMentionThroughSeqCondition(db, "u1", "c1", 1),
+        throughOne: unreadAnyChannelMentionThroughSeqCondition(db, "u1", [
+          { channelId: "c1", targetSeq: 1 },
+        ]),
       })
       .from(user)
       .where(eq(user.id, "u1"))

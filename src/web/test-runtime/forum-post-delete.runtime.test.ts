@@ -3,6 +3,7 @@
 import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
+import { advanceCursor } from "@alook/shared/messaging-kernel";
 import { createDb, queries } from "@alook/shared/db";
 
 const runtimeEnv = env as unknown as WebDbRuntimeEnv;
@@ -93,11 +94,11 @@ async function seedCanonicalPost() {
     id.child,
   );
   await run(
-    `INSERT INTO community_read_state
-      (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-     VALUES (?, ?, ?, ?, ?, 3), (?, ?, ?, ?, ?, 3)`,
-    `rs_owner_${id.opener}`, id.owner, id.forum, t3, id.opener,
-    `rs_reader_${id.opener}`, id.reader, id.forum, t3, id.opener,
+    `INSERT OR REPLACE INTO account_channel_cursor
+      (account_id, channel_id, read_at, read_message_id, read_seq)
+     VALUES (?, ?, ?, ?, 3), (?, ?, ?, ?, 3)`,
+    id.owner, id.forum, t3, id.opener,
+    id.reader, id.forum, t3, id.opener,
   );
   await run("INSERT INTO community_attachment(id,uploader_id,r2_key,thumbnail_r2_key,filename,created_at) VALUES (?,?,?,?, 'opener.png',?),(?,?,?,?, 'reply.png',?),(?,?,?,?, 'pending.png',?)",
     `att_opener_${id.opener}`, id.owner, `${id.opener}/original`, `${id.opener}/thumb`, t3,
@@ -111,10 +112,10 @@ async function seedCanonicalPost() {
     `participant_${id.opener}`, id.child, id.reader, childTime,
   );
   await run(
-    `INSERT INTO community_read_state
-      (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-     VALUES (?, ?, ?, ?, ?, 1)`,
-    `rs_child_${id.opener}`, id.reader, id.child, childTime, id.reply,
+    `INSERT OR REPLACE INTO account_channel_cursor
+      (account_id, channel_id, participating, read_at, read_message_id, read_seq)
+     VALUES (?, ?, 1, ?, ?, 1)`,
+    id.reader, id.child, childTime, id.reply,
   );
   await run(
     `INSERT INTO community_pin (id, channel_id, message_id, pinned_by, created_at)
@@ -167,11 +168,11 @@ async function snapshotDestructiveAuthority(
       id.reply,
     ),
     readStates: await all(
-      `SELECT user_id, channel_id, last_read_message_id, last_read_seq, last_read_at
-       FROM community_read_state
-       WHERE user_id IN (${userPlaceholders})
+      `SELECT account_id, channel_id, read_message_id, read_seq, read_at
+       FROM account_channel_cursor
+       WHERE account_id IN (${userPlaceholders})
          AND channel_id IN (?, ?)
-       ORDER BY user_id, channel_id`,
+       ORDER BY account_id, channel_id`,
       ...userIds,
       id.forum,
       id.child,
@@ -220,7 +221,7 @@ describe("deleteForumPost real D1 batch", () => {
       id.reply,
     );
     await run(
-      "DELETE FROM community_read_state WHERE channel_id IN (?, ?)",
+      "DELETE FROM account_channel_cursor WHERE channel_id IN (?, ?)",
       id.forum,
       id.child,
     );
@@ -271,10 +272,10 @@ describe("deleteForumPost real D1 batch", () => {
     );
     for (const userId of [id.owner, id.reader]) {
       expect(await first<{ lastReadMessageId: string; lastReadSeq: number }>(
-        `SELECT last_read_message_id AS lastReadMessageId,
-                last_read_seq AS lastReadSeq
-         FROM community_read_state
-         WHERE user_id = ? AND channel_id = ?`,
+        `SELECT read_message_id AS lastReadMessageId,
+                read_seq AS lastReadSeq
+         FROM account_channel_cursor
+         WHERE account_id = ? AND channel_id = ?`,
         userId,
         id.forum,
       )).toEqual({ lastReadMessageId: id.siblingOpener, lastReadSeq: 2 });
@@ -314,7 +315,6 @@ describe("deleteForumPost real D1 batch", () => {
     expect(await first("SELECT id FROM community_attachment WHERE id = ?", `att_pending_${id.opener}`)).not.toBeNull();
     for (const [table, rowId] of [
       ["community_channel_member", `participant_${id.opener}`],
-      ["community_read_state", `rs_child_${id.opener}`],
       ["community_pin", `pin_${id.opener}`],
       ["community_mention", `mention_${id.opener}`],
       ["community_message_mark", `mark_${id.opener}`],
@@ -323,14 +323,19 @@ describe("deleteForumPost real D1 batch", () => {
     ] as const) {
       expect(await first(`SELECT id FROM ${table} WHERE id = ?`, rowId), table).toBeNull();
     }
-    expect(await first<{ last_read_message_id: string; last_read_seq: number; last_read_at: string }>(
-      "SELECT last_read_message_id, last_read_seq, last_read_at FROM community_read_state WHERE user_id = ? AND channel_id = ?",
+    expect(await first(
+      "SELECT account_id FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?",
+      id.reader,
+      id.child,
+    )).toBeNull();
+    expect(await first<{ read_message_id: string; read_seq: number; read_at: string }>(
+      "SELECT read_message_id, read_seq, read_at FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?",
       id.reader,
       id.forum,
     )).toEqual({
-      last_read_message_id: id.siblingOpener,
-      last_read_seq: 2,
-      last_read_at: t2,
+      read_message_id: id.siblingOpener,
+      read_seq: 2,
+      read_at: t2,
     });
     expect(result.readStateRevisions).toHaveLength(2);
     for (const revision of result.readStateRevisions) {
@@ -390,42 +395,13 @@ describe("deleteForumPost real D1 batch", () => {
       id.prior,
       id.owner,
     );
-    const targetExists = queries.communityReadState.canonicalReadTargetExistsCondition(db, target!);
-    const results = await db.batch([
-      queries.communityReadState.advanceReadStateRevisionWhenAnyBuilder(
-        db,
-        id.owner,
-        [
-          queries.communityReadState.readStateAdvancesCondition(db, {
-            userId: id.owner,
-            channelId: id.forum,
-            targetSeq: target!.seq,
-          }, targetExists),
-          queries.communityMention.unreadChannelMentionThroughSeqCondition(
-            db,
-            id.owner,
-            id.forum,
-            target!.seq,
-            targetExists,
-          ),
-        ],
-      ),
-      queries.communityReadState.markReadToExistingMessageBuilder(db, {
-        userId: id.owner,
-        channelId: id.forum,
-        message: target!,
-      }),
-      queries.communityMention.markChannelMentionsReadBuilder(
-        db,
-        id.owner,
-        id.forum,
-        target!.seq,
-        targetExists,
-      ),
-      queries.communityReadState.accountReadStateRevisionBuilder(db, id.owner),
-    ] as any) as unknown[];
+    const advanceRes = await advanceCursor(db, id.owner, id.forum, target!.seq, {
+      actorKind: "human",
+      expectedMessageId: target!.id,
+    });
 
-    expect(results[0]).toEqual([]);
+    expect(advanceRes.found).toBe(false);
+    expect(advanceRes.changed).toBe(false);
     await expect(queries.communityReadState.getAccountReadStateSnapshot(db, id.owner))
       .resolves.toEqual(beforeSnapshot);
     expect(await first<{ read: number }>(
@@ -434,17 +410,17 @@ describe("deleteForumPost real D1 batch", () => {
       id.owner,
     )).toEqual(beforeMention);
     expect(await first(
-      `SELECT rs.id
-       FROM community_read_state AS rs
+      `SELECT rs.channel_id
+       FROM account_channel_cursor AS rs
        LEFT JOIN community_message AS message
-         ON message.id = rs.last_read_message_id
-       WHERE rs.user_id = ? AND message.id IS NULL`,
+         ON message.id = rs.read_message_id
+       WHERE rs.account_id = ? AND rs.read_message_id IS NOT NULL AND message.id IS NULL`,
       id.owner,
     )).toBeNull();
   });
 
   it.each([
-    ["parent repair", "community_read_state"],
+    ["parent repair", "account_channel_cursor"],
     ["child cascade", "community_channel"],
   ] as const)("rolls back the whole combined delete when the %s statement fails", async (_label, failureScope) => {
     const { id } = await seedCanonicalPost();
@@ -459,10 +435,9 @@ describe("deleteForumPost real D1 batch", () => {
 
     // A owns the parent pointer, child pointer, and mentions on both sides.
     await run(
-      `INSERT INTO community_read_state
-        (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-       VALUES (?, ?, ?, '2026-08-23T01:03:00.000Z', ?, 1)`,
-      `rs_owner_child_${id.opener}`,
+      `INSERT OR REPLACE INTO account_channel_cursor
+        (account_id, channel_id, participating, read_at, read_message_id, read_seq)
+       VALUES (?, ?, 1, '2026-08-23T01:03:00.000Z', ?, 1)`,
       id.owner,
       id.child,
       id.reply,
@@ -476,7 +451,7 @@ describe("deleteForumPost real D1 batch", () => {
     );
     // B is child-only; foreign owns no scoped authority.
     await run(
-      "DELETE FROM community_read_state WHERE user_id = ? AND channel_id = ?",
+      "DELETE FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?",
       id.reader,
       id.forum,
     );
@@ -484,11 +459,11 @@ describe("deleteForumPost real D1 batch", () => {
     const audience = [id.owner, id.reader, foreign];
     const before = await snapshotDestructiveAuthority(id, audience);
     const triggerName = `force_fpd_${failureScope}_${crypto.randomUUID().replaceAll("-", "")}`;
-    const triggerSql = failureScope === "community_read_state"
+    const triggerSql = failureScope === "account_channel_cursor"
       ? `CREATE TRIGGER ${triggerName}
-         BEFORE UPDATE ON community_read_state
+         BEFORE UPDATE ON account_channel_cursor
          WHEN OLD.channel_id = '${id.forum}'
-           AND OLD.last_read_message_id = '${id.opener}'
+           AND OLD.read_message_id = '${id.opener}'
          BEGIN SELECT RAISE(ABORT, 'forced parent statement failure'); END`
       : `CREATE TRIGGER ${triggerName}
          BEFORE DELETE ON community_channel
@@ -503,7 +478,7 @@ describe("deleteForumPost real D1 batch", () => {
         openerSeq: 3,
         forumChannelId: id.forum,
         childChannelId: id.child,
-      })).rejects.toThrow(failureScope === "community_read_state"
+      })).rejects.toThrow(failureScope === "account_channel_cursor"
         ? "forced parent statement failure"
         : "forced child statement failure");
 
@@ -557,18 +532,17 @@ describe("deleteForumPost real D1 batch", () => {
             if (injectBeforeFirstBatch) {
               injectBeforeFirstBatch = false;
               await run(
-                `INSERT INTO community_read_state
-                  (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-                 VALUES (?, ?, ?, '2026-08-23T01:02:00.000Z', ?, 3)`,
-                `rs_late_${id.opener}`,
+                `INSERT OR REPLACE INTO account_channel_cursor
+                  (account_id, channel_id, read_at, read_message_id, read_seq)
+                 VALUES (?, ?, '2026-08-23T01:02:00.000Z', ?, 3)`,
                 lateReader,
                 id.forum,
                 id.opener,
               );
               expect(await first<{ isBot: number; lastReadMessageId: string }>(
-                `SELECT u."isBot" AS isBot, rs.last_read_message_id AS lastReadMessageId
+                `SELECT u."isBot" AS isBot, rs.read_message_id AS lastReadMessageId
                  FROM user AS u
-                 INNER JOIN community_read_state AS rs ON rs.user_id = u.id
+                 INNER JOIN account_channel_cursor AS rs ON rs.account_id = u.id
                  WHERE u.id = ?`,
                 lateReader,
               )).toEqual({ isBot: 0, lastReadMessageId: id.opener });
@@ -628,9 +602,9 @@ describe("deleteForumPost real D1 batch", () => {
                    VALUES (?, ?, 'later', ?, ?, 4)`,
                 ).bind(laterMessage, id.owner, laterTime, id.forum),
                 runtimeEnv.DB.prepare(
-                  `UPDATE community_read_state
-                   SET last_read_at = ?, last_read_message_id = ?, last_read_seq = 4
-                   WHERE user_id = ? AND channel_id = ?`,
+                  `UPDATE account_channel_cursor
+                   SET read_at = ?, read_message_id = ?, read_seq = 4
+                   WHERE account_id = ? AND channel_id = ?`,
                 ).bind(laterTime, laterMessage, id.owner, id.forum),
                 runtimeEnv.DB.prepare(
                   `UPDATE community_read_state_revision
@@ -658,10 +632,10 @@ describe("deleteForumPost real D1 batch", () => {
       "SELECT revision FROM community_read_state_revision WHERE user_id = ?",
       id.owner,
     )).toEqual({ revision: 2 });
-    expect(await first<{ last_read_message_id: string; last_read_seq: number }>(
-      "SELECT last_read_message_id, last_read_seq FROM community_read_state WHERE user_id = ? AND channel_id = ?",
+    expect(await first<{ read_message_id: string; read_seq: number }>(
+      "SELECT read_message_id, read_seq FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?",
       id.owner,
       id.forum,
-    )).toEqual({ last_read_message_id: laterMessage, last_read_seq: 4 });
+    )).toEqual({ read_message_id: laterMessage, read_seq: 4 });
   });
 });

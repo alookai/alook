@@ -151,9 +151,9 @@ vi.mock("@alook/shared/db", async () => {
         getLatestSeqForScope: async () =>
           (
             fixture.sqlite
-              .prepare("SELECT next_seq FROM community_message_seq")
-              .get() as { next_seq?: number } | undefined
-          )?.next_seq ?? 0,
+              .prepare("SELECT last_seq FROM community_channel WHERE id = 'channel'")
+              .get() as { last_seq?: number } | undefined
+          )?.last_seq ?? 0,
         hasDeliverableUnreadForAgentScope: async () =>
           beforeUnread ? beforeUnread() : false,
         toAgentMessage: async (
@@ -413,7 +413,7 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
     expect(ownerDmRes.status).toBe(200)
     expect(await ownerDmRes.json()).toMatchObject({ state: "sent" })
     const readRow = fixture.sqlite
-      .prepare("SELECT last_read_seq FROM community_read_state WHERE user_id='author' AND channel_id='channel'")
+      .prepare("SELECT read_seq AS last_read_seq FROM account_channel_cursor WHERE account_id='author' AND channel_id='channel'")
       .get() as { last_read_seq: number } | undefined
     expect(readRow?.last_read_seq ?? 0).toBe(0)
   })

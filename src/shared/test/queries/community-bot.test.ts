@@ -688,7 +688,7 @@ describe("activation catch-up on migrated SQLite", () => {
       batch.mockClear()
 
       await expect(q.setBotActive(db, botId, "owner_1", true)).resolves.toMatchObject({ state: "updated", bot: { isActive: true } })
-      expect(sqlite.prepare("SELECT channel_id, last_read_message_id, last_read_seq FROM community_read_state WHERE user_id=? ORDER BY channel_id").all(botId)).toEqual([
+      expect(sqlite.prepare("SELECT channel_id, read_message_id AS last_read_message_id, read_seq AS last_read_seq FROM account_channel_cursor WHERE account_id=? AND read_message_id IS NOT NULL ORDER BY channel_id").all(botId)).toEqual([
         { channel_id: "history", last_read_message_id: "history-5000", last_read_seq: 5000 },
         { channel_id: "joined-thread", last_read_message_id: "joined-thread", last_read_seq: 1 },
         { channel_id: "legacy", last_read_message_id: "legacy-b", last_read_seq: 0 },
@@ -709,8 +709,8 @@ describe("activation catch-up on migrated SQLite", () => {
         return executeBatch(statements)
       }) as typeof db.batch
       await expect(q.setBotActive(db, botId, "owner_1", true)).resolves.toMatchObject({ state: "updated" })
-      expect(sqlite.prepare("SELECT last_read_seq FROM community_read_state WHERE user_id=? AND channel_id='joined-thread'").get(botId)).toEqual({ last_read_seq: 1 })
-      expect(sqlite.prepare("SELECT last_read_message_id FROM community_read_state WHERE user_id=? AND channel_id='late-thread'").get(botId)).toEqual({ last_read_message_id: "late-message" })
+      expect(sqlite.prepare("SELECT read_seq AS last_read_seq FROM account_channel_cursor WHERE account_id=? AND channel_id='joined-thread'").get(botId)).toEqual({ last_read_seq: 1 })
+      expect(sqlite.prepare("SELECT read_message_id AS last_read_message_id FROM account_channel_cursor WHERE account_id=? AND channel_id='late-thread'").get(botId)).toEqual({ last_read_message_id: "late-message" })
       expect(sqlite.pragma("foreign_key_check")).toEqual([])
     } finally { sqlite.close() }
   })

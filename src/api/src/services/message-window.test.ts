@@ -31,6 +31,36 @@ vi.mock("@alook/shared/db", () => ({
       listChildChannelsByParentMessageIds: queryMocks.listChildChannelsByParentMessageIds,
       resolveTopLevelChannelsForRefBatch: queryMocks.resolveTopLevelChannelsForRefBatch,
     },
+    communityBatchRefReads: {
+      batchResolveRefContainersAndTopLevelChannels: async (
+        db: unknown,
+        opts: {
+          viewerId: string
+          serverLookups: Array<{ serverName: string; discriminator: string; channelNames: string[] }>
+          groupIds: string[]
+        },
+      ) => {
+        const servers =
+          opts.serverLookups.length > 0 ? await queryMocks.listUserServers(db, opts.viewerId) : []
+        const topLevelChannels: unknown[] = []
+        for (const lookup of opts.serverLookups) {
+          const srv = servers.find(
+            (s: { name: string; discriminator: string; id: string }) =>
+              s.name.toLowerCase() === lookup.serverName.toLowerCase()
+              && s.discriminator === lookup.discriminator,
+          )
+          if (!srv) continue
+          const resolved = await queryMocks.resolveTopLevelChannelsForRefBatch(
+            db,
+            srv.id,
+            opts.viewerId,
+            lookup.channelNames,
+          )
+          topLevelChannels.push(...resolved)
+        }
+        return { servers, groups: [], topLevelChannels }
+      },
+    },
     communityServer: {
       listUserServers: queryMocks.listUserServers,
     },

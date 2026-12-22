@@ -24,7 +24,9 @@ export function communityWriteDb() {
       parent_message_id TEXT REFERENCES community_message(id), last_message_at TEXT, created_at TEXT NOT NULL,
       posting_policy TEXT NOT NULL DEFAULT 'everyone',
       bot_default_permission TEXT NOT NULL DEFAULT 'write',
-      default_notification_level TEXT
+      default_notification_level TEXT,
+      last_seq INTEGER NOT NULL DEFAULT 0,
+      last_visible_seq INTEGER NOT NULL DEFAULT 0
     );
     CREATE UNIQUE INDEX thread_anchor ON community_channel(parent_channel_id, parent_message_id) WHERE parent_message_id IS NOT NULL;
     CREATE TABLE community_channel_member (
@@ -38,7 +40,8 @@ export function communityWriteDb() {
       id TEXT PRIMARY KEY, author_id TEXT NOT NULL REFERENCES user(id), content TEXT NOT NULL DEFAULT '',
       type TEXT NOT NULL DEFAULT 'default', mention_type TEXT, reply_to_id TEXT, embeds TEXT,
       created_at TEXT NOT NULL, channel_id TEXT NOT NULL REFERENCES community_channel(id),
-      seq INTEGER NOT NULL, friendship_id TEXT, client_nonce TEXT, deleted_at TEXT
+      seq INTEGER NOT NULL, friendship_id TEXT, client_nonce TEXT, deleted_at TEXT,
+      author_role TEXT NOT NULL DEFAULT 'member', mention_ids_json TEXT
     );
     CREATE UNIQUE INDEX uq_community_message_channel_seq ON community_message(channel_id, seq) WHERE seq > 0;
     CREATE UNIQUE INDEX uq_message_author_client_nonce ON community_message(author_id, client_nonce) WHERE client_nonce IS NOT NULL;
@@ -53,13 +56,22 @@ export function communityWriteDb() {
     CREATE INDEX idx_community_question_todo_user_active ON community_question_todo(user_id, created_at DESC, message_id DESC) WHERE dismissed_at IS NULL;
     CREATE INDEX idx_community_question_todo_message_id_lookup ON community_question_todo(message_id);
     CREATE INDEX idx_community_question_todo_channel_id_lookup ON community_question_todo(channel_id);
-    CREATE TABLE community_message_seq (channel_id TEXT PRIMARY KEY REFERENCES community_channel(id), next_seq INTEGER NOT NULL);
-    CREATE TABLE community_read_state (
-      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, channel_id TEXT NOT NULL, last_read_at TEXT, last_read_message_id TEXT, last_read_seq INTEGER NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 0,
-      UNIQUE(user_id, channel_id)
-    );
     CREATE TABLE community_read_state_revision (user_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, full_sync_revision INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE account_channel_cursor (
+      account_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+      channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
+      participating INTEGER NOT NULL DEFAULT 0,
+      floor_seq INTEGER NOT NULL DEFAULT 0,
+      read_seq INTEGER NOT NULL DEFAULT 0,
+      read_message_id TEXT,
+      read_at TEXT,
+      has_unread INTEGER NOT NULL DEFAULT 0,
+      updated_rev INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (account_id, channel_id)
+    );
+    CREATE INDEX idx_cursor_account_unread ON account_channel_cursor(account_id, channel_id) WHERE participating = 1 AND has_unread = 1;
+    CREATE INDEX idx_cursor_channel_part_account ON account_channel_cursor(channel_id, participating, account_id);
+    CREATE INDEX idx_cursor_account_rev ON account_channel_cursor(account_id, updated_rev);
     CREATE TABLE community_attachment (
       id TEXT PRIMARY KEY, uploader_id TEXT NOT NULL, target_id TEXT NOT NULL REFERENCES community_channel(id),
       message_id TEXT REFERENCES community_message(id) ON DELETE CASCADE, position INTEGER DEFAULT 0,
@@ -71,6 +83,12 @@ export function communityWriteDb() {
       kind TEXT NOT NULL DEFAULT 'mention', read INTEGER DEFAULT 0, created_at TEXT,
       channel_id TEXT, message_seq INTEGER
     );
+    CREATE TABLE community_message_tag (
+      id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES community_message(id) ON DELETE CASCADE,
+      channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
+      tag TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT 'now'
+    );
+    CREATE UNIQUE INDEX uq_message_tag ON community_message_tag(message_id, tag);
     CREATE TABLE community_funnel_analytics_event (
       id TEXT PRIMARY KEY NOT NULL,
       owner_user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,

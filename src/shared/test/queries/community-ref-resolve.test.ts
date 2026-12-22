@@ -1,12 +1,67 @@
 import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../../src/db";
-import {
-  resolveGroupRefTargetForMember,
-  resolveServerRefTargetForMember,
-} from "../../src/db/queries/community/ref-resolve";
+import { resolveAndAuthorize } from "../../src/community/kernel";
 import { seedUsers } from "../helpers/community-fixtures";
 import { createMigratedDb } from "../helpers/migrated-db";
+
+async function resolveServerRefTargetForMember(
+  db: Database,
+  userId: string,
+  input: { serverRef: string; channelName: string; threadRootSeq?: number },
+) {
+  const ref =
+    input.threadRootSeq !== undefined
+      ? `/${input.serverRef}/${input.channelName}/#${input.threadRootSeq}`
+      : `/${input.serverRef}/${input.channelName}`;
+  const res = await resolveAndAuthorize(db, { kind: "ref", ref, accountId: userId });
+  if (res.ok) {
+    return {
+      kind: "channel" as const,
+      channelId: res.resolved.channel.id,
+      canonicalRef: res.resolved.canonicalRef,
+    };
+  }
+  if (res.code === "thread_not_found") {
+    return {
+      kind: "thread_not_found" as const,
+      parentChannelId: res.parentChannelId,
+      rootMessageId: res.rootMessageId,
+      canonicalRef: res.canonicalRef,
+    };
+  }
+  if (res.error === "server not found") return { kind: "server_not_found" as const };
+  if (res.error === "root message not found") return { kind: "root_message_not_found" as const };
+  return { kind: "channel_not_found" as const };
+}
+
+async function resolveGroupRefTargetForMember(
+  db: Database,
+  userId: string,
+  input: { groupId: string; threadRootSeq?: number },
+) {
+  const ref =
+    input.threadRootSeq !== undefined
+      ? `/.group/${input.groupId}/#${input.threadRootSeq}`
+      : `/.group/${input.groupId}`;
+  const res = await resolveAndAuthorize(db, { kind: "ref", ref, accountId: userId });
+  if (res.ok) {
+    return {
+      kind: "channel" as const,
+      channelId: res.resolved.channel.id,
+      canonicalRef: res.resolved.canonicalRef,
+    };
+  }
+  if (res.code === "thread_not_found") {
+    return {
+      kind: "thread_not_found" as const,
+      parentChannelId: res.parentChannelId,
+      rootMessageId: res.rootMessageId,
+      canonicalRef: res.canonicalRef,
+    };
+  }
+  return { kind: "group_not_found" as const };
+}
 
 describe("single-SQL community ref target resolution", () => {
   let sqlite: Sqlite.Database;

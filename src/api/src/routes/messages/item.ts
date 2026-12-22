@@ -17,12 +17,10 @@ import {
 } from "../../services/message-payload"
 import { replaceForumTagsForActor } from "../../services/message-properties"
 import {
-  requireChannelMember,
-  requireDMAccess,
   requireMessageSurfaceAccess,
   requireServerMember,
 } from "../../services/permissions"
-import { resolveTargetForMember } from "../../services/resolve-ref"
+import { resolveMessageTarget } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
 import {
   makeFanoutDeps,
@@ -46,34 +44,10 @@ async function handleHumanGet(
   const message = await queries.communityMessage.getMessage(db, messageId)
   if (!message) return Response.json({ error: "message not found" }, { status: 404 })
 
-  let messageServerId: string | null = null
-  let messageChannelType: string | null = null
-  if (typeof (db as unknown as { select?: unknown })?.select === "function") {
-    const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
-    if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
-    messageServerId = auth.value.channel?.serverId ?? null
-    messageChannelType = auth.value.channel?.type ?? null
-  } else {
-    const channelType = await queries.communityChannel.getChannelType(db, message.channelId)
-    messageChannelType = channelType ?? null
-    if (channelType === "dm") {
-      const auth = await requireDMAccess(db, message.channelId, userId)
-      if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
-    } else if (channelType === "work_thread") {
-      const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
-      if (!auth.ok) {
-        return Response.json(
-          { error: auth.status === 404 ? "message not found" : auth.error },
-          { status: auth.status },
-        )
-      }
-      messageServerId = auth.value.channel?.serverId ?? null
-    } else {
-      const auth = await requireChannelMember(db, message.channelId, userId)
-      if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
-      messageServerId = auth.value.serverId ?? null
-    }
-  }
+  const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
+  if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
+  const messageServerId = auth.value.channel?.serverId ?? null
+  const messageChannelType = auth.value.channel?.type ?? null
 
   const profileScope = scopeForChannel(userId, {
     serverId: messageServerId,
@@ -133,81 +107,42 @@ async function handleBotResolve(db: Database, botUserId: string, url: URL): Prom
   }
   if (seq === 0) return Response.json({ error: "seq 0 is not a real message" }, { status: 404 })
 
-  const resolved = await resolveTargetForMember(db, botUserId, ref, {
-    createDmIfMissing: false,
-    createThreadIfMissing: false,
-    callerKind: "bot",
-  })
-  if ("error" in resolved) {
-    return Response.json({ error: resolved.message }, { status: resolved.error })
-  }
-
-  const scopeTarget = { channelId: resolved.channelId }
-  if (typeof (db as unknown as { select?: unknown })?.select === "function") {
-    const [gate, row] = await Promise.all([
-      requireMessageSurfaceAccess(db, resolved.channelId, botUserId),
-      queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, seq),
-    ])
-    if (!gate.ok) return Response.json({ error: gate.error }, { status: gate.status })
-    if (!row || row.deletedAt) {
-      return Response.json({ error: `no message with seq #${seq} in ${ref}` }, { status: 404 })
-    }
-
-    const ch = gate.value.channel
-    const prefetchedChannels = new Map([
-      [
-        ch.id,
-        {
-          id: ch.id,
-          name: ch.name,
-          type: ch.type,
-          serverId: ch.serverId,
-          parentChannelId: ch.parentChannelId,
-          parentMessageId: ch.parentMessageId,
-        },
-      ],
-    ])
-    const [attachmentRows, message] = await Promise.all([
-      queries.communityAttachment.listByMessageIds(db, [row.id]),
-      queries.communityAgentInbox.toAgentMessage(db, row, botUserId, undefined, prefetchedChannels),
-    ])
-    if (attachmentRows.length > 0) {
-      message.content.attachments = attachmentRows.map((a) => ({
-        id: a.id,
-        filename: a.filename,
-        contentType: a.contentType,
-        size: a.size,
-        ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
-          ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
-          : {}),
-      }))
-    }
-    return Response.json({ message })
-  }
-
-  const gate =
-    resolved.kind === "dm"
-      ? await requireDMAccess(db, resolved.channelId, botUserId)
-      : await requireChannelMember(db, resolved.channelId, botUserId)
-  if (!gate.ok) return Response.json({ error: gate.error }, { status: gate.status })
-
-  const row = await queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, seq)
+  const resolved = await resolveMessageTarget(db, botUserId, { ref }, "bot", "read")
+  if (!resolved.ok) return Response.json({ error: resolved.error }, { status: resolved.status })
+  const ch = resolved.value.access.channel
+  const row = await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId: ch.id }, seq)
   if (!row || row.deletedAt) {
     return Response.json({ error: `no message with seq #${seq} in ${ref}` }, { status: 404 })
   }
 
-  const attachmentRows = await queries.communityAttachment.listByMessageIds(db, [row.id])
-  const attachments = attachmentRows.map((a) => ({
-    id: a.id,
-    filename: a.filename,
-    contentType: a.contentType,
-    size: a.size,
-    ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
-      ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
-      : {}),
-  }))
-
-  const message = await queries.communityAgentInbox.toAgentMessage(db, row, botUserId, attachments)
+  const prefetchedChannels = new Map([
+    [
+      ch.id,
+      {
+        id: ch.id,
+        name: ch.name,
+        type: ch.type,
+        serverId: ch.serverId,
+        parentChannelId: ch.parentChannelId,
+        parentMessageId: ch.parentMessageId,
+      },
+    ],
+  ])
+  const [attachmentRows, message] = await Promise.all([
+    queries.communityAttachment.listByMessageIds(db, [row.id]),
+    queries.communityAgentInbox.toAgentMessage(db, row, botUserId, undefined, prefetchedChannels),
+  ])
+  if (attachmentRows.length > 0) {
+    message.content.attachments = attachmentRows.map((a) => ({
+      id: a.id,
+      filename: a.filename,
+      contentType: a.contentType,
+      size: a.size,
+      ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+        ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+        : {}),
+    }))
+  }
   return Response.json({ message })
 }
 

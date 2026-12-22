@@ -1,8 +1,29 @@
 import { describe, it, expect, vi } from "vitest";
+import { advanceCursor, markManyKernelCursorsBuilder } from "../../src/community/kernel";
 import * as readStateQueries from "../../src/db/queries/community/read-state";
-import { communityChannel, communityMessage, communityReadState } from "../../src/db/community-schema";
+import { accountChannelCursor, communityChannel, communityMessage } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import { createMigratedDb } from "../helpers/migrated-db";
+
+const markReadToMessageWithRevision = async (
+  db: Parameters<typeof advanceCursor>[0],
+  data: { userId: string; channelId: string; message: { id: string; channelId: string; createdAt: string; seq: number } },
+) => {
+  const res = await advanceCursor(db, data.userId, data.channelId, data.message.seq, {
+    actorKind: "human",
+    expectedMessageId: data.message.id,
+  });
+  return { count: res.advanced ? 1 : 0, changed: res.changed, revision: res.revision };
+};
+const bumpReadCursor = async (
+  db: Parameters<typeof advanceCursor>[0],
+  userId: string,
+  target: { channelId: string },
+  seq: number,
+) => {
+  const res = await advanceCursor(db, userId, target.channelId, seq, { actorKind: "bot" });
+  return res.found ? { id: res.readMessageId ?? "", createdAt: res.readAt ?? "", seq: res.readSeq } : null;
+};
 
 // `markReadToMessageBuilder` is the canonical channel/DM read-state upsert
 // under the invariant unification (plan #4). It's used both stand-alone (DM
@@ -12,6 +33,11 @@ import { createMigratedDb } from "../helpers/migrated-db";
 
 function createInsertBuilderMock() {
   const chain: any = {};
+  chain.select = vi.fn(() => chain);
+  chain.from = vi.fn(() => chain);
+  chain.innerJoin = vi.fn(() => chain);
+  chain.leftJoin = vi.fn(() => chain);
+  chain.where = vi.fn(() => chain);
   chain.insert = vi.fn(() => chain);
   chain.values = vi.fn(() => chain);
   // Sentinel returned instead of a Promise — mimics Drizzle's builder shape.
@@ -29,14 +55,14 @@ describe("markReadToMessageWithRevision", () => {
       seq: 4,
     };
 
-    await expect(readStateQueries.markReadToMessageWithRevision(db, {
+    await expect(markReadToMessageWithRevision(db, {
       userId: "owner-1",
       channelId: "public-1",
       message,
     })).resolves.toEqual({ count: 1, changed: true, revision: 12 });
 
     expect(db.batch).toHaveBeenCalledOnce();
-    expect(db.batch.mock.calls[0]![0]).toHaveLength(3);
+    expect(db.batch.mock.calls[0]![0]).toHaveLength(6);
   });
 });
 
@@ -111,15 +137,15 @@ it("persists scoped read cursors and revisions on the migrated schema", async ()
     ]).run();
     await db.insert(communityChannel).values([channelId, channelB, "empty", "neighbor-channel"].map(id => ({ id, type: "text" }))).run();
     await db.insert(communityMessage).values([first, latest, other].map(message => ({ ...message, authorId: "neighbor" }))).run();
-    await db.insert(communityReadState).values({
-      userId: "neighbor", channelId: "neighbor-channel", lastReadAt: first.createdAt, lastReadSeq: 0,
+    await db.insert(accountChannelCursor).values({
+      accountId: "neighbor", channelId: "neighbor-channel", participating: 0, floorSeq: 0, readSeq: 0, readMessageId: "neighbor-msg", readAt: first.createdAt, hasUnread: 0, updatedRev: 0,
     }).run();
 
-    await expect(readStateQueries.markReadToMessageWithRevision(db, {
+    await expect(markReadToMessageWithRevision(db, {
       userId, channelId, message: { ...first, id: "missing" },
     })).resolves.toEqual({ count: 0, changed: false, revision: 0 });
     await expect(readStateQueries.getAccountReadStateSnapshot(db, userId)).resolves.toEqual({ revision: 0, readStates: [] });
-    const markFirst = () => readStateQueries.markReadToMessageWithRevision(db, { userId, channelId, message: first });
+    const markFirst = () => markReadToMessageWithRevision(db, { userId, channelId, message: first });
     await expect(markFirst()).resolves.toEqual({ count: 1, changed: true, revision: 1 });
     await expect(markFirst()).resolves.toEqual({ count: 0, changed: false, revision: 1 });
 
@@ -130,8 +156,8 @@ it("persists scoped read cursors and revisions on the migrated schema", async ()
     const next = { ...other, id: "next", seq: 4 };
     await db.insert(communityMessage).values({ ...next, authorId: "neighbor" }).run();
     const expectedCursor = { id: next.id, createdAt: next.createdAt, seq: next.seq };
-    await expect(readStateQueries.bumpReadCursor(db, userId, { channelId: channelB }, next.seq)).resolves.toEqual(expectedCursor);
-    await expect(readStateQueries.bumpReadCursor(db, userId, { channelId: channelB }, other.seq)).resolves.toEqual(expectedCursor);
+    await expect(bumpReadCursor(db, userId, { channelId: channelB }, next.seq)).resolves.toEqual(expectedCursor);
+    await expect(bumpReadCursor(db, userId, { channelId: channelB }, other.seq)).resolves.toEqual(expectedCursor);
     const account = await readStateQueries.getAccountReadStateSnapshot(db, userId);
     expect(account.revision).toBe(2);
     expect(account.readStates.toSorted((a, b) => a.channelId.localeCompare(b.channelId))).toEqual([
@@ -157,7 +183,7 @@ it("marks 600 channels read in bounded set-based statements while skipping alrea
     sqlite.transaction(() => {
       const insertCh = sqlite.prepare("INSERT INTO community_channel (id, type, created_at) VALUES (?, 'text', '2026-09-01T00:00:00Z')");
       const insertMsg = sqlite.prepare("INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at) VALUES (?, 'sender_mass', ?, ?, 'hi', ?)");
-      const insertRs = sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)");
+      const insertRs = sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES (?, ?, 0, 0, ?, ?, ?, 0, 0)");
       for (let i = 0; i < totalChannels; i++) {
         const chId = channelIds[i]!;
         insertCh.run(chId);
@@ -166,7 +192,7 @@ it("marks 600 channels read in bounded set-based statements while skipping alrea
         insertMsg.run(msgId, chId, 5, ts);
         // First 550 channels are already read at seq 5; last 50 are unread.
         if (i < 550) {
-          insertRs.run(`rs_${i}`, userId, chId, msgId, ts, 5);
+          insertRs.run(userId, chId, 5, msgId, ts);
         }
       }
     })();
@@ -175,10 +201,10 @@ it("marks 600 channels read in bounded set-based statements while skipping alrea
     const first = await readStateQueries.markAllServerChannelsRead(db, userId, channelIds);
     expect(first).toEqual({ count: 600, changed: true, revision: 1 });
     expect(batchSpy).toHaveBeenCalledTimes(1);
-    // 600 targets chunked at 250 = 3 set-based INSERT..SELECT statements + 2 revision statements = 5 total.
+    // 600 targets chunked at 250 = 3 account_channel_cursor statements + 2 revision statements = 5 total.
     expect(batchSpy.mock.calls[0]![0]).toHaveLength(5);
 
-    const storedCount = (sqlite.prepare("SELECT COUNT(*) AS cnt FROM community_read_state WHERE user_id = ? AND last_read_seq = 5").get(userId) as { cnt: number }).cnt;
+    const storedCount = (sqlite.prepare("SELECT COUNT(*) AS cnt FROM account_channel_cursor WHERE account_id = ? AND read_seq = 5").get(userId) as { cnt: number }).cnt;
     expect(storedCount).toBe(600);
 
     // Re-running when all 600 channels are already read produces changed: false and leaves revision untouched.
@@ -189,94 +215,45 @@ it("marks 600 channels read in bounded set-based statements while skipping alrea
   }
 });
 
-describe("markReadToMessageBuilder — channel branch", () => {
+describe("markManyKernelCursorsBuilder — channel branch", () => {
   it("returns a builder synchronously (no await, no Promise) so it composes into db.batch", () => {
     const db = createInsertBuilderMock();
-    const result = readStateQueries.markReadToMessageBuilder(db, {
-      userId: "u_1",
-      channelId: "c_1",
-      message: { id: "m_42", createdAt: "2026-07-03T00:00:00Z", seq: 42 },
-    });
+    const result = markManyKernelCursorsBuilder(db, "u_1", [
+      { id: "m_42", channelId: "c_1", createdAt: "2026-07-03T00:00:00Z", seq: 42 },
+    ]);
     expect(result).toBeDefined();
     expect(result).not.toBeInstanceOf(Promise);
     expect(db.insert).toHaveBeenCalledTimes(1);
-    expect(db.values).toHaveBeenCalledTimes(1);
+    expect(db.select).toHaveBeenCalledTimes(2);
     expect(db.onConflictDoUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it("aligns lastReadAt to message.createdAt AND lastReadMessageId to message.id in both values and set clauses", () => {
+  it("targets the (accountId, channelId) primary key with monotone readSeq guard", () => {
     const db = createInsertBuilderMock();
-    readStateQueries.markReadToMessageBuilder(db, {
-      userId: "u_1",
-      channelId: "c_1",
-      message: { id: "m_42", createdAt: "2026-07-03T00:00:00Z", seq: 42 },
-    });
-    const valuesArg = db.values.mock.calls[0][0];
-    expect(valuesArg).toMatchObject({
-      userId: "u_1",
-      channelId: "c_1",
-      lastReadAt: "2026-07-03T00:00:00Z",
-      lastReadMessageId: "m_42",
-      // ref/id seq unification: humans now store lastReadSeq too, or the seq
-      // unread predicate never sees a human's read.
-      lastReadSeq: 42,
-    });
-    const conflictArg = db.onConflictDoUpdate.mock.calls[0][0];
-    expect(conflictArg.set).toMatchObject({
-      lastReadAt: "2026-07-03T00:00:00Z",
-      lastReadMessageId: "m_42",
-      lastReadSeq: 42,
-    });
-  });
-
-  it("targets the (userId, channelId) unique index — a plain unique, no targetWhere", () => {
-    const db = createInsertBuilderMock();
-    readStateQueries.markReadToMessageBuilder(db, {
-      userId: "u_1",
-      channelId: "c_1",
-      message: { id: "m_1", createdAt: "2026-01-01T00:00:00Z", seq: 1 },
-    });
+    markManyKernelCursorsBuilder(db, "u_1", [
+      { id: "m_42", channelId: "c_1", createdAt: "2026-07-03T00:00:00Z", seq: 42 },
+    ]);
     const conflictArg = db.onConflictDoUpdate.mock.calls[0][0];
     expect(conflictArg.target).toEqual([
-      communityReadState.userId,
-      communityReadState.channelId,
+      accountChannelCursor.accountId,
+      accountChannelCursor.channelId,
     ]);
-    // The read-state unique is now a plain unique on (userId, channelId) — no
-    // partial-index targetWhere clause.
+    expect(conflictArg.setWhere).toBeDefined();
     expect(conflictArg.targetWhere).toBeUndefined();
   });
 });
 
-describe("markReadToMessageBuilder — DM is a channel", () => {
-  // DMs are type=dm channels now: `markReadToMessageBuilder` takes `{ channelId }`
-  // only. A DM read-state write goes down the exact same channelId path — there
-  // is no separate dm branch, no dmConversationId column, and no both/neither
-  // validation to throw on. The old "targets the dm partial-unique index",
-  // "throws when neither", and "throws when both" cases are deleted: they tested
-  // a dm-vs-channel split that no longer exists.
-  it("a DM channel read-state write uses the same (userId, channelId) upsert", () => {
+describe("markManyKernelCursorsBuilder — DM is a channel", () => {
+  it("a DM channel read-state write uses the same (accountId, channelId) upsert", () => {
     const db = createInsertBuilderMock();
-    readStateQueries.markReadToMessageBuilder(db, {
-      userId: "u_1",
-      channelId: "dm_ch_1",
-      message: { id: "m_9", createdAt: "2026-07-04T00:00:00Z", seq: 9 },
-    });
-    const valuesArg = db.values.mock.calls[0][0];
-    expect(valuesArg).toMatchObject({
-      userId: "u_1",
-      channelId: "dm_ch_1",
-      lastReadAt: "2026-07-04T00:00:00Z",
-      lastReadMessageId: "m_9",
-    });
+    markManyKernelCursorsBuilder(db, "u_1", [
+      { id: "m_9", channelId: "dm_ch_1", createdAt: "2026-07-04T00:00:00Z", seq: 9 },
+    ]);
     const conflictArg = db.onConflictDoUpdate.mock.calls[0][0];
     expect(conflictArg.target).toEqual([
-      communityReadState.userId,
-      communityReadState.channelId,
+      accountChannelCursor.accountId,
+      accountChannelCursor.channelId,
     ]);
-    expect(conflictArg.set).toMatchObject({
-      lastReadAt: "2026-07-04T00:00:00Z",
-      lastReadMessageId: "m_9",
-    });
     expect(conflictArg.setWhere).toBeDefined();
   });
 });
@@ -313,9 +290,17 @@ function makeMassMarkDbMock(revision = 7) {
       const chain: any = { __snapshot: true };
       chain.from = vi.fn(() => chain);
       chain.innerJoin = vi.fn(() => chain);
+      chain.leftJoin = vi.fn(() => chain);
       chain.where = vi.fn(() => chain);
       chain.limit = vi.fn(() => chain);
       chain.then = (resolve: (value: unknown) => unknown) => resolve([{ revision }]);
+      return chain;
+    }),
+    update: vi.fn(() => {
+      const chain: any = {};
+      chain.set = vi.fn(() => chain);
+      chain.where = vi.fn(() => chain);
+      chain.returning = vi.fn(() => chain);
       return chain;
     }),
     delete: vi.fn((table: unknown) => {
@@ -328,6 +313,7 @@ function makeMassMarkDbMock(revision = 7) {
     }),
     batch: vi.fn(async (statements: any[]) => statements.map((_statement, index) => {
       if (index === 0) return [{ revision }];
+      if (index === 1) return [{ readSeq: 4 }];
       if (index === statements.length - 1) return [{ revision }];
       return [];
     })),
@@ -380,7 +366,7 @@ describe("markAllServerChannelsRead", () => {
       revision: 11,
     });
     expect(db.batch).toHaveBeenCalledTimes(1);
-    // [advanceRevisionWhenChanged, setBasedInsertSelect, readRevision]
+    // [advanceRevisionWhenChanged, kernelCursorInsertSelect, readRevision]
     expect(db.batch.mock.calls[0]![0]).toHaveLength(3);
     expect(db.__deletes).toHaveLength(0);
     spy.mockRestore();
@@ -397,7 +383,7 @@ describe("markAllServerChannelsRead", () => {
     const result = await readStateQueries.markAllServerChannelsRead(db, "u_1", ["c_a", "c_b"]);
     expect(result).toMatchObject({ count: 2, changed: true, revision: 7 });
     expect(db.__conflicts[0]).toMatchObject({
-      target: [communityReadState.userId, communityReadState.channelId],
+      target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
     });
     expect(db.__conflicts[0]!.setWhere).toBeDefined();
     spy.mockRestore();
@@ -476,10 +462,10 @@ describe("markAllServerChannelsRead", () => {
       const m2 = { id: "dm2", channelId: "dc2", createdAt: "2026-09-07T06:01:00Z", seq: 1 };
       await db.insert(communityMessage).values([m1, m2].map((m) => ({ ...m, authorId: "delta_sender" }))).run();
 
-      await expect(readStateQueries.markReadToMessageWithRevision(db, {
+      await expect(markReadToMessageWithRevision(db, {
         userId, channelId: "dc1", message: m1,
       })).resolves.toEqual({ count: 1, changed: true, revision: 1 });
-      await expect(readStateQueries.markReadToMessageWithRevision(db, {
+      await expect(markReadToMessageWithRevision(db, {
         userId, channelId: "dc2", message: m2,
       })).resolves.toEqual({ count: 1, changed: true, revision: 2 });
 
@@ -491,14 +477,14 @@ describe("markAllServerChannelsRead", () => {
         mode: "delta",
         readStates: [{ channelId: "dc2", lastReadMessageId: "dm2", lastReadAt: m2.createdAt, lastReadSeq: 1 }],
       });
-      const deltaSelect = executed.find((entry) => entry.sql.includes('from "community_read_state" where'));
+      const deltaSelect = executed.find((entry) => entry.sql.includes('from "account_channel_cursor" where'));
       expect(deltaSelect).toBeDefined();
       const plan = sqlite
         .prepare(`EXPLAIN QUERY PLAN ${deltaSelect!.sql}`)
         .all(...deltaSelect!.params)
         .map((row: any) => String(row.detail))
         .join(" | ");
-      expect(plan).toContain("idx_read_state_user_revision");
+      expect(plan).toContain("idx_cursor_account_rev");
 
       // Up-to-date delta returns 0 rows.
       await expect(readStateQueries.getAccountReadStateSnapshot(db, userId, { sinceRevision: 2 })).resolves.toEqual({
@@ -521,10 +507,10 @@ describe("markAllServerChannelsRead", () => {
       expect(afterSend.revision).toBe(3);
       expect(afterSend.readStates.map((r) => r.channelId)).toEqual(["dc3"]);
 
-      // Deleting a read_state row after bumping revision sets full_sync_revision and forces a full snapshot.
+      // Deleting a cursor row with full_sync_revision bump forces a full snapshot.
       sqlite.exec(`
-        UPDATE community_read_state_revision SET revision = 4 WHERE user_id = '${userId}';
-        DELETE FROM community_read_state WHERE user_id = '${userId}' AND channel_id = 'dc1';
+        UPDATE community_read_state_revision SET revision = 4, full_sync_revision = 4 WHERE user_id = '${userId}';
+        DELETE FROM account_channel_cursor WHERE account_id = '${userId}' AND channel_id = 'dc1';
       `);
       const afterDelete = await readStateQueries.getAccountReadStateSnapshot(db, userId, { sinceRevision: 3 });
       expect(afterDelete.mode).toBe("full");
@@ -598,8 +584,8 @@ describe("markAllServerChannelsRead", () => {
         { id: "bm1", channelId: "bc1", createdAt: "2026-09-07T01:00:00.000Z", seq: 1 },
       ]);
 
-      const rows = await db.select().from(communityReadState);
-      expect(rows.map((r) => ({ channelId: r.channelId, id: r.lastReadMessageId, at: r.lastReadAt, seq: r.lastReadSeq })).sort((a, b) => a.channelId.localeCompare(b.channelId))).toEqual([
+      const rows = await db.select().from(accountChannelCursor);
+      expect(rows.map((r) => ({ channelId: r.channelId, id: r.readMessageId, at: r.readAt, seq: r.readSeq })).sort((a, b) => a.channelId.localeCompare(b.channelId))).toEqual([
         { channelId: "bc1", id: "bm2", at: "2026-09-07T02:00:00.000Z", seq: 2 },
         { channelId: "bc2", id: "bm3", at: "2026-09-07T03:00:00.000Z", seq: 5 },
       ]);

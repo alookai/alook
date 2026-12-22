@@ -45,7 +45,7 @@ describe("community file deletion with migrated SQLite", () => {
   }
 
   it.each(["channel", "server"] as const)("deleting a %s preserves copies and drafts; advances readers only once", async kind => {
-    sqlite.prepare("INSERT INTO community_read_state (id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES ('read','reader','source-channel','source-message',1,?)").run(now);
+    sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES ('reader','source-channel',0,0,1,'source-message',?,0,0)").run(now);
     const deleteRoot = () => kind === "channel"
       ? deleteChannelWithMedia(db, { channelId: "source-channel", serverId: "source" })
       : deleteServerWithMedia(db, { serverId: "source", ownerId: "owner" });
@@ -57,7 +57,7 @@ describe("community file deletion with migrated SQLite", () => {
     expect(await deleteRoot()).toMatchObject({ deleted: true, readStateRevisions: [{ userId: "reader", revision: 1 }] });
     if (kind === "server") expect(sqlite.prepare("SELECT id FROM community_server").all()).toEqual([{ id: "destination" }]);
     assertRetainedFiles();
-    expect(rows("community_read_state")).toEqual([]);
+    expect(rows("account_channel_cursor")).toEqual([]);
     expect(await deleteRoot()).toMatchObject({ deleted: false, readStateRevisions: [] });
     expect(rows("community_read_state_revision")).toEqual([{ user_id: "reader", revision: 1, full_sync_revision: 1 }]);
   });
@@ -69,16 +69,16 @@ describe("community file deletion with migrated SQLite", () => {
     sqlite.prepare("INSERT INTO community_channel (id,server_id,name,type,parent_channel_id,parent_message_id,created_at) VALUES ('child','source','Post','thread','source-channel','source-message',?)").run(now);
     sqlite.prepare("INSERT INTO community_message (id,author_id,content,created_at,channel_id,seq) VALUES ('body','owner','body',?,'child',1)").run(now);
     run("INSERT INTO community_message_attachment VALUES ('body','last-reference',0)");
-    sqlite.prepare("INSERT INTO community_read_state (id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES ('parent-read','reader','source-channel','source-message',2,?),('child-read','reader','child','body',1,?)").run(now, now);
+    sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES ('reader','source-channel',0,0,2,'source-message',?,0,0),('reader','child',1,0,1,'body',?,0,0)").run(now, now);
     const input = { openerId: "source-message", openerSeq: 2, forumChannelId: "source-channel", childChannelId: "child" };
     expect(await deleteForumPost(db, input)).toEqual({ deleted: true, readStateRevisions: [{ userId: "reader", revision: 1 }] });
     expect(rows("community_attachment").map(row => (row as { id: string }).id).sort()).toEqual(["copied", "draft"]);
     expect(rows("community_message_attachment")).toEqual([{ message_id: "destination-message", attachment_id: "copied", position: 0 }]);
     expect(sqlite.prepare("SELECT id FROM community_channel WHERE id='child'").all()).toEqual([]);
     expect(sqlite.prepare("SELECT message_count FROM community_channel WHERE id='source-channel'").get()).toEqual({ message_count: 1 });
-    expect(rows("community_read_state")).toEqual(hasPrior ? [{
-      id: "parent-read", user_id: "reader", channel_id: "source-channel",
-      last_read_message_id: "prior", last_read_seq: 1, last_read_at: now, revision: 1,
+    expect(sqlite.prepare("SELECT account_id, channel_id, read_message_id, read_seq, read_at, updated_rev FROM account_channel_cursor WHERE read_message_id IS NOT NULL").all()).toEqual(hasPrior ? [{
+      account_id: "reader", channel_id: "source-channel",
+      read_message_id: "prior", read_seq: 1, read_at: now, updated_rev: 1,
     }] : []);
     expect(await deleteForumPost(db, input)).toEqual({ deleted: false, readStateRevisions: [] });
     expect(rows("community_read_state_revision")).toEqual([{ user_id: "reader", revision: 1, full_sync_revision: 1 }]);

@@ -3,6 +3,8 @@ import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
 import { groupAttachments } from "./member-dto"
 import { loadApiMessageContext, mapMessageForWs } from "./message-payload"
+import { fetchServerOnlineUserIds } from "./presence"
+import type { ApiWsDoEnv } from "./ws-do-client"
 
 export interface ApiCommittedMessageStructuralOutcome {
   joinedParticipantUserIds?: string[]
@@ -30,6 +32,7 @@ export interface ApiCommittedMessageCore {
   attentionIds: string[]
   eligibilityUserIds: string[]
   joinedParticipantUserIds: string[]
+  largePublicBrowserUserIds?: ReadonlySet<string>
 }
 
 export interface ApiCommittedMessageDispatchContext {
@@ -59,7 +62,9 @@ export interface ApiAudienceAndWakePlan {
   wakeBotUserIds: string[]
   eligibleWakeCandidates: ApiWakeCandidateRow[]
   candidatePushUserIds: string[]
+  prefetchedPushTargets?: Array<{ userId: string; installationId: string }>
   browserExcludedBotUserIds: ReadonlySet<string>
+  readableContentUserIds?: ReadonlySet<string>
 }
 
 const RECIPIENT_RETRY_ROUTE = {
@@ -74,11 +79,49 @@ export function uniqueIds(values: readonly string[]): string[] {
   return [...new Set(values)]
 }
 
+const PUBLIC_DIRECT_FANOUT_CAP = 50
+
 async function resolveRecipients(
   db: Database,
   channel: ApiCommittedMessageCore["channel"],
   committed?: ApiCommittedMessageDispatchContext,
-): Promise<string[]> {
+  env?: ApiWsDoEnv,
+): Promise<{ userIds: string[]; largePublicOnlineUserIds?: ReadonlySet<string> | null }> {
+  const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
+  const isKnownPublicServerChannel =
+    isRealDb
+    && Boolean(channel.serverId)
+    && !channel.parentChannelId
+    && channel.type !== "thread"
+    && (committed?.channelIsPrivate === false || (committed?.channelIsPrivate === undefined && !channel.categoryId))
+  if (isKnownPublicServerChannel && typeof queries.communityChannel.listPublicServerTargetedRecipientUserIds === "function") {
+    const bounded = await withD1Retry(
+      () =>
+        queries.communityChannel.listReadableServerChannelMemberUserIds(
+          db,
+          channel.serverId!,
+          channel.id,
+          channel.botDefaultPermission,
+          PUBLIC_DIRECT_FANOUT_CAP + 1,
+        ),
+      { route: RECIPIENT_RETRY_ROUTE["scope-members"] },
+    )
+    if (bounded.length <= PUBLIC_DIRECT_FANOUT_CAP) {
+      return { userIds: bounded }
+    }
+    const [targeted, onlineSet] = await Promise.all([
+      withD1Retry(
+        () => queries.communityChannel.listPublicServerTargetedRecipientUserIds(db, channel.serverId!, channel.id),
+        { route: RECIPIENT_RETRY_ROUTE["scope-members"] },
+      ),
+      env ? fetchServerOnlineUserIds(env, channel.serverId!) : Promise.resolve(undefined),
+    ])
+    return {
+      userIds: uniqueIds([...targeted, ...(onlineSet ?? [])]),
+      largePublicOnlineUserIds: onlineSet ?? null,
+    }
+  }
+
   const preloadedChannel =
     committed?.channelIsPrivate !== undefined
       ? {
@@ -96,12 +139,13 @@ async function resolveRecipients(
             : { isPrivate: committed.channelIsPrivate }),
         }
       : channel
-  return queries.communityMembersResolver.resolveChannelContentRecipientUserIds(
+  const userIds = await queries.communityMembersResolver.resolveChannelContentRecipientUserIds(
     db,
     channel.id,
     (phase, query) => withD1Retry(query, { route: RECIPIENT_RETRY_ROUTE[phase] }),
     preloadedChannel,
   )
+  return { userIds }
 }
 
 export async function loadCommittedMessageCore(
@@ -110,6 +154,7 @@ export async function loadCommittedMessageCore(
   structural: ApiCommittedMessageStructuralOutcome,
   messagePromise?: Promise<ApiCommittedMessageRow>,
   committed?: ApiCommittedMessageDispatchContext,
+  env?: ApiWsDoEnv,
 ): Promise<ApiCommittedMessageCore> {
   const knownMessage =
     committed?.message && committed.message.id === messageId ? committed.message : undefined
@@ -145,6 +190,7 @@ export async function loadCommittedMessageCore(
   let attachments: ApiCommittedMessageCore["attachments"]
   let clientNonce: ApiCommittedMessageCore["clientNonce"]
   let contentCandidates: string[]
+  let largePublicOnlineUserIds: ReadonlySet<string> | null | undefined
   let participantCandidates: string[] | null
 
   if (knownMessage && knownChannel) {
@@ -159,12 +205,13 @@ export async function loadCommittedMessageCore(
           { route: "message-dispatcher:reply" },
         )
       : Promise.resolve(null)
-    ;[attentionTargets, attachments, clientNonce, contentCandidates, participantCandidates] =
+    let resolvedRecipients: { userIds: string[]; largePublicOnlineUserIds?: ReadonlySet<string> | null }
+    ;[attentionTargets, attachments, clientNonce, resolvedRecipients, participantCandidates] =
       await Promise.all([
         attentionTargetsPromise,
         attachmentsPromise,
         clientNoncePromise,
-        resolveRecipients(db, channel, committed),
+        resolveRecipients(db, channel, committed, env),
         reachIsParticipantSet(channel.type)
           ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
               db,
@@ -174,6 +221,8 @@ export async function loadCommittedMessageCore(
             )
           : Promise.resolve(null),
       ])
+    contentCandidates = resolvedRecipients.userIds
+    largePublicOnlineUserIds = resolvedRecipients.largePublicOnlineUserIds
   } else {
     const [loadedMessage, loadedAttentionTargets, loadedAttachments, loadedClientNonce] =
       await Promise.all([
@@ -215,8 +264,9 @@ export async function loadCommittedMessageCore(
       throw new Error("committed message scope not found")
     }
     channel = loadedChannel
-    ;[contentCandidates, participantCandidates] = await Promise.all([
-      resolveRecipients(db, channel, committed),
+    let resolvedRecipients: { userIds: string[]; largePublicOnlineUserIds?: ReadonlySet<string> | null }
+    ;[resolvedRecipients, participantCandidates] = await Promise.all([
+      resolveRecipients(db, channel, committed, env),
       reachIsParticipantSet(channel.type)
         ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
             db,
@@ -226,9 +276,23 @@ export async function loadCommittedMessageCore(
           )
         : Promise.resolve(null),
     ])
+    contentCandidates = resolvedRecipients.userIds
+    largePublicOnlineUserIds = resolvedRecipients.largePublicOnlineUserIds
   }
 
-  const contentUserIds = uniqueIds(contentCandidates)
+  const rawAttentionUserIds = attentionTargets.map((target) => target.userId)
+  const isLargePublic = largePublicOnlineUserIds !== undefined
+  const contentUserIds = isLargePublic
+    ? uniqueIds([message.authorId, ...rawAttentionUserIds, ...contentCandidates])
+    : uniqueIds(contentCandidates)
+  const largePublicBrowserUserIds =
+    largePublicOnlineUserIds !== undefined
+      ? new Set(
+          largePublicOnlineUserIds !== null
+            ? [message.authorId, ...rawAttentionUserIds, ...largePublicOnlineUserIds]
+            : [message.authorId, ...rawAttentionUserIds],
+        )
+      : undefined
   const contentSet = new Set(contentUserIds)
   const joinedParticipantUserIds = [...new Set(structural.joinedParticipantUserIds ?? [])]
   if (
@@ -245,11 +309,11 @@ export async function loadCommittedMessageCore(
     && (message.type === "bot_creation_request"
       || message.type === "server_setup_request"
       || message.type === "bot_trigger_request")
-  const notificationCandidates = participantCandidates ?? contentCandidates
+  const notificationCandidates = participantCandidates ?? (isLargePublic ? contentUserIds : contentCandidates)
   const candidateNotificationUserIds = uniqueIds(notificationCandidates).filter(
     (id) => isWorkThreadApprovalCard || id !== message.authorId,
   )
-  const attentionIds = uniqueIds(attentionTargets.map((target) => target.userId)).filter(
+  const attentionIds = uniqueIds(rawAttentionUserIds).filter(
     (id) => isWorkThreadApprovalCard || id !== message.authorId,
   )
   const eligibilityUserIds = uniqueIds([...candidateNotificationUserIds, ...attentionIds])
@@ -271,6 +335,7 @@ export async function loadCommittedMessageCore(
     attentionIds,
     eligibilityUserIds,
     joinedParticipantUserIds,
+    ...(largePublicBrowserUserIds ? { largePublicBrowserUserIds } : {}),
   }
 }
 
@@ -278,26 +343,52 @@ export async function resolveAudienceAndWake(
   db: Database,
   core: ApiCommittedMessageCore,
 ): Promise<ApiAudienceAndWakePlan> {
-  const [eligibility, wakeCandidates] = await Promise.all([
-    withD1Retry(
+  const canBatch =
+    typeof db.batch === "function"
+    && typeof (db as unknown as { select?: unknown }).select === "function"
+    && typeof queries.communityBatchReads?.batchResolveAudienceAndPush === "function"
+  const shouldPrefetchPush = canBatch && core.message.type !== "system" && core.notificationUserIds.length <= 50
+  let eligibility: Awaited<ReturnType<typeof queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers>>
+  let wakeCandidates: ApiWakeCandidateRow[]
+  let rawPrefetchedPush: Array<{ userId: string; installationId: string }> | undefined
+  if (canBatch) {
+    const batched = await withD1Retry(
       () =>
-        queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
-          db,
-          core.eligibilityUserIds,
-          core.message.id,
-        ),
-      { route: "message-dispatcher:eligibility" },
-    ),
-    withD1Retry(
-      () =>
-        queries.communityBot.findWakeCandidates(db, {
-          recipients: core.notificationUserIds,
+        queries.communityBatchReads.batchResolveAudienceAndPush(db, {
+          eligibilityUserIds: core.eligibilityUserIds,
+          notificationUserIds: core.notificationUserIds,
+          messageId: core.message.id,
           channelId: core.message.channelId,
           newSeq: core.message.seq,
+          includePushTargets: shouldPrefetchPush,
         }),
-      { route: "message-dispatcher:wake-candidates" },
-    ),
-  ])
+      { route: "message-dispatcher:audience-batch" },
+    )
+    eligibility = batched.eligibility
+    wakeCandidates = batched.wakeCandidates
+    rawPrefetchedPush = batched.pushTargets
+  } else {
+    ;[eligibility, wakeCandidates] = await Promise.all([
+      withD1Retry(
+        () =>
+          queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
+            db,
+            core.eligibilityUserIds,
+            core.message.id,
+          ),
+        { route: "message-dispatcher:eligibility" },
+      ),
+      withD1Retry(
+        () =>
+          queries.communityBot.findWakeCandidates(db, {
+            recipients: core.notificationUserIds,
+            channelId: core.message.channelId,
+            newSeq: core.message.seq,
+          }),
+        { route: "message-dispatcher:wake-candidates" },
+      ),
+    ])
+  }
 
   const allowed = (userId: string) => {
     const state = eligibility.get(userId)
@@ -396,6 +487,18 @@ export async function resolveAudienceAndWake(
     ...unreadMentionUserIds,
     ...mentionUserIds,
   ]).filter((id) => !browserExcludedBotUserIds.has(id))
+  const candidatePushSet = rawPrefetchedPush !== undefined ? new Set(candidatePushUserIds) : null
+  const prefetchedPushTargets =
+    rawPrefetchedPush !== undefined
+      ? rawPrefetchedPush.filter((target) => candidatePushSet!.has(target.userId))
+      : undefined
+
+  const readableContentUserIds = core.largePublicBrowserUserIds
+    ? new Set<string>([
+        core.message.authorId,
+        ...[...eligibility.entries()].filter(([, state]) => state.isReadable).map(([userId]) => userId),
+      ])
+    : undefined
 
   return {
     unreadPlainUserIds,
@@ -405,7 +508,9 @@ export async function resolveAudienceAndWake(
     wakeBotUserIds,
     eligibleWakeCandidates,
     candidatePushUserIds,
+    ...(prefetchedPushTargets !== undefined ? { prefetchedPushTargets } : {}),
     browserExcludedBotUserIds,
+    ...(readableContentUserIds ? { readableContentUserIds } : {}),
   }
 }
 
@@ -512,13 +617,16 @@ export function buildBrowserBatch(
   messageEvent: MessageDeliveryBatch["messageEvent"],
   contract: CommunityContract,
 ): MessageDeliveryBatch {
-  const { message, channel, contentUserIds, joinedParticipantUserIds } = core
-  const excludeBots = (ids: readonly string[]) =>
-    audience.browserExcludedBotUserIds.size === 0
-      ? [...ids]
-      : ids.filter((id) => !audience.browserExcludedBotUserIds.has(id))
-  const browserContentUserIds = excludeBots(contentUserIds)
-  const browserJoinedParticipantUserIds = excludeBots(joinedParticipantUserIds)
+  const { message, channel, contentUserIds, joinedParticipantUserIds, largePublicBrowserUserIds } = core
+  const filterBrowserTargets = (ids: readonly string[]) =>
+    ids.filter(
+      (id) =>
+        !audience.browserExcludedBotUserIds.has(id)
+        && (largePublicBrowserUserIds === undefined
+          || (largePublicBrowserUserIds.has(id) && Boolean(audience.readableContentUserIds?.has(id)))),
+    )
+  const browserContentUserIds = filterBrowserTargets(contentUserIds)
+  const browserJoinedParticipantUserIds = filterBrowserTargets(joinedParticipantUserIds)
   const includeParent = Boolean(channel.parentChannelId)
   const parentProjectionUserIds = includeParent ? browserContentUserIds : []
   const parentProjection = includeParent
@@ -533,18 +641,18 @@ export function buildBrowserBatch(
       } as const)
     : undefined
 
-  const browserUnreadPassiveUserIds = excludeBots(audience.unreadPassiveUserIds)
+  const browserUnreadPassiveUserIds = filterBrowserTargets(audience.unreadPassiveUserIds)
   return {
     communityContract: contract,
     messageId: message.id,
     messageEvent,
     contentUserIds: browserContentUserIds,
-    unreadPlainUserIds: excludeBots(audience.unreadPlainUserIds),
-    unreadMentionUserIds: excludeBots(audience.unreadMentionUserIds),
+    unreadPlainUserIds: filterBrowserTargets(audience.unreadPlainUserIds),
+    unreadMentionUserIds: filterBrowserTargets(audience.unreadMentionUserIds),
     ...(browserUnreadPassiveUserIds.length > 0
       ? { unreadPassiveUserIds: browserUnreadPassiveUserIds }
       : {}),
-    mentionUserIds: excludeBots(audience.mentionUserIds),
+    mentionUserIds: filterBrowserTargets(audience.mentionUserIds),
     ...(joinedParticipantUserIds.length
       ? {
           joinedParticipantUserIds: browserJoinedParticipantUserIds,

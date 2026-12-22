@@ -66,7 +66,7 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     const error = await send("peer", "destination", ["a"]).catch(e => e);
     expect(isMessageAttachmentConflict(error)).toBe(true);
     expect(fixture.sqlite.prepare("SELECT * FROM community_message WHERE channel_id = 'destination'").all()).toEqual([]);
-    expect(fixture.sqlite.prepare("SELECT * FROM community_message_seq WHERE channel_id = 'destination'").all()).toEqual([]);
+    expect(fixture.sqlite.prepare("SELECT last_seq FROM community_channel WHERE id = 'destination'").get()).toEqual({ last_seq: 0 });
   });
 
   it("last-reference deletion cannot race a stale forwarding permission proof", async () => {

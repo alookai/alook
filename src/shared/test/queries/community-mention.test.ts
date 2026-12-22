@@ -34,12 +34,6 @@ it("uses the viewer and visible scopes for real unread mention queries", async (
     expect(anchorInbox.map(row => row.mention.id)).toEqual(["reply-mention", "direct-mention"]);
     const limited = await mentionQueries.listUnreadMentions(db, "reader", { visibleChannelIds: ["visible"], limit: 1 });
     expect(limited.map(row => row.mention.id)).toEqual(["reply-mention"]);
-    await expect(mentionQueries.listUnreadMentionScopes(db, "reader", ["visible"])).resolves.toMatchObject([
-      { channelId: "visible", attentionCount: 2, lastAttentionSeq: 4 },
-    ]);
-    await expect(mentionQueries.listUnreadMentionScopes(db, "reader", ["visible"], { anchorScoped: true })).resolves.toMatchObject([
-      { channelId: "visible", attentionCount: 2, lastAttentionSeq: 4 },
-    ]);
     await expect(mentionQueries.buildUnreadMentionScopesAnchorScopedQuery(db, "reader", ["visible"])).resolves.toMatchObject([
       { channelId: "visible", attentionCount: 2, lastAttentionSeq: 4 },
     ]);
@@ -99,17 +93,16 @@ describe("hasMentionForMessage", () => {
   });
 });
 
-describe("markChannelMentionsReadBuilder", () => {
+describe("markManyChannelMentionsReadBuilder", () => {
   it("returns a builder synchronously and never awaits a select", () => {
     const db = createUpdateBuilderMock();
-    const result = mentionQueries.markChannelMentionsReadBuilder(db, "u_1", "c_1");
+    const result = mentionQueries.markManyChannelMentionsReadBuilder(db, "u_1", [
+      { channelId: "c_1", targetSeq: 5 },
+    ]);
     expect(result).toBeDefined();
     expect(result).not.toBeInstanceOf(Promise);
-    // No `.then` on the update chain — batch-safe.
     expect(db.update).toHaveBeenCalledTimes(1);
     expect(db.__updateChain.set).toHaveBeenCalledWith({ read: 1 });
-    // The select is used purely to build a subquery — the result of
-    // `.where(...)` is embedded in the UPDATE's `where inArray(...)`.
     expect(db.select).toHaveBeenCalledTimes(1);
   });
 });

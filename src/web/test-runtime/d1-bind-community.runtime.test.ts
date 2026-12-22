@@ -4,6 +4,7 @@ import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDb, queries } from "@alook/shared/db";
+import { discoverVisibleChannelIdsForUser } from "@alook/shared/messaging-kernel";
 
 const runtimeEnv = env as unknown as WebDbRuntimeEnv;
 const prefixes: string[] = [];
@@ -78,7 +79,7 @@ describe("community high-cardinality D1 queries", () => {
     ]));
 
     const db = createDb(runtimeEnv.DB);
-    const visible = await queries.communityChannel.listVisibleChannelIdsForUser(db, userId);
+    const visible = await discoverVisibleChannelIdsForUser(db, userId);
     expect(new Set(visible)).toEqual(new Set(serverIds.map((_, index) => `${prefix}_channel_${index}`)));
     expect(await queries.communityMember.getMemberships(db, userId, serverIds)).toHaveLength(125);
   });

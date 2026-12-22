@@ -58,6 +58,7 @@
     "./html-preview-csp": "./src/lib/html-preview-csp.ts",
     "./html-attachment-preview": "./src/lib/html-attachment-preview.ts",
     "./community-permissions": "./src/community/permissions.ts",
+    "./messaging-kernel": "./src/community/kernel/index.ts",
     "./doc-markdown-ast": "./src/community/doc-markdown-ast.ts",
     "./doc-markdown": "./src/community/doc-markdown.ts",
     "./slide-markdown": "./src/community/slide-markdown.ts",

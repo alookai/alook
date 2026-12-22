@@ -314,8 +314,8 @@ describe("generic product plan entitlement queries", () => {
     )
     expect(result).toMatchObject({ state: "updated", bot: { id: "bot", isActive: true } })
     expect(sqlite.prepare(`
-      SELECT channel_id AS channelId, last_read_message_id AS messageId, last_read_seq AS seq
-      FROM community_read_state WHERE user_id = 'bot' ORDER BY channel_id
+      SELECT channel_id AS channelId, read_message_id AS messageId, read_seq AS seq
+      FROM account_channel_cursor WHERE account_id = 'bot' AND read_message_id IS NOT NULL ORDER BY channel_id
     `).all()).toEqual([
       { channelId: "dm", messageId: "dm_7", seq: 7 },
       { channelId: "private", messageId: "private_4", seq: 4 },
@@ -332,8 +332,8 @@ describe("generic product plan entitlement queries", () => {
       VALUES ('public_3', 'owner', '2026-02-01T00:00:08Z', 'public', 3)
     `).run()
     expect(sqlite.prepare(`
-      SELECT last_read_seq FROM community_read_state
-      WHERE user_id = 'bot' AND channel_id = 'public'
+      SELECT read_seq AS last_read_seq FROM account_channel_cursor
+      WHERE account_id = 'bot' AND channel_id = 'public'
     `).get()).toEqual({ last_read_seq: 2 })
   })
 
@@ -470,7 +470,7 @@ describe("generic product plan entitlement queries", () => {
     })
     expect(sqlite.prepare(`SELECT is_active FROM community_bot_binding WHERE user_id = 'target'`).get())
       .toEqual({ is_active: 0 })
-    expect(sqlite.prepare(`SELECT COUNT(*) AS n FROM community_read_state WHERE user_id = 'target'`).get())
+    expect(sqlite.prepare(`SELECT COUNT(*) AS n FROM account_channel_cursor WHERE account_id = 'target'`).get())
       .toEqual({ n: 0 })
     expect(sqlite.prepare(`SELECT COUNT(*) AS n FROM community_read_state_revision WHERE user_id = 'target'`).get())
       .toEqual({ n: 0 })

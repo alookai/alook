@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { communityWriteDb } from "../helpers/community-write-db"
 import { createMessage } from "../../src/db/queries/community/message"
 import { listEligibleUnreadDms } from "../../src/db/queries/community/inbox"
-import { markReadToMessageBuilder } from "../../src/db/queries/community/read-state"
+import { advanceCursor } from "../../src/community/kernel"
 import { listReadableMessageChannelsForUser } from "../../src/db/queries/community/channel"
 import { block } from "../../src/db/queries/community/friendship"
 
@@ -38,11 +38,17 @@ describe("DM unread counts against real SQLite", () => {
     await expect(listEligibleUnreadDms(fixture.db, "author")).resolves.toEqual([
       expect.objectContaining({ channelId: "channel", lastUnreadSeq: 3, unreadCount: 2 }),
     ])
-    ;(markReadToMessageBuilder(fixture.db, { userId: "author", channelId: "channel", message: sent[0]! }) as any).run()
+    await advanceCursor(fixture.db, "author", "channel", sent[0]!.seq, {
+      actorKind: "human",
+      expectedMessageId: sent[0]!.id,
+    })
     await expect(listEligibleUnreadDms(fixture.db, "author")).resolves.toEqual([
       expect.objectContaining({ lastUnreadSeq: 3, unreadCount: 1 }),
     ])
-    ;(markReadToMessageBuilder(fixture.db, { userId: "author", channelId: "channel", message: sent[2]! }) as any).run()
+    await advanceCursor(fixture.db, "author", "channel", sent[2]!.seq, {
+      actorKind: "human",
+      expectedMessageId: sent[2]!.id,
+    })
     await expect(listEligibleUnreadDms(fixture.db, "author")).resolves.toEqual([])
     await expect(listEligibleUnreadDms(fixture.db, "outsider")).resolves.toEqual([])
   })

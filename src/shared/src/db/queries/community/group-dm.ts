@@ -6,6 +6,7 @@ import {
   communityChannelMember,
   communityUserProfile,
 } from "../../community-schema";
+import { upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { user } from "../../schema";
 import {
   GROUP_DM_ID_ALPHABET,
@@ -88,7 +89,11 @@ export async function createGroupDM(
     );
 
     try {
-      const [inserted] = await db.batch([insertChannel, ...insertMemberBatches] as any);
+      const [inserted] = await db.batch([
+        insertChannel,
+        ...insertMemberBatches,
+        upsertParticipatingCursorsBuilder(db, id, allMemberIds),
+      ] as any);
       if (Array.isArray(inserted) && inserted[0]) {
         return inserted[0] as typeof communityChannel.$inferSelect;
       }
@@ -158,9 +163,15 @@ export async function addGroupDmMembers(
       .returning({ userId: communityChannelMember.userId }),
   );
 
-  const batchResults = (await db.batch(statements as any)) as Array<Array<{ userId: string }>>;
+  const batchResults = (await db.batch([
+    ...statements,
+    upsertParticipatingCursorsBuilder(db, data.channelId, uniqueIds, {
+      floorToCurrentHead: true,
+      requireAccessRelation: true,
+    }),
+  ] as any)) as Array<Array<{ userId: string }>>;
   const addedSet = new Set<string>();
-  for (const res of batchResults) {
+  for (const res of batchResults.slice(0, statements.length)) {
     if (Array.isArray(res) && res[0]?.userId) {
       addedSet.add(res[0].userId);
     }

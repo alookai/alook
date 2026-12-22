@@ -10,6 +10,7 @@ import {
   DECISION_CARD_MESSAGE_TYPE,
   FORUM_SIDEBAR_ACTIVE_WITHIN,
 } from "@alook/shared"
+import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { createDb, queries } from "@alook/shared/db"
 import { app } from "./app"
 import {
@@ -122,7 +123,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       const replyTo = i > 5 && i % 5 === 0 ? `msg-${i - 1}` : null
       insertMsg.run(`msg-${i}`, author, `Hello message ${i}`, "ch-text", "default", replyTo, null, i, ts)
     }
-    sqlite.prepare(`INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('ch-text', 25)`).run()
+    sqlite.prepare(`UPDATE community_channel SET last_seq = 25, last_visible_seq = 25 WHERE id = 'ch-text'`).run()
 
     sqlite.prepare(
       `INSERT INTO community_attachment (id, uploader_id, r2_key, filename, content_type, size, created_at)
@@ -152,14 +153,18 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
 
     insertMsg.run("fmsg-1", "bob", "Forum post 1", "ch-forum", "default", null, null, 1, new Date(nowMs - 20_000).toISOString())
     insertMsg.run("fmsg-2", "bob", "Forum post 2", "ch-forum", "default", null, null, 2, new Date(nowMs - 10_000).toISOString())
-    sqlite.prepare(`INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('ch-forum', 2)`).run()
+    sqlite.prepare(`UPDATE community_channel SET last_seq = 2, last_visible_seq = 2 WHERE id = 'ch-forum'`).run()
     sqlite.prepare(
-      `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at)
-       VALUES ('th-1', 'srv-1', NULL, 'Forum post 1', 'thread', '', 0, 'ch-forum', 'bob', 1, 0, 'fmsg-1', ?, ?),
-              ('th-2', 'srv-1', NULL, 'Forum post 2', 'thread', '', 0, 'ch-forum', 'bob', 1, 0, 'fmsg-2', ?, ?)`,
+      `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, last_seq, last_visible_seq)
+       VALUES ('th-1', 'srv-1', NULL, 'Forum post 1', 'thread', '', 0, 'ch-forum', 'bob', 1, 0, 'fmsg-1', ?, ?, 1, 1),
+              ('th-2', 'srv-1', NULL, 'Forum post 2', 'thread', '', 0, 'ch-forum', 'bob', 1, 0, 'fmsg-2', ?, ?, 0, 0)`,
     ).run(nowIso, new Date(nowMs - 20_000).toISOString(), nowIso, new Date(nowMs - 10_000).toISOString())
     insertMsg.run("tmsg-1", "bob", "Reply in thread 1", "th-1", "default", null, null, 1, nowIso)
-    sqlite.prepare(`INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('th-1', 1)`).run()
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev)
+       VALUES ('alice', 'th-1', 1, 0, 0, 1, 0),
+              ('bot-1', 'th-1', 1, 0, 0, 1, 0)`,
+    ).run()
     sqlite.prepare(
       `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
        VALUES ('cm-th1-a', 'th-1', 'alice', 'notify', 'spoke', ?, 1),
@@ -194,8 +199,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     insertMsg.run("dm-blk-msg", "blocked-peer", "Blocked DM msg", "dm-blocked", "default", null, null, 1, nowIso)
     insertMsg.run("gdm-msg-1", "bob", "Hey group", "gdm-1", "default", null, null, 1, nowIso)
     sqlite.prepare(
-      `INSERT INTO community_message_seq (channel_id, next_seq)
-       VALUES ('dm-ab', 1), ('dm-blocked', 1), ('gdm-1', 1)`,
+      `UPDATE community_channel SET last_seq = 1, last_visible_seq = 1 WHERE id IN ('dm-ab', 'dm-blocked', 'gdm-1')`,
     ).run()
     sqlite.prepare(
       `INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
@@ -213,7 +217,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
               ('dmb-b', 'dm-bot', 'bot-1', 'access', 'added', ?, 1)`,
     ).run(oldIso, oldIso)
     insertMsg.run("dm-bot-msg", "alice", "Ping bot", "dm-bot", "default", null, null, 1, nowIso)
-    sqlite.prepare(`INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('dm-bot', 1)`).run()
+    sqlite.prepare(`UPDATE community_channel SET last_seq = 1, last_visible_seq = 1 WHERE id = 'dm-bot'`).run()
 
     sqlite.exec("COMMIT")
 
@@ -328,10 +332,9 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     const msg1 = { id: "msg-1", channelId: "ch-text", createdAt: new Date(nowMs - 29_000).toISOString(), seq: 1 }
     const msg2 = { id: "msg-2", channelId: "ch-text", createdAt: new Date(nowMs - 28_000).toISOString(), seq: 2 }
     try {
-      const r1 = await queries.communityReadState.markReadToMessageWithRevision(db, {
-        userId: "alice",
-        channelId: "ch-text",
-        message: msg1,
+      const r1 = await advanceCursor(db, "alice", "ch-text", msg1.seq, {
+        actorKind: "human",
+        expectedMessageId: msg1.id,
       })
       expect(r1.changed).toBe(true)
 
@@ -364,14 +367,13 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
 
       // Advance read state to verify delta mode returns only changed rows with 0 extra waves/RPCs.
-      const r2 = await queries.communityReadState.markReadToMessageWithRevision(db, {
-        userId: "alice",
-        channelId: "ch-text",
-        message: msg2,
+      const r2 = await advanceCursor(db, "alice", "ch-text", msg2.seq, {
+        actorKind: "human",
+        expectedMessageId: msg2.id,
       })
       expect(r2.revision).toBeGreaterThan(r1.revision)
       sqlite.prepare(
-        `UPDATE community_read_state SET revision = ? WHERE user_id = 'alice' AND channel_id = 'ch-text'`,
+        `UPDATE account_channel_cursor SET updated_rev = ? WHERE account_id = 'alice' AND channel_id = 'ch-text'`,
       ).run(r2.revision)
 
       budgeted.reset()
@@ -424,7 +426,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       expect(staleBody.readState?.revision).toBe(r2.revision)
       expect(staleBody.readState?.readStates).toHaveLength(1)
     } finally {
-      sqlite.prepare(`DELETE FROM community_read_state WHERE user_id = 'alice'`).run()
+      sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'alice' AND channel_id = 'ch-text'`).run()
       sqlite.prepare(`DELETE FROM community_read_state_revision WHERE user_id = 'alice'`).run()
     }
   })
@@ -449,17 +451,17 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
          VALUES ('q-ch-1', 'bob', 'Channel decision', 'ch-text', ?, NULL, NULL, ?, 26, ?),
                 ('q-dm-1', 'bob', 'DM decision', 'dm-ab', ?, NULL, NULL, ?, 2, ?)`,
       ).run(DECISION_CARD_MESSAGE_TYPE, qEmbed, nowIso, DECISION_CARD_MESSAGE_TYPE, qEmbed, nowIso)
-      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 26 WHERE channel_id = 'ch-text'`).run()
-      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 2 WHERE channel_id = 'dm-ab'`).run()
+      sqlite.prepare(`UPDATE community_channel SET last_seq = 26, last_visible_seq = 26 WHERE id = 'ch-text'`).run()
+      sqlite.prepare(`UPDATE community_channel SET last_seq = 2, last_visible_seq = 2 WHERE id = 'dm-ab'`).run()
       sqlite.prepare(
         `INSERT INTO community_question_todo (user_id, message_id, channel_id, created_at)
          VALUES ('alice', 'q-ch-1', 'ch-text', ?), ('alice', 'q-dm-1', 'dm-ab', ?)`,
       ).run(nowIso, nowIso)
       // Mark BOTH ch-text and dm-ab fully READ through the question messages.
       sqlite.prepare(
-        `INSERT OR REPLACE INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq)
-         VALUES ('rs-q-ch', 'alice', 'ch-text', 'q-ch-1', ?, 26),
-                ('rs-q-dm', 'alice', 'dm-ab', 'q-dm-1', ?, 2)`,
+        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+         VALUES ('alice', 'ch-text', 0, 0, 26, 'q-ch-1', ?, 0, 0),
+                ('alice', 'dm-ab', 1, 0, 2, 'q-dm-1', ?, 0, 0)`,
       ).run(nowIso, nowIso)
 
       budgeted.reset()
@@ -478,11 +480,11 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       expect(body.resources.messages.find((m) => m.id === "q-ch-1")?.type).toBe("question")
       expect(body.resources.messages.find((m) => m.id === "q-dm-1")?.type).toBe("question")
     } finally {
-      sqlite.prepare(`DELETE FROM community_read_state WHERE id IN ('rs-q-ch', 'rs-q-dm')`).run()
+      sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'alice' AND channel_id IN ('ch-text', 'dm-ab')`).run()
       sqlite.prepare(`DELETE FROM community_question_todo WHERE message_id IN ('q-ch-1', 'q-dm-1')`).run()
       sqlite.prepare(`DELETE FROM community_message WHERE id IN ('q-ch-1', 'q-dm-1')`).run()
-      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 25 WHERE channel_id = 'ch-text'`).run()
-      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 1 WHERE channel_id = 'dm-ab'`).run()
+      sqlite.prepare(`UPDATE community_channel SET last_seq = 25, last_visible_seq = 25 WHERE id = 'ch-text'`).run()
+      sqlite.prepare(`UPDATE community_channel SET last_seq = 1, last_visible_seq = 1 WHERE id = 'dm-ab'`).run()
     }
   })
 
@@ -508,7 +510,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
          VALUES ('msg-bv', 'bot-vis', 'Hello from visible bot', 'ch-text', 'default', NULL, NULL, NULL, 26, ?),
                 ('msg-bh', 'bot-hid', 'Hello from hidden bot', 'ch-text', 'default', NULL, NULL, NULL, 27, ?)`,
       ).run(nowIso, nowIso)
-      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 27 WHERE channel_id = 'ch-text'`).run()
+      sqlite.prepare(`UPDATE community_channel SET last_seq = 27, last_visible_seq = 27 WHERE id = 'ch-text'`).run()
       sqlite.prepare(
         `INSERT INTO community_mention (id, user_id, message_id, kind, read, created_at)
          VALUES ('men-bv', 'alice', 'msg-bv', 'mention', 0, ?), ('men-bh', 'alice', 'msg-bh', 'mention', 0, ?)`,
@@ -534,7 +536,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     } finally {
       sqlite.prepare(`DELETE FROM community_mention WHERE id IN ('men-bv', 'men-bh')`).run()
       sqlite.prepare(`DELETE FROM community_message WHERE id IN ('msg-bv', 'msg-bh')`).run()
-      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 25 WHERE channel_id = 'ch-text'`).run()
+      sqlite.prepare(`UPDATE community_channel SET last_seq = 25, last_visible_seq = 25 WHERE id = 'ch-text'`).run()
       sqlite.prepare(`DELETE FROM community_server_member WHERE id IN ('sm-bv', 'sm-bh')`).run()
       sqlite.prepare(
         `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id IN ('bob', 'carol')`,
@@ -685,19 +687,12 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
 
-    // Blocked DM MUST NOT bypass dmPeerReadableSql via prefetchedChannels.
+    // Blocked DM MUST fail closed at the auth gate (never bypass dmPeerReadableSql).
     budgeted.reset()
-    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      const blockedDmPinsRes = await callApi("/api/community/channels/dm-blocked/pins", {
-        headers: humanHeaders(),
-      })
-      expect(blockedDmPinsRes.status).toBe(500)
-      const logged = errSpy.mock.calls.flat().map((arg: unknown) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join("\n")
-      expect(logged).toContain("Attention access changed")
-    } finally {
-      errSpy.mockRestore()
-    }
+    const blockedDmPinsRes = await callApi("/api/community/channels/dm-blocked/pins", {
+      headers: humanHeaders(),
+    })
+    expect(blockedDmPinsRes.status).toBe(403)
   })
 
   it("2C-marks: GET /users/me/marks (human + bot + empty bot) eliminates redundant hydration waves", async () => {
@@ -955,8 +950,8 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
 
     // Default read_pointer mode (read_pointer_missing fallback -> tail)
     sqlite.prepare(
-      `INSERT OR REPLACE INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq)
-       VALUES ('rs-missing-anchor', 'alice', 'ch-text', 'deleted-anchor-id', ?, 1)`,
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+       VALUES ('alice', 'ch-text', 0, 0, 1, 'deleted-anchor-id', ?, 0, 0)`,
     ).run(new Date().toISOString())
     budgeted.reset()
     const readPtrFallbackRes = await callApi(
@@ -973,7 +968,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       anchorMessageId: null,
     })
     expect(readPtrFallbackBody.newBoundary.target?.seq).toBeGreaterThan(1)
-    sqlite.prepare(`DELETE FROM community_read_state WHERE id = 'rs-missing-anchor'`).run()
+    sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'alice' AND channel_id = 'ch-text'`).run()
 
     budgeted.reset()
     const overflowNewRes = await callApi(
@@ -1432,18 +1427,17 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       if (createdMessageId) {
         sqlite.prepare(`DELETE FROM community_message WHERE id = ?`).run(createdMessageId)
       }
-      sqlite.prepare(`UPDATE community_message_seq SET next_seq = 25 WHERE channel_id = 'ch-text'`).run()
-      sqlite.prepare(`UPDATE community_channel SET message_count = 25, last_message_at = ? WHERE id = 'ch-text'`).run(nowIso)
+      sqlite.prepare(`UPDATE community_channel SET last_seq = 25, last_visible_seq = 25, message_count = 25, last_message_at = ? WHERE id = 'ch-text'`).run(nowIso)
       sqlite.prepare(`UPDATE community_mention SET read = 0 WHERE id = 'men-1'`).run()
-      sqlite.prepare(`DELETE FROM community_read_state WHERE user_id = 'alice' AND channel_id = 'ch-text'`).run()
+      sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'alice' AND channel_id = 'ch-text'`).run()
     }
   })
 
   it("core-journey-12: PUT /api/community/channels/:id/read obeys tight D1-wave / RPC / burst budget", async () => {
     sqlite
       .prepare(
-        `INSERT OR REPLACE INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq)
-         VALUES ('rs-floor-alice-ch-text', 'alice', 'ch-text', 'msg-20', ?, 20)`,
+        `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+         VALUES ('alice', 'ch-text', 0, 0, 20, 'msg-20', ?, 0, 0)`,
       )
       .run(oldIso)
     try {
@@ -1476,7 +1470,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     } finally {
       await flushWaitUntil()
       sqlite.prepare(`UPDATE community_mention SET read = 0 WHERE id = 'men-1'`).run()
-      sqlite.prepare(`DELETE FROM community_read_state WHERE user_id = 'alice' AND channel_id = 'ch-text'`).run()
+      sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'alice' AND channel_id = 'ch-text'`).run()
     }
   })
 

@@ -43,7 +43,7 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
       .run("2026-11-04T00:10:01.000Z")
     store.sqlite
       .prepare(
-        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,client_nonce,embeds,created_at) VALUES ('wt-m3','viewer','Assistant done','default','wt-entry',3,'srv:work-turn:t-1',?,?)",
+        "INSERT INTO community_message (id,author_id,author_role,content,type,channel_id,seq,client_nonce,embeds,created_at) VALUES ('wt-m3','viewer','work_agent','Assistant done','default','wt-entry',3,'srv:work-turn:t-1',?,?)",
       )
       .run(
         JSON.stringify([{ kind: "work_turn", turnId: "t-1", runtime: "claude", status: "completed", blocks: [] }]),
@@ -51,7 +51,7 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
       )
     store.sqlite
       .prepare(
-        "INSERT INTO community_read_state (id,user_id,channel_id,last_read_at,last_read_message_id,last_read_seq) VALUES ('read-wt','viewer','wt-entry',?,'wt-m1',1)",
+        "INSERT OR REPLACE INTO account_channel_cursor (account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES ('viewer','wt-entry',1,0,1,'wt-m1',?,1,0)",
       )
       .run(stamp)
 
@@ -100,7 +100,7 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
       .run(stamp)
     store.sqlite
       .prepare(
-        "INSERT INTO community_read_state (id,user_id,channel_id,last_read_at,last_read_message_id,last_read_seq) VALUES ('read-owner','owner','wt-approval',?,'wt-u1',1)",
+        "INSERT OR REPLACE INTO account_channel_cursor (account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES ('owner','wt-approval',1,0,1,'wt-u1',?,1,0)",
       )
       .run(stamp)
     store.sqlite
@@ -155,7 +155,7 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
       .run(stamp)
     store.sqlite
       .prepare(
-        "INSERT INTO community_read_state (id,user_id,channel_id,last_read_at,last_read_message_id,last_read_seq) VALUES ('read-leg-owner','owner','wt-legacy',?,'wt-leg-u1',1)",
+        "INSERT OR REPLACE INTO account_channel_cursor (account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES ('owner','wt-legacy',1,0,1,'wt-leg-u1',?,1,0)",
       )
       .run(stamp)
     store.sqlite
@@ -189,29 +189,35 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
     expect([...approvalAudience.unreadPlainUserIds, ...approvalAudience.unreadPassiveUserIds]).toContain("owner")
   })
 
-  it("allows work_thread owner in resolveTargetForMember non-SQL mock fallback without an access membership row (P2-1)", async () => {
-    const getWorkThreadSpy = vi.spyOn(queries.communityWorkThread, "getWorkThreadByChannelId").mockResolvedValue({
-      channelId: "wt-mock-owner",
-      ownerUserId: "owner",
-    } as Awaited<ReturnType<typeof queries.communityWorkThread.getWorkThreadByChannelId>>)
-    const isMemberSpy = vi.spyOn(queries.communityChannel, "isChannelMember").mockResolvedValue(false)
-    try {
-      const mockDb = {} as unknown as Database
-      const ownerRes = await resolveTargetForMember(mockDb, "owner", "/.work/wt-mock-owner")
-      expect(ownerRes).toEqual({
-        kind: "channel",
-        channelId: "wt-mock-owner",
-        canonicalRef: "/.work/wt-mock-owner",
-      })
-      expect(isMemberSpy).not.toHaveBeenCalled()
+  it("allows work_thread owner in resolveTargetForMember without an access membership row (P2-1)", async () => {
+    const store = createMigratedDb()
+    openDbs.push(store)
+    const stamp = "2026-11-04T00:10:00.000Z"
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","isBot","ownerUserId","createdAt","updatedAt") VALUES (?,?,?,?,null,0,0,null,?,?)',
+      )
+      .run("owner", "owner@example.test", "Owner", "0001", stamp, stamp)
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","isBot","ownerUserId","createdAt","updatedAt") VALUES (?,?,?,?,null,0,0,null,?,?)',
+      )
+      .run("stranger", "stranger@example.test", "Stranger", "0002", stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('wt-owner-no-acc',NULL,'Work','work_thread','',0,0,0,?,'owner')",
+      )
+      .run(stamp)
 
-      const strangerRes = await resolveTargetForMember(mockDb, "stranger", "/.work/wt-mock-owner")
-      expect(strangerRes).toEqual({ error: 404, message: "work thread not found" })
-      expect(isMemberSpy).toHaveBeenCalledWith(mockDb, "wt-mock-owner", "stranger", "access")
-    } finally {
-      getWorkThreadSpy.mockRestore()
-      isMemberSpy.mockRestore()
-    }
+    const ownerRes = await resolveTargetForMember(store.db, "owner", "/.work/wt-owner-no-acc")
+    expect(ownerRes).toEqual({
+      kind: "channel",
+      channelId: "wt-owner-no-acc",
+      canonicalRef: "/.work/wt-owner-no-acc",
+    })
+
+    const strangerRes = await resolveTargetForMember(store.db, "stranger", "/.work/wt-owner-no-acc")
+    expect(strangerRes).toEqual({ error: 404, message: "work thread not found" })
   })
 
   it("includes access.isPrivate on server channel and child thread conversation entries", async () => {

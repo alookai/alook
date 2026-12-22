@@ -3,13 +3,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FORUM_ARCHIVE_TAG } from "../../src/constants/community";
 import type { Database } from "../../src/db";
 import {
+  accountChannelCursor,
   communityAttachment,
   communityChannelPin,
   communityMessageAttachment,
-  communityMessageSeq,
   communityMessageTag,
   communityReaction,
-  communityReadState,
   communityReadStateRevision,
   communityUserProfile,
 } from "../../src/db/community-schema";
@@ -34,7 +33,6 @@ import {
 } from "../../src/db/queries/community/batch-sidebar-reads";
 import {
   listServerChannelsForViewer,
-  resolveTopLevelChannelsForRefBatch,
 } from "../../src/db/queries/community/channel";
 import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
 import { listMessagesAround } from "../../src/db/queries/community/message";
@@ -292,22 +290,18 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       { id: "m-pinned", channelId: "th-pinned-no-notify", authorId: "bob", content: "Unread non-notify", seq: 1, createdAt: msgIso },
       { id: "m-read", channelId: "th-read", authorId: "bob", content: "Read msg", seq: 1, createdAt: msgIso },
     ]);
-    await db.insert(communityMessageSeq).values([
-      { channelId: "th-all", nextSeq: 1 },
-      { channelId: "th-mentions", nextSeq: 1 },
-      { channelId: "th-nothing", nextSeq: 1 },
-      { channelId: "th-pinned-no-notify", nextSeq: 1 },
-      { channelId: "th-read", nextSeq: 1 },
-    ]);
     await seedChannelMembers(db, [
       { id: "cm-all", channelId: "th-all", userId: "alice", relation: "notify" },
       { id: "cm-men", channelId: "th-mentions", userId: "alice", relation: "notify" },
       { id: "cm-not", channelId: "th-nothing", userId: "alice", relation: "notify" },
-      { id: "cm-read", channelId: "th-read", userId: "alice", relation: "notify" },
+      { id: "cm-read", channelId: "th-read", userId: "alice", relation: "notify", hasUnread: 0 },
     ]);
-    await db.insert(communityReadState).values([
-      { id: "rs-read", userId: "alice", channelId: "th-read", lastReadMessageId: "m-read", lastReadAt: msgIso, lastReadSeq: 1 },
-    ]);
+    await db.insert(accountChannelCursor).values([
+      { accountId: "alice", channelId: "th-read", participating: 1, floorSeq: 0, readSeq: 1, readMessageId: "m-read", readAt: msgIso, hasUnread: 0, updatedRev: 0 },
+    ]).onConflictDoUpdate({
+      target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+      set: { readSeq: 1, readMessageId: "m-read", readAt: msgIso, hasUnread: 0 },
+    });
     await setChannelLevel(db, { userId: "alice", channelId: "th-mentions", level: "mentions" });
     await setChannelLevel(db, { userId: "alice", channelId: "th-nothing", level: "nothing" });
 
@@ -378,7 +372,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       { id: "m-2", channelId: "th-1", authorId: "bob", content: "Peer unread", seq: 2, replyToId: "m-1", createdAt: t2 },
       { id: "m-3", channelId: "th-1", authorId: "bob", content: "Later peer", seq: 3, createdAt: t3 },
       { id: "wt-m1", channelId: "wt-1", authorId: "alice", content: "Prompt", seq: 1, createdAt: t1 },
-      { id: "wt-m2", channelId: "wt-1", authorId: "alice", content: "Assistant turn", seq: 2, clientNonce: "srv:work-turn:t1:1", createdAt: t2 },
+      { id: "wt-m2", channelId: "wt-1", authorId: "alice", authorRole: "work_agent", content: "Assistant turn", seq: 2, clientNonce: "srv:work-turn:t1:1", createdAt: t2 },
     ]);
     await db.insert(communityMessageTag).values([
       { id: "t-arch", messageId: "fm-1", channelId: "ch-forum", tag: FORUM_ARCHIVE_TAG },
@@ -387,8 +381,8 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     await db.insert(communityChannelPin).values([
       { userId: "alice", channelId: "th-1", pinnedAt: t2 },
     ]);
-    await db.insert(communityReadState).values([
-      { id: "rs-1", userId: "alice", channelId: "th-1", lastReadMessageId: "m-1", lastReadAt: t1, lastReadSeq: 1 },
+    await db.insert(accountChannelCursor).values([
+      { accountId: "alice", channelId: "th-1", participating: 1, floorSeq: 0, readSeq: 1, readMessageId: "m-1", readAt: t1, hasUnread: 0, updatedRev: 0 },
     ]);
     await db.insert(communityReadStateRevision).values([
       { userId: "alice", revision: 7 },
@@ -576,8 +570,8 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       { userId: "alice", channelId: "th-pinned", pinnedAt: t2 },
       { userId: "alice", channelId: "th-archived", pinnedAt: t3 },
     ]);
-    await db.insert(communityReadState).values([
-      { id: "rs-forum", userId: "alice", channelId: "ch-forum", lastReadMessageId: "fm-1", lastReadAt: t1, lastReadSeq: 1 },
+    await db.insert(accountChannelCursor).values([
+      { accountId: "alice", channelId: "ch-forum", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "fm-1", readAt: t1, hasUnread: 0, updatedRev: 0 },
     ]);
     await db.insert(communityReadStateRevision).values([
       { userId: "alice", revision: 11 },
@@ -758,18 +752,6 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     const unnamedGroup = memberWave1.groups.find((g) => g.id === "gdm-unnamed");
     expect(unnamedGroup?.memberPreviews.map((p) => p.name)).toEqual(["Member", "Carol"]);
 
-    // Exact parity with legacy resolveTopLevelChannelsForRefBatch for both member and bot viewers
-    const legacyMemberRefs = await resolveTopLevelChannelsForRefBatch(db, "srv-1", "member", [
-      "general",
-      "secret",
-      "vip",
-      "muted",
-      "humans",
-    ]);
-    expect(memberWave1.topLevelChannels.map((c) => c.channel.id).sort()).toEqual(
-      legacyMemberRefs.map((c) => c.channel.id).sort(),
-    );
-
     // Bot viewer excludes `botDefaultPermission = "none"` channel
     const botWave1 = await batchResolveRefContainersAndTopLevelChannels(db, {
       viewerId: "bot-u",
@@ -778,14 +760,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       ],
       groupIds: [],
     });
-    const legacyBotRefs = await resolveTopLevelChannelsForRefBatch(db, "srv-1", "bot-u", [
-      "general",
-      "humans",
-    ]);
     expect(botWave1.topLevelChannels.map((c) => c.channel.id)).toEqual(["ch-pub"]);
-    expect(botWave1.topLevelChannels.map((c) => c.channel.id)).toEqual(
-      legacyBotRefs.map((c) => c.channel.id),
-    );
 
     // Seed 100 root messages (including soft-deleted seq=1) + child threads to prove >90 D1 bind chunking + soft-deleted root parity
     const rootMessages = Array.from({ length: 100 }, (_, i) => ({

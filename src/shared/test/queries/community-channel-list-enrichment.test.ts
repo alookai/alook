@@ -31,9 +31,8 @@ function seedMsg(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(id, channelId, authorId, seq, content, opts?.type ?? "default", createdAt, opts?.deletedAt ?? null, opts?.clientNonce ?? null, opts?.embeds ?? null);
   handle.sqlite.prepare(
-    `INSERT INTO community_message_seq (channel_id, next_seq) VALUES (?, ?)
-     ON CONFLICT(channel_id) DO UPDATE SET next_seq = MAX(next_seq, excluded.next_seq)`,
-  ).run(channelId, seq);
+    `UPDATE community_channel SET last_seq = MAX(last_seq, ?), last_visible_seq = MAX(last_visible_seq, CASE WHEN ? IS NULL AND ? != 'system' THEN ? ELSE 0 END) WHERE id = ?`,
+  ).run(seq, opts?.deletedAt ?? null, opts?.type ?? "default", seq, channelId);
 }
 
 describe("community channel-list enrichment queries", () => {
@@ -117,9 +116,9 @@ describe("community channel-list enrichment queries", () => {
         ('mn_2r', 'r3', 'u_me', 'reply', 0, '2026-01-02T00:03:00.000Z', 'ch_replied', 3),
         ('mn_3', 'd1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'dm_1', 1),
         ('mn_4', 'w1', 'u_me', 'mention', 0, '2026-01-02T00:03:00.000Z', 'wt_1', 2);
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES
-        ('rs_1', 'u_me', 'ch_read_mention', '2026-01-02T00:03:00.000Z', 'm3', 3),
-        ('rs_2', 'u_me', 'ch_replied', '2026-01-02T00:02:00.000Z', 'r2', 2);
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES
+        ('u_me', 'ch_read_mention', 0, 0, 3, 'm3', '2026-01-02T00:03:00.000Z', 0, 0),
+        ('u_me', 'ch_replied', 0, 0, 2, 'r2', '2026-01-02T00:02:00.000Z', 0, 0);
     `);
 
     const map = await enrichChannelListMetadata(handle.db, "u_me", [
@@ -173,9 +172,9 @@ describe("community channel-list enrichment queries", () => {
     );
     for (let seq = 1; seq <= 205; seq += 1) ins.run(`hm_${seq}`, seq);
     handle.sqlite.exec(`
-      INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('ch_huge', 205);
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES ('rs_huge', 'u_me', 'ch_huge', '2026-01-02T00:00:00.000Z', 'hm_1', 1);
+      UPDATE community_channel SET last_seq = 205, last_visible_seq = 205 WHERE id = 'ch_huge';
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('u_me', 'ch_huge', 0, 0, 1, 'hm_1', '2026-01-02T00:00:00.000Z', 0, 0);
     `);
     const map = await enrichChannelListMetadata(handle.db, "u_me", [{ id: "ch_huge", ref: "/Alook#5620/huge", type: "text", serverId: "srv_1" }]);
     expect(map.get("ch_huge")?.unread).toBe(200);

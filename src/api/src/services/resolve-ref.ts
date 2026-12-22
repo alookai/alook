@@ -1,15 +1,24 @@
-import { communityChannelResourceFromStorage, DM_SERVER, formatCanonicalRef, formatHandle, FORUM_ARCHIVE_TAG, GROUP_DM_ID_RE, GROUP_SERVER, isGroupDm, parseNameAndTag, parseRef, WORK_SERVER, type CommunityChannelResource } from "@alook/shared"
+import {
+  communityChannelResourceFromStorage,
+  DM_SERVER,
+  formatCanonicalRef,
+  formatHandle,
+  FORUM_ARCHIVE_TAG,
+  GROUP_DM_ID_RE,
+  GROUP_SERVER,
+  parseNameAndTag,
+  parseRef,
+  WORK_SERVER,
+  type CommunityChannelResource,
+} from "@alook/shared"
+import { channelRowFromKernelHead, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { requireMessageBearingSurface } from "./channel-write-guard"
 import { createThreadForUser } from "./create-channels"
 import { guardDmOpen } from "./dm-guard"
 import type { ApiFanoutDeps } from "./fanout"
 import type { ApiMessageTarget } from "./message-create"
-import {
-  requireMessageSurfaceAccess,
-  requireMessageSurfaceCommunicationAccess,
-  type ApiMessageSurfaceAccess,
-} from "./permissions"
+import { requireMessageSurfaceAccess, type ApiMessageSurfaceAccess } from "./permissions"
 
 export type ApiTargetResolution =
   | { kind: "channel"; channelId: string; canonicalRef?: string }
@@ -23,19 +32,6 @@ export interface ApiResolveTargetOpts {
   fanoutDeps?: ApiFanoutDeps
 }
 
-async function hasWorkThreadActorAccess(
-  db: Database,
-  userId: string,
-  ownerUserId: string | null,
-  route: string,
-): Promise<boolean> {
-  if (!ownerUserId || userId === ownerUserId) return true
-  return withD1Retry(
-    () => queries.communityWorkThread.isActiveOwnerBot(db, userId, ownerUserId),
-    { route },
-  )
-}
-
 export function resolveTargetErrorResponse(
   resolved: Extract<ApiTargetResolution, { error: 400 | 403 | 404 }>,
 ): Response {
@@ -45,47 +41,34 @@ export function resolveTargetErrorResponse(
   )
 }
 
-async function createOrFailMissingThread(
-  rootMessageId: string,
-  userId: string,
-  opts?: { createThreadIfMissing?: boolean; fanoutDeps?: ApiFanoutDeps },
-  canonicalRef?: string | null,
-): Promise<ApiTargetResolution> {
-  if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
-    return { error: 404, message: "thread not found" }
+function parseAndValidateChannelRef(
+  ref: string,
+):
+  | { ok: true; parsed: ReturnType<typeof parseRef> }
+  | { ok: false; status: 400 | 404; error: string } {
+  let parsed: ReturnType<typeof parseRef>
+  try {
+    parsed = parseRef(ref)
+  } catch {
+    return { ok: false, status: 400, error: "malformed channel ref" }
   }
-  const threadResult = await createThreadForUser(opts.fanoutDeps, {
-    messageId: rootMessageId,
-    actorUserId: userId,
-  })
-  if (!threadResult.ok) {
-    const status = threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
-    return { error: status, message: threadResult.error }
+  if (parsed.seq !== undefined) {
+    return {
+      ok: false,
+      status: 400,
+      error: "channel ref must not pin a specific message (#N) — use a separate seq field",
+    }
   }
-  return { kind: "channel", channelId: threadResult.value.id, ...(canonicalRef ? { canonicalRef } : {}) }
-}
-
-async function resolveThreadByRootSeqFallback(
-  db: Database,
-  parentChannelId: string,
-  threadRootSeq: number,
-  userId: string,
-  routePrefix: string,
-  opts?: { createThreadIfMissing?: boolean; fanoutDeps?: ApiFanoutDeps },
-): Promise<ApiTargetResolution> {
-  const rootMessage = await withD1Retry(
-    () => queries.communityMessage.getMessageByChannelAndSeq(db, { channelId: parentChannelId }, threadRootSeq),
-    { route: `community/resolve-ref:${routePrefix}root-message` },
-  )
-  if (!rootMessage || threadRootSeq === 0) {
-    return { error: 404, message: `no message with seq #${threadRootSeq} in this channel` }
+  if (parsed.server === DM_SERVER && parsed.threadRootSeq !== undefined) {
+    return { ok: false, status: 404, error: "DM threads are not supported" }
   }
-  const existingThread = await withD1Retry(
-    () => queries.communityChannel.getThreadChannelByParentMessage(db, parentChannelId, rootMessage.id),
-    { route: `community/resolve-ref:${routePrefix}thread` },
-  )
-  if (existingThread) return { kind: "channel", channelId: existingThread.id }
-  return createOrFailMissingThread(rootMessage.id, userId, opts)
+  if (parsed.server === WORK_SERVER && parsed.threadRootSeq !== undefined) {
+    return { ok: false, status: 404, error: "work thread sub-threads are not supported" }
+  }
+  if (parsed.server === GROUP_SERVER && !GROUP_DM_ID_RE.test(parsed.channel)) {
+    return { ok: false, status: 400, error: "invalid group ref, expected /.group/<8-char-id>" }
+  }
+  return { ok: true, parsed }
 }
 
 export async function resolveTargetForMember(
@@ -94,183 +77,69 @@ export async function resolveTargetForMember(
   ref: string,
   opts?: ApiResolveTargetOpts,
 ): Promise<ApiTargetResolution> {
-  let parsed: ReturnType<typeof parseRef>
-  try {
-    parsed = parseRef(ref)
-  } catch {
-    return { error: 400, message: "malformed channel ref" }
-  }
-
-  if (parsed.seq !== undefined) {
-    return {
-      error: 400,
-      message: "channel ref must not pin a specific message (#N) — use a separate seq field",
-    }
-  }
+  const checked = parseAndValidateChannelRef(ref)
+  if (!checked.ok) return { error: checked.status, message: checked.error }
+  const { parsed } = checked
 
   if (parsed.server === DM_SERVER) {
-    if (parsed.threadRootSeq !== undefined) {
-      return { error: 404, message: "DM threads are not supported" }
-    }
     const handle = parseNameAndTag(parsed.channel)
-    if (!handle) {
-      return { error: 400, message: "invalid DM handle, expected name#0042" }
-    }
-    const peer = await queries.user.getUserByNameAndDiscriminator(
-      db,
-      handle.name,
-      handle.discriminator,
-    )
+    if (!handle) return { error: 400, message: "invalid DM handle, expected name#0042" }
+    const peer = await queries.user.getUserByNameAndDiscriminator(db, handle.name, handle.discriminator)
     if (!peer) return { error: 404, message: "user not found" }
-    const peerId = peer.id
-    const dmCanonicalRef =
-      formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) }) ?? undefined
-
-    const existing = await queries.communityDm.getDMBetween(db, userId, peerId)
-    if (existing) return { kind: "dm", channelId: existing.id, otherUserId: peerId, ...(dmCanonicalRef ? { canonicalRef: dmCanonicalRef } : {}) }
+    const canonicalRef =
+      formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) })
+      ?? undefined
+    const existing = await queries.communityDm.getDMBetween(db, userId, peer.id)
+    if (existing) {
+      return { kind: "dm", channelId: existing.id, otherUserId: peer.id, ...(canonicalRef ? { canonicalRef } : {}) }
+    }
     if (!opts?.createDmIfMissing) return { error: 404, message: "dm not found" }
-
-    const guard = await guardDmOpen(db, userId, peerId, { callerKind: opts.callerKind })
+    const guard = await guardDmOpen(db, userId, peer.id, { callerKind: opts.callerKind })
     if (!guard.ok) return { error: guard.status, message: guard.error }
-    const dm = await queries.communityDm.createOrGetDM(db, { userId1: userId, userId2: peerId })
-    return { kind: "dm", channelId: dm.id, otherUserId: peerId, ...(dmCanonicalRef ? { canonicalRef: dmCanonicalRef } : {}) }
+    const dm = await queries.communityDm.createOrGetDM(db, { userId1: userId, userId2: peer.id })
+    return { kind: "dm", channelId: dm.id, otherUserId: peer.id, ...(canonicalRef ? { canonicalRef } : {}) }
   }
 
-  if (parsed.server === GROUP_SERVER) {
-    if (!GROUP_DM_ID_RE.test(parsed.channel)) {
-      return { error: 400, message: "invalid group ref, expected /.group/<8-char-id>" }
+  const res = await withD1Retry(
+    () => resolveAndAuthorize(db, { kind: "ref", ref, accountId: userId }),
+    { route: "community/resolve-ref:kernel-target" },
+  )
+  if (res.ok) {
+    return {
+      kind: "channel",
+      channelId: res.resolved.channel.id,
+      ...(res.resolved.canonicalRef ? { canonicalRef: res.resolved.canonicalRef } : {}),
     }
-    const canSingleSql =
-      typeof (db as unknown as { select?: unknown })?.select === "function"
-      && typeof queries.communityRefResolve?.resolveGroupRefTargetForMember === "function"
-    if (canSingleSql) {
-      const resolved = await withD1Retry(
-        () =>
-          queries.communityRefResolve.resolveGroupRefTargetForMember(db, userId, {
-            groupId: parsed.channel,
-            threadRootSeq: parsed.threadRootSeq,
-          }),
-        { route: "community/resolve-ref:group-single" },
-      )
-      if (resolved.kind === "group_not_found") return { error: 404, message: "group not found" }
-      if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
-      if (resolved.kind === "root_message_not_found") {
-        return {
-          error: 404,
-          message: `no message with seq #${parsed.threadRootSeq} in this channel`,
-        }
-      }
-      return createOrFailMissingThread(resolved.rootMessageId, userId, opts, resolved.canonicalRef)
+  }
+  if (res.code === "thread_not_found" && res.rootMessageId) {
+    if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
+      return { error: 404, message: "thread not found" }
     }
-
-    const group = await withD1Retry(() => queries.communityChannel.getChannel(db, parsed.channel), {
-      route: "community/resolve-ref:group-dm",
+    const created = await createThreadForUser(opts.fanoutDeps, {
+      messageId: res.rootMessageId,
+      actorUserId: userId,
     })
-    if (!group || !isGroupDm(group.type)) return { error: 404, message: "group not found" }
-    const isMember = await withD1Retry(
-      () => queries.communityChannel.isChannelMember(db, group.id, userId, "access"),
-      { route: "community/resolve-ref:group-member" },
-    )
-    if (!isMember) return { error: 404, message: "group not found" }
-
-    if (parsed.threadRootSeq === undefined) {
-      return { kind: "channel", channelId: group.id }
-    }
-    return resolveThreadByRootSeqFallback(db, group.id, parsed.threadRootSeq, userId, "group-", opts)
-  }
-
-  if (parsed.server === WORK_SERVER) {
-    if (parsed.threadRootSeq !== undefined) {
-      return { error: 404, message: "work thread sub-threads are not supported" }
-    }
-    const canSingleSql =
-      typeof (db as unknown as { select?: unknown })?.select === "function"
-      && typeof queries.communityRefResolve?.resolveGroupRefTargetForMember === "function"
-    let channelId: string
-    let ownerUserId: string | null
-    if (canSingleSql) {
-      const resolved = await withD1Retry(
-        () => queries.communityRefResolve.resolveGroupRefTargetForMember(db, userId, { groupId: parsed.channel, channelType: "work_thread" }),
-        { route: "community/resolve-ref:work-single" },
-      )
-      if (resolved.kind !== "channel") return { error: 404, message: "work thread not found" }
-      channelId = resolved.channelId
-      ownerUserId = resolved.creatorId ?? null
-    } else {
-      const workThread = await withD1Retry(() => queries.communityWorkThread.getWorkThreadByChannelId(db, parsed.channel), { route: "community/resolve-ref:work-thread" })
-      if (
-        !workThread
-        || (
-          workThread.ownerUserId !== userId
-          && !(await withD1Retry(() => queries.communityChannel.isChannelMember(db, workThread.channelId, userId, "access"), { route: "community/resolve-ref:work-member" }))
-        )
-      ) {
-        return { error: 404, message: "work thread not found" }
-      }
-      channelId = workThread.channelId
-      ownerUserId = workThread.ownerUserId
-    }
-    if (!(await hasWorkThreadActorAccess(db, userId, ownerUserId, "community/resolve-ref:work-bot-owner"))) {
-      return { error: 404, message: "work thread not found" }
-    }
-    const canonicalRef = formatCanonicalRef({ type: "work_thread", workThreadId: channelId }) ?? undefined
-    return { kind: "channel", channelId, ...(canonicalRef ? { canonicalRef } : {}) }
-  }
-
-  const canSingleSql =
-    typeof (db as unknown as { select?: unknown })?.select === "function"
-    && typeof queries.communityRefResolve?.resolveServerRefTargetForMember === "function"
-  if (canSingleSql) {
-    const resolved = await withD1Retry(
-      () =>
-        queries.communityRefResolve.resolveServerRefTargetForMember(db, userId, {
-          serverRef: parsed.server,
-          channelName: parsed.channel,
-          threadRootSeq: parsed.threadRootSeq,
-        }),
-      { route: "community/resolve-ref:server-single" },
-    )
-    if (resolved.kind === "server_not_found") return { error: 404, message: "server not found" }
-    if (resolved.kind === "channel_not_found") {
-      return { error: 404, message: `channel not found: ${parsed.channel}` }
-    }
-    if (resolved.kind === "invalid_thread_parent") {
-      return { error: 400, message: "can't start a thread inside a thread or forum post" }
-    }
-    if (resolved.kind === "root_message_not_found") {
+    if (!created.ok) {
       return {
-        error: 404,
-        message: `no message with seq #${parsed.threadRootSeq} in this channel`,
+        error: created.status === 400 || created.status === 403 ? created.status : 404,
+        message: created.error,
       }
     }
-    if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
-    return createOrFailMissingThread(resolved.rootMessageId, userId, opts, resolved.canonicalRef)
+    return {
+      kind: "channel",
+      channelId: created.value.id,
+      ...(res.canonicalRef ? { canonicalRef: res.canonicalRef } : {}),
+    }
   }
-
-  const servers = await withD1Retry(
-    () => queries.communityServer.resolveServerByNameForMember(db, userId, parsed.server),
-    { route: "community/resolve-ref:server" },
-  )
-  if (servers.length === 0) return { error: 404, message: "server not found" }
-  const serverId = servers[0]!.id
-
-  const matches = await withD1Retry(
-    () =>
-      queries.communityChannel.resolveChannelByNameForMember(db, serverId, userId, parsed.channel),
-    { route: "community/resolve-ref:channel" },
-  )
-  if (matches.length === 0) return { error: 404, message: `channel not found: ${parsed.channel}` }
-  const channel = matches[0]!
-
-  if (parsed.threadRootSeq === undefined) {
-    return { kind: "channel", channelId: channel.id }
+  if (res.error === "root message not found") {
+    return { error: 404, message: `no message with seq #${parsed.threadRootSeq} in this channel` }
   }
-
-  if (channel.parentChannelId) {
-    return { error: 400, message: "can't start a thread inside a thread or forum post" }
+  if (parsed.server === GROUP_SERVER) return { error: 404, message: "group not found" }
+  if (parsed.server === WORK_SERVER) return { error: 404, message: "work thread not found" }
+  return {
+    error: 404,
+    message: res.error === "server not found" ? "server not found" : `channel not found: ${parsed.channel}`,
   }
-
-  return resolveThreadByRootSeqFallback(db, channel.id, parsed.threadRootSeq, userId, "", opts)
 }
 
 interface ApiResolvedMessageChannel {
@@ -298,68 +167,31 @@ export async function resolveMessageRefForBot(
   if (!Number.isSafeInteger(seq) || seq <= 0) {
     return { ok: false, status: 400, error: "valid seq required" }
   }
-
-  const resolved = await resolveTargetForMember(db, userId, ref, {
-    createDmIfMissing: false,
-    createThreadIfMissing: false,
-    callerKind: "bot",
-  })
-  if ("error" in resolved) {
-    return { ok: false, status: resolved.error, error: resolved.message }
-  }
-
-  const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
-  if (opts.requireSurfaceAccess && isRealDb) {
-    const [access, message] = await Promise.all([
-      requireMessageSurfaceAccess(db, resolved.channelId, userId),
-      queries.communityMessage.getMessageIdentityByChannelAndSeq(
-        db,
-        { channelId: resolved.channelId },
-        seq,
-      ),
-    ])
-    if (!access.ok) return { ok: false, status: access.status, error: access.error }
-    if (!message) return { ok: false, status: 404, error: "message not found" }
-    return {
-      ok: true,
-      messageId: message.id,
-      channelId: message.channelId,
-      channel: {
-        id: access.value.channel.id,
-        type: access.value.channel.type,
-        serverId: access.value.channel.serverId,
-        parentChannelId: access.value.channel.parentChannelId,
-        parentMessageId: access.value.channel.parentMessageId,
-      },
-    }
-  }
-
-  let channel: ApiResolvedMessageChannel | undefined
-  if (opts.requireSurfaceAccess) {
-    const access = await requireMessageSurfaceAccess(db, resolved.channelId, userId)
-    if (!access.ok) return { ok: false, status: access.status, error: access.error }
-    if (access.value.channel) {
-      channel = {
-        id: access.value.channel.id,
-        type: access.value.channel.type,
-        serverId: access.value.channel.serverId,
-        parentChannelId: access.value.channel.parentChannelId,
-        parentMessageId: access.value.channel.parentMessageId,
-      }
-    }
-  }
-
+  const resolved = await resolveMessageTarget(db, userId, { ref }, "bot", "read")
+  if (!resolved.ok) return { ok: false, status: resolved.status, error: resolved.error }
+  const channelId = resolved.value.target.channelId
   const message = await queries.communityMessage.getMessageIdentityByChannelAndSeq(
     db,
-    { channelId: resolved.channelId },
+    { channelId },
     seq,
   )
   if (!message) return { ok: false, status: 404, error: "message not found" }
+  const ch = opts.requireSurfaceAccess ? resolved.value.access.channel : undefined
   return {
     ok: true,
     messageId: message.id,
     channelId: message.channelId,
-    ...(channel ? { channel } : {}),
+    ...(ch
+      ? {
+          channel: {
+            id: ch.id,
+            type: ch.type,
+            serverId: ch.serverId,
+            parentChannelId: ch.parentChannelId,
+            parentMessageId: ch.parentMessageId,
+          },
+        }
+      : {}),
   }
 }
 
@@ -387,40 +219,17 @@ export async function readArchivedForumPost(
   ) {
     return undefined
   }
-  let opener: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number] | undefined
-  let tags: string[]
-  if (
-    typeof (db as unknown as { select?: unknown })?.select === "function"
-    && typeof queries.communityBatchEntryReads?.batchReadArchivedForumPostOpenerAndTags === "function"
-  ) {
-    const batched = await withD1Retry(
-      () =>
-        queries.communityBatchEntryReads.batchReadArchivedForumPostOpenerAndTags(
-          db,
-          parentChannelId,
-          parentMessageId,
-        ),
-      { route: "community/archived-forum-opener" },
-    )
-    opener = batched.opener ?? undefined
-    tags = batched.tags
-  } else {
-    const [fetchedOpener] = await withD1Retry(
-      () =>
-        queries.communityMessage.getMessagesByIdsInScope(db, [parentMessageId], {
-          channelId: parentChannelId,
-        }),
-      { route: "community/archived-forum-opener" },
-    )
-    opener = fetchedOpener
-    if (!opener || opener.deletedAt) return undefined
-    const openerId = opener.id
-    tags = await withD1Retry(() => queries.communityMessageTag.listTagsForMessage(db, openerId), {
-      route: "community/archived-forum-tags",
-    })
-  }
-  if (!opener || opener.deletedAt) return undefined
-  if (!tags.includes(FORUM_ARCHIVE_TAG)) return undefined
+  const batched = await withD1Retry(
+    () =>
+      queries.communityBatchEntryReads.batchReadArchivedForumPostOpenerAndTags(
+        db,
+        parentChannelId,
+        parentMessageId,
+      ),
+    { route: "community/archived-forum-opener" },
+  )
+  const { opener, tags } = batched
+  if (!opener || opener.deletedAt || !tags.includes(FORUM_ARCHIVE_TAG)) return undefined
   return { parent: communityChannelResourceFromStorage(parent), opener, tags }
 }
 
@@ -437,8 +246,12 @@ export type ApiMessageTargetDescriptor =
 export interface ApiDoorTarget {
   target: ApiMessageTarget
   isDm: boolean
+  dmPeerIsBot?: boolean
   access: ApiMessageSurfaceAccess
   canonicalRef?: string
+  prefetchedSeq?: number
+  prefetchedReadSeq?: number
+  prefetchedThreadParticipant?: boolean
   archivedForumPost?: NonNullable<Awaited<ReturnType<typeof readArchivedForumPost>>>
 }
 
@@ -454,111 +267,162 @@ export async function resolveMessageTarget(
   intent: "read" | "communicate" = "read",
   opts?: { computeCanSend?: boolean },
 ): Promise<ApiDoorResult<ApiDoorTarget>> {
-  let channelId: string
-  let canonicalRef: string | undefined
+  let parsedRef: ReturnType<typeof parseRef> | undefined
   if (descriptor.ref !== undefined) {
-    const resolved = await resolveTargetForMember(db, userId, descriptor.ref, {
-      createDmIfMissing: descriptor.createDmIfMissing,
-      createThreadIfMissing: descriptor.createThreadIfMissing,
-      callerKind,
-      fanoutDeps: descriptor.fanoutDeps,
-    })
-    if ("error" in resolved) {
-      return { ok: false, status: resolved.error, error: resolved.message, hint: resolved.hint }
-    }
-    channelId = resolved.channelId
-    canonicalRef = resolved.canonicalRef
-  } else {
-    channelId = descriptor.id
+    const checked = parseAndValidateChannelRef(descriptor.ref)
+    if (!checked.ok) return checked
+    parsedRef = checked.parsed
   }
 
-  const access =
-    intent === "communicate"
-      ? await requireMessageSurfaceCommunicationAccess(db, channelId, userId)
-      : await requireMessageSurfaceAccess(db, channelId, userId, opts)
-  if (!access.ok) return access
+  const includeCommunicationChecks = intent === "communicate" || opts?.computeCanSend === true
+  let kernelRes = await withD1Retry(
+    () =>
+      resolveAndAuthorize(
+        db,
+        descriptor.ref !== undefined
+          ? { kind: "ref", ref: descriptor.ref, accountId: userId, includeCommunicationChecks }
+          : {
+              kind: "channel_id",
+              channelId: descriptor.id,
+              accountId: userId,
+              includeCommunicationChecks,
+            },
+      ),
+    { route: "community/resolve-ref:kernel" },
+  )
 
-  if (access.value.surface === "dm") {
-    return {
-      ok: true,
-      value: {
-        target: { kind: "dm", channelId, otherUserId: access.value.dm.otherUserId },
-        isDm: true,
-        access: access.value,
-        ...(canonicalRef ? { canonicalRef } : {}),
-      },
-    }
-  }
-
-  if (access.value.surface === "group_dm") {
-    return {
-      ok: true,
-      value: {
-        target: { kind: "group_dm", channelId },
-        isDm: false,
-        access: access.value,
-        ...(canonicalRef ? { canonicalRef } : {}),
-      },
-    }
-  }
-
-  if (access.value.surface === "work_thread") {
-    if (callerKind === "bot") {
-      const workThread = await withD1Retry(
-        () => queries.communityWorkThread.getWorkThreadByChannelId(db, channelId),
-        { route: "community/resolve-ref:work-target-meta" },
+  if (!kernelRes.ok && descriptor.ref !== undefined && parsedRef !== undefined) {
+    const canCreateThread =
+      kernelRes.code === "thread_not_found"
+      && Boolean(descriptor.createThreadIfMissing && descriptor.fanoutDeps)
+    const canCreateDm =
+      kernelRes.code === "not_found"
+      && parsedRef.server === DM_SERVER
+      && Boolean(descriptor.createDmIfMissing)
+    if (canCreateThread || canCreateDm) {
+      const created = await resolveTargetForMember(db, userId, descriptor.ref, {
+        createDmIfMissing: descriptor.createDmIfMissing,
+        createThreadIfMissing: descriptor.createThreadIfMissing,
+        callerKind,
+        fanoutDeps: descriptor.fanoutDeps,
+      })
+      if ("error" in created) {
+        return { ok: false, status: created.error, error: created.message, hint: created.hint }
+      }
+      kernelRes = await withD1Retry(
+        () =>
+          resolveAndAuthorize(db, {
+            kind: "channel_id",
+            channelId: created.channelId,
+            accountId: userId,
+            includeCommunicationChecks,
+          }),
+        { route: "community/resolve-ref:kernel-after-create" },
       )
-      if (
-        !workThread
-        || !(await hasWorkThreadActorAccess(db, userId, workThread.ownerUserId, "community/resolve-ref:work-target-bot-owner"))
-      ) {
-        return { ok: false, status: 404, error: "work thread not found" }
+      if (kernelRes.ok && created.canonicalRef && !kernelRes.resolved.canonicalRef) {
+        kernelRes.resolved.canonicalRef = created.canonicalRef as never
       }
     }
+  }
+
+  if (!kernelRes.ok) {
+    if (
+      descriptor.ref !== undefined
+      && parsedRef
+      && kernelRes.code === "forbidden"
+      && parsedRef.server !== DM_SERVER
+    ) {
+      return { ok: false, status: 404, error: "channel not found" }
+    }
+    return { ok: false, status: kernelRes.status, error: kernelRes.error }
+  }
+
+  const { resolved } = kernelRes
+  const ch = resolved.channel
+  const channelRow = channelRowFromKernelHead(ch)
+  const canSendField = opts?.computeCanSend ? { canSend: resolved.canWrite } : {}
+  const extraMeta = {
+    prefetchedSeq: ch.lastSeq,
+    ...(resolved.viewerReadSeq !== undefined ? { prefetchedReadSeq: resolved.viewerReadSeq } : {}),
+    ...(resolved.viewerIsThreadParticipant !== undefined
+      ? { prefetchedThreadParticipant: resolved.viewerIsThreadParticipant }
+      : {}),
+    ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}),
+  }
+
+  if (ch.type === "dm") {
+    if (intent === "communicate" && !resolved.canWrite) {
+      return { ok: false, status: 403, error: "must be friends to send messages" }
+    }
+    const otherUserId = resolved.dmOtherUserId!
     return {
       ok: true,
       value: {
-        target: { kind: "work_thread", channelId },
-        isDm: false,
-        access: access.value,
-        ...(canonicalRef ? { canonicalRef } : {}),
+        target: { kind: "dm", channelId: ch.id, otherUserId },
+        isDm: true,
+        ...(resolved.dmPeerIsBot !== undefined ? { dmPeerIsBot: resolved.dmPeerIsBot } : {}),
+        access: {
+          surface: "dm",
+          dm: {
+            id: ch.id,
+            lastMessageAt: ch.lastMessageAt,
+            createdAt: ch.createdAt,
+            otherUserId,
+          },
+          channel: channelRow,
+          ...canSendField,
+        },
+        ...extraMeta,
       },
     }
   }
-
-  const channel = access.value.channel
-  const bearing = requireMessageBearingSurface(channel.type)
+  if (ch.type === "group_dm" || ch.type === "work_thread") {
+    return {
+      ok: true,
+      value: {
+        target: { kind: ch.type, channelId: ch.id },
+        isDm: false,
+        access: { surface: ch.type, channel: channelRow, ...canSendField },
+        ...extraMeta,
+      },
+    }
+  }
+  if (intent === "communicate" && !resolved.canWrite) {
+    return { ok: false, status: 403, error: "This channel is read-only" }
+  }
+  const bearing = requireMessageBearingSurface(ch.type)
   if (!bearing.ok) return { ok: false, status: bearing.status, error: bearing.error }
-
+  const parentChannelRow = resolved.parentChannel
+    ? channelRowFromKernelHead(resolved.parentChannel)
+    : undefined
   let archivedForumPost: Awaited<ReturnType<typeof readArchivedForumPost>>
-  if (channel.archived) {
-    archivedForumPost = await readArchivedForumPost(
-      db,
-      userId,
-      channel,
-      access.value.parentChannel,
-    )
+  if (ch.archived) {
+    archivedForumPost = await readArchivedForumPost(db, userId, channelRow, parentChannelRow)
     if (!archivedForumPost) return { ok: false, status: 403, error: "channel is archived" }
   }
-
-  const target: ApiMessageTarget = channel.parentChannelId
+  const target: ApiMessageTarget = ch.parentChannelId
     ? {
         kind: "thread",
-        channelId,
-        parentChannelId: channel.parentChannelId,
-        serverId: channel.serverId,
+        channelId: ch.id,
+        parentChannelId: ch.parentChannelId,
+        serverId: ch.serverId,
       }
-    : channel.type === "forum"
-      ? { kind: "forum", channelId, serverId: channel.serverId }
-      : { kind: "channel", channelId, serverId: channel.serverId }
-
+    : ch.type === "forum"
+      ? { kind: "forum", channelId: ch.id, serverId: ch.serverId! }
+      : { kind: "channel", channelId: ch.id, serverId: ch.serverId! }
   return {
     ok: true,
     value: {
       target,
       isDm: false,
-      access: access.value,
-      ...(canonicalRef ? { canonicalRef } : {}),
+      access: {
+        surface: "channel",
+        channel: channelRow,
+        isPrivate: resolved.caps.isPrivate,
+        ...(parentChannelRow ? { parentChannel: parentChannelRow } : {}),
+        ...canSendField,
+      },
+      ...extraMeta,
       ...(archivedForumPost ? { archivedForumPost } : {}),
     },
   }

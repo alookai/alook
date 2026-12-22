@@ -64,13 +64,9 @@ async function seedChannel() {
     `sm_b_${id.server}`, id.server, id.bot, t1,
   );
   await run(
-    `INSERT INTO community_channel (id, server_id, name, type, message_count, last_message_at, created_at)
-     VALUES (?, ?, 'general', 'text', 3, ?, ?)`,
+    `INSERT INTO community_channel (id, server_id, name, type, message_count, last_seq, last_visible_seq, last_message_at, created_at)
+     VALUES (?, ?, 'general', 'text', 3, 3, 3, ?, ?)`,
     id.channel, id.server, t3, t1,
-  );
-  await run(
-    "INSERT INTO community_message_seq (channel_id, next_seq) VALUES (?, 3)",
-    id.channel,
   );
   await run(
     `INSERT INTO community_message (id, author_id, content, type, mention_type, embeds, created_at, channel_id, seq)
@@ -200,10 +196,10 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
       `cm_b_${id.channel}`, id.channel, id.bot, t2,
     );
     await run(
-      `INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-       VALUES (?, ?, ?, ?, ?, 2), (?, ?, ?, ?, ?, 1)`,
-      `rs_r_${id.channel}`, id.reader, id.channel, t2, id.msg2,
-      `rs_b_${id.channel}`, id.bot, id.channel, t2, id.msg1,
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, read_at, read_message_id, read_seq, has_unread)
+       VALUES (?, ?, 1, ?, ?, 2, 1), (?, ?, 1, ?, ?, 1, 1)`,
+      id.reader, id.channel, t2, id.msg2,
+      id.bot, id.channel, t2, id.msg1,
     );
     // Attach a side thread to msg3 so we verify atomic cascade deletion.
     await run(
@@ -214,6 +210,11 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
     await run(
       "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES (?, ?, 'inside thread', ?, ?, 1)",
       id.threadMsg, id.reader, t3, id.thread,
+    );
+    await run(
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, has_unread)
+       VALUES (?, ?, 1, 1)`,
+      id.reader, id.thread,
     );
     await run(
       `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
@@ -255,19 +256,19 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
       `${id.thread}/uniq.png`,
     ]);
 
-    // Reader was at seq 2 -> only seq 3 was unread -> trigger clears has_unread to 0.
-    const readerMember = await first<{ has_unread: number }>(
-      "SELECT has_unread FROM community_channel_member WHERE channel_id = ? AND user_id = ? AND relation = 'notify'",
+    // Reader was at seq 2 -> only seq 3 was unread -> kernel clears has_unread to 0.
+    const readerCursor = await first<{ has_unread: number }>(
+      "SELECT has_unread FROM account_channel_cursor WHERE channel_id = ? AND account_id = ?",
       id.channel, id.reader,
     );
-    expect(readerMember?.has_unread).toBe(0);
+    expect(readerCursor?.has_unread).toBe(0);
 
     // Bot was at seq 1 -> seq 2 is still unread -> has_unread stays 1.
-    const botMember = await first<{ has_unread: number }>(
-      "SELECT has_unread FROM community_channel_member WHERE channel_id = ? AND user_id = ? AND relation = 'notify'",
+    const botCursor = await first<{ has_unread: number }>(
+      "SELECT has_unread FROM account_channel_cursor WHERE channel_id = ? AND account_id = ?",
       id.channel, id.bot,
     );
-    expect(botMember?.has_unread).toBe(1);
+    expect(botCursor?.has_unread).toBe(1);
 
     // Attached side thread, its replies, and its notify rows are cascade-deleted.
     expect(await first("SELECT id FROM community_channel WHERE id = ?", id.thread)).toBeNull();
@@ -288,9 +289,9 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
     );
     // Bot has read through seq 2; only seq 3 (author's message) is above cursor.
     await run(
-      `INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-       VALUES (?, ?, ?, ?, ?, 2)`,
-      `rs_bot_${id.channel}`, id.bot, id.channel, t2, id.msg2,
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, read_at, read_message_id, read_seq, has_unread)
+       VALUES (?, ?, 1, ?, ?, 2, 1)`,
+      id.bot, id.channel, t2, id.msg2,
     );
 
     const db = createDb(runtimeEnv.DB);

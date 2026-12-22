@@ -9,7 +9,6 @@ import {
 import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket, type MockWebSocket } from "../__mocks__/cf"
-import type { CommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import {
   CFResponse,
@@ -40,7 +39,7 @@ import {
   sendWsJson,
 } from "./test-harness"
 import { handleUpgrade } from "../routes/upgrade"
-import { COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES, MAX_OWNED_BOT_RUNTIME_ENTRIES } from "./internal"
+import { MAX_OWNED_BOT_RUNTIME_ENTRIES } from "./internal"
 import { BOT_RUNTIME_RESYNC_COOLDOWN_MS, OWNED_BOT_RUNTIME_KEY } from "./owned-bot-runtime"
 
 type Durable = InstanceType<typeof WebSocketDurableObject>
@@ -322,10 +321,10 @@ describe("WebSocketDurableObject", () => {
       mockListReadableChannelsForUser.mockResolvedValueOnce([])
       expect((await (await durable.fetch(request.clone())).json()).status).toBe("cancelled")
       expect((await durable.fetch(request.clone())).status).toBe(200)
-      expect(ws.send).toHaveBeenCalledTimes(2)
+      expect(ws.send).toHaveBeenCalledTimes(3)
     })
 
-    it("reads current sockets and progress only after concurrent authorization awaits", async () => {
+    it("reads current sockets only after concurrent authorization awaits", async () => {
       const { durable, getWebSockets, ws: old } = setupAuthUserDO()
       const releases: Array<(rows: Array<{ id: string }>) => void> = []
       mockListReadableChannelsForUser.mockImplementation(() => new Promise((resolve) => releases.push(resolve)))
@@ -344,7 +343,7 @@ describe("WebSocketDurableObject", () => {
       await first
 
       expect(old.send).not.toHaveBeenCalled()
-      expect(current.send).toHaveBeenCalledTimes(1)
+      expect(current.send).toHaveBeenCalledTimes(2)
     })
 
     it("rejects an invalid internal target before decoding the bundle", async () => {
@@ -368,16 +367,13 @@ describe("WebSocketDurableObject", () => {
       const response = await durable.fetch(await requestFor())
 
       expect(response.status).toBe(200)
-      const receipt = await response.json() as CommunityDeliveryReceipt
-      expect(receipt).toMatchObject({ status: "complete", eventCount: 3, matched: 2, attempted: 2, enqueued: 2 })
+      const receipt = await response.json() as Record<string, unknown>
+      expect(receipt).toMatchObject({ status: "complete", eventCount: 3, matched: 2, enqueued: 2, failed: 0 })
       for (const tab of [first!, second!]) {
         expect(tab.send).toHaveBeenCalledTimes(1)
         expect(readSentFrames(tab)[0]).toMatchObject({
           type: `community:events.batch.v${BUSINESS_SCHEMA_VERSION}`,
           events: expect.any(Array),
-        })
-        expect(tab.deserializeAttachment()).toMatchObject({
-          communityDeliveryProgress: [[expect.any(String), expect.any(String), 1, 1]],
         })
       }
     })
@@ -401,7 +397,6 @@ describe("WebSocketDurableObject", () => {
 
       const change = { type: "community:channel.membership.change", channelId: "thread", serverId: "server", userId: "user-42", relation: "notify", present: true }
       const request = await requestFor([change])
-      const source = await request.clone().json() as { operationDigest: string }
 
       expect((await durable.fetch(request.clone())).status).toBe(200)
       for (const ws of old) {
@@ -412,16 +407,10 @@ describe("WebSocketDurableObject", () => {
         }))
         expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
         expect(ws.deserializeAttachment()).toMatchObject({ authenticated: false })
-        expect(ws.deserializeAttachment()).not.toHaveProperty("communityDeliveryProgress")
       }
       const frame = readSentFrames(current)[0]!
       expect(frame.type).toBe(`community:events.batch.v${BUSINESS_SCHEMA_VERSION}`)
       expect(await decodeCommunityBrowserEventBatch(frame)).toMatchObject({ ok: true, events: [change] })
-      expect((current.deserializeAttachment() as { communityDeliveryProgress: string[][] }).communityDeliveryProgress[0]![1]).toBe(source.operationDigest)
-
-      expect((await durable.fetch(request)).status).toBe(200)
-      expect(current.send).toHaveBeenCalledOnce()
-      for (const ws of old) expect(ws.send).toHaveBeenCalledOnce()
     })
 
     const resourceEvents = [
@@ -443,8 +432,8 @@ describe("WebSocketDurableObject", () => {
       ...events.slice(1),
     ]
 
-    it("delivers exact current resources to three tabs and restores their progress after reconstruction", async () => {
-      const { durable, ctx, env, sockets } = setupAuthUserDO("user-42", 3)
+    it("delivers exact current resources with edge SHA-256 operationDigest to three tabs", async () => {
+      const { durable, sockets } = setupAuthUserDO("user-42", 3)
       const request = await requestFor(resourceEvents)
       const source = await request.clone().json() as { operationId: string; operationDigest: string; events: unknown[] }
 
@@ -454,48 +443,9 @@ describe("WebSocketDurableObject", () => {
         expect(await decodeCommunityBrowserEventBatch(JSON.parse(frame))).toMatchObject({ ok: true, events: resourceEvents })
         expect(utf8ByteLength(frame)).toBe(new TextEncoder().encode(frame).byteLength)
         expect(JSON.parse(frame).events).toEqual(source.events)
+        expect(JSON.parse(frame).operationDigest).toBe(source.operationDigest)
         expect(JSON.parse(frame).type).toBe(`community:events.batch.v${BUSINESS_SCHEMA_VERSION}`)
-        expect(ws.deserializeAttachment()).toMatchObject({
-          communityDeliveryProgress: [[source.operationId, source.operationDigest, 1, 1]],
-        })
-        ws.send.mockClear()
       }
-
-      const restored = new WebSocketDurableObject(ctx, env)
-      const retry = await restored.fetch(request)
-      expect(retry.status).toBe(200)
-      await expect(retry.json()).resolves.toMatchObject({ operationDigest: source.operationDigest, alreadyEnqueued: 3, attempted: 0 })
-      for (const ws of sockets) expect(ws.send).not.toHaveBeenCalled()
-    })
-
-    it("retries exact current bytes after reconstruction and rejects changed bytes before progress or sends", async () => {
-      const { durable, ctx, env, getWebSockets, sockets: [completed, retrying] } = setupAuthUserDO("user-42", 2)
-      retrying!.send.mockImplementationOnce(() => { throw new Error("transient send") })
-
-      const original = await requestFor()
-      const originalBody = await original.clone().text()
-      expect(Object.keys(JSON.parse(originalBody)).sort()).toEqual(["communityContract", "events", "operationDigest", "operationId"])
-      expect((await durable.fetch(original.clone())).status).toBe(503)
-
-      const saved = [completed!, retrying!].map((ws) => ws.deserializeAttachment())
-      completed!.send.mockClear()
-      retrying!.send.mockClear()
-
-      const unstarted = createAuthUserSocket()
-      getWebSockets.mockReturnValue([completed!, retrying!, unstarted])
-      const restored = new WebSocketDurableObject(ctx, env)
-      expect((await restored.fetch(await requestFor(resourceEvents))).status).toBe(409)
-      expect([completed!, retrying!].map((ws) => ws.deserializeAttachment())).toEqual(saved)
-      expect(unstarted.deserializeAttachment()).not.toHaveProperty("communityDeliveryProgress")
-      for (const ws of [completed!, retrying!, unstarted]) expect(ws.send).not.toHaveBeenCalled()
-
-      getWebSockets.mockReturnValue([completed!, retrying!])
-      const retry = await restored.fetch(original.clone())
-      expect(await original.text()).toBe(originalBody)
-      expect(retry.status).toBe(200)
-      await expect(retry.json()).resolves.toMatchObject({ enqueued: 1, alreadyEnqueued: 1, attempted: 1 })
-      expect(completed!.send).not.toHaveBeenCalled()
-      expect(retrying!.send).toHaveBeenCalledOnce()
     })
 
     it("rejects missing, old and future internal contracts and weak current resource bytes before delivery", async () => {
@@ -517,7 +467,6 @@ describe("WebSocketDurableObject", () => {
       delete weak.events[0]!.message!.channelId
       expect((await durable.fetch(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(weak) }))).status).toBe(400)
       expect(ws.send).not.toHaveBeenCalled()
-      expect(ws.deserializeAttachment()).not.toHaveProperty("communityDeliveryProgress")
 
       expect((await durable.fetch(request)).status).toBe(200)
       expect(ws.send).toHaveBeenCalledOnce()
@@ -546,130 +495,19 @@ describe("WebSocketDurableObject", () => {
       expect(ws.send).not.toHaveBeenCalled()
     })
 
-    it("suppresses a completed same-digest retry and rejects same-ID/different-digest before sends", async () => {
-      const { durable, ws } = setupAuthUserDO()
-
-      expect((await durable.fetch(await requestFor())).status).toBe(200)
-      expect(ws.send).toHaveBeenCalledTimes(1)
-
-      const retry = await durable.fetch(await requestFor())
-      expect(retry.status).toBe(200)
-      await expect(retry.json()).resolves.toMatchObject({ enqueued: 0, alreadyEnqueued: 1, attempted: 0 })
-      expect(ws.send).toHaveBeenCalledTimes(1)
-
-      const conflict = await durable.fetch(await requestFor(events.slice(0, 2)))
-      expect(conflict.status).toBe(409)
-      expect(ws.send).toHaveBeenCalledTimes(1)
-    })
-
-    it("records a successful tab, reports a sibling batch send failure, and retries only the sibling", async () => {
+    it("reports 503 incomplete when a sibling tab send fails", async () => {
       const { durable, sockets: [first, second] } = setupAuthUserDO("user-42", 2)
       second!.send.mockImplementationOnce(() => { throw new Error("send failed") })
 
       const response = await durable.fetch(await requestFor())
       expect(response.status).toBe(503)
       await expect(response.json()).resolves.toMatchObject({
-        attempted: 2,
+        status: "incomplete",
+        matched: 2,
         enqueued: 1,
         failed: 1,
-        partial: 0,
-        results: [
-          { socketIndex: 0, outcome: "enqueued", persistedNextFrameIndex: 1, frameCount: 1 },
-          { socketIndex: 1, outcome: "failed", persistedNextFrameIndex: 0, frameCount: 1 },
-        ],
       })
-
-      first!.send.mockClear()
-      second!.send.mockReset()
-      const retry = await durable.fetch(await requestFor())
-      expect(retry.status).toBe(200)
-      await expect(retry.json()).resolves.toMatchObject({ attempted: 1, enqueued: 1, alreadyEnqueued: 1 })
-      expect(first!.send).not.toHaveBeenCalled()
-      expect(second!.send).toHaveBeenCalledTimes(1)
-      expect(readSentFrames(second!)[0]!.type).toBe(`community:events.batch.v${BUSINESS_SCHEMA_VERSION}`)
-    })
-
-    it("aborts phase A for every socket when one attachment preflight fails", async () => {
-      const { durable, getWebSockets } = createDO()
-      const ready = createAuthUserSocket()
-      const malformed = createAuthUserSocket("user-42", {
-        communityDeliveryProgress: [["not-an-operation-id", "a".repeat(64), 0, 1]],
-      })
-      getWebSockets.mockReturnValue([ready, malformed])
-
-      const response = await durable.fetch(await requestFor())
-      expect(response.status).toBe(503)
-      await expect(response.json()).resolves.toMatchObject({
-        attempted: 0,
-        enqueued: 0,
-        preflightFailed: 1,
-        notAttempted: 1,
-        partial: 0,
-        failed: 0,
-        ambiguousClosed: 0,
-        results: [
-          { socketIndex: 0, outcome: "notAttempted" },
-          { socketIndex: 1, outcome: "preflightFailed" },
-        ],
-      })
-      expect(ready.send).not.toHaveBeenCalled()
-      expect(malformed.send).not.toHaveBeenCalled()
-    })
-
-    it("fails phase A when stored frame metadata conflicts with the fixed batch frame", async () => {
-      const operationId = await deriveCommunityDeliveryOperationId("m-1")
-      const prepared = await prepareCommunityDeliveryEvents(events)
-      if (!prepared.ok) throw new Error("fixture must prepare")
-      const { durable, ws } = setupAuthUserDO("user-42", 1, {
-        communityDeliveryProgress: [[operationId, prepared.prepared.digest, 0, 3]],
-      })
-
-      const response = await durable.fetch(await requestFor())
-
-      expect(response.status).toBe(503)
-      await expect(response.json()).resolves.toMatchObject({
-        preflightFailed: 1,
-        results: [{ outcome: "preflightFailed" }],
-      })
-      expect(ws.send).not.toHaveBeenCalled()
-    })
-
-    it("fails phase A when progress state becomes malformed during candidate construction", async () => {
-      const { durable, getWebSockets } = createDO()
-      const ws = createMockWebSocket()
-      let progressReads = 0
-      const state = {
-        type: "user" as const,
-        communityContract: BUSINESS_SCHEMA_VERSION,
-        sessionId: "test-session",
-        sessionValidUntil: Date.now() + 60_000,
-        userId: "user-42",
-        authenticated: true,
-        get communityDeliveryProgress() {
-          progressReads += 1
-          return progressReads === 1 ? undefined : [["invalid"]]
-        },
-      }
-      ws.deserializeAttachment.mockReturnValue(state)
-      getWebSockets.mockReturnValue([ws])
-
-      const response = await durable.fetch(await requestFor())
-
-      expect(response.status).toBe(503)
-      await expect(response.json()).resolves.toMatchObject({ preflightFailed: 1 })
-      expect(ws.send).not.toHaveBeenCalled()
-    })
-
-    it("fails phase A when the next persisted cursor would exceed the attachment budget", async () => {
-      const { durable, ws } = setupAuthUserDO("user-42", 1, {
-        name: "x".repeat(COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES),
-      })
-
-      const response = await durable.fetch(await requestFor())
-
-      expect(response.status).toBe(503)
-      await expect(response.json()).resolves.toMatchObject({ preflightFailed: 1 })
-      expect(ws.send).not.toHaveBeenCalled()
+      expect(first!.send).toHaveBeenCalledTimes(1)
     })
 
     it("treats a batch encoder invariant fault as all-socket zero-send", async () => {
@@ -683,20 +521,17 @@ describe("WebSocketDurableObject", () => {
       const response = await durable.fetch(await requestFor())
       expect(response.status).toBe(503)
       await expect(response.json()).resolves.toMatchObject({
-        attempted: 0,
-        preflightFailed: 2,
-        notAttempted: 0,
-        results: [
-          { socketIndex: 0, outcome: "preflightFailed", frameCount: 1 },
-          { socketIndex: 1, outcome: "preflightFailed", frameCount: 1 },
-        ],
+        status: "incomplete",
+        matched: 2,
+        enqueued: 0,
+        failed: 2,
       })
       expect(first!.send).not.toHaveBeenCalled()
       expect(second!.send).not.toHaveBeenCalled()
     })
 
     it.each(["none", "unauthenticated", "other-user", "daemon"] as const)(
-      "returns an exact zero-matched receipt without D1 for %s sockets",
+      "returns an exact zero-matched completion without D1 for %s sockets",
       async (kind) => {
         const { durable, getWebSockets } = createDO()
         const ws = makeNonMatchingSocket(kind)
@@ -712,20 +547,12 @@ describe("WebSocketDurableObject", () => {
         expect(response.status).toBe(200)
         await expect(response.json()).resolves.toMatchObject({
           status: "complete",
-          validated: true,
           operationId: body.operationId,
           operationDigest: body.operationDigest,
           eventCount: body.events.length,
           matched: 0,
-          attempted: 0,
           enqueued: 0,
-          alreadyEnqueued: 0,
-          preflightFailed: 0,
-          notAttempted: 0,
-          partial: 0,
           failed: 0,
-          ambiguousClosed: 0,
-          results: [],
         })
         expect(mockCreateDb).not.toHaveBeenCalled()
         expect(mockListReadableChannelsForUser).not.toHaveBeenCalled()
@@ -774,22 +601,6 @@ describe("WebSocketDurableObject", () => {
         sessionId: "test-session",
         sessionValidUntil: expect.any(Number),
       })
-    })
-
-    it("closes a socket and reports ambiguity when attachment persistence fails after send", async () => {
-      const { durable, ws } = setupAuthUserDO()
-      ws.serializeAttachment.mockImplementationOnce(() => { throw new Error("attachment failed") })
-
-      const response = await durable.fetch(await requestFor())
-      expect(response.status).toBe(503)
-      await expect(response.json()).resolves.toMatchObject({
-        status: "incomplete",
-        failed: 1,
-        ambiguousClosed: 1,
-        results: [{ persistedNextFrameIndex: 0, ambiguousClosed: true }],
-      })
-      expect(ws.send).toHaveBeenCalledTimes(1)
-      expect(ws.close).toHaveBeenCalledWith(1011, "Delivery state unavailable")
     })
   })
 
@@ -902,26 +713,6 @@ describe("WebSocketDurableObject", () => {
         communityContract: BUSINESS_SCHEMA_VERSION,
         name: "Ana",
         discriminator: "0012",
-      })
-    })
-
-    it("preserves delivery progress when an existing user socket reauthenticates", async () => {
-      const { durable } = createDO()
-      mockGetValidSessionWithIdentity.mockResolvedValue(ANA_IDENTITY)
-      const operationId = await deriveCommunityDeliveryOperationId("message-reauth")
-      const progress = [[operationId, "a".repeat(64), 1, 1]]
-      const ws = createAuthUserSocket("user-42", { targetUserId: "user-42", communityDeliveryProgress: progress })
-
-      await sendAuth(durable, ws)
-
-      expect(ws.deserializeAttachment()).toMatchObject({
-        communityContract: BUSINESS_SCHEMA_VERSION,
-        type: "user",
-        userId: "user-42",
-        authenticated: true,
-        sessionId: "test-session",
-        sessionValidUntil: expect.any(Number),
-        communityDeliveryProgress: progress,
       })
     })
 

@@ -8,6 +8,7 @@ import {
   communityChannelMember,
   communityMessageMark,
 } from "../../community-schema";
+import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { jsonTextSet } from "../json-set";
 import { filterChannelVisibleUserIds, listReadableChannelsForUser } from "./channel";
 import { buildDeleteBotTaskEventsForUsersInChannelTree } from "./bot-task";
@@ -207,6 +208,7 @@ export async function cleanupDroppedPermissionState(
             eq(communityChannelMember.relation, "notify"),
           ),
         ),
+      deactivateParticipatingCursorsBuilder(db, childIds, userIds),
     );
   }
   if (opts.clearThreadPins) {

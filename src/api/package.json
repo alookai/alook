@@ -11,7 +11,7 @@
     "dev": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry wrangler dev --persist-to ../web/.wrangler/state --var NODE_ENV:development --infer-origin-from-routes=false",
     "deploy": "wrangler deploy",
     "knip": "knip",
-    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src test-runtime",
+    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src test test-runtime",
     "test": "vitest run --config vitest.config.mts",
     "typecheck": "tsc --noEmit",
     "test:runtime": "vitest run --config vitest.runtime.config.mts",

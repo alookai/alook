@@ -32,9 +32,8 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
       `INSERT INTO community_message (id, channel_id, author_id, seq, content, type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, ch, author, seq, content, type, at)
     handle.sqlite.prepare(
-      `INSERT INTO community_message_seq (channel_id, next_seq) VALUES (?, ?)
-       ON CONFLICT(channel_id) DO UPDATE SET next_seq = MAX(next_seq, excluded.next_seq)`,
-    ).run(ch, seq)
+      `UPDATE community_channel SET last_seq = MAX(last_seq, ?), last_visible_seq = MAX(last_visible_seq, CASE WHEN ? != 'system' THEN ? ELSE 0 END) WHERE id = ?`,
+    ).run(seq, type, seq, ch)
   }
 
   beforeEach(() => {
@@ -102,9 +101,9 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
         ('mn_gen_bot', 'gen_1', 'u_bot', 'mention', 1, '2026-01-02T00:03:00.000Z', 'ch_gen', 1),
         ('mn_th_owner', 'th397_1', 'u_owner', 'mention', 1, '2026-01-02T00:07:00.000Z', 'th_397', 1),
         ('mn_th_bot', 'th397_1', 'u_bot', 'mention', 0, '2026-01-02T00:07:00.000Z', 'th_397', 1);
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES
-        ('rs_bot_gen', 'u_bot', 'ch_gen', '2026-01-02T00:03:00.000Z', 'gen_1', 1),
-        ('rs_own_th', 'u_owner', 'th_397', '2026-01-02T00:07:00.000Z', 'th397_1', 1);
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES
+        ('u_bot', 'ch_gen', 0, 0, 1, 'gen_1', '2026-01-02T00:03:00.000Z', 0, 0),
+        ('u_owner', 'th_397', 1, 0, 1, 'th397_1', '2026-01-02T00:07:00.000Z', 0, 0);
     `)
   })
 

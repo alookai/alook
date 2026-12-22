@@ -3,12 +3,11 @@ import { and, eq } from "drizzle-orm";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { user } from "../../src/db/schema";
 import {
+  accountChannelCursor,
   communityAttachment,
   communityChannel,
   communityMessage,
   communityMessageAttachment,
-  communityMessageSeq,
-  communityReadState,
   communityReadStateRevision,
   communityServer,
   communityServerMember,
@@ -25,7 +24,7 @@ import * as dmQueries from "../../src/db/queries/community/dm";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import * as notifEligibility from "../../src/db/queries/community/notification-eligibility";
-import * as refResolve from "../../src/db/queries/community/ref-resolve";
+import { advanceCursor, resolveAndAuthorize } from "../../src/community/kernel";
 import { communityChannelMember } from "../../src/db/community-schema";
 
 describe("work_thread unreads, attention isolation, and read receipts", () => {
@@ -83,8 +82,8 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
   const getOwnerReadState = (channelId: string) =>
     database.db
       .select()
-      .from(communityReadState)
-      .where(and(eq(communityReadState.channelId, channelId), eq(communityReadState.userId, "owner")))
+      .from(accountChannelCursor)
+      .where(and(eq(accountChannelCursor.channelId, channelId), eq(accountChannelCursor.accountId, "owner")))
       .get();
 
   it("does not advance owner last_read_seq in completeWorkTurn, popAndStartQueuedWorkTurn, or reconcileUnsyncedLocalWorkTurn", async () => {
@@ -99,7 +98,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
       clientNonce: "user-prompt-1",
     });
     expect(prompt1.seq).toBe(1);
-    expect((await getOwnerReadState(thread.channelId))?.lastReadSeq).toBe(1);
+    expect((await getOwnerReadState(thread.channelId))?.readSeq).toBe(1);
 
     // 1. Start Turn 1, enqueue Turn 2 while Turn 1 is running, then complete Turn 1 -> must NOT advance last_read_seq
     await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "turn-1" });
@@ -124,7 +123,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     });
     expect(done1 && !done1.isDuplicate).toBe(true);
     expect(done1!.message.seq).toBe(2);
-    expect((await getOwnerReadState(thread.channelId))?.lastReadSeq).toBe(1);
+    expect((await getOwnerReadState(thread.channelId))?.readSeq).toBe(1);
 
     // 2. popAndStartQueuedWorkTurn must NOT advance owner last_read_seq OR bump community_read_state_revision
     const revBeforePop = await db
@@ -146,7 +145,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
       .where(eq(communityReadStateRevision.userId, "owner"))
       .get();
     expect(revAfterPop?.revision).toBe(revBeforePop?.revision);
-    expect((await getOwnerReadState(thread.channelId))?.lastReadSeq).toBe(1);
+    expect((await getOwnerReadState(thread.channelId))?.readSeq).toBe(1);
 
     // Finish turn-2 cleanly
     const done2 = await workThread.completeWorkTurn(db, {
@@ -160,7 +159,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     expect(done2?.message.seq).toBe(4);
 
     // Advance read receipt explicitly to seq 4 before testing reconcileUnsyncedLocalWorkTurn
-    await readStateQueries.bumpReadCursor(db, "owner", { channelId: thread.channelId }, 4);
+    await advanceCursor(db, "owner", thread.channelId, 4, { actorKind: "bot" });
 
     // 3. reconcileUnsyncedLocalWorkTurn: local prompt advances watermark to seq 5, assistant reply (seq 6) does NOT
     const localResult = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
@@ -175,7 +174,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     expect(localResult && !localResult.alreadyPersisted).toBe(true);
     expect(localResult!.userMessage?.seq).toBe(5);
     expect(localResult!.assistantMessage?.seq).toBe(6);
-    expect((await getOwnerReadState(thread.channelId))?.lastReadSeq).toBe(5);
+    expect((await getOwnerReadState(thread.channelId))?.readSeq).toBe(5);
   });
 
   it("projects unread completed and waiting_input work_threads into attention without leaking to strangers, bots, DMs, or normal self-messages", async () => {
@@ -213,7 +212,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     // Thread C: already read completed thread -> excluded
     const threadRead = await createOwnerThread("Already read thread");
     const doneC = await completeTextTurn(threadRead.channelId, "t-c-1", "Done C");
-    await readStateQueries.bumpReadCursor(db, "owner", { channelId: threadRead.channelId }, doneC!.message.seq);
+    await advanceCursor(db, "owner", threadRead.channelId, doneC!.message.seq, { actorKind: "bot" });
 
     // Thread D: archived in work_thread_meta -> excluded
     const threadArchivedMeta = await createOwnerThread("Archived meta thread");
@@ -414,7 +413,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     ]);
 
     // Verify last_read_seq actually advanced on completed thread
-    expect((await getOwnerReadState(threadDone.channelId))?.lastReadSeq).toBe(done!.message.seq);
+    expect((await getOwnerReadState(threadDone.channelId))?.readSeq).toBe(done!.message.seq);
 
     // Answering the waiting_input clears it from attention
     await workThread.setWorkThreadWaitingInput(db, {
@@ -480,7 +479,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
       seq: 2,
       clientNonce: "SRV:work-turn:spoof",
     }).run();
-    await db.update(communityMessageSeq).set({ nextSeq: 2 }).where(eq(communityMessageSeq.channelId, thread.channelId)).run();
+    await db.update(communityChannel).set({ lastSeq: 2, lastVisibleSeq: 2 }).where(eq(communityChannel.id, thread.channelId)).run();
 
     // Must NOT count uppercase SRV:work-turn:* as unread or as New boundary target
     const { projection: projSpoof } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
@@ -529,8 +528,8 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
       authorId: "owner",
     });
 
-    // Missing community_message_seq row still surfaces unread assistant reply cleanly
-    await db.delete(communityMessageSeq).where(eq(communityMessageSeq.channelId, thread.channelId)).run();
+    // Zeroed last_seq with message_count > 0 still surfaces unread assistant reply cleanly
+    await db.update(communityChannel).set({ lastSeq: 0, lastVisibleSeq: 0 }).where(eq(communityChannel.id, thread.channelId)).run();
     const { projection: projMissingSeq } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
     expect(projMissingSeq.included.workThreads).toHaveLength(1);
 
@@ -538,7 +537,7 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     const alreadyRead = await createOwnerThread("Already read skip");
     const arDone = await completeTextTurn(alreadyRead.channelId, "t-ar-1", "Done AR");
     expect(arDone && !arDone.isDuplicate && arDone.wasWaitingInput).toBe(false);
-    await readStateQueries.bumpReadCursor(db, "owner", { channelId: alreadyRead.channelId }, arDone!.message.seq);
+    await advanceCursor(db, "owner", alreadyRead.channelId, arDone!.message.seq, { actorKind: "bot" });
     expect(await workThread.listActiveWorkThreadChannelIdsForOwner(db, "owner")).toEqual([thread.channelId]);
 
     // completeWorkTurn reports wasWaitingInput: true when clearing a waiting_input turn in D1
@@ -723,11 +722,12 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     const accessible = await workThread.listAccessibleWorkThreadsForUser(db, "owner");
     expect(accessible.map((r) => r.channelId)).toContain(thread.channelId);
 
-    const refTarget = await refResolve.resolveGroupRefTargetForMember(db, "owner", {
-      groupId: thread.channelId,
-      channelType: "work_thread",
+    const refTarget = await resolveAndAuthorize(db, {
+      kind: "ref",
+      ref: `/.work/${thread.channelId}`,
+      accountId: "owner",
     });
-    expect(refTarget).toMatchObject({ kind: "channel", channelId: thread.channelId });
+    expect(refTarget.ok && refTarget.resolved.channel.id).toBe(thread.channelId);
 
     // Invited bot reply marks owner eligible & readable even without an owner channel_member row.
     const botReply = await messageQueries.createMessage(db, {

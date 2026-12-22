@@ -4,7 +4,7 @@ import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 import { ATTACHMENT_REUPLOAD_HINT } from "./attachment-upload"
 import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
 import { emitBotDmSystemEvents } from "./bot-dm-system-event"
-import { broadcastToUserSafe, fanOutToChannel } from "./fanout"
+import { broadcastToUserSafe, fanOutToChannel, fanOutToUsers } from "./fanout"
 import { attachmentThumbnailUrl, attachmentUrl, generateApiId } from "./member-dto"
 import { dispatchCommittedMessage, type ApiDispatchDeps } from "./message-dispatcher"
 import type { ApiCommittedMessageDispatchContext } from "./message-dispatcher-core"
@@ -133,7 +133,9 @@ export async function createCommunityMessage(
     resolvedChannel?: ApiCommittedMessageDispatchContext["channel"]
     resolvedChannelIsPrivate?: boolean
     resolvedParentChannel?: ApiCommittedMessageDispatchContext["parentChannel"]
+    authorAlreadyThreadParticipant?: boolean
     resolvedChannelRef?: string
+    resolvedDmPeerIsBot?: boolean
     beforeHeavyReads?: () => Extract<ApiCreateMessageResult, { ok: false }> | null
     beforeWrite?: () => Promise<Extract<ApiCreateMessageResult, { ok: false }> | null>
     extraStatementsForMessage?: (messageId: string) => unknown[]
@@ -165,6 +167,8 @@ export async function createCommunityMessage(
     resolvedChannelIsPrivate,
     resolvedParentChannel,
     resolvedChannelRef,
+    resolvedDmPeerIsBot,
+    authorAlreadyThreadParticipant,
     beforeHeavyReads,
     beforeWrite,
     extraStatementsForMessage,
@@ -438,17 +442,19 @@ export async function createCommunityMessage(
 
     const readableUserIds = isGroupScoped
       ? new Set([...matchedCandidateIds, ...rawEveryoneIds, ...replyCandidateIds])
-      : visibilityCandidates.length > 0
-        ? await withD1Retry(
-            () =>
-              queries.communityChannel.filterChannelVisibleUserIds(
-                db,
-                target.channelId,
-                visibilityCandidates,
-              ),
-            { route: "message-handler:filter-visible-recipients" },
-          )
-        : new Set<string>()
+      : new Set(
+          visibilityCandidates.length > 0
+            ? await withD1Retry(
+                () =>
+                  queries.communityChannel.filterChannelVisibleUserIds(
+                    db,
+                    target.channelId,
+                    visibilityCandidates,
+                  ),
+                { route: "message-handler:filter-visible-recipients" },
+              )
+            : [],
+        )
 
     for (const uid of matchedCandidateIds) {
       if (!readableUserIds.has(uid)) continue
@@ -478,7 +484,7 @@ export async function createCommunityMessage(
     const rows: {
       userId: string
       source: typeof PARTICIPANT_SOURCE.SPOKE | typeof PARTICIPANT_SOURCE.MENTION
-    }[] = [{ userId: authorId, source: PARTICIPANT_SOURCE.SPOKE }]
+    }[] = authorAlreadyThreadParticipant ? [] : [{ userId: authorId, source: PARTICIPANT_SOURCE.SPOKE }]
     for (const id of new Set([...explicitMentionTargets, ...replyParticipants])) {
       if (id !== authorId) rows.push({ userId: id, source: PARTICIPANT_SOURCE.MENTION })
     }
@@ -530,6 +536,14 @@ export async function createCommunityMessage(
     authorKind,
     content,
     channelId: target.channelId,
+    channelType:
+      target.kind === "channel"
+        ? (resolvedChannel?.type === "forum" ? "forum" : "text")
+        : target.kind,
+    ...(resolvedChannelIsPrivate !== undefined ? { channelIsPrivate: resolvedChannelIsPrivate } : {}),
+    ...(resolvedChannel?.archived !== undefined
+      ? { channelArchived: Boolean(resolvedChannel.archived) }
+      : {}),
     ...(type ? { type } : {}),
     ...(embeds !== undefined ? { embeds } : {}),
     ...(questionAssigneeUserIds?.length ? { questionAssigneeUserIds } : {}),
@@ -728,6 +742,29 @@ export async function createCommunityMessage(
         }),
       )
     }
+    if (authorKind === "bot" && target.kind === "thread" && joinedParticipantUserIds.includes(authorId)) {
+      deliveries.push(
+        queries.communityThread
+          .listThreadParticipantUserIds(db, target.channelId)
+          .then((recipients) =>
+            fanOutToUsers(deps, [...new Set(recipients)], {
+              type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+              relation: "notify",
+              present: true,
+              serverId: target.serverId,
+              channelId: target.channelId,
+              userId: authorId,
+            }),
+          )
+          .catch((error) => {
+            log.warn("bot_thread_auto_join_fanout_failed", {
+              botUserId: authorId,
+              channelId: target.channelId,
+              error: String(error),
+            })
+          }),
+      )
+    }
     if (created.createdThread) {
       const child = await queries.communityChannel.getThreadChannelByParentMessage(
         db,
@@ -746,32 +783,33 @@ export async function createCommunityMessage(
   }
 
   if (!deferBroadcast) {
-    const broadcastWork = doBroadcast().catch((error) => {
-      log.warn("post_commit_notification_failed", {
-        messageId: created.id,
-        error: String(error),
-      })
-    })
-    deps.executionCtx?.waitUntil(broadcastWork)
+    deps.executionCtx?.waitUntil(
+      Promise.resolve().then(doBroadcast).catch((error) => {
+        log.warn("post_commit_notification_failed", {
+          messageId: created.id,
+          error: String(error),
+        })
+      }),
+    )
   }
 
-  const inFlightMessagePromise = inlineRow
-    ? undefined
-    : getInFlightCommittedDispatch<
-        unknown,
-        unknown,
-        unknown,
-        Awaited<ReturnType<typeof queries.communityMessage.getMessage>>
-      >(db, created.id)?.messagePromise
-  const [attachments, row] = await Promise.all([
-    attachmentIds?.length ? hydrateStoredAttachments(db, created.id) : Promise.resolve([]),
-    inlineRow
-      ? Promise.resolve(inlineRow)
-      : inFlightMessagePromise
-        ?? withD1Retry(() => queries.communityMessage.getMessage(db, created.id), {
-          route: "message-handler:read-back",
-        }),
-  ])
+  const [attachments, row] =
+    inlineRow && !attachmentIds?.length
+      ? [[] as Awaited<ReturnType<typeof hydrateStoredAttachments>>, inlineRow]
+      : await Promise.all([
+          attachmentIds?.length ? hydrateStoredAttachments(db, created.id) : Promise.resolve([]),
+          inlineRow
+            ? Promise.resolve(inlineRow)
+            : getInFlightCommittedDispatch<
+                unknown,
+                unknown,
+                unknown,
+                Awaited<ReturnType<typeof queries.communityMessage.getMessage>>
+              >(db, created.id)?.messagePromise
+              ?? withD1Retry(() => queries.communityMessage.getMessage(db, created.id), {
+                route: "message-handler:read-back",
+              }),
+        ])
   if (!row) throw new Error("message not found after insert")
 
   const stickerAttachmentIds =
@@ -784,43 +822,73 @@ export async function createCommunityMessage(
     stickerAttachmentIds.length > 0
     && typeof queries.communityMeme?.touchUserMemesLastUsed === "function"
   ) {
-    const touchWork = queries.communityMeme
-      .touchUserMemesLastUsed(db, authorId, stickerAttachmentIds, Date.now())
-      .catch((error) => {
-        log.warn("meme_last_used_touch_failed", {
-          messageId: created.id,
-          authorId,
-          error: String(error),
-        })
-      })
-    deps.executionCtx?.waitUntil(touchWork)
+    deps.executionCtx?.waitUntil(
+      Promise.resolve()
+        .then(() => queries.communityMeme.touchUserMemesLastUsed(db, authorId, stickerAttachmentIds, Date.now()))
+        .catch((error) => {
+          log.warn("meme_last_used_touch_failed", {
+            messageId: created.id,
+            authorId,
+            error: String(error),
+          })
+        }),
+    )
   }
 
-  if (target.kind === "dm" && type !== "system" && target.otherUserId !== authorId) {
-    const mirrorWork = emitBotDmSystemEvents(deps, {
-      authorId,
-      otherUserId: target.otherUserId,
-      content: row.content,
-      embeds: row.embeds,
-      attachments,
-    }).catch((error) => {
-      log.warn("bot_dm_system_event_unhandled", {
-        messageId: created.id,
-        error: String(error),
-      })
-    })
-    deps.executionCtx?.waitUntil(mirrorWork)
-  }
+  const shouldMirrorBotDm =
+    target.kind === "dm"
+    && type !== "system"
+    && target.otherUserId !== authorId
+    && (authorKind === "bot" || resolvedDmPeerIsBot !== false)
 
   const postedRow = { ...row, clientNonce: created.clientNonce }
   const authorResourceProfile = createdAuthorProfile?.resourceProfile
+  const runBroadcastAndSideEffects = async (): Promise<void> => {
+    const tasks: Promise<unknown>[] = [doBroadcast()]
+    if (shouldMirrorBotDm) {
+      tasks.push(
+        emitBotDmSystemEvents(deps, {
+          authorId,
+          otherUserId: target.otherUserId,
+          content: row.content,
+          embeds: row.embeds,
+          attachments,
+        }).catch((error) => {
+          log.warn("bot_dm_system_event_unhandled", { messageId: created.id, error: String(error) })
+        }),
+      )
+    }
+    await Promise.all(tasks)
+  }
+
+  if (!deferBroadcast && shouldMirrorBotDm) {
+    deps.executionCtx?.waitUntil(
+      Promise.resolve()
+        .then(() =>
+          emitBotDmSystemEvents(deps, {
+            authorId,
+            otherUserId: target.otherUserId,
+            content: row.content,
+            embeds: row.embeds,
+            attachments,
+          }),
+        )
+        .catch((error) => {
+          log.warn("bot_dm_system_event_unhandled", {
+            messageId: created.id,
+            error: String(error),
+          })
+        }),
+    )
+  }
+
   if (deferBroadcast) {
     return {
       ok: true,
       row: postedRow,
       attachments,
       ...(authorResourceProfile ? { authorResourceProfile } : {}),
-      broadcast: doBroadcast,
+      broadcast: runBroadcastAndSideEffects,
     }
   }
   return {

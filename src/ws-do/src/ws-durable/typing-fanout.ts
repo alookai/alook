@@ -1,4 +1,5 @@
 import { createDb, queries, withD1Retry, type Database } from "@alook/shared/db"
+import { resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { isCommunityEventCandidate, validateCommunityWsEvent, visibilityIsDmParticipant, WS_EVENTS } from "@alook/shared"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import type { UserConnectionState, WsDurableContext } from "./internal"
@@ -23,24 +24,6 @@ export function createPrimaryDb(d1: D1Database): Database {
     : createDb(d1)
 }
 
-async function canCommunicateInTypingScope(
-  db: Database,
-  channelType: string,
-  channelId: string,
-  senderUserId: string,
-): Promise<boolean> {
-  if (!visibilityIsDmParticipant(channelType)) return true
-  const peer = await queries.communityDm.getDMPeer(db, channelId, senderUserId)
-  if (!peer) return false
-  const batch = await queries.communityFriendship.checkFriendshipRelationsBatch(
-    db,
-    senderUserId,
-    [peer.otherUserId],
-  )
-  if (batch.blockedTargetIds.has(peer.otherUserId)) return false
-  return batch.acceptedTargetIds.has(peer.otherUserId)
-}
-
 async function authorizeTypingSender(
   context: WsDurableContext,
   senderUserId: string,
@@ -60,21 +43,22 @@ async function authorizeTypingSender(
   }
 
   const db = createPrimaryDb(context.env.DB)
-  const [membership, canWrite] = await Promise.all([
-    withD1Retry(
-      () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
-      { route: `${options.routePrefix}-membership` },
-    ),
-    withD1Retry(
-      () => queries.communityChannel.canUserWriteChannel(db, channelId, senderUserId),
-      { route: `${options.routePrefix}-write-permission` },
-    ),
-  ])
-  if (!membership) {
+  const auth = await withD1Retry(
+    () =>
+      resolveAndAuthorize(db, {
+        kind: "channel_id",
+        channelId,
+        accountId: senderUserId,
+        includeCommunicationChecks: true,
+      }),
+    { route: `${options.routePrefix}-membership` },
+  )
+  if (!auth.ok) {
     context.log.warn(`${options.label}: sender not a channel member`, { senderUserId, channelId })
     return false
   }
-  if (!canWrite) {
+  const membership = auth.resolved.channel
+  if (!auth.resolved.canWrite) {
     context.log.warn(`${options.label}: sender lacks channel write permission`, { senderUserId, channelId })
     return false
   }
@@ -86,15 +70,14 @@ async function authorizeTypingSender(
       { route: `${options.routePrefix}-participation` },
     )
   ) return false
-  const canCommunicate = await withD1Retry(
-    () => canCommunicateInTypingScope(db, membership.type, channelId, senderUserId),
-    { route: `${options.routePrefix}-communication` },
-  )
+  const canCommunicate = visibilityIsDmParticipant(membership.type)
+    ? auth.resolved.dmAreFriends
+    : true
   if (canCommunicate && !visibilityIsDmParticipant(membership.type)) {
     context.channelAccessCache.setTypingWritable(senderUserId, {
       id: channelId,
       serverId: membership.serverId ?? null,
-      parentChannelId: "parentChannelId" in membership ? (membership.parentChannelId ?? null) : null,
+      parentChannelId: membership.parentChannelId ?? null,
       type: membership.type,
     })
   }

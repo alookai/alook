@@ -12,8 +12,11 @@ export {
   communityBotActivityEvent,
   communityPushDevice,
   communityUserMeme,
+  accountChannelCursor,
   type AttachmentUploadScope,
   type CommunityUserMemeRow,
+  type MessageAuthorRole,
+  type AccountChannelCursorRow,
 } from "./community-schema";
 export {
   workProject,

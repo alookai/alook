@@ -1,9 +1,9 @@
-import { and, eq, inArray, isNotNull, isNull, notExists, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notExists, notInArray, sql, type SQLWrapper } from "drizzle-orm";
 import {
+  accountChannelCursor,
   communityAttachment,
   communityBotTaskEvent,
   communityChannel,
-  communityChannelMember,
   communityMention,
   communityMessage,
   communityMessageAttachment,
@@ -12,7 +12,6 @@ import {
   communityPin,
   communityQuestionTodo,
   communityReaction,
-  communityReadState,
 } from "../../community-schema";
 import { communityBotCreationRequest } from "../../bot-creation-schema";
 import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
@@ -34,6 +33,8 @@ export type SoftDeleteMessageResult = {
   deleted: boolean;
   deletedAt: string | null;
   lastMessageAt: string | null;
+  lastVisibleSeq?: number;
+  messageCount?: number;
   wasPinned: boolean;
   deletedThreadId: string | null;
   readStateRevisions: AccountReadStateRevisionByUser[];
@@ -123,12 +124,12 @@ async function softDeleteMessageAttempt(
     : null;
 
   if (childThreadId && childMessageIds) {
-    const threadReadStateHumansQuery = db
-      .selectDistinct({ userId: communityReadState.userId })
-      .from(communityReadState)
+    const threadCursorHumansQuery = db
+      .selectDistinct({ userId: accountChannelCursor.accountId })
+      .from(accountChannelCursor)
       .where(and(
-        eq(communityReadState.channelId, childThreadId),
-        humanUserExistsCondition(db, communityReadState.userId),
+        eq(accountChannelCursor.channelId, childThreadId),
+        humanUserExistsCondition(db, accountChannelCursor.accountId),
       ));
 
     const threadMentionHumansQuery = db
@@ -148,27 +149,15 @@ async function softDeleteMessageAttempt(
         humanUserExistsCondition(db, communityQuestionTodo.userId),
       ));
 
-    const threadUnreadNotifyHumansQuery = db
-      .selectDistinct({ userId: communityChannelMember.userId })
-      .from(communityChannelMember)
-      .where(and(
-        eq(communityChannelMember.channelId, childThreadId),
-        eq(communityChannelMember.relation, "notify"),
-        eq(communityChannelMember.hasUnread, 1),
-        humanUserExistsCondition(db, communityChannelMember.userId),
-      ));
-
     const [
-      threadReadStates,
+      threadCursors,
       threadMentions,
       threadTodos,
-      threadUnreadNotifies,
       threadAttachments,
     ] = await Promise.all([
-      threadReadStateHumansQuery,
+      threadCursorHumansQuery,
       threadMentionHumansQuery,
       threadTodoHumansQuery,
-      threadUnreadNotifyHumansQuery,
       db
         .select({
           id: communityAttachment.id,
@@ -188,10 +177,9 @@ async function softDeleteMessageAttempt(
     ]);
 
     for (const row of [
-      ...threadReadStates,
+      ...threadCursors,
       ...threadMentions,
       ...threadTodos,
-      ...threadUnreadNotifies,
     ]) {
       threadImpactedUserIds.push(row.userId);
     }
@@ -216,99 +204,65 @@ async function softDeleteMessageAttempt(
   ])];
 
   const knownImpactedSet = jsonTextSet(db, impactedUserIds);
+  const notKnown = (col: SQLWrapper) => notInArray(col, knownImpactedSet);
   const impactedHumansStable = and(
     notExists(
-      db
-        .select({ one: sql<number>`1` })
-        .from(communityMention)
-        .where(and(
-          eq(communityMention.messageId, input.messageId),
-          humanUserExistsCondition(db, communityMention.userId),
-          notInArray(communityMention.userId, knownImpactedSet),
-        )),
+      db.select({ one: sql<number>`1` }).from(communityMention).where(and(
+        eq(communityMention.messageId, input.messageId),
+        humanUserExistsCondition(db, communityMention.userId),
+        notKnown(communityMention.userId),
+      )),
     ),
     notExists(
-      db
-        .select({ one: sql<number>`1` })
-        .from(communityQuestionTodo)
-        .where(and(
-          eq(communityQuestionTodo.messageId, input.messageId),
-          isNull(communityQuestionTodo.dismissedAt),
-          humanUserExistsCondition(db, communityQuestionTodo.userId),
-          notInArray(communityQuestionTodo.userId, knownImpactedSet),
-        )),
+      db.select({ one: sql<number>`1` }).from(communityQuestionTodo).where(and(
+        eq(communityQuestionTodo.messageId, input.messageId),
+        isNull(communityQuestionTodo.dismissedAt),
+        humanUserExistsCondition(db, communityQuestionTodo.userId),
+        notKnown(communityQuestionTodo.userId),
+      )),
     ),
     ...(childThreadId && childMessageIds
       ? [
           notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(communityReadState)
-              .where(and(
-                eq(communityReadState.channelId, childThreadId),
-                humanUserExistsCondition(db, communityReadState.userId),
-                notInArray(communityReadState.userId, knownImpactedSet),
-              )),
+            db.select({ one: sql<number>`1` }).from(accountChannelCursor).where(and(
+              eq(accountChannelCursor.channelId, childThreadId),
+              humanUserExistsCondition(db, accountChannelCursor.accountId),
+              notKnown(accountChannelCursor.accountId),
+            )),
           ),
           notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(communityMention)
-              .where(and(
-                inArray(communityMention.messageId, childMessageIds),
-                humanUserExistsCondition(db, communityMention.userId),
-                notInArray(communityMention.userId, knownImpactedSet),
-              )),
+            db.select({ one: sql<number>`1` }).from(communityMention).where(and(
+              inArray(communityMention.messageId, childMessageIds),
+              humanUserExistsCondition(db, communityMention.userId),
+              notKnown(communityMention.userId),
+            )),
           ),
           notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(communityQuestionTodo)
-              .where(and(
-                eq(communityQuestionTodo.channelId, childThreadId),
-                isNull(communityQuestionTodo.dismissedAt),
-                humanUserExistsCondition(db, communityQuestionTodo.userId),
-                notInArray(communityQuestionTodo.userId, knownImpactedSet),
-              )),
-          ),
-          notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(communityChannelMember)
-              .where(and(
-                eq(communityChannelMember.channelId, childThreadId),
-                eq(communityChannelMember.relation, "notify"),
-                eq(communityChannelMember.hasUnread, 1),
-                humanUserExistsCondition(db, communityChannelMember.userId),
-                notInArray(communityChannelMember.userId, knownImpactedSet),
-              )),
+            db.select({ one: sql<number>`1` }).from(communityQuestionTodo).where(and(
+              eq(communityQuestionTodo.channelId, childThreadId),
+              isNull(communityQuestionTodo.dismissedAt),
+              humanUserExistsCondition(db, communityQuestionTodo.userId),
+              notKnown(communityQuestionTodo.userId),
+            )),
           ),
         ]
       : []),
   )!;
 
-  const childThreadStable = childThreadId
-    ? sql<boolean>`NOT EXISTS (
-        SELECT 1 FROM ${communityChannel} AS guarded_child
-        WHERE guarded_child.parent_channel_id = ${input.channelId}
-          AND guarded_child.parent_message_id = ${input.messageId}
-          AND guarded_child.parent_channel_id IS NOT NULL
-          AND guarded_child.parent_message_id IS NOT NULL
-          AND guarded_child.id != ${childThreadId}
-      )`
-    : sql<boolean>`NOT EXISTS (
-        SELECT 1 FROM ${communityChannel} AS guarded_child
-        WHERE guarded_child.parent_channel_id = ${input.channelId}
-          AND guarded_child.parent_message_id = ${input.messageId}
-          AND guarded_child.parent_channel_id IS NOT NULL
-          AND guarded_child.parent_message_id IS NOT NULL
-      )`;
+  const childThreadStable = sql<boolean>`NOT EXISTS (
+    SELECT 1 FROM ${communityChannel} AS guarded_child
+    WHERE guarded_child.parent_channel_id = ${input.channelId}
+      AND guarded_child.parent_message_id = ${input.messageId}
+      AND guarded_child.parent_channel_id IS NOT NULL
+      AND guarded_child.parent_message_id IS NOT NULL
+      AND (${childThreadId ? sql`guarded_child.id != ${childThreadId}` : sql`1 = 1`})
+  )`;
 
   const threadEffectPredicate = childThreadId
     ? sql<boolean>`
         OR EXISTS (
-          SELECT 1 FROM ${communityReadState} AS thread_state
-          WHERE thread_state.user_id = enumerated_user.id
+          SELECT 1 FROM ${accountChannelCursor} AS thread_state
+          WHERE thread_state.account_id = enumerated_user.id
             AND thread_state.channel_id = ${childThreadId}
         )
         OR EXISTS (
@@ -323,13 +277,6 @@ async function softDeleteMessageAttempt(
           WHERE thread_todo.user_id = enumerated_user.id
             AND thread_todo.dismissed_at IS NULL
             AND +thread_todo.channel_id = ${childThreadId}
-        )
-        OR EXISTS (
-          SELECT 1 FROM ${communityChannelMember} AS thread_notify
-          WHERE thread_notify.channel_id = ${childThreadId}
-            AND thread_notify.user_id = enumerated_user.id
-            AND thread_notify.relation = 'notify'
-            AND thread_notify.has_unread = 1
         )
       `
     : sql``;
@@ -357,34 +304,6 @@ async function softDeleteMessageAttempt(
   const now = new Date().toISOString();
   const guard = and(messageStillLive, impactedHumansStable, childThreadStable)!;
 
-  const deleteAttachments = db
-    .delete(communityMessageAttachment)
-    .where(and(eq(communityMessageAttachment.messageId, input.messageId), guard));
-
-  const deletePins = db
-    .delete(communityPin)
-    .where(and(
-      eq(communityPin.channelId, input.channelId),
-      eq(communityPin.messageId, input.messageId),
-      guard,
-    ));
-
-  const deleteReactions = db
-    .delete(communityReaction)
-    .where(and(eq(communityReaction.messageId, input.messageId), guard));
-
-  const deleteMentions = db
-    .delete(communityMention)
-    .where(and(eq(communityMention.messageId, input.messageId), guard));
-
-  const deleteQuestionTodos = db
-    .delete(communityQuestionTodo)
-    .where(and(eq(communityQuestionTodo.messageId, input.messageId), guard));
-
-  const deleteMarks = db
-    .delete(communityMessageMark)
-    .where(and(eq(communityMessageMark.messageId, input.messageId), guard));
-
   const deleteChildThread = childThreadId
     ? db
         .delete(communityChannel)
@@ -397,27 +316,35 @@ async function softDeleteMessageAttempt(
         .returning({ id: communityChannel.id })
     : null;
 
+  const survivingSub = (col: "seq" | "created_at") => sql`(
+    SELECT surviving.${sql.raw(col)}
+    FROM community_message AS surviving
+    WHERE surviving.channel_id = ${input.channelId}
+      AND surviving.id != ${input.messageId}
+      AND surviving.deleted_at IS NULL
+      AND COALESCE(surviving.type, 'default') != 'system'
+    ORDER BY surviving.${sql.raw(col)} DESC
+    LIMIT 1
+  )`;
   const updateChannel = db
     .update(communityChannel)
     .set({
-      messageCount: sql<number>`CASE
-        WHEN COALESCE(${communityChannel.messageCount}, 0) > 0
-          THEN ${communityChannel.messageCount} - 1
-        ELSE 0
-      END`,
-      lastMessageAt: sql<string | null>`(
-        SELECT surviving.created_at
-        FROM community_message AS surviving
-        WHERE surviving.channel_id = ${input.channelId}
-          AND surviving.id != ${input.messageId}
-          AND surviving.deleted_at IS NULL
-          AND COALESCE(surviving.type, 'default') != 'system'
-        ORDER BY surviving.created_at DESC
-        LIMIT 1
-      )`,
+      messageCount: sql<number>`
+        CASE
+          WHEN COALESCE(${communityChannel.messageCount}, 0) > 0
+            THEN ${communityChannel.messageCount} - 1
+          ELSE 0
+        END
+      `,
+      lastVisibleSeq: sql<number>`COALESCE(${survivingSub("seq")}, 0)`,
+      lastMessageAt: sql<string | null>`${survivingSub("created_at")}`,
     })
     .where(and(eq(communityChannel.id, input.channelId), guard))
-    .returning({ lastMessageAt: communityChannel.lastMessageAt });
+    .returning({
+      lastMessageAt: communityChannel.lastMessageAt,
+      lastVisibleSeq: communityChannel.lastVisibleSeq,
+      messageCount: communityChannel.messageCount,
+    });
 
   const softDeleteRow = db
     .update(communityMessage)
@@ -425,6 +352,7 @@ async function softDeleteMessageAttempt(
       content: "",
       embeds: null,
       mentionType: null,
+      mentionIdsJson: null,
       friendshipId: null,
       deletedAt: now,
     })
@@ -435,10 +363,7 @@ async function softDeleteMessageAttempt(
       impactedHumansStable,
       childThreadStable,
     ))
-    .returning({
-      id: communityMessage.id,
-      deletedAt: communityMessage.deletedAt,
-    });
+    .returning({ id: communityMessage.id, deletedAt: communityMessage.deletedAt });
 
   const messageDeletedGuard = sql<boolean>`EXISTS (
     SELECT 1 FROM community_message AS deleted_message
@@ -447,47 +372,92 @@ async function softDeleteMessageAttempt(
       AND deleted_message.deleted_at IS NOT NULL
   )`;
 
-  const deletePages = db
-    .delete(communityMessagePage)
-    .where(and(eq(communityMessagePage.messageId, input.messageId), messageDeletedGuard));
-
-  const deleteTags = db
-    .delete(communityMessageTag)
-    .where(and(eq(communityMessageTag.messageId, input.messageId), messageDeletedGuard));
-
-  const deleteBotCreationRequests = db
-    .delete(communityBotCreationRequest)
-    .where(and(eq(communityBotCreationRequest.messageId, input.messageId), messageDeletedGuard));
-
-  const deleteBotTriggerRequests = db
-    .delete(communityBotTriggerRequest)
-    .where(and(eq(communityBotTriggerRequest.messageId, input.messageId), messageDeletedGuard));
-
-  const deleteServerSetupRequests = db
-    .delete(communityServerSetupRequest)
-    .where(and(eq(communityServerSetupRequest.messageId, input.messageId), messageDeletedGuard));
-
-  const deleteBotTaskEvents = db
-    .delete(communityBotTaskEvent)
-    .where(and(eq(communityBotTaskEvent.messageId, input.messageId), messageDeletedGuard));
-
   const preSoftDeleteCleanup = [
-    deleteAttachments,
-    deletePins,
-    deleteReactions,
-    deleteMentions,
-    deleteQuestionTodos,
-    deleteMarks,
+    db.delete(communityMessageAttachment).where(and(
+      eq(communityMessageAttachment.messageId, input.messageId),
+      guard,
+    )),
+    db.delete(communityPin).where(and(
+      eq(communityPin.channelId, input.channelId),
+      eq(communityPin.messageId, input.messageId),
+      guard,
+    )),
+    db.delete(communityReaction).where(and(
+      eq(communityReaction.messageId, input.messageId),
+      guard,
+    )),
+    db.delete(communityMention).where(and(
+      eq(communityMention.messageId, input.messageId),
+      guard,
+    )),
+    db.delete(communityQuestionTodo).where(and(
+      eq(communityQuestionTodo.messageId, input.messageId),
+      guard,
+    )),
+    db.delete(communityMessageMark).where(and(
+      eq(communityMessageMark.messageId, input.messageId),
+      guard,
+    )),
   ];
+  const clearKernelCursorUnread = db
+    .update(accountChannelCursor)
+    .set({ hasUnread: 0 })
+    .where(and(
+      eq(accountChannelCursor.channelId, input.channelId),
+      eq(accountChannelCursor.participating, 1),
+      eq(accountChannelCursor.hasUnread, 1),
+      sql`
+        MAX(${accountChannelCursor.readSeq}, ${accountChannelCursor.floorSeq}) >= COALESCE((
+          SELECT MAX(m.seq)
+          FROM community_message m
+          INNER JOIN community_channel c ON c.id = ${accountChannelCursor.channelId}
+          WHERE m.channel_id = ${accountChannelCursor.channelId}
+            AND m.id != ${input.messageId}
+            AND m.deleted_at IS NULL
+            AND COALESCE(m.type, 'default') != 'system'
+            AND (
+              m.author_id != ${accountChannelCursor.accountId}
+              OR (c.type = 'work_thread' AND m.author_role = 'work_agent')
+            )
+            AND NOT (
+              c.type = 'work_thread'
+              AND m.author_role = 'work_agent'
+              AND trim(COALESCE(m.content, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
+            )
+        ), 0)
+      `,
+      messageDeletedGuard,
+    ));
+
   const postSoftDeleteCleanup = [
-    deletePages,
-    deleteTags,
-    deleteBotCreationRequests,
-    deleteBotTriggerRequests,
-    deleteServerSetupRequests,
-    deleteBotTaskEvents,
+    db.delete(communityMessagePage).where(and(
+      eq(communityMessagePage.messageId, input.messageId),
+      messageDeletedGuard,
+    )),
+    db.delete(communityMessageTag).where(and(
+      eq(communityMessageTag.messageId, input.messageId),
+      messageDeletedGuard,
+    )),
+    db.delete(communityBotCreationRequest).where(and(
+      eq(communityBotCreationRequest.messageId, input.messageId),
+      messageDeletedGuard,
+    )),
+    db.delete(communityBotTriggerRequest).where(and(
+      eq(communityBotTriggerRequest.messageId, input.messageId),
+      messageDeletedGuard,
+    )),
+    db.delete(communityServerSetupRequest).where(and(
+      eq(communityServerSetupRequest.messageId, input.messageId),
+      messageDeletedGuard,
+    )),
+    db.delete(communityBotTaskEvent).where(and(
+      eq(communityBotTaskEvent.messageId, input.messageId),
+      messageDeletedGuard,
+    )),
+    clearKernelCursorUnread,
   ];
   const hasImpacted = impactedUserIds.length > 0;
+  const uniqueThreadImpacted = childThreadId ? [...new Set(threadImpactedUserIds)] : [];
   const revisionIndex = 0;
   const baseOffset = (hasImpacted ? 1 : 0) + preSoftDeleteCleanup.length;
   const deleteChildThreadIndex = deleteChildThread ? baseOffset : -1;
@@ -500,6 +470,7 @@ async function softDeleteMessageAttempt(
           db,
           impactedUserIds,
           and(messageStillLive, impactedHumansStable, childThreadStable, enumeratedUserHasEffect)!,
+          uniqueThreadImpacted.length > 0 ? { bumpFullSyncUserIds: uniqueThreadImpacted } : undefined,
         )]
       : []),
     ...preSoftDeleteCleanup,
@@ -510,7 +481,11 @@ async function softDeleteMessageAttempt(
   ] as any)) as unknown[];
 
   const updatedRows = results[softDeleteIndex] as Array<{ id: string; deletedAt: string | null }>;
-  const channelRows = results[channelUpdateIndex] as Array<{ lastMessageAt: string | null }>;
+  const channelRows = results[channelUpdateIndex] as Array<{
+    lastMessageAt: string | null;
+    lastVisibleSeq: number;
+    messageCount: number | null;
+  }>;
   const deletedThreadRows = deleteChildThreadIndex >= 0
     ? (results[deleteChildThreadIndex] as Array<{ id: string }>)
     : [];
@@ -568,6 +543,8 @@ async function softDeleteMessageAttempt(
     deleted: true,
     deletedAt: deletedRow.deletedAt ?? now,
     lastMessageAt: channelRows[0]?.lastMessageAt ?? null,
+    lastVisibleSeq: channelRows[0]?.lastVisibleSeq ?? 0,
+    messageCount: channelRows[0]?.messageCount ?? 0,
     wasPinned: pinRows.length > 0,
     deletedThreadId: deletedThreadRows[0]?.id ?? null,
     readStateRevisions: revisions,

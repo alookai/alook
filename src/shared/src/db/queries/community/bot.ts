@@ -18,7 +18,22 @@
  * return null / 404 at the route. The victim's state must be untouched.
  */
 
-import { type SQL, aliasedTable, and, desc, eq, exists, gt, gte, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import {
+  type SQL,
+  aliasedTable,
+  and,
+  desc,
+  eq,
+  exists,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { user } from "../../schema";
 import { jsonTextSet } from "../json-set";
 import {
@@ -27,7 +42,17 @@ import {
 } from "../../community-machine-schema";
 import { buildSoftDeleteBotWebhookStatements } from "./bot-webhook";
 import { buildSoftDeleteBotTaskStatements } from "./bot-task";
-import { communityBotChannelFollow, communityServerMember, communityUserProfile, communityReadState, communityBotDailyTokenUsage, communityBotActivityEvent, communityChannel, communityChannelMember, communityMessage, communityReadStateRevision } from "../../community-schema";
+import {
+  accountChannelCursor,
+  communityBotChannelFollow,
+  communityServerMember,
+  communityUserProfile,
+  communityBotDailyTokenUsage,
+  communityChannel,
+  communityChannelMember,
+  communityMessage,
+  communityReadStateRevision,
+} from "../../community-schema";
 import {
   DailyUsageBreakdownListSchema,
   type DailyUsageBreakdownEntry,
@@ -464,42 +489,46 @@ function activationCursorCatchupBuilder(
     .orderBy(desc(latestMessage.createdAt), desc(latestMessage.id))
     .limit(1);
 
-  const latestVisibleMessages = db
-    .select({
-      id: sql<string>`lower(hex(randomblob(16)))`.as("id"),
-      userId: sql<string>`${botId}`.as("user_id"),
-      channelId: message.channelId,
-      lastReadAt: message.createdAt,
-      lastReadMessageId: message.id,
-      lastReadSeq: message.seq,
-      revision: sql<number>`0`.as("revision"),
-    })
+  const participatingSql = sql<number>`CASE WHEN ${channel.type} IN ('dm', 'group_dm', 'thread', 'work_thread') THEN 1 ELSE 0 END`;
+  const latestVisibleMessages = db.select({
+    accountId: sql<string>`${botId}`.as("account_id"),
+    channelId: message.channelId,
+    participating: participatingSql.as("participating"),
+    floorSeq: sql<number>`0`.as("floor_seq"),
+    readSeq: message.seq,
+    readMessageId: message.id,
+    readAt: message.createdAt,
+    hasUnread: sql<number>`0`.as("has_unread"),
+    updatedRev: sql<number>`0`.as("updated_rev"),
+  })
     .from(channel)
     .innerJoin(message, eq(message.id, sql<string>`COALESCE((${latestSequencedId}), (${latestLegacyId}))`))
-    .where(
-      and(
-        exists(ownerScopedBotIds(db, botId, ownerId, false)),
-        or(inArray(channel.serverId, serverIds), inArray(channel.id, accessChannelIds)),
-        or(notInArray(channel.type, participantTypes), inArray(channel.id, notifyChannelIds)),
-        channelReadableSql(botId, {
-          id: channel.id, type: channel.type,
-          serverId: channel.serverId, parentChannelId: channel.parentChannelId, creatorId: channel.creatorId,
-        }),
-        or(ne(channel.type, "dm"), dmPeerReadableSql(db, botId, channel.id)),
-      ),
-    );
+    .where(and(
+      exists(ownerScopedBotIds(db, botId, ownerId, false)),
+      or(inArray(channel.serverId, serverIds), inArray(channel.id, accessChannelIds)),
+      or(notInArray(channel.type, participantTypes), inArray(channel.id, notifyChannelIds)),
+      channelReadableSql(botId, {
+        id: channel.id,
+        type: channel.type,
+        serverId: channel.serverId,
+        parentChannelId: channel.parentChannelId,
+        creatorId: channel.creatorId,
+      }),
+      or(ne(channel.type, "dm"), dmPeerReadableSql(db, botId, channel.id)),
+    ));
 
   return db
-    .insert(communityReadState)
+    .insert(accountChannelCursor)
     .select(latestVisibleMessages)
     .onConflictDoUpdate({
-      target: [communityReadState.userId, communityReadState.channelId],
+      target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
       set: {
-        lastReadAt: sql`excluded.last_read_at`,
-        lastReadMessageId: sql`excluded.last_read_message_id`,
-        lastReadSeq: sql`excluded.last_read_seq`,
+        readSeq: sql`excluded.read_seq`,
+        readMessageId: sql`excluded.read_message_id`,
+        readAt: sql`excluded.read_at`,
+        hasUnread: 0,
       },
-      setWhere: sql`${communityReadState.lastReadSeq} < excluded.last_read_seq`,
+      setWhere: sql`${accountChannelCursor.readSeq} < excluded.read_seq`,
     });
 }
 
@@ -692,39 +721,56 @@ function toWakeBotFields<TName extends string | null>(botUserId: string, r: {
   };
 }
 
-export async function findWakeCandidates(
+export function buildWakeCandidatesQuery(
   db: Database,
-  opts: {
-    recipients: string[];
-    channelId: string;
-    newSeq: number;
-  }
-): Promise<WakeCandidate[]> {
-  const uniqueRecipients = [...new Set(opts.recipients.filter((id) => id.length > 0))];
-  if (uniqueRecipients.length === 0) return [];
-  const scopeCond = eq(communityReadState.channelId, opts.channelId);
-
-  const rows = await db
+  uniqueRecipients: readonly string[],
+  channelId: string,
+) {
+  return db
     .select({
       botUserId: user.id,
       ...BOT_WAKE_COLUMNS,
       instruction: communityUserProfile.aboutMe,
-      lastReadSeq: communityReadState.lastReadSeq,
+      lastReadSeq: accountChannelCursor.readSeq,
+      floorSeq: accountChannelCursor.floorSeq,
     })
     .from(communityBotBinding)
     .innerJoin(user, eq(user.id, communityBotBinding.userId))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
-    .leftJoin(communityReadState, and(eq(communityReadState.userId, communityBotBinding.userId), scopeCond))
+    .leftJoin(
+      accountChannelCursor,
+      and(
+        eq(accountChannelCursor.accountId, communityBotBinding.userId),
+        eq(accountChannelCursor.channelId, channelId),
+      ),
+    )
     .where(
       and(
         inArray(communityBotBinding.userId, jsonTextSet(db, uniqueRecipients)),
         eq(communityBotBinding.isActive, true),
-      )
+      ),
     );
+}
 
+export function mapWakeCandidateRows(
+  rows: Awaited<ReturnType<typeof buildWakeCandidatesQuery>>,
+  newSeq: number,
+): WakeCandidate[] {
   return rows
-    .filter((r) => r.isBot && r.deletedAt === null && (r.lastReadSeq ?? 0) < opts.newSeq)
+    .filter((r) => r.isBot && r.deletedAt === null && Math.max(r.lastReadSeq ?? 0, r.floorSeq ?? 0) < newSeq)
     .map((r) => ({ ...toWakeBotFields(r.botUserId, r), instruction: r.instruction ?? "" }));
+}
+
+export async function findWakeCandidates(
+  db: Database,
+  opts: { recipients: string[]; channelId: string; newSeq: number },
+): Promise<WakeCandidate[]> {
+  const uniqueRecipients = [...new Set(opts.recipients.filter((id) => id.length > 0))];
+  if (uniqueRecipients.length === 0) return [];
+  return mapWakeCandidateRows(
+    await buildWakeCandidatesQuery(db, uniqueRecipients, opts.channelId),
+    opts.newSeq,
+  );
 }
 
 export type BotWakeContext =
@@ -1105,58 +1151,10 @@ export async function updateBotRuntimeConfig(
   return rows[0] ?? null;
 }
 
-/**
- * Record a context refresh on a bot: stamp `lastRefreshContextAt`. Called at —
- * and ONLY at — the audit chokepoints that record a context refresh: `nap`,
- * `session_reset`, and `provider_changed`. Keeping this the single write
- * point is what makes the field a monotonic historical fact that never drifts
- * from the audit log or the live FSM. Scoped to `isBot=true` and not
- * soft-deleted; the caller has already authorized the action (runner-key for
- * nap, owner for reset/switch), so no ownerUserId predicate here. `now` is injected so
- * callers pass the same instant they wrote the audit row.
- */
-export async function touchBotRefreshContext(
-  db: Database,
-  botId: string,
-  now: string
-): Promise<void> {
-  await db
-    .update(user)
-    .set({ lastRefreshContextAt: now })
-    .where(and(eq(user.id, botId), eq(user.isBot, true), isNull(user.deletedAt)));
-}
-
-/**
- * Batchable Awake stamp for a reliable audit insert. The exact audit row must
- * exist with the same validated completion timestamp, so a duplicate event-id
- * retry cannot move Awake or create an audit/timestamp split. The monotonic
- * predicate also prevents a delayed reset from overwriting a newer wake/reset.
- */
-export function touchBotRefreshContextForAuditEventStatement(
-  db: Database,
-  botId: string,
-  eventId: string,
-  createdAt: string,
-) {
-  const exactInsertedEvent = db
-    .select({ id: communityBotActivityEvent.id })
-    .from(communityBotActivityEvent)
-    .where(and(
-      eq(communityBotActivityEvent.id, eventId),
-      eq(communityBotActivityEvent.botId, botId),
-      eq(communityBotActivityEvent.createdAt, createdAt),
-    ));
-  return db
-    .update(user)
-    .set({ lastRefreshContextAt: createdAt })
-    .where(and(
-      eq(user.id, botId),
-      eq(user.isBot, true),
-      isNull(user.deletedAt),
-      or(isNull(user.lastRefreshContextAt), lt(user.lastRefreshContextAt, createdAt)),
-      exists(exactInsertedEvent),
-    ));
-}
+export {
+  touchBotRefreshContext,
+  touchBotRefreshContextForAuditEventStatement,
+} from "./bot-audit-log";
 
 /**
  * Soft-delete a bot atomically:

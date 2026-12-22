@@ -161,7 +161,7 @@ export async function buildServerChannelGroups(
 ): Promise<CommunityCliChannelGroup[]> {
   const [rows, categories] = await Promise.all([
     withD1Retry(
-      () => queries.communityChannel.listChannelsForMember(db, server.id, memberUserId),
+      () => queries.communityChannel.listServerChannelsForViewer(db, server.id, memberUserId),
       SERVERS_CHANNELS_RETRY_OPTS,
     ),
     withD1Retry(

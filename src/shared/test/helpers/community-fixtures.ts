@@ -1,11 +1,12 @@
+import { sql } from "drizzle-orm"
 import type { Database } from "../../src/db"
 import { user } from "../../src/db/schema"
 import {
+  accountChannelCursor,
   communityCategory,
   communityChannel,
   communityChannelMember,
   communityMessage,
-  communityReadState,
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema"
@@ -32,10 +33,14 @@ type MessageSeed = Partial<typeof communityMessage.$inferInsert> & {
   authorId: string
   seq: number
 }
-type ReadStateSeed = Partial<typeof communityReadState.$inferInsert> & {
-  id: string
+type ReadStateSeed = {
+  id?: string
   userId: string
   channelId: string
+  lastReadAt?: string | null
+  lastReadMessageId?: string | null
+  lastReadSeq?: number
+  revision?: number
 }
 
 export async function seedUsers(db: Database, rows: UserSeed[]): Promise<void> {
@@ -95,6 +100,25 @@ export async function seedChannelMembers(db: Database, rows: ChannelMemberSeed[]
     addedAt: DEFAULT_TS,
     ...row,
   })))
+  const notifyRows = rows.filter(row => row.relation === "notify")
+  if (notifyRows.length > 0) {
+    await db.insert(accountChannelCursor).values(notifyRows.map(row => ({
+      accountId: row.userId,
+      channelId: row.channelId,
+      participating: 1,
+      floorSeq: 0,
+      readSeq: 0,
+      hasUnread: row.hasUnread ?? 1,
+      updatedRev: 0,
+    }))).onConflictDoUpdate({
+      target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+      set: {
+        participating: 1,
+        floorSeq: 0,
+        hasUnread: sql`MAX(${accountChannelCursor.hasUnread}, excluded.has_unread)`,
+      },
+    })
+  }
 }
 
 export async function seedMessages(db: Database, rows: MessageSeed[]): Promise<void> {
@@ -104,13 +128,46 @@ export async function seedMessages(db: Database, rows: MessageSeed[]): Promise<v
     createdAt: DEFAULT_TS,
     ...row,
   })))
+  const maxByChannel = new Map<string, { seq: number; visSeq: number; at: string | null }>()
+  for (const row of rows) {
+    const prev = maxByChannel.get(row.channelId) ?? { seq: 0, visSeq: 0, at: null }
+    const isVis = !row.deletedAt && (row.type ?? "default") !== "system"
+    const at = row.createdAt ?? DEFAULT_TS
+    maxByChannel.set(row.channelId, {
+      seq: Math.max(prev.seq, row.seq),
+      visSeq: isVis ? Math.max(prev.visSeq, row.seq) : prev.visSeq,
+      at: isVis && (!prev.at || at > prev.at) ? at : prev.at,
+    })
+  }
+  for (const [channelId, head] of maxByChannel) {
+    await db.update(communityChannel).set({
+      lastSeq: sql`MAX(${communityChannel.lastSeq}, ${head.seq})`,
+      lastVisibleSeq: sql`MAX(${communityChannel.lastVisibleSeq}, ${head.visSeq})`,
+      ...(head.at ? { lastMessageAt: sql`COALESCE(MAX(${communityChannel.lastMessageAt}, ${head.at}), ${head.at})` } : {}),
+    }).where(sql`${communityChannel.id} = ${channelId}`)
+  }
 }
 
 export async function seedReadStates(db: Database, rows: ReadStateSeed[]): Promise<void> {
   if (rows.length === 0) return
-  await db.insert(communityReadState).values(rows.map(row => ({
-    lastReadAt: DEFAULT_TS,
-    lastReadSeq: 0,
-    ...row,
-  })))
+  await db.insert(accountChannelCursor).values(rows.map(row => ({
+    accountId: row.userId,
+    channelId: row.channelId,
+    participating: 0,
+    floorSeq: 0,
+    readSeq: row.lastReadSeq ?? 0,
+    readMessageId: row.lastReadMessageId ?? `seed-read-${row.userId}-${row.channelId}`,
+    readAt: row.lastReadAt ?? DEFAULT_TS,
+    hasUnread: 0,
+    updatedRev: row.revision ?? 0,
+  }))).onConflictDoUpdate({
+    target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+    set: {
+      readSeq: sql`excluded.read_seq`,
+      readMessageId: sql`excluded.read_message_id`,
+      readAt: sql`excluded.read_at`,
+      hasUnread: 0,
+      updatedRev: sql`excluded.updated_rev`,
+    },
+  })
 }

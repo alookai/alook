@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { getPlatformProxy } from "wrangler"
 import { createDb } from "../../../shared/src/db/index"
 import { user } from "../../../shared/src/db/schema"
-import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment, communityReadState, communityReadStateRevision } from "../../../shared/src/db/community-schema"
+import { accountChannelCursor, communityAttachment, communityChannel, communityMessage, communityMessageAttachment, communityReadStateRevision } from "../../../shared/src/db/community-schema"
 import { createMessage } from "../../../shared/src/db/queries/community/message"
 import { fillHistoricalProfile, type HistoricalActor, type HistoricalRow } from "./e2e-ui/_fixtures/historical-profile"
 
@@ -43,7 +43,7 @@ afterEach(async () => {
   for (const id of channels.splice(0)) {
     await db.delete(communityChannel).where(eq(communityChannel.id, id))
     expect(await db.select().from(communityMessage).where(eq(communityMessage.channelId, id))).toEqual([])
-    expect(await db.select().from(communityReadState).where(eq(communityReadState.channelId, id))).toEqual([])
+    expect(await db.select().from(accountChannelCursor).where(eq(accountChannelCursor.channelId, id))).toEqual([])
   }
   for (const id of attachments.splice(0)) {
     expect(await db.select().from(communityMessageAttachment).where(eq(communityMessageAttachment.attachmentId, id))).toEqual([])
@@ -116,7 +116,7 @@ describe("case historical profile through native local D1", () => {
     const middle = await otherDb.select({ id: communityMessage.id, seq: communityMessage.seq, content: communityMessage.content }).from(communityMessage)
       .where(and(eq(communityMessage.channelId, input.channelId), eq(communityMessage.seq, 150)))
     expect(middle).toEqual([{ id: `${input.idPrefix}_000149`, seq: 150, content: "history 149\n\nbody 149" }])
-    const states = await otherDb.select({ userId: communityReadState.userId, seq: communityReadState.lastReadSeq }).from(communityReadState).where(eq(communityReadState.channelId, input.channelId))
+    const states = await otherDb.select({ userId: accountChannelCursor.accountId, seq: accountChannelCursor.readSeq }).from(accountChannelCursor).where(eq(accountChannelCursor.channelId, input.channelId))
     expect(states).toEqual([{ userId: input.actors[1]!.id, seq: 300 }])
     expect(await otherDb.select({ revision: communityReadStateRevision.revision }).from(communityReadStateRevision).where(eq(communityReadStateRevision.userId, input.actors[1]!.id))).toEqual([{ revision: 300 }])
   })
@@ -134,7 +134,7 @@ describe("case historical profile through native local D1", () => {
     expect(result.ids[145]).toBe(`${input.idPrefix}_000145`)
     expect(await db.select({ attachmentId: communityMessageAttachment.attachmentId, position: communityMessageAttachment.position }).from(communityMessageAttachment)
       .where(eq(communityMessageAttachment.messageId, result.ids[145]!))).toEqual([{ attachmentId, position: 0 }])
-    expect(await db.select({ userId: communityReadState.userId, seq: communityReadState.lastReadSeq }).from(communityReadState).where(eq(communityReadState.channelId, input.channelId)).orderBy(asc(communityReadState.userId)))
+    expect(await db.select({ userId: accountChannelCursor.accountId, seq: accountChannelCursor.readSeq }).from(accountChannelCursor).where(eq(accountChannelCursor.channelId, input.channelId)).orderBy(asc(accountChannelCursor.accountId)))
       .toEqual([{ userId: input.actors[0]!.id, seq: 146 }, { userId: input.actors[1]!.id, seq: 300 }])
   })
 
@@ -147,12 +147,35 @@ describe("case historical profile through native local D1", () => {
     expect(await db.select({ content: communityMessage.content }).from(communityMessage).where(eq(communityMessage.channelId, input.channelId))).toEqual([{ content: "existing" }])
   })
 
+  it("accepts nonauthor hasUnread flipping 0 -> 1 on a participating DM when read watermark stays unchanged", async () => {
+    const input = await fixture()
+    await db.insert(accountChannelCursor).values({
+      accountId: input.actors[0]!.id,
+      channelId: input.channelId,
+      participating: 1,
+      floorSeq: 0,
+      readSeq: 0,
+      readMessageId: null,
+      readAt: null,
+      hasUnread: 0,
+      updatedRev: 0,
+    }).onConflictDoUpdate({
+      target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+      set: { participating: 1, floorSeq: 0, readSeq: 0, readMessageId: null, readAt: null, hasUnread: 0, updatedRev: 0 },
+    })
+    const result = await fillHistoricalProfile(db, { ...input, rows: input.rows.slice(0, 5) })
+    expect(result.count).toBe(5)
+    const nonAuthor = await db.select().from(accountChannelCursor)
+      .where(and(eq(accountChannelCursor.channelId, input.channelId), eq(accountChannelCursor.accountId, input.actors[0]!.id)))
+    expect(nonAuthor).toMatchObject([{ readSeq: 0, readMessageId: null, readAt: null, floorSeq: 0, hasUnread: 1 }])
+  })
+
   it("rejects a pre-advanced reader without rewriting its watermark", async () => {
     const input = await fixture()
-    await db.insert(communityReadState).values({ userId: input.actors[0]!.id, channelId: input.channelId, lastReadAt: "2026-01-01T00:00:00.000Z", lastReadSeq: 1 })
+    await db.insert(accountChannelCursor).values({ accountId: input.actors[0]!.id, channelId: input.channelId, readAt: "2026-01-01T00:00:00.000Z", readSeq: 1 })
     await expect(fillHistoricalProfile(db, input)).rejects.toThrow("original unread case baseline")
     expect(await db.select().from(communityMessage).where(eq(communityMessage.channelId, input.channelId))).toEqual([])
-    expect(await db.select({ seq: communityReadState.lastReadSeq }).from(communityReadState).where(eq(communityReadState.channelId, input.channelId))).toEqual([{ seq: 1 }])
+    expect(await db.select({ seq: accountChannelCursor.readSeq }).from(accountChannelCursor).where(eq(accountChannelCursor.channelId, input.channelId))).toEqual([{ seq: 1 }])
   })
 
   it("stops writing when the case owner retires and leaves cleanup-addressable rows", async () => {

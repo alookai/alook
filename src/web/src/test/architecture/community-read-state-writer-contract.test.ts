@@ -4,10 +4,6 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const repositoryRoot = fileURLToPath(new URL("../../../../../", import.meta.url))
-const sharedCommunityQueries = resolve(
-  repositoryRoot,
-  "src/shared/src/db/queries/community",
-)
 
 function walkTypeScript(directory: string, files: string[] = []): string[] {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -39,25 +35,30 @@ describe("human account read-state writer contract", () => {
   })
 
   it("keeps every direct read-state writer in the reviewed allowlist", () => {
-    const directWriters = walkTypeScript(sharedCommunityQueries)
-      .filter((path) => /\.(?:insert|update|delete)\(\s*communityReadState\s*\)/m.test(readFileSync(path, "utf8")))
+    const sharedSrc = resolve(repositoryRoot, "src/shared/src")
+    const directWriters = walkTypeScript(sharedSrc)
+      .filter((path) => !path.endsWith(".test.ts"))
+      .filter((path) => /\.(?:insert|update|delete)\(\s*accountChannelCursor\s*\)/m.test(readFileSync(path, "utf8")))
       .map((path) => relative(repositoryRoot, path).replaceAll("\\", "/"))
       .sort()
 
     expect(directWriters).toEqual([
+      "src/shared/src/community/kernel/append.ts",
+      "src/shared/src/community/kernel/cursor.ts",
+      "src/shared/src/db/queries/account-deletion.ts",
       "src/shared/src/db/queries/community/bot.ts",
       "src/shared/src/db/queries/community/forum-post-delete.ts",
-      "src/shared/src/db/queries/community/message.ts",
-      "src/shared/src/db/queries/community/read-state.ts",
+      "src/shared/src/db/queries/community/message-delete.ts",
     ])
   })
 
   it("requires every human-capable writer and FK cascade to mint only bounded revisions", () => {
     const message = source("src/shared/src/db/queries/community/message.ts")
+    const kernelAppend = source("src/shared/src/community/kernel/append.ts")
     expect(message).toContain('authorKind?: "human" | "bot"')
-    expect(message).toContain("communityReadStateRevision")
-    expect(message).toContain("authorWatermark")
-    expect(message).toMatch(/return\s*\{\s*\.\.\.msg,[^}]*readStateRevision:\s*revision/s)
+    expect(kernelAppend).toContain("communityReadStateRevision")
+    expect(kernelAppend).toContain("buildAuthorCursorStatements")
+    expect(kernelAppend).toContain("readStateRevision: revision")
     expect(message).not.toContain("hardDeleteMessage")
     expect(message).not.toContain("humanSnapshot")
 

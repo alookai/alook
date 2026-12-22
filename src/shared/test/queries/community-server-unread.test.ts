@@ -78,33 +78,33 @@ describe("listEligibleUnreadChannels", () => {
       VALUES ('channel-a-2', 'server-a', NULL, 'a-2', 'text', 0, '2026-01-01T00:00:00Z');
       INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq)
       VALUES ('a-second-1', 'author', 'second', '2026-01-04T00:00:00Z', 'channel-a-2', 1);
-      UPDATE community_read_state SET last_read_seq = 2 WHERE id = 'read-a';
+      UPDATE account_channel_cursor SET read_seq = 2 WHERE account_id = 'viewer' AND channel_id = 'channel-a';
     `)
     await expect(eligibleServerIds()).resolves.toEqual(["server-a"])
 
     sqlite.exec(`
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES ('read-a-2', 'viewer', 'channel-a-2', '2026-01-04T00:00:00Z', 'a-second-1', 1);
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('viewer', 'channel-a-2', 0, 0, 1, 'a-second-1', '2026-01-04T00:00:00Z', 0, 0);
     `)
     await expect(eligibleServerIds()).resolves.toEqual([])
 
     sqlite.exec(`
-      UPDATE community_read_state SET last_read_seq = 1 WHERE id = 'read-a';
+      UPDATE account_channel_cursor SET read_seq = 1 WHERE account_id = 'viewer' AND channel_id = 'channel-a';
       INSERT INTO community_notification_setting (id, user_id, server_id, level)
       VALUES ('mute-a', 'viewer', 'server-a', 'nothing');
     `)
     await expect(eligibleServerIds()).resolves.toEqual([])
   })
   it("uses persisted messages, strict join time without a cursor, and sequence with a cursor", async () => {
-    sqlite.exec("DELETE FROM community_read_state WHERE id = 'read-a'; UPDATE community_message SET created_at = '2025-12-31T00:00:00Z' WHERE channel_id = 'channel-a'");
+    sqlite.exec("DELETE FROM account_channel_cursor WHERE account_id = 'viewer' AND channel_id = 'channel-a'; UPDATE community_message SET created_at = '2025-12-31T00:00:00Z' WHERE channel_id = 'channel-a'");
     expect(await listEligibleUnreadChannels(db, "viewer", ["channel-a"])).toEqual([]);
     sqlite.exec("UPDATE community_message SET created_at = '2026-01-01T00:00:00Z' WHERE channel_id = 'channel-a'");
     expect(await listEligibleUnreadChannels(db, "viewer", ["channel-a"])).toEqual([]);
     sqlite.exec("UPDATE community_message SET created_at = '2026-01-02T00:00:00Z' WHERE id = 'a-2'");
     expect(await listEligibleUnreadChannels(db, "viewer", ["channel-a"])).toEqual([expect.objectContaining({ channelId: "channel-a", type: "text", lastUnreadSeq: 2, mentionCount: 0, lastAttentionSeq: null, lastMessageAt: "2026-01-02T00:00:00Z" })]);
-    sqlite.exec("INSERT INTO community_read_state(id,user_id,channel_id,last_read_at,last_read_seq) VALUES ('seq','viewer','channel-a','2026-01-04T00:00:00Z',1); UPDATE community_message SET created_at = '2025-01-01T00:00:00Z' WHERE id = 'a-2'; INSERT INTO community_mention(id,message_id,user_id,kind,read) VALUES ('mention','a-2','viewer','mention',0)");
+    sqlite.exec("INSERT OR REPLACE INTO account_channel_cursor(account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES ('viewer','channel-a',0,0,1,'a-1','2026-01-04T00:00:00Z',0,0); UPDATE community_message SET created_at = '2025-01-01T00:00:00Z' WHERE id = 'a-2'; INSERT INTO community_mention(id,message_id,user_id,kind,read) VALUES ('mention','a-2','viewer','mention',0)");
     expect(await listEligibleUnreadChannels(db, "viewer", ["channel-a"])).toEqual([expect.objectContaining({ lastUnreadSeq: 2, lastAttentionSeq: 2, mentionCount: 1, lastMessageAt: "2025-01-01T00:00:00Z" })]);
-    sqlite.exec("UPDATE community_read_state SET last_read_seq = 2 WHERE id = 'seq'");
+    sqlite.exec("UPDATE account_channel_cursor SET read_seq = 2 WHERE account_id = 'viewer' AND channel_id = 'channel-a'");
     expect(await listEligibleUnreadChannels(db, "viewer", ["channel-a"])).toEqual([]);
   });
 
@@ -134,8 +134,8 @@ describe("listEligibleUnreadChannels", () => {
         ('ca-second','author','second','2026-01-04T00:00:04Z','child-a',8),
         ('cb-first','author','child B','2026-01-04T00:00:05Z','child-b',2);
       DELETE FROM community_message WHERE id = 'a-deleted';
-      INSERT INTO community_read_state(id,user_id,channel_id,last_read_at,last_read_seq)
-        VALUES ('read-ca','viewer','child-a','2026-01-04T00:00:02Z',1);
+      INSERT OR REPLACE INTO account_channel_cursor(account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev)
+        VALUES ('viewer','child-a',1,0,1,'ca-read','2026-01-04T00:00:02Z',1,0);
     `)
     const channelIds = ["channel-a", "child-a", "child-b"]
     const counts = async () => Object.fromEntries(
@@ -147,7 +147,7 @@ describe("listEligibleUnreadChannels", () => {
       "child-a": [2, 8],
       "child-b": [1, 2],
     })
-    sqlite.exec("UPDATE community_read_state SET last_read_seq = 9 WHERE id = 'read-a'")
+    sqlite.exec("UPDATE account_channel_cursor SET read_seq = 9 WHERE account_id = 'viewer' AND channel_id = 'channel-a'")
     await expect(counts()).resolves.toEqual({ "child-a": [2, 8], "child-b": [1, 2] })
     sqlite.exec(`
       INSERT INTO community_notification_setting(id,user_id,channel_id,level)
@@ -159,7 +159,7 @@ describe("listEligibleUnreadChannels", () => {
   it("joins only authorized forum openers and enriches exact child roots from persisted rows", async () => {
     sqlite.exec(`
       UPDATE community_channel SET type = 'forum' WHERE id IN ('channel-a', 'channel-b');
-      UPDATE community_read_state SET last_read_seq = 0 WHERE id = 'read-b';
+      UPDATE account_channel_cursor SET read_seq = 0 WHERE account_id = 'viewer' AND channel_id = 'channel-b';
       UPDATE community_message SET content = '  Full canonical title  ' WHERE id = 'a-1';
       UPDATE community_message SET content = '   ' WHERE id = 'a-2';
       INSERT INTO community_channel(id,server_id,type,name,parent_channel_id,parent_message_id,archived,created_at) VALUES

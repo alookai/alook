@@ -1,10 +1,6 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, type CommunityContract, DESKTOP_ACTIVE_TTL_MS, encodeCommunityBrowserEventBatchForContract, encodeCommunityBrowserEvent, isUserWsClientActivityFrame, isUserWsClientKind, isUserWsConnectionPing, isValidCommunityUserTarget, utf8ByteLength, WS_EVENTS } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
-import {
-  createCommunityDeliveryReceipt,
-  type CommunityDeliverySocketResult,
-  type CommunityDeliveryCancellation,
-} from "../community-delivery-receipt"
+import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import {
   type CommunityMachineConnectionState,
   type ConnectionState,
@@ -31,12 +27,6 @@ import {
   readCommunityBrowserEventBundleRequest,
   readCommunityBrowserEventRequest,
 } from "../community-browser-event-ingress"
-import {
-  preflightCommunityConnectionState,
-  readCommunityDeliveryProgress,
-  withCommunityDeliveryProgress,
-  type CommunityDeliveryProgress,
-} from "./community-delivery-state"
 import { canDeliverCommunityContent, filterDeliverableCommunityContent } from "../community-content-access"
 import { handleUserAgentInterrupt } from "./agent-interrupt"
 import {
@@ -166,7 +156,7 @@ export async function handleUserFetch(
         operationId: bundle.operationId,
         operationDigest: bundle.operationDigest,
         eventCount: bundle.eventCount,
-      } satisfies CommunityDeliveryCancellation, 200)
+      }, 200)
     }
     return deliverCommunityBundle(context, bundle, targetUserId)
   }
@@ -530,9 +520,6 @@ export async function handleWebSocketMessage(
       communityContract,
       focusRenewedAt: now,
       ...(clientKind ? { clientKind } : {}),
-      ...(state?.type === "user" && state.communityDeliveryProgress
-        ? { communityDeliveryProgress: state.communityDeliveryProgress }
-        : {}),
     } as ConnectionState)
     context.log.debug("websocket authenticated", { userId })
     ws.send(JSON.stringify({ type: "auth.ok", communityContract }))
@@ -705,16 +692,6 @@ type ValidCommunityBundle = Extract<
   { ok: true }
 >
 
-type DeliveryPlan = {
-  socketIndex: number
-  ws: WebSocket
-  state: Extract<ConnectionState, { type: "user" }>
-  frames: string[]
-  progress: CommunityDeliveryProgress | null
-  nextStates?: Array<Extract<ConnectionState, { type: "user" }>>
-  outcome?: "alreadyEnqueued" | "preflightFailed"
-}
-
 function jsonResponse(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
     status,
@@ -723,35 +700,10 @@ function jsonResponse(value: unknown, status = 200): Response {
 }
 
 function deliveryErrorResponse(
-  status: 400 | 409,
-  value:
-    | { operationId: string | null; code: "invalid_request" }
-    | { operationId: string; operationDigest: string; code: "operation_digest_conflict" },
+  status: 400,
+  value: { operationId: string | null; code: "invalid_request" },
 ): Response {
-  return jsonResponse({
-    status: status === 400 ? "invalid" : "conflict",
-    validated: status !== 400,
-    ...value,
-  }, status)
-}
-
-function socketResult(
-  plan: DeliveryPlan,
-  outcome: CommunityDeliverySocketResult["outcome"],
-  persistedNextFrameIndex: number,
-  ambiguousClosed = false,
-): CommunityDeliverySocketResult {
-  return {
-    socketIndex: plan.socketIndex,
-    outcome,
-    frameCount: 1,
-    persistedNextFrameIndex,
-    ambiguousClosed,
-  }
-}
-
-function safeCloseAmbiguousSocket(ws: WebSocket): void {
-  try { ws.close(1011, "Delivery state unavailable") } catch { }
+  return jsonResponse({ status: "invalid", validated: false, ...value }, status)
 }
 
 async function deliverCommunityBundle(
@@ -759,10 +711,7 @@ async function deliverCommunityBundle(
   bundle: ValidCommunityBundle,
   targetUserId: string,
 ): Promise<Response> {
-  const targetSockets: Array<{
-    ws: WebSocket
-    state: Extract<ConnectionState, { type: "user" }>
-  }> = []
+  const targetSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (!state?.authenticated) continue
@@ -772,7 +721,7 @@ async function deliverCommunityBundle(
       }
       continue
     }
-    if (isCurrentBusinessSocket(context, ws, state)) targetSockets.push({ ws, state })
+    if (isCurrentBusinessSocket(context, ws, state)) targetSockets.push(ws)
   }
 
   if (targetSockets.length === 0) {
@@ -781,7 +730,9 @@ async function deliverCommunityBundle(
       operationId: bundle.operationId,
       operationDigest: bundle.operationDigest,
       eventCount: bundle.eventCount,
-      results: [],
+      matched: 0,
+      enqueued: 0,
+      failed: 0,
     }), 200)
   }
 
@@ -791,147 +742,44 @@ async function deliverCommunityBundle(
     contract: BUSINESS_SCHEMA_VERSION,
     skipReverify: true,
   })
-
-  const plans: DeliveryPlan[] = targetSockets.map(({ ws, state }, socketIndex) => ({
-    socketIndex, ws, state, frames: encodedBatch.ok ? [encodedBatch.body] : [], progress: null,
-  }))
-
   if (!encodedBatch.ok) {
     context.log.error("community_delivery_batch_encoder_invariant_failed", {
       operationId: bundle.operationId,
       reason: encodedBatch.reason,
       ...(encodedBatch.byteLength === undefined ? {} : { byteLength: encodedBatch.byteLength }),
       eventCount: bundle.eventCount,
-      matched: plans.length,
-    })
-    const results = plans.map((plan) => socketResult(plan, "preflightFailed", 0))
-    return jsonResponse(createCommunityDeliveryReceipt({
-      status: "incomplete",
-      operationId: bundle.operationId,
-      operationDigest: bundle.operationDigest,
-      eventCount: bundle.eventCount,
-      results,
-    }), 503)
-  }
-
-  let hasConflict = false
-  for (const plan of plans) {
-    const decoded = readCommunityDeliveryProgress(plan.state)
-    if (!decoded.ok) {
-      plan.outcome = "preflightFailed"
-      continue
-    }
-    const progress = decoded.entries.find((entry) => entry.operationId === bundle.operationId) ?? null
-    plan.progress = progress
-    if (progress?.operationDigest !== undefined && progress.operationDigest !== bundle.operationDigest) {
-      hasConflict = true
-      continue
-    }
-    if (plan.frames.length === 0) { plan.outcome = "preflightFailed"; continue }
-    if (progress && progress.frameCount !== plan.frames.length) {
-      plan.outcome = "preflightFailed"
-      continue
-    }
-    if (progress?.nextFrameIndex === plan.frames.length) {
-      plan.outcome = "alreadyEnqueued"
-      continue
-    }
-    let candidateState = plan.state
-    const startIndex = progress?.nextFrameIndex ?? 0
-    const nextStates: Array<Extract<ConnectionState, { type: "user" }>> = []
-    for (let nextFrameIndex = startIndex + 1; nextFrameIndex <= plan.frames.length; nextFrameIndex += 1) {
-      try {
-        candidateState = withCommunityDeliveryProgress(candidateState, {
-          operationId: bundle.operationId,
-          operationDigest: bundle.operationDigest,
-          nextFrameIndex,
-          frameCount: plan.frames.length,
-        })
-      } catch {
-        plan.outcome = "preflightFailed"
-        break
-      }
-      if (!preflightCommunityConnectionState(candidateState).ok) {
-        plan.outcome = "preflightFailed"
-        break
-      }
-      nextStates.push(candidateState)
-    }
-    if (plan.outcome === undefined) plan.nextStates = nextStates
-  }
-
-  if (hasConflict) {
-    context.log.warn("community_delivery_operation_digest_conflict", {
-      operationId: bundle.operationId,
-      eventCount: bundle.eventCount,
-      matched: plans.length,
-    })
-    return deliveryErrorResponse(409, {
-      operationId: bundle.operationId,
-      operationDigest: bundle.operationDigest,
-      code: "operation_digest_conflict",
-    })
-  }
-
-  if (plans.some((plan) => plan.outcome === "preflightFailed")) {
-    const results = plans.map((plan) => {
-      const persisted = plan.progress?.nextFrameIndex ?? 0
-      if (plan.outcome === "alreadyEnqueued") return socketResult(plan, "alreadyEnqueued", persisted)
-      return socketResult(
-        plan,
-        plan.outcome === "preflightFailed" ? "preflightFailed" : "notAttempted",
-        persisted,
-      )
+      matched: targetSockets.length,
     })
     return jsonResponse(createCommunityDeliveryReceipt({
       status: "incomplete",
       operationId: bundle.operationId,
       operationDigest: bundle.operationDigest,
       eventCount: bundle.eventCount,
-      results,
+      matched: targetSockets.length,
+      enqueued: 0,
+      failed: targetSockets.length,
     }), 503)
   }
 
-  const results: CommunityDeliverySocketResult[] = []
-  for (const plan of plans) {
-    let persisted = plan.progress?.nextFrameIndex ?? 0
-    if (plan.outcome === "alreadyEnqueued") {
-      results.push(socketResult(plan, "alreadyEnqueued", persisted))
-      continue
+  let enqueued = 0
+  let failed = 0
+  for (const ws of targetSockets) {
+    try {
+      ws.send(encodedBatch.body)
+      enqueued += 1
+    } catch {
+      failed += 1
     }
-    const startIndex = persisted
-    let terminal: CommunityDeliverySocketResult | null = null
-    for (let frameIndex = startIndex; frameIndex < plan.frames.length; frameIndex += 1) {
-      try {
-        plan.ws.send(plan.frames[frameIndex])
-      } catch {
-        terminal = socketResult(plan, persisted > 0 ? "partial" : "failed", persisted)
-        break
-      }
-      const nextFrameIndex = frameIndex + 1
-      const nextState = plan.nextStates?.[frameIndex - startIndex]
-      try {
-        if (!nextState) throw new Error("missing preflighted community delivery state")
-        plan.ws.serializeAttachment(nextState)
-      } catch {
-        safeCloseAmbiguousSocket(plan.ws)
-        terminal = socketResult(plan, persisted > 0 ? "partial" : "failed", persisted, true)
-        break
-      }
-      persisted = nextFrameIndex
-    }
-    results.push(terminal ?? socketResult(plan, "enqueued", persisted))
   }
-
-  const complete = results.every((result) =>
-    result.outcome === "enqueued" || result.outcome === "alreadyEnqueued")
   return jsonResponse(createCommunityDeliveryReceipt({
-    status: complete ? "complete" : "incomplete",
+    status: failed === 0 ? "complete" : "incomplete",
     operationId: bundle.operationId,
     operationDigest: bundle.operationDigest,
     eventCount: bundle.eventCount,
-    results,
-  }), complete ? 200 : 503)
+    matched: targetSockets.length,
+    enqueued,
+    failed,
+  }), failed === 0 ? 200 : 503)
 }
 
 function invalidateMismatchedUserSocket(
