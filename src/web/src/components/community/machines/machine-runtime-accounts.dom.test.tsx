@@ -8,7 +8,7 @@ import {
   type MachineAccountsSnapshot,
   type ProviderQuotaObservation,
 } from "@alook/shared"
-import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
@@ -195,7 +195,12 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
       expect(dialog.textContent).not.toMatch(pattern)
     }
 
-    // Refresh quotas button sends refreshQuota: true.
+    // Single-account state keeps the recessed account well clean (no "Active" pill, no priority ranks).
+    const accountsWell = dialog.querySelector('[role="radiogroup"][data-slot="invite-link-well"]')
+    expect(accountsWell).not.toBeNull()
+    expect(dialog).not.toHaveTextContent("Active")
+    expect(dialog).not.toHaveTextContent("#1")
+    // Refresh quotas button lives in the Accounts section header and sends refreshQuota: true.
     fireEvent.click(screen.getByRole("button", { name: "Refresh quotas" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "list", refreshQuota: true }))
 
@@ -246,6 +251,10 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(chip)
     const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
     await waitFor(() => expect(popover).toHaveTextContent("Accounts changed on this machine."))
+    expect(popover.querySelector('[role="radiogroup"][data-slot="invite-link-well"]')).not.toBeNull()
+    expect(popover.querySelector('[data-slot="runtime-auto-switch-card"]')).not.toBeNull()
+    expect(popover).toHaveTextContent("#1")
+    expect(popover).toHaveTextContent("Active")
     expect(popover).toHaveTextContent("3% left")
     expect(popover).toHaveTextContent("Switching soon")
     expect(popover).toHaveTextContent("Signed out")
@@ -309,12 +318,13 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "remove", poolId: "claude", accountId: "work", expectedRevision: 4 }))
 
-    // Auto-switch toggle & threshold dropdown.
+    // Auto-switch toggle & real Select threshold control (combobox + options).
+    const user = setupUser()
     fireEvent.click(view.getByTestId(tid.machineRuntimeAutoSwitch("m1", "claude")))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: false, switchThresholdPercent: 5, expectedRevision: 4 }))
 
-    fireEvent.click(screen.getByRole("button", { name: "Auto-switch threshold: Below 5%" }))
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Below 10%" }))
+    await user.click(screen.getByRole("combobox", { name: "Auto-switch threshold: Below 5%" }))
+    await user.click(await screen.findByRole("option", { name: "Below 10%" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: true, switchThresholdPercent: 10, expectedRevision: 4 }))
   })
 
@@ -342,6 +352,8 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
 
     fireEvent.click(view.getByTestId(tid.machineRuntimeChip("m1", "claude")))
     const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    expect(popover.querySelector('[data-slot="runtime-account-login-panel"]')).not.toBeNull()
+    expect(popover.querySelector('[data-slot="runtime-account-login-panel"] [data-slot="invite-link-well"]')).not.toBeNull()
     expect(popover).toHaveTextContent("Waiting for sign-in…")
     expect(popover).toHaveTextContent("K7M9-4X2P")
     expect(popover).toHaveTextContent("Sign-in didn't finish. Try again.")
@@ -476,11 +488,14 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(await reactiveView.findByTestId(tid.machineManageAccounts("m1")))
     const reactiveDialog = await reactiveView.findByTestId(tid.machineManageAccountsDialog("m1"))
     const tabList = screen.getByRole("tablist")
-    expect(tabList.className).toContain("flex-wrap")
-    expect(tabList.className).not.toContain("group-data-horizontal/tabs:h-8")
-    expect(tabList.className).toContain("group-data-horizontal/tabs:h-auto")
-    expect(tabList.className).toContain("overflow-visible")
+    expect(tabList.className).not.toContain("flex-wrap")
+    expect(tabList.className).toContain("flex-nowrap")
+    expect(tabList.className).toContain("overflow-x-auto")
+    expect(tabList.className).toContain("scroll-fade-x")
     expect(screen.getAllByRole("tab")).toHaveLength(5)
+    // TabsCount renders for multi-account pools (Claude=6, Devin=2) and omits single-account pools (Codex/Antigravity/OpenCode).
+    const tabCounts = Array.from(tabList.querySelectorAll('[data-slot="tabs-count"]')).map((el) => el.textContent)
+    expect(tabCounts).toEqual(["6", "2"])
 
     fireEvent.click(screen.getByRole("tab", { name: /Devin/ }))
     expect(reactiveDialog).toHaveTextContent("Rate limited")

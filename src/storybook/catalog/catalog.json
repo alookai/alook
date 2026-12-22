@@ -13692,6 +13692,24 @@
       "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
     },
     {
+      "id": "web-business-machines-multi-account--mobile-single-account-clean-sheet",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Mobile Single Account Clean Sheet",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--desktop-multi-account-sign-in-dialog",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Desktop Multi Account Sign In Dialog",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--desktop-multi-account-popover-clean",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Desktop Multi Account Popover Clean",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
       "id": "web-business-machines-cli-updates--machines-desktop-light",
       "title": "Web/Business/Machines CLI updates",
       "name": "Machines Desktop Light",

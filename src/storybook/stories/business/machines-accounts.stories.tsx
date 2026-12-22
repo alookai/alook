@@ -321,3 +321,38 @@ export const MobileDarkSignInSheet: Story = {
     })
   },
 }
+
+export const MobileSingleAccountCleanSheet: Story = {
+  globals: { theme: "dark" },
+  render: () => <MachinesAccountsSurface mobile preset="single" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)).not.toBeNull()
+    })
+  },
+}
+
+export const DesktopMultiAccountSignInDialog: Story = {
+  render: () => <MachinesAccountsSurface preset="multi-signin" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
+    await waitFor(async () => {
+      const dialog = document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+      await expect(dialog?.textContent).toContain("Waiting for sign-in")
+    })
+  },
+}
+
+export const DesktopMultiAccountPopoverClean: Story = {
+  render: () => <MachinesAccountsSurface preset="multi" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineRuntimeChip(WORK_MACBOOK.id, "claude"))
+    await waitFor(async () => {
+      const popover = document.querySelector(`[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`)
+      await expect(popover?.textContent).toContain("Auto-switch")
+    })
+  },
+}

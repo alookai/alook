@@ -11,7 +11,6 @@ import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, Loader2, RefreshCw } fr
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Badge } from "@/components/ui/badge"
@@ -244,11 +243,10 @@ export function HealthyRuntimePopoverChip({
         {hasAccountsPanel && accountsPool ? (
           <ScrollArea
             className="flex min-h-0 flex-1 flex-col"
-            viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-            contentClassName="flex flex-col gap-3 p-4"
+            viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-4"
+            contentClassName="flex flex-col gap-3.5 p-4"
           >
-            {versionAndUpdateHeader}
-            <Separator />
+            <div className="border-b border-border/60 pb-3">{versionAndUpdateHeader}</div>
             <MachineRuntimeAccountsSection
               loadControl={overlayLoad(() => setOpen(false), open)}
               machineId={machineId}
