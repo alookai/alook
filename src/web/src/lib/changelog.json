@@ -1,5 +1,16 @@
 [
   {
+    "version": "v0.1.112",
+    "date": "2026-12-22",
+    "summary": "Desktop Release, Faster Cold Start, and Windows Code Signing",
+    "highlights": [
+      "Shipped the v0.1.112 Desktop release (macOS, Windows with Azure code signing, Linux) with built-in computer-control permission guidance and machine multi-account quota switching plus Devin CLI and OpenCode support.",
+      "Cut /c cold-start decoded JavaScript by 288 KiB by switching community markdown rendering to streamdown/core (dropping unused HTML parser overhead) and deferring background Inbox popover preloading until after initial paint while keeping hover and focus prefetch instant.",
+      "Includes all v0.1.111 improvements: unified active sessions and bot tasks deck, owner Gmail triggers with local IMAP/SMTP proxy, mobile Inbox swipe-up mark-read, interaction-only Turnstile sign-in, and cold-boot, upload retry, and security hardening."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.112"
+  },
+  {
     "version": "v0.1.111",
     "date": "2026-12-22",
     "summary": "Desktop Release, Multi-Account Quota Switching, Unified Tasks Deck, and Gmail Triggers",
