@@ -24,19 +24,37 @@ foreach ($name in $requiredEnvironment) {
     }
 }
 
+function Test-RegularNonSymlinkFile {
+    param(
+        [Parameter(Mandatory)]
+        [System.IO.FileSystemInfo]$Item
+    )
+
+    if ($Item.PSIsContainer) {
+        return $false
+    }
+    if (($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return $false
+    }
+    if (-not [string]::IsNullOrEmpty($Item.LinkType) -and $Item.LinkType -cne "HardLink") {
+        return $false
+    }
+    return $true
+}
+
 $signTool = (Resolve-Path -LiteralPath $env:ALOOK_WINDOWS_SIGNTOOL_PATH).Path
 $dlibPath = (Resolve-Path -LiteralPath $env:ALOOK_ARTIFACT_SIGNING_DLIB_PATH).Path
 $metadataPath = (Resolve-Path -LiteralPath $env:ALOOK_ARTIFACT_SIGNING_METADATA_PATH).Path
 foreach ($requiredFile in @($signTool, $dlibPath, $metadataPath)) {
     $entry = Get-Item -LiteralPath $requiredFile
-    if ($entry.PSIsContainer -or $null -ne $entry.LinkType) {
+    if (-not (Test-RegularNonSymlinkFile -Item $entry)) {
         throw "Signing dependency must be a regular non-symlink file: $requiredFile"
     }
 }
 
 $resolved = (Resolve-Path -LiteralPath $FilePath).Path
 $item = Get-Item -LiteralPath $resolved
-if ($item.PSIsContainer -or $null -ne $item.LinkType) {
+if (-not (Test-RegularNonSymlinkFile -Item $item)) {
     throw "Tauri signCommand accepts exactly one regular non-symlink file: $resolved"
 }
 

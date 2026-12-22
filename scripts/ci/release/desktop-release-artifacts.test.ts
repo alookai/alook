@@ -1,7 +1,7 @@
 import { parseArgs as parseDesktopReleaseArgs } from "./cli-args.mjs"
 import { spawnSync } from "node:child_process"
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -340,6 +340,71 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
     expect(authFailResult.output).toContain("HTTP 403 Forbidden")
     expect(readFileSync(authFailLog, "utf8").trim().split(/\r?\n/)).toHaveLength(1)
     expect(readdirSync(tempRoot).sort()).toEqual(["evil.tmp", "nst12AB.tmp"])
+  })
+
+  it("accepts Cargo hard-linked executables while rejecting symlinks and directories fail-closed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-win-sign-hardlink-"))
+    temporaryDirectories.push(dir)
+    const releaseRoot = join(dir, "release")
+    const depsRoot = join(releaseRoot, "deps")
+    const tempRoot = join(dir, "temp")
+    mkdirSync(depsRoot, { recursive: true })
+    mkdirSync(tempRoot, { recursive: true })
+
+    const fakeDlib = join(dir, "Azure.CodeSigning.Dlib.dll")
+    const fakeMeta = join(dir, "metadata.json")
+    const callLog = join(dir, "signtool-hardlink.log")
+    writeFileSync(fakeDlib, "dlib")
+    writeFileSync(fakeMeta, "{}")
+
+    const psQuote = (value: string) => `'${value.replaceAll("'", "''")}'`
+    const fakeSignTool = join(dir, "signtool.ps1")
+    writeFileSync(
+      fakeSignTool,
+      `Add-Content -LiteralPath ${psQuote(callLog)} -Value ($args -join ' ')\nexit 0\n`,
+    )
+
+    const env = {
+      ALOOK_WINDOWS_SIGNTOOL_PATH: fakeSignTool,
+      ALOOK_ARTIFACT_SIGNING_DLIB_PATH: fakeDlib,
+      ALOOK_ARTIFACT_SIGNING_METADATA_PATH: fakeMeta,
+      ALOOK_WINDOWS_SIGNING_ROOT: releaseRoot,
+      ALOOK_WINDOWS_SIGNING_TEMP: tempRoot,
+    }
+
+    const dirResult = runPwsh(`& '${signPath}' '${releaseRoot}'`, env)
+    expect(dirResult.status).not.toBe(0)
+    expect(dirResult.output).toContain("Tauri signCommand accepts exactly one regular non-symlink file")
+    expect(existsSync(callLog)).toBe(false)
+
+    const depsExe = join(depsRoot, "alook_desktop-fixture.exe")
+    writeFileSync(depsExe, "MZ-hardlink-exe")
+
+    const symlinkTarget = join(releaseRoot, "alook-desktop-symlink.exe")
+    let symlinkCreated = false
+    try {
+      symlinkSync(depsExe, symlinkTarget)
+      symlinkCreated = true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error
+    }
+    if (symlinkCreated) {
+      const symlinkResult = runPwsh(`& '${signPath}' '${symlinkTarget}'`, env)
+      expect(symlinkResult.status).not.toBe(0)
+      expect(symlinkResult.output).toContain("Tauri signCommand accepts exactly one regular non-symlink file")
+      expect(existsSync(callLog)).toBe(false)
+    }
+
+    const hardlinkedExe = join(releaseRoot, "alook-desktop.exe")
+    linkSync(depsExe, hardlinkedExe)
+    const hardlinkResult = runPwsh(`& '${signPath}' '${hardlinkedExe}'`, env)
+    expect(hardlinkResult.status).not.toBe(0)
+    expect(hardlinkResult.output).not.toContain("regular non-symlink file")
+    expect(hardlinkResult.output).toMatch(/valid Authenticode signature|Get-AuthenticodeSignature/i)
+    expect(existsSync(callLog)).toBe(true)
+    const loggedCall = readFileSync(callLog, "utf8")
+    expect(loggedCall).toContain("sign /v /debug /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256")
+    expect(loggedCall).toContain("alook-desktop.exe")
   })
 
   it("fails closed on unapproved package source, non-Azure endpoint, or missing signing env vars", () => {
