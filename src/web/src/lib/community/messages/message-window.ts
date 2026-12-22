@@ -103,6 +103,13 @@ export function freshMessageWindowQueryKey(queryKey: QueryKey): QueryKey {
   return [...queryKey, "fresh"]
 }
 
+export function pageCoversNewestTail(
+  page: MessagesPage | undefined,
+  pageParam: MessagesPageParam | undefined,
+): boolean {
+  return !!page && page.hasMoreNewer === false && !pageHasEvictedNewer(page, pageParam)
+}
+
 export function normalizeLeadingNewestTailParam(
   data: MessageWindowData,
   initialMode?: InitialMessageWindow["mode"],
@@ -113,15 +120,41 @@ export function normalizeLeadingNewestTailParam(
     initialMode !== "newest"
     || !firstPage
     || data.pages.length !== data.pageParams.length
-    || firstPage.hasMoreNewer !== false
+    || !pageCoversNewestTail(firstPage, firstParam)
     || (firstParam?.mode !== "older" && firstParam?.mode !== "newer")
-    || data.pageParams.some((param) => param.mode === "newest")
   ) {
     return data
   }
+  const newestIdx = data.pageParams.findIndex((param) => param.mode === "newest")
+  if (newestIdx === -1) {
+    return {
+      ...data,
+      pageParams: [{ mode: "newest" }, ...data.pageParams.slice(1)],
+    }
+  }
+  if (newestIdx === 0 || !data.pageParams.slice(0, newestIdx).every((param) => param.mode === "newer")) {
+    return data
+  }
+  const leading = data.pages.slice(0, newestIdx + 1)
+  const base = leading[newestIdx]!
+  const byId = new Map<string, MessagesPage["messages"][number]>()
+  for (let i = leading.length - 1; i >= 0; i -= 1) {
+    for (const message of leading[i]!.messages) byId.set(message.id, message)
+  }
+  const messages = [...byId.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  const newestCursor = leading.map((page) => page.newestCursor).filter((value): value is string => !!value).sort().at(-1)
+  const merged: MessagesPage = {
+    ...base,
+    messages,
+    latestSeq: Math.max(...leading.map((page) => page.latestSeq ?? 0), ...messages.map((message) => message.seq ?? 0)),
+    hasMoreNewer: false,
+    newerCursor: undefined,
+    ...(newestCursor ? { newestCursor } : {}),
+  }
   return {
     ...data,
-    pageParams: [{ mode: "newest" }, ...data.pageParams.slice(1)],
+    pages: [merged, ...data.pages.slice(newestIdx + 1)],
+    pageParams: [{ mode: "newest" }, ...data.pageParams.slice(newestIdx + 1)],
   }
 }
 

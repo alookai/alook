@@ -7,7 +7,8 @@ import { act, fireEvent, render, renderHook, waitFor } from "@/test/react-dom-ha
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture, fullResourceBundleFixture, messageReadPageFixture, messageResourceFixture, resourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
-import { captureCommunityLiveSnapshotToken, ingestAttentionSnapshot, publishCommunityResourceBundle } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, ingestAttentionSnapshot, ingestMessages, publishCommunityResourceBundle } from "@/lib/community-db/sync"
+import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import { canonicalChannelRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { messageWindowOptions } from "@/lib/community/messages/message-window"
@@ -135,6 +136,15 @@ describe("read-only Inbox channel messages", () => {
       `/api/community/channels/parent/messages?since=${encodeURIComponent(`${row(4).createdAt}|m4`)}&includeRefs=1`,
     ])
     expect(owner.registry.collections.readStates.get("parent")?.lastReadSeq).toBe(2)
+
+    // Leading newer page must collapse back into a single newest page so live WS tail appends keep working.
+    const key = communityKeys.channelMessagesWindow("parent", { mode: "newest" })
+    const windowData = owner.client.getQueryData<{ pageParams: unknown[]; pages: Array<{ messages: Array<{ id: string }> }> }>(key)
+    expect(windowData?.pageParams).toEqual([{ mode: "newest" }])
+    const liveMsg = row(7)
+    ingestMessages(owner.registry, "parent", [liveMsg])
+    expect(appendContiguousTailMessageToWindow(owner.client, "parent", liveMsg)).toBe(true)
+    expect(owner.client.getQueryData<{ pages: Array<{ messages: Array<{ id: string }> }> }>(key)?.pages[0]?.messages.map(m => m.id)).toContain("m7")
   })
 
   it("retries the failed older cursor in the background and keeps cached messages", async () => {

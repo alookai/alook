@@ -215,6 +215,79 @@ describe("native message window identity", () => {
     expect(messageWindowIdentity(freshKey)).toBeUndefined()
   })
 
+  it("merges leading newer pages into an existing newest page when collapsing back to a single newest tail", () => {
+    const split = {
+      pages: [
+        {
+          messages: [{ id: "m5", seq: 5 }, { id: "m6", seq: 6 }],
+          hasMoreOlder: true,
+          olderCursor: "c5",
+          hasMoreNewer: false,
+          newestCursor: "c6",
+          latestSeq: 6,
+        },
+        {
+          messages: [{ id: "m3", seq: 3 }, { id: "m4", seq: 4 }],
+          hasMoreOlder: true,
+          olderCursor: "c3",
+          hasMoreNewer: false,
+          newestCursor: "c4",
+          latestSeq: 4,
+        },
+        {
+          messages: [{ id: "m1", seq: 1 }, { id: "m2", seq: 2 }],
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          newestCursor: "c2",
+          latestSeq: 4,
+        },
+      ],
+      pageParams: [
+        { mode: "newer" as const, cursor: "c4" },
+        { mode: "newest" as const },
+        { mode: "older" as const, cursor: "c3" },
+      ],
+    }
+    const collapsed = normalizeLeadingNewestTailParam(split, "newest")
+    expect(collapsed.pageParams).toEqual([{ mode: "newest" }, { mode: "older", cursor: "c3" }])
+    expect(collapsed.pages).toHaveLength(2)
+    expect(collapsed.pages[0]).toMatchObject({
+      messages: [{ id: "m3", seq: 3 }, { id: "m4", seq: 4 }, { id: "m5", seq: 5 }, { id: "m6", seq: 6 }],
+      hasMoreOlder: true,
+      olderCursor: "c3",
+      hasMoreNewer: false,
+      newestCursor: "c6",
+      latestSeq: 6,
+    })
+    expect(collapsed.pages[1]).toBe(split.pages[2])
+
+    // Evicted older page with hasMoreNewer: false and latestSeq > maxPageSeq must never be overwritten to newest.
+    const evictedOlder = {
+      pages: [{
+        messages: [{ id: "m50", seq: 50 }],
+        hasMoreOlder: true,
+        hasMoreNewer: false,
+        newestCursor: "2026-10-01T00:00:50.000Z|m50",
+        latestSeq: 120,
+      }],
+      pageParams: [{ mode: "older" as const, cursor: "2026-10-01T00:00:51.000Z|m51" }],
+    }
+    expect(normalizeLeadingNewestTailParam(evictedOlder, "newest")).toBe(evictedOlder)
+
+    // Non-newer param ahead of an existing newest param must not collapse.
+    const olderBeforeNewest = {
+      pages: [
+        { messages: [{ id: "m5", seq: 5 }], hasMoreOlder: true, hasMoreNewer: false, latestSeq: 5 },
+        { messages: [{ id: "m4", seq: 4 }], hasMoreOlder: false, hasMoreNewer: false, latestSeq: 5 },
+      ],
+      pageParams: [
+        { mode: "older" as const, cursor: "c6" },
+        { mode: "newest" as const },
+      ],
+    }
+    expect(normalizeLeadingNewestTailParam(olderBeforeNewest, "newest")).toBe(olderBeforeNewest)
+  })
+
   it("normalizes anchorSeq mode to valid anchor_seq WAE surface instead of dropping telemetry", async () => {
     const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
     const prevWindow = globalThis.window

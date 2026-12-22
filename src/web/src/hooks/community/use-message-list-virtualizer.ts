@@ -619,7 +619,7 @@ export function useMessageListVirtualizer({
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
-      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true })
+      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true, totalSize: nextTotalSize })
     }
   }, [])
 

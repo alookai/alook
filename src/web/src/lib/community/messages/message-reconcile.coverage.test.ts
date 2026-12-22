@@ -8,7 +8,7 @@ import { captureCommunityLiveSnapshotToken, ingestMessages } from "@/lib/communi
 import { messageWindowPage, type MessagesPage, type MessagesReadPage } from "@/lib/community/models/message"
 import type { MessageWindowData } from "@/lib/community/messages/message-window"
 import { prefetchCommunityLatestMessage, prefetchCommunityMessage } from "../../../hooks/community/use-message"
-import { reconcileConversationLanding, reconcileFocusedMessageQueries, reconcileWindow } from "@/lib/community/messages/message-reconcile"
+import { isMessageWindowRetained, markMessageWindowRetained, messageReconcileOptions, reconcileConversationLanding, reconcileFocusedMessageQueries, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => load(...args) }))
@@ -275,7 +275,7 @@ describe("complete canonical coverage at the existing repair owner", () => {
   it("does not turn a repair target into coverage while another sequence is still missing", async () => {
     const h = await setup()
     ingestMessages(h.registry, "c1", [row(101), row(104)])
-    load.mockResolvedValueOnce(page([row(100)], 100)).mockResolvedValueOnce(page([row(102)], 102))
+    load.mockImplementation((url: string) => Promise.resolve(url.includes("since=") ? page([row(102)], 102) : page([row(100)], 100)))
     try {
       await expect(reconcileWindow(h.client, { kind: "channel", scopeId: "c1", serverId: "s1" }, h.key, 104)).rejects.toThrow("Messages have not caught up yet")
       expect(h.ids()).toEqual(["m98", "m99", "m100", "m101", "m102"])
@@ -336,5 +336,103 @@ describe("complete canonical coverage at the existing repair owner", () => {
     await pending
     expect(h.client.getQueryData(h.key)).toBe(replacement)
     h.unsubscribe()
+  })
+
+  it("resolves mid-window and tail 2-message same-ms nanoid inversions to hasMoreNewer=false", async () => {
+    const h = await setup([98, 99, 100])
+    const sameMs = "2026-10-01T00:02:00.000Z"
+    const tailInverted = [
+      { ...row(101), id: "z_tail_101", createdAt: sameMs },
+      { ...row(102), id: "a_tail_102", createdAt: sameMs },
+    ]
+    try {
+      await reconcileConversationLanding(
+        h.client,
+        { kind: "channel", scopeId: "c1", serverId: "s1" },
+        h.key,
+        page([row(99), row(100), ...tailInverted], 102),
+        { mode: "newest" },
+        h.repairOwner,
+      )
+      expect(load).not.toHaveBeenCalled()
+      expect(h.read().pages[0].hasMoreNewer).toBe(false)
+      expect(h.ids()).toEqual(["m98", "m99", "m100", "z_tail_101", "a_tail_102"])
+
+      const midMs = "2026-10-01T00:03:00.000Z"
+      const midInverted = [
+        row(103),
+        { ...row(104), id: "z_mid_104", createdAt: midMs },
+        { ...row(105), id: "a_mid_105", createdAt: midMs },
+        row(106),
+      ]
+      load.mockResolvedValueOnce(page(midInverted.slice(0, 2), 106))
+      await reconcileConversationLanding(
+        h.client,
+        { kind: "channel", scopeId: "c1", serverId: "s1" },
+        h.key,
+        page(midInverted.slice(2), 106),
+        { mode: "newest" },
+        h.repairOwner,
+      )
+      expect(h.read().pages[0].hasMoreNewer).toBe(false)
+      expect(h.ids()).toEqual(["m98", "m99", "m100", "z_tail_101", "a_tail_102", "m103", "z_mid_104", "a_mid_105", "m106"])
+    } finally {
+      h.unsubscribe()
+    }
+  })
+
+  it("atomically replaces with fresh tail on unbridgeable >100 gap when not retained, leaving zero holes", async () => {
+    const h = await setup([1, 2, 3])
+    markMessageWindowRetained(h.client, ["missing-window-key"])
+    expect(isMessageWindowRetained(h.client, ["missing-window-key"])).toBe(false)
+    const sincePage = {
+      ...page(Array.from({ length: 50 }, (_, i) => row(4 + i)), 150),
+      hasMoreNewer: true,
+      newerCursor: `${row(53).createdAt}|m53`,
+    }
+    const freshTailRows = Array.from({ length: 30 }, (_, i) => row(121 + i))
+    load.mockResolvedValueOnce(sincePage)
+    try {
+      await reconcileConversationLanding(
+        h.client,
+        { kind: "channel", scopeId: "c1", serverId: "s1" },
+        h.key,
+        page(freshTailRows, 150),
+        { mode: "newest" },
+        h.repairOwner,
+      )
+      const next = h.read()
+      expect(next.pages).toHaveLength(1)
+      expect(next.pageParams).toEqual([{ mode: "newest" }])
+      expect(next.pages[0].hasMoreNewer).toBe(false)
+      expect(next.pages[0].messages.map((m) => m.seq)).toEqual(freshTailRows.map((m) => m.seq))
+    } finally {
+      h.unsubscribe()
+    }
+  })
+
+  it("configures networkMode always and retries Messages have not caught up yet", async () => {
+    const h = await setup([98, 99, 100])
+    const opts = messageReconcileOptions(h.client, { kind: "channel", scopeId: "c1", serverId: "s1" }, h.key)
+    expect(opts.networkMode).toBe("always")
+    const retryFn = opts.retry as (failureCount: number, error: Error) => boolean
+    expect(retryFn(0, new Error("Messages have not caught up yet"))).toBe(true)
+    expect(retryFn(2, new Error("Messages have not caught up yet"))).toBe(false)
+
+    h.client.setQueryData([...h.key, "reconcile-target"], 102)
+    load
+      .mockResolvedValueOnce(page([row(100)], 100))
+      .mockResolvedValueOnce(page([row(101)], 101))
+      .mockResolvedValueOnce(page([row(101), row(102)], 102))
+    try {
+      const res = await h.client.query({
+        ...messageReconcileOptions(h.client, { kind: "channel", scopeId: "c1", serverId: "s1" }, h.key),
+        retryDelay: 0,
+      })
+      expect(res.latestSeq).toBe(102)
+      expect(h.ids()).toEqual(["m98", "m99", "m100", "m101", "m102"])
+    } finally {
+      h.unsubscribe()
+    }
   })
 })

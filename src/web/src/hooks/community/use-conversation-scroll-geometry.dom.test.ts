@@ -12,8 +12,10 @@ import {
   estimatePrependPrefixDelta,
   isInteractiveScrollTarget,
   isLeadingFirstKeyFoldTransition,
+  isUpwardScrollAwayFromTailGeometry,
   messageContentBounds,
   resolveAnchorBounds,
+  resolveClampDrop,
   tryDetachedPureTailAppendGeometry,
 } from "./use-conversation-scroll-geometry"
 
@@ -629,5 +631,16 @@ describe("use-conversation-scroll-geometry", () => {
         true,
       ),
     ).toEqual({ kind: "compensate", delta: 80 })
+  })
+
+  it("computes resolveClampDrop bounds and respects maxClampDrop in isUpwardScrollAwayFromTailGeometry", () => {
+    expect(resolveClampDrop(null, null)).toBe(0)
+    expect(resolveClampDrop(1000, 920)).toBe(80)
+    expect(resolveClampDrop(920, 1000)).toBe(0)
+    const prev = { clientHeight: 400, clientWidth: 320, scrollHeight: 1600, scrollTop: 1200, tailPaddingEnd: 0 }
+    const clamped = { clientHeight: 400, clientWidth: 320, scrollHeight: 1700, scrollTop: 1120, tailPaddingEnd: 0 }
+    expect(isUpwardScrollAwayFromTailGeometry(prev, clamped, 0)).toBe(true)
+    expect(isUpwardScrollAwayFromTailGeometry(prev, clamped, 0, 80)).toBe(false)
+    expect(isUpwardScrollAwayFromTailGeometry(prev, { ...clamped, scrollTop: 1119 }, 0, 80)).toBe(true)
   })
 })

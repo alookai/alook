@@ -17,6 +17,27 @@ import { messageWindowPage, type CanonicalMessage, type MessageInput, type Messa
 import { buildMessagesUrl, messageWindowIdentity, normalizeLeadingNewestTailParam, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/messages/message-window"
 
 const strippedMessageResourceSchema = CommunityMessageResourceSchema.strip()
+const NOT_CAUGHT_UP_ERROR = "Messages have not caught up yet"
+const defaultRetainedOwner = {}
+const retainedWindowOwners = new WeakMap<Query, Set<object>>()
+
+export function markMessageWindowRetained(queryClient: QueryClient, key: QueryKey, retained = true, owner: object = defaultRetainedOwner): void {
+  const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+  if (!query) return
+  let owners = retainedWindowOwners.get(query)
+  if (retained) {
+    if (!owners) { owners = new Set(); retainedWindowOwners.set(query, owners) }
+    owners.add(owner)
+  } else if (owners) {
+    owners.delete(owner)
+    if (owners.size === 0) retainedWindowOwners.delete(query)
+  }
+}
+
+export function isMessageWindowRetained(queryClient: QueryClient, key: QueryKey): boolean {
+  const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+  return !!query && (retainedWindowOwners.get(query)?.size ?? 0) > 0
+}
 
 type GapRepairScope = { kind: "channel" | "dm"; scopeId: string; serverId?: string }
 function isMessageCache(value: unknown): value is MessageWindowData { return !!value && typeof value === "object" && Array.isArray((value as MessageWindowData).pages) && Array.isArray((value as MessageWindowData).pageParams) }
@@ -78,7 +99,8 @@ function mergeWindow(
 ): MessageWindowData {
   if (!cache.pages.length) return cache
   cache = mergeHistoryBoundary(cache, refreshed)
-  const incoming = new Map(messageWindowPage({ ...refreshed, messages: [refreshed, ...catchUp].flatMap((page) => page.messages) }).messages.map((message) => [message.id, message]))
+  const mergedIncoming = messageWindowPage({ ...refreshed, messages: [refreshed, ...catchUp].flatMap((page) => page.messages) })
+  const incoming = new Map(mergedIncoming.messages.map((message) => [message.id, message]))
   const pages = cache.pages.map((page) => ({ ...page, messages: page.messages.map((message) => { const replacement = incoming.get(message.id); incoming.delete(message.id); return replacement ?? message }) }))
   const newest = catchUp.at(-1) ?? refreshed
   const window = messageWindowPage(newest)
@@ -93,7 +115,7 @@ function mergeWindow(
     latestSeq: Math.max(latest(cache), refreshed.latestSeq ?? 0, ...catchUp.map((page) => page.latestSeq ?? 0)),
     hasMoreNewer,
     newerCursor: newest.newerCursor,
-    newestCursor: [pages[0].newestCursor, window.newestCursor].filter((value): value is string => !!value).sort().at(-1),
+    newestCursor: [pages[0].newestCursor, mergedIncoming.newestCursor, window.newestCursor, newest.newerCursor].filter((value): value is string => !!value).sort().at(-1),
   }
   return normalizeLeadingNewestTailParam({ ...cache, pages }, initialMode)
 }
@@ -129,8 +151,7 @@ function cachedCoverage(queryClient: QueryClient, scopeId: string, cache: Messag
     const row = bySeq.get(seq)
     if (!row?.createdAt || !Number.isFinite(Date.parse(row.createdAt)) || row.id.includes("|")) break
     const currentCursor = `${row.createdAt}|${row.id}`
-    if (nextCursor !== null && currentCursor <= nextCursor) break
-    nextCursor = currentCursor
+    if (nextCursor === null || currentCursor > nextCursor) nextCursor = currentCursor
     covered = seq
     if (!present.has(row.id)) messages.push(row)
   }
@@ -329,9 +350,12 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
   return queryOptions({
     queryKey: repairKey, staleTime: 0,
     retry: (failureCount, error) => failureCount < 2 && (error instanceof ConversationReadTimeoutError
+      || (error instanceof Error && error.message === NOT_CAUGHT_UP_ERROR)
       || (error instanceof ApiError && [0, 500, 502, 503, 504].includes(error.status))),
-    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000) + Math.floor(Math.random() * 250),
-    networkMode: "online",
+    retryDelay: (attempt, error) => error instanceof Error && error.message === NOT_CAUGHT_UP_ERROR
+      ? 150 * (attempt + 1)
+      : Math.min(1000 * 2 ** attempt, 4000) + Math.floor(Math.random() * 250),
+    networkMode: "always",
     meta: { communityMessageRepair: receipt },
     queryFn: async ({ signal }) => {
       const assert = () => assertRepairCurrent(queryClient, receipt, signal)
@@ -382,7 +406,7 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
           cached = coverage?.page
           cachedCovered = coverage?.covered ?? 0
           if (coverage ? coverage.covered >= required : required <= latest(current, false)) return
-          if (cached?.messages.length) await publish(refreshed)
+          if (cached?.messages.length) await publish(refreshed, false)
           const nextCursor = coverage?.cursor ?? cursor(current)
           if (!nextCursor && (refreshed.latestSeq ?? 0) >= target()) return
           const param: MessagesPageParam = nextCursor ? { mode: "since", since: nextCursor } : current.pageParams[0]
@@ -395,7 +419,7 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
             if (remaining) { cached = remaining.page; cachedCovered = remaining.covered }
           }
         }
-        const publish = async (refreshed: MessagesReadPage) => {
+        const publish = async (refreshed: MessagesReadPage, isFinal = true) => {
           assert()
           const fetchedEnd = Math.max(0, ...(prefetched?.page.messages.map(message => message.seq ?? 0) ?? []))
           const catchUp = cached && prefetched && cachedCovered >= fetchedEnd
@@ -406,6 +430,40 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
             for (const page of pending) published.add(page)
           }
           const initialMode = messageWindowIdentity(key)?.initial.mode
+          let refreshedMinSeq: number | null = null
+          let refreshedMaxSeq: number | null = null
+          for (const m of refreshed.messages) {
+            if (typeof m.seq !== "number" || !Number.isSafeInteger(m.seq)) continue
+            if (refreshedMinSeq === null || m.seq < refreshedMinSeq) refreshedMinSeq = m.seq
+            if (refreshedMaxSeq === null || m.seq > refreshedMaxSeq) refreshedMaxSeq = m.seq
+          }
+          const curData = originalQuery?.state.data
+          const hasUnbridgedGap = tag === null && refreshedMinSeq !== null && refreshedMaxSeq !== null && (cached
+            ? cached.hasMoreNewer === true && refreshedMaxSeq > cachedCovered
+            : (() => {
+                const end = Math.max(isMessageCache(curData) ? latest(curData, false) : 0, fetchedEnd)
+                return end > 0 && refreshedMinSeq > end + 1
+              })())
+          if (hasUnbridgedGap) {
+            if (isFinal && initialMode === "newest" && refreshed.hasMoreNewer === false && !isMessageWindowRetained(queryClient, key)) {
+              queryClient.setQueryData<MessageWindowData>(key, (cache) => (
+                isMessageCache(cache) ? { pages: [messageWindowPage(refreshed)], pageParams: [{ mode: "newest" }] } : cache
+              ))
+              return
+            }
+            const contiguousPrefetched = prefetched
+              ? (cached
+                  ? { ...prefetched.page, messages: prefetched.page.messages.filter((m) => typeof m.seq === "number" && m.seq <= cachedCovered) }
+                  : prefetched.page)
+              : undefined
+            const contiguousCatchUp = [
+              ...(contiguousPrefetched ? [contiguousPrefetched] : []),
+              ...(cached ? [cached] : []),
+            ]
+            const watermarkOnly: MessagesPage = { ...refreshed, messages: [] }
+            queryClient.setQueryData<MessageWindowData>(key, (cache) => isMessageCache(cache) ? mergeWindow(cache, watermarkOnly, contiguousCatchUp, initialMode) : cache)
+            return
+          }
           queryClient.setQueryData<MessageWindowData>(key, (cache) => isMessageCache(cache) ? mergeWindow(cache, refreshed, catchUp, initialMode) : cache)
         }
         const current = originalQuery?.state.data
@@ -430,7 +488,9 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
         assert()
         const latestSeq = Math.max(refreshed.latestSeq ?? 0, prefetched?.page.latestSeq ?? 0, cachedCovered)
         if (latestSeq < target() && !(prefetched?.page.hasMoreNewer && prefetched.page.newerCursor)) {
-          throw new Error("Messages have not caught up yet")
+          landingPage = undefined
+          prefetched = undefined
+          throw new Error(NOT_CAUGHT_UP_ERROR)
         }
         return { latestSeq }
       } catch (error) {

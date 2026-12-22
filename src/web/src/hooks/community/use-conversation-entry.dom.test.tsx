@@ -22,7 +22,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { ConversationActivityContext } from "@/contexts/view-activity"
-import { appendContiguousTailMessageToWindow, reconcileWindow } from "@/lib/community/messages/message-reconcile"
+import { appendContiguousTailMessageToWindow, isMessageWindowRetained, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 import { useConversationEntry, useConversationResource } from "./use-conversation-entry"
 import { useChannelMetadata } from "./use-channel-metadata"
 import { useDmMessages, useMessages } from "./use-messages"
@@ -2557,5 +2557,141 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
     } finally {
       hook.unmount()
     }
+  })
+
+  it("refetches entry when the cached window has evicted newer pages instead of short-circuiting recovery", async () => {
+    const owner = await setup()
+    const base = fixture()
+    const msg50 = { ...base.messages[0], id: "m50", seq: 50, createdAt: "2026-10-01T00:00:50.000Z" }
+    const seeded = {
+      ...base,
+      messages: [msg50],
+      readState: { channelId: "c1", lastReadMessageId: "m50", lastReadAt: msg50.createdAt, lastReadSeq: 50 },
+      newBoundary: { afterSeq: 50, target: null },
+      page: { ...base.page, latestSeq: 100, hasMoreOlder: false, hasMoreNewer: false },
+    }
+    const resource = await owner.publish(seeded)
+    const entryOpts = conversationEntryOptions(owner.client, { ...target, newAfterSeq: 50 })
+    owner.client.setQueryData(entryOpts.queryKey, resource)
+    owner.client.setQueryData(resource.windowKey, {
+      pages: [{
+        messages: [{ id: "m50", seq: 50 }],
+        hasMoreOlder: false,
+        hasMoreNewer: false,
+        newestCursor: `${msg50.createdAt}|m50`,
+        latestSeq: 100,
+      }],
+      pageParams: [{ mode: "older", cursor: "2026-10-01T00:00:51.000Z|m51" }],
+    })
+    const freshMsg100 = { ...msg50, id: "m100", seq: 100, createdAt: "2026-10-01T00:01:40.000Z" }
+    load.mockResolvedValue({
+      ...seeded,
+      messages: [freshMsg100],
+      page: { ...seeded.page, latestSeq: 100, hasMoreOlder: true, olderCursor: `${freshMsg100.createdAt}|m100`, hasMoreNewer: false },
+    })
+    const navigation = { entryIntent: { href: "/c/channels/s1/c1" } }
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(owner.wrapper, null, createElement(CommunityRouteContext, { value: { navigation } as never }, children))
+    }
+    const hook = renderHook(() => useConversationEntry(target), { wrapper: Wrapper })
+    try {
+      await waitFor(() => expect(load).toHaveBeenCalled())
+      await waitFor(() => {
+        const data = owner.client.getQueryData<{ pages: Array<{ messages: Array<{ id: string }> }> }>(resource.windowKey)
+        expect(data?.pages[0]?.messages.some(m => m.id === "m100")).toBe(true)
+      })
+    } finally {
+      hook.unmount()
+    }
+  })
+
+  it("keeps retained user-scrolled window contiguous without pulling back or stitching a hole on >100 entry gap", async () => {
+    const owner = await setup()
+    const mkMsg = (seq: number) => messageResourceFixture({
+      id: `m${seq}`,
+      channelId: "c1",
+      seq,
+      authorId: "peer",
+      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, seq)).toISOString(),
+      content: `Body ${seq}`,
+    })
+    const initialMsgs = [mkMsg(1), mkMsg(2), mkMsg(3)]
+    const base = fixture()
+    const initialPacket = {
+      ...base,
+      messages: initialMsgs,
+      readState: { channelId: "c1", lastReadMessageId: "m3", lastReadAt: initialMsgs[2]!.createdAt, lastReadSeq: 3 },
+      newBoundary: { afterSeq: 3, target: null },
+      page: { ...base.page, latestSeq: 3, hasMoreOlder: false, hasMoreNewer: false },
+    }
+    const original = await owner.publish(initialPacket)
+    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
+
+    const freshTail = Array.from({ length: 20 }, (_, i) => mkMsg(121 + i))
+    const freshEntry = {
+      ...initialPacket,
+      messages: freshTail,
+      readStateRevision: 6,
+      page: {
+        ...base.page,
+        latestSeq: 140,
+        hasMoreOlder: true,
+        olderCursor: `${freshTail[0]!.createdAt}|${freshTail[0]!.id}`,
+        hasMoreNewer: false,
+      },
+    }
+    const sinceMsgs = Array.from({ length: 50 }, (_, i) => mkMsg(4 + i))
+    const heldEntry = deferred<typeof freshEntry>()
+    load.mockImplementation((url: string) => {
+      if (url.includes("entry=1")) return heldEntry.promise
+      return Promise.resolve({
+        profiles: base.profiles,
+        messages: sinceMsgs,
+        latestSeq: 140,
+        hasMoreNewer: true,
+        newerCursor: `${sinceMsgs.at(-1)!.createdAt}|${sinceMsgs.at(-1)!.id}`,
+      })
+    })
+
+    const hook = renderHook(() => useConversationEntry(target), { wrapper: owner.wrapper })
+    try {
+      // User actively scrolls up and calls retainWindow() before ?entry=1 resolves.
+      act(() => { hook.result.current.retainWindow() })
+      await act(async () => { heldEntry.resolve(freshEntry) })
+      await waitFor(() => {
+        const repair = owner.client.getQueryCache().find({ queryKey: [...original.windowKey, "reconcile"], exact: true })
+        expect(repair?.state.status).toBe("success")
+      })
+      const data = owner.client.getQueryData<{
+        pages: Array<{ messages: Array<{ seq?: number }>; hasMoreNewer?: boolean; newestCursor?: string }>
+      }>(original.windowKey)!
+      const seqs = data.pages.flatMap((p) => p.messages.map((m) => m.seq!))
+      // Must NOT pull user to 121..140 and must NOT stitch 121..140 onto 1..53 with a hole!
+      expect(seqs).toEqual(Array.from({ length: 53 }, (_, i) => i + 1))
+      expect(data.pages[0]?.hasMoreNewer).toBe(true)
+      expect(data.pages[0]?.newestCursor).toBe(`${sinceMsgs.at(-1)!.createdAt}|${sinceMsgs.at(-1)!.id}`)
+    } finally {
+      hook.unmount()
+    }
+  })
+
+  it("releases retainedWindowOwners synchronously on fast unmount or channel switch and ignores stale retainWindow calls", async () => {
+    const owner = await setup()
+    const packet = fixture()
+    const original = await owner.publish(packet)
+    load.mockReturnValue(new Promise(() => {}))
+
+    const hook = renderHook(() => useConversationEntry(target), { wrapper: owner.wrapper })
+    const retain = hook.result.current.retainWindow
+    act(() => {
+      retain()
+      expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(true)
+      hook.unmount()
+    })
+    expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(false)
+
+    // Calling a stale retainWindow reference after unmount must not leak the owner back.
+    act(() => { retain() })
+    expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(false)
   })
 })

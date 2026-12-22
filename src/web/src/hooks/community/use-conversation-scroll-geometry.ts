@@ -13,7 +13,7 @@ import {
   queryRowByKey,
   rowMessageBody,
 } from "@/lib/community/navigation/conversation-dom-contract"
-import type { MessagePositionState, MessageRequest } from "@/lib/community/messages/message-position"
+import type { MessagePositionState, MessageRequest, MessageRequestResult } from "@/lib/community/messages/message-position"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 
 export type PositionOutcome = "pending" | "success" | "user-cancelled" | "cancelled" | "empty" | "error"
@@ -201,10 +201,52 @@ export function buildSyncedLayoutSnapshot(params: {
   }
 }
 
+export type ActiveDrag = { startY: number; interactive: boolean; draggedUp: boolean; draggedDown: boolean }
+export type WriteFence = { top: number; generation: number; at: number; smooth: boolean }
+export type PaginationOp = { direction: "older" | "newer"; beforeRows: object; fillingViewport?: boolean; pinTail?: boolean; fetchingSeen: boolean; receipt?: { result?: MessageRequestResult; before?: object } }
+export type PresentOp = { epoch: number; userInitiated: boolean; allowAttachedTail: boolean; fetchingSeen: boolean; receipt?: { result?: MessageRequestResult; before?: object } }
+export type UiSnapshot = {
+  committedEntry: object | null | undefined
+  committedScopeKey: string | undefined
+  positionOutcome: PositionOutcome
+  readReady: boolean
+  resumeValidated: boolean
+  olderPaginationPending: boolean
+  newerPaginationPending: boolean
+  stateRevision: number
+  requestRevision: number
+  mode: ScrollState["mode"]
+  pendingReadReady: boolean
+  positionedTarget: string | null
+  olderFillRetired: boolean
+}
+
+export function resolveClampDrop(baselineTotalSize: number | null, minTotalSizeSinceSnapshot: number | null): number {
+  return baselineTotalSize !== null && minTotalSizeSinceSnapshot !== null
+    ? Math.max(0, baselineTotalSize - minTotalSizeSinceSnapshot)
+    : 0
+}
+
+export function evaluateScrollWriteFence(
+  fence: WriteFence | null,
+  scrollTop: number,
+  prevTop: number,
+  delta: number,
+  tolerancePx: number,
+): "none" | "instant-own" | "smooth-landed" | "smooth-inflight" | "broken" {
+  if (!fence) return "none"
+  if (!fence.smooth) return Math.abs(scrollTop - fence.top) <= tolerancePx ? "instant-own" : "broken"
+  if (Math.abs(scrollTop - fence.top) <= 1) return "smooth-landed"
+  const inFlight = (fence.top >= prevTop && delta >= -0.5 && scrollTop <= fence.top + 1)
+    || (fence.top <= prevTop && delta <= 0.5 && scrollTop >= fence.top - 1)
+  return inFlight ? "smooth-inflight" : "broken"
+}
+
 export function isUpwardScrollAwayFromTailGeometry(
   prevGeo: ScrollGeometrySnapshot | null,
   geo: ScrollGeometrySnapshot,
   tailPaddingEnd: number,
+  maxClampDrop = 0,
 ): boolean {
   if (!prevGeo) return false
   const dist = Math.max(0, geo.scrollHeight - geo.clientHeight - geo.scrollTop)
@@ -213,7 +255,7 @@ export function isUpwardScrollAwayFromTailGeometry(
     && prevGeo.clientWidth === geo.clientWidth
     && prevGeo.tailPaddingEnd === tailPaddingEnd
     && geo.scrollHeight > geo.clientHeight + 1
-    && geo.scrollTop < prevGeo.scrollTop - 0.5
+    && geo.scrollTop < Math.max(0, prevGeo.scrollTop - maxClampDrop) - 0.5
     && dist > CONVERSATION_TAIL_SPACE_PX
   )
 }
@@ -783,7 +825,7 @@ export type ScrollBridgeControl = {
   getAnchorKey: () => string | null
   getAnchorId: () => string | null
   getJumpTargetKey: () => string | null
-  notifyTotalSizeChanged: (options?: { defer?: boolean }) => void
+  notifyTotalSizeChanged: (options?: { defer?: boolean; totalSize?: number }) => void
   shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number, scrollOffset?: number | null) => boolean
   getPrependPinKey: (visible: boolean, currentFirstKey: string | null, nextItems?: readonly FlatItem[]) => string | null
   isInitialTailPending?: () => boolean

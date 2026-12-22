@@ -139,11 +139,6 @@ function VirtualizedMessageRows({
     || resolvedProps.scrollToMessageId
     || resolvedProps.hasMoreNewer,
   )
-  const hasInitialPositionTarget = Boolean(
-    hasExplicitJumpTarget
-    || resolvedProps.newBoundary?.target
-    || resolvedProps.newDividerBefore,
-  )
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
   // Keep item height cache scope stable across primary/secondary transitions
   // (item heights are already bucketed by viewport width), while keeping
@@ -165,7 +160,7 @@ function VirtualizedMessageRows({
     bridgeProxy,
     pinnedMessageIds,
     transientPinKey,
-    hasInitialPositionTarget,
+    hasInitialPositionTarget: hasExplicitJumpTarget,
     hasExplicitJumpTarget,
     compactOverscan: Boolean(resolvedProps.compactOverscan),
     deferInitialRowRead: Boolean(resolvedProps.deferColdSwitchMount)
@@ -174,7 +169,7 @@ function VirtualizedMessageRows({
       && !resolvedProps.alignTop
       && typeof window !== "undefined"
       && window.innerWidth >= 640,
-    deferWarmScrollAttach: (!hasInitialPositionTarget || (Boolean(resolvedProps.deferColdSwitchMount) && !hasExplicitJumpTarget))
+    deferWarmScrollAttach: !hasExplicitJumpTarget
       && !resolvedProps.preserveInitialPresentation
       && resolvedProps.positionDataState !== "pending",
   })

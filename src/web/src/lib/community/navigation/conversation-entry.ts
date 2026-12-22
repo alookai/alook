@@ -1,6 +1,6 @@
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
-import { isFailedMessageRepair, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
+import { isFailedMessageRepair, isMessageWindowRetained, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityReadStateResource, type CommunityMessageResources } from "@alook/shared"
@@ -19,7 +19,7 @@ import {
   publishCommunityForumFeed, getCanonicalCommunityAttentionScopes,
 } from "@/lib/community-db/sync"
 import { messageWindowPage, type MessagesPageParam } from "../models/message"
-import { messageWindowIdentity, type InitialMessageWindow, type MessageWindowData } from "../messages/message-window"
+import { messageWindowIdentity, pageCoversNewestTail, pageHasEvictedNewer, type InitialMessageWindow, type MessageWindowData } from "../messages/message-window"
 import { isConversationAnchorMissingError, retryConversationRead, withConversationReadDeadline } from "./conversation-read"
 import { forumFeedWindow, normalizeThreadResources, reconcileForumFeedFirstPage, type ForumFeedPage } from "@/lib/community/channels/forum-feed-window"
 
@@ -175,9 +175,18 @@ function publishConversationEntryResult(
       void afterCommunityCollectionWrites(registry, () => {
       const retained = conversationDisplayWindows(client, target, { channelId: channel.id, proof: qualified, windowKey })?.find(window => hashKey(window.key) === hashKey(windowKey))
       const anchor = target.anchorMessageId ?? (target.anchorSeq != null ? entry.selection.anchorMessageId : null)
+      const retainedData = retained ? client.getQueryData<MessageWindowData>(windowKey) : undefined
       const restoreAnchor = retained && anchor && entry.messages.some(message => message.id === anchor)
-        && !client.getQueryData<MessageWindowData>(windowKey)?.pages.some(page => page.messages.some(message => message.id === anchor))
-      if (retained && !restoreAnchor) { publication.retainedWindow = true; return }
+        && !retainedData?.pages.some(page => page.messages.some(message => message.id === anchor))
+      const replaceEvicted = Boolean(
+        retained
+        && !anchor
+        && target.preferTail !== false
+        && !isMessageWindowRetained(client, windowKey)
+        && retainedData?.pages[0]
+        && pageHasEvictedNewer(retainedData.pages[0], retainedData.pageParams[0]),
+      )
+      if (retained && !restoreAnchor && !replaceEvicted) { publication.retainedWindow = true; return }
       const page = messageWindowPage({ ...entry.page, olderCursor: entry.page.olderCursor ?? undefined, newerCursor: entry.page.newerCursor ?? undefined, messages: entry.messages, relatedMessages: entry.relatedMessages?.filter(message => message.channelId === channel.id), profiles: entry.profiles })
       client.setQueryData<MessageWindowData>(windowKey, { pages: [page], pageParams: [initialWindow as MessagesPageParam] })
       })
@@ -411,7 +420,7 @@ export function deriveLocalConversationNewBoundary(
   if (!Array.isArray(data?.pages) || !data.pages.length || !Array.isArray(data.pageParams) || data.pages.length !== data.pageParams.length) return
   const newestPage = data.pages[0]
   const oldestPage = data.pages.at(-1)!
-  if (newestPage.hasMoreNewer !== false) return
+  if (!pageCoversNewestTail(newestPage, data.pageParams[0])) return
   const repairQuery = client.getQueryCache().find({ queryKey: [...windowKey, "reconcile"], exact: true })
   if (repairQuery?.state.fetchStatus === "fetching" || repairQuery && isFailedMessageRepair(client, repairQuery)) return
   const messages = registry.collections.messages
@@ -462,7 +471,7 @@ export function contiguousWindowLatestSeq(
     page.latestSeq ?? 0,
     ...(Array.isArray(page?.messages) ? page.messages.map(message => message.seq ?? 0) : []),
   ]))
-  if (data.pages[0]?.hasMoreNewer !== false) return { latestSeq: windowMaxSeq, liveGap: false }
+  if (!pageCoversNewestTail(data.pages[0], data.pageParams?.[0])) return { latestSeq: windowMaxSeq, liveGap: false }
   const registry = getCommunityDbRegistry(client)
   if (!registry) return { latestSeq: windowMaxSeq, liveGap: false }
   const { latestSeq, liveGap } = computeContiguousWindowTail(registry, target, windowMaxSeq)
@@ -483,11 +492,12 @@ export function findConversationEntryWindow(client: QueryClient, target: Convers
         : contiguousWindowLatestSeq(client, target, data).latestSeq
       if (pointer && pointer.lastReadSeq > latest && (resource.readStateAtEntry?.lastReadSeq ?? -1) < pointer.lastReadSeq) return false
     }
+    const hasTail = pageCoversNewestTail(data.pages[0], data.pageParams[0])
     const anchored = (!!anchor && data.pages.some(page => page.messages.some(message => message.id === anchor)))
       || (target.anchorSeq != null && data.pages.some(page => page.messages.some(message => message.seq === target.anchorSeq)))
     const missingPointer = !hasExplicitAnchor && pointer?.lastReadMessageId === resource.readStateAtEntry?.lastReadMessageId && resource.selection?.reason === "read_pointer_missing"
-      && hashKey(window.key) === hashKey(resource.windowKey ?? []) && window.initial.mode === "newest" && data.pages[0].hasMoreNewer === false
-    return anchor || target.anchorSeq != null ? anchored || missingPointer : data.pages[0].hasMoreNewer === false
+      && hashKey(window.key) === hashKey(resource.windowKey ?? []) && window.initial.mode === "newest" && hasTail
+    return anchor || target.anchorSeq != null ? anchored || missingPointer : hasTail
   })
 }
 

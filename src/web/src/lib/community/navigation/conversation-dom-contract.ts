@@ -1,5 +1,6 @@
 export const MESSAGE_LIST_CONTENT_SELECTOR = "[data-message-list-content]"
 export const READ_POSITION_READY_ATTR = "data-read-position-ready"
+export const FOLLOWING_TAIL_ATTR = "data-following-tail"
 
 export const MESSAGE_ROWS_ATTR = "data-message-rows"
 export const MESSAGE_ROWS_SELECTOR = "[data-message-rows]"
