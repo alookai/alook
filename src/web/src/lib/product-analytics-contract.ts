@@ -23,7 +23,7 @@ export type OnboardingAnalyticsContext = {
 export const AUTH_ENTRY_SOURCES = ["web_landing", "invite", "desktop", "web_direct"] as const
 export type AuthEntrySource = typeof AUTH_ENTRY_SOURCES[number]
 
-export const DESKTOP_DOWNLOAD_SURFACES = ["hero", "download_page", "web_prompt", "server_rail", "machines_empty"] as const
+export const DESKTOP_DOWNLOAD_SURFACES = ["hero", "download_page", "web_prompt", "server_rail", "machines_empty", "blog_sidebar", "blog_mid", "blog_end"] as const
 export type DesktopDownloadSurface = typeof DESKTOP_DOWNLOAD_SURFACES[number]
 export const DESKTOP_DOWNLOAD_PLATFORMS = ["macos", "windows", "linux", "android", "ios", "unknown"] as const
 export type DesktopDownloadPlatform = typeof DESKTOP_DOWNLOAD_PLATFORMS[number]

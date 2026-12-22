@@ -85,7 +85,8 @@ it("uses canonical post metadata/static params and invokes actual not-found for 
 it("ends an article with the upgraded Alook product CTA and next pillar", async () => {
   render(await BlogPostPage({ params: Promise.resolve({ slug: "local-ai-agents" }) }));
   expect(screen.queryByRole("heading", { name: "Keep exploring" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Start free" })).toHaveAttribute("href", "/sign-in?cta_placement=blog-end");
+  expect(screen.getByTestId("blog-end-download-cta").getAttribute("href")).toMatch(/^\/download(?:#(?:macos|windows|linux))?$/);
+  expect(screen.getByRole("link", { name: "Use Web" })).toHaveAttribute("href", "/sign-in?cta_placement=blog-end");
   const usecasesLink = screen.getByRole("link", { name: "See use cases" });
   expect(usecasesLink).toHaveAttribute("href", "/usecases");
   expect(usecasesLink).toHaveAttribute("data-prefetch", "false");

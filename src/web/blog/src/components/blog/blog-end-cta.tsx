@@ -1,9 +1,10 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Globe } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { HandAccent } from "@/components/brand/hand-accent";
 import { CdPlayer, Mac } from "@/components/brand/retro-objects";
+import { HeroDownloadCta } from "@/components/home/hero-download-cta";
 import technostalgia from "@/components/brand/technostalgia";
 import { cn } from "@/lib/utils";
 import { BlogCtaLink } from "./blog-cta-link";
@@ -34,25 +35,30 @@ export function BlogEndCta({
               {copy.description}
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
+              <HeroDownloadCta
+                surface="blog_end"
+                size="lg"
+                testId="blog-end-download-cta"
+                className="h-11 gap-2.5 px-6 whitespace-nowrap"
+              />
               <BlogCtaLink
                 href={buildBlogSignInHref("blog-end")}
                 ctaName="blog_end_get_started"
-                data-variant="default"
+                data-variant="secondary"
                 data-size="lg"
-                className={cn(buttonVariants({ size: "lg" }), "h-11 gap-3 px-6")}
+                className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 gap-2 px-5 whitespace-nowrap")}
               >
-                {copy.ctaLabel}
-                <ArrowRight size={16} />
+                <Globe className="size-4 shrink-0" aria-hidden="true" />
+                Use Web
               </BlogCtaLink>
               <BlogCtaLink
                 href="/usecases"
                 prefetch={false}
                 ctaName="blog_end_use_cases"
-                data-variant="secondary"
-                data-size="lg"
-                className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
+                className="inline-flex items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground whitespace-nowrap"
               >
                 See use cases
+                <ArrowRight size={14} aria-hidden="true" />
               </BlogCtaLink>
             </div>
           </div>

@@ -1,14 +1,31 @@
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const mocks = vi.hoisted(() => ({
+  trackDesktopDownloadClicked: vi.fn(),
+  downloadEnvironment: { platform: "macos", architecture: "unknown" } as const,
+}));
+
 vi.mock("@/lib/analytics", () => ({
-  trackLandingCtaClicked: vi.fn(),
+  trackDesktopDownloadClicked: mocks.trackDesktopDownloadClicked,
+}));
+
+vi.mock("@/hooks/use-download-environment", () => ({
+  useDownloadEnvironment: () => mocks.downloadEnvironment,
+}));
+
+vi.mock("@/hooks/use-download-catalog", () => ({
+  useDownloadCatalog: () => ({
+    catalog: { installers: [], unavailable: false },
+    loading: false,
+  }),
 }));
 
 import { BlogToc } from "./blog-toc";
 
 describe("BlogToc", () => {
   afterEach(() => {
+    mocks.trackDesktopDownloadClicked.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -42,8 +59,17 @@ describe("BlogToc", () => {
     expect(xLink.href).toContain(encodeURIComponent("https://alook.ai/blog/claude-code-and-codex-same-team"));
 
     const tryBtn = container.querySelector('[data-testid="blog-sidebar-try-alook"]') as HTMLAnchorElement;
-    expect(tryBtn.getAttribute("href")).toBe("/sign-in?cta_placement=blog-sidebar");
+    expect(tryBtn.textContent).toContain("Download for Mac");
+    expect(tryBtn.getAttribute("href")).toBe("/download#macos");
     expect(container.querySelectorAll('[data-testid="blog-try-alook-bots"] svg')).toHaveLength(3);
+
+    tryBtn.addEventListener("click", (event) => event.preventDefault());
+    fireEvent.click(tryBtn);
+    expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+      surface: "blog_sidebar",
+      platform: "macos",
+      delivery: "download_page",
+    });
 
     const copyBtn = container.querySelector('[data-testid="blog-share-copy"]') as HTMLButtonElement;
     fireEvent.click(copyBtn);

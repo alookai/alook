@@ -120,7 +120,7 @@ window.sendProductEvent = function ({ event, params }) {
     safe.conversation_type = params.conversation_type;
   }
   if (event === 'desktop_download_clicked') {
-    if (!['hero', 'download_page', 'web_prompt', 'server_rail', 'machines_empty'].includes(params?.surface) || !['macos', 'windows', 'linux', 'android', 'ios', 'unknown'].includes(params?.platform) || !['direct_installer', 'download_page', 'store_link'].includes(params?.delivery)) return;
+    if (!['hero', 'download_page', 'web_prompt', 'server_rail', 'machines_empty', 'blog_sidebar', 'blog_mid', 'blog_end'].includes(params?.surface) || !['macos', 'windows', 'linux', 'android', 'ios', 'unknown'].includes(params?.platform) || !['direct_installer', 'download_page', 'store_link'].includes(params?.delivery)) return;
     Object.assign(safe, { surface: params.surface, platform: params.platform, delivery: params.delivery });
   }
   if (event === 'web_desktop_prompt_action') {

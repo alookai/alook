@@ -52,7 +52,7 @@ vi.mock("./landing-interactive-demo", () => ({ LandingInteractiveDemo: () => nul
 vi.mock("./landing-closing-collage", () => ({ LandingClosingCollage: () => null }))
 vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: () => null }))
 
-import { resolveHeroDownloadAction } from "./hero-download-cta"
+import { HeroDownloadCta, resolveHeroDownloadAction } from "./hero-download-cta"
 import { HeroSection } from "./hero-section"
 import { LandingPage } from "./landing-page"
 
@@ -219,6 +219,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
 
     expect(downloadCta).toHaveTextContent("Download for Windows")
     expect(downloadCta).toHaveAttribute("href", SAMPLE_INSTALLERS[2]!.url)
+    expect(downloadCta).not.toHaveAttribute("data-size")
     expect(webCta).toHaveTextContent(isLoggedIn ? "Open Web App" : "Use Web")
     expect(webCta).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
     expect(within(hero).queryByRole("link", { name: "View on GitHub" })).toBeNull()
@@ -253,5 +254,33 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(screen.queryByTestId("hero-download-cta")).toBeNull()
     expect(screen.getByRole("link", { name: "Start free" })).toHaveAttribute("href", "/sign-in")
     expect(screen.getByRole("link", { name: "See how it works" })).toHaveAttribute("href", "#workspace")
+  })
+
+  it("supports custom surface, size, and testId props for non-hero placements", () => {
+    mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
+    mocks.catalogInstallers = SAMPLE_INSTALLERS
+
+    render(
+      <div onClick={(event) => event.preventDefault()}>
+        <HeroDownloadCta
+          surface="blog_mid"
+          size="default"
+          testId="blog-mid-download-cta"
+          fallbackLabel="Download Desktop"
+        />
+      </div>,
+    )
+
+    const cta = screen.getByTestId("blog-mid-download-cta")
+    expect(cta).toHaveTextContent("Download for Mac")
+    expect(cta).toHaveAttribute("data-size", "default")
+    expect(cta).toHaveAttribute("href", SAMPLE_INSTALLERS[0]!.url)
+
+    fireEvent.click(cta)
+    expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+      surface: "blog_mid",
+      platform: "macos",
+      delivery: "direct_installer",
+    })
   })
 })

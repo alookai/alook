@@ -6,7 +6,6 @@ import { trackLandingCtaClicked } from "@/lib/analytics";
 
 export type BlogCtaName =
   | "blog_topbar_get_started"
-  | "blog_sidebar_get_started"
   | "blog_mid_get_started"
   | "blog_end_get_started"
   | "blog_end_use_cases";
