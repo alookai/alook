@@ -57,6 +57,58 @@ function readCollectionRows<N extends "servers" | "channels">(
   return [...registry.collections[name].values()] as CommunityCollectionRows[N][]
 }
 
+const serversByHandleIndex = new WeakMap<
+  readonly CommunityCollectionRows["servers"][],
+  Map<string, Map<string, CommunityCollectionRows["servers"]>>
+>()
+
+const topLevelChannelsIndex = new WeakMap<
+  readonly CommunityCollectionRows["channels"][],
+  Map<string, Map<string, CommunityCollectionRows["channels"]>>
+>()
+
+function getServersByHandle(rows: readonly CommunityCollectionRows["servers"][]) {
+  let index = serversByHandleIndex.get(rows)
+  if (!index) {
+    index = new Map()
+    for (const row of rows) {
+      let byName = index.get(row.discriminator)
+      if (!byName) {
+        byName = new Map()
+        index.set(row.discriminator, byName)
+      }
+      const lowerName = asciiNoCase(row.name)
+      if (!byName.has(lowerName)) byName.set(lowerName, row)
+    }
+    serversByHandleIndex.set(rows, index)
+  }
+  return index
+}
+
+function getTopLevelChannelsByServer(rows: readonly CommunityCollectionRows["channels"][]) {
+  let index = topLevelChannelsIndex.get(rows)
+  if (!index) {
+    index = new Map()
+    for (const row of rows) {
+      if (
+        row.serverId === null
+        || row.parentChannelId !== null
+        || row.pending
+        || (row.type !== "text" && row.type !== "forum")
+        || typeof row.name !== "string"
+      ) continue
+      let byName = index.get(row.serverId)
+      if (!byName) {
+        byName = new Map()
+        index.set(row.serverId, byName)
+      }
+      if (!byName.has(row.name)) byName.set(row.name, row)
+    }
+    topLevelChannelsIndex.set(rows, index)
+  }
+  return index
+}
+
 export function scrubChannelRefPointers(
   window: ChannelRefPointersWindow,
   rows: {
@@ -240,18 +292,12 @@ export function resolveChannelRefFromCommunityDb(
   if (destination.threadRootSeq === undefined) {
     const handle = parseNameAndTag(destination.server)
     if (!handle) return { status: "miss" }
-    const server = readCollectionRows(registry, "servers").find((row) =>
-      asciiNoCase(row.name) === asciiNoCase(handle.name) && row.discriminator === handle.discriminator,
-    )
+    const server = getServersByHandle(readCollectionRows(registry, "servers"))
+      .get(handle.discriminator)?.get(asciiNoCase(handle.name))
     if (!server) return { status: "miss" }
     if (registry.runtime.ws.get().revokedServerIds.has(server.id)) return { status: "revoked" }
-    const channel = readCollectionRows(registry, "channels").find((row) =>
-      row.serverId === server.id
-      && row.parentChannelId === null
-      && !row.pending
-      && (row.type === "text" || row.type === "forum")
-      && row.name === destination.channel,
-    )
+    const channel = getTopLevelChannelsByServer(readCollectionRows(registry, "channels"))
+      .get(server.id)?.get(destination.channel)
     if (!channel) return { status: "miss" }
     if (registry.runtime.ws.actions.isChannelAccessRevoked(channel.id, server.id)) return { status: "revoked" }
     return {

@@ -1,5 +1,5 @@
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Msg } from "@/lib/community/models/message"
 import {
   MAX_LIVE_MESSAGE_DELTAS,
@@ -480,6 +480,69 @@ describe("message stream monotonic visibility", () => {
       pruneContained: true,
     })
     expect(steady.state).toBe(pruned.state)
+  })
+
+  it("keeps compound (authorId, clientNonce) lookups collision-free without JSON.stringify", () => {
+    const pairs: Array<[string, string]> = [
+      ["a:b", "c"],
+      ["a", "b:c"],
+      ["a\0b", "c2"],
+      ["a", "b\0c2"],
+      ['a","b', "c3"],
+      ["a", 'b","c3'],
+      ["__proto__", "toString"],
+      ["constructor", "valueOf"],
+    ]
+
+    let state = emptyMessageOverlay()
+    for (let i = 0; i < pairs.length; i++) {
+      const [authorId, nonce] = pairs[i]!
+      state = submit(state, intent(nonce, i + 1, {
+        message: { ...localMessage(`pending-${i}`), authorId },
+      }))
+    }
+
+    const wsMessage = canonical("m-ab-c", 10, "c", { authorId: "a:b" })
+    const baseMessages = pairs.map(([authorId, nonce], i) =>
+      canonical(`m-base-${i}`, 20 + i, nonce, { authorId }),
+    )
+    const canonicalMap = new Map<string, CanonicalMessage>([
+      [wsMessage.id, wsMessage],
+      ...baseMessages.map((msg) => [msg.id, msg] as const),
+    ])
+
+    const stringifySpy = vi.spyOn(JSON, "stringify")
+
+    // WS message for ("a:b", "c") settles ONLY ("a:b", "c"), never ("a", "b:c").
+    const wsRes = reduceMessageOverlay(state, { type: "wsMessage", message: wsMessage }, canonicalMap)
+    expect(wsRes.state.outboxByNonce.has("c")).toBe(false)
+    expect(wsRes.state.outboxByNonce.has("b:c")).toBe(true)
+
+    // A second WS message with the same ("a:b", "c") identity and a new id replaces the prior liveId.
+    const wsReplacement = canonical("m-ab-c-v2", 11, "c", { authorId: "a:b" })
+    canonicalMap.set(wsReplacement.id, wsReplacement)
+    const wsReplaced = reduceMessageOverlay(wsRes.state, { type: "wsMessage", message: wsReplacement }, canonicalMap)
+    expect(wsReplaced.state.liveIds).toEqual(["m-ab-c-v2"])
+
+    // Outbox intent with srv: nonce is never matched as compound identity.
+    const withSrvIntent = submit(wsReplaced.state, intent("srv:non-identity", 99, {
+      message: { ...localMessage("srv-pending"), authorId: "a:b" },
+    }))
+    const srvBase = canonical("m-srv", 99, "srv:non-identity", { authorId: "a:b" })
+    canonicalMap.set(srvBase.id, srvBase)
+
+    // baseChanged for remaining pairs settles exact author+nonce pairs only.
+    const baseRes = reduceMessageOverlay(withSrvIntent, { type: "baseChanged", messages: [...baseMessages, srvBase] }, canonicalMap)
+    expect(baseRes.state.outboxByNonce.has("srv:non-identity")).toBe(true)
+    expect(baseRes.state.outboxByNonce.size).toBe(1)
+    expect(baseRes.state.liveIds).toHaveLength(pairs.length)
+    expect(baseRes.state.liveIds).toContain("m-base-0")
+    expect(baseRes.state.liveIds).not.toContain("m-ab-c-v2")
+
+    const materialized = materialize(baseMessages, { ...baseRes.state, outboxByNonce: new Map() }, canonicalMap)
+    expect(materialized.map(m => m.id)).toEqual(baseMessages.map(m => m.id))
+    expect(stringifySpy).not.toHaveBeenCalled()
+    stringifySpy.mockRestore()
   })
 })
 

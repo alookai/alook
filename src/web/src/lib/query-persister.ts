@@ -31,14 +31,17 @@ import {
   type AccountIdentityRecord, type PersistedAccountIdentity,
 } from "./persisted-account-identity"
 import {
+  beginColdIdentityHandoff,
   CACHE_INVALIDATION_STORAGE_KEY,
   cacheInvalidation,
   changedChannelFences,
   clearAccountRows,
   createAccountIdbPersisterCore,
   decodeDiskSnapshot,
+  invalidateColdIdentityHandoff,
   publishCacheInvalidation,
   readEligibility,
+  rememberColdIdentityHandoff,
   withEligiblePersister,
 } from "./persisted-account-store"
 import { cacheTransaction, IDB_RESTORE_TIMEOUT_MS, IDB_RETIRE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
@@ -567,6 +570,7 @@ export function formatBytes(bytes: number): string {
 const strippedSelfProfileReadSchema = CommunitySelfProfileReadSchema.strip()
 
 export async function readPersistedAccountIdentity(): Promise<PersistedAccountIdentity | undefined> {
+  const token = beginColdIdentityHandoff()
   return withIdbTimeout(cacheTransaction("readonly", async store => {
     const identity = await readPersistedAccountClaim(store)
     if (!identity) return undefined
@@ -574,16 +578,27 @@ export async function readPersistedAccountIdentity(): Promise<PersistedAccountId
     const current = await readEligibility(store, key, identity.id)
     if (current.device !== identity.device || current.account !== identity.account
       || communityScopeEpoch(current.scope) !== identity.scope || !isChannelFences(current.channels)) return undefined
-    const decoded = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
+    const raw = await promisifyRequest<unknown>(store.get(key))
+    if (typeof raw !== "string") return undefined
+    const decoded = decodeDiskSnapshot(raw)
     if (!decoded || decoded.ownerEpochs.device !== identity.device || decoded.ownerEpochs.account !== identity.account) return undefined
-    const restored = readCommunityRestoredCollections(decoded.snapshot, identity.id)
-    const self = strippedSelfProfileReadSchema.safeParse(restored.profiles?.rows.find(profile => profile.id === identity.id))
+    const queries = decoded.snapshot.clientState?.queries
+    if (!Array.isArray(queries)) return undefined
+    let profiles: CommunityCollectionRows["profiles"][] | undefined
+    for (const query of queries) {
+      if (!isCommunityDbCollectionKey(query.queryKey) || query.queryKey[2] !== identity.id || query.queryKey[3] !== "profiles") continue
+      const parsed = parsePersistedCommunityCollection("profiles", query.state.data)
+      if (parsed) profiles = parsed as CommunityCollectionRows["profiles"][]
+    }
+    const self = strippedSelfProfileReadSchema.safeParse(profiles?.find(profile => profile.id === identity.id))
     if (!self.success || self.data.id !== identity.id) return undefined
+    rememberColdIdentityHandoff(token, key, identity.id, identity, raw, decoded)
     return { id: identity.id, email: identity.email }
-  }), IDB_RESTORE_TIMEOUT_MS, undefined)
+  }), IDB_RESTORE_TIMEOUT_MS, undefined, invalidateColdIdentityHandoff)
 }
 
 export async function retirePersistedAccountIdentity(identity: AccountIdentityRecord, assertCurrent: () => void): Promise<void> {
+  invalidateColdIdentityHandoff()
   const retired = await cacheTransaction("readwrite", async store => {
     const current = await readEligibility(store, blobKeyFor(identity.id), identity.id)
     assertCurrent()
@@ -687,10 +702,12 @@ export function createIdbPersister(
     isCurrent,
     getRetirementStatus,
     retireChannels: (ids: Iterable<string>, deleted = false) => {
+      invalidateColdIdentityHandoff()
       discardInitialSnapshot()
       return withEligiblePersister(key, userId, eligibility, "readwrite", undefined, (store, current) => retireChannelRows(store, key, userId, current, ids, deleted, domain))
     },
     retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => {
+      invalidateColdIdentityHandoff()
       discardInitialSnapshot()
       const ids = [...scopes].map(auxiliaryWindowScopeKey)
       if (!ids.length) return Promise.resolve()
@@ -719,6 +736,7 @@ async function retireChannelRows(store: IDBObjectStore, key: string, userId: str
 }
 
 export async function clearPersistedCache(userId: string | null): Promise<void> {
+  invalidateColdIdentityHandoff()
   invalidateVideoMemoryDimensionsCache()
   invalidateHtmlPreviewHeightMemoryCache()
   await cacheTransaction("readwrite", (store) => clearAccountRows(store, userId), { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
@@ -754,6 +772,7 @@ export async function getPersistedCacheSizeBytes(signal?: AbortSignal): Promise<
 
 /** Clear this device, including qualified writers with no payload yet. */
 export async function clearAllPersistedCaches(): Promise<void> {
+  invalidateColdIdentityHandoff()
   invalidateVideoMemoryDimensionsCache()
   invalidateHtmlPreviewHeightMemoryCache()
   await cacheTransaction("readwrite", (store) => new Promise<void>((resolve, reject) => {

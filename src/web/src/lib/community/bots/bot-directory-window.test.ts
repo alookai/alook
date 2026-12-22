@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { communityKeys } from "@/lib/query-keys"
 import { profileResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 import { AUXILIARY_READ_EPOCH_KEY, auxiliaryWindowScopeKey } from "../auxiliary-window-contract"
@@ -131,5 +131,56 @@ describe("C directory display windows", () => {
       serverMemberships: [{ id: "server:viewer", serverId: "server", userId: "viewer", memberId: "member", viewer: true, role: "owner" as const }] }
     expect(botDirectoryWindowComplete(window, rows, "viewer")).toBe(true)
     expect(botDirectoryWindowComplete(window, rows, "viewer", new Set([auxiliaryWindowScopeKey({ kind: "channel-resource", id: "deleted" })]))).toBe(false)
+  })
+
+  it("enforces exact admin-channels channel uniqueness and category consistency without JSON.stringify", () => {
+    const adminKey = communityKeys.adminChannels("server")
+    const makeChannel = (id: string, category: { id: string; name: string; private: boolean; extra?: string } | null) => ({
+      id, name: `Channel ${id}`, type: "text" as const, createdAt: date, category, creator: null,
+    })
+
+    // Warm schema then assert zero JSON.stringify calls during validation.
+    const valid = readBotDirectoryWindow(adminKey, {
+      channels: [
+        makeChannel("c1", { id: "cat-1", name: "General", private: false, extra: "a" }),
+        makeChannel("c2", { id: "cat-1", name: "General", private: false, extra: "b" }),
+        makeChannel("c3", null),
+        makeChannel("c4", { id: "cat-2", name: "Private", private: true }),
+      ],
+    })
+    expect(valid?.kind).toBe("admin-channels")
+    if (valid?.kind !== "admin-channels") throw new Error("Expected admin-channels window")
+    expect(valid.data.channels[0]?.category).toEqual({ id: "cat-1", name: "General", private: false })
+
+    const stringifySpy = vi.spyOn(JSON, "stringify")
+    expect(readBotDirectoryWindow(adminKey, {
+      channels: [
+        makeChannel("c1", { id: "cat-1", name: "General", private: false }),
+        makeChannel("c2", { id: "cat-1", name: "General", private: false }),
+      ],
+    })).toBeDefined()
+    expect(stringifySpy).not.toHaveBeenCalled()
+    stringifySpy.mockRestore()
+
+    // Duplicate channel id rejected.
+    expect(readBotDirectoryWindow(adminKey, {
+      channels: [makeChannel("dup", null), makeChannel("dup", null)],
+    })).toBeUndefined()
+
+    // Same category.id with mismatched name rejected.
+    expect(readBotDirectoryWindow(adminKey, {
+      channels: [
+        makeChannel("c1", { id: "cat-1", name: "General", private: false }),
+        makeChannel("c2", { id: "cat-1", name: "Renamed", private: false }),
+      ],
+    })).toBeUndefined()
+
+    // Same category.id with mismatched private flag rejected.
+    expect(readBotDirectoryWindow(adminKey, {
+      channels: [
+        makeChannel("c1", { id: "cat-1", name: "General", private: false }),
+        makeChannel("c2", { id: "cat-1", name: "General", private: true }),
+      ],
+    })).toBeUndefined()
   })
 })
