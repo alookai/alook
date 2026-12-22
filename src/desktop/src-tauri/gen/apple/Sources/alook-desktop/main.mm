@@ -1,4 +1,5 @@
 #include "bindings/bindings.h"
+#import "AlookNativeTelemetry.h"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -939,6 +940,7 @@ static BOOL alookViewContainsFirstResponder(UIView *view) {
 
 int main(int argc, char * argv[]) {
 	ffi::alook_startup_native_entry();
+	[AlookNativeTelemetry install];
 	ffi::start_app();
 	return 0;
 }

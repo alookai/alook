@@ -1,0 +1,309 @@
+package ai.alook.android
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlookCrashTelemetryTest {
+    private fun createTempDir(prefix: String): File =
+        Files.createTempDirectory(prefix).toFile()
+
+    @Test
+    fun pureKotlinJsonEscapingAndSchemaValidity() {
+        val event = AlookCrashTelemetry.TelemetryEvent(
+            kind = "webview_terminated",
+            appVersion = "0.1.113",
+            surface = "/c/channel",
+            boundary = "android_webview",
+            name = "WebViewRenderProcessGone",
+            code = "android_render_process_crashed",
+            message = "Quote \"here\", backslash \\, newline\n\tcontrol\u0007end",
+            stack = listOf("ai.alook.android.MainActivity.onCreate(MainActivity.kt:85)"),
+            recoveryAttempt = 2,
+        )
+        val eventJson = AlookCrashTelemetry.serializeEvent(event)
+        val batchJson = AlookCrashTelemetry.serializeBatch(eventJson)
+
+        assertTrue(batchJson.startsWith("{\"events\":[{"))
+        assertTrue(batchJson.endsWith("}]}"))
+        assertTrue(eventJson.contains("\"platform\":\"android\""))
+        assertTrue(eventJson.contains("\"kind\":\"webview_terminated\""))
+        assertTrue(eventJson.contains("\"appVersion\":\"0.1.113\""))
+        assertTrue(eventJson.contains("\"surface\":\"/c/channel\""))
+        assertTrue(eventJson.contains("\"boundary\":\"android_webview\""))
+        assertTrue(eventJson.contains("\"code\":\"android_render_process_crashed\""))
+        assertTrue(eventJson.contains("\\\"here\\\""))
+        assertTrue(eventJson.contains("\\\\"))
+        assertTrue(eventJson.contains("\\n\\tcontrol\\u0007end"))
+        assertTrue(eventJson.contains("\"state\":{\"recoveryAttempt\":2}"))
+        assertFalse(eventJson.contains("\"userId\""))
+
+        val wrapped = AlookCrashTelemetry.serializePendingRecord(1_700_000_000L, 0, eventJson)
+        val parsed = AlookCrashTelemetry.parsePendingRecord(wrapped)
+        assertNotNull(parsed)
+        assertEquals(1_700_000_000L, parsed!!.createdAtEpochSecs)
+        assertEquals(0, parsed.attempts)
+        assertEquals(eventJson, parsed.eventJson)
+    }
+
+    @Test
+    fun redactsPathsTokensEmailsIpv4UrlsAndMultibyteCjkSafely() {
+        val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig12345678"
+        val cjkUser = "\u5f20\u4f1f" // cjk-fixture
+        val raw = "崩溃于 /data/user/0/ai.alook.android/files/secret.db " + // cjk-fixture
+            "/storage/emulated/0/Download/private.pdf " +
+            "/Users/$cjkUser/work/a.kt C:\\Users\\bob\\AppData\\x.log " +
+            "alice@example.com Bearer $jwt key=alook_secret_99 auth=anon_12345 " +
+            "peer 10.0.2.2 https://alook.ai/c/invite/invSecret?token=abc " +
+            "content://media/external/images/media/42 release 0.1.113"
+        val clean = AlookCrashTelemetry.redactText(raw, 512)
+
+        for (forbidden in listOf(
+            "secret.db",
+            "ai.alook.android",
+            "private.pdf",
+            cjkUser,
+            "bob",
+            "alice@example.com",
+            jwt,
+            "alook_secret_99",
+            "anon_12345",
+            "10.0.2.2",
+            "invSecret",
+            "token=abc",
+            "media/42",
+        )) {
+            assertFalse("leaked $forbidden in: $clean", clean.contains(forbidden))
+        }
+        assertTrue("semver preserved: $clean", clean.contains("release 0.1.113"))
+    }
+
+    @Test
+    fun capsStackFramesAtEightAndPreservesClassMethodFileLineOnly() {
+        val frames = Array(14) { idx ->
+            StackTraceElement(
+                "ai.alook.android.Sample$idx",
+                "runStep$idx",
+                "Sample$idx.kt",
+                100 + idx,
+            )
+        }
+        val sanitized = AlookCrashTelemetry.sanitizeStackTrace(frames)
+        assertEquals(AlookCrashTelemetry.MAX_STACK_FRAMES, sanitized.size)
+        assertEquals("ai.alook.android.Sample0.runStep0(Sample0.kt:100)", sanitized[0])
+        assertEquals("ai.alook.android.Sample7.runStep7(Sample7.kt:107)", sanitized[7])
+        sanitized.forEach { frame ->
+            assertTrue(frame.length <= AlookCrashTelemetry.MAX_FRAME_CHARS)
+        }
+    }
+
+    @Test
+    fun atomicSingleSlotWriteRetryAndAgeEvictionAlsoFlushesRustPanicFile() {
+        val dir = createTempDir("alook-android-telemetry")
+        try {
+            val ev1 = AlookCrashTelemetry.TelemetryEvent(
+                kind = "native_exception",
+                appVersion = "0.1.113",
+                boundary = "android_uncaught",
+                name = "IllegalStateException",
+                code = "uncaught_exception",
+                message = "first crash",
+            )
+            val ev2 = ev1.copy(message = "second crash")
+
+            assertTrue(
+                AlookCrashTelemetry.writePendingCrashTo(
+                    dir,
+                    AlookCrashTelemetry.PENDING_JVM_CRASH_FILENAME,
+                    ev1,
+                    1_000L,
+                ),
+            )
+            assertTrue(
+                AlookCrashTelemetry.writePendingCrashTo(
+                    dir,
+                    AlookCrashTelemetry.PENDING_JVM_CRASH_FILENAME,
+                    ev2,
+                    1_100L,
+                ),
+            )
+
+            val jvmFile = File(dir, AlookCrashTelemetry.PENDING_JVM_CRASH_FILENAME)
+            val loaded = AlookCrashTelemetry.loadValidPendingCrash(jvmFile, 1_200L)
+            assertNotNull(loaded)
+            assertTrue(loaded!!.eventJson.contains("second crash"))
+            assertEquals(0, loaded.attempts)
+
+            // Retry increments attempts and deletes at >= 3
+            AlookCrashTelemetry.applyPendingUploadOutcome(jvmFile, loaded, 503)
+            val attempt1 = AlookCrashTelemetry.loadValidPendingCrash(jvmFile, 1_250L)!!
+            assertEquals(1, attempt1.attempts)
+            AlookCrashTelemetry.applyPendingUploadOutcome(jvmFile, attempt1, null)
+            val attempt2 = AlookCrashTelemetry.loadValidPendingCrash(jvmFile, 1_300L)!!
+            assertEquals(2, attempt2.attempts)
+            AlookCrashTelemetry.applyPendingUploadOutcome(jvmFile, attempt2, 429)
+            assertFalse(jvmFile.exists())
+
+            // Permanent 4xx deletes immediately
+            assertTrue(
+                AlookCrashTelemetry.writePendingCrashTo(
+                    dir,
+                    AlookCrashTelemetry.PENDING_JVM_CRASH_FILENAME,
+                    ev2,
+                    2_000L,
+                ),
+            )
+            val rec403 = AlookCrashTelemetry.loadValidPendingCrash(jvmFile, 2_010L)!!
+            AlookCrashTelemetry.applyPendingUploadOutcome(jvmFile, rec403, 403)
+            assertFalse(jvmFile.exists())
+
+            // Older than 7 days is dropped
+            assertTrue(
+                AlookCrashTelemetry.writePendingCrashTo(
+                    dir,
+                    AlookCrashTelemetry.PENDING_JVM_CRASH_FILENAME,
+                    ev2,
+                    100L,
+                ),
+            )
+            assertNull(
+                AlookCrashTelemetry.loadValidPendingCrash(
+                    jvmFile,
+                    100L + AlookCrashTelemetry.MAX_PENDING_AGE_SECS + 1L,
+                ),
+            )
+            assertFalse(jvmFile.exists())
+
+            // Flush handles BOTH JVM pending-crash.json AND Rust pending-rust-crash.json in the same filesDir
+            assertTrue(
+                AlookCrashTelemetry.writePendingCrashTo(
+                    dir,
+                    AlookCrashTelemetry.PENDING_JVM_CRASH_FILENAME,
+                    ev2,
+                    5_000L,
+                ),
+            )
+            val rustJson = """{"createdAtEpochSecs":5000,"attempts":0,"event":{"platform":"android","kind":"rust_panic","appVersion":"0.1.113","surface":"/other","boundary":"rust_panic","name":"RustPanic","code":"panic_hook","message":"rust panic","stack":["panic at src/desktop/src-tauri/src/lib.rs:42:5"]}}"""
+            val rustFile = File(dir, AlookCrashTelemetry.PENDING_RUST_CRASH_FILENAME)
+            rustFile.writeText(rustJson, Charsets.UTF_8)
+
+            val posted = ArrayList<String>()
+            AlookCrashTelemetry.flushPendingFiles(dir, nowEpochSecs = 5_010L) { batch ->
+                posted.add(batch)
+                204
+            }
+            assertEquals(2, posted.size)
+            assertTrue(posted[0].contains("\"kind\":\"native_exception\""))
+            assertTrue(posted[1].contains("\"kind\":\"rust_panic\""))
+            assertFalse(jvmFile.exists())
+            assertFalse(rustFile.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun enforcesStrictMuteGateForDebugDebuggableNonProdPackageAndOptOut() {
+        assertTrue(
+            AlookCrashTelemetry.shouldEnableTelemetry(
+                isDebugBuild = false,
+                isDebuggableFlag = false,
+                applicationId = "ai.alook.android",
+            ),
+        )
+        assertFalse(
+            AlookCrashTelemetry.shouldEnableTelemetry(
+                isDebugBuild = true,
+                isDebuggableFlag = false,
+                applicationId = "ai.alook.android",
+            ),
+        )
+        assertFalse(
+            AlookCrashTelemetry.shouldEnableTelemetry(
+                isDebugBuild = false,
+                isDebuggableFlag = true,
+                applicationId = "ai.alook.android",
+            ),
+        )
+        assertFalse(
+            AlookCrashTelemetry.shouldEnableTelemetry(
+                isDebugBuild = false,
+                isDebuggableFlag = false,
+                applicationId = "ai.alook.android.debug",
+            ),
+        )
+        assertFalse(
+            AlookCrashTelemetry.shouldEnableTelemetry(
+                isDebugBuild = false,
+                isDebuggableFlag = false,
+                applicationId = "ai.alook.android",
+                endpoint = "http://localhost:3000/api/client-errors",
+            ),
+        )
+        assertFalse(
+            AlookCrashTelemetry.shouldEnableTelemetry(
+                isDebugBuild = false,
+                isDebuggableFlag = false,
+                applicationId = "ai.alook.android",
+                disableFlag = true,
+            ),
+        )
+    }
+
+    @Test
+    fun distinguishesDidCrashVsOomAndEnforcesSessionDedup() {
+        assertEquals(
+            "android_render_process_crashed",
+            AlookCrashTelemetry.renderProcessGoneCode(didCrash = true),
+        )
+        assertEquals(
+            "android_render_process_oom",
+            AlookCrashTelemetry.renderProcessGoneCode(didCrash = false),
+        )
+        assertEquals(
+            "/c/channel",
+            AlookCrashTelemetry.sanitizeSurface("https://alook.ai/c/channels/ch_123?secret=1"),
+        )
+        assertEquals(
+            "AlookNative/0.1.113 (Android 15)",
+            AlookCrashTelemetry.nativeUserAgent("0.1.113", "15"),
+        )
+        assertEquals(
+            "AlookNative/0.1.113 (Android 14)",
+            AlookCrashTelemetry.nativeUserAgent("0.1.113", "14.1"),
+        )
+
+        val dedup = AlookCrashTelemetry.SessionDedup()
+        assertTrue(dedup.allow("webview_terminated:android_webview:android_render_process_crashed", 1_000L))
+        assertFalse(dedup.allow("webview_terminated:android_webview:android_render_process_crashed", 30_000L))
+        assertTrue(dedup.allow("webview_terminated:android_webview:android_render_process_crashed", 61_000L))
+
+        for (i in 0 until 20) {
+            dedup.allow("k:$i", 100_000L + i * 1_000L)
+        }
+        assertEquals(AlookCrashTelemetry.SESSION_MAX_NON_FATAL_EVENTS, dedup.currentCount())
+    }
+
+    @Test
+    fun boundsSerializedPendingCrashRecordWithinFourKilobytes() {
+        val hugeMessage = "x".repeat(3000)
+        val longFrames = List(12) { idx -> "ai.alook.android.VeryLongClassName$idx.method(" + "a".repeat(140) + ":$idx)" }
+        val event = AlookCrashTelemetry.TelemetryEvent(
+            kind = "native_exception",
+            appVersion = "0.1.113",
+            boundary = "android_uncaught",
+            name = "RuntimeException",
+            code = "uncaught_exception",
+            message = hugeMessage,
+            stack = longFrames,
+        )
+        val bytes = AlookCrashTelemetry.serializeBoundedPendingRecord(event, nowEpochSecs = 10_000L)
+        assertNotNull(bytes)
+        assertTrue("serialized size ${bytes!!.size} exceeded 4 KiB", bytes.size <= AlookCrashTelemetry.MAX_PENDING_WRITE_BYTES)
+    }
+}
