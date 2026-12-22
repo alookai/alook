@@ -659,7 +659,7 @@ export function useMessageListVirtualizer({
         // the existing inline top and avoid dirtying styles before syncLayout.
         const idx = Number(node.getAttribute(virtualizer.options.indexAttribute))
         const measurement = Number.isInteger(idx) ? virtualizer.measurementsCache[idx] : undefined
-        if (measurement) {
+        if (measurement && measurement.key === virtualizer.options.getItemKey(idx)) {
           const nextTop = `${measurement.start - virtualizer.options.scrollMargin}px`
           if (node.style.top !== nextTop) node.style.top = nextTop
         }
@@ -688,6 +688,11 @@ export function useMessageListVirtualizer({
       const scrollOffset = virtualizer.scrollOffset
       const isDetached = scrollBridgeControlRef.current?.getMode() === "detached"
       const isSameItemsMount = !isFirstRowBatchForScope && itemsRef.current === prevItemsRef.current
+      const prevLen = prevItemsRef.current.length
+      const isPureTailAppend = !isFirstRowBatchForScope
+        && prevLen > 0
+        && itemsRef.current.length > prevLen
+        && itemsRef.current[prevLen - 1]?.key === prevItemsRef.current[prevLen - 1]?.key
       const isScrollStepMount = isSameItemsMount && pendingNodes.length <= 4 && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
       const isColdWarmupBatch = coldDesktopSwitchOnMount
@@ -717,7 +722,7 @@ export function useMessageListVirtualizer({
               const isOffscreen = Boolean(m && (m.end <= scrollOffset! || m.start >= scrollOffset! + observedRect!.height))
               if (cached !== undefined && cached > 0) size = cached
               else if (
-                (!isFirstRowBatchForScope && idx >= prevItemsRef.current.length)
+                (isPureTailAppend && idx >= prevLen)
                 || isOffscreen
                 || (isWarmMount && (isFirstRowBatchForScope || (isSameItemsMount && !isDetached)))
                 || canDeferInitialRowRead
@@ -832,6 +837,11 @@ export function useMessageListVirtualizer({
     for (let i = 0; i < prevItems.length; i += 1) {
       const prevItem = prevItems[i]!
       prevItemsByKey.set(prevItem.key, prevItem)
+    }
+    const nextItemKeys = new Set<string>()
+    for (let i = 0; i < items.length; i += 1) nextItemKeys.add(items[i]!.key)
+    for (const prevKey of prevItemsByKey.keys()) {
+      if (!nextItemKeys.has(prevKey)) virtualizer.itemSizeCache.delete(prevKey)
     }
 
     const candidateNodes: Array<{ node: HTMLElement; index: number; key: string | number | bigint; item: FlatItem }> = []

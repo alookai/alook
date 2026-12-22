@@ -1296,4 +1296,116 @@ describe("MessageList virtualized scroll integration", () => {
     rootRectSpy.mockRestore()
     view.unmount()
   })
+
+  it("keeps clicked MessageChainFoldRow pixel-locked on expand, collapse, and simultaneous above-viewport accordion collapse, and re-attaches to following at tail", () => {
+    const botAuthorIds = new Set(["bot-alli"])
+    const at = (sec: number) => new Date(Date.UTC(2026, 11, 22, 10, 0, 0) + sec * 1000).toISOString()
+    const messages: Msg[] = [
+      // Leading bot chain A (5 steps + conclusion = 6 messages)
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `a${i + 1}`,
+        type: "chat" as const,
+        seq: i + 1,
+        authorId: "bot-alli",
+        authorName: "Alli",
+        content: `Chain A step ${i + 1}`,
+        createdAt: at(i * 10),
+      })),
+      // Human spacer messages so Chain A sits above the viewport when viewing Chain B
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `h${i + 1}`,
+        type: "chat" as const,
+        seq: 7 + i,
+        authorId: "human-gus",
+        authorName: "Gus",
+        content: `Spacer message ${i + 1}`,
+        createdAt: at(100 + i * 10),
+      })),
+      // Bot chain B near the bottom (6 steps + conclusion = 7 messages)
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: `b${i + 1}`,
+        type: "chat" as const,
+        seq: 17 + i,
+        authorId: "bot-alli",
+        authorName: "Alli",
+        content: `Chain B step ${i + 1}`,
+        createdAt: at(300 + i * 10),
+      })),
+    ]
+
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-fold-anchor-stability",
+      channel: "general",
+      messages,
+      viewerUserId: "human-gus",
+      botAuthorIds,
+      foldMessageChains: true,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+    const getFoldRow = (groupId: string) =>
+      root.querySelector<HTMLElement>(`[data-message-row-key="message-chain-fold:${groupId}"]`)
+    const viewportOffsetOf = (el: HTMLElement) => el.getBoundingClientRect().top - root.getBoundingClientRect().top
+
+    // 1. Start in following mode at bottom -> click Chain B fold pill to expand.
+    // The clicked Chain B pill MUST stay pixel-locked instead of being yanked off-screen by maxScroll!
+    expect(scrollState.current!.followingTail).toBe(true)
+    const foldBBeforeExpand = getFoldRow("b1")!
+    expect(foldBBeforeExpand).not.toBeNull()
+    const foldBOffsetBeforeExpand = viewportOffsetOf(foldBBeforeExpand)
+    const foldBButton = foldBBeforeExpand.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!
+
+    act(() => { fireEvent.click(foldBButton) })
+    runFrames()
+    const foldBAfterExpand = getFoldRow("b1")!
+    expect(Math.abs(viewportOffsetOf(foldBAfterExpand) - foldBOffsetBeforeExpand)).toBeLessThanOrEqual(1)
+    expect(scrollState.current!.followingTail).toBe(false)
+
+    // Collapsing Chain B back returns smoothly to tail and re-attaches following mode.
+    act(() => {
+      fireEvent.click(foldBAfterExpand.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(true)
+
+    // 2. Scroll up to top (detached), expand Chain A (above), then scroll down to Chain B
+    // and click Chain B -> single-open accordion collapses Chain A above while expanding Chain B!
+    // Chain B's clicked pill MUST stay pixel-locked (0px drift)!
+    act(() => {
+      fireEvent.wheel(root, { deltaY: -2000 })
+      root.scrollTop = 0
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    const foldA = getFoldRow("a1")!
+    expect(foldA).not.toBeNull()
+    act(() => {
+      fireEvent.click(foldA.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    })
+    runFrames()
+
+    // Scroll down so Chain B's fold pill sits near the top of the viewport (detached, Chain A above is open).
+    act(() => {
+      root.scrollTop = Math.max(0, root.scrollHeight - root.clientHeight - 160)
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    const foldBDetachedBefore = getFoldRow("b1")!
+    expect(foldBDetachedBefore).not.toBeNull()
+    const foldBDetachedOffset = viewportOffsetOf(foldBDetachedBefore)
+
+    act(() => {
+      fireEvent.click(foldBDetachedBefore.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    })
+    runFrames()
+    const foldBDetachedAfter = getFoldRow("b1")!
+    expect(Math.abs(viewportOffsetOf(foldBDetachedAfter) - foldBDetachedOffset)).toBeLessThanOrEqual(1)
+
+    view.unmount()
+  })
 })

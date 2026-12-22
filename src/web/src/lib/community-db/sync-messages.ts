@@ -10,6 +10,7 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { canonicalChannelMembershipRow, canonicalChannelRow, canonicalServerRow, channelMembershipKey, messageSchema, serverMembershipKey, type CommunityCollectionRows, type MessageRow } from "./schema"
 import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./write"
 import { canonicalMessageResources } from "./resources"
+import { recordChannelScopedProfileBots } from "./scoped-bot-visibility"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshotToken, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, canonicalWriteContexts, collectionRows, ingestResourceProfiles, patchRows, publishConfirmedFields, recordEventPatches, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
 
 const retainedThreadResources = new WeakSet<CommunityMessageResource>()
@@ -468,6 +469,7 @@ export function publishCommunityMessages(
     if (graph.messages.some(message => message.channelId !== publication.channelId)) throw new Error("Message channel mismatch")
     notifyManager.batch(() => {
       ingestResourceProfiles(registry, graph.profiles, publication.proof)
+      recordChannelScopedProfileBots(queryClient, publication.channelId, graph.profiles)
       ingestMessageResources(registry, graph.messages, graph.profiles)
       if (publication.refs) ingestMessageRefs(registry, publication.refs, publication.proof)
       void afterCommunityCollectionWrites(registry, () => {

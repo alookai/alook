@@ -11,7 +11,7 @@
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1424,
     "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1511,
     "src/web/src/components/home/landing-shell-motion.tsx": 1613,
-    "src/web/src/hooks/community/use-conversation-scroll.ts": 1456,
+    "src/web/src/hooks/community/use-conversation-scroll.ts": 1454,
     "src/web/src/hooks/use-user-ws.ts": 1125,
     "src/web/src/lib/community/media/share-image-session.ts": 1392,
     "src/web/src/lib/community/messages/message-selection-quote.ts": 1088

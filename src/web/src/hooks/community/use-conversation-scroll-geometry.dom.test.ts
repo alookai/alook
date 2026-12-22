@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { computeBelowCount, type FlatItem } from "@/lib/community/messages/message-list-items"
 import {
+  captureRowKeyAnchor,
   captureVisibleAnchor,
   clampScrollTop,
   computeDragAnchorAdjustment,
@@ -9,7 +10,9 @@ import {
   computeTrackedMessageVisibility,
   distanceFromEnd,
   isInteractiveScrollTarget,
+  isLeadingFirstKeyFoldTransition,
   messageContentBounds,
+  resolveAnchorBounds,
   tryDetachedPureTailAppendGeometry,
 } from "./use-conversation-scroll-geometry"
 
@@ -481,5 +484,86 @@ describe("use-conversation-scroll-geometry", () => {
     expect(tryDetachedPureTailAppendGeometry({ ...baseParams, lastGeometry: { ...baseGeo, scrollHeight: 380 } })).toBeNull()
     expect(tryDetachedPureTailAppendGeometry({ ...baseParams, firstKey: "msg:m0" })).toBeNull()
     expect(tryDetachedPureTailAppendGeometry({ ...baseParams, bridge: makeBridge(422, 1680) })).toBeNull()
+  })
+
+  it("captures fold-row anchors, resolves folded-away detached anchors directly to mounted fold-row DOM rects, and distinguishes leading-chain fold transitions from prepends", () => {
+    const foldCollapsed: FlatItem = {
+      kind: "message_chain_fold",
+      key: "message-chain-fold:b1",
+      groupId: "b1",
+      count: 2,
+      expanded: false,
+      memberIds: ["b1", "b2"],
+      hiddenMessageIds: ["b1", "b2"],
+      participants: [{ id: "bot-1", name: "Bot" }],
+    }
+    const foldExpanded: FlatItem = { ...foldCollapsed, expanded: true }
+    const b1: FlatItem = {
+      kind: "message",
+      key: "msg:id:b1",
+      m: { id: "b1", seq: 1, type: "chat", authorName: "Bot", content: "step 1", createdAt: "2026-01-01T00:00:00Z", grouped: false },
+    }
+    const b3: FlatItem = {
+      kind: "message",
+      key: "msg:id:b3",
+      m: { id: "b3", seq: 3, type: "chat", authorName: "Bot", content: "final", createdAt: "2026-01-01T00:00:20Z", grouped: false },
+    }
+    const older: FlatItem = {
+      kind: "message",
+      key: "msg:id:old0",
+      m: { id: "old0", seq: 0, type: "chat", authorName: "Human", content: "older", createdAt: "2026-01-01T00:00:00Z", grouped: false },
+    }
+
+    // Leading fold collapse (msg:id:b1 -> msg:id:b3) & expand (msg:id:b3 -> msg:id:b1) are NOT prepends.
+    expect(isLeadingFirstKeyFoldTransition([foldCollapsed, b3], "msg:id:b1", "msg:id:b3")).toBe(true)
+    expect(isLeadingFirstKeyFoldTransition([foldExpanded, b1, b3], "msg:id:b3", "msg:id:b1")).toBe(true)
+    // Real pagination prepend (old0 prepended before b3 or before expanded fold) is NOT a fold transition.
+    expect(isLeadingFirstKeyFoldTransition([older, foldCollapsed, b3], "msg:id:b3", "msg:id:old0")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([older, foldExpanded, b1, b3], "msg:id:b1", "msg:id:old0")).toBe(false)
+
+    // captureRowKeyAnchor & resolveAnchorBounds (both fold-row anchor and folded-away message anchor without virtualizerBridge).
+    const root = makeScrollRoot({ clientHeight: 300, scrollHeight: 900, scrollTop: 120 })
+    const foldEl = document.createElement("div")
+    foldEl.dataset.messageRowKey = "message-chain-fold:b1"
+    mockRect(foldEl, { top: 44, bottom: 100 })
+    root.appendChild(foldEl)
+
+    const pinned = captureRowKeyAnchor(root, [foldCollapsed, b3], "message-chain-fold:b1")
+    expect(pinned).toEqual({
+      anchorId: "",
+      anchorKey: "message-chain-fold:b1",
+      viewportOffset: 44,
+      firstMessageKey: "msg:id:b3",
+    })
+    expect(resolveAnchorBounds(root, { items: [foldCollapsed, b3] }, pinned!)).toEqual({ top: 44, bottom: 100, height: 56 })
+    // Detached anchor on b2 (now hidden inside message-chain-fold:b1) resolves to mounted foldEl without virtualizerBridge.
+    expect(
+      resolveAnchorBounds(root, { items: [foldCollapsed, b3] }, {
+        anchorId: "b2",
+        anchorKey: "msg:id:b2",
+        viewportOffset: 44,
+        firstMessageKey: "msg:id:b3",
+      }),
+    ).toEqual({ top: 44, bottom: 100, height: 56 })
+
+    // When fold row is not mounted in DOM, captureRowKeyAnchor falls back to virtualizerBridge bounds.
+    foldEl.remove()
+    const bridge = {
+      getTotalSize: () => 900,
+      getListTopOffset: () => 0,
+      getItemBounds: (idx: number) => (idx === 0 ? { start: 180, end: 236, size: 56 } : null),
+      findLastIndexAbove: () => -1,
+      findFirstMessageAtOrBelow: () => null,
+      estimatePrefixHeight: () => 0,
+      syncScrollOffset: vi.fn(),
+      setTransientPinKeys: vi.fn(),
+    }
+    expect(captureRowKeyAnchor(root, [foldCollapsed, b3], "message-chain-fold:b1", bridge)).toEqual({
+      anchorId: "",
+      anchorKey: "message-chain-fold:b1",
+      viewportOffset: 60,
+      firstMessageKey: "msg:id:b3",
+    })
+    expect(captureRowKeyAnchor(root, [foldCollapsed, b3], "missing-key", bridge)).toBeNull()
   })
 })

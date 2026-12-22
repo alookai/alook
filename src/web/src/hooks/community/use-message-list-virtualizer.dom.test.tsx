@@ -2244,4 +2244,134 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     measureElementSpy.mockRestore()
     view.unmount()
   })
+
+  it("synchronously measures newly mounted fold-expanded rows shifted past prevItems.length and evicts stale pre-fold itemSizeCache on collapse", () => {
+    const scopeKey = "test:fold-expand-sync-measure"
+    scrollerSize = { width: 480, height: 640 }
+    const m0 = makeMessageItem("m0", 1)
+    const stepA: FlatItem = {
+      kind: "message",
+      key: "msg:step-a",
+      m: {
+        id: "step-a",
+        type: "chat",
+        seq: 2,
+        authorId: "bot-1",
+        content: "Expanded step A",
+        createdAt: "2026-10-21T01:00:10Z",
+        grouped: false,
+        replyTo: { id: "m0", authorName: "Gus", text: "Root" },
+      },
+      paddingTop: 8,
+      paddingBottom: 8,
+    }
+    const stepAExpanded: FlatItem = {
+      kind: "message",
+      key: "msg:step-a",
+      chainRole: "step-first",
+      m: {
+        id: "step-a",
+        type: "chat",
+        seq: 2,
+        authorId: "bot-1",
+        content: "Expanded step A",
+        createdAt: "2026-10-21T01:00:10Z",
+        grouped: false,
+        replyTo: undefined,
+      },
+      paddingTop: 4,
+      paddingBottom: 4,
+    }
+    const stepBExpanded: FlatItem = {
+      kind: "message",
+      key: "msg:step-b",
+      chainRole: "step-last",
+      m: {
+        id: "step-b",
+        type: "chat",
+        seq: 3,
+        authorId: "bot-1",
+        content: "Expanded step B",
+        createdAt: "2026-10-21T01:00:20Z",
+        grouped: true,
+      },
+      paddingTop: 4,
+      paddingBottom: 4,
+    }
+    const foldCollapsed: FlatItem = {
+      kind: "message_chain_fold",
+      key: "message-chain-fold:step-a",
+      groupId: "step-a",
+      count: 2,
+      expanded: false,
+      memberIds: ["step-a", "step-b"],
+      hiddenMessageIds: ["step-a", "step-b"],
+      participants: [{ id: "bot-1", name: "Bot" }],
+      replyTo: { id: "m0", authorId: "u1", authorName: "Gus", text: "Root" },
+      paddingTop: 8,
+      paddingBottom: 4,
+    }
+    const foldExpanded: FlatItem = { ...foldCollapsed, expanded: true }
+    const conclusion = makeMessageItem("m4", 4)
+
+    const heightByKey = new Map<string, number>([
+      ["msg:m0", 88],
+      ["msg:step-a", 136],
+      ["msg:step-b", 184],
+      ["message-chain-fold:step-a", 66],
+      ["msg:m4", 96],
+    ])
+    const readsByKey = new Map<string, number>()
+    let virtInstance: VirtualizerInstance | null = null
+    const control = createMockScrollBridgeControl()
+    const onRowRef = (node: HTMLElement | null, measureRowElement: (el: HTMLElement | null) => void) => {
+      if (node) {
+        const key = node.getAttribute("data-row-key") ?? ""
+        Object.defineProperty(node, "offsetHeight", {
+          configurable: true,
+          get() {
+            readsByKey.set(key, (readsByKey.get(key) ?? 0) + 1)
+            return heightByKey.get(key) ?? 80
+          },
+        })
+      }
+      measureRowElement(node)
+    }
+    const renderList = (items: FlatItem[]) => (
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        deferWarmScrollAttach={false}
+        scrollerStyle={{ overflow: "auto", height: 640, width: 480 }}
+        onVirtualizer={(instance) => { virtInstance = instance }}
+        onRowRef={onRowRef}
+      />
+    )
+
+    // 1. Start unfolded so step-a (with replyTo, 136px) is recorded in itemSizeCache.
+    const view = render(renderList([m0, stepA, conclusion]))
+    expect(virtInstance!.itemSizeCache.get("msg:step-a")).toBe(136)
+
+    // 2. Collapse into fold row -> step-a is removed from items and evicted from itemSizeCache!
+    view.rerender(renderList([m0, foldCollapsed, conclusion]))
+    expect(virtInstance!.itemSizeCache.has("msg:step-a")).toBe(false)
+
+    // 3. Expand fold: step-a now has stripped replyTo (74px) and step-b mounts at idx=3 >= prevLen(3)!
+    // Both MUST be measured synchronously (no ResizeObserver defer, no stale 136px pre-fold height!).
+    heightByKey.set("msg:step-a", 74)
+    readsByKey.clear()
+    view.rerender(renderList([m0, foldExpanded, stepAExpanded, stepBExpanded, conclusion]))
+
+    expect(readsByKey.get("msg:step-a") ?? 0).toBeGreaterThanOrEqual(1)
+    expect(readsByKey.get("msg:step-b") ?? 0).toBeGreaterThanOrEqual(1)
+    expect(virtInstance!.itemSizeCache.get("msg:step-a")).toBe(74)
+    expect(virtInstance!.itemSizeCache.get("msg:step-b")).toBe(184)
+    expect(virtInstance!.measurementsCache[2]?.size).toBe(74)
+    expect(virtInstance!.measurementsCache[3]?.size).toBe(184)
+    // Verify no overlap: conclusion top equals exact sum of preceding heights (88 + 66 + 74 + 184 = 412).
+    const conclusionNode = view.container.querySelector<HTMLElement>('[data-row-key="msg:m4"]')!
+    expect(parsePx(conclusionNode.style.top)).toBe(88 + 66 + 74 + 184)
+    view.unmount()
+  })
 })

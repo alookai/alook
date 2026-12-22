@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, screen } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { channelResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
+import { channelResourceFixture, messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import {
   captureCommunityLiveSnapshotToken,
   publishCommunityChannelMetadata,
   publishCommunityFriendships,
+  publishCommunityMessages,
+  retireCommunityChannelReading,
 } from "@/lib/community-db/sync"
+import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync-ws-project"
 import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { syncMessageChainFoldFromStorage } from "@/lib/community/messages/message-chain-fold-preference"
@@ -251,5 +254,168 @@ describe("Hide My Bots privacy & scoped resolution for message-chain folding", (
       ["c2-1", false],
     ])
     preserveOpen.unmount()
+  })
+
+  it("folds visible server bots on Render 1 from publishCommunityMessages before members(serverId) loads, isolates cross-server Hide My Bots, and clears on revoke/retire/logout", async () => {
+    const { client, registry } = await createCommunityQueryOwner("u_viewer")
+    const token = captureCommunityLiveSnapshotToken(client)
+
+    await act(async () => {
+      await publishCommunityChannelMetadata(client, {
+        metadata: channelResourceFixture({ id: "ch_srv_a", serverId: "srv_a", name: "alpha", type: "text" }),
+        proof: { token },
+      })
+      await publishCommunityChannelMetadata(client, {
+        metadata: channelResourceFixture({ id: "ch_srv_b", serverId: "srv_b", name: "beta", type: "text" }),
+        proof: { token },
+      })
+      // Server A messages publish bot_ext with kind="bot" (Hide My Bots OFF in srv_a).
+      // members("srv_a") has NOT loaded yet!
+      await publishCommunityMessages(client, {
+        channelId: "ch_srv_a",
+        messages: [
+          messageResourceFixture({ id: "a-1", channelId: "ch_srv_a", seq: 1, authorId: "bot_ext", authorName: "ExtBot", content: "step 1", createdAt: atSec(0) }),
+          messageResourceFixture({ id: "a-2", channelId: "ch_srv_a", seq: 2, authorId: "bot_ext", authorName: "ExtBot", content: "step 2", createdAt: atSec(10) }),
+          messageResourceFixture({ id: "a-3", channelId: "ch_srv_a", seq: 3, authorId: "bot_ext", authorName: "ExtBot", content: "final", createdAt: atSec(20) }),
+        ],
+        profiles: [
+          profileResourceFixture({ id: "bot_ext", name: "ExtBot", discriminator: "6020", kind: "bot", ownerUserId: "u_other" }),
+        ],
+        proof: { token: captureCommunityLiveSnapshotToken(client, "ch_srv_a") },
+      })
+      // Server B messages mask bot_ext with kind="human" (Hide My Bots ON in srv_b).
+      await publishCommunityMessages(client, {
+        channelId: "ch_srv_b",
+        messages: [
+          messageResourceFixture({ id: "b-1", channelId: "ch_srv_b", seq: 1, authorId: "bot_ext", authorName: "ExtBot", content: "step 1", createdAt: atSec(0) }),
+          messageResourceFixture({ id: "b-2", channelId: "ch_srv_b", seq: 2, authorId: "bot_ext", authorName: "ExtBot", content: "step 2", createdAt: atSec(10) }),
+          messageResourceFixture({ id: "b-3", channelId: "ch_srv_b", seq: 3, authorId: "bot_ext", authorName: "ExtBot", content: "final", createdAt: atSec(20) }),
+        ],
+        profiles: [
+          profileResourceFixture({ id: "bot_ext", name: "ExtBot", discriminator: "6020", kind: "human" }),
+        ],
+        proof: { token: captureCommunityLiveSnapshotToken(client, "ch_srv_b") },
+      })
+    })
+
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      createElement(CommunityTestProvider, { client, registry, userId: "u_viewer", retainOwner: true }, children)
+
+    const baseProps = (channelId: string, messages: Msg[]): ResolvedMessageListProps => ({
+      channelId,
+      channel: "general",
+      messages,
+      viewerUserId: "u_viewer",
+      variant: "channel",
+      initialScrollReady: true,
+      hoverCapable: true,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    })
+
+    const srvAMsgs = makeBotStreak("a", "bot_ext", "ExtBot")
+    const srvBMsgs = makeBotStreak("b", "bot_ext", "ExtBot")
+
+    // Render 1 in Server A folds IMMEDIATELY before members("srv_a") ever resolves (0 unfolded->collapsed flash!).
+    const srvAHook = renderHook((p: ResolvedMessageListProps) => useMessageListController(p), {
+      initialProps: baseProps("ch_srv_a", srvAMsgs),
+      wrapper,
+    })
+    expect(srvAHook.result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(1)
+
+    // Render 1 in Server B NEVER leaks bot_ext from Server A!
+    const srvBHook = renderHook((p: ResolvedMessageListProps) => useMessageListController(p), {
+      initialProps: baseProps("ch_srv_b", srvBMsgs),
+      wrapper,
+    })
+    expect(srvBHook.result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    srvBHook.unmount()
+
+    // Observed members("srv_a") refresh masking bot_ext (isBot omitted) overrides channel-scoped visibility immediately.
+    act(() => {
+      client.setQueryData(communityKeys.members("srv_a"), {
+        pages: [{
+          members: [{ id: "mem_ext", userId: "bot_ext" }],
+          hasMore: false,
+          limit: 50,
+          observed: true,
+        }],
+        pageParams: [undefined],
+      })
+    })
+    expect(srvAHook.result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
+
+    // Restore visible member and verify WS community:profile.update (kind: "human") revokes immediately.
+    act(() => {
+      client.removeQueries({ queryKey: communityKeys.members("srv_a") })
+    })
+    expect(srvAHook.result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(1)
+    act(() => {
+      projectCommunityWsEventToDb(client, {
+        type: "community:profile.update",
+        userId: "bot_ext",
+        name: "ExtBot",
+        discriminator: "6020",
+        aboutMe: "",
+        bannerColor: null,
+        kind: "human",
+        ownerUserId: null,
+      })
+    })
+    expect(srvAHook.result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
+
+    // WS community:message.create restores scoped bot visibility; retireCommunityChannelReading clears it.
+    act(() => {
+      projectCommunityWsEventToDb(client, {
+        type: "community:message.create",
+        channelId: "ch_srv_a",
+        message: { ...messageResourceFixture({ id: "a-4", channelId: "ch_srv_a", seq: 4, authorId: "bot_ext", content: "follow-up", createdAt: atSec(30) }), authorName: "ExtBot", authorAvatar: null, authorAvatarVersion: 0 },
+        profiles: [profileResourceFixture({ id: "bot_ext", name: "ExtBot", discriminator: "6020", kind: "bot", ownerUserId: "u_other" })],
+      })
+    })
+    expect(srvAHook.result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(1)
+
+    act(() => {
+      retireCommunityChannelReading(registry, "ch_srv_a", { reason: "read-denied" })
+    })
+    expect(srvAHook.result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
+
+    // Re-seed and verify account retirement clears scoped visibility on logout / account switch.
+    act(() => {
+      projectCommunityWsEventToDb(client, {
+        type: "community:message.create",
+        channelId: "ch_srv_a",
+        message: { ...messageResourceFixture({ id: "a-5", channelId: "ch_srv_a", seq: 5, authorId: "bot_ext", content: "again", createdAt: atSec(40) }), authorName: "ExtBot", authorAvatar: null, authorAvatarVersion: 0 },
+        profiles: [profileResourceFixture({ id: "bot_ext", name: "ExtBot", discriminator: "6020", kind: "bot", ownerUserId: "u_other" })],
+      })
+    })
+    expect(srvAHook.result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(1)
+    // A subsequent publishCommunityMessages masking bot_ext back to kind="human" immediately clears it for ch_srv_a.
+    await act(async () => {
+      await publishCommunityMessages(client, {
+        channelId: "ch_srv_a",
+        messages: [
+          messageResourceFixture({ id: "a-6", channelId: "ch_srv_a", seq: 6, authorId: "bot_ext", authorName: "ExtBot", content: "masked", createdAt: atSec(50) }),
+        ],
+        profiles: [profileResourceFixture({ id: "bot_ext", name: "ExtBot", discriminator: "6020", kind: "human" })],
+        proof: { token: captureCommunityLiveSnapshotToken(client, "ch_srv_a") },
+      })
+    })
+    expect(srvAHook.result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    // Re-seed once more and verify account retirement clears scoped visibility on logout / account switch.
+    act(() => {
+      projectCommunityWsEventToDb(client, {
+        type: "community:message.create",
+        channelId: "ch_srv_a",
+        message: { ...messageResourceFixture({ id: "a-7", channelId: "ch_srv_a", seq: 7, authorId: "bot_ext", content: "reseeded", createdAt: atSec(60) }), authorName: "ExtBot", authorAvatar: null, authorAvatarVersion: 0 },
+        profiles: [profileResourceFixture({ id: "bot_ext", name: "ExtBot", discriminator: "6020", kind: "bot", ownerUserId: "u_other" })],
+      })
+    })
+    expect(srvAHook.result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(1)
+    act(() => {
+      retireCommunityAccount(registry)
+    })
+    expect(srvAHook.result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    srvAHook.unmount()
   })
 })

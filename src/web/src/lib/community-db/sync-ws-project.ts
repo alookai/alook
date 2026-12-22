@@ -12,6 +12,7 @@ import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lif
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
+import { recordChannelScopedProfileBots, revokeScopedBotVisibility } from "./scoped-bot-visibility"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
 
 function projectProfilePatch(
@@ -175,6 +176,7 @@ export function projectCommunityWsEventToDb(
       const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
       notifyManager.batch(() => {
         void writeCanonicalProfilePatches(registry, graph.profiles.map(profile => communityUserProfilePatch(profile.id, profile)), true)
+        recordChannelScopedProfileBots(queryClient, event.channelId, graph.profiles)
         ingestMessages(registry, event.channelId, graph.messages, graph.profiles, { alreadyValidated: true })
         if (event.message.createdAt && event.message.type !== "system") {
           patchRows(
@@ -465,11 +467,12 @@ export function projectCommunityWsEventToDb(
           },
         })
       }
+      if (event.kind !== "bot") revokeScopedBotVisibility(queryClient, event.userId)
       if (preserveOwnGlobalBot || (prevKind !== undefined && prevKind !== event.kind)) {
+        const maskToHuman = event.kind !== "bot"
         type MemberEntry = { userId: string; isBot?: boolean; statusEmoji?: string | null; statusText?: string | null }
         const maskList = (list?: MemberEntry[]) =>
           list?.map((m) => (m.userId === event.userId ? { ...m, isBot: false, statusEmoji: undefined, statusText: undefined } : m))
-        const maskToHuman = event.kind !== "bot"
         for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
           const [, scope, , leaf] = query.queryKey
           if (scope === "servers" && leaf === "members") {

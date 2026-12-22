@@ -142,13 +142,18 @@ export function useMessageListController({
   }, [expandPrivateEventGroupKey])
   const {
     groups: effectiveExpandedBotErrorGroups,
-    toggleGroup: toggleBotErrorGroup,
+    toggleGroup: toggleBotErrorGroupRaw,
     expandGroup: expandBotErrorGroup,
   } = useRememberedFoldGroups(
     rememberedBotErrorGroups,
     scopeKey,
     targetRevealMatchesBotError ? targetRevealId : null,
   )
+  const pinFoldRowAnchorRef = useRef<((rowKey: string) => void) | null>(null)
+  const toggleBotErrorGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
+    pinFoldRowAnchorRef.current?.(`bot-error-fold:${groupId}`)
+    toggleBotErrorGroupRaw(groupId, memberIds)
+  }, [toggleBotErrorGroupRaw])
   const { enabled: storedFoldMessageChains } = useMessageChainFoldPreference(resolvedViewerId)
   const effectiveFoldMessageChains = !workAgentRuntime && (foldMessageChainsProp ?? storedFoldMessageChains)
   const messageAuthorIds = useMemo(() => {
@@ -167,8 +172,12 @@ export function useMessageListController({
     messageAuthorIds,
     messageAuthorIds.length > 0,
   )
+  const scopedServerId = resolvedChannelId
+    ? positionScope?.proof.channelScopes.get(resolvedChannelId)?.serverId
+    : undefined
   const effectiveBotAuthorIds = useScopedBotAuthorIds({
     channelId: resolvedChannelId ?? undefined,
+    serverId: scopedServerId,
     authorProfiles,
     viewerUserId: resolvedViewerId,
     overrideBotAuthorIds: botAuthorIdsProp,
@@ -192,6 +201,7 @@ export function useMessageListController({
     expandGroup: expandMessageChainGroup,
   } = useRememberedFoldGroups(rememberedMessageChainGroups, scopeKey, null, true)
   const toggleMessageChainGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
+    pinFoldRowAnchorRef.current?.(`message-chain-fold:${groupId}`)
     setRevealState({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: null })
     toggleMessageChainGroupRaw(groupId, memberIds)
   }, [scopeKey, targetRevealId, toggleMessageChainGroupRaw])
@@ -461,6 +471,7 @@ export function useMessageListController({
     scrollToBottom,
     requestPresentPosition,
     jumpTo: jumpToIndex,
+    pinFoldRowAnchor,
     readPositionReady,
     paginationEnabled,
     underfillEnabled,
@@ -476,6 +487,7 @@ export function useMessageListController({
   })
 
   useSyncScrollRef(boundaryScrollRef, scrollRef)
+  useLayoutEffect(() => { pinFoldRowAnchorRef.current = pinFoldRowAnchor }, [pinFoldRowAnchor])
 
   useEffect(() => {
     if (!onScrollRoot) return

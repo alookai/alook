@@ -10,6 +10,7 @@ import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/l
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { retireBotChannelDirectories, retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { type CommunityFreshQueryProof, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, garbageCollectCommunityProfiles, getCanonicalCommunityChannels, isProtectedFromQueryWrite, patchRows, withCanonicalWriteContext } from "./sync-internal"
+import { clearChannelScopedBotVisibility } from "./scoped-bot-visibility"
 import { removeIncludedWorkThreads } from "./work-thread-attention"
 
 function pruneInboxCaches(
@@ -123,6 +124,7 @@ export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: st
   if (isProtectedFromQueryWrite(registry, "servers", serverId)) return
   void retireBotDirectoryScopes(registry, [{ kind: "server-admin", id: serverId }]).catch(error => console.error("Admin directory retirement failed", error))
   const removedChannelIds = collectChannelScopeIds(registry.queryClient, serverId)
+  clearChannelScopedBotVisibility(registry.queryClient, removedChannelIds)
   for (const id of removedChannelIds) registry.runtime.ws.actions.revokeChannelAccess(serverId, id)
   clearChannelTransientState(registry, removedChannelIds, serverId)
   pruneChannelRefPointers(registry, { serverId, channelIds: removedChannelIds })
@@ -221,6 +223,7 @@ export function retireCommunityChannelReading(
     : registry.runtime.ws.actions.revokeChannelAccess(serverId, id, options.denialCode)
   for (const id of revoke(channelId)) removed.add(id)
   for (const id of removed) if (!registry.runtime.ws.actions.isChannelAccessRevoked(id, serverId)) revoke(id)
+  clearChannelScopedBotVisibility(registry.queryClient, removed)
   void registry.retireReadingDisk(removed, options.reason === "resource-deleted")
     .catch((error: unknown) => console.error("Channel cache retirement failed", error))
   pruneChannelRefPointers(registry, { channelIds: removed })
