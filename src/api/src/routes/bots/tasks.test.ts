@@ -32,9 +32,12 @@ const q = vi.hoisted(() => ({
   communityBot: { getBotBinding: vi.fn(), listBotsForOwner: vi.fn() },
   communityAgentInbox: { listAccessVisibleAnchorScopeForUser: vi.fn() },
   communityBotTask: {
+    BOT_TASK_DETAIL_DEFAULT_LIMIT: 30,
+    BOT_TASK_DETAIL_MAX_LIMIT: 100,
     appendBotTaskEvent: vi.fn(),
     listOwnerBotTaskData: vi.fn(),
     getOwnerBotTaskDetailData: vi.fn(),
+    listBotTaskEventsPage: vi.fn(),
   },
   communityChannel: {
     getChannel: vi.fn(),
@@ -43,7 +46,8 @@ const q = vi.hoisted(() => ({
     canUserWriteChannel: vi.fn(),
     filterChannelVisibleUserIds: vi.fn(),
   },
-  communityMessage: { getMessage: vi.fn() },
+  communityMessage: { getMessage: vi.fn(), getMessagesByIdsInChannels: vi.fn() },
+  communityAttachment: { listByMessageIds: vi.fn() },
   communityMessageMark: {
     markMessage: vi.fn(),
     unmarkMessage: vi.fn(),
@@ -82,6 +86,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityChannel.getThreadChannelByParentMessage.mockResolvedValue(null)
     q.communityChannel.filterChannelVisibleUserIds.mockImplementation(async (_db: unknown, _ch: unknown, ids: string[]) => new Set(ids))
     q.communityUserProfile.resolveHiddenBotIds.mockResolvedValue(new Set<string>())
+    q.communityAttachment.listByMessageIds.mockResolvedValue([])
   })
 
   it("handles blocked validation, auto-follow pause/resume, progress/resumed/done events, and standalone BOT_TASK_UPDATE", async () => {
@@ -275,7 +280,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect((await req.human("GET", "/api/community/bots/tasks/msg_secret", { env })).status).toBe(404)
 
     // P1-4: 404 when only non-'done' orphan events exist without active marks (never fabricates 'done')
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_orphan", channelId: "ch_1", authorId: "owner_1", content: "hello", type: "default", seq: 2, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_orphan", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "hello", type: "default", seq: 2, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
     mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
       ok: true,
       value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
@@ -283,13 +288,15 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
       activeMarks: [],
       events: [{ id: "e_orphan", botId: "bot_1", kind: "progress", note: "Stale progress", createdAt: "2026-12-22T00:50:00.000Z" }],
-      directReplies: [], threadReplies: [], threadArchived: false,
+      directReplies: [], threadReplies: [], threadArchived: false, sourceHasAttachments: false,
     })
-    q.user.getUsersByIdsInternal.mockResolvedValueOnce([])
     expect((await req.human("GET", "/api/community/bots/tasks/msg_orphan", { env })).status).toBe(404)
 
     // Detail: 200 hydrated with multi-bot participants, replies, events, archived/threadArchived canReply=false, and ZERO authorIsBot leak
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_1", channelId: "ch_1", authorId: "owner_1", content: "Ship Phase 2", type: "default", seq: 41, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:55:00.000Z" })
+    // Also verifies zero redundant getUsersByIdsInternal when peer user profiles are prefetched in Wave 3 AND zero listByMessageIds when no attachments exist!
+    q.user.getUsersByIdsInternal.mockClear()
+    q.communityAttachment.listByMessageIds.mockClear()
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_1", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Ship Phase 2", type: "default", seq: 41, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:55:00.000Z" })
     mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
       ok: true,
       value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
@@ -297,29 +304,27 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
       activeMarks: [
         { botId: "bot_1", note: "Need input", blocked: 1, createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z" },
-        { botId: "bot_visible_peer", note: "Reviewing", blocked: 0, createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:07:00.000Z" },
-        { botId: "bot_hidden_peer", note: "Stealth work", blocked: 0, createdAt: "2026-12-22T01:03:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z" },
+        { botId: "bot_visible_peer", note: "Reviewing", blocked: 0, createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:07:00.000Z", botName: "Claudette", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_other", botDeletedAt: null },
+        { botId: "bot_hidden_peer", note: "Stealth work", blocked: 0, createdAt: "2026-12-22T01:03:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z", botName: "StealthBot", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_secret", botDeletedAt: null },
       ],
       events: [
         { id: "e1", botId: "bot_2", kind: "done", note: "QA done", createdAt: "2026-12-22T01:08:00.000Z" },
-        { id: "e_vis", botId: "bot_visible_peer", kind: "progress", note: "Reviewing", createdAt: "2026-12-22T01:09:00.000Z" },
-        { id: "e_hid", botId: "bot_hidden_peer", kind: "done", note: "Stealth done", createdAt: "2026-12-22T01:09:30.000Z" },
+        { id: "e_vis", botId: "bot_visible_peer", kind: "progress", note: "Reviewing", createdAt: "2026-12-22T01:09:00.000Z", botName: "Claudette", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_other", botDeletedAt: null },
+        { id: "e_hid", botId: "bot_hidden_peer", kind: "done", note: "Stealth done", createdAt: "2026-12-22T01:09:30.000Z", botName: "StealthBot", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_secret", botDeletedAt: null },
         { id: "e2", botId: "bot_1", kind: "blocked", note: "Need input", createdAt: "2026-12-22T01:10:00.000Z" },
       ],
-      directReplies: [{ id: "r1", channelId: "ch_1", authorId: "owner_1", content: "Go with A", type: "default", seq: 42, replyToId: "msg_1", createdAt: "2026-12-22T01:09:00.000Z", authorName: "Owner", authorImage: null, authorAvatarVersion: 0 }],
-      threadReplies: [{ id: "r2", channelId: "th_1", authorId: "bot_1", content: "Thread note", type: "default", seq: 1, replyToId: null, createdAt: "2026-12-22T01:11:00.000Z", authorName: "Alli", authorImage: null, authorAvatarVersion: 0 }],
+      directReplies: [{ id: "r1", channelId: "ch_1", authorId: "owner_1", content: "Go with A", type: "default", seq: 42, replyToId: "msg_1", createdAt: "2026-12-22T01:09:00.000Z", hasAttachments: false, authorName: "Owner", authorImage: null, authorAvatarVersion: 0 }],
+      threadReplies: [{ id: "r2", channelId: "th_1", authorId: "bot_1", content: "Thread note", type: "default", seq: 1, replyToId: null, createdAt: "2026-12-22T01:11:00.000Z", hasAttachments: false, authorName: "Alli", authorImage: null, authorAvatarVersion: 0 }],
       threadArchived: true,
+      sourceHasAttachments: false,
     })
-    q.user.getUsersByIdsInternal
-      .mockResolvedValueOnce([{ id: "owner_1", name: "Owner", image: null, avatarVersion: 0 }])
-      .mockResolvedValueOnce([
-        { id: "bot_visible_peer", name: "Claudette", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u_other", deletedAt: null },
-        { id: "bot_hidden_peer", name: "StealthBot", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u_secret", deletedAt: null },
-      ])
     q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden_peer"]))
 
     const detailRes = await req.human("GET", "/api/community/bots/tasks/msg_1", { env })
     expect(detailRes.status).toBe(200)
+    // Wave compression verification: 0 getUsersByIdsInternal calls (sourceAuthor from getMessage, peers from Wave 3) & 0 listByMessageIds (hasAttachments=false)!
+    expect(q.user.getUsersByIdsInternal).not.toHaveBeenCalled()
+    expect(q.communityAttachment.listByMessageIds).not.toHaveBeenCalled()
     expect(q.communityUserProfile.resolveHiddenBotIds).toHaveBeenLastCalledWith(
       expect.anything(),
       { kind: "server", viewerId: "owner_1", serverId: "srv_1" },
@@ -329,8 +334,8 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       ],
     )
 
-    // Verify work_thread canonical scope passes isWorkThread: true to resolveHiddenBotIds
-    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_wt", channelId: "wt_1", authorId: "owner_1", content: "Work ask", type: "default", seq: 1, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:55:00.000Z" })
+    // Verify work_thread canonical scope passes work_thread to resolveHiddenBotIds (also exercises fast path !peerEventsOnPage with fallback peer fetch)
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_wt", channelId: "wt_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Work ask", type: "default", seq: 1, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:55:00.000Z" })
     mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
       ok: true,
       value: { surface: "channel", channel: { id: "wt_1", name: null, type: "work_thread", serverId: null, parentChannelId: null, archived: false }, canSend: true },
@@ -340,10 +345,9 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         { botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z" },
         { botId: "bot_hidden_peer", note: "Stealth", blocked: 0, createdAt: "2026-12-22T01:01:00.000Z", updatedAt: "2026-12-22T01:02:00.000Z" },
       ],
-      events: [], directReplies: [], threadReplies: [], threadArchived: false,
+      events: [], directReplies: [], threadReplies: [], threadArchived: false, sourceHasAttachments: false,
     })
     q.user.getUsersByIdsInternal
-      .mockResolvedValueOnce([{ id: "owner_1", name: "Owner", image: null, avatarVersion: 0 }])
       .mockResolvedValueOnce([{ id: "bot_hidden_peer", name: "StealthBot", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u_secret", deletedAt: null }])
     q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden_peer"]))
     const wtRes = await req.human("GET", "/api/community/bots/tasks/msg_wt", { env })
@@ -368,6 +372,310 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(detailBody.replies.every((r) => !("authorIsBot" in r))).toBe(true)
     expect(detailBody.replies.map((r) => r.id)).toEqual(["r1", "r2"])
     expect(detailBody.events.map((e) => e.botId)).toEqual(["bot_2", "bot_visible_peer", "bot_1"])
-    expect(detailBody.canReply).toBe(false)
+    // P2-1: Unarchived normal channel with archived side-thread STILL allows replying to the channel (canReply=true)
+    expect(detailBody.canReply).toBe(true)
+
+    // P1-4: work_thread returns replyChannelId=null & canReply=false (since /channels/:id/messages rejects work_thread with 400)
+    const wtBody = (await wtRes.json()) as { canReply: boolean; replyChannelId: string | null }
+    expect(wtBody.replyChannelId).toBeNull()
+    expect(wtBody.canReply).toBe(false)
+
+    // Bug #3 & #4: invalid cursor/limit return 400; forum post task routes replyChannelId -> threadChannelId;
+    // newest-first cursor pagination returns newest page -> older page with 0 duplicates, hydrated attachments, embeds, and replyTo previews
+    expect((await req.human("GET", "/api/community/bots/tasks/msg_1?before=badcursor", { env })).status).toBe(400)
+    expect((await req.human("GET", "/api/community/bots/tasks/msg_1?limit=0", { env })).status).toBe(400)
+
+    // Forum post task WITH child thread -> replyChannelId === th_post & canReply === true
+    // Also verifies: P0-1 H12 (strips pii_redactions & bot_trigger_request), P1-3 (batch-hydrates cross-page replyToId), P1-5 (clientNonce only for viewer)
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_forum", channelId: "ch_forum", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Forum post task", type: "default", seq: 10,
+      replyToId: "msg_parent", clientNonce: "viewer-nonce-1",
+      embeds: JSON.stringify([
+        { title: "Spec" },
+        { kind: "pii_redactions", items: [{ filterName: "SecretKey" }] },
+        { kind: "bot_trigger_request", payload: { id: "bt1" } },
+      ]),
+      deletedAt: null, createdAt: "2026-12-22T00:50:00.000Z",
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_forum", name: "roadmap", type: "forum", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Drafting", blocked: 0, createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z" }],
+      doneEvents: [],
+      ownerDoneHit: false,
+      events: [{ id: "ev_1", botId: "bot_1", kind: "marked", note: "Started", createdAt: "2026-12-22T01:00:00.000Z" }],
+      hasMoreEvents: false,
+      directReplies: [],
+      threadReplies: [
+        { id: "tr_1", channelId: "th_post", authorId: "owner_1", content: "First post reply", type: "default", seq: 1, replyToId: null, clientNonce: "n_owner_reply", embeds: null, createdAt: "2026-12-22T01:01:00.000Z", hasAttachments: false, authorName: "Owner", authorImage: null, authorAvatarVersion: 0 },
+        { id: "tr_2", channelId: "th_post", authorId: "bot_1", content: "Second post reply", type: "default", seq: 2, replyToId: "tr_old_page", clientNonce: "other-author-nonce", embeds: JSON.stringify([{ url: "https://alook.ai" }, { kind: "pii_redactions", items: [{ filterName: "BotSecret" }] }]), createdAt: "2026-12-22T01:02:00.000Z", hasAttachments: true, authorName: "Alli", authorImage: null, authorAvatarVersion: 0 },
+      ],
+      hasMoreThreadReplies: false,
+      threadChannelId: "th_post",
+      threadArchived: false,
+      sourceHasAttachments: false,
+    })
+    q.communityAttachment.listByMessageIds.mockResolvedValueOnce([
+      { id: "att_1", messageId: "tr_2", targetId: "th_post", filename: "shot.png", r2Key: "k/shot.png", contentType: "image/png", size: 2048, width: 320, height: 200 },
+    ])
+    q.communityMessage.getMessagesByIdsInChannels.mockResolvedValueOnce([
+      { id: "msg_parent", channelId: "ch_forum", authorId: "owner_1", authorName: "Owner", content: "Parent context", deletedAt: null },
+      { id: "tr_old_page", channelId: "th_post", authorId: "owner_1", authorName: "Owner", content: "Older thread reply", deletedAt: null },
+    ])
+    const forumPage1Res = await req.human("GET", "/api/community/bots/tasks/msg_forum?limit=2", { env })
+    expect(forumPage1Res.status).toBe(200)
+    const forumPage1 = (await forumPage1Res.json()) as {
+      canReply: boolean
+      replyChannelId: string | null
+      threadChannelId: string | null
+      hasMoreOlder: boolean
+      nextBeforeCursor: string | null
+      sourceMessage: { clientNonce?: string; replyTo?: { id: string }; embeds?: unknown[] }
+      replies: Array<{ id: string; clientNonce?: string; replyTo?: { id: string; authorName?: string; deleted?: boolean }; attachments?: unknown[]; embeds?: unknown[] }>
+      events: Array<{ id: string }>
+    }
+    expect(forumPage1.canReply).toBe(true)
+    expect(forumPage1.replyChannelId).toBe("th_post")
+    expect(forumPage1.threadChannelId).toBe("th_post")
+    expect(forumPage1.hasMoreOlder).toBe(true)
+    expect(forumPage1.nextBeforeCursor).toBe("2026-12-22T01:01:00.000Z|tr_1")
+    expect(forumPage1.sourceMessage.clientNonce).toBe("viewer-nonce-1")
+    expect(forumPage1.sourceMessage.replyTo?.id).toBe("msg_parent")
+    expect(forumPage1.sourceMessage.embeds).toEqual([{ title: "Spec" }])
+    expect(forumPage1.replies.map((r) => r.id)).toEqual(["tr_1", "tr_2"])
+    expect(forumPage1.replies[0]!.clientNonce).toBe("n_owner_reply")
+    expect(forumPage1.replies[1]!.clientNonce).toBeUndefined()
+    expect(forumPage1.replies[1]!.replyTo).toEqual({ id: "tr_old_page", authorId: "owner_1", authorName: "Owner", text: "Older thread reply" })
+    expect(q.communityAttachment.listByMessageIds).toHaveBeenLastCalledWith(expect.anything(), ["tr_2"])
+    expect(forumPage1.replies[1]!.attachments).toHaveLength(1)
+    expect(forumPage1.replies[1]!.embeds).toEqual([{ url: "https://alook.ai" }])
+    expect(forumPage1.events).toEqual([])
+
+    // P0-2: 31 hidden peer-bot events + 5 older owned-bot events -> ZERO existence side-channel and ZERO pagination deadlock!
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_hmb_page", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "HMB pagination", type: "default", seq: 20, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T00:01:00.000Z", updatedAt: "2026-12-22T00:05:00.000Z" }],
+      doneEvents: [],
+      ownerDoneHit: false,
+      eventBotIds: ["bot_1", "bot_hidden_peer"],
+      events: Array.from({ length: 30 }, (_, i) => ({
+        id: `ev_hid_${i}`, botId: "bot_hidden_peer", kind: "progress", note: `Hidden ${i}`,
+        createdAt: `2026-12-22T02:${String(i).padStart(2, "0")}:00.000Z`,
+        botName: "StealthBot", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_secret", botDeletedAt: null,
+      })),
+      hasMoreEvents: true,
+      directReplies: [], threadReplies: [], hasMoreThreadReplies: false,
+      threadChannelId: null, threadArchived: false, sourceHasAttachments: false,
+    })
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden_peer"]))
+    q.communityBotTask.listBotTaskEventsPage.mockResolvedValueOnce({
+      events: Array.from({ length: 5 }, (_, i) => ({
+        id: `ev_own_${i}`, botId: "bot_1", kind: "progress", note: `Own ${i}`,
+        createdAt: `2026-12-22T01:0${i}:00.000Z`,
+      })),
+      hasMoreEvents: false,
+    })
+    const hmbPageRes = await req.human("GET", "/api/community/bots/tasks/msg_hmb_page?limit=30", { env })
+    expect(hmbPageRes.status).toBe(200)
+    const hmbPageBody = (await hmbPageRes.json()) as { events: Array<{ id: string; botId: string }>; hasMoreOlder: boolean; nextBeforeCursor: string | null }
+    expect(q.communityBotTask.listBotTaskEventsPage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      messageId: "msg_hmb_page",
+      limit: 30,
+      excludeBotIds: ["bot_hidden_peer"],
+    }))
+    expect(hmbPageBody.events.map((e) => e.id)).toEqual(["ev_own_0", "ev_own_1", "ev_own_2", "ev_own_3", "ev_own_4"])
+    expect(hmbPageBody.hasMoreOlder).toBe(false)
+    expect(hmbPageBody.nextBeforeCursor).toBeNull()
+
+    // P0-1a: +1 sentinel leak regression — 1 owned event (t=10) + 1 older hidden peer event (t=05) at ?limit=1 -> hasMoreOlder MUST be false!
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_hmb_sentinel", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Sentinel test", type: "default", seq: 21, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T00:01:00.000Z", updatedAt: "2026-12-22T00:05:00.000Z" }],
+      doneEvents: [], ownerDoneHit: false,
+      eventBotIds: ["bot_1", "bot_hidden_sentinel"],
+      events: [{ id: "ev_own_new", botId: "bot_1", kind: "progress", note: "Own", createdAt: "2026-12-22T00:10:00.000Z" }],
+      hasMoreEvents: true,
+      directReplies: [], threadReplies: [], hasMoreThreadReplies: false,
+      threadChannelId: null, threadArchived: false, sourceHasAttachments: false,
+    })
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([
+      { id: "bot_hidden_sentinel", name: "SentinelBot", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u_secret", deletedAt: null },
+    ])
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden_sentinel"]))
+    q.communityBotTask.listBotTaskEventsPage.mockResolvedValueOnce({
+      events: [{ id: "ev_own_new", botId: "bot_1", kind: "progress", note: "Own", createdAt: "2026-12-22T00:10:00.000Z" }],
+      hasMoreEvents: false,
+    })
+    const sentinelRes = await req.human("GET", "/api/community/bots/tasks/msg_hmb_sentinel?limit=1", { env })
+    expect(sentinelRes.status).toBe(200)
+    expect(await sentinelRes.json()).toMatchObject({
+      events: [{ id: "ev_own_new" }],
+      hasMoreOlder: false,
+      nextBeforeCursor: null,
+    })
+
+    // P0-1b: >4 distinct hidden peer bots resolved in ONE shot -> 1 single SQL re-fetch, zero deadlock!
+    const sixHiddenIds = ["hid_1", "hid_2", "hid_3", "hid_4", "hid_5", "hid_6"]
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_hmb_six", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Six hidden", type: "default", seq: 22, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T00:01:00.000Z", updatedAt: "2026-12-22T00:05:00.000Z" }],
+      doneEvents: [], ownerDoneHit: false,
+      eventBotIds: ["bot_1", ...sixHiddenIds],
+      events: sixHiddenIds.map((id, i) => ({ id: `ev_${id}`, botId: id, kind: "progress", note: "H", createdAt: `2026-12-22T02:0${i}:00.000Z` })),
+      hasMoreEvents: true,
+      directReplies: [], threadReplies: [], hasMoreThreadReplies: false,
+      threadChannelId: null, threadArchived: false, sourceHasAttachments: false,
+    })
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce(
+      sixHiddenIds.map((id) => ({ id, name: id, image: null, avatarVersion: 0, isBot: true, ownerUserId: "u_secret", deletedAt: null })),
+    )
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(sixHiddenIds))
+    q.communityBotTask.listBotTaskEventsPage.mockClear()
+    q.communityBotTask.listBotTaskEventsPage.mockResolvedValueOnce({
+      events: [{ id: "ev_own_only", botId: "bot_1", kind: "progress", note: "Visible", createdAt: "2026-12-22T01:00:00.000Z" }],
+      hasMoreEvents: false,
+    })
+    const sixHiddenRes = await req.human("GET", "/api/community/bots/tasks/msg_hmb_six?limit=6", { env })
+    expect(sixHiddenRes.status).toBe(200)
+    expect(q.communityBotTask.listBotTaskEventsPage).toHaveBeenCalledTimes(1)
+    expect(q.communityBotTask.listBotTaskEventsPage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      excludeBotIds: sixHiddenIds,
+    }))
+    expect(await sixHiddenRes.json()).toMatchObject({
+      events: [{ id: "ev_own_only" }],
+      hasMoreOlder: false,
+      nextBeforeCursor: null,
+    })
+
+    // P2-1: Archived parent forum channel disables reply even when child thread itself is not archived
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_arch_forum", channelId: "ch_forum_arch", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Archived forum", type: "default", seq: 12, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:50:00.000Z" })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_forum_arch", name: "old-roadmap", type: "forum", serverId: "srv_1", parentChannelId: null, archived: true }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z" }],
+      doneEvents: [], ownerDoneHit: false, eventBotIds: ["bot_1"], events: [], hasMoreEvents: false,
+      directReplies: [], threadReplies: [], hasMoreThreadReplies: false,
+      threadChannelId: "th_unarchived", threadArchived: false, sourceHasAttachments: false,
+    })
+    expect(await (await req.human("GET", "/api/community/bots/tasks/msg_arch_forum", { env })).json()).toMatchObject({
+      replyChannelId: "th_unarchived",
+      canReply: false,
+    })
+
+    // P1-1: Same-millisecond pagination uses strict binary total order (createdAt DESC, id DESC) — zero dropped rows across "z", "a", "B"!
+    const sameMs = "2026-12-22T03:00:00.000Z"
+    const sameMsReplies = [
+      { id: "a", channelId: "ch_1", authorId: "owner_1", content: "a", type: "default", seq: 3, replyToId: "msg_same_ms", createdAt: sameMs, hasAttachments: false, authorName: "Owner", authorImage: null, authorAvatarVersion: 0 },
+      { id: "B", channelId: "ch_1", authorId: "owner_1", content: "B", type: "default", seq: 2, replyToId: "msg_same_ms", createdAt: sameMs, hasAttachments: false, authorName: "Owner", authorImage: null, authorAvatarVersion: 0 },
+      { id: "z", channelId: "ch_1", authorId: "owner_1", content: "z", type: "default", seq: 1, replyToId: "msg_same_ms", createdAt: sameMs, hasAttachments: false, authorName: "Owner", authorImage: null, authorAvatarVersion: 0 },
+    ]
+    const collectedSameMsIds: string[] = []
+    let cursor: string | null = null
+    for (let p = 0; p < 3; p += 1) {
+      q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_same_ms", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Same ms", type: "default", seq: 0, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:00:00.000Z" })
+      mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+        ok: true,
+        value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+      })
+      q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+        activeMarks: [{ botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T00:01:00.000Z", updatedAt: "2026-12-22T00:05:00.000Z" }],
+        doneEvents: [], ownerDoneHit: false, events: [], hasMoreEvents: false,
+        directReplies: sameMsReplies, threadReplies: [], hasMoreThreadReplies: false,
+        threadChannelId: null, threadArchived: false, sourceHasAttachments: false,
+      })
+      const url = cursor ? `/api/community/bots/tasks/msg_same_ms?limit=1&before=${encodeURIComponent(cursor)}` : "/api/community/bots/tasks/msg_same_ms?limit=1"
+      const res = await req.human("GET", url, { env })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { replies: Array<{ id: string }>; nextBeforeCursor: string | null }
+      collectedSameMsIds.push(...body.replies.map((r) => r.id))
+      cursor = body.nextBeforeCursor
+    }
+    // Binary UTF-16 order: "z" (122) > "a" (97) > "B" (66)
+    expect(collectedSameMsIds).toEqual(["z", "a", "B"])
+    expect(cursor).toBeNull()
+
+    // Page 2 using nextBeforeCursor returns older event ev_1 with hasMoreOlder=false
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_forum", channelId: "ch_forum", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Forum post task", type: "default", seq: 10, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:50:00.000Z" })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_forum", name: "roadmap", type: "forum", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Drafting", blocked: 0, createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z" }],
+      doneEvents: [],
+      events: [{ id: "ev_1", botId: "bot_1", kind: "marked", note: "Started", createdAt: "2026-12-22T01:00:00.000Z" }],
+      hasMoreEvents: false,
+      directReplies: [],
+      threadReplies: [],
+      hasMoreThreadReplies: false,
+      threadChannelId: "th_post",
+      threadArchived: false,
+      sourceHasAttachments: false,
+    })
+    const forumPage2Res = await req.human("GET", `/api/community/bots/tasks/msg_forum?limit=2&before=${encodeURIComponent(forumPage1.nextBeforeCursor!)}`, { env })
+    expect(forumPage2Res.status).toBe(200)
+    const forumPage2 = (await forumPage2Res.json()) as { hasMoreOlder: boolean; nextBeforeCursor: string | null; replies: unknown[]; events: Array<{ id: string }> }
+    expect(forumPage2.hasMoreOlder).toBe(false)
+    expect(forumPage2.nextBeforeCursor).toBeNull()
+    expect(forumPage2.replies).toEqual([])
+    expect(forumPage2.events.map((e) => e.id)).toEqual(["ev_1"])
+
+    // P2-2: Reject 404 when no active owned bot exists in byBot (e.g. stale ownerDoneHit from an unbound bot + visible peer bot)
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_unbound_only", channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Unbound bot task", type: "default", seq: 25, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:50:00.000Z" })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{
+        botId: "peer_visible", note: "Peer working", blocked: 0,
+        createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z",
+        botName: "PeerBot", botImage: null, botAvatarVersion: 0, botIsBot: true, botOwnerUserId: "u_other", botDeletedAt: null,
+      }],
+      doneEvents: [],
+      ownerDoneHit: true,
+      eventBotIds: [],
+      events: [],
+      hasMoreEvents: false,
+      directReplies: [],
+      threadReplies: [],
+      hasMoreThreadReplies: false,
+      threadChannelId: null,
+      threadArchived: false,
+      sourceHasAttachments: false,
+    })
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set())
+    expect((await req.human("GET", "/api/community/bots/tasks/msg_unbound_only", { env })).status).toBe(404)
+
+    // Forum post task WITHOUT child thread -> replyChannelId=null & canReply=false
+    q.communityMessage.getMessage.mockResolvedValueOnce({ id: "msg_forum_nothread", channelId: "ch_forum", authorId: "owner_1", authorName: "Owner", authorImage: null, authorAvatarVersion: 0, content: "Orphan forum opener", type: "default", seq: 11, replyToId: null, deletedAt: null, createdAt: "2026-12-22T00:50:00.000Z" })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_forum", name: "roadmap", type: "forum", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z" }],
+      doneEvents: [], events: [], hasMoreEvents: false, directReplies: [], threadReplies: [], hasMoreThreadReplies: false,
+      threadChannelId: null, threadArchived: false, sourceHasAttachments: false,
+    })
+    const noThreadRes = await req.human("GET", "/api/community/bots/tasks/msg_forum_nothread", { env })
+    expect(noThreadRes.status).toBe(200)
+    expect(await noThreadRes.json()).toMatchObject({ canReply: false, replyChannelId: null, threadChannelId: null })
   })
 })

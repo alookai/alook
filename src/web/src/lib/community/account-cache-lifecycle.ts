@@ -8,6 +8,7 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/communit
 import { clearAllServerScopedBotVisibility } from "@/lib/community-db/scoped-bot-visibility"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, assertCommunityLiveSnapshotOwnerCurrent, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { runWorkAccountResetHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { cancelBotTaskDetailRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
 import type { QueryClient } from "@tanstack/react-query"
 
 const accountCacheResetHooks = new Set<() => void>()
@@ -29,6 +30,7 @@ export function retireCommunityAccount(
   registry.runtime.transport.send = null
   clearAllServerScopedBotVisibility(registry.runtime.serverBotVisibility)
   runWorkAccountResetHooks(registry.queryClient)
+  cancelBotTaskDetailRefresh(registry.queryClient)
   for (const hook of accountCacheResetHooks) hook()
   void registry.queryClient.cancelQueries()
   registry.queryClient.clear()

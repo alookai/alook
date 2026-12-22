@@ -22,8 +22,10 @@ import { DEMO_CHANNELS, DEMO_SERVERS } from "@/components/home/landing-interacti
 import { createThemeScope } from "@/lib/theme/pack-contract"
 import { EMPTY_ACTIVE_SESSIONS_SNAPSHOT, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { TaskDetailSheet } from "@/components/community/tasks/task-detail-sheet"
-import type { BotTaskDetailResponse } from "@/hooks/community/use-bot-tasks"
-import type { BotTask, BotTaskEvent } from "@/lib/community/models/bot-task"
+import type { TaskReplySendInput } from "@/components/community/tasks/task-detail-view"
+import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
+import { toOptimisticReplyPreview } from "@/lib/community/messages/reply-preview"
+import { formatTaskPlainText, type BotTask, type BotTaskDetailResponse, type BotTaskEvent, type TaskDetailMsg } from "@/lib/community/models/bot-task"
 import type { Msg } from "@/lib/community/models/message"
 import type { CommunityProfile, Member } from "@/lib/community/models/people"
 
@@ -33,8 +35,8 @@ const DEMO_USERS: CommunityProfile[] = [
   { id: "tb-maya", name: "Maya", avatar: "avatar:beam:Maya", discriminator: "1001", presence: "online", aboutMe: "Product lead." },
   { id: "tb-jordan", name: "Jordan", avatar: "avatar:beam:Jordan", discriminator: "1002", presence: "online", aboutMe: "Frontend systems." },
   { id: "tb-alli", name: "Alli", avatar: "avatar:beam:Alli", discriminator: "1003", presence: "online", aboutMe: "Design bot." },
-  { id: "tb-alex", name: "Alex", avatar: "avatar:beam:Alex", discriminator: "1004", presence: "online", aboutMe: "Release bot." },
-  { id: "tb-sam", name: "Sam", avatar: "avatar:beam:Sam", discriminator: "1005", presence: "online", aboutMe: "QA bot." },
+  { id: "tb-alex", name: "Claudette", avatar: "avatar:beam:Alex", discriminator: "1004", presence: "online", aboutMe: "Release bot." },
+  { id: "tb-sam", name: "Cecilia", avatar: "avatar:beam:Sam", discriminator: "1005", presence: "online", aboutMe: "Architecture bot." },
 ]
 
 const PROFILES = new Map(DEMO_USERS.map((p) => [p.id, p]))
@@ -67,9 +69,9 @@ const CHANNEL_MESSAGES: Msg[] = [
   { id: "msg-release-prep", type: "chat", seq: 40, authorId: "tb-maya", authorName: "Maya", content: "Let's prep the **v0.1.111** release notes and run the web bundle check before we merge.", createdAt: ago(36) },
   {
     id: "msg-header-audit", type: "chat", seq: 41, authorId: "tb-maya", authorName: "Maya",
-    content: "Can we tighten the mobile header touch targets and audit dark-mode contrast before tomorrow's beta cut?",
+    content: "@Alli#6011 @Cecilia#7971 Fix **`Tasks` card** mobile swipe clipping and `TaskDetail` optimistic send",
     thread: {
-      id: "th-header-discussion", name: "Mobile header touch-target notes", messageCount: 3, lastReplyAt: ago(14),
+      id: "th-header-discussion", name: "Tasks card and detail redesign", messageCount: 3, lastReplyAt: ago(14),
       participants: [
         { id: "tb-maya", name: "Maya", avatar: "avatar:beam:Maya", avatarVersion: 0 },
         { id: "tb-jordan", name: "Jordan", avatar: "avatar:beam:Jordan", avatarVersion: 0 },
@@ -80,29 +82,39 @@ const CHANNEL_MESSAGES: Msg[] = [
   },
   {
     id: "msg-header-reply-1", type: "chat", seq: 42, authorId: "tb-jordan", authorName: "Jordan",
-    content: "Watch out for the 390px breakpoint—last time the negative inset on action buttons nudged `scrollWidth` by 2px.",
-    replyTo: { id: "msg-header-audit", authorId: "tb-maya", authorName: "Maya", text: "Can we tighten the mobile header touch targets and audit dark-mode contrast before tomorrow's beta cut?" },
+    content: "Watch out for `overflow-x: clip` at 390px — swiping right slices the card edge clean off.",
+    replyTo: { id: "msg-header-audit", authorId: "tb-maya", authorName: "Maya", text: "Fix Tasks card mobile swipe clipping and TaskDetail optimistic send" },
     createdAt: ago(18),
   },
 ]
 
 const ALL_BOTS_TASKS: BotTask[] = [
   {
-    id: "msg-header-audit", messageId: "msg-header-audit", channelId: "demo-design-review", channelName: "design-review",
-    serverId: "demo-studio", serverName: "Alook", messageSeq: 41, title: "Mobile header touch targets & dark contrast",
-    status: "blocked", latestNote: "Keep dark secondary actions at 72% opacity or raise to 85% before merging?",
-    createdAt: ago(26), updatedAt: ago(5),
+    id: "msg-header-audit", messageId: "msg-header-audit", channelId: "demo-design-review", channelName: "gus-uiux",
+    serverId: "demo-studio", serverName: "Alook", messageSeq: 41,
+    title: "@Alli#6011 @Cecilia#7971 Fix **`Tasks` card** mobile swipe clipping and `TaskDetail` optimistic send",
+    status: "blocked", latestNote: "Applied @gus#1813 feedback: matte amber surface for `Blocked` — should we also drop the `Running` sub-header?",
+    createdAt: ago(26), updatedAt: ago(3),
     participants: [
-      { botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", status: "blocked", latestNote: "Keep dark secondary actions at 72% opacity or raise to 85% before merging?", createdAt: ago(26), updatedAt: ago(5) },
-      { botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "done", latestNote: "Verified 390px scrollWidth === 390", createdAt: ago(22), updatedAt: ago(9) },
+      { botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", status: "blocked", latestNote: "Applied @gus#1813 feedback: matte amber surface for `Blocked` — should we also drop the `Running` sub-header?", createdAt: ago(26), updatedAt: ago(3) },
+      { botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", status: "done", latestNote: "Verified 390px `scrollWidth === 390` (0px overflow)", createdAt: ago(22), updatedAt: ago(9) },
     ],
   },
   {
-    id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "release-ops",
-    serverId: "demo-memodb", serverName: "MemoDB", messageSeq: 40, title: "Prep v0.1.111 release notes & web bundle checks",
-    status: "running", latestNote: "Boot chunk +1.2 KB; running final Playwright pass across Chromium & WebKit",
+    id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "gus-board",
+    serverId: "demo-memodb", serverName: "MemoDB", messageSeq: 40,
+    title: "@gus#1813 @Claudette#5211 Sync **`v0.1.112`** desktop release notes and [Playwright report](https://alook.ai/ci)",
+    status: "running", latestNote: "Boot chunk `+0 KB`; running Chromium & WebKit mobile regression suites",
     createdAt: ago(34), updatedAt: ago(2),
-    participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "running", latestNote: "Boot chunk +1.2 KB; running final Playwright pass across Chromium & WebKit", createdAt: ago(34), updatedAt: ago(2) }],
+    participants: [{ botId: "tb-alex", botName: "Claudette", botAvatar: "avatar:beam:Alex", status: "running", latestNote: "Boot chunk `+0 KB`; running Chromium & WebKit mobile regression suites", createdAt: ago(34), updatedAt: ago(2) }],
+  },
+  {
+    id: "msg-standup", messageId: "msg-standup", channelId: "demo-design-review", channelName: "ops-alerts",
+    serverId: "demo-studio", serverName: "Alook", messageSeq: 38,
+    title: "hello@genztech.blog upgrade to monthly plan @Cecilia#7971",
+    status: "running", latestNote: "Waiting for Stripe webhook confirmation before updating subscription state",
+    createdAt: ago(58), updatedAt: ago(14),
+    participants: [{ botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", status: "running", latestNote: "Waiting for Stripe webhook confirmation before updating subscription state", createdAt: ago(58), updatedAt: ago(14) }],
   },
   {
     id: "msg-empty-state", messageId: "msg-empty-state", channelId: "demo-design-review", channelName: "design-review",
@@ -115,9 +127,9 @@ const ALL_BOTS_TASKS: BotTask[] = [
 
 const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
   "msg-header-audit": [
-    { id: "e-alli-1", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "marked", note: "Auditing header touch targets and dark-mode contrast across 375px and 390px.", createdAt: ago(25) },
-    { id: "e-sam-2", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px scrollWidth === 390 (0px overflow).", createdAt: ago(9) },
-    { id: "e-alli-3", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "blocked", note: "Keep dark secondary actions at 72% opacity or raise to 85% before merging?", createdAt: ago(5) },
+    { id: "e-alli-1", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "marked", note: "Started redesigning `BotTasksOverview` card and `TaskDetailView` header to match `DESIGN.md` 8/16px spacing.", createdAt: ago(25) },
+    { id: "e-sam-2", botId: "tb-sam", botName: "Cecilia", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
+    { id: "e-alli-3", botId: "tb-alli", botName: "Alli", botAvatar: "avatar:beam:Alli", kind: "blocked", note: "Applied @gus#1813 feedback: matte amber surface for `Blocked` — should we also drop the `Running` sub-header?", createdAt: ago(3) },
   ],
 }
 
@@ -133,6 +145,56 @@ function previewDetailFor(messageId: string | null): BotTaskDetailResponse | und
   }
 }
 
+const PREVIEW_VIEWER = { id: "tb-maya", name: "Maya", avatar: "avatar:beam:Maya" }
+
+function PreviewTaskDetailSheet({
+  messageId, open, embedded, onOpenChange,
+}: {
+  messageId: string | null; open: boolean; embedded?: boolean; onOpenChange: (open: boolean) => void
+}) {
+  const [extraReplies, setExtraReplies] = useState<TaskDetailMsg[]>([])
+  const createdUrlsRef = useRef<string[]>([])
+  useEffect(() => () => {
+    for (const url of createdUrlsRef.current.splice(0)) URL.revokeObjectURL(url)
+  }, [])
+  const base = useMemo(() => previewDetailFor(messageId), [messageId])
+  const previewData = useMemo<BotTaskDetailResponse | undefined>(
+    () => (base ? { ...base, replies: [...base.replies, ...extraReplies] } : undefined),
+    [base, extraReplies],
+  )
+  const handlePreviewSend = useCallback((input: TaskReplySendInput) => {
+    const attachments = input.attachments?.map((att) => {
+      const url = att.previewObjectUrl ?? (typeof URL !== "undefined" && typeof URL.createObjectURL === "function" ? (() => { const u = URL.createObjectURL(att.file); createdUrlsRef.current.push(u); return u })() : "")
+      return presentMessageAttachment({ name: att.file.name, url, contentType: att.file.type, sizeBytes: att.file.size, width: att.width, height: att.height, ...(att.displayMode != null ? { displayMode: att.displayMode } : {}) })
+    })
+    setExtraReplies((prev) => [...prev, {
+      id: `preview-${Date.now()}-${prev.length}`,
+      channelId: input.targetChannelId ?? base?.task.channelId,
+      type: "chat",
+      authorId: PREVIEW_VIEWER.id,
+      authorName: PREVIEW_VIEWER.name,
+      authorAvatar: PREVIEW_VIEWER.avatar,
+      content: input.content,
+      ...(input.replyTo ? { replyTo: toOptimisticReplyPreview(input.replyTo) } : {}),
+      ...(attachments?.length ? { attachments } : {}),
+      createdAt: new Date().toISOString(),
+    }])
+    return true
+  }, [base?.task.channelId])
+  return (
+    <TaskDetailSheet
+      messageId={messageId}
+      previewData={previewData}
+      previewMembers={MEMBERS}
+      previewViewer={PREVIEW_VIEWER}
+      open={open}
+      embedded={embedded}
+      onPreviewSend={handlePreviewSend}
+      onOpenChange={onOpenChange}
+    />
+  )
+}
+
 function DesktopChannelPaneContent({
   initialPaneTaskId, registerOpener,
 }: {
@@ -144,9 +206,9 @@ function DesktopChannelPaneContent({
   const openTaskTab = useCallback((task: BotTask) => {
     openDesktopPane?.({
       key: `task:${task.id}`,
-      title: task.title,
+      title: formatTaskPlainText(task.title, task.participants.map((p) => p.botName)),
       icon: "tasks",
-      body: (dismiss) => <TaskDetailSheet messageId={task.messageId} previewData={previewDetailFor(task.messageId)} open embedded onOpenChange={(next) => { if (!next) dismiss() }} />,
+      body: (dismiss) => <PreviewTaskDetailSheet messageId={task.messageId} open embedded onOpenChange={(next) => { if (!next) dismiss() }} />,
     })
   }, [openDesktopPane])
 
@@ -222,7 +284,7 @@ function TaskBoardScene({
           userBar={<UserBar breakpoint={breakpoint} user={{ id: "tb-maya", name: "Maya", avatar: "avatar:beam:Maya", presence: "online", runningBotCount: snapshot.botGroups.filter((g) => g.isWorking).length }} inboxBar={<InboxDockTrigger breakpoint={breakpoint} hasUnread unreadCount={3} todoCount={1} open={false} onOpenChange={fn()} />} hasUnread={false} inboxOpen={false} onInboxOpenChange={fn()} onOpenProfile={fn()} onEditProfile={fn()} />}
         />
         {breakpoint === "mobile" && (
-          <TaskDetailSheet messageId={mobileTaskId} previewData={previewDetailFor(mobileTaskId)} open={Boolean(mobileTaskId)} onOpenChange={(next) => { if (!next) setMobileTaskId(null) }} />
+          <PreviewTaskDetailSheet messageId={mobileTaskId} open={Boolean(mobileTaskId)} onOpenChange={(next) => { if (!next) setMobileTaskId(null) }} />
         )}
       </div>
     </CommunityPreviewProfileOwner>
@@ -231,20 +293,23 @@ function TaskBoardScene({
 
 const meta = {
   title: "Web/Business/Task board",
+  component: TaskBoardScene,
   tags: ["ai-generated"],
   parameters: { layout: "fullscreen" },
   decorators: [(Story) => <AccountFixtures><Story /></AccountFixtures>],
-} satisfies Meta
+} satisfies Meta<typeof TaskBoardScene>
 
 export default meta
 type Story = StoryObj<typeof meta>
 
 export const DesktopComboAndSidePanelLight: Story = {
-  render: () => <TaskBoardScene breakpoint="desktop" themeMode="light" initialComboOpen initialCard="live" initialTaskId="msg-header-audit" />,
+  args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: true, initialCard: "live", initialTaskId: "msg-header-audit" },
+  render: (args) => <TaskBoardScene {...args} />,
 }
 export const DesktopSidePanelTabDark: Story = {
   globals: { theme: "dark" },
-  render: () => <TaskBoardScene breakpoint="desktop" themeMode="dark" initialTaskId="msg-header-audit" />,
+  args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: false, initialCard: "live", initialTaskId: "msg-header-audit" },
+  render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
       await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
@@ -257,7 +322,8 @@ export const DesktopIdleTasksLight: Story = {
 }
 export const MobileTaskSheetDark: Story = {
   globals: { theme: "dark" },
-  render: () => <TaskBoardScene breakpoint="mobile" themeMode="dark" initialTaskId="msg-header-audit" />,
+  args: { breakpoint: "mobile", themeMode: "dark", initialComboOpen: false, initialCard: "tasks", initialTaskId: "msg-header-audit" },
+  render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
       await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)

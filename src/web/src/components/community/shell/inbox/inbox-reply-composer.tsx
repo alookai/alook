@@ -5,9 +5,7 @@ import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
-import { useChannelMembers } from "@/hooks/community/use-channel-members"
-import { useServer } from "@/hooks/community/use-servers"
-import { useServerMembers } from "@/hooks/community/use-server-members"
+import { useScopedMentionRoster } from "@/components/community/messages/composer/use-scoped-mention-roster"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
@@ -17,7 +15,6 @@ import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 import { Composer, type ComposerHandle } from "../../messages/composer/composer"
-import { toChannelMentionCandidateSource, type MentionCandidateSource } from "../../messages/composer/composer-types"
 import { formatInlineReplyError, generateReplyNonce } from "./inbox-inline-reply"
 
 function EnsureQueryClient({ children }: { children: ReactNode }) {
@@ -28,8 +25,6 @@ function EnsureQueryClient({ children }: { children: ReactNode }) {
   if (existing) return children
   return <QueryClientProvider client={fallback}>{children}</QueryClientProvider>
 }
-
-const EMPTY_MEMBERS: Member[] = []
 
 type InboxReplyComposerProps = {
   channel: string
@@ -81,113 +76,16 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     const deferEditorMount = useContext(InboxDeckStaggerContext)
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
     const registry = useOptionalCommunityDbRegistry()
-    const resolveMembers = !disabled && Boolean(registry) && context !== "dm" && members === undefined
-    const isGroupDm = channelType === "group_dm"
-    const accessChannelId = parentChannelId ?? channelId ?? ""
-    const needsServerPrivacy = resolveMembers && Boolean(serverId) && !isGroupDm && isPrivateChannel === null
-    const serverQuery = useServer(needsServerPrivacy ? (serverId ?? null) : null)
-    const resolvedPrivateChannel = useMemo<boolean | null>(() => {
-      if (isPrivateChannel !== null) return isPrivateChannel
-      if (!serverQuery.server) return null
-      const category = serverQuery.server.categories.find((candidate) =>
-        candidate.channels.some((candidateChannel) => candidateChannel.id === accessChannelId),
-      )
-      return category ? Boolean(category.private) : null
-    }, [accessChannelId, isPrivateChannel, serverQuery.server])
-    const waitingForServerPrivacy = needsServerPrivacy && resolvedPrivateChannel === null
-    const useServerRoster = resolveMembers && Boolean(serverId) && !isGroupDm && resolvedPrivateChannel === false
-    const useChannelRoster = resolveMembers && Boolean(accessChannelId) && (isGroupDm || Boolean(serverId && resolvedPrivateChannel === true))
-
-    const serverMembers = useServerMembers(useServerRoster ? (serverId ?? null) : null)
-    const channelMembers = useChannelMembers(
-      accessChannelId,
-      useChannelRoster,
-      isGroupDm ? undefined : (serverId ?? undefined),
-      "access",
-    )
-    const refetchServerPrivacy = serverQuery.refetch
-    const retryServerPrivacy = useCallback(() => {
-      void refetchServerPrivacy({ cancelRefetch: false })
-    }, [refetchServerPrivacy])
-    const refetchChannelMembers = channelMembers.refetch
-    const retryChannelMembers = useCallback(() => {
-      void refetchChannelMembers({ cancelRefetch: false })
-    }, [refetchChannelMembers])
-
-    const resolvedMembers = useMemo<Member[]>(() => {
-      if (members !== undefined) return members
-      if (useChannelRoster) {
-        return channelMembers.members
-          .filter((member) => member.userId !== viewerUserId)
-          .map((member) => ({
-            id: member.id,
-            userId: member.userId,
-            name: member.name,
-            discriminator: member.discriminator,
-            avatar: member.avatar,
-            avatarVersion: member.avatarVersion,
-            sub: member.sub,
-            status: member.status,
-            statusEmoji: member.statusEmoji,
-            statusText: member.statusText,
-            role: member.role ?? "member",
-            kind: member.kind,
-          }))
-      }
-      if (useServerRoster) {
-        return viewerUserId
-          ? serverMembers.members.filter((member) => member.userId !== viewerUserId)
-          : serverMembers.members
-      }
-      return EMPTY_MEMBERS
-    }, [channelMembers.members, members, serverMembers.members, useChannelRoster, useServerRoster, viewerUserId])
-
-    const mentionCandidates = useMemo<MentionCandidateSource | undefined>(() => {
-      if (members !== undefined || !resolveMembers) return undefined
-      if (waitingForServerPrivacy) {
-        return serverQuery.isFetching || (!serverQuery.isError && !serverQuery.server)
-          ? { loading: true, failed: false }
-          : { loading: false, failed: true, retry: retryServerPrivacy }
-      }
-      if (useChannelRoster) {
-        return toChannelMentionCandidateSource(channelMembers, retryChannelMembers)
-      }
-      if (useServerRoster) {
-        return {
-          loading: serverMembers.loading,
-          loadingMore: serverMembers.loadingMore,
-          hasMore: serverMembers.hasMore,
-          failed: serverMembers.failed,
-          searchQuery: serverMembers.searchQuery,
-          searchStatus: serverMembers.searchStatus,
-          loadMore: serverMembers.loadMore,
-          retry: serverMembers.refresh,
-          search: serverMembers.searchMembers,
-        }
-      }
-      return undefined
-    }, [
-      channelMembers,
-      members,
-      resolveMembers,
-      retryChannelMembers,
-      retryServerPrivacy,
-      serverMembers.failed,
-      serverMembers.hasMore,
-      serverMembers.loadMore,
-      serverMembers.loading,
-      serverMembers.loadingMore,
-      serverMembers.refresh,
-      serverMembers.searchMembers,
-      serverMembers.searchQuery,
-      serverMembers.searchStatus,
-      serverQuery.isError,
-      serverQuery.isFetching,
-      serverQuery.server,
-      useChannelRoster,
-      useServerRoster,
-      waitingForServerPrivacy,
-    ])
+    const { members: resolvedMembers, mentionCandidates } = useScopedMentionRoster({
+      enabled: !disabled && Boolean(registry) && context !== "dm",
+      channelId,
+      parentChannelId,
+      serverId,
+      channelType,
+      isPrivateChannel,
+      viewerUserId,
+      membersOverride: members,
+    })
 
     const handleDraftChange = useCallback(() => {
       setErrorMessage(null)

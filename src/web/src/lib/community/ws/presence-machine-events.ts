@@ -29,6 +29,7 @@ import {
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
 
@@ -136,7 +137,7 @@ export function handleBotTaskUpdate(event: CommunityBotTaskUpdate, { queryClient
   getCommunityRuntime(queryClient).ws.actions.setHasBotTasks(true)
   if (event.state === "sync") return
   void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
-  void queryClient.invalidateQueries({ queryKey: communityKeys.botTaskDetail(event.messageId), exact: true, refetchType: "active" })
+  scheduleBotTaskDetailNewestRefresh(queryClient, event.messageId)
   void queryClient.invalidateQueries({ queryKey: communityKeys.botMarks(event.botId), exact: true, refetchType: "active" })
 }
 

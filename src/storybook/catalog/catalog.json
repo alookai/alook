@@ -7973,7 +7973,6 @@
       "application": "Web",
       "candidates": [
         "BotTasksOverview",
-        "FilterMenuItem",
         "FlatTaskRow",
         "TaskRowsList"
       ],
@@ -8060,6 +8059,7 @@
       "source": "src/web/src/components/community/tasks/task-detail-view.tsx",
       "application": "Web",
       "candidates": [
+        "TaskDetailMessageItem",
         "TaskDetailView"
       ],
       "kind": "composition",

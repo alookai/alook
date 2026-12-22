@@ -4,8 +4,8 @@ import { useCallback, useContext } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useDesktopPaneItem, useDesktopPaneRequest, useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
-import type { BotTasksResponse } from "@/hooks/community/use-bot-tasks"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { formatTaskPlainText, type BotTasksResponse } from "@/lib/community/models/bot-task"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { communityKeys } from "@/lib/query-keys"
@@ -30,7 +30,9 @@ export function LazyTaskDetailSheet() {
 
   useDesktopPaneRequest(openPane, messageId, () => ({
     key: `task:${messageId}`,
-    title: cachedTask?.title ?? "Task",
+    title: cachedTask
+      ? formatTaskPlainText(cachedTask.title, cachedTask.participants.map((p) => p.botName))
+      : "Task",
     icon: "tasks",
     ...(cachedTask ? {
       scope: {

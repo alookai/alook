@@ -1,112 +1,571 @@
 "use client"
 
-import { useMemo } from "react"
+import { memo, useCallback, useMemo, useRef, useState } from "react"
+import { messagePreviewText, type CommunityChannelResource, type MentionType } from "@alook/shared"
+import { LoaderCircle } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
-import { Composer } from "@/components/community/messages/composer/composer"
-import { ChannelPill } from "@/components/community/messages/markdown/inline-marks"
+import {
+  Composer,
+  type ComposerHandle,
+  type SendAttachment,
+} from "@/components/community/messages/composer/composer"
+import type { MentionCandidateSource } from "@/components/community/messages/composer/composer-types"
+import type { ReplyTarget } from "@/components/community/messages/list/message-channel-controller-types"
+import { ChannelPill, InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { Message } from "@/components/community/messages/message"
-import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
-import { useCanonicalServersById } from "@/lib/community-db/projections"
+import { MessageOverlayHostProvider } from "@/components/community/messages/message-overlay-host"
+import { Button } from "@/components/ui/button"
+import {
+  ScrollAreaContent,
+  ScrollAreaRoot,
+  ScrollAreaViewport,
+  ScrollBar,
+} from "@/components/ui/scroll-area"
+import { ConversationActivityContext } from "@/contexts/view-activity"
+import { useTaskTimelineScrollAnchor } from "@/hooks/community/use-bot-tasks"
+import {
+  useCanonicalServersById,
+  useOptionalCommunityDbRegistry,
+} from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { buildTaskDetailTimeline, taskChannelPillMeta, type BotTask, type BotTaskEvent, type BotTaskStatus } from "@/lib/community/models/bot-task"
-import type { Msg } from "@/lib/community/models/message"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
+import {
+  buildTaskDetailTimeline,
+  formatTaskPreviewText,
+  formatTaskTitle,
+  taskChannelPillMeta,
+  type BotTask,
+  type BotTaskEvent,
+  type BotTaskStatus,
+  type TaskDetailMsg,
+} from "@/lib/community/models/bot-task"
+import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
+import type { Member } from "@/lib/community/models/people"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
-import { BotAvatarStack, TaskStatusBadge, TaskStatusGlyph } from "./task-status-indicator"
+import { TaskStatusBadge, TaskStatusGlyph } from "./task-status-indicator"
 
+const EMPTY_MEMBERS: Member[] = []
 const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
-  blocked: "blocked", marked: "running", resumed: "running", done: "done",
+  blocked: "blocked",
+  marked: "running",
+  resumed: "running",
+  done: "done",
+}
+const VALID_CHANNEL_TYPES = new Set<CommunityChannelResource["type"]>([
+  "text",
+  "dm",
+  "group_dm",
+  "thread",
+  "forum",
+  "work_thread",
+])
+
+type TaskSelectedReply = ReplyTarget & { channelId?: string }
+
+export type TaskReplySendInput = {
+  content: string
+  attachments?: SendAttachment[]
+  mentionType?: MentionType
+  replyTo?: TaskSelectedReply | null
+  targetChannelId?: string
+}
+
+function isConfirmedTaskMessage(m: TaskDetailMsg): boolean {
+  return (
+    m.seq !== undefined
+    && !m.failed
+    && !m.deletedAt
+    && !m.id.startsWith("temp_")
+    && !m.id.startsWith("preview-")
+  )
+}
+
+function resolveChannelType(
+  raw: string | null | undefined,
+): CommunityChannelResource["type"] | undefined {
+  if (!raw) return undefined
+  return VALID_CHANNEL_TYPES.has(raw as CommunityChannelResource["type"])
+    ? (raw as CommunityChannelResource["type"])
+    : undefined
+}
+
+type TaskDetailMessageItemProps = {
+  message: TaskDetailMsg
+  isSource: boolean
+  viewerUserId?: string
+  canReply: boolean
+  onSelectReply?: (message: TaskDetailMsg) => void
+  onCopy: (message: TaskDetailMsg, selectedText?: string) => void
+  onRetry?: (message: TaskDetailMsg) => void
+  onDismiss?: (message: TaskDetailMsg) => void
+  onJumpReply: (replyToId: string) => void
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+  onImageLoad: () => void
+}
+
+const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
+  message,
+  isSource,
+  viewerUserId,
+  canReply,
+  onSelectReply,
+  onCopy,
+  onRetry,
+  onDismiss,
+  onJumpReply,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
+  onImageLoad,
+}: TaskDetailMessageItemProps) {
+  const renderMsg = useMemo(() => ({ ...message, grouped: false as const }), [message])
+  const replyToId = message.replyTo && !message.replyTo.deleted ? message.replyTo.id : undefined
+  const handleReply = useCallback(() => onSelectReply?.(message), [message, onSelectReply])
+  const handleCopy = useCallback(
+    (selectedText?: string) => onCopy(message, selectedText),
+    [message, onCopy],
+  )
+  const handleRetry = useCallback(() => onRetry?.(message), [message, onRetry])
+  const handleDismiss = useCallback(() => onDismiss?.(message), [message, onDismiss])
+  const handleJump = useCallback(() => {
+    if (replyToId) onJumpReply(replyToId)
+  }, [onJumpReply, replyToId])
+
+  return (
+    <div
+      data-slot={isSource ? "task-source-message" : "task-reply-message"}
+      data-task-message-id={message.id}
+      className="min-w-0 px-4 py-1"
+    >
+      <Message
+        m={renderMsg}
+        avatarSize={32}
+        insetToolbar
+        viewerUserId={viewerUserId}
+        onReply={canReply && onSelectReply && isConfirmedTaskMessage(message) ? handleReply : undefined}
+        onCopy={handleCopy}
+        onRetry={message.failed && onRetry ? handleRetry : undefined}
+        onDismiss={message.failed && onDismiss ? handleDismiss : undefined}
+        onPreviewImage={onPreviewImage}
+        onPreviewAttachment={onPreviewAttachment}
+        onOpenPage={onOpenPage}
+        onImageLoad={onImageLoad}
+        onJumpReply={replyToId ? handleJump : undefined}
+      />
+    </div>
+  )
+})
+
+type TaskDetailViewProps = {
+  task: BotTask
+  sourceMessage?: TaskDetailMsg | null
+  replies?: readonly TaskDetailMsg[]
+  events?: readonly BotTaskEvent[]
+  canReply?: boolean
+  viewerUserId?: string | null
+  replyChannelId?: string | null
+  threadChannelId?: string | null
+  hasMoreOlder?: boolean
+  isLoadingOlder?: boolean
+  onLoadOlder?: () => void
+  members?: Member[]
+  mentionCandidates?: MentionCandidateSource
+  initialReplyTarget?: TaskSelectedReply | null
+  onJumpToMessage?: (task: BotTask) => void
+  onAcceptSend?: (input: TaskReplySendInput) => boolean
+  onRetryMessage?: (message: TaskDetailMsg) => void
+  onDismissMessage?: (message: TaskDetailMsg) => void
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+  className?: string
 }
 
 export function TaskDetailView({
-  task, sourceMessage = null, replies = [], events = [], canReply = true, onJumpToMessage, onSendReply, className,
-}: {
-  task: BotTask; sourceMessage?: Msg | null; replies?: readonly Msg[]; events?: readonly BotTaskEvent[]
-  canReply?: boolean; onJumpToMessage?: (task: BotTask) => void; onSendReply?: (task: BotTask, text: string) => void | Promise<void>; className?: string
-}) {
+  task,
+  sourceMessage = null,
+  replies = [],
+  events = [],
+  canReply = true,
+  viewerUserId = null,
+  replyChannelId,
+  threadChannelId = null,
+  hasMoreOlder = false,
+  isLoadingOlder = false,
+  onLoadOlder,
+  members = EMPTY_MEMBERS,
+  mentionCandidates,
+  initialReplyTarget = null,
+  onJumpToMessage,
+  onAcceptSend,
+  onRetryMessage,
+  onDismissMessage,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
+  className,
+}: TaskDetailViewProps) {
   const serversById = useCanonicalServersById()
-  const serverName = (task.serverId ? serversById.get(task.serverId)?.name : undefined) ?? task.serverName ?? undefined
-  const timeline = useMemo(() => buildTaskDetailTimeline(sourceMessage, replies, events), [sourceMessage, replies, events])
+  const registry = useOptionalCommunityDbRegistry()
+  const serverName =
+    (task.serverId ? serversById.get(task.serverId)?.name : undefined)
+    ?? task.serverName
+    ?? undefined
+  const timeline = useMemo(
+    () => buildTaskDetailTimeline(hasMoreOlder ? null : sourceMessage, replies, events),
+    [events, hasMoreOlder, replies, sourceMessage],
+  )
   const pill = taskChannelPillMeta(task, serverName)
-  const primaryBot = task.participants[0]
+  const cleanTitle = useMemo(() => formatTaskTitle(task), [task])
+  const composerRef = useRef<ComposerHandle>(null)
+  const [replyState, setReplyState] = useState<{ taskId: string; target: TaskSelectedReply | null }>(
+    () => ({ taskId: task.messageId, target: initialReplyTarget }),
+  )
+  const activeReplyTarget = replyState.taskId === task.messageId ? replyState.target : initialReplyTarget
+  const effectiveReplyChannelId = replyChannelId === undefined ? task.channelId : replyChannelId
+
+  const {
+    viewportRef,
+    captureAnchor,
+    onScroll: handleViewportScroll,
+    scrollToBottom,
+    handleImageLoad,
+  } = useTaskTimelineScrollAnchor({
+    taskId: task.messageId,
+    firstTimelineId: timeline[0]?.id ?? null,
+    lastTimelineId: timeline[timeline.length - 1]?.id ?? null,
+    timelineLength: timeline.length,
+    hasMoreOlder,
+    isLoadingOlder,
+    onLoadOlder,
+  })
+
+  const isRepliableChannel = useCallback(
+    (channelId?: string | null): boolean => {
+      if (!effectiveReplyChannelId) return false
+      if (!channelId) return true
+      return (
+        channelId === effectiveReplyChannelId
+        || Boolean(threadChannelId && channelId === threadChannelId)
+      )
+    },
+    [effectiveReplyChannelId, threadChannelId],
+  )
+
+  const toReplyTarget = useCallback(
+    (m: TaskDetailMsg, fallbackAuthor: string, fallbackChannelId?: string): TaskSelectedReply => {
+      const targetChannel = m.channelId ?? fallbackChannelId
+      return {
+        id: m.id,
+        ...(m.authorId ? { authorId: m.authorId } : {}),
+        authorName:
+          (m.authorId ? registry?.collections.profiles.get(m.authorId)?.name : undefined)
+          ?? m.authorName
+          ?? fallbackAuthor,
+        text: messagePreviewText(m),
+        ...(targetChannel ? { channelId: targetChannel } : {}),
+      }
+    },
+    [registry],
+  )
+
+  const handleCopyMessage = useCallback((message: TaskDetailMsg, selectedText?: string) => {
+    const text = selectedText?.trim() || message.content?.trim() || ""
+    if (text) void copyTextToClipboard(text).catch(() => undefined)
+  }, [])
+
+  const handleSelectReply = useCallback(
+    (message: TaskDetailMsg) => {
+      if (!isRepliableChannel(message.channelId)) return
+      setReplyState({
+        taskId: task.messageId,
+        target: toReplyTarget(message, "Unknown user", effectiveReplyChannelId ?? undefined),
+      })
+      composerRef.current?.focusEditor()
+    },
+    [effectiveReplyChannelId, isRepliableChannel, task.messageId, toReplyTarget],
+  )
+
+  const handleCancelReply = useCallback(
+    () => setReplyState({ taskId: task.messageId, target: null }),
+    [task.messageId],
+  )
+
+  const handleJumpReply = useCallback(
+    (replyToId: string) => {
+      const selector = `[data-task-message-id="${CSS.escape(replyToId)}"]`
+      const target = viewportRef.current?.querySelector<HTMLElement>(selector)
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "center" })
+      else onJumpToMessage?.(task)
+    },
+    [onJumpToMessage, task, viewportRef],
+  )
+
+  const resolveDefaultReplyTo = useCallback((): TaskSelectedReply | null => {
+    if (!effectiveReplyChannelId) return null
+    for (let i = replies.length - 1; i >= 0; i -= 1) {
+      const c = replies[i]!
+      if (isConfirmedTaskMessage(c) && (!c.channelId || c.channelId === effectiveReplyChannelId)) {
+        return toReplyTarget(c, "", effectiveReplyChannelId)
+      }
+    }
+    if ((sourceMessage?.channelId ?? task.channelId) !== effectiveReplyChannelId) return null
+    return sourceMessage
+      ? { ...toReplyTarget(sourceMessage, "", effectiveReplyChannelId), id: task.messageId }
+      : { id: task.messageId, authorName: "", text: cleanTitle, channelId: effectiveReplyChannelId }
+  }, [
+    cleanTitle,
+    effectiveReplyChannelId,
+    replies,
+    sourceMessage,
+    task.channelId,
+    task.messageId,
+    toReplyTarget,
+  ])
+
+  const handleAcceptSend = useCallback(
+    (markdown: string, attachments?: SendAttachment[], mentionType?: MentionType): boolean => {
+      if (!onAcceptSend) return false
+      const resolvedReplyTo = activeReplyTarget ?? resolveDefaultReplyTo()
+      const targetChannelId = resolvedReplyTo?.channelId ?? effectiveReplyChannelId ?? undefined
+      const accepted = onAcceptSend({
+        content: markdown,
+        ...(attachments?.length ? { attachments } : {}),
+        ...(mentionType ? { mentionType } : {}),
+        replyTo: resolvedReplyTo,
+        ...(targetChannelId ? { targetChannelId } : {}),
+      })
+      if (accepted) {
+        setReplyState({ taskId: task.messageId, target: null })
+        scrollToBottom()
+      }
+      return accepted
+    },
+    [
+      activeReplyTarget,
+      effectiveReplyChannelId,
+      onAcceptSend,
+      resolveDefaultReplyTo,
+      scrollToBottom,
+      task.messageId,
+    ],
+  )
+
+  const composerReplyingTo = useMemo(
+    () =>
+      activeReplyTarget
+        ? {
+            authorId: activeReplyTarget.authorId,
+            authorName: activeReplyTarget.authorName,
+            text: activeReplyTarget.text,
+          }
+        : undefined,
+    [activeReplyTarget],
+  )
+
+  const composerTargetChannelId = activeReplyTarget?.channelId ?? effectiveReplyChannelId
+  const composerChannelType = resolveChannelType(
+    composerTargetChannelId && composerTargetChannelId !== task.channelId
+      ? "thread"
+      : task.channelType,
+  )
 
   return (
-    <div data-slot="task-detail-view" data-testid={`task-detail-${task.id}`} className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background", className)}>
-      <header data-slot="task-detail-header" className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <TaskStatusBadge status={task.status} />
-          {task.participants.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              {task.participants.map((p) => (
-                <span key={p.botId} className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-2 py-0.5 text-xs">
+    <div
+      data-slot="task-detail-view"
+      data-testid={`task-detail-${task.id}`}
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
+        className,
+      )}
+    >
+      <header
+        data-slot="task-detail-header"
+        className="flex shrink-0 flex-col gap-2 border-b border-border/50 px-4 py-4"
+      >
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <TaskStatusBadge status={task.status} />
+            <ChannelPill
+              state="ready"
+              showIcon={pill.showIcon}
+              icon={pill.icon ?? "channel"}
+              serverPrefix={pill.serverPrefix}
+              seqSuffix={task.messageSeq}
+              testId="task-detail-jump"
+              onClick={onJumpToMessage ? () => onJumpToMessage(task) : undefined}
+            >
+              {pill.label}
+            </ChannelPill>
+          </div>
+          <time
+            dateTime={task.updatedAt}
+            className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground"
+            suppressHydrationWarning
+          >
+            {formatRelativeTime(task.updatedAt)}
+          </time>
+        </div>
+
+        <h2 className="wrap-anywhere text-base font-semibold leading-snug tracking-tight text-foreground">
+          <InlineMarkdown text={cleanTitle} />
+        </h2>
+
+        {task.participants.length > 0 && (
+          <div data-slot="task-detail-participants" className="flex flex-wrap items-center gap-2">
+            {task.participants.map((p) => (
+              <span
+                key={p.botId}
+                className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5 text-xs text-foreground/85"
+              >
+                <Avatar label={p.botAvatar || avatarInitial(p.botName)} seed={p.botId} size={18} />
+                <span className="font-medium">{p.botName}</span>
+                {(task.participants.length > 1 || p.status !== task.status) && (
                   <TaskStatusGlyph status={p.status} size="sm" />
-                  <span className="font-medium text-foreground/85">{p.botName}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-        <h2 className="text-base font-semibold leading-snug tracking-tight text-foreground">{task.title}</h2>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-          {task.participants.length > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground/85">
-              <BotAvatarStack participants={task.participants} size={16} />
-              <span>{task.participants.map((p) => p.botName).join(", ")}</span>
-            </span>
-          )}
-          <span aria-hidden="true" className="text-muted-foreground/50">·</span>
-          <ChannelPill state="ready" showIcon={pill.showIcon} icon={pill.icon ?? "channel"} serverPrefix={pill.serverPrefix} seqSuffix={task.messageSeq} testId="task-detail-jump" onClick={onJumpToMessage ? () => onJumpToMessage(task) : undefined}>
-            {pill.label}
-          </ChannelPill>
-          <span aria-hidden="true" className="text-muted-foreground/50">·</span>
-          <time dateTime={task.updatedAt} className="tabular-nums" suppressHydrationWarning>{formatRelativeTime(task.updatedAt)}</time>
-        </div>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
       </header>
 
       <ScrollAreaRoot className="min-h-0 flex-1">
-        <ScrollAreaViewport aria-label="Task conversation and progress" className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain">
-          <ScrollAreaContent className="flex flex-col py-2">
-            {timeline.map((item) => {
-              if (item.kind === "message") {
+        <ScrollAreaViewport
+          ref={viewportRef}
+          onScroll={handleViewportScroll}
+          aria-label="Task conversation and progress"
+          className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
+        >
+          <MessageOverlayHostProvider>
+            <ScrollAreaContent className="flex flex-col py-2">
+              {hasMoreOlder && onLoadOlder && (
+                <div data-slot="task-load-older" className="flex justify-center px-4 py-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isLoadingOlder}
+                    data-testid="task-load-older"
+                    onClick={() => {
+                      captureAnchor()
+                      onLoadOlder()
+                    }}
+                    className="h-8 gap-2 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    {isLoadingOlder && (
+                      <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    )}
+                    <span>{isLoadingOlder ? "Loading older…" : "Load older"}</span>
+                  </Button>
+                </div>
+              )}
+              {timeline.map((item) => {
+                if (item.kind === "message") {
+                  const itemCanReply = Boolean(
+                    canReply && onAcceptSend && isRepliableChannel(item.message.channelId),
+                  )
+                  return (
+                    <TaskDetailMessageItem
+                      key={item.id}
+                      message={item.message}
+                      isSource={item.isSource}
+                      viewerUserId={viewerUserId ?? undefined}
+                      canReply={itemCanReply}
+                      onSelectReply={itemCanReply ? handleSelectReply : undefined}
+                      onCopy={handleCopyMessage}
+                      onRetry={onRetryMessage}
+                      onDismiss={onDismissMessage}
+                      onJumpReply={handleJumpReply}
+                      onPreviewImage={onPreviewImage}
+                      onPreviewAttachment={onPreviewAttachment}
+                      onOpenPage={onOpenPage}
+                      onImageLoad={handleImageLoad}
+                    />
+                  )
+                }
+                const glyph = EVENT_GLYPH[item.event.kind]
+                const cleanEventNote = item.event.note?.trim()
+                  ? formatTaskPreviewText(item.event.note)
+                  : null
                 return (
-                  <div key={item.id} data-slot={item.isSource ? "task-source-message" : "task-reply-message"} className="min-w-0 px-4 py-1">
-                    <Message m={{ ...item.message, grouped: false }} readOnly avatarSize={32} />
+                  <div
+                    key={item.id}
+                    data-slot="task-progress-event"
+                    data-testid={`task-event-${item.event.id}`}
+                    className="flex min-w-0 flex-col px-4 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                      <span className="inline-flex size-8 shrink-0 items-center justify-center">
+                        {glyph ? (
+                          <TaskStatusGlyph status={glyph} size="sm" />
+                        ) : (
+                          <Avatar
+                            label={item.event.botAvatar || avatarInitial(item.event.botName)}
+                            seed={item.event.botId}
+                            size={18}
+                          />
+                        )}
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-snug">
+                        <span className="font-medium text-foreground/85">{item.event.botName}</span>
+                        <span>{item.actionLabel}</span>
+                        <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+                        <time
+                          dateTime={item.event.createdAt}
+                          className="font-mono text-xs tabular-nums text-muted-foreground/80"
+                          suppressHydrationWarning
+                        >
+                          {formatRelativeTime(item.event.createdAt)}
+                        </time>
+                      </div>
+                    </div>
+                    {cleanEventNote && (
+                      <div className="ml-10 mt-1 wrap-anywhere rounded-lg bg-muted/45 px-3 py-2 text-xs leading-relaxed text-foreground/85">
+                        <InlineMarkdown text={cleanEventNote} />
+                      </div>
+                    )}
                   </div>
                 )
-              }
-              const glyph = EVENT_GLYPH[item.event.kind]
-              return (
-                <div key={item.id} data-slot="task-progress-event" data-testid={`task-event-${item.event.id}`} className="flex min-w-0 flex-col gap-1 px-4 py-1.5">
-                  <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                    <span className="inline-flex size-8 shrink-0 items-center justify-center">
-                      {glyph ? <TaskStatusGlyph status={glyph} size="sm" /> : <Avatar label={item.event.botAvatar || avatarInitial(item.event.botName)} seed={item.event.botId} size={18} />}
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-snug">
-                      <span className="font-medium text-foreground/85">{item.event.botName}</span>
-                      <span>{item.actionLabel}</span>
-                      <span aria-hidden="true" className="text-muted-foreground/45">·</span>
-                      <time dateTime={item.event.createdAt} className="tabular-nums text-muted-foreground/75" suppressHydrationWarning>{formatRelativeTime(item.event.createdAt)}</time>
-                    </div>
-                  </div>
-                  {item.event.note?.trim() && (
-                    <div className="ml-10 border-l-2 border-border/70 pl-3 text-xs leading-relaxed text-muted-foreground">{item.event.note}</div>
-                  )}
-                </div>
-              )
-            })}
-          </ScrollAreaContent>
+              })}
+            </ScrollAreaContent>
+          </MessageOverlayHostProvider>
         </ScrollAreaViewport>
         <ScrollBar />
       </ScrollAreaRoot>
 
-      {canReply && onSendReply && (
-        <div data-slot="task-detail-composer" className="shrink-0">
-          <Composer
-            channel={pill.label} context="channel" members={[]} hideAttach sendContract="deferred" autoFocus={false}
-            placeholder={`Reply to ${primaryBot?.botName ?? "bot"}…`}
-            onDeferredSubmit={async (content) => { const t = content.trim(); if (!t) return; await onSendReply(task, t) }}
-          />
-        </div>
+      {canReply && onAcceptSend && (
+        <ConversationActivityContext.Provider value={true}>
+          <div
+            data-slot="task-detail-composer"
+            data-message-controls=""
+            data-swipe-ignore=""
+            className="shrink-0"
+          >
+            <Composer
+              ref={composerRef}
+              mode="chat"
+              sendContract="accepted"
+              enableMemes
+              channel={pill.label}
+              channelType={composerChannelType}
+              context={task.channelType === "dm" ? "dm" : "channel"}
+              members={members}
+              mentionCandidates={mentionCandidates}
+              draftKey={`task/${task.messageId}`}
+              replyingTo={composerReplyingTo}
+              onCancelReply={composerReplyingTo ? handleCancelReply : undefined}
+              onAcceptSend={handleAcceptSend}
+              autoFocus={false}
+              preserveFocusOnSend={false}
+              placeholder={`Reply to ${task.participants[0]?.botName ?? "bot"}…`}
+              outerClassName="relative px-3 pb-3 pt-2"
+            />
+          </div>
+        </ConversationActivityContext.Provider>
       )}
     </div>
   )

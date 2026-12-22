@@ -92,7 +92,7 @@ function ActiveSessionsLiveList({
         data-slot="combo-card-scroll"
         aria-label="Active sessions"
         className={cn(
-          "h-full w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain scroll-fade-y scroll-fade-4",
+          "h-full w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4",
           !stacked && "max-h-[min(32rem,calc(100dvh-7.5rem))]",
         )}
       >
@@ -306,16 +306,16 @@ function ActiveSessionsPopoverBodyView({
       initialCard={initialCard ?? "live"}
       renderLive={(liveRole) => (
         <>
-          <header data-slot="combo-card-header" className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border/45 px-3 sm:h-10 sm:min-h-10">
+          <header data-slot="combo-card-header" className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 sm:h-11">
             <div className="flex min-w-0 items-baseline gap-2">
-              <h3 data-slot="active-sessions-section-heading" className="shrink-0 text-sm font-semibold text-foreground">Live</h3>
-              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/75">{formatActiveSessionsCount(snapshot.total)}</span>
+              <h3 data-slot="active-sessions-section-heading" className="shrink-0 text-sm font-semibold tracking-tight text-foreground">Live</h3>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{formatActiveSessionsCount(snapshot.total)}</span>
             </div>
             {showClose && onClose && (
               <IconButton
                 type="button" variant="ghost" size="icon-sm"
                 data-slot="active-sessions-close" data-testid={tid.serverRailActiveSessionsClose} aria-label="Close active sessions" tooltip="Close"
-                className={cn("isolate size-11 shrink-0 rounded-md text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none sm:size-6", liveRole === "back" && "pointer-events-none opacity-0")}
+                className={cn("relative isolate size-7 shrink-0 rounded-lg text-muted-foreground transition-opacity duration-180 hover:bg-sidebar-accent hover:text-foreground motion-reduce:transition-none max-sm:after:-inset-2", liveRole === "back" && "pointer-events-none opacity-0")}
                 onClick={onClose}
               >
                 <X className="size-3.5" />
