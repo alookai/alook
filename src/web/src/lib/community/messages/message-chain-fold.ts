@@ -63,28 +63,38 @@ const MAX_PARTICIPANTS = 3
 
 /**
  * Iterative path-compressed O(N) root resolver across ALL messages (no 400-message cap),
- * mapping each message participating in a `replyTo` chain to its canonical root ID.
+ * mapping each bot message participating in a `replyTo` chain to its nearest non-bot
+ * ancestor (human, unknown, or hidden-as-human bot) or bot-initiated opener so multi-human
+ * branches under the same top-level message stay strictly isolated.
  */
-function resolveRootByMessageId(messages: readonly Msg[]): Map<string, string> {
+function resolveRootByMessageId(
+  messages: readonly Msg[],
+  botAuthorIds: ReadonlySet<string>,
+): Map<string, string> {
   const parentById = new Map<string, string>()
+  const isBotById = new Map<string, boolean>()
   for (const m of messages) {
+    isBotById.set(m.id, Boolean(m.authorId && botAuthorIds.has(m.authorId)))
     if (m.replyTo?.id && m.replyTo.id !== m.id) parentById.set(m.id, m.replyTo.id)
   }
   const rootById = new Map<string, string>()
   for (const startId of parentById.keys()) {
+    if (!isBotById.get(startId)) continue
     const path: string[] = []
     const visited = new Set<string>()
     let cur: string | undefined = startId
     while (cur && !rootById.has(cur) && !visited.has(cur)) {
       visited.add(cur)
       path.push(cur)
+      if (!isBotById.get(cur)) break
       const parent = parentById.get(cur)
       if (!parent) break
       cur = parent
     }
     const root = (cur && rootById.get(cur)) ?? cur ?? startId
-    for (const id of path) rootById.set(id, root)
-    if (!rootById.has(root)) rootById.set(root, root)
+    for (const id of path) {
+      if (isBotById.get(id)) rootById.set(id, root)
+    }
   }
   return rootById
 }
@@ -227,16 +237,6 @@ function emitFoldSegment<TItem extends ChainOutputItem>(
   } as TItem)
 }
 
-function ungroupIfOrphaned(
-  item: MessageFlatItem,
-  index: number,
-  omittedIndices: ReadonlySet<number>,
-  ctx: FoldBuildContext,
-): MessageFlatItem {
-  if (!item.m.grouped || index <= 0 || !omittedIndices.has(index - 1)) return item
-  return { ...item, m: ctx.toRenderMsg(item.m, false), paddingTop: ctx.rowVerticalPaddingPx }
-}
-
 function resolveSingleExpandedGroupId(
   folds: Iterable<PlannedFold>,
   expandedGroups: ReadonlySet<string> | undefined,
@@ -263,7 +263,7 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   const botAuthorIds = options?.enabled ? options.botAuthorIds : undefined
   if (!botAuthorIds || botAuthorIds.size === 0) return items
 
-  const rootById = resolveRootByMessageId(messages)
+  const rootById = resolveRootByMessageId(messages, botAuthorIds)
   const messageById = new Map<string, Msg>()
   const humanRepliedTargetIds = new Set<string>()
   for (const m of messages) {
@@ -306,22 +306,30 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   }
 
   let dividerEpoch = 0
-  let afterNewDivider = false
   for (let idx = 0; idx < items.length; idx += 1) {
     const raw = items[idx]!
     if (raw.kind === "divider") {
       dividerEpoch += 1
-      if ((raw as { newDivider?: boolean }).newDivider) afterNewDivider = true
       continue
     }
     if (raw.kind !== "message") continue
     const item = raw as unknown as MessageFlatItem
-    if (item.m.id === newDividerBefore) afterNewDivider = true
+    if (item.m.id === newDividerBefore) dividerEpoch += 1
+
+    if (!isBotMessageItem(raw, botAuthorIds)) {
+      const targetId = item.m.replyTo?.id
+      if (targetId) {
+        const breakRootId = rootById.get(targetId) ?? targetId
+        const active = activeRunByRoot.get(breakRootId)
+        if (active) flushTrailingRun(active.entries, messageById.get(breakRootId))
+      }
+      continue
+    }
 
     const rootId = rootById.get(item.m.id)
     if (!rootId || item.m.id === rootId) continue
 
-    const partition = `${dividerEpoch}:${afterNewDivider ? 1 : 0}:${dateKey(item.m.createdAt)}`
+    const partition = `${dividerEpoch}:${dateKey(item.m.createdAt)}`
     const rootMessage = messageById.get(rootId)
     let state = activeRunByRoot.get(rootId)
     if (!state) {
@@ -330,11 +338,6 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
     } else if (state.partition !== partition) {
       flushTrailingRun(state.entries, rootMessage)
       state.partition = partition
-    }
-
-    if (!isBotMessageItem(item, botAuthorIds)) {
-      flushTrailingRun(state.entries, rootMessage)
-      continue
     }
 
     if (humanRepliedTargetIds.has(item.m.id) || !isFoldableStep(item.m, unfoldableIds, newDividerBefore, true)) {
@@ -351,28 +354,23 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   // Pass 2 (Case B): Contiguous un-replied Bot streaks (no `replyTo` link across unrelated topics).
   let i = 0
   while (i < items.length) {
-    if (omittedIndices.has(i) || foldByAnchorIdx.has(i)) {
-      i += 1
-      continue
-    }
     const raw = items[i]!
     if (!isBotMessageItem(raw, botAuthorIds) || raw.m.replyTo || rootById.has(raw.m.id)) {
       i += 1
       continue
     }
-    const streak: RunEntry[] = [{ item: ungroupIfOrphaned(raw, i, omittedIndices, ctx), index: i }]
+    const streak: RunEntry[] = [{ item: raw, index: i }]
     i += 1
     while (i < items.length) {
       if (omittedIndices.has(i)) {
         i += 1
         continue
       }
-      if (foldByAnchorIdx.has(i)) break
       const next = items[i]!
       if (!isBotMessageItem(next, botAuthorIds) || next.m.replyTo || rootById.has(next.m.id)) break
       const prev = streak[streak.length - 1]!.item
       if (!withinWindow(prev, next, ctx.groupWindowMs) || dateKey(prev.m.createdAt) !== dateKey(next.m.createdAt)) break
-      streak.push({ item: ungroupIfOrphaned(next, i, omittedIndices, ctx), index: i })
+      streak.push({ item: next, index: i })
       i += 1
     }
     let cursor = 0
@@ -402,10 +400,7 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
       emitFoldSegment(output as unknown as ChainOutputItem[], plan, plan.groupId === activeExpandedGroupId, ctx)
       continue
     }
-    const raw = items[idx]!
-    output.push(raw.kind === "message"
-      ? ungroupIfOrphaned(raw as unknown as MessageFlatItem, idx, omittedIndices, ctx) as unknown as TItem
-      : raw)
+    output.push(items[idx]!)
   }
 
   return output

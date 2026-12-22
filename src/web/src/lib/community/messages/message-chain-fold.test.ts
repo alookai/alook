@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { findMessageIndex } from "@/hooks/community/use-conversation-scroll-geometry"
 import { estimateFlatItemSize } from "@/components/community/messages/list/message-list-height-cache"
-import { foldMergeableMessageChains } from "./message-chain-fold"
 import { resolveItemCacheKey, resolveItemHeightFingerprint } from "./message-list-height-key"
 import { computeBelowCount, flattenMessageItems, type FlatItem } from "./message-list-items"
-import type { Msg, RenderMsg } from "../models/message"
+import type { Msg } from "../models/message"
 
 const BOTS = new Set(["bot-alli", "bot-claudette", "bot-maya", "bot-cecilia"])
 
@@ -171,7 +170,77 @@ describe("message chain folding", () => {
     })
   })
 
-  it("never pulls interleaved steps across day dividers or newDividerBefore, keeps zero orphan dividers, respects same-chain human breaks and Hide My Bots, and resets orphaned grouped messages", () => {
+  it("isolates multi-human and hidden-bot branches under the same root, respects divider/human boundaries, and enforces Hide My Bots", () => {
+    // Multi-human branches under the same root (h1 -> root, h2 -> root) with interleaved bot replies
+    // MUST fold into two independent segments anchored above b3 (replyTo h1) and c3 (replyTo h2).
+    const multiHumanBranches: Msg[] = [
+      msg({ id: "mh-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Release checklist", createdAt: atSec(0) }),
+      msg({ id: "mh-h1", seq: 2, authorId: "human-tracy", authorName: "Tracy", replyTo: { id: "mh-root", authorId: "human-gus", authorName: "Gus", text: "Release checklist" }, content: "Check desktop export", createdAt: atSec(5) }),
+      msg({ id: "mh-h2", seq: 3, authorId: "human-alice", authorName: "Alice", replyTo: { id: "mh-root", authorId: "human-gus", authorName: "Gus", text: "Release checklist" }, content: "Check mobile inbox", createdAt: atSec(8) }),
+      msg({ id: "mh-b1", seq: 4, authorId: "bot-alli", replyTo: { id: "mh-h1", authorId: "human-tracy", authorName: "Tracy", text: "Check desktop export" }, createdAt: atSec(12) }),
+      msg({ id: "mh-c1", seq: 5, authorId: "bot-maya", replyTo: { id: "mh-h2", authorId: "human-alice", authorName: "Alice", text: "Check mobile inbox" }, createdAt: atSec(15) }),
+      msg({ id: "mh-b2", seq: 6, authorId: "bot-claudette", replyTo: { id: "mh-b1", authorId: "bot-alli", authorName: "Alli", text: "mh-b1" }, createdAt: atSec(18) }),
+      msg({ id: "mh-c2", seq: 7, authorId: "bot-cecilia", replyTo: { id: "mh-c1", authorId: "bot-maya", authorName: "Maya", text: "mh-c1" }, createdAt: atSec(21) }),
+      msg({ id: "mh-b3", seq: 8, authorId: "bot-alli", replyTo: { id: "mh-b2", authorId: "bot-claudette", authorName: "Claudette", text: "mh-b2" }, content: "Desktop export verified", createdAt: atSec(24) }),
+      msg({ id: "mh-c3", seq: 9, authorId: "bot-maya", replyTo: { id: "mh-c2", authorId: "bot-cecilia", authorName: "Cecilia", text: "mh-c2" }, content: "Mobile inbox verified", createdAt: atSec(27) }),
+    ]
+    const mhFolded = flattenMessageItems(multiHumanBranches, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(mhFolded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual([
+      "mh-root", "mh-h1", "mh-h2", "mh-b3", "mh-c3",
+    ])
+    expect(mhFolded.filter((i) => i.kind === "message_chain_fold").map((f) => ({
+      groupId: f.groupId,
+      hidden: f.hiddenMessageIds,
+      replyToId: f.replyTo?.id,
+    }))).toEqual([
+      { groupId: "mh-b1", hidden: ["mh-b1", "mh-b2"], replyToId: "mh-h1" },
+      { groupId: "mh-c1", hidden: ["mh-c1", "mh-c2"], replyToId: "mh-h2" },
+    ])
+
+    // Hidden-as-human bot acting as an intermediate branch opener (not in botAuthorIds) stops upward
+    // traversal identically to a human — zero Hide My Bots leak and independent branch isolation.
+    const hiddenBranchOpener = multiHumanBranches.map((m) =>
+      m.id === "mh-h2" ? { ...m, authorId: "bot-hidden", authorName: "HiddenBot" } : m,
+    )
+    const hbFolded = flattenMessageItems(hiddenBranchOpener, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS, // bot-hidden intentionally excluded under Hide My Bots
+    })
+    expect(hbFolded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual([
+      "mh-root", "mh-h1", "mh-h2", "mh-b3", "mh-c3",
+    ])
+    expect(hbFolded.filter((i) => i.kind === "message_chain_fold").map((f) => ({
+      groupId: f.groupId,
+      hidden: f.hiddenMessageIds,
+      replyToId: f.replyTo?.id,
+    }))).toEqual([
+      { groupId: "mh-b1", hidden: ["mh-b1", "mh-b2"], replyToId: "mh-h1" },
+      { groupId: "mh-c1", hidden: ["mh-c1", "mh-c2"], replyToId: "mh-h2" },
+    ])
+
+    // Direct human reply to root breaks an active bot run on root without pulling earlier steps past the human.
+    const humanBreaksRootRun: Msg[] = [
+      msg({ id: "hb-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Root", createdAt: atSec(0) }),
+      msg({ id: "hb-b1", seq: 2, authorId: "bot-alli", replyTo: { id: "hb-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, createdAt: atSec(10) }),
+      msg({ id: "hb-b2", seq: 3, authorId: "bot-claudette", replyTo: { id: "hb-b1", authorId: "bot-alli", authorName: "Alli", text: "hb-b1" }, createdAt: atSec(20) }),
+      msg({ id: "hb-b3", seq: 4, authorId: "bot-alli", replyTo: { id: "hb-b2", authorId: "bot-claudette", authorName: "Claudette", text: "hb-b2" }, createdAt: atSec(30) }),
+      msg({ id: "hb-h1", seq: 5, authorId: "human-gus", authorName: "Gus", replyTo: { id: "hb-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, content: "Wait, hold on", createdAt: atSec(40) }),
+      msg({ id: "hb-b4", seq: 6, authorId: "bot-alli", replyTo: { id: "hb-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, content: "Post-human follow-up", createdAt: atSec(50) }),
+    ]
+    const hbRunFolded = flattenMessageItems(humanBreaksRootRun, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    expect(hbRunFolded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual([
+      "hb-root", "hb-b3", "hb-h1", "hb-b4",
+    ])
+    expect(hbRunFolded.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.hiddenMessageIds])).toEqual([
+      ["hb-b1", ["hb-b1", "hb-b2"]],
+    ])
+
     // Cross-day boundary (24h+ apart so it crosses a local calendar day in every timezone):
     // Day 1 has 2 steps and Day 2 has 2 steps -> neither pulls across the date divider.
     const crossDay: Msg[] = [
@@ -242,39 +311,24 @@ describe("message chain folding", () => {
     expect(hiddenBotItems.some((i) => i.kind === "message_chain_fold")).toBe(false)
     expect(hiddenBotItems.filter((i) => i.kind === "message").map((i) => i.m.id)).toContain("ih-b2")
 
-    // Orphaned grouped: true immediately after a pulled bot step resets to grouped: false with full top padding.
-    const orphanMsgs: Msg[] = [
-      msg({ id: "og-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Root", createdAt: atSec(0) }),
-      msg({ id: "og-b1", seq: 2, authorId: "bot-alli", replyTo: { id: "og-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, createdAt: atSec(10) }),
-      msg({ id: "og-next", seq: 3, authorId: "bot-alli", content: "Standalone follow-up", createdAt: atSec(15) }),
-      msg({ id: "og-b2", seq: 4, authorId: "bot-claudette", replyTo: { id: "og-b1", authorId: "bot-alli", authorName: "Alli", text: "og-b1" }, createdAt: atSec(20) }),
-      msg({ id: "og-b3", seq: 5, authorId: "bot-alli", replyTo: { id: "og-b2", authorId: "bot-claudette", authorName: "Claudette", text: "og-b2" }, createdAt: atSec(30) }),
+    // Case A pulled step interleaved inside a Case B standalone bot streak folds both cleanly.
+    const mixedCaseACaseB: Msg[] = [
+      msg({ id: "mx-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Root", createdAt: atSec(0) }),
+      msg({ id: "mx-s1", seq: 2, authorId: "bot-maya", content: "Standalone 1", createdAt: atSec(5) }),
+      msg({ id: "mx-a1", seq: 3, authorId: "bot-alli", replyTo: { id: "mx-root", authorId: "human-gus", authorName: "Gus", text: "Root" }, createdAt: atSec(10) }),
+      msg({ id: "mx-s2", seq: 4, authorId: "bot-maya", content: "Standalone 2", createdAt: atSec(15) }),
+      msg({ id: "mx-s3", seq: 5, authorId: "bot-maya", content: "Standalone 3", createdAt: atSec(20) }),
+      msg({ id: "mx-a2", seq: 6, authorId: "bot-claudette", replyTo: { id: "mx-a1", authorId: "bot-alli", authorName: "Alli", text: "mx-a1" }, createdAt: atSec(25) }),
+      msg({ id: "mx-a3", seq: 7, authorId: "bot-alli", replyTo: { id: "mx-a2", authorId: "bot-claudette", authorName: "Claudette", text: "mx-a2" }, content: "Reply done", createdAt: atSec(30) }),
     ]
-    const prebuiltItems: FlatItem[] = orphanMsgs.map((m) => ({
-      kind: "message" as const,
-      key: `msg:id:${m.id}`,
-      m: { ...m, grouped: m.id === "og-next" } as RenderMsg,
-      paddingTop: m.id === "og-next" ? 4 : 8,
-      paddingBottom: 8,
-    }))
-    const repaired = foldMergeableMessageChains(
-      orphanMsgs,
-      prebuiltItems,
-      { enabled: true, botAuthorIds: BOTS },
-      undefined,
-      undefined,
-      {
-        groupWindowMs: 7 * 60 * 1000,
-        rowVerticalPaddingPx: 8,
-        groupedRowPaddingPx: 4,
-        toRenderMsg: (m, grouped, hideReply) => ({ ...m, grouped, ...(hideReply ? { replyTo: undefined } : {}) }),
-      },
-    )
-    const survivingNext = repaired.find((i) => i.kind === "message" && i.m.id === "og-next")
-    expect(survivingNext?.kind === "message" && { grouped: survivingNext.m.grouped, paddingTop: survivingNext.paddingTop }).toEqual({
-      grouped: false,
-      paddingTop: 8,
+    const mixedFolded = flattenMessageItems(mixedCaseACaseB, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
     })
+    expect(mixedFolded.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.hiddenMessageIds])).toEqual([
+      ["mx-s1", ["mx-s1", "mx-s2"]],
+      ["mx-a1", ["mx-a1", "mx-a2"]],
+    ])
   })
 
   it("expands Topic A independently while leaving Topic B collapsed, preserving monotonic timeline order", () => {
