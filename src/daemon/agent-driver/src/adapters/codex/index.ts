@@ -381,6 +381,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
 
     const codexHomeRoot = resolveCodexHomeRootFromEnv(spawnEnv, { cwd: ctx.workingDirectory });
     this.codexHomeRoot = codexHomeRoot;
+    this.eventNormalizer.setQuotaScopeKey(codexHomeRoot);
     const spec = resolveSpawnSpec("codex", ["app-server", "--listen", "stdio://"], override);
     const proc = spawnAgentProcess(spec.command, spec.args, {
       cwd: ctx.workingDirectory,

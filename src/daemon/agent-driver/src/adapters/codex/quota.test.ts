@@ -1,0 +1,304 @@
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CodexEventNormalizer } from "./normalizer.js";
+import { readCodexQuota } from "./quota.js";
+
+const tmpDirs: string[] = [];
+function makeTmp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "codex-quota-test-"));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function createFakeCodexProcess(
+  onWrite: (msg: Record<string, unknown>, emitStdout: (payload: unknown) => void, emitExit: (code: number) => void) => void,
+) {
+  const proc = new EventEmitter() as EventEmitter & {
+    stdin: { write: ReturnType<typeof vi.fn>; destroyed: boolean };
+    stdout: EventEmitter;
+    stderr: EventEmitter;
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null;
+    kill: ReturnType<typeof vi.fn>;
+  };
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  proc.exitCode = null;
+  proc.signalCode = null;
+  proc.kill = vi.fn(() => {
+    proc.exitCode = 0;
+    proc.emit("exit", 0, null);
+    return true;
+  });
+  const emitStdout = (payload: unknown) => {
+    proc.stdout.emit("data", Buffer.from(JSON.stringify(payload) + "\n"));
+  };
+  const emitExit = (code: number) => {
+    proc.exitCode = code;
+    proc.emit("exit", code, null);
+  };
+  proc.stdin = {
+    destroyed: false,
+    write: vi.fn((chunk: string) => {
+      for (const line of chunk.split("\n").map((l) => l.trim()).filter(Boolean)) {
+        const msg = JSON.parse(line) as Record<string, unknown>;
+        queueMicrotask(() => onWrite(msg, emitStdout, emitExit));
+      }
+      return true;
+    }),
+  };
+  return proc;
+}
+
+describe("readCodexQuota", () => {
+  it("probes isolated CODEX_HOME and maps buckets matching mapCodexQuotaSnapshots", async () => {
+    const codexHome = makeTmp();
+    writeFileSync(join(codexHome, "auth.json"), JSON.stringify({
+      tokens: { access_token: "oauth-secret-1", account_id: "acct-1" },
+    }));
+
+    const cleanup = vi.fn(async () => {});
+    const spawn = vi.fn((_cmd: string, _args: string[], opts: { env?: NodeJS.ProcessEnv }) => {
+      expect(opts.env?.CODEX_HOME).toBe(codexHome);
+      return createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") {
+          emitStdout({ id: msg.id, result: { ok: true } });
+        } else if (msg.method === "account/read") {
+          emitStdout({ id: msg.id, result: { account: { type: "chatgpt", email: "a@example.test", planType: "pro" } } });
+        } else if (msg.method === "account/rateLimits/read") {
+          emitStdout({
+            id: msg.id,
+            result: {
+              rateLimitsByLimitId: {
+                codex: {
+                  planType: "pro",
+                  primary: { usedPercent: 35, windowDurationMins: 300, resetsAt: 1_800_000_000 },
+                  secondary: { usedPercent: 60, windowDurationMins: 10_080, resetsAt: 1_800_604_800 },
+                },
+                "codex-spark": {
+                  limitName: "Spark",
+                  primary: { usedPercent: 10, windowDurationMins: 300 },
+                },
+              },
+            },
+          });
+        }
+      });
+    });
+
+    const result = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: codexHome },
+      accountKey: "codex:acc_1",
+      spawn: spawn as never,
+      cleanup,
+    });
+
+    expect(result).toMatchObject({
+      status: "available",
+      planName: "Pro",
+      freshForSeconds: 300,
+      limits: [
+        { bucket: { limitId: "codex", product: { id: "codex" }, window: { kind: "rolling", durationSeconds: 18_000 } }, usedPercent: 35 },
+        { bucket: { limitId: "codex", product: { id: "codex" }, window: { kind: "calendar", period: "week" } }, usedPercent: 60 },
+        { bucket: { limitId: "codex-spark", product: { id: "codex-spark" }, model: { id: "gpt-5.3-codex-spark" } }, usedPercent: 10 },
+      ],
+    });
+    expect(result?.sourceEpoch).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(JSON.stringify(result)).not.toContain("oauth-secret-1");
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns unauthorized without spawning when explicit CODEX_HOME has no auth.json", async () => {
+    const emptyHome = makeTmp();
+    const spawn = vi.fn();
+    const result = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: emptyHome },
+      accountKey: "codex:missing",
+      spawn: spawn as never,
+    });
+    expect(result).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("returns null when OPENAI_API_KEY is configured", async () => {
+    const spawn = vi.fn();
+    const result = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { OPENAI_API_KEY: "sk-api-key" },
+      spawn: spawn as never,
+    });
+    expect(result).toBeNull();
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("isolates sourceEpoch across distinct CODEX_HOME accounts", async () => {
+    const homeA = makeTmp();
+    const homeB = makeTmp();
+    writeFileSync(join(homeA, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-a" } }));
+    writeFileSync(join(homeB, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-b" } }));
+
+    const makeSpawn = (email: string) => vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+      if (msg.method === "initialize") emitStdout({ id: msg.id, result: {} });
+      else if (msg.method === "account/read") emitStdout({ id: msg.id, result: { account: { type: "chatgpt", email, planType: "plus" } } });
+      else if (msg.method === "account/rateLimits/read") emitStdout({ id: msg.id, result: { rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300 } } } });
+    }));
+
+    const a1 = await readCodexQuota({ command: "/usr/local/bin/codex", env: { CODEX_HOME: homeA }, accountKey: "codex:a", spawn: makeSpawn("a@example.test") as never, cleanup: async () => {} });
+    const b1 = await readCodexQuota({ command: "/usr/local/bin/codex", env: { CODEX_HOME: homeB }, accountKey: "codex:b", spawn: makeSpawn("b@example.test") as never, cleanup: async () => {} });
+    const a2 = await readCodexQuota({ command: "/usr/local/bin/codex", env: { CODEX_HOME: homeA }, accountKey: "codex:a", spawn: makeSpawn("a@example.test") as never, cleanup: async () => {} });
+
+    expect(a1?.sourceEpoch).not.toBe(b1?.sourceEpoch);
+    expect(a2?.sourceEpoch).toBe(a1?.sourceEpoch);
+  });
+
+  it("cleans up on timeout without leaving background processes", async () => {
+    const codexHome = makeTmp();
+    writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-hang" } }));
+    const cleanup = vi.fn(async () => {});
+    const spawn = vi.fn(() => createFakeCodexProcess(() => {
+      // intentionally never replies
+    }));
+
+    const result = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: codexHome },
+      timeoutMs: 50,
+      spawn: spawn as never,
+      cleanup,
+    });
+    expect(result).toMatchObject({ status: "error", code: "unavailable", retryable: true });
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares the exact sourceEpoch between CodexEventNormalizer and readCodexQuota for the same codexHome and account", async () => {
+    const codexHome = makeTmp();
+    writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-sync" } }));
+    const acct = { type: "chatgpt", email: "sync@example.test", planType: "pro" };
+
+    const normalizer = new CodexEventNormalizer(codexHome);
+    normalizer.registerAccountReadRequest(1);
+    normalizer.normalizeLine(JSON.stringify({ id: 1, result: { account: acct } }));
+    normalizer.registerQuotaReadRequest(2);
+    const live = normalizer.normalizeLine(JSON.stringify({
+      id: 2,
+      result: { rateLimits: { primary: { usedPercent: 30, windowDurationMins: 300 } } },
+    }))[0];
+
+    const probed = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: codexHome },
+      spawn: vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") emitStdout({ id: msg.id, result: {} });
+        else if (msg.method === "account/read") emitStdout({ id: msg.id, result: { account: acct } });
+        else if (msg.method === "account/rateLimits/read") emitStdout({ id: msg.id, result: { rateLimits: { primary: { usedPercent: 30, windowDurationMins: 300 } } } });
+      })) as never,
+      cleanup: async () => {},
+    });
+
+    if (live?.kind !== "telemetry" || live.name !== "rate_limits") throw new Error("missing live");
+    expect(probed?.sourceEpoch).toBe(live.quota.sourceEpoch);
+  });
+
+  it("handles auth.json API key, RPC unauthorized/provider errors, and premature exit cleanly", async () => {
+    const apiKeyHome = makeTmp();
+    writeFileSync(join(apiKeyHome, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk-file-key" }));
+    await expect(readCodexQuota({ command: "/usr/local/bin/codex", env: { CODEX_HOME: apiKeyHome }, spawn: vi.fn() as never })).resolves.toBeNull();
+
+    const oauthHome = makeTmp();
+    writeFileSync(join(oauthHome, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-err" } }));
+
+    // Unauthorized RPC error on account/read
+    const unauth = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") emitStdout({ id: msg.id, result: {} });
+        else if (msg.method === "account/read") emitStdout({ id: msg.id, error: { code: 401, message: "unauthorized" } });
+      })) as never,
+      cleanup: async () => {},
+    });
+    expect(unauth).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+
+    // Provider error on account/rateLimits/read
+    const provErr = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") emitStdout({ id: msg.id, result: {} });
+        else if (msg.method === "account/read") emitStdout({ id: msg.id, result: { account: { type: "chatgpt", email: "e@ex" } } });
+        else if (msg.method === "account/rateLimits/read") emitStdout({ id: msg.id, error: { code: 500, message: "upstream failed" } });
+      })) as never,
+      cleanup: async () => {},
+    });
+    expect(provErr).toMatchObject({ status: "error", code: "provider_error", retryable: true });
+
+    // Premature exit returns unavailable
+    const exited = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => createFakeCodexProcess((msg, _emitStdout, emitExit) => {
+        if (msg.method === "initialize") emitExit(1);
+      })) as never,
+      cleanup: async () => {},
+    });
+    expect(exited).toMatchObject({ status: "error", code: "unavailable", retryable: true });
+
+    // Initialize error, null account, out-of-order rateLimits before account/read, non-JSON stdout line, and spawn throw
+    const initErr = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") emitStdout({ id: msg.id, error: { code: -32000, message: "init failed" } });
+      })) as never,
+      cleanup: async () => {},
+    });
+    expect(initErr).toMatchObject({ status: "error", code: "unavailable", retryable: true });
+
+    const nullAcct = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => createFakeCodexProcess((msg, emitStdout) => {
+        if (msg.method === "initialize") emitStdout({ id: msg.id, result: {} });
+        else if (msg.method === "account/read") emitStdout({ id: msg.id, result: { account: null } });
+      })) as never,
+      cleanup: async () => {},
+    });
+    expect(nullAcct).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+
+    const reordered = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => {
+        const proc = createFakeCodexProcess((msg, emitStdout) => {
+          if (msg.method === "initialize") {
+            proc.stdout.emit("data", Buffer.from("not-json-line\n"));
+            emitStdout({ id: msg.id, result: {} });
+          } else if (msg.method === "account/rateLimits/read") {
+            emitStdout({ id: msg.id, result: { rateLimits: { primary: { usedPercent: 45, windowDurationMins: 300 } } } });
+          } else if (msg.method === "account/read") {
+            setTimeout(() => emitStdout({ id: msg.id, result: { account: { type: "chatgpt", email: "late@ex" } } }), 5);
+          }
+        });
+        return proc;
+      }) as never,
+      cleanup: async () => {},
+    });
+    expect(reordered).toMatchObject({ status: "available" });
+
+    const spawnThrow = await readCodexQuota({
+      command: "/usr/local/bin/codex",
+      env: { CODEX_HOME: oauthHome },
+      spawn: vi.fn(() => { throw new Error("spawn fail"); }) as never,
+    });
+    expect(spawnThrow).toBeNull();
+  });
+});

@@ -5,6 +5,7 @@ export type QuotaReadOptions = {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   home?: string;
+  accountKey?: string;
   readCredentialsFile?: (path: string) => Promise<string>;
   readKeychain?: (service?: string, account?: string) => Promise<string>;
   fetchUsage?: typeof fetch;

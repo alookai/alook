@@ -24,6 +24,7 @@ import type {
   MachineTunnelReqFrame,
   MachineTunnelResFrame,
   MachineUpdateStatusFrame,
+  MachineAccountsResultFrame,
 } from "./contract.js";
 import { HostCommandSchema, MachineTunnelResFrameSchema } from "./contract.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -127,6 +128,7 @@ export type AgentCommandAckError = { code: string; message: string };
 type OutboundFrame =
   | EmailConnectResultFrame
   | EmailApproveSendResultFrame
+  | MachineAccountsResultFrame
   | ({ type: "ready" } & HostReady)
   | { type: "agent_session"; agentId: AgentId; sessionId: string; launchId: string }
   | ({ type: "agent_activity" } & HostAgentActivity)
@@ -453,6 +455,8 @@ export class WsControlChannel implements HostControlChannel {
   }
 
   reportPiiResult(frame: PiiResultFrame): void { this.sendFrame(frame); }
+
+  reportAccountsResult(frame: MachineAccountsResultFrame): void { this.sendFrame(frame); }
 
   reportImStatus(frame: ImStatusFrame): void { this.sendFrame(frame); }
 

@@ -45,6 +45,7 @@ export interface ManagerRuntimeHost {
   readonly runtimeConfigs: Map<string, RuntimeConfig>;
   readonly appliedRuntimeConfigs: Map<string, RuntimeConfig>;
   readonly pendingRuntimeConfigUpdates: Map<string, RuntimeConfig>;
+  readonly pendingAccountRollover: Set<string>;
   readonly runtimeConfigApplyRunning: Set<string>;
   readonly resumeSessions: Map<string, string>;
   readonly launchIds: Map<string, string>;
@@ -137,7 +138,7 @@ export interface ManagerRuntimeHost {
   notifyCommandAccepted(agentId: string, owner: ActiveSpawnState, commandId: string): void;
   canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean;
   convergeRuntimeConfig(agentId: string, restartOnFailure?: boolean): Promise<RuntimeConfigUpdateResult>;
-  restartForRuntimeConfig(agentId: string, session: DaemonAgentSession): Promise<void>;
+  restartForRuntimeConfig(agentId: string, session: DaemonAgentSession, options?: { forgetSession?: boolean }): Promise<void>;
   register(agentId: string, launch?: {
     runtimeConfig?: RuntimeConfig;
     sessionId?: string;

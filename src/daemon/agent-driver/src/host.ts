@@ -3,15 +3,25 @@ export type * from "./public-contract.js";
 export { createAgentDriverSdk as createBuiltinAgentDriverSdk } from "./sdk.js";
 export { createDefaultAgentDriverHost } from "./host/default-host.js";
 export {
+  claudeKeychainServiceName,
+  createBuiltinProviderQuotaReader,
   readBuiltinProviderQuota,
+  readCodexQuota,
   supportsBuiltinQuotaPolling,
   UNAUTHORIZED_QUOTA_BACKOFF_MS,
   type BuiltinProviderQuotaReader,
+  type CodexQuotaReadOptions,
 } from "./provider-quota.js";
+export type { QuotaReadOptions } from "./internal/quota-reader.js";
 export {
   redactPemPrivateKeys,
   scrubDriverErrorMessage as scrubAgentDriverDiagnosticText,
 } from "./internal/errors.js";
+export { killProcessTree, spawnAgentProcess } from "./internal/kill-tree.js";
+export { resolveClaudeCommand, resolveSpawnSpec, scrubbedProbeEnv } from "./internal/probe.js";
+export { resolveCodexCommand } from "./adapters/codex/command.js";
+export { agySpawnSpec } from "./adapters/agy/probe.js";
+export { isAgyVersionAtLeast } from "./adapters/agy/execution.js";
 export { detectInstallMethod, detectRuntimeInstallInfo, type RuntimeInstallInfo } from "./sdk.js";
 export type {
   AgentDriverHost,

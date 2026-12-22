@@ -116,6 +116,7 @@ export function spawnAgentSession(
     superseded: false,
     discardEvents: false,
     stalledSessionIdAtLaunch,
+    accountId: host.opts.activeAccountIdFor?.(driver.id) ?? null,
     spawnFailureReason: null,
     terminationSemantics: null,
     hadActiveTurnAtInterrupt: false,
@@ -198,6 +199,7 @@ export function spawnAgentSession(
       return;
     }
     host.sessions.set(agentId, session);
+    host.pendingAccountRollover.delete(agentId);
     host.appliedRuntimeConfigs.set(agentId, runtimeConfig);
     const latestRuntimeConfig = host.runtimeConfigs.get(agentId);
     if (

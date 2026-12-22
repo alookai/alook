@@ -1,4 +1,5 @@
 import type { CredentialBroker, VoucherRegistration } from "../credentials/index.js";
+import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 
 export interface CredentialProxyHandoff {
@@ -43,5 +44,6 @@ export interface HostLaunchContext {
   daemonApiKey?: string;
   cliTransportTraceDir?: string;
   credentialProxy?: CredentialProxyHandoff;
+  resolveAccountEnv?: ResolveAccountEnvFn;
   config: HostLaunchConfig;
 }

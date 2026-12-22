@@ -2,8 +2,8 @@
 
 import { PresenceStatus } from "../presence-status"
 import { useMemo, useState, type ReactNode } from "react"
-import { ArrowUp, Check, Copy, Loader2, Monitor, MoreVertical } from "@/components/icons/lucide";
-import { isPresenceOnline } from "@alook/shared"
+import { ArrowUp, Check, Copy, Loader2, Monitor, MoreVertical } from "@/components/icons/lucide"
+import { isPresenceOnline, resolveMachineAccountPoolId } from "@alook/shared"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
@@ -20,13 +20,27 @@ import { timeAgo } from "@/lib/time"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { tid } from "@/lib/community/testids"
 import {
   getUpgradableRuntimeIds,
   type MachineWithOptionalCapabilities,
   type RuntimeUpdateTarget,
 } from "@/lib/community/bots/runtime-updates"
+import {
+  hasMachineAccountsCapability,
+  useMachineAccounts,
+  type UseMachineAccountsResult,
+} from "@/hooks/community/use-machine-accounts"
+import { overlayLoad } from "@/lib/overlay-load"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
 import { MachineRuntimes } from "./machine-runtimes"
+
+const MachineAccountsDialog = createPreloadableLazy(
+  () => import("./machine-runtime-accounts").then((m) => m.MachineAccountsDialog),
+).Component
+Object.assign(MachineAccountsDialog, { displayName: "MachineAccountsDialog" })
 
 function MachineCardFrame({ children }: { children: ReactNode }) {
   return <Card data-shell="jewel-case" className="flex flex-col gap-3 p-4">{children}</Card>
@@ -38,21 +52,7 @@ function formatMachinePlatform(platform?: string | null, arch?: string | null): 
   return [os, cpu].filter(Boolean).join(" · ")
 }
 
-export function MachineCard({
-  machine,
-  onDelete,
-  onReconnect,
-  reconnecting = false,
-  onUpdate,
-  updating = false,
-  onStop,
-  stopping = false,
-  onRefresh,
-  refreshing = false,
-  latestRuntimeVersions,
-  onTriggerRuntimeUpdate,
-  onTriggerMachineRuntimeUpdates,
-}: {
+interface MachineCardProps {
   machine: MachineWithOptionalCapabilities
   onDelete: () => void
   onReconnect: () => void
@@ -66,10 +66,69 @@ export function MachineCard({
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
   onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown | Promise<unknown>
-}) {
+}
+
+export function MachineCard(props: MachineCardProps) {
+  const registry = useOptionalCommunityDbRegistry()
+  const isPreview = useCommunityPreviewNavigation()
+  if (!registry) return <MachineCardBody {...props} />
+  return <MachineCardWithAccounts {...props} preview={isPreview} />
+}
+
+function MachineCardWithAccounts({
+  preview,
+  ...props
+}: MachineCardProps & { preview: boolean }) {
+  const accounts = useMachineAccounts(props.machine, { preview })
+  return <MachineCardBody {...props} accounts={accounts} />
+}
+
+function MachineCardBody({
+  machine,
+  onDelete,
+  onReconnect,
+  reconnecting = false,
+  onUpdate,
+  updating = false,
+  onStop,
+  stopping = false,
+  onRefresh,
+  refreshing = false,
+  latestRuntimeVersions,
+  onTriggerRuntimeUpdate,
+  onTriggerMachineRuntimeUpdates,
+  accounts,
+}: MachineCardProps & { accounts?: UseMachineAccountsResult }) {
   const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
   const [updatingClis, setUpdatingClis] = useState(false)
+  const [manageAccountsOpen, setManageAccountsOpen] = useState(false)
+  const [selectedAccountRuntimeId, setSelectedAccountRuntimeId] = useState<string | undefined>(undefined)
   const isOnline = isPresenceOnline(machine.status)
+  const supportedAccountRuntimeIds = useMemo(() => {
+    const seenPools = new Set<string>()
+    const ids: string[] = []
+    for (const runtime of machine.availableRuntimes ?? []) {
+      if (runtime.status === "unhealthy") continue
+      const poolId = resolveMachineAccountPoolId(runtime.id)
+      if (!poolId || seenPools.has(poolId)) continue
+      seenPools.add(poolId)
+      ids.push(runtime.id)
+    }
+    return ids
+  }, [machine.availableRuntimes])
+  const canManageAccounts =
+    Boolean(accounts)
+    && supportedAccountRuntimeIds.length > 0
+    && hasMachineAccountsCapability(machine.capabilities)
+  const openAccountsDialog = (runtimeId?: string) => {
+    const poolId = runtimeId ? resolveMachineAccountPoolId(runtimeId) : null
+    const matched = poolId
+      ? supportedAccountRuntimeIds.find((id) => resolveMachineAccountPoolId(id) === poolId)
+      : undefined
+    setSelectedAccountRuntimeId(matched ?? supportedAccountRuntimeIds[0])
+    setManageAccountsOpen(true)
+    void accounts?.refresh(false, true)
+  }
   const upgradableRuntimeIds = useMemo(
     () => getUpgradableRuntimeIds(machine, latestRuntimeVersions),
     [machine, latestRuntimeVersions],
@@ -91,7 +150,7 @@ export function MachineCard({
   }
   const lastSeenLabel = useMemo(
     () => machine.lastSeenAt === undefined ? "Checking last seen…" : machine.lastSeenAt ? `Last seen · ${timeAgo(machine.lastSeenAt)}` : "Not connected yet",
-    [machine.lastSeenAt]
+    [machine.lastSeenAt],
   )
   const platformLabel = formatMachinePlatform(machine.platform, machine.arch)
   const displayName = machineName(machine)
@@ -166,6 +225,13 @@ export function MachineCard({
               machineCapabilities={machine.capabilities}
               latestVersions={latestRuntimeVersions}
               onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
+              getRuntimePool={accounts?.getPool}
+              getRuntimePoolActions={accounts?.getPoolActions}
+              accountsBusy={accounts?.busy}
+              accountsError={accounts?.error}
+              accountsUnavailableNotice={accounts?.unavailableNotice}
+              onOpenAccounts={accounts ? () => accounts.refresh(false, true) : undefined}
+              onOpenMobileAccounts={canManageAccounts ? openAccountsDialog : undefined}
               onRefresh={onRefresh}
               refreshing={refreshing}
               suppressEmptyNotice={Boolean(machine.lastRuntimeError)}
@@ -221,6 +287,15 @@ export function MachineCard({
               <DropdownMenuTrigger render={actionsTriggerButton} />
             )}
             <DropdownMenuContent align="end">
+              {canManageAccounts && (
+                <DropdownMenuItem
+                  data-testid={tid.machineManageAccounts(machine.id)}
+                  onClick={() => openAccountsDialog()}
+                  disabled={refreshing || stopping || updating}
+                >
+                  Manage accounts…
+                </DropdownMenuItem>
+              )}
               {onRefresh && (isOnline || refreshing) && (
                 <DropdownMenuItem
                   data-testid={tid.machineRefresh(machine.id)}
@@ -277,6 +352,25 @@ export function MachineCard({
             {reconnecting ? "Reconnecting…" : "Reconnect"}
           </Button>
         </div>
+      )}
+      {canManageAccounts && accounts && (
+        <MachineAccountsDialog
+          loadControl={overlayLoad(() => setManageAccountsOpen(false), manageAccountsOpen)}
+          open={manageAccountsOpen}
+          onOpenChange={setManageAccountsOpen}
+          machineId={machine.id}
+          machineName={displayName}
+          machineOnline={isOnline}
+          supportedRuntimeIds={supportedAccountRuntimeIds}
+          selectedRuntimeId={selectedAccountRuntimeId}
+          onSelectRuntimeId={setSelectedAccountRuntimeId}
+          getPool={accounts.getPool}
+          getPoolActions={accounts.getPoolActions}
+          busy={accounts.busy}
+          error={accounts.error}
+          unavailableNotice={accounts.unavailableNotice}
+          onRefresh={() => accounts.refresh(true)}
+        />
       )}
     </MachineCardFrame>
   )

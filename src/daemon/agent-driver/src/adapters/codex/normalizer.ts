@@ -1,13 +1,40 @@
 import { modelObservation } from "../../internal/model-observation.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
+import { quotaSource } from "../../internal/quota-reader.js";
 import { mapCodexQuotaSnapshots, mapCodexSettledUsage } from "./telemetry.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
-import { randomBytes } from "node:crypto";
 
-let codexQuotaSourceEpoch = randomBytes(16).toString("base64url");
-let codexQuotaSourceGeneration = 0;
-let codexAccountFingerprint: string | null = null;
+type CodexQuotaScopeState = {
+  generation: number;
+  accountFingerprint: string | null;
+};
+
+const codexQuotaScopes = new Map<string, CodexQuotaScopeState>();
+
+export function codexAccountFingerprint(account: unknown): string {
+  if (!account || typeof account !== "object") return "none";
+  const row = account as Record<string, unknown>;
+  return JSON.stringify([row.type ?? "unknown", row.email ?? null, row.planType ?? row.plan_type ?? null]);
+}
+
+export function getCodexQuotaScopeGeneration(scopeKey: string): number {
+  return codexQuotaScopes.get(scopeKey)?.generation ?? 0;
+}
+
+function getCodexQuotaScope(scopeKey: string): CodexQuotaScopeState {
+  let state = codexQuotaScopes.get(scopeKey);
+  if (!state) {
+    state = { generation: 0, accountFingerprint: null };
+    codexQuotaScopes.set(scopeKey, state);
+  }
+  return state;
+}
+
+function codexScopeEpoch(scopeKey: string): string {
+  const state = getCodexQuotaScope(scopeKey);
+  return quotaSource(`codex:${scopeKey}`, `${state.accountFingerprint ?? "none"}\0${state.generation}`).epoch;
+}
 
 const CODEX_ERROR_INFO_CODES = new Set([
   "contextWindowExceeded",
@@ -50,25 +77,19 @@ function codexRpcErrorCode(value: unknown): string {
     : "codex.rpc_error";
 }
 
-function rotateCodexQuotaSource(): void {
-  codexQuotaSourceEpoch = randomBytes(16).toString("base64url");
-  codexQuotaSourceGeneration += 1;
-  codexAccountFingerprint = null;
+function rotateCodexQuotaSource(scopeKey: string): void {
+  const state = getCodexQuotaScope(scopeKey);
+  state.generation += 1;
+  state.accountFingerprint = null;
 }
 
-function observeCodexAccount(result: any): void {
-  const account = result?.account;
-  const fingerprint = account && typeof account === "object"
-    ? JSON.stringify([
-        account.type ?? "unknown",
-        account.email ?? null,
-        account.planType ?? account.plan_type ?? null,
-      ])
-    : "none";
-  if (codexAccountFingerprint !== null && codexAccountFingerprint !== fingerprint) {
-    rotateCodexQuotaSource();
+function observeCodexAccount(scopeKey: string, result: any): void {
+  const state = getCodexQuotaScope(scopeKey);
+  const fingerprint = codexAccountFingerprint(result?.account);
+  if (state.accountFingerprint !== null && state.accountFingerprint !== fingerprint) {
+    state.generation += 1;
   }
-  codexAccountFingerprint = fingerprint;
+  state.accountFingerprint = fingerprint;
 }
 
 function normalizeFileChangeInput(item: any): { path?: string } {
@@ -96,11 +117,26 @@ export class CodexEventNormalizer {
   private readonly accountReadRequestIds = new Set<number>();
   private readonly rateLimitSnapshots = new Map<string, Record<string, unknown>>();
   private quotaSnapshotInitialized = false;
-  private quotaSourceGeneration = codexQuotaSourceGeneration;
+  private quotaScopeKey: string;
+  private quotaSourceGeneration: number;
   private readonly usageProjector = new SettledUsageProjector();
   private readonly usageRecordsBySessionAndTurn = new Map<string, Map<string, Set<string>>>();
   private threadId: string | null = null;
   private turnId: string | null = null;
+
+  constructor(quotaScopeKey = "default") {
+    this.quotaScopeKey = quotaScopeKey;
+    this.quotaSourceGeneration = getCodexQuotaScope(quotaScopeKey).generation;
+  }
+
+  setQuotaScopeKey(scopeKey: string): void {
+    const next = scopeKey.trim() || "default";
+    if (next === this.quotaScopeKey) return;
+    this.quotaScopeKey = next;
+    this.quotaSourceGeneration = getCodexQuotaScope(next).generation;
+    this.rateLimitSnapshots.clear();
+    this.quotaSnapshotInitialized = false;
+  }
   /**
    * A completed root vendor turn remains an ownership fence until Codex starts
    * another root turn. Codex can rarely report proven work after its first
@@ -133,8 +169,9 @@ export class CodexEventNormalizer {
   }
 
   private syncQuotaSourceGeneration(): void {
-    if (this.quotaSourceGeneration === codexQuotaSourceGeneration) return;
-    this.quotaSourceGeneration = codexQuotaSourceGeneration;
+    const currentGen = getCodexQuotaScope(this.quotaScopeKey).generation;
+    if (this.quotaSourceGeneration === currentGen) return;
+    this.quotaSourceGeneration = currentGen;
     this.rateLimitSnapshots.clear();
     this.quotaSnapshotInitialized = false;
   }
@@ -170,7 +207,7 @@ export class CodexEventNormalizer {
       this.rateLimitSnapshots.set(key, snapshot);
     }
     this.quotaSnapshotInitialized = true;
-    return [mapCodexQuotaSnapshots([...this.rateLimitSnapshots.values()], codexQuotaSourceEpoch)];
+    return [mapCodexQuotaSnapshots([...this.rateLimitSnapshots.values()], codexScopeEpoch(this.quotaScopeKey))];
   }
 
   private mergeQuotaSnapshots(value: any): AdapterEvent[] {
@@ -186,7 +223,7 @@ export class CodexEventNormalizer {
       this.rateLimitSnapshots.set(key, merged);
     }
     if (!this.quotaSnapshotInitialized) return [];
-    return [mapCodexQuotaSnapshots([...this.rateLimitSnapshots.values()], codexQuotaSourceEpoch)];
+    return [mapCodexQuotaSnapshots([...this.rateLimitSnapshots.values()], codexScopeEpoch(this.quotaScopeKey))];
   }
 
   adoptThreadId(threadId: string | null): void {
@@ -214,7 +251,7 @@ export class CodexEventNormalizer {
 
     if (msg?.id !== undefined && this.accountReadRequestIds.delete(msg.id)) {
       if (!msg.error) {
-        observeCodexAccount(msg.result);
+        observeCodexAccount(this.quotaScopeKey, msg.result);
         this.syncQuotaSourceGeneration();
       }
       return [];
@@ -227,7 +264,7 @@ export class CodexEventNormalizer {
           kind: "telemetry",
           name: "rate_limits",
           source: "codex_account_rate_limits_read",
-          quota: { status: "error", sourceEpoch: codexQuotaSourceEpoch, code: "provider_error", retryable: true },
+          quota: { status: "error", sourceEpoch: codexScopeEpoch(this.quotaScopeKey), code: "provider_error", retryable: true },
         }];
       }
       return this.replaceQuotaSnapshots(msg.result ?? {});
@@ -364,7 +401,7 @@ export class CodexEventNormalizer {
       case "account/rateLimits/updated":
         return this.mergeQuotaSnapshots(params);
       case "account/updated":
-        rotateCodexQuotaSource();
+        rotateCodexQuotaSource(this.quotaScopeKey);
         this.syncQuotaSourceGeneration();
         return [];
 

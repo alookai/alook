@@ -1053,5 +1053,40 @@ describe("WebSocketDurableObject", () => {
       })
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
+
+    it("tracks accounts-v1 capability from ready frames and relays accounts_result frames to the owner User DO", async () => {
+      const { durable, ws } = createConnectedMachineDO()
+      mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({ machine: { id: "cm_1" } }))
+      await sendWsJson(durable, ws, makeReadyFrame({ capabilities: ["control-heartbeat-v1", "accounts-v1"] }))
+      expect(ws.deserializeAttachment()).toMatchObject({ accounts: true })
+
+      mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({ machine: { id: "cm_1" } }))
+      await sendWsJson(durable, ws, makeReadyFrame({ capabilities: ["control-heartbeat-v1"] }))
+      expect(ws.deserializeAttachment()).toMatchObject({ accounts: false })
+
+      mockStubFetch.mockClear()
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({ machine: { id: "cm_1" } }))
+      const snapshot = {
+        revision: 1,
+        pools: [
+          {
+            poolId: "codex",
+            activeAccountId: "acct_1",
+            autoSwitchEnabled: false,
+            switchThresholdPercent: 10,
+            accounts: [{ id: "acct_1", label: "Main", isDefault: true, order: 0, status: "ready" }],
+          },
+        ],
+      }
+      await sendWsJson(durable, ws, { type: "accounts_result", snapshot })
+
+      const bodies = await readStubFetchBodies<{ type?: string; machineId?: string; snapshot?: unknown; schemaVersion?: number }>()
+      expect(bodies).toContainEqual({
+        type: "community:machine_accounts",
+        machineId: "cm_1",
+        snapshot,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+    })
   })
 })

@@ -76,6 +76,7 @@ export interface CloneProviderQuotaEvent {
   cloneHandle: string;
   backendId: BuiltinBackendId;
   quota: ProviderQuotaObservation;
+  accountId?: string | null;
 }
 
 const MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN = 256;

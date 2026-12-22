@@ -1,0 +1,201 @@
+"use client"
+
+import { useCallback, useMemo, useRef } from "react"
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  isPresenceOnline,
+  MACHINE_ACCOUNTS_CAPABILITY,
+  resolveMachineAccountPoolId,
+  type MachineAccountPoolState,
+  type MachineAccountsOperation,
+} from "@alook/shared"
+import { toast } from "sonner"
+import { ApiError } from "@/lib/errors"
+import type { MachineWithOptionalCapabilities } from "@/lib/community/bots/runtime-updates"
+import {
+  formatMachineAccountsError,
+  parseMachineAccountsErrorCode,
+  type MachineAccountPoolActions,
+  type MachineAccountsCacheEntry,
+} from "@/lib/community/ws/machine-accounts-events"
+import { communityKeys } from "@/lib/query-keys"
+import { useCommunityWsStore } from "@/stores/community/ws"
+import { useMachineCommandRpc } from "./use-machine-command-rpc"
+
+export function hasMachineAccountsCapability(capabilities: readonly string[] | undefined): boolean {
+  return capabilities === undefined || capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY)
+}
+
+function extractApiErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined
+  const structured = "code" in error && typeof error.code === "string" ? parseMachineAccountsErrorCode(error.code) : undefined
+  if (structured) return structured
+  const fromMessage = parseMachineAccountsErrorCode(error.message)
+  if (fromMessage) return fromMessage
+  if (error instanceof ApiError) {
+    if (error.status === 429) return "RATE_LIMITED"
+    if (error.status === 503) return "ACCOUNTS_UNAVAILABLE"
+  }
+  return undefined
+}
+
+export function useMachineAccounts(
+  machine: MachineWithOptionalCapabilities,
+  options: { enabled?: boolean; preview?: boolean } = {},
+) {
+  const { enabled = true, preview = false } = options
+  const client = useQueryClient()
+  const wsConnected = useCommunityWsStore((state) => state.connectionStatus === "connected")
+  const isOnline = isPresenceOnline(machine.status)
+  const capabilitySupported = hasMachineAccountsCapability(machine.capabilities)
+  const canQuery = enabled && !preview && isOnline && wsConnected && capabilitySupported
+  const key = useMemo(() => communityKeys.machineAccounts(machine.id), [machine.id])
+  const { data } = useQuery<MachineAccountsCacheEntry>({ queryKey: key, queryFn: skipToken, gcTime: 5 * 60_000 })
+  const silentNextRef = useRef(false)
+  const silentRequestsRef = useRef(new Set<string>())
+
+  const runRpc = useMachineCommandRpc<MachineAccountsCacheEntry, MachineAccountsOperation>({
+    scopeKey: `machine-accounts:${machine.id}`,
+    queryKey: key,
+    url: `/api/community/machines/${encodeURIComponent(machine.id)}/accounts`,
+    active: canQuery,
+    canStart: (current, op) => !current?.pendingRequestId || op.type === "login_cancel",
+    onStart: (requestId, operation) => {
+      if (silentNextRef.current) silentRequestsRef.current.add(requestId)
+      silentNextRef.current = false
+      client.setQueryData<MachineAccountsCacheEntry>(key, (prev) => ({
+        snapshot: prev?.snapshot,
+        lastEvent: prev?.lastEvent,
+        pendingRequestId: requestId,
+        pendingOperation: operation.type,
+      }))
+    },
+    classify: (current, requestId) =>
+      !current
+        ? "failed"
+        : current.pendingRequestId === requestId
+          ? "pending"
+          : current.pendingRequestId || current.error
+            ? "failed"
+            : "success",
+    onSettled: (_outcome, current, requestId) => {
+      const silent = silentRequestsRef.current.delete(requestId)
+      if (!silent && current?.error && !current.pendingRequestId) toast.error(current.error)
+    },
+    onFail: (requestId, _op, reason, error) => {
+      const silent = silentRequestsRef.current.delete(requestId)
+      const code = reason === "request" ? extractApiErrorCode(error) : undefined
+      const fallback = reason === "timeout" ? "Request timed out. Check this machine is online and try again." : undefined
+      const message = formatMachineAccountsError(code, fallback)
+      let matched = false
+      client.setQueryData<MachineAccountsCacheEntry>(key, (prev) => {
+        if (prev?.pendingRequestId !== requestId) return prev
+        matched = true
+        return { snapshot: prev.snapshot, lastEvent: prev.lastEvent, error: message, errorCode: code }
+      })
+      if (!silent && matched) toast.error(message)
+    },
+    onAbort: (requestId) => {
+      silentRequestsRef.current.delete(requestId)
+      client.setQueryData<MachineAccountsCacheEntry>(key, (prev) =>
+        prev?.pendingRequestId === requestId ? { snapshot: prev.snapshot, lastEvent: prev.lastEvent } : prev,
+      )
+    },
+  })
+
+  const dispatch = useCallback(
+    async (operation: MachineAccountsOperation, opts: { silentError?: boolean } = {}): Promise<boolean> => {
+      if (preview || !enabled) return false
+      if (!isOnline || !capabilitySupported || !wsConnected) {
+        const code = !isOnline ? "MACHINE_OFFLINE" : !capabilitySupported ? "DAEMON_UPDATE_REQUIRED" : undefined
+        const message = code ? formatMachineAccountsError(code) : "Connection lost. Reconnect to manage accounts."
+        if (code) client.setQueryData<MachineAccountsCacheEntry>(key, (prev) => ({ ...prev, error: message, errorCode: code }))
+        if (!opts.silentError) toast.error(message)
+        return false
+      }
+      silentNextRef.current = Boolean(opts.silentError)
+      const ok = await runRpc(operation)
+      silentNextRef.current = false
+      return ok
+    },
+    [capabilitySupported, client, enabled, isOnline, key, preview, runRpc, wsConnected],
+  )
+
+  const refresh = useCallback(
+    (refreshQuota = false, silentError = false) => dispatch({ type: "list", refreshQuota }, { silentError }),
+    [dispatch],
+  )
+
+  const getPool = useCallback(
+    (runtimeId: string): MachineAccountPoolState | undefined => {
+      const poolId = resolveMachineAccountPoolId(runtimeId)
+      return poolId ? data?.snapshot?.pools.find((pool) => pool.poolId === poolId) : undefined
+    },
+    [data?.snapshot],
+  )
+
+  const getPoolActions = useCallback(
+    (runtimeId: string): MachineAccountPoolActions | undefined => {
+      const poolId = resolveMachineAccountPoolId(runtimeId)
+      if (!poolId) return undefined
+      const readPool = () => {
+        const snap = client.getQueryData<MachineAccountsCacheEntry>(key)?.snapshot
+        return { revision: snap?.revision ?? 0, pool: snap?.pools.find((item) => item.poolId === poolId) }
+      }
+      return {
+        onSwitchAccount: (accountId) => {
+          const { revision, pool } = readPool()
+          const target = pool?.accounts.find((item) => item.id === accountId)
+          return dispatch({ type: "switch", poolId, accountId: target?.isDefault ? null : accountId, expectedRevision: revision })
+        },
+        onSetAutoSwitch: (autoSwitchEnabled, switchThresholdPercent) =>
+          dispatch({ type: "set_policy", poolId, autoSwitchEnabled, switchThresholdPercent, expectedRevision: readPool().revision }),
+        onReorderAccount: (accountId, direction) => {
+          const { revision, pool } = readPool()
+          if (!pool) return false
+          const sorted = [...pool.accounts].sort((a, b) => a.order - b.order)
+          const idx = sorted.findIndex((item) => item.id === accountId)
+          const swapIdx = direction === "up" ? idx - 1 : idx + 1
+          if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) return false
+          ;[sorted[idx], sorted[swapIdx]] = [sorted[swapIdx]!, sorted[idx]!]
+          return dispatch({ type: "reorder", poolId, accountIds: sorted.map((item) => item.id), expectedRevision: revision })
+        },
+        onRenameAccount: (accountId, label) =>
+          dispatch({ type: "rename", poolId, accountId, label, expectedRevision: readPool().revision }),
+        onRemoveAccount: (accountId) =>
+          dispatch({ type: "remove", poolId, accountId, expectedRevision: readPool().revision }),
+        onStartLogin: (accountId) => {
+          const reauthId = accountId && accountId !== "default" ? accountId : undefined
+          return dispatch({ type: "login_start", poolId, ...(reauthId ? { accountId: reauthId } : {}) })
+        },
+        onSubmitLoginCode: (flowId, code) => dispatch({ type: "login_submit_code", poolId, flowId, code }),
+        onCancelLogin: (flowId) => {
+          const activeFlowId = flowId ?? readPool().pool?.loginFlow?.flowId
+          return activeFlowId ? dispatch({ type: "login_cancel", poolId, flowId: activeFlowId }) : false
+        },
+      }
+    },
+    [client, dispatch, key],
+  )
+
+  const unavailableNotice = !isOnline
+    ? formatMachineAccountsError("MACHINE_OFFLINE")
+    : !capabilitySupported || data?.errorCode === "DAEMON_UPDATE_REQUIRED"
+      ? formatMachineAccountsError("DAEMON_UPDATE_REQUIRED")
+      : !preview && !wsConnected
+        ? "Connection lost. Reconnect to manage accounts."
+        : undefined
+
+  return {
+    snapshot: data?.snapshot,
+    busy: Boolean(data?.pendingRequestId),
+    error: data?.error,
+    errorCode: data?.errorCode,
+    unavailableNotice,
+    getPool,
+    getPoolActions,
+    refresh,
+  }
+}
+
+export type UseMachineAccountsResult = ReturnType<typeof useMachineAccounts>

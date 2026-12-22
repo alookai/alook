@@ -6,6 +6,8 @@ export * from "../contracts/machine-update-contract";
 import { MachineUpdateRuntimeCommandSchema, type MachineUpdateRuntimeCommand, type RuntimeInstallMethod, type RuntimeUpdateCapability } from "../contracts/runtime-update-contract";
 export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
+import { MachineAccountsManageCommandSchema, type MachineAccountsManageCommand, type MachineAccountsResultFrame } from "../contracts/machine-accounts-contract";
+export * from "../contracts/machine-accounts-contract";
 import { UntrustedRuntimeConfigSchema, WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
 export * from "./work-threads";
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
@@ -44,13 +46,10 @@ import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, Schedu
 
 import { z } from "zod";
 import type { RuntimeConfig, RuntimeReasoningCatalog } from "../runtime-config";
-import type { ChannelType, StoredChannelType } from "../lib/community-roles";
-import { CHANNEL_TRAITS } from "../lib/community-roles";
+import { CHANNEL_TRAITS, type ChannelType, type StoredChannelType } from "../lib/community-roles";
 import { parseNameAndTag } from "../lib/discriminator";
-import { DiagnosticCollectCommandSchema } from "../contracts/diagnostics-contract";
-import type { DiagnosticCollectCommand } from "../contracts/diagnostics-contract";
-import { RuntimeModelDiscoveryCommandSchema } from "../models/runtime-models-contract";
-import type { RuntimeModelDiscoveryCommand, RuntimeModelDiscoveryError } from "../models/runtime-models-contract";
+import { DiagnosticCollectCommandSchema, type DiagnosticCollectCommand } from "../contracts/diagnostics-contract";
+import { RuntimeModelDiscoveryCommandSchema, type RuntimeModelDiscoveryCommand, type RuntimeModelDiscoveryError } from "../models/runtime-models-contract";
 export { RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../models/runtime-models-contract";
 import type {
   DailyUsageSnapshot, HostMachineTelemetry,
@@ -972,7 +971,7 @@ export type HostCommand =
   // when a running bot's config changes.
   | ({ type: "bot:added" | "bot:updated" } & BotLifecycleProfileFields)
   | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
-  | DiagnosticCollectCommand | RemoteClonesHostCommand;
+  | DiagnosticCollectCommand | RemoteClonesHostCommand | MachineAccountsManageCommand;
 
 /**
  * Runtime descriptor carried by every `ready` frame. `status` defaults to
@@ -1075,6 +1074,7 @@ export interface HostControlChannel {
   reportReady(ready: HostReady): Promise<void>;
   reportRuntimeModels?(frame: HostRuntimeModelsFrame): void;
   reportPiiResult?(frame: PiiResultFrame): void;
+  reportAccountsResult?(frame: MachineAccountsResultFrame): void;
   reportImStatus?(frame: ImStatusFrame): void;
   reportEmailConnectResult?(frame: EmailConnectResultFrame): void;
   reportEmailApproveSendResult?(frame: EmailApproveSendResultFrame): void;
@@ -1600,7 +1600,7 @@ const botProfileFields = {
 
 export const HostCommandSchema = z.discriminatedUnion("type", [
   RuntimeModelDiscoveryCommandSchema,
-  PiiCommandSchema,
+  PiiCommandSchema, MachineAccountsManageCommandSchema,
   ImQrStartCommandSchema,
   ImConfigSyncCommandSchema,
   EmailConnectCommandSchema,

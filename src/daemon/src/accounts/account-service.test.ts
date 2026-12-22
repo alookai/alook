@@ -1,0 +1,369 @@
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ProviderQuotaObservation } from "@alook/agent-driver";
+import {
+  MACHINE_ACCOUNTS_CAPABILITY,
+  MachineAccountsResultFrameSchema,
+  type MachineAccountsResultFrame,
+} from "@alook/shared";
+import { AgentProcessManager } from "../manager/manager-runtime.js";
+import { AgentRouter } from "../manager/agent-router.js";
+import { createDaemon } from "../daemon/create-daemon.js";
+import { fakeDriver, FakeSocket, stubLogger } from "../test-utils/daemon-test-harness.js";
+import { AccountAutoSwitchCoordinator } from "./account-autoswitch.js";
+import { AccountLoginManager, type LoginChildProcess } from "./account-login.js";
+import { MachineAccountsService } from "./account-service.js";
+import { AccountStore } from "./account-store.js";
+
+const tmpDirs: string[] = [];
+function makeTmp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "account-service-test-"));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function quotaWithRemaining(remainingPercent: number): ProviderQuotaObservation {
+  return {
+    status: "available",
+    sourceEpoch: "A".repeat(22),
+    freshForSeconds: 300,
+    limits: [
+      {
+        bucket: {
+          limitId: "five_hour",
+          product: { kind: "reported", id: "claude", displayName: "Claude" },
+          model: { kind: "not_applicable" },
+          window: { kind: "rolling", durationSeconds: 18_000, displayName: "5 hour usage limit" },
+        },
+        usedPercent: 100 - remainingPercent,
+      },
+    ],
+  };
+}
+
+function fakeLoginChild(): LoginChildProcess & { emitStdout: (text: string) => void; closeWith: (code: number) => void; writes: string[] } {
+  const proc = new EventEmitter() as LoginChildProcess & {
+    emitStdout: (text: string) => void;
+    closeWith: (code: number) => void;
+    writes: string[];
+  };
+  proc.writes = [];
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  proc.stdin = { destroyed: false, write: (c: string) => { proc.writes.push(c); return true; } };
+  proc.kill = vi.fn(() => true);
+  proc.emitStdout = (text: string) => { proc.stdout?.emit("data", Buffer.from(text)); };
+  proc.closeWith = (code: number) => { proc.emit("close", code, null); };
+  return proc;
+}
+
+describe("MachineAccountsService & WS contract", () => {
+  it("handles all 9 accounts:manage operations with strict Zod contract parity and global revision conflicts", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const { account: a1 } = store.addOrUpdateAccount("claude", { id: "acc_1", label: "Work" });
+    const { account: a2 } = store.addOrUpdateAccount("claude", { id: "acc_2", label: "Personal" });
+    const probeQuota = vi.fn(async () => quotaWithRemaining(65));
+    const unsolicited: MachineAccountsResultFrame[] = [];
+
+    let service!: MachineAccountsService;
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota,
+      onAccountSwitched: (ev) => { service.emitAutoSwitched(ev); },
+    });
+    const child = fakeLoginChild();
+    const loginManager = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      resolveCommand: () => "/usr/local/bin/claude",
+      spawn: () => child,
+      terminateProcess: vi.fn(),
+      onUpdate: (pool, flow) => { service.emitLoginProgress(pool, flow); },
+    });
+    service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      onUnsolicitedResult: (frame) => { unsolicited.push(MachineAccountsResultFrameSchema.parse(frame)); },
+    });
+
+    // 1. list with refreshQuota
+    const listed = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_list",
+      operation: { type: "list", refreshQuota: true },
+    }));
+    expect(listed.requestId).toBe("req_list");
+    expect(listed.snapshot.revision).toBe(2);
+    expect(probeQuota).toHaveBeenCalled();
+    const claudePool = listed.snapshot.pools.find((p) => p.poolId === "claude")!;
+    expect(claudePool.accounts.map((a) => a.id)).toEqual(["default", a1.id, a2.id]);
+    expect(claudePool.accounts[1]?.quota?.status).toBe("available");
+
+    // 2. switch + stale expectedRevision -> ACCOUNTS_CONFLICT with fresh snapshot
+    const switched = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_sw",
+      operation: { type: "switch", poolId: "claude", accountId: a1.id, expectedRevision: 2 },
+    }));
+    expect(switched.error).toBeUndefined();
+    expect(switched.snapshot.revision).toBe(3);
+
+    const conflict = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_conflict",
+      operation: { type: "rename", poolId: "claude", accountId: a1.id, label: "Stale", expectedRevision: 2 },
+    }));
+    expect(conflict.error?.code).toBe("ACCOUNTS_CONFLICT");
+    expect(conflict.snapshot.revision).toBe(3);
+
+    // 3. set_policy across another pool bumps global revision
+    const policyRes = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_pol",
+      operation: { type: "set_policy", poolId: "codex", autoSwitchEnabled: true, switchThresholdPercent: 10, expectedRevision: 3 },
+    }));
+    expect(policyRes.snapshot.revision).toBe(4);
+
+    // 4. reorder & 5. rename
+    const reordered = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_ord",
+      operation: { type: "reorder", poolId: "claude", accountIds: [a2.id, "default", a1.id], expectedRevision: 4 },
+    }));
+    expect(reordered.snapshot.pools.find((p) => p.poolId === "claude")?.accounts.map((a) => a.id)).toEqual([a2.id, "default", a1.id]);
+
+    const renamed = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_ren",
+      operation: { type: "rename", poolId: "claude", accountId: a2.id, label: "Alt Pro", expectedRevision: 5 },
+    }));
+    expect(renamed.snapshot.pools.find((p) => p.poolId === "claude")?.accounts[0]?.label).toBe("Alt Pro");
+
+    // 6. login_start (including re-auth accountId guard), remove-while-logging-in guard, 7. login_submit_code, 8. login_cancel
+    const started = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_ls",
+      operation: { type: "login_start", poolId: "claude", label: "New One" },
+    }));
+    const flowId = started.snapshot.pools.find((p) => p.poolId === "claude")?.loginFlow?.flowId;
+    expect(flowId).toBeTruthy();
+
+    // Remove refused while login is in progress
+    const remBlocked = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_rem_blocked",
+      operation: { type: "remove", poolId: "claude", accountId: a1.id, expectedRevision: 6 },
+    }));
+    expect(remBlocked.error?.code).toBe("LOGIN_IN_PROGRESS");
+
+    child.emitStdout("Open https://claude.ai/oauth/login and paste code:\n");
+    expect(unsolicited.at(-1)?.event).toEqual({ kind: "login_progress", poolId: "claude" });
+    expect(unsolicited.at(-1)?.snapshot.pools.find((p) => p.poolId === "claude")?.loginFlow?.status).toBe("awaiting_code");
+
+    const submitted = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_code",
+      operation: { type: "login_submit_code", poolId: "claude", flowId: flowId!, code: "CODE-123" },
+    }));
+    expect(submitted.error).toBeUndefined();
+    expect(child.writes).toEqual(["CODE-123\n"]);
+
+    const cancelled = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_cancel",
+      operation: { type: "login_cancel", poolId: "claude", flowId: flowId! },
+    }));
+    expect(cancelled.error).toBeUndefined();
+    expect(unsolicited.at(-1)?.snapshot.pools.find((p) => p.poolId === "claude")?.loginFlow?.status).toBe("cancelled");
+
+    // In-place re-auth accepts existing accountId
+    const reauthChild = fakeLoginChild();
+    const reauthStarted = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_reauth",
+      operation: { type: "login_start", poolId: "claude", accountId: a1.id },
+    }));
+    expect(reauthStarted.error).toBeUndefined();
+    const reauthFlowId = reauthStarted.snapshot.pools.find((p) => p.poolId === "claude")?.loginFlow?.flowId;
+    expect(reauthFlowId).toBeTruthy();
+    await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_reauth_cancel",
+      operation: { type: "login_cancel", poolId: "claude", flowId: reauthFlowId ?? "" },
+    });
+    void reauthChild;
+
+    // 9. remove active account -> falls back to Default, clears removed quota cache, and does NOT pin Default
+    const removed = MachineAccountsResultFrameSchema.parse(await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_rem",
+      operation: { type: "remove", poolId: "claude", accountId: a1.id, expectedRevision: 6 },
+    }));
+    expect(removed.snapshot.pools.find((p) => p.poolId === "claude")?.activeAccountId).toBeNull();
+    expect(coordinator.getCachedQuota("claude", a1.id)).toBeNull();
+  });
+
+  it("does not block switch reply on slow quota probe, pushes refreshed quota when probe settles, and pushes initial snapshot for active loginFlow", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    let resolveProbe!: (obs: ProviderQuotaObservation | null) => void;
+    const delayedProbe = new Promise<ProviderQuotaObservation | null>((r) => { resolveProbe = r; });
+    const onQuotaRefreshed = vi.fn();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: () => delayedProbe,
+      onQuotaRefreshed,
+    });
+    const child = fakeLoginChild();
+    const loginManager = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      resolveCommand: () => "/usr/local/bin/claude",
+      spawn: () => child,
+      terminateProcess: vi.fn(),
+    });
+    const service = new MachineAccountsService({ store, coordinator, loginManager });
+
+    // Single-account idle machine does NOT push initial snapshot
+    expect(service.shouldPushInitialSnapshot()).toBe(false);
+
+    // Active loginFlow DOES trigger initial snapshot push
+    await loginManager.startLogin("claude");
+    expect(service.shouldPushInitialSnapshot()).toBe(true);
+    await loginManager.cancelAll();
+
+    // Switch reply resolves immediately without blocking on slow quota probe
+    store.addOrUpdateAccount("claude", { id: "acc_1", label: "One" });
+    const switched = await service.handleManage({
+      type: "accounts:manage",
+      requestId: "req_fast_sw",
+      operation: { type: "switch", poolId: "claude", accountId: "acc_1", expectedRevision: 1 },
+    });
+    expect(switched.error).toBeUndefined();
+    expect(switched.snapshot.pools.find((p) => p.poolId === "claude")?.activeAccountId).toBe("acc_1");
+
+    // Once background probe resolves, onQuotaRefreshed fires immediately for telemetry sync
+    resolveProbe(quotaWithRemaining(88));
+    await vi.waitFor(() => {
+      expect(onQuotaRefreshed).toHaveBeenCalledWith("claude", "acc_1", expect.objectContaining({ status: "available" }));
+    });
+  });
+
+  it("emits unsolicited auto_switched accounts_result on proactive threshold switch", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("claude", { id: "acc_backup", label: "Backup" });
+    store.setPolicy("claude", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    const unsolicited: MachineAccountsResultFrame[] = [];
+    let service!: MachineAccountsService;
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: async () => quotaWithRemaining(80),
+      onAccountSwitched: (ev) => { service.emitAutoSwitched(ev); },
+    });
+    const loginManager = new AccountLoginManager({ store, hostHomeDir: root, spawn: () => fakeLoginChild() });
+    service = new MachineAccountsService({
+      store,
+      coordinator,
+      loginManager,
+      onUnsolicitedResult: (frame) => { unsolicited.push(MachineAccountsResultFrameSchema.parse(frame)); },
+    });
+
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(2))).resolves.toBe(true);
+    expect(unsolicited).toHaveLength(1);
+    expect(unsolicited[0]?.requestId).toBeUndefined();
+    expect(unsolicited[0]?.event).toEqual({
+      kind: "auto_switched",
+      poolId: "claude",
+      fromAccountId: null,
+      toAccountId: "acc_backup",
+      reason: "quota_threshold",
+    });
+  });
+
+  it("advertises MACHINE_ACCOUNTS_CAPABILITY in AgentRouter.buildReady() only when reportAccountsResult exists", () => {
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("claude"),
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      logger: stubLogger(),
+    });
+    const baseChannel = {
+      onCommand: vi.fn(),
+      reportReady: vi.fn(async () => {}),
+      reportSessionError: vi.fn(),
+      reportAgentActivity: vi.fn(),
+      reportAgentSession: vi.fn(),
+    };
+
+    const withoutAccounts = new AgentRouter({ manager: mgr, channel: baseChannel as never, runtimeReport: [], logger: stubLogger() });
+    expect(withoutAccounts.buildReady().capabilities).not.toContain(MACHINE_ACCOUNTS_CAPABILITY);
+
+    const withAccounts = new AgentRouter({
+      manager: mgr,
+      channel: { ...baseChannel, reportAccountsResult: vi.fn() } as never,
+      runtimeReport: [],
+      logger: stubLogger(),
+    });
+    expect(withAccounts.buildReady().capabilities).toContain(MACHINE_ACCOUNTS_CAPABILITY);
+  });
+
+  it("pushes initial unsolicited accounts_result on WS connect only when a pool has >= 2 accounts and handles accounts:manage over WS", async () => {
+    const root = makeTmp();
+    const accountsDir = join(root, "accounts");
+    const store = new AccountStore({ accountsDir, hostHomeDir: root });
+    store.addOrUpdateAccount("claude", { id: "acc_multi", label: "Multi" });
+
+    const sockets: FakeSocket[] = [];
+    const daemon = await createDaemon({
+      machineKey: "cmk_test",
+      serverUrl: "http://127.0.0.1:9",
+      serverWsUrl: "ws://127.0.0.1:9",
+      webSocketFactory: (url, headers) => {
+        const ws = new FakeSocket(url, headers);
+        sockets.push(ws);
+        return ws;
+      },
+      runtimeReport: [{ id: "claude", status: "healthy" }],
+      driverFor: () => fakeDriver("claude"),
+      capabilities: [],
+      workingDirectoryBase: join(root, "work"),
+      accountsDir,
+      logger: stubLogger(),
+    });
+
+    try {
+      const ws = sockets[0]!;
+      const initialPush = ws.waitForFrame((f) => f.type === "accounts_result" && f.requestId === undefined);
+      ws.emit("open");
+      const pushed = MachineAccountsResultFrameSchema.parse(await initialPush);
+      expect(pushed.snapshot.pools.find((p) => p.poolId === "claude")?.accounts).toHaveLength(2);
+
+      // Verify ready frame advertises accounts-v1
+      const readyFrames = ws.sent.map((s) => JSON.parse(s) as { type?: string; capabilities?: string[] }).filter((f) => f.type === "ready");
+      expect(readyFrames.at(-1)?.capabilities).toContain(MACHINE_ACCOUNTS_CAPABILITY);
+
+      // Send accounts:manage over WS and receive matching accounts_result
+      const replyPromise = ws.waitForFrame((f) => f.type === "accounts_result" && f.requestId === "ws_req_1");
+      ws.emit("message", JSON.stringify({
+        type: "accounts:manage",
+        requestId: "ws_req_1",
+        operation: { type: "list" },
+      }));
+      const reply = MachineAccountsResultFrameSchema.parse(await replyPromise);
+      expect(reply.requestId).toBe("ws_req_1");
+      expect(reply.snapshot.revision).toBe(1);
+    } finally {
+      await daemon.stop();
+    }
+  });
+});

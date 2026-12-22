@@ -1,0 +1,555 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate as drainEventTasks } from "node:timers/promises";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
+import { makeRuntimeConfig } from "@alook/shared";
+import { AgentProcessManager } from "../manager/manager-runtime.js";
+import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
+import { fakeDriver, fakeSession, stubLogger, type FakeSession } from "../test-utils/daemon-test-harness.js";
+import { WorkThreadManager } from "../work-threads/manager.js";
+import { AccountAutoSwitchCoordinator, deriveAccountSourceEpoch } from "./account-autoswitch.js";
+import { AccountStore } from "./account-store.js";
+
+const tmpDirs: string[] = [];
+function makeTmp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "account-autoswitch-test-"));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function quotaWithRemaining(
+  remainingPercent: number,
+  extra: { sourceEpoch?: string; resetsAt?: string } = {},
+): ProviderQuotaObservation {
+  return {
+    status: "available",
+    sourceEpoch: extra.sourceEpoch ?? "A".repeat(22),
+    freshForSeconds: 300,
+    limits: [
+      {
+        bucket: {
+          limitId: "five_hour",
+          product: { kind: "reported", id: "claude", displayName: "Claude" },
+          model: { kind: "not_applicable" },
+          window: { kind: "rolling", durationSeconds: 18_000, displayName: "5 hour usage limit" },
+        },
+        usedPercent: 100 - remainingPercent,
+        ...(extra.resetsAt ? { resetsAt: extra.resetsAt } : {}),
+      },
+    ],
+  };
+}
+
+describe("AccountAutoSwitchCoordinator", () => {
+  it("tags managed accounts with valid 22-char base64url sourceEpoch while preserving Default epoch", () => {
+    const base = "A".repeat(22);
+    expect(deriveAccountSourceEpoch(null, base)).toBe(base);
+    expect(deriveAccountSourceEpoch("default", base)).toBe(base);
+    const e1 = deriveAccountSourceEpoch("acc_1", base);
+    const e2 = deriveAccountSourceEpoch("acc_2", base);
+    expect(e1).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(e2).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(e1).not.toBe(base);
+    expect(e1).not.toBe(e2);
+  });
+
+  it("gates lazy backup probing to warning zone (< threshold + 10%) and switches proactively at < threshold with +5% hysteresis", async () => {
+    const root = makeTmp();
+    let nowMs = Date.parse("2026-12-22T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("claude", { id: "acc_low", label: "Low 8%" });
+    store.addOrUpdateAccount("claude", { id: "acc_healthy", label: "Healthy 40%" });
+    store.setPolicy("claude", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    const probeQuota = vi.fn(async (_pool, accountId: string | null) => {
+      if (accountId === "acc_low") return quotaWithRemaining(8); // below 5% + 5% = 10% hysteresis!
+      if (accountId === "acc_healthy") return quotaWithRemaining(40);
+      return quotaWithRemaining(50);
+    });
+    const onAccountSwitched = vi.fn();
+
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota,
+      now: () => nowMs,
+      onAccountSwitched,
+    });
+
+    // Healthy active account (50% >= 15%): zero backup probes!
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(50))).resolves.toBe(false);
+    expect(probeQuota).not.toHaveBeenCalled();
+
+    // Entering warning zone (12% < 5% + 10% = 15%): lazy-probes backups once, does NOT switch yet
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(12))).resolves.toBe(false);
+    expect(probeQuota).toHaveBeenCalledTimes(2);
+    expect(store.getState("claude").activeAccountId).toBeNull();
+
+    // Another tick within 60s TTL: cache hit, zero extra backup probes
+    nowMs += 10_000;
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(11))).resolves.toBe(false);
+    expect(probeQuota).toHaveBeenCalledTimes(2);
+
+    // Dropping below 5% threshold: skips acc_low (8% < 10% hysteresis) and switches straight to acc_healthy (40%)!
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(4))).resolves.toBe(true);
+    expect(store.getState("claude").activeAccountId).toBe("acc_healthy");
+    expect(onAccountSwitched).toHaveBeenCalledWith(expect.objectContaining({
+      pool: "claude",
+      previousAccountId: null,
+      nextAccountId: "acc_healthy",
+      reason: "auto_threshold",
+    }));
+  });
+
+  it("does NOT ping-pong when all accounts are below threshold + hysteresis", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("claude", { id: "acc_1", label: "One" });
+    store.addOrUpdateAccount("claude", { id: "acc_2", label: "Two" });
+    store.setPolicy("claude", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    const probeQuota = vi.fn(async () => quotaWithRemaining(6)); // below 5% + 5% = 10%
+    const onAccountSwitched = vi.fn();
+    const coordinator = new AccountAutoSwitchCoordinator({ store, probeQuota, onAccountSwitched });
+
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(2))).resolves.toBe(false);
+    expect(store.getState("claude").activeAccountId).toBeNull();
+    expect(onAccountSwitched).not.toHaveBeenCalled();
+  });
+
+  it("reserves unknown-quota fallback strictly for auto_rate_limit (never auto_threshold)", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("codex", { id: "acc_unknown", label: "Unknown" });
+    store.addOrUpdateAccount("codex", { id: "acc_low", label: "Low" });
+    store.setPolicy("codex", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: async (_pool, accountId) => (accountId === "acc_low" ? quotaWithRemaining(3) : null),
+    });
+
+    // Proactive auto_threshold refuses unknown fallback (no ping-pong)
+    await expect(coordinator.observeActiveQuota("codex-cli", quotaWithRemaining(1))).resolves.toBe(false);
+    expect(store.getState("codex").activeAccountId).toBeNull();
+
+    // Reactive auto_rate_limit DOES fall back to unknown-quota backup
+    await expect(coordinator.handleRuntimeError({
+      backendId: "codex-cli",
+      code: "rate_limited",
+      message: "HTTP 429",
+    })).resolves.toBe(true);
+    expect(store.getState("codex").activeAccountId).toBe("acc_unknown");
+  });
+
+  it("isolates stale quota/429 events from deferred accounts, honors manualPin, ignores cross-pool revisions, bounds probe concurrency, and enforces agy >= 1.5.16", async () => {
+    const root = makeTmp();
+    const nowMs = Date.parse("2026-12-22T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("claude", { id: "acc_a", label: "A" });
+    store.addOrUpdateAccount("claude", { id: "acc_b", label: "B" });
+    store.addOrUpdateAccount("claude", { id: "acc_c", label: "C" });
+    store.addOrUpdateAccount("claude", { id: "acc_d", label: "D" });
+    store.addOrUpdateAccount("agy", { id: "acc_agy", label: "Agy" });
+    store.switchAccount("claude", "acc_b");
+    store.setPolicy("claude", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    let concurrent = 0;
+    let maxConcurrent = 0;
+    const probeQuota = vi.fn(async (_pool: string, accountId: string | null) => {
+      concurrent += 1;
+      maxConcurrent = Math.max(maxConcurrent, concurrent);
+      await new Promise((r) => setTimeout(r, 10));
+      concurrent -= 1;
+      return accountId === "acc_c" ? quotaWithRemaining(80) : quotaWithRemaining(50);
+    });
+
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => nowMs,
+      probeQuota,
+      getAgyVersion: () => "1.5.15",
+      isPoolInstalled: (pool) => pool !== "codex",
+    });
+
+    // 1. Stale quota & 429 from deferred acc_a while acc_b is active must NOT poison acc_b or trigger switch
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(1), "acc_a")).resolves.toBe(false);
+    await expect(coordinator.handleRuntimeError({
+      backendId: "claude",
+      code: "rate_limited",
+      message: "429",
+      accountId: "acc_a",
+    })).resolves.toBe(false);
+    expect(store.getState("claude").activeAccountId).toBe("acc_b");
+    expect(store.getState("claude").accounts.find((a) => a.id === "acc_b")?.cooldownUntil).toBeUndefined();
+
+    // 2. Manual switch pins acc_b so auto_threshold does NOT immediately bounce user off a low-quota account
+    await coordinator.notifyManualSwitch("claude", "acc_a", "acc_b");
+    await new Promise((r) => setTimeout(r, 25));
+    maxConcurrent = 0;
+    await expect(coordinator.observeActiveQuota("claude", quotaWithRemaining(2), "acc_b")).resolves.toBe(false);
+    expect(store.getState("claude").activeAccountId).toBe("acc_b");
+
+    // Clearing manual pin (e.g. policy change) re-enables proactive switch AND cross-pool mutation does not abort it
+    coordinator.clearManualPin("claude");
+    const autoTask = coordinator.observeActiveQuota("claude", quotaWithRemaining(2), "acc_b");
+    store.addOrUpdateAccount("codex", { id: "acc_x", label: "CrossPool" });
+    await expect(autoTask).resolves.toBe(true);
+    expect(store.getState("claude").activeAccountId).toBe("acc_c");
+
+    // 3. Bounded concurrency (<= 3) and uninstalled pool (codex) skipped
+    expect(maxConcurrent).toBeLessThanOrEqual(3);
+    expect((await coordinator.refreshPoolQuotas("codex")).size).toBe(0);
+
+    // 4. Agy < 1.5.16 downgrade refuses probing without invoking probeQuota
+    probeQuota.mockClear();
+    const agyRes = await coordinator.probeAccount("agy", "acc_agy", { force: true });
+    expect(agyRes.observation).toBeNull();
+    expect(probeQuota).not.toHaveBeenCalled();
+  });
+
+  it("clears stale Codex quota on applyAccountSwitchedQuota(null) and defers busy WorkThreadManager rollover + forwards rate_limited", async () => {
+    const telemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], sessionFactory: vi.fn() as never },
+      workingDirectoryBase: makeTmp(),
+      log: stubLogger(),
+      isStopping: () => false,
+      getManager: () => null,
+      getChannel: () => null,
+      getRouter: () => null,
+    });
+    telemetry.handleProviderQuota({ agentId: "b1", backendId: "codex-cli", quota: quotaWithRemaining(50) });
+    expect(telemetry.providerQuotaSnapshots()).toHaveLength(1);
+    telemetry.applyAccountSwitchedQuota("codex-cli", null);
+    expect(telemetry.providerQuotaSnapshots()).toHaveLength(0);
+
+    // WorkThreadManager busy rollover + rate-limit forwarding
+    const workSession = fakeSession();
+    const stopSpy = vi.spyOn(workSession, "stop");
+    const onRuntimeError = vi.fn();
+    const wt = new WorkThreadManager({
+      sendFrame: vi.fn(),
+      resolveAccountEnv: () => ({ pool: "claude", accountId: "acc_wt", env: {}, stripKeys: [] }),
+      openSession: async () => ({ ok: true, session: workSession as never }),
+      onRuntimeError,
+      logger: stubLogger(),
+    });
+    try {
+      const startPromise = wt.handleCommand({
+        type: "work:start",
+        channelId: "ch_1",
+        turnId: "t_1",
+        prompt: "hello",
+        runtime: "claude",
+        cwd: makeTmp(),
+      });
+      await vi.waitFor(() => { expect(workSession.startResolver).toBeTruthy(); });
+      workSession.startResolver?.();
+      await startPromise;
+
+      // Request rollover while turn is busy -> deferred (not stopped immediately)
+      wt.rolloverIdleSessions(["claude"]);
+      await drainEventTasks();
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      // Turn completes with rate_limited error -> forwards onRuntimeError with bound accountId AND rolls over session
+      await workSession.pushAgentEvent({
+        type: "turn_completed",
+        turnId: "t_1",
+        commandIds: ["t_1"],
+        result: { outcome: "failed", error: { category: "runtime", code: "rate_limited", message: "HTTP 429", retryable: true } },
+      });
+      await vi.waitFor(() => { expect(stopSpy).toHaveBeenCalledWith(expect.objectContaining({ reason: "reset" })); });
+      expect(onRuntimeError).toHaveBeenCalledWith({
+        channelId: "ch_1",
+        backendId: "claude",
+        code: "rate_limited",
+        message: "HTTP 429",
+        accountId: "acc_wt",
+      });
+    } finally {
+      await wt.closeAll();
+    }
+  });
+
+  it("lets a concurrent manual switch win via revision check while auto-switch is probing backups", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("claude", { id: "acc_auto", label: "Auto" });
+    store.addOrUpdateAccount("claude", { id: "acc_manual", label: "Manual" });
+    store.setPolicy("claude", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    let releaseProbe!: () => void;
+    const probeGate = new Promise<void>((resolve) => { releaseProbe = resolve; });
+    const onAccountSwitched = vi.fn();
+
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: async () => {
+        await probeGate;
+        return quotaWithRemaining(80);
+      },
+      onAccountSwitched,
+    });
+
+    const autoTask = coordinator.observeActiveQuota("claude", quotaWithRemaining(2));
+    // User manually switches to acc_manual while backup probe is in flight
+    store.switchAccount("claude", "acc_manual");
+    releaseProbe();
+
+    await expect(autoTask).resolves.toBe(false);
+    expect(store.getState("claude").activeAccountId).toBe("acc_manual");
+    expect(onAccountSwitched).not.toHaveBeenCalled();
+  });
+
+  it("marks cooldown on rate_limited runtime error and rotates to next eligible account (wrapping to Default)", async () => {
+    const root = makeTmp();
+    const nowMs = Date.parse("2026-12-22T12:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => nowMs });
+    store.addOrUpdateAccount("codex", { id: "acc_1", label: "One" });
+    store.addOrUpdateAccount("codex", { id: "acc_signed_out", label: "SignedOut" });
+    store.markAccountStatus("codex", "acc_signed_out", { signedOutAt: "2026-12-22T11:00:00.000Z" });
+    store.switchAccount("codex", "acc_1");
+    store.setPolicy("codex", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    const onAccountSwitched = vi.fn();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => nowMs,
+      probeQuota: async (_pool, accountId) => (accountId === null ? quotaWithRemaining(75) : quotaWithRemaining(0)),
+      onAccountSwitched,
+    });
+
+    // Seed reset time for acc_1
+    const resetAt = "2026-12-22T14:00:00.000Z";
+    await coordinator.observeActiveQuota("codex-app", quotaWithRemaining(20, { resetsAt: resetAt }));
+
+    const switched = await coordinator.handleRuntimeError({
+      backendId: "codex-app",
+      code: "codex.usage_limit_exceeded",
+      message: "Usage limit exceeded",
+    });
+
+    expect(switched).toBe(true);
+    // Skips acc_signed_out and wraps around to Default (null)
+    expect(store.getState("codex").activeAccountId).toBeNull();
+    const acc1 = store.getState("codex").accounts.find((a) => a.id === "acc_1");
+    expect(acc1?.cooldownUntil).toBe(resetAt);
+    expect(onAccountSwitched).toHaveBeenCalledWith(expect.objectContaining({
+      pool: "codex",
+      previousAccountId: "acc_1",
+      nextAccountId: null,
+      reason: "auto_rate_limit",
+    }));
+  });
+
+  it("rolls over idle bots immediately, defers busy bots until turn_completed, and skips unrelated backends", async () => {
+    const sessions = new Map<string, FakeSession>();
+    const onRuntimeError = vi.fn();
+    const mgr = new AgentProcessManager({
+      driverFor: (_agentId, runtimeConfig) => fakeDriver((runtimeConfig?.runtime ?? "claude") as BuiltinBackendId),
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionFactory: ({ agentId }) => {
+        const s = fakeSession();
+        sessions.set(agentId, s);
+        return s as never;
+      },
+      onRuntimeError,
+      logger: stubLogger(),
+    });
+
+    try {
+      mgr.register("bot_idle", { runtimeConfig: makeRuntimeConfig({ runtime: "claude" }) });
+      mgr.register("bot_busy", { runtimeConfig: makeRuntimeConfig({ runtime: "claude" }) });
+      mgr.register("bot_other", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+
+      mgr.deliver("bot_idle", { id: "m1", text: "hi" });
+      mgr.deliver("bot_busy", { id: "m2", text: "work" });
+      mgr.deliver("bot_other", { id: "m3", text: "other" });
+      await drainEventTasks();
+
+      const idleSession = sessions.get("bot_idle")!;
+      const busySession = sessions.get("bot_busy")!;
+      const otherSession = sessions.get("bot_other")!;
+      const idleStop = vi.spyOn(idleSession, "stop");
+      const busyStop = vi.spyOn(busySession, "stop");
+      const otherStop = vi.spyOn(otherSession, "stop");
+
+      // Resolve start() for all three sessions; complete turns on idle & other, keep busy active
+      idleSession.startResolver?.();
+      busySession.startResolver?.();
+      otherSession.startResolver?.();
+      await vi.waitFor(() => {
+        expect(mgr.snapshot().agents.bot_idle.turnActive).toBe(true);
+        expect(mgr.snapshot().agents.bot_busy.turnActive).toBe(true);
+        expect(mgr.snapshot().agents.bot_other.turnActive).toBe(true);
+      });
+
+      await idleSession.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["m1"], result: { outcome: "success", backendSessionId: "sess-idle" } });
+      await otherSession.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["m3"], result: { outcome: "success", backendSessionId: "sess-other" } });
+      await drainEventTasks();
+
+      await mgr.rolloverBackendSessions(["claude"]);
+      await drainEventTasks();
+
+      // Idle claude bot stopped immediately; busy claude bot and unrelated agy bot kept running
+      expect(idleStop).toHaveBeenCalledTimes(1);
+      expect(busyStop).not.toHaveBeenCalled();
+      expect(otherStop).not.toHaveBeenCalled();
+
+      // Busy bot completes turn with a rate_limited error -> surfaces onRuntimeError & rolls over cleanly
+      await busySession.pushAgentEvent({
+        type: "turn_completed",
+        turnId: "test-turn",
+        commandIds: ["m2"],
+        result: { outcome: "failed", error: { category: "runtime", code: "rate_limited", message: "HTTP 429 rate limit exceeded", retryable: true } },
+      });
+      await drainEventTasks();
+
+      expect(onRuntimeError).toHaveBeenCalledWith({
+        agentId: "bot_busy",
+        backendId: "claude",
+        code: "rate_limited",
+        message: "HTTP 429 rate limit exceeded",
+        accountId: null,
+      });
+      expect(busyStop).toHaveBeenCalledTimes(1);
+      expect(otherStop).not.toHaveBeenCalled();
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("forgets resumeSessions on account rollover for both live idle and stopped bots", async () => {
+    const seenSessionIds: Record<string, Array<string | undefined>> = { bot_1: [], bot_stopped: [] };
+    const sessions: Record<string, FakeSession[]> = { bot_1: [], bot_stopped: [] };
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("claude"),
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionFactory: ({ ctx }) => {
+        seenSessionIds[ctx.agentId]!.push(ctx.config.sessionId);
+        const s = fakeSession({ closeOnStop: true });
+        sessions[ctx.agentId]!.push(s);
+        return s as never;
+      },
+      logger: stubLogger(),
+    });
+    try {
+      mgr.register("bot_1", { runtimeConfig: makeRuntimeConfig({ runtime: "claude" }), sessionId: "sess-acc-a" });
+      mgr.register("bot_stopped", { runtimeConfig: makeRuntimeConfig({ runtime: "claude" }), sessionId: "sess-stopped-a" });
+      mgr.deliver("bot_1", { id: "m1", text: "first" });
+      await drainEventTasks();
+      sessions.bot_1[0]!.startResolver?.();
+      await vi.waitFor(() => { expect(mgr.snapshot().agents.bot_1.turnActive).toBe(true); });
+      await sessions.bot_1[0]!.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["m1"], result: { outcome: "success", backendSessionId: "sess-acc-a" } });
+      await drainEventTasks();
+
+      await mgr.rolloverBackendSessions(["claude"]);
+      await vi.waitFor(() => { expect(mgr.snapshot().agents.bot_1.status).toBe("idle"); });
+
+      mgr.deliver("bot_1", { id: "m2", text: "second" });
+      mgr.deliver("bot_stopped", { id: "m3", text: "wake stopped" });
+      await vi.waitFor(() => {
+        expect(seenSessionIds.bot_1).toHaveLength(2);
+        expect(seenSessionIds.bot_stopped).toHaveLength(1);
+      });
+      expect(seenSessionIds.bot_1).toEqual(["sess-acc-a", undefined]);
+      expect(seenSessionIds.bot_stopped).toEqual([undefined]);
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("marks signedOutAt on unauthorized observation, clears it on recovery, and handles probe failures gracefully", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const { account } = store.addOrUpdateAccount("claude", { id: "acc_1", label: "One" });
+    store.switchAccount("claude", account.id);
+
+    const unauth: ProviderQuotaObservation = { status: "error", sourceEpoch: "U".repeat(22), code: "unauthorized", retryable: false };
+    let mode: "throw" | "unauth" | "ok" = "throw";
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: async () => {
+        if (mode === "throw") throw new Error("network down");
+        return mode === "unauth" ? unauth : quotaWithRemaining(80);
+      },
+    });
+
+    expect(coordinator.resolveActiveQuotaReadTarget("claude")).toMatchObject({ kind: "active", accountId: "acc_1" });
+    expect(coordinator.resolveActiveQuotaReadTarget("cursor")).toEqual({ kind: "unmanaged" });
+    expect(coordinator.isActiveAccount("claude", "acc_1")).toBe(true);
+    expect(coordinator.tagObservation("claude", unauth, "acc_1").sourceEpoch).not.toBe(unauth.sourceEpoch);
+
+    // Unmanaged backend (cursor) still polls in daemon-telemetry while downgraded agy < 1.5.16 managed account is blocked
+    const agyStore = new AccountStore({ alookHome: join(makeTmp(), ".alook"), hostHomeDir: root });
+    agyStore.addOrUpdateAccount("agy", { id: "acc_agy", label: "Agy" });
+    agyStore.switchAccount("agy", "acc_agy");
+    const agyCoordinator = new AccountAutoSwitchCoordinator({ store: agyStore, getAgyVersion: () => "1.5.15" });
+    expect(agyCoordinator.resolveActiveQuotaReadTarget("agy")).toEqual({ kind: "blocked" });
+
+    const providerQuotaReader = vi.fn(async () => quotaWithRemaining(70));
+    const telemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader },
+      workingDirectoryBase: makeTmp(),
+      log: stubLogger(),
+      isStopping: () => false,
+      getManager: () => null,
+      getChannel: () => null,
+      getRouter: () => null,
+      accountCoordinator: agyCoordinator,
+    });
+    telemetry.refreshMachineQuota("cursor");
+    telemetry.refreshMachineQuota("agy");
+    await drainEventTasks();
+    expect(providerQuotaReader).toHaveBeenCalledTimes(1);
+    expect(providerQuotaReader).toHaveBeenCalledWith("cursor");
+
+    // Probe error falls back cleanly without throwing
+    expect((await coordinator.probeAccount("claude", "acc_1", { force: true })).observation).toBeNull();
+
+    // Unauthorized marks signedOutAt
+    mode = "unauth";
+    await coordinator.probeAccount("claude", "acc_1", { force: true });
+    expect(store.getState("claude").accounts[0]?.signedOutAt).toBeTruthy();
+
+    // Recovery clears signedOutAt
+    mode = "ok";
+    await coordinator.notifyLoginCompleted("claude", "acc_1");
+    expect(store.getState("claude").accounts[0]?.signedOutAt).toBeUndefined();
+
+    // Default-account quota read options omit accountKey to share cache/401 bucket with refreshMachineQuota
+    expect(coordinator.buildQuotaReadOptions("claude", null).accountKey).toBeUndefined();
+  });
+
+  it("retries coalesced auto_rate_limit with unknown fallback when in-flight auto_threshold returns false", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("codex", { id: "acc_unknown", label: "Unknown" });
+    store.setPolicy("codex", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+
+    let releaseProbe!: () => void;
+    const probeGate = new Promise<void>((r) => { releaseProbe = r; });
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      probeQuota: async () => {
+        await probeGate;
+        return null;
+      },
+    });
+
+    // Threshold switch starts probing; rate_limited arrives while threshold switch is in flight
+    const thresholdTask = coordinator.observeActiveQuota("codex-cli", quotaWithRemaining(1));
+    const rateLimitTask = coordinator.handleRuntimeError({ backendId: "codex-cli", code: "rate_limited", message: "429" });
+    releaseProbe();
+
+    await expect(thresholdTask).resolves.toBe(true);
+    await expect(rateLimitTask).resolves.toBe(true);
+    expect(store.getState("codex").activeAccountId).toBe("acc_unknown");
+  });
+});

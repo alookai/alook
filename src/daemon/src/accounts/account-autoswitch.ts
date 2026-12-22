@@ -1,0 +1,269 @@
+import { createHash } from "node:crypto";
+import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
+import { readBuiltinProviderQuota, readCodexQuota, type QuotaReadOptions } from "@alook/agent-driver/host";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { applyAccountEnvToBase, assertAgyIsolationSupported, buildPoolIsolationEnv } from "./account-env.js";
+import {
+  AccountStoreError, backendToAccountPool, DEFAULT_ACCOUNT_ID,
+  type AccountPool, type AccountStore, type AccountSwitchReason, type CachedAccountQuota, type ManagedAccountView,
+} from "./account-store.js";
+
+const HYSTERESIS_MARGIN = 5;
+const WARNING_MARGIN = 10;
+const MAX_PROBE_CONCURRENCY = 3;
+const RATE_LIMIT_RE = /(?:rate[ _-]?limit|usage[ _-]?limit|quota[ _-]?exceeded|too[ _-]?many[ _-]?requests|hit your (?:usage |rate )?limit|\b429\b)/i;
+
+export function deriveAccountSourceEpoch(accountId: string | null, baseEpoch: string): string {
+  if (!accountId || accountId === DEFAULT_ACCOUNT_ID) return baseEpoch;
+  return createHash("sha256").update(`${accountId}\0${baseEpoch}`, "utf8").digest("base64url").slice(0, 22);
+}
+
+const tagObservationForAccount = (accountId: string | null, obs: ProviderQuotaObservation): ProviderQuotaObservation => {
+  const epoch = deriveAccountSourceEpoch(accountId, obs.sourceEpoch);
+  return epoch === obs.sourceEpoch ? obs : { ...obs, sourceEpoch: epoch };
+};
+
+function summarizeQuotaObservation(obs: ProviderQuotaObservation | null): { minRemainingPercent: number | null; earliestResetAt: string | null } {
+  if (!obs || obs.status !== "available" || obs.limits.length === 0) return { minRemainingPercent: null, earliestResetAt: null };
+  let minRemaining = Number.POSITIVE_INFINITY;
+  let earliestMs = Number.POSITIVE_INFINITY;
+  let earliestResetAt: string | null = null;
+  for (const limit of obs.limits) {
+    minRemaining = Math.min(minRemaining, Math.max(0, Math.min(100, 100 - limit.usedPercent)));
+    const parsed = limit.resetsAt ? Date.parse(limit.resetsAt) : Number.NaN;
+    if (Number.isFinite(parsed) && parsed < earliestMs) {
+      earliestMs = parsed;
+      earliestResetAt = limit.resetsAt!;
+    }
+  }
+  return { minRemainingPercent: Number.isFinite(minRemaining) ? minRemaining : null, earliestResetAt };
+}
+
+type AccountQuotaProbeFn = (pool: AccountPool, accountId: string | null, options: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>;
+const cacheKey = (pool: AccountPool, id: string | null): string => `${pool}:${id ?? DEFAULT_ACCOUNT_ID}`;
+
+export class AccountAutoSwitchCoordinator {
+  private readonly probeQuota: AccountQuotaProbeFn;
+  private readonly inactiveTtlMs: number;
+  private readonly defaultCooldownMs: number;
+  private readonly now: () => number;
+  private readonly quotaCache = new Map<string, CachedAccountQuota>();
+  private readonly inFlightProbes = new Map<string, Promise<CachedAccountQuota>>();
+  private readonly inFlightSwitches = new Map<AccountPool, { reason: "auto_threshold" | "auto_rate_limit"; promise: Promise<boolean> }>();
+  private readonly pendingRateLimitRetry = new Set<AccountPool>();
+  private readonly manualPinnedAccountByPool = new Map<AccountPool, string | null>();
+
+  constructor(private readonly opts: {
+    store: AccountStore; probeQuota?: AccountQuotaProbeFn;
+    getAgyVersion?: () => string | null; isPoolInstalled?: (pool: AccountPool) => boolean;
+    inactiveTtlMs?: number; defaultCooldownMs?: number; now?: () => number;
+    onAccountSwitched?: (event: {
+      pool: AccountPool; previousAccountId: string | null; nextAccountId: string | null;
+      reason: AccountSwitchReason; cachedObservation: ProviderQuotaObservation | null;
+    }) => void | Promise<void>;
+    onQuotaRefreshed?: (pool: AccountPool, accountId: string | null, observation: ProviderQuotaObservation | null) => void;
+  }) {
+    this.probeQuota = opts.probeQuota ?? ((pool, _id, readOpts) => (pool === "codex" ? readCodexQuota(readOpts) : readBuiltinProviderQuota(pool, readOpts)));
+    this.inactiveTtlMs = opts.inactiveTtlMs ?? 60_000;
+    this.defaultCooldownMs = opts.defaultCooldownMs ?? 30 * 60_000;
+    this.now = opts.now ?? (() => Date.now());
+  }
+
+  buildQuotaReadOptions(pool: AccountPool, accountId: string | null): QuotaReadOptions {
+    const baseEnv = sanitizeChildEnv(process.env);
+    if (!accountId || accountId === DEFAULT_ACCOUNT_ID) return { env: baseEnv };
+    if (pool === "agy") assertAgyIsolationSupported(this.opts.getAgyVersion);
+    return {
+      accountKey: cacheKey(pool, accountId),
+      env: applyAccountEnvToBase(baseEnv, buildPoolIsolationEnv(pool, this.opts.store.accountHomeDir(pool, accountId), { mode: "probe" })),
+    };
+  }
+
+  resolveActiveQuotaReadTarget(backend: BuiltinBackendId):
+    | { kind: "unmanaged" }
+    | { kind: "blocked" }
+    | { kind: "active"; accountId: string | null; readOptions?: QuotaReadOptions } {
+    const pool = backendToAccountPool(backend);
+    if (!pool) return { kind: "unmanaged" };
+    const activeId = this.opts.store.getActiveAccount(pool).accountId;
+    if (!activeId) return { kind: "active", accountId: null };
+    try { return { kind: "active", accountId: activeId, readOptions: this.buildQuotaReadOptions(pool, activeId) }; }
+    catch { return { kind: "blocked" }; }
+  }
+
+  isActiveAccount(backend: BuiltinBackendId, accountId: string | null): boolean {
+    const pool = backendToAccountPool(backend);
+    return !pool || this.opts.store.getActiveAccount(pool).accountId === accountId;
+  }
+
+  tagObservation(backend: BuiltinBackendId, raw: ProviderQuotaObservation, accountId?: string | null): ProviderQuotaObservation {
+    const pool = backendToAccountPool(backend);
+    return pool ? tagObservationForAccount(accountId !== undefined ? accountId : this.opts.store.getActiveAccount(pool).accountId, raw) : raw;
+  }
+
+  getCachedQuota(pool: AccountPool, accountId: string | null): CachedAccountQuota | null { return this.quotaCache.get(cacheKey(pool, accountId)) ?? null; }
+  clearCachedQuota(pool: AccountPool, accountId: string | null): void { this.quotaCache.delete(cacheKey(pool, accountId)); }
+  clearManualPin(pool: AccountPool): void { this.manualPinnedAccountByPool.delete(pool); }
+
+  private recordObservation(pool: AccountPool, accountId: string | null, raw: ProviderQuotaObservation | null): CachedAccountQuota {
+    const observation = raw ? tagObservationForAccount(accountId, raw) : null;
+    const entry: CachedAccountQuota = { observation, ...summarizeQuotaObservation(observation), fetchedAt: this.now() };
+    this.quotaCache.set(cacheKey(pool, accountId), entry);
+    if (accountId !== null && observation?.status === "error" && observation.code === "unauthorized") {
+      this.opts.store.markAccountStatus(pool, accountId, { signedOutAt: new Date(this.now()).toISOString() });
+    } else if (accountId !== null && observation?.status === "available") {
+      this.opts.store.markAccountStatus(pool, accountId, { signedOutAt: null });
+    }
+    return entry;
+  }
+
+  async probeAccount(pool: AccountPool, rawId: string | null, opts?: { force?: boolean }): Promise<CachedAccountQuota> {
+    const accountId = rawId === DEFAULT_ACCOUNT_ID ? null : rawId;
+    const key = cacheKey(pool, accountId);
+    const cached = this.quotaCache.get(key);
+    if (!opts?.force && cached && this.opts.store.getState(pool).activeAccountId !== accountId && this.now() - cached.fetchedAt < this.inactiveTtlMs) return cached;
+    const existing = this.inFlightProbes.get(key);
+    if (existing) return existing;
+    const empty = (): CachedAccountQuota => ({ observation: null, minRemainingPercent: null, earliestResetAt: null, fetchedAt: this.now() });
+    let readOptions: QuotaReadOptions;
+    try { readOptions = this.buildQuotaReadOptions(pool, accountId); }
+    catch {
+      const fb = empty();
+      this.quotaCache.set(key, fb);
+      return fb;
+    }
+    const task = this.probeQuota(pool, accountId, readOptions)
+      .then((raw) => this.recordObservation(pool, accountId, raw))
+      .catch(() => {
+        const fb = cached ?? empty();
+        this.quotaCache.set(key, fb);
+        return fb;
+      })
+      .finally(() => { if (this.inFlightProbes.get(key) === task) this.inFlightProbes.delete(key); });
+    this.inFlightProbes.set(key, task);
+    return task;
+  }
+
+  async refreshPoolQuotas(pool: AccountPool, opts?: { force?: boolean; includeActive?: boolean }): Promise<Map<string, CachedAccountQuota>> {
+    const results = new Map<string, CachedAccountQuota>();
+    if (this.opts.isPoolInstalled && !this.opts.isPoolInstalled(pool)) return results;
+    const targets = this.opts.store.list(pool).accounts.filter((row) => opts?.includeActive !== false || !row.active);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(MAX_PROBE_CONCURRENCY, targets.length) }, async () => {
+      while (next < targets.length) {
+        const row = targets[next++]!;
+        results.set(row.id, await this.probeAccount(pool, row.isDefault ? null : row.id, { force: opts?.force }));
+      }
+    }));
+    return results;
+  }
+
+  async notifyLoginCompleted(pool: AccountPool, accountId: string): Promise<void> { await this.probeAccount(pool, accountId, { force: true }); }
+
+  async notifyManualSwitch(
+    pool: AccountPool,
+    previousAccountId: string | null,
+    nextAccountId: string | null,
+    opts?: { pinManual?: boolean },
+  ): Promise<void> {
+    if (opts?.pinManual === false) this.manualPinnedAccountByPool.delete(pool);
+    else this.manualPinnedAccountByPool.set(pool, nextAccountId);
+    await this.opts.onAccountSwitched?.({ pool, previousAccountId, nextAccountId, reason: "manual", cachedObservation: this.getCachedQuota(pool, nextAccountId)?.observation ?? null });
+    void this.probeAccount(pool, nextAccountId, { force: true }).then((entry) => {
+      if (this.opts.store.getActiveAccount(pool).accountId === nextAccountId) {
+        this.opts.onQuotaRefreshed?.(pool, nextAccountId, entry.observation);
+      }
+    }).catch(() => {});
+  }
+
+  async observeActiveQuota(backend: BuiltinBackendId, raw: ProviderQuotaObservation, observedAccountId?: string | null): Promise<boolean> {
+    const pool = backendToAccountPool(backend);
+    if (!pool) return false;
+    const state = this.opts.store.getState(pool);
+    const targetId = observedAccountId !== undefined ? observedAccountId : state.activeAccountId;
+    const entry = this.recordObservation(pool, targetId, raw);
+    if (targetId !== state.activeAccountId || !state.autoSwitchEnabled || entry.minRemainingPercent === null) return false;
+    if (this.manualPinnedAccountByPool.has(pool) && this.manualPinnedAccountByPool.get(pool) === targetId) {
+      if (entry.minRemainingPercent >= state.switchThresholdPercent + HYSTERESIS_MARGIN) this.manualPinnedAccountByPool.delete(pool);
+      else return false;
+    }
+    if (entry.minRemainingPercent < state.switchThresholdPercent) return this.runSerializedSwitch(pool, "auto_threshold");
+    if (entry.minRemainingPercent < state.switchThresholdPercent + WARNING_MARGIN) await this.refreshPoolQuotas(pool, { force: false, includeActive: false });
+    return false;
+  }
+
+  async handleRuntimeError(info: { backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }): Promise<boolean> {
+    if (!RATE_LIMIT_RE.test(info.code) && !RATE_LIMIT_RE.test(info.message)) return false;
+    const pool = backendToAccountPool(info.backendId);
+    if (!pool) return false;
+    const state = this.opts.store.getState(pool);
+    if (!state.autoSwitchEnabled || (info.accountId !== undefined && info.accountId !== state.activeAccountId)) return false;
+    this.manualPinnedAccountByPool.delete(pool);
+    const resetAt = this.getCachedQuota(pool, state.activeAccountId)?.earliestResetAt;
+    const resetMs = resetAt ? Date.parse(resetAt) : Number.NaN;
+    const until = Number.isFinite(resetMs) && resetMs > this.now() ? resetMs : this.now() + this.defaultCooldownMs;
+    this.opts.store.markAccountStatus(pool, state.activeAccountId, { cooldownUntil: new Date(until).toISOString() });
+    return this.runSerializedSwitch(pool, "auto_rate_limit");
+  }
+
+  private runSerializedSwitch(pool: AccountPool, reason: "auto_threshold" | "auto_rate_limit"): Promise<boolean> {
+    const existing = this.inFlightSwitches.get(pool);
+    if (existing) {
+      if (reason === "auto_rate_limit" && existing.reason === "auto_threshold") this.pendingRateLimitRetry.add(pool);
+      return existing.promise;
+    }
+    const run = async (): Promise<boolean> => {
+      const switched = await this.evaluateAndSwitch(pool, reason);
+      if (!switched && this.pendingRateLimitRetry.delete(pool)) {
+        return this.evaluateAndSwitch(pool, "auto_rate_limit");
+      }
+      this.pendingRateLimitRetry.delete(pool);
+      return switched;
+    };
+    const promise = run().finally(() => {
+      if (this.inFlightSwitches.get(pool)?.promise === promise) this.inFlightSwitches.delete(pool);
+    });
+    this.inFlightSwitches.set(pool, { reason, promise });
+    return promise;
+  }
+
+  private async evaluateAndSwitch(pool: AccountPool, reason: "auto_threshold" | "auto_rate_limit"): Promise<boolean> {
+    const initial = this.opts.store.getState(pool);
+    if (!initial.autoSwitchEnabled) return false;
+    const startPoolRev = initial.revision;
+    await this.refreshPoolQuotas(pool, { force: false, includeActive: false });
+    const current = this.opts.store.list(pool);
+    if (current.poolRevision !== startPoolRev || !current.autoSwitchEnabled) return false;
+    const chosen = this.selectNextCandidate(pool, current.accounts, current.switchThresholdPercent, reason === "auto_rate_limit");
+    if (!chosen) return false;
+    const nextId = chosen.isDefault ? null : chosen.id;
+    try { this.opts.store.switchAccount(pool, nextId, { expectedPoolRevision: startPoolRev }); }
+    catch (error) {
+      if (error instanceof AccountStoreError && error.code === "ACCOUNTS_CONFLICT") return false;
+      throw error;
+    }
+    this.manualPinnedAccountByPool.delete(pool);
+    await this.opts.onAccountSwitched?.({ pool, previousAccountId: initial.activeAccountId, nextAccountId: nextId, reason, cachedObservation: this.getCachedQuota(pool, nextId)?.observation ?? null });
+    return true;
+  }
+
+  private selectNextCandidate(pool: AccountPool, ordered: readonly ManagedAccountView[], threshold: number, allowUnknownFallback: boolean): ManagedAccountView | null {
+    const activeIdx = ordered.findIndex((a) => a.active);
+    if (ordered.length <= 1 || activeIdx < 0) return null;
+    const nowMs = this.now();
+    const minEligible = threshold + HYSTERESIS_MARGIN;
+    let unknownFallback: ManagedAccountView | null = null;
+    for (let offset = 1; offset < ordered.length; offset += 1) {
+      const c = ordered[(activeIdx + offset) % ordered.length]!;
+      if (c.signedOutAt || (c.cooldownUntil && Date.parse(c.cooldownUntil) > nowMs)) continue;
+      const cached = this.getCachedQuota(pool, c.isDefault ? null : c.id);
+      if (cached?.observation?.status === "error" && cached.observation.code === "unauthorized") continue;
+      if (cached?.minRemainingPercent !== null && cached?.minRemainingPercent !== undefined) {
+        if (cached.minRemainingPercent >= minEligible) return c;
+        continue;
+      }
+      if (allowUnknownFallback) unknownFallback ??= c;
+    }
+    return allowUnknownFallback ? unknownFallback : null;
+  }
+}

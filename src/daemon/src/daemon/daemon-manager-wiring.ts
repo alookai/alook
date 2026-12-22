@@ -1,5 +1,6 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import type { HostAgentActivity } from "@alook/shared";
+import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { buildBotHostConfig } from "../clones/runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
@@ -61,6 +62,9 @@ export interface DaemonManagerOptionsDeps {
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   diagnosticTrace: DiagnosticFsmTrace;
   onRuntimeRawLine?: (agentId: string, line: string) => void;
+  resolveAccountEnv?: ResolveAccountEnvFn;
+  activeAccountIdFor?: ManagerRuntimeOpts["activeAccountIdFor"];
+  onRuntimeError?: ManagerRuntimeOpts["onRuntimeError"];
   sessionFactory?: SessionFactory;
   prepareUnreadDelivery: (
     agentId: string,
@@ -159,7 +163,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     },
     sessionFactory: deps.sessionFactory ?? opts.sessionFactory ?? createBuiltinDaemonSessionFactory(deps.onRuntimeRawLine, (agentId, text) => {
       log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
-    }),
+    }, deps.resolveAccountEnv),
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       deps.getRouter()?.recordRuntimeSpawnFailure(runtimeId, reason);
     },
@@ -176,6 +180,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         workingDirectory: deps.workdirFor(agentId),
         credentialProxy: { broker, proxyUrl, runnerKey, capabilities: opts.capabilities },
         agentCliPath: deps.resolvedCliPath ?? opts.agentCliPath,
+        ...(deps.resolveAccountEnv ? { resolveAccountEnv: deps.resolveAccountEnv } : {}),
         config: buildBotHostConfig(botMeta),
       } as Omit<HostLaunchContext, "prompt" | "standingPrompt"> & { config?: HostLaunchContext["config"] };
     },
@@ -230,6 +235,8 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onTokenUsageStatus: telemetry.setTokenUsageAvailability,
     onTokenUsage: telemetry.recordTokenUsage,
     onProviderQuota: telemetry.handleProviderQuota,
+    ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
+    ...(deps.onRuntimeError ? { onRuntimeError: deps.onRuntimeError } : {}),
     onBotAuditEvent: (agentId, event, context) => {
       deps.emitBotAuditEvent(agentId, event, context);
       if (event.kind === "error") {

@@ -156,10 +156,15 @@ export async function restartForRuntimeConfig(
   host: ManagerRuntimeHost,
   agentId: string,
   session: DaemonAgentSession,
+  options?: { forgetSession?: boolean },
 ): Promise<void> {
   if (host.sessions.get(agentId) !== session) return;
   await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
   host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
+  if (options?.forgetSession) {
+    host.resumeSessions.delete(agentId);
+    host.liveSessions.delete(agentId);
+  }
   host.opts.timeline?.fenceSession(agentId);
   host.markResetting(agentId);
   await host.stop(agentId);

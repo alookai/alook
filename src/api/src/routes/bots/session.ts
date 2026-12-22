@@ -8,6 +8,7 @@ import {
   requireHumanAuth,
 } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
+import { pushMachineManageCommand } from "../../services/bot-push"
 import {
   pushAgentNapToMachine,
   pushAgentResetToMachine,
@@ -19,7 +20,6 @@ import {
   projectOwnerDiagnosticReport,
   type ApiOwnerDiagnosticReportSource,
 } from "../../services/misc-domain"
-import { wsDoFetch } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
 import { requireBotActor } from "../route-helpers"
 
@@ -146,44 +146,21 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       return c.json({ error: "MACHINE_OFFLINE" }, 409)
     }
 
-    try {
-      const response = await wsDoFetch(
-        c.env,
-        `/community-machine/by-id/${encodeURIComponent(machine.id)}/pii`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ type: "pii:manage", botId, ...payload.data }),
-        },
-        { label: machine.id, type: "pii:manage" },
-      )
-      if (!response.ok) return c.json({ error: "PII_UNAVAILABLE" }, 503)
-      const receipt = (await response.json()) as { sent?: unknown; unsupported?: unknown }
-      if (
-        typeof receipt.sent !== "number"
-        || !Number.isSafeInteger(receipt.sent)
-        || receipt.sent < 0
-      ) {
-        return c.json({ error: "PII_UNAVAILABLE" }, 503)
-      }
-      if (receipt.sent === 0) {
-        return c.json(
-          {
-            error:
-              typeof receipt.unsupported === "number" && receipt.unsupported > 0
-                ? "UPGRADE_REQUIRED"
-                : "MACHINE_OFFLINE",
-          },
-          409,
-        )
-      }
-      return Response.json(
-        { dispatched: true, requestId: payload.data.requestId },
-        { status: 202, headers: { "Cache-Control": "no-store" } },
-      )
-    } catch {
-      return c.json({ error: "PII_UNAVAILABLE" }, 503)
+    const result = await pushMachineManageCommand(
+      c.env,
+      machine.id,
+      "pii",
+      "pii:manage",
+      { type: "pii:manage", botId, ...payload.data },
+    )
+    if (result.deliveryError) return c.json({ error: "PII_UNAVAILABLE" }, 503)
+    if (result.sent === 0) {
+      return c.json({ error: result.unsupported > 0 ? "UPGRADE_REQUIRED" : "MACHINE_OFFLINE" }, 409)
     }
+    return Response.json(
+      { dispatched: true, requestId: payload.data.requestId },
+      { status: 202, headers: { "Cache-Control": "no-store" } },
+    )
   })
   .post(
     "/:id/diagnostics",

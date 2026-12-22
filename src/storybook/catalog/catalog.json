@@ -2500,8 +2500,7 @@
       "candidates": [
         "MachineQuotaCard",
         "MachineQuotaSummary",
-        "QuotaHistoryBarStrip",
-        "QuotaRing"
+        "QuotaHistoryBarStrip"
       ],
       "kind": "composition",
       "examples": [
@@ -2889,6 +2888,21 @@
         }
       ],
       "reason": "The authored stories mount the original PlanTokenCapacityCard and BotTokenUsagePanel components across Light, Dark, Desktop, and Mobile 375px states."
+    },
+    {
+      "source": "src/web/src/components/community/bots/quota-ring.tsx",
+      "application": "Web",
+      "candidates": [
+        "QuotaRing"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-machines-multi-account--power-user-light-quick-switcher-sign-in",
+          "region": "Circular quota remaining indicator shared across machine quota cards and multi-account rows"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
       "source": "src/web/src/components/community/bots/reasoning-effort-field.tsx",
@@ -3873,8 +3887,11 @@
       "source": "src/web/src/components/community/machines/machine-card.tsx",
       "application": "Web",
       "candidates": [
+        "MachineAccountsDialog",
         "MachineCard",
-        "MachineCardFrame"
+        "MachineCardBody",
+        "MachineCardFrame",
+        "MachineCardWithAccounts"
       ],
       "kind": "composition",
       "examples": [
@@ -3956,10 +3973,33 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/machines/machine-runtime-accounts.tsx",
+      "application": "Web",
+      "candidates": [
+        "AccountStatusLine",
+        "InlineSignInCard",
+        "MachineAccountsDialog",
+        "MachineRuntimeAccountsSection"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-machines-multi-account--first-time-manage-accounts-dialog-sign-in",
+          "region": "Manage accounts dialog and inline local sign-in flow"
+        },
+        {
+          "story": "web-business-machines-multi-account--power-user-light-quick-switcher-sign-in",
+          "region": "Multi-account quick-switcher popover, quota rings, and auto-switch controls"
+        }
+      ],
+      "reason": "The authored story mounts MachineAccountsDialog and MachineRuntimeAccountsSection inside the real Machines surface across light, dark, and mobile viewports."
+    },
+    {
       "source": "src/web/src/components/community/machines/machine-runtimes.tsx",
       "application": "Web",
       "candidates": [
         "HealthyRuntimePopoverChip",
+        "MachineRuntimeAccountsSection",
         "MachineRuntimes",
         "RuntimeBadge",
         "RuntimeChip",
@@ -13439,6 +13479,48 @@
       "title": "Web/Business/Loading and errors",
       "name": "Friends",
       "source": "src/storybook/stories/business/loading-and-errors.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--first-time-single-account-clean-popover",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "First Time Single Account Clean Popover",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--first-time-overflow-menu-entry",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "First Time Overflow Menu Entry",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--first-time-manage-accounts-dialog-sign-in",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "First Time Manage Accounts Dialog Sign In",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--power-user-light-quick-switcher-sign-in",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Power User Light Quick Switcher Sign In",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--power-user-dark-menu-and-low-quota",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Power User Dark Menu And Low Quota",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--mobile-light-manage-accounts-sheet",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Mobile Light Manage Accounts Sheet",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-multi-account--mobile-dark-sign-in-sheet",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Mobile Dark Sign In Sheet",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
     },
     {
       "id": "web-business-machines-cli-updates--machines-desktop-light",

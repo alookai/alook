@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import type { BuiltinBackendId } from "@alook/agent-driver";
 import { computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import { buildCloneSystemPrompt } from "./prompt.js";
@@ -48,6 +49,7 @@ export interface CloneLifecycleHost {
   entryKey: (agentId: string, handle: string) => string;
   resolveMainAgent: (agentId: string) => MainAgentCloneContext | null;
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
+  activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onClonesChanged?: (agentId: string) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
@@ -199,6 +201,7 @@ export async function launchCloneSession(
       voucher: voucher!.voucher,
       session,
       backendId: session.backendId ?? null,
+      accountId: session.backendId ? (host.activeAccountIdFor?.(session.backendId) ?? null) : null,
       configuredModel: session.configuredModel ?? null,
       observedModel: null,
       ephemeralWorkDir: ephemeralWorkDir!,

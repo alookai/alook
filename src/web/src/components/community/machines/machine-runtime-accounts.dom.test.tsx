@@ -1,0 +1,434 @@
+import { QueryClient } from "@tanstack/react-query"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  MACHINE_ACCOUNTS_CAPABILITY,
+  WS_EVENTS,
+  type MachineAccountPoolState,
+  type MachineAccountsSnapshot,
+  type ProviderQuotaObservation,
+} from "@alook/shared"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
+import { communityKeys } from "@/lib/query-keys"
+import { tid } from "@/lib/community/testids"
+import {
+  handleMachineAccounts,
+  type MachineAccountsCacheEntry,
+} from "@/lib/community/ws/machine-accounts-events"
+import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
+import type { MachineWithOptionalCapabilities } from "@/lib/community/bots/runtime-updates"
+import { MachineCard } from "./machine-card"
+
+const mocks = vi.hoisted(() => ({
+  apiFetch: vi.fn(),
+  isMobile: false,
+  handleExternalLink: vi.fn(),
+}))
+
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
+}))
+
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => mocks.isMobile,
+}))
+
+vi.mock("@/components/community/messages/markdown/message-external-link", () => ({
+  handleMessageExternalLinkClick: (...args: unknown[]) => mocks.handleExternalLink(...args),
+}))
+
+function quota(remainingPct: number, resetMins = 121): ProviderQuotaObservation {
+  return {
+    status: "available",
+    sourceEpoch: `epoch-${remainingPct}`,
+    freshForSeconds: 300,
+    limits: [{
+      bucket: {
+        product: { kind: "reported", id: "claude", displayName: "Claude" },
+        model: { kind: "not_applicable" },
+        window: { kind: "rolling", durationSeconds: 18_000, displayName: "5h limit" },
+        limitId: "five-hour",
+      },
+      usedPercent: 100 - remainingPct,
+      resetsAt: new Date(Date.now() + resetMins * 60_000).toISOString(),
+    }],
+  }
+}
+
+const BASE_MACHINE: MachineWithOptionalCapabilities = {
+  id: "m1",
+  hostname: "work-mbp.local",
+  displayName: "Work MacBook",
+  platform: "darwin",
+  arch: "arm64",
+  osRelease: "24.2.0",
+  daemonVersion: "0.1.110",
+  status: "online",
+  lastSeenAt: "2026-12-22T06:00:00Z",
+  capabilities: [MACHINE_ACCOUNTS_CAPABILITY],
+  availableRuntimes: [
+    { id: "claude", version: "1.0.5", status: "healthy", installMethod: "native", updateCapability: "supported" },
+    { id: "codex-cli", version: "0.130.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+    { id: "codex-app", version: "0.130.0", status: "healthy", installMethod: "app_managed", updateCapability: "app_managed" },
+    { id: "agy", version: "1.5.18", status: "healthy", installMethod: "native", updateCapability: "manual" },
+  ],
+  createdAt: "2026-12-01T00:00:00Z",
+  updatedAt: "2026-12-22T06:00:00Z",
+}
+
+const SINGLE_SNAPSHOT: MachineAccountsSnapshot = {
+  revision: 1,
+  pools: [{
+    poolId: "claude",
+    activeAccountId: null,
+    autoSwitchEnabled: false,
+    switchThresholdPercent: 5,
+    accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(74) }],
+  }],
+}
+
+const MULTI_SNAPSHOT: MachineAccountsSnapshot = {
+  revision: 4,
+  pools: [{
+    poolId: "claude",
+    activeAccountId: null,
+    autoSwitchEnabled: true,
+    switchThresholdPercent: 5,
+    accounts: [
+      { id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(3, 35) },
+      { id: "work", label: "Work", isDefault: false, order: 1, status: "ready", quota: quota(20, 241), cooldownUntil: new Date(Date.now() + 600_000).toISOString() },
+      { id: "personal", label: "Personal", isDefault: false, order: 2, status: "auth_required" },
+      { id: "signing", label: "Signing", isDefault: false, order: 3, status: "logging_in" },
+      { id: "broken", label: "Broken", isDefault: false, order: 4, status: "error" },
+      { id: "noquota", label: "NoQuota", isDefault: false, order: 5, status: "ready" },
+    ],
+  }],
+}
+
+const BANNED_INTERNAL_WORDS = [
+  /\bbackend\b/i,
+  /\bruntimeId\b/,
+  /\bCODEX_HOME\b/,
+  /\bCLAUDE_CONFIG_DIR\b/,
+  /\bprofile\b/i,
+  /\bdaemon\b/i,
+  /\bsourceEpoch\b/,
+  /\bexpectedRevision\b/,
+]
+
+function renderWithClient(
+  machine: MachineWithOptionalCapabilities,
+  entry?: MachineAccountsCacheEntry,
+) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (entry) {
+    client.setQueryData<MachineAccountsCacheEntry>(communityKeys.machineAccounts(machine.id), entry)
+  }
+  const view = render(
+    <CommunityTestProvider client={client}>
+      <MachineCard machine={machine} onDelete={() => {}} onReconnect={() => {}} />
+    </CommunityTestProvider>,
+  )
+  return { ...view, client }
+}
+
+function wireAutoAck(client: QueryClient, snapshot: MachineAccountsSnapshot) {
+  const ops: unknown[] = []
+  mocks.apiFetch.mockImplementation(async (_url: string, init: { body: string }) => {
+    const parsed = JSON.parse(init.body) as { requestId: string; operation: unknown }
+    ops.push(parsed.operation)
+    queueMicrotask(() => {
+      handleMachineAccounts(
+        { type: WS_EVENTS.MACHINE_ACCOUNTS, machineId: "m1", requestId: parsed.requestId, snapshot },
+        { queryClient: client } as PresenceMachineEventContext,
+      )
+    })
+    return { dispatched: true, requestId: parsed.requestId }
+  })
+  return ops
+}
+
+describe("Machine multi-account progressive disclosure and end-to-end interactions", () => {
+  beforeEach(() => {
+    mocks.apiFetch.mockReset()
+    mocks.handleExternalLink.mockReset()
+    mocks.isMobile = false
+  })
+
+  it("hides multi-account UI on single-account chips/popovers, deduplicates Codex tabs, and shows Refresh on single-runtime machines", async () => {
+    const { client, ...view } = renderWithClient(BASE_MACHINE, { snapshot: SINGLE_SNAPSHOT })
+    const ops = wireAutoAck(client, SINGLE_SNAPSHOT)
+
+    // Zero cold-start HTTP requests on mount.
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+    const chip = view.getByTestId(tid.machineRuntimeChip("m1", "claude"))
+    expect(chip.querySelector('[data-slot="runtime-account-count"]')).toBeNull()
+    expect(chip.querySelector('[data-slot="runtime-account-dot"]')).toBeNull()
+
+    fireEvent.click(chip)
+    const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    expect(popover).toHaveTextContent("v1.0.5")
+    expect(popover).not.toHaveTextContent("Auto-switch")
+    expect(popover).not.toHaveTextContent("Add account")
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+    fireEvent.click(chip)
+
+    // Overflow menu reveals Manage accounts… -> fires on-demand list (refreshQuota: false).
+    fireEvent.click(view.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await view.findByTestId(tid.machineManageAccounts("m1")))
+    await waitFor(() => expect(ops).toEqual([{ type: "list", refreshQuota: false }]))
+
+    const dialog = await view.findByTestId(tid.machineManageAccountsDialog("m1"))
+    // Dual Codex runtimes (codex-cli + codex-app) deduplicate to ONE Codex tab!
+    const tabs = screen.getAllByRole("tab")
+    expect(tabs.map((t) => t.textContent)).toEqual(["Claude", "Codex", "Antigravity"])
+    // Switching tabs updates active runtime panel & Add account dispatches login_start for that pool.
+    fireEvent.click(tabs[1]!)
+    const addBtn = await screen.findByTestId(tid.machineRuntimeAddAccount("m1", "codex-cli"))
+    fireEvent.click(addBtn)
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_start", poolId: "codex" }))
+    expect(dialog).toHaveTextContent("Stored only on this computer")
+    for (const pattern of BANNED_INTERNAL_WORDS) {
+      expect(dialog.textContent).not.toMatch(pattern)
+    }
+
+    // Refresh quotas button sends refreshQuota: true.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh quotas" }))
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "list", refreshQuota: true }))
+
+    view.unmount()
+
+    // Single-runtime machine STILL shows Refresh quotas button!
+    const singleRuntimeMachine: MachineWithOptionalCapabilities = {
+      ...BASE_MACHINE,
+      availableRuntimes: [{ id: "claude", version: "1.0.5", status: "healthy" }],
+    }
+    const singleView = renderWithClient(singleRuntimeMachine, { snapshot: SINGLE_SNAPSHOT })
+    wireAutoAck(singleView.client, SINGLE_SNAPSHOT)
+    fireEvent.click(singleView.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await singleView.findByTestId(tid.machineManageAccounts("m1")))
+    await singleView.findByTestId(tid.machineManageAccountsDialog("m1"))
+    expect(screen.queryAllByRole("tab")).toHaveLength(0)
+    expect(screen.getByRole("button", { name: "Refresh quotas" })).toBeInTheDocument()
+  })
+
+  it("activates multi-account quick-switcher, renders all account statuses, dispatches re-auth accountId, and NEVER locks controls on transient errors", async () => {
+    const { client, ...view } = renderWithClient(BASE_MACHINE, {
+      snapshot: MULTI_SNAPSHOT,
+    })
+    const ops: unknown[] = []
+    mocks.apiFetch.mockImplementation(async (_url: string, init: { body: string }) => {
+      const parsed = JSON.parse(init.body) as { requestId: string; operation: { type: string } }
+      ops.push(parsed.operation)
+      const isInitialList = ops.length === 1 && parsed.operation.type === "list"
+      queueMicrotask(() => {
+        handleMachineAccounts(
+          {
+            type: WS_EVENTS.MACHINE_ACCOUNTS,
+            machineId: "m1",
+            requestId: parsed.requestId,
+            snapshot: MULTI_SNAPSHOT,
+            ...(isInitialList ? { error: { code: "ACCOUNTS_CONFLICT", message: "conflict" } } : {}),
+          },
+          { queryClient: client } as PresenceMachineEventContext,
+        )
+      })
+      return { dispatched: true, requestId: parsed.requestId }
+    })
+
+    const chip = view.getByTestId(tid.machineRuntimeChip("m1", "claude"))
+    expect(chip.querySelector('[data-slot="runtime-account-count"]')).toHaveTextContent("6")
+    expect(chip.querySelector('[data-slot="runtime-account-dot"]')).not.toBeNull()
+
+    fireEvent.click(chip)
+    const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    await waitFor(() => expect(popover).toHaveTextContent("Accounts changed on this machine."))
+    expect(popover).toHaveTextContent("3% left")
+    expect(popover).toHaveTextContent("Switching soon")
+    expect(popover).toHaveTextContent("Signed out")
+    expect(popover).toHaveTextContent("Sign in again")
+    expect(popover).toHaveTextContent("Signing in…")
+    expect(popover).toHaveTextContent("Needs attention")
+    expect(popover).toHaveTextContent("Quota unavailable")
+    for (const pattern of BANNED_INTERNAL_WORDS) {
+      expect(popover.textContent).not.toMatch(pattern)
+    }
+
+    // Transient error MUST NOT disable controls (P0-4 regression guard)!
+    await waitFor(() => expect(ops).toHaveLength(1))
+    const workRadio = view.getByTestId(tid.machineRuntimeAccountRow("m1", "claude", "work")).querySelector('button[role="radio"]')!
+    expect(workRadio).not.toBeDisabled()
+    fireEvent.click(workRadio)
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "switch", poolId: "claude", accountId: "work", expectedRevision: 4 }))
+
+    // Clicking "Sign in again" forwards accountId for in-place re-auth (P0-7)!
+    const personalRadio = view.getByTestId(tid.machineRuntimeAccountRow("m1", "claude", "personal")).querySelector('button[role="radio"]')!
+    fireEvent.click(personalRadio)
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_start", poolId: "claude", accountId: "personal" }))
+
+    // Default account menu omits Rename/Remove; supports Move down.
+    fireEvent.click(view.getByTestId(tid.machineRuntimeAccountMenu("m1", "claude", "default")))
+    await screen.findByRole("menuitem", { name: "Move down" })
+    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull()
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move down" }))
+    await waitFor(() => expect(ops.at(-1)).toMatchObject({ type: "reorder", poolId: "claude" }))
+
+    // Non-default account menu supports Move up, Rename (Escape & cancel button & submit save), and Remove.
+    fireEvent.click(view.getByTestId(tid.machineRuntimeAccountMenu("m1", "claude", "work")))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move up" }))
+    await waitFor(() => expect(ops.at(-1)).toMatchObject({ type: "reorder", poolId: "claude" }))
+
+    fireEvent.click(view.getByTestId(tid.machineRuntimeAccountMenu("m1", "claude", "work")))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }))
+    const renameInput = screen.getByLabelText("Account name")
+    expect(renameInput).toHaveAttribute("maxlength", "64")
+    fireEvent.keyDown(renameInput, { key: "Enter" })
+    fireEvent.keyDown(renameInput, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByLabelText("Account name")).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull())
+
+    fireEvent.click(view.getByTestId(tid.machineRuntimeAccountMenu("m1", "claude", "work")))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }))
+    fireEvent.click(screen.getByRole("button", { name: "Cancel rename" }))
+    await waitFor(() => expect(screen.queryByLabelText("Account name")).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull())
+
+    fireEvent.click(view.getByTestId(tid.machineRuntimeAccountMenu("m1", "claude", "work")))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }))
+    const renameInput2 = screen.getByLabelText("Account name")
+    fireEvent.change(renameInput2, { target: { value: "Team Primary" } })
+    fireEvent.submit(renameInput2.closest("form")!)
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "rename", poolId: "claude", accountId: "work", label: "Team Primary", expectedRevision: 4 }))
+
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull())
+    fireEvent.click(view.getByTestId(tid.machineRuntimeAccountMenu("m1", "claude", "work")))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }))
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "remove", poolId: "claude", accountId: "work", expectedRevision: 4 }))
+
+    // Auto-switch toggle & threshold dropdown.
+    fireEvent.click(view.getByTestId(tid.machineRuntimeAutoSwitch("m1", "claude")))
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: false, switchThresholdPercent: 5, expectedRevision: 4 }))
+
+    fireEvent.click(screen.getByRole("button", { name: "Auto-switch threshold: Below 5%" }))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Below 10%" }))
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: true, switchThresholdPercent: 10, expectedRevision: 4 }))
+  })
+
+  it("shows conditional paste-code input ONLY on awaiting_code, keeps Cancel enabled during busy, intercepts external links, and strips raw flow errors", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+
+    const pendingPool: MachineAccountPoolState = {
+      ...MULTI_SNAPSHOT.pools[0]!,
+      loginFlow: {
+        flowId: "flow-local",
+        status: "pending",
+        verificationUrl: "https://claude.ai/oauth/authorize",
+        userCode: "K7M9-4X2P",
+        error: "ENOENT /Users/private/secret/path",
+      },
+    }
+    const localSnapshot: MachineAccountsSnapshot = { revision: 5, pools: [pendingPool] }
+    const { client, ...view } = renderWithClient(BASE_MACHINE, {
+      snapshot: localSnapshot,
+      pendingRequestId: "req-busy",
+      pendingOperation: "login_start",
+    })
+    const ops = wireAutoAck(client, localSnapshot)
+
+    fireEvent.click(view.getByTestId(tid.machineRuntimeChip("m1", "claude")))
+    const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    expect(popover).toHaveTextContent("Waiting for sign-in…")
+    expect(popover).toHaveTextContent("K7M9-4X2P")
+    expect(popover).toHaveTextContent("Sign-in didn't finish. Try again.")
+    expect(popover).not.toHaveTextContent("/Users/private")
+    expect(screen.queryByLabelText("Paste verification code")).toBeNull()
+
+    // External sign-in link uses native-safe handler; copy buttons work and handle clipboard failure.
+    const signInAnchor = popover.querySelector<HTMLAnchorElement>('a[href="https://claude.ai/oauth/authorize"]')!
+    expect(signInAnchor).not.toBeNull()
+    fireEvent.click(signInAnchor)
+    expect(mocks.handleExternalLink).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole("button", { name: "Copy sign-in code" }))
+    fireEvent.click(screen.getByRole("button", { name: "Copy sign-in link" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+    writeText.mockRejectedValueOnce(new Error("denied"))
+    fireEvent.click(screen.getByRole("button", { name: "Copy sign-in code" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3))
+
+    // Cancel button MUST stay clickable even while busy (P1-11 / P1-9)!
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" })
+    expect(cancelBtn).not.toBeDisabled()
+    fireEvent.click(cancelBtn)
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_cancel", poolId: "claude", flowId: "flow-local" }))
+
+    // Switching to awaiting_code renders paste-code form with maxLength=512.
+    act(() => {
+      client.setQueryData<MachineAccountsCacheEntry>(communityKeys.machineAccounts("m1"), {
+        snapshot: {
+          revision: 6,
+          pools: [{
+            ...MULTI_SNAPSHOT.pools[0]!,
+            loginFlow: {
+              flowId: "flow-remote",
+              status: "awaiting_code",
+              verificationUrl: "https://claude.ai/oauth/authorize?remote=1",
+            },
+          }],
+        },
+      })
+    })
+    const codeInput = await screen.findByLabelText("Paste verification code")
+    expect(codeInput).toHaveAttribute("maxlength", "512")
+    fireEvent.change(codeInput, { target: { value: "  AUTH-9988  " } })
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+    await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_submit_code", poolId: "claude", flowId: "flow-remote", code: "AUTH-9988" }))
+  })
+
+  it("opens MachineAccountsDialog bottom Sheet directly on mobile multi-account chip tap and disables controls when machine is offline", async () => {
+    mocks.isMobile = true
+    const { client, ...view } = renderWithClient(BASE_MACHINE, { snapshot: MULTI_SNAPSHOT })
+    const ops = wireAutoAck(client, MULTI_SNAPSHOT)
+
+    fireEvent.click(view.getByTestId(tid.machineRuntimeChip("m1", "claude")))
+    const sheet = await view.findByTestId(tid.machineManageAccountsDialog("m1"))
+    expect(sheet).toHaveTextContent("Manage accounts")
+    await waitFor(() => expect(ops).toEqual([{ type: "list", refreshQuota: false }]))
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(view.queryByTestId(tid.machineManageAccountsDialog("m1"))).toBeNull())
+    view.unmount()
+
+    // Offline machine shows plain-language notice and disables all controls.
+    mocks.isMobile = false
+    const offlineView = renderWithClient({ ...BASE_MACHINE, status: "offline" })
+    fireEvent.click(offlineView.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await offlineView.findByTestId(tid.machineManageAccounts("m1")))
+    const dialog = await offlineView.findByTestId(tid.machineManageAccountsDialog("m1"))
+    expect(dialog).toHaveTextContent("This machine is offline. Reconnect it to manage accounts.")
+    expect(offlineView.getByTestId(tid.machineRuntimeAddAccount("m1", "claude"))).toBeDisabled()
+    offlineView.unmount()
+
+    // Failed loginFlow surfaces safe mapped error (e.g. LOGIN_TIMEOUT) while keeping + Add account retryable,
+    // and DAEMON_UPDATE_REQUIRED disables Refresh quotas even while online.
+    const failedView = renderWithClient(BASE_MACHINE, {
+      snapshot: {
+        revision: 7,
+        pools: [{
+          ...MULTI_SNAPSHOT.pools[0]!,
+          loginFlow: { flowId: "flow-timeout", status: "failed", error: "LOGIN_TIMEOUT" },
+        }],
+      },
+      error: "Update Alook on this machine to manage accounts.",
+      errorCode: "DAEMON_UPDATE_REQUIRED",
+    })
+    fireEvent.click(failedView.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await failedView.findByTestId(tid.machineManageAccounts("m1")))
+    const failedDialog = await failedView.findByTestId(tid.machineManageAccountsDialog("m1"))
+    expect(failedDialog).toHaveTextContent("Sign-in timed out. Try again.")
+    expect(screen.getByRole("button", { name: "Refresh quotas" })).toBeDisabled()
+  })
+})

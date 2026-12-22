@@ -23,9 +23,11 @@ import {
   productIdentity,
   quotaBucketIdentity,
   remainingPercent,
+  resetLabel,
   selectMostConstrainedLimit,
   selectPrimaryPoolLimits,
 } from "@/lib/community/bots/quota-helpers"
+import { QuotaRing } from "./quota-ring"
 import { timeAgo } from "@/lib/time"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -51,6 +53,7 @@ const OBSERVED_TIME_FMT = new Intl.DateTimeFormat(undefined, {
 export {
   quotaBucketIdentity,
   remainingPercent,
+  resetLabel,
   selectMostConstrainedLimit,
   selectPrimaryPoolLimits,
 }
@@ -119,23 +122,6 @@ function resetExactLabel(limit: QuotaLimit): string | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : `Resets ${RESET_FMT.format(parsed)}`
 }
 
-export function resetLabel(limit: QuotaLimit, nowMs = Date.now()): string {
-  if (!limit.resetsAt) return "Reset unavailable"
-  const parsed = new Date(limit.resetsAt)
-  const resetMs = parsed.getTime()
-  if (Number.isNaN(resetMs)) return "Reset unavailable"
-  const diffMs = resetMs - nowMs
-  if (diffMs <= 0) return `Resets ${RESET_FMT.format(parsed)}`
-  const totalMinutes = Math.floor(diffMs / 60_000)
-  if (totalMinutes < 1) return "Resets in <1m"
-  const days = Math.floor(totalMinutes / 1440)
-  const hours = Math.floor((totalMinutes % 1440) / 60)
-  const minutes = totalMinutes % 60
-  if (days > 0) return hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`
-  if (hours > 0) return minutes > 0 ? `Resets in ${hours}h ${minutes}m` : `Resets in ${hours}h`
-  return `Resets in ${minutes}m`
-}
-
 function formatDayShort(day: string): string {
   const parsed = new Date(`${day}T12:00:00Z`)
   return Number.isNaN(parsed.getTime()) ? day : DAY_LABEL_FMT.format(parsed)
@@ -151,53 +137,6 @@ function quotaToneTextClass(remainingPct: number): string {
   if (remainingPct <= 10) return "text-destructive"
   if (remainingPct <= 25) return "text-warning"
   return "text-foreground"
-}
-
-function quotaToneRingClass(remainingPct: number): string {
-  if (remainingPct <= 10) return "text-destructive"
-  if (remainingPct <= 25) return "text-warning"
-  return "text-status-online"
-}
-
-const QUOTA_RING_RADIUS = 6.75
-const QUOTA_RING_CIRCUMFERENCE = 2 * Math.PI * QUOTA_RING_RADIUS
-
-function QuotaRing({ remainingPct }: { remainingPct: number }) {
-  const clamped = Math.max(0, Math.min(100, remainingPct))
-  const offset = QUOTA_RING_CIRCUMFERENCE * (1 - clamped / 100)
-  return (
-    <svg
-      aria-hidden="true"
-      data-quota-ring=""
-      viewBox="0 0 18 18"
-      className="size-4 shrink-0"
-    >
-      <circle
-        cx="9"
-        cy="9"
-        r={QUOTA_RING_RADIUS}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.25"
-        className="text-foreground/15"
-      />
-      {clamped > 0 && (
-        <circle
-          cx="9"
-          cy="9"
-          r={QUOTA_RING_RADIUS}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.25"
-          strokeLinecap="round"
-          strokeDasharray={QUOTA_RING_CIRCUMFERENCE}
-          strokeDashoffset={offset}
-          transform="rotate(-90 9 9)"
-          className={quotaToneRingClass(clamped)}
-        />
-      )}
-    </svg>
-  )
 }
 
 function quotaToneBarClass(remainingPct: number, isSelected: boolean): string {

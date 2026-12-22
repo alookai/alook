@@ -333,6 +333,12 @@ export class LocalWinCoordinator {
     this.sendCloudFrame(frame);
   }
 
+  forgetExternalSessionsByRuntime(runtimes: ReadonlySet<string>): void {
+    for (const [channelId, entry] of this.lastExternalSessionByChannel) {
+      if (runtimes.has(entry.runtime)) this.lastExternalSessionByChannel.delete(channelId);
+    }
+  }
+
   clearOnShutdown(): void {
     for (const entry of this.pendingSync.values()) {
       if (entry.timer) clearTimeout(entry.timer);

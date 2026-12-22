@@ -1,5 +1,6 @@
-import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
+import { createBuiltinAgentDriverSdk, type QuotaReadOptions } from "@alook/agent-driver/host";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
+import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import {
   formatHandle,
   makeRuntimeConfig,
@@ -185,9 +186,11 @@ export interface CreateDaemonOptions {
   reportDiagnosticFailure?: (failure: DiagnosticFailureReport) => void | Promise<void>;
   /** Injectable daemon-local channel follow clock; tests only, defaults to Node timers. */
   channelFollowClock?: Pick<ChannelFollowWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
+  /** Override managed multi-account storage root (defaults to `<alookHome>/accounts`). */
+  accountsDir?: string;
   /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */
   followHydrationRetryDelaysMs?: readonly number[];
-  providerQuotaReader?: (backend: BuiltinBackendId) => Promise<ProviderQuotaObservation | null>;
+  providerQuotaReader?: (backend: BuiltinBackendId, options?: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>;
   /** Called after one continuous 7-day window with no new message and no working agent. */
   onSelfSleep?: () => void;
   /** Injectable self-sleep clock; tests only, defaults to Node timers. */
@@ -252,15 +255,19 @@ export function buildBotRuntimeConfig(bot: Omit<DaemonBot, "id"> & { runtime: st
 export function createBuiltinDaemonSessionFactory(
   onRuntimeRawLine?: (agentId: string, line: string) => void,
   onRuntimeStderr?: (agentId: string, text: string) => void,
+  resolveAccountEnv?: ResolveAccountEnvFn,
 ): SessionFactory {
   return async ({ ctx, runtimeConfig, prepareDeliveryBatch }) => {
     if (!ctx.credentialProxy?.preMintedVoucher?.clone) {
       syncWorkspaceGuides(ctx.workingDirectory);
     }
     const selected = toAgentBackendSelection(runtimeConfig);
+    const launchCtx = resolveAccountEnv && !ctx.resolveAccountEnv
+      ? { ...ctx, resolveAccountEnv }
+      : ctx;
     const sdk = createBuiltinAgentDriverSdk({
       host: createDaemonAgentDriverHost(
-        ctx,
+        launchCtx,
         onRuntimeRawLine?.bind(null, ctx.agentId),
         onRuntimeStderr?.bind(null, ctx.agentId),
         prepareDeliveryBatch,

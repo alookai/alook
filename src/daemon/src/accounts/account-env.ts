@@ -1,0 +1,138 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { BuiltinBackendId } from "@alook/agent-driver";
+import { isAgyVersionAtLeast } from "@alook/agent-driver/host";
+import {
+  AccountStoreError, backendToAccountPool, lstatIfExists,
+  type AccountEnvPatch, type AccountPool, type AccountStore, type ResolveAccountEnvFn,
+} from "./account-store.js";
+
+export const MIN_AGY_ACCOUNT_VERSION = [1, 5, 16] as const;
+const SECRET_SETTING_KEY_RE = /(?:token|secret|api[_-]?key|auth|credential|password|cookie|session)/i;
+function isRegularFile(p: string): boolean {
+  const st = lstatIfExists(p);
+  return Boolean(st && st.isFile() && !st.isSymbolicLink());
+}
+
+function writePrivateFileAtomic(dst: string, content: string | Buffer, platform: NodeJS.Platform): void {
+  if (lstatIfExists(dst)?.isSymbolicLink()) return;
+  const tmp = join(dirname(dst), `.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, content, { mode: 0o600 });
+    if (platform !== "win32") { try { chmodSync(tmp, 0o600); } catch {} }
+    renameSync(tmp, dst);
+    if (platform !== "win32") { try { chmodSync(dst, 0o600); } catch {} }
+  } catch (err) {
+    try { unlinkSync(tmp); } catch {}
+    throw err;
+  }
+}
+
+const copyPrivateFile = (src: string, dst: string, platform: NodeJS.Platform): void => {
+  if (isRegularFile(src)) { try { writePrivateFileAtomic(dst, readFileSync(src), platform); } catch {} }
+};
+
+export function assertAgyIsolationSupported(getAgyVersion?: () => string | null): void {
+  if (!getAgyVersion) return;
+  const version = getAgyVersion();
+  if (!version || !isAgyVersionAtLeast(version, MIN_AGY_ACCOUNT_VERSION)) {
+    throw new AccountStoreError("AGY_VERSION_UNSUPPORTED", `Antigravity multi-account requires agy >= ${MIN_AGY_ACCOUNT_VERSION.join(".")}`);
+  }
+}
+
+export function buildPoolIsolationEnv(
+  pool: AccountPool,
+  homeDir: string,
+  opts: { mode?: "launch" | "probe" | "login" } = {},
+): { env: Record<string, string>; stripKeys: string[] } {
+  const mode = opts.mode ?? "launch";
+  if (pool === "claude") {
+    return {
+      env: { CLAUDE_CONFIG_DIR: homeDir },
+      stripKeys: mode === "launch" ? ["CLAUDE_CODE_OAUTH_TOKEN"] : ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"],
+    };
+  }
+  if (pool === "codex") return { env: { CODEX_HOME: homeDir }, stripKeys: ["OPENAI_API_KEY"] };
+  return {
+    env: { GEMINI_HOME: homeDir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", ...(mode === "login" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : {}) },
+    stripKeys: ["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+  };
+}
+
+export function linkClaudeUserExtras(hostHomeDir: string, targetDir: string, platform = process.platform): void {
+  for (const sub of ["skills", "commands"]) {
+    const src = join(hostHomeDir, ".claude", sub);
+    const link = join(targetDir, sub);
+    try { if (existsSync(src) && !lstatIfExists(link)) symlinkSync(src, link, platform === "win32" ? "junction" : "dir"); } catch {}
+  }
+}
+
+export function mirrorCodexConfigToml(hostHomeDir: string, targetCodexHome: string, platform = process.platform): void {
+  mkdirSync(targetCodexHome, { recursive: true, mode: 0o700 });
+  const src = join(hostHomeDir, ".codex", "config.toml");
+  const raw = isRegularFile(src) ? readFileSync(src, "utf8") : "";
+  const cleaned = raw.replace(/^\s*cli_auth_credentials_store\s*=.*(?:\r?\n|$)/gm, "");
+  const body = `cli_auth_credentials_store = "file"\n${cleaned}`;
+  try { writePrivateFileAtomic(join(targetCodexHome, "config.toml"), body, platform); } catch {}
+}
+
+function scrubSettings(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(scrubSettings);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (!SECRET_SETTING_KEY_RE.test(k)) out[k] = scrubSettings(v);
+  }
+  return out;
+}
+
+export function seedAgyNonSecretConfig(hostHomeDir: string, targetGeminiHome: string, platform = process.platform): void {
+  const hostGemini = join(hostHomeDir, ".gemini");
+  mkdirSync(targetGeminiHome, { recursive: true, mode: 0o700 });
+  copyPrivateFile(join(hostGemini, "AGENTS.md"), join(targetGeminiHome, "AGENTS.md"), platform);
+  const settingsPath = join(hostGemini, "settings.json");
+  if (!isRegularFile(settingsPath)) return;
+  try {
+    writePrivateFileAtomic(join(targetGeminiHome, "settings.json"), JSON.stringify(scrubSettings(JSON.parse(readFileSync(settingsPath, "utf8"))), null, 2) + "\n", platform);
+  } catch {}
+}
+
+export function stripEnvKeysCaseInsensitive(env: Record<string, string | undefined>, keys: readonly string[]): void {
+  if (keys.length === 0) return;
+  const targets = new Set(keys.map((k) => k.toUpperCase()));
+  for (const key of Object.keys(env)) { if (targets.has(key.toUpperCase())) delete env[key]; }
+}
+
+export function applyAccountEnvToBase(baseEnv: NodeJS.ProcessEnv, patch: Pick<AccountEnvPatch, "env" | "stripKeys">): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...baseEnv };
+  stripEnvKeysCaseInsensitive(next, [...patch.stripKeys, ...Object.keys(patch.env)]);
+  return Object.assign(next, patch.env);
+}
+
+export function resolveAccountEnvPatch(
+  store: AccountStore,
+  backend: BuiltinBackendId,
+  options: { hasCustomEndpoint?: boolean; hostHomeDir?: string; platform?: NodeJS.Platform; getAgyVersion?: () => string | null } = {},
+): AccountEnvPatch {
+  const pool = backendToAccountPool(backend);
+  if (!pool) return { pool: null, accountId: null, env: {}, stripKeys: [] };
+  const active = store.getActiveAccount(pool);
+  if (!active.accountId || !active.homeDir || (pool === "claude" && options.hasCustomEndpoint)) {
+    return { pool, accountId: null, env: {}, stripKeys: [] };
+  }
+  const hostHome = options.hostHomeDir ?? store.hostHomeDir;
+  const platform = options.platform ?? process.platform;
+  if (pool === "claude") {
+    mkdirSync(active.homeDir, { recursive: true, mode: 0o700 });
+    linkClaudeUserExtras(hostHome, active.homeDir, platform);
+  } else if (pool === "codex") mirrorCodexConfigToml(hostHome, active.homeDir, platform);
+  else assertAgyIsolationSupported(options.getAgyVersion);
+  return { pool, accountId: active.accountId, ...buildPoolIsolationEnv(pool, active.homeDir, { mode: "launch" }) };
+}
+
+export const createAccountEnvResolver = (
+  store: AccountStore,
+  options: { hostHomeDir?: string; platform?: NodeJS.Platform; getAgyVersion?: () => string | null } = {},
+): ResolveAccountEnvFn => (backend, launchOpts) =>
+  resolveAccountEnvPatch(store, backend, { ...options, hasCustomEndpoint: launchOpts?.hasCustomEndpoint });

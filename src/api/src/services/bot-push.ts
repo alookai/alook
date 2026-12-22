@@ -60,6 +60,7 @@ async function pushMachineLifecycle(
   suffix: string,
   type: string,
   payload?: unknown,
+  allowMissingUnsupported = false,
 ): Promise<ApiMachineLifecyclePushResult> {
   try {
     const response = await postMachinePath(env, machineId, suffix, type, payload)
@@ -68,17 +69,15 @@ async function pushMachineLifecycle(
       return { sent: 0, unsupported: 0, deliveryError: true }
     }
     const data: unknown = await response.json()
-    if (
-      typeof data !== "object"
-      || data === null
-      || !("sent" in data)
-      || !("unsupported" in data)
-      || !isNonNegativeSafeInt(data.sent)
-      || !isNonNegativeSafeInt(data.unsupported)
-    ) {
+    if (typeof data !== "object" || data === null || !("sent" in data)) {
       return { sent: 0, unsupported: 0, deliveryError: true }
     }
-    return { sent: data.sent, unsupported: data.unsupported, deliveryError: false }
+    const rawUnsupported =
+      "unsupported" in data ? data.unsupported : allowMissingUnsupported ? 0 : undefined
+    if (!isNonNegativeSafeInt(data.sent) || !isNonNegativeSafeInt(rawUnsupported)) {
+      return { sent: 0, unsupported: 0, deliveryError: true }
+    }
+    return { sent: data.sent, unsupported: rawUnsupported, deliveryError: false }
   } catch (err) {
     log.warn(`${type} push failed`, { machineId, err: String(err) })
     return { sent: 0, unsupported: 0, deliveryError: true }
@@ -114,6 +113,16 @@ export function pushMachineStop(
   machineId: string,
 ): Promise<ApiMachineLifecyclePushResult> {
   return pushMachineLifecycle(env, machineId, "forward-stop", "machine:stop")
+}
+
+export function pushMachineManageCommand(
+  env: ApiWsDoEnv,
+  machineId: string,
+  suffix: string,
+  type: string,
+  payload: unknown,
+): Promise<ApiMachineLifecyclePushResult> {
+  return pushMachineLifecycle(env, machineId, suffix, type, payload, true)
 }
 
 export function pushMachineRefresh(

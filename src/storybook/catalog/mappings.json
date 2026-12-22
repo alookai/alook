@@ -1156,6 +1156,16 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/quota-ring.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-machines-multi-account--power-user-light-quick-switcher-sign-in",
+        "region": "Circular quota remaining indicator shared across machine quota cards and multi-account rows"
+      }
+    ],
+    "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+  },
   "src/web/src/components/community/bots/bot-runtime-fields.tsx": {
     "kind": "composition",
     "examples": [
@@ -1427,6 +1437,20 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/machines/machine-runtime-accounts.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-machines-multi-account--first-time-manage-accounts-dialog-sign-in",
+        "region": "Manage accounts dialog and inline local sign-in flow"
+      },
+      {
+        "story": "web-business-machines-multi-account--power-user-light-quick-switcher-sign-in",
+        "region": "Multi-account quick-switcher popover, quota rings, and auto-switch controls"
+      }
+    ],
+    "reason": "The authored story mounts MachineAccountsDialog and MachineRuntimeAccountsSection inside the real Machines surface across light, dark, and mobile viewports."
   },
   "src/web/src/components/community/machines/machine-runtimes.tsx": {
     "kind": "composition",

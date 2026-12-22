@@ -5,8 +5,7 @@ import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import { PII_TEXT_MAX_BYTES, utf8ByteLength, type PiiOperation, type PiiSnapshot } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { useCommunityMutationOrigin } from "./community-origin"
-import { useCommunityViewSource } from "./use-community-view-source"
+import { useMachineCommandRpc } from "./use-machine-command-rpc"
 
 export type BotPiiState = {
   requestId: string
@@ -20,63 +19,57 @@ export type BotPiiState = {
   triggeredFilters?: { id: string; name: string }[]
 }
 
+function piiFailureMessage(action: PiiOperation["action"], reason: "timeout" | "request", code?: string): string {
+  if (reason === "request" && code === "UPGRADE_REQUIRED") return "Update Alook on this machine to manage privacy filters."
+  if (reason === "request" && code === "MACHINE_OFFLINE") return "This machine is offline. Reconnect and reload filters."
+  if (action === "preview") {
+    return reason === "timeout"
+      ? "The test timed out. Run it again when your machine is online."
+      : "Could not run the test. Try again."
+  }
+  return action === "list"
+    ? "Could not load filters. Reload to try again."
+    : "Could not confirm the change. Reload filters before making another change."
+}
+
 export function useBotPii(botId: string, machineId: string, online: boolean) {
   const client = useQueryClient()
-  const origin = useCommunityMutationOrigin()
-  const connected = useCommunityWsStore(state => state.connectionStatus === "connected")
-  const source = useCommunityViewSource(`pii:${machineId}:${botId}`, online && connected)
+  const connected = useCommunityWsStore((state) => state.connectionStatus === "connected")
   const key = useMemo(() => communityKeys.botPii(machineId, botId), [machineId, botId])
   const { data } = useQuery<BotPiiState>({ queryKey: key, queryFn: skipToken, gcTime: 0 })
 
-  const run = useCallback(async (operation: PiiOperation): Promise<boolean> => {
-    if (!online || !connected || client.getQueryData<BotPiiState>(key)?.status === "pending") return false
-    const assert = source.capture()
-    const { token } = origin.begin()
-    try { assert() } catch { return false }
-    const requestId = crypto.randomUUID()
-    const previous = client.getQueryData<BotPiiState>(key)
-    client.setQueryData<BotPiiState>(key, { requestId, status: "pending", operation: operation.action, snapshot: previous?.snapshot })
-    return new Promise<boolean>(resolve => {
-      const complete = (success: boolean) => { clearTimeout(timer); unsubscribe(); assert.signal.removeEventListener("abort", cancel); resolve(success) }
-      const fail = (error: string, errorCode?: string) => {
-        try { assert() } catch { complete(false); return }
-        const current = client.getQueryData<BotPiiState>(key)
-        if (current?.requestId === requestId && current.status === "pending") {
-          client.setQueryData<BotPiiState>(key, { ...current, status: "error", error, errorCode, uncertain: operation.action === "setEnabled" || operation.action === "remove" })
-        }
-        complete(false)
-      }
-      const cancel = () => {
-        complete(false)
-        if (client.getQueryData<BotPiiState>(key)?.requestId === requestId) client.removeQueries({ queryKey: key, exact: true })
-      }
-      const unsubscribe = client.getQueryCache().subscribe(() => {
-        const current = client.getQueryData<BotPiiState>(key)
-        if (current?.requestId !== requestId) complete(false)
-        else if (current.status !== "pending") complete(current.status === "complete")
+  const run = useMachineCommandRpc<BotPiiState, PiiOperation>({
+    scopeKey: `pii:${machineId}:${botId}`,
+    queryKey: key,
+    url: `/api/community/bots/${encodeURIComponent(botId)}/pii`,
+    active: online && connected,
+    canStart: (current) => current?.status !== "pending",
+    onStart: (requestId, operation) => {
+      const previous = client.getQueryData<BotPiiState>(key)
+      client.setQueryData<BotPiiState>(key, { requestId, status: "pending", operation: operation.action, snapshot: previous?.snapshot })
+    },
+    classify: (current, requestId) =>
+      current?.requestId !== requestId ? "failed" : current.status === "pending" ? "pending" : current.status === "complete" ? "success" : "failed",
+    onFail: (requestId, operation, reason, error) => {
+      const code = error instanceof Error && error.message ? error.message : undefined
+      const current = client.getQueryData<BotPiiState>(key)
+      if (current?.requestId !== requestId || current.status !== "pending") return
+      client.setQueryData<BotPiiState>(key, {
+        ...current,
+        status: "error",
+        error: piiFailureMessage(operation.action, reason, code),
+        errorCode: code,
+        uncertain: operation.action === "setEnabled" || operation.action === "remove",
       })
-      const timer = setTimeout(() => fail(operation.action === "preview"
-        ? "The test timed out. Run it again when your machine is online."
-        : operation.action === "list"
-        ? "Could not load filters. Reload to try again."
-        : "Could not confirm the change. Reload filters before making another change."), 45_000)
-      assert.signal.addEventListener("abort", cancel, { once: true })
-      void origin.request(token, `/api/community/bots/${encodeURIComponent(botId)}/pii`, {
-        method: "POST", body: JSON.stringify({ requestId, operation }), signal: assert.signal, assertActive: assert,
-      }).catch((error: unknown) => {
-        const code = error instanceof Error ? error.message : ""
-        fail(code === "UPGRADE_REQUIRED" ? "Update Alook on this machine to manage privacy filters."
-          : code === "MACHINE_OFFLINE" ? "This machine is offline. Reconnect and reload filters."
-          : operation.action === "preview" ? "Could not run the test. Try again."
-          : operation.action === "list" ? "Could not load filters. Reload to try again."
-          : "Could not confirm the change. Reload filters before making another change.", code || undefined)
-      })
-    })
-  }, [botId, client, connected, key, online, origin, source])
+    },
+    onAbort: (requestId) => {
+      if (client.getQueryData<BotPiiState>(key)?.requestId === requestId) client.removeQueries({ queryKey: key, exact: true })
+    },
+  })
 
   useEffect(() => {
     if (online && connected) void run({ action: "list" })
-  }, [run, online, connected])
+  }, [run, online, connected, botId, machineId])
 
   const clearPreview = useCallback(() => {
     const current = client.getQueryData<BotPiiState>(key)

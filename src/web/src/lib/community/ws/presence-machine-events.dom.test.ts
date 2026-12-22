@@ -691,10 +691,14 @@ describe("useCommunityWs — machines", () => {
     })
     await dispatchMachine({ ...status, machineId: "unknown", status: "online" })
     expect(readCache()?.machineCapacity).toEqual({ ...capacity, ownedCount: 2 })
+    capturedQueryClient.setQueryData(communityKeys.machineAccounts("online"), {
+      snapshot: { revision: 1, pools: [] },
+    })
     const removed: CommunityMachineRemoved = { type: "community:machine.removed", machineId: "online" }
     await dispatchMachine(removed)
     await dispatchMachine(removed)
     expect(readCache()).toEqual({ machines: [offline], machineCapacity: capacity })
+    expect(capturedQueryClient.getQueryData(communityKeys.machineAccounts("online"))).toBeUndefined()
   })
 
   it("ignores status/removal without a snapshot and bootstraps update without inventing allowance", async () => {

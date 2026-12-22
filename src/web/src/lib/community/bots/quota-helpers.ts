@@ -1,6 +1,30 @@
 import type { QuotaLimit } from "@alook/shared"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 
+const RESET_FMT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+})
+
+export function resetLabel(limit: QuotaLimit, nowMs = Date.now()): string {
+  if (!limit.resetsAt) return "Reset unavailable"
+  const parsed = new Date(limit.resetsAt)
+  const resetMs = parsed.getTime()
+  if (Number.isNaN(resetMs)) return "Reset unavailable"
+  const diffMs = resetMs - nowMs
+  if (diffMs <= 0) return `Resets ${RESET_FMT.format(parsed)}`
+  const totalMinutes = Math.floor(diffMs / 60_000)
+  if (totalMinutes < 1) return "Resets in <1m"
+  const days = Math.floor(totalMinutes / 1440)
+  const hours = Math.floor((totalMinutes % 1440) / 60)
+  const minutes = totalMinutes % 60
+  if (days > 0) return hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`
+  if (hours > 0) return minutes > 0 ? `Resets in ${hours}h ${minutes}m` : `Resets in ${hours}h`
+  return `Resets in ${minutes}m`
+}
+
 export function productIdentity(limit: QuotaLimit): string {
   return limit.bucket.product.kind === "reported"
     ? `reported:${limit.bucket.product.id}`

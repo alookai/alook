@@ -65,6 +65,7 @@ export class AgentProcessManager {
   private readonly runtimeConfigs = new Map<string, RuntimeConfig>();
   private readonly appliedRuntimeConfigs = new Map<string, RuntimeConfig>();
   private readonly pendingRuntimeConfigUpdates = new Map<string, RuntimeConfig>();
+  private readonly pendingAccountRollover = new Set<string>();
   private readonly runtimeConfigApplyRunning = new Set<string>();
   private readonly resumeSessions = new Map<string, string>();
   private readonly launchIds = new Map<string, string>();
@@ -117,6 +118,7 @@ export class AgentProcessManager {
       runtimeConfigs: this.runtimeConfigs,
       appliedRuntimeConfigs: this.appliedRuntimeConfigs,
       pendingRuntimeConfigUpdates: this.pendingRuntimeConfigUpdates,
+      pendingAccountRollover: this.pendingAccountRollover,
       runtimeConfigApplyRunning: this.runtimeConfigApplyRunning,
       resumeSessions: this.resumeSessions,
       launchIds: this.launchIds,
@@ -185,7 +187,8 @@ export class AgentProcessManager {
         delivery.notifyCommandAccepted(this.host, agentId, owner, commandId),
       canConvergeRuntimeConfigNow: configOps.canConvergeRuntimeConfigNow,
       convergeRuntimeConfig: (agentId: string, restartOnFailure?: boolean) => this.convergeRuntimeConfig(agentId, restartOnFailure),
-      restartForRuntimeConfig: (agentId: string, session: DaemonAgentSession) => configOps.restartForRuntimeConfig(this.host, agentId, session),
+      restartForRuntimeConfig: (agentId: string, session: DaemonAgentSession, options?: { forgetSession?: boolean }) =>
+        configOps.restartForRuntimeConfig(this.host, agentId, session, options),
       register: (agentId: string, launch?: Parameters<AgentProcessManager["register"]>[1]) => this.register(agentId, launch),
       deliver: (agentId: string, message: AgentMsg) => this.deliver(agentId, message),
       forgetSession: (...args: Parameters<AgentProcessManager["forgetSession"]>) => this.forgetSession(...args),
@@ -231,6 +234,43 @@ export class AgentProcessManager {
 
   updateRuntimeConfig(agentId: string, config: RuntimeConfig): Promise<RuntimeConfigUpdateResult> {
     return configOps.updateRuntimeConfig(this.host, agentId, config);
+  }
+
+  async rolloverBackendSessions(backends: readonly BuiltinBackendId[]): Promise<void> {
+    if (this.shuttingDown || backends.length === 0) return;
+    const targets = new Set<string>(backends);
+    const restarts: Promise<void>[] = [];
+    for (const [agentId, session] of this.sessions) {
+      const backendId = this.liveBackendIds.get(agentId);
+      if (!backendId || !targets.has(backendId)) continue;
+      if (configOps.canConvergeRuntimeConfigNow(this.state.agents[agentId])) {
+        this.pendingAccountRollover.delete(agentId);
+        restarts.push(configOps.restartForRuntimeConfig(this.host, agentId, session, { forgetSession: true }).catch(() => {}));
+      } else {
+        this.pendingAccountRollover.add(agentId);
+      }
+    }
+    const nonLiveIds = new Set<string>([
+      ...Object.keys(this.state.agents),
+      ...this.resumeSessions.keys(),
+      ...this.liveSessions.keys(),
+    ]);
+    for (const agentId of nonLiveIds) {
+      if (this.sessions.has(agentId)) continue;
+      let backendId: string | undefined = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
+      if (!backendId) {
+        try {
+          backendId = this.opts.driverFor(agentId).id;
+        } catch {
+          backendId = undefined;
+        }
+      }
+      if (!backendId || !targets.has(backendId)) continue;
+      this.resumeSessions.delete(agentId);
+      this.liveSessions.delete(agentId);
+      this.opts.timeline?.fenceSession(agentId);
+    }
+    if (restarts.length > 0) await Promise.allSettled(restarts);
   }
 
   deliver(agentId: string, message: AgentMsg): boolean {

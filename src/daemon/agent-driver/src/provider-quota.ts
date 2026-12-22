@@ -4,16 +4,16 @@ import { readSdkQuota } from "./internal/sdk-quota-reader.js";
 import { scrubbedProbeEnv } from "./internal/probe.js";
 import type { QuotaReadOptions } from "./internal/quota-reader.js";
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { randomBytes } from "node:crypto";
 import type { BuiltinBackendId, ProviderQuotaObservation, QuotaLimit } from "./contract.js";
 
+export { readCodexQuota, type CodexQuotaReadOptions } from "./adapters/codex/quota.js";
+
 const execFileAsync = promisify(execFile);
-let claudeAccessToken: string | null = null;
-let claudeSourceEpoch = randomBytes(16).toString("base64url");
 
 type ClaudeCredentials = {
   claudeAiOauth?: {
@@ -23,6 +23,13 @@ type ClaudeCredentials = {
 };
 
 type QuotaReaderOptions = QuotaReadOptions;
+
+export function claudeKeychainServiceName(configDir?: string): string {
+  const trimmed = configDir?.trim();
+  if (!trimmed) return "Claude Code-credentials";
+  const suffix = createHash("sha256").update(trimmed.normalize("NFC"), "utf8").digest("hex").slice(0, 8);
+  return `Claude Code-credentials-${suffix}`;
+}
 
 function parseCredentials(value: string): ClaudeCredentials | null {
   try {
@@ -35,11 +42,14 @@ function parseCredentials(value: string): ClaudeCredentials | null {
 
 async function claudeCredentials(options: QuotaReaderOptions): Promise<ClaudeCredentials | null> {
   const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const explicitConfigDir = env.CLAUDE_CONFIG_DIR?.trim() || undefined;
   if (platform === "darwin") {
+    const service = claudeKeychainServiceName(explicitConfigDir);
     try {
       const value = options.readKeychain
-        ? await options.readKeychain()
-        : (await execFileAsync("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], {
+        ? await options.readKeychain(service)
+        : (await execFileAsync("security", ["find-generic-password", "-s", service, "-w"], {
             env: scrubbedProbeEnv(),
             timeout: 3_000,
             maxBuffer: 256 * 1024,
@@ -48,8 +58,7 @@ async function claudeCredentials(options: QuotaReaderOptions): Promise<ClaudeCre
       if (parsed) return parsed;
     } catch { }
   }
-  const env = options.env ?? process.env;
-  const root = env.CLAUDE_CONFIG_DIR || join(options.home ?? homedir(), ".claude");
+  const root = explicitConfigDir || join(options.home ?? homedir(), ".claude");
   try {
     const value = options.readCredentialsFile
       ? await options.readCredentialsFile(join(root, ".credentials.json"))
@@ -102,78 +111,98 @@ function claudeLimit(key: string, value: unknown): QuotaLimit | null {
   };
 }
 
-async function readClaudeQuota(options: QuotaReaderOptions): Promise<ProviderQuotaObservation | null> {
+function claudeScopeKey(options: QuotaReaderOptions): string {
   const env = options.env ?? process.env;
-  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_BASE_URL) return null;
-  const credentials = await claudeCredentials(options);
-  const token = credentials?.claudeAiOauth?.accessToken;
-  if (typeof token !== "string" || token.length === 0) return null;
-  if (claudeAccessToken !== token) {
-    claudeAccessToken = token;
-    claudeSourceEpoch = randomBytes(16).toString("base64url");
-  }
-  let response: Response;
-  try {
-    response = await (options.fetchUsage ?? fetch)("https://api.anthropic.com/api/oauth/usage", {
-      headers: {
-        authorization: `Bearer ${token}`,
-        "anthropic-beta": "oauth-2025-04-20",
-      },
-      signal: AbortSignal.timeout(5_000),
-    });
-  } catch {
-    return { status: "error", sourceEpoch: claudeSourceEpoch, code: "network", retryable: true };
-  }
-  if (response.status === 401 || response.status === 403) {
-    return { status: "error", sourceEpoch: claudeSourceEpoch, code: "unauthorized", retryable: false };
-  }
-  if (!response.ok) {
-    return { status: "error", sourceEpoch: claudeSourceEpoch, code: "provider_error", retryable: response.status === 429 || response.status >= 500 };
-  }
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return { status: "error", sourceEpoch: claudeSourceEpoch, code: "invalid_response", retryable: true };
-  }
-  if (!body || typeof body !== "object") {
-    return { status: "error", sourceEpoch: claudeSourceEpoch, code: "invalid_response", retryable: true };
-  }
-  const record = body as Record<string, unknown>;
-  const limits = ["five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus"]
-    .map((key) => claudeLimit(key, record[key]))
-    .filter((limit): limit is QuotaLimit => limit !== null);
-  if (limits.length === 0) {
-    return { status: "error", sourceEpoch: claudeSourceEpoch, code: "invalid_response", retryable: true };
-  }
-  const planName = mappedPlanName(credentials?.claudeAiOauth?.subscriptionType);
-  return {
-    status: "available",
-    sourceEpoch: claudeSourceEpoch,
-    ...(planName ? { planName } : {}),
-    freshForSeconds: 300,
-    limits,
+  const explicitConfigDir = env.CLAUDE_CONFIG_DIR?.trim();
+  const dirPart = explicitConfigDir ? resolve(explicitConfigDir) : "default";
+  return options.accountKey ? `${options.accountKey}\0${dirPart}` : dirPart;
+}
+
+function createClaudeQuotaReader(): (options: QuotaReaderOptions) => Promise<ProviderQuotaObservation | null> {
+  const sourcesByScope = new Map<string, { token: string; epoch: string }>();
+
+  return async function readClaudeQuota(options: QuotaReaderOptions): Promise<ProviderQuotaObservation | null> {
+    const env = options.env ?? process.env;
+    if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_BASE_URL) return null;
+    const credentials = await claudeCredentials(options);
+    const token = credentials?.claudeAiOauth?.accessToken;
+    if (typeof token !== "string" || token.length === 0) return null;
+
+    const scopeKey = claudeScopeKey(options);
+    let source = sourcesByScope.get(scopeKey);
+    if (!source || source.token !== token) {
+      source = { token, epoch: randomBytes(16).toString("base64url") };
+      sourcesByScope.set(scopeKey, source);
+    }
+    const sourceEpoch = source.epoch;
+
+    let response: Response;
+    try {
+      response = await (options.fetchUsage ?? fetch)("https://api.anthropic.com/api/oauth/usage", {
+        headers: {
+          authorization: `Bearer ${token}`,
+          "anthropic-beta": "oauth-2025-04-20",
+        },
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch {
+      return { status: "error", sourceEpoch, code: "network", retryable: true };
+    }
+    if (response.status === 401 || response.status === 403) {
+      return { status: "error", sourceEpoch, code: "unauthorized", retryable: false };
+    }
+    if (!response.ok) {
+      return { status: "error", sourceEpoch, code: "provider_error", retryable: response.status === 429 || response.status >= 500 };
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      return { status: "error", sourceEpoch, code: "invalid_response", retryable: true };
+    }
+    if (!body || typeof body !== "object") {
+      return { status: "error", sourceEpoch, code: "invalid_response", retryable: true };
+    }
+    const record = body as Record<string, unknown>;
+    const limits = ["five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus"]
+      .map((key) => claudeLimit(key, record[key]))
+      .filter((limit): limit is QuotaLimit => limit !== null);
+    if (limits.length === 0) {
+      return { status: "error", sourceEpoch, code: "invalid_response", retryable: true };
+    }
+    const planName = mappedPlanName(credentials?.claudeAiOauth?.subscriptionType);
+    return {
+      status: "available",
+      sourceEpoch,
+      ...(planName ? { planName } : {}),
+      freshForSeconds: 300,
+      limits,
+    };
   };
 }
 
 type QuotaReaderMap = Partial<Record<BuiltinBackendId, (options: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>>>;
 
-const quotaReaders = {
-  claude: readClaudeQuota,
-  cursor: (options) => readCursorQuota(options),
-  "cursor-sdk": (options) => readCursorQuota(options, "cursor-sdk"),
-  copilot: (options) => readSdkQuota("copilot", options),
-  qoder: (options) => readSdkQuota("qoder", options),
-  agy: readAgyQuota,
-} satisfies QuotaReaderMap;
+function createDefaultQuotaReaders(): QuotaReaderMap {
+  return {
+    claude: createClaudeQuotaReader(),
+    cursor: (options) => readCursorQuota(options),
+    "cursor-sdk": (options) => readCursorQuota(options, "cursor-sdk"),
+    copilot: (options) => readSdkQuota("copilot", options),
+    qoder: (options) => readSdkQuota("qoder", options),
+    agy: readAgyQuota,
+  };
+}
+
+const BUILTIN_POLLING_BACKENDS = new Set<string>(["claude", "cursor", "cursor-sdk", "copilot", "qoder", "agy"]);
 
 const DEFAULT_QUOTA_CACHE_TTL_MS = 30_000;
 const AGY_QUOTA_SUCCESS_CACHE_TTL_MS = 240_000;
 const AGY_QUOTA_FAILURE_CACHE_TTL_MS = 20_000;
 export const UNAUTHORIZED_QUOTA_BACKOFF_MS = [30 * 60_000, 60 * 60_000, 120 * 60_000] as const;
 
-export function supportsBuiltinQuotaPolling(backend: string | undefined): backend is keyof typeof quotaReaders {
-  return backend !== undefined && Object.hasOwn(quotaReaders, backend);
+export function supportsBuiltinQuotaPolling(backend: string | undefined): backend is "claude" | "cursor" | "cursor-sdk" | "copilot" | "qoder" | "agy" {
+  return backend !== undefined && BUILTIN_POLLING_BACKENDS.has(backend);
 }
 
 function isUnauthorizedObservation(observation: ProviderQuotaObservation | null): boolean {
@@ -201,7 +230,7 @@ export type BuiltinProviderQuotaReader = ((
   backend: BuiltinBackendId,
   options?: QuotaReaderOptions,
 ) => Promise<ProviderQuotaObservation | null>) & {
-  clearAuthBackoff: (backend?: BuiltinBackendId) => void;
+  clearAuthBackoff: (backend?: BuiltinBackendId, accountKey?: string) => void;
 };
 
 type CachedQuotaRead = {
@@ -211,10 +240,27 @@ type CachedQuotaRead = {
   unauthorized: boolean;
 };
 
-export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = quotaReaders): BuiltinProviderQuotaReader {
-  const quotaReads = new Map<BuiltinBackendId, CachedQuotaRead>();
-  const unauthorizedFailures = new Map<BuiltinBackendId, number>();
-  const authResetGeneration = new Map<BuiltinBackendId, number>();
+function cacheKeyFor(backend: BuiltinBackendId, accountKey?: string): string {
+  return accountKey ? `${backend}\0${accountKey}` : backend;
+}
+
+function hasCustomQuotaTestHooks(options?: QuotaReaderOptions): boolean {
+  return Boolean(
+    options && (
+      options.readCredentialsFile
+      || options.readKeychain
+      || options.fetchUsage
+      || options.command
+      || options.platform
+      || options.home
+    ),
+  );
+}
+
+export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = createDefaultQuotaReaders()): BuiltinProviderQuotaReader {
+  const quotaReads = new Map<string, CachedQuotaRead>();
+  const unauthorizedFailures = new Map<string, number>();
+  const authResetGeneration = new Map<string, number>();
 
   const readProviderQuota = async function readProviderQuota(
     backend: BuiltinBackendId,
@@ -223,58 +269,68 @@ export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = quota
     if (!Object.hasOwn(readers, backend)) return null;
     const reader = readers[backend];
     if (!reader) return null;
-    if (options) return reader(options);
-    const previous = quotaReads.get(backend);
+    if (hasCustomQuotaTestHooks(options)) return reader(options!);
+    const key = cacheKeyFor(backend, options?.accountKey);
+    const previous = quotaReads.get(key);
     if (previous && previous.expiresAt > Date.now()) {
       const observation = await previous.read;
       return observation?.status === "available"
         ? { ...observation, freshForSeconds: Math.max(1, observation.freshForSeconds - Math.floor((Date.now() - previous.readAt) / 1_000)) }
         : observation;
     }
-    const startedGen = authResetGeneration.get(backend) ?? 0;
+    const startedGen = authResetGeneration.get(key) ?? 0;
     const current: CachedQuotaRead = {
       read: Promise.resolve(null),
       expiresAt: Number.POSITIVE_INFINITY,
       readAt: 0,
       unauthorized: false,
     };
-    current.read = reader({}).then(
+    current.read = reader(options ?? {}).then(
       (observation) => {
         current.readAt = Date.now();
         if (isUnauthorizedObservation(observation)) {
-          if ((authResetGeneration.get(backend) ?? 0) !== startedGen) {
-            if (quotaReads.get(backend) === current) quotaReads.delete(backend);
+          if ((authResetGeneration.get(key) ?? 0) !== startedGen) {
+            if (quotaReads.get(key) === current) quotaReads.delete(key);
             return observation;
           }
-          const failures = (unauthorizedFailures.get(backend) ?? 0) + 1;
-          unauthorizedFailures.set(backend, failures);
+          const failures = (unauthorizedFailures.get(key) ?? 0) + 1;
+          unauthorizedFailures.set(key, failures);
           current.unauthorized = true;
           current.expiresAt = current.readAt + quotaCacheTtlMs(backend, observation, failures);
         } else {
-          unauthorizedFailures.delete(backend);
+          unauthorizedFailures.delete(key);
           current.unauthorized = false;
           current.expiresAt = current.readAt + quotaCacheTtlMs(backend, observation, 0);
         }
         return observation;
       },
       (error) => {
-        unauthorizedFailures.delete(backend);
+        unauthorizedFailures.delete(key);
         current.readAt = Date.now();
         current.unauthorized = false;
         current.expiresAt = current.readAt + quotaCacheTtlMs(backend, null, 0);
         throw error;
       },
     );
-    quotaReads.set(backend, current);
+    quotaReads.set(key, current);
     return current.read;
   } as BuiltinProviderQuotaReader;
 
-  readProviderQuota.clearAuthBackoff = (backend?: BuiltinBackendId) => {
+  readProviderQuota.clearAuthBackoff = (backend?: BuiltinBackendId, accountKey?: string) => {
     if (backend !== undefined) {
-      authResetGeneration.set(backend, (authResetGeneration.get(backend) ?? 0) + 1);
-      unauthorizedFailures.delete(backend);
-      if (quotaReads.get(backend)?.unauthorized) {
-        quotaReads.delete(backend);
+      const prefix = accountKey !== undefined ? cacheKeyFor(backend, accountKey) : null;
+      const keysToClear = prefix !== null
+        ? [prefix]
+        : [...new Set([
+            cacheKeyFor(backend),
+            ...[...unauthorizedFailures.keys(), ...quotaReads.keys()].filter((k) => k === backend || k.startsWith(`${backend}\0`)),
+          ])];
+      for (const key of keysToClear) {
+        authResetGeneration.set(key, (authResetGeneration.get(key) ?? 0) + 1);
+        unauthorizedFailures.delete(key);
+        if (quotaReads.get(key)?.unauthorized) {
+          quotaReads.delete(key);
+        }
       }
       return;
     }
@@ -290,4 +346,4 @@ export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = quota
   return readProviderQuota;
 }
 
-export const readBuiltinProviderQuota = createBuiltinProviderQuotaReader(quotaReaders);
+export const readBuiltinProviderQuota = createBuiltinProviderQuotaReader();
