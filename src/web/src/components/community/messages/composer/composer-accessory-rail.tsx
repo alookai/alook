@@ -116,12 +116,12 @@ function ComposerAccessoryRailView({
     <div
       data-testid={tid.composerAccessoryRail}
       data-layout={layout}
-      className="pointer-events-none relative w-full"
+      className="pointer-events-none w-full"
       style={{ height: COMPOSER_ACCESSORY_ROW_HEIGHT_PX }}
     >
       <div
         className={cn(
-          "grid h-full w-full items-center gap-1 sm:gap-2",
+          "relative grid h-full w-full items-center gap-1 sm:gap-2",
           layout === "centered" && "grid-cols-[minmax(0,1fr)_minmax(0,max-content)_minmax(0,1fr)]",
           layout === "left-only" && "grid-cols-[minmax(0,1fr)]",
           layout === "edges" && "grid-cols-[minmax(0,1fr)_max-content]",

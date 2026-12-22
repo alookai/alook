@@ -164,7 +164,8 @@ describe("ComposerAccessoryRail", () => {
     }))
     const edgesRail = edges.getByTestId(tid.composerAccessoryRail)
     expect(edgesRail).toHaveAttribute("data-layout", "edges")
-    expect(edgesRail).toHaveClass("relative")
+    expect(edgesRail).not.toHaveClass("relative")
+    expect(edgesRail.firstElementChild).toHaveClass("relative")
     expect(slotClassName(edges, tid.typingIndicator)).toContain("col-start-1")
     expect(slotClassName(edges, tid.channelReadOnlyManagePosters)).toContain("col-start-2")
     const inlineTrailing = edgesRail.querySelector('[data-slot="composer-accessory-trailing"]')!
