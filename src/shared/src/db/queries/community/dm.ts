@@ -1,4 +1,4 @@
-import { eq, and, asc, desc, exists, getTableColumns, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { eq, and, asc, desc, exists, getTableColumns, gt, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityChannel, communityChannelMember, communityFriendship, communityUserProfile } from "../../community-schema";
@@ -357,4 +357,43 @@ export function dmPeerReadableSql(db: Database, userId: string | SQLWrapper, cha
       ),
     ));
   return and(exists(hasPeer), notExists(blocked))!;
+}
+
+export async function listReadableDmMemberUserIds(
+  db: Database,
+  channelId: string,
+): Promise<string[]> {
+  const peer = alias(communityChannelMember, "dm_peer");
+  const blockOut = alias(communityFriendship, "dm_block_out");
+  const blockIn = alias(communityFriendship, "dm_block_in");
+  const [pair] = await db
+    .select({
+      userA: communityChannelMember.userId,
+      userB: peer.userId,
+      blockOutId: blockOut.id,
+      blockInId: blockIn.id,
+    })
+    .from(communityChannelMember)
+    .innerJoin(peer, and(
+      eq(peer.channelId, communityChannelMember.channelId),
+      eq(peer.relation, "access"),
+      gt(peer.userId, communityChannelMember.userId),
+    ))
+    .leftJoin(blockOut, and(
+      eq(blockOut.requesterId, communityChannelMember.userId),
+      eq(blockOut.addresseeId, peer.userId),
+      eq(blockOut.status, "blocked"),
+    ))
+    .leftJoin(blockIn, and(
+      eq(blockIn.requesterId, peer.userId),
+      eq(blockIn.addresseeId, communityChannelMember.userId),
+      eq(blockIn.status, "blocked"),
+    ))
+    .where(and(
+      eq(communityChannelMember.channelId, channelId),
+      eq(communityChannelMember.relation, "access"),
+    ))
+    .limit(1);
+  if (!pair || pair.blockOutId !== null || pair.blockInId !== null) return [];
+  return [pair.userA, pair.userB];
 }

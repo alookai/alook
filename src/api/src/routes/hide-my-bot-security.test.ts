@@ -462,7 +462,14 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
   it("closes H2, H3, H4, H6, H8, H9, H10, H11, H12, M1, M2, M4 and owner-only following-bots", async () => {
     const preset = pickMaskedBotStatus("bot_stealth")
 
-    // H2: POST /messages/batch strips authorEmail & canonicalizes authorImage
+    // H2: POST /messages/batch strips authorEmail/authorIsBot/authorOwnerUserId/srv:clientNonce/bot_trigger_request,
+    // canonicalizes authorImage, and rejects archived non-forum threads (404)
+    sqlite.exec(`
+      UPDATE community_message SET client_nonce = 'srv:bot-internal-1' WHERE id = 'msg_bot_pii';
+      INSERT OR REPLACE INTO community_channel (
+        id, server_id, name, type, parent_channel_id, creator_id, archived, created_at
+      ) VALUES ('th_archived_sec', 'srv_hidden', 'archived-side', 'thread', 'ch_pub', 'owner_u', 1, '2026-12-20T00:00:00Z');
+    `)
     const batchMsgRes = await callApi("/api/community/messages/batch", {
       method: "POST",
       headers: headersFor("tok-stranger"),
@@ -471,9 +478,20 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     expect(batchMsgRes.status).toBe(200)
     const batchMsgBody = (await batchMsgRes.json()) as { messages: Array<Record<string, unknown>> }
     expect(batchMsgBody.messages[0]?.authorEmail).toBeUndefined()
+    expect(batchMsgBody.messages[0]?.authorIsBot).toBeUndefined()
+    expect(batchMsgBody.messages[0]?.authorOwnerUserId).toBeUndefined()
+    expect(batchMsgBody.messages[0]?.clientNonce).toBeNull()
     expect(batchMsgBody.messages[0]?.authorImage).toBe("/api/community/users/bot_stealth/avatar?v=3")
 
-    // H3: POST /channels/participants/batch canonicalizes userImage
+    const batchArchivedMsgRes = await callApi("/api/community/messages/batch", {
+      method: "POST",
+      headers: headersFor("tok-stranger"),
+      body: JSON.stringify({ channelId: "ch_pub", firstInChannelIds: ["th_archived_sec"] }),
+    })
+    expect(batchArchivedMsgRes.status).toBe(404)
+
+    // H3: POST /channels/participants/batch strips userIsBot/userOwnerUserId, canonicalizes userImage,
+    // and rejects archived non-forum threads (404)
     const batchPartRes = await callApi("/api/community/channels/participants/batch", {
       method: "POST",
       headers: headersFor("tok-stranger"),
@@ -482,6 +500,15 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     expect(batchPartRes.status).toBe(200)
     const batchPartBody = (await batchPartRes.json()) as { participants: Array<Record<string, unknown>> }
     expect(batchPartBody.participants[0]?.userImage).toBe("/api/community/users/bot_stealth/avatar?v=3")
+    expect(batchPartBody.participants[0]?.userIsBot).toBeUndefined()
+    expect(batchPartBody.participants[0]?.userOwnerUserId).toBeUndefined()
+
+    const batchArchivedPartRes = await callApi("/api/community/channels/participants/batch", {
+      method: "POST",
+      headers: headersFor("tok-stranger"),
+      body: JSON.stringify({ parentChannelId: "ch_pub", channelIds: ["th_archived_sec"] }),
+    })
+    expect(batchArchivedPartRes.status).toBe(404)
 
     // H4: POST /channels DM with non-friend bot returns identical 403 payload to non-friend human (zero oracle!)
     const dmBotRes = await callApi("/api/community/channels", {

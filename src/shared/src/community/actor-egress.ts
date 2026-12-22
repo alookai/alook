@@ -99,7 +99,8 @@ export function canonicalCommunityUserImage(
   avatarVersion: number,
 ): string | null {
   if (!image) return null
-  return image === communityUserAvatarUrl(userId) || image === communityBotAvatarUrl(userId)
+  const basePath = image.split("?", 1)[0]
+  return basePath === communityUserAvatarUrl(userId) || basePath === communityBotAvatarUrl(userId)
     ? communityUserAvatarUrl(userId, avatarVersion)
     : image
 }

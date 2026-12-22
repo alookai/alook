@@ -264,9 +264,13 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     requireCommunityActor({ allowWorkThreadMachine: true }),
     async (c) => {
       const actor = c.get("actor")!
+      const targetMachineId = c.req.param("id")
+      if (actor.kind === "work_thread_machine" && actor.machineId !== targetMachineId) {
+        return c.json({ error: "forbidden: machine mismatch", code: "MACHINE_MISMATCH" }, 403)
+      }
       return discoverModels(c.req.raw, {
         env: c.env,
-        machineId: c.req.param("id"),
+        machineId: targetMachineId,
         kind: actor.kind === "human" ? "human" : "bot",
         userId: actor.kind === "human" ? actor.userId : actor.ownerUserId,
       })

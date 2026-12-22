@@ -390,11 +390,10 @@ export async function getChannelsByIds(db: Database, channelIds: string[]) {
 }
 
 export async function getDirectChildThreadsByIds(
-  db: Database,
-  parentChannelId: string,
-  channelIds: string[]
+  db: Database, parentChannelId: string, channelIds: string[],
+  opts?: { includeArchived?: boolean },
 ) {
-  return queryInChunks(channelIds, D1_MAX_IN_PARAMS - 2, (ids) =>
+  return queryInChunks(channelIds, D1_MAX_IN_PARAMS - 3, (ids) =>
     db
       .select(CHANNEL_COLUMNS)
       .from(communityChannel)
@@ -402,7 +401,8 @@ export async function getDirectChildThreadsByIds(
         inArray(communityChannel.id, ids),
         // Unary `+` keeps SQLite on PK `id IN (...)` instead of scanning `idx_channel_parent`.
         sql`+${communityChannel.parentChannelId} = ${parentChannelId}`,
-        eq(communityChannel.type, "thread")
+        eq(communityChannel.type, "thread"),
+        ...(opts?.includeArchived ? [] : [eq(communityChannel.archived, 0)]),
       ))
   );
 }

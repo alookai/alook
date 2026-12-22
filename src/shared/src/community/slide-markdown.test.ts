@@ -381,4 +381,38 @@ describe("slide-theme-css", () => {
     expect(scoped).toContain(`${scope} .inner-a + .inner-b{color:#abcdef}`);
     expect(scoped).toContain(`${scope}.alook-slide-stage .safe-descendant,${scope} .alook-slide-stage .safe-descendant{color:#654321}`);
   });
+
+  it("strips all, content-visibility, contain, position:fixed, and root overflow/clip overrides including quote/nested/keyframe/-webkit-clip-path bypasses while keeping normal slide theme CSS", () => {
+    const css = [
+      `:root { all: unset !important; overflow: visible !important; overflow-y: auto; contain: none; content-visibility: visible; --slide-accent: #C84B31; color: #111; }`,
+      `HTML { overflow-x: visible !important; clip-path: none; -webkit-clip-path: none !important; background: #faf6ee; }`,
+      `.alook-slide-stage { overflow: visible; clip: auto; font-family: Georgia, serif; }`,
+      `:root:not([title=") "]) { overflow: visible !important; color: #222; }`,
+      `:root:not(:is(.nope) .x) { overflow: visible !important; clip-path: none; color: #333; }`,
+      `.alook-slide-stage:not([data-x=") "]) { overflow-block: visible; overflow-inline: visible; overflow-clip-margin: 99px; color: #444; }`,
+      `@keyframes esc { from, to { overflow: visible; clip-path: none; -webkit-clip-path: none; opacity: 1; } }`,
+      `.alook-slide-card { position: fixed; all: revert; overflow: hidden; background-color: #fffdf8; color: #1f1a15; }`,
+    ].join("\n");
+    const scoped = scopeSlideThemeCss(css, scope, base);
+    expect(scoped).not.toContain("all:");
+    expect(scoped).not.toContain("contain:");
+    expect(scoped).not.toContain("content-visibility:");
+    expect(scoped).not.toContain("position:fixed");
+    expect(scoped).not.toContain("overflow:visible");
+    expect(scoped).not.toContain("overflow-x:visible");
+    expect(scoped).not.toContain("overflow-y:auto");
+    expect(scoped).not.toContain("overflow-block:");
+    expect(scoped).not.toContain("overflow-inline:");
+    expect(scoped).not.toContain("overflow-clip-margin:");
+    expect(scoped).not.toContain("clip-path:");
+    expect(scoped).not.toContain("-webkit-clip-path:");
+    expect(scoped).not.toContain("clip:");
+    expect(scoped).toContain(`${scope}{--slide-accent:#C84B31;color:#111}`);
+    expect(scoped).toContain(`${scope}{background:#faf6ee}`);
+    expect(scoped).toContain(`${scope}.alook-slide-stage,${scope} .alook-slide-stage{font-family:Georgia, serif}`);
+    expect(scoped).toContain(`${scope}:not([title=") "]){color:#222}`);
+    expect(scoped).toContain(`${scope}:not(:is(.nope) .x){color:#333}`);
+    expect(scoped).toContain(`from, to{opacity:1}`);
+    expect(scoped).toContain(`${scope} .alook-slide-card{overflow:hidden;background-color:#fffdf8;color:#1f1a15}`);
+  });
 });

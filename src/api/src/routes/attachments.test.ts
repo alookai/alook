@@ -307,7 +307,22 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(ok.status).toBe(200)
     expect(ok.headers.get("X-Alook-Filename")).toBe("report.txt")
     expect(await ok.text()).toBe("work-thread-secret")
-    expect(m.getReadableAttachmentById).toHaveBeenCalledWith(expect.anything(), "att_wt_1", "u1")
+    expect(m.getReadableAttachmentById).toHaveBeenCalledWith(expect.anything(), "att_wt_1", "u1", {
+      channelId: "wt_dl_1",
+      ownUploadScope: "work_thread",
+      excludeRemoteClone: true,
+    })
+
+    // Mismatched channelId (e.g., DM or another work thread) is rejected with 404 without querying DB
+    m.getReadableAttachmentById.mockClear()
+    expect((await reqAttachment("dm_other/attachments/att_dm_1", { headers: wtHeaders })).status).toBe(404)
+    expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
+
+    // remote_clone uploadScope is rejected even if returned
+    m.getReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ id: "att_rc_1", uploadScope: "remote_clone" } as Record<string, unknown>),
+    )
+    expect((await reqAttachment("wt_dl_1/attachments/att_rc_1", { headers: wtHeaders })).status).toBe(404)
 
     m.getReadableAttachmentById.mockResolvedValueOnce(null)
     expect((await reqAttachment("wt_dl_1/attachments/att_other", { headers: wtHeaders })).status).toBe(404)

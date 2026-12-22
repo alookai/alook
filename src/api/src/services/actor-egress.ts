@@ -1,4 +1,5 @@
 import {
+  canonicalCommunityUserImage,
   communityChannelResourceFromStorage,
   CommunityGroupDmReadItemSchema,
   CommunityMemberRelationSchema,
@@ -600,6 +601,69 @@ export function createActorEgress(db: Database, viewerId: string) {
       }
 
       return queries.communityUserProfile.getResourceProfiles(db, requiredProfileIds, nonDmBroadcastScope())
+    },
+    async projectBatchMessages<
+      T extends {
+        authorId: string
+        authorImage: string | null
+        authorAvatarVersion?: number | null
+        authorEmail?: string | null
+        authorIsBot?: boolean | null
+        authorOwnerUserId?: string | null
+        clientNonce?: string | null
+        embeds?: unknown
+      },
+    >(scope: ActorVisibilityScope, rows: readonly T[]) {
+      const botCandidates = rows
+        .filter((r) => r.authorIsBot === true)
+        .map((r) => ({ id: r.authorId, isBot: true, ownerUserId: r.authorOwnerUserId ?? null }))
+      const hiddenBotIds = botCandidates.length > 0 ? await resolveHidden(scope, botCandidates) : new Set<string>()
+      return rows.map((row) => {
+        const isHidden = hiddenBotIds.has(row.authorId)
+        const {
+          authorEmail: _e,
+          authorIsBot: _b,
+          authorOwnerUserId: _o,
+          ...rest
+        } = row
+        const filteredEmbeds = Array.isArray(rest.embeds)
+          ? rest.embeds.filter(
+              (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "bot_trigger_request"),
+            )
+          : rest.embeds
+        const rawNonce = rest.clientNonce
+        const safeNonce =
+          isHidden || (typeof rawNonce === "string" && rawNonce.startsWith("srv:"))
+            ? null
+            : rawNonce
+        return {
+          ...rest,
+          ...(rest.clientNonce !== undefined ? { clientNonce: safeNonce } : {}),
+          ...(rest.embeds !== undefined ? { embeds: filteredEmbeds } : {}),
+          authorImage: canonicalCommunityUserImage(
+            row.authorId,
+            row.authorImage,
+            row.authorAvatarVersion ?? 0,
+          ),
+        }
+      })
+    },
+    projectBatchThreadParticipants<
+      T extends {
+        userId: string
+        userImage: string | null
+        userAvatarVersion: number
+        userIsBot?: boolean | null
+        userOwnerUserId?: string | null
+      },
+    >(rows: readonly T[]) {
+      return rows.map((row) => {
+        const { userIsBot: _b, userOwnerUserId: _o, ...rest } = row
+        return {
+          ...rest,
+          userImage: canonicalCommunityUserImage(row.userId, row.userImage, row.userAvatarVersion),
+        }
+      })
     },
   }
 }

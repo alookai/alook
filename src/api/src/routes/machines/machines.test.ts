@@ -286,6 +286,17 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(cachedBotDiscover.status).toBe(200)
     await expect(cachedBotDiscover.json()).resolves.toMatchObject({ source: "cached_report", requestId: "req_2" })
 
+    // work_thread_machine bound to m_1 MUST get 403 MACHINE_MISMATCH on another machine's discover-models
+    m.findActiveCredentialByBearer.mockResolvedValueOnce({ userId: "u_1", machineId: "m_1" })
+    m.getWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "u_1", machineId: "m_1" })
+    const crossMachineWtDiscover = await req.raw("POST", "/api/community/machines/m_other/discover-models", {
+      headers: { Authorization: "Bearer cmk_wt_1", [WORK_THREAD_HEADER]: "wt_1" },
+      body: { runtimeId: "codex", requestId: "req_x" },
+      env,
+    })
+    expect(crossMachineWtDiscover.status).toBe(403)
+    await expect(crossMachineWtDiscover.json()).resolves.toMatchObject({ code: "MACHINE_MISMATCH" })
+
     expect((await req.human("POST", "/api/community/machines/m_1/discover-models", {
       body: { runtimeId: "codex", requestId: "req_3", extra: "x".repeat(4096) },
       env,

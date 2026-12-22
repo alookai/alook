@@ -2266,4 +2266,49 @@ describe("work threads on migrated SQLite", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]?.content).toBe("Trigger empty failure");
   });
+
+  it("enrollAndExtractOwnerBotMentions with allowEnroll=false wakes only already-enrolled bots and never auto-enrolls uninvited bots", async () => {
+    const { db } = database;
+    const thread = await createOwnerThread(db);
+    await db.insert(user).values([
+      { id: "bot_enrolled", name: "EnrolledBot", email: "en@bot.test", emailVerified: true, discriminator: "1001", isBot: true, ownerUserId: "owner", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
+      { id: "bot_uninvited", name: "UninvitedBot", email: "un@bot.test", emailVerified: true, discriminator: "1002", isBot: true, ownerUserId: "owner", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
+    ]).run();
+    await db.insert(communityBotBinding).values([
+      { userId: "bot_enrolled", machineId: thread.machineId, runtime: "codex", isActive: true, createdAt: "2026-01-01T00:00:00.000Z" },
+      { userId: "bot_uninvited", machineId: thread.machineId, runtime: "codex", isActive: true, createdAt: "2026-01-01T00:00:00.000Z" },
+    ]).run();
+    // Explicitly enroll only bot_enrolled via human owner mention first
+    const humanMsg = await sendOwnerMessage(db, thread.channelId, "@EnrolledBot#1001 join");
+    await workThread.enrollAndExtractOwnerBotMentions(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      content: humanMsg!.content,
+      messageId: humanMsg!.id,
+    });
+    // Assistant output mentioning both bots with allowEnroll: false MUST NOT enroll bot_uninvited
+    const assistantMsg = await sendOwnerMessage(db, thread.channelId, "@EnrolledBot#1001 and @UninvitedBot#1002 check");
+    const result = await workThread.enrollAndExtractOwnerBotMentions(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      content: assistantMsg!.content,
+      messageId: assistantMsg!.id,
+      allowEnroll: false,
+    });
+    expect(result.mentionedBotUserIds).toEqual(["bot_enrolled"]);
+    // Passing preloaded ownerBots alongside allowEnroll: false still intersects with enrolled bots
+    const withPreloaded = await workThread.enrollAndExtractOwnerBotMentions(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      content: assistantMsg!.content,
+      allowEnroll: false,
+      ownerBots: [
+        { id: "bot_enrolled", userId: "bot_enrolled", name: "EnrolledBot", discriminator: "1001" },
+        { id: "bot_uninvited", userId: "bot_uninvited", name: "UninvitedBot", discriminator: "1002" },
+      ],
+    });
+    expect(withPreloaded.mentionedBotUserIds).toEqual(["bot_enrolled"]);
+    const members = await groupDmQueries.listGroupDmMembersWithMeta(db, thread.channelId);
+    expect(members.map((m) => m.userId).sort()).toEqual(["bot_enrolled", "owner"]);
+  });
 });

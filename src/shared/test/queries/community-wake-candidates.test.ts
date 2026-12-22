@@ -40,6 +40,7 @@ describe("findWakeCandidates", () => {
     ownerUserId: "owner1",
     instruction: "Own triage",
     machineId: "m1",
+    allowRemoteMachines: true,
     runtime: "claude",
     modelName: null,
     reasoningEffort: null,
@@ -94,7 +95,8 @@ describe("findWakeCandidates", () => {
         CREATE TABLE community_bot_binding (
           user_id TEXT PRIMARY KEY, machine_id TEXT NOT NULL, runtime TEXT NOT NULL,
           instruction TEXT NOT NULL, model_name TEXT, reasoning_effort TEXT,
-          runtime_config_revision INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL
+          runtime_config_revision INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL,
+          allow_remote_machines INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE community_user_profile (
           user_id TEXT PRIMARY KEY, about_me TEXT DEFAULT ''
@@ -112,8 +114,8 @@ describe("findWakeCandidates", () => {
         );
         INSERT INTO user VALUES ('bot1', 'zoe', '0001', 'owner1', 1, NULL), ('bot_neighbor', 'other', '0002', 'owner2', 1, NULL);
         INSERT INTO community_bot_binding VALUES
-          ('bot1', 'm1', 'claude', 'Stale instruction', NULL, NULL, 0, 1),
-          ('bot_neighbor', 'm2', 'codex', 'Other stale', NULL, NULL, 0, 1);
+          ('bot1', 'm1', 'claude', 'Stale instruction', NULL, NULL, 0, 1, 1),
+          ('bot_neighbor', 'm2', 'codex', 'Other stale', NULL, NULL, 0, 1, 0);
         INSERT INTO community_user_profile VALUES
           ('bot1', 'Own triage');
         INSERT INTO community_channel VALUES ('dm1', 'dm'), ('c1', 'text');
@@ -139,6 +141,7 @@ describe("findWakeCandidates", () => {
           ownerUserId: "owner2",
           instruction: "",
           machineId: "m2",
+          allowRemoteMachines: false,
           runtime: "codex",
           modelName: null,
           reasoningEffort: null,

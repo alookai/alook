@@ -75,7 +75,8 @@ it("tracks inherited private channel access and scoped writes on the migrated sc
     await expect(visible()).resolves.toEqual(["public"]);
 
     expect((await channelQueries.listChildChannels(db, "private", { archived: false, type: "thread" })).map(row => row.id)).toEqual(["thread"]);
-    expect((await channelQueries.getDirectChildThreadsByIds(db, "private", ["public", "thread", "foreign"])).map(row => row.id)).toEqual(["thread"]);
+    expect((await channelQueries.getDirectChildThreadsByIds(db, "private", ["public", "thread", "archived", "foreign"])).map(row => row.id)).toEqual(["thread"]);
+    expect((await channelQueries.getDirectChildThreadsByIds(db, "private", ["public", "thread", "archived", "foreign"], { includeArchived: true })).map(row => row.id).sort()).toEqual(["archived", "thread"]);
     await expect(channelQueries.updateChannel(db, "private", { topic: "updated topic" })).resolves.toMatchObject({ id: "private", topic: "updated topic" });
     const rows = await channelQueries.getChannelsByIds(db, ["private", "public"]);
     expect(rows.map(row => [row.id, row.topic]).sort()).toEqual([["private", "updated topic"], ["public", "public topic"]]);

@@ -59,10 +59,15 @@ type MessageAttachmentRow = Parameters<typeof groupAttachments>[0][number] & {
   uploaderOwnerUserId?: string | null
 }
 
+export type ApiMessageReplyRow = Omit<
+  Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>[number],
+  "authorIsBot"
+> & { authorIsBot?: boolean }
+
 export interface ApiPrefetchedMessageContext {
   attachments: MessageAttachmentRow[]
   reactionsByMessage: Record<string, ApiReactionSummary[] | undefined>
-  replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+  replyRows: ApiMessageReplyRow[]
 }
 
 export interface ApiMessageContextOptions {
@@ -344,7 +349,7 @@ export async function loadApiMessageContext(
   db: Database,
   userId: string,
   ids: string[],
-  readReplies: () => ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>,
+  readReplies: () => Promise<ApiMessageReplyRow[]>,
   options: ApiMessageContextOptions = {},
 ) {
   const canBatch =
@@ -356,7 +361,7 @@ export async function loadApiMessageContext(
 
   let attachments: MessageAttachmentRow[]
   let rootReactionsByMessage: Record<string, ApiReactionSummary[] | undefined>
-  let replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+  let replyRows: ApiMessageReplyRow[]
   let prefetchedProfiles: CommunityResourceProfile[] | undefined
 
   if (options.prefetchedContext) {
@@ -396,9 +401,7 @@ export async function loadApiMessageContext(
         : Promise.resolve({
             attachments: [] as MessageAttachmentRow[],
             reactionsByMessage: {} as Record<string, ApiReactionSummary[] | undefined>,
-            replyRows: [] as Awaited<
-              ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>
-            >,
+            replyRows: [] as ApiMessageReplyRow[],
             initialProfiles: [] as CommunityResourceProfile[],
           }),
       readReplies(),

@@ -687,12 +687,19 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
 
-    // Blocked DM MUST fail closed at the auth gate (never bypass dmPeerReadableSql).
+    // Blocked DM MUST return clean 403 without throwing unhandled 500.
     budgeted.reset()
-    const blockedDmPinsRes = await callApi("/api/community/channels/dm-blocked/pins", {
-      headers: humanHeaders(),
-    })
-    expect(blockedDmPinsRes.status).toBe(403)
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const blockedDmPinsRes = await callApi("/api/community/channels/dm-blocked/pins", {
+        headers: humanHeaders(),
+      })
+      expect(blockedDmPinsRes.status).toBe(403)
+      const logged = errSpy.mock.calls.flat().map((arg: unknown) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join("\n")
+      expect(logged).not.toContain("Attention access changed")
+    } finally {
+      errSpy.mockRestore()
+    }
   })
 
   it("2C-marks: GET /users/me/marks (human + bot + empty bot) eliminates redundant hydration waves", async () => {

@@ -8,12 +8,14 @@ const {
   mockListAttachmentsByMessageIds,
   mockListReactionsByMessageIds,
   mockListMemberUserIds,
+  mockListReadableDmMemberUserIds,
 } = vi.hoisted(() => ({
   mockGetBilling: vi.fn(),
   mockBatchLoadMessageContext: vi.fn(),
   mockListAttachmentsByMessageIds: vi.fn(),
   mockListReactionsByMessageIds: vi.fn(),
   mockListMemberUserIds: vi.fn(),
+  mockListReadableDmMemberUserIds: vi.fn(),
 }))
 
 vi.mock("@alook/shared/db", () =>
@@ -23,11 +25,12 @@ vi.mock("@alook/shared/db", () =>
     communityAttachment: { listByMessageIds: mockListAttachmentsByMessageIds },
     communityReaction: { listReactionsByMessageIds: mockListReactionsByMessageIds },
     communityMember: { listMemberUserIds: mockListMemberUserIds },
+    communityDm: { listReadableDmMemberUserIds: mockListReadableDmMemberUserIds },
   }),
 )
 
 import { closeAccountBilling } from "./account-deletion-billing"
-import { publishServerMemberLeaves } from "./fanout"
+import { fanOutToDM, publishServerMemberLeaves } from "./fanout"
 import { loadApiMessageContext } from "./message-payload"
 
 function makeJsonResponse(body: unknown, status = 200): Response {
@@ -282,5 +285,20 @@ describe("billing, message payload batching, and fanout lifetime regressions", (
     expect(waitUntil).toHaveBeenCalledWith(promise)
     await promise
     expect(wsFetch).toHaveBeenCalled()
+  })
+
+  it("fanOutToDM excludes blocked DM peers via listReadableDmMemberUserIds", async () => {
+    mockListReadableDmMemberUserIds.mockResolvedValueOnce([])
+    const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
+    await fanOutToDM(
+      {
+        db: {} as Database,
+        env: { WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher },
+      },
+      "dm_blocked",
+      { type: "community:typing.start", channelId: "dm_blocked", userId: "u_a" },
+    )
+    expect(mockListReadableDmMemberUserIds).toHaveBeenCalledWith(expect.anything(), "dm_blocked")
+    expect(wsFetch).not.toHaveBeenCalled()
   })
 })

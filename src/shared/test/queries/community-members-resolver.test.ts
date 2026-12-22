@@ -18,6 +18,7 @@ const mockListPrivateAnchorAudienceUserIds = vi.fn<() => Promise<string[]>>();
 const mockFilterChannelReadableUserIds = vi.fn<(db: unknown, channelId: string, ids: string[]) => Promise<string[]>>();
 const mockListReadableServerChannelMemberUserIds = vi.fn<() => Promise<string[]>>();
 const mockListChannelMemberUserIds = vi.fn<() => Promise<string[]>>();
+const mockListReadableDmMemberUserIds = vi.fn<() => Promise<string[]>>();
 const mockGetChannelType = vi.fn<() => Promise<string | null>>();
 const mockListThreadParticipantUserIds = vi.fn<() => Promise<string[]>>();
 
@@ -32,6 +33,10 @@ vi.mock("../../src/db/queries/community/channel", () => ({
     mockListReadableServerChannelMemberUserIds(...(a as [])),
   listChannelMemberUserIds: (...a: unknown[]) => mockListChannelMemberUserIds(...(a as [])),
   getChannelType: (...a: unknown[]) => mockGetChannelType(...(a as [])),
+}));
+
+vi.mock("../../src/db/queries/community/dm", () => ({
+  listReadableDmMemberUserIds: (...a: unknown[]) => mockListReadableDmMemberUserIds(...(a as [])),
 }));
 
 vi.mock("../../src/db/queries/community/thread", () => ({
@@ -92,6 +97,7 @@ beforeEach(() => {
   mockGetChannelType.mockResolvedValue("text");
   mockListThreadParticipantUserIds.mockResolvedValue([]);
   mockListChannelMemberUserIds.mockResolvedValue([]);
+  mockListReadableDmMemberUserIds.mockResolvedValue([]);
   mockIsChannelPrivate.mockResolvedValue(false);
   mockGetChannelScopeDescriptor.mockResolvedValue({
     id: CHANNEL,
@@ -130,9 +136,9 @@ describe("resolveChannelNotificationRecipientUserIds", () => {
     expect(mockIsChannelPrivate).not.toHaveBeenCalled();
   });
 
-  it("dm-pair routes only to channel access members", async () => {
+  it("dm-pair routes only to readable (unblocked) DM access members", async () => {
     mockGetChannelType.mockResolvedValue("dm");
-    mockListChannelMemberUserIds.mockResolvedValue(["u1", "u2"]);
+    mockListReadableDmMemberUserIds.mockResolvedValue(["u1", "u2"]);
     const phases: string[] = [];
 
     await expect(
@@ -140,6 +146,7 @@ describe("resolveChannelNotificationRecipientUserIds", () => {
     ).resolves.toEqual(["u1", "u2"]);
 
     expect(phases).toEqual(["channel-type", "dm-members"]);
+    expect(mockListReadableDmMemberUserIds).toHaveBeenCalledTimes(1);
     expect(mockListThreadParticipantUserIds).not.toHaveBeenCalled();
     expect(mockIsChannelPrivate).not.toHaveBeenCalled();
   });

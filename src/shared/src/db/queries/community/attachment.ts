@@ -1,4 +1,4 @@
-import { aliasedTable, and, asc, eq, exists, getTableColumns, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { aliasedTable, and, asc, eq, exists, getTableColumns, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityAttachment,
@@ -54,6 +54,7 @@ export interface ReadableAttachmentOptions {
   channelId?: string
   excludeDmExceptChannelId?: string | null
   ownUploadScope?: "bot" | "work_thread"
+  excludeRemoteClone?: boolean
 }
 
 export function attachmentReadableSql(
@@ -62,12 +63,18 @@ export function attachmentReadableSql(
   options?: ReadableAttachmentOptions,
 ) {
   const channelId = options?.channelId;
+  const nonPrivateChannel = and(
+    ne(communityChannel.type, "dm"),
+    ne(communityChannel.type, "group_dm"),
+    ne(communityChannel.type, "work_thread"),
+    or(ne(communityChannel.type, "thread"), isNotNull(communityChannel.serverId)),
+  )!;
   const dmScopeFilter =
     options?.excludeDmExceptChannelId === undefined
       ? []
       : options.excludeDmExceptChannelId === null
-        ? [ne(communityChannel.type, "dm")]
-        : [or(ne(communityChannel.type, "dm"), eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
+        ? [nonPrivateChannel]
+        : [or(nonPrivateChannel, eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
   const anchorCh = aliasedTable(communityChannel, "att_read_anchor");
   const anchorCat = alias(communityCategory, "att_read_cat");
   const viewerU = alias(user, "att_read_u");
@@ -205,7 +212,9 @@ export function attachmentReadableSql(
       : eq(communityAttachment.uploaderId, userId);
   return and(
     exists(activeActor),
-    ...(options?.excludeDmExceptChannelId !== undefined ? [ne(communityAttachment.uploadScope, "remote_clone")] : []),
+    ...(options?.excludeDmExceptChannelId !== undefined || options?.excludeRemoteClone
+      ? [ne(communityAttachment.uploadScope, "remote_clone")]
+      : []),
     or(uploaderReadable, exists(readableMessage)),
   )!;
 }

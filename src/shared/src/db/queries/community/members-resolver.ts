@@ -26,6 +26,7 @@ import {
   listPrivateAnchorAudienceUserIds,
   listReadableServerChannelMemberUserIds,
 } from "./channel";
+import { listReadableDmMemberUserIds } from "./dm";
 import { listThreadParticipantUserIds } from "./thread";
 
 // Why a user is in the resolved set. Lets callers distinguish an explicitly
@@ -83,6 +84,7 @@ export async function resolveChannelNotificationRecipientUserIds(
     case "participant-set":
       return runQuery("thread-participants", () => listThreadParticipantUserIds(db, channelId));
     case "dm-pair":
+      return runQuery("dm-members", () => listReadableDmMemberUserIds(db, channelId));
     case "group-roster": {
       const memberIds = await runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
       if (type !== "work_thread") return memberIds;
@@ -155,7 +157,10 @@ export async function resolveChannelContentRecipientUserIds(
   }
 
   if (!scope || !isStoredChannelType(scope.type)) return [];
-  if (scope.type === "dm" || scope.type === "group_dm") {
+  if (scope.type === "dm") {
+    return runQuery("dm-members", () => listReadableDmMemberUserIds(db, channelId));
+  }
+  if (scope.type === "group_dm") {
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
   }
   if (scope.type === "work_thread") {

@@ -1,7 +1,7 @@
-import { canonicalCommunityUserImage } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import { getDb } from "../../services/db"
 import { requireMessageSurfaceAccess } from "../../services/permissions"
 import type { AppEnv } from "../../types"
@@ -27,10 +27,12 @@ export const channelParticipantsBatchRoutes = new Hono<AppEnv>().post(
     const db = getDb(c.env.DB)
     const parentAccess = await requireMessageSurfaceAccess(db, body.parentChannelId, userId)
     if (!parentAccess.ok) return c.json({ error: parentAccess.error }, parentAccess.status)
+    const parentChannel = parentAccess.value.channel
     const childThreads = await queries.communityChannel.getDirectChildThreadsByIds(
       db,
       body.parentChannelId,
       ids,
+      { includeArchived: parentChannel.type === "forum" },
     )
     if (childThreads.length !== ids.length) return c.json({ error: "thread not found" }, 404)
     const limitPerChannel = body.limitPerChannel
@@ -47,10 +49,7 @@ export const channelParticipantsBatchRoutes = new Hono<AppEnv>().post(
       limitPerChannel === undefined
         ? await queries.communityThread.listParticipantsForChannels(db, ids)
         : await queries.communityThread.listParticipantsForChannels(db, ids, limitPerChannel)
-    const participants = rawParticipants.map((p) => ({
-      ...p,
-      userImage: canonicalCommunityUserImage(p.userId, p.userImage, p.userAvatarVersion),
-    }))
+    const participants = getActorEgress(c, db, userId).projectBatchThreadParticipants(rawParticipants)
     return c.json({ participants })
   },
 )

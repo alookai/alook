@@ -235,6 +235,7 @@ export async function notifyWorkMentions(
     seq: number
     authorId: string
     scanText: string
+    allowEnroll?: boolean
   },
 ): Promise<void> {
   try {
@@ -248,6 +249,7 @@ export async function notifyWorkMentions(
         ownerUserId: params.ownerUserId,
         messageId: params.messageId,
         content: params.scanText,
+        ...(params.allowEnroll === false ? { allowEnroll: false } : {}),
       })
       for (const id of enrolled.mentionedBotUserIds) mentionedSet.add(id)
     }
@@ -263,7 +265,11 @@ export async function notifyWorkMentions(
       channelId: params.channelId,
       newSeq: params.seq,
     })
-    let eligible = candidates.filter((c) => targetBotIds.has(c.botUserId))
+    let eligible = candidates.filter(
+      (c) =>
+        targetBotIds.has(c.botUserId)
+        && (c.machineId === identity.machineId || c.allowRemoteMachines !== false),
+    )
     if (eligible.length === 0) return
     if (typeof queries.communityNotificationEligibility?.loadNotificationSettingLookupsForUsers === "function") {
       const lookups = await queries.communityNotificationEligibility.loadNotificationSettingLookupsForUsers(

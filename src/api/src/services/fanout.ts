@@ -153,7 +153,7 @@ export function fanOutToDM(
   const work = (async () => {
     try {
       const userIds = await withD1Retry(
-        () => queries.communityChannel.listChannelMemberUserIds(deps.db, channelId),
+        () => queries.communityDm.listReadableDmMemberUserIds(deps.db, channelId),
         { route: "fanout:dm-members" },
       )
       await broadcastToRecipients(deps, userIds, event)

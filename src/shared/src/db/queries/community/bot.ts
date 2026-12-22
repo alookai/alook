@@ -688,6 +688,7 @@ type WakeCandidate = {
   modelName: string | null;
   reasoningEffort: ReasoningEffort | null;
   runtimeConfigRevision: number;
+  allowRemoteMachines?: boolean;
 };
 
 const BOT_WAKE_COLUMNS = {
@@ -722,14 +723,14 @@ function toWakeBotFields<TName extends string | null>(botUserId: string, r: {
 }
 
 export function buildWakeCandidatesQuery(
-  db: Database,
-  uniqueRecipients: readonly string[],
+  db: Database, uniqueRecipients: readonly string[],
   channelId: string,
 ) {
   return db
     .select({
       botUserId: user.id,
       ...BOT_WAKE_COLUMNS,
+      allowRemoteMachines: communityBotBinding.allowRemoteMachines,
       instruction: communityUserProfile.aboutMe,
       lastReadSeq: accountChannelCursor.readSeq,
       floorSeq: accountChannelCursor.floorSeq,
@@ -737,19 +738,14 @@ export function buildWakeCandidatesQuery(
     .from(communityBotBinding)
     .innerJoin(user, eq(user.id, communityBotBinding.userId))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
-    .leftJoin(
-      accountChannelCursor,
-      and(
-        eq(accountChannelCursor.accountId, communityBotBinding.userId),
-        eq(accountChannelCursor.channelId, channelId),
-      ),
-    )
-    .where(
-      and(
-        inArray(communityBotBinding.userId, jsonTextSet(db, uniqueRecipients)),
-        eq(communityBotBinding.isActive, true),
-      ),
-    );
+    .leftJoin(accountChannelCursor, and(
+      eq(accountChannelCursor.accountId, communityBotBinding.userId),
+      eq(accountChannelCursor.channelId, channelId),
+    ))
+    .where(and(
+      inArray(communityBotBinding.userId, jsonTextSet(db, uniqueRecipients)),
+      eq(communityBotBinding.isActive, true),
+    ));
 }
 
 export function mapWakeCandidateRows(
@@ -758,7 +754,11 @@ export function mapWakeCandidateRows(
 ): WakeCandidate[] {
   return rows
     .filter((r) => r.isBot && r.deletedAt === null && Math.max(r.lastReadSeq ?? 0, r.floorSeq ?? 0) < newSeq)
-    .map((r) => ({ ...toWakeBotFields(r.botUserId, r), instruction: r.instruction ?? "" }));
+    .map((r) => ({
+      ...toWakeBotFields(r.botUserId, r),
+      allowRemoteMachines: r.allowRemoteMachines ?? true,
+      instruction: r.instruction ?? "",
+    }));
 }
 
 export async function findWakeCandidates(

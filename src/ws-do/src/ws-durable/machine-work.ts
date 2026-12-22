@@ -862,6 +862,7 @@ export async function handleWorkUplinkFrame(
         seq: persistedAssistantMsg.seq,
         authorId: persistedAssistantMsg.authorId,
         scanText: extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
+        allowEnroll: false,
       })
     }
 

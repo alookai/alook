@@ -17,7 +17,7 @@ import {
 } from "../../services/fanout"
 import {
   requireChannelAccess,
-  requireChannelMember,
+  requireMessageSurfaceAccess,
 } from "../../services/permissions"
 import type { AppEnv } from "../../types"
 import {
@@ -332,13 +332,13 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const userId = c.get("humanAuth")!.userId
 
     const db = getDb(c.env.DB)
-    const auth = await requireChannelMember(db, channelId, userId)
+    const auth = await requireMessageSurfaceAccess(db, channelId, userId)
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
 
     const rows = await queries.communityPin.listPins(db, channelId)
     const pins = rows.map((row) => ({ id: row.message.id }))
     const canPrefetch = typeof (db as unknown as { select?: unknown })?.select === "function"
-    const channelRow = auth.value
+    const channelRow = auth.value.channel
     const canPrefetchSurface =
       canPrefetch
       && Boolean(channelRow)
