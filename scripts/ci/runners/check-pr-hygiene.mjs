@@ -90,6 +90,117 @@ const LOCKFILE_PATTERN = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lo
 
 const BINARY_EXTENSION_PATTERN =
   /\.(?:png|jpe?g|gif|webp|ico|icns|pdf|woff2?|ttf|otf|mp4|mov|webm|zip|gz|tgz|wasm|exe|dmg)$/i
+const JS_TS_CODE_EXTENSION_PATTERN = /\.(?:[cm]?[jt]s|[jt]sx)$/
+const SINGLE_LINE_LOOP_PREFIX_PATTERN = /^\s*(?:for(?:\s+await)?|while)\s*\(/
+const SINGLE_LINE_TRY_PREFIX_PATTERN = /^\s*try\s*\{/
+const SINGLE_LINE_CATCH_PREFIX_PATTERN = /^\s*catch(?:\s*\([^)]*\))?\s*\{/
+const SINGLE_LINE_PACKED_TYPE_PATTERN =
+  /^\s*(?:export\s+)?(?:type|interface)\s+\w+[^{]*\{[^}]*;[^}]*;[^}]*;[^}]*\}\s*$/
+
+function skipStringOrBlockComment(text, index) {
+  const ch = text[index]
+  if (ch === "/" && text[index + 1] === "*") {
+    const end = text.indexOf("*/", index + 2)
+    return end === -1 ? text.length : end + 2
+  }
+  if (ch === "'" || ch === '"' || ch === "`") {
+    for (let i = index + 1; i < text.length; i += 1) {
+      if (text[i] === "\\") i += 1
+      else if (text[i] === ch) return i + 1
+    }
+    return text.length
+  }
+  return -1
+}
+
+function findMatchingDelimiter(text, openIndex, openChar, closeChar) {
+  let depth = 0
+  for (let i = openIndex; i < text.length; i += 1) {
+    const next = skipStringOrBlockComment(text, i)
+    if (next !== -1) {
+      i = next - 1
+      continue
+    }
+    if (text[i] === openChar) depth += 1
+    else if (text[i] === closeChar) {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function countTopLevelStatements(body) {
+  let count = 0
+  let hasToken = false
+  let braceDepth = 0
+  let parenDepth = 0
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]
+    const next = skipStringOrBlockComment(body, i)
+    if (next !== -1) {
+      if (ch !== "/") hasToken = true
+      i = next - 1
+      continue
+    }
+    if (ch === "{") braceDepth += 1
+    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1)
+    else if (ch === "(") parenDepth += 1
+    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1)
+    if (ch === ";" && braceDepth === 0 && parenDepth === 0) {
+      if (hasToken) {
+        count += 1
+        hasToken = false
+      }
+    } else if (!/\s/.test(ch)) {
+      hasToken = true
+    }
+  }
+  return count + (hasToken ? 1 : 0)
+}
+
+export function findHorizontalCompressionIssue(filePath, lineContent) {
+  if (!isNonGeneratedProductionCodeFile(filePath) || !JS_TS_CODE_EXTENSION_PATTERN.test(filePath)) {
+    return null
+  }
+  const loopMatch = SINGLE_LINE_LOOP_PREFIX_PATTERN.exec(lineContent)
+  if (loopMatch) {
+    const closeParen = findMatchingDelimiter(lineContent, loopMatch[0].length - 1, "(", ")")
+    const rest = closeParen === -1 ? "" : lineContent.slice(closeParen + 1)
+    if (closeParen !== -1 && /^\s*\{/.test(rest)) {
+      const openBrace = closeParen + 1 + rest.indexOf("{")
+      const closeBrace = findMatchingDelimiter(lineContent, openBrace, "{", "}")
+      if (
+        closeBrace !== -1
+        && lineContent.slice(closeBrace + 1).trim() === ""
+        && countTopLevelStatements(lineContent.slice(openBrace + 1, closeBrace)) >= 2
+      ) {
+        return "packs multiple semicolon-separated statements into a single-line loop block"
+      }
+    }
+  }
+  const tryMatch = lineContent.length > 90 ? SINGLE_LINE_TRY_PREFIX_PATTERN.exec(lineContent) : null
+  if (tryMatch) {
+    const tryClose = findMatchingDelimiter(lineContent, tryMatch[0].length - 1, "{", "}")
+    const catchMatch = tryClose === -1 ? null : SINGLE_LINE_CATCH_PREFIX_PATTERN.exec(lineContent.slice(tryClose + 1))
+    if (catchMatch) {
+      const catchOpen = tryClose + 1 + catchMatch[0].length - 1
+      const catchClose = findMatchingDelimiter(lineContent, catchOpen, "{", "}")
+      if (
+        catchClose !== -1
+        && lineContent.slice(catchClose + 1).trim() === ""
+        && countTopLevelStatements(lineContent.slice(tryMatch[0].length, tryClose)) > 0
+        && countTopLevelStatements(lineContent.slice(catchOpen + 1, catchClose)) > 0
+      ) {
+        return "packs a non-empty try/catch block onto a single >90ch line"
+      }
+    }
+  }
+  if (lineContent.length > 140 && SINGLE_LINE_PACKED_TYPE_PATTERN.test(lineContent)) {
+    return "packs a >=4-field type/interface declaration onto a single >140ch line"
+  }
+  return null
+}
 
 function normalizeNewlines(text) {
   return String(text ?? "").replace(/\r\n/g, "\n")
@@ -506,6 +617,17 @@ export function analyzeDiff(diffText, options = {}) {
           line: currentLine,
           snippet: homeMatch.snippet,
           message: `${currentFile}:${currentLine} adds a personal local home path ("${homeMatch.snippet}"). Replace "${homeMatch.username}" with a neutral placeholder (e.g. "alice", "dev", "user") or a relative/temp path.`,
+        })
+      }
+
+      const compressionIssue = findHorizontalCompressionIssue(currentFile, content)
+      if (compressionIssue) {
+        violations.push({
+          rule: "diff-horizontal-compression",
+          file: currentFile,
+          line: currentLine,
+          snippet: truncateSnippet(content),
+          message: `${currentFile}:${currentLine} ${compressionIssue} ("${truncateSnippet(content, 80)}"). Expand to readable multi-line formatting instead of compressing lines horizontally.`,
         })
       }
     }

@@ -16,7 +16,7 @@ const PRIVATE_TOKEN_TTL_MS = 15 * 60_000;
 const PUBLIC_TOKEN_TTL_MS = 5 * 60_000;
 const PUBLIC_EDGE_CACHE_TTL_S = 15;
 const PUBLIC_RESOLVE_NEG_CACHE_TTL_S = 30;
-const R2_WRITE_CONCURRENCY = 8;
+const R2_WRITE_CONCURRENCY = 6;
 
 const PRIVATE_HEADERS = {
   "cache-control": "private, no-store",

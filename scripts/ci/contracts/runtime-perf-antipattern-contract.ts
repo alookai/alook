@@ -9,6 +9,7 @@ export interface RuntimePerfAntipatternViolation {
     | "no-byte-by-byte-stream"
     | "no-nested-safeparse-in-superrefine"
     | "no-runtime-zod-schema-derivation"
+    | "no-workers-concurrency-over-6"
   detail: string
 }
 
@@ -50,7 +51,24 @@ const ZOD_DERIVATION_METHODS = new Set([
   "deepPartial",
 ])
 const LEGACY_WEB_API_PREFIX = "src/web/src/app/api/"
-const PREFILTER_RE = /highWaterMark|superRefine|\.(?:strip|extend|omit|pick|partial|loose|passthrough|strict|required|deepPartial)\s*\(/
+const WORKERS_CONCURRENCY_PREFIXES = [
+  "src/api/src/",
+  "src/ws-do/src/",
+  "src/shared/src/",
+  "src/page-host/src/",
+  "src/queue-worker/src/",
+  "src/email-worker/src/",
+] as const
+const MAX_WORKERS_OUTBOUND_CONCURRENCY = 6
+const CONCURRENCY_NAME_RE = /concurrency/i
+/**
+ * Exact `file:symbol` allowlist for intentionally tuned internal DO-stub fanout
+ * concurrency above Workers' 6 simultaneous external/R2 subrequest cap.
+ */
+const WORKERS_CONCURRENCY_ALLOWLIST = new Set([
+  "src/ws-do/src/routes/message-delivery.ts:targetDeliveryConcurrency",
+])
+const PREFILTER_RE = /highWaterMark|superRefine|concurrency|\.(?:strip|extend|omit|pick|partial|loose|passthrough|strict|required|deepPartial)\s*\(/i
 
 function isZodSchemaReceiver(expr: ts.Expression): boolean {
   let current: ts.Expression = expr
@@ -184,8 +202,37 @@ export function findRuntimePerfAntipatternsInSource(
 
   const reportedZodDerivationLines = new Set<number>()
   const skipZodDerivationForFile = relPath.startsWith(LEGACY_WEB_API_PREFIX)
+  const checkWorkersConcurrency = WORKERS_CONCURRENCY_PREFIXES.some((prefix) => relPath.startsWith(prefix))
+
+  const checkConcurrencyInitializer = (name: string, initializer: ts.Expression | undefined, node: ts.Node) => {
+    if (!checkWorkersConcurrency || !initializer || !CONCURRENCY_NAME_RE.test(name)) return
+    if (WORKERS_CONCURRENCY_ALLOWLIST.has(`${relPath}:${name}`)) return
+    let expr = initializer
+    while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) {
+      expr = expr.expression
+    }
+    if (!ts.isNumericLiteral(expr)) return
+    const value = Number(expr.text)
+    if (Number.isFinite(value) && value > MAX_WORKERS_OUTBOUND_CONCURRENCY) {
+      violations.push({
+        file: relPath,
+        line: lineOf(node),
+        rule: "no-workers-concurrency-over-6",
+        detail: `${name} = ${value} exceeds Cloudflare Workers' ${MAX_WORKERS_OUTBOUND_CONCURRENCY} simultaneous outbound connection limit.`,
+      })
+    }
+  }
 
   const visit = (node: ts.Node, insideFunctionOrLoop: boolean) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      checkConcurrencyInitializer(node.name.text, node.initializer, node)
+    } else if (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) {
+      const propName =
+        ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : undefined
+      if (propName) checkConcurrencyInitializer(propName, node.initializer, node)
+    } else if (ts.isParameter(node) && ts.isIdentifier(node.name)) {
+      checkConcurrencyInitializer(node.name.text, node.initializer, node)
+    }
     if (ts.isCallExpression(node)) {
       if (
         !skipZodDerivationForFile
