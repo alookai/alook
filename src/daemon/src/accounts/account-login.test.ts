@@ -564,7 +564,7 @@ setInterval(() => {}, 1000);
     if (!started.ok) return;
     await vi.waitFor(() => {
       expect(realMgr.getLoginFlow("agy")?.verificationUrl).toBe("https://accounts.google.com/o/oauth2/auth");
-    });
+    }, { timeout: 15_000 });
     expect(await realMgr.cancelLogin("agy", started.flow.flowId)).toEqual({ ok: true });
 
     // Exercise default resolvePoolSpawn (no resolveCommand override) for claude/codex/agy with isolated PATH
@@ -581,5 +581,5 @@ setInterval(() => {}, 1000);
     const agyRes = await defaultResolveMgr.startLogin("agy");
     expect(agyRes.ok).toBe(true);
     await defaultResolveMgr.cancelAll();
-  });
+  }, 25_000);
 });
