@@ -12,6 +12,9 @@ const TELEMETRY_ENDPOINT: &str = "https://alook.ai/api/client-errors";
 const NATIVE_CLIENT_HEADER: &str = "X-Alook-Client";
 #[cfg(desktop)]
 const NATIVE_CLIENT_VALUE: &str = "native";
+#[cfg(target_os = "android")]
+const PENDING_CRASH_FILENAME: &str = "pending-rust-crash.json";
+#[cfg(not(target_os = "android"))]
 const PENDING_CRASH_FILENAME: &str = "pending-crash.json";
 
 const MAX_MESSAGE_CHARS: usize = 256;
@@ -723,11 +726,77 @@ pub fn setup(handle: &tauri::AppHandle) {
     }
 }
 
-#[cfg(not(desktop))]
+#[cfg(any(target_os = "android", test))]
+fn resolve_android_crash_dir(app_local_data_dir: &Path) -> PathBuf {
+    if app_local_data_dir
+        .file_name()
+        .is_some_and(|name| name == "files")
+    {
+        app_local_data_dir.to_path_buf()
+    } else {
+        app_local_data_dir.join("files")
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn ios_flush_pending_crash(file_path: &Path) {
+    use objc2::{msg_send, runtime::AnyClass, sel};
+    use objc2_foundation::NSString;
+
+    let Some(path_str) = file_path.to_str() else {
+        return;
+    };
+    unsafe {
+        let Some(class) = AnyClass::get(c"AlookNativeTelemetry") else {
+            return;
+        };
+        if !class
+            .metaclass()
+            .responds_to(sel!(flushPendingCrashAtPath:))
+        {
+            return;
+        }
+        let ns_path = NSString::from_str(path_str);
+        let _: () = msg_send![class, flushPendingCrashAtPath: &*ns_path];
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn ios_submit_event(event: &NativeErrorEvent) {
+    use objc2::{msg_send, runtime::AnyClass, sel};
+    use objc2_foundation::NSString;
+
+    let Ok(json) = serde_json::to_string(event) else {
+        return;
+    };
+    unsafe {
+        let Some(class) = AnyClass::get(c"AlookNativeTelemetry") else {
+            return;
+        };
+        if !class.metaclass().responds_to(sel!(submitEventJson:)) {
+            return;
+        }
+        let ns_json = NSString::from_str(&json);
+        let _: () = msg_send![class, submitEventJson: &*ns_json];
+    }
+}
+
+#[cfg(target_os = "ios")]
 pub fn setup(handle: &tauri::AppHandle) {
     let _ = APP_VERSION.set(handle.package_info().version.to_string());
     if let Ok(dir) = tauri::Manager::path(handle).app_local_data_dir() {
-        let _ = CRASH_DIR.set(dir);
+        let _ = CRASH_DIR.set(dir.clone());
+        if telemetry_enabled() {
+            ios_flush_pending_crash(&dir.join(PENDING_CRASH_FILENAME));
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn setup(handle: &tauri::AppHandle) {
+    let _ = APP_VERSION.set(handle.package_info().version.to_string());
+    if let Ok(dir) = tauri::Manager::path(handle).app_local_data_dir() {
+        let _ = CRASH_DIR.set(resolve_android_crash_dir(&dir));
     }
 }
 
@@ -774,7 +843,11 @@ pub fn report_non_fatal(
             let _ = post_event(event).await;
         });
     }
-    #[cfg(not(desktop))]
+    #[cfg(target_os = "ios")]
+    {
+        ios_submit_event(&event);
+    }
+    #[cfg(target_os = "android")]
     {
         let _ = event;
     }
@@ -1032,5 +1105,16 @@ mod tests {
         let delimited = redact_text(&samples[5], 256);
         assert!(delimited.contains("status=ok"), "must preserve normal key=value: {delimited}");
         assert!(delimited.contains("src/lib.rs:42"), "must preserve file:line: {delimited}");
+    }
+
+    #[test]
+    fn android_crash_dir_aligns_with_kotlin_files_dir() {
+        let data_dir = PathBuf::from("/data/user/0/ai.alook.android");
+        assert_eq!(
+            resolve_android_crash_dir(&data_dir),
+            PathBuf::from("/data/user/0/ai.alook.android/files")
+        );
+        let already_files = PathBuf::from("/data/user/0/ai.alook.android/files");
+        assert_eq!(resolve_android_crash_dir(&already_files), already_files);
     }
 }

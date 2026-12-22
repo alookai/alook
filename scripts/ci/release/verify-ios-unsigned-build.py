@@ -20,6 +20,8 @@ EXPECTED_IPAD_ORIENTATIONS = [
     "UIInterfaceOrientationLandscapeLeft",
     "UIInterfaceOrientationLandscapeRight",
 ]
+EXPECTED_CRASH_DATA_TYPE = "NSPrivacyCollectedDataTypeCrashData"
+EXPECTED_APP_FUNCTIONALITY_PURPOSE = "NSPrivacyCollectedDataTypePurposeAppFunctionality"
 
 
 def load_plist(path: Path) -> dict:
@@ -49,6 +51,56 @@ def load_ipa_info_plist(ipa_path: Path) -> dict:
     return data
 
 
+def load_ipa_privacy_manifest(ipa_path: Path) -> dict:
+    with zipfile.ZipFile(ipa_path, "r") as archive:
+        candidates = [
+            name
+            for name in archive.namelist()
+            if name.startswith("Payload/")
+            and name.endswith(".app/PrivacyInfo.xcprivacy")
+            and name.count("/") == 2
+        ]
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Expected exactly one Payload/*.app/PrivacyInfo.xcprivacy in {ipa_path}, found {candidates}"
+            )
+        data = plistlib.loads(archive.read(candidates[0]))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected plist dictionary in {ipa_path}:{candidates[0]}")
+    return data
+
+
+def verify_privacy_manifest(manifest: dict) -> None:
+    assert manifest.get("NSPrivacyTracking") is False
+    tracking_domains = manifest.get("NSPrivacyTrackingDomains")
+    assert isinstance(tracking_domains, list) and len(tracking_domains) == 0
+
+    collected = manifest.get("NSPrivacyCollectedDataTypes")
+    assert isinstance(collected, list)
+    crash_entries = [
+        entry
+        for entry in collected
+        if isinstance(entry, dict)
+        and entry.get("NSPrivacyCollectedDataType") == EXPECTED_CRASH_DATA_TYPE
+    ]
+    assert len(crash_entries) == 1
+    crash_entry = crash_entries[0]
+    assert crash_entry.get("NSPrivacyCollectedDataTypeLinked") is False
+    assert crash_entry.get("NSPrivacyCollectedDataTypeTracking") is False
+    assert crash_entry.get("NSPrivacyCollectedDataTypePurposes") == [
+        EXPECTED_APP_FUNCTIONALITY_PURPOSE
+    ]
+
+    accessed_apis = manifest.get("NSPrivacyAccessedAPITypes")
+    assert isinstance(accessed_apis, list) and len(accessed_apis) > 0
+    for api_entry in accessed_apis:
+        assert isinstance(api_entry, dict)
+        assert isinstance(api_entry.get("NSPrivacyAccessedAPIType"), str) and api_entry["NSPrivacyAccessedAPIType"]
+        reasons = api_entry.get("NSPrivacyAccessedAPITypeReasons")
+        assert isinstance(reasons, list) and len(reasons) > 0
+        assert all(isinstance(reason, str) and reason for reason in reasons)
+
+
 def verify_common_info(info: dict) -> None:
     assert info["WKAppBoundDomains"] == EXPECTED_APP_BOUND_DOMAINS
     assert info["UISupportedInterfaceOrientations"] == EXPECTED_ORIENTATIONS
@@ -62,6 +114,7 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
     entitlements = load_plist(entitlements_path)
     source_info = load_plist(source_info_path)
     packaged_info = load_ipa_info_plist(ipa_path)
+    privacy_manifest = load_ipa_privacy_manifest(ipa_path)
 
     try:
         assert (
@@ -87,6 +140,8 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
                 "CFBundleURLSchemes": ["ai.alook"],
             }
         ]
+
+        verify_privacy_manifest(privacy_manifest)
     except (AssertionError, KeyError):
         print(
             "Actual entitlements:",
@@ -115,6 +170,11 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
             json.dumps(
                 packaged_info.get("WKAppBoundDomains"), default=str, sort_keys=True
             ),
+            file=sys.stderr,
+        )
+        print(
+            "Actual packaged PrivacyInfo.xcprivacy:",
+            json.dumps(privacy_manifest, default=str, sort_keys=True),
             file=sys.stderr,
         )
         raise

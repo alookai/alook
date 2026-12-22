@@ -12,6 +12,7 @@ class AlookApplication : Application() {
     override fun onCreate() {
         StartupLog.applicationEntry()
         super.onCreate()
+        AlookCrashTelemetry.install(this)
         val executor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "alook-webview-startup").apply { isDaemon = true }
         }
@@ -29,12 +30,14 @@ class AlookApplication : Application() {
                     override fun onError(error: WebViewStartupException) {
                         executor.shutdown()
                         StartupLog.asyncCompleted(false)
+                        AlookCrashTelemetry.reportBootFailed("webview_async_startup_failed", error)
                     }
                 },
             )
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
             executor.shutdown()
             StartupLog.asyncCompleted(false)
+            AlookCrashTelemetry.reportBootFailed("webview_async_startup_failed", error)
         }
     }
 }

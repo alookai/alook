@@ -50,10 +50,35 @@ const validPackagedInfo = {
   ],
 }
 
+const validPrivacyManifest = {
+  NSPrivacyTracking: false,
+  NSPrivacyTrackingDomains: [],
+  NSPrivacyCollectedDataTypes: [
+    {
+      NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeCrashData",
+      NSPrivacyCollectedDataTypeLinked: false,
+      NSPrivacyCollectedDataTypeTracking: false,
+      NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+    },
+  ],
+  NSPrivacyAccessedAPITypes: [
+    {
+      NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
+      NSPrivacyAccessedAPITypeReasons: ["CA92.1"],
+    },
+  ],
+}
+
+type PrivacyManifestFixture =
+  | { kind: "plist"; data: Record<string, unknown> }
+  | { kind: "raw"; bytes: string }
+  | { kind: "missing" }
+
 function runVerifier(
   entitlements: Record<string, unknown>,
   sourceInfo: Record<string, unknown>,
   packagedInfo: Record<string, unknown>,
+  privacyManifest: PrivacyManifestFixture = { kind: "plist", data: validPrivacyManifest },
 ) {
   const root = mkdtempSync(resolve(tmpdir(), "alook-ios-unsigned-verify-"))
   const entitlementsPath = resolve(root, "alook-desktop_iOS.entitlements")
@@ -70,8 +95,13 @@ with open(sys.argv[1], "wb") as f:
     plistlib.dump(json.loads(sys.argv[4]), f)
 with open(sys.argv[2], "wb") as f:
     plistlib.dump(json.loads(sys.argv[5]), f)
+privacy = json.loads(sys.argv[7])
 with zipfile.ZipFile(sys.argv[3], "w") as zf:
     zf.writestr("Payload/Alook.app/Info.plist", plistlib.dumps(json.loads(sys.argv[6]), fmt=plistlib.FMT_BINARY))
+    if privacy["kind"] == "plist":
+        zf.writestr("Payload/Alook.app/PrivacyInfo.xcprivacy", plistlib.dumps(privacy["data"], fmt=plistlib.FMT_XML))
+    elif privacy["kind"] == "raw":
+        zf.writestr("Payload/Alook.app/PrivacyInfo.xcprivacy", privacy["bytes"].encode("utf-8"))
 `,
         entitlementsPath,
         sourceInfoPath,
@@ -79,6 +109,7 @@ with zipfile.ZipFile(sys.argv[3], "w") as zf:
         JSON.stringify(entitlements),
         JSON.stringify(sourceInfo),
         JSON.stringify(packagedInfo),
+        JSON.stringify(privacyManifest),
       ],
       { encoding: "utf8", timeout: 10_000 },
     )
@@ -167,5 +198,52 @@ describe("verify-ios-unsigned-build.py", () => {
     )
     expect(wrongAps.status).not.toBe(0)
     expect(wrongAps.stderr).toContain('"aps-environment": "development"')
+  })
+
+  it("fails when PrivacyInfo.xcprivacy is missing or malformed inside the IPA", () => {
+    const missing = runVerifier(validEntitlements, validSourceInfo, validPackagedInfo, {
+      kind: "missing",
+    })
+    expect(missing.status).not.toBe(0)
+    expect(missing.stderr).toContain("PrivacyInfo.xcprivacy")
+
+    const malformed = runVerifier(validEntitlements, validSourceInfo, validPackagedInfo, {
+      kind: "raw",
+      bytes: "<plist><not-valid-xml",
+    })
+    expect(malformed.status).not.toBe(0)
+  })
+
+  it("fails when PrivacyInfo.xcprivacy enables tracking or omits unlinked crash data", () => {
+    const trackingEnabled = runVerifier(validEntitlements, validSourceInfo, validPackagedInfo, {
+      kind: "plist",
+      data: { ...validPrivacyManifest, NSPrivacyTracking: true },
+    })
+    expect(trackingEnabled.status).not.toBe(0)
+    expect(trackingEnabled.stderr).toContain("Actual packaged PrivacyInfo.xcprivacy:")
+
+    const linkedCrash = runVerifier(validEntitlements, validSourceInfo, validPackagedInfo, {
+      kind: "plist",
+      data: {
+        ...validPrivacyManifest,
+        NSPrivacyCollectedDataTypes: [
+          {
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeCrashData",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+          },
+        ],
+      },
+    })
+    expect(linkedCrash.status).not.toBe(0)
+    expect(linkedCrash.stderr).toContain("Actual packaged PrivacyInfo.xcprivacy:")
+
+    const missingCrash = runVerifier(validEntitlements, validSourceInfo, validPackagedInfo, {
+      kind: "plist",
+      data: { ...validPrivacyManifest, NSPrivacyCollectedDataTypes: [] },
+    })
+    expect(missingCrash.status).not.toBe(0)
+    expect(missingCrash.stderr).toContain("Actual packaged PrivacyInfo.xcprivacy:")
   })
 })
