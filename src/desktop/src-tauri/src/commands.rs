@@ -166,7 +166,7 @@ fn qa_main_window_config(
         return Err("qa_auto_main_enabled");
     }
     let store = window
-        .data_store_identifier
+        .profile_identifier
         .filter(|store| *store == QA_NOTIFICATION_STORE_ID)
         .ok_or("qa_store_unavailable")?;
     Ok(Some((window, store)))
@@ -181,7 +181,7 @@ pub fn create_qa_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error:
         return Err("qa_auto_main_present".into());
     }
     let window = tauri::WebviewWindowBuilder::from_config(app, &config)?
-        .data_store_identifier(store)
+        .profile_identifier(store)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()?;
     crate::system_notifications::diagnose_qa_store(&window);
@@ -205,9 +205,9 @@ pub fn create_splash_window(app: &tauri::App) -> Result<(), Box<dyn std::error::
             .windows
             .iter()
             .find(|window| window.label == "main")
-            .and_then(|window| window.data_store_identifier)
+            .and_then(|window| window.profile_identifier)
             .ok_or("qa_store_unavailable")?;
-        builder.data_store_identifier(store)
+        builder.profile_identifier(store)
     } else {
         builder
     };
@@ -487,9 +487,14 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .item(&quit)
         .build()?;
 
-    let _tray = TrayIconBuilder::new()
-        .icon(Image::from_bytes(TRAY_ICON_BYTES).expect("tray icon"))
-        .icon_as_template(TRAY_ICON_IS_TEMPLATE)
+    let tray_icon = Image::from_bytes(TRAY_ICON_BYTES).expect("tray icon");
+    let tray_builder = TrayIconBuilder::new();
+    let tray_builder = if TRAY_ICON_IS_TEMPLATE {
+        tray_builder.icon_templated(tray_icon)
+    } else {
+        tray_builder.icon(tray_icon)
+    };
+    let _tray = tray_builder
         .menu(&menu)
         .show_menu_on_left_click(false)
         .tooltip("Alook")
@@ -528,7 +533,7 @@ mod tests {
         config.app.windows = vec![serde_json::from_value(serde_json::json!({
             "label": "main", "title": "QA original", "url": "alook-recovery://localhost/bootstrap",
             "width": 1173, "height": 719, "visible": false, "create": false,
-            "dataStoreIdentifier": QA_NOTIFICATION_STORE_ID,
+            "profileIdentifier": QA_NOTIFICATION_STORE_ID,
         }))
         .unwrap()];
         config
@@ -550,7 +555,7 @@ mod tests {
         let mut config = qa_window_config_fixture();
         config.identifier = "ai.alook.desktop".into();
         config.app.windows[0].create = true;
-        config.app.windows[0].data_store_identifier = None;
+        config.app.windows[0].profile_identifier = None;
         let original = serde_json::to_value(&config).unwrap();
         assert!(qa_main_window_config(&config).unwrap().is_none());
         assert_eq!(serde_json::to_value(config).unwrap(), original);
@@ -566,12 +571,12 @@ mod tests {
             Some("qa_auto_main_enabled")
         );
         config.app.windows[0].create = false;
-        config.app.windows[0].data_store_identifier = None;
+        config.app.windows[0].profile_identifier = None;
         assert_eq!(
             qa_main_window_config(&config).err(),
             Some("qa_store_unavailable")
         );
-        config.app.windows[0].data_store_identifier = Some([0; 16]);
+        config.app.windows[0].profile_identifier = Some([0; 16]);
         assert_eq!(
             qa_main_window_config(&config).err(),
             Some("qa_store_unavailable")

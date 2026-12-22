@@ -24,6 +24,33 @@ val blockedIpcJavascriptInterfaceOverride = "\n\n" + """
         super.addJavascriptInterface(obj, name)
     }
 """.trim('\n')
+val originalIpcInit = """
+    init {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(webView, "ipc", setOf("*")) { _, message, sourceOrigin, isMainFrame, _ ->
+                // getData throws on ArrayBuffer payloads.
+                val body = try { message.data } catch (e: IllegalStateException) { null }
+                body?.let { m ->
+                    val url = requestUrl(sourceOrigin, isMainFrame)
+                    // Keep the UI thread available for handlers that wait on the main pipe.
+                    // TODO: call the handler on the UI thread once WebView methods called from IPC handlers no longer wait on it,
+                    // as with the event loop on the UI thread in https://github.com/tauri-apps/tao/issues/1402.
+                    dispatcher.execute { Rust.ipc(webView.id, url, m) }
+                }
+            }
+        } else {
+            // No sender origin is available, so all frames use the tracked main-frame URL.
+            // The URL may remain stale or `about:blank` until `onPageStarted` runs.
+            webView.addJavascriptInterface(this, "ipc")
+        }
+    }
+""".trim('\n')
+val neuteredIpcInit = """
+    init {
+        // Neutered: main-frame IPC is routed exclusively through MainActivity's
+        // origin- and main-frame-verified WebMessageListener for "ipc".
+    }
+""".trim('\n')
 val originalIpcDispatch = """
     @JavascriptInterface
     fun postMessage(message: String?) {
@@ -39,7 +66,7 @@ val neuteredIpcDispatch = """
     @JavascriptInterface
     fun postMessage(@Suppress("UNUSED_PARAMETER") message: String?) {
         // Neutered: main-frame IPC is routed exclusively through MainActivity's
-        // origin- and main-frame-verified WebViewCompat.addWebMessageListener("ipc").
+        // origin- and main-frame-verified WebMessageListener for "ipc".
     }
 """.trim('\n')
 val modernErrorFallback = """
@@ -63,22 +90,31 @@ val modernRecoveryFallback = """
 """.trim('\n')
 val originalPageStartedCallback = """
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        // a POST redirected with 307 or 308 skips shouldOverrideUrlLoading and shouldInterceptRequest,
+        // so the real server's response would load on the custom protocol host; reload it locally instead
+        // interceptedState can't tell: it keeps every URL ever served, so a repeated POST to one would pass
+        if (takeServedMainFrameUrl() != url.substringBefore('#') && isCustomProtocolHost(Uri.parse(url))) {
+            // reload once the page commits: for a failed load this runs before its error page commits,
+            // and a reload started now would add an entry after it
+            reloadOnCommitUrl = url
+            replacedPageUrl = url
+            return
+        }
+        reloadOnCommitUrl = null
+        replacedPageUrl = null
         currentUrl = url
-        if (interceptedState[url] == false) {
-            val webView = view as RustWebView
+        val webView = view as RustWebView
+        if (interceptedState[url] == false && !webView.isDocumentStartScriptEnabled) {
             for (script in webView.initScripts) {
                 view.evaluateJavascript(script, null)
             }
         }
-        return Rust.onPageLoading((view as RustWebView).id, url)
+        return Rust.onPageLoading(webView.id, url)
     }
 """.trim('\n')
 val exclusivePageStartedCallback = originalPageStartedCallback.replace(
     "        currentUrl = url",
     "        currentUrl = url\n        WebviewRecovery.recordAllowedUrl(url)",
-).replace(
-    "if (interceptedState[url] == false)",
-    "if (interceptedState[url] == false && !(view as RustWebView).isDocumentStartScriptEnabled)",
 )
 val pageLoadedCall = "        Rust.onPageLoaded((view as RustWebView).id, url)"
 val legacyAndSslRecoveryDispatch = "\n\n" + """
@@ -129,7 +165,8 @@ fun wireGeneratedWebViewRecovery(sourceFile: File) {
         source = source.replace(modernErrorFallback, modernRecoveryFallback)
     }
     if (!source.contains("WebviewRecovery.handleError(view, errorCode, currentUrl, failingUrl)")) {
-        val classEnd = source.lastIndexOf("\n}")
+        val guardIndex = source.indexOf("\nprivate object CustomProtocolHostGuard")
+        val classEnd = if (guardIndex >= 0) source.lastIndexOf("\n}", guardIndex) else source.lastIndexOf("\n}")
         if (classEnd < 0) {
             throw GradleException("Wry RustWebViewClient class boundary is missing")
         }
@@ -156,6 +193,13 @@ fun wireGeneratedWebViewSecurity(webViewFile: File, ipcFile: File) {
     webViewFile.writeText(webViewSource)
 
     var ipcSource = ipcFile.readText()
+    val originalIpcInitCount = ipcSource.occurrencesOf(originalIpcInit)
+    val neuteredIpcInitCount = ipcSource.occurrencesOf(neuteredIpcInit)
+    if (originalIpcInitCount + neuteredIpcInitCount != 1) {
+        throw GradleException("Wry Ipc.kt init block changed")
+    }
+    ipcSource = ipcSource.replace(originalIpcInit, neuteredIpcInit)
+
     val originalIpcCount = ipcSource.occurrencesOf(originalIpcDispatch)
     val neuteredIpcCount = ipcSource.occurrencesOf(neuteredIpcDispatch)
     if (originalIpcCount + neuteredIpcCount != 1) {
@@ -177,8 +221,23 @@ fun verifyGeneratedWebViewSecurity(webViewFile: File, ipcFile: File) {
         throw GradleException("Generated RustWebView missing addJavascriptInterface(\"ipc\") block")
     }
     val ipcSource = ipcFile.readText()
+    if (ipcSource.occurrencesOf("class Ipc(val webView: RustWebView, val webViewClient: RustWebViewClient)") != 1) {
+        throw GradleException("Generated Ipc.kt lost required JNI constructor signature")
+    }
     if (ipcSource.contains("Rust.ipc(")) {
         throw GradleException("Generated Ipc.kt still dispatches frame-blind Rust.ipc()")
+    }
+    if (ipcSource.contains("addWebMessageListener(")) {
+        throw GradleException("Generated Ipc.kt still registers a WebMessageListener")
+    }
+    if (ipcSource.contains("addJavascriptInterface(")) {
+        throw GradleException("Generated Ipc.kt still registers a JavascriptInterface")
+    }
+    if (ipcSource.contains("setOf(\"*\")")) {
+        throw GradleException("Generated Ipc.kt still exposes wildcard origin rules")
+    }
+    if (ipcSource.occurrencesOf(neuteredIpcInit) != 1) {
+        throw GradleException("Generated Ipc.kt missing neutered init block")
     }
     if (ipcSource.occurrencesOf(neuteredIpcDispatch) != 1) {
         throw GradleException("Generated Ipc.kt missing neutered postMessage stub")
@@ -205,7 +264,7 @@ fun verifyGeneratedWebViewRecovery(sourceFile: File) {
     val originalCalls = listOf(
         "currentUrl = url",
         "for (script in webView.initScripts)",
-        "return Rust.onPageLoading((view as RustWebView).id, url)",
+        "return Rust.onPageLoading(webView.id, url)",
         pageLoadedCall,
         modernRecoveryFallback,
     )

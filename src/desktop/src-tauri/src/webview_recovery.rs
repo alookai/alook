@@ -2209,7 +2209,28 @@ mod tests {
         }
     }
 
+    fn locked_wry_version() -> String {
+        let lock = include_str!("../Cargo.lock");
+        let mut in_wry = false;
+        for line in lock.lines() {
+            let trimmed = line.trim();
+            if trimmed == "[[package]]" {
+                in_wry = false;
+            } else if trimmed == "name = \"wry\"" {
+                in_wry = true;
+            } else if in_wry {
+                if let Some(rest) = trimmed.strip_prefix("version = \"") {
+                    if let Some(version) = rest.strip_suffix('"') {
+                        return version.to_string();
+                    }
+                }
+            }
+        }
+        panic!("locked wry version not found in Cargo.lock")
+    }
+
     fn wry_android_client_source() -> String {
+        let wry_version = locked_wry_version();
         let cargo_home = std::env::var_os("CARGO_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
@@ -2218,12 +2239,12 @@ mod tests {
             let candidate = registry
                 .unwrap()
                 .path()
-                .join("wry-0.57.0/src/android/kotlin/RustWebViewClient.kt");
+                .join(format!("wry-{wry_version}/src/android/kotlin/RustWebViewClient.kt"));
             if candidate.is_file() {
                 return fs::read_to_string(candidate).unwrap();
             }
         }
-        panic!("locked Wry 0.57.0 source not found")
+        panic!("locked Wry {wry_version} source not found")
     }
 
     #[test]
@@ -3736,7 +3757,7 @@ for (const state of ['loading', 'complete']) {
             ],
         );
         let wry = wry_android_client_source();
-        assert!(wry.contains("return Rust.onPageLoading((view as RustWebView).id, url)"));
+        assert!(wry.contains("return Rust.onPageLoading(webView.id, url)"));
         assert!(wry.contains("Rust.onPageLoaded((view as RustWebView).id, url)"));
         let gradle = include_str!("../gen/android/app/build.gradle.kts");
         assert!(gradle.contains("source.occurrencesOf(it.second) == 1"));
@@ -3745,7 +3766,7 @@ for (const state of ['loading', 'complete']) {
         assert!(gradle.contains("WebviewRecovery.handleMainFrameError("));
         assert!(gradle.contains("WebviewRecovery.handleRenderProcessGone(view, currentUrl, detail.didCrash())"));
         assert!(gradle.contains("handler.cancel()"));
-        assert!(gradle.contains("return Rust.onPageLoading((view as RustWebView).id, url)"));
+        assert!(gradle.contains("return Rust.onPageLoading(webView.id, url)"));
         assert!(gradle.contains("Rust.onPageLoaded((view as RustWebView).id, url)"));
         assert!(!gradle.contains("WebviewRecovery.handlePageFinished(view, url)"));
         assert!(!gradle.contains("WebviewRecovery.handlePageStarted(view)"));
@@ -4163,6 +4184,7 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
 
         let android_activity = include_str!("../gen/android/app/src/main/java/ai/alook/android/MainActivity.kt");
         assert!(android_activity.contains("webView.removeJavascriptInterface(\"ipc\")"));
+        assert!(android_activity.contains("WebViewCompat.removeWebMessageListener(webView, \"ipc\")"));
         assert!(android_activity.contains("AndroidNativeBridge.shouldDispatchMainFrameIpc"));
 
         let android_gradle = include_str!("../gen/android/app/build.gradle.kts");
@@ -4170,6 +4192,9 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         assert!(android_gradle.contains("verifyGeneratedWebViewSecurity(generatedWebView, generatedIpc)"));
         assert!(android_gradle.contains("if (name == \"ipc\") return"));
         assert!(android_gradle.contains("ipcSource.contains(\"Rust.ipc(\")"));
+        assert!(android_gradle.contains("ipcSource.contains(\"addWebMessageListener(\")"));
+        assert!(android_gradle.contains("ipcSource.contains(\"addJavascriptInterface(\")"));
+        assert!(android_gradle.contains("ipcSource.contains(\"setOf(\\\"*\\\")\")"));
 
         let desktop_cap = include_str!("../capabilities/desktop.json");
         assert!(desktop_cap.contains("\"desktop-commands\""));

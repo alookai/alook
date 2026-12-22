@@ -639,29 +639,50 @@ async function main() {
       probe.activeState === "activated" &&
       probe.installingState === null &&
       probe.waitingState === null;
+    const case3TrapControllerActive = (probe) =>
+      probe.hasController &&
+      Boolean(probe.controllerScriptURL?.endsWith("/trap-sw.js"));
+    const case3FullyTrapped = (probe) =>
+      probe.buildId === "TRAPPED_STALE_SHELL" &&
+      probe.hash === FRAGMENT &&
+      case3TrapControllerActive(probe) &&
+      Array.isArray(probe.cacheKeys) &&
+      probe.cacheKeys.includes(TRAP_CACHE);
     let lastArmAck = null;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       let ack = null;
       try {
-        await waitForCondition(
+        const preTrapProbe = await waitForCondition(
           run1Dir,
           bus,
           activeProcess,
           attempt === 1
             ? "Case 3 pre-trap Build N+1 SW settled"
-            : `Case 3 retry ${attempt} Build N+1 SW settled`,
+            : `Case 3 retry ${attempt} Build N+1 or trap SW settled`,
           (probe) =>
-            (attempt === 1 || probe.buildId === releases.Nplus1.mainBuildId) &&
-            case3PreTrapSettled(probe),
+            case3PreTrapSettled(probe) &&
+            (attempt === 1 ||
+              probe.buildId === releases.Nplus1.mainBuildId ||
+              case3TrapControllerActive(probe)),
           attempt === 1 ? 10_000 : LAUNCH_TIMEOUT_MS,
         );
-        const reportId = `action:arm-trap-${attempt}`;
-        const ackWait = bus.waitReport(reportId, 12_000);
-        await sendEval(run1Dir, buildArmTrapFragmentScript(reportId));
-        ack = await Promise.race([
-          ackWait.then((report) => ({ kind: "report", report })),
-          activeProcess.exitPromise.then((exit) => ({ kind: "exit", exit })),
-        ]).catch(() => ({ kind: "timeout" }));
+        if (attempt > 1 && case3FullyTrapped(preTrapProbe)) {
+          log(
+            `Case 3 retry ${attempt}: profile already trapped at ${FRAGMENT} with ${TRAP_CACHE}; proceeding to reset verification`,
+          );
+          ack = {
+            kind: "report",
+            report: { event: "probe", probeId: `action:arm-trap-${attempt}`, alreadyTrapped: true },
+          };
+        } else {
+          const reportId = `action:arm-trap-${attempt}`;
+          const ackWait = bus.waitReport(reportId, 20_000);
+          await sendEval(run1Dir, buildArmTrapFragmentScript(reportId));
+          ack = await Promise.race([
+            ackWait.then((report) => ({ kind: "report", report })),
+            activeProcess.exitPromise.then((exit) => ({ kind: "exit", exit })),
+          ]).catch(() => ({ kind: "timeout" }));
+        }
       } catch (error) {
         if (String(error?.message).includes("exited unexpectedly")) {
           throw error;
@@ -702,13 +723,7 @@ async function main() {
       bus,
       activeProcess,
       "Case 3 trapped 200-OK SW shell at #room-42",
-      (probe) =>
-        probe.buildId === "TRAPPED_STALE_SHELL" &&
-        probe.hash === FRAGMENT &&
-        probe.hasController &&
-        Boolean(probe.controllerScriptURL?.endsWith("/trap-sw.js")) &&
-        Array.isArray(probe.cacheKeys) &&
-        probe.cacheKeys.includes(TRAP_CACHE),
+      case3FullyTrapped,
       ACTION_TIMEOUT_MS,
     );
     assert.equal(trapped.ls, LS_VALUE, "Case 3 trapped page missing localStorage");
