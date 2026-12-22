@@ -7,6 +7,7 @@ import type { MessageNeighborhood, MessagePositionState, MessageRequest } from "
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import type { CommunityConversationEntryRead } from "@alook/shared"
+import type { BotTask } from "@/components/community/tasks/task-types"
 
 export type MessageListProps = {
   channelId?: string
@@ -99,6 +100,9 @@ export type MessageListProps = {
   workAgentRuntime?: string | null
   foldMessageChains?: boolean
   botAuthorIds?: ReadonlySet<string>
+  tasksByMessageId?: ReadonlyMap<string, readonly BotTask[]>
+  activeTaskId?: string | null
+  onOpenTask?: (task: BotTask) => void
 }
 
 export type ResolvedMessageListProps = MessageListProps & {

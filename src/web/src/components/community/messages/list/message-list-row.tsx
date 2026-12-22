@@ -194,6 +194,9 @@ export function renderMessageListRow(
             onToggleSelectId={controller.onToggleSelectId}
             onEnterSelectId={controller.onEnterSelectId}
             workAgentRuntime={props.workAgentRuntime}
+            tasks={props.tasksByMessageId?.get(item.m.id)}
+            activeTaskId={props.activeTaskId}
+            onOpenTask={props.onOpenTask}
           />
         </div>
     </div>
