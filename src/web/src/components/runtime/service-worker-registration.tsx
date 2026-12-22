@@ -3,17 +3,20 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ErrorInfo, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
+import { isTauri } from "@alook/shared/mode"
 import {
   attachDocumentUpdateSignals,
   businessSchemaLifecycle,
   discoverDocumentUpdate,
   maybeAutoUpdateHiddenDocument,
-  maybeAutoUpdateSuspendedDocument,
   noteNativeLifecycleState,
+  notePageLifecycleFreeze,
+  notePageLifecycleResume,
   reloadBusinessSchemaUpdate,
   rememberBusinessUpdateAttempt,
   retryBusinessSchemaUpdate,
 } from "@/lib/business-schema-lifecycle"
+import { armPushActivationLock, releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
 import { isBusinessDocumentPath, isCurrentBusinessDocument } from "@/lib/service-worker/business-upgrade"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { useBlockingNativeBack } from "@/hooks/use-blocking-native-back"
@@ -84,11 +87,18 @@ export function ServiceWorkerRegistration() {
   useClientErrorTelemetry(pathname)
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      (window as Window & { __ALOOK_HYDRATED__?: number }).__ALOOK_HYDRATED__ = 1
+    }
     if (rememberBusinessUpdateAttempt()) pendingForceRegisterRef.current = true
     if (process.env.NODE_ENV !== "production") return
     let disposed = false
     let registrationPromise: Promise<void> | null = null
     let periodicTimer: ReturnType<typeof setInterval> | undefined
+
+    if (isBusinessRoute && isTauri()) {
+      armPushActivationLock()
+    }
 
     const getSwContainer = (): ServiceWorkerContainer | undefined => {
       if (!("serviceWorker" in navigator)) return undefined
@@ -150,7 +160,7 @@ export function ServiceWorkerRegistration() {
       if (disposed) return
       ensureRegistered()
       if (isBusinessRoute && document.visibilityState !== "hidden" && isCurrentBusinessDocument()) {
-        void discoverDocumentUpdate(force ? { force: true } : undefined).then(() => { signals?.scheduleUnfocusedUpdate() })
+        void discoverDocumentUpdate(force ? { force: true } : undefined)
       }
     }
     const onCheck = () => check()
@@ -160,7 +170,7 @@ export function ServiceWorkerRegistration() {
 
     const onControllerChange = () => {
       if (disposed || !isCurrentBusinessDocument()) return
-      void discoverDocumentUpdate({ force: true }).then(() => { signals?.scheduleUnfocusedUpdate() })
+      void discoverDocumentUpdate({ force: true })
     }
     const swContainer = isBusinessRoute ? getSwContainer() : undefined
     if (swContainer && typeof swContainer.addEventListener === "function") {
@@ -183,7 +193,6 @@ export function ServiceWorkerRegistration() {
     const onVisibilityChange = () => {
       syncPeriodicCheck()
       if (document.visibilityState === "hidden") {
-        signals?.clearUnfocusedTimer()
         if (!isBusinessRoute) return
         if (!businessSchemaLifecycle.get().availableBuildId) {
           if (isCurrentBusinessDocument()) void discoverDocumentUpdate()
@@ -192,22 +201,37 @@ export function ServiceWorkerRegistration() {
         }
         return
       }
-      if (typeof document.hasFocus !== "function" || document.hasFocus()) signals?.clearUnfocusedTimer()
+      if (isBusinessRoute && isTauri()) armPushActivationLock()
+      check()
+    }
+
+    const onFreeze = () => {
+      clearPeriodicCheck()
+      if (isBusinessRoute) notePageLifecycleFreeze()
+    }
+    const onResume = () => {
+      syncPeriodicCheck()
+      if (isBusinessRoute) {
+        if (isTauri()) armPushActivationLock()
+        notePageLifecycleResume()
+      }
       check()
     }
 
     window.addEventListener("online", onOnline)
     window.addEventListener("pageshow", onCheck)
     document.addEventListener("visibilitychange", onVisibilityChange)
+    document.addEventListener("freeze", onFreeze)
+    document.addEventListener("resume", onResume)
     const unlisten = isBusinessRoute
       ? listenNativeWindowLifecycle({
         resumed: () => {
+          armPushActivationLock()
           noteNativeLifecycleState("resumed")
           check()
         },
         suspended: () => {
           noteNativeLifecycleState("suspended")
-          maybeAutoUpdateSuspendedDocument()
         },
       })
       : () => {}
@@ -229,6 +253,7 @@ export function ServiceWorkerRegistration() {
 
     return () => {
       disposed = true
+      releasePushActivationLock()
       if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
       clearPeriodicCheck()
       signals?.dispose()
@@ -238,6 +263,8 @@ export function ServiceWorkerRegistration() {
       window.removeEventListener("online", onOnline)
       window.removeEventListener("pageshow", onCheck)
       document.removeEventListener("visibilitychange", onVisibilityChange)
+      document.removeEventListener("freeze", onFreeze)
+      document.removeEventListener("resume", onResume)
       unlisten()
     }
   }, [isBusinessRoute])

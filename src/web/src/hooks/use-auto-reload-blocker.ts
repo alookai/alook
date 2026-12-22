@@ -76,7 +76,7 @@ export function useAutoReloadCleanlinessProbe(isClean: () => boolean = () => tru
 
 export function useChunkErrorDiscovery(isChunk: boolean): void {
   useEffect(() => {
-    if (isChunk) void discoverDocumentUpdate({ reloadIfClean: true })
+    if (isChunk) void discoverDocumentUpdate({ reloadIfClean: true, force: true })
   }, [isChunk])
 }
 

@@ -2,13 +2,46 @@ import { resolveCommunityModulePlan } from "../community/navigation/community-ro
 import { isCommunityApplicationPath } from "../community/navigation/application-route"
 
 export const BUSINESS_UPDATE_MARKER = "__alook_schema_update"
+export const BUSINESS_UPDATE_BUDGET_PARAM = "__alook_update_budget"
+export const UPDATE_ATTEMPT_STORAGE_KEY = "alook:business-schema-update-attempt"
+const UPDATE_TIMING_STORAGE_KEY = "alook:web-update-timing"
 export const WORKER_VERSION_PROBE = "alook:worker-version"
 export const CURRENT_DOCUMENT_REQUEST = "alook:current-document"
 export const WARM_COMMUNITY_ENTRY_ASSETS = "alook:warm-community-entry-assets"
 
+const MAX_AUTO_ATTEMPTS = 3
+export const MAX_CROSS_BUILD_ATTEMPTS = 5
+export const CROSS_BUILD_BUDGET_WINDOW_MS = 10 * 60 * 1_000
+export const CLOCK_SKEW_TOLERANCE_MS = 60_000
+const AUTO_ATTEMPT_BACKOFF_MS = [30_000, 120_000] as const
+
 export type LiveWebVersion = { schemaVersion: number; buildId: string; latestDaemonVersion?: string }
 export type BusinessDocumentIdentity = { schemaVersion: number; buildId?: string }
 export type VersionProbeFailure = { reason: string; httpStatus?: number }
+export type UpdateAttemptRecord = {
+  marker: string
+  attempts: number
+  at: number
+  totalAttempts: number
+  windowStartedAt: number
+}
+export type UpdateBudgetDecision = {
+  allowed: boolean
+  reason: "budget_exhausted" | "per_build_cap" | "backoff" | null
+  nextAttempt: number
+  nextTotal: number
+}
+export type UpdateTimingHandoff = {
+  startedAt: number
+  readyAt?: number
+  navAt: number
+  trigger: string
+  layer: "inline_boot_guard" | "runtime_orchestrator"
+  fromBuild?: string
+  toBuild?: string
+  attempt: number
+  usedSwUnregister?: boolean
+}
 
 let lastVersionProbeFailure: VersionProbeFailure | null = null
 
@@ -98,7 +131,27 @@ export function parseBusinessUpdateMarker(raw: string | null): { marker: string;
   return Number.isSafeInteger(parsed) ? { marker, attempt: parsed } : null
 }
 
-export function businessUpdateUrl(href: string, version: number, buildId?: string, attempt?: number): string | null {
+export function parseBusinessUpdateBudget(raw: string | null): number | null {
+  if (!raw || !/^[1-9]\d*$/.test(raw)) return null
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+export function stripBusinessUpdateParams(url: URL): boolean {
+  const hadMarker = url.searchParams.has(BUSINESS_UPDATE_MARKER)
+  const hadBudget = url.searchParams.has(BUSINESS_UPDATE_BUDGET_PARAM)
+  if (hadMarker) url.searchParams.delete(BUSINESS_UPDATE_MARKER)
+  if (hadBudget) url.searchParams.delete(BUSINESS_UPDATE_BUDGET_PARAM)
+  return hadMarker || hadBudget
+}
+
+export function businessUpdateUrl(
+  href: string,
+  version: number,
+  buildId?: string,
+  attempt?: number,
+  totalBudget?: number,
+): string | null {
   const url = new URL(href)
   if (!isBusinessDocumentPath(url.pathname)) return null
   const base = businessUpdateMarker(version, buildId)
@@ -106,16 +159,270 @@ export function businessUpdateUrl(href: string, version: number, buildId?: strin
   if (attempt === undefined) {
     if (current === base) return null
     url.searchParams.set(BUSINESS_UPDATE_MARKER, base)
-    return url.href
+  } else {
+    let suffix = attempt > 1 ? attempt : 0
+    let param = suffix > 0 ? `${base}~${suffix}` : base
+    while (param === current) {
+      suffix = suffix > 0 ? suffix + 1 : 2
+      param = `${base}~${suffix}`
+    }
+    url.searchParams.set(BUSINESS_UPDATE_MARKER, param)
   }
-  let suffix = attempt > 1 ? attempt : 0
-  let param = suffix > 0 ? `${base}~${suffix}` : base
-  while (param === current) {
-    suffix = suffix > 0 ? suffix + 1 : 2
-    param = `${base}~${suffix}`
+  if (totalBudget !== undefined && Number.isSafeInteger(totalBudget) && totalBudget > 0) {
+    url.searchParams.set(BUSINESS_UPDATE_BUDGET_PARAM, String(totalBudget))
   }
-  url.searchParams.set(BUSINESS_UPDATE_MARKER, param)
   return url.href
+}
+
+export function parseUpdateAttemptRecord(raw: string | null, now = Date.now()): UpdateAttemptRecord | null {
+  if (!raw) return null
+  try {
+    const p = JSON.parse(raw) as Partial<UpdateAttemptRecord> | null
+    if (
+      p
+      && typeof p === "object"
+      && typeof p.marker === "string"
+      && p.marker.length > 0
+      && typeof p.attempts === "number"
+      && Number.isSafeInteger(p.attempts)
+      && p.attempts > 0
+      && typeof p.at === "number"
+      && Number.isFinite(p.at)
+    ) {
+      if (p.at > now + CLOCK_SKEW_TOLERANCE_MS) return null
+      const rawTotal = typeof p.totalAttempts === "number" && Number.isSafeInteger(p.totalAttempts) && p.totalAttempts >= 0
+        ? p.totalAttempts
+        : p.attempts
+      const rawWindowStart = typeof p.windowStartedAt === "number" && Number.isFinite(p.windowStartedAt)
+        ? p.windowStartedAt
+        : p.at
+      const clampedWindowStart = rawWindowStart > now + CLOCK_SKEW_TOLERANCE_MS ? now : rawWindowStart
+      const windowExpired = Math.max(0, now - clampedWindowStart) >= CROSS_BUILD_BUDGET_WINDOW_MS
+      return {
+        marker: p.marker,
+        attempts: p.attempts,
+        at: p.at,
+        totalAttempts: windowExpired ? 0 : Math.max(rawTotal, windowExpired ? 0 : p.attempts),
+        windowStartedAt: windowExpired ? now : clampedWindowStart,
+      }
+    }
+    if (p !== null && typeof p === "object") return null
+  } catch {
+    if (raw.trim().startsWith("{") || raw.trim().startsWith("[")) return null
+  }
+  const trimmed = raw.trim()
+  if (!trimmed || !parseBusinessUpdateMarker(trimmed)) return null
+  return {
+    marker: trimmed,
+    attempts: MAX_AUTO_ATTEMPTS,
+    at: now,
+    totalAttempts: MAX_AUTO_ATTEMPTS,
+    windowStartedAt: now,
+  }
+}
+
+export function readUpdateAttemptRecord(href: string, now = Date.now()): UpdateAttemptRecord | null {
+  let urlMarker: { marker: string; attempt: number } | null = null
+  let urlBudget: number | null = null
+  try {
+    const url = new URL(href)
+    urlMarker = parseBusinessUpdateMarker(url.searchParams.get(BUSINESS_UPDATE_MARKER))
+    urlBudget = parseBusinessUpdateBudget(url.searchParams.get(BUSINESS_UPDATE_BUDGET_PARAM))
+  } catch {}
+  let stored: UpdateAttemptRecord | null = null
+  let storageFailed = false
+  try {
+    stored = parseUpdateAttemptRecord(sessionStorage.getItem(UPDATE_ATTEMPT_STORAGE_KEY), now)
+  } catch {
+    storageFailed = true
+  }
+  if (stored) {
+    if (urlBudget !== null && urlBudget > stored.totalAttempts) {
+      return { ...stored, totalAttempts: urlBudget }
+    }
+    return stored
+  }
+  if (urlMarker) {
+    const attempts = urlMarker.attempt
+    const totalAttempts = Math.max(attempts, urlBudget ?? (storageFailed ? attempts : attempts))
+    return {
+      marker: urlMarker.marker,
+      attempts,
+      at: now,
+      totalAttempts,
+      windowStartedAt: now,
+    }
+  }
+  if (urlBudget !== null) {
+    return {
+      marker: "",
+      attempts: 0,
+      at: now,
+      totalAttempts: urlBudget,
+      windowStartedAt: now,
+    }
+  }
+  return null
+}
+
+function activeTotalAttempts(record: UpdateAttemptRecord | null, now: number): number {
+  if (!record || record.totalAttempts <= 0) return 0
+  if (record.windowStartedAt > now + CLOCK_SKEW_TOLERANCE_MS) return 0
+  if (Math.max(0, now - record.windowStartedAt) >= CROSS_BUILD_BUDGET_WINDOW_MS) return 0
+  return record.totalAttempts
+}
+
+function perBuildBlockReason(
+  record: UpdateAttemptRecord | null,
+  marker: string,
+  now: number,
+): "per_build_cap" | "backoff" | null {
+  if (!record || record.marker !== marker || record.attempts <= 0) return null
+  if (record.at > now + CLOCK_SKEW_TOLERANCE_MS) return null
+  if (record.attempts >= MAX_AUTO_ATTEMPTS) return "per_build_cap"
+  const elapsed = Math.max(0, now - record.at)
+  const delay = AUTO_ATTEMPT_BACKOFF_MS[Math.max(0, Math.min(record.attempts - 1, AUTO_ATTEMPT_BACKOFF_MS.length - 1))]!
+  return elapsed < delay ? "backoff" : null
+}
+
+export function evaluateUpdateAttemptBudget(
+  stored: UpdateAttemptRecord | null,
+  local: UpdateAttemptRecord | null,
+  marker: string,
+  now = Date.now(),
+): UpdateBudgetDecision {
+  const storedAttempts = stored?.marker === marker ? stored.attempts : 0
+  const localAttempts = local?.marker === marker ? local.attempts : 0
+  const nextAttempt = Math.max(storedAttempts, localAttempts) + 1
+  const currentTotal = Math.max(activeTotalAttempts(stored, now), activeTotalAttempts(local, now))
+  const nextTotal = currentTotal + 1
+
+  if (currentTotal >= MAX_CROSS_BUILD_ATTEMPTS) {
+    return { allowed: false, reason: "budget_exhausted", nextAttempt, nextTotal }
+  }
+  const blockReason = perBuildBlockReason(stored, marker, now) ?? perBuildBlockReason(local, marker, now)
+  if (blockReason) {
+    return { allowed: false, reason: blockReason, nextAttempt, nextTotal }
+  }
+  return { allowed: true, reason: null, nextAttempt, nextTotal }
+}
+
+export function computeNextAttemptRecord(
+  prev: UpdateAttemptRecord | null,
+  marker: string,
+  now = Date.now(),
+  minTotal = 0,
+): UpdateAttemptRecord {
+  const prevTotal = activeTotalAttempts(prev, now)
+  const windowStartedAt = prevTotal > 0 && prev ? prev.windowStartedAt : now
+  const attempts = prev?.marker === marker ? prev.attempts + 1 : 1
+  const totalAttempts = Math.max(prevTotal + 1, minTotal, attempts)
+  return {
+    marker,
+    attempts,
+    at: now,
+    totalAttempts,
+    windowStartedAt,
+  }
+}
+
+export function writeUpdateAttemptRecord(
+  href: string,
+  marker: string,
+  minTotal = 0,
+  now = Date.now(),
+): { previousRaw: string | null; writtenRaw: string; record: UpdateAttemptRecord } {
+  let previousRaw: string | null = null
+  let prev: UpdateAttemptRecord | null = null
+  try {
+    previousRaw = sessionStorage.getItem(UPDATE_ATTEMPT_STORAGE_KEY)
+    prev = parseUpdateAttemptRecord(previousRaw, now)
+  } catch {}
+  const baseline = prev ?? readUpdateAttemptRecord(href, now)
+  const record = computeNextAttemptRecord(baseline, marker, now, minTotal)
+  const writtenRaw = JSON.stringify(record)
+  try { sessionStorage.setItem(UPDATE_ATTEMPT_STORAGE_KEY, writtenRaw) } catch {}
+  return { previousRaw, writtenRaw, record }
+}
+
+export function restoreUpdateAttemptRecord(saved: { previousRaw: string | null; writtenRaw: string }): void {
+  try {
+    if (sessionStorage.getItem(UPDATE_ATTEMPT_STORAGE_KEY) !== saved.writtenRaw) return
+    if (saved.previousRaw === null) sessionStorage.removeItem(UPDATE_ATTEMPT_STORAGE_KEY)
+    else sessionStorage.setItem(UPDATE_ATTEMPT_STORAGE_KEY, saved.previousRaw)
+  } catch {}
+}
+
+export function writeUpdateTimingHandoff(handoff: UpdateTimingHandoff): void {
+  try {
+    sessionStorage.setItem(UPDATE_TIMING_STORAGE_KEY, JSON.stringify({
+      startedAt: handoff.startedAt,
+      ...(handoff.readyAt !== undefined ? { readyAt: handoff.readyAt } : {}),
+      navAt: handoff.navAt,
+      trigger: handoff.trigger,
+      layer: handoff.layer,
+      ...(handoff.fromBuild ? { fromBuild: handoff.fromBuild } : {}),
+      ...(handoff.toBuild ? { toBuild: handoff.toBuild } : {}),
+      attempt: handoff.attempt,
+      ...(handoff.usedSwUnregister ? { usedSwUnregister: true } : {}),
+    }))
+  } catch {}
+}
+
+export function consumeUpdateTimingHandoff(now = Date.now()): {
+  handoff: UpdateTimingHandoff
+  totalMs: number
+  switchMs: number
+  readyMs?: number
+} | null {
+  let raw: string | null = null
+  try {
+    raw = sessionStorage.getItem(UPDATE_TIMING_STORAGE_KEY)
+    if (raw !== null) sessionStorage.removeItem(UPDATE_TIMING_STORAGE_KEY)
+  } catch {
+    return null
+  }
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Partial<UpdateTimingHandoff> | null
+    if (
+      !parsed
+      || typeof parsed !== "object"
+      || typeof parsed.startedAt !== "number"
+      || !Number.isFinite(parsed.startedAt)
+      || typeof parsed.navAt !== "number"
+      || !Number.isFinite(parsed.navAt)
+      || typeof parsed.trigger !== "string"
+      || (parsed.layer !== "inline_boot_guard" && parsed.layer !== "runtime_orchestrator")
+      || typeof parsed.attempt !== "number"
+    ) {
+      return null
+    }
+    const clampDuration = (delta: number) => Math.max(0, Math.min(600_000, Math.round(delta)))
+    const totalMs = clampDuration(now - parsed.startedAt)
+    const switchMs = clampDuration(now - parsed.navAt)
+    const readyMs = typeof parsed.readyAt === "number" && Number.isFinite(parsed.readyAt)
+      ? clampDuration(parsed.readyAt - parsed.startedAt)
+      : undefined
+    return {
+      handoff: {
+        startedAt: parsed.startedAt,
+        ...(parsed.readyAt !== undefined ? { readyAt: parsed.readyAt } : {}),
+        navAt: parsed.navAt,
+        trigger: parsed.trigger,
+        layer: parsed.layer,
+        ...(typeof parsed.fromBuild === "string" ? { fromBuild: parsed.fromBuild } : {}),
+        ...(typeof parsed.toBuild === "string" ? { toBuild: parsed.toBuild } : {}),
+        attempt: parsed.attempt,
+        ...(parsed.usedSwUnregister === true ? { usedSwUnregister: true } : {}),
+      },
+      totalMs,
+      switchMs,
+      ...(readyMs !== undefined ? { readyMs } : {}),
+    }
+  } catch {
+    return null
+  }
 }
 
 export async function navigateLegacyBusinessWindow(

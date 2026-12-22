@@ -533,6 +533,7 @@ export type MobileSystemNotificationActivationDeps = {
   queueDismiss: (notificationId: string, href: string, targetId?: string) => void
   prewarm?: (activation: MobileSystemNotificationActivation, href: string) => void
   navigate: (href: string) => void
+  shouldAbortAck?: () => boolean
 }
 
 export function createMobileSystemNotificationActivationController(
@@ -547,6 +548,7 @@ export function createMobileSystemNotificationActivationController(
     queueDismiss: (id, href, targetId) => deps.queueDismiss(id, href, targetId),
     prewarm: deps.prewarm,
     navigate: (href) => deps.navigate(href),
+    shouldAbortAck: deps.shouldAbortAck,
   })
   return { drain: activation.drain, dispose: activation.dispose }
 }

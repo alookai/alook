@@ -496,7 +496,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
-  it("proactively auto-updates a clean unfocused Desktop window after 60s blur (and on 10m poll while already blurred), while canceling on early focus and catching global ChunkLoadError", async () => {
+  it("does NOT force-refresh a visible unfocused Desktop window after 60s blur (protects split-screen reading) while still catching global ChunkLoadError", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()
     let focused = true
@@ -517,52 +517,23 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     const view = render(<ServiceWorkerRegistration />)
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect((window as Window & { __ALOOK_HYDRATED__?: number }).__ALOOK_HYDRATED__).toBe(1)
 
       // 1. Discover new same-schema build while focused -> stays put
       liveBuild = "build-desktop-next"
       await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
       expect(replace).not.toHaveBeenCalled()
 
-      // 2. Blur briefly (<60s) then focus -> cancels timer cleanly (no disruption during quick Cmd+Tab)
+      // 2. Blur >= 60s (and across 10m poll) while visible -> stays put (never interrupts split-screen reading)
       focused = false
       await act(async () => {
         window.dispatchEvent(new Event("blur"))
-        await vi.advanceTimersByTimeAsync(30_000)
+        await vi.advanceTimersByTimeAsync(660_000)
       })
       expect(replace).not.toHaveBeenCalled()
-      focused = true
-      await act(async () => {
-        window.dispatchEvent(new Event("focus"))
-        await vi.advanceTimersByTimeAsync(60_000)
-      })
-      expect(replace).not.toHaveBeenCalled()
+      expect(retired).not.toHaveBeenCalled()
 
-      // 3. Blur >= 60s while clean -> auto-updates via location.replace and retires owners with invalidatePersisted=false on pagehide
-      focused = false
-      await act(async () => {
-        window.dispatchEvent(new Event("blur"))
-        await vi.advanceTimersByTimeAsync(60_000)
-      })
-      expect(replace).toHaveBeenCalledOnce()
-      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
-      expect(retired).toHaveBeenCalledExactlyOnceWith(false)
-
-      // 4. Overnight case: already blurred > 60s when 10m poll discovers build-overnight -> updates immediately while unfocused
-      replace.mockClear()
-      sessionStorage.clear()
-      const overnightRetired = vi.fn(async () => undefined)
-      const unsubOvernightOwner = registerBusinessSchemaOwner(overnightRetired)
-      try {
-        liveBuild = "build-overnight"
-        await act(async () => { await vi.advanceTimersByTimeAsync(450_000) })
-        expect(replace).toHaveBeenCalledOnce()
-        await act(async () => { window.dispatchEvent(new Event("pagehide")) })
-        expect(overnightRetired).toHaveBeenCalledExactlyOnceWith(false)
-      } finally {
-        unsubOvernightOwner()
-      }
-
-      // 5. Global window error & unhandledrejection ChunkLoadError on focused clean window -> reloads immediately; non-chunk error ignored
+      // 3. Global window error & unhandledrejection ChunkLoadError on focused clean window -> reloads immediately; non-chunk error ignored
       replace.mockClear()
       sessionStorage.clear()
       const globalErrRetired = vi.fn(async () => undefined)
@@ -630,13 +601,12 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
-  it("auto-updates a Desktop window mounted already unfocused (2nd overnight deploy) and after hidden -> visible wake while unfocused", async () => {
+  it("handles Page Lifecycle freeze/resume without navigating while frozen and updates cleanly on reopen when uninteracted", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()
     const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
-    let visibility: DocumentVisibilityState = "visible"
+    const visibility: DocumentVisibilityState = "visible"
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
-    const hasFocusSpy = vi.spyOn(document, "hasFocus").mockImplementation(() => false)
     const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
     const replace = stubLocation("https://alook.test/c/me")
     vi.stubGlobal("navigator", { onLine: true, serviceWorker: { register: vi.fn(async () => ({})) } })
@@ -648,39 +618,24 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
-      // 1. Mounted already unfocused -> 10m poll discovers build-v2 without any blur event -> auto-updates immediately
-      liveBuild = "build-mounted-unfocused"
-      await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
-      expect(replace).toHaveBeenCalledOnce()
-      await act(async () => { window.dispatchEvent(new Event("pagehide")) })
-
-      // 2. hidden -> visible wake while still unfocused with interaction -> re-arms 60s timer and auto-updates cleanly
-      replace.mockClear()
-      sessionStorage.clear()
-      liveBuild = WEB_BUILD_ID
+      // 1. Freeze prevents navigation even when a newer build is announced
+      liveBuild = "build-after-freeze"
       await act(async () => {
-        businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
-      })
-      visibility = "hidden"
-      await act(async () => {
-        document.dispatchEvent(new Event("visibilitychange"))
-        await vi.advanceTimersByTimeAsync(15_000)
-      })
-      liveBuild = "build-wake-unfocused"
-      visibility = "visible"
-      await act(async () => {
-        document.dispatchEvent(new Event("visibilitychange"))
-        window.dispatchEvent(new Event("pointerdown"))
-        await vi.advanceTimersByTimeAsync(0)
+        document.dispatchEvent(new Event("freeze"))
+        await vi.advanceTimersByTimeAsync(60_000)
       })
       expect(replace).not.toHaveBeenCalled()
-      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+
+      // 2. Resume clears freeze and checks /version.json -> auto-updates cleanly while uninteracted
+      await act(async () => {
+        document.dispatchEvent(new Event("resume"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
       expect(replace).toHaveBeenCalledOnce()
       expect(new URL(replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
-        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-wake-unfocused`)
+        .toBe(`${BUSINESS_SCHEMA_VERSION}:build-after-freeze`)
       await act(async () => { window.dispatchEvent(new Event("pagehide")) })
     } finally {
-      hasFocusSpy.mockRestore()
       view.unmount()
       removeProbe()
       if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
@@ -688,7 +643,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
-  it("debounces existing.update(), reacts to controllerchange while hidden, updates on native suspended while visible, and checks /version.json on /sign-in -> /c/me SPA transition", async () => {
+  it("debounces existing.update(), does not navigate on native suspended, arms push lock on native resume, reacts to controllerchange while hidden, and checks /version.json on /sign-in -> /c/me SPA transition", async () => {
     vi.useFakeTimers()
     vi.stubEnv("NODE_ENV", "production")
     const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
@@ -697,6 +652,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     let currentPath = "/sign-in"
     let currentHref = "https://alook.test/sign-in"
     let suspendedHandler: (() => void) | undefined
+    let resumedHandler: (() => void) | undefined
     const replace = vi.fn()
     const baseWindow = window
     vi.stubGlobal("window", new Proxy(baseWindow, {
@@ -726,16 +682,19 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     vi.doMock("@/lib/native-window-lifecycle", () => ({
       listenNativeWindowLifecycle: (handlers: { resumed: () => void; suspended: () => void }) => {
         suspendedHandler = handlers.suspended
+        resumedHandler = handlers.resumed
         return () => {}
       },
     }))
 
     try {
-      const [{ ServiceWorkerRegistration: IsolatedRegistration }, isolatedLifecycle] = await Promise.all([
+      const [{ ServiceWorkerRegistration: IsolatedRegistration }, isolatedLifecycle, isolatedGuard] = await Promise.all([
         import("./service-worker-registration"),
         import("@/lib/business-schema-lifecycle"),
+        import("@/lib/service-worker/auto-reload-guard"),
       ])
-      const removeProbe = isolatedLifecycle.registerAutoReloadCleanlinessProbe(() => true)
+      let clean = false
+      const removeProbe = isolatedLifecycle.registerAutoReloadCleanlinessProbe(() => clean)
       const view = render(<IsolatedRegistration />)
       try {
         await act(async () => { await vi.advanceTimersByTimeAsync(0) })
@@ -753,13 +712,21 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(0) })
         expect(fetchMock.mock.calls.length).toBe(fetchesBeforeNav + 1)
         expect(isolatedLifecycle.businessSchemaLifecycle.get().availableBuildId).toBe("build-spa-entry")
+        expect(replace).not.toHaveBeenCalled()
 
-        // 3. Native suspended callback auto-updates even while visibilityState is still "visible"
+        // 3. Native suspended callback MUST NOT navigate even when clean while OS is freezing the WebView
+        clean = true
         await act(async () => { suspendedHandler?.(); await vi.advanceTimersByTimeAsync(0) })
+        expect(replace).not.toHaveBeenCalled()
+
+        // 4. Native resumed arms push activation lock before checking /version.json; releasing lock allows clean resume update
+        await act(async () => { resumedHandler?.(); await vi.advanceTimersByTimeAsync(0) })
+        expect(replace).not.toHaveBeenCalled()
+        await act(async () => { isolatedGuard.releasePushActivationLock(); await vi.advanceTimersByTimeAsync(0) })
         expect(replace).toHaveBeenCalledOnce()
         await act(async () => { window.dispatchEvent(new Event("pagehide")) })
 
-        // 4. Hidden clean tab reacts to SW controllerchange and auto-updates immediately
+        // 5. Hidden clean tab reacts to SW controllerchange and auto-updates immediately
         replace.mockClear()
         sessionStorage.clear()
         visibility = "hidden"

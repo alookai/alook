@@ -531,7 +531,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
 
     fireEvent.click(reloadButton)
     await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
-    expect(env.unregister).toHaveBeenCalledOnce()
+    expect(env.unregister).not.toHaveBeenCalled()
     expect(rawReload).not.toHaveBeenCalled()
     expect(new URL(env.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
       .toBe(`${BUSINESS_SCHEMA_VERSION}:build-cold-entry-next`)

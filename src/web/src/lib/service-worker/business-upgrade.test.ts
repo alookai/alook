@@ -1,18 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import {
+  BUSINESS_UPDATE_BUDGET_PARAM,
   BUSINESS_UPDATE_MARKER,
   businessUpdateMarker,
   businessUpdateUrl,
+  CLOCK_SKEW_TOLERANCE_MS,
+  computeNextAttemptRecord,
+  consumeUpdateTimingHandoff,
+  CROSS_BUILD_BUDGET_WINDOW_MS,
   CURRENT_DOCUMENT_REQUEST,
+  evaluateUpdateAttemptBudget,
   fetchLiveVersion,
   isChunkLoadError,
   isValidReleaseVersion,
   isValidWebBuildId,
+  MAX_CROSS_BUILD_ATTEMPTS,
   navigateLegacyBusinessWindow,
+  parseBusinessUpdateBudget,
   parseBusinessUpdateMarker,
+  parseUpdateAttemptRecord,
   pickHigherReleaseVersion,
   probeBusinessIdentity,
+  readUpdateAttemptRecord,
+  stripBusinessUpdateParams,
+  writeUpdateTimingHandoff,
 } from "./business-upgrade"
 
 afterEach(() => {
@@ -261,5 +273,107 @@ describe("business-upgrade helpers", () => {
         "b-next",
       ),
     ).toBe(false)
+  })
+
+  it("emits backward-compatible __alook_schema_update (no dot) alongside separate __alook_update_budget and strips both cleanly", () => {
+    const first = businessUpdateUrl("https://alook.test/c/me?tab=bots#focus", BUSINESS_SCHEMA_VERSION, "b-1", 1, 1)!
+    const firstUrl = new URL(first)
+    expect(firstUrl.searchParams.get(BUSINESS_UPDATE_MARKER)).toBe(`${BUSINESS_SCHEMA_VERSION}:b-1`)
+    expect(firstUrl.searchParams.get(BUSINESS_UPDATE_MARKER)).not.toContain(".")
+    expect(parseBusinessUpdateMarker(firstUrl.searchParams.get(BUSINESS_UPDATE_MARKER))).toEqual({
+      marker: `${BUSINESS_SCHEMA_VERSION}:b-1`,
+      attempt: 1,
+    })
+    expect(parseBusinessUpdateBudget(firstUrl.searchParams.get(BUSINESS_UPDATE_BUDGET_PARAM))).toBe(1)
+
+    const second = businessUpdateUrl(first, BUSINESS_SCHEMA_VERSION, "b-1", 2, 4)!
+    const secondUrl = new URL(second)
+    expect(secondUrl.searchParams.get(BUSINESS_UPDATE_MARKER)).toBe(`${BUSINESS_SCHEMA_VERSION}:b-1~2`)
+    expect(secondUrl.searchParams.get(BUSINESS_UPDATE_MARKER)).not.toContain(".")
+    expect(parseBusinessUpdateBudget(secondUrl.searchParams.get(BUSINESS_UPDATE_BUDGET_PARAM))).toBe(4)
+
+    expect(stripBusinessUpdateParams(secondUrl)).toBe(true)
+    expect(secondUrl.searchParams.has(BUSINESS_UPDATE_MARKER)).toBe(false)
+    expect(secondUrl.searchParams.has(BUSINESS_UPDATE_BUDGET_PARAM)).toBe(false)
+    expect(secondUrl.searchParams.get("tab")).toBe("bots")
+    expect(secondUrl.hash).toBe("#focus")
+  })
+
+  it("clamps clock skew, degrades malformed/throwing sessionStorage, enforces cross-build 5/10m cap, and hands off PII-free timings", () => {
+    const now = 1_000_000
+
+    // Future clock skew (> 60s ahead) is invalidated rather than permanently locking out recovery
+    expect(
+      parseUpdateAttemptRecord(
+        JSON.stringify({ marker: "26:b1", attempts: 2, at: now + CLOCK_SKEW_TOLERANCE_MS + 1, totalAttempts: 5, windowStartedAt: now }),
+        now,
+      ),
+    ).toBeNull()
+
+    // Small negative delta (within 60s skew tolerance) clamps elapsed to 0 instead of breaking backoff
+    const slightlyFuture = parseUpdateAttemptRecord(
+      JSON.stringify({ marker: "26:b1", attempts: 1, at: now + 5_000, totalAttempts: 1, windowStartedAt: now }),
+      now,
+    )
+    expect(slightlyFuture).not.toBeNull()
+    expect(evaluateUpdateAttemptBudget(slightlyFuture, null, "26:b1", now)).toMatchObject({ allowed: false, reason: "backoff" })
+
+    // Malformed JSON safely degrades to null
+    expect(parseUpdateAttemptRecord("{broken-json", now)).toBeNull()
+
+    // Cross-build A/B oscillation hits budget_exhausted at MAX_CROSS_BUILD_ATTEMPTS (5) within 10m window
+    let rec = computeNextAttemptRecord(null, "26:build-a", now)
+    rec = computeNextAttemptRecord(rec, "26:build-b", now + 40_000)
+    rec = computeNextAttemptRecord(rec, "26:build-a", now + 80_000)
+    rec = computeNextAttemptRecord(rec, "26:build-b", now + 120_000)
+    rec = computeNextAttemptRecord(rec, "26:build-c", now + 160_000)
+    expect(rec.totalAttempts).toBe(MAX_CROSS_BUILD_ATTEMPTS)
+    expect(evaluateUpdateAttemptBudget(rec, null, "26:build-d", now + 200_000)).toMatchObject({
+      allowed: false,
+      reason: "budget_exhausted",
+    })
+    // Once 10m rolling window expires, cross-build budget resets
+    expect(evaluateUpdateAttemptBudget(rec, null, "26:build-d", now + CROSS_BUILD_BUDGET_WINDOW_MS + 1)).toMatchObject({
+      allowed: true,
+      reason: null,
+      nextTotal: 1,
+    })
+
+    // Throwing sessionStorage falls back cleanly to URL __alook_update_budget
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => { throw new DOMException("Denied", "SecurityError") },
+      setItem: () => { throw new DOMException("Denied", "SecurityError") },
+      removeItem: () => { throw new DOMException("Denied", "SecurityError") },
+    })
+    const fromUrl = readUpdateAttemptRecord(
+      `https://alook.test/c/me?${BUSINESS_UPDATE_MARKER}=${BUSINESS_SCHEMA_VERSION}:b-x&${BUSINESS_UPDATE_BUDGET_PARAM}=5`,
+      now,
+    )
+    expect(fromUrl?.totalAttempts).toBe(5)
+    expect(evaluateUpdateAttemptBudget(fromUrl, null, `${BUSINESS_SCHEMA_VERSION}:b-y`, now)).toMatchObject({
+      allowed: false,
+      reason: "budget_exhausted",
+    })
+
+    // Timing handoff stores/consumes numeric durations cleanly with zero URLs/PII
+    const store = new Map<string, string>()
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) },
+    })
+    writeUpdateTimingHandoff({
+      startedAt: now - 800,
+      readyAt: now - 500,
+      navAt: now - 200,
+      trigger: "auto_resume",
+      layer: "runtime_orchestrator",
+      fromBuild: "b-old",
+      toBuild: "b-new",
+      attempt: 1,
+    })
+    const consumed = consumeUpdateTimingHandoff(now)
+    expect(consumed).toMatchObject({ totalMs: 800, readyMs: 300, switchMs: 200 })
+    expect(consumeUpdateTimingHandoff(now)).toBeNull()
   })
 })

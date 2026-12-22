@@ -90,7 +90,7 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
       ? import("@/lib/query-persister").then(module => module.readPersistedAccountIdentity()) : undefined).then(identity => {
       if (active) setLocalIdentity(previous => previous ?? identity)
     }).catch((error: unknown) => {
-      if (isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true })
+      if (isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true, force: true })
     })
     return () => { active = false }
   }, [authoritative, retry])

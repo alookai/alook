@@ -127,7 +127,7 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
       componentStack: errorInfo.componentStack,
     })
     if (isChunkLoadError(error)) {
-      void discoverDocumentUpdate({ reloadIfClean: true })
+      void discoverDocumentUpdate({ reloadIfClean: true, force: true })
     }
   }
 

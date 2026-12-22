@@ -19,7 +19,8 @@ import { communityShellLayoutBootstrapScript } from "@/components/community/shel
 import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, themePackBootstrapScript } from "@/lib/theme/registry";
 import { textScaleBootstrapScript } from "@/lib/theme/text-scale";
 import { ThemePackProvider } from "@/lib/theme/theme-context";
-import { WEB_BUILD_ID } from "@/lib/web-build";
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version";
+import { buildPreHydrationBootGuardScript, WEB_BUILD_ID } from "@/lib/web-build";
 import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "./fonts";
 
 export const viewport: Viewport = siteViewport;
@@ -40,6 +41,7 @@ export default function RootLayout({
     >
       <head>
         <meta name="alook-web-build" content={WEB_BUILD_ID} />
+        <script dangerouslySetInnerHTML={{ __html: buildPreHydrationBootGuardScript(WEB_BUILD_ID, BUSINESS_SCHEMA_VERSION) }} />
         <script dangerouslySetInnerHTML={{ __html: communityShellLayoutBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: themePackBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: textScaleBootstrapScript }} />
