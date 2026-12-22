@@ -5,6 +5,7 @@ import { type ReactNode } from "react"
 import { flushSync } from "react-dom"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { userEvent } from "vitest/browser"
 
 vi.mock("@/hooks/community/mutations", () => ({
   useServerRailCommit: () => ({
@@ -304,7 +305,8 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
 
       await settleFrames()
       const nav = host.querySelector<HTMLElement>('[data-alook="server-rail"]')!
-      const homeCap = nav.querySelector<HTMLElement>(`[data-testid="${tid.homeButton}"] > div`)!
+      const home = nav.querySelector<HTMLElement>(`[data-testid="${tid.homeButton}"]`)!
+      const homeCap = home.querySelector<HTMLElement>(":scope > div")!
       const workbench = nav.querySelector<HTMLElement>('[data-slot="community-server-rail-threads"]')!
       const activeServerCap = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverIcon(activeServerId)}"] > div`)!
       const restingServerCap = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverIcon(DEMO_SERVERS[1]!.id)}"] > div`)!
@@ -328,6 +330,15 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
       expect(activeAfter.boxShadow).not.toBe(restingAfter.boxShadow)
       expect(wbStyle.boxShadow).toContain("inset")
       expect(wbStyle.boxShadow).toContain(dark ? "2.5px" : "2px")
+
+      await userEvent.tab()
+      expect(document.activeElement).toBe(home)
+      expect(home.matches(":focus-visible")).toBe(true)
+      const homeFocusStyle = getComputedStyle(home)
+      expect(homeFocusStyle.outlineStyle).toBe("solid")
+      expect(homeFocusStyle.outlineWidth).toBe("2px")
+      expect(homeFocusStyle.outlineOffset).toBe("2px")
+      expect(homeFocusStyle.boxShadow).toBe("none")
     })
   }
 
