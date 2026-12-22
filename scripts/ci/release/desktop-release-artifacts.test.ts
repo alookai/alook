@@ -253,6 +253,7 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
     const tempRoot = join(dir, "temp")
     const result = runPwsh(`
       . '${helpersPath}'
+      $parent = '${dir}'
       $release = '${releaseRoot}'
       $temp = '${tempRoot}'
       if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'alook-desktop.exe'))) { throw 'main exe rejected' }
@@ -267,7 +268,7 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
       if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'sub\\nstA1B2.tmp')) { throw 'nested nstA1B2.tmp accepted' }
       if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp '..\\nstA1B2.tmp')) { throw 'traversal nstA1B2.tmp accepted' }
       if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp '~nsu.tmp\\Un_A.exe')) { throw 'legacy ~nsu.tmp path accepted' }
-      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $dir 'outside.exe')) { throw 'outside path accepted' }
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $parent 'outside.exe')) { throw 'outside path accepted' }
       if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'unexpected.exe')) { throw 'unexpected exe accepted' }
       if ((Convert-HexHashToBase64 -HexHash '00ff') -cne 'AP8=') { throw 'hex base64 mismatch' }
       if (-not (Test-TransientSignToolFailure -Output 'HTTP 503 Service Unavailable from timestamp server')) { throw 'transient 503 missed' }

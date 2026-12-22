@@ -62,15 +62,16 @@ try {
     $backoffSeconds = @(3, 6)
     $signed = $false
     $lastOutput = ""
-    $lastExitCode = 1
+    $signExitCode = 1
 
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $global:LASTEXITCODE = 0
         $rawOutput = & $signTool sign /v /debug /fd SHA256 `
             /tr "http://timestamp.acs.microsoft.com" /td SHA256 `
             /dlib $dlibPath /dmdf $metadataPath $signTarget 2>&1
-        $lastExitCode = $LASTEXITCODE
+        $signExitCode = $global:LASTEXITCODE
         $lastOutput = ($rawOutput | Out-String).Trim()
-        if ($lastExitCode -eq 0) {
+        if ($signExitCode -eq 0) {
             $signed = $true
             break
         }
@@ -86,7 +87,7 @@ try {
     }
 
     if (-not $signed) {
-        throw "signtool.exe sign failed for $resolved (exit $lastExitCode)`n$lastOutput"
+        throw "signtool.exe sign failed for $resolved (exit $signExitCode)`n$lastOutput"
     }
 
     $signature = Get-AuthenticodeSignature -LiteralPath $signTarget
@@ -101,8 +102,9 @@ try {
         throw "Artifact Signing returned without an RFC 3161 timestamp certificate: $resolved"
     }
 
+    $global:LASTEXITCODE = 0
     $verifyRaw = & $signTool verify /pa /all /v $signTarget 2>&1
-    $verifyExitCode = $LASTEXITCODE
+    $verifyExitCode = $global:LASTEXITCODE
     $verifyOutput = ($verifyRaw | Out-String).Trim()
     if ($verifyExitCode -ne 0) {
         throw "Post-sign signtool verify /pa failed for $resolved (exit $verifyExitCode)`n$verifyOutput"

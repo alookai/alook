@@ -30,7 +30,7 @@ $stage = (Resolve-Path -LiteralPath $StageDirectory).Path
 
 & node (Join-Path $repositoryRoot "scripts\ci\release\desktop-release-artifacts.mjs") validate `
     --target "windows-x86_64" --version $ExpectedVersion --stage $stage
-if ($LASTEXITCODE -ne 0) { throw "Windows staged artifact manifest validation failed" }
+if ($global:LASTEXITCODE -ne 0) { throw "Windows staged artifact manifest validation failed" }
 
 $msi = Join-Path $stage "files\Alook_${ExpectedVersion}_x64_en-US.msi"
 $nsis = Join-Path $stage "files\Alook_${ExpectedVersion}_x64-setup.exe"
@@ -40,7 +40,7 @@ foreach ($installer in @($msi, $nsis)) {
     & node (Join-Path $repositoryRoot "scripts\ci\release\verify-minisign.mjs") `
         --file $installer --signature $signaturePath --config $TauriConfigPath `
         --version $ExpectedVersion --trusted-file ([IO.Path]::GetFileName($installer))
-    if ($LASTEXITCODE -ne 0) { throw "Minisign verification failed for $installer" }
+    if ($global:LASTEXITCODE -ne 0) { throw "Minisign verification failed for $installer" }
 }
 
 $resolvedSignTool = Resolve-WindowsSignTool -SignToolPath $SignToolPath
@@ -59,8 +59,9 @@ function Assert-Authenticode {
     }
 
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    $global:LASTEXITCODE = 0
     $rawOutput = & $resolvedSignTool verify /pa /all /v $Path 2>&1
-    $exitCode = $LASTEXITCODE
+    $exitCode = $global:LASTEXITCODE
     $output = ($rawOutput | Out-String).Trim()
 
     Assert-AuthenticodeVerificationResult `
@@ -102,9 +103,10 @@ function Assert-EmbeddedMainExecutable {
                 throw "msiexec administrative extraction failed for $Label (exit $($msiProcess.ExitCode))"
             }
         } else {
+            $global:LASTEXITCODE = 0
             & 7z.exe x -y "-o$absExtract" $absInstaller | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                throw "7-Zip could not extract $Label (exit $LASTEXITCODE)"
+            if ($global:LASTEXITCODE -ne 0) {
+                throw "7-Zip could not extract $Label (exit $global:LASTEXITCODE)"
             }
         }
 

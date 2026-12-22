@@ -91,12 +91,13 @@ New-Item -Path $clientExtractDir -ItemType Directory | Out-Null
 New-Item -Path $signingTempDir -ItemType Directory | Out-Null
 
 $archive = Join-Path $packageDir "Microsoft.ArtifactSigning.Client.1.0.151.nupkg"
+$global:LASTEXITCODE = 0
 & curl.exe --fail --location --silent --show-error `
     --proto '=https' --tlsv1.2 `
     --connect-timeout 15 --max-time 300 `
     --retry 3 --retry-delay 2 --retry-all-errors `
     --output $archive $PackageSource
-if ($LASTEXITCODE -ne 0) {
+if ($global:LASTEXITCODE -ne 0) {
     throw "Official NuGet download failed for Microsoft.ArtifactSigning.Client 1.0.151"
 }
 
