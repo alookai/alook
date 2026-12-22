@@ -18,6 +18,6 @@ packages:
   - "src/benchmark"
 
 packageExtensions:
-  "@next/mdx@16.5.1":
+  "@next/mdx":
     peerDependencies:
-      next: "16.5.1"
+      next: "*"
