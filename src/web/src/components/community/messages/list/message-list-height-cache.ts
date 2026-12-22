@@ -296,7 +296,8 @@ export function estimateFlatItemSize(
   if (item.kind === "message_chain_fold") {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-    const baseHeight = item.replyTo ? 54 : 28
+    const effectiveWidth = viewportWidth > 0 && Number.isFinite(viewportWidth) ? viewportWidth : DEFAULT_VIEWPORT_WIDTH_PX
+    const baseHeight = item.replyTo ? (effectiveWidth < 640 ? 56 : 54) : 28
     return Math.round(baseHeight * scale) + padTop + padBottom
   }
 

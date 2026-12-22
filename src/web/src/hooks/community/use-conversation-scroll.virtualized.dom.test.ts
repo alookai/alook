@@ -1296,4 +1296,218 @@ describe("MessageList virtualized scroll integration", () => {
     rootRectSpy.mockRestore()
     view.unmount()
   })
+
+  it("keeps clicked MessageChainFoldRow pixel-locked on expand, collapse, and simultaneous above-viewport accordion collapse, and re-attaches to following at tail", () => {
+    const botAuthorIds = new Set(["bot-alli"])
+    const at = (sec: number) => new Date(Date.UTC(2026, 11, 22, 10, 0, 0) + sec * 1000).toISOString()
+    const messages: Msg[] = [
+      // Leading bot chain A (5 steps + conclusion = 6 messages)
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `a${i + 1}`,
+        type: "chat" as const,
+        seq: i + 1,
+        authorId: "bot-alli",
+        authorName: "Alli",
+        content: `Chain A step ${i + 1}`,
+        createdAt: at(i * 10),
+      })),
+      // Human spacer messages so Chain A sits above the viewport when viewing Chain B
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `h${i + 1}`,
+        type: "chat" as const,
+        seq: 7 + i,
+        authorId: "human-gus",
+        authorName: "Gus",
+        content: `Spacer message ${i + 1}`,
+        createdAt: at(100 + i * 10),
+      })),
+      // Bot chain B near the bottom (6 steps + conclusion = 7 messages)
+      ...Array.from({ length: 7 }, (_, i) => ({
+        id: `b${i + 1}`,
+        type: "chat" as const,
+        seq: 17 + i,
+        authorId: "bot-alli",
+        authorName: "Alli",
+        content: `Chain B step ${i + 1}`,
+        createdAt: at(300 + i * 10),
+      })),
+    ]
+
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-fold-anchor-stability",
+      channel: "general",
+      messages,
+      viewerUserId: "human-gus",
+      botAuthorIds,
+      foldMessageChains: true,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+    const getFoldRow = (groupId: string) =>
+      root.querySelector<HTMLElement>(`[data-message-row-key="message-chain-fold:${groupId}"]`)
+    const viewportOffsetOf = (el: HTMLElement) => el.getBoundingClientRect().top - root.getBoundingClientRect().top
+
+    // 1. Start in following mode at bottom -> click Chain B fold pill to expand.
+    // The clicked Chain B pill MUST stay pixel-locked instead of being yanked off-screen by maxScroll!
+    expect(scrollState.current!.followingTail).toBe(true)
+    const foldBBeforeExpand = getFoldRow("b1")!
+    expect(foldBBeforeExpand).not.toBeNull()
+    const foldBOffsetBeforeExpand = viewportOffsetOf(foldBBeforeExpand)
+    const foldBButton = foldBBeforeExpand.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!
+
+    act(() => { fireEvent.click(foldBButton) })
+    runFrames()
+    const foldBAfterExpand = getFoldRow("b1")!
+    expect(Math.abs(viewportOffsetOf(foldBAfterExpand) - foldBOffsetBeforeExpand)).toBeLessThanOrEqual(1)
+    expect(scrollState.current!.followingTail).toBe(false)
+
+    // Collapsing Chain B back returns smoothly to tail and re-attaches following mode.
+    act(() => {
+      fireEvent.click(foldBAfterExpand.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(true)
+
+    // 2. Scroll up to top (detached), expand Chain A (above), then scroll down to Chain B
+    // and click Chain B -> single-open accordion collapses Chain A above while expanding Chain B!
+    // Chain B's clicked pill MUST stay pixel-locked (0px drift)!
+    act(() => {
+      fireEvent.wheel(root, { deltaY: -2000 })
+      root.scrollTop = 0
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    const foldA = getFoldRow("a1")!
+    expect(foldA).not.toBeNull()
+    act(() => {
+      fireEvent.click(foldA.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    })
+    runFrames()
+
+    // Scroll down so Chain B's fold pill sits near the top of the viewport (detached, Chain A above is open).
+    act(() => {
+      root.scrollTop = Math.max(0, root.scrollHeight - root.clientHeight - 160)
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    const foldBDetachedBefore = getFoldRow("b1")!
+    expect(foldBDetachedBefore).not.toBeNull()
+    const foldBDetachedOffset = viewportOffsetOf(foldBDetachedBefore)
+
+    act(() => {
+      fireEvent.click(foldBDetachedBefore.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    })
+    runFrames()
+    const foldBDetachedAfter = getFoldRow("b1")!
+    expect(Math.abs(viewportOffsetOf(foldBDetachedAfter) - foldBDetachedOffset)).toBeLessThanOrEqual(1)
+
+    // 3. P2-1(a): Native scrollbar upward drag (scrollTop decrease without wheel/key) clears reattachFoldRowKey,
+    // so collapsing the fold back does NOT unexpectedly re-attach to followingTail!
+    act(() => { scrollState.current!.scrollToBottom() })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(true)
+    // Collapse Chain B first if still expanded, then re-expand from followingTail.
+    const ensureCollapsedB = getFoldRow("b1")!
+    if (ensureCollapsedB.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!.getAttribute("aria-expanded") === "true") {
+      act(() => { fireEvent.click(ensureCollapsedB.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
+      runFrames()
+    }
+    expect(scrollState.current!.followingTail).toBe(true)
+    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(false)
+    // Simulate native scrollbar drag upward (delta < -0.5 with no wheel/keydown/touch).
+    act(() => {
+      root.scrollTop = Math.max(0, root.scrollTop - 10)
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    // Collapse Chain B back -> even near tail, reattachFoldRowKey was cleared so followingTail stays false.
+    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(false)
+
+    // 4. P2-1(b): Expanding Fold B from following, then switching accordion to Fold A clears reattachFoldRowKey!
+    act(() => { scrollState.current!.scrollToBottom() })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(true)
+    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(false)
+    // Pin a different fold row key (simulating accordion switch without an upward scroll in between).
+    act(() => { scrollState.current!.pinFoldRowAnchor("message-chain-fold:a1") })
+    // Collapse Chain B back -> reattachFoldRowKey was cleared by switching to a1, so followingTail stays false.
+    act(() => { fireEvent.click(getFoldRow("b1")!.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!) })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(false)
+
+    // 5. Alli P2: getPrependPinKey returns null for leading-chain fold transitions (not treated as older-page prepend).
+    expect(
+      scrollState.current!.scrollBridgeControl.getPrependPinKey(true, "msg:id:a1", [
+        {
+          kind: "message_chain_fold",
+          key: "message-chain-fold:a1",
+          groupId: "a1",
+          count: 5,
+          expanded: true,
+          memberIds: ["a1", "a2", "a3", "a4", "a5"],
+          hiddenMessageIds: ["a1", "a2", "a3", "a4", "a5"],
+          participants: [{ id: "bot-alli", name: "Alli" }],
+        },
+        ...messages.slice(0, 6).map((m) => ({ kind: "message" as const, key: `msg:id:${m.id}`, m: { ...m, grouped: false } })),
+      ]),
+    ).toBeNull()
+
+    // 6. Detach on a visible message that gets removed during an older-page prepend -> falls back to estimatePrependPrefixDelta cleanly,
+    // and switching channelId resets entry state cleanly.
+    act(() => {
+      root.scrollTop = Math.max(0, root.scrollTop - 40)
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    const anchorToDrop = firstVisibleMessageId(root)
+    const beforeDropTop = root.scrollTop
+    const prependedWithDrop: Msg[] = [
+      { id: "pre-1", type: "chat", seq: 0, authorId: "human-gus", authorName: "Gus", content: "Older 1", createdAt: at(-20) },
+      { id: "pre-2", type: "chat", seq: 0, authorId: "human-gus", authorName: "Gus", content: "Older 2", createdAt: at(-10) },
+      ...messages.filter((m) => m.id !== anchorToDrop),
+    ]
+    view.rerender(React.createElement(MessageList, {
+      channelId: "chan-fold-anchor-stability",
+      channel: "general",
+      messages: prependedWithDrop,
+      viewerUserId: "human-gus",
+      botAuthorIds,
+      foldMessageChains: true,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    expect(root.scrollTop).toBeGreaterThan(beforeDropTop)
+
+    view.rerender(React.createElement(MessageList, {
+      channelId: "chan-fold-anchor-stability-2",
+      channel: "other",
+      messages,
+      viewerUserId: "human-gus",
+      botAuthorIds,
+      foldMessageChains: true,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(true)
+
+    view.unmount()
+  })
 })

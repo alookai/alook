@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { computeBelowCount, type FlatItem } from "@/lib/community/messages/message-list-items"
 import {
+  captureRowKeyAnchor,
   captureVisibleAnchor,
   clampScrollTop,
   computeDragAnchorAdjustment,
@@ -8,8 +9,11 @@ import {
   computeTargetScrollTop,
   computeTrackedMessageVisibility,
   distanceFromEnd,
+  estimatePrependPrefixDelta,
   isInteractiveScrollTarget,
+  isLeadingFirstKeyFoldTransition,
   messageContentBounds,
+  resolveAnchorBounds,
   tryDetachedPureTailAppendGeometry,
 } from "./use-conversation-scroll-geometry"
 
@@ -481,5 +485,149 @@ describe("use-conversation-scroll-geometry", () => {
     expect(tryDetachedPureTailAppendGeometry({ ...baseParams, lastGeometry: { ...baseGeo, scrollHeight: 380 } })).toBeNull()
     expect(tryDetachedPureTailAppendGeometry({ ...baseParams, firstKey: "msg:m0" })).toBeNull()
     expect(tryDetachedPureTailAppendGeometry({ ...baseParams, bridge: makeBridge(422, 1680) })).toBeNull()
+  })
+
+  it("captures fold-row anchors, resolves folded-away detached anchors directly to mounted fold-row DOM rects, and distinguishes leading-chain fold transitions from prepends", () => {
+    const foldCollapsed: FlatItem = {
+      kind: "message_chain_fold",
+      key: "message-chain-fold:b1",
+      groupId: "b1",
+      count: 2,
+      expanded: false,
+      memberIds: ["b1", "b2"],
+      hiddenMessageIds: ["b1", "b2"],
+      participants: [{ id: "bot-1", name: "Bot" }],
+    }
+    const foldExpanded: FlatItem = { ...foldCollapsed, expanded: true }
+    const b1: FlatItem = {
+      kind: "message",
+      key: "msg:id:b1",
+      m: { id: "b1", seq: 1, type: "chat", authorName: "Bot", content: "step 1", createdAt: "2026-01-01T00:00:00Z", grouped: false },
+    }
+    const b3: FlatItem = {
+      kind: "message",
+      key: "msg:id:b3",
+      m: { id: "b3", seq: 3, type: "chat", authorName: "Bot", content: "final", createdAt: "2026-01-01T00:00:20Z", grouped: false },
+    }
+    const b2: FlatItem = {
+      kind: "message",
+      key: "msg:id:b2",
+      m: { id: "b2", seq: 2, type: "chat", authorName: "Bot", content: "step 2", createdAt: "2026-01-01T00:00:10Z", grouped: true },
+    }
+    const h1: FlatItem = {
+      kind: "message",
+      key: "msg:id:h1",
+      m: { id: "h1", seq: 2, type: "chat", authorName: "Human", content: "interleaved", createdAt: "2026-01-01T00:00:05Z", grouped: false },
+    }
+    const older: FlatItem = {
+      kind: "message",
+      key: "msg:id:old0",
+      m: { id: "old0", seq: 0, type: "chat", authorName: "Human", content: "older", createdAt: "2026-01-01T00:00:00Z", grouped: false },
+    }
+    const foldExpandedWithOlder: FlatItem = {
+      ...foldExpanded,
+      count: 3,
+      memberIds: ["old0", "b1", "b2"],
+      hiddenMessageIds: ["old0", "b1", "b2"],
+    }
+
+    const foldCollapsedWithReply: FlatItem = {
+      ...foldCollapsed,
+      replyTo: { id: "root-0", authorName: "Human", content: "root prompt" },
+    }
+    const foldMergedPrepend: FlatItem = {
+      ...foldCollapsedWithReply,
+      groupId: "b0",
+      memberIds: ["b0", "b1"],
+      hiddenMessageIds: ["b0", "b1"],
+    }
+    const dayDivider: FlatItem = {
+      kind: "divider",
+      key: "date:b1",
+      messageId: "b1",
+      dateLabel: "Jan 2",
+    }
+
+    // Leading fold collapse (msg:id:b1 -> msg:id:b3) & expand (msg:id:b3 -> msg:id:b1) are NOT prepends.
+    const leading: FlatItem = { kind: "leading", key: "rail:leading", leadingState: "hero" }
+    expect(isLeadingFirstKeyFoldTransition([], "msg:id:b1", "msg:id:b3")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([leading, foldCollapsed, b3], "msg:id:b1", "msg:id:b3")).toBe(true)
+    expect(isLeadingFirstKeyFoldTransition([leading, foldExpanded, b1, b2, b3], "msg:id:b3", "msg:id:b1")).toBe(true)
+    // PR #2518 same-day interleaved leading chain: [b1, h1, b2, b3] -> [h1, fold(b1, b2, replyTo), b3] (b1 at hiddenMessageIds[0], no divider) IS a fold transition!
+    expect(isLeadingFirstKeyFoldTransition([h1, foldCollapsedWithReply, b3], "msg:id:b1", "msg:id:h1")).toBe(true)
+    // Cross-day divider between firstMsgIdx and fold, OR non-replyTo fold after firstMsgIdx, is NOT a leading fold transition.
+    expect(isLeadingFirstKeyFoldTransition([h1, dayDivider, foldCollapsedWithReply, b3], "msg:id:b1", "msg:id:h1")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([h1, foldCollapsed, b3], "msg:id:b1", "msg:id:h1")).toBe(false)
+    // Real older-page prepend [old0, b0] merging with initial top [b1, b2] into fold(b0, b1) (prevFirstKey=b1 at hiddenMessageIds[1]) MUST return false!
+    expect(isLeadingFirstKeyFoldTransition([older, foldMergedPrepend, b2], "msg:id:b1", "msg:id:old0")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([leading, foldMergedPrepend, b2], "msg:id:b1", "msg:id:b2")).toBe(false)
+    // Real pagination prepend (old0 prepended before b3, before expanded fold, OR joining an already-expanded leading fold) is NOT a fold transition!
+    expect(isLeadingFirstKeyFoldTransition([older, foldCollapsed, b3], "msg:id:b3", "msg:id:old0")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([older, foldExpanded, b1, b2, b3], "msg:id:b1", "msg:id:old0")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([leading, foldExpandedWithOlder, older, b1, b2, b3], "msg:id:b1", "msg:id:old0")).toBe(false)
+
+    // captureRowKeyAnchor & resolveAnchorBounds (both fold-row anchor and folded-away message anchor without virtualizerBridge).
+    const root = makeScrollRoot({ clientHeight: 300, scrollHeight: 900, scrollTop: 120 })
+    const foldEl = document.createElement("div")
+    foldEl.dataset.messageRowKey = "message-chain-fold:b1"
+    mockRect(foldEl, { top: 44, bottom: 100 })
+    root.appendChild(foldEl)
+
+    const pinned = captureRowKeyAnchor(root, [foldCollapsed, b3], "message-chain-fold:b1")
+    expect(pinned).toEqual({
+      anchorId: "",
+      anchorKey: "message-chain-fold:b1",
+      viewportOffset: 44,
+      firstMessageKey: "msg:id:b3",
+    })
+    expect(resolveAnchorBounds(root, { items: [foldCollapsed, b3] }, pinned!)).toEqual({ top: 44, bottom: 100, height: 56 })
+    // Detached anchor on b2 (now hidden inside message-chain-fold:b1) resolves to mounted foldEl without virtualizerBridge.
+    expect(
+      resolveAnchorBounds(root, { items: [foldCollapsed, b3] }, {
+        anchorId: "b2",
+        anchorKey: "msg:id:b2",
+        viewportOffset: 44,
+        firstMessageKey: "msg:id:b3",
+      }),
+    ).toEqual({ top: 44, bottom: 100, height: 56 })
+
+    // When fold row is not mounted in DOM, captureRowKeyAnchor falls back to virtualizerBridge bounds.
+    foldEl.remove()
+    const bridge = {
+      getTotalSize: () => 900,
+      getListTopOffset: () => 0,
+      getItemBounds: (idx: number) => (idx === 0 ? { start: 180, end: 236, size: 56 } : null),
+      findLastIndexAbove: () => -1,
+      findFirstMessageAtOrBelow: () => null,
+      estimatePrefixHeight: () => 0,
+      syncScrollOffset: vi.fn(),
+      setTransientPinKeys: vi.fn(),
+    }
+    expect(captureRowKeyAnchor(root, [foldCollapsed, b3], "message-chain-fold:b1", bridge)).toEqual({
+      anchorId: "",
+      anchorKey: "message-chain-fold:b1",
+      viewportOffset: 60,
+      firstMessageKey: "msg:id:b3",
+    })
+    expect(captureRowKeyAnchor(null, [foldCollapsed, b3], "message-chain-fold:b1")).toBeNull()
+    expect(captureRowKeyAnchor(root, [foldCollapsed, b3], "missing-key", bridge)).toBeNull()
+
+    const prefixBridge = { ...bridge, estimatePrefixHeight: (_items: readonly FlatItem[], count: number) => count * 80 }
+    expect(estimatePrependPrefixDelta([older, b3], null, prefixBridge)).toBe(0)
+    expect(estimatePrependPrefixDelta([older, b3], "msg:id:old0", prefixBridge)).toBe(0)
+    expect(estimatePrependPrefixDelta([older, b3], "msg:id:b3", bridge)).toBe(0)
+    expect(estimatePrependPrefixDelta([older, b3], "msg:id:b3", prefixBridge)).toBe(80)
+
+    // computeDragAnchorAdjustment falls back to estimatePrependPrefixDelta when the detached anchor is absent during prefix change.
+    expect(
+      computeDragAnchorAdjustment(
+        root,
+        { items: [older, b3], virtualizerBridge: prefixBridge },
+        { anchorId: "missing", anchorKey: "msg:id:missing", viewportOffset: 40, firstMessageKey: "msg:id:b3" },
+        { clientHeight: 300, clientWidth: 400, scrollHeight: 900, scrollTop: 120 },
+        "msg:id:old0",
+        true,
+      ),
+    ).toEqual({ kind: "compensate", delta: 80 })
   })
 })

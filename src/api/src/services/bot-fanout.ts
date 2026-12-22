@@ -110,8 +110,23 @@ export async function fanOutServerBotVisibilityToggle(
           ...visibleCoMembers,
         ])
         const hiddenOnly = memberUserIds.filter((uid) => !keepGlobalVisible.has(uid))
-        if (hiddenOnly.length === 0) return
-        await broadcastSplitBotProfileUpdate(deps, bot, { visible: [], hiddenOnly })
+        const serverScopedOnly = memberUserIds.filter(
+          (uid) => uid !== bot.id && uid !== bot.ownerUserId && keepGlobalVisible.has(uid),
+        )
+        await Promise.all([
+          hiddenOnly.length > 0
+            ? broadcastSplitBotProfileUpdate(deps, bot, { visible: [], hiddenOnly })
+            : Promise.resolve(),
+          serverScopedOnly.length > 0
+            ? broadcastToUsers(deps, serverScopedOnly, {
+                type: WS_EVENTS.MEMBER_UPDATE,
+                serverId,
+                memberId: "",
+                userId: bot.id,
+                changes: {},
+              })
+            : Promise.resolve(),
+        ])
       }),
     )
   } catch (error) {

@@ -106,6 +106,118 @@ export function firstMessageKeyOf(items: FlatItem[]): string | null {
   return items.find((item) => item.kind === "message")?.key ?? null
 }
 
+export function leadingStateOf(items: FlatItem[]): "hidden" | "loading" | "hero" | null {
+  const first = items[0]
+  if (first?.kind !== "leading") return null
+  if (first.hidden || first.leadingState === "hidden") return "hidden"
+  return first.leadingState === "loading" ? "loading" : "hero"
+}
+
+export function isLeadingFirstKeyFoldTransition(
+  items: readonly FlatItem[],
+  prevFirstKey: string | null,
+  currentFirstKey: string | null,
+): boolean {
+  if (!prevFirstKey || !currentFirstKey || prevFirstKey === currentFirstKey) return false
+  const firstMsgIdx = items.findIndex((item) => item.kind === "message")
+  if (firstMsgIdx < 0) return false
+  const firstMsg = items[firstMsgIdx]!
+  let sawDividerAfterFirstMsg = false
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!
+    if (i > firstMsgIdx && item.kind === "divider") {
+      sawDividerAfterFirstMsg = true
+      continue
+    }
+    if (item.kind !== "message_chain_fold" && item.kind !== "bot_error_fold") continue
+    if (!item.expanded) {
+      const firstHiddenId = item.hiddenMessageIds[0]
+      if (!firstHiddenId || `msg:id:${firstHiddenId}` !== prevFirstKey) continue
+      if (i < firstMsgIdx) return true
+      if (!sawDividerAfterFirstMsg && item.kind === "message_chain_fold" && Boolean(item.replyTo)) return true
+      continue
+    }
+    if (i < firstMsgIdx && firstMsg.kind === "message" && firstMsg.key === currentFirstKey && item.hiddenMessageIds.includes(firstMsg.m.id)) {
+      const hidden = new Set(item.hiddenMessageIds)
+      for (let j = firstMsgIdx + 1; j < items.length; j += 1) {
+        const next = items[j]!
+        if (next.kind !== "message" || hidden.has(next.m.id)) continue
+        return next.key === prevFirstKey
+      }
+    }
+  }
+  return false
+}
+
+export function readScrollGeometry(root: HTMLDivElement, tailPaddingEnd: number): ScrollGeometrySnapshot {
+  return {
+    clientHeight: root.clientHeight,
+    clientWidth: root.clientWidth,
+    scrollHeight: root.scrollHeight,
+    scrollTop: root.scrollTop,
+    tailPaddingEnd,
+  }
+}
+
+export function estimatePrependPrefixDelta(
+  items: readonly FlatItem[],
+  previousFirstKey: string | null | undefined,
+  bridge: VirtualizerScrollBridge | undefined,
+): number {
+  if (!bridge || !previousFirstKey) return 0
+  const movedFirstIdx = items.findIndex((item) => item.key === previousFirstKey)
+  if (movedFirstIdx <= 0) return 0
+  const prefixDelta = bridge.estimatePrefixHeight(items, movedFirstIdx)
+  return prefixDelta > 0.5 ? prefixDelta : 0
+}
+
+export function buildSyncedLayoutSnapshot(params: {
+  root: HTMLDivElement
+  mode: ScrollState["mode"]
+  entryResolved: boolean
+  firstKey: string | null
+  tailKey: string | undefined
+  props: Pick<
+    ResolvedConversationScrollProps,
+    "items" | "virtualizerBridge" | "tailPaddingEnd" | "viewportInsetEnd" | "dataState" | "hasMoreNewer" | "trackedMessageId"
+  >
+}): SyncedLayoutSnapshot | null {
+  const { root, mode, entryResolved, firstKey, tailKey, props } = params
+  if (!props.virtualizerBridge || !entryResolved || (mode !== "following" && mode !== "detached")) return null
+  const totalSize = props.virtualizerBridge.getTotalSize()
+  if (totalSize < 0) return null
+  return {
+    root,
+    mode,
+    itemsLength: props.items.length,
+    firstKey,
+    tailKey,
+    totalSize,
+    tailPaddingEnd: props.tailPaddingEnd,
+    viewportInsetEnd: props.viewportInsetEnd,
+    dataState: props.dataState,
+    hasMoreNewer: props.hasMoreNewer,
+    trackedMessageId: props.trackedMessageId,
+  }
+}
+
+export function isUpwardScrollAwayFromTailGeometry(
+  prevGeo: ScrollGeometrySnapshot | null,
+  geo: ScrollGeometrySnapshot,
+  tailPaddingEnd: number,
+): boolean {
+  if (!prevGeo) return false
+  const dist = Math.max(0, geo.scrollHeight - geo.clientHeight - geo.scrollTop)
+  return (
+    prevGeo.clientHeight === geo.clientHeight
+    && prevGeo.clientWidth === geo.clientWidth
+    && prevGeo.tailPaddingEnd === tailPaddingEnd
+    && geo.scrollHeight > geo.clientHeight + 1
+    && geo.scrollTop < prevGeo.scrollTop - 0.5
+    && dist > CONVERSATION_TAIL_SPACE_PX
+  )
+}
+
 export function clampScrollTop(root: HTMLElement, value: number): number {
   return Math.max(0, Math.min(value, Math.max(0, root.scrollHeight - root.clientHeight)))
 }
@@ -175,15 +287,20 @@ export function resolveAnchorBounds(
   props: { items: FlatItem[]; virtualizerBridge?: VirtualizerScrollBridge },
   anchor: ReadingAnchor,
 ) {
-  const el = queryMessageBodyById(root, anchor.anchorId) ?? (anchor.anchorKey ? queryRowByKey(root, anchor.anchorKey) : null)
+  const el = (anchor.anchorId ? queryMessageBodyById(root, anchor.anchorId) : null)
+    ?? (anchor.anchorKey ? queryRowByKey(root, anchor.anchorKey) : null)
   if (el) return messageContentBounds(el)
-  if (props.virtualizerBridge) {
-    const idx = findMessageIndex(props.items, anchor.anchorId)
-      ?? (anchor.anchorKey ? props.items.findIndex((item) => item.key === anchor.anchorKey) : -1)
-    if (idx !== null && idx >= 0) {
+  const idx = (anchor.anchorId ? findMessageIndex(props.items, anchor.anchorId) : null)
+    ?? (anchor.anchorKey ? props.items.findIndex((item) => item.key === anchor.anchorKey) : -1)
+  if (idx !== null && idx >= 0) {
+    const item = props.items[idx]
+    if (item && (item.kind === "message_chain_fold" || item.kind === "bot_error_fold")) {
+      const foldEl = queryRowByKey(root, item.key)
+      if (foldEl) return messageContentBounds(foldEl)
+    }
+    if (props.virtualizerBridge) {
       const bounds = props.virtualizerBridge.getItemBounds(idx)
       if (bounds && bounds.size > 0) {
-        const item = props.items[idx]
         const padTop = item?.kind === "message" ? (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
         const padBottom = item?.kind === "message" ? (item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
         const rootTop = root.getBoundingClientRect().top
@@ -195,6 +312,19 @@ export function resolveAnchorBounds(
     }
   }
   return null
+}
+
+export function captureRowKeyAnchor(
+  root: HTMLDivElement | null,
+  items: FlatItem[],
+  rowKey: string,
+  bridge?: VirtualizerScrollBridge,
+): ReadingAnchor | null {
+  if (!root || root.clientHeight <= 0 || !rowKey) return null
+  const probe: ReadingAnchor = { anchorId: "", anchorKey: rowKey, viewportOffset: 0, firstMessageKey: firstMessageKeyOf(items) }
+  const bounds = resolveAnchorBounds(root, { items, virtualizerBridge: bridge }, probe)
+  if (!bounds) return null
+  return { ...probe, viewportOffset: bounds.top - root.getBoundingClientRect().top }
 }
 
 export function captureBridgeAnchor(
@@ -561,12 +691,8 @@ export function computeDragAnchorAdjustment(
     return prefixChanged ? { kind: "update-first-key", firstKey: currentFirstKey } : { kind: "none" }
   }
   if (prefixChanged && props.virtualizerBridge && anchor.firstMessageKey) {
-    const previousFirstKey = anchor.firstMessageKey
-    const movedFirstIdx = props.items.findIndex((item) => item.key === previousFirstKey)
-    if (movedFirstIdx > 0) {
-      const prefixDelta = props.virtualizerBridge.estimatePrefixHeight(props.items, movedFirstIdx)
-      if (prefixDelta > 0.5) return { kind: "compensate", delta: prefixDelta }
-    }
+    const prefixDelta = estimatePrependPrefixDelta(props.items, anchor.firstMessageKey, props.virtualizerBridge)
+    if (prefixDelta > 0) return { kind: "compensate", delta: prefixDelta }
     return { kind: "update-first-key", firstKey: currentFirstKey }
   }
   return { kind: "none" }
@@ -659,7 +785,7 @@ export type ScrollBridgeControl = {
   getJumpTargetKey: () => string | null
   notifyTotalSizeChanged: (options?: { defer?: boolean }) => void
   shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number, scrollOffset?: number | null) => boolean
-  getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
+  getPrependPinKey: (visible: boolean, currentFirstKey: string | null, nextItems?: readonly FlatItem[]) => string | null
   isInitialTailPending?: () => boolean
   onBeforeVirtualizerScroll?: () => void
 }

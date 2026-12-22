@@ -792,4 +792,26 @@ describe("message-list-height-cache", () => {
     expect(estimateFlatItemSize(emailCard, 640, 1)).toBe(estimateFlatItemSize(botTriggerCard, 640, 1))
     expect(estimateFlatItemSize(emailCard, 640, 1)).toBeGreaterThanOrEqual(180)
   })
+
+  it("matches mobile (56px) vs desktop (54px) message_chain_fold base height when replyTo is present", () => {
+    const foldWithReply: FlatItem = {
+      kind: "message_chain_fold",
+      key: "message-chain-fold:m1",
+      groupId: "m1",
+      count: 3,
+      expanded: false,
+      memberIds: ["m1", "m2", "m3"],
+      hiddenMessageIds: ["m1", "m2", "m3"],
+      participants: [{ id: "bot-1", name: "Bot" }],
+      replyTo: { id: "root", authorName: "Gus", text: "Hello" },
+      paddingTop: 8,
+      paddingBottom: 4,
+    }
+    const foldWithoutReply: FlatItem = { ...foldWithReply, replyTo: undefined }
+    expect(estimateFlatItemSize(foldWithReply, 390, 1)).toBe(56 + 12)
+    expect(estimateFlatItemSize(foldWithReply, 640, 1)).toBe(54 + 12)
+    expect(estimateFlatItemSize(foldWithReply, 0, 1)).toBe(54 + 12)
+    expect(estimateFlatItemSize(foldWithoutReply, 390, 1)).toBe(28 + 12)
+    expect(estimateFlatItemSize(foldWithoutReply, 640, 1)).toBe(28 + 12)
+  })
 })
