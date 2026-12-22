@@ -254,6 +254,7 @@ function resolveItemVerticalPadding(item: FlatItem): number {
     || item.kind === "private_event"
     || item.kind === "private_event_fold"
     || item.kind === "bot_error_fold"
+    || item.kind === "message_chain_fold"
   ) {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
@@ -280,6 +281,9 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
   }
   if (item.kind === "bot_error_fold") {
     return `bef:${item.expanded ? 1 : 0}:${item.collapseAll ? 1 : 0}:${item.count}:${item.dateRangeLabel ? 1 : 0}`
+  }
+  if (item.kind === "message_chain_fold") {
+    return `mcf:${item.expanded ? 1 : 0}:${item.count}:${item.participants.length}:${item.replyTo ? 1 : 0}`
   }
 
   const { m } = item

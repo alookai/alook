@@ -1,6 +1,15 @@
 import { dateKey, formatDateLabel } from "../format-time"
 import { isApprovalCardMessage, type Msg, type RenderMsg } from "../models/message"
 import type { PrivateEventItem } from "../private-events"
+import {
+  foldMergeableMessageChains,
+  type MessageChainFoldOptions,
+  type MessageChainParticipant,
+  type MessageChainReplyTarget,
+  type MessageChainRole,
+} from "./message-chain-fold"
+
+export type { MessageChainFoldOptions, MessageChainParticipant, MessageChainReplyTarget }
 
 function messageDisplayKey(message: Msg, viewerUserId?: string | null): string {
   const nonce = message.clientNonce
@@ -17,13 +26,26 @@ const PRIVATE_EVENT_VISIBLE_TAIL = 2
 const BOT_ERROR_FOLD_THRESHOLD = 2
 const BOT_ERROR_FOLD_BOTTOM_PADDING_PX = 2
 
-const renderMsgCache = new WeakMap<Msg, { groupedTrue?: RenderMsg; groupedFalse?: RenderMsg }>()
+const renderMsgCache = new WeakMap<Msg, {
+  groupedTrue?: RenderMsg
+  groupedFalse?: RenderMsg
+  groupedTrueNoReply?: RenderMsg
+  groupedFalseNoReply?: RenderMsg
+}>()
 
-function toRenderMsg(message: Msg, grouped: boolean): RenderMsg {
+function toRenderMsg(message: Msg, grouped: boolean, hideReplyPreview = false): RenderMsg {
   let entry = renderMsgCache.get(message)
   if (!entry) {
     entry = {}
     renderMsgCache.set(message, entry)
+  }
+  if (hideReplyPreview && message.replyTo) {
+    if (grouped) {
+      if (!entry.groupedTrueNoReply) entry.groupedTrueNoReply = { ...message, grouped: true, replyTo: undefined }
+      return entry.groupedTrueNoReply
+    }
+    if (!entry.groupedFalseNoReply) entry.groupedFalseNoReply = { ...message, grouped: false, replyTo: undefined }
+    return entry.groupedFalseNoReply
   }
   if (grouped) {
     if (!entry.groupedTrue) entry.groupedTrue = { ...message, grouped: true }
@@ -39,6 +61,7 @@ export type FlatItem = {
   kind: "message"
   m: RenderMsg
   key: string
+  chainRole?: MessageChainRole
   paddingTop?: number
   paddingBottom?: number
 } | {
@@ -80,6 +103,18 @@ export type FlatItem = {
   memberIds: readonly string[]
   hiddenMessageIds: readonly string[]
   dateRangeLabel?: string
+  paddingTop?: number
+  paddingBottom?: number
+} | {
+  kind: "message_chain_fold"
+  key: string
+  groupId: string
+  count: number
+  expanded: boolean
+  memberIds: readonly string[]
+  hiddenMessageIds: readonly string[]
+  participants: readonly MessageChainParticipant[]
+  replyTo?: MessageChainReplyTarget
   paddingTop?: number
   paddingBottom?: number
 }
@@ -259,6 +294,7 @@ export function flattenMessageItems(
   expandedBotErrorGroups?: ReadonlySet<string>,
   unfoldableMessageIds?: ReadonlySet<string>,
   disablePrivateEventFolding = false,
+  messageChainFold?: MessageChainFoldOptions,
 ): FlatItem[] {
   const scopedEvents = selectWindowPrivateEvents(messages, privateEvents, hasMoreOlder, hasMoreNewer)
   const items: FlatItem[] = []
@@ -639,7 +675,12 @@ export function flattenMessageItems(
   if ((messages.length > 0 || scopedEvents.length > 0) && showNewerLoading) {
     items.push({ kind: "trailing", key: "rail:trailing" })
   }
-  return items
+  return foldMergeableMessageChains(messages, items, messageChainFold, unfoldableMessageIds, newDividerBefore, {
+    groupWindowMs: MESSAGE_GROUP_WINDOW_MS,
+    rowVerticalPaddingPx: MESSAGE_ROW_VERTICAL_PADDING_PX,
+    groupedRowPaddingPx: MESSAGE_GROUPED_ROW_PADDING_PX,
+    toRenderMsg,
+  })
 }
 
 export function computeBelowCount(items: FlatItem[], lastVisibleIndex: number): number {
@@ -647,7 +688,7 @@ export function computeBelowCount(items: FlatItem[], lastVisibleIndex: number): 
   for (let i = Math.max(0, lastVisibleIndex + 1); i < items.length; i += 1) {
     const item = items[i]!
     if (item.kind === "message") count += 1
-    else if (item.kind === "bot_error_fold" && !item.expanded) count += item.count
+    else if ((item.kind === "bot_error_fold" || item.kind === "message_chain_fold") && !item.expanded) count += item.count
   }
   return count
 }

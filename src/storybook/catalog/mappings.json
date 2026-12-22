@@ -2838,6 +2838,24 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/message-chain-fold-row.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-message-chain-fold--desktop-light-comparison",
+        "region": "Collapsed and expanded message-chain fold pills with stacked participant avatars and single-spine root reply header in light mode"
+      },
+      {
+        "story": "web-business-message-chain-fold--desktop-dark-with-preference",
+        "region": "Dark mode message-chain fold pills paired with the Appearance Hide intermediate bot messages switch"
+      },
+      {
+        "story": "web-business-message-chain-fold--mobile-light-channel",
+        "region": "Mobile 390px message-chain fold row with 44px touch target"
+      }
+    ],
+    "reason": "The authored story directly mounts MessageChainFoldRow inside real MessageList channel surfaces across desktop light/dark and mobile viewports."
+  },
   "src/web/src/components/community/messages/message-context-sheet-lazy.tsx": {
     "kind": "composition",
     "examples": [

@@ -3,6 +3,7 @@ import { DateDivider, NewDivider } from "../../dividers"
 import { EntityIcon } from "../../entity-icon"
 import { tid } from "@/lib/community/testids"
 import { BotErrorFoldRow } from "../bot-error-card"
+import { MessageChainFoldRow } from "../message-chain-fold-row"
 import { MessageRow } from "../message-row"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "../muted-system-event"
 import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
@@ -90,6 +91,26 @@ export function renderMessageListRow(
       </div>
     )
   }
+  if (item.kind === "message_chain_fold") {
+    return (
+      <div
+        className="flow-root"
+        style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+        data-message-row-key={item.key}
+      >
+        <MessageChainFoldRow
+          count={item.count}
+          expanded={item.expanded}
+          participants={item.participants}
+          replyTo={item.replyTo}
+          groupId={item.groupId}
+          memberIds={item.memberIds}
+          onToggleGroup={controller.toggleMessageChainGroup}
+          onJumpTo={controller.jumpTo}
+        />
+      </div>
+    )
+  }
   if (item.kind === "private_event_fold") {
     return (
       <div
@@ -119,8 +140,24 @@ export function renderMessageListRow(
     )
   }
   return (
-    <div className="flow-root" style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }} data-message-row-key={item.key}>
-        <div className="flow-root" data-msg-id={item.m.id} data-testid={tid.message(item.m.id)}>
+    <div
+      className="relative flow-root"
+      style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+      data-message-row-key={item.key}
+      data-chain-role={item.chainRole}
+    >
+      {item.chainRole ? (
+        <span
+          aria-hidden="true"
+          data-slot="message-chain-rail"
+          className={
+            item.chainRole === "step-first"
+              ? "pointer-events-none absolute top-12 bottom-0 left-4.75 w-0.5 bg-chain-rail"
+              : "pointer-events-none absolute inset-y-0 left-4.75 w-0.5 bg-chain-rail"
+          }
+        />
+      ) : null}
+      <div className="relative z-1 flow-root" data-msg-id={item.m.id} data-testid={tid.message(item.m.id)}>
           <MessageRow
             m={item.m}
             bodyKey={item.key}

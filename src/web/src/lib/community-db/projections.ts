@@ -574,18 +574,18 @@ export function useChannelsByIds(channelIds: readonly string[], enabled = true):
 
 export function useCanonicalCategoriesById() { return useCollectionById("categories") }
 
-export function useFriendshipProjection(ids?: readonly string[]) {
+export function useFriendshipProjection(ids?: readonly string[], enabled = true) {
   const stableIds = useStableIds(ids)
   return useCollectionQuery(
     "friendships",
     ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.id, [...stableIds]),
-    true,
+    enabled,
     ["by-ids", stableIds === undefined ? "__all__" : stableIds.join("\0")],
   )
 }
 
-export function useFriendshipRows(ids?: readonly string[]) {
-  return useFriendshipProjection(ids).data ?? []
+export function useFriendshipRows(ids?: readonly string[], enabled = true) {
+  return useFriendshipProjection(ids, enabled).data ?? []
 }
 
 export function useCanonicalServersById(): ReadonlyMap<string, ServerRow> { return useCollectionById("servers") }

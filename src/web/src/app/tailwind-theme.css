@@ -37,6 +37,7 @@
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
+  --color-chain-rail: var(--chain-rail);
   --color-control-outline: var(--control-outline-bg);
   --color-control-outline-hover: var(--control-outline-hover);
   --color-control-outline-border: var(--control-outline-border);

@@ -2106,4 +2106,80 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
     }
   })
+
+  it("skips remeasure on equivalent message_chain_fold clone, invalidates only the toggled fold cache entry on expand, and preserves DOM identity", () => {
+    const scopeKey = "chain-fold-virt-scope"
+    scrollerSize = { width: 640, height: 700 }
+    const foldCollapsed: FlatItem = {
+      kind: "message_chain_fold",
+      key: "message-chain-fold:a2",
+      groupId: "a2",
+      count: 3,
+      expanded: false,
+      memberIds: ["a2", "a3", "a4"],
+      hiddenMessageIds: ["a2", "a3", "a4"],
+      participants: [{ id: "bot-alli", name: "Alli" }],
+      replyTo: { id: "a1", authorId: "human-gus", authorName: "Gus", text: "Fix export overflow" },
+    }
+    const foldExpanded: FlatItem = { ...foldCollapsed, expanded: true }
+    const baseItems: FlatItem[] = [makeMessageItem("m1", 1), foldCollapsed, makeMessageItem("m5", 5)]
+    const clonedEquivalent: FlatItem[] = [baseItems[0]!, { ...foldCollapsed }, baseItems[2]!]
+    const expandedItems: FlatItem[] = [baseItems[0]!, foldExpanded, baseItems[2]!]
+
+    let foldRowHeight = 54
+    const readsByIndex = new Map<number, number>()
+    const onRowRef = makePerIndexOffsetHeightRef(readsByIndex, (idx) => (idx === 1 ? foldRowHeight : 88))
+    let virtInstance: VirtualizerInstance | null = null
+    const bridgeProxy = createVirtualizerBridgeProxy()
+    const scrollBridgeControl = createMockScrollBridgeControl()
+    const renderList = (items: FlatItem[]) => (
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={scrollBridgeControl}
+        bridgeProxy={bridgeProxy}
+        setupScroller={installScrollerMetrics}
+        onRowRef={onRowRef}
+        onVirtualizer={(instance) => { virtInstance = instance }}
+      />
+    )
+    const view = render(renderList(baseItems))
+    const row0Before = view.container.querySelector('[data-index="0"]')
+    const row1Before = view.container.querySelector('[data-index="1"]')
+    expect(row0Before).not.toBeNull()
+    expect(row1Before).not.toBeNull()
+    expect(virtInstance!.itemSizeCache.get(foldCollapsed.key)).toBe(54)
+    expect(virtInstance!.itemSizeCache.get(baseItems[0]!.key)).toBe(88)
+    expect(getCachedItemSize(scopeKey, resolveItemCacheKey(foldCollapsed)!, 640)).toBe(54)
+
+    const measureElementSpy = vi.spyOn(virtInstance!, "measureElement")
+    const readsBeforeClone = new Map(readsByIndex)
+
+    // Equivalent clone must skip DOM offsetHeight reads and measureElement completely while preserving DOM identity.
+    view.rerender(renderList(clonedEquivalent))
+    expect(measureElementSpy).not.toHaveBeenCalled()
+    expect(readsByIndex.get(0)).toBe(readsBeforeClone.get(0))
+    expect(readsByIndex.get(1)).toBe(readsBeforeClone.get(1))
+    expect(readsByIndex.get(2)).toBe(readsBeforeClone.get(2))
+    expect(view.container.querySelector('[data-index="1"]')).toBe(row1Before)
+    expect(virtInstance!.itemSizeCache.get(foldCollapsed.key)).toBe(54)
+
+    // Toggling expanded invalidates & remeasures ONLY the fold row (index 1), not unchanged sibling rows (index 0 / 2),
+    // updates itemSizeCache + HEIGHT_CACHE under the expanded fingerprint, and never unmounts/remounts the row wrapper.
+    foldRowHeight = 72
+    view.rerender(renderList(expandedItems))
+    expect(measureElementSpy).toHaveBeenCalledTimes(1)
+    expect(measureElementSpy).toHaveBeenCalledWith(row1Before)
+    expect(readsByIndex.get(1)).toBe((readsBeforeClone.get(1) ?? 0) + 1)
+    expect(readsByIndex.get(0)).toBe(readsBeforeClone.get(0))
+    expect(readsByIndex.get(2)).toBe(readsBeforeClone.get(2))
+    expect(virtInstance!.itemSizeCache.get(foldExpanded.key)).toBe(72)
+    expect(virtInstance!.itemSizeCache.get(baseItems[0]!.key)).toBe(88)
+    expect(getCachedItemSize(scopeKey, resolveItemCacheKey(foldExpanded)!, 640)).toBe(72)
+    expect(view.container.querySelector('[data-index="0"]')).toBe(row0Before)
+    expect(view.container.querySelector('[data-index="1"]')).toBe(row1Before)
+
+    measureElementSpy.mockRestore()
+    view.unmount()
+  })
 })

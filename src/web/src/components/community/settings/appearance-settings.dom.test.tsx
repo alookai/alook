@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
+import {
+  getMessageChainFoldEnabled,
+  messageChainFoldStorageKey,
+  syncMessageChainFoldFromStorage,
+} from "@/lib/community/messages/message-chain-fold-preference"
+import { tid } from "@/lib/community/testids"
 import { TEXT_SCALE_ATTR, TEXT_SCALE_STORAGE_KEY } from "@/lib/theme/text-scale"
 import { AppearanceSettings } from "./appearance-settings"
 
@@ -15,11 +21,15 @@ beforeEach(() => {
   state.setTheme.mockReset()
   document.documentElement.removeAttribute(TEXT_SCALE_ATTR)
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
+  window.localStorage.removeItem(messageChainFoldStorageKey())
+  syncMessageChainFoldFromStorage(null, null)
 })
 
 afterEach(() => {
   document.documentElement.removeAttribute(TEXT_SCALE_ATTR)
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
+  window.localStorage.removeItem(messageChainFoldStorageKey())
+  syncMessageChainFoldFromStorage(null, null)
 })
 
 it("exposes only default Light, Dark, and System theme choices without server theme styles", () => {
@@ -52,4 +62,22 @@ it("updates root text scale preference from the Text size group", () => {
   fireEvent.click(within(textSizeGroup).getByRole("button", { name: "Large" }))
   expect(document.documentElement.getAttribute(TEXT_SCALE_ATTR)).toBe("large")
   expect(within(textSizeGroup).getByRole("button", { name: "Large" })).toHaveAttribute("aria-pressed", "true")
+})
+
+it("toggles local Hide intermediate bot messages preference with a single switch", () => {
+  render(<AppearanceSettings />)
+  const toggle = screen.getByRole("switch", { name: "Hide intermediate bot messages" })
+  expect(toggle).toBe(screen.getByTestId(tid.appearanceMessageChainFold))
+  expect(toggle).toHaveAttribute("aria-checked", "true")
+  expect(getMessageChainFoldEnabled()).toBe(true)
+
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute("aria-checked", "false")
+  expect(getMessageChainFoldEnabled()).toBe(false)
+  expect(window.localStorage.getItem(messageChainFoldStorageKey())).toBe("0")
+
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute("aria-checked", "true")
+  expect(getMessageChainFoldEnabled()).toBe(true)
+  expect(window.localStorage.getItem(messageChainFoldStorageKey())).toBeNull()
 })

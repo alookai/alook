@@ -76,7 +76,7 @@ function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): boolean {
   if (prev.kind !== next.kind || prev.key !== next.key) return false
   switch (prev.kind) {
     case "message":
-      return next.kind === "message" && prev.m === next.m && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
+      return next.kind === "message" && prev.m === next.m && prev.chainRole === next.chainRole && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
     case "leading":
       return next.kind === "leading"
         && Boolean(prev.hidden) === Boolean(next.hidden)
@@ -93,6 +93,11 @@ function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): boolean {
     case "bot_error_fold":
       return next.kind === "bot_error_fold" && prev.count === next.count && prev.expanded === next.expanded
         && prev.collapseAll === next.collapseAll && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
+    case "message_chain_fold":
+      return next.kind === "message_chain_fold" && prev.count === next.count && prev.expanded === next.expanded
+        && prev.participants.length === next.participants.length
+        && prev.replyTo?.id === next.replyTo?.id && prev.replyTo?.text === next.replyTo?.text
+        && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
   }
 }
 

@@ -41,6 +41,10 @@ export function CurrentUserProvider({ initialUser, children }: { initialUser: Cu
 }
 
 
+export function useOptionalCurrentUserId(): string | null {
+  return useContext(CurrentUserContext)?.id ?? null
+}
+
 export function useCurrentUser(): CurrentUser {
   const ctx = useContext(CurrentUserContext)
   const profile = useCanonicalCommunityProfile(ctx?.id)

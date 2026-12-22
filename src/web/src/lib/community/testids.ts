@@ -35,6 +35,8 @@ export const tid = {
   botErrorCardOpen: "community-bot-error-card-open",
   botErrorCardCopy: "community-bot-error-card-copy",
   botErrorFold: "community-bot-error-fold",
+  messageChainFold: "community-message-chain-fold",
+  appearanceMessageChainFold: "community-appearance-message-chain-fold",
   decisionCard: "community-decision-card",
   decisionCardTab: (questionId: string) => `community-decision-card-tab-${questionId}`,
   decisionCardNext: "community-decision-card-next",

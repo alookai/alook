@@ -4,8 +4,12 @@ import { Sun, Moon, Monitor } from "@/components/icons/lucide"
 import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
 import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field"
+import { Switch } from "@/components/ui/switch"
+import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
+import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useTextScale } from "@/hooks/use-text-scale"
+import { tid } from "@/lib/community/testids"
 import styles from "./appearance-settings.module.css"
 
 const THEME_OPTIONS = [
@@ -16,7 +20,9 @@ const THEME_OPTIONS = [
 
 export function AppearanceSettings() {
   const { theme, setTheme } = useTheme()
+  const currentUserId = useOptionalCurrentUserId()
   const { scaleId, setScaleId, options: textScaleOptions } = useTextScale()
+  const { enabled: collapseBotUpdates, setEnabled: setCollapseBotUpdates } = useMessageChainFoldPreference(currentUserId)
   const mounted = useHydratedClient()
   const active = mounted ? (theme ?? "system") : undefined
 
@@ -59,6 +65,24 @@ export function AppearanceSettings() {
           Scales interface and message typography while respecting browser zoom.
         </FieldDescription>
       </FieldSet>
+      <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-5">
+        <div className="min-w-0 space-y-1">
+          <label htmlFor="appearance-hide-intermediate-bots" className="text-sm font-medium text-foreground">
+            Hide intermediate bot messages
+          </label>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Fold back-and-forth messages between bots into one row above the latest reply.
+          </p>
+        </div>
+        <Switch
+          id="appearance-hide-intermediate-bots"
+          data-testid={tid.appearanceMessageChainFold}
+          aria-label="Hide intermediate bot messages"
+          checked={mounted ? collapseBotUpdates : true}
+          onCheckedChange={setCollapseBotUpdates}
+          className="mt-0.5"
+        />
+      </div>
     </div>
   )
 }

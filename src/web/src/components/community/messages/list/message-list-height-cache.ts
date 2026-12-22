@@ -293,6 +293,12 @@ export function estimateFlatItemSize(
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     return Math.round(24 * scale) + padTop + padBottom
   }
+  if (item.kind === "message_chain_fold") {
+    const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+    const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+    const baseHeight = item.replyTo ? 54 : 28
+    return Math.round(baseHeight * scale) + padTop + padBottom
+  }
 
   const { m } = item
   const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
