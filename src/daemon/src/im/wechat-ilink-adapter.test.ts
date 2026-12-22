@@ -495,4 +495,60 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     );
     expect(mediaInits[0]?.redirect).toBe("manual");
   });
+
+  it("handles QR start errors, redirected scan hosts, and expired status cleanly", async () => {
+    const statuses: string[] = [];
+    const errFinished = vi.fn();
+    await runWeChatQrLogin(
+      {
+        getConfig: () => makeTrigger(),
+        state: { version: 1, baseUrl: DEFAULT_ILINK_BASE_URL, token: null, accountId: null, ownerUserId: null, cursor: "", replyRefs: {} },
+        isStopped: () => false,
+        fetchImpl: vi.fn(async () => ({ ok: false, status: 502, json: async () => ({ errmsg: "gateway err" }) })) as unknown as typeof fetch,
+        qrPollIntervalMs: 5,
+        logger: null,
+        onStatus: (frame) => statuses.push(frame.status),
+        saveState: vi.fn(),
+        onConfirmed: vi.fn(),
+        onFinished: errFinished,
+      },
+      "req_err",
+      new AbortController().signal,
+    );
+    expect(statuses).toEqual(["error"]);
+    expect(errFinished).toHaveBeenCalledTimes(1);
+
+    statuses.length = 0;
+    const done = deferred<void>();
+    const requestedUrls: string[] = [];
+    let pollStep = 0;
+    await runWeChatQrLogin(
+      {
+        getConfig: () => makeTrigger(),
+        state: { version: 1, baseUrl: DEFAULT_ILINK_BASE_URL, token: null, accountId: null, ownerUserId: null, cursor: "", replyRefs: {} },
+        isStopped: () => false,
+        fetchImpl: vi.fn(async (url: string | URL | Request) => {
+          const s = String(url);
+          requestedUrls.push(s);
+          if (s.includes("get_bot_qrcode")) {
+            return { ok: true, status: 200, json: async () => ({ qrcode: "qr_2", qrcode_img_content: "https://wx.test/qr2" }) };
+          }
+          pollStep += 1;
+          if (pollStep === 1) return { ok: true, status: 200, json: async () => ({ status: "scaned_but_redirect", redirect_host: "sh.ilinkai.weixin.qq.com" }) };
+          return { ok: true, status: 200, json: async () => ({ status: "expired" }) };
+        }) as unknown as typeof fetch,
+        qrPollIntervalMs: 5,
+        logger: null,
+        onStatus: (frame) => statuses.push(frame.status),
+        saveState: vi.fn(),
+        onConfirmed: vi.fn(),
+        onFinished: () => done.resolve(),
+      },
+      "req_redir",
+      new AbortController().signal,
+    );
+    await done.promise;
+    expect(statuses).toEqual(["pending", "scanned", "expired"]);
+    expect(requestedUrls.some((u) => u.startsWith("https://sh.ilinkai.weixin.qq.com/"))).toBe(true);
+  });
 });

@@ -1,9 +1,4 @@
-import { createHmac } from 'node:crypto'
-import { assertAllowedLoadtestTarget } from '../loadtest/auth.mjs'
-import {
-  STATIC_SESSION_EXPIRES_AT,
-  signBetterAuthSessionCookie,
-} from '../loadtest/static-session.mjs'
+import { createBenchAccountHelpers } from '../route-bench/auth.mjs'
 
 export const SCROLL_PREFIX = 'lt_scroll_'
 export const SCROLL_GLOB_PATTERN = 'lt_scroll_*'
@@ -76,79 +71,22 @@ export function assertScrollPrefixId(value, label = 'id') {
   return value
 }
 
-export function scrollBenchUserId(index) {
-  if (!Number.isInteger(index) || index < 0) {
-    throw new Error('Scroll-bench account index must be a non-negative integer')
-  }
-  return `${SCROLL_PREFIX}u_${String(index + 1).padStart(4, '0')}`
-}
+const scrollBenchAccounts = createBenchAccountHelpers({
+  label: 'Scroll-bench',
+  prefix: SCROLL_PREFIX,
+  emailPrefix: SCROLL_BENCH_EMAIL_PREFIX,
+  emailDomain: SCROLL_BENCH_EMAIL_DOMAIN,
+  hmacDomain: SCROLL_BENCH_HMAC_DOMAIN,
+  discriminatorBase: SCROLL_BENCH_DISCRIMINATOR_BASE,
+  maxCount: 20,
+  defaultCount: SCROLL_BENCH_ACCOUNT_COUNT,
+  validateId: assertScrollPrefixId,
+})
 
-export function scrollBenchSessionId(index) {
-  if (!Number.isInteger(index) || index < 0) {
-    throw new Error('Scroll-bench session index must be a non-negative integer')
-  }
-  return `${SCROLL_PREFIX}s_${String(index + 1).padStart(4, '0')}`
-}
-
-export function scrollBenchAccountName(index) {
-  return `${SCROLL_BENCH_EMAIL_PREFIX}-${String(index + 1).padStart(4, '0')}`
-}
-
-export function scrollBenchAccountEmail(index) {
-  return `${SCROLL_BENCH_EMAIL_PREFIX}-${String(index + 1).padStart(4, '0')}@${SCROLL_BENCH_EMAIL_DOMAIN}`
-}
-
-export function scrollBenchDiscriminator(index) {
-  return String(SCROLL_BENCH_DISCRIMINATOR_BASE + index).padStart(4, '0')
-}
-
-export function deriveScrollBenchSessionToken(seed, index) {
-  if (typeof seed !== 'string' || !seed.trim()) {
-    throw new Error('LOADTEST_SESSION_SEED (or --session-seed) is required')
-  }
-  if (!Number.isInteger(index) || index < 0) {
-    throw new Error('Account index must be a non-negative integer')
-  }
-  return createHmac('sha256', seed)
-    .update(`${SCROLL_BENCH_HMAC_DOMAIN}:${index}`)
-    .digest('hex')
-}
-
-export function buildScrollBenchAccounts({
-  baseUrl: baseUrlInput,
-  count = SCROLL_BENCH_ACCOUNT_COUNT,
-  sessionSeed,
-  betterAuthSecret,
-}) {
-  const { baseUrl } = assertAllowedLoadtestTarget(baseUrlInput)
-  if (!Number.isInteger(count) || count < 2 || count > 20) {
-    throw new Error('Scroll-bench account count must be an integer between 2 and 20')
-  }
-  if (typeof sessionSeed !== 'string' || !sessionSeed.trim()) {
-    throw new Error('LOADTEST_SESSION_SEED is required')
-  }
-  if (typeof betterAuthSecret !== 'string' || !betterAuthSecret.trim()) {
-    throw new Error('Auth secret is required')
-  }
-
-  return Array.from({ length: count }, (_, index) => {
-    const userId = assertScrollPrefixId(scrollBenchUserId(index), 'userId')
-    const sessionId = assertScrollPrefixId(scrollBenchSessionId(index), 'sessionId')
-    const name = scrollBenchAccountName(index)
-    const email = scrollBenchAccountEmail(index)
-    const discriminator = scrollBenchDiscriminator(index)
-    const token = deriveScrollBenchSessionToken(sessionSeed, index)
-    const cookie = signBetterAuthSessionCookie(token, betterAuthSecret, baseUrl)
-    return {
-      index,
-      userId,
-      sessionId,
-      name,
-      email,
-      discriminator,
-      token,
-      cookie,
-      expiresAt: STATIC_SESSION_EXPIRES_AT,
-    }
-  })
-}
+export const scrollBenchUserId = scrollBenchAccounts.userId
+export const scrollBenchSessionId = scrollBenchAccounts.sessionId
+export const scrollBenchAccountName = scrollBenchAccounts.accountName
+export const scrollBenchAccountEmail = scrollBenchAccounts.accountEmail
+export const scrollBenchDiscriminator = scrollBenchAccounts.discriminator
+export const deriveScrollBenchSessionToken = scrollBenchAccounts.deriveSessionToken
+export const buildScrollBenchAccounts = scrollBenchAccounts.buildAccounts

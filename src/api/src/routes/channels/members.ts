@@ -40,6 +40,25 @@ async function hydrateBotMembers(
   return projectServerCliMembers(rows, onlineSet)
 }
 
+const DM_REF_UNSUPPORTED_ERROR = "channel member is channel-scoped — DM refs are not supported"
+
+function membershipChangeEvent(
+  relation: "access" | "notify",
+  present: boolean,
+  serverId: string | null,
+  channelId: string,
+  userId: string,
+) {
+  return {
+    type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+    relation,
+    present,
+    serverId,
+    channelId,
+    userId,
+  } as const
+}
+
 async function handleBotChannelMember(
   db: Database,
   env: ApiWsDoEnv,
@@ -48,12 +67,7 @@ async function handleBotChannelMember(
 ): Promise<Response> {
   const ref = url.searchParams.get("ref")
   if (!ref) return Response.json({ error: "channel ref required" }, { status: 400 })
-  if (isDmRef(ref)) {
-    return Response.json(
-      { error: "channel member is channel-scoped — DM refs are not supported" },
-      { status: 400 },
-    )
-  }
+  if (isDmRef(ref)) return Response.json({ error: DM_REF_UNSUPPORTED_ERROR }, { status: 400 })
 
   const resolved = await resolveTargetForMember(db, botUserId, ref, {
     createDmIfMissing: false,
@@ -64,10 +78,7 @@ async function handleBotChannelMember(
     return Response.json({ error: resolved.message }, { status: resolved.error })
   }
   if (resolved.kind === "dm") {
-    return Response.json(
-      { error: "channel member is channel-scoped — DM refs are not supported" },
-      { status: 400 },
-    )
+    return Response.json({ error: DM_REF_UNSUPPORTED_ERROR }, { status: 400 })
   }
 
   const channelId = resolved.channelId
@@ -233,14 +244,11 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         )
         const allRecipients = [...new Set([...recipients, ...addRes.addedUserIds])]
         for (const addedId of addRes.addedUserIds) {
-          void fanOutToUsers(fanoutDeps, allRecipients, {
-            type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-            relation: "access",
-            present: true,
-            serverId: null,
-            channelId,
-            userId: addedId,
-          })
+          void fanOutToUsers(
+            fanoutDeps,
+            allRecipients,
+            membershipChangeEvent("access", true, null, channelId, addedId),
+          )
         }
       }
 
@@ -308,19 +316,15 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       addedBy: userId,
     })
 
-    const event = {
-      type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-      relation: "access",
-      present: true,
-      serverId: channel.serverId,
-      channelId,
-      userId: targetUserId,
-    } as const
     const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(
       db,
       channelId,
     )
-    void fanOutToUsers(fanoutDeps, [...new Set([...recipients, targetUserId])], event)
+    void fanOutToUsers(
+      fanoutDeps,
+      [...new Set([...recipients, targetUserId])],
+      membershipChangeEvent("access", true, channel.serverId, channelId, targetUserId),
+    )
 
     return c.json({ ok: true }, 201)
   })
@@ -472,21 +476,14 @@ export const channelMembersRoutes = new Hono<AppEnv>()
 
     const allRemovedUserIds = [targetUserId, ...removedBotIds]
     const notifyUsers = [...new Set([...recipients, ...allRemovedUserIds])]
-    const membershipEvents = allRemovedUserIds.map(
-      (removedId) =>
-        ({
-          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-          relation: "access",
-          present: false,
-          serverId: channel.serverId,
-          channelId,
-          userId: removedId,
-        }) as const,
-    )
     const updatedAt = new Date().toISOString()
     const removedFollows = result.removedFollows ?? []
-    for (const event of membershipEvents) {
-      void fanOutToUsers(fanoutDeps, notifyUsers, event)
+    for (const removedId of allRemovedUserIds) {
+      void fanOutToUsers(
+        fanoutDeps,
+        notifyUsers,
+        membershipChangeEvent("access", false, channel.serverId, channelId, removedId),
+      )
     }
     if (removedFollows.length > 0) {
       void fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, updatedAt)
@@ -555,17 +552,13 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     })
 
     if (created) {
-      const event = {
-        type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-        relation: "notify",
-        present: true,
-        serverId: channel.serverId,
-        channelId,
-        userId: targetUserId,
-      } as const
       const recipients =
         await queries.communityMembersResolver.resolveChannelContentRecipientUserIds(db, channelId)
-      void fanOutToUsers(fanoutDeps, [...new Set(recipients)], event)
+      void fanOutToUsers(
+        fanoutDeps,
+        [...new Set(recipients)],
+        membershipChangeEvent("notify", true, channel.serverId, channelId, targetUserId),
+      )
     }
 
     return c.json({ ok: true }, 201)
@@ -601,18 +594,14 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       targetUserId,
     )
     if (!removed) return c.json({ error: "participant not found" }, 404)
-    const event = {
-      type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-      relation: "notify",
-      present: false,
-      serverId: access.value.channel.serverId,
-      channelId,
-      userId: targetUserId,
-    } as const
     const remaining = await queries.communityMembersResolver.resolveChannelContentRecipientUserIds(
       db,
       channelId,
     )
-    void fanOutToUsers(fanoutDeps, [...new Set([...remaining, targetUserId])], event)
+    void fanOutToUsers(
+      fanoutDeps,
+      [...new Set([...remaining, targetUserId])],
+      membershipChangeEvent("notify", false, access.value.channel.serverId, channelId, targetUserId),
+    )
     return new Response(null, { status: 204 })
   })

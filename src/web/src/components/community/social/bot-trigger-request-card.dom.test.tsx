@@ -81,6 +81,41 @@ function requestFixture(
   }
 }
 
+function approvedPayload(
+  req: BotTriggerRequestPayload,
+  triggerId: string,
+  extraResult: Record<string, unknown> = {},
+  resolvedAt = "2026-12-08T10:01:00.000Z",
+): BotTriggerRequestPayload {
+  return {
+    ...req,
+    status: "approved",
+    resolvedAt,
+    result: {
+      triggerId,
+      name: req.targetName ?? "",
+      provider: req.provider,
+      category: req.category,
+      transport: req.transport,
+      ...extraResult,
+    },
+  }
+}
+
+function gmailRequest(overrides: Partial<BotTriggerRequestPayload> = {}): BotTriggerRequestPayload {
+  return requestFixture({
+    provider: "gmail",
+    category: "email",
+    transport: "daemon_poll",
+    targetName: "Work Gmail",
+    ...overrides,
+  })
+}
+
+function renderCard(request: BotTriggerRequestPayload, messageId: string, viewerUserId = "owner-1") {
+  return render(<BotTriggerRequestCard request={request} messageId={messageId} viewerUserId={viewerUserId} />)
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
 })
@@ -88,19 +123,7 @@ beforeEach(() => {
 describe("BotTriggerRequestCard", () => {
   it("approves a GitHub webhook create request and reveals one-time credentials locally", async () => {
     const req = requestFixture()
-    const approved: BotTriggerRequestPayload = {
-      ...req,
-      status: "approved",
-      resolvedAt: "2026-12-08T10:01:00.000Z",
-      result: {
-        triggerId: "wh-gh-1",
-        name: "alook CI",
-        provider: "github",
-        category: "webhook",
-        transport: "cloud_webhook",
-        connectionStatus: "connected",
-      },
-    }
+    const approved = approvedPayload(req, "wh-gh-1", { connectionStatus: "connected" })
     mocks.request.mockResolvedValueOnce({
       botTrigger: approved,
       webhook: webhookFixture({ id: "wh-gh-1" }),
@@ -108,7 +131,7 @@ describe("BotTriggerRequestCard", () => {
       signingSecret: "whsec_github_12345678",
     })
 
-    render(<BotTriggerRequestCard request={req} messageId="msg-1" viewerUserId="owner-1" />)
+    renderCard(req, "msg-1")
 
     expect(screen.getByTestId(tid.botTriggerRequestCard)).toHaveAttribute(
       "data-request-status",
@@ -181,20 +204,10 @@ describe("BotTriggerRequestCard", () => {
       target: { value: "123456:AAValidToken" },
     })
     mocks.request.mockResolvedValueOnce({
-      botTrigger: {
-        ...req,
-        status: "approved",
-        resolvedAt: "2026-12-08T10:02:00.000Z",
-        result: {
-          triggerId: "wh-tg-1",
-          name: "Telegram",
-          provider: "telegram",
-          category: "im",
-          transport: "cloud_webhook",
-          connectionStatus: "pairing_required",
-          botUsername: "alook_test_bot",
-        },
-      },
+      botTrigger: approvedPayload(req, "wh-tg-1", {
+        connectionStatus: "pairing_required",
+        botUsername: "alook_test_bot",
+      }, "2026-12-08T10:02:00.000Z"),
       webhook: webhookFixture({
         id: "wh-tg-1",
         provider: "telegram",
@@ -268,19 +281,7 @@ describe("BotTriggerRequestCard", () => {
     })
 
     mocks.request.mockResolvedValueOnce({
-      botTrigger: {
-        ...req,
-        status: "approved",
-        resolvedAt: "2026-12-08T10:03:00.000Z",
-        result: {
-          triggerId: "wh-fs-1",
-          name: "Feishu Ops",
-          provider: "feishu",
-          category: "im",
-          transport: "cloud_webhook",
-          connectionStatus: "pairing_required",
-        },
-      },
+      botTrigger: approvedPayload(req, "wh-fs-1", { connectionStatus: "pairing_required" }, "2026-12-08T10:03:00.000Z"),
       webhook: webhookFixture({
         id: "wh-fs-1",
         provider: "feishu",
@@ -340,19 +341,7 @@ describe("BotTriggerRequestCard", () => {
     })
 
     mocks.request.mockResolvedValueOnce({
-      botTrigger: {
-        ...req,
-        status: "approved",
-        resolvedAt: "2026-12-08T10:03:00.000Z",
-        result: {
-          triggerId: "wh-lk-1",
-          name: "Lark Ops",
-          provider: "lark",
-          category: "im",
-          transport: "cloud_webhook",
-          connectionStatus: "setup_required",
-        },
-      },
+      botTrigger: approvedPayload(req, "wh-lk-1", { connectionStatus: "setup_required" }, "2026-12-08T10:03:00.000Z"),
       webhook: webhookFixture({
         id: "wh-lk-1",
         provider: "lark",
@@ -387,19 +376,7 @@ describe("BotTriggerRequestCard", () => {
     })
 
     mocks.request.mockResolvedValueOnce({
-      botTrigger: {
-        ...req,
-        status: "approved",
-        resolvedAt: "2026-12-08T10:04:00.000Z",
-        result: {
-          triggerId: "wh-stripe-1",
-          name: "Billing alerts",
-          provider: "stripe",
-          category: "webhook",
-          transport: "cloud_webhook",
-          connectionStatus: "setup_required",
-        },
-      },
+      botTrigger: approvedPayload(req, "wh-stripe-1", { connectionStatus: "setup_required" }, "2026-12-08T10:04:00.000Z"),
       webhook: webhookFixture({
         id: "wh-stripe-1",
         provider: "stripe",
@@ -411,7 +388,7 @@ describe("BotTriggerRequestCard", () => {
       signingSecret: null,
     })
 
-    render(<BotTriggerRequestCard request={req} messageId="msg-stripe" viewerUserId="owner-1" />)
+    renderCard(req, "msg-stripe")
 
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
 
@@ -469,19 +446,7 @@ describe("BotTriggerRequestCard", () => {
     mocks.request.mockImplementation((url: string, init?: { method?: string }) => {
       if (url === "/api/community/bots/trigger-requests/req-wx" && init?.method === "PATCH") {
         return Promise.resolve({
-          botTrigger: {
-            ...req,
-            status: "approved",
-            resolvedAt: "2026-12-08T10:05:00.000Z",
-            result: {
-              triggerId: "wh-wx-1",
-              name: "WeChat Personal",
-              provider: "wechat",
-              category: "im",
-              transport: "daemon_poll",
-              connectionStatus: "scan_required",
-            },
-          },
+          botTrigger: approvedPayload(req, "wh-wx-1", { connectionStatus: "scan_required" }, "2026-12-08T10:05:00.000Z"),
           webhook: webhookFixture({
             id: "wh-wx-1",
             provider: "wechat",
@@ -553,19 +518,7 @@ describe("BotTriggerRequestCard", () => {
       target: { value: "xoxb-rotated-token-999" },
     })
     mocks.request.mockResolvedValueOnce({
-      botTrigger: {
-        ...req,
-        status: "approved",
-        resolvedAt: "2026-12-08T10:06:00.000Z",
-        result: {
-          triggerId: "wh-sl-1",
-          name: "Slack Ops",
-          provider: "slack",
-          category: "im",
-          transport: "cloud_webhook",
-          connectionStatus: "connected",
-        },
-      },
+      botTrigger: approvedPayload(req, "wh-sl-1", { connectionStatus: "connected" }, "2026-12-08T10:06:00.000Z"),
     })
 
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
@@ -618,19 +571,7 @@ describe("BotTriggerRequestCard", () => {
       target: { value: "xoxb-123-456-abc" },
     })
     mocks.request.mockResolvedValueOnce({
-      botTrigger: {
-        ...req,
-        status: "approved",
-        resolvedAt: "2026-12-08T10:06:30.000Z",
-        result: {
-          triggerId: "wh-sl-2",
-          name: "Slack Support",
-          provider: "slack",
-          category: "im",
-          transport: "cloud_webhook",
-          connectionStatus: "pairing_required",
-        },
-      },
+      botTrigger: approvedPayload(req, "wh-sl-2", { connectionStatus: "pairing_required" }, "2026-12-08T10:06:30.000Z"),
       webhook: webhookFixture({
         id: "wh-sl-2",
         provider: "slack",
@@ -655,28 +596,15 @@ describe("BotTriggerRequestCard", () => {
   })
 
   it("allows opening WeChat QR on an already-approved card and shows confirmed state", async () => {
-    const approvedWeChat = requestFixture({
+    const approvedWeChat = approvedPayload(requestFixture({
       requestId: "req-wx-done",
-      status: "approved",
-      resolvedAt: "2026-12-08T10:06:45.000Z",
       provider: "wechat",
       category: "im",
       transport: "daemon_poll",
       targetName: "WeChat Personal",
       reason: "1:1 personal WeChat messages.",
-      create: {
-        name: "WeChat Personal",
-        instruction: "",
-      },
-      result: {
-        triggerId: "wh-wx-done",
-        name: "WeChat Personal",
-        provider: "wechat",
-        category: "im",
-        transport: "daemon_poll",
-        connectionStatus: "scan_required",
-      },
-    })
+      create: { name: "WeChat Personal", instruction: "" },
+    }), "wh-wx-done", { connectionStatus: "scan_required" }, "2026-12-08T10:06:45.000Z")
 
     mocks.request.mockResolvedValueOnce({
       triggerId: "wh-wx-done",
@@ -722,20 +650,7 @@ describe("BotTriggerRequestCard", () => {
       },
     })
     mocks.request.mockResolvedValueOnce({
-      botTrigger: {
-        ...allowReq,
-        status: "approved",
-        resolvedAt: "2026-12-08T10:07:00.000Z",
-        result: {
-          triggerId: "wh-tg-1",
-          name: "Telegram",
-          provider: "telegram",
-          category: "im",
-          transport: "cloud_webhook",
-          added: true,
-          senderId: "tg_user_42",
-        },
-      },
+      botTrigger: approvedPayload(allowReq, "wh-tg-1", { added: true, senderId: "tg_user_42" }, "2026-12-08T10:07:00.000Z"),
       added: true,
     })
 
@@ -866,33 +781,22 @@ describe("BotTriggerRequestCard", () => {
   })
 
   it("approves Gmail updateCredentials-only requests (P0-1), narrows post-approval states (P1-3), and shows accountEmail on non-owner/declined create (P2)", async () => {
-    const emailUpdateCredsReq = requestFixture({
+    const emailUpdateCredsReq = gmailRequest({
       requestId: "req-gm-reauth",
       action: "update",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       targetTriggerId: "wh-gm-1",
-      targetName: "Work Gmail",
       create: undefined,
       update: { updateCredentials: true },
     })
 
     mocks.request
       .mockResolvedValueOnce({
-        botTrigger: {
-          ...emailUpdateCredsReq,
-          status: "approved",
-          resolvedAt: "2026-12-22T10:00:00.000Z",
-          result: { triggerId: "wh-gm-1", name: "Work Gmail", provider: "gmail", category: "email", transport: "daemon_poll" },
-        },
+        botTrigger: approvedPayload(emailUpdateCredsReq, "wh-gm-1", {}, "2026-12-22T10:00:00.000Z"),
         webhook: webhookFixture({ id: "wh-gm-1", provider: "gmail", category: "email", transport: "daemon_poll", name: "Work Gmail" }),
       })
       .mockResolvedValueOnce({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
 
-    const { rerender } = render(
-      <BotTriggerRequestCard request={emailUpdateCredsReq} messageId="msg-gm-reauth" viewerUserId="owner-1" />,
-    )
+    const { rerender } = renderCard(emailUpdateCredsReq, "msg-gm-reauth")
     fireEvent.change(screen.getByTestId(tid.botTriggerEmailAddressInput), { target: { value: "owner@gmail.com" } })
     fireEvent.change(screen.getByTestId(tid.botTriggerEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
@@ -911,51 +815,35 @@ describe("BotTriggerRequestCard", () => {
     await waitFor(() => expect(screen.getByText("Gmail connected")).toBeInTheDocument())
 
     // P1-3: Approved Gmail allow_sender & non-credential update NEVER show "Gmail connected" or App Password inputs
-    const emailAllowApproved = requestFixture({
+    const emailAllowApproved = approvedPayload(gmailRequest({
       requestId: "req-gm-allow",
-      status: "approved",
       action: "allow_sender",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       targetTriggerId: "wh-gm-1",
-      targetName: "Work Gmail",
       create: undefined,
       allowSender: { senderId: "alice@example.com" },
-      result: { triggerId: "wh-gm-1", name: "Work Gmail", provider: "gmail", category: "email", transport: "daemon_poll", added: true, senderId: "alice@example.com" },
-    })
+    }), "wh-gm-1", { added: true, senderId: "alice@example.com" })
     rerender(<BotTriggerRequestCard request={emailAllowApproved} messageId="msg-gm-allow" viewerUserId="owner-1" />)
     expect(screen.getByText("Sender added to allowlist.")).toBeInTheDocument()
     expect(screen.queryByText("Gmail connected")).toBeNull()
     expect(screen.queryByTestId(tid.botTriggerEmailAppPasswordInput)).toBeNull()
 
-    const emailPauseApproved = requestFixture({
+    const emailPauseApproved = approvedPayload(gmailRequest({
       requestId: "req-gm-pause",
-      status: "approved",
       action: "update",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       targetTriggerId: "wh-gm-1",
-      targetName: "Work Gmail",
       create: undefined,
       update: { enabled: false },
-      result: { triggerId: "wh-gm-1", name: "Work Gmail", provider: "gmail", category: "email", transport: "daemon_poll" },
-    })
+    }), "wh-gm-1")
     rerender(<BotTriggerRequestCard request={emailPauseApproved} messageId="msg-gm-pause" viewerUserId="owner-1" />)
     expect(screen.getByText("Changes applied.")).toBeInTheDocument()
     expect(screen.queryByText("Gmail connected")).toBeNull()
     expect(screen.queryByTestId(tid.botTriggerEmailAppPasswordInput)).toBeNull()
 
     // P2: Declined / non-owner Gmail create card shows Account email row in BotTriggerProposalDetails
-    const emailDeclinedCreate = requestFixture({
+    const emailDeclinedCreate = gmailRequest({
       requestId: "req-gm-declined",
       status: "declined",
       action: "create",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
-      targetName: "Work Gmail",
       create: { name: "Work Gmail", instruction: "", accountEmail: "owner@gmail.com", outboundPolicy: "approval_required", readScope: "allowed_senders" },
     })
     rerender(<BotTriggerRequestCard request={emailDeclinedCreate} messageId="msg-gm-declined" viewerUserId="other-user" />)
@@ -964,33 +852,17 @@ describe("BotTriggerRequestCard", () => {
   })
 
   it("keeps retry form visible when Gmail updateCredentials connect fails on an already-connected trigger and recovers on retry", async () => {
-    const emailReauthReq = requestFixture({
+    const emailReauthReq = gmailRequest({
       requestId: "req-gm-reauth-fail",
       action: "update",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       targetTriggerId: "wh-gm-connected",
-      targetName: "Work Gmail",
       create: undefined,
       update: { updateCredentials: true },
     })
 
     mocks.request
       .mockResolvedValueOnce({
-        botTrigger: {
-          ...emailReauthReq,
-          status: "approved",
-          resolvedAt: "2026-12-22T10:15:00.000Z",
-          result: {
-            triggerId: "wh-gm-connected",
-            name: "Work Gmail",
-            provider: "gmail",
-            category: "email",
-            transport: "daemon_poll",
-            connectionStatus: "connected",
-          },
-        },
+        botTrigger: approvedPayload(emailReauthReq, "wh-gm-connected", { connectionStatus: "connected" }, "2026-12-22T10:15:00.000Z"),
         webhook: webhookFixture({
           id: "wh-gm-connected",
           provider: "gmail",
@@ -1011,7 +883,7 @@ describe("BotTriggerRequestCard", () => {
         status: "connected",
       })
 
-    render(<BotTriggerRequestCard request={emailReauthReq} messageId="msg-gm-reauth-fail" viewerUserId="owner-1" />)
+    renderCard(emailReauthReq, "msg-gm-reauth-fail")
     fireEvent.change(screen.getByTestId(tid.botTriggerEmailAddressInput), { target: { value: "owner@gmail.com" } })
     fireEvent.change(screen.getByTestId(tid.botTriggerEmailAppPasswordInput), { target: { value: "xxxx xxxx xxxx xxxx" } })
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
@@ -1030,13 +902,9 @@ describe("BotTriggerRequestCard", () => {
   })
 
   it("collapses Gmail setup instructions by default on pending DM create cards and toggles them on click", () => {
-    const emailCreateReq = requestFixture({
+    const emailCreateReq = gmailRequest({
       requestId: "req-gm-guide-default",
       action: "create",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
-      targetName: "Work Gmail",
       create: {
         name: "Work Gmail",
         instruction: "",
@@ -1048,7 +916,7 @@ describe("BotTriggerRequestCard", () => {
       },
     })
 
-    render(<BotTriggerRequestCard request={emailCreateReq} messageId="msg-gm-guide" viewerUserId="owner-1" />)
+    renderCard(emailCreateReq, "msg-gm-guide")
     const toggle = screen.getByRole("button", { name: /How to get a 16-letter Google App Password/ })
     expect(toggle).toHaveAttribute("aria-expanded", "false")
     expect(screen.queryByText("Connect in Gmail")).toBeNull()

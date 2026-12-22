@@ -16,7 +16,6 @@ export const DEFAULT_LOCAL_PERSIST_TO = 'src/web/.wrangler/state'
 export const MAX_SQL_STATEMENT_BYTES = 64 * 1024
 export const MAX_SQL_CHUNK_FILE_BYTES = 512 * 1024
 export const MAX_ROWS_PER_INSERT = 25
-export const MAX_DELETE_CHANNELS_PER_STATEMENT = 20
 
 export const ROUTE_TYPES = Object.freeze([
   'server',

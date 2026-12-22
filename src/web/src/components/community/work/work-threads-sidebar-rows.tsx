@@ -316,29 +316,30 @@ function ThreadRowInner({
   )
 }
 
-function ArchivedThreadRow({
-  thread,
-  active,
-  secondaryActive = false,
-  machine,
-  showMachine,
-  contextLabel,
-  variant = "canonical",
-  section = "archived",
-  onSelect,
-  onRename,
-  onToggleArchive,
-  onDelete,
-}: ThreadRowProps) {
+function useLazyContextMenu() {
   const [menuActivated, setMenuActivated] = useState(false)
+  const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
+  return {
+    menuActivated,
+    triggerActivationProps: {
+      onPointerEnter: activateMenu,
+      onFocusCapture: activateMenu,
+      onContextMenuCapture: activateMenu,
+      onPointerDownCapture: activateMenu,
+      onTouchStartCapture: activateMenu,
+      onKeyDownCapture: activateMenu,
+    },
+  }
+}
+
+function useThreadRowRename(
+  thread: WorkThreadSummary,
+  onRename: (channelId: string, title: string) => void,
+) {
   const [renaming, setRenaming] = useState(false)
   const [renameDraft, setRenameDraft] = useState("")
   const renameInputElRef = useRef<HTMLInputElement | null>(null)
   const ignoreInitialBlurRef = useRef(false)
-  const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
-  const handleActivate = useCallback(() => {
-    onSelect(thread.channelId)
-  }, [onSelect, thread.channelId])
   const bindRenameInput = useCallback((node: HTMLInputElement | null) => {
     renameInputElRef.current = node
     if (!node) return
@@ -373,16 +374,46 @@ function ArchivedThreadRow({
     ignoreInitialBlurRef.current = false
     setRenaming(false)
   }, [])
+  return {
+    renaming,
+    renameInputElRef,
+    startRename,
+    innerProps: {
+      renaming,
+      renameDraft,
+      renameInputRef: bindRenameInput,
+      onRenameDraftChange: setRenameDraft,
+      onCommitRename: commitRename,
+      onBlurRename: handleBlurRename,
+      onCancelRename: cancelRename,
+    },
+  }
+}
+
+function ArchivedThreadRow({
+  thread,
+  active,
+  secondaryActive = false,
+  machine,
+  showMachine,
+  contextLabel,
+  variant = "canonical",
+  section = "archived",
+  onSelect,
+  onRename,
+  onToggleArchive,
+  onDelete,
+}: ThreadRowProps) {
+  const { menuActivated, triggerActivationProps } = useLazyContextMenu()
+  const rename = useThreadRowRename(thread, onRename)
+  const handleActivate = useCallback(() => {
+    onSelect(thread.channelId)
+  }, [onSelect, thread.channelId])
 
   return (
     <ContextMenu>
       <ContextMenuTrigger
-        onPointerEnter={activateMenu}
-        onFocusCapture={activateMenu}
-        onContextMenuCapture={activateMenu}
-        onPointerDownCapture={activateMenu}
-        onTouchStartCapture={activateMenu}
-        onKeyDownCapture={activateMenu}
+        {...triggerActivationProps}
         render={<div className="group/thread relative flex w-full items-center" />}
       >
         <ThreadRowInner
@@ -394,21 +425,15 @@ function ArchivedThreadRow({
           contextLabel={contextLabel}
           variant={variant}
           section={section}
-          renaming={renaming}
-          renameDraft={renameDraft}
-          renameInputRef={bindRenameInput}
-          onRenameDraftChange={setRenameDraft}
-          onCommitRename={commitRename}
-          onBlurRename={handleBlurRename}
-          onCancelRename={cancelRename}
+          {...rename.innerProps}
           onActivate={handleActivate}
           onToggleArchive={onToggleArchive}
         />
       </ContextMenuTrigger>
       {menuActivated && (
-        <ContextMenuContent finalFocus={(closeType) => renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
+        <ContextMenuContent finalFocus={(closeType) => rename.renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
           <OpenInNewTabMenuItem href={workThreadHref(thread.channelId)} />
-          <ContextMenuItem onClick={startRename}>
+          <ContextMenuItem onClick={rename.startRename}>
             <Pencil className="size-4" />
             <span>Rename</span>
           </ContextMenuItem>
@@ -444,47 +469,8 @@ function ActiveThreadRow({
   onDelete,
 }: ThreadRowProps) {
   const isPinned = Boolean(thread.pinnedAt)
-  const [menuActivated, setMenuActivated] = useState(false)
-  const [renaming, setRenaming] = useState(false)
-  const [renameDraft, setRenameDraft] = useState("")
-  const renameInputElRef = useRef<HTMLInputElement | null>(null)
-  const ignoreInitialBlurRef = useRef(false)
-  const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
-
-  const bindRenameInput = useCallback((node: HTMLInputElement | null) => {
-    renameInputElRef.current = node
-    if (!node) return
-    node.focus()
-    node.select()
-    queueMicrotask(() => {
-      if (renameInputElRef.current === node && document.activeElement !== node) {
-        node.focus()
-        node.select()
-      }
-      ignoreInitialBlurRef.current = false
-    })
-  }, [])
-  const startRename = useCallback(() => {
-    ignoreInitialBlurRef.current = true
-    setRenameDraft(thread.title || "")
-    setRenaming(true)
-  }, [thread.title])
-  const commitRename = useCallback(() => {
-    ignoreInitialBlurRef.current = false
-    const nextTitle = renameDraft.trim()
-    setRenaming(false)
-    if (nextTitle && nextTitle !== thread.title) {
-      onRename(thread.channelId, nextTitle)
-    }
-  }, [onRename, renameDraft, thread.channelId, thread.title])
-  const handleBlurRename = useCallback(() => {
-    if (ignoreInitialBlurRef.current) return
-    commitRename()
-  }, [commitRename])
-  const cancelRename = useCallback(() => {
-    ignoreInitialBlurRef.current = false
-    setRenaming(false)
-  }, [])
+  const { menuActivated, triggerActivationProps } = useLazyContextMenu()
+  const rename = useThreadRowRename(thread, onRename)
 
   const dragItem = useMemo<WorkSidebarDragItem>(
     () => ({
@@ -527,7 +513,7 @@ function ActiveThreadRow({
   })
   const contextMenu = useDndContextMenu({
     canOpen: true,
-    canDrag: () => !renaming,
+    canDrag: () => !rename.renaming,
     suppressOpen: suppressClick,
   })
 
@@ -537,7 +523,7 @@ function ActiveThreadRow({
 
   return (
     <>
-      {!renaming && (
+      {!rename.renaming && (
         <WorkSidebarDragBinding
           item={dragItem}
           elementRef={elementRef}
@@ -563,12 +549,7 @@ function ActiveThreadRow({
       <ContextMenu actionsRef={contextMenu.actionsRef} onOpenChange={contextMenu.onOpenChange}>
         <ContextMenuTrigger
           {...contextMenu.triggerProps}
-          onPointerEnter={activateMenu}
-          onFocusCapture={activateMenu}
-          onContextMenuCapture={activateMenu}
-          onPointerDownCapture={activateMenu}
-          onTouchStartCapture={activateMenu}
-          onKeyDownCapture={activateMenu}
+          {...triggerActivationProps}
           render={
             <div
               ref={setNodeRef}
@@ -593,21 +574,15 @@ function ActiveThreadRow({
             contextLabel={contextLabel}
             variant={variant}
             section={section}
-            renaming={renaming}
-            renameDraft={renameDraft}
-            renameInputRef={bindRenameInput}
-            onRenameDraftChange={setRenameDraft}
-            onCommitRename={commitRename}
-            onBlurRename={handleBlurRename}
-            onCancelRename={cancelRename}
+            {...rename.innerProps}
             onActivate={handleActivate}
             onToggleArchive={onToggleArchive}
           />
         </ContextMenuTrigger>
         {menuActivated && (
-          <ContextMenuContent finalFocus={(closeType) => renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
+          <ContextMenuContent finalFocus={(closeType) => rename.renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
             <OpenInNewTabMenuItem href={workThreadHref(thread.channelId)} />
-            <ContextMenuItem onClick={startRename}>
+            <ContextMenuItem onClick={rename.startRename}>
               <Pencil className="size-4" />
               <span>Rename</span>
             </ContextMenuItem>
@@ -708,8 +683,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
   onNewThread: (project: WorkProjectSummary) => void
   onDeleteProject: (projectId: string) => void
 }) {
-  const [menuActivated, setMenuActivated] = useState(false)
-  const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
+  const { menuActivated, triggerActivationProps } = useLazyContextMenu()
   const machineOnline = machine ? isPresenceOnline(machine.status) : true
   const projectDragItem = useMemo<WorkSidebarDragItem>(
     () => ({
@@ -771,12 +745,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
       <ContextMenu actionsRef={projectContextMenu.actionsRef} onOpenChange={projectContextMenu.onOpenChange}>
         <ContextMenuTrigger
           {...projectContextMenu.triggerProps}
-          onPointerEnter={activateMenu}
-          onFocusCapture={activateMenu}
-          onContextMenuCapture={activateMenu}
-          onPointerDownCapture={activateMenu}
-          onTouchStartCapture={activateMenu}
-          onKeyDownCapture={activateMenu}
+          {...triggerActivationProps}
           render={
             <div
               ref={setNodeRef}

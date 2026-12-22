@@ -205,6 +205,25 @@ function checkedValue(renderer: ReturnType<typeof rtlRender>, name: string): str
   return radios(renderer, name).find((r) => r.checked)?.value ?? null
 }
 
+function onlineMachine(
+  id: string,
+  runtimes: Array<string | { id: string; status?: "healthy" | "unhealthy"; reasoning?: RuntimeReasoningCatalog }>,
+  over: Partial<CommunityMachineSummary> = {},
+): CommunityMachineSummary {
+  return machine({
+    id,
+    status: "online",
+    availableRuntimes: runtimes.map((rt) => (
+      typeof rt === "string" ? { id: rt, status: "healthy" } : { status: "healthy", ...rt }
+    )) as unknown as CommunityMachineSummary["availableRuntimes"],
+    ...over,
+  })
+}
+
+function setMachines(...machines: CommunityMachineSummary[]) {
+  useMachinesMock.mockReturnValue({ machines })
+}
+
 function render(props: Partial<React.ComponentProps<typeof CreateBotSheet>> = {}) {
   return rtlRender(
     React.createElement(CreateBotSheet, { open: true, onOpenChange: vi.fn(), ...props }),
@@ -263,15 +282,7 @@ describe("CreateBotSheet — auto-select defaults", () => {
   })
 
   it("pre-checks the machine and runtime with one online machine + one healthy runtime", () => {
-    const selectedMachine = machine({
-      id: "mac",
-      status: "online",
-      daemonVersion: "0.1.24",
-      availableRuntimes: [
-        { id: "claude", status: "healthy" },
-      ] as unknown as CommunityMachineSummary["availableRuntimes"],
-    })
-    useMachinesMock.mockReturnValue({ machines: [selectedMachine] })
+    setMachines(onlineMachine("mac", ["claude"], { daemonVersion: "0.1.24" }))
     const renderer = render()
     expect(checkedValue(renderer, "bot-machine")).toBe("mac")
     expect(checkedValue(renderer, "bot-runtime")).toBe("claude")
@@ -280,22 +291,12 @@ describe("CreateBotSheet — auto-select defaults", () => {
 
   it("resolves the [] → populated async race by auto-selecting once data arrives", () => {
     // First render: machines empty (query still loading).
-    useMachinesMock.mockReturnValue({ machines: [] })
+    setMachines()
     const renderer = render()
     expect(checkedValue(renderer, "bot-machine")).toBe(null)
 
     // Data arrives a tick later — re-render the SAME instance.
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", ["claude"]))
     act(() => {
       renderer.rerender(
         React.createElement(CreateBotSheet, { open: true, onOpenChange: vi.fn() }),
@@ -306,26 +307,13 @@ describe("CreateBotSheet — auto-select defaults", () => {
   })
 
   it("skips a leading offline machine and picks the first online one", () => {
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({ id: "off", status: "offline" }),
-        machine({
-          id: "on",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(machine({ id: "off", status: "offline" }), onlineMachine("on", ["claude"]))
     const renderer = render()
     expect(checkedValue(renderer, "bot-machine")).toBe("on")
   })
 
   it("selects nothing when no machine is online", () => {
-    useMachinesMock.mockReturnValue({
-      machines: [machine({ id: "off", status: "offline" })],
-    })
+    setMachines(machine({ id: "off", status: "offline" }))
     const renderer = render()
     expect(checkedValue(renderer, "bot-machine")).toBe(null)
     // Runtime section is hidden entirely when no machine is selected.
@@ -333,41 +321,20 @@ describe("CreateBotSheet — auto-select defaults", () => {
   })
 
   it("pre-selects the machine but not the runtime when the only runtime is unhealthy", () => {
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "sick", status: "unhealthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", [{ id: "sick", status: "unhealthy" }]))
     const renderer = render()
     expect(checkedValue(renderer, "bot-machine")).toBe("mac")
     expect(checkedValue(renderer, "bot-runtime")).toBe(null)
   })
 
   it("resets the model to Default (null) when the user switches machine/runtime", () => {
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy", reasoning: { updateMode: "unsupported", defaultModelId: "claude-model", models: [{ id: "claude-model", supportedReasoningEfforts: [] }] } },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-        machine({
-          id: "server",
-          status: "online",
-          availableRuntimes: [
-            { id: "codex-cli", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(
+      onlineMachine("mac", [{
+        id: "claude",
+        reasoning: { updateMode: "unsupported", defaultModelId: "claude-model", models: [{ id: "claude-model", supportedReasoningEfforts: [] }] },
+      }]),
+      onlineMachine("server", ["codex-cli"]),
+    )
     modelFieldRenders.length = 0
     const renderer = render()
     expect(checkedValue(renderer, "bot-machine")).toBe("mac")
@@ -461,23 +428,14 @@ describe("CreateBotSheet — auto-select defaults", () => {
   })
 
   it("includes the selected runtime-reported reasoning effort in create", async () => {
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [{
-            id: "codex-cli",
-            status: "healthy",
-            reasoning: {
-              updateMode: "live_next_turn",
-              defaultModelId: "gpt-5",
-              models: [{ id: "gpt-5", supportedReasoningEfforts: [{ value: "xhigh" }] }],
-            },
-          }] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", [{
+      id: "codex-cli",
+      reasoning: {
+        updateMode: "live_next_turn",
+        defaultModelId: "gpt-5",
+        models: [{ id: "gpt-5", supportedReasoningEfforts: [{ value: "xhigh" }] }],
+      },
+    }]))
     const renderer = render()
     fireEvent.click(renderer.getByTestId("set-reasoning-effort"))
     await act(async () => {
@@ -491,24 +449,7 @@ describe("CreateBotSheet — auto-select defaults", () => {
   })
 
   it("does not overwrite a chosen machine when a presence refetch changes the array", () => {
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-        machine({
-          id: "server",
-          status: "online",
-          availableRuntimes: [
-            { id: "codex-cli", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", ["claude"]), onlineMachine("server", ["codex-cli"]))
     const renderer = render()
 
     // User picks the second machine explicitly.
@@ -519,24 +460,7 @@ describe("CreateBotSheet — auto-select defaults", () => {
     expect(checkedValue(renderer, "bot-machine")).toBe("server")
 
     // A presence tick delivers a NEW array identity (same data).
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-        machine({
-          id: "server",
-          status: "online",
-          availableRuntimes: [
-            { id: "codex-cli", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", ["claude"]), onlineMachine("server", ["codex-cli"]))
     act(() => {
       renderer.rerender(
         React.createElement(CreateBotSheet, { open: true, onOpenChange: vi.fn() }),
@@ -610,17 +534,7 @@ describe("CreateBotSheet — success toast Open DM action", () => {
     const { toast } = await import("sonner")
     const { useCommunityRuntime } = await import("@/stores/community/runtime")
     const toastSuccess = vi.spyOn(toast, "success")
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", ["claude"]))
     createMutateAsync.mockResolvedValueOnce({ bot: { id: "b1", name: "MyBot" }, dmId: "dm-new-1" })
     const cancelPendingNavigation = vi.fn()
     const navigatePath = vi.fn()
@@ -656,17 +570,7 @@ describe("CreateBotSheet — success toast Open DM action", () => {
   it("omits the Open DM toast action when dmId is absent", async () => {
     const { toast } = await import("sonner")
     const toastSuccess = vi.spyOn(toast, "success")
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", ["claude"]))
     createMutateAsync.mockResolvedValueOnce({ bot: { id: "b1", name: "MyBot" }, dmId: null })
     const view = render()
 
@@ -685,7 +589,7 @@ describe("CreateBotSheet — success toast Open DM action", () => {
 
   it("replaces legacy paired dead-ends with actionable Connect a machine and Open Machines controls", () => {
     const onOpenMachines = vi.fn()
-    useMachinesMock.mockReturnValue({ machines: [] })
+    setMachines()
     const emptyView = render({ onOpenMachines })
     expect(emptyView.queryByText(/paired/i)).toBeNull()
     expect(emptyView.getByText(/No connected machines yet/)).toBeVisible()
@@ -693,18 +597,14 @@ describe("CreateBotSheet — success toast Open DM action", () => {
     expect(onOpenMachines).toHaveBeenCalledTimes(1)
     emptyView.unmount()
 
-    useMachinesMock.mockReturnValue({
-      machines: [machine({ id: "m_off", status: "offline", availableRuntimes: [] })],
-    })
+    setMachines(machine({ id: "m_off", status: "offline", availableRuntimes: [] }))
     const offlineView = render({ onOpenMachines })
     expect(offlineView.getByText(/All machines are offline/)).toBeVisible()
     fireEvent.click(offlineView.getByRole("button", { name: "Open Machines" }))
     expect(onOpenMachines).toHaveBeenCalledTimes(2)
     offlineView.unmount()
 
-    useMachinesMock.mockReturnValue({
-      machines: [machine({ id: "m_empty", status: "online", availableRuntimes: [] })],
-    })
+    setMachines(onlineMachine("m_empty", []))
     const noRuntimeView = render({ onOpenMachines })
     expect(noRuntimeView.getByText(/No AI agents found on this machine yet/)).toBeVisible()
     fireEvent.click(noRuntimeView.getByRole("button", { name: "Open Machines" }))
@@ -713,17 +613,7 @@ describe("CreateBotSheet — success toast Open DM action", () => {
   })
 
   it("defaults Work on other machines switch to ON, sends allowRemoteMachines: false when toggled off", async () => {
-    useMachinesMock.mockReturnValue({
-      machines: [
-        machine({
-          id: "mac",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", status: "healthy" },
-          ] as unknown as CommunityMachineSummary["availableRuntimes"],
-        }),
-      ],
-    })
+    setMachines(onlineMachine("mac", ["claude"]))
     createMutateAsync.mockResolvedValue({ bot: { id: "b1", name: "MyBot" }, dmId: null })
     const view = render()
     try {

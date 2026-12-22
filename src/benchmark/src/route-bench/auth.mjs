@@ -22,43 +22,89 @@ export function isLocalOriginUrl(baseUrl) {
   }
 }
 
-export function routeBenchUserId(index) {
-  if (!Number.isInteger(index) || index < 0) {
-    throw new Error('Route-bench account index must be a non-negative integer')
+export function createBenchAccountHelpers({
+  label,
+  prefix,
+  emailPrefix,
+  emailDomain,
+  hmacDomain,
+  discriminatorBase,
+  maxCount,
+  defaultCount,
+  validateId,
+}) {
+  const userId = (index) => {
+    if (!Number.isInteger(index) || index < 0) {
+      throw new Error(`${label} account index must be a non-negative integer`)
+    }
+    return `${prefix}u_${String(index + 1).padStart(4, '0')}`
   }
-  return `${SCALE_PREFIX}u_${String(index + 1).padStart(4, '0')}`
-}
-
-export function routeBenchSessionId(index) {
-  if (!Number.isInteger(index) || index < 0) {
-    throw new Error('Route-bench session index must be a non-negative integer')
+  const sessionId = (index) => {
+    if (!Number.isInteger(index) || index < 0) {
+      throw new Error(`${label} session index must be a non-negative integer`)
+    }
+    return `${prefix}s_${String(index + 1).padStart(4, '0')}`
   }
-  return `${SCALE_PREFIX}s_${String(index + 1).padStart(4, '0')}`
-}
-
-export function routeBenchAccountName(index) {
-  return `${ROUTE_BENCH_EMAIL_PREFIX}-${String(index + 1).padStart(4, '0')}`
-}
-
-export function routeBenchAccountEmail(index) {
-  return `${ROUTE_BENCH_EMAIL_PREFIX}-${String(index + 1).padStart(4, '0')}@${ROUTE_BENCH_EMAIL_DOMAIN}`
-}
-
-export function routeBenchDiscriminator(index) {
-  return String(7000 + index).padStart(4, '0')
-}
-
-export function deriveRouteBenchSessionToken(seed, index) {
-  if (typeof seed !== 'string' || !seed.trim()) {
-    throw new Error('LOADTEST_SESSION_SEED (or --session-seed) is required')
+  const accountName = (index) => `${emailPrefix}-${String(index + 1).padStart(4, '0')}`
+  const accountEmail = (index) => `${accountName(index)}@${emailDomain}`
+  const discriminator = (index) => String(discriminatorBase + index).padStart(4, '0')
+  const deriveSessionToken = (seed, index) => {
+    if (typeof seed !== 'string' || !seed.trim()) {
+      throw new Error('LOADTEST_SESSION_SEED (or --session-seed) is required')
+    }
+    if (!Number.isInteger(index) || index < 0) {
+      throw new Error('Account index must be a non-negative integer')
+    }
+    return createHmac('sha256', seed).update(`${hmacDomain}:${index}`).digest('hex')
   }
-  if (!Number.isInteger(index) || index < 0) {
-    throw new Error('Account index must be a non-negative integer')
+  const buildAccounts = ({ baseUrl: baseUrlInput, count = defaultCount, sessionSeed, betterAuthSecret }) => {
+    const { baseUrl } = assertAllowedLoadtestTarget(baseUrlInput)
+    if (!Number.isInteger(count) || count < 2 || count > maxCount) {
+      throw new Error(`${label} account count must be an integer between 2 and ${maxCount}`)
+    }
+    if (typeof sessionSeed !== 'string' || !sessionSeed.trim()) {
+      throw new Error('LOADTEST_SESSION_SEED is required')
+    }
+    if (typeof betterAuthSecret !== 'string' || !betterAuthSecret.trim()) {
+      throw new Error('Auth secret is required')
+    }
+    return Array.from({ length: count }, (_, index) => {
+      const uid = validateId ? validateId(userId(index), 'userId') : userId(index)
+      const sid = validateId ? validateId(sessionId(index), 'sessionId') : sessionId(index)
+      const token = deriveSessionToken(sessionSeed, index)
+      return {
+        index,
+        userId: uid,
+        sessionId: sid,
+        name: accountName(index),
+        email: accountEmail(index),
+        discriminator: discriminator(index),
+        token,
+        cookie: signBetterAuthSessionCookie(token, betterAuthSecret, baseUrl),
+        expiresAt: STATIC_SESSION_EXPIRES_AT,
+      }
+    })
   }
-  return createHmac('sha256', seed)
-    .update(`${ROUTE_BENCH_HMAC_DOMAIN}:${index}`)
-    .digest('hex')
+  return { userId, sessionId, accountName, accountEmail, discriminator, deriveSessionToken, buildAccounts }
 }
+
+const routeBenchAccounts = createBenchAccountHelpers({
+  label: 'Route-bench',
+  prefix: SCALE_PREFIX,
+  emailPrefix: ROUTE_BENCH_EMAIL_PREFIX,
+  emailDomain: ROUTE_BENCH_EMAIL_DOMAIN,
+  hmacDomain: ROUTE_BENCH_HMAC_DOMAIN,
+  discriminatorBase: 7000,
+  maxCount: 200,
+})
+
+export const routeBenchUserId = routeBenchAccounts.userId
+export const routeBenchSessionId = routeBenchAccounts.sessionId
+export const routeBenchAccountName = routeBenchAccounts.accountName
+export const routeBenchAccountEmail = routeBenchAccounts.accountEmail
+export const routeBenchDiscriminator = routeBenchAccounts.discriminator
+export const deriveRouteBenchSessionToken = routeBenchAccounts.deriveSessionToken
+export const buildRouteBenchAccounts = routeBenchAccounts.buildAccounts
 
 export function resolveRouteBenchAuthConfig(rawOptions = {}, env = process.env, { target, baseUrl } = {}) {
   const allowLocalFallback = target === 'local' || (baseUrl ? isLocalOriginUrl(baseUrl) : false)
@@ -84,45 +130,6 @@ export function resolveRouteBenchAuthConfig(rawOptions = {}, env = process.env, 
     throw new Error(`Route-bench static-session requires: ${missing.join(', ')}`)
   }
   return { sessionSeed, betterAuthSecret }
-}
-
-export function buildRouteBenchAccounts({
-  baseUrl: baseUrlInput,
-  count,
-  sessionSeed,
-  betterAuthSecret,
-}) {
-  const { baseUrl } = assertAllowedLoadtestTarget(baseUrlInput)
-  if (!Number.isInteger(count) || count < 2 || count > 200) {
-    throw new Error('Route-bench account count must be an integer between 2 and 200')
-  }
-  if (typeof sessionSeed !== 'string' || !sessionSeed.trim()) {
-    throw new Error('LOADTEST_SESSION_SEED is required')
-  }
-  if (typeof betterAuthSecret !== 'string' || !betterAuthSecret.trim()) {
-    throw new Error('Auth secret is required')
-  }
-
-  return Array.from({ length: count }, (_, index) => {
-    const userId = routeBenchUserId(index)
-    const sessionId = routeBenchSessionId(index)
-    const name = routeBenchAccountName(index)
-    const email = routeBenchAccountEmail(index)
-    const discriminator = routeBenchDiscriminator(index)
-    const token = deriveRouteBenchSessionToken(sessionSeed, index)
-    const cookie = signBetterAuthSessionCookie(token, betterAuthSecret, baseUrl)
-    return {
-      index,
-      userId,
-      sessionId,
-      name,
-      email,
-      discriminator,
-      token,
-      cookie,
-      expiresAt: STATIC_SESSION_EXPIRES_AT,
-    }
-  })
 }
 
 export async function verifyRouteBenchSession(baseUrl, account, timeoutMs = 15000) {

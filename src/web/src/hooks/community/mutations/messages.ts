@@ -17,7 +17,7 @@ import { useCallback, useMemo } from "react"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient, type QueryClient, type UseMutationResult } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { ApiError, isAbortError } from "@/lib/errors"
@@ -122,6 +122,73 @@ function postedMessageForIntent(message: PostedMessage, nonce: string, channelId
   return projectPostedMessage(message, nonce, channelId)
 }
 
+type CommunityOrigin = ReturnType<typeof useCommunityMutationOrigin>
+type CommunityOriginToken = ReturnType<CommunityOrigin["begin"]>["token"]
+
+async function publishPostedChannelMessage(
+  queryClient: QueryClient,
+  origin: CommunityOrigin,
+  token: CommunityOriginToken,
+  channelId: string,
+  nonce: string,
+  result: SendMessageResult,
+  opts?: { signal?: AbortSignal; afterPreload?: () => void },
+) {
+  await origin.registry!.collections.messages.preload()
+  origin.assert(token)
+  opts?.afterPreload?.()
+  const message = postedMessageForIntent(result.message, nonce, channelId)
+  await publishCommunityMessages(queryClient, {
+    channelId,
+    profiles: result.profiles,
+    messages: [message],
+    relatedMessages: result.relatedMessages,
+    proof: { token, ...(opts?.signal ? { signal: opts.signal } : {}) },
+  })
+  appendContiguousTailMessageToWindow(queryClient, channelId, message)
+  return message
+}
+
+async function preloadAttentionCollections(
+  origin: CommunityOrigin,
+  original: CommunityOriginToken,
+  includeMessages = false,
+) {
+  const registry = origin.registry
+  await registry?.ready
+  origin.assert(original)
+  if (!registry) return null
+  await Promise.all(
+    includeMessages
+      ? [
+          registry.collections.attentionScopes.preload(),
+          registry.collections.attentionItems.preload(),
+          registry.collections.messages.preload(),
+        ]
+      : [
+          registry.collections.attentionScopes.preload(),
+          registry.collections.attentionItems.preload(),
+        ],
+  )
+  origin.assert(original)
+  return registry
+}
+
+function wrapOriginInputMutation<TData, TError, TInput, TContext>(
+  origin: CommunityOrigin,
+  mutation: UseMutationResult<TData, TError, { input: TInput; original: CommunityOriginToken }, TContext>,
+) {
+  type MutateOptions = Parameters<typeof mutation.mutate>[1]
+  type MutateAsyncOptions = Parameters<typeof mutation.mutateAsync>[1]
+  return {
+    ...mutation,
+    mutate: (input: TInput, options?: MutateOptions) =>
+      mutation.mutate({ input, original: origin.begin().token }, options),
+    mutateAsync: (input: TInput, options?: MutateAsyncOptions) =>
+      mutation.mutateAsync({ input, original: origin.begin().token }, options),
+  }
+}
+
 const scopedSendTails = new WeakMap<QueryClient, Map<string, Promise<void>>>()
 
 function runScopedSendFifo<T>(
@@ -195,13 +262,10 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
           }),
           { surface: scope.kind },
         )
-        await origin.registry!.collections.messages.preload()
-        origin.assert(token); (assertCommand ?? assertActive)?.()
-        const message = postedMessageForIntent(result.message, nonce ?? "", scope.id)
-        await publishCommunityMessages(queryClient, { channelId: scope.id, profiles: result.profiles,
-          messages: [message], relatedMessages: result.relatedMessages,
-          proof: { token, ...(scope.kind === "channel" && !assertCommand ? { signal: assertActive?.signal } : {}) } })
-        appendContiguousTailMessageToWindow(queryClient, scope.id, message)
+        await publishPostedChannelMessage(queryClient, origin, token, scope.id, nonce ?? "", result, {
+          signal: scope.kind === "channel" && !assertCommand ? assertActive?.signal : undefined,
+          afterPreload: () => { (assertCommand ?? assertActive)?.() },
+        })
         return result
       })
     },
@@ -319,29 +383,11 @@ export function useSubmitInboxDecisionCard() {
           }),
         },
       )
-      await origin.registry!.collections.messages.preload()
-      origin.assert(original)
-      const message = postedMessageForIntent(result.message, nonce, channelId)
-      await publishCommunityMessages(queryClient, {
-        channelId,
-        profiles: result.profiles,
-        messages: [message],
-        relatedMessages: result.relatedMessages,
-        proof: { token: original },
-      })
-      appendContiguousTailMessageToWindow(queryClient, channelId, message)
+      await publishPostedChannelMessage(queryClient, origin, original, channelId, nonce, result)
       return { replyToId: result.message.replyToId ?? null }
     }),
     onMutate: async ({ input: { channelId, messageId }, original }) => {
-      const registry = origin.registry
-      await registry?.ready
-      origin.assert(original)
-      await Promise.all([
-        registry!.collections.attentionScopes.preload(),
-        registry!.collections.attentionItems.preload(),
-        registry!.collections.messages.preload(),
-      ])
-      origin.assert(original)
+      const registry = await preloadAttentionCollections(origin, original, true)
       const conversationType = resolveMessageConversationType(registry, channelId)
       const attentionSnapshot = registry
         ? removeAttentionItemsOptimistically(
@@ -405,17 +451,7 @@ export function useSubmitInboxDecisionCard() {
       toastApiError(err, "Failed to send answer")
     },
   })
-  return {
-    ...mutation,
-    mutate: (
-      input: SubmitInboxDecisionCardArgs,
-      options?: Parameters<typeof mutation.mutate>[1],
-    ) => mutation.mutate({ input, original: origin.begin().token }, options),
-    mutateAsync: (
-      input: SubmitInboxDecisionCardArgs,
-      options?: Parameters<typeof mutation.mutateAsync>[1],
-    ) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
-  }
+  return wrapOriginInputMutation(origin, mutation)
 }
 
 export type ReplyInboxChannelArgs = {
@@ -479,31 +515,13 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
             }),
           },
         )
-        await origin.registry!.collections.messages.preload()
-        origin.assert(original)
-        const message = postedMessageForIntent(result.message, nonce, channelId)
-        await publishCommunityMessages(queryClient, {
-          channelId,
-          profiles: result.profiles,
-          messages: [message],
-          relatedMessages: result.relatedMessages,
-          proof: { token: original },
-        })
-        appendContiguousTailMessageToWindow(queryClient, channelId, message)
+        await publishPostedChannelMessage(queryClient, origin, original, channelId, nonce, result)
         return { id: result.message.id, seq: result.message.seq ?? 0 }
       })
     }),
     onMutate: async ({ input: { channelId }, original }) => {
-      const registry = origin.registry
-      await registry?.ready
-      origin.assert(original)
+      const registry = await preloadAttentionCollections(origin, original, true)
       if (!registry) return {}
-      await Promise.all([
-        registry.collections.attentionScopes.preload(),
-        registry.collections.attentionItems.preload(),
-        registry.collections.messages.preload(),
-      ])
-      origin.assert(original)
       const conversationType = resolveMessageConversationType(registry, channelId)
       const attentionSnapshot = beginOptimisticInboxReplyClear(registry, channelId)
       return { attentionSnapshot, conversationType }
@@ -571,17 +589,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
       }
     },
   })
-  return {
-    ...mutation,
-    mutate: (
-      input: ReplyInboxChannelArgs,
-      options?: Parameters<typeof mutation.mutate>[1],
-    ) => mutation.mutate({ input, original: origin.begin().token }, options),
-    mutateAsync: (
-      input: ReplyInboxChannelArgs,
-      options?: Parameters<typeof mutation.mutateAsync>[1],
-    ) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
-  }
+  return wrapOriginInputMutation(origin, mutation)
 }
 
 export type DismissInboxTodoArgs = { messageId: string }
@@ -604,15 +612,7 @@ export function useDismissInboxTodo() {
       )
     },
     onMutate: async ({ input: { messageId }, original }) => {
-      const registry = origin.registry
-      await registry?.ready
-      origin.assert(original)
-      await Promise.all([
-        registry!.collections.attentionScopes.preload(),
-        registry!.collections.attentionItems.preload(),
-        registry!.collections.messages.preload(),
-      ])
-      origin.assert(original)
+      const registry = await preloadAttentionCollections(origin, original, true)
       const attentionSnapshot = registry
         ? removeAttentionItemsOptimistically(
             registry,
@@ -645,17 +645,7 @@ export function useDismissInboxTodo() {
       toastApiError(err, "Failed to dismiss question")
     },
   })
-  return {
-    ...mutation,
-    mutate: (
-      input: DismissInboxTodoArgs,
-      options?: Parameters<typeof mutation.mutate>[1],
-    ) => mutation.mutate({ input, original: origin.begin().token }, options),
-    mutateAsync: (
-      input: DismissInboxTodoArgs,
-      options?: Parameters<typeof mutation.mutateAsync>[1],
-    ) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
-  }
+  return wrapOriginInputMutation(origin, mutation)
 }
 
 export type { ReactionArgs } from "./message-command-inputs"
@@ -738,11 +728,7 @@ export function useMarkAllInboxRead() {
       return results
     },
     onMutate: async (token) => {
-      const registry = origin.registry
-      await registry?.ready
-      origin.assert(token)
-      await Promise.all([registry!.collections.attentionScopes.preload(), registry!.collections.attentionItems.preload()])
-      origin.assert(token)
+      const registry = await preloadAttentionCollections(origin, token)
       return {
         snapshot: registry ? clearAttentionOptimistically(registry) : undefined,
       }
@@ -816,11 +802,7 @@ export function useDeleteMention() {
       )
     },
     onMutate: async ({ input: args, original }) => {
-      const registry = origin.registry
-      await registry?.ready
-      origin.assert(original)
-      await Promise.all([registry!.collections.attentionScopes.preload(), registry!.collections.attentionItems.preload()])
-      origin.assert(original)
+      const registry = await preloadAttentionCollections(origin, original)
       const attentionSnapshot = registry
         ? removeAttentionItemsOptimistically(
             registry,
@@ -832,7 +814,7 @@ export function useDeleteMention() {
         : undefined
       return { attentionSnapshot }
     },
-    onSuccess: async (result, { original }, context) => {
+    onSuccess: async (_result, { original }, context) => {
       origin.assert(original)
       const registry = origin.registry
       if (registry && context.attentionSnapshot) {
@@ -840,7 +822,6 @@ export function useDeleteMention() {
         origin.assert(original)
         void reconcileAccountAttention(registry).catch(() => undefined)
       }
-
     },
     onError: (err, { original }, ctx) => {
       const registry = origin.registry
@@ -853,11 +834,7 @@ export function useDeleteMention() {
       toastApiError(err, "Failed to remove mention")
     },
   })
-  return {
-    ...mutation,
-    mutate: (input: DeleteMentionArgs, options?: Parameters<typeof mutation.mutate>[1]) => mutation.mutate({ input, original: origin.begin().token }, options),
-    mutateAsync: (input: DeleteMentionArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
-  }
+  return wrapOriginInputMutation(origin, mutation)
 }
 
 export type DeleteMessageArgs = {

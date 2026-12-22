@@ -5,6 +5,7 @@ import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityMention,
   communityMessage,
   communityMessageMark,
@@ -12,6 +13,7 @@ import {
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
+import { requireDMAccess, requireDMCommunicationAccess } from "../../src/community/permissions";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
 import { user } from "../../src/db/schema";
 import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
@@ -600,6 +602,38 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(resync.get("b_mentions")).toEqual({ messageId: "m_ann" });
       expect(resync.get("b_nothing")).toBeNull();
       expect(resync.get("b_none")).toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("enforces requireDMAccess and requireDMCommunicationAccess across 404, blocked, unaccepted, and accepted peers", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "u_a", name: "Alice", email: "a@example.test", isBot: false },
+        { id: "u_b", name: "Bob", email: "b@example.test", isBot: false },
+        { id: "u_c", name: "Carol", email: "c@example.test", isBot: false },
+      ]).run();
+      await db.insert(communityChannel).values({ id: "dm_ab", type: "dm" }).run();
+      await db.insert(communityChannelMember).values([
+        { id: "cm_a", channelId: "dm_ab", userId: "u_a", relation: "access" },
+        { id: "cm_b", channelId: "dm_ab", userId: "u_b", relation: "access" },
+      ]).run();
+
+      expect(await requireDMAccess(db, "dm_missing", "u_a")).toEqual({ ok: false, status: 404, error: "dm not found" });
+      expect(await requireDMAccess(db, "dm_ab", "u_c")).toEqual({ ok: false, status: 404, error: "dm not found" });
+
+      expect(await requireDMAccess(db, "dm_ab", "u_a")).toMatchObject({ ok: true, value: { id: "dm_ab", otherUserId: "u_b" } });
+      expect(await requireDMCommunicationAccess(db, "dm_ab", "u_a")).toEqual({ ok: false, status: 403, error: "accepted friendship required" });
+
+      await db.insert(communityFriendship).values({ id: "fr_ab", requesterId: "u_a", addresseeId: "u_b", status: "blocked" }).run();
+      expect(await requireDMAccess(db, "dm_ab", "u_a")).toEqual({ ok: false, status: 403, error: "blocked" });
+      expect(await requireDMCommunicationAccess(db, "dm_ab", "u_a")).toEqual({ ok: false, status: 403, error: "blocked" });
+
+      await db.delete(communityFriendship).run();
+      await db.insert(communityFriendship).values({ id: "fr_ok", requesterId: "u_a", addresseeId: "u_b", status: "accepted" }).run();
+      expect(await requireDMCommunicationAccess(db, "dm_ab", "u_a")).toMatchObject({ ok: true, value: { id: "dm_ab", otherUserId: "u_b" } });
     } finally {
       sqlite.close();
     }

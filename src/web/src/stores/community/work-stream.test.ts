@@ -20,34 +20,54 @@ import {
   workStreamStore,
 } from "./work-stream"
 
+function emitTextDelta(channelId: string, turnId: string, streamSeq: number, text: string, blockIndex = 0) {
+  applyWorkStreamEvent({
+    type: "community:work.stream",
+    channelId,
+    turnId,
+    streamSeq,
+    patch: { op: "text_delta", blockIndex, text },
+  })
+}
+
+function emitReasoningDelta(channelId: string, turnId: string, streamSeq: number, text: string, blockIndex = 0) {
+  applyWorkStreamEvent({
+    type: "community:work.stream",
+    channelId,
+    turnId,
+    streamSeq,
+    patch: { op: "reasoning_delta", blockIndex, text },
+  })
+}
+
+function hydrateSnapshot(
+  channelId: string,
+  turnId: string,
+  streamSeq: number,
+  blocks: NonNullable<Parameters<typeof hydrateWorkLiveTurn>[1]>["blocks"],
+  extra: Partial<NonNullable<Parameters<typeof hydrateWorkLiveTurn>[1]>> = {},
+) {
+  hydrateWorkLiveTurn(channelId, {
+    channelId,
+    turnId,
+    runtime: "codex",
+    streamSeq,
+    blocks,
+    startedAt: "2026-12-12T08:00:00.000Z",
+    ...extra,
+  })
+}
+
 describe("workStreamStore (Route B)", () => {
   beforeEach(() => {
     resetWorkStreamStore()
   })
 
   it("accumulates contiguous text, reasoning, and normalized tool_upsert patches monotonically from seq 0", () => {
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 0,
-      patch: { op: "reasoning_delta", blockIndex: 0, text: "Inspecting " },
-    })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 1,
-      patch: { op: "reasoning_delta", blockIndex: 0, text: "layout." },
-    })
+    emitReasoningDelta("ch_wt_1", "turn_1", 0, "Inspecting ")
+    emitReasoningDelta("ch_wt_1", "turn_1", 1, "layout.")
     // Stale seq ignored
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 1,
-      patch: { op: "reasoning_delta", blockIndex: 0, text: "DUP" },
-    })
+    emitReasoningDelta("ch_wt_1", "turn_1", 1, "DUP")
     applyWorkStreamEvent({
       type: "community:work.stream",
       channelId: "ch_wt_1",
@@ -86,13 +106,7 @@ describe("workStreamStore (Route B)", () => {
         },
       },
     })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 4,
-      patch: { op: "text_delta", blockIndex: 2, text: "Done." },
-    })
+    emitTextDelta("ch_wt_1", "turn_1", 4, "Done.", 2)
 
     const state = workStreamStore.state.get("ch_wt_1")
     expect(state?.streamSeq).toBe(4)
@@ -115,13 +129,7 @@ describe("workStreamStore (Route B)", () => {
 
   it("buffers mid-turn/gap deltas for /live hydration and replays post-snapshot patches without losing earlier blocks", () => {
     // Mid-turn join: streamSeq 4 arrives before /live snapshot
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      streamSeq: 4,
-      patch: { op: "text_delta", blockIndex: 1, text: " world!" },
-    })
+    emitTextDelta("ch_wt_1", "turn_1", 4, " world!", 1)
     expect(workStreamStore.state.get("ch_wt_1")?.needsHydration).toBe(true)
 
     // Null hydration never wipes active state
@@ -129,17 +137,10 @@ describe("workStreamStore (Route B)", () => {
     expect(workStreamStore.state.get("ch_wt_1")?.needsHydration).toBe(true)
 
     // Authoritative /live snapshot at seq 3 replaces gapped baseline and replays buffered seq 4
-    hydrateWorkLiveTurn("ch_wt_1", {
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      runtime: "codex",
-      streamSeq: 3,
-      blocks: [
-        { kind: "reasoning", text: "Earlier reasoning" },
-        { kind: "text", text: "Hello" },
-      ],
-      startedAt: "2026-12-12T08:00:00.000Z",
-    })
+    hydrateSnapshot("ch_wt_1", "turn_1", 3, [
+      { kind: "reasoning", text: "Earlier reasoning" },
+      { kind: "text", text: "Hello" },
+    ])
     const hydrated = workStreamStore.state.get("ch_wt_1")
     expect(hydrated?.needsHydration).toBe(false)
     expect(hydrated?.streamSeq).toBe(4)
@@ -149,14 +150,7 @@ describe("workStreamStore (Route B)", () => {
     ])
 
     // Stale REST hydration after contiguous state is ignored
-    hydrateWorkLiveTurn("ch_wt_1", {
-      channelId: "ch_wt_1",
-      turnId: "turn_1",
-      runtime: "codex",
-      streamSeq: 2,
-      blocks: [{ kind: "text", text: "Stale REST" }],
-      startedAt: "2026-12-12T08:00:00.000Z",
-    })
+    hydrateSnapshot("ch_wt_1", "turn_1", 2, [{ kind: "text", text: "Stale REST" }])
     expect(workStreamStore.state.get("ch_wt_1")?.streamSeq).toBe(4)
 
     clearWorkLiveTurn("ch_wt_1", "turn_1")
@@ -165,30 +159,11 @@ describe("workStreamStore (Route B)", () => {
 
   it("only replays contiguous buffered patches after /live hydration and retains gapped tails", () => {
     // Buffer seq 3 and seq 5 (missing seq 4)
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_2",
-      turnId: "turn_gap",
-      streamSeq: 3,
-      patch: { op: "text_delta", blockIndex: 0, text: " three" },
-    })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_2",
-      turnId: "turn_gap",
-      streamSeq: 5,
-      patch: { op: "text_delta", blockIndex: 0, text: " five" },
-    })
+    emitTextDelta("ch_wt_2", "turn_gap", 3, " three")
+    emitTextDelta("ch_wt_2", "turn_gap", 5, " five")
 
     // /live returns seq 2 -> seq 3 applies contiguously, seq 5 stays buffered with needsHydration=true
-    hydrateWorkLiveTurn("ch_wt_2", {
-      channelId: "ch_wt_2",
-      turnId: "turn_gap",
-      runtime: "codex",
-      streamSeq: 2,
-      blocks: [{ kind: "text", text: "two" }],
-      startedAt: "2026-12-12T08:00:00.000Z",
-    })
+    hydrateSnapshot("ch_wt_2", "turn_gap", 2, [{ kind: "text", text: "two" }])
     const partial = workStreamStore.state.get("ch_wt_2")
     expect(partial?.streamSeq).toBe(3)
     expect(partial?.needsHydration).toBe(true)
@@ -196,26 +171,12 @@ describe("workStreamStore (Route B)", () => {
     expect(partial?.blocks).toEqual([{ kind: "text", text: "two three" }])
 
     // An older /live snapshot (seq <= 3) must never regress the partially hydrated stream
-    hydrateWorkLiveTurn("ch_wt_2", {
-      channelId: "ch_wt_2",
-      turnId: "turn_gap",
-      runtime: "codex",
-      streamSeq: 2,
-      blocks: [{ kind: "text", text: "regressed" }],
-      startedAt: "2026-12-12T08:00:00.000Z",
-    })
+    hydrateSnapshot("ch_wt_2", "turn_gap", 2, [{ kind: "text", text: "regressed" }])
     expect(workStreamStore.state.get("ch_wt_2")?.streamSeq).toBe(3)
     expect(workStreamStore.state.get("ch_wt_2")?.blocks).toEqual([{ kind: "text", text: "two three" }])
 
     // Second /live snapshot fills seq 4 -> seq 5 replays cleanly and hydration clears
-    hydrateWorkLiveTurn("ch_wt_2", {
-      channelId: "ch_wt_2",
-      turnId: "turn_gap",
-      runtime: "codex",
-      streamSeq: 4,
-      blocks: [{ kind: "text", text: "two three four" }],
-      startedAt: "2026-12-12T08:00:00.000Z",
-    })
+    hydrateSnapshot("ch_wt_2", "turn_gap", 4, [{ kind: "text", text: "two three four" }])
     const complete = workStreamStore.state.get("ch_wt_2")
     expect(complete?.streamSeq).toBe(5)
     expect(complete?.needsHydration).toBe(false)
@@ -224,13 +185,7 @@ describe("workStreamStore (Route B)", () => {
   })
 
   it("merges pendingInput, sessionPhase, usage, and subagents on hydration and patchWorkLiveTurnMeta without regressing blocks", () => {
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_wt_meta",
-      turnId: "turn_meta",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Working on patch." },
-    })
+    emitTextDelta("ch_wt_meta", "turn_meta", 0, "Working on patch.")
 
     const pendingInput = {
       requestId: "req_meta",
@@ -252,13 +207,8 @@ describe("workStreamStore (Route B)", () => {
     ]
 
     // Hydrate at same streamSeq (0) -> blocks preserved, metadata merged
-    hydrateWorkLiveTurn("ch_wt_meta", {
-      channelId: "ch_wt_meta",
-      turnId: "turn_meta",
+    hydrateSnapshot("ch_wt_meta", "turn_meta", 0, [{ kind: "text", text: "older snapshot text" }], {
       runtime: "claude",
-      streamSeq: 0,
-      blocks: [{ kind: "text", text: "older snapshot text" }],
-      startedAt: "2026-12-12T08:00:00.000Z",
       pendingInput,
       sessionPhase: "waiting_input",
       usage,
@@ -312,13 +262,7 @@ describe("workStreamStore (Route B)", () => {
       subagents,
     })
 
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_pre",
-      turnId: "turn_pre",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "First token" },
-    })
+    emitTextDelta("ch_pre", "turn_pre", 0, "First token")
     expect(workStreamStore.state.get("ch_pre")).toMatchObject({
       turnId: "turn_pre",
       streamSeq: 0,
@@ -339,21 +283,9 @@ describe("workStreamStore (Route B)", () => {
     })
 
     // Local SSE seq 0 applies contiguously
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_local",
-      turnId: "wt_local_turn_1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Fast local token" },
-    })
+    emitTextDelta("ch_local", "wt_local_turn_1", 0, "Fast local token")
     // Duplicate late cloud WS seq 0 is ignored O(1)
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_local",
-      turnId: "wt_local_turn_1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "DUPLICATE" },
-    })
+    emitTextDelta("ch_local", "wt_local_turn_1", 0, "DUPLICATE")
     expect(workStreamStore.state.get("ch_local")?.blocks).toEqual([{ kind: "text", text: "Fast local token" }])
 
     // Local work:turn_done locks terminal snapshot immediately
@@ -373,21 +305,8 @@ describe("workStreamStore (Route B)", () => {
     })
 
     // Late stream frames, metadata patches, or /live snapshots must not regress terminal state
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_local",
-      turnId: "wt_local_turn_1",
-      streamSeq: 1,
-      patch: { op: "text_delta", blockIndex: 0, text: " late" },
-    })
-    hydrateWorkLiveTurn("ch_local", {
-      channelId: "ch_local",
-      turnId: "wt_local_turn_1",
-      runtime: "codex",
-      streamSeq: 5,
-      blocks: [{ kind: "text", text: "stale snapshot" }],
-      startedAt: "2026-12-12T08:00:00.000Z",
-    })
+    emitTextDelta("ch_local", "wt_local_turn_1", 1, " late")
+    hydrateSnapshot("ch_local", "wt_local_turn_1", 5, [{ kind: "text", text: "stale snapshot" }])
     patchWorkLiveTurnMeta("ch_local", "wt_local_turn_1", { sessionPhase: "running" })
     expect(workStreamStore.state.get("ch_local")?.blocks).toEqual([{ kind: "text", text: "Fast local token — done." }])
     expect(workStreamStore.state.get("ch_local")?.terminal?.status).toBe("completed")
@@ -437,44 +356,19 @@ describe("workStreamStore (Route B)", () => {
 
     try {
       // First gapped patch (seq 1) transitions channel into needsHydration = true (1 store notification)
-      applyWorkStreamEvent({
-        type: "community:work.stream",
-        channelId: "ch_buf",
-        turnId: "turn_buf",
-        streamSeq: 1,
-        patch: { op: "text_delta", blockIndex: 0, text: "1," },
-      })
+      emitTextDelta("ch_buf", "turn_buf", 1, "1,")
       expect(storeNotifications).toBe(1)
 
       // 300 additional gapped patches + duplicates must NOT re-emit store state while already needsHydration
       for (let seq = 2; seq <= 300; seq += 1) {
-        applyWorkStreamEvent({
-          type: "community:work.stream",
-          channelId: "ch_buf",
-          turnId: "turn_buf",
-          streamSeq: seq,
-          patch: { op: "text_delta", blockIndex: 0, text: `${seq},` },
-        })
+        emitTextDelta("ch_buf", "turn_buf", seq, `${seq},`)
       }
       // Duplicate seq 300 ignored cleanly
-      applyWorkStreamEvent({
-        type: "community:work.stream",
-        channelId: "ch_buf",
-        turnId: "turn_buf",
-        streamSeq: 300,
-        patch: { op: "text_delta", blockIndex: 0, text: "DUP," },
-      })
+      emitTextDelta("ch_buf", "turn_buf", 300, "DUP,")
       expect(storeNotifications).toBe(1)
 
       // Bounded to newest 256 patches (45..300): hydrating at seq 44 replays 45..300 contiguously
-      hydrateWorkLiveTurn("ch_buf", {
-        channelId: "ch_buf",
-        turnId: "turn_buf",
-        runtime: "codex",
-        streamSeq: 44,
-        blocks: [{ kind: "text", text: "base:" }],
-        startedAt: "2026-12-12T08:00:00.000Z",
-      })
+      hydrateSnapshot("ch_buf", "turn_buf", 44, [{ kind: "text", text: "base:" }])
       const hydrated = workStreamStore.state.get("ch_buf")
       expect(hydrated?.streamSeq).toBe(300)
       expect(hydrated?.needsHydration).toBe(false)
@@ -489,30 +383,11 @@ describe("workStreamStore (Route B)", () => {
   })
 
   it("drains contiguous buffered patches when hydrating a seeded streamSeq=-1 snapshot during needsHydration", () => {
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_seed_drain",
-      turnId: "turn_seed_1",
-      streamSeq: 1,
-      patch: { op: "text_delta", blockIndex: 0, text: " world" },
-    })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_seed_drain",
-      turnId: "turn_seed_1",
-      streamSeq: 0,
-      patch: { op: "text_delta", blockIndex: 0, text: "Hello" },
-    })
+    emitTextDelta("ch_seed_drain", "turn_seed_1", 1, " world")
+    emitTextDelta("ch_seed_drain", "turn_seed_1", 0, "Hello")
     expect(workStreamStore.state.get("ch_seed_drain")?.needsHydration).toBe(true)
 
-    hydrateWorkLiveTurn("ch_seed_drain", {
-      channelId: "ch_seed_drain",
-      turnId: "turn_seed_1",
-      runtime: "claude",
-      streamSeq: -1,
-      blocks: [],
-      startedAt: "2026-12-12T08:00:00.000Z",
-    })
+    hydrateSnapshot("ch_seed_drain", "turn_seed_1", -1, [], { runtime: "claude" })
 
     const state = workStreamStore.state.get("ch_seed_drain")
     expect(state?.needsHydration).toBe(false)
@@ -563,13 +438,7 @@ describe("workStreamStore (Route B)", () => {
       optimisticPending: true,
       sessionPhase: "reading",
     })
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: "ch_opt_gap",
-      turnId: "turn_gap_opt",
-      streamSeq: 2,
-      patch: { op: "text_delta", blockIndex: 0, text: "late chunk" },
-    })
+    emitTextDelta("ch_opt_gap", "turn_gap_opt", 2, "late chunk")
     expect(workStreamStore.state.get("ch_opt_gap")).toMatchObject({
       turnId: "turn_gap_opt",
       needsHydration: true,

@@ -51,6 +51,58 @@ vi.mock("@/lib/community-db/sync", async (importOriginal) => {
   }
 })
 
+function msgAt(seq: number, overrides: Record<string, unknown> = {}) {
+  const sec = String(seq).padStart(2, "0")
+  return {
+    id: `m_${seq}`,
+    type: "chat" as const,
+    seq,
+    createdAt: `2026-08-15T00:00:${sec}.000Z`,
+    ...overrides,
+  }
+}
+
+function readPage(
+  channelId: string,
+  rows: Parameters<typeof messageSeedFixture>[1],
+  overrides: Omit<Parameters<typeof messageReadPageFixture>[0], "messages"> = {},
+) {
+  return messageReadPageFixture({
+    messages: messageSeedFixture(channelId, rows),
+    ...overrides,
+  })
+}
+
+function cachedMessageIds(client: QueryClient, queryKey: readonly unknown[]) {
+  return client.getQueryData<{
+    pages: Array<{ messages: Array<{ id: string }> }>
+  }>(queryKey)?.pages.flatMap((page) => page.messages.map((message) => message.id))
+}
+
+async function seedChannelAccess(
+  registry: Awaited<ReturnType<typeof createCommunityQueryOwner>>["registry"],
+  serverId: string,
+  channelId: string,
+  name: string,
+) {
+  ingestServerDetail(registry, serverDirectoryFixture({
+    id: serverId,
+    name,
+    discriminator: "0001",
+    description: "",
+    icon: null,
+    ownerId: "a",
+    categories: [{ id: "cat_1", name: "Chats", channels: [{ id: channelId, name: channelId, active: false, unread: false }] }],
+  }))
+  await registry.collections.channelMemberships.utils.writeUpsert({
+    id: `${channelId}:a:access`,
+    channelId,
+    userId: "a",
+    relation: "access",
+    source: "added",
+  })
+}
+
 function seedActiveQuery(
   queryClient: QueryClient,
   queryKey: readonly unknown[],
@@ -58,40 +110,14 @@ function seedActiveQuery(
 ) {
   const data = {
     pages: [
-      {
-        messages: [{
-          id: "m_2",
-          type: "chat",
-          seq: 2,
-          createdAt: "2026-08-15T00:00:02.000Z",
-        }],
-        hasMore: true,
-        cursor: "older-2",
-        latestSeq: 2,
-      },
-      {
-        messages: [{
-          id: "m_1",
-          type: "chat",
-          seq: 1,
-          createdAt: "2026-08-15T00:00:01.000Z",
-        }],
-        hasMore: false,
-        latestSeq: 2,
-      },
+      { messages: [msgAt(2)], hasMore: true, cursor: "older-2", latestSeq: 2 },
+      { messages: [msgAt(1)], hasMore: false, latestSeq: 2 },
     ],
-    pageParams: [
-      initialWindow,
-      { mode: "older", cursor: "older-2" },
-    ],
+    pageParams: [initialWindow, { mode: "older", cursor: "older-2" }],
   }
   queryClient.setQueryData(queryKey, { ...data, pages: data.pages.map((page) => messageWindowPage(page as MessagesPage)) })
   const queryFn = vi.fn(async () => ({ stale: true }))
-  const observer = new QueryObserver(queryClient, {
-    queryKey,
-    queryFn,
-    staleTime: Infinity,
-  })
+  const observer = new QueryObserver(queryClient, { queryKey, queryFn, staleTime: Infinity })
   return { queryFn, unsubscribe: observer.subscribe(() => undefined) }
 }
 
@@ -100,19 +126,11 @@ function seedEmptyActiveQuery(
   queryKey: readonly unknown[],
 ) {
   queryClient.setQueryData(queryKey, {
-    pages: [{
-      messages: [],
-      hasMore: false,
-      latestSeq: 0,
-    }],
+    pages: [{ messages: [], hasMore: false, latestSeq: 0 }],
     pageParams: [{ mode: "newest" }],
   })
   const queryFn = vi.fn(async () => ({ stale: true }))
-  const observer = new QueryObserver(queryClient, {
-    queryKey,
-    queryFn,
-    staleTime: Infinity,
-  })
+  const observer = new QueryObserver(queryClient, { queryKey, queryFn, staleTime: Infinity })
   return { queryFn, unsubscribe: observer.subscribe(() => undefined) }
 }
 
@@ -532,23 +550,8 @@ describe("focused message reconnect catch-up", () => {
     const { unsubscribe } = seedActiveQuery(queryClient, queryKey)
     const setQueryDataSpy = vi.spyOn(queryClient, "setQueryData")
     apiFetchMock
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_gap", [{
-          id: "m_2",
-          type: "chat",
-          seq: 2,
-          createdAt: "2026-08-15T00:00:02.000Z",
-        }]),
-        latestSeq: 6,
-        hasMore: false,
-      }))
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_gap", [3, 4, 5, 6].map((seq) => ({
-          id: `m_${seq}`,
-          type: "chat",
-          seq,
-          createdAt: `2026-08-15T00:00:0${seq}.000Z`,
-        }))),
+      .mockResolvedValueOnce(readPage("ch_gap", [msgAt(2)], { latestSeq: 6, hasMore: false }))
+      .mockResolvedValueOnce(readPage("ch_gap", [3, 4, 5, 6].map((seq) => msgAt(seq)), {
         latestSeq: 6,
         hasMoreNewer: false,
       }))
@@ -632,24 +635,9 @@ describe("focused message reconnect catch-up", () => {
     )
     await vi.waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
 
-    expect(queryClient.getQueryData<{
-      pages: Array<{ messages: Array<{ id: string }> }>
-    }>(queryKey)?.pages.flatMap((page) => page.messages.map((message) => message.id))).toEqual([
-      "m_2",
-      "m_1",
-    ])
+    expect(cachedMessageIds(queryClient, queryKey)).toEqual(["m_2", "m_1"])
 
-    resolveRefresh(messageReadPageFixture({
-      messages: messageSeedFixture("ch_visible", [{
-        id: "m_2",
-        type: "chat",
-        seq: 2,
-        createdAt: "2026-08-15T00:00:02.000Z",
-      }]),
-      hasMore: true,
-      cursor: "older-2",
-      latestSeq: 2,
-    }))
+    resolveRefresh(readPage("ch_visible", [msgAt(2)], { hasMore: true, cursor: "older-2", latestSeq: 2 }))
     await reconciliation
     unsubscribe()
   })
@@ -805,31 +793,12 @@ describe("focused message reconnect catch-up", () => {
       signal: AbortSignal
     }) => {
       if (pageParam.mode === "newest") {
-        return {
-          messages: messageSeedFixture("ch_race", [{
-            id: "m_2",
-            type: "chat",
-            seq: 2,
-            createdAt: "2026-08-15T00:00:02.000Z",
-          }]),
-          hasMore: true,
-          cursor: "older-2",
-          latestSeq: 2,
-        }
+        return { messages: messageSeedFixture("ch_race", [msgAt(2)]), hasMore: true, cursor: "older-2", latestSeq: 2 }
       }
       olderCallCount += 1
       olderSignals.push(signal)
       if (olderCallCount === 1) return staleOlder
-      return {
-        messages: messageSeedFixture("ch_race", [{
-          id: "m_1",
-          type: "chat",
-          seq: 1,
-          createdAt: "2026-08-15T00:00:01.000Z",
-        }]),
-        hasMore: false,
-        latestSeq: 3,
-      }
+      return { messages: messageSeedFixture("ch_race", [msgAt(1)]), hasMore: false, latestSeq: 3 }
     })
     const observer = new InfiniteQueryObserver(queryClient, {
       queryKey,
@@ -851,32 +820,8 @@ describe("focused message reconnect catch-up", () => {
       expect(olderCallCount).toBe(1)
     })
     apiFetchMock
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_race", [{
-          id: "m_2",
-          type: "chat",
-          seq: 2,
-          createdAt: "2026-08-15T00:00:02.000Z",
-        }, {
-          id: "m_3",
-          type: "chat",
-          seq: 3,
-          createdAt: "2026-08-15T00:00:03.000Z",
-        }]),
-        hasMore: true,
-        cursor: "older-2",
-        latestSeq: 3,
-      }))
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_race", [{
-          id: "m_3",
-          type: "chat",
-          seq: 3,
-          createdAt: "2026-08-15T00:00:03.000Z",
-        }]),
-        hasMoreNewer: false,
-        latestSeq: 3,
-      }))
+      .mockResolvedValueOnce(readPage("ch_race", [msgAt(2), msgAt(3)], { hasMore: true, cursor: "older-2", latestSeq: 3 }))
+      .mockResolvedValueOnce(readPage("ch_race", [msgAt(3)], { hasMoreNewer: false, latestSeq: 3 }))
 
     const cancel = vi.spyOn(queryClient, "cancelQueries")
     const foreground = reconcileFocusedMessageQueries(queryClient, "channel", "ch_race")
@@ -884,19 +829,13 @@ describe("focused message reconnect catch-up", () => {
     expect(queryClient.getQueryCache().find({ queryKey: [...queryKey, "reconcile"], exact: true })?.state.fetchStatus).toBe("fetching")
     await Promise.all([foreground, reconnect])
     expect(cancel).toHaveBeenCalledOnce()
-    resolveStaleOlder(messageReadPageFixture({
-      messages: messageSeedFixture("ch_race", [{ id: "stale_m_1" }]),
-      hasMore: false,
-      latestSeq: 2,
-    }))
+    resolveStaleOlder(readPage("ch_race", [{ id: "stale_m_1" }], { hasMore: false, latestSeq: 2 }))
     const outcome = await pendingOlder
     if (request === "viewport fill") expect(outcome).toBeInstanceOf(CancelledError)
 
     expect(olderSignals[0]?.aborted).toBe(true)
     expect(olderCallCount).toBe(calls)
-    expect(queryClient.getQueryData<{
-      pages: Array<{ messages: Array<{ id: string }> }>
-    }>(queryKey)?.pages.flatMap((page) => page.messages.map((message) => message.id))).toEqual(ids)
+    expect(cachedMessageIds(queryClient, queryKey)).toEqual(ids)
     unsubscribe()
   })
 
@@ -979,16 +918,7 @@ describe("focused message reconnect catch-up", () => {
     async (kind, queryKey, scopeId) => {
       const { client: queryClient } = await createCommunityQueryOwner("a")
       const { queryFn, unsubscribe } = seedEmptyActiveQuery(queryClient, queryKey)
-      apiFetchMock.mockResolvedValue(messageReadPageFixture({
-        messages: messageSeedFixture(scopeId, [{
-          id: "m_first",
-          type: "chat",
-          seq: 1,
-          createdAt: "2026-08-15T00:00:01.000Z",
-        }]),
-        hasMore: false,
-        latestSeq: 1,
-      }))
+      apiFetchMock.mockResolvedValue(readPage(scopeId, [msgAt(1, { id: "m_first" })], { hasMore: false, latestSeq: 1 }))
 
       await reconcileFocusedMessageQueries(queryClient, kind, scopeId)
 
@@ -997,10 +927,7 @@ describe("focused message reconnect catch-up", () => {
         `/api/community/channels/${scopeId}/messages?includeRefs=1`, expect.objectContaining({ assertActive: expect.any(Function) }),
       )
       expect(queryFn).not.toHaveBeenCalled()
-      const messages = queryClient.getQueryData<{
-        pages: Array<{ messages: Array<{ id: string }> }>
-      }>(queryKey)?.pages[0].messages ?? []
-      expect(messages.map((message) => message.id)).toEqual(["m_first"])
+      expect(cachedMessageIds(queryClient, queryKey) ?? []).toEqual(["m_first"])
       unsubscribe()
     },
   )
@@ -1126,16 +1053,7 @@ describe("focused message reconnect catch-up", () => {
       const { client: queryClient } = await createCommunityQueryOwner("a")
       const queryFn = vi.fn()
         .mockRejectedValueOnce(new Error("offline"))
-        .mockResolvedValueOnce(messageReadPageFixture({
-          messages: messageSeedFixture(scopeId, [{
-            id: "m_after_reconnect",
-            type: "chat",
-            seq: 1,
-            createdAt: "2026-08-15T00:00:01.000Z",
-          }]),
-          hasMore: false,
-          latestSeq: 1,
-        }))
+        .mockResolvedValueOnce(readPage(scopeId, [msgAt(1, { id: "m_after_reconnect" })], { hasMore: false, latestSeq: 1 }))
       const observer = new InfiniteQueryObserver(queryClient, {
         queryKey,
         queryFn,
@@ -1152,12 +1070,7 @@ describe("focused message reconnect catch-up", () => {
 
       expect(queryFn).toHaveBeenCalledTimes(2)
       expect(apiFetchMock).not.toHaveBeenCalled()
-      const data = queryClient.getQueryData<{
-        pages: Array<{ messages: Array<{ id: string }> }>
-      }>(queryKey)
-      expect(data?.pages[0].messages.map((message) => message.id)).toEqual([
-        "m_after_reconnect",
-      ])
+      expect(cachedMessageIds(queryClient, queryKey)).toEqual(["m_after_reconnect"])
       unsubscribe()
     },
   )
@@ -1167,12 +1080,7 @@ describe("focused message reconnect catch-up", () => {
     const queryKey = communityKeys.channelMessages("ch_anchor")
     queryClient.setQueryData(queryKey, {
       pages: [{
-        messages: [{
-          id: "m_10",
-          type: "chat",
-          seq: 10,
-          createdAt: "2026-08-15T00:00:10.000Z",
-        }],
+        messages: [msgAt(10)],
         hasMoreOlder: true,
         olderCursor: "older-10",
         hasMoreNewer: true,
@@ -1189,29 +1097,14 @@ describe("focused message reconnect catch-up", () => {
     })
     const unsubscribe = observer.subscribe(() => undefined)
     apiFetchMock
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_anchor", [{
-          id: "m_10",
-          type: "chat",
-          seq: 10,
-          createdAt: "2026-08-15T00:00:10.000Z",
-        }]),
+      .mockResolvedValueOnce(readPage("ch_anchor", [msgAt(10)], {
         hasMoreOlder: true,
         olderCursor: "older-10",
         hasMoreNewer: true,
         newerCursor: "newer-10",
         latestSeq: 11,
       }))
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_anchor", [{
-          id: "m_11",
-          type: "chat",
-          seq: 11,
-          createdAt: "2026-08-15T00:00:11.000Z",
-        }]),
-        hasMoreNewer: false,
-        latestSeq: 11,
-      }))
+      .mockResolvedValueOnce(readPage("ch_anchor", [msgAt(11)], { hasMoreNewer: false, latestSeq: 11 }))
 
     await reconcileFocusedMessageQueries(queryClient, "channel", "ch_anchor")
 
@@ -1234,38 +1127,13 @@ describe("focused message reconnect catch-up", () => {
     const queryKey = communityKeys.channelMessages("ch_1")
     const { queryFn, unsubscribe } = seedActiveQuery(queryClient, queryKey)
     apiFetchMock
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_1", [{
-          id: "m_2",
-          type: "chat",
-          seq: 2,
-          createdAt: "2026-08-15T00:00:02.000Z",
-        }]),
-        hasMore: true,
-        cursor: "older-2",
-        latestSeq: 4,
-      }))
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_1", [{
-          id: "m_3",
-          type: "chat",
-          seq: 3,
-          createdAt: "2026-08-15T00:00:03.000Z",
-        }]),
+      .mockResolvedValueOnce(readPage("ch_1", [msgAt(2)], { hasMore: true, cursor: "older-2", latestSeq: 4 }))
+      .mockResolvedValueOnce(readPage("ch_1", [msgAt(3)], {
         hasMoreNewer: true,
         newerCursor: "2026-08-15T00:00:03.000Z|m_3",
         latestSeq: 4,
       }))
-      .mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_1", [{
-          id: "m_4",
-          type: "chat",
-          seq: 4,
-          createdAt: "2026-08-15T00:00:04.000Z",
-        }]),
-        hasMoreNewer: false,
-        latestSeq: 4,
-      }))
+      .mockResolvedValueOnce(readPage("ch_1", [msgAt(4)], { hasMoreNewer: false, latestSeq: 4 }))
 
     await reconcileFocusedMessageQueries(queryClient, "channel", "ch_1")
 
@@ -1307,25 +1175,9 @@ describe("focused message reconnect catch-up", () => {
     const { client: queryClient } = await createCommunityQueryOwner("a")
     const queryKey = communityKeys.channelMessages("ch_bounded")
     const { unsubscribe } = seedActiveQuery(queryClient, queryKey)
-    apiFetchMock.mockResolvedValueOnce(messageReadPageFixture({
-      messages: messageSeedFixture("ch_bounded", [{
-        id: "m_2",
-        type: "chat",
-        seq: 2,
-        createdAt: "2026-08-15T00:00:02.000Z",
-      }]),
-      hasMore: true,
-      cursor: "older-2",
-      latestSeq: 100,
-    }))
+    apiFetchMock.mockResolvedValueOnce(readPage("ch_bounded", [msgAt(2)], { hasMore: true, cursor: "older-2", latestSeq: 100 }))
     for (let seq = 3; seq <= 10; seq += 1) {
-      apiFetchMock.mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_bounded", [{
-          id: `m_${seq}`,
-          type: "chat",
-          seq,
-          createdAt: `2026-08-15T00:00:${String(seq).padStart(2, "0")}.000Z`,
-        }]),
+      apiFetchMock.mockResolvedValueOnce(readPage("ch_bounded", [msgAt(seq)], {
         hasMoreNewer: true,
         newerCursor: `2026-08-15T00:00:${String(seq).padStart(2, "0")}.000Z|m_${seq}`,
         latestSeq: 100,
@@ -1356,14 +1208,7 @@ describe("focused message reconnect catch-up", () => {
     const { client: queryClient } = await createCommunityQueryOwner("a")
     const queryKey = communityKeys.channelMessages("ch_1")
     const { queryFn, unsubscribe } = seedActiveQuery(queryClient, queryKey)
-    apiFetchMock.mockResolvedValue(messageReadPageFixture({
-      messages: messageSeedFixture("ch_1", [{
-        id: "m_2",
-        type: "chat",
-        seq: 2,
-        content: "edited while disconnected",
-        createdAt: "2026-08-15T00:00:02.000Z",
-      }]),
+    apiFetchMock.mockResolvedValue(readPage("ch_1", [msgAt(2, { content: "edited while disconnected" })], {
       hasMore: true,
       cursor: "older-2",
       latestSeq: 2,
@@ -1398,23 +1243,11 @@ describe("focused message reconnect catch-up", () => {
             ...current,
             pages: [{
               ...current.pages[0],
-              messages: [...current.pages[0].messages, {
-                id: "m_live",
-                type: "chat",
-                seq: 3,
-                createdAt: "2026-08-15T00:00:03.000Z",
-              }],
+              messages: [...current.pages[0].messages, msgAt(3, { id: "m_live" })],
             }, ...current.pages.slice(1)],
           }
         : current)
-      return messageReadPageFixture({
-        messages: messageSeedFixture("ch_1", [{
-          id: "m_2",
-          type: "chat",
-          seq: 2,
-          content: "refreshed",
-          createdAt: "2026-08-15T00:00:02.000Z",
-        }]),
+      return readPage("ch_1", [msgAt(2, { content: "refreshed" })], {
         hasMore: true,
         cursor: "older-2",
         latestSeq: 2,
@@ -1437,13 +1270,7 @@ describe("focused message reconnect catch-up", () => {
     const { client: queryClient } = await createCommunityQueryOwner("a")
     const queryKey = communityKeys.dmMessages("dm_1")
     const { queryFn, unsubscribe } = seedActiveQuery(queryClient, queryKey)
-    apiFetchMock.mockResolvedValue(messageReadPageFixture({
-      messages: messageSeedFixture("dm_1", [{
-        id: "m_2",
-        type: "chat",
-        seq: 2,
-        createdAt: "2026-08-15T00:00:02.000Z",
-      }]),
+    apiFetchMock.mockResolvedValue(readPage("dm_1", [msgAt(2)], {
       hasMore: true,
       cursor: "older-2",
       latestSeq: 2,
@@ -1538,33 +1365,18 @@ describe("focused message reconnect catch-up", () => {
 
   it("normalizes an evicted newest-window leading older param on tail catch-up so subsequent live messages append contiguously", async () => {
     const { client, registry } = await createCommunityQueryOwner("a")
-    ingestServerDetail(registry, serverDirectoryFixture({
-      id: "srv_tail",
-      name: "Tail",
-      discriminator: "0001",
-      description: "",
-      icon: null,
-      ownerId: "a",
-      categories: [{ id: "cat_1", name: "Chats", channels: [{ id: "ch_evicted", name: "evicted", active: false, unread: false }] }],
-    }))
-    await registry.collections.channelMemberships.utils.writeUpsert({
-      id: "ch_evicted:a:access",
-      channelId: "ch_evicted",
-      userId: "a",
-      relation: "access",
-      source: "added",
-    })
+    await seedChannelAccess(registry, "srv_tail", "ch_evicted", "Tail")
     const queryKey = communityKeys.channelMessagesWindow("ch_evicted", { mode: "newest" }, null)
     const evictedData = {
       pages: [
         messageWindowPage({
-          messages: messageSeedFixture("ch_evicted", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          messages: messageSeedFixture("ch_evicted", [msgAt(5)]),
           hasMoreOlder: true,
           olderCursor: "2026-08-15T00:00:05.000Z|m_5",
           latestSeq: 7,
         }),
         messageWindowPage({
-          messages: messageSeedFixture("ch_evicted", [{ id: "m_4", seq: 4, createdAt: "2026-08-15T00:00:04.000Z" }]),
+          messages: messageSeedFixture("ch_evicted", [msgAt(4)]),
           hasMoreOlder: false,
           latestSeq: 7,
         }),
@@ -1579,20 +1391,12 @@ describe("focused message reconnect catch-up", () => {
     const unsubscribe = observer.subscribe(() => undefined)
     try {
       apiFetchMock
-        .mockResolvedValueOnce(messageReadPageFixture({
-          messages: messageSeedFixture("ch_evicted", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+        .mockResolvedValueOnce(readPage("ch_evicted", [msgAt(5)], {
           hasMore: true,
           cursor: "2026-08-15T00:00:05.000Z|m_5",
           latestSeq: 7,
         }))
-        .mockResolvedValueOnce(messageReadPageFixture({
-          messages: messageSeedFixture("ch_evicted", [
-            { id: "m_6", seq: 6, createdAt: "2026-08-15T00:00:06.000Z" },
-            { id: "m_7", seq: 7, createdAt: "2026-08-15T00:00:07.000Z" },
-          ]),
-          hasMoreNewer: false,
-          latestSeq: 7,
-        }))
+        .mockResolvedValueOnce(readPage("ch_evicted", [msgAt(6), msgAt(7)], { hasMoreNewer: false, latestSeq: 7 }))
 
       await reconcileWindow(client, { kind: "channel", scopeId: "ch_evicted", serverId: "srv_tail" }, queryKey, 7)
 
@@ -1603,7 +1407,7 @@ describe("focused message reconnect catch-up", () => {
       const windowOptions = messageWindowOptions(client, "ch_evicted", { mode: "newest" })
       expect(windowOptions.getPreviousPageParam?.(updated.pages[0], updated.pages, updated.pageParams[0], updated.pageParams)).toBeUndefined()
 
-      const nextMessage = messageSeedFixture("ch_evicted", [{ id: "m_8", seq: 8, createdAt: "2026-08-15T00:00:08.000Z" }])[0]!
+      const nextMessage = messageSeedFixture("ch_evicted", [msgAt(8)])[0]!
       ingestMessages(registry, "ch_evicted", [nextMessage])
       expect(appendContiguousTailMessageToWindow(client, "ch_evicted", nextMessage)).toBe(true)
       expect(client.getQueryData<typeof evictedData>(queryKey)?.pages[0].messages.map((m) => m.id)).toEqual(["m_5", "m_6", "m_7", "m_8"])
@@ -1618,7 +1422,7 @@ describe("focused message reconnect catch-up", () => {
     const evictedData = {
       pages: [
         messageWindowPage({
-          messages: messageSeedFixture("ch_partial", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          messages: messageSeedFixture("ch_partial", [msgAt(5)]),
           hasMoreOlder: true,
           olderCursor: "2026-08-15T00:00:05.000Z|m_5",
           latestSeq: 20,
@@ -1631,14 +1435,12 @@ describe("focused message reconnect catch-up", () => {
     const unsubscribe = observer.subscribe(() => undefined)
     try {
       apiFetchMock
-        .mockResolvedValueOnce(messageReadPageFixture({
-          messages: messageSeedFixture("ch_partial", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+        .mockResolvedValueOnce(readPage("ch_partial", [msgAt(5)], {
           hasMore: true,
           cursor: "2026-08-15T00:00:05.000Z|m_5",
           latestSeq: 20,
         }))
-        .mockResolvedValueOnce(messageReadPageFixture({
-          messages: messageSeedFixture("ch_partial", [{ id: "m_6", seq: 6, createdAt: "2026-08-15T00:00:06.000Z" }]),
+        .mockResolvedValueOnce(readPage("ch_partial", [msgAt(6)], {
           hasMoreNewer: true,
           newerCursor: "2026-08-15T00:00:06.000Z|m_6",
           latestSeq: 20,
@@ -1656,27 +1458,12 @@ describe("focused message reconnect catch-up", () => {
 
   it("normalizes a leading newer param back to newest on reconcileWindow tail catch-up so live WS messages append", async () => {
     const { client, registry } = await createCommunityQueryOwner("a")
-    ingestServerDetail(registry, serverDirectoryFixture({
-      id: "srv_newer_tail",
-      name: "Newer Tail",
-      discriminator: "0001",
-      description: "",
-      icon: null,
-      ownerId: "a",
-      categories: [{ id: "cat_1", name: "Chats", channels: [{ id: "ch_newer_tail", name: "newer-tail", active: false, unread: false }] }],
-    }))
-    await registry.collections.channelMemberships.utils.writeUpsert({
-      id: "ch_newer_tail:a:access",
-      channelId: "ch_newer_tail",
-      userId: "a",
-      relation: "access",
-      source: "added",
-    })
+    await seedChannelAccess(registry, "srv_newer_tail", "ch_newer_tail", "Newer Tail")
     const queryKey = communityKeys.channelMessagesWindow("ch_newer_tail", { mode: "newest" }, null)
     const newerTailData = {
       pages: [
         messageWindowPage({
-          messages: messageSeedFixture("ch_newer_tail", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          messages: messageSeedFixture("ch_newer_tail", [msgAt(5)]),
           hasMoreOlder: true,
           olderCursor: "2026-08-15T00:00:05.000Z|m_5",
           hasMoreNewer: false,
@@ -1689,14 +1476,7 @@ describe("focused message reconnect catch-up", () => {
     const observer = new QueryObserver(client, { queryKey, queryFn: async () => newerTailData, staleTime: Infinity })
     const unsubscribe = observer.subscribe(() => undefined)
     try {
-      apiFetchMock.mockResolvedValueOnce(messageReadPageFixture({
-        messages: messageSeedFixture("ch_newer_tail", [
-          { id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" },
-          { id: "m_6", seq: 6, createdAt: "2026-08-15T00:00:06.000Z" },
-        ]),
-        hasMoreNewer: false,
-        latestSeq: 6,
-      }))
+      apiFetchMock.mockResolvedValueOnce(readPage("ch_newer_tail", [msgAt(5), msgAt(6)], { hasMoreNewer: false, latestSeq: 6 }))
 
       await reconcileWindow(client, { kind: "channel", scopeId: "ch_newer_tail", serverId: "srv_newer_tail" }, queryKey, 6)
 
@@ -1704,7 +1484,7 @@ describe("focused message reconnect catch-up", () => {
       expect(updated.pages[0].hasMoreNewer).toBe(false)
       expect(updated.pageParams[0]).toEqual({ mode: "newest" })
 
-      const nextMessage = messageSeedFixture("ch_newer_tail", [{ id: "m_7", seq: 7, createdAt: "2026-08-15T00:00:07.000Z" }])[0]!
+      const nextMessage = messageSeedFixture("ch_newer_tail", [msgAt(7)])[0]!
       ingestMessages(registry, "ch_newer_tail", [nextMessage])
       expect(appendContiguousTailMessageToWindow(client, "ch_newer_tail", nextMessage)).toBe(true)
       expect(client.getQueryData<typeof newerTailData>(queryKey)?.pages[0].messages.map((m) => m.id)).toEqual(["m_5", "m_6", "m_7"])
@@ -1715,22 +1495,7 @@ describe("focused message reconnect catch-up", () => {
 
   it("appends a contiguous tail message when the page watermark latestSeq is already ahead of the last cached message", async () => {
     const { client, registry } = await createCommunityQueryOwner("a")
-    ingestServerDetail(registry, serverDirectoryFixture({
-      id: "srv_watermark",
-      name: "Watermark",
-      discriminator: "0001",
-      description: "",
-      icon: null,
-      ownerId: "a",
-      categories: [{ id: "cat_1", name: "Chats", channels: [{ id: "ch_watermark", name: "watermark", active: false, unread: false }] }],
-    }))
-    await registry.collections.channelMemberships.utils.writeUpsert({
-      id: "ch_watermark:a:access",
-      channelId: "ch_watermark",
-      userId: "a",
-      relation: "access",
-      source: "added",
-    })
+    await seedChannelAccess(registry, "srv_watermark", "ch_watermark", "Watermark")
     const queryKey = communityKeys.channelMessagesWindow("ch_watermark", { mode: "newest" }, null)
     const seeded = {
       pages: [
