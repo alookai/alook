@@ -331,6 +331,31 @@ export async function handleOwnedBotRuntimeRequest(
     : Response.json({ error: result.error }, { status: result.status })
 }
 
+async function sendBotTasksSyncHint(
+  context: WsDurableContext,
+  ws: WebSocket,
+  userId: string,
+  bots: readonly OwnedBotRuntimeEntry[],
+  socketState: SocketSnapshotState,
+  mySeq: number,
+  nowMs: number,
+  snapshotAt: string,
+): Promise<void> {
+  const hasOwnerBotTasks = queries.communityBotTask?.hasOwnerBotTasks
+  if (bots.length === 0 || !hasOwnerBotTasks) return
+  const doneSinceIso = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString()
+  const hasTasks = await withD1Retry(
+    () => hasOwnerBotTasks(createPrimaryDb(context.env.DB), userId, bots.map((b) => b.botId), doneSinceIso),
+    { route: "ws-do:bot-runtime-snapshot-bot-tasks" },
+  ).catch(() => false)
+  if (!hasTasks || socketState.seq !== mySeq) return
+  if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
+  const sync = encodeCommunityBrowserEvent({
+    type: WS_EVENTS.BOT_TASK_UPDATE, botId: "*", channelId: "*", messageId: "*", state: "sync", updatedAt: snapshotAt,
+  })
+  if (sync.ok) { try { ws.send(sync.body) } catch { } }
+}
+
 export async function sendOwnedBotRuntimeSnapshot(
   context: WsDurableContext,
   ws: WebSocket,
@@ -381,38 +406,25 @@ export async function sendOwnedBotRuntimeSnapshot(
       ? { runningWorkThreads: [...runningWorkThreads] as ActiveWorkThreadSnapshot[] }
       : {}
     const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, ...workThreadsField, snapshotAt })
-    let sentSnapshot = false
     if (encoded.ok) {
-      try { ws.send(encoded.body); sentSnapshot = true } catch { return }
-    } else if (encoded.reason === "oversized" && bots.length > 0) {
+      try { ws.send(encoded.body) } catch { return }
+      await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
+      return
+    }
+    if (encoded.reason === "oversized" && bots.length > 0) {
       const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], ...workThreadsField, snapshotAt })
       if (emptySnap.ok) {
-        try { ws.send(emptySnap.body); sentSnapshot = true } catch { return }
+        try { ws.send(emptySnap.body) } catch { return }
         for (const entry of bots) {
           const update = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [entry] })
           if (!update.ok) continue
-          try { ws.send(update.body) } catch { return }
+          try { ws.send(update.body) } catch { break }
         }
+        await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
+        return
       }
     }
-    if (!sentSnapshot) {
-      context.log.warn("owned_bot_runtime_snapshot_encode_failed", { userId, reason: encoded.ok ? "unknown" : encoded.reason, botCount: bots.length })
-      return
-    }
-    const hasOwnerBotTasks = queries.communityBotTask?.hasOwnerBotTasks
-    if (bots.length > 0 && hasOwnerBotTasks) {
-      const doneSinceIso = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString()
-      const hasTasks = await withD1Retry(
-        () => hasOwnerBotTasks(createPrimaryDb(context.env.DB), userId, bots.map((b) => b.botId), doneSinceIso),
-        { route: "ws-do:bot-runtime-snapshot-bot-tasks" },
-      ).catch(() => false)
-      if (hasTasks && socketState.seq === mySeq && (typeof ws.readyState !== "number" || ws.readyState === WebSocket.OPEN)) {
-        const sync = encodeCommunityBrowserEvent({
-          type: WS_EVENTS.BOT_TASK_UPDATE, botId: "*", channelId: "*", messageId: "*", state: "sync", updatedAt: snapshotAt,
-        })
-        if (sync.ok) { try { ws.send(sync.body) } catch { } }
-      }
-    }
+    context.log.warn("owned_bot_runtime_snapshot_encode_failed", { userId, reason: encoded.reason, botCount: bots.length })
   } finally {
     if (socketState.seq === mySeq) socketState.inFlight = false
   }
