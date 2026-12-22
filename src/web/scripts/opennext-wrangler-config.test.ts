@@ -298,13 +298,19 @@ describe("Wrangler and Workers configuration", () => {
     })
 
     it("isolates ws-do [env.staging] onto staging D1 and DO namespaces", () => {
-      const { staging } = splitStagingSection(readRepositoryFile("src/ws-do/wrangler.toml"))
+      const { prod, staging } = splitStagingSection(readRepositoryFile("src/ws-do/wrangler.toml"))
+      expect(readTableEntries(prod, "[version_metadata]")).toEqual([
+        { binding: '"CF_VERSION_METADATA"' },
+      ])
       expect(readTableEntries(staging, "[env.staging]")).toEqual([
         {
           name: '"alook-ws-do-staging"',
           workers_dev: "false",
           preview_urls: "false",
         },
+      ])
+      expect(readTableEntries(staging, "[env.staging.version_metadata]")).toEqual([
+        { binding: '"CF_VERSION_METADATA"' },
       ])
       expect(readTableEntries(staging, "[[env.staging.d1_databases]]")).toEqual([
         {

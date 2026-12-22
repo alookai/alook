@@ -994,6 +994,13 @@
       ]
     },
     {
+      "file": "scripts/ci/release/wait-for-backend-ready.test.ts",
+      "prefixes": [
+        "src/shared/src/business-schema-version.ts",
+        "src/web/package.json"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
       "prefixes": [
         "src/",

@@ -55,6 +55,38 @@ describe("alook-api workerd runtime", () => {
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ status: "ok" })
     expect(response.headers.get("X-Request-ID")).toBeTruthy()
+
+    const ready = await worker.fetch(new Request("https://alook.ai/api/health/ready"))
+    expect(ready.status).toBe(200)
+    expect(ready.headers.get("Cache-Control")).toBe("no-store")
+    const readyBody = (await ready.json()) as {
+      ok: boolean
+      schemaVersion: number
+      apiVersionId: string | null
+      wsVersionId: string | null
+      wsSchemaVersion: number
+      checks: { api: boolean; wsDo: boolean; d1: boolean }
+    }
+    expect(readyBody).toEqual({
+      ok: true,
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      apiVersionId: expect.any(String),
+      wsVersionId: "ws-do-runtime-v1",
+      wsSchemaVersion: BUSINESS_SCHEMA_VERSION,
+      checks: { api: true, wsDo: true, d1: true },
+    })
+    expect(readyBody.apiVersionId?.length).toBeGreaterThan(0)
+
+    const readyHead = await worker.fetch(
+      new Request("https://alook.ai/api/health/ready", { method: "HEAD" }),
+    )
+    expect(readyHead.status).toBe(200)
+    expect(readyHead.headers.get("Cache-Control")).toBe("no-store")
+    expect(await readyHead.text()).toBe("")
+
+    const blockedReady = await worker.fetch(new Request("https://alook.page/api/health/ready"))
+    expect(blockedReady.status).toBe(404)
+    expect(blockedReady.headers.get("Cache-Control")).toBe("no-store")
   })
 
   it("reads and writes through D1 primary and unconstrained sessions in workerd", async () => {

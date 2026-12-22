@@ -23,6 +23,9 @@ head_sampling_rate = 0.05
 [observability.issues]
 enabled = true
 
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
 # Must match DEV_PORTS.wsDo in src/shared/src/constants/index.ts
 [dev]
 port = 8789
@@ -64,6 +67,9 @@ crons = []
 name = "alook-ws-do-staging"
 workers_dev = false
 preview_urls = false
+
+[env.staging.version_metadata]
+binding = "CF_VERSION_METADATA"
 
 [[env.staging.d1_databases]]
 binding = "DB"
