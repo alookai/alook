@@ -152,37 +152,50 @@ describe("Actor Egress Privacy Gateway AST contract", () => {
     expect(wsViolations[0]?.kind).toBe("raw-bot-identity-egress")
     expect(wsViolations[0]?.symbol).toBe("isBot")
 
-    // Cross-user src/api/src/routes/bots/tasks.ts MUST be scanned for raw bot-identity egress.
-    const tasksRawViolations = scanActorEgressContracts(REPO_ROOT, {
-      file: "src/api/src/routes/bots/tasks.ts",
-      source: `
-        export function handler(c: any, row: any) {
-          return c.json({ peer: { id: row.id, isBot: row.isBot } })
-        }
-      `,
-    })
-    expect(tasksRawViolations).toHaveLength(1)
-    expect(tasksRawViolations[0]?.symbol).toBe("isBot")
+    // Cross-user bots/tasks.ts and bots/telemetry-and-notifications.ts MUST be scanned for raw bot-identity egress.
+    for (const crossUserBotRoute of [
+      "src/api/src/routes/bots/tasks.ts",
+      "src/api/src/routes/bots/telemetry-and-notifications.ts",
+    ]) {
+      const routeViolations = scanActorEgressContracts(REPO_ROOT, {
+        file: crossUserBotRoute,
+        source: `
+          export function handler(c: any, row: any) {
+            return c.json({ peer: { id: row.id, isBot: row.isBot } })
+          }
+        `,
+      })
+      expect(routeViolations, crossUserBotRoute).toHaveLength(1)
+      expect(routeViolations[0]?.symbol).toBe("isBot")
+    }
   })
 
-  it("restricts global handle lookup helpers to verified scoped gateways", () => {
+  it("restricts global handle lookup helpers (including destructuring, re-export, and bracket access) to verified scoped gateways", () => {
     const blocked = scanActorEgressContracts(REPO_ROOT, {
       file: "src/api/src/routes/messages/properties.ts",
       source: `
         import { getUsersByHandlesInternal } from "@alook/shared"
+        export { getUserByNameCaseInsensitive as lookupByName } from "@alook/shared"
         export async function handler(db: any, handles: any) {
           const alias = queries.user.getUserByNameAndDiscriminator
+          const { getUsersByHandlesInternal: fn } = queries.user
+          const bracket = queries.user["getUsersByHandlesInternal"]
           return [
             await getUsersByHandlesInternal(db, handles),
             await queries.user.getUsersByHandlesInternal(db, handles),
             alias,
+            fn,
+            bracket,
           ]
         }
       `,
     })
     expect(blocked.map((v) => `${v.kind}:${v.symbol}`)).toEqual([
       "unscoped-handle-lookup:getUsersByHandlesInternal",
+      "unscoped-handle-lookup:getUserByNameCaseInsensitive",
       "unscoped-handle-lookup:getUserByNameAndDiscriminator",
+      "unscoped-handle-lookup:getUsersByHandlesInternal",
+      "unscoped-handle-lookup:getUsersByHandlesInternal",
       "unscoped-handle-lookup:getUsersByHandlesInternal",
       "unscoped-handle-lookup:getUsersByHandlesInternal",
     ])

@@ -51,7 +51,14 @@ const ZOD_DERIVATION_METHODS = new Set([
   "deepPartial",
 ])
 const LEGACY_WEB_API_PREFIX = "src/web/src/app/api/"
-const WORKERS_CONCURRENCY_PREFIXES = ["src/api/src/", "src/ws-do/src/", "src/shared/src/"] as const
+const WORKERS_CONCURRENCY_PREFIXES = [
+  "src/api/src/",
+  "src/ws-do/src/",
+  "src/shared/src/",
+  "src/page-host/src/",
+  "src/queue-worker/src/",
+  "src/email-worker/src/",
+] as const
 const MAX_WORKERS_OUTBOUND_CONCURRENCY = 6
 const CONCURRENCY_NAME_RE = /concurrency/i
 /**
@@ -219,10 +226,12 @@ export function findRuntimePerfAntipatternsInSource(
   const visit = (node: ts.Node, insideFunctionOrLoop: boolean) => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       checkConcurrencyInitializer(node.name.text, node.initializer, node)
-    } else if (ts.isPropertyAssignment(node)) {
+    } else if (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) {
       const propName =
         ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : undefined
       if (propName) checkConcurrencyInitializer(propName, node.initializer, node)
+    } else if (ts.isParameter(node) && ts.isIdentifier(node.name)) {
+      checkConcurrencyInitializer(node.name.text, node.initializer, node)
     }
     if (ts.isCallExpression(node)) {
       if (

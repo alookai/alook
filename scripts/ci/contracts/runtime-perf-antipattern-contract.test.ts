@@ -123,14 +123,25 @@ describe("runtime perf antipattern contract (byte-by-byte stream reads & nested 
     const badWorkers = [
       "const SLIDES_R2_WRITE_CONCURRENCY = 8",
       "const opts = { maxConcurrency: 10 }",
+      "class Pool { static WORKER_CONCURRENCY = 7 }",
+      "function run(concurrency = 9) { return concurrency }",
       "const OK_CONCURRENCY = 6",
     ].join("\n")
 
-    const violations = findRuntimePerfAntipatternsInSource("src/shared/src/community/example.ts", badWorkers)
-    expect(violations.map((v) => ({ line: v.line, rule: v.rule }))).toEqual([
-      { line: 1, rule: "no-workers-concurrency-over-6" },
-      { line: 2, rule: "no-workers-concurrency-over-6" },
-    ])
+    for (const workerFile of [
+      "src/shared/src/community/example.ts",
+      "src/page-host/src/static-host.mjs",
+      "src/queue-worker/src/consumer.ts",
+      "src/email-worker/src/worker.ts",
+    ]) {
+      const violations = findRuntimePerfAntipatternsInSource(workerFile, badWorkers)
+      expect(violations.map((v) => ({ line: v.line, rule: v.rule })), workerFile).toEqual([
+        { line: 1, rule: "no-workers-concurrency-over-6" },
+        { line: 2, rule: "no-workers-concurrency-over-6" },
+        { line: 3, rule: "no-workers-concurrency-over-6" },
+        { line: 4, rule: "no-workers-concurrency-over-6" },
+      ])
+    }
 
     expect(findRuntimePerfAntipatternsInSource("src/daemon/src/example.ts", badWorkers)).toEqual([])
     expect(findRuntimePerfAntipatternsInSource("src/web/src/example.ts", badWorkers)).toEqual([])

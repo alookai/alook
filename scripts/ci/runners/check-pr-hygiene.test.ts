@@ -1026,17 +1026,32 @@ describe("step-0-reuse gate", () => {
 
   it("rejects horizontal code-golfing on added production JS/TS lines while allowing normal code and tests", () => {
     const loopPacked = "  for (const x of xs) { seen.add(x); count += 1 }"
+    const loopCallHeader = "  for (const x of map.values()) { seen.add(x); count += 1 }"
+    const loopForAwait = "  for await (const x of xs) { seen.add(x); count += 1 }"
+    const loopNestedBrace = "  for (const x of xs) { out.push({ id: x }); count += 1 }"
     const tryPacked =
-      "  try { const parsed = JSON.parse(rawPayload); applyNormalizedState(parsed) } catch (err) { reportError(err) }"
+      "  try { const payload = { a: 1 }; applyNormalizedState(payload) } catch (err) { reportError({ err }) }"
     const typePacked =
       "export type UpdateState = { phase: 'current' | 'updating' | 'failed'; expectedVersion: number; availableBuildId?: string; latestDaemonVersion?: string }"
 
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", loopPacked)).toContain("single-line loop")
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", loopCallHeader)).toContain("single-line loop")
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", loopForAwait)).toContain("single-line loop")
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", loopNestedBrace)).toContain("single-line loop")
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", tryPacked)).toContain("try/catch")
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", typePacked)).toContain("type/interface")
 
-    // Short idiomatic empty catch, <=140ch compact type, and test files stay allowed.
-    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "  try { cleanup() } catch {}")).toBeNull()
+    // Single-statement loop with trailing semicolon or string semicolon, comment-only catch,
+    // <=140ch compact type, and test files stay allowed.
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "  for (const x of xs) { seen.add(x); }")).toBeNull()
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", '  for (const x of xs) { parts.push("a;b") }')).toBeNull()
+    expect(
+      findHorizontalCompressionIssue(
+        "src/web/src/foo.ts",
+        "  try { fs.rmSync(veryLongTemporaryDirectoryPath, { recursive: true, force: true }); } catch { /* ignore */ }",
+      ),
+    ).toBeNull()
+    expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "  try { cleanup() } catch { }")).toBeNull()
     expect(findHorizontalCompressionIssue("src/web/src/foo.ts", "export type Pt = { x: number; y: number }")).toBeNull()
     expect(findHorizontalCompressionIssue("src/web/src/foo.test.ts", loopPacked)).toBeNull()
 
