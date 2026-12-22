@@ -1,7 +1,6 @@
 import type { Command } from "commander";
 import type { DaemonInfo } from "./daemon-start.js";
 import { parseDaemonInstallSource } from "./daemon-install-source.js";
-import { readCredentialFromStdin } from "./daemon-bootstrap-exchange.js";
 import { silentCommand } from "./command-helpers.js";
 import { CliError, printEnvelope } from "./cli-runtime.js";
 import { consumeEnvVarCaseInsensitive } from "@alook/shared/child-env";
@@ -86,6 +85,7 @@ export function registerDaemonCommands(program: Command): void {
         return;
       }
       if (credentialStdin) {
+        const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
         const stdinPayload = await readCredentialFromStdin();
         if (stdinPayload.type === "machine-key") {
           await daemonStart({
