@@ -220,9 +220,9 @@ export function useBotTriggerStartImQr(botId: string) {
         exact: true,
       })
     },
-    onSuccess: (started, { triggerId }) => {
+    onSuccess: async (started, { triggerId }) => {
       const qrKey = communityKeys.botImQrStatus(botId, triggerId)
-      void client.cancelQueries({ queryKey: qrKey, exact: true })
+      await client.cancelQueries({ queryKey: qrKey, exact: true })
       client.setQueryData<BotImQrStatusResponse>(qrKey, (current) => ({
         triggerId,
         connectionStatus: current?.connectionStatus ?? "scan_required",
