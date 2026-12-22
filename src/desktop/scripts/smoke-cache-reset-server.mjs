@@ -231,6 +231,7 @@ export function createReleaseServerController(releases, bus) {
     }
 
     if (req.method === "GET" && pathname === "/trap-sw.js") {
+      log("HTTP GET /trap-sw.js");
       res.writeHead(200, {
         "content-type": "application/javascript; charset=utf-8",
         "cache-control": "no-store",
