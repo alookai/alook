@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import {
@@ -167,6 +169,65 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
       const descLen = CAMPAIGN_LANDING_PAGES[variant].meta.description.length
       expect(descLen).toBeGreaterThanOrEqual(145)
       expect(descLen).toBeLessThanOrEqual(160)
+    }
+  })
+
+  it("enforces WCAG AA >= 4.5:1 light-mode contrast via --landing-accent-dim on pillar small text", () => {
+    const parseHex = (hex: string): [number, number, number] => {
+      const n = Number.parseInt(hex.replace("#", ""), 16)
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    }
+    const luminance = (hex: string) => {
+      const [r, g, b] = parseHex(hex).map((c) => {
+        const s = c / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    }
+    const contrast = (fg: string, bg: string) => {
+      const l1 = luminance(fg)
+      const l2 = luminance(bg)
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }
+
+    const css = readFileSync(resolve(__dirname, "../brand/technostalgia.css"), "utf8")
+    const lightBlock = css.match(/\.alook-tn\s+\.landing\[class\]\s*\{([\s\S]*?)\}/)?.[1] ?? ""
+    const accentDimHex = lightBlock.match(/--landing-accent-dim:\s*(#[0-9a-fA-F]{6})/)?.[1]
+    expect(accentDimHex).toBeDefined()
+    expect(contrast(accentDimHex!, "#ffffff")).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(accentDimHex!, "#fffdf8")).toBeGreaterThanOrEqual(4.5)
+
+    for (const variant of VARIANTS) {
+      const content = CAMPAIGN_LANDING_PAGES[variant]
+      withRenderedLandingDocument(
+        createElement(CampaignPillarRoute, { variant }),
+        `https://alook.ai${content.path}`,
+        (doc) => {
+          const guideCards = Array.from(doc.querySelectorAll('section[aria-labelledby="pillar-related-heading"] a'))
+          expect(guideCards.length).toBeGreaterThan(0)
+          for (const card of guideCards) {
+            const titleClasses = (card.querySelector("h3")?.getAttribute("class") ?? "").split(/\s+/)
+            expect(titleClasses).toContain("group-hover:text-(--landing-accent-dim)")
+            expect(titleClasses).toContain("dark:group-hover:text-(--landing-accent)")
+            expect(titleClasses).not.toContain("group-hover:text-(--landing-accent)")
+
+            const cta = Array.from(card.querySelectorAll("span")).find((el) => el.textContent?.trim() === "Read guide")
+            const ctaClasses = (cta?.getAttribute("class") ?? "").split(/\s+/)
+            expect(ctaClasses).toContain("text-(--landing-accent-dim)")
+            expect(ctaClasses).toContain("dark:text-(--landing-accent)")
+            expect(ctaClasses).not.toContain("text-(--landing-accent)")
+          }
+
+          const stepLabels = Array.from(doc.querySelectorAll('section[aria-labelledby="pillar-setup-heading"] span.font-mono'))
+          if (variant === "claude-group-chat") expect(stepLabels.length).toBeGreaterThan(0)
+          for (const label of stepLabels) {
+            const classes = (label.getAttribute("class") ?? "").split(/\s+/)
+            expect(classes).toContain("text-(--landing-accent-dim)")
+            expect(classes).toContain("dark:text-(--landing-accent)")
+            expect(classes).not.toContain("text-(--landing-accent)")
+          }
+        },
+      )
     }
   })
 })
