@@ -28,43 +28,35 @@ const ATTACHMENT_REUPLOAD_HINT = "1:1 DM attachments cannot be forwarded outward
 const SLIDES_ZIP_MAX_ASSETS = 40
 const SLIDES_ZIP_MAX_BYTES = 16 * 1024 * 1024
 const SLIDES_ZIP_MAX_UNPACKED_BYTES = 32 * 1024 * 1024
-const SLIDES_R2_WRITE_CONCURRENCY = 8
+// Match Cloudflare Workers' 6 simultaneous outbound connections limit per invocation.
+const SLIDES_R2_WRITE_CONCURRENCY = 6
 
 type R2WriteOutcome = { ok: true } | { ok: false; status: 400 | 403 | 404 | 409 | 413 | 500 | 502 | 503; error: string }
+type R2WriteFailure = Extract<R2WriteOutcome, { ok: false }>
 
 async function runBoundedR2Writes(
   tasks: ReadonlyArray<() => Promise<R2WriteOutcome>>,
   concurrency: number,
-): Promise<Extract<R2WriteOutcome, { ok: false }> | null> {
+): Promise<R2WriteFailure | null> {
   if (tasks.length === 0) return null
-  if (tasks.length === 1) {
-    const res = await tasks[0]!()
-    return res.ok ? null : res
-  }
   let nextIndex = 0
-  let firstFailure: Extract<R2WriteOutcome, { ok: false }> | null = null
-  let firstError: unknown = null
-  let hasError = false
-  const workerCount = Math.min(concurrency, tasks.length)
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (!firstFailure && !hasError) {
-      const idx = nextIndex
+  const outcome: { value: { kind: "failure"; value: R2WriteFailure } | { kind: "error"; error: unknown } | null } = { value: null }
+  const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+    while (!outcome.value) {
+      const idx = nextIndex++
       if (idx >= tasks.length) return
-      nextIndex += 1
       try {
         const res = await tasks[idx]!()
-        if (!res.ok && !firstFailure) firstFailure = res
+        if (!res.ok && !outcome.value) outcome.value = { kind: "failure", value: res }
       } catch (err) {
-        if (!hasError) {
-          hasError = true
-          firstError = err
-        }
+        if (!outcome.value) outcome.value = { kind: "error", error: err }
       }
     }
   })
   await Promise.all(workers)
-  if (hasError) throw firstError
-  return firstFailure
+  if (!outcome.value) return null
+  if (outcome.value.kind === "error") throw outcome.value.error
+  return outcome.value.value
 }
 
 export interface PagePublishMediaBucket extends DocStorageBucket {

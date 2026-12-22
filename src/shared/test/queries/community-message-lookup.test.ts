@@ -3,6 +3,8 @@ import { communityFriendship } from "../../src/db/community-schema";
 import {
   getLatestMessageSeq,
   getMessageIdentityByChannelAndSeq,
+  getWakeMessageScopeById,
+  getWakeMessageScopesByIds,
   listMessagesReferencingFriendship,
 } from "../../src/db/queries/community/message";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -80,6 +82,26 @@ describe("community message lookup queries", () => {
         { messageId: "card-2", channelId: "second-dm", peerUserIds: ["other", "right"] },
       ]);
       await expect(listMessagesReferencingFriendship(db, "absent")).resolves.toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("batches wake message scopes via getWakeMessageScopesByIds with parity to getWakeMessageScopeById", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await seedUsers(db, [{ id: "author" }]);
+      await seedChannels(db, [{ id: "chan-1" }, { id: "chan-2" }]);
+      await seedMessages(db, [
+        { id: "msg-1", channelId: "chan-1", authorId: "author", seq: 1 },
+        { id: "msg-2", channelId: "chan-2", authorId: "author", seq: 4 },
+      ]);
+      await expect(getWakeMessageScopesByIds(db, [])).resolves.toEqual(new Map());
+      const batch = await getWakeMessageScopesByIds(db, ["msg-1", "msg-2", "msg-1", "msg-missing"]);
+      expect(batch.size).toBe(2);
+      expect(batch.get("msg-1")).toEqual(await getWakeMessageScopeById(db, "msg-1"));
+      expect(batch.get("msg-2")).toEqual(await getWakeMessageScopeById(db, "msg-2"));
+      expect(batch.has("msg-missing")).toBe(false);
     } finally {
       sqlite.close();
     }

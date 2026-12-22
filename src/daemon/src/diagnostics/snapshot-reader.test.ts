@@ -369,4 +369,49 @@ describe("B2c snapshot reader", () => {
       expect(fsMocks.lstatSync).not.toHaveBeenCalled();
     },
   );
+
+  it("reassembles multi-chunk (> 64 KiB) lines spanning chunk boundaries, drops boundary-spanning oversize lines, and handles empty files", async () => {
+    const api = await loadSubject();
+    const dir = tempDir();
+
+    // Multi-chunk file (> 64 KiB) with normal lines crossing the 64 KiB boundary and an oversize line crossing a boundary
+    const multiPath = join(dir, "multi-chunk.jsonl");
+    const filler = "a".repeat(900);
+    const lines: string[] = [];
+    for (let i = 0; i < 72; i += 1) {
+      lines.push(JSON.stringify({ id: `row-${i}`, timeMs: 1000 + i, filler }));
+    }
+    // Line ~70 crosses 64 KiB; now append a line that exceeds maxLineBytes and crosses into next chunk
+    lines.push(JSON.stringify({ id: "too-big", timeMs: 2000, filler: "b".repeat(1500) }));
+    lines.push(JSON.stringify({ id: "after-big", timeMs: 2001, filler: "ok" }));
+    writeFileSync(multiPath, `${lines.join("\n")}\n`);
+    expect(statSync(multiPath).size).toBeGreaterThan(64 * 1024);
+
+    const multiSink = createRotatingFileSink(multiPath, 1024 * 1024, { mode: 0o600, hardMaxBytes: true });
+    const multiRes = await api.readSnapshotJsonLines({
+      source: multiSink,
+      sourceName: "daemon_log",
+      fromMs: 0,
+      maxLineBytes: 1200,
+      timestampOf,
+    });
+    expect(multiRes.rows).toHaveLength(73);
+    expect(multiRes.rows[0]?.value.id).toBe("row-0");
+    expect(multiRes.rows.at(-1)?.value.id).toBe("after-big");
+    expect(multiRes.warnings).toEqual(["line_too_long"]);
+    expect(multiRes.droppedRows).toBe(1);
+
+    // Empty 0-byte file
+    const emptyPath = join(dir, "empty.jsonl");
+    writeFileSync(emptyPath, "");
+    const emptySink = createRotatingFileSink(emptyPath, 4096, { mode: 0o600, hardMaxBytes: true });
+    const emptyRes = await api.readSnapshotJsonLines({
+      source: emptySink,
+      sourceName: "fsm_trace",
+      fromMs: 0,
+      maxLineBytes: 1024,
+      timestampOf,
+    });
+    expect(emptyRes).toEqual({ rows: [], warnings: [], droppedRows: 0 });
+  });
 });

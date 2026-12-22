@@ -17,7 +17,6 @@ import { buildUnreadWakeCommandFromResolved } from "@alook/shared/wake-dispatch"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { broadcastWakeTyping } from "./machine-control"
 import { notifyUserDO } from "./presence-typing"
-import { notifyUserDOBatch } from "./user-broadcast-batch"
 
 export type BroadcastableWorkMessage = {
   id: string
@@ -79,18 +78,6 @@ export async function emitWorkUnreadBump(
   opts?: { passive?: boolean },
 ): Promise<void> {
   await notifyUserDO(context, userId, buildWorkUnreadBumpEvent(userId, channelId, opts))
-}
-
-export async function flushUserEventBatches(
-  context: WsDurableContext,
-  eventsByUser: ReadonlyMap<string, readonly unknown[]>,
-): Promise<void> {
-  if (eventsByUser.size === 0) return
-  await Promise.all(
-    [...eventsByUser.entries()].map(([ownerUserId, events]) =>
-      notifyUserDOBatch(context, ownerUserId, events),
-    ),
-  )
 }
 const WORK_MESSAGE_PREVIEW_BUDGETS = [32_000, 12_000, 4_000, 512] as const
 

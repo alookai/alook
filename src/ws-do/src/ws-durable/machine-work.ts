@@ -23,7 +23,6 @@ import {
   buildWorkUnreadBumpEvent,
   emitWorkUnreadBump,
   extractTrailingWorkTextForMentions,
-  flushUserEventBatches,
   loadAssistantWorkAttachments,
   notifyWorkMentions,
 } from "./machine-work-broadcast"
@@ -696,7 +695,9 @@ export async function handleWorkUplinkFrame(
         }
       }
 
-      await flushUserEventBatches(context, reconcileEventsByUser)
+      if (reconcileEventsByUser.size > 0) {
+        await Promise.all([...reconcileEventsByUser].map(([u, evs]) => notifyUserDOBatch(context, u, evs)))
+      }
 
       // Offline delete convergence: close and purge local scratch for threads deleted from D1.
       const reportedChannelIds = [...new Set([...(frame.warmChannelIds ?? []), ...frame.activeTurns.map((t) => t.channelId)])]

@@ -17,8 +17,8 @@ const PII_SCAN_WINDOW_CHARS = 16 * 1024;
 const PII_SCAN_OVERLAP_CHARS = 2048;
 const PII_SCAN_EDGE_EXPAND_MAX_CHARS = 1024;
 const PII_SCAN_BATCH_SIZE = 8;
-const PII_ARCHIVE_SMALL_BATCH_SIZE = 32;
-const PII_ARCHIVE_SMALL_BATCH_CHARS = 64 * 1024;
+const PII_ARCHIVE_SMALL_BATCH_SIZE = 16;
+const PII_ARCHIVE_SMALL_BATCH_CHARS = 32 * 1024;
 const PII_ATTACHMENT_IDLE_READ_TIMEOUT_MS = 30_000;
 export const PII_ATTACHMENT_SCAN_TIMEOUT_MS = 8_000;
 const MAX_PEM_LABEL_CHARS = 64;
@@ -669,10 +669,7 @@ export async function scanTextForPii(pii: PiiProxy, botId: string, text: string,
   }
 }
 
-interface PiiTextBatcher {
-  push(text: string): Promise<void>;
-  flush(): Promise<void>;
-}
+type PiiTextBatcher = { push(text: string): Promise<void>; flush(): Promise<void> };
 
 function createPiiTextBatcher(pii: PiiProxy, botId: string, deadlineMs: number): PiiTextBatcher {
   const pending: string[] = [];
@@ -694,14 +691,10 @@ function createPiiTextBatcher(pii: PiiProxy, botId: string, deadlineMs: number):
         await scanTextForPii(pii, botId, text, deadlineMs);
         return;
       }
-      if (pending.length > 0 && pendingChars + text.length > PII_ARCHIVE_SMALL_BATCH_CHARS) {
-        await flush();
-      }
+      if (pending.length > 0 && pendingChars + text.length > PII_ARCHIVE_SMALL_BATCH_CHARS) await flush();
       pending.push(text);
       pendingChars += text.length;
-      if (pending.length >= PII_ARCHIVE_SMALL_BATCH_SIZE || pendingChars >= PII_ARCHIVE_SMALL_BATCH_CHARS) {
-        await flush();
-      }
+      if (pending.length >= PII_ARCHIVE_SMALL_BATCH_SIZE || pendingChars >= PII_ARCHIVE_SMALL_BATCH_CHARS) await flush();
     },
     flush,
   };

@@ -58,14 +58,13 @@ export function createInternalCommunityUserBatchRequest(
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
   signal?: AbortSignal,
 ): Request {
-  const headers = new Headers({
-    "content-type": "application/json",
-    [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
-  })
-  headers.set(COMMUNITY_CONTRACT_HEADER, String(contract))
   return new Request("http://internal/community-broadcast-batch", {
     method: "POST",
-    headers,
+    headers: new Headers({
+      "content-type": "application/json",
+      [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+      [COMMUNITY_CONTRACT_HEADER]: String(contract),
+    }),
     body: `{"events":[${preEncodedEventBodies.join(",")}]}`,
     ...(signal ? { signal } : {}),
   })
@@ -81,10 +80,7 @@ export function chunkEncodedCommunityBodies(
   let currentBytes = 16
   for (const body of bodies) {
     const nextBytes = utf8ByteLength(body) + 1
-    if (
-      current.length > 0
-      && (current.length >= maxItems || currentBytes + nextBytes > maxBytes)
-    ) {
+    if (current.length > 0 && (current.length >= maxItems || currentBytes + nextBytes > maxBytes)) {
       chunks.push(current)
       current = []
       currentBytes = 16

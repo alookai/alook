@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockGetWakeMessageScopeById = vi.fn();
+const mockGetWakeMessageScopesByIds = vi.fn();
 vi.mock("../../src/db/queries/community/message", () => ({
   getWakeMessageScopeById: (...a: unknown[]) => mockGetWakeMessageScopeById(...a),
+  getWakeMessageScopesByIds: (...a: unknown[]) => mockGetWakeMessageScopesByIds(...a),
 }));
 
 const mockGetBotWakeContext = vi.fn();
@@ -541,16 +543,19 @@ describe("dispatchOneUnreadWake", () => {
     expect(paths.filter((p) => p === "/internal/broadcast-bot-audit-events")).toHaveLength(1);
   });
 
-  it("coalesces distinct messages on the same machine into one /forward-agent-wake-batch RPC when coalesceByMachine is true", async () => {
+  it("batches distinct message-scope lookups via getWakeMessageScopesByIds and coalesces same-machine wakes when coalesceByMachine is true", async () => {
     const inputs = Array.from({ length: 12 }, (_, i) => ({
       messageId: `msg_${i}`,
       botUserId: `bot_${i}`,
     }));
-    mockGetWakeMessageScopeById.mockImplementation(async (_db: unknown, messageId: string) => ({
-      ...MESSAGE_CHANNEL,
-      id: messageId,
-      seq: Number(messageId.slice(4)) + 1,
-    }));
+    mockGetWakeMessageScopesByIds.mockResolvedValueOnce(
+      new Map(
+        inputs.map(({ messageId }, idx) => [
+          messageId,
+          { ...MESSAGE_CHANNEL, id: messageId, seq: idx + 1 },
+        ]),
+      ),
+    );
     setupReadyBatchMocks(Object.fromEntries(inputs.map(({ botUserId }) => [botUserId, "m_1"])));
 
     const forwardBatches: Array<{ path: string; count: number }> = [];
@@ -568,8 +573,32 @@ describe("dispatchOneUnreadWake", () => {
     const results = await Promise.all(inputs.map((i) => dispatchOneUnreadWake(fakeDb, env, i, { batchContext })));
 
     expect(results.every((r) => r.outcome === "attempted")).toBe(true);
+    expect(mockGetWakeMessageScopesByIds).toHaveBeenCalledTimes(1);
+    expect(mockGetWakeMessageScopeById).not.toHaveBeenCalled();
     expect(forwardBatches).toEqual([
       { path: "/community-machine/by-id/m_1/forward-agent-wake-batch", count: 12 },
     ]);
+  });
+
+  it("falls back to per-message getWakeMessageScopeById when batched getWakeMessageScopesByIds throws", async () => {
+    const inputs = [
+      { messageId: "msg_a", botUserId: "bot_a" },
+      { messageId: "msg_b", botUserId: "bot_b" },
+    ];
+    mockGetWakeMessageScopesByIds.mockRejectedValueOnce(new Error("batch scope error"));
+    mockGetWakeMessageScopeById.mockImplementation(async (_db: unknown, messageId: string) => ({
+      ...MESSAGE_CHANNEL,
+      id: messageId,
+      seq: messageId === "msg_a" ? 1 : 2,
+    }));
+    setupReadyBatchMocks({ bot_a: "m_1", bot_b: "m_1" });
+    const env = makeEnv(async () => new Response(JSON.stringify({ attempted: 1 }), { status: 200 }));
+
+    const batchContext = createUnreadWakeBatchContext(fakeDb, env, inputs);
+    const results = await Promise.all(inputs.map((i) => dispatchOneUnreadWake(fakeDb, env, i, { batchContext })));
+
+    expect(results.every((r) => r.outcome === "attempted")).toBe(true);
+    expect(mockGetWakeMessageScopesByIds).toHaveBeenCalledTimes(1);
+    expect(mockGetWakeMessageScopeById).toHaveBeenCalledTimes(2);
   });
 });

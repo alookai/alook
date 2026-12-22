@@ -18,6 +18,7 @@ import { user } from "../../schema";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
+import { jsonTextSet } from "../json-set";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import {
   isMessageAttachmentConflict, isMessagePageConflict,
@@ -749,20 +750,33 @@ export async function getMessageIdentityByChannelAndSeq(
  * must not make an otherwise-real message look missing, and the wake
  * command never carries message content (the daemon prompts `inbox pull`).
  */
-export function buildGetWakeMessageScopeByIdQuery(db: Database, messageId: string) {
-  return db
-    .select({ id: communityMessage.id, seq: communityMessage.seq, authorId: communityMessage.authorId, channelId: communityMessage.channelId, type: communityMessage.type })
-    .from(communityMessage)
-    .where(and(eq(communityMessage.id, messageId), isNull(communityMessage.deletedAt)))
-    .limit(1);
-}
+type WakeMessageScope = { id: string; seq: number; authorId: string; channelId: string; type: string };
 
 export async function getWakeMessageScopeById(
   db: Database,
   messageId: string
-): Promise<{ id: string; seq: number; authorId: string; channelId: string; type: string } | null> {
-  const rows = await buildGetWakeMessageScopeByIdQuery(db, messageId);
+): Promise<WakeMessageScope | null> {
+  const rows = await db
+    .select({ id: communityMessage.id, seq: communityMessage.seq, authorId: communityMessage.authorId, channelId: communityMessage.channelId, type: communityMessage.type })
+    .from(communityMessage)
+    .where(and(eq(communityMessage.id, messageId), isNull(communityMessage.deletedAt)))
+    .limit(1);
   return rows[0] ?? null;
+}
+
+export async function getWakeMessageScopesByIds(
+  db: Database,
+  messageIds: readonly string[],
+): Promise<Map<string, WakeMessageScope>> {
+  const uniqueIds = [...new Set(messageIds.filter((id) => id.length > 0))];
+  const result = new Map<string, WakeMessageScope>();
+  if (uniqueIds.length === 0) return result;
+  const rows = await db
+    .select({ id: communityMessage.id, seq: communityMessage.seq, authorId: communityMessage.authorId, channelId: communityMessage.channelId, type: communityMessage.type })
+    .from(communityMessage)
+    .where(and(inArray(communityMessage.id, jsonTextSet(db, uniqueIds)), isNull(communityMessage.deletedAt)));
+  for (const row of rows) result.set(row.id, row);
+  return result;
 }
 
 export async function getMessage(db: Database, messageId: string) {

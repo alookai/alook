@@ -29,29 +29,25 @@ import { normalizeBrowserPayload } from "./typing-fanout"
 const MAX_USER_BROADCAST_BATCH_EVENTS = 400
 const NOTIFY_BATCH_MAX_FRAMES = 128
 
-type AuthorizeBatchDelivery = (
-  context: WsDurableContext,
-  targetUserId: string,
-  events: readonly CommunityWsEvent[],
-  unverifiedSockets: ReadonlySet<WebSocket>,
-  options: { readonly route: string; readonly errorLog: string },
-) => Promise<"deliver" | "denied" | Response>
-
-type BroadcastCommunityFn = (
-  context: WsDurableContext,
-  event: CommunityWsEvent,
-  targetUserId: string,
-  sourceContract?: CommunityContract,
-  preEncodedBody?: string,
-) => number
-
 export async function handleUserBroadcastBatch(
   context: WsDurableContext,
   request: Request,
   unverifiedSockets: ReadonlySet<WebSocket>,
   deps: {
-    authorizeCommunityDelivery: AuthorizeBatchDelivery
-    broadcastCommunity: BroadcastCommunityFn
+    authorizeCommunityDeliveryEvents: (
+      context: WsDurableContext,
+      targetUserId: string,
+      events: readonly CommunityWsEvent[],
+      unverifiedSockets: ReadonlySet<WebSocket>,
+      options: { readonly route: string; readonly errorLog: string },
+    ) => Promise<boolean[] | Response>
+    broadcastCommunity: (
+      context: WsDurableContext,
+      event: CommunityWsEvent,
+      targetUserId: string,
+      sourceContract?: CommunityContract,
+      preEncodedBody?: string,
+    ) => number
   },
 ): Promise<Response> {
   const reject = (failure: CommunityBrowserEventIngressFailure) => {
@@ -59,17 +55,13 @@ export async function handleUserBroadcastBatch(
     return invalidCommunityBrowserEventResponse(failure)
   }
   const targetUserId = getInternalCommunityUserTarget(request)
-  if (!isValidCommunityUserTarget(targetUserId)) {
-    return reject({ ok: false, reason: "invalid-target", type: "unknown" })
-  }
+  if (!isValidCommunityUserTarget(targetUserId)) return reject({ ok: false, reason: "invalid-target", type: "unknown" })
   const parsed = await readBoundedJsonRequest(request, COMMUNITY_BULK_BODY_MAX_BYTES)
   if (!parsed.ok) return reject(parsed)
   const body = parsed.value
   if (
     request.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)
-    || typeof body !== "object"
-    || body === null
-    || Array.isArray(body)
+    || typeof body !== "object" || body === null || Array.isArray(body)
     || Object.keys(body).some((key) => key !== "events")
     || !Array.isArray((body as { events?: unknown }).events)
   ) {
@@ -92,7 +84,7 @@ export async function handleUserBroadcastBatch(
     normalized.push({ event: res.event, body: res.body, contract: res.contract })
   }
 
-  const auth = await deps.authorizeCommunityDelivery(
+  const auth = await deps.authorizeCommunityDeliveryEvents(
     context,
     targetUserId,
     normalized.map((entry) => entry.event),
@@ -100,19 +92,28 @@ export async function handleUserBroadcastBatch(
     { route: "ws-do:community-content-access-batch", errorLog: "community_content_access_failed" },
   )
   if (auth instanceof Response) return auth
-  if (auth === "denied") {
-    context.log.info("community_content_access_denied", { targetUserId, eventCount: normalized.length })
-    return Response.json({ sent: 0 }, { status: 200 })
-  }
 
   let sent = 0
-  for (const entry of normalized) {
+  let deniedCount = 0
+  for (let i = 0; i < normalized.length; i += 1) {
+    if (!auth[i]) {
+      deniedCount += 1
+      continue
+    }
+    const entry = normalized[i]!
     if (entry.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
       const updated = await applyOwnedBotRuntimeBroadcastUpdate(context, targetUserId, entry.event)
-      if (!updated.ok) return Response.json({ error: updated.error }, { status: updated.status })
+      if (!updated.ok) {
+        if (normalized.length === 1) return Response.json({ error: updated.error }, { status: updated.status })
+        context.log.warn("owned_bot_runtime_batch_update_failed", { targetUserId, status: updated.status, error: updated.error })
+        continue
+      }
       if (!updated.changed) continue
     }
     sent += deps.broadcastCommunity(context, entry.event, targetUserId, entry.contract, entry.body)
+  }
+  if (deniedCount > 0) {
+    context.log.info("community_content_access_denied", { targetUserId, deniedCount, eventCount: normalized.length })
   }
   return Response.json({ sent })
 }
@@ -132,39 +133,39 @@ export async function notifyUserDOBatch(
     }
     return allOk
   }
-  if (
-    payloads.length === 1
-    || typeof context.env?.WS_DO?.get !== "function"
-    || typeof context.env?.WS_DO?.idFromName !== "function"
-  ) {
+  if (payloads.length === 1 || typeof context.env?.WS_DO?.get !== "function" || typeof context.env?.WS_DO?.idFromName !== "function") {
     return sendSequential()
   }
 
+  let allOk = true
   const encodedBodies: string[] = []
   for (const payload of payloads) {
     const normalized = normalizeBrowserPayload(context, payload)
-    if (!normalized.ok) continue
+    if (!normalized.ok) {
+      allOk = false
+      continue
+    }
     const prepared = prepareInternalBrowserBroadcastPayload(normalized.payload)
     if (prepared.kind !== "community") return sendSequential()
     encodedBodies.push(prepared.body)
   }
-  if (encodedBodies.length === 0) return true
-  if (encodedBodies.length === 1) {
-    if (opts?.shouldContinue && !opts.shouldContinue()) return true
-    return notifyUserDO(context, userId, null, encodedBodies[0]!)
-  }
+  if (encodedBodies.length === 0) return allOk
 
-  const chunks = chunkEncodedCommunityBodies(encodedBodies, NOTIFY_BATCH_MAX_FRAMES)
   const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + userId))
-  let allOk = true
-  for (const chunk of chunks) {
+  for (const chunk of chunkEncodedCommunityBodies(encodedBodies, NOTIFY_BATCH_MAX_FRAMES)) {
     if (opts?.shouldContinue && !opts.shouldContinue()) break
     try {
       const req = chunk.length === 1
         ? createInternalCommunityUserBroadcastRequest(userId, chunk[0]!)
         : createInternalCommunityUserBatchRequest(userId, chunk)
       const resp = await userStub.fetch(req)
-      if (!resp.ok) {
+      if (chunk.length > 1 && resp.status === 426) {
+        void resp.body?.cancel?.()?.catch?.(() => {})
+        for (const body of chunk) {
+          if (opts?.shouldContinue && !opts.shouldContinue()) break
+          if (!(await notifyUserDO(context, userId, null, body))) allOk = false
+        }
+      } else if (!resp.ok) {
         context.log.warn("notifyUserDOBatch: owner notify non-ok response", { userId, status: resp.status, count: chunk.length })
         allOk = false
       } else {

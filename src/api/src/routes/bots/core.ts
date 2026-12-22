@@ -492,10 +492,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       })),
     ]
     const fanoutTasks: Array<() => Promise<unknown>> = [
-      () =>
-        ownerDeliveries.length === 1
-          ? broadcastToUserSafe(fanoutDeps, authUser.userId, ownerDeliveries[0]!.event)
-          : broadcastDeliveriesSafe(fanoutDeps, ownerDeliveries),
+      () => broadcastDeliveriesSafe(fanoutDeps, ownerDeliveries),
       ...priorMemberships.map(
         (serverId) => () =>
           fanOutToServerMembers(fanoutDeps, serverId, {

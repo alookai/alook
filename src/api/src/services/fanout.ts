@@ -204,6 +204,10 @@ export function broadcastDeliveriesSafe(
   deliveries: readonly ApiCommunityUserDelivery[],
 ): Promise<void> {
   if (deliveries.length === 0) return Promise.resolve()
+  if (deliveries.length === 1) {
+    const only = deliveries[0]!
+    return broadcastToUserSafe(deps, only.userId, only.event)
+  }
   const work = (async () => {
     try {
       await broadcastCommunityDeliveries(deps, deliveries)

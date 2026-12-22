@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createWriteStream, unlinkSync } from "node:fs";
+import { closeSync, constants, createWriteStream, openSync, unlinkSync } from "node:fs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -120,8 +120,8 @@ export async function buildDiagnosticBundle(args: {
   const statusTime = typeof args.status?.timeMs === "number" ? args.status.timeMs : null;
 
   const fixedPrefixBytes = headerBytes.byteLength + (statusBytes?.byteLength ?? 0);
-  // Conservative upper bound for `bundle_footer` JSON (all fields are bounded fixed enums/numbers).
-  const footerUpperBoundBytes = 512;
+  // Conservative upper bound for `bundle_footer` JSON (worst-case all warnings + missingSources + counters < 600B).
+  const footerUpperBoundBytes = 1024;
 
   const envelope = (): { footer: Buffer; total: number } => {
     const firstEvent = retained[head]?.row.timeMs ?? null;
@@ -190,10 +190,10 @@ export async function buildDiagnosticBundle(args: {
         callback(null, chunk);
       },
     });
-    let created = false;
-    const destination = createWriteStream(args.outputPath, { flags: "wx", mode: 0o600 });
-    destination.once("open", () => { created = true; });
+    const fd = openSync(args.outputPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    let destination: ReturnType<typeof createWriteStream> | null = null;
     try {
+      destination = createWriteStream("", { fd, autoClose: true });
       await pipeline(
         Readable.from(chunks),
         createGzip({ level }),
@@ -201,7 +201,15 @@ export async function buildDiagnosticBundle(args: {
         destination,
       );
     } catch (error) {
-      if (created) { try { unlinkSync(args.outputPath); } catch {  } }
+      if (destination) {
+        if (!destination.destroyed) destination.destroy();
+        if (!destination.closed) {
+          await new Promise<void>((resolve) => destination!.once("close", resolve));
+        }
+      } else {
+        try { closeSync(fd); } catch {  }
+      }
+      try { unlinkSync(args.outputPath); } catch {  }
       throw error;
     }
     return {

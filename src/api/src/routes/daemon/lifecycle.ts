@@ -7,7 +7,7 @@ import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { broadcastToUser } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastDeliveriesSafe, broadcastToUserSafe } from "../../services/fanout"
+import { broadcastDeliveriesSafe } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
 import type { AppEnv } from "../../types"
 import { parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
@@ -308,9 +308,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
       },
     }))
     if (deliveries.length > 0) {
-      const work = deliveries.length === 1
-        ? broadcastToUserSafe(fanoutDeps, daemon.userId, deliveries[0]!.event)
-        : broadcastDeliveriesSafe(fanoutDeps, deliveries)
+      const work = broadcastDeliveriesSafe(fanoutDeps, deliveries)
       tryGetExecutionCtx(c)?.waitUntil(work)
     }
     return c.json({ ok: true, cleared: cleared.clearedChannelIds }, 200)

@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@alook/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -345,5 +345,81 @@ describe("B2c bounded gzip NDJSON bundle", () => {
       maxCompressedBytes: 64,
     })).rejects.toMatchObject({ code: "bundle_too_large" });
     expect(() => readFileSync(outputPath)).toThrow();
+  });
+
+  it("falls back cleanly from gzip level 1 to level 9 without EEXIST when level 1 exceeds maxCompressedBytes", async () => {
+    const api = await loadSubject();
+    const dir = tempDir();
+    // Semi-repetitive payload where gzip level 9 is materially smaller than gzip level 1.
+    const pattern = Array.from({ length: 400 }, (_, i) => `k${i % 37}=val_${i % 53}_${"ab".repeat((i % 7) + 1)}`).join(";");
+    const events = Array.from({ length: 40 }, (_, i) => event("daemon_log", `row-${i}`, 1000 + i, `${pattern}:${i % 11}`));
+
+    const probePath = join(dir, "probe.ndjson.gz");
+    await api.buildDiagnosticBundle({ outputPath: probePath, header: header(), status: null, events });
+    const rawNdjson = gunzipSync(readFileSync(probePath));
+    const level1Size = gzipSync(rawNdjson, { level: 1 }).byteLength;
+    const level9Size = gzipSync(rawNdjson, { level: 9 }).byteLength;
+    expect(level9Size).toBeLessThan(level1Size);
+
+    const outputPath = join(dir, "fallback-l9.ndjson.gz");
+    const artifact = await api.buildDiagnosticBundle({
+      outputPath,
+      header: header(),
+      status: null,
+      events,
+      maxCompressedBytes: level9Size + Math.floor((level1Size - level9Size) / 2),
+    });
+    expect(artifact.sizeBytes).toBeLessThanOrEqual(level1Size - 1);
+    expect(artifact.sizeBytes).toBe(statSync(outputPath).size);
+    expect(decode(outputPath).bytes).toEqual(rawNdjson);
+  });
+
+  it("rejects with EEXIST and preserves an already-existing outputPath untouched", async () => {
+    const api = await loadSubject();
+    const outputPath = join(tempDir(), "existing.ndjson.gz");
+    writeFileSync(outputPath, "PRESERVE_ME", "utf8");
+    await expect(api.buildDiagnosticBundle({
+      outputPath,
+      header: header(),
+      status: null,
+      events: [event("fsm", "one", 100)],
+    })).rejects.toMatchObject({ code: "EEXIST" });
+    expect(readFileSync(outputPath, "utf8")).toBe("PRESERVE_ME");
+  });
+
+  it("never overflows maxUncompressedBytes when full warnings and missingSources push footer past 512 bytes", async () => {
+    const api = await loadSubject();
+    const outputPath = join(tempDir(), "large-footer.ndjson.gz");
+    const allWarnings = [
+      "daemon_log_missing",
+      "fsm_trace_missing",
+      "status_missing",
+      "source_unavailable",
+      "malformed_json",
+      "line_too_long",
+      "incomplete_tail",
+      "invalid_timestamp",
+    ];
+    const maxUncompressedBytes = 1050;
+    await api.buildDiagnosticBundle({
+      outputPath,
+      header: header(),
+      status: null,
+      events: [
+        event("daemon_log", "e1", 100, "x".repeat(120)),
+        event("fsm", "e2", 200, "y".repeat(120)),
+        event("fsm", "e3", 300, "z".repeat(120)),
+      ],
+      sourceWarnings: allWarnings,
+      sourceDroppedRows: { daemon_log: 123456, fsm: 654321, status: 99 },
+      maxUncompressedBytes,
+    });
+    const decoded = decode(outputPath);
+    expect(decoded.bytes.byteLength).toBeLessThanOrEqual(maxUncompressedBytes);
+    expect(decoded.rows.at(-1)).toMatchObject({
+      recordType: "bundle_footer",
+      truncated: true,
+      missingSources: ["daemon_log", "fsm_trace", "status"],
+    });
   });
 });

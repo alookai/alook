@@ -130,7 +130,7 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       let result;
       try {
         entry = getOrCreateSandbox(plugin);
-        entry.deadline = now + 100;
+        entry.deadline = Date.now() + 100;
         entry.calls++;
         arg = entry.context.newString(input);
         result = entry.context.callFunction(

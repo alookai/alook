@@ -716,8 +716,9 @@ describe("credential proxy attachment PII filtering", () => {
     const cleanRes = await upload(cleanZip, "site.zip", "application/zip");
     expect(cleanRes.status).toBe(200);
     expect(seen).toHaveLength(1);
-    // 64 entries = 128+ filename/body segments -> batched into <= 8 worker IPC calls instead of 128+.
-    expect(spyBatch.mock.calls.length).toBeLessThanOrEqual(8);
+    // 64 entries = 128+ filename/body segments -> batched into bounded worker IPC calls instead of 128+.
+    expect(spyBatch.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(spyBatch.mock.calls.length).toBeLessThanOrEqual(12);
 
     const taintedEntries = [
       ...cleanEntries.slice(0, 63),
@@ -725,6 +726,24 @@ describe("credential proxy attachment PII filtering", () => {
     ];
     const taintedZip = Buffer.from(createPageZip(taintedEntries, "site"));
     await expectErrorCode(await upload(taintedZip, "site.zip", "application/zip"), "PII_BLOCKED");
+    expect(seen).toHaveLength(1);
+
+    // Interleaved > 16 KiB large entry + small entries + nested ZIP archive sharing batcher
+    const nestedInner = Buffer.from(
+      createPageZip([{ path: "nested/secret.txt", data: Buffer.from("nested SECRET_ZIP_MARKER_99", "utf8") }], "inner"),
+    );
+    const interleavedZip = Buffer.from(
+      createPageZip(
+        [
+          { path: "small-1.txt", data: Buffer.from("clean-1", "utf8") },
+          { path: "large.txt", data: Buffer.from("A".repeat(20_000), "utf8") },
+          { path: "small-2.txt", data: Buffer.from("clean-2", "utf8") },
+          { path: "inner.zip", data: nestedInner },
+        ],
+        "outer",
+      ),
+    );
+    await expectErrorCode(await upload(interleavedZip, "outer.zip", "application/zip"), "PII_BLOCKED");
     expect(seen).toHaveLength(1);
   });
 });

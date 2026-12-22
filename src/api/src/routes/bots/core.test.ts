@@ -377,34 +377,43 @@ describe("community bots core routes", () => {
       "bot-avatar/bot-1/objects/a1",
       "bot-avatar/bot-1",
     ])
-    expect(wsFetch).toHaveBeenCalled()
-    const deleteBodies = wsFetch.mock.calls
-      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
-      .filter(Boolean)
-    const deleteEvents = deleteBodies.flatMap((body) =>
-      Array.isArray(body.deliveries)
-        ? body.deliveries.map((d: { event?: unknown }) => d.event)
-        : [body],
-    )
-    expect(deleteEvents).toContainEqual(
-      expect.objectContaining({
-        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-        bots: [],
-        removedBotIds: ["bot-1"],
-      }),
-    )
-    expect(deleteEvents).toContainEqual(
-      expect.objectContaining({
-        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-        channelId: "ch-1",
+    // 1 batched /broadcast/community/deliveries (owner runtime + follow) + 3 server MEMBER_LEAVE fanouts + 1 machine bot:removed push
+    expect(wsFetch).toHaveBeenCalledTimes(5)
+    const wsRequests = wsFetch.mock.calls.map(([input, init]) => ({
+      url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    }))
+    const deliveriesCalls = wsRequests.filter((entry) => entry.url.endsWith("/broadcast/community/deliveries"))
+    expect(deliveriesCalls).toHaveLength(1)
+    expect(deliveriesCalls[0]?.body).toEqual({
+      deliveries: [
+        {
+          userId: "owner-1",
+          event: expect.objectContaining({
+            type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+            bots: [],
+            removedBotIds: ["bot-1"],
+          }),
+        },
+        {
+          userId: "owner-1",
+          event: expect.objectContaining({
+            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+            channelId: "ch-1",
+            serverId: "srv-1",
+            botId: "bot-1",
+            state: "unfollowed",
+          }),
+        },
+      ],
+    })
+    expect(wsRequests).toContainEqual({
+      url: expect.stringContaining("/community-machine/by-id/mach-1/push"),
+      body: {
+        type: "bot:removed",
         botId: "bot-1",
-        state: "unfollowed",
-      }),
-    )
-    expect(deleteBodies).toContainEqual({
-      type: "bot:removed",
-      botId: "bot-1",
-      reason: "deleted",
+        reason: "deleted",
+      },
     })
   })
 

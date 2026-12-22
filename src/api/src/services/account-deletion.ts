@@ -12,7 +12,7 @@ import {
   type ApiExecutionContextLike,
 } from "./broadcast"
 import { getPrimaryDb } from "./db"
-import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutToUsers } from "./fanout"
+import { broadcastDeliveriesSafe, fanOutToUsers } from "./fanout"
 import { forceCloseCommunityMachinesByDoNames } from "./machine-disconnect"
 import {
   cleanupUnreferencedCommunityMediaKeys,
@@ -125,11 +125,9 @@ function scheduleAfterCommit(
           reason: "deleted",
         }),
     ),
-    ...(readStateDeliveries.length === 1
-      ? [() => broadcastToUserSafe(broadcastDeps, readStateDeliveries[0]!.userId, readStateDeliveries[0]!.event)]
-      : readStateDeliveries.length > 1
-        ? [() => broadcastDeliveriesSafe(broadcastDeps, readStateDeliveries)]
-        : []),
+    ...(readStateDeliveries.length > 0
+      ? [() => broadcastDeliveriesSafe(broadcastDeps, readStateDeliveries)]
+      : []),
     ...snapshot.providers
       .filter((provider) => provider.providerId !== "apple")
       .map((provider) => () => revokeProviderAccount(env, provider)),

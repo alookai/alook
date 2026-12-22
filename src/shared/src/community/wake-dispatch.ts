@@ -13,7 +13,6 @@ import * as notificationEligibility from "../db/queries/community/notification-e
 import { policyAllows } from "../db/queries/community/notification-setting";
 import { getUsersByIds } from "../db/queries/user";
 import type { Database } from "../db";
-import { createBatchPlan } from "../db/batch";
 import { parseAttemptedCountReceipt } from "../transport-receipt";
 
 /**
@@ -706,23 +705,11 @@ export function createUnreadWakeBatchContext(
 
       const botCtxPromise = bot.getBotWakeContexts(db, [...allBotIds]);
       botCtxPromise.catch(() => {});
-      const canBatchMsgScopes =
-        byMessage.size > 1
-        && typeof (db as { batch?: unknown })?.batch === "function"
-        && typeof (db as { select?: unknown })?.select === "function"
-        && typeof message.buildGetWakeMessageScopeByIdQuery === "function";
-      let prefetchedMessages: Map<string, Awaited<ReturnType<typeof message.getWakeMessageScopeById>>> | null = null;
-      if (canBatchMsgScopes) {
+      let prefetchedMessages: Map<string, NonNullable<Awaited<ReturnType<typeof message.getWakeMessageScopeById>>>> | null = null;
+      if (byMessage.size > 1 && typeof message.getWakeMessageScopesByIds === "function") {
         try {
-          const msgPlan = createBatchPlan();
-          const msgSlots = [...byMessage.keys()].map((messageId) => ({
-            messageId,
-            slot: msgPlan.add(message.buildGetWakeMessageScopeByIdQuery(db, messageId)),
-          }));
-          const msgRes = await msgPlan.execute(db);
-          prefetchedMessages = new Map(
-            msgSlots.map(({ messageId, slot }) => [messageId, msgRes.get(slot)[0] ?? null]),
-          );
+          const batchMap = await message.getWakeMessageScopesByIds(db, [...byMessage.keys()]);
+          if (batchMap instanceof Map) prefetchedMessages = batchMap;
         } catch {
           prefetchedMessages = null;
         }
@@ -745,6 +732,7 @@ export function createUnreadWakeBatchContext(
       type ReadyEntry = { key: string; machineId: string; command: HostCommand; audit: WakeAuditInput };
       const readyEntries: ReadyEntry[] = [];
 
+      // Cap at 3 concurrent messages when prefetched (3 * 2 = 6 max parallel D1 calls per wave).
       await mapWithConcurrency(
         [...byMessage.entries()],
         prefetchedMessages ? 3 : WAKE_BATCH_MESSAGE_CONCURRENCY,
