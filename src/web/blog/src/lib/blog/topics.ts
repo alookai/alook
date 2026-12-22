@@ -31,6 +31,7 @@ export const blogTopics = [
       { slug: "multi-agent-workflow-patterns", userJob: "Pick a workflow pattern for my multi-agent setup" },
       { slug: "paperclip-alternatives", userJob: "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations" },
       { slug: "grok-bot-alternatives", userJob: "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost" },
+      { slug: "grok-build-alternatives", userJob: "Compare active Grok Build (formerly Cursor) alternatives across $0/seat team rooms, AI IDEs, and open CLIs by pricing and BYOK rules" },
       { slug: "meta-muse-alternatives", userJob: "Compare local, private, and team-ready Meta Muse alternatives by privacy boundaries, pricing, and collaboration" },
       { slug: "hermes-agent-alternatives", userJob: "Compare local, open-source, and team-ready Hermes Agent alternatives by collaboration, execution backends, and monthly cost" },
       { slug: "openclaw-alternatives", userJob: "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms" },
