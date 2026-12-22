@@ -368,6 +368,11 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     await expect(delFollow.json()).resolves.toEqual({ ok: true, cleared: ["ch_1", "thr_retained"] })
     await vi.waitFor(() => {
       const followEvents = followWsPayloads.flatMap((payload) => {
+        if (Array.isArray(payload.deliveries)) {
+          return (payload.deliveries as Array<{ event?: Record<string, unknown> }>)
+            .map((d) => d.event)
+            .filter((e): e is Record<string, unknown> => e?.type === "community:bot_follow.update")
+        }
         const event = (payload.event ?? payload) as Record<string, unknown>
         return event.type === "community:bot_follow.update" ? [event] : []
       })
@@ -836,7 +841,14 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(waitUntil).toHaveBeenCalledTimes(1)
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
     expect(maxActiveFetches).toBeLessThanOrEqual(2)
-    expect(wsFetch).toHaveBeenCalledTimes(channels.length)
+    expect(wsFetch).toHaveBeenCalledTimes(1)
+    const [batchUrl, batchInit] = wsFetch.mock.calls[0] as unknown as [string, RequestInit | undefined]
+    expect(String(batchUrl)).toContain("/broadcast/community/deliveries")
+    const batchBody = JSON.parse(String(batchInit?.body ?? "{}")) as {
+      deliveries: Array<{ userId: string; event: { channelId: string; state: string } }>
+    }
+    expect(batchBody.deliveries).toHaveLength(channels.length)
+    expect(batchBody.deliveries.map((d) => d.event.channelId)).toEqual(channels)
 
     let activeWakes = 0
     let maxActiveWakes = 0

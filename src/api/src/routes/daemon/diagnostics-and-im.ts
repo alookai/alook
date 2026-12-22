@@ -10,7 +10,7 @@ import {
   type DaemonImTriggerConfig,
   type DiagnosticReportFailureCode,
 } from "@alook/shared"
-import { dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
+import { createUnreadWakeBatchContext, dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireDaemonAuth } from "../../middleware/auth"
@@ -27,6 +27,7 @@ import {
   type ApiDiagnosticUploadResult,
 } from "../../services/diagnostic-upload"
 import { wsDoFetch } from "../../services/ws-do-client"
+import { tryGetExecutionCtx } from "../route-helpers"
 import type { AppEnv } from "../../types"
 
 const resyncLog = createLogger({ service: "api-community-daemon-resync" })
@@ -403,22 +404,29 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
         { route: "community/daemon/resync-wakes:batch-latest-unread" },
       )
       const botsWithUnread = bots.filter((bot) => latestUnreadByBot.get(bot.id) != null)
-      unreadOutcomes = await runWithConcurrency(
-        botsWithUnread,
-        RESYNC_BOT_CONCURRENCY,
-        async (bot) => {
-          const latest = latestUnreadByBot.get(bot.id)!
-          const result = await dispatchOneUnreadWake(db, wakeEnv, {
-            messageId: latest.messageId,
-            botUserId: bot.id,
-          })
-          if (result.outcome === "attempted") {
-            wokenBotIds.add(bot.id)
-            return true
-          }
-          return false
-        },
-      )
+      if (botsWithUnread.length === 0) {
+        unreadOutcomes = []
+      } else {
+        const executionCtx = tryGetExecutionCtx(c)
+        const unreadInputs = botsWithUnread.map((bot) => ({
+          messageId: latestUnreadByBot.get(bot.id)!.messageId,
+          botUserId: bot.id,
+        }))
+        const batchContext = createUnreadWakeBatchContext(db, wakeEnv, unreadInputs, {
+          coalesceByMachine: true,
+          ...(executionCtx ? { waitUntil: (promise) => executionCtx.waitUntil(promise) } : {}),
+        })
+        unreadOutcomes = await Promise.all(
+          unreadInputs.map(async (input) => {
+            const result = await dispatchOneUnreadWake(db, wakeEnv, input, { batchContext })
+            if (result.outcome === "attempted") {
+              wokenBotIds.add(input.botUserId)
+              return true
+            }
+            return false
+          }),
+        )
+      }
     } else {
       unreadOutcomes = await runWithConcurrency(bots, RESYNC_BOT_CONCURRENCY, async (bot) => {
         const anchorScope = await withD1Retry(

@@ -1,3 +1,4 @@
+import { sniffStickerImage } from "@alook/shared/community-meme";
 import {
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
@@ -27,6 +28,16 @@ export async function prepareCommunityImageUpload(
   if (!RASTER_CONTENT_TYPES.has(contentType)) return {};
 
   let required = bytes.byteLength > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES;
+  if (!required) {
+    const sniffed = sniffStickerImage(bytes);
+    if (
+      sniffed
+      && sniffed.contentType === contentType
+      && Math.max(sniffed.width, sniffed.height) <= MAX_ATTACHMENT_THUMBNAIL_EDGE_PX
+    ) {
+      return { width: sniffed.width, height: sniffed.height };
+    }
+  }
   try {
     const { image } = await decodeRasterImage(bytes);
     const { width, height } = image;

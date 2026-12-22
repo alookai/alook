@@ -540,4 +540,36 @@ describe("dispatchOneUnreadWake", () => {
     expect(mockInsertBotAuditWakeTriggersBatch).toHaveBeenCalledTimes(1);
     expect(paths.filter((p) => p === "/internal/broadcast-bot-audit-events")).toHaveLength(1);
   });
+
+  it("coalesces distinct messages on the same machine into one /forward-agent-wake-batch RPC when coalesceByMachine is true", async () => {
+    const inputs = Array.from({ length: 12 }, (_, i) => ({
+      messageId: `msg_${i}`,
+      botUserId: `bot_${i}`,
+    }));
+    mockGetWakeMessageScopeById.mockImplementation(async (_db: unknown, messageId: string) => ({
+      ...MESSAGE_CHANNEL,
+      id: messageId,
+      seq: Number(messageId.slice(4)) + 1,
+    }));
+    setupReadyBatchMocks(Object.fromEntries(inputs.map(({ botUserId }) => [botUserId, "m_1"])));
+
+    const forwardBatches: Array<{ path: string; count: number }> = [];
+    const env = makeEnv(async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path.includes("/forward-agent-wake")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { commands?: unknown[] };
+        forwardBatches.push({ path, count: body.commands?.length ?? 1 });
+        return new Response(JSON.stringify({ attempted: body.commands?.length ?? 1 }), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const batchContext = createUnreadWakeBatchContext(fakeDb, env, inputs, { coalesceByMachine: true });
+    const results = await Promise.all(inputs.map((i) => dispatchOneUnreadWake(fakeDb, env, i, { batchContext })));
+
+    expect(results.every((r) => r.outcome === "attempted")).toBe(true);
+    expect(forwardBatches).toEqual([
+      { path: "/community-machine/by-id/m_1/forward-agent-wake-batch", count: 12 },
+    ]);
+  });
 });

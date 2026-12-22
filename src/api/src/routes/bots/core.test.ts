@@ -381,11 +381,24 @@ describe("community bots core routes", () => {
     const deleteBodies = wsFetch.mock.calls
       .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
       .filter(Boolean)
-    expect(deleteBodies).toContainEqual(
+    const deleteEvents = deleteBodies.flatMap((body) =>
+      Array.isArray(body.deliveries)
+        ? body.deliveries.map((d: { event?: unknown }) => d.event)
+        : [body],
+    )
+    expect(deleteEvents).toContainEqual(
       expect.objectContaining({
         type: WS_EVENTS.BOT_RUNTIME_UPDATE,
         bots: [],
         removedBotIds: ["bot-1"],
+      }),
+    )
+    expect(deleteEvents).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: "ch-1",
+        botId: "bot-1",
+        state: "unfollowed",
       }),
     )
     expect(deleteBodies).toContainEqual({

@@ -1407,9 +1407,18 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(body.attempted).toBe(2)
     expect(body.markedBotIds).toEqual([])
     const wakeForwards = wsDoPayloads.filter((p) => p.url.includes("/forward-agent-wake"))
-    expect(wakeForwards).toHaveLength(2)
+    expect(wakeForwards).toHaveLength(1)
+    expect(wakeForwards[0]!.url).toContain("/forward-agent-wake-batch")
     const wokenBots = wakeForwards
-      .map((p) => (JSON.parse(p.body) as { botUserId?: string; agentId?: string }).agentId ?? (JSON.parse(p.body) as { botUserId?: string }).botUserId)
+      .flatMap((p) => {
+        const parsed = JSON.parse(p.body) as {
+          commands?: Array<{ botUserId?: string; agentId?: string }>
+          botUserId?: string
+          agentId?: string
+        }
+        const items = Array.isArray(parsed.commands) ? parsed.commands : [parsed]
+        return items.map((item) => item.agentId ?? item.botUserId ?? "")
+      })
       .sort()
     expect(wokenBots).toEqual(["b-cov-dm-ok", "b-cov-policy"])
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)

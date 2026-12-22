@@ -50,6 +50,7 @@ import {
   USER_SESSION_CHECK_INTERVAL_MS,
   refreshSockets,
 } from "./user-session-refresh"
+import { handleUserBroadcastBatch } from "./user-broadcast-batch"
 
 const MAX_UNAUTHENTICATED_USER_SOCKETS = 8
 const MAX_UNAUTHENTICATED_PER_IP = 4
@@ -126,8 +127,14 @@ export async function handleUserFetch(
   url: URL,
 ): Promise<Response | null> {
   const unverifiedSockets = new Set<WebSocket>()
-  if (["/community-broadcast-bundle", "/community-broadcast", "/broadcast", "/check-user-online", "/owned-bot-runtime"].includes(url.pathname)) {
+  if (["/community-broadcast-bundle", "/community-broadcast-batch", "/community-broadcast", "/broadcast", "/check-user-online", "/owned-bot-runtime"].includes(url.pathname)) {
     await refreshSockets(context, context.ctx.getWebSockets(), { isCurrentBusinessSocket, deactivateUserSocket }, unverifiedSockets)
+  }
+  if (url.pathname === "/community-broadcast-batch" && request.method === "POST") {
+    return handleUserBroadcastBatch(context, request, unverifiedSockets, {
+      authorizeCommunityDelivery,
+      broadcastCommunity,
+    })
   }
   if (url.pathname === "/community-broadcast-bundle" && request.method === "POST") {
     const targetUserId = getInternalCommunityUserTarget(request)

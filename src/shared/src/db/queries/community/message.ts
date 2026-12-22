@@ -749,15 +749,19 @@ export async function getMessageIdentityByChannelAndSeq(
  * must not make an otherwise-real message look missing, and the wake
  * command never carries message content (the daemon prompts `inbox pull`).
  */
-export async function getWakeMessageScopeById(
-  db: Database,
-  messageId: string
-): Promise<{ id: string; seq: number; authorId: string; channelId: string; type: string } | null> {
-  const rows = await db
+export function buildGetWakeMessageScopeByIdQuery(db: Database, messageId: string) {
+  return db
     .select({ id: communityMessage.id, seq: communityMessage.seq, authorId: communityMessage.authorId, channelId: communityMessage.channelId, type: communityMessage.type })
     .from(communityMessage)
     .where(and(eq(communityMessage.id, messageId), isNull(communityMessage.deletedAt)))
     .limit(1);
+}
+
+export async function getWakeMessageScopeById(
+  db: Database,
+  messageId: string
+): Promise<{ id: string; seq: number; authorId: string; channelId: string; type: string } | null> {
+  const rows = await buildGetWakeMessageScopeByIdQuery(db, messageId);
   return rows[0] ?? null;
 }
 

@@ -17,6 +17,7 @@ import { buildUnreadWakeCommandFromResolved } from "@alook/shared/wake-dispatch"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { broadcastWakeTyping } from "./machine-control"
 import { notifyUserDO } from "./presence-typing"
+import { notifyUserDOBatch } from "./user-broadcast-batch"
 
 export type BroadcastableWorkMessage = {
   id: string
@@ -37,18 +38,38 @@ export type BroadcastableWorkMessage = {
   } | null
 }
 
+export function buildWorkThreadUpdatedEvent(
+  row: Parameters<typeof queries.communityWorkThread.toWorkThreadSummary>[0],
+  overrides?: Partial<WorkThreadSummary>,
+) {
+  const summary = queries.communityWorkThread.toWorkThreadSummary(row)
+  return {
+    type: WS_EVENTS.WORK_THREAD_UPDATED,
+    channelId: row.channelId,
+    thread: overrides ? { ...summary, ...overrides } : summary,
+  }
+}
+
 export async function broadcastWorkThreadUpdated(
   context: WsDurableContext,
   userId: string,
   row: Parameters<typeof queries.communityWorkThread.toWorkThreadSummary>[0],
   overrides?: Partial<WorkThreadSummary>,
 ): Promise<void> {
-  const summary = queries.communityWorkThread.toWorkThreadSummary(row)
-  await notifyUserDO(context, userId, {
-    type: WS_EVENTS.WORK_THREAD_UPDATED,
-    channelId: row.channelId,
-    thread: overrides ? { ...summary, ...overrides } : summary,
-  })
+  await notifyUserDO(context, userId, buildWorkThreadUpdatedEvent(row, overrides))
+}
+
+export function buildWorkUnreadBumpEvent(
+  userId: string,
+  channelId: string,
+  opts?: { passive?: boolean },
+) {
+  return {
+    type: WS_EVENTS.UNREAD_BUMP,
+    userId,
+    channelId,
+    ...(opts?.passive ? { passive: true } : {}),
+  }
 }
 
 export async function emitWorkUnreadBump(
@@ -57,12 +78,19 @@ export async function emitWorkUnreadBump(
   channelId: string,
   opts?: { passive?: boolean },
 ): Promise<void> {
-  await notifyUserDO(context, userId, {
-    type: WS_EVENTS.UNREAD_BUMP,
-    userId,
-    channelId,
-    ...(opts?.passive ? { passive: true } : {}),
-  })
+  await notifyUserDO(context, userId, buildWorkUnreadBumpEvent(userId, channelId, opts))
+}
+
+export async function flushUserEventBatches(
+  context: WsDurableContext,
+  eventsByUser: ReadonlyMap<string, readonly unknown[]>,
+): Promise<void> {
+  if (eventsByUser.size === 0) return
+  await Promise.all(
+    [...eventsByUser.entries()].map(([ownerUserId, events]) =>
+      notifyUserDOBatch(context, ownerUserId, events),
+    ),
+  )
 }
 const WORK_MESSAGE_PREVIEW_BUDGETS = [32_000, 12_000, 4_000, 512] as const
 

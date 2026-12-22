@@ -12,7 +12,7 @@ import {
   type ApiExecutionContextLike,
 } from "./broadcast"
 import { getPrimaryDb } from "./db"
-import { broadcastToUserSafe, fanOutToUsers } from "./fanout"
+import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutToUsers } from "./fanout"
 import { forceCloseCommunityMachinesByDoNames } from "./machine-disconnect"
 import {
   cleanupUnreferencedCommunityMediaKeys,
@@ -107,6 +107,14 @@ function scheduleAfterCommit(
   readStateRevisions: Array<{ userId: string; revision: number }>,
 ): void {
   const broadcastDeps = { env, executionCtx: executionContext }
+  const readStateDeliveries = readStateRevisions.map((revision) => ({
+    userId: revision.userId,
+    event: {
+      type: WS_EVENTS.READ_STATE_ADVANCED,
+      revision: revision.revision,
+      inboxChanged: true as const,
+    },
+  }))
   const leafTasks: Array<() => Promise<unknown>> = [
     () => unsubscribeResendContact(env, snapshot.identity.email),
     ...snapshot.botBindings.map(
@@ -117,14 +125,11 @@ function scheduleAfterCommit(
           reason: "deleted",
         }),
     ),
-    ...readStateRevisions.map(
-      (revision) => () =>
-        broadcastToUserSafe(broadcastDeps, revision.userId, {
-          type: WS_EVENTS.READ_STATE_ADVANCED,
-          revision: revision.revision,
-          inboxChanged: true,
-        }),
-    ),
+    ...(readStateDeliveries.length === 1
+      ? [() => broadcastToUserSafe(broadcastDeps, readStateDeliveries[0]!.userId, readStateDeliveries[0]!.event)]
+      : readStateDeliveries.length > 1
+        ? [() => broadcastDeliveriesSafe(broadcastDeps, readStateDeliveries)]
+        : []),
     ...snapshot.providers
       .filter((provider) => provider.providerId !== "apple")
       .map((provider) => () => revokeProviderAccount(env, provider)),

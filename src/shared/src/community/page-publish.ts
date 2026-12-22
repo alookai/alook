@@ -28,6 +28,44 @@ const ATTACHMENT_REUPLOAD_HINT = "1:1 DM attachments cannot be forwarded outward
 const SLIDES_ZIP_MAX_ASSETS = 40
 const SLIDES_ZIP_MAX_BYTES = 16 * 1024 * 1024
 const SLIDES_ZIP_MAX_UNPACKED_BYTES = 32 * 1024 * 1024
+const SLIDES_R2_WRITE_CONCURRENCY = 8
+
+type R2WriteOutcome = { ok: true } | { ok: false; status: 400 | 403 | 404 | 409 | 413 | 500 | 502 | 503; error: string }
+
+async function runBoundedR2Writes(
+  tasks: ReadonlyArray<() => Promise<R2WriteOutcome>>,
+  concurrency: number,
+): Promise<Extract<R2WriteOutcome, { ok: false }> | null> {
+  if (tasks.length === 0) return null
+  if (tasks.length === 1) {
+    const res = await tasks[0]!()
+    return res.ok ? null : res
+  }
+  let nextIndex = 0
+  let firstFailure: Extract<R2WriteOutcome, { ok: false }> | null = null
+  let firstError: unknown = null
+  let hasError = false
+  const workerCount = Math.min(concurrency, tasks.length)
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!firstFailure && !hasError) {
+      const idx = nextIndex
+      if (idx >= tasks.length) return
+      nextIndex += 1
+      try {
+        const res = await tasks[idx]!()
+        if (!res.ok && !firstFailure) firstFailure = res
+      } catch (err) {
+        if (!hasError) {
+          hasError = true
+          firstError = err
+        }
+      }
+    }
+  })
+  await Promise.all(workers)
+  if (hasError) throw firstError
+  return firstFailure
+}
 
 export interface PagePublishMediaBucket extends DocStorageBucket {
   get(key: string): Promise<{
@@ -567,17 +605,31 @@ async function registerMarkdownAttachment(
     await deleteDocFromR2(env, id).catch(() => {})
     if (kind === "slides") await deletePageAssetsFromR2(env, id).catch(() => {})
   }
-  for (const asset of assets) {
-    const saved = await writePageAssetToR2(env, { pageId: id, ownerUserId, name: asset.name, bytes: asset.bytes, contentType: asset.contentType })
-    if (!saved.ok) { await cleanup(); return fail(saved.status, saved.error) }
-  }
-  if (themeCss) {
-    const savedTheme = await writePageThemeCssToR2(env, { pageId: id, ownerUserId, css: themeCss })
-    if (!savedTheme.ok) { await cleanup(); return fail(savedTheme.status, savedTheme.error) }
-  }
   const fallbackName = attachment.filename.replace(/\.(?:md|zip)$/i, "").trim() || (kind === "slides" ? "Untitled deck" : "Untitled doc")
-  const written = await writeDocToR2(env, { pageId: id, ownerUserId, markdown, title: title?.trim() || deriveDocTitle(markdown, fallbackName), updatedBy: botId })
-  if (!written.ok) { await cleanup(); return fail(written.status, written.error) }
+  const docWriteRef: { value: Awaited<ReturnType<typeof writeDocToR2>> | null } = { value: null }
+  const writeTasks: Array<() => Promise<R2WriteOutcome>> = [
+    ...assets.map((asset) => () =>
+      writePageAssetToR2(env, { pageId: id, ownerUserId, name: asset.name, bytes: asset.bytes, contentType: asset.contentType }),
+    ),
+    ...(themeCss
+      ? [() => writePageThemeCssToR2(env, { pageId: id, ownerUserId, css: themeCss })]
+      : []),
+    async () => {
+      const res = await writeDocToR2(env, { pageId: id, ownerUserId, markdown, title: title?.trim() || deriveDocTitle(markdown, fallbackName), updatedBy: botId })
+      docWriteRef.value = res
+      return res
+    },
+  ]
+  let writeFailure: Extract<R2WriteOutcome, { ok: false }> | null
+  try {
+    writeFailure = await runBoundedR2Writes(writeTasks, SLIDES_R2_WRITE_CONCURRENCY)
+  } catch (error) {
+    await cleanup()
+    throw error
+  }
+  if (writeFailure) { await cleanup(); return fail(writeFailure.status, writeFailure.error) }
+  const written = docWriteRef.value
+  if (!written || !written.ok) { await cleanup(); return fail(500, "Failed to write page") }
   const embed = AlookPageEmbedSchema.safeParse({ kind: "alook_page", id, type: kind, title: written.title, ...(written.excerpt ? { excerpt: written.excerpt } : {}) })
   if (!embed.success) { await cleanup(); return fail(400, "Invalid Page metadata") }
   let page

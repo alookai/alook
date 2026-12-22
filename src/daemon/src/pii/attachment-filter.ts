@@ -17,6 +17,8 @@ const PII_SCAN_WINDOW_CHARS = 16 * 1024;
 const PII_SCAN_OVERLAP_CHARS = 2048;
 const PII_SCAN_EDGE_EXPAND_MAX_CHARS = 1024;
 const PII_SCAN_BATCH_SIZE = 8;
+const PII_ARCHIVE_SMALL_BATCH_SIZE = 32;
+const PII_ARCHIVE_SMALL_BATCH_CHARS = 64 * 1024;
 const PII_ATTACHMENT_IDLE_READ_TIMEOUT_MS = 30_000;
 export const PII_ATTACHMENT_SCAN_TIMEOUT_MS = 8_000;
 const MAX_PEM_LABEL_CHARS = 64;
@@ -667,6 +669,44 @@ export async function scanTextForPii(pii: PiiProxy, botId: string, text: string,
   }
 }
 
+interface PiiTextBatcher {
+  push(text: string): Promise<void>;
+  flush(): Promise<void>;
+}
+
+function createPiiTextBatcher(pii: PiiProxy, botId: string, deadlineMs: number): PiiTextBatcher {
+  const pending: string[] = [];
+  let pendingChars = 0;
+  let flushesCompleted = 0;
+  const flush = async (): Promise<void> => {
+    if (pending.length === 0) return;
+    if (flushesCompleted > 0) await yieldToEventLoop();
+    const batch = pending.splice(0, pending.length);
+    pendingChars = 0;
+    await scanSegmentBatch(pii, botId, batch, deadlineMs);
+    flushesCompleted += 1;
+  };
+  return {
+    async push(text: string): Promise<void> {
+      if (text.length === 0) return;
+      if (text.length > PII_SCAN_WINDOW_CHARS) {
+        await flush();
+        await scanTextForPii(pii, botId, text, deadlineMs);
+        return;
+      }
+      if (pending.length > 0 && pendingChars + text.length > PII_ARCHIVE_SMALL_BATCH_CHARS) {
+        await flush();
+      }
+      pending.push(text);
+      pendingChars += text.length;
+      if (pending.length >= PII_ARCHIVE_SMALL_BATCH_SIZE || pendingChars >= PII_ARCHIVE_SMALL_BATCH_CHARS) {
+        await flush();
+      }
+    },
+    flush,
+  };
+}
+
 export async function scanBytesForPii(
   pii: PiiProxy,
   botId: string,
@@ -677,21 +717,28 @@ export async function scanBytesForPii(
   archiveDepth = 0,
   archiveState?: ArchiveScanState,
   altFilename?: string | null,
+  batcher?: PiiTextBatcher,
 ): Promise<void> {
   if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
   const archiveKind = detectArchiveKind(bytes, filename, contentType, altFilename);
+  const ownedBatcher = !batcher && archiveKind !== null
+    ? createPiiTextBatcher(pii, botId, deadlineMs)
+    : undefined;
+  const activeBatcher = batcher ?? ownedBatcher;
   if (archiveKind !== null) {
     const archiveName = [filename, altFilename].find((name) => name?.toLowerCase().endsWith(".gz")) ?? filename;
     await scanArchiveBytes(bytes, archiveKind, archiveName, archiveDepth, archiveState ?? { totalBytes: 0, totalEntries: 0 }, {
       assertBudget: () => assertScanBudget(deadlineMs),
-      scanText: (text) => scanTextForPii(pii, botId, text, deadlineMs),
+      scanText: (text) => activeBatcher ? activeBatcher.push(text) : scanTextForPii(pii, botId, text, deadlineMs),
       scanBytes: (nested, nestedName, nextDepth, nextState) =>
-        scanBytesForPii(pii, botId, nested, deadlineMs, nestedName, undefined, nextDepth, nextState),
+        scanBytesForPii(pii, botId, nested, deadlineMs, nestedName, undefined, nextDepth, nextState, undefined, activeBatcher),
     });
   }
   for (const text of iteratePiiScanTexts(bytes, filename, contentType)) {
-    await scanTextForPii(pii, botId, text, deadlineMs);
+    if (activeBatcher) await activeBatcher.push(text);
+    else await scanTextForPii(pii, botId, text, deadlineMs);
   }
+  if (ownedBatcher) await ownedBatcher.flush();
 }
 
 function drainStreamQuietly(request: IncomingMessage): void {

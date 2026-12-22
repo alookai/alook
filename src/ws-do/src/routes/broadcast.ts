@@ -7,6 +7,8 @@ import {
   type CommunityContract,
 } from "@alook/shared"
 import {
+  chunkEncodedCommunityBodies,
+  createInternalCommunityUserBatchRequest,
   createInternalCommunityUserBroadcastRequest,
   createInternalUserBroadcastRequest,
 } from "../internal-user-broadcast"
@@ -436,14 +438,35 @@ export async function handleCommunityDeliveriesBroadcast({ request, env, url, tr
     })
   }
 
-  const reqLog = log.child({ traceId, targetCount: normalizedDeliveries.length })
+  type GroupedUserDeliveries = {
+    userId: string
+    contract: CommunityContract
+    bodies: string[]
+  }
+  const byUser = new Map<string, GroupedUserDeliveries>()
+  for (const delivery of normalizedDeliveries) {
+    const existing = byUser.get(delivery.userId)
+    if (existing) existing.bodies.push(delivery.body)
+    else byUser.set(delivery.userId, { userId: delivery.userId, contract: delivery.contract, bodies: [delivery.body] })
+  }
+  const groupedChunks: GroupedUserDeliveries[] = []
+  for (const group of byUser.values()) {
+    for (const bodies of chunkEncodedCommunityBodies(group.bodies, maxBulkUserIds)) {
+      groupedChunks.push({ userId: group.userId, contract: group.contract, bodies })
+    }
+  }
+
+  const reqLog = log.child({ traceId, targetCount: groupedChunks.length })
   return executeBulkBroadcastFanout({
-    items: normalizedDeliveries,
-    getUserId: (delivery) => delivery.userId,
-    send: (delivery) => sendBulkTargetRequest(
+    items: groupedChunks,
+    getUserId: (group) => group.userId,
+    send: (group) => sendBulkTargetRequest(
       env,
-      delivery.userId,
-      (signal) => createInternalCommunityUserBroadcastRequest(delivery.userId, delivery.body, delivery.contract, signal),
+      group.userId,
+      (signal) =>
+        group.bodies.length === 1
+          ? createInternalCommunityUserBroadcastRequest(group.userId, group.bodies[0]!, group.contract, signal)
+          : createInternalCommunityUserBatchRequest(group.userId, group.bodies, group.contract, signal),
     ),
     reqLog,
     warnEvent: "community bulk deliveries broadcast target failed",

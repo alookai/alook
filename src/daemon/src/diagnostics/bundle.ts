@@ -119,11 +119,16 @@ export async function buildDiagnosticBundle(args: {
   const counts = { status: args.status ? 1 : 0, daemon_log: 0, fsm: 0 };
   const statusTime = typeof args.status?.timeMs === "number" ? args.status.timeMs : null;
 
+  const fixedPrefixBytes = headerBytes.byteLength + (statusBytes?.byteLength ?? 0);
+  // Conservative upper bound for `bundle_footer` JSON (all fields are bounded fixed enums/numbers).
+  const footerUpperBoundBytes = 512;
+
   const envelope = (): { footer: Buffer; total: number } => {
     const firstEvent = retained[head]?.row.timeMs ?? null;
     const lastEvent = retained.at(-1)?.row.timeMs ?? null;
     const earliestAt = statusTime === null ? firstEvent : firstEvent === null ? statusTime : Math.min(statusTime, firstEvent);
     const latestAt = statusTime === null ? lastEvent : lastEvent === null ? statusTime : Math.max(statusTime, lastEvent);
+    const prefixBytes = fixedPrefixBytes + retainedBytes;
     const footer = fixedFooter({
       status: args.status,
       earliestAt,
@@ -133,9 +138,9 @@ export async function buildDiagnosticBundle(args: {
       missing,
       droppedRows,
       truncated,
-      prefixBytes: headerBytes.byteLength + (statusBytes?.byteLength ?? 0) + retainedBytes,
+      prefixBytes,
     }).bytes;
-    return { footer, total: headerBytes.byteLength + (statusBytes?.byteLength ?? 0) + retainedBytes + footer.byteLength };
+    return { footer, total: prefixBytes + footer.byteLength };
   };
 
   for await (const row of asAsync(args.events)) {
@@ -149,14 +154,16 @@ export async function buildDiagnosticBundle(args: {
     retained.push({ row, bytes: serialized });
     retainedBytes += serialized.byteLength;
     counts[row.recordType] += 1;
-    while (envelope().total > maxUncompressed && head < retained.length) {
-      const removed = retained[head]!;
-      delete retained[head];
-      head += 1;
-      retainedBytes -= removed.bytes.byteLength;
-      counts[removed.row.recordType] -= 1;
-      droppedRows[removed.row.recordType] = (droppedRows[removed.row.recordType] ?? 0) + 1;
-      truncated = true;
+    if (fixedPrefixBytes + retainedBytes + footerUpperBoundBytes > maxUncompressed) {
+      while (head < retained.length && envelope().total > maxUncompressed) {
+        const removed = retained[head]!;
+        delete retained[head];
+        head += 1;
+        retainedBytes -= removed.bytes.byteLength;
+        counts[removed.row.recordType] -= 1;
+        droppedRows[removed.row.recordType] = (droppedRows[removed.row.recordType] ?? 0) + 1;
+        truncated = true;
+      }
     }
     if (head > 4_096 && head * 2 > retained.length) {
       retained.splice(0, head);
@@ -166,39 +173,50 @@ export async function buildDiagnosticBundle(args: {
 
   const { footer, total } = envelope();
   if (total > maxUncompressed) throw new BundleTooLargeError();
-  const hash = createHash("sha256");
-  let compressedBytes = 0;
-  const meter = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      compressedBytes += chunk.byteLength;
-      if (compressedBytes > maxCompressed) { callback(new BundleTooLargeError()); return; }
-      hash.update(chunk);
-      callback(null, chunk);
-    },
-  });
-  let created = false;
-  const destination = createWriteStream(args.outputPath, { flags: "wx", mode: 0o600 });
-  destination.once("open", () => { created = true; });
+  const chunks: Buffer[] = [
+    headerBytes,
+    ...(statusBytes ? [statusBytes] : []),
+    ...retained.slice(head).map((entry) => entry.bytes),
+    footer,
+  ];
+  const writeCompressed = async (level: number): Promise<BundleArtifact> => {
+    const hash = createHash("sha256");
+    let compressedBytes = 0;
+    const meter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        compressedBytes += chunk.byteLength;
+        if (compressedBytes > maxCompressed) { callback(new BundleTooLargeError()); return; }
+        hash.update(chunk);
+        callback(null, chunk);
+      },
+    });
+    let created = false;
+    const destination = createWriteStream(args.outputPath, { flags: "wx", mode: 0o600 });
+    destination.once("open", () => { created = true; });
+    try {
+      await pipeline(
+        Readable.from(chunks),
+        createGzip({ level }),
+        meter,
+        destination,
+      );
+    } catch (error) {
+      if (created) { try { unlinkSync(args.outputPath); } catch {  } }
+      throw error;
+    }
+    return {
+      path: args.outputPath,
+      sizeBytes: compressedBytes,
+      sha256: hash.digest("hex"),
+      uncompressedBytes: total,
+    };
+  };
   try {
-    await pipeline(
-      Readable.from([
-        headerBytes,
-        ...(statusBytes ? [statusBytes] : []),
-        ...retained.slice(head).map((entry) => entry.bytes),
-        footer,
-      ]),
-      createGzip({ level: 9 }),
-      meter,
-      destination,
-    );
+    return await writeCompressed(1);
   } catch (error) {
-    if (created) { try { unlinkSync(args.outputPath); } catch {  } }
+    if (error instanceof BundleTooLargeError) {
+      return await writeCompressed(9);
+    }
     throw error;
   }
-  return {
-    path: args.outputPath,
-    sizeBytes: compressedBytes,
-    sha256: hash.digest("hex"),
-    uncompressedBytes: total,
-  };
 }
