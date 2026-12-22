@@ -244,6 +244,23 @@ function Test-AllowedWindowsSigningTarget {
     return $false
 }
 
+function Test-RegularNonReparseFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $entry = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($entry.PSIsContainer) {
+        return $false
+    }
+    # Cargo on Windows hard-links release binaries (LinkType = "HardLink");
+    # check ReparsePoint so symlinks and junctions are rejected while regular
+    # files and NTFS hard links are accepted.
+    return (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)
+}
+
 function Test-TransientSignToolFailure {
     [CmdletBinding()]
     param(

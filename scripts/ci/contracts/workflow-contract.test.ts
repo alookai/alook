@@ -2066,6 +2066,8 @@ describe("Desktop updater release", () => {
     expect(desktopWindowsSigner).toContain("Get-AuthenticodeSignature -LiteralPath $signTarget")
     expect(desktopWindowsSigner).toContain("TimeStamperCertificate")
     expect(desktopWindowsSigner).toContain("verify /pa /all /v")
+    expect(desktopWindowsSigner).not.toContain(".LinkType")
+    expect(desktopWindowsSigner).toContain("Test-RegularNonReparseFile")
 
     expect(desktopWindowsVerifier).toContain("$PSNativeCommandUseErrorActionPreference = $false")
     expect(desktopWindowsVerifier).toContain("desktop-release-artifacts.mjs")
@@ -2083,6 +2085,7 @@ describe("Desktop updater release", () => {
     expect(desktopWindowsHelpers).toContain('10.0.22621.0')
     expect(desktopWindowsHelpers).toContain("TimeStamperCertificate")
     expect(desktopWindowsHelpers).toContain("^nst[0-9A-Fa-f]{1,4}\\.tmp$")
+    expect(desktopWindowsHelpers).toContain("[IO.FileAttributes]::ReparsePoint")
   })
 })
 
