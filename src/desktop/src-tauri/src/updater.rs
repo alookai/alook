@@ -458,7 +458,17 @@ pub async fn install_update(handle: &AppHandle) {
         Ok(updater) => updater,
         Err(error) => {
             set_update_menu(DEFAULT_UPDATE_LABEL, true);
-            show_check_error(handle, &error.to_string());
+            let error_text = error.to_string();
+            crate::native_telemetry::report_non_fatal(
+                "updater_failed",
+                "updater",
+                "UpdaterError",
+                "updater_build_failed",
+                &error_text,
+                None,
+                None,
+            );
+            show_check_error(handle, &error_text);
             return;
         }
     };
@@ -482,7 +492,17 @@ pub async fn install_update(handle: &AppHandle) {
         }
         Err(error) => {
             set_update_menu(DEFAULT_UPDATE_LABEL, true);
-            show_check_error(handle, &error.to_string());
+            let error_text = error.to_string();
+            crate::native_telemetry::report_non_fatal(
+                "updater_failed",
+                "updater",
+                "UpdaterError",
+                "updater_check_failed",
+                &error_text,
+                None,
+                None,
+            );
+            show_check_error(handle, &error_text);
         }
     }
 }
@@ -648,7 +668,17 @@ async fn download_and_install(
                 });
         }
         Err(error) => {
-            eprintln!("[alook-updater] update install failed: {error}");
+            let error_text = error.to_string();
+            eprintln!("[alook-updater] update install failed: {error_text}");
+            crate::native_telemetry::report_non_fatal(
+                "updater_failed",
+                "updater",
+                "UpdaterError",
+                "updater_install_failed",
+                &error_text,
+                None,
+                None,
+            );
             clear_automatic_deferred();
             set_update_available(&version);
             handle

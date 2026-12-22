@@ -413,4 +413,142 @@ describe("POST /api/client-errors", () => {
       expect(badRes.status).toBe(400)
     }
   })
+
+  it("enforces controlled native ingestion: blocks browser-header CSRF & Cookie, accepts application/json; charset=utf-8, validates native platform/kind/semver/stack, and parses AlookNative UA", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const nativeHeaders = {
+      "X-Alook-Client": "native",
+      "Content-Type": "application/json; charset=utf-8",
+      "User-Agent": "AlookNative/0.1.113 (macOS 15)",
+    }
+
+    // Any browser fetch header forces browser path (never falls back to native)
+    for (const browserBypassHeaders of [
+      { ...nativeHeaders, Origin: "https://evil.example" },
+      { ...nativeHeaders, Referer: "https://evil.example/page" },
+      { ...nativeHeaders, "Sec-Fetch-Site": "cross-site" },
+      { ...nativeHeaders, "Sec-Fetch-Mode": "cors" },
+      { ...nativeHeaders, "Sec-Fetch-Dest": "empty" },
+      { ...nativeHeaders, Cookie: "session=ambient" },
+      { "X-Alook-Client": "native", "Content-Type": "text/plain" },
+      { "X-Alook-Client": "web", "Content-Type": "application/json" },
+    ] as Record<string, string>[]) {
+      const res = await req.raw("POST", "/api/client-errors", {
+        headers: browserBypassHeaders,
+        rawBody: JSON.stringify({
+          events: [{ platform: "desktop_macos", kind: "rust_panic", appVersion: "0.1.113", message: "boom" }],
+        }),
+      })
+      expect(res.status, JSON.stringify(browserBypassHeaders)).toBe(403)
+    }
+    expect(writeDataPoint).not.toHaveBeenCalled()
+    expect(wsFetch).not.toHaveBeenCalled()
+
+    // Native path rejects web platform, browser-only kind, missing/non-semver appVersion, unknown keys, >8 stack frames, and >8 KiB body
+    for (const badNativeEvent of [
+      { platform: "web", kind: "rust_panic", appVersion: "0.1.113" },
+      { platform: "desktop_macos", kind: "js_error", appVersion: "0.1.113" },
+      { platform: "desktop_macos", kind: "rust_panic" },
+      { platform: "desktop_macos", kind: "rust_panic", appVersion: "not-a-semver" },
+      { platform: "desktop_macos", kind: "rust_panic", appVersion: "0.1.113", userId: "u1" },
+      {
+        platform: "desktop_macos",
+        kind: "rust_panic",
+        appVersion: "0.1.113",
+        stack: Array.from({ length: 9 }, (_, i) => `frame_${i} (src/lib.rs:${i + 1})`),
+      },
+    ]) {
+      const badRes = await req.raw("POST", "/api/client-errors", {
+        headers: nativeHeaders,
+        rawBody: JSON.stringify({ events: [badNativeEvent] }),
+      })
+      expect(badRes.status, JSON.stringify(badNativeEvent)).toBe(400)
+    }
+
+    const oversizedNative = await req.raw("POST", "/api/client-errors", {
+      headers: nativeHeaders,
+      rawBody: JSON.stringify({
+        events: [{ platform: "desktop_macos", kind: "rust_panic", appVersion: "0.1.113", message: "x".repeat(9_000) }],
+      }),
+    })
+    expect(oversizedNative.status).toBe(413)
+
+    // Valid native batch with application/json; charset=utf-8 -> 204, IP rate limit only, blob12=native_shell, blob13=macos/15
+    wsFetch.mockClear()
+    const okNative = await req.raw("POST", "/api/client-errors", {
+      headers: nativeHeaders,
+      rawBody: JSON.stringify({
+        events: [
+          {
+            platform: "desktop_macos",
+            kind: "rust_panic",
+            appVersion: "0.1.113",
+            surface: "/other",
+            boundary: "rust_panic",
+            name: "RustPanic",
+            code: "panic_hook",
+            message: "Panic at /Users/alice/src/main.rs:10",
+            stack: ["alook_desktop_lib::run (src/lib.rs:79)"],
+          },
+          {
+            platform: "desktop_macos",
+            kind: "native_boot_failed",
+            appVersion: "0.1.113",
+            surface: "/other",
+            boundary: "cache_reset",
+            name: "NativeBootError",
+            code: "cache_reset_timeout",
+            message: "Startup web cache clear timed out",
+          },
+          {
+            platform: "desktop_macos",
+            kind: "updater_failed",
+            appVersion: "0.1.113",
+            surface: "/other",
+            boundary: "updater",
+            name: "UpdaterError",
+            code: "updater_install_failed",
+            message: "Signature verification failed",
+          },
+        ],
+      }),
+    })
+    expect(okNative.status).toBe(204)
+    expect(wsFetch).toHaveBeenCalledTimes(1)
+    expect(writeDataPoint).toHaveBeenCalledTimes(3)
+    const firstPoint = writeDataPoint.mock.calls[0]?.[0] as { indexes: string[]; blobs: string[] }
+    expect(firstPoint.indexes[0]).toBe("desktop_macos:0.1.113:rust_panic")
+    expect(firstPoint.blobs[11]).toBe("native_shell")
+    expect(firstPoint.blobs[12]).toBe("macos/15")
+    expect(warnSpy).toHaveBeenCalledTimes(3)
+    expect(String(warnSpy.mock.calls[0]?.[0])).not.toContain("/Users/alice")
+
+    // Native UA parsing & platform fallbacks + browser anti-spoofing
+    const uaCases: Array<[Record<string, string>, ClientErrorPlatform, boolean, { browser: string; os: string }]> = [
+      [{ "User-Agent": "AlookNative/0.1.113 (macOS 15)" }, "desktop_macos", true, { browser: "native_shell", os: "macos/15" }],
+      [{ "User-Agent": "AlookNative/0.1.113 (macOS)" }, "desktop_macos", true, { browser: "native_shell", os: "macos" }],
+      [{ "User-Agent": "AlookNative/0.1.113 (Windows)" }, "desktop_windows", true, { browser: "native_shell", os: "windows" }],
+      [{ "User-Agent": "AlookNative/0.1.113 (Linux)" }, "desktop_linux", true, { browser: "native_shell", os: "linux" }],
+      [{ "User-Agent": "AlookNative/0.1.101 (iOS 18)" }, "ios", true, { browser: "native_shell", os: "ios/18" }],
+      [{ "User-Agent": "AlookNative/0.1.101 (Android 15)" }, "android", true, { browser: "native_shell", os: "android/15" }],
+      [{ "User-Agent": "custom-client/1.0" }, "desktop_windows", true, { browser: "native_shell", os: "windows" }],
+      [{ "User-Agent": "AlookNative/0.1.113 (macOS 15)" }, "web", false, { browser: "other", os: "other" }],
+    ]
+    for (const [hdrs, platform, nativeOnly, expected] of uaCases) {
+      expect(parseApiClientUserAgent(new Headers(hdrs), platform, { nativeOnly })).toEqual(expected)
+    }
+
+    // Native path IP rate limit -> 429 before body read
+    const ipLimitedEnv = makeApiEnv(SECRET, {
+      wsFetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 19 })),
+      overrides: { DB: strictDb, BUG_REPORTS: strictBugReports, CLIENT_ERRORS: { writeDataPoint } as unknown as AnalyticsEngineDataset },
+    })
+    const rlRes = await req.raw("POST", "/api/client-errors", {
+      env: ipLimitedEnv,
+      headers: nativeHeaders,
+      rawBody: "{invalid-json-not-read",
+    })
+    expect(rlRes.status).toBe(429)
+    expect(rlRes.headers.get("Retry-After")).toBe("19")
+  })
 })

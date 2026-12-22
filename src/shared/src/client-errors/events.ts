@@ -62,6 +62,14 @@ export const CLIENT_ERROR_PLATFORMS = [
   "android",
 ] as const satisfies readonly ClientErrorPlatform[]
 
+export const NATIVE_CLIENT_ERROR_PLATFORMS = [
+  "desktop_macos",
+  "desktop_windows",
+  "desktop_linux",
+  "ios",
+  "android",
+] as const satisfies readonly ClientErrorPlatform[]
+
 export const CLIENT_ERROR_KINDS = [
   "js_error",
   "unhandled_rejection",
@@ -74,7 +82,21 @@ export const CLIENT_ERROR_KINDS = [
   "webview_terminated",
   "rust_panic",
   "native_exception",
+  "native_boot_failed",
+  "updater_failed",
 ] as const satisfies readonly ClientErrorKind[]
+
+export const NATIVE_CLIENT_ERROR_KINDS = [
+  "webview_terminated",
+  "rust_panic",
+  "native_exception",
+  "native_boot_failed",
+  "updater_failed",
+] as const satisfies readonly ClientErrorKind[]
+
+export const CLIENT_ERROR_NATIVE_CLIENT_HEADER = "X-Alook-Client"
+export const CLIENT_ERROR_NATIVE_CLIENT_VALUE = "native"
+export const CLIENT_ERROR_SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,24})?$/
 
 export const CLIENT_ERROR_MAX_BATCH_EVENTS = 5
 export const CLIENT_ERROR_MAX_REQUEST_BYTES = 8 * 1024

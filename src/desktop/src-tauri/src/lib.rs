@@ -41,6 +41,7 @@ mod native_command_guard;
 mod native_geometry;
 mod native_oauth;
 mod native_oauth_runtime;
+mod native_telemetry;
 #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "ios", target_os = "linux")))]
 mod public_probe_input;
 #[cfg(any(windows, test))]
@@ -77,6 +78,7 @@ mod macos_window;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup_log::mark(startup_log::Phase::RustEntry);
+    native_telemetry::install_panic_hook();
 
     let builder = webview_recovery::register_protocol(tauri::Builder::default());
     #[cfg(all(desktop, not(target_os = "macos")))]
@@ -183,6 +185,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         if file_save_runtime::setup(app.handle()).is_err() {
             eprintln!("file save storage unavailable");
         }
+        native_telemetry::setup(app.handle());
         if let Some(window) = app.get_webview_window("main") {
             webview_recovery::attach(&window);
             webview_recovery::watch_bootstrap(&window);
@@ -308,6 +311,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         if file_save_runtime::setup(app.handle()).is_err() {
             eprintln!("file save storage unavailable");
         }
+        native_telemetry::setup(app.handle());
         if let Some(window) = app.get_webview_window("main") {
             #[cfg(target_os = "macos")]
             macos_window::observe_fullscreen_exit(&window);

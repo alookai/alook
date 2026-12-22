@@ -19,6 +19,8 @@ const ALLOWED_KINDS = new Set([
   "webview_terminated",
   "rust_panic",
   "native_exception",
+  "native_boot_failed",
+  "updater_failed",
 ]);
 const DAY_MS = 86_400_000;
 

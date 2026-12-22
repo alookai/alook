@@ -136,27 +136,69 @@ fn clear_web_cache_with_timeout(
     timeout: Duration,
     on_done: impl FnOnce() + Send + 'static,
 ) {
+    let completed = Arc::new(AtomicBool::new(false));
     let finish = run_once(on_done);
     let finish_timeout = finish.clone();
+    let completed_timeout = Arc::clone(&completed);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(timeout).await;
-        finish_timeout();
+        if !completed_timeout.swap(true, Ordering::AcqRel) {
+            crate::native_telemetry::report_non_fatal(
+                "native_boot_failed",
+                "cache_reset",
+                "CacheResetTimeout",
+                "cache_reset_timeout",
+                "Selective web cache clear timed out",
+                None,
+                None,
+            );
+            finish_timeout();
+        }
     });
 
     let finish_ok = finish.clone();
+    let completed_ok = Arc::clone(&completed);
     let finish_err = finish.clone();
+    let completed_err = Arc::clone(&completed);
+    let completed_dispatch_err = Arc::clone(&completed);
     if let Err(error) = window.with_webview(move |platform| {
-        if let Err(clear_error) = clear_platform_web_cache(platform, finish_ok) {
+        let mark_done = move || {
+            completed_ok.store(true, Ordering::Release);
+            finish_ok();
+        };
+        if let Err(clear_error) = clear_platform_web_cache(platform, mark_done) {
             eprintln!("selective web cache clear unavailable: {clear_error}");
-            tauri::async_runtime::spawn(async move {
-                finish_err();
-            });
+            if !completed_err.swap(true, Ordering::AcqRel) {
+                crate::native_telemetry::report_non_fatal(
+                    "native_boot_failed",
+                    "cache_reset",
+                    "CacheResetError",
+                    "cache_reset_error",
+                    &clear_error,
+                    None,
+                    None,
+                );
+                tauri::async_runtime::spawn(async move {
+                    finish_err();
+                });
+            }
         }
     }) {
         eprintln!("selective web cache clear dispatch unavailable: {error}");
-        tauri::async_runtime::spawn(async move {
-            finish();
-        });
+        if !completed_dispatch_err.swap(true, Ordering::AcqRel) {
+            crate::native_telemetry::report_non_fatal(
+                "native_boot_failed",
+                "cache_reset",
+                "CacheResetError",
+                "cache_reset_dispatch_error",
+                &error.to_string(),
+                None,
+                None,
+            );
+            tauri::async_runtime::spawn(async move {
+                finish();
+            });
+        }
     }
 }
 

@@ -162,7 +162,7 @@ fn handle_process_terminated(
     failure_kind: ProcessFailureKind,
 ) -> CrashRecoveryAction {
     let mut state = crash_recovery_state();
-    handle_process_terminated_with(
+    let action = handle_process_terminated_with(
         &mut state,
         crate::native_command_guard::main_window_taint(),
         Instant::now(),
@@ -170,7 +170,25 @@ fn handle_process_terminated(
         development,
         http_transport,
         failure_kind,
-    )
+    );
+    let consecutive_crashes = state.consecutive_crashes;
+    drop(state);
+
+    let code = match (failure_kind, &action) {
+        (ProcessFailureKind::Unresponsive, _) => "render_process_unresponsive",
+        (ProcessFailureKind::Exited, CrashRecoveryAction::Recovery(_)) => "crash_loop_recovery",
+        (ProcessFailureKind::Exited, CrashRecoveryAction::Reload(_)) => "render_process_exited",
+    };
+    crate::native_telemetry::report_non_fatal(
+        "webview_terminated",
+        "webview_recovery",
+        "WebViewTerminated",
+        code,
+        "WebView content process terminated",
+        current_url,
+        Some(consecutive_crashes),
+    );
+    action
 }
 
 struct StartupRendezvous {
@@ -773,6 +791,15 @@ pub fn finish_native_creation(window: &tauri::WebviewWindow) {
                 STARTUP.abandon();
                 crate::startup_log::abandon(crate::startup_log::Phase::InitializationFailed);
                 eprintln!("native WebView startup handoff unavailable");
+                crate::native_telemetry::report_non_fatal(
+                    "native_boot_failed",
+                    "webview_recovery",
+                    "NativeBootError",
+                    "startup_handoff_failed",
+                    "Native WebView startup handoff unavailable",
+                    None,
+                    None,
+                );
                 crate::commands::show_startup_initialization_error(ready_window.app_handle());
             }
             #[cfg(windows)]
@@ -859,6 +886,15 @@ pub fn finish_native_creation(window: &tauri::WebviewWindow) {
     if let Err(error) = dispatched {
         crate::startup_log::native_handoff(false);
         eprintln!("native WebView startup callback unavailable: {error}");
+        crate::native_telemetry::report_non_fatal(
+            "native_boot_failed",
+            "webview_recovery",
+            "NativeBootError",
+            "startup_handoff_dispatch_failed",
+            &error.to_string(),
+            None,
+            None,
+        );
         #[cfg(desktop)]
         {
             STARTUP.abandon();
@@ -1040,6 +1076,15 @@ pub fn attach(window: &tauri::WebviewWindow) {
         }
         Err(error) => {
             eprintln!("webview recovery unavailable: {error}");
+            crate::native_telemetry::report_non_fatal(
+                "native_boot_failed",
+                "webview_recovery",
+                "NativeBootError",
+                "recovery_attach_failed",
+                &error,
+                None,
+                None,
+            );
             finish_frame_delivery(
                 &startup_window,
                 FrameHandoff::bootstrap(),
@@ -1048,6 +1093,15 @@ pub fn attach(window: &tauri::WebviewWindow) {
         }
     }) {
         eprintln!("webview recovery callback unavailable: {error}");
+        crate::native_telemetry::report_non_fatal(
+            "native_boot_failed",
+            "webview_recovery",
+            "NativeBootError",
+            "recovery_callback_failed",
+            &error.to_string(),
+            None,
+            None,
+        );
         initialization_failure(&error_window);
     }
 }
@@ -1129,6 +1183,15 @@ fn execute_initial_replace_on_window(window: &tauri::WebviewWindow) {
         .and_then(|script| window.eval(script).map_err(|error| error.to_string()));
     if let Err(error) = result {
         eprintln!("webview recovery initial navigation unavailable: {error}");
+        crate::native_telemetry::report_non_fatal(
+            "native_boot_failed",
+            "webview_recovery",
+            "NativeBootError",
+            "initial_navigation_failed",
+            &error,
+            None,
+            None,
+        );
         initialization_failure(window);
     }
 }
@@ -1210,6 +1273,15 @@ fn initialization_error_url() -> Url {
 fn initialization_failure(window: &tauri::WebviewWindow) {
     crate::startup_log::abandon(crate::startup_log::Phase::InitializationFailed);
     if STARTUP.signal_failure() {
+        crate::native_telemetry::report_non_fatal(
+            "native_boot_failed",
+            "webview_recovery",
+            "NativeBootError",
+            "initialization_failed",
+            "WebView startup initialization failed",
+            None,
+            None,
+        );
         if let Err(error) = window.navigate(initialization_error_url()) {
             eprintln!("webview initialization error navigation unavailable: {error}");
         }
@@ -1912,6 +1984,15 @@ mod platform {
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                 unsafe { args.ProcessFailedKind(&mut kind) }?;
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                    crate::native_telemetry::report_non_fatal(
+                        "webview_terminated",
+                        "webview_recovery",
+                        "WebView2BrowserProcessExited",
+                        "webview2_browser_process_exited",
+                        "WebView2 browser process exited unexpectedly",
+                        None,
+                        None,
+                    );
                     return Ok(());
                 }
                 if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED

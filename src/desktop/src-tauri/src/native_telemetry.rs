@@ -1,0 +1,1036 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const TELEMETRY_ENDPOINT: &str = "https://alook.ai/api/client-errors";
+#[cfg(desktop)]
+const NATIVE_CLIENT_HEADER: &str = "X-Alook-Client";
+#[cfg(desktop)]
+const NATIVE_CLIENT_VALUE: &str = "native";
+const PENDING_CRASH_FILENAME: &str = "pending-crash.json";
+
+const MAX_MESSAGE_CHARS: usize = 256;
+const MAX_FRAME_CHARS: usize = 160;
+const MAX_STACK_FRAMES: usize = 8;
+const MAX_PENDING_WRITE_BYTES: usize = 4 * 1024;
+const MAX_PENDING_READ_BYTES: u64 = 8 * 1024;
+const MAX_PENDING_AGE_SECS: u64 = 7 * 24 * 60 * 60;
+const MAX_UPLOAD_ATTEMPTS: u8 = 3;
+
+const SESSION_MAX_NON_FATAL_EVENTS: usize = 10;
+const SESSION_DEDUP_WINDOW: Duration = Duration::from_secs(60);
+
+#[cfg(desktop)]
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(desktop)]
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+static CRASH_DIR: OnceLock<PathBuf> = OnceLock::new();
+static APP_VERSION: OnceLock<String> = OnceLock::new();
+static SESSION_DEDUP: OnceLock<Mutex<SessionDedup>> = OnceLock::new();
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NativeErrorState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_attempt: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NativeErrorEvent {
+    pub platform: String,
+    pub kind: String,
+    pub app_version: String,
+    pub surface: String,
+    pub boundary: String,
+    pub name: String,
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stack: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<NativeErrorState>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct PendingCrashRecord {
+    created_at_epoch_secs: u64,
+    attempts: u8,
+    event: NativeErrorEvent,
+}
+
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UploadDisposition {
+    Delete,
+    RetryOrDrop,
+}
+
+#[derive(Default)]
+struct SessionDedup {
+    sent_count: usize,
+    last_sent_by_key: HashMap<String, Instant>,
+}
+
+impl SessionDedup {
+    fn allow(&mut self, key: &str, now: Instant) -> bool {
+        if self.sent_count >= SESSION_MAX_NON_FATAL_EVENTS {
+            return false;
+        }
+        if let Some(previous) = self.last_sent_by_key.get(key) {
+            if now.duration_since(*previous) < SESSION_DEDUP_WINDOW {
+                return false;
+            }
+        }
+        self.sent_count += 1;
+        self.last_sent_by_key.insert(key.to_string(), now);
+        true
+    }
+}
+
+fn current_platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "desktop_macos",
+        "windows" => "desktop_windows",
+        "linux" => "desktop_linux",
+        "ios" => "ios",
+        "android" => "android",
+        _ => "desktop_linux",
+    }
+}
+
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+fn native_user_agent(app_version: &str) -> String {
+    let os_label = match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        "ios" => "iOS",
+        "android" => "Android",
+        _ => "Linux",
+    };
+    format!("AlookNative/{app_version} ({os_label})")
+}
+
+fn current_app_version() -> String {
+    APP_VERSION
+        .get()
+        .cloned()
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+}
+
+fn current_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn should_enable_telemetry(
+    is_test: bool,
+    is_debug: bool,
+    is_tauri_dev: bool,
+    endpoint: &str,
+    get_env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    if is_test || is_debug || is_tauri_dev {
+        return false;
+    }
+    if endpoint != TELEMETRY_ENDPOINT {
+        return false;
+    }
+    let has_non_empty = |key: &str| {
+        get_env(key)
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+    };
+    if has_non_empty("CI")
+        || has_non_empty("ALOOK_CACHE_RESET_SMOKE_DIR")
+        || has_non_empty("ALOOK_CACHE_RESET_SMOKE_PORT")
+        || has_non_empty("ALOOK_CACHE_RESET_SMOKE_ID")
+    {
+        return false;
+    }
+    if let Some(disabled) = get_env("ALOOK_DISABLE_NATIVE_TELEMETRY") {
+        let normalized = disabled.trim().to_ascii_lowercase();
+        if matches!(normalized.as_str(), "1" | "true" | "yes") {
+            return false;
+        }
+    }
+    true
+}
+
+fn telemetry_enabled() -> bool {
+    should_enable_telemetry(
+        cfg!(test),
+        cfg!(debug_assertions),
+        tauri::is_dev(),
+        TELEMETRY_ENDPOINT,
+        |key| std::env::var(key).ok(),
+    )
+}
+
+fn truncate_chars(input: &str, max_chars: usize) -> String {
+    if input.chars().count() <= max_chars {
+        return input.to_string();
+    }
+    input.chars().take(max_chars).collect()
+}
+
+fn is_path_terminator(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | '>' | ',' | ';')
+}
+
+fn bytes_start_with_ascii_ci(slice: &[u8], prefix: &[u8]) -> bool {
+    slice
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn strip_user_home_prefix(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let rest_bytes = &bytes[i..];
+        let lower_prefix_len = if bytes_start_with_ascii_ci(rest_bytes, b"/users/") {
+            Some(7)
+        } else if bytes_start_with_ascii_ci(rest_bytes, b"/home/") {
+            Some(6)
+        } else if rest_bytes.len() >= 9
+            && rest_bytes[0].is_ascii_alphabetic()
+            && rest_bytes[1] == b':'
+            && (rest_bytes[2] == b'\\' || rest_bytes[2] == b'/')
+            && bytes_start_with_ascii_ci(&rest_bytes[3..], b"users")
+            && (rest_bytes[8] == b'\\' || rest_bytes[8] == b'/')
+        {
+            Some(9)
+        } else {
+            None
+        };
+
+        if let Some(prefix_len) = lower_prefix_len {
+            let mut end = i + prefix_len;
+            while end < bytes.len() {
+                let ch = input[end..].chars().next().unwrap_or(' ');
+                if ch == '/' || ch == '\\' || is_path_terminator(ch) {
+                    break;
+                }
+                end += ch.len_utf8();
+            }
+            out.push_str("[home]");
+            i = end;
+            continue;
+        }
+
+        if bytes_start_with_ascii_ci(rest_bytes, b"/var/mobile/containers/") {
+            let mut end = i + 23;
+            while end < bytes.len() {
+                let ch = input[end..].chars().next().unwrap_or(' ');
+                if is_path_terminator(ch) {
+                    break;
+                }
+                end += ch.len_utf8();
+            }
+            out.push_str("[container]");
+            i = end;
+            continue;
+        }
+
+        if bytes_start_with_ascii_ci(rest_bytes, b"/data/user/") {
+            let mut end = i + 11;
+            while end < bytes.len() {
+                let ch = input[end..].chars().next().unwrap_or(' ');
+                if is_path_terminator(ch) {
+                    break;
+                }
+                end += ch.len_utf8();
+            }
+            out.push_str("[container]");
+            i = end;
+            continue;
+        }
+
+        let ch = input[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn strip_urls_and_queries(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest_bytes = &bytes[i..];
+        let is_url = bytes_start_with_ascii_ci(rest_bytes, b"https://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"http://")
+            || bytes_start_with_ascii_ci(rest_bytes, b"file://");
+        if is_url {
+            let mut end = i;
+            while end < bytes.len() {
+                let ch = input[end..].chars().next().unwrap_or(' ');
+                if is_path_terminator(ch) {
+                    break;
+                }
+                end += ch.len_utf8();
+            }
+            out.push_str("[url]");
+            i = end;
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn is_token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '~' | '+' | '/' | '=')
+}
+
+fn looks_like_ipv4(word: &str) -> bool {
+    let trimmed = word.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+    let mut parts = trimmed.split('.');
+    let mut count = 0;
+    for part in &mut parts {
+        if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if part.parse::<u16>().ok().is_none_or(|val| val > 255) {
+            return false;
+        }
+        count += 1;
+    }
+    count == 4
+}
+
+fn looks_like_jwt(word: &str) -> bool {
+    let trimmed = word.trim_matches(|c: char| !is_token_char(c));
+    if !trimmed.starts_with("eyJ") {
+        return false;
+    }
+    let parts: Vec<&str> = trimmed.split('.').collect();
+    parts.len() == 3 && parts[0].len() >= 8 && parts[1].len() >= 8 && parts[2].len() >= 4
+}
+
+fn looks_like_secret_prefixed(word: &str) -> bool {
+    for segment in word.split(['=', ':']) {
+        let trimmed = segment.trim_matches(|c: char| !is_token_char(c));
+        let lower = trimmed.to_ascii_lowercase();
+        for prefix in ["alook_", "cmk_", "cmt_", "crk_", "sk_", "anon_", "bearer_"] {
+            if lower.starts_with(prefix) && trimmed.len() >= prefix.len() + 4 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn looks_like_email(word: &str) -> bool {
+    let trimmed = word.trim_matches(|c: char| {
+        !(c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '_' | '-' | '+' | '%'))
+    });
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return false;
+    };
+    !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+}
+
+fn looks_like_query_secret(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    lower.contains("token=") || lower.contains("target=") || lower.contains("secret=")
+}
+
+pub(crate) fn redact_text(raw: &str, max_chars: usize) -> String {
+    let stripped = strip_urls_and_queries(&strip_user_home_prefix(raw));
+    let mut tokens_out: Vec<String> = Vec::new();
+    let mut redact_next = false;
+
+    for word in stripped.split_whitespace() {
+        if redact_next {
+            tokens_out.push("[r]".to_string());
+            redact_next = false;
+            continue;
+        }
+        if word.eq_ignore_ascii_case("bearer") {
+            tokens_out.push("Bearer".to_string());
+            redact_next = true;
+            continue;
+        }
+        if looks_like_email(word)
+            || looks_like_jwt(word)
+            || looks_like_secret_prefixed(word)
+            || looks_like_ipv4(word)
+            || looks_like_query_secret(word)
+        {
+            tokens_out.push("[r]".to_string());
+        } else {
+            tokens_out.push(word.to_string());
+        }
+    }
+
+    truncate_chars(&tokens_out.join(" "), max_chars)
+}
+
+fn scrub_source_path(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    for marker in [
+        "/src/desktop/src-tauri/",
+        "/src/desktop/",
+        "/.cargo/registry/src/",
+        "/.cargo/git/checkouts/",
+        "/rustc/",
+    ] {
+        if let Some(pos) = normalized.find(marker) {
+            let tail = &normalized[pos + 1..];
+            if marker == "/rustc/" {
+                if let Some(rest) = tail.strip_prefix("rustc/") {
+                    if let Some((_, after_hash)) = rest.split_once('/') {
+                        return format!("rustc/{after_hash}");
+                    }
+                }
+            } else if marker == "/.cargo/registry/src/" {
+                if let Some(rest) = tail.strip_prefix(".cargo/registry/src/") {
+                    if let Some((_, after_index)) = rest.split_once('/') {
+                        return format!("cargo/{after_index}");
+                    }
+                }
+            }
+            return tail.to_string();
+        }
+    }
+    redact_text(&normalized, MAX_FRAME_CHARS)
+}
+
+fn scrub_backtrace_frames(location_frame: Option<String>, backtrace_text: &str) -> Vec<String> {
+    let mut frames = Vec::with_capacity(MAX_STACK_FRAMES);
+    if let Some(loc) = location_frame {
+        let clean = truncate_chars(&loc, MAX_FRAME_CHARS);
+        if !clean.is_empty() {
+            frames.push(clean);
+        }
+    }
+
+    let mut pending_symbol: Option<String> = None;
+    for raw_line in backtrace_text.lines() {
+        if frames.len() >= MAX_STACK_FRAMES {
+            break;
+        }
+        let line = raw_line.trim();
+        if line.is_empty() || line.eq_ignore_ascii_case("disabled backtrace") {
+            continue;
+        }
+        if let Some(path_part) = line.strip_prefix("at ") {
+            let scrubbed_path = scrub_source_path(path_part.trim());
+            let entry = match pending_symbol.take() {
+                Some(symbol) => format!("{symbol} ({scrubbed_path})"),
+                None => scrubbed_path,
+            };
+            let clean = truncate_chars(&redact_text(&entry, MAX_FRAME_CHARS), MAX_FRAME_CHARS);
+            if !clean.is_empty() && !frames.contains(&clean) {
+                frames.push(clean);
+            }
+            continue;
+        }
+        if let Some((_, after_colon)) = line.split_once(':') {
+            let candidate = after_colon.trim();
+            if candidate.is_empty()
+                || candidate.starts_with("std::backtrace")
+                || candidate.starts_with("core::panicking")
+                || candidate.starts_with("std::panicking")
+                || candidate.starts_with("rust_begin_unwind")
+            {
+                pending_symbol = None;
+                continue;
+            }
+            if let Some(prev) = pending_symbol.take() {
+                let clean = truncate_chars(&redact_text(&prev, MAX_FRAME_CHARS), MAX_FRAME_CHARS);
+                if !clean.is_empty() && !frames.contains(&clean) && frames.len() < MAX_STACK_FRAMES
+                {
+                    frames.push(clean);
+                }
+            }
+            pending_symbol = Some(candidate.to_string());
+        }
+    }
+
+    if frames.len() < MAX_STACK_FRAMES {
+        if let Some(prev) = pending_symbol.take() {
+            let clean = truncate_chars(&redact_text(&prev, MAX_FRAME_CHARS), MAX_FRAME_CHARS);
+            if !clean.is_empty() && !frames.contains(&clean) {
+                frames.push(clean);
+            }
+        }
+    }
+
+    frames.truncate(MAX_STACK_FRAMES);
+    frames
+}
+
+pub(crate) fn sanitize_surface(url: Option<&str>) -> String {
+    let Some(raw) = url else {
+        return "/other".to_string();
+    };
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return "/other".to_string();
+    };
+    let path = parsed.path();
+    if path == "/c" || path.starts_with("/c/") {
+        if path.starts_with("/c/channels/") {
+            "/c/channel".to_string()
+        } else if path.starts_with("/c/dms/") {
+            "/c/dm".to_string()
+        } else if path.starts_with("/c/me") {
+            "/c/me".to_string()
+        } else if path.starts_with("/c/invite") {
+            "/c/invite".to_string()
+        } else if path.starts_with("/c/work") {
+            "/c/work".to_string()
+        } else {
+            "/c".to_string()
+        }
+    } else if path == "/sign-in" || path.starts_with("/sign-in/") {
+        "/sign-in".to_string()
+    } else {
+        "/other".to_string()
+    }
+}
+
+fn build_panic_event(
+    app_version: &str,
+    payload_message: &str,
+    location: Option<(&str, u32, u32)>,
+    backtrace_text: &str,
+) -> NativeErrorEvent {
+    let location_frame = location.map(|(file, line, col)| {
+        format!("panic at {}:{line}:{col}", scrub_source_path(file))
+    });
+    let message = redact_text(payload_message, MAX_MESSAGE_CHARS);
+    let stack = scrub_backtrace_frames(location_frame, backtrace_text);
+
+    NativeErrorEvent {
+        platform: current_platform().to_string(),
+        kind: "rust_panic".to_string(),
+        app_version: app_version.to_string(),
+        surface: "/other".to_string(),
+        boundary: "rust_panic".to_string(),
+        name: "RustPanic".to_string(),
+        code: "panic_hook".to_string(),
+        message: if message.is_empty() {
+            "Rust panic".to_string()
+        } else {
+            message
+        },
+        stack,
+        state: None,
+    }
+}
+
+fn serialize_bounded_record(mut record: PendingCrashRecord) -> Option<Vec<u8>> {
+    let mut encoded = serde_json::to_vec(&record).ok()?;
+    if encoded.len() <= MAX_PENDING_WRITE_BYTES {
+        return Some(encoded);
+    }
+    record.event.stack.truncate(4);
+    encoded = serde_json::to_vec(&record).ok()?;
+    if encoded.len() <= MAX_PENDING_WRITE_BYTES {
+        return Some(encoded);
+    }
+    record.event.stack.clear();
+    record.event.message = truncate_chars(&record.event.message, 128);
+    encoded = serde_json::to_vec(&record).ok()?;
+    (encoded.len() <= MAX_PENDING_WRITE_BYTES).then_some(encoded)
+}
+
+fn write_atomic_windows_safe(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, path).is_ok() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&tmp);
+    fs::write(path, bytes)
+}
+
+fn write_pending_crash_to(dir: &Path, event: NativeErrorEvent, now_epoch_secs: u64) -> bool {
+    let record = PendingCrashRecord {
+        created_at_epoch_secs: now_epoch_secs,
+        attempts: 0,
+        event,
+    };
+    let Some(bytes) = serialize_bounded_record(record) else {
+        return false;
+    };
+    let dest = dir.join(PENDING_CRASH_FILENAME);
+    write_atomic_windows_safe(&dest, &bytes).is_ok()
+}
+
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+fn load_valid_pending_crash(dir: &Path, now_epoch_secs: u64) -> Option<PendingCrashRecord> {
+    let path = dir.join(PENDING_CRASH_FILENAME);
+    let metadata = match fs::metadata(&path) {
+        Ok(meta) => meta,
+        Err(_) => return None,
+    };
+    if !metadata.is_file() || metadata.len() > MAX_PENDING_READ_BYTES {
+        let _ = fs::remove_file(&path);
+        return None;
+    }
+    let bytes = match fs::read(&path) {
+        Ok(data) => data,
+        Err(_) => {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
+    };
+    let record = match serde_json::from_slice::<PendingCrashRecord>(&bytes) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
+    };
+    let age = now_epoch_secs.saturating_sub(record.created_at_epoch_secs);
+    if age > MAX_PENDING_AGE_SECS || record.attempts >= MAX_UPLOAD_ATTEMPTS {
+        let _ = fs::remove_file(&path);
+        return None;
+    }
+    Some(record)
+}
+
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+fn classify_upload_status(status: Option<u16>) -> UploadDisposition {
+    match status {
+        Some(200..=299) => UploadDisposition::Delete,
+        Some(code @ 400..=499) if code != 408 && code != 429 => UploadDisposition::Delete,
+        _ => UploadDisposition::RetryOrDrop,
+    }
+}
+
+#[cfg_attr(not(any(desktop, test)), allow(dead_code))]
+fn apply_pending_upload_outcome(
+    dir: &Path,
+    mut record: PendingCrashRecord,
+    status: Option<u16>,
+) {
+    let path = dir.join(PENDING_CRASH_FILENAME);
+    match classify_upload_status(status) {
+        UploadDisposition::Delete => {
+            let _ = fs::remove_file(&path);
+        }
+        UploadDisposition::RetryOrDrop => {
+            record.attempts = record.attempts.saturating_add(1);
+            if record.attempts >= MAX_UPLOAD_ATTEMPTS {
+                let _ = fs::remove_file(&path);
+            } else if let Some(bytes) = serialize_bounded_record(record) {
+                let _ = write_atomic_windows_safe(&path, &bytes);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+pub fn install_panic_hook() {
+    if !telemetry_enabled() {
+        return;
+    }
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if !telemetry_enabled() {
+                return;
+            }
+            let Some(dir) = CRASH_DIR.get() else {
+                return;
+            };
+            let payload_message = if let Some(msg) = info.payload().downcast_ref::<&str>() {
+                *msg
+            } else if let Some(msg) = info.payload().downcast_ref::<String>() {
+                msg.as_str()
+            } else {
+                "non-string panic payload"
+            };
+            let location = info
+                .location()
+                .map(|loc| (loc.file(), loc.line(), loc.column()));
+            let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+            let event = build_panic_event(&current_app_version(), payload_message, location, &backtrace);
+            let _ = write_pending_crash_to(dir, event, current_epoch_secs());
+        }));
+        previous(info);
+    }));
+}
+
+#[cfg(desktop)]
+fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .timeout(HTTP_REQUEST_TIMEOUT)
+        .build()
+}
+
+#[cfg(desktop)]
+async fn post_event(event: NativeErrorEvent) -> Option<u16> {
+    let client = build_http_client().ok()?;
+    let user_agent = native_user_agent(&event.app_version);
+    let body = serde_json::json!({ "events": [event] });
+    let response = client
+        .post(TELEMETRY_ENDPOINT)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(NATIVE_CLIENT_HEADER, NATIVE_CLIENT_VALUE)
+        .header(reqwest::header::USER_AGENT, user_agent)
+        .json(&body)
+        .send()
+        .await
+        .ok()?;
+    Some(response.status().as_u16())
+}
+
+#[cfg(desktop)]
+pub fn setup(handle: &tauri::AppHandle) {
+    let _ = APP_VERSION.set(handle.package_info().version.to_string());
+    if let Ok(dir) = tauri::Manager::path(handle).app_local_data_dir() {
+        let _ = CRASH_DIR.set(dir.clone());
+        if telemetry_enabled() {
+            tauri::async_runtime::spawn(async move {
+                let Some(record) = load_valid_pending_crash(&dir, current_epoch_secs()) else {
+                    return;
+                };
+                let status = post_event(record.event.clone()).await;
+                apply_pending_upload_outcome(&dir, record, status);
+            });
+        }
+    }
+}
+
+#[cfg(not(desktop))]
+pub fn setup(handle: &tauri::AppHandle) {
+    let _ = APP_VERSION.set(handle.package_info().version.to_string());
+    if let Ok(dir) = tauri::Manager::path(handle).app_local_data_dir() {
+        let _ = CRASH_DIR.set(dir);
+    }
+}
+
+pub fn report_non_fatal(
+    kind: &str,
+    boundary: &str,
+    name: &str,
+    code: &str,
+    message: &str,
+    surface_url: Option<&str>,
+    recovery_attempt: Option<u32>,
+) {
+    if !telemetry_enabled() {
+        return;
+    }
+    let dedup_key = format!("{kind}:{boundary}:{code}");
+    let allowed = SESSION_DEDUP
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .allow(&dedup_key, Instant::now());
+    if !allowed {
+        return;
+    }
+
+    let event = NativeErrorEvent {
+        platform: current_platform().to_string(),
+        kind: kind.to_string(),
+        app_version: current_app_version(),
+        surface: sanitize_surface(surface_url),
+        boundary: boundary.to_string(),
+        name: name.to_string(),
+        code: code.to_string(),
+        message: redact_text(message, MAX_MESSAGE_CHARS),
+        stack: Vec::new(),
+        state: recovery_attempt.map(|attempt| NativeErrorState {
+            recovery_attempt: Some(attempt),
+        }),
+    };
+
+    #[cfg(desktop)]
+    {
+        tauri::async_runtime::spawn(async move {
+            let _ = post_event(event).await;
+        });
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = event;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "alook-native-telemetry-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("temp dir creation must succeed");
+        dir
+    }
+
+    #[test]
+    fn redacts_paths_tokens_emails_ipv4_and_urls_across_platforms() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig12345678";
+        let raw = format!(
+            "Panic in /Users/alice/dev/app.rs and /home/bob/work/x.rs and C:\\Users\\charlie\\AppData\\Local\\a.exe \
+             for alice@example.com Bearer {jwt} alook_secret_key_99 anon_session_123 \
+             peer 192.168.1.42 https://alook.ai/c/invite/invSecret?token=abc /var/mobile/Containers/Data/Application/UUID/a.db \
+             /data/user/0/ai.alook.android/files/x.json release 0.1.113"
+        );
+        let clean = redact_text(&raw, 1024);
+        for forbidden in [
+            "alice",
+            "bob",
+            "charlie",
+            jwt,
+            "alook_secret_key_99",
+            "anon_session_123",
+            "192.168.1.42",
+            "invSecret",
+            "token=abc",
+            "UUID",
+            "ai.alook.android",
+        ] {
+            assert!(!clean.contains(forbidden), "leaked {forbidden} in: {clean}");
+        }
+        assert!(clean.contains("release 0.1.113"), "semver preserved: {clean}");
+    }
+
+    #[test]
+    fn caps_stack_frames_at_8_and_scrubs_source_paths() {
+        let mut fake_bt = String::new();
+        for i in 0..14 {
+            fake_bt.push_str(&format!(
+                "  {i}: alook_desktop_lib::module::fn_{i}\n             at /Users/alice/repo/src/desktop/src-tauri/src/lib.rs:{}\n",
+                100 + i
+            ));
+        }
+        let event = build_panic_event(
+            "0.1.113",
+            "index out of bounds for /Users/alice/secret.txt",
+            Some(("/Users/alice/repo/src/desktop/src-tauri/src/updater.rs", 651, 9)),
+            &fake_bt,
+        );
+        assert_eq!(event.kind, "rust_panic");
+        assert_eq!(event.boundary, "rust_panic");
+        assert_eq!(event.app_version, "0.1.113");
+        assert_eq!(event.stack.len(), MAX_STACK_FRAMES);
+        assert_eq!(
+            event.stack[0],
+            "panic at src/desktop/src-tauri/src/updater.rs:651:9"
+        );
+        for frame in &event.stack {
+            assert!(!frame.contains("alice"), "leaked username in frame: {frame}");
+            assert!(frame.chars().count() <= MAX_FRAME_CHARS);
+        }
+        assert!(!event.message.contains("alice"));
+    }
+
+    #[test]
+    fn atomic_single_slot_write_replace_and_eviction_on_age_and_attempts() {
+        let dir = unique_temp_dir("atomic");
+        let ev1 = build_panic_event("0.1.113", "first panic", None, "");
+        let ev2 = build_panic_event("0.1.113", "second panic", None, "");
+
+        assert!(write_pending_crash_to(&dir, ev1, 1_000));
+        assert!(write_pending_crash_to(&dir, ev2.clone(), 1_100));
+
+        // Single slot overwritten cleanly on repeated crash
+        let loaded = load_valid_pending_crash(&dir, 1_200).expect("record should load");
+        assert_eq!(loaded.event.message, ev2.message);
+        assert_eq!(loaded.attempts, 0);
+
+        // Retry increments attempts and deletes once >= 3
+        apply_pending_upload_outcome(&dir, loaded, Some(503));
+        let attempt1 = load_valid_pending_crash(&dir, 1_250).expect("attempt 1 remains");
+        assert_eq!(attempt1.attempts, 1);
+        apply_pending_upload_outcome(&dir, attempt1, None);
+        let attempt2 = load_valid_pending_crash(&dir, 1_300).expect("attempt 2 remains");
+        assert_eq!(attempt2.attempts, 2);
+        apply_pending_upload_outcome(&dir, attempt2, Some(429));
+        assert!(!dir.join(PENDING_CRASH_FILENAME).exists());
+
+        // Permanent 4xx deletes immediately
+        assert!(write_pending_crash_to(&dir, ev2.clone(), 2_000));
+        let rec400 = load_valid_pending_crash(&dir, 2_010).expect("record exists");
+        apply_pending_upload_outcome(&dir, rec400, Some(400));
+        assert!(!dir.join(PENDING_CRASH_FILENAME).exists());
+
+        // 204 deletes immediately
+        assert!(write_pending_crash_to(&dir, ev2.clone(), 3_000));
+        let rec204 = load_valid_pending_crash(&dir, 3_010).expect("record exists");
+        apply_pending_upload_outcome(&dir, rec204, Some(204));
+        assert!(!dir.join(PENDING_CRASH_FILENAME).exists());
+
+        // Older than 7 days is dropped
+        assert!(write_pending_crash_to(&dir, ev2, 100));
+        assert!(load_valid_pending_crash(&dir, 100 + MAX_PENDING_AGE_SECS + 1).is_none());
+        assert!(!dir.join(PENDING_CRASH_FILENAME).exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enforces_strict_mute_gates_for_debug_test_smoke_ci_and_opt_out() {
+        let none = |_: &str| None;
+        assert!(should_enable_telemetry(
+            false,
+            false,
+            false,
+            TELEMETRY_ENDPOINT,
+            none
+        ));
+        assert!(!should_enable_telemetry(
+            true,
+            false,
+            false,
+            TELEMETRY_ENDPOINT,
+            none
+        ));
+        assert!(!should_enable_telemetry(
+            false,
+            true,
+            false,
+            TELEMETRY_ENDPOINT,
+            none
+        ));
+        assert!(!should_enable_telemetry(
+            false,
+            false,
+            true,
+            TELEMETRY_ENDPOINT,
+            none
+        ));
+        assert!(!should_enable_telemetry(
+            false,
+            false,
+            false,
+            "http://localhost:3000/api/client-errors",
+            none
+        ));
+        for blocked_var in [
+            "CI",
+            "ALOOK_CACHE_RESET_SMOKE_DIR",
+            "ALOOK_CACHE_RESET_SMOKE_PORT",
+            "ALOOK_CACHE_RESET_SMOKE_ID",
+        ] {
+            assert!(!should_enable_telemetry(
+                false,
+                false,
+                false,
+                TELEMETRY_ENDPOINT,
+                |k| (k == blocked_var).then(|| "1".to_string())
+            ));
+        }
+        assert!(!should_enable_telemetry(
+            false,
+            false,
+            false,
+            TELEMETRY_ENDPOINT,
+            |k| (k == "ALOOK_DISABLE_NATIVE_TELEMETRY").then(|| "1".to_string())
+        ));
+        // Under cfg(test), telemetry_enabled() is always false
+        assert!(!telemetry_enabled());
+    }
+
+    #[test]
+    fn session_dedup_enforces_window_and_session_cap() {
+        let mut dedup = SessionDedup::default();
+        let t0 = Instant::now();
+        assert!(dedup.allow("webview_terminated:webview_recovery:render_process_exited", t0));
+        assert!(!dedup.allow(
+            "webview_terminated:webview_recovery:render_process_exited",
+            t0 + Duration::from_secs(30)
+        ));
+        assert!(dedup.allow(
+            "webview_terminated:webview_recovery:render_process_exited",
+            t0 + Duration::from_secs(61)
+        ));
+
+        for i in 0..20 {
+            let _ = dedup.allow(&format!("k:{i}"), t0 + Duration::from_secs(120 + i as u64));
+        }
+        assert_eq!(dedup.sent_count, SESSION_MAX_NON_FATAL_EVENTS);
+    }
+
+    #[test]
+    fn user_agent_and_batch_json_match_api_contract() {
+        let ua = native_user_agent("0.1.113");
+        assert!(ua.starts_with("AlookNative/0.1.113 ("));
+        assert!(ua.ends_with(')'));
+
+        let ev = build_panic_event("0.1.113", "boom", None, "");
+        let json = serde_json::to_value(serde_json::json!({ "events": [ev] })).unwrap();
+        let first = &json["events"][0];
+        assert_eq!(first["kind"], "rust_panic");
+        assert_eq!(first["appVersion"], "0.1.113");
+        assert_eq!(first["boundary"], "rust_panic");
+        assert_eq!(first["surface"], "/other");
+        assert!(first.get("userId").is_none());
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn build_http_client_succeeds_without_updater_init() {
+        let client = build_http_client();
+        assert!(client.is_ok(), "reqwest client must build cleanly without updater init: {client:?}");
+    }
+
+    #[test]
+    fn redacts_multibyte_utf8_and_delimited_secret_prefixes_without_panicking() {
+        let mac_user = "\u{5f20}\u{4f1f}"; // cjk-fixture
+        let win_user = "\u{65e5}\u{672c}\u{8a9e}"; // cjk-fixture
+        let mac_prefix = "/Users/";
+        let win_prefix = "C:\\Users\\";
+        let samples = [
+            "网络连接失败——请稍后重试… “Alook” 🚀🔥".to_string(), // cjk-fixture
+            format!("更新失败：{mac_prefix}{mac_user}/Library/Application Support/Alook/db.sqlite"), // cjk-fixture
+            format!("エラー発生 {win_prefix}{win_user}\\AppData\\Local\\Alook\\cache.bin — 完了…"), // cjk-fixture
+            "🚀https://alook.ai/c/invite/invTok99🔥 中文后缀".to_string(), // cjk-fixture
+            format!("“http://localhost:3000/c?token=abc” 和 file://{mac_prefix}{mac_user}/a.txt"), // cjk-fixture
+            "key=alook_secret_99 auth=anon_12345 token:Bearer_xyz123 status=ok src/lib.rs:42"
+                .to_string(),
+        ];
+        for sample in &samples {
+            let clean = redact_text(sample, 256);
+            assert!(!clean.contains(mac_user), "leaked CJK macOS home in: {clean}");
+            assert!(!clean.contains(win_user), "leaked CJK Windows home in: {clean}");
+            assert!(!clean.contains("invTok99"), "leaked invite token in: {clean}");
+            assert!(!clean.contains("alook_secret_99"), "leaked delimited alook key in: {clean}");
+            assert!(!clean.contains("anon_12345"), "leaked delimited anon key in: {clean}");
+            assert!(!clean.contains("Bearer_xyz123"), "leaked delimited bearer token in: {clean}");
+        }
+        let delimited = redact_text(&samples[5], 256);
+        assert!(delimited.contains("status=ok"), "must preserve normal key=value: {delimited}");
+        assert!(delimited.contains("src/lib.rs:42"), "must preserve file:line: {delimited}");
+    }
+}
