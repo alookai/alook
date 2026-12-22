@@ -18,7 +18,7 @@ import {
   resolveEffectiveNotificationLevelWithSource,
 } from "../../../community/notification-level";
 import { jsonTextSet } from "../json-set";
-import { channelCanWriteSql, channelReadableSql } from "./channel";
+import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 
 type SqlValue = string | number | SQLWrapper;
@@ -413,12 +413,6 @@ export async function resolveNotificationEligibilityForUsers(
           dmPeerReadableSql(db, user.id, communityChannel.id),
         ),
       )!,
-      canWrite: channelCanWriteSql(user.id, {
-        id: communityChannel.id,
-        type: communityChannel.type,
-        serverId: communityChannel.serverId,
-        parentChannelId: communityChannel.parentChannelId,
-      }),
     })
     .from(user)
     .innerJoin(communityMessage, eq(communityMessage.id, messageId))
@@ -432,18 +426,12 @@ export async function resolveNotificationEligibilityForUsers(
     )
     .where(and(inArray(user.id, jsonTextSet(db, uniqueIds)), isNull(user.deletedAt)));
   for (const row of rows) {
-    const isBot = Boolean(row.isBot);
-    const canWrite = row.canWrite === undefined ? true : Boolean(row.canWrite);
-    const effectiveLevel: NotificationLevelValue =
-      isBot && !canWrite && row.currentLevel === "all"
-        ? "mentions"
-        : row.currentLevel;
     result.set(row.userId, {
-      currentLevel: effectiveLevel,
+      currentLevel: row.currentLevel,
       hasAttention: Boolean(row.hasAttention),
       isUnread: Boolean(row.isUnread),
       isReadable: Boolean(row.isReadable),
-      ...(row.isBot !== undefined ? { isBot } : {}),
+      ...(row.isBot !== undefined ? { isBot: Boolean(row.isBot) } : {}),
     });
   }
   return result;

@@ -84,7 +84,7 @@ describe("CreateChannelDialog bot permissions", () => {
 
     // Hovering the tightening trigger in edit mode also opens the popover.
     await chooseBotPermissionOption(user, selectTrigger, "read")
-    expect(screen.getByText("Bots can read and wake on @mention")).toBeVisible()
+    expect(screen.getByText("Server bots can read and react here")).toBeVisible()
     await user.hover(screen.getByTestId(tid.channelBotPermissionHelp))
     const hoveredPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
     expect(hoveredPopover).toHaveTextContent(
@@ -128,7 +128,7 @@ describe("CreateChannelDialog bot permissions", () => {
     expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
 
     await chooseBotPermissionOption(user, selectTrigger, "read")
-    expect(screen.getByText("Bots can read and wake on @mention")).toBeVisible()
+    expect(screen.getByText("Server bots can read and react here")).toBeVisible()
     expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
 
     await user.click(screen.getByTestId(tid.channelReadOnlySwitch))
@@ -186,10 +186,18 @@ describe("CreateChannelDialog bot permissions", () => {
     const advancedToggle = screen.getByTestId(tid.createChannelAdvancedToggle)
     await user.click(advancedToggle)
     const notifTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
-    expect(notifTrigger).toHaveTextContent("Server default (Mentions)")
+    expect(notifTrigger).toHaveTextContent("Server default")
+    expect(notifTrigger).not.toHaveTextContent("Server default (Mentions)")
+    expect(screen.getByText("Inherits Only @mentions")).toBeVisible()
+    expect(document.getElementById("channel-bot-permission-label")?.parentElement).not.toHaveClass("flex-wrap")
+    expect(document.getElementById("channel-default-notif-label")?.parentElement).not.toHaveClass("flex-wrap")
 
-    await chooseSelectOption(user, notifTrigger, tid.channelDefaultNotifOption("all"))
-    expect(notifTrigger).toHaveTextContent("All messages")
+    await user.click(notifTrigger)
+    expect(await screen.findByTestId(tid.channelDefaultNotifOption(CHANNEL_DEFAULT_NOTIFICATION_INHERIT))).toHaveTextContent("Server default (Mentions)")
+    const allOpt = await screen.findByTestId(tid.channelDefaultNotifOption("all"))
+    expect(allOpt).toHaveTextContent("All messages")
+    await user.click(allOpt)
+    expect(notifTrigger).toHaveTextContent("All")
 
     await user.click(advancedToggle)
     expect(advancedToggle).toHaveTextContent("Notifications: All")
@@ -223,7 +231,7 @@ describe("CreateChannelDialog bot permissions", () => {
       />,
     )
     const editTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
-    expect(editTrigger).toHaveTextContent("All messages")
+    expect(editTrigger).toHaveTextContent("All")
     await chooseSelectOption(
       user,
       editTrigger,

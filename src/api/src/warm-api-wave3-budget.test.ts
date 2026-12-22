@@ -1144,7 +1144,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       budgeted.reset()
       const listMembersSpy = vi.spyOn(queries.communityMember, "listMemberUserIds")
       const filterVisibleSpy = vi.spyOn(queries.communityChannel, "filterChannelVisibleUserIds")
-      const filterBulkWakeSpy = vi.spyOn(queries.communityChannel, "filterChannelBulkWakeUserIds")
       try {
         const everyoneRes = await callApi("/api/community/channels/ch-gen/messages", {
           method: "POST",
@@ -1160,12 +1159,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         expect(everyoneRes.headers.get("Retry-After")).toBe("23")
         expect(listMembersSpy).not.toHaveBeenCalled()
         expect(filterVisibleSpy).not.toHaveBeenCalled()
-        expect(filterBulkWakeSpy).not.toHaveBeenCalled()
         expect(budgeted.counters.sqlLog.some((s) => s.toUpperCase().includes('INSERT INTO "COMMUNITY_MESSAGE"'))).toBe(false)
       } finally {
         listMembersSpy.mockRestore()
         filterVisibleSpy.mockRestore()
-        filterBulkWakeSpy.mockRestore()
       }
 
       // 7) Short-circuit Wave 2 filters when rate limit rejects during Wave 1
@@ -1183,7 +1180,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
           return origFindByHandles(...args)
         })
       const filterVisibleSpy2 = vi.spyOn(queries.communityChannel, "filterChannelVisibleUserIds")
-      const filterBulkWakeSpy2 = vi.spyOn(queries.communityChannel, "filterChannelBulkWakeUserIds")
       ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(
         async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
@@ -1216,14 +1212,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         expect(wave2Res.headers.get("Retry-After")).toBe("29")
         expect(findHandlesSpy).toHaveBeenCalledTimes(1)
         expect(filterVisibleSpy2).not.toHaveBeenCalled()
-        expect(filterBulkWakeSpy2).not.toHaveBeenCalled()
         expect(budgeted.counters.sqlLog.some((s) => s.toUpperCase().includes('INSERT INTO "COMMUNITY_MESSAGE"'))).toBe(false)
       } finally {
         rateGate.resolve()
         wave1Resume.resolve()
         findHandlesSpy.mockRestore()
         filterVisibleSpy2.mockRestore()
-        filterBulkWakeSpy2.mockRestore()
       }
     } finally {
       sqlite.prepare(`DELETE FROM community_message WHERE id = 'msg-rl-replay'`).run()

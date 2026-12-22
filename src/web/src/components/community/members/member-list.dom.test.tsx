@@ -324,7 +324,7 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(writeOpt).toHaveTextContent("Can read & write")
     expect(writeOpt).toHaveTextContent("Server bots can read and post here")
     expect(readOpt).toHaveTextContent("Read-only")
-    expect(readOpt).toHaveTextContent("Bots can read and wake on @mention")
+    expect(readOpt).toHaveTextContent("Server bots can read and react here")
     expect(noneOpt).toHaveTextContent("No access")
     expect(noneOpt).toHaveTextContent("Hidden from bots unless granted access")
 

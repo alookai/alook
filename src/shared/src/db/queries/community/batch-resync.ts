@@ -322,14 +322,9 @@ export async function getLatestUnreadMessagesForAgents(
     if (!scope || !settings || scope.anchorChannelIds.length === 0) continue;
 
     const nonThreadLevelById = new Map<string, "all" | "mentions">();
-    const readOnlyAnchorIds = new Set<string>();
-    for (const ch of scope.topLevelServerChannels) {
-      if (ch.permission === "read") readOnlyAnchorIds.add(ch.id);
-    }
     for (const ch of [...scope.topLevelServerChannels, ...scope.dmAndGroupChannels]) {
       if (reachIsParticipantSet(ch.type)) continue;
-      const rawLevel = resolveEffectiveNotificationLevel(settings, ch);
-      const level = readOnlyAnchorIds.has(ch.id) && rawLevel === "all" ? "mentions" : rawLevel;
+      const level = resolveEffectiveNotificationLevel(settings, ch);
       if (level === "all" || level === "mentions") {
         nonThreadLevelById.set(ch.id, level);
       }
@@ -353,7 +348,7 @@ export async function getLatestUnreadMessagesForAgents(
       () => buildParticipatingUnreadCandidateThreadsQuery(db, botId, visibleParentIds),
       [],
     );
-    botMeta.push({ botId, settings, nonThreadLevelById, readOnlyAnchorIds, candSlot, threadSlot });
+    botMeta.push({ botId, settings, nonThreadLevelById, candSlot, threadSlot });
   }
 
   if (wave1.size === 0) return result;
@@ -372,10 +367,7 @@ export async function getLatestUnreadMessagesForAgents(
     }
     for (const ch of wave1Res.get(meta.threadSlot)) {
       if (!reachIsParticipantSet(ch.type)) continue;
-      const rawLevel = resolveEffectiveNotificationLevel(meta.settings, ch);
-      const level = ch.parentChannelId && meta.readOnlyAnchorIds.has(ch.parentChannelId) && rawLevel === "all"
-        ? "mentions"
-        : rawLevel;
+      const level = resolveEffectiveNotificationLevel(meta.settings, ch);
       if (level === "all") allIds.push(ch.id);
       else if (level === "mentions") mentionsIds.push(ch.id);
     }

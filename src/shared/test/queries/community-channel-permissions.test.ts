@@ -5,19 +5,25 @@ import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityMention,
   communityMessage,
   communityMessageMark,
+  communityNotificationSetting,
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
 import { user } from "../../src/db/schema";
 import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
+import * as batchResyncQueries from "../../src/db/queries/community/batch-resync";
 import * as botFollowQueries from "../../src/db/queries/community/bot-follow";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import * as markQueries from "../../src/db/queries/community/mark";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
-import { resolveNotificationEligibilityForUsers } from "../../src/db/queries/community/notification-eligibility";
+import {
+  loadNotificationSettingLookupsForUsers,
+  resolveNotificationEligibilityForUsers,
+} from "../../src/db/queries/community/notification-eligibility";
 
 describe("unified channel permissions — real migrated SQLite across all 6 channel types", () => {
   it("enforces bot_default_permission, mutually exclusive overrides, tightening preservation, cleanup, and 6-channel inheritance", async () => {
@@ -178,18 +184,18 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       const scopeIds = await membersResolver.resolveScopeMemberUserIds(db, chTextThread.id);
       expect(scopeIds.sort()).toEqual(["b_admin", "b_peer", "u_admin", "u_member", "u_owner"]);
 
-      // Bulk wake (for @everyone / non-mention replies) includes humans + write bots, excludes `read` & `none` bots.
-      const bulkWake = await channelQueries.filterChannelBulkWakeUserIds(
+      // Visible recipients include humans, write bots, and read-only bots (`b_peer`), excluding `none` (`b_member`).
+      const visible = await channelQueries.filterChannelVisibleUserIds(
         db,
         chText.id,
         ["u_owner", "u_admin", "u_member", "b_admin", "b_peer", "b_member"],
       );
-      expect(bulkWake).toEqual(["u_owner", "u_admin", "u_member", "b_admin"]);
+      expect([...visible].sort()).toEqual(["b_admin", "b_peer", "u_admin", "u_member", "u_owner"]);
 
-      // Notification eligibility caps read-only bot (`b_peer`) from "all" -> "mentions", marks `b_member` unreadable.
+      // Notification eligibility keeps read-only bot (`b_peer`) on normal "all" policy, marks `b_member` unreadable.
       const elig = await resolveNotificationEligibilityForUsers(db, ["u_member", "b_admin", "b_peer", "b_member"], "m_text_1");
       expect(elig.get("b_admin")).toMatchObject({ isReadable: true, currentLevel: "all" });
-      expect(elig.get("b_peer")).toMatchObject({ isReadable: true, currentLevel: "mentions" });
+      expect(elig.get("b_peer")).toMatchObject({ isReadable: true, currentLevel: "all" });
       expect(elig.get("b_member")).toMatchObject({ isReadable: false });
 
       // listVisibleTopLevelChannelsForUser hides `none` channels (`chText`, `chForum`) from `b_member`, keeps `chPriv` (`read`).
@@ -414,7 +420,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         targetIsBot: true,
       });
 
-      // 1. setChannelPermissionOverride write -> read preserves marks & follows, clears child-thread notify.
+      // 1. setChannelPermissionOverride write -> read preserves marks, follows, and child-thread notify.
       const toReadOverride = await channelQueries.setChannelPermissionOverride(db, {
         channelId: ch.id,
         userId: "b_override",
@@ -426,9 +432,9 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(await markQueries.getMessageMark(db, "b_override", "m_1")).toMatchObject({ following: true, note: "track" });
       expect(await markQueries.getMessageMark(db, "b_override", "m_th_1")).toMatchObject({ following: true, note: "sub" });
       expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_override", channelId: ch.id })).toBe(true);
-      expect(await channelQueries.isChannelMember(db, thread.id, "b_override", "notify")).toBe(false);
+      expect(await channelQueries.isChannelMember(db, thread.id, "b_override", "notify")).toBe(true);
 
-      // 2. transitionChannelBotDefaultPermission write -> read preserves marks & follows for b_member, clears child-thread notify.
+      // 2. transitionChannelBotDefaultPermission write -> read preserves marks, follows, and child-thread notify for b_member.
       const toReadDefault = await channelQueries.transitionChannelBotDefaultPermission(db, {
         channelId: ch.id,
         serverId: "srv",
@@ -440,9 +446,9 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(toReadDefault?.revokedReadBotIds).toEqual([]);
       expect(await markQueries.getMessageMark(db, "b_member", "m_1")).toMatchObject({ following: true, note: "track" });
       expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_member", channelId: ch.id })).toBe(true);
-      expect(await channelQueries.isChannelMember(db, thread.id, "b_member", "notify")).toBe(false);
+      expect(await channelQueries.isChannelMember(db, thread.id, "b_member", "notify")).toBe(true);
 
-      // 3. clearChannelPermissionOverride falling back to read preserves marks & follows, clears child-thread notify.
+      // 3. clearChannelPermissionOverride falling back to read preserves marks, follows, and child-thread notify.
       const clearedToRead = await channelQueries.clearChannelPermissionOverride(db, {
         channelId: ch.id,
         userId: "b_clear",
@@ -453,7 +459,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(clearedToRead.removedFollows).toEqual([]);
       expect(await markQueries.getMessageMark(db, "b_clear", "m_1")).toMatchObject({ following: true, note: "track" });
       expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_clear", channelId: ch.id })).toBe(true);
-      expect(await channelQueries.isChannelMember(db, thread.id, "b_clear", "notify")).toBe(false);
+      expect(await channelQueries.isChannelMember(db, thread.id, "b_clear", "notify")).toBe(true);
 
       // Read-only bot's marks and follows remain visible via mark list, daemon follow sync, and channel following-bots.
       const readAnchorScope = await agentInboxQueries.listAccessVisibleAnchorScopeForUser(db, "b_member");
@@ -481,6 +487,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(await markQueries.getMessageMark(db, "b_override", "m_1")).toBeNull();
       expect(await markQueries.getMessageMark(db, "b_override", "m_th_1")).toBeNull();
       expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_override", channelId: ch.id })).toBe(false);
+      expect(await channelQueries.isChannelMember(db, thread.id, "b_override", "notify")).toBe(false);
 
       // 5. Downgrading default read -> none clears marks & follows for remaining non-overridden bots (b_member, b_clear).
       const toNoneDefault = await channelQueries.transitionChannelBotDefaultPermission(db, {
@@ -529,6 +536,71 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(clearedToNone.removedFollows.map((f) => f.channelId).sort()).toEqual([ch.id, thread.id].sort());
       expect(await markQueries.getMessageMark(db, "b_clear", "m_1")).toBeNull();
       expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_clear", channelId: ch.id })).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("decouples read-only channel permissions from bot notification levels across eligibility, agent-inbox, and batch-resync", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      const joinedAt = "2026-12-10T00:00:00.000Z";
+      await db.insert(user).values([
+        { id: "u_owner", name: "Owner", email: "o@example.test", isBot: false },
+        { id: "u_member", name: "Member", email: "m@example.test", isBot: false },
+        { id: "b_all", name: "AllBot", email: "ba@example.test", isBot: true, ownerUserId: "u_owner" },
+        { id: "b_mentions", name: "MentionsBot", email: "bm@example.test", isBot: true, ownerUserId: "u_owner" },
+        { id: "b_nothing", name: "MutedBot", email: "bn@example.test", isBot: true, ownerUserId: "u_member" },
+        { id: "b_none", name: "NoneBot", email: "bx@example.test", isBot: true, ownerUserId: "u_member" },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv_ro", name: "HQ", discriminator: "5620", ownerId: "u_owner" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_o", serverId: "srv_ro", userId: "u_owner", role: "owner", hideMyBots: false, joinedAt },
+        { id: "sm_m", serverId: "srv_ro", userId: "u_member", role: "member", hideMyBots: false, joinedAt },
+        ...["b_all", "b_mentions", "b_nothing", "b_none"].map((u) => ({ id: `sm_${u}`, serverId: "srv_ro", userId: u, role: "member" as const, joinedAt })),
+      ]).run();
+      const chAdminsOnly = await channelQueries.createChannel(db, { serverId: "srv_ro", name: "announcements", type: "text", postingPolicy: "admins_only", creatorId: "u_owner" });
+      const chBotRead = await channelQueries.createChannel(db, { serverId: "srv_ro", name: "feed", type: "text", botDefaultPermission: "read", creatorId: "u_owner" });
+      for (const cid of [chAdminsOnly.id, chBotRead.id]) {
+        await channelQueries.setChannelPermissionOverride(db, { channelId: cid, userId: "b_none", permission: "none", addedBy: "u_owner", targetIsBot: true });
+      }
+      await db.insert(communityNotificationSetting).values([
+        { id: "ns_m1", userId: "b_mentions", serverId: "srv_ro", level: "mentions" },
+        { id: "ns_n1", userId: "b_nothing", serverId: "srv_ro", level: "nothing" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "m_ann", channelId: chAdminsOnly.id, authorId: "u_owner", content: "broadcast", seq: 1, createdAt: "2026-12-11T00:00:00.000Z" },
+        { id: "m_feed", channelId: chBotRead.id, authorId: "u_owner", content: "feed update", seq: 1, createdAt: "2026-12-11T00:01:00.000Z" },
+      ]).run();
+      const thFeed = await channelQueries.createChannel(db, { serverId: "srv_ro", parentChannelId: chBotRead.id, parentMessageId: "m_feed", name: "feed-thread", type: "thread", creatorId: "u_owner" });
+      await db.insert(communityChannelMember).values([
+        { id: "ntf_ba", channelId: thFeed.id, userId: "b_all", relation: "notify", source: "reply" },
+        { id: "ntf_bm", channelId: thFeed.id, userId: "b_mentions", relation: "notify", source: "reply" },
+      ]).run();
+      await db.insert(communityMessage).values({ id: "m_th", channelId: thFeed.id, authorId: "u_owner", content: "thread msg", seq: 1, createdAt: "2026-12-11T00:02:00.000Z" }).run();
+      await db.insert(communityMention).values({ id: "mn_bm", messageId: "m_ann", channelId: chAdminsOnly.id, userId: "b_mentions", kind: "mention", messageSeq: 1 }).run();
+
+      const bots = ["b_all", "b_mentions", "b_nothing", "b_none"];
+      const elig = await resolveNotificationEligibilityForUsers(db, bots, "m_feed");
+      expect(elig.get("b_all")).toMatchObject({ isReadable: true, currentLevel: "all" });
+      expect(elig.get("b_mentions")).toMatchObject({ isReadable: true, currentLevel: "mentions" });
+      expect(elig.get("b_nothing")).toMatchObject({ isReadable: true, currentLevel: "nothing" });
+      expect(elig.get("b_none")).toMatchObject({ isReadable: false });
+
+      expect((await agentInboxQueries.listUnreadMessagesForAgent(db, "b_all", { max: 10 })).map((m) => m.id).sort()).toEqual(["m_ann", "m_feed", "m_th"]);
+      expect((await agentInboxQueries.listUnreadMessagesForAgent(db, "b_mentions", { max: 10 })).map((m) => m.id)).toEqual(["m_ann"]);
+      expect(await agentInboxQueries.listUnreadMessagesForAgent(db, "b_nothing", { max: 10 })).toEqual([]);
+      expect(await agentInboxQueries.listUnreadMessagesForAgent(db, "b_none", { max: 10 })).toEqual([]);
+
+      const [scopes, settings] = await Promise.all([
+        batchResyncQueries.listAccessVisibleAnchorScopesForUsers(db, bots),
+        loadNotificationSettingLookupsForUsers(db, bots, { includeServerDefaults: true }),
+      ]);
+      const resync = await batchResyncQueries.getLatestUnreadMessagesForAgents(db, bots, scopes, settings);
+      expect(resync.get("b_all")).toEqual({ messageId: "m_th" });
+      expect(resync.get("b_mentions")).toEqual({ messageId: "m_ann" });
+      expect(resync.get("b_nothing")).toBeNull();
+      expect(resync.get("b_none")).toBeNull();
     } finally {
       sqlite.close();
     }

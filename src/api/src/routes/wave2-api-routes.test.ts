@@ -976,4 +976,45 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
     })
     expect(await guardDmOpen(store.db, "alice", "bob", { callerKind: "human" })).toEqual({ ok: true })
   })
+
+  it("delivers @everyone/reply mentions and emoji reactions to read-only bots while blocking writes (403) and isolating none bots (404)", async () => {
+    seedUser(store, { id: "owner_ro", name: "OwnerRo", discriminator: "0011" })
+    seedUser(store, { id: "owner_none", name: "OwnerNone", discriminator: "0012" })
+    seedUser(store, { id: "bot_ro", name: "RoBot", discriminator: "9011", isBot: true, ownerUserId: "owner_ro" })
+    seedUser(store, { id: "bot_none", name: "NoneBot", discriminator: "9012", isBot: true, ownerUserId: "owner_none" })
+    const roToken = await seedBotToken(store, "owner_ro", "bot_ro", "mach_ro1")
+    const noneToken = await seedBotToken(store, "owner_none", "bot_none", "mach_ro2")
+    seedServerAndMembers(store, "srv_ro", "owner_ro", [
+      { userId: "owner_ro", role: "owner" }, { userId: "owner_none", role: "member" },
+      { userId: "bot_ro", role: "member" }, { userId: "bot_none", role: "member" },
+    ])
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_ro'").run()
+    store.sqlite.prepare("INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id,posting_policy,bot_default_permission) VALUES ('ch_ro','srv_ro','announcements','text','',0,0,0,?,'owner_ro','admins_only','read')").run(STAMP)
+    store.sqlite.prepare("INSERT INTO community_channel_member (id,channel_id,user_id,relation,source,added_at) VALUES ('cm_none','ch_ro','bot_none','perm_none','explicit',?)").run(STAMP)
+    const prevBotMsg = await queries.communityMessage.createMessage(store.db, { channelId: "ch_ro", authorId: "bot_ro", content: "prior post" })
+    const { env } = makeEnv()
+    const target = { kind: "channel" as const, channelId: "ch_ro", serverId: "srv_ro" }
+    const mentionsOf = (id: string) =>
+      (store.sqlite.prepare("SELECT user_id FROM community_mention WHERE message_id = ?").all(id) as Array<{ user_id: string }>).map((r) => r.user_id).sort()
+
+    const everyoneMsg = await createCommunityMessage({ db: store.db, env, executionCtx: undefined }, { authorId: "owner_ro", authorKind: "human", target, body: { content: "@everyone notice", mentionType: "everyone" } })
+    expect(everyoneMsg.ok).toBe(true)
+    expect(mentionsOf(everyoneMsg.ok ? everyoneMsg.row.id : "")).toEqual(["bot_ro", "owner_none"])
+
+    const replyMsg = await createCommunityMessage({ db: store.db, env, executionCtx: undefined }, { authorId: "owner_ro", authorKind: "human", target, body: { content: "follow up", replyToId: prevBotMsg.id } })
+    expect(replyMsg.ok).toBe(true)
+    expect(mentionsOf(replyMsg.ok ? replyMsg.row.id : "")).toEqual(["bot_ro"])
+
+    const call = (method: string, path: string, token: string, body: unknown) =>
+      app.request(`https://alook.ai${path}`, { method, headers: botHeaders(token, { "Content-Type": "application/json" }), body: JSON.stringify(body) }, env)
+    const reactBody = { channel: "/Studio#1001/announcements", seq: 2, property: { type: "emoji", value: "👍" } }
+    expect((await call("PUT", "/api/community/messages/resolve/properties", roToken, reactBody)).status).toBe(200)
+    expect((await call("DELETE", "/api/community/messages/resolve/properties", roToken, reactBody)).status).toBe(200)
+    const postBlocked = await call("POST", "/api/community/channels/resolve/messages", roToken, { channel: "/Studio#1001/announcements", content: { text: "nope" } })
+    expect(postBlocked.status).toBe(403)
+    expect(await postBlocked.json()).toMatchObject({ error: { message: "This channel is read-only" } })
+    expect((await call("POST", "/api/community/channels/resolve/messages", roToken, { channel: "/Studio#1001/announcements/#1", content: { text: "nope" } })).status).toBe(403)
+    expect((await call("PUT", "/api/community/messages/resolve/properties", noneToken, reactBody)).status).toBe(404)
+    expect((await call("POST", "/api/community/channels/resolve/messages", noneToken, { channel: "/Studio#1001/announcements", content: { text: "nope" } })).status).toBe(404)
+  })
 })
