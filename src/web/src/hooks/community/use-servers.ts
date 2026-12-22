@@ -26,6 +26,7 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { evictServerChannelScopes } from "@/lib/community/ws/scope-eviction"
+import { useCommunityOnlineAccount } from "./community-origin"
 import {
 useOptionalCommunityDbRegistry,
 useServerRailProjection,
@@ -144,11 +145,12 @@ function serversQueryOptions(queryClient: QueryClient) {
 export function useServers(): UseQueryResult<string[]> & { servers: NavigationServer[]; isLiveAuthoritative: boolean } {
   const registry = useOptionalCommunityDbRegistry()
   const authority = useSelector(registry?.serverListAuthority ?? absentAuthority, (value) => value)
+  const onlineAccount = useCommunityOnlineAccount()
   const dbRail = useServerRailProjection()
   const queryClient = useQueryClient()
   const structuralGeneration = useCommunityWsStore((state) => `${state.profileViewerId ?? ""}:${state.profileAccountEpoch}:${state.accessEpoch}`)
   const serverAccess = useCommunityWsStore((state) => state.revokedServerIds)
-  const query = useQuery({ ...serversQueryOptions(queryClient), refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect })
+  const query = useQuery({ ...serversQueryOptions(queryClient), enabled: onlineAccount, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect })
   const servers = useMemo(() => {
     const raw = dbRail?.servers.filter((_server) => !serverAccess.has(_server.id))
     if (!raw) return EMPTY_SERVERS as NavigationServer[]
@@ -288,9 +290,10 @@ export const serverProjectedQueryFn = (
 export function useServer(
   serverId: string | null,
 ): UseQueryResult<ServerDirectoryWindow> & { server: ServerDetail | null } {
+  const onlineAccount = useCommunityOnlineAccount()
   const dbServer = useServerTreeProjection(serverId)
   const queryClient = useQueryClient()
-  const enabled = !!serverId
+  const hasServerId = !!serverId
   const queryFn = useMemo(() => {
     if (!serverId) return () => Promise.reject(new Error("disabled"))
     return ({ signal }: QueryFunctionContext = {} as QueryFunctionContext) => (
@@ -298,9 +301,9 @@ export function useServer(
     )
   }, [queryClient, serverId])
   const query = useQuery({
-    queryKey: enabled ? communityKeys.server(serverId!) : communityKeys.server("__none__"),
+    queryKey: hasServerId ? communityKeys.server(serverId!) : communityKeys.server("__none__"),
     queryFn,
-    enabled,
+    enabled: hasServerId && onlineAccount,
     staleTime: 30_000,
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     retryOnMount: false,
@@ -310,10 +313,10 @@ export function useServer(
   const restart = query.refetch
   useEffect(() => {
     const error = query.error
-    if (serverId && error instanceof SupersededServerDetailRead && serverDetailReadSuperseded(queryClient, serverId, error.token, error.signal)) {
+    if (serverId && onlineAccount && error instanceof SupersededServerDetailRead && serverDetailReadSuperseded(queryClient, serverId, error.token, error.signal)) {
       void restart({ cancelRefetch: false })
     }
-  }, [query.error, queryClient, serverId, restart])
+  }, [onlineAccount, query.error, queryClient, serverId, restart])
   return {
     ...query,
     server: query.error instanceof ApiError

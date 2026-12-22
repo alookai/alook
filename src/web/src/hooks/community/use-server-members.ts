@@ -322,7 +322,7 @@ export function useServerMemberBase(serverId: string | null): UseServerMembersBa
     queryKey: key, queryFn: membersPageQueryFn(serverId ?? "__none__"),
     initialPageParam: null as string | null | undefined,
     getNextPageParam: (last) => last.hasMore ? last.cursor : undefined,
-    enabled: !!serverId, subscribed: !!serverId,
+    enabled: !!serverId && source.online, subscribed: !!serverId,
     staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     structuralSharing: (previous, next) => mergeMemberWindows(queryClient, key, previous, next),
   })
@@ -389,7 +389,7 @@ export function useServerMemberSearch(serverId: string | null, base: UseServerMe
     queryKey: searchKey, queryFn: membersPageQueryFn(serverId ?? "__none__", searchIntent.debounced),
     initialPageParam: null as string | null | undefined,
     getNextPageParam: (last) => last.hasMore ? last.cursor : undefined,
-    enabled: searchReady, subscribed: searchReady,
+    enabled: searchReady && source.online, subscribed: searchReady,
     retry: false, staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     structuralSharing: (previous, next) => mergeMemberWindows(queryClient, searchKey, previous, next),
   })

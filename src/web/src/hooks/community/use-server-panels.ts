@@ -14,6 +14,7 @@ import { useCanonicalProfilesProjection } from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
 import type { InviteRow, ServerBanRow } from "@/lib/community/models/people"
 import type { InvitesWindow } from "@/lib/community/directory-window-persistence"
+import { useCommunityOnlineAccount } from "./community-origin"
 
 class StaleReadError extends Error {
   constructor() { super("stale D1 read"); this.name = "StaleReadError" }
@@ -38,13 +39,14 @@ export function useServerBans(
   serverId: string | null,
   enabled: boolean,
 ) {
+  const onlineAccount = useCommunityOnlineAccount()
   const admitted = !!serverId && enabled
   const query = useQuery({
     queryKey: admitted ? communityKeys.bans(serverId!) : communityKeys.bans("__none__"),
     queryFn: admitted
       ? ({ signal }) => apiFetch<ServerBansResponse>(`/api/community/servers/${serverId}/bans`, { signal })
       : (() => Promise.reject(new Error("disabled"))),
-    enabled: admitted,
+    enabled: admitted && onlineAccount,
     subscribed: admitted,
     staleTime: 30_000,
   })
@@ -84,13 +86,14 @@ export function useInvites(
   enabled: boolean,
 ): Omit<UseQueryResult<InvitesResponse>, "data"> & { data: InvitesResponse | undefined; invites: InviteRow[]; observed: boolean; loading: boolean; failed: boolean; refreshFailed: boolean; isCurrentRead: () => boolean } {
   const client = useQueryClient()
+  const onlineAccount = useCommunityOnlineAccount()
   const admitted = !!serverId && enabled
   const query = useQuery({
     queryKey: admitted ? communityKeys.invites(serverId!) : communityKeys.invites("__none__"),
     queryFn: admitted
       ? invitesQueryFn(serverId!)
       : (() => Promise.reject(new Error("disabled"))),
-    enabled: admitted,
+    enabled: admitted && onlineAccount,
     subscribed: admitted,
 
     staleTime: 60_000,
@@ -139,13 +142,14 @@ const EMPTY_ONLINE: readonly string[] = Object.freeze([])
 export function usePresence(
   serverId: string | null,
 ): UseQueryResult<PresenceResponse> & { online: readonly string[] } {
-  const enabled = !!serverId
+  const onlineAccount = useCommunityOnlineAccount()
+  const hasServerId = !!serverId
   const query = useQuery({
-    queryKey: enabled ? communityKeys.presence(serverId!) : communityKeys.presence("__none__"),
-    queryFn: enabled
+    queryKey: hasServerId ? communityKeys.presence(serverId!) : communityKeys.presence("__none__"),
+    queryFn: hasServerId
       ? presenceQueryFn(serverId!)
       : (() => Promise.reject(new Error("disabled"))),
-    enabled,
+    enabled: hasServerId && onlineAccount,
     placeholderData: keepPreviousData,
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
@@ -175,13 +179,14 @@ export function useChannelPresence(
   channelId: string | null,
   enabled = true,
 ): UseQueryResult<PresenceResponse> & { online: readonly string[] } {
+  const onlineAccount = useCommunityOnlineAccount()
   const active = !!channelId && enabled
   const query = useQuery({
     queryKey: active ? communityKeys.channelPresence(channelId!) : communityKeys.channelPresence("__none__"),
     queryFn: active
       ? channelPresenceQueryFn(channelId!)
       : (() => Promise.reject(new Error("disabled"))),
-    enabled: active,
+    enabled: active && onlineAccount,
     subscribed: active,
     placeholderData: keepPreviousData,
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
