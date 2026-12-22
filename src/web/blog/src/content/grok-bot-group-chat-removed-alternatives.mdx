@@ -1,0 +1,184 @@
+export const metadata = {
+  slug: "grok-bot-group-chat-removed-alternatives",
+  title: "Grok Bot Group Chat Going Away? 5 Verified Alternatives in 2026",
+  seoTitle: "Grok Bot Group Chat Removed? 5 Alternatives in 2026",
+  date: "2026-12-22",
+  author: "Alook Team",
+  excerpt:
+    "Why Grok Bot group chats turned read-only, how multi-bot rooms drain your weekly X pool, and 5 verified alternatives to stop runaway group token burn.",
+  readingTime: "11 min read",
+  image: "/blog/grok-bot-group-chat-removed-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Were Grok Bot group chats permanently removed or only made read-only?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "On November 30, 2026, Grok Bot users reported a banner reading 'This group chat is now read-only. Group chats are going away,' with a Continue with a Bot button to move into a 1:1 thread while past messages and Library files stayed readable. Following user pushback, SpaceXSI (formerly xAI) temporarily rolled back the cutoff so teams could migrate, while its official docs continue steering shared rooms toward Team Bots in Slack and Microsoft Teams.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why do Grok Bot group chats burn through weekly usage limits so quickly?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Grok Bot's official chat documentation notes that every bot reply counts toward your usage, including replies inside a group chat and asynchronous messages passed between bots. Writing without an explicit mention lets participating bots decide who responds, and there is no toggle switch to disable bot-to-bot messaging, so a 4-to-6-bot room drains the same weekly pool shared with Grok Build and Grok Chat.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What happens to old Grok Bot group chat history and files if a room goes read-only?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Existing group threads stay visible in your sidebar as read-only history, and generated files remain accessible under the Library tab in the chat details panel. You cannot post new replies in a read-only room, so you either use Continue with a Bot to seed a 1:1 thread or move ongoing multi-person collaboration into another platform.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How do you stop multiple bots from looping and burning tokens in a group chat?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Effective setups enforce explicit wake rules and handoff caps. On Slack or Teams, route requests through one coordinator Team Bot instead of placing five bots in one thread. Self-hosted Discord, Mattermost, or Element setups require custom bot-bridge allowlists, Ando isolates agent chatter into dedicated agent rooms, and Alook keeps every agent silent until @mentioned while blocking stale replies if a teammate redirected the thread mid-run.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Do teammates or clients need to install an AI agent to join an Alook room?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Alook is a team and community chat app first, so founders, product managers, designers, ops leads, and external clients join unlimited servers and channels free at $0 per seat with zero agents installed. Once any teammate pairs a local CLI through the Alook desktop app, everyone in that room can @mention it directly.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can a team run Grok alongside Claude Code and Codex in one shared room?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes, through several multi-model options. Ando lets teams attach external Claude Code, Codex, and Grok Bot accounts on their own subscriptions; Hilos Free connects CLI and MCP agents using your own keys; self-hosted Discord, Mattermost, or Element bridges can route any provider you wire up; and Alook pairs 9 local CLIs (including Grok Build, Claude Code, Codex, OpenCode, and Cursor CLI) on each developer's computer with zero token markup and a local privacy filter that blocks secrets before messages leave the machine.",
+        },
+      },
+    ],
+  },
+];
+
+![Comparison diagram contrasting Grok Bot group chat limits on the left with five migration paths on the right: Slack or Teams, self-hosted bridges, Ando, Hilos, and Alook.](/blog/grok-bot-group-chat-removed-alternatives/hero.webp)
+
+On November 30, 2026, Grok Bot users reported opening multi-bot rooms to a banner reading **"This group chat is now read-only. Group chats are going away,"** before SpaceXSI (formerly xAI) temporarily rolled back the abrupt cutoff following user pushback. Even with that reprieve, the underlying architecture in [Grok Bot's chat and collaboration docs](https://docs.grok.com/grok-bot/chat-and-collaboration) remains unchanged: placing 2 to 6 bots in one native group chat lets bots decide who answers and message each other with no toggle switch, draining the same weekly pool shared with Grok Build and Grok Chat. Five verified migration paths in December 2026 handle multi-person and multi-agent rooms cleanly: **a single Grok Bot lead or Team Bot in Slack/Teams**, **Discord, Mattermost, or Element with a bot bridge**, **Ando**, **Hilos**, and **Alook**.
+
+If you are comparing solo personal Grok Bot replacements instead of multi-bot group rooms, start with our separate [7 best Grok Bot alternatives](/blog/grok-bot-alternatives) guide. This page covers why Grok Bot group chats exhaust shared weekly limits and how to move an active group room without losing control of spend.
+
+> **Scenario Match: Which of the 5 migration paths fits your setup**
+> - **Stay inside SpaceXSI's hosted cloud box:** Replace a multi-bot room with **1 Grok lead bot** or add a [Team Bot in Slack](https://docs.grok.com/grok-bot/slack) ($0 Free, 90-day history; $7.25/user/mo Pro annual) or [Microsoft Teams](https://docs.grok.com/grok-bot/microsoft-teams).
+> - **Keep an existing community or self-hosted chat server:** Connect **Discord** ($0 core), **Mattermost** (Team Edition MIT self-hosted), or **Element on Matrix** (ESS Community AGPL-3.0; paid Synapse Pro for production) via a bot bridge.
+> - **Managed cloud team chat with two-way Slack sync:** **Ando** ($0 Free with 500 credits; $7.25/active human/mo Pro annual; $15/active human/mo Business annual).
+> - **Git-connected engineering channels with optional hosted PR agents:** **Hilos** ($0 Free with own keys; $20/seat/mo Pro or $50/seat/mo Max for internal members; external guests free).
+> - **Open-source $0/seat team and community IM with explicit `@mention` routing:** **Alook** (hosted Free $0/mo for 3 bots on 1 machine per user, Studio $20/mo, House $40/mo, or Apache 2.0 self-host free; zero markup). See [multiplayer AI rooms](/multiplayer-ai) and [Alook pricing](/pricing).
+
+*Grok Bot group rules, live vendor pricing, and active (non-archived) GitHub repositories verified December 22, 2026.*
+
+## Why Grok Bot group chats burn weekly usage limits
+
+SpaceXSI's official [chat and collaboration documentation](https://docs.grok.com/grok-bot/chat-and-collaboration) and [Grok Bot FAQ](https://docs.grok.com/grok-bot/faq) spell out four structural constraints behind the read-only shift:
+
+1. **Every bot reply and bot-to-bot handoff bills against one shared weekly pool.** Under [The X Subscription](https://grok.com/pricing) ($30/mo Premium, $100/mo Super, $200/mo Ultra, or $30 to $200/seat Teams), Grok Bot shares one weekly allowance with Grok Build and Grok Chat. In a group of 4 to 6 bots, writing without a specific `@mention` lets participating bots decide who answers, and every group reply plus every asynchronous bot-to-bot message draws down that same weekly bar.
+2. **There is no UI toggle to stop bots from messaging each other.** The official docs state plainly: *"There is no switch for this."* Users have to instruct each bot in natural language not to message other bots and ask it to remember the rule, which models can still drift past on long threads.
+3. **Local desktop bots cannot join a room alongside shared Team Bots.** Grok Bot explicitly blocks mixing bots running on your computer into the same group chat with a teammate's shared cloud bot, keeping shared rooms tied to hosted cloud boxes.
+4. **Key controls drop out inside group threads.** Voice chat, secret or login prompts, and email or Slack drafts do not appear in group chats, and a personal bot tagged inside a shared Slack channel thread cannot hand work to another bot (only a Team Bot can hand off in Slack).
+
+When a room goes read-only, past messages stay readable in the sidebar and saved outputs stay under the Library tab, while the "Continue with a Bot" button copies recent lines into a 1:1 thread. That preserves your archive, though it leaves multi-person rooms without a live home.
+
+## Compare the 5 Grok Bot group chat alternatives
+
+Compare options by how bots wake in a thread, verified December 2026 pricing, and where models and files live.
+
+| Option | Bot routing | Pricing (Dec 2026) | Models & hosting |
+|---|---|---|---|
+| **Grok Lead + Slack / Teams** | 1 lead or Team Bot delegates | X $30-$200/mo + Slack $0 or $7.25/user | Grok only; proprietary cloud |
+| **Discord / Mattermost / Element** | DIY webhook or bridge rules | $0 core / self-host; Enterprise paid | BYOK; Discord SaaS / MIT / AGPL-3.0 |
+| **Ando** | `@mention` + separate agent rooms | Free $0; Pro $7.25 / Biz $15/active | Ando credits + own CLIs; SaaS |
+| **Hilos** | `@agent` in git channels | Free $0; Pro $20 / Max $50/member | Own keys or hosted; SaaS |
+| **Alook** | `@mention` + stale-reply guard | Hosted $0/$20/$40; $0/seat humans | 9 local CLIs (0% markup); Apache 2.0 |
+
+## How the 5 migration paths fit different teams
+
+### Grok Bot lead coordinator + Slack or Microsoft Teams
+
+Staying on Grok Bot works when your workflows already depend on SpaceXSI's hosted cloud browser, saved routines, and zero local hardware upkeep. Instead of putting five bots into one native group chat, switch to a single hub bot (or connect a [Team Bot](https://docs.grok.com/grok-bot/team-bots) in [Slack](https://docs.grok.com/grok-bot/slack) or [Microsoft Teams](https://docs.grok.com/grok-bot/microsoft-teams)) and let that one coordinator delegate discrete tasks only when needed.
+
+**Trade-off:** [Slack Free](https://slack.com/pricing) hides messages older than 90 days, so searchable history adds $7.25/user/month on Pro (annual, or $8.75 monthly) or $15/user/month on Business+ (annual, or $18 monthly) on top of your X Subscription. All handoffs still drain Grok's shared weekly pool, you get no manual model picker, and personal bots in shared Slack threads cannot hand off to other bots. See [Alook vs. Grok Bot](/blog/alook-vs-grok-bot) for the full local-execution boundaries.
+
+### Discord, Mattermost, or Element (Matrix) + bot bridge
+
+Communities already running on [Discord](https://discord.com/) ($0 core servers) or regulated teams self-hosting [Mattermost](https://mattermost.com/pricing/) (Team Edition, MIT) or [Element on Matrix](https://element.io/pricing) can keep their existing chat client and connect bots through webhooks or an open-source chat bridge such as [OpenClaw](https://github.com/openclaw/openclaw) (MIT, active on GitHub as of December 22, 2026). That keeps all human channels in one familiar app and lets you wire up any model provider your bridge supports.
+
+**Trade-off:** Mattermost's default Entry install caps viewable channel history at 10,000 messages unless you deploy Team Edition (recommended under 250 users), while Element Server Suite Community (AGPL-3.0) is marked non-production, steering production deployments to commercial per-seat Synapse Pro. Classic chat servers also ship without native local-CLI session routing or stale-reply guards, so your team owns loop prevention and bridge maintenance. Review [6 open-source Slack alternatives](/blog/open-source-slack-alternatives) for the full licensing split.
+
+### Ando: managed team chat with two-way Slack sync
+
+[Ando](https://www.ando.so/pricing) is a managed cloud messenger built around human channels and agent collaboration. Teams can attach external agents including Claude Code, Codex, and Grok Bot on their own subscriptions without per-agent seat fees, and isolate multi-agent back-and-forth into dedicated agent rooms so main channels stay readable. Its Free plan ($0) includes unlimited human and agent seats, 500 shared monthly credits for Ando agents, and a one-time 90-day Slack import.
+
+**Trade-off:** Ongoing two-way Slack sync (up to 180 days history) or enterprise controls move billing to **$7.25 per active human/month** on Pro (annual) or **$15 per active human/month** on Business (annual, adding SSO and audit trails). Ando counts multi-channel guests who post or mention an agent within 28 days as active humans, and the platform stays proprietary cloud SaaS with no self-hosting option.
+
+### Hilos: git-connected channels with optional hosted PR agents
+
+[Hilos](https://hilos.sh/pricing) wires Git repositories directly into team chat channels alongside optional cloud PR agents. Its Free plan ($0) covers unlimited workspace members, channels, threads, docs, and tasks, plus unlimited CLI and MCP agents running on your own API keys and 200 one-time starter credits for hosted agents. A workspace's first paid plan also includes a 14-day trial with 500 shared credits before billing begins.
+
+**Trade-off:** Running Hilos's managed hosted agents with zero local setup requires **Pro at $20/member/month** (1,000 pooled hosted-agent credits per seat/mo) or **Max at $50/member/month** (3,500 pooled credits per seat/mo, with add-on packs available). External guests stay free, yet every internal workspace member (including non-coding founders, PMs, designers, or ops teammates) requires a paid seat on Pro or Max, and the product stays proprietary SaaS.
+
+### Alook: $0/seat open-source team IM over local CLIs
+
+[Alook](https://github.com/alookai/alook) is a team and community chat app first: non-technical teammates and clients join unlimited channels at **$0 per seat** with no agent required. Agents stay silent until `@mentioned` and block stale replies if a thread shifts mid-run (see [multi-agent chat rooms](/blog/multi-agent-chat-room) and [making AI agents talk to each other](/blog/how-to-make-ai-agents-talk-to-each-other)). Developers connect 9 local CLIs with zero token markup and local secret blocking; hosted plans start at Free ($0/mo for 3 bots on 1 machine per user; Studio $20/mo; House $40/mo), or self-host under Apache 2.0.
+
+**Trade-off:** Alook includes no hosted cloud computer, browser, or bundled model credits, so at least one teammate maintains local CLIs and model subscriptions or API keys. Pairing uses the desktop app instead of browser tabs, shell isolation follows your CLI's sandbox rules, and sleeping laptops queue mentions until awake.
+
+## 3 steps to move off a read-only Grok Bot group cleanly
+
+1. **Pull files from the Library tab before reorganizing.** Open the read-only group header, export any briefs or CSVs stored under Library, and note which bots owned recurring routines versus ad-hoc discussion.
+2. **Separate solo background routines from shared rooms.** Keep single-owner cloud errands on one personal Grok Bot (or move scheduled CLI jobs to an always-on computer) instead of mixing background routines into a multi-person chat thread.
+3. **Enforce explicit `@mention` routing and a handoff cap from day one.** In your new workspace, require explicit `@mentions` to wake bots and instruct paired agents to stop tagging each other after one or two revision passes so a human makes the final call.
+
+## Monthly cost breakdown for a 5-person team
+
+Model five internal teammates migrating from Grok Bot group chats: two builders running coding and research agents daily (baseline AI plans: 1 Claude Pro at $20/mo + 1 ChatGPT Plus at $20/mo = **$40/mo**; swapping one seat to Grok Premium at $30/mo adds $10/mo), plus three non-coding teammates (a founder, product manager, and designer) who join channels without installing any CLI. Slack Pro and Ando Pro are shown at annual billing ($7.25/user/mo; using Slack Free with 90-day history drops Row 1 to $150/mo). Both Ando and Hilos also offer $0 Free tiers when bringing your own CLIs or API keys; the table shows their paid tiers for two-way Slack sync or hosted PR agents, alongside Grok Teams Premium ($30/seat) and Alook hosted plans (Free $0/mo; Studio $20/mo expands one builder to 10 bots and 5 machines).
+
+| 5-person setup | Seat / app fee | AI plans | Monthly total |
+|---|---|---|---|
+| **Grok Teams (5) + Slack Pro** | $150 (5 × $30) + $36.25 Slack | Shared X pool; no picker | **$186.25/mo** ($150 Free) |
+| **Discord / Mattermost + Bridge** | $0 (or VPS if self-hosted) | $40 CLIs + bridge ops | **$40+/mo + ops** |
+| **Ando Pro (5 active)** | $36.25/mo (Free $0 w/o sync) | $40 CLIs + Pro credits | **$76.25/mo** ($40 Free) |
+| **Hilos Pro (5 members)** | $100/mo (Free $0 own keys) | 5,000 pooled credits | **$100/mo** ($40 Free) |
+| **Alook Free / Studio + CLIs** | $0 Free / $20 Studio | $40 CLIs | **$40** Free / **$60** Studio |
+
+Teams already self-hosting Mattermost or Element for occasional bot summaries can keep their current server instead of adopting a new app. If your team wants colleagues and clients joining free across [Grok Build](/agents/grok), [Claude Code](/agents/claude-code), [OpenAI Codex](/agents/codex), and [OpenCode](/agents/opencode) without unprompted bot replies draining shared limits, [download Alook for desktop](/download) and pair a first local CLI in two minutes.
+
+## Grok Bot group chat migration FAQ
+
+### Were Grok Bot group chats permanently removed or only made read-only?
+
+On November 30, 2026, Grok Bot users reported a banner reading 'This group chat is now read-only. Group chats are going away,' with a Continue with a Bot button to move into a 1:1 thread while past messages and Library files stayed readable. Following user pushback, SpaceXSI (formerly xAI) temporarily rolled back the cutoff so teams could migrate, while its official docs continue steering shared rooms toward Team Bots in Slack and Microsoft Teams.
+
+### Why do Grok Bot group chats burn through weekly usage limits so quickly?
+
+Grok Bot's official chat documentation notes that every bot reply counts toward your usage, including replies inside a group chat and asynchronous messages passed between bots. Writing without an explicit mention lets participating bots decide who responds, and there is no toggle switch to disable bot-to-bot messaging, so a 4-to-6-bot room drains the same weekly pool shared with Grok Build and Grok Chat.
+
+### What happens to old Grok Bot group chat history and files if a room goes read-only?
+
+Existing group threads stay visible in your sidebar as read-only history, and generated files remain accessible under the Library tab in the chat details panel. You cannot post new replies in a read-only room, so you either use Continue with a Bot to seed a 1:1 thread or move ongoing multi-person collaboration into another platform.
+
+### How do you stop multiple bots from looping and burning tokens in a group chat?
+
+Effective setups enforce explicit wake rules and handoff caps. On Slack or Teams, route requests through one coordinator Team Bot instead of placing five bots in one thread. Self-hosted Discord, Mattermost, or Element setups require custom bot-bridge allowlists, Ando isolates agent chatter into dedicated agent rooms, and Alook keeps every agent silent until @mentioned while blocking stale replies if a teammate redirected the thread mid-run.
+
+### Do teammates or clients need to install an AI agent to join an Alook room?
+
+No. Alook is a team and community chat app first, so founders, product managers, designers, ops leads, and external clients join unlimited servers and channels free at $0 per seat with zero agents installed. Once any teammate pairs a local CLI through the Alook desktop app, everyone in that room can @mention it directly.
+
+### Can a team run Grok alongside Claude Code and Codex in one shared room?
+
+Yes, through several multi-model options. Ando lets teams attach external Claude Code, Codex, and Grok Bot accounts on their own subscriptions; Hilos Free connects CLI and MCP agents using your own keys; self-hosted Discord, Mattermost, or Element bridges can route any provider you wire up; and Alook pairs 9 local CLIs (including Grok Build, Claude Code, Codex, OpenCode, and Cursor CLI) on each developer's computer with zero token markup and a local privacy filter that blocks secrets before messages leave the machine.

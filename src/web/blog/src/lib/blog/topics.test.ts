@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 62 published slugs exactly once", () => {
+  it("covers all 63 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(62);
-    expect(new Set(slugs).size).toBe(62);
+    expect(slugs).toHaveLength(63);
+    expect(new Set(slugs).size).toBe(63);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -68,6 +68,7 @@ describe("blogTopics", () => {
 
         "paperclip-alternatives",
         "grok-bot-alternatives",
+        "grok-bot-group-chat-removed-alternatives",
         "grok-build-alternatives",
         "meta-muse-alternatives",
         "hermes-agent-alternatives",
@@ -182,6 +183,8 @@ describe("blogTopics", () => {
         "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations",
       "grok-bot-alternatives":
         "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost",
+      "grok-bot-group-chat-removed-alternatives":
+        "Migrate off read-only or quota-draining Grok Bot group chats to explicit @mention team rooms and verified alternatives",
       "grok-build-alternatives":
         "Compare active Grok Build (formerly Cursor) alternatives across $0/seat team rooms, AI IDEs, and open CLIs by pricing and BYOK rules",
       "meta-muse-alternatives":
@@ -279,6 +282,7 @@ describe("topic discovery", () => {
 
       "paperclip-alternatives",
       "grok-bot-alternatives",
+      "grok-bot-group-chat-removed-alternatives",
       "grok-build-alternatives",
       "meta-muse-alternatives",
       "hermes-agent-alternatives",
