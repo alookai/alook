@@ -3104,6 +3104,19 @@ describe("Release upgrade gate contract", () => {
         this.listeners.delete(listener)
       },
     }
+    const freshSwContainer = {
+      controller: { scriptURL: "http://127.0.0.1/sw.js" },
+      ready: new Promise(() => {}),
+      register: async (scriptUrl: string) => {
+        registeredSw = scriptUrl
+        setTimeout(() => {
+          installingWorker.state = "activated"
+          freshSwContainer.controller = { scriptURL: "http://127.0.0.1/trap-sw.js" }
+          for (const listener of installingWorker.listeners) listener()
+        }, 5)
+        return { installing: installingWorker, waiting: null, active: { state: "activated" } }
+      },
+    }
     await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-unit", 500), {
       Error,
       JSON,
@@ -3112,20 +3125,7 @@ describe("Release upgrade gate contract", () => {
       String,
       setTimeout,
       clearTimeout,
-      navigator: {
-        serviceWorker: {
-          controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
-          ready: new Promise(() => {}),
-          register: async (scriptUrl: string) => {
-            registeredSw = scriptUrl
-            setTimeout(() => {
-              installingWorker.state = "activated"
-              for (const listener of installingWorker.listeners) listener()
-            }, 5)
-            return { installing: installingWorker, waiting: null, active: { state: "activated" } }
-          },
-        },
-      },
+      navigator: { serviceWorker: freshSwContainer },
       caches: { open: async () => ({ put: async (url: string) => { cachedPaths.push(url) } }) },
       location: { assign: (url: string) => { assignedUrl = url } },
       fetch: async (_url: string, init?: { body?: string }) => {
@@ -3138,6 +3138,76 @@ describe("Release upgrade gate contract", () => {
     expect(cachedPaths).toEqual(["/c/me/bots"])
     expect(assignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
     expect(armReports).toEqual([{ event: "probe", probeId: "arm-unit" }])
+
+    const alreadyTrappedReports: Array<Record<string, unknown>> = []
+    const alreadyTrappedCachedPaths: string[] = []
+    let alreadyTrappedRegisterCalls = 0
+    let alreadyTrappedAssignedUrl = ""
+    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-already-trapped", 500), {
+      Error,
+      JSON,
+      Promise,
+      Response,
+      String,
+      setTimeout,
+      clearTimeout,
+      navigator: {
+        serviceWorker: {
+          controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
+          register: async () => {
+            alreadyTrappedRegisterCalls += 1
+            throw new Error("register should be skipped when /trap-sw.js already controls the page")
+          },
+        },
+      },
+      caches: { open: async () => ({ put: async (url: string) => { alreadyTrappedCachedPaths.push(url) } }) },
+      location: { assign: (url: string) => { alreadyTrappedAssignedUrl = url } },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        alreadyTrappedReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(alreadyTrappedRegisterCalls).toBe(0)
+    expect(alreadyTrappedCachedPaths).toEqual(["/c/me/bots"])
+    expect(alreadyTrappedAssignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
+    expect(alreadyTrappedReports).toEqual([{ event: "probe", probeId: "arm-already-trapped" }])
+
+    const rejectedReportErrors: Array<Record<string, unknown>> = []
+    let rejectedReportAssignedUrl = ""
+    let rejectedReportCalls = 0
+    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-report-reject", 500), {
+      Error,
+      JSON,
+      Promise,
+      Response,
+      String,
+      setTimeout,
+      clearTimeout,
+      navigator: {
+        serviceWorker: {
+          controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
+          register: async () => {
+            throw new Error("register should be skipped when /trap-sw.js already controls the page")
+          },
+        },
+      },
+      caches: { open: async () => ({ put: async () => {} }) },
+      location: { assign: (url: string) => { rejectedReportAssignedUrl = url } },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        rejectedReportCalls += 1
+        if (rejectedReportCalls === 1) throw new Error("report-network-down")
+        rejectedReportErrors.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(rejectedReportAssignedUrl).toBe("")
+    expect(rejectedReportErrors).toHaveLength(1)
+    expect(rejectedReportErrors[0]).toMatchObject({
+      event: "probe-error",
+      probeId: "arm-report-reject",
+      stage: "report",
+    })
+    expect(String(rejectedReportErrors[0]?.message)).toContain("report-network-down")
 
     const stalledArmReports: Array<Record<string, unknown>> = []
     await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-timeout", 25), {

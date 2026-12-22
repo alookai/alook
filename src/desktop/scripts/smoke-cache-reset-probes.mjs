@@ -261,14 +261,17 @@ export function buildArmTrapFragmentScript(reportId, stepTimeoutMs = 4_000) {
   });
   try {
     if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
-    stage = "register";
-    const reg = await stepTimeout(navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" }));
-    stage = "activate";
-    await waitWorkerActivated(reg);
-    for (let i = 0; i < 60; i += 1) {
-      const ctrl = navigator.serviceWorker.controller;
-      if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
-      await new Promise((r) => setTimeout(r, 50));
+    const existingCtrl = navigator.serviceWorker.controller;
+    if (!(existingCtrl && existingCtrl.scriptURL && existingCtrl.scriptURL.endsWith("/trap-sw.js"))) {
+      stage = "register";
+      const reg = await stepTimeout(navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" }));
+      stage = "activate";
+      await waitWorkerActivated(reg);
+      for (let i = 0; i < 60; i += 1) {
+        const ctrl = navigator.serviceWorker.controller;
+        if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
     }
     stage = "cache-open";
     const cache = await stepTimeout(caches.open(${JSON.stringify(TRAP_CACHE)}));
@@ -278,11 +281,14 @@ export function buildArmTrapFragmentScript(reportId, stepTimeoutMs = 4_000) {
       headers: { "content-type": "text/html; charset=utf-8" },
     })));
     stage = "report";
-    await stepTimeout(fetch("/__smoke/report", {
+    const reportRes = await stepTimeout(fetch("/__smoke/report", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ event: "probe", probeId: ${encodedId} }),
-    })).catch(() => {});
+    }));
+    if (reportRes && reportRes.ok === false) {
+      throw new Error("report HTTP " + reportRes.status);
+    }
     location.assign("/c/me/bots?trap=1${FRAGMENT}");
   } catch (err) {
     fetch("/__smoke/report", {
