@@ -27,7 +27,7 @@ import {
   type MockImapState,
   type MockSmtpState,
   type TestCertPair,
-} from "./__test-helpers__/mock-gmail-tls.js";
+} from "./__tests__/mock-gmail-tls.js";
 
 describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sanitizer", () => {
   let tmpDir: string;

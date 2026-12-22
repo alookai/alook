@@ -26,7 +26,7 @@ import {
   startMockSmtpsServer,
   type MockImapMessage,
   type TestCertPair,
-} from "../im/email/__test-helpers__/mock-gmail-tls.js";
+} from "../im/email/__tests__/mock-gmail-tls.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import { registerMailCommands } from "./cli-mail-commands.js";
