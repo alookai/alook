@@ -840,4 +840,55 @@ describe("local New boundary derivation and cross-window lookup", () => {
       target: { id: "wt-a1", channelId: "wt-nb", seq: 3, authorId: dm.viewerId },
     })
   })
+
+  it("ignores cached forum feed entries and guards malformed or sparse message pages during anchorSeq reuse", async () => {
+    // 1. Live production repro: forum channel entry caches a forumFeed windowKey ({ pages: [{ threads }] })
+    //    which must be skipped (not flatMapped as MessageWindowData) when entering with anchorSeq.
+    const forumOwner = await createCommunityQueryOwner()
+    const forumEntry = forumConversationEntryFixture()
+    const forumTarget = { channelId: forumEntry.channelId, serverId: forumEntry.channel.serverId } as const
+    const forumBaseOptions = conversationEntryOptions(forumOwner.client, forumTarget)
+    const forumResource = await publishConversationEntry(forumOwner.client, forumTarget, forumEntry, {
+      token: captureCommunityLiveSnapshotToken(forumOwner.client, forumTarget.channelId),
+    })
+    forumOwner.client.setQueryData(forumBaseOptions.queryKey, forumResource)
+
+    const forumAnchorOptions = conversationEntryOptions(forumOwner.client, { ...forumTarget, anchorSeq: 1 })
+    expect(forumAnchorOptions.initialData).toBeUndefined()
+
+    // 2. Normal text channel anchorSeq reuse finds the exact target message.
+    const { client } = await createCommunityQueryOwner()
+    const value = entry()
+    const baseOptions = conversationEntryOptions(client, target)
+    const resource = await publishConversationEntry(client, target, value, {
+      token: captureCommunityLiveSnapshotToken(client, target.channelId),
+    })
+    client.setQueryData(baseOptions.queryKey, resource)
+
+    const normalAnchor = conversationEntryOptions(client, { ...target, anchorSeq: 1 })
+    expect(normalAnchor.initialData?.selection).toEqual({ reason: "explicit_anchor", anchorMessageId: "m1" })
+
+    // 3. Cached message window with pages missing .messages (undefined, {}, non-message shape)
+    //    does not throw and still finds a valid message in later pages (or falls through when absent).
+    client.setQueryData(resource.windowKey, {
+      pages: [undefined, {}, { posts: [] }, { messages: [{ id: "m1", seq: 1 }] }],
+      pageParams: [null, null, null, null],
+    })
+    expect(conversationEntryOptions(client, { ...target, anchorSeq: 1 }).initialData?.selection).toEqual({
+      reason: "explicit_anchor",
+      anchorMessageId: "m1",
+    })
+    expect(conversationEntryOptions(client, { ...target, anchorSeq: 999 }).initialData).toBeUndefined()
+
+    // 4. Null/undefined entries inside page.messages do not throw and still match valid entries.
+    client.setQueryData(resource.windowKey, {
+      pages: [{ messages: [undefined, null, { id: "m2", seq: 2 }] }],
+      pageParams: [null],
+    })
+    expect(conversationEntryOptions(client, { ...target, anchorSeq: 2 }).initialData?.selection).toEqual({
+      reason: "explicit_anchor",
+      anchorMessageId: "m2",
+    })
+    expect(conversationEntryOptions(client, { ...target, anchorSeq: 999 }).initialData).toBeUndefined()
+  })
 })

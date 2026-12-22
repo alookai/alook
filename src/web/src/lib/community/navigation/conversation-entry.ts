@@ -538,9 +538,12 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         || !resource || !isChannelMetadataTokenCurrent(resource.proof) || resource.channelId !== target.channelId
       ) continue
       if (target.anchorSeq != null) {
-        if ((messageWindowIdentity(resource.windowKey)?.tag ?? null) !== (target.tag ?? null)) continue
+        const windowIdentity = messageWindowIdentity(resource.windowKey)
+        if (!windowIdentity || windowIdentity.tag !== (target.tag ?? null)) continue
         const cachedData = client.getQueryData<MessageWindowData>(resource.windowKey)
-        const hit = cachedData?.pages.flatMap(page => page.messages).find(message => message.seq === target.anchorSeq)
+        const hit = (Array.isArray(cachedData?.pages) ? cachedData.pages : [])
+          .flatMap((page) => (Array.isArray(page?.messages) ? page.messages : []))
+          .find((message) => message != null && typeof message.id === "string" && message.id.length > 0 && message.seq === target.anchorSeq)
         if (!hit) continue
         reusableData = { ...resource, selection: { reason: "explicit_anchor", anchorMessageId: hit.id } }
         reusableUpdatedAt = query.state.dataUpdatedAt
