@@ -6,6 +6,6 @@ export const CHANNEL_BOT_PERMISSION_OPTIONS: {
   desc: string
 }[] = [
   { value: "write", label: "Can read & write", desc: "Server bots can read and post here" },
-  { value: "read", label: "Read-only", desc: "Bots can read and wake on @mention" },
+  { value: "read", label: "Read-only", desc: "Server bots can read and react here" },
   { value: "none", label: "No access", desc: "Hidden from bots unless granted access" },
 ]

@@ -84,7 +84,7 @@ describe("CreateChannelDialog bot permissions", () => {
 
     // Hovering the tightening trigger in edit mode also opens the popover.
     await chooseBotPermissionOption(user, selectTrigger, "read")
-    expect(screen.getByText("Bots can read and wake on @mention")).toBeVisible()
+    expect(screen.getByText("Server bots can read and react here")).toBeVisible()
     await user.hover(screen.getByTestId(tid.channelBotPermissionHelp))
     const hoveredPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
     expect(hoveredPopover).toHaveTextContent(
@@ -128,7 +128,7 @@ describe("CreateChannelDialog bot permissions", () => {
     expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
 
     await chooseBotPermissionOption(user, selectTrigger, "read")
-    expect(screen.getByText("Bots can read and wake on @mention")).toBeVisible()
+    expect(screen.getByText("Server bots can read and react here")).toBeVisible()
     expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
 
     await user.click(screen.getByTestId(tid.channelReadOnlySwitch))
@@ -185,11 +185,28 @@ describe("CreateChannelDialog bot permissions", () => {
 
     const advancedToggle = screen.getByTestId(tid.createChannelAdvancedToggle)
     await user.click(advancedToggle)
+    const assertSingleRowLayout = () => {
+      for (const [id, triggerId] of [["channel-bot-permission-label", tid.channelBotPermissionSelect], ["channel-default-notif-label", tid.channelDefaultNotifSelect]] as const) {
+        const label = document.getElementById(id)
+        expect(label).toHaveClass("min-w-0", "truncate")
+        expect(label?.parentElement).not.toHaveClass("flex-wrap")
+        expect(screen.getByTestId(triggerId)).toHaveClass("shrink-0")
+      }
+    }
+    assertSingleRowLayout()
     const notifTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
-    expect(notifTrigger).toHaveTextContent("Server default (Mentions)")
+    expect(notifTrigger).toHaveTextContent("Server default")
+    expect(notifTrigger).not.toHaveTextContent("Server default (Mentions)")
+    expect(screen.getByText("Inherits Only @mentions")).toBeVisible()
 
-    await chooseSelectOption(user, notifTrigger, tid.channelDefaultNotifOption("all"))
-    expect(notifTrigger).toHaveTextContent("All messages")
+    await user.click(notifTrigger)
+    const inheritOpt = await screen.findByTestId(tid.channelDefaultNotifOption(CHANNEL_DEFAULT_NOTIFICATION_INHERIT))
+    expect(inheritOpt).toHaveTextContent("Server default (Mentions)")
+    expect(inheritOpt.closest("[data-slot='select-content']")).toHaveClass("w-max", "min-w-(--anchor-width)")
+    const allOpt = await screen.findByTestId(tid.channelDefaultNotifOption("all"))
+    expect(allOpt).toHaveTextContent("All messages")
+    await user.click(allOpt)
+    expect(notifTrigger).toHaveTextContent("All")
 
     await user.click(advancedToggle)
     expect(advancedToggle).toHaveTextContent("Notifications: All")
@@ -222,8 +239,12 @@ describe("CreateChannelDialog bot permissions", () => {
         onCreate={onEdit}
       />,
     )
+    assertSingleRowLayout()
+    await user.click(screen.getByTestId(tid.channelBotPermissionSelect))
+    expect((await screen.findByTestId(tid.channelBotPermissionOption("write"))).closest("[data-slot='select-content']")).toHaveClass("w-max", "min-w-(--anchor-width)")
+    await user.keyboard("{Escape}")
     const editTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
-    expect(editTrigger).toHaveTextContent("All messages")
+    expect(editTrigger).toHaveTextContent("All")
     await chooseSelectOption(
       user,
       editTrigger,

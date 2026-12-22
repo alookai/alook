@@ -429,60 +429,41 @@ export async function createCommunityMessage(
       replyTargets.size > 0
         ? [...replyTargets].filter((id) => !audienceIds || audienceIds.has(id))
         : []
-    const bulkWakeCandidates =
-      !isGroupScoped && (rawEveryoneIds.length > 0 || replyCandidateIds.length > 0)
-        ? [...new Set([...rawEveryoneIds, ...replyCandidateIds])]
-        : []
-    const canFilterBulkWake =
-      bulkWakeCandidates.length > 0
-      && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+    const visibilityCandidates = !isGroupScoped
+      ? [...new Set([...matchedCandidateIds, ...rawEveryoneIds, ...replyCandidateIds])]
+      : []
 
     const wave2Blocked = beforeHeavyReads?.()
     if (wave2Blocked) return wave2Blocked
 
-    const [readableMentionIds, allowedBulkWakeIds] = await Promise.all([
-      matchedCandidateIds.length > 0
-        ? isGroupScoped
-          ? Promise.resolve(new Set(matchedCandidateIds))
-          : withD1Retry(
-              () =>
-                queries.communityChannel.filterChannelVisibleUserIds(
-                  db,
-                  target.channelId,
-                  matchedCandidateIds,
-                ),
-              { route: "message-handler:filter-explicit-mentions" },
-            )
-        : Promise.resolve(new Set<string>()),
-      canFilterBulkWake
-        ? withD1Retry(
+    const readableUserIds = isGroupScoped
+      ? new Set([...matchedCandidateIds, ...rawEveryoneIds, ...replyCandidateIds])
+      : visibilityCandidates.length > 0
+        ? await withD1Retry(
             () =>
-              queries.communityChannel.filterChannelBulkWakeUserIds(
+              queries.communityChannel.filterChannelVisibleUserIds(
                 db,
                 target.channelId,
-                bulkWakeCandidates,
+                visibilityCandidates,
               ),
-            { route: "message-handler:filter-bulk-wake" },
-          ).then((ids) => new Set(ids))
-        : Promise.resolve(null as Set<string> | null),
-    ])
+            { route: "message-handler:filter-visible-recipients" },
+          )
+        : new Set<string>()
 
     for (const uid of matchedCandidateIds) {
-      if (!readableMentionIds.has(uid)) continue
+      if (!readableUserIds.has(uid)) continue
       mentionTargets.add(uid)
       explicitMentionTargets.add(uid)
     }
     if (mentionType === "everyone") {
       for (const uid of rawEveryoneIds) {
         if (uid === authorId) continue
-        if (allowedBulkWakeIds && !allowedBulkWakeIds.has(uid)) continue
+        if (!readableUserIds.has(uid)) continue
         mentionTargets.add(uid)
       }
     }
     if (replyTargets.size > 0) {
-      const allowedReplyIds = allowedBulkWakeIds
-        ? new Set(replyCandidateIds.filter((id) => allowedBulkWakeIds.has(id)))
-        : new Set(replyCandidateIds)
+      const allowedReplyIds = new Set(replyCandidateIds.filter((id) => readableUserIds.has(id)))
       for (const id of [...replyTargets]) {
         if (!allowedReplyIds.has(id)) replyTargets.delete(id)
       }

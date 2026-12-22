@@ -143,8 +143,8 @@ export function CreateChannelDialog({
             <div className={cn("flex items-center gap-2.5", (editing || canEditPostingPolicy) && "border-t border-border/60 pt-3")}>
               <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div id="channel-bot-permission-label" className="whitespace-nowrap text-sm font-medium text-foreground">
+                <div className="flex items-center justify-between gap-2">
+                  <div id="channel-bot-permission-label" className="min-w-0 truncate text-sm font-medium text-foreground">
                     Bot permissions
                   </div>
                   <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -190,7 +190,7 @@ export function CreateChannelDialog({
                       >
                         <SelectValue>{selectedBotPermissionOption.label}</SelectValue>
                       </SelectTrigger>
-                      <SelectContent align="end" alignItemWithTrigger={false}>
+                      <SelectContent align="end" alignItemWithTrigger={false} className="w-max min-w-(--anchor-width) max-w-[calc(var(--app-safe-width)-2rem)]">
                         {CHANNEL_BOT_PERMISSION_OPTIONS.map((o) => (
                           <SelectItem
                             key={o.value}
@@ -214,13 +214,13 @@ export function CreateChannelDialog({
             <div className={cn("flex items-center gap-2.5", (editing || canEditPostingPolicy || canEditBotDefaultPermission) && "border-t border-border/60 pt-3")}>
               <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div id="channel-default-notif-label" className="whitespace-nowrap text-sm font-medium text-foreground">Default notifications</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div id="channel-default-notif-label" className="min-w-0 truncate text-sm font-medium text-foreground">Default notifications</div>
                   <Select items={defaultNotifOptions} value={defaultNotifValue} onValueChange={(v) => { if (v) setDefaultNotificationLevel(fromChannelDefaultNotificationSelectValue(v)) }}>
-                    <SelectTrigger aria-labelledby="channel-default-notif-label" data-testid={tid.channelDefaultNotifSelect} size="sm" className="ml-auto shrink-0 bg-background">
-                      <SelectValue>{selectedDefaultNotifOption.label}</SelectValue>
+                    <SelectTrigger aria-labelledby="channel-default-notif-label" data-testid={tid.channelDefaultNotifSelect} size="sm" className="shrink-0 bg-background">
+                      <SelectValue>{selectedDefaultNotifOption.shortLabel}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent align="end" alignItemWithTrigger={false}>
+                    <SelectContent align="end" alignItemWithTrigger={false} className="w-max min-w-(--anchor-width) max-w-[calc(var(--app-safe-width)-2rem)]">
                       {defaultNotifOptions.map((o) => (
                         <SelectItem key={o.value} value={o.value} data-testid={tid.channelDefaultNotifOption(o.value)}>{o.label}</SelectItem>
                       ))}

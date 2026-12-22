@@ -359,31 +359,6 @@ export async function filterChannelReadableUserIds(
 }
 
 
-export async function filterChannelBulkWakeUserIds(
-  db: Database,
-  channelId: string,
-  userIds: readonly string[],
-): Promise<string[]> {
-  const ids = [...new Set(userIds.filter((id) => id.length > 0))];
-  if (ids.length === 0) return [];
-  const rows = await db
-    .select({ userId: user.id })
-    .from(communityChannel)
-    .innerJoin(user, inArray(user.id, jsonTextSet(db, ids)))
-    .where(
-      and(
-        eq(communityChannel.id, channelId),
-        channelReadableSql(user.id, CHANNEL_COLUMNS),
-        or(
-          sql`+${user.isBot} = 0`,
-          channelCanWriteSql(user.id, CHANNEL_COLUMNS),
-        ),
-      ),
-    );
-  const eligible = new Set(rows.map((row) => row.userId));
-  return ids.filter((id) => eligible.has(id));
-}
-
 export async function canUserWriteChannel(
   db: Database,
   channelId: string,
@@ -2364,12 +2339,12 @@ export async function setChannelPermissionOverride(
     });
   await db.batch([removeOther, insertNext] as any);
 
-  const removedFollows = data.permission !== "write"
+  const removedFollows = data.permission === "none"
     ? await cleanupDroppedPermissionState(db, data.channelId, [data.userId], {
-        clearFollows: data.permission === "none" && data.targetIsBot,
-        clearMarks: data.permission === "none",
-        clearChildNotify: data.permission === "none" || data.targetIsBot,
-        clearThreadPins: data.permission === "none",
+        clearFollows: data.targetIsBot,
+        clearMarks: true,
+        clearChildNotify: true,
+        clearThreadPins: true,
       })
     : [];
 
@@ -2407,12 +2382,12 @@ export async function clearChannelPermissionOverride(
     return { removed: false, previousPermission: null as ChannelPermission | null, removedFollows: [] as Array<{ botId: string; channelId: string; serverId: string | null }> };
   }
 
-  const removedFollows = data.resultingPermission !== "write"
+  const removedFollows = data.resultingPermission === "none"
     ? await cleanupDroppedPermissionState(db, data.channelId, [data.userId], {
-        clearFollows: data.resultingPermission === "none" && data.targetIsBot,
-        clearMarks: data.resultingPermission === "none",
-        clearChildNotify: data.resultingPermission === "none" || data.targetIsBot,
-        clearThreadPins: data.resultingPermission === "none",
+        clearFollows: data.targetIsBot,
+        clearMarks: true,
+        clearChildNotify: true,
+        clearThreadPins: true,
       })
     : [];
 
@@ -2532,12 +2507,12 @@ export async function transitionChannelBotDefaultPermission(
   }
 
   const revokedReadBotIds = params.nextPermission === "none" ? [...droppedBotIds] : [];
-  const removedFollows = droppedBotIds.length > 0
+  const removedFollows = params.nextPermission === "none" && droppedBotIds.length > 0
     ? await cleanupDroppedPermissionState(db, params.channelId, droppedBotIds, {
-        clearFollows: params.nextPermission === "none",
-        clearMarks: params.nextPermission === "none",
+        clearFollows: true,
+        clearMarks: true,
         clearChildNotify: true,
-        clearThreadPins: params.nextPermission === "none",
+        clearThreadPins: true,
       })
     : [];
 
