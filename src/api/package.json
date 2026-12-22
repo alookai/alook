@@ -29,12 +29,12 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.10.0",
-    "@cloudflare/workers-types": "^5.20261128.1",
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^25.9.4",
     "knip": "^6.32.2",
     "typescript": "^6.0.3",
     "vitest": "5.1.2",
-    "wrangler": "4.169.0"
+    "wrangler": "4.176.0"
   }
 }

@@ -48,7 +48,7 @@
     "omggif": "^1.0.10",
     "quickjs-emscripten-core": "^0.32.0",
     "ws": "^8.23.1",
-    "wrangler": "4.169.0"
+    "wrangler": "4.176.0"
   },
   "devDependencies": {
     "@alook/shared": "workspace:*",

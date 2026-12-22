@@ -138,7 +138,7 @@
   },
   "devDependencies": {
     "@alook/test-utils": "workspace:*",
-    "@cloudflare/vitest-plugin": "1.10.0",
+    "@cloudflare/vitest-plugin": "1.13.0",
     "@mdx-js/rollup": "3.1.1",
     "@playwright/test": "^1.65.1",
     "@serwist/turbopack": "9.6.0",
@@ -170,7 +170,7 @@
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "5.1.2",
-    "wrangler": "4.169.0"
+    "wrangler": "4.176.0"
   },
   "imports": {
     "#blog-build-id": {
