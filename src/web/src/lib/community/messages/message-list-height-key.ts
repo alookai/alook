@@ -305,7 +305,7 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
   const pageCount = m.pages?.length ?? 0
   const reactionCount = m.reactions?.length ?? 0
 
-  return `msg:${m.type}:${m.grouped ? 1 : 0}:${m.replyTo ? 1 : 0}:${bodySig}:a=${attSig}:e=${embSig}:p=${pageCount}:r=${reactionCount}:th=${m.thread ? 1 : 0}:f=${m.failed ? 1 : 0}`
+  return `msg:${m.type}:${m.grouped ? 1 : 0}:${m.replyTo ? 1 : 0}:${bodySig}:a=${attSig}:e=${embSig}:p=${pageCount}:r=${reactionCount}:th=${m.thread ? 1 : 0}:f=${m.failed ? 1 : 0}${item.hasBotTask ? ":bt=1" : ""}`
 }
 
 export function resolveItemCacheKey(item: FlatItem): string | null {

@@ -12,6 +12,8 @@ import { useBotTaskDetail, useBotTasks, useChannelBotTasksMap } from "@/hooks/co
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
+import { resolveItemCacheKey } from "@/lib/community/messages/message-list-height-key"
+import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import type { BotTask, BotTaskEvent } from "@/lib/community/models/bot-task"
 import { EMPTY_ACTIVE_SESSIONS_SNAPSHOT, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { handleBotRuntimeUpdate, handleBotTaskUpdate } from "@/lib/community/ws/presence-machine-events"
@@ -485,5 +487,21 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
     const pillCss = readFileSync(resolve(dir, "message-task-pill.module.css"), "utf8")
     expect(pillCss).not.toContain("comboDeck")
     expect(pillCss).not.toContain("@keyframes")
+
+    // PR #2497 integration: messages with a Task pill are never folded into bot message chains & update height cache key cleanly
+    const msgs = [
+      { id: "c1", type: "chat" as const, seq: 1, authorId: "b1", authorName: "Alli", content: "Step 1", createdAt: "2026-12-22T01:00:00.000Z" },
+      { id: "c2", type: "chat" as const, seq: 2, authorId: "b1", authorName: "Alli", content: "Step 2", createdAt: "2026-12-22T01:00:10.000Z" },
+      { id: "c3", type: "chat" as const, seq: 3, authorId: "b1", authorName: "Alli", content: "Step 3", createdAt: "2026-12-22T01:00:20.000Z" },
+    ]
+    const taskSet = new Set(["c2"])
+    const foldOpts = { enabled: true, botAuthorIds: new Set(["b1"]), expandedGroups: new Set<string>(), revealMessageId: null }
+    const withoutTask = flattenMessageItems(msgs, undefined, false, false, false, undefined, undefined, undefined, false, undefined, undefined, false, foldOpts)
+    expect(withoutTask.some((i) => i.kind === "message_chain_fold")).toBe(true)
+    const withTask = flattenMessageItems(msgs, undefined, false, false, false, undefined, undefined, undefined, false, undefined, taskSet, false, foldOpts, taskSet)
+    expect(withTask.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    const c2Plain = flattenMessageItems([msgs[1]!], undefined, false, false, false).find((i) => i.kind === "message")!
+    const c2Task = withTask.find((i) => i.kind === "message" && i.m.id === "c2")!
+    expect(resolveItemCacheKey(c2Task)).not.toBe(resolveItemCacheKey(c2Plain))
   })
 })

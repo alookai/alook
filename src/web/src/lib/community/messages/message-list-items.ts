@@ -62,6 +62,7 @@ export type FlatItem = {
   m: RenderMsg
   key: string
   chainRole?: MessageChainRole
+  hasBotTask?: boolean
   paddingTop?: number
   paddingBottom?: number
 } | {
@@ -295,6 +296,7 @@ export function flattenMessageItems(
   unfoldableMessageIds?: ReadonlySet<string>,
   disablePrivateEventFolding = false,
   messageChainFold?: MessageChainFoldOptions,
+  botTaskMessageIds?: ReadonlySet<string>,
 ): FlatItem[] {
   const scopedEvents = selectWindowPrivateEvents(messages, privateEvents, hasMoreOlder, hasMoreNewer)
   const items: FlatItem[] = []
@@ -367,6 +369,7 @@ export function flattenMessageItems(
       kind: "message",
       m: toRenderMsg(m, grouped),
       key: messageDisplayKey(m, viewerUserId),
+      ...(botTaskMessageIds?.has(m.id) ? { hasBotTask: true } : {}),
       paddingTop: options?.paddingTopOverride !== undefined
         ? options.paddingTopOverride
         : joinsPrevious

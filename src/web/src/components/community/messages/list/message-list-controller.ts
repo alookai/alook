@@ -83,6 +83,7 @@ export function useMessageListController({
   workAgentRuntime,
   foldMessageChains: foldMessageChainsProp,
   botAuthorIds: botAuthorIdsProp,
+  tasksByMessageId,
 }: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
   const [jumpRevision, setJumpRevision] = useAtom(useCreateAtom(0))
   const [jumped, setJumped] = useAtom(useCreateAtom<string | null>(null))
@@ -214,6 +215,17 @@ export function useMessageListController({
   const leadingState: LeadingItemState = historyStartKnown
     ? "hero"
     : (showOlderLoadingIndicator || !!olderLoadError ? "loading" : "hidden")
+  const botTaskMessageIds = useMemo(
+    () => (tasksByMessageId?.size ? new Set(tasksByMessageId.keys()) : undefined),
+    [tasksByMessageId],
+  )
+  const unfoldableMessageIds = useMemo(() => {
+    if (!botTaskMessageIds?.size) return pinnedIds
+    if (!pinnedIds?.size) return botTaskMessageIds
+    const merged = new Set<string>(pinnedIds)
+    for (const id of botTaskMessageIds) merged.add(id)
+    return merged
+  }, [botTaskMessageIds, pinnedIds])
   const rawItems = useMemo(
     () => flattenMessageItems(
       messages,
@@ -226,9 +238,10 @@ export function useMessageListController({
       privateEvents,
       !!hasMoreNewer,
       effectiveExpandedBotErrorGroups,
-      pinnedIds,
+      unfoldableMessageIds,
       false,
       messageChainFoldConfig,
+      botTaskMessageIds,
     ),
     [
       messages,
@@ -243,8 +256,9 @@ export function useMessageListController({
       expandedPrivateEventGroups,
       privateEvents,
       effectiveExpandedBotErrorGroups,
-      pinnedIds,
+      unfoldableMessageIds,
       messageChainFoldConfig,
+      botTaskMessageIds,
     ],
   )
   const [firstGroupingState, setFirstGroupingState] = useState<{
