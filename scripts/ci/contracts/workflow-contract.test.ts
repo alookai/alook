@@ -2102,6 +2102,7 @@ describe("Desktop updater release", () => {
     expect(desktopWindowsHelpers).toContain("TimeStamperCertificate")
     expect(desktopWindowsHelpers).toContain("^nst[0-9A-Fa-f]{1,4}\\.tmp$")
     expect(desktopWindowsHelpers).toContain("[IO.FileAttributes]::ReparsePoint")
+    expect(desktopWindowsHelpers).toContain("-replace '\\r\\n?'")
   })
 })
 

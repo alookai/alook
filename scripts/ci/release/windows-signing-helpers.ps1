@@ -170,20 +170,21 @@ function Assert-AuthenticodeVerificationResult {
     Assert-ExpectedSignerSubject -FormattedSubject $formattedSubject -Label $Label `
         -CommonName $ExpectedCommonName -Organization $ExpectedOrganization
 
+    $normalizedOutput = $SignToolOutput -replace '\r\n?', "`n"
     if ($SignToolExitCode -ne 0) {
-        throw "signtool verify /pa rejected $Label (exit $SignToolExitCode)`n$SignToolOutput"
+        throw "signtool verify /pa rejected $Label (exit $SignToolExitCode)`n$normalizedOutput"
     }
-    if ($SignToolOutput -notmatch '(?im)^Hash of file \(sha256\): [0-9a-f]+$') {
-        throw "$Label does not use a SHA-256 Authenticode file digest"
+    if ($normalizedOutput -notmatch '(?im)^\s*Hash of file \(sha256\):\s*[0-9a-f]+\s*$') {
+        throw "$Label does not use a SHA-256 Authenticode file digest`n$normalizedOutput"
     }
-    if ($SignToolOutput -notmatch '(?im)^The signature is timestamped:') {
-        throw "$Label is missing a verified timestamp"
+    if ($normalizedOutput -notmatch '(?im)^\s*The signature is timestamped:') {
+        throw "$Label is missing a verified timestamp`n$normalizedOutput"
     }
-    if ($SignToolOutput -notmatch '(?im)^Timestamp Verified by:') {
-        throw "$Label is missing a verified timestamp certificate chain"
+    if ($normalizedOutput -notmatch '(?im)^\s*Timestamp Verified by:') {
+        throw "$Label is missing a verified timestamp certificate chain`n$normalizedOutput"
     }
-    if (($SignToolOutput | Select-String -Pattern '(?im)^Signing Certificate Chain:' -AllMatches).Matches.Count -ne 1) {
-        throw "$Label must contain exactly one Authenticode signing certificate chain"
+    if ([regex]::Matches($normalizedOutput, '(?im)^\s*Signing Certificate Chain:').Count -ne 1) {
+        throw "$Label must contain exactly one Authenticode signing certificate chain`n$normalizedOutput"
     }
 }
 

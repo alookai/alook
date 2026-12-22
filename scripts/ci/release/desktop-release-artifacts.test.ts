@@ -223,6 +223,25 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
     const valid = runPwsh(validScript)
     expect(valid.status, valid.output).toBe(0)
 
+    const validCrlfOutput = [
+      "Signing Certificate Chain:",
+      "    Issued to: MEMODB PTE. LTD.",
+      "Hash of file (sha256): 0123456789ABCDEF  ",
+      "The signature is timestamped: Tue Dec 22 09:00:00 2026",
+      "Timestamp Verified by:",
+      "    Issued to: Microsoft Public RSA Timestamping CA 2020",
+    ].join("`r`n")
+    const validCrlf = runPwsh(validScript.replace(validOutput, validCrlfOutput))
+    expect(validCrlf.status, validCrlf.output).toBe(0)
+
+    const sha1Crlf = runPwsh(validScript.replace(
+      validOutput,
+      validCrlfOutput.replace("Hash of file (sha256): 0123456789ABCDEF  ", "Hash of file (sha1): 0123456789ABCDEF"),
+    ))
+    expect(sha1Crlf.status).not.toBe(0)
+    expect(sha1Crlf.output).toContain("does not use a SHA-256 Authenticode file digest")
+    expect(sha1Crlf.output).toContain("Hash of file (sha1): 0123456789ABCDEF")
+
     const missingTimestamp = runPwsh(validScript.replace(
       'TimeStamperCertificate = [PSCustomObject]@{ Subject = "CN=Microsoft Timestamp" }',
       "TimeStamperCertificate = $null",
