@@ -3,6 +3,7 @@ export interface CachedSelfUploadAttachment {
   filename: string;
   contentType: string;
   size: number;
+  piiPolicyRevision?: string;
 }
 
 export interface LocalSelfUploadCacheOptions {
@@ -87,6 +88,9 @@ export class LocalSelfUploadCache {
         filename: attachment.filename,
         contentType: attachment.contentType,
         size,
+        ...(attachment.piiPolicyRevision !== undefined
+          ? { piiPolicyRevision: attachment.piiPolicyRevision }
+          : {}),
       },
       expiresAt: this.now() + this.ttlMs,
     });
@@ -111,6 +115,9 @@ export class LocalSelfUploadCache {
       filename: entry.attachment.filename,
       contentType: entry.attachment.contentType,
       size: entry.attachment.size,
+      ...(entry.attachment.piiPolicyRevision !== undefined
+        ? { piiPolicyRevision: entry.attachment.piiPolicyRevision }
+        : {}),
     };
   }
 

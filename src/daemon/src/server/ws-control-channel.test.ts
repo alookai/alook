@@ -911,9 +911,9 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
     expect(received).toHaveLength(0);
   });
 
-  it("config forward-compat — an unrecognized-but-well-formed config field still parses (no hard drop)", () => {
-    // Scope (a): `config` is `z.unknown()` opaque passthrough, so a newer server
-    // field on config must NOT hard-drop the frame on an older daemon.
+  it("config forward-compat — an unrecognized-but-well-formed config field still parses and is stripped (no hard drop)", () => {
+    // Unknown fields on remote config do not hard-drop the frame on older daemons,
+    // and are fail-closed stripped by the remote RuntimeConfig allowlist.
     const frame: HostCommand = {
       ...realReset,
       config: { runtime: "claude", someBrandNewFieldFromANewerServer: true } as never,
@@ -921,7 +921,7 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
     const { sockets, received } = driven();
     sockets[0].emit("message", JSON.stringify(frame));
     expect(received).toHaveLength(1);
-    expect((received[0] as typeof realReset).config).toEqual(frame.config);
+    expect((received[0] as typeof realReset).config).toEqual({ runtime: "claude" });
   });
 
   it("stops listener broadcast synchronously only for the server-owned consume sentinel", async () => {

@@ -1,7 +1,11 @@
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { executeEmailApproveSendCommand } from "../credentials/proxy-local-mail.js";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
-import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
+import type {
+  CredentialProxyOptions,
+  startCredentialProxy,
+} from "../credentials/index.js";
+import type { RemoteLocalClonesMainBotIdentity } from "../server/contract.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import {
@@ -155,6 +159,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   getChannel: () => WsControlChannel | null;
   getWorkThreads?: () => WorkThreadManager | null;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
+  resolveMainBot?: (agentId: string) => RemoteLocalClonesMainBotIdentity | undefined;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -164,6 +169,7 @@ export function createDaemonCredentialProxyOptions(
   return {
     localServices: deps.localServices,
     ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
+    ...(deps.resolveMainBot ? { resolveMainBot: deps.resolveMainBot } : {}),
     onInboxPullStart: (agentId) => ({
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
       pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,

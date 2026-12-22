@@ -17,7 +17,7 @@ import { LOCAL_PII_PATH } from "./constants.js";
 
 export { LOCAL_PII_PATH };
 export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local">
-  & Partial<Pick<PiiStore, "filterBatchWithResult" | "hasEnabledFilters">>;
+  & Partial<Pick<PiiStore, "filterBatchWithResult" | "hasEnabledFilters" | "policyRevision">>;
 
 const RUNTIME_BROKEN_FILTER_CODES = new Set(["PII_PLUGIN_FAILED", "PII_PLUGIN_TIMEOUT", "PII_INVALID_RESULT"]);
 const DEFAULT_OWNER_ALERT_COOLDOWN_MS = 5 * 60_000;

@@ -859,16 +859,30 @@ export function buildWorkThreadSystemPromptAppend(options?: {
   return [identityLine, ownerIdentityLine, cliGuideLine, inlineHtmlLine, proactiveLine].join("\n");
 }
 
+const ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS = new Set([
+  "version",
+  "runtime",
+  "model",
+  "mode",
+  "reasoningEffort",
+  "runtimeConfigRevision",
+  "agentName",
+  "agentHandle",
+]);
+
 export function stripUntrustedRuntimeConfigOverrides(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
-  if (!("command" in record) && !("envVars" in record) && !("disallowedTools" in record)) {
+  const keys = Object.keys(record);
+  if (keys.every((key) => ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key))) {
     return value;
   }
-  const sanitized = { ...record };
-  delete sanitized.command;
-  delete sanitized.envVars;
-  delete sanitized.disallowedTools;
+  const sanitized: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key)) {
+      sanitized[key] = record[key];
+    }
+  }
   return sanitized;
 }
 

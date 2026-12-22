@@ -1,9 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import * as http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CredentialBroker, startCredentialProxy, type LocalExternalSendAttachment } from "./credential-proxy.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
 import { PiiError } from "../pii/evaluator.js";
 import type { PiiProxy } from "../pii/proxy.js";
+import { PiiStore } from "../pii/store.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -271,5 +275,85 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     expect((await postWx(["att_server_channel_human"])).status).toBe(200);
     expect((await postWx(["att_own_bot"])).status).toBe(200);
     expect(localExternalSend).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-scans cached selfUploads on WeChat localExternalSend immediately after a new PII rule is added", async () => {
+    const piiDir = mkdtempSync(join(tmpdir(), "pii-wechat-self-upload-"));
+    const store = new PiiStore(piiDir);
+    cleanups.push(async () => {
+      await store.close();
+      rmSync(piiDir, { recursive: true, force: true });
+    });
+
+    const uploadServer = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/api/community/channels/resolve/attachments") {
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "att_cached_1", filename: "memo.txt", contentType: "text/plain" }));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => uploadServer.listen(0, "127.0.0.1", () => resolve()));
+    const port = (uploadServer.address() as { port: number }).port;
+    cleanups.push(() => new Promise<void>((resolve) => uploadServer.close(() => resolve())));
+
+    const localExternalSend = vi.fn(async (input: { externalRef: string }) => ({
+      ok: true as const,
+      response: { state: "sent" as const, externalRef: input.externalRef, platform: "wechat", messageId: "wx_cached" },
+    }));
+    const selfUploads = new LocalSelfUploadCache();
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}` });
+    const reg = broker.mint("bot_1", "launch_1", ["send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, {
+      pii: store,
+      localServices: { selfUploads, im: { sendExternalReply: localExternalSend } } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    // 1. Bot uploads a clean file under initial PII policy revision (cached in selfUploads)
+    const boundary = "----AlookWeChatCacheBoundary";
+    const multipart = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="memo.txt"\r\n`
+      + `Content-Type: text/plain\r\n\r\nProject codename: PROJECT_ORION_INTERNAL\r\n--${boundary}--\r\n`,
+      "utf8",
+    );
+    const upRes = await fetch(`${proxy.url}/api/community/channels/resolve/attachments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: multipart,
+    });
+    expect(upRes.status).toBe(200);
+    expect(selfUploads.get("bot_1", "att_cached_1")?.piiPolicyRevision).toBe(store.policyRevision("bot_1"));
+
+    // 2. Sending to WeChat while policy revision matches succeeds without upstream refetch
+    const okRes = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ externalRef: "ext_wx_cached", text: "memo", attachments: ["att_cached_1"] }),
+    });
+    expect(okRes.status).toBe(200);
+    expect(localExternalSend).toHaveBeenCalledTimes(1);
+
+    // 3. Owner adds a new PII rule blocking PROJECT_ORION_INTERNAL -> revision changes
+    await store.local("bot_1", {
+      action: "add",
+      name: "BlockOrion",
+      description: "Block Orion codename",
+      source: "export default (text) => text.includes('PROJECT_ORION_INTERNAL');",
+    });
+
+    // 4. Re-sending the same cached attachment to WeChat must immediately re-scan and block (422 PII_BLOCKED)
+    const blockedRes = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ externalRef: "ext_wx_cached", text: "memo", attachments: ["att_cached_1"] }),
+    });
+    expect(blockedRes.status).toBe(422);
+    await expect(blockedRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    expect(localExternalSend).toHaveBeenCalledTimes(1);
   });
 });

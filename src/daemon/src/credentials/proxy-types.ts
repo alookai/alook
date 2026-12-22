@@ -3,7 +3,7 @@ import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { PiiProxy } from "../pii/proxy.js";
-import type { ExternalSendResponse, Message } from "../server/contract.js";
+import type { ExternalSendResponse, Message, RemoteLocalClonesMainBotIdentity } from "../server/contract.js";
 import type { Capability } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import type { InboxPullObservationFailure } from "./proxy-inbox-observer.js";
@@ -67,6 +67,7 @@ export interface CredentialProxyOptions {
   pullSendAlignment?: PullSendAlignmentGuardOptions;
   ackBeacons?: InboxAckBeaconStore;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
+  resolveMainBot?: (agentId: string) => RemoteLocalClonesMainBotIdentity | undefined;
   piiErrorAlertCooldownMs?: number;
   computerDriverFactory?: ComputerDriverFactory;
   imConnectorManager?: ImConnectorManager;

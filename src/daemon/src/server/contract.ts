@@ -98,6 +98,7 @@ export type {
   DaemonImDeliveryReport,
   E2eeEnvelope,
   RemoteLocalClonesMainBot,
+  RemoteLocalClonesMainBotIdentity,
   RemoteLocalCloneWireMessage,
   MachineTunnelReqFrame,
   MachineTunnelResFrame,

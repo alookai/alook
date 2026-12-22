@@ -238,7 +238,7 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
   e2eeKey: MachineE2eeKeyPair | undefined;
   replayGuard?: TunnelReplayGuard;
   now?: () => number;
-  handle: (payload: TReq) => Promise<TRes>;
+  handle: (payload: TReq, issuedAt: number) => Promise<TRes>;
 }): Promise<MachineTunnelResFrame> {
   const { cmd, selfMachineId, e2eeKey, replayGuard, handle } = params;
   const now = params.now ?? Date.now;
@@ -280,7 +280,7 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
       throw err;
     }
   }
-  const result = await handle(payload);
+  const result = await handle(payload, issuedAt);
   return {
     type: "machine:tunnel_res",
     requestId: cmd.requestId,

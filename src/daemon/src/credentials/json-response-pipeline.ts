@@ -217,18 +217,17 @@ export function createIngestLocalWakesTransform(args: {
       }
       const frames = rawWakes.slice(0, MAX_LOCAL_BRIDGE_WAKE_FRAMES);
       for (const frame of frames) {
-        if (
-          !frame
-          || typeof frame !== "object"
-          || Array.isArray(frame)
-          || (frame as { type?: unknown }).type !== "agent:wake"
-          || !AgentWakeCommandSchema.safeParse(frame).success
-        ) {
+        const parsed =
+          frame && typeof frame === "object" && !Array.isArray(frame)
+          && (frame as { type?: unknown }).type === "agent:wake"
+            ? AgentWakeCommandSchema.safeParse(frame)
+            : null;
+        if (!parsed?.success) {
           args.recordLocalWakeError?.();
           continue;
         }
         try {
-          await args.wakeIngress(frame);
+          await args.wakeIngress(parsed.data);
         } catch {
           args.recordLocalWakeError?.();
         }

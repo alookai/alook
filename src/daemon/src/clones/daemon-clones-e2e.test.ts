@@ -1820,14 +1820,14 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(crossCfg.envVars).toBeUndefined();
     expect(crossCfg.disallowedTools).toBeUndefined();
 
-    // 2. Same-backend --model override: keeps parent provider + mode, clears reasoningEffort, uses override model
+    // 2. Same-backend --model override: keeps allowed parent mode, strips untrusted WS provider, clears reasoningEffort
     const sameCreated = await createClone("Sonnet check", { model: "claude-sonnet-4-6" });
     expect(sameCreated).toMatchObject({ backend: "claude", model: "claude-sonnet-4-6" });
     const sameCfg = capturedConfigs.find((c) => c.handle === sameCreated.handle)!.runtimeConfig!;
     expect(sameCfg.runtime).toBe("claude");
     expect(sameCfg.model).toEqual({ kind: "named", name: "claude-sonnet-4-6" });
     expect(sameCfg.mode).toEqual({ kind: "fast" });
-    expect(sameCfg.provider).toEqual({ kind: "custom", apiUrl: "https://custom.anthropic.local", apiKey: "sk-parent-secret" });
+    expect(sameCfg.provider).toBeUndefined();
     expect(sameCfg.reasoningEffort).toBeUndefined();
 
     // 3. Inheriting clone (no flags): inherits exact parent RuntimeConfig

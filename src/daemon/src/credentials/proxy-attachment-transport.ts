@@ -216,6 +216,7 @@ export function createSelfUploadCapture(
   req: http.IncomingMessage,
   observer: ProxyRouteSpec["responseObserver"],
   selfUploads: DaemonLocalServices["selfUploads"] | undefined,
+  piiPolicyRevision?: string,
 ): SelfUploadCapture {
   let activeContentType = firstHeaderValue(req.headers["content-type"]) ?? "";
   const shouldCaptureSelfUpload = Boolean(
@@ -274,7 +275,10 @@ export function createSelfUploadCapture(
             parsed,
           );
           if (extracted) {
-            selfUploads.set(agentId, parsed.id, extracted);
+            selfUploads.set(agentId, parsed.id, {
+              ...extracted,
+              ...(piiPolicyRevision !== undefined ? { piiPolicyRevision } : {}),
+            });
           }
         }
       } catch {

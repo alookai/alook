@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "os";
 import { join, resolve, sep } from "node:path";
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
+import { formatHandle } from "@alook/shared/lib/discriminator";
 import {
   AccountAutoSwitchCoordinator,
   AccountLoginManager,
@@ -521,7 +522,21 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       getWorkThreads: () => workThreadsRef,
       resolveOwnerHandle: (agentId) => {
         const bot = botSync.getBot(agentId);
-        return bot?.ownerName && bot?.ownerDiscriminator ? `${bot.ownerName}#${bot.ownerDiscriminator}` : undefined;
+        return bot?.ownerName && bot?.ownerDiscriminator
+          ? formatHandle(bot.ownerName, bot.ownerDiscriminator)
+          : undefined;
+      },
+      resolveMainBot: (agentId) => {
+        const bot = botSync.getBot(agentId);
+        if (!bot) return undefined;
+        return {
+          botId: agentId,
+          handle: formatHandle(bot.name, bot.discriminator),
+          name: bot.name,
+          ...(bot.ownerName && bot.ownerDiscriminator
+            ? { ownerHandle: formatHandle(bot.ownerName, bot.ownerDiscriminator) }
+            : {}),
+        };
       },
       emitBotAuditEvent,
     }),

@@ -13,6 +13,7 @@ import {
 } from "./credential-broker.js";
 import { isLocalRef } from "../server/contract.js";
 import { notifyOwnerOnBrokenPiiFilter } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
   checkLocalRefBodyBarrier,
@@ -126,6 +127,7 @@ export async function startCredentialProxy(
     selfHostFingerprint: localServices?.hostFingerprint,
     e2eeKey: localServices?.e2eeKey,
     peerKeyPinStore: localServices?.peerKeyPinStore,
+    ...(options.resolveMainBot ? { resolveMainBot: options.resolveMainBot } : {}),
     ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
   });
   const wakeIngress = localServices?.wakeIngress;
@@ -344,6 +346,14 @@ export async function startCredentialProxy(
       }
 
       // ── 4. Request transforms (PII send / external-send / ack beacons) ───
+      let piiPolicyRevision: string | undefined;
+      if (piiProxy?.policyRevision) {
+        try {
+          piiPolicyRevision = piiProxy.policyRevision(reg.workThread ? WORK_THREADS_PII_ID : reg.agentId);
+        } catch {
+          piiPolicyRevision = undefined;
+        }
+      }
       const prepared = await prepareRequestBodyAndAckState({
         req,
         res,
@@ -547,6 +557,7 @@ export async function startCredentialProxy(
         sentAckChannelIdByRef,
         selfMachineId,
         selfUploads,
+        piiPolicyRevision,
         ackBeacons,
         applyFollowMutation,
         wakeIngress,

@@ -101,17 +101,21 @@ export class PiiStore {
     return pipeline;
   }
 
+  private resolveInheritedBotIds(): string[] {
+    const active = this.options?.getActiveBotIds?.();
+    if (active !== undefined) {
+      return [...new Set(active)].filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id)).sort();
+    }
+    if (!existsSync(this.directory)) return [];
+    return readdirSync(this.directory, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(e.name))
+      .map((e) => e.name)
+      .sort();
+  }
+
   private readMachineInherited(persist = true): Pipeline {
     const base = this.readOwn(WORK_THREADS_PII_ID, persist);
-    const active = this.options?.getActiveBotIds?.();
-    const botIds = active !== undefined
-      ? [...new Set(active)].filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id)).sort()
-      : existsSync(this.directory)
-        ? readdirSync(this.directory, { withFileTypes: true })
-          .filter((e) => e.isDirectory() && e.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(e.name))
-          .map((e) => e.name)
-          .sort()
-        : [];
+    const botIds = this.resolveInheritedBotIds();
     const key = `${this.mutationVersion}|${base.revision}|${botIds.join(",")}`;
     if (this.inheritedCache?.key === key) return this.inheritedCache.pipeline;
     const plugins = base.plugins.map((p) => ({ ...p }));
@@ -168,6 +172,14 @@ export class PiiStore {
 
   hasEnabledFilters(botId: string): boolean {
     return this.read(botId).plugins.some((plugin) => plugin.enabled);
+  }
+
+  policyRevision(botId: string): string {
+    if (botId === WORK_THREADS_PII_ID) {
+      const base = this.readOwn(WORK_THREADS_PII_ID, false);
+      return `${this.mutationVersion}|${base.revision}|${this.resolveInheritedBotIds().join(",")}`;
+    }
+    return String(this.readOwn(botId, false).revision);
   }
 
   async local(botId: string, input: PiiLocalRequest): Promise<PiiSnapshot> {

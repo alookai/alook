@@ -4,7 +4,7 @@ import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { crc32, deflateRawSync, gzipSync } from "node:zlib";
+import { crc32, deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { createPageZip } from "@alook/shared/page-zip";
 import { scanArchiveBytes } from "./archive-scan.js";
 import { PiiError } from "./evaluator.js";
@@ -456,6 +456,513 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
     await expectPiiErrorCode(
       filterPiiAttachmentUploadRequest(makeMultipartRequest("architecture-notes.docx", leakyDocx, docxMime), botId, store),
       "PII_BLOCKED",
+    );
+  });
+
+  it("fails closed on unsupported compressed containers (.bz2, .xz, .zst, .7z, .rar, .lz4) when PII is active", async () => {
+    const store = createStore();
+    const body = deflateSync(Buffer.from("leak@example.com"));
+    const cases: Array<{ name: string; mime: string; payload: Buffer }> = [
+      { name: "a.bz2", mime: "application/x-bzip2", payload: Buffer.concat([Buffer.from("BZh91AY&SY", "latin1"), body]) },
+      { name: "a.xz", mime: "application/x-xz", payload: Buffer.concat([Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]), body]) },
+      { name: "a.zst", mime: "application/zstd", payload: Buffer.concat([Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), body]) },
+      { name: "a.7z", mime: "application/x-7z-compressed", payload: Buffer.concat([Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]), body]) },
+      { name: "a.rar", mime: "application/vnd.rar", payload: Buffer.concat([Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01]), body]) },
+      { name: "a.lz4", mime: "application/x-lz4", payload: Buffer.concat([Buffer.from([0x04, 0x22, 0x4d, 0x18]), body]) },
+    ];
+    for (const c of cases) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest("blob.bin", c.payload, "application/octet-stream"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest(c.name, Buffer.from("plain"), "application/octet-stream"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+
+    await disableAllFilters(store, botId);
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("a.zst", cases[2]!.payload, cases[2]!.mime), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+  });
+
+  it("scans PDF FlateDecode streams, blocks PII and encrypted PDFs, and allows benign unencrypted PDFs", async () => {
+    const store = createStore();
+    const buildPdf = (streamText: string, extraDict = "") => {
+      const flated = deflateSync(Buffer.from(streamText, "utf8"));
+      return Buffer.concat([
+        Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length ${flated.length} ${extraDict}>>\nstream\n`, "latin1"),
+        flated,
+        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]);
+    };
+
+    // Benign unencrypted PDF passes cleanly
+    const benignPdf = buildPdf("BT /F1 12 Tf (Quarterly architecture overview and release notes.) Tj ET");
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("notes.pdf", benignPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // FlateDecode PDF containing PII is blocked (including split TJ kerning arrays)
+    const piiPdf = buildPdf("BT /F1 12 Tf (Contact: alice@secret-corp.example) Tj ET");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("statement.pdf", piiPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    const splitTjPdf = buildPdf("BT /F1 12 Tf [(alice) -10 (@secret-) 5 (corp.example)] TJ ET");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("split.pdf", splitTjPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // Encrypted PDF fails closed with PII_ARCHIVE_UNSCANNABLE
+    const encryptedPdf = Buffer.from(
+      "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Encrypt 2 0 R >>\n%%EOF\n",
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("locked.pdf", encryptedPdf, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // P1-1: % stream\n comment smuggling cannot bypass FlateDecode PII or /Encrypt
+    const flatedPii = deflateSync(Buffer.from("BT (alice@smuggled.example) Tj ET", "utf8"));
+    const commentSmuggledPii = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n% stream\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedPii.length} >>\nstream \n`, "latin1"),
+      flatedPii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("smuggle.pdf", commentSmuggledPii, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    const commentSmuggledEncrypt = Buffer.from(
+      "%PDF-1.4\n% stream\ntrailer << /Encrypt 2 0 R >>\n% endstream\n%%EOF\n",
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("smuggle-enc.pdf", commentSmuggledEncrypt, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // P1-1: PDF #XX hex-name encoding cannot bypass /Encrypt or /FlateDecode
+    const hexEncryptPdf = Buffer.from("%PDF-1.4\ntrailer << /#45ncrypt 2 0 R >>\n%%EOF\n", "latin1");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("hex-enc.pdf", hexEncryptPdf, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const hexFlatePdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /#46ilter /#46lateDecode /#4cength ${flatedPii.length} >>\nstream\n`, "latin1"),
+      flatedPii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("hex-flate.pdf", hexFlatePdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // P1-1: Unsupported non-image compression filters fail closed
+    for (const filterExpr of ["/ASCII85Decode", "/LZWDecode", "/RunLengthDecode", "/ASCIIHexDecode", "[/ASCII85Decode /FlateDecode]"]) {
+      const unsupportedPdf = Buffer.from(
+        `%PDF-1.4\n1 0 obj\n<< /Filter ${filterExpr} /Length 8 >>\nstream\nABCDEFGH\nendstream\nendobj\n%%EOF\n`,
+        "latin1",
+      );
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest("filter.pdf", unsupportedPdf, "application/pdf"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+
+    // P1-1 false-positive guard 1: benign .md/.ts/.diff mentioning %PDF-, stream\n, and /Encrypt passes cleanly
+    const benignDoc = Buffer.from(
+      "# Notes\nWe inspect %PDF-1.4 files for /Encrypt and stream\nendstream markers.\n",
+      "utf8",
+    );
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("notes.md", benignDoc, "text/markdown"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // P1-1 false-positive guard 2: benign PDF with /FlateDecode text followed closely by /DCTDecode JPEG image passes cleanly
+    const flatedBenign = deflateSync(Buffer.from("BT (Release summary) Tj ET", "utf8"));
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const imagePdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedBenign.length} >>\nstream\n`, "latin1"),
+      flatedBenign,
+      Buffer.from(`\nendstream\nendobj\n2 0 obj\n<< /Type /XObject /Subtype /Image /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`, "latin1"),
+      jpegBytes,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("with-photo.pdf", imagePdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // P2-1: Uncompressed PDF hex strings (<...>), octal escapes (\ddd), and line continuations are decoded and blocked
+    const hexEmail = Buffer.from("alice@hex-stream.example", "latin1").toString("hex");
+    const uncompressedHexPdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj\n<< /Length ${hexEmail.length + 12} >>\nstream\nBT <${hexEmail}> Tj ET\nendstream\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("hex-str.pdf", uncompressedHexPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    const octalContinuePdf = buildPdf("BT (\\141lice@octal-\\\ncont.example) Tj ET");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("octal.pdf", octalContinuePdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // P0-1 + P2-1: Unclosed '<' in FlateDecode stream is strictly O(N) (<100ms for 200 KiB) and '<<' is skipped cleanly
+    const dosStream = deflateSync(Buffer.from("< ".repeat(100_000), "latin1"));
+    const dosPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length ${dosStream.length} >>\nstream\n`, "latin1"),
+      dosStream,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    const t0 = performance.now();
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("unclosed-lt.pdf", dosPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+    expect(performance.now() - t0).toBeLessThan(200);
+
+    // P1-1: Dictionary /Filter & /Length shadowing and >64 KiB truncation bypasses cannot fail open
+    const flatedShadowPii = deflateSync(Buffer.from("BT (alice@shadow-bypass.example) Tj ET", "utf8"));
+    const wrapFlate = (dictBody: string) => Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< ${dictBody} >>\nstream\n`, "latin1"),
+      flatedShadowPii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    // 1. Literal string shadowing (/Info (/Filter /DCTDecode))
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("lit-shadow.pdf", wrapFlate(`/Info (/Filter /DCTDecode) /Filter /FlateDecode /Length ${flatedShadowPii.length}`), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    // 2. Nested dictionary shadowing (/Meta << /Filter /DCTDecode >>)
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("nest-shadow.pdf", wrapFlate(`/Meta << /Filter /DCTDecode >> /Filter /FlateDecode /Length ${flatedShadowPii.length}`), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    // 3. Name #2f injection (/X#2fFilter /DCTDecode)
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("hex-slash.pdf", wrapFlate(`/X#2fFilter /DCTDecode /Filter /FlateDecode /Length ${flatedShadowPii.length}`), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    // 4. >64 KiB dictionary padding (both literal string and multi-key dict) fails closed
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("pad-lit.pdf", wrapFlate(`/Pad (${"A".repeat(66_000)}) /Filter /FlateDecode /Length ${flatedShadowPii.length}`), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("pad-keys.pdf", wrapFlate(`${"/K 1 ".repeat(14_000)}/Filter /FlateDecode /Length ${flatedShadowPii.length}`), "application/pdf"),
+        botId,
+        store,
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    // 5. /Length shadowing via literal string (/Info (/Length 0) /Length realLen)
+    const hexShadowEmail = Buffer.from("alice@len-shadow.example", "latin1").toString("hex");
+    const lenShadowBody = `% endstream\nBT <${hexShadowEmail}> Tj ET`;
+    const lenShadowPdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj\n<< /Info (/Length 0) /Length ${lenShadowBody.length} >>\nstream\n${lenShadowBody}\nendstream\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("len-shadow.pdf", lenShadowPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    // 6. Duplicate /Filter, duplicate /Length, indirect /Filter, or malformed dict fail closed
+    for (const badDict of [
+      `/Filter /DCTDecode /Filter /FlateDecode /Length ${flatedShadowPii.length}`,
+      `/Length 0 /Length ${flatedShadowPii.length} /Filter /FlateDecode`,
+      `/Filter 9 0 R /Length ${flatedShadowPii.length}`,
+      `/Filter [/FlateDecode 9 0 R] /Length ${flatedShadowPii.length}`,
+    ]) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(
+          makeMultipartRequest("bad-dict.pdf", wrapFlate(badDict), "application/pdf"),
+          botId,
+          store,
+        ),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+
+    // P1-2: Dead-zone unclosed '(' or '<<' (and wrapped closed '(' / '<<') fail closed instead of desyncing
+    for (const prefix of ["(\n", "<<\n"]) {
+      const desyncFlate = Buffer.concat([
+        Buffer.from(`%PDF-1.4\n${prefix}1 0 obj\n<< /Filter /FlateDecode /Length ${flatedShadowPii.length} >>\nstream\n`, "latin1"),
+        flatedShadowPii,
+        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]);
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest("desync-flate.pdf", desyncFlate, "application/pdf"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+      const desyncEncrypt = Buffer.from(`%PDF-1.4\n${prefix}trailer << /Encrypt 2 0 R >>\n%%EOF\n`, "latin1");
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest("desync-enc.pdf", desyncEncrypt, "application/pdf"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+    const closedParenSmuggle = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n(\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedShadowPii.length} >>\nstream\n`, "latin1"),
+      flatedShadowPii,
+      Buffer.from("\nendstream\nendobj\n)\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("closed-paren.pdf", closedParenSmuggle, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // P1-1/P1-2 (R3): Benign dictionary metadata strings containing '1 0 obj', 'endstream', or 'trailer' pass cleanly,
+    // while dead-zone '(' smuggle payloads (xref/trailer << /Encrypt >>, comment-split 1%\n0%\nobj, and << /X (...) >>) fail closed
+    const benignMetaPdf = Buffer.concat([
+      Buffer.from(
+        `%PDF-1.4\n1 0 obj\n<< /Title (Report on 1 0 obj) /Subject (Handling endstream markers) /Note (Hello\ntrailer notes) >>\nendobj\n`
+        + `2 0 obj\n<< /Filter /FlateDecode /Length ${flatedBenign.length} >>\nstream\n`,
+        "latin1",
+      ),
+      flatedBenign,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("benign-meta.pdf", benignMetaPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    for (const deadZoneSmuggle of [
+      Buffer.from("%PDF-1.4\n(xref 0 1 0000000000 65535 f trailer << /Encrypt 2 0 R >>)\n%%EOF\n", "latin1"),
+      Buffer.concat([
+        Buffer.from(`%PDF-1.4\n(1%\n0%\nobj\n<< /Filter /FlateDecode /Length ${flatedShadowPii.length} >>\nstream\n`, "latin1"),
+        flatedShadowPii,
+        Buffer.from(")\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]),
+      Buffer.from("%PDF-1.4\n<< /X (xref 0 1 trailer << /Encrypt 2 0 R >>) >>\n%%EOF\n", "latin1"),
+    ]) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest("deadzone.pdf", deadZoneSmuggle, "application/pdf"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+
+    // P1-3 (R3): Indirect /Length 5 0 R and /Length +N do not truncate uncompressed streams at '% endstream'
+    const indirectEndstreamPdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj\n<< /Length 5 0 R >>\nstream\n${lenShadowBody}\nendstream\nendobj\n5 0 obj\n${lenShadowBody.length}\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("indirect-endstream.pdf", indirectEndstreamPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    const plusLenPdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj\n<< /Length +${lenShadowBody.length} >>\nstream\n${lenShadowBody}\nendstream\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("plus-len.pdf", plusLenPdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // P2-1 (R3): /DCTDecode and /JPXDecode streams with non-image payloads (e.g. wrapped PDF objects) fail closed
+    const fakeDctPayload = Buffer.concat([
+      Buffer.from(`2 0 obj << /Filter /FlateDecode /Length ${flatedShadowPii.length} >> stream\n`, "latin1"),
+      flatedShadowPii,
+      Buffer.from("\nendstream endobj", "latin1"),
+    ]);
+    const fakeDctPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /DCTDecode /Length ${fakeDctPayload.length} >>\nstream\n`, "latin1"),
+      fakeDctPayload,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("fake-dct.pdf", fakeDctPdf, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const fakeJpxPdf = Buffer.from(
+      "%PDF-1.4\n1 0 obj\n<< /Filter /JPXDecode /Length 8 >>\nstream\nNOTAJ2K!\nendstream\nendobj\n%%EOF\n",
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("fake-jpx.pdf", fakeJpxPdf, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const validJpxPdf = Buffer.concat([
+      Buffer.from("%PDF-1.4\n1 0 obj\n<< /Filter /JPXDecode /Length 8 >>\nstream\n", "latin1"),
+      Buffer.from([0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20]),
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("valid-jpx.pdf", validJpxPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // R4 closeout (P0-1, P1-1, P1-2, P1-3, P2-1):
+    // P0-1: Single-line "endstream %" without newline is strictly O(N) (<100ms for 200 KiB)
+    const endstreamDosBody = "endstream % ".repeat(17_000);
+    const endstreamDosPdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj\n<< /Length 5 0 R >>\nstream\n${endstreamDosBody}\nendstream\nendobj\n5 0 obj\n${endstreamDosBody.length}\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    const tEndstream = performance.now();
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("endstream-dos.pdf", endstreamDosPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+    expect(performance.now() - tEndstream).toBeLessThan(200);
+
+    // P1-1: Single-line '% ' comment smuggling of objects/XRef/Encrypt fails closed
+    for (const commentSmuggle of [
+      Buffer.concat([
+        Buffer.from(`%PDF-1.4\n% 2 0 obj << /Filter /FlateDecode /Length ${flatedShadowPii.length} >> stream\n`, "latin1"),
+        flatedShadowPii,
+        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]),
+      Buffer.from("%PDF-1.5\n% 9 0 obj << /Type /XRef /Encrypt 2 0 R >>\n%%EOF\n", "latin1"),
+    ]) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest("comment-smuggle.pdf", commentSmuggle, "application/pdf"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+
+    // P1-2: Embedded '% endstream endobj' inside indirect-/Length stream fails closed when orphan endstream hits top-level
+    const embeddedEndobjPdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj\n<< /Length 5 0 R >>\nstream\n% endstream endobj\nBT <${hexShadowEmail}> Tj ET\nendstream\nendobj\n5 0 obj\n99\nendobj\n%%EOF\n`,
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("embedded-endobj.pdf", embeddedEndobjPdf, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // P1-3: Polyglot image streams (FF D8 prefix on /DCTDecode, or /JBIG2Decode / /CCITTFaxDecode) wrapping PDF objects fail closed
+    const polyglotDctPayload = Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0x0a]),
+      fakeDctPayload,
+    ]);
+    const polyglotDctPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /DCTDecode /Length ${polyglotDctPayload.length} >>\nstream\n`, "latin1"),
+      polyglotDctPayload,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("polyglot-dct.pdf", polyglotDctPdf, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const polyglotJbigPayload = Buffer.from("2 0 obj << /Filter /FlateDecode >> stream\nABC", "latin1");
+    const polyglotJbigPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /JBIG2Decode /Length ${polyglotJbigPayload.length} >>\nstream\n`, "latin1"),
+      polyglotJbigPayload,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("polyglot-jbig2.pdf", polyglotJbigPdf, "application/pdf"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // P2-1: Benign top-level indirect string objects with '/' (URLs, dates) pass cleanly
+    const benignUrlObjPdf = Buffer.from(
+      "%PDF-1.4\n5 0 obj\n(https://example.com/docs/2026/12/23)\nendobj\n%%EOF\n",
+      "latin1",
+    );
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("url-obj.pdf", benignUrlObjPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // Valid real-world PDF features: indirect /Length 5 0 R, /Resources 4 0 R, hex /ID <4142>, empty hex <>, and << /MCID 0 >>
+    const markedBenign = deflateSync(Buffer.from("/P << /MCID 0 >> BDC BT (Benign report) Tj ET EMC", "utf8"));
+    const indirectLenPdf = Buffer.concat([
+      Buffer.from(
+        "%PDF-1.4\n1 0 obj\n<< /Filter [/FlateDecode] /DecodeParms [<< /Predictor 1 /Hex <4142> >>] /Resources 4 0 R /Count 1 /ID <4142> /Length 5 0 R /EmptyHex <>>>\nstream\n",
+        "latin1",
+      ),
+      markedBenign,
+      Buffer.from(`\nendstream\nendobj\n5 0 obj\n${markedBenign.length}\nendobj\n%%EOF\n`, "latin1"),
+    ]);
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("real-world.pdf", indirectLenPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // Additional PDF parser coverage: UTF-16BE BOM hex string, literal escapes (\r\n, \n, nested parens), raw deflate,
+    // BOM-prefixed %PDF-1.7, /Filter /Crypt, corrupt FlateDecode, orphan stream, unclosed dict before endobj & malformed dicts
+    const utf16BeEmail = "FEFF" + Array.from("alice@utf16.example").map((ch) => ch.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+    const utf16Pdf = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf, 0x20]),
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Length ${utf16BeEmail.length + 12} >>\nstream\nBT <${utf16BeEmail}> Tj ET\nendstream\nendobj\n%%EOF\n`, "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("utf16.bin", utf16Pdf, "application/octet-stream"), botId, store),
+      "PII_BLOCKED",
+    );
+    const rawDeflatePii = deflateRawSync(Buffer.from("BT % comment\n((note) alice@raw-\\\r\ndeflate.example\\n\n) Tj ET", "latin1"));
+    const rawDeflatePdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /Fl /Length ${rawDeflatePii.length} >>\nstream\r\n`, "latin1"),
+      rawDeflatePii,
+      Buffer.from("\r\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("raw.pdf", rawDeflatePdf, "application/pdf"), botId, store),
+      "PII_BLOCKED",
+    );
+    for (const invalidPdf of [
+      "%PDF-1.4\n1 0 obj\n<< /Filter /Crypt /Length 4 >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length 4 >>\nstream\nXXXX\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /Filter [] /Length 4 >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< 123 /Filter /FlateDecode >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /A << 123 >> /Filter /FlateDecode >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /A [1 2 >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /A <4142 >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /A <ZZ> >>\nstream\nABCD\nendstream\nendobj\n",
+      `%PDF-1.4\n1 0 obj\n<< /A ${"[".repeat(18)}${"]".repeat(18)} >>\nstream\nABCD\nendstream\nendobj\n`,
+      "%PDF-1.4\n1 0 obj\n<< /A >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /A ] >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /Filter [/FlateDecode >>\nstream\nABCD\nendstream\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode\nendobj\n",
+      "%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode\n%%EOF\n",
+      "%PDF-1.4\nstream\nABCD\nendstream\n",
+      "%PDF-1.4\n1 0 obj\n<< /Length 4 >>\nstream\nABCD\n",
+    ]) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest("bad.pdf", Buffer.from(invalidPdf, "latin1"), "application/pdf"), botId, store),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+    // MIME-based detection for unsupported archives and PDFs + non-numeric /Length + empty hex <> + PDF quota limits
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("blob.bin", Buffer.from("plain"), "application/x-bzip2"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const mimePdf = Buffer.from("1 0 obj\n<< /Length null >>\nstream\nBT <> Tj ET\nendstream\nendobj\n", "latin1");
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("blob.bin", mimePdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+    const delimLenPdf = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Length (0) >>\nstream\nBT (ok) Tj ET\nendstream\nendobj\n", "latin1");
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("delim-len.pdf", delimLenPdf, "application/pdf"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+    const noopCb = { assertBudget: () => {}, scanText: async () => {}, scanBytes: async () => {} };
+    await expectPiiErrorCode(
+      scanArchiveBytes(benignPdf, "pdf", "many.pdf", 0, { totalBytes: 0, totalEntries: 512 }, noopCb),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    await expectPiiErrorCode(
+      scanArchiveBytes(benignPdf, "pdf", "full.pdf", 0, { totalBytes: 50 * 1024 * 1024, totalEntries: 0 }, noopCb),
+      "PII_ARCHIVE_UNSCANNABLE",
     );
   });
 });
