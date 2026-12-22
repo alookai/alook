@@ -1028,4 +1028,39 @@ describe("BotTriggerRequestCard", () => {
     await waitFor(() => expect(screen.getByText("Gmail connected")).toBeInTheDocument())
     expect(screen.queryByRole("alert")).toBeNull()
   })
+
+  it("collapses Gmail setup instructions by default on pending DM create cards and toggles them on click", () => {
+    const emailCreateReq = requestFixture({
+      requestId: "req-gm-guide-default",
+      action: "create",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      targetName: "Work Gmail",
+      create: {
+        name: "Work Gmail",
+        instruction: "",
+        accountEmail: "owner@gmail.com",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required",
+        readScope: "allowed_senders",
+        allowedSenders: ["owner@gmail.com"],
+      },
+    })
+
+    render(<BotTriggerRequestCard request={emailCreateReq} messageId="msg-gm-guide" viewerUserId="owner-1" />)
+    const toggle = screen.getByRole("button", { name: /How to get a 16-letter Google App Password/ })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByText("Connect in Gmail")).toBeNull()
+    expect(screen.queryByText(/myaccount\.google\.com\/apppasswords/)).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("Connect in Gmail")).toBeInTheDocument()
+    expect(screen.getByText(/myaccount\.google\.com\/apppasswords/)).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByText("Connect in Gmail")).toBeNull()
+  })
 })

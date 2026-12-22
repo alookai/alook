@@ -1162,6 +1162,19 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
 
+    // Setup instructions are collapsed by default on new Gmail setup and expand/collapse via DisclosureToggle
+    const guideToggle = view.getByRole("button", { name: /How to get a 16-letter Google App Password/ })
+    expect(guideToggle).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByText("Connect in Gmail")).toBeNull()
+    expect(view.queryByText(/myaccount\.google\.com\/apppasswords/)).toBeNull()
+    fireEvent.click(guideToggle)
+    expect(guideToggle).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByText("Connect in Gmail")).toBeInTheDocument()
+    expect(view.getByText(/myaccount\.google\.com\/apppasswords/)).toBeInTheDocument()
+    fireEvent.click(guideToggle)
+    expect(guideToggle).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByText("Connect in Gmail")).toBeNull()
+
     // Password eye toggle + policy radio toggles + validation error branches
     const pwdInput = view.getByTestId(tid.botEmailAppPasswordInput)
     expect(pwdInput).toHaveAttribute("type", "password")

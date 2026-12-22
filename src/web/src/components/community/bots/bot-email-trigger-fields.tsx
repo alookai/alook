@@ -226,7 +226,7 @@ export function EmailAccountCredentialInputs({
   defaultGuideOpen?: boolean; testIds?: { accountEmail?: string; appPassword?: string }
 }) {
   const [showPassword, setShowPassword] = useState(false)
-  const [guideOpen, setGuideOpen] = useState(defaultGuideOpen ?? (!isEdit || !alreadyConnected))
+  const [guideOpen, setGuideOpen] = useState(defaultGuideOpen ?? false)
   const inputControl = compact ? "h-10 sm:h-8" : control
   const gmailMeta = BOT_WEBHOOK_PROVIDER_META.gmail
   const needsPassword = !isEdit || !alreadyConnected
@@ -243,14 +243,10 @@ export function EmailAccountCredentialInputs({
         />
       </div>
 
-      {needsPassword ? (
-        <SetupStepsList label={gmailMeta.label} steps={gmailMeta.setupSteps} boxed />
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          <DisclosureToggle open={guideOpen} onToggle={() => setGuideOpen((open) => !open)} label="How to get a 16-letter Google App Password" compact />
-          {guideOpen ? <SetupStepsList label={gmailMeta.label} steps={gmailMeta.setupSteps} boxed /> : null}
-        </div>
-      )}
+      <div className="flex flex-col gap-1.5">
+        <DisclosureToggle open={guideOpen} onToggle={() => setGuideOpen((open) => !open)} label="How to get a 16-letter Google App Password" compact />
+        {guideOpen ? <SetupStepsList label={gmailMeta.label} steps={gmailMeta.setupSteps} boxed /> : null}
+      </div>
 
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-app-password`} className={compact ? "text-xs font-medium text-foreground" : undefined}>
