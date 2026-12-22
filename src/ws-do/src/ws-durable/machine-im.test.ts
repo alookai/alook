@@ -38,6 +38,7 @@ import {
   waitForImQrStart,
 } from "./machine-im"
 import { handleMachineControlFetch } from "./machine-control"
+import { handleCommunityMachineMessage } from "./machine-frames"
 
 function makeContext() {
   const store = new Map<string, unknown>()
@@ -481,5 +482,65 @@ describe("ws-do machine-im handler", () => {
       { type: "email:approve_send", requestId: "req_off", botId: "bot_1", approvalId: "emap_1", decision: "reject", digest: "a".repeat(64) },
       () => ({ sent: 0, unsupported: 0 }),
     )).toEqual({ ok: false, code: "machine_offline" })
+
+    // Unsupported receipt + timeout expiry + machine-frames routing for email:connect_result & email:approve_send_result
+    expect(await waitForEmailApproveSend(
+      { type: "email:approve_send", requestId: "req_unsup", botId: "bot_1", approvalId: "emap_1", decision: "reject", digest: "a".repeat(64) },
+      () => ({ sent: 0, unsupported: 1 }),
+    )).toEqual({ ok: false, code: "unsupported" })
+
+    vi.useFakeTimers()
+    try {
+      const timeoutP = waitForEmailApproveSend(
+        { type: "email:approve_send", requestId: "req_to", botId: "bot_1", approvalId: "emap_to", decision: "approve", digest: "a".repeat(64) },
+        () => ({ sent: 1, unsupported: 0 }),
+      )
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(await timeoutP).toEqual({ ok: false, code: "timeout" })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // Route email:connect_result and email:approve_send_result through handleCommunityMachineMessage + stale/catch paths
+    const frameCtx = {
+      ...baseCtx,
+      machineIdentityCache: { value: identity },
+    }
+    mocks.getBotOwnedBy.mockResolvedValue({ id: "bot_1", machineId: "m1" })
+    mocks.transitionMachineSessionEpoch.mockResolvedValue({ type: "renewed" })
+    mocks.getBotWebhookById.mockResolvedValue({ id: "bwh_1", category: "email" })
+    const fakeWs = {} as WebSocket
+    await handleCommunityMachineMessage(
+      frameCtx,
+      fakeWs,
+      { type: "email:connect_result", requestId: "r_f1", botId: "bot_1", triggerId: "bwh_1", provider: "gmail", ok: true, accountEmail: "owner@example.test", status: "connected" },
+      noopHooks,
+    )
+    await handleCommunityMachineMessage(
+      frameCtx,
+      fakeWs,
+      { type: "email:approve_send_result", requestId: "r_f2", botId: "bot_1", approvalId: "emap_f2", ok: true, status: "rejected" },
+      noopHooks,
+    )
+
+    // Non-matching frame returns false; DB error logs warning without throwing
+    expect(await handleEmailConnectResultFrame(baseCtx, { type: "other" }, identity)).toBe(false)
+    expect(await handleEmailApproveSendResultFrame(baseCtx, { type: "other" }, identity)).toBe(false)
+    mocks.getBotOwnedBy.mockRejectedValueOnce(new Error("db down"))
+    expect(
+      await handleEmailConnectResultFrame(
+        baseCtx,
+        { type: "email:connect_result", requestId: "r_err", botId: "bot_1", triggerId: "bwh_1", provider: "gmail", ok: true, accountEmail: "owner@example.test", status: "connected" },
+        identity,
+      ),
+    ).toBe(true)
+    mocks.getBotOwnedBy.mockRejectedValueOnce(new Error("db down"))
+    expect(
+      await handleEmailApproveSendResultFrame(
+        baseCtx,
+        { type: "email:approve_send_result", requestId: "r_err2", botId: "bot_1", approvalId: "emap_e", ok: true, status: "rejected" },
+        identity,
+      ),
+    ).toBe(true)
   })
 })

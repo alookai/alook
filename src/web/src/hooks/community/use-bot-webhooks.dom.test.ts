@@ -156,6 +156,33 @@ describe("useBotWebhooks", () => {
       expect.objectContaining({ method: "DELETE" }),
     )
   })
+
+  it("connects Gmail triggers via POST /triggers/:triggerId/email/connect and invalidates list", async () => {
+    apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
+      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+        return Promise.resolve({ webhooks: [sampleWebhook({ id: "wh_gm_1", provider: "gmail", category: "email", transport: "daemon_poll" })] })
+      }
+      if (path === "/api/community/bots/bot_1/triggers/wh_gm_1/email/connect" && options.method === "POST") {
+        return Promise.resolve({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
+      }
+      return Promise.reject(new Error(`Unexpected request: ${options.method ?? "GET"} ${path}`))
+    })
+
+    const view = setupWebhooks("bot_1", true)
+    await waitFor(() => expect(view.result.current.isSuccess).toBe(true))
+
+    const res = await act(() =>
+      view.result.current.connectEmail("wh_gm_1", {
+        accountEmail: "owner@gmail.com",
+        appPassword: "abcd efgh ijkl mnop",
+      }),
+    )
+    expect(res).toEqual({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
+    expect(apiFetch).toHaveBeenCalledWith(
+      "/api/community/bots/bot_1/triggers/wh_gm_1/email/connect",
+      expect.objectContaining({ method: "POST" }),
+    )
+  })
 })
 
 describe("useBotWebhookDeliveries", () => {

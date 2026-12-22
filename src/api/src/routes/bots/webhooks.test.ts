@@ -44,6 +44,7 @@ const q = vi.hoisted(() => ({
     getLatestDeliveryForWebhook: vi.fn(),
     allowBotImTriggerSender: vi.fn(),
     updateBotImDaemonStatus: vi.fn(),
+    updateEmailSendApprovalDmCardStatus: vi.fn(async () => undefined),
     listBotWebhookDeliveries: vi.fn(),
     createBotWebhookDelivery: vi.fn(),
   },
@@ -513,6 +514,34 @@ describe("community bots webhook and IM trigger routes", () => {
       appPassword: "abcdefghijklmnop",
     })
     expect(q.communityBotWebhook.updateBotImDaemonStatus).not.toHaveBeenCalled()
+
+    // Non-email trigger rejected with 400
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({ id: "wh_gh_1", provider: "github", category: "webhook", transport: "cloud_webhook" }),
+    )
+    const nonEmailRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gh_1/email/connect", {
+      body: { accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop" },
+    })
+    expect(nonEmailRes.status).toBe(400)
+
+    // Machine dispatch failure codes (timeout -> 504, unsupported -> 409, unavailable -> 503) and frame error codes (401, 502)
+    for (const [resp, expectedStatus] of [
+      [{ ok: false, code: "timeout" }, 504],
+      [{ ok: false, code: "unsupported" }, 409],
+      [{ ok: false, code: "unavailable" }, 503],
+      [{ ok: true, frame: { type: "email:connect_result", requestId: "r1", botId: "bot-1", triggerId: "wh_gm_1", provider: "gmail", ok: false, code: "invalid_credentials", error: "bad" } }, 401],
+      [{ ok: true, frame: { type: "email:connect_result", requestId: "r2", botId: "bot-1", triggerId: "wh_gm_1", provider: "gmail", ok: false, code: "connection_failed", error: "net" } }, 502],
+    ] as const) {
+      q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "online", displayName: "Mac", hostname: "mac.local" })
+      const errReq = createRouteRequester(app, SECRET, {
+        token: "tok_wh",
+        makeEnv: () => makeEnv(vi.fn(async () => Response.json(resp))),
+      })
+      const r = await errReq.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_1/email/connect", {
+        body: { accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop" },
+      })
+      expect(r.status).toBe(expectedStatus)
+    }
   })
 
   it("enforces owner-only auth and WS-DO dispatch on POST /:id/email-approvals/:approvalId/decide (P0-1)", async () => {
@@ -525,7 +554,7 @@ describe("community bots webhook and IM trigger routes", () => {
     expect(botRes.status).toBe(403)
     expect(botRes.headers.get("cache-control")).toContain("no-store")
 
-    // Human owner approves -> forwarded via WS-DO -> 200 approved
+    // Human owner approves -> forwarded via WS-DO -> 200 approved (with messageId DM card sync)
     q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "owner-1" }))
     q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", ownerId: "owner-1", machineId: "mach-1" })
     q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "online", displayName: "Mac", hostname: "mac.local" })
@@ -542,16 +571,27 @@ describe("community bots webhook and IM trigger routes", () => {
           ok: true,
           status: "approved",
           messageId: "<approved@example.test>",
+          threadId: "th_1",
         },
       })
     })
     const ownerReq = createRouteRequester(app, SECRET, { token: "tok_wh", makeEnv: () => makeEnv(wsFetch) })
     const approveRes = await ownerReq.human("POST", "/api/community/bots/bot-1/email-approvals/emap_1/decide", {
-      body: { decision: "approve", digest },
+      body: { decision: "approve", digest, messageId: "msg_card_1" },
     })
     expect(approveRes.status).toBe(200)
     expect(approveRes.headers.get("cache-control")).toContain("no-store")
-    expect(await approveRes.json()).toEqual({ ok: true, status: "approved", messageId: "<approved@example.test>" })
+    expect(await approveRes.json()).toEqual({ ok: true, status: "approved", messageId: "<approved@example.test>", threadId: "th_1" })
+    expect(q.communityBotWebhook.updateEmailSendApprovalDmCardStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      "bot-1",
+      "msg_card_1",
+      "emap_1",
+      digest,
+      "approved",
+      "<approved@example.test>",
+    )
     expect(sentCmd).toMatchObject({
       type: "email:approve_send",
       botId: "bot-1",
@@ -559,6 +599,46 @@ describe("community bots webhook and IM trigger routes", () => {
       decision: "approve",
       digest,
     })
+
+    // Bot not found -> 404; machine offline -> 409; timeout/unavailable/expired/pii_blocked/paused mappings
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
+    const missingBotRes = await req.human("POST", "/api/community/bots/bot-missing/email-approvals/emap_1/decide", {
+      body: { decision: "approve", digest },
+    })
+    expect(missingBotRes.status).toBe(404)
+
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "offline", displayName: "Mac", hostname: "mac.local" })
+    const offDecideRes = await req.human("POST", "/api/community/bots/bot-1/email-approvals/emap_1/decide", {
+      body: { decision: "approve", digest },
+    })
+    expect(offDecideRes.status).toBe(409)
+
+    for (const [resp, expectedStatus, bodyExtra] of [
+      [{ ok: false, code: "timeout" }, 504, {}],
+      [{ ok: false, code: "unavailable" }, 503, {}],
+      [{ ok: true, frame: { type: "email:approve_send_result", requestId: "r1", botId: "bot-1", approvalId: "emap_1", ok: false, code: "expired", error: "Expired" } }, 410, { messageId: "msg_card_exp" }],
+      [{ ok: true, frame: { type: "email:approve_send_result", requestId: "r2", botId: "bot-1", approvalId: "emap_1", ok: false, code: "pii_blocked", error: "Blocked" } }, 422, {}],
+      [{ ok: true, frame: { type: "email:approve_send_result", requestId: "r3", botId: "bot-1", approvalId: "emap_1", ok: false, code: "trigger_paused", error: "Paused" } }, 409, {}],
+    ] as const) {
+      q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "online", displayName: "Mac", hostname: "mac.local" })
+      const errReq = createRouteRequester(app, SECRET, {
+        token: "tok_wh",
+        makeEnv: () => makeEnv(vi.fn(async () => Response.json(resp))),
+      })
+      const r = await errReq.human("POST", "/api/community/bots/bot-1/email-approvals/emap_1/decide", {
+        body: { decision: "approve", digest, ...bodyExtra },
+      })
+      expect(r.status).toBe(expectedStatus)
+    }
+    expect(q.communityBotWebhook.updateEmailSendApprovalDmCardStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      "bot-1",
+      "msg_card_exp",
+      "emap_1",
+      digest,
+      "expired",
+    )
 
     // Unauthenticated 401 still carries route-level Cache-Control: no-store (P2-2)
     q.session.getSessionWithUserByToken.mockResolvedValueOnce(null)
@@ -599,6 +679,12 @@ describe("community bots webhook and IM trigger routes", () => {
       }),
     )
 
+    // Invalid email address in allowedSenders rejected with 400
+    const badCreateRes = await req.human("POST", "/api/community/bots/bot-1/webhooks", {
+      body: { name: "Inbox", provider: "gmail", allowedSenders: ["not-an-email"] },
+    })
+    expect(badCreateRes.status).toBe(400)
+
     q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
       makeWebhookRow({
         id: "wh_gm_scope",
@@ -618,7 +704,13 @@ describe("community bots webhook and IM trigger routes", () => {
       }),
     )
     const patchRes = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh_gm_scope", {
-      body: { readScope: "allowed_senders" },
+      body: {
+        readScope: "allowed_senders",
+        accountEmail: "owner@example.test",
+        folderOrLabel: "Work",
+        outboundPolicy: "auto_send",
+        allowedSenders: ["boss@example.test", "Boss@Example.TEST", "cto@example.test"],
+      },
     })
     expect(patchRes.status).toBe(200)
     expect(q.communityBotWebhook.updateBotWebhook).toHaveBeenCalledWith(
@@ -628,9 +720,39 @@ describe("community bots webhook and IM trigger routes", () => {
       "wh_gm_scope",
       expect.objectContaining({
         hasConfig: true,
-        config: expect.objectContaining({ readScope: "allowed_senders", accessPolicy: "allowlist" }),
+        config: expect.objectContaining({
+          readScope: "allowed_senders",
+          accessPolicy: "allowlist",
+          accountEmail: "owner@example.test",
+          folderOrLabel: "Work",
+          outboundPolicy: "auto_send",
+          allowedSenders: ["boss@example.test", "cto@example.test"],
+        }),
       }),
     )
+
+    // Invalid email in update allowedSenders -> 400
+    const badPatchSenders = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh_gm_scope", {
+      body: { allowedSenders: ["bad-email"] },
+    })
+    expect(badPatchSenders.status).toBe(400)
+
+    // allow-sender invalid_sender -> 400; success -> 200
+    q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({ ok: false, code: "invalid_sender" })
+    const badAllow = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh_gm_scope/allow-sender", {
+      body: { senderId: "not-an-email" },
+    })
+    expect(badAllow.status).toBe(400)
+
+    q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({
+      ok: true,
+      added: true,
+      webhook: makeWebhookRow({ id: "wh_gm_scope", provider: "gmail", category: "email", transport: "daemon_poll" }),
+    })
+    const okAllow = await req.human("POST", "/api/community/bots/bot-1/webhooks/wh_gm_scope/allow-sender", {
+      body: { senderId: "cto@example.test" },
+    })
+    expect(okAllow.status).toBe(200)
 
     // P2: reject signingSecret / rotateCredentials on email triggers
     const badRotate = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh_gm_scope", {

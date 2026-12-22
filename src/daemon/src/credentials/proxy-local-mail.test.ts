@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { EMAIL_MAX_TOTAL_ATTACHMENT_BYTES, EMAIL_SNIPPET_MAX_LENGTH, LOCAL_MAIL_PROXY_ROUTES } from "@alook/shared";
 import { createPageZip } from "@alook/shared/page-zip";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
@@ -18,7 +18,7 @@ import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import { CredentialBroker } from "./credential-broker.js";
 import { startCredentialProxy } from "./credential-proxy.js";
-import { executeEmailApproveSendCommand, type SendOwnerApprovalCardInput } from "./proxy-local-mail.js";
+import { EmailOutboundRateLimiter, executeEmailApproveSendCommand, type SendOwnerApprovalCardInput } from "./proxy-local-mail.js";
 import { matchProxyRoute, resolveProxyAuditOperation } from "./route-policy.js";
 
 describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", () => {
@@ -384,6 +384,162 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         expect(await executeEmailApproveSendCommand(manager, piiProxy, {
           type: "email:approve_send", requestId: "r_paused_rej", botId: "bot_1", approvalId: okCardBody.approvalId, decision: "reject", digest: okCardBody.digest,
         })).toMatchObject({ ok: true, status: "rejected" });
+
+        // Additional proxy-local-mail & ImConnectorManager edge paths:
+        // 1) Invalid query, invalid percent-encoding, bad JSON payloads, unknown approval
+        expect((await upCall("GET", `${LOCAL_MAIL_PROXY_ROUTES.messages}?limit=9999`)).status).toBe(400);
+        expect((await upCall("GET", `${LOCAL_MAIL_PROXY_ROUTES.messages}/%E0%A4%A`)).status).toBe(400);
+        expect((await upCall("POST", LOCAL_MAIL_PROXY_ROUTES.drafts, { text: "" })).status).toBe(400);
+        expect((await upCall("POST", LOCAL_MAIL_PROXY_ROUTES.send, { text: "" })).status).toBe(400);
+        expect(await executeEmailApproveSendCommand(manager, piiProxy, {
+          type: "email:approve_send", requestId: "r_nf", botId: "bot_1", approvalId: "emap_missing", decision: "approve", digest: "a".repeat(64),
+        })).toMatchObject({ ok: false, code: "not_found" });
+
+        // 2) ImConnectorManager direct helpers (paused error, hasEmailReplyRef, approve_send executor, config_sync delete, reportEmailOutboundDelivery failed)
+        await expect(manager.listEmailMessages("bot_1", {})).rejects.toMatchObject({ code: "trigger_paused" });
+        await expect(manager.getEmailMessageDetail("bot_1", normalMsg.mailRef)).rejects.toMatchObject({ code: "trigger_paused" });
+        expect(manager.hasEmailReplyRef("bot_1", normalMsg.mailRef)).toBe(true);
+        expect(manager.hasEmailReplyRef("bot_1", "ext_tg_1")).toBe(false);
+        expect(await manager.getEmailMessageDetail("bot_1", "ext_gm_nope")).toBeNull();
+        manager.reportEmailOutboundDelivery({ botId: "bot_1", triggerId: "bwh_gm_1", ok: false, summary: "Failed send", lastError: "SMTP 550" });
+
+        const approveFrames: Array<{ ok: boolean; code?: string }> = [];
+        const mgr2 = new ImConnectorManager({
+          stateRootDir: path.join(tmpDir, "im-state-2"),
+          onStatus: () => undefined,
+          onEmailConnectResult: () => undefined,
+          onEmailApproveSendResult: (frame) => { approveFrames.push(frame); },
+          onDeliverImEvent: async () => undefined,
+          onReportDelivery: async () => undefined,
+          gmailImapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+          gmailSmtpTestTransport: { connect: createMockTlsConnect(certPair, smtps.port) },
+          disableEmailBackgroundLoop: true,
+        });
+        await mgr2.handleCommand({
+          type: "email:approve_send", requestId: "ap_no_exec", botId: "bot_2", approvalId: "emap_x", decision: "approve", digest: "a".repeat(64),
+        });
+        expect(approveFrames.at(-1)).toMatchObject({ ok: false, code: "unsupported" });
+        mgr2.setEmailApproveSendExecutor(async (cmd) => executeEmailApproveSendCommand(mgr2, piiProxy, cmd));
+        await mgr2.handleCommand({
+          type: "email:approve_send", requestId: "ap_exec", botId: "bot_2", approvalId: "emap_x", decision: "approve", digest: "a".repeat(64),
+        });
+        expect(approveFrames.at(-1)).toMatchObject({ ok: false, code: "not_found" });
+        await mgr2.handleCommand({
+          type: "email:connect", requestId: "c_new", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
+        });
+        expect((await mgr2.listEmailMessages("bot_2", {})).messages).toEqual([]);
+        await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", action: "upsert", enabled: true, readScope: "folder", folderOrLabel: "INBOX" });
+        expect((await mgr2.listEmailMessages("bot_2", {})).messages.length).toBeGreaterThan(0);
+        // Unsupported provider on email:connect & syncTriggers eviction
+        await mgr2.handleCommand({
+          type: "email:connect", requestId: "c_unsup", botId: "bot_2", triggerId: "bwh_gm_2", provider: "other" as "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
+        });
+        await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_3", provider: "gmail", action: "upsert", enabled: true });
+        await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_3", provider: "gmail", action: "delete" });
+        mgr2.syncTriggers([]);
+        await expect(mgr2.listEmailMessages("bot_2", {})).rejects.toThrow(/No connected Gmail/);
+        mgr2.stopAll();
+
+        // 3) Rate limiter key eviction cap (>256 keys) & proxy 503 when imConnectorManager omitted
+        const rl = new EmailOutboundRateLimiter({ maxRequests: 1, windowMs: 60_000 });
+        for (let k = 0; k < 260; k += 1) expect(rl.consume(`k_${k}`)).toEqual({ ok: true });
+        expect(rl.consume("k_259")).toMatchObject({ ok: false });
+
+        const noMgrProxy = await startCredentialProxy(broker, { localServices: { pii: piiProxy } });
+        try {
+          const r503 = await fetch(`${noMgrProxy.url}${LOCAL_MAIL_PROXY_ROUTES.accounts}`, {
+            headers: { authorization: `Bearer ${reg.voucher}` },
+          });
+          expect(r503.status).toBe(503);
+        } finally {
+          await noMgrProxy.close();
+        }
+
+        // 4) Additional local mail route 404s (unknown account, unknown mailRef) and sendDirect failure on approved send
+        await manager.handleCommand({ type: "im:config_sync", botId: "bot_1", triggerId: "bwh_gm_1", provider: "gmail", action: "upsert", enabled: true });
+        const rNoAcc = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.messages}?account=nonexistent`, {
+          headers: { authorization: `Bearer ${reg.voucher}` },
+        });
+        expect(rNoAcc.status).toBe(404);
+        const rNoRef = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.message("ext_gm_missing")}`, {
+          headers: { authorization: `Bearer ${reg.voucher}` },
+        });
+        expect(rNoRef.status).toBe(404);
+
+        const failPending = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.send}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+          body: JSON.stringify({ to: ["alice@example.test"], subject: "Fail SMTP", text: "Body for failed send" }),
+        });
+        expect(failPending.status).toBe(200);
+        const failPendingJson = (await failPending.json()) as { approvalId: string; digest: string };
+        const sendSpy = vi.spyOn(manager.resolveGmailConnector("bot_1")!, "sendDirect").mockRejectedValueOnce(new Error("SMTP socket reset"));
+        try {
+          const sendFailFrame = await executeEmailApproveSendCommand(manager, piiProxy, {
+            type: "email:approve_send",
+            requestId: "req_smtp_fail",
+            botId: "bot_1",
+            approvalId: failPendingJson.approvalId,
+            decision: "approve",
+            digest: failPendingJson.digest,
+          });
+          expect(sendFailFrame).toMatchObject({ ok: false, code: "send_failed" });
+        } finally {
+          sendSpy.mockRestore();
+        }
+
+        // 5) Unreachable upstream approval card delivery (network catch + rollback -> 502) and unexpected IMAP error (502)
+        const deadBroker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(tmpDir, "vouchers-dead") });
+        const deadReg = deadBroker.mint("bot_1", "launch_dead", ["read", "send"], "runner_key_1");
+        const deadCardProxy = await startCredentialProxy(deadBroker, {
+          localServices: {
+            pii: piiProxy,
+            imConnectorManager: manager,
+          },
+        });
+        try {
+          const rBoom = await fetch(`${deadCardProxy.url}${LOCAL_MAIL_PROXY_ROUTES.send}`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${deadReg.voucher}`, "content-type": "application/json" },
+            body: JSON.stringify({ to: ["alice@example.test"], subject: "Card boom", text: "Hello" }),
+          });
+          expect(rBoom.status).toBe(502);
+        } finally {
+          await deadCardProxy.close();
+        }
+
+        const listSpy = vi.spyOn(manager.resolveGmailConnector("bot_1")!, "listMessages").mockRejectedValueOnce(new Error("imap down"));
+        try {
+          const r502 = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.messages}`, {
+            headers: { authorization: `Bearer ${reg.voucher}` },
+          });
+          expect(r502.status).toBe(502);
+        } finally {
+          listSpy.mockRestore();
+        }
+
+        // Bad attachment filename (header injection) -> 400 invalid_headers; missing selfUploads -> 403
+        selfUploads.set("bot_1", "att_crlf", { filename: "bad\r\nname.txt", contentType: "text/plain", bytes: Buffer.from("ok") });
+        const rBadHdr = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.drafts}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+          body: JSON.stringify({ to: ["alice@example.test"], subject: "Hdr", text: "Hi", attachmentIds: ["att_crlf"] }),
+        });
+        expect(rBadHdr.status).toBe(400);
+
+        const noUploadsProxy = await startCredentialProxy(broker, {
+          localServices: { pii: piiProxy, imConnectorManager: manager },
+        });
+        try {
+          const rNoUp = await fetch(`${noUploadsProxy.url}${LOCAL_MAIL_PROXY_ROUTES.drafts}`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+            body: JSON.stringify({ to: ["alice@example.test"], subject: "NoUp", text: "Hi", attachmentIds: ["att_clean"] }),
+          });
+          expect(rNoUp.status).toBe(403);
+        } finally {
+          await noUploadsProxy.close();
+        }
       } finally {
         await upProxy.close();
       }

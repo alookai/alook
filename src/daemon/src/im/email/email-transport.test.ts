@@ -1,9 +1,13 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { EMAIL_REFERENCES_MAX_LENGTH } from "@alook/shared";
+import { computeEmailApprovalPayloadDigest, EMAIL_REFERENCES_MAX_LENGTH } from "@alook/shared";
 import {
+  BoundedSocketReader,
+  connectHardcodedTls,
   dotStuffSmtpData,
   encodeImapModifiedUtf7,
   extractStrictAddrSpec,
@@ -11,6 +15,7 @@ import {
   isEmailSenderAllowed,
   parseMailboxHeader,
   reconcileImapCursor,
+  sanitizeEmailTransportError,
   validateEmailHeaders,
 } from "./email-protocol.js";
 import { EmailStore } from "./email-store.js";
@@ -407,5 +412,314 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     const credPath = path.join(storeDir, "email", "bot_sym", "tr_sym", "credentials.json");
     fs.symlinkSync(secretTarget, credPath);
     expect(store.loadCredentials()).toBeNull();
+  });
+
+  it("decodes RFC 2047 Q/B headers, quoted participants, quoted-printable/base64 MIME, BoundedSocketReader errors, and EmailStore edge cases", async () => {
+    // mime-parser.ts: RFC 2047 Q-encoding & B-encoding, quoted comma/escape participants, quoted-printable + base64 bodies, attachments
+    const qpAndB64Raw = [
+      'From: "Smith, \\"Bob\\"" <bob@example.test>',
+      'To: =?UTF-8?Q?Alice_Caf=C3=A9?= <alice@example.test>, "Team, Ops" <ops@example.test>',
+      "Subject: =?UTF-8?Q?Q2_Caf=C3=A9?= =?UTF-8?B?UmVwb3J0?=",
+      "Date: Tue, 22 Dec 2026 08:00:00 GMT",
+      "Message-ID: <mime-edge@example.test>",
+      'Content-Type: multipart/mixed; boundary="M1"',
+      "",
+      "--M1",
+      'Content-Type: text/plain; charset="utf-8"',
+      "Content-Transfer-Encoding: quoted-printable",
+      "",
+      "Soft-wrapped=\r\n line with Caf=C3=A9 and =3D sign.",
+      "--M1",
+      'Content-Type: text/html; charset="utf-8"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from("<p>HTML fallback body</p>", "utf8").toString("base64"),
+      "--M1",
+      'Content-Type: application/pdf; name="notes.pdf"',
+      'Content-Disposition: attachment; filename="notes.pdf"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from("%PDF-1.4\n", "utf8").toString("base64"),
+      "--M1--",
+    ].join("\r\n");
+    const parsed = parseRawEmail(qpAndB64Raw);
+    expect(parsed.from).toEqual({ address: "bob@example.test", name: 'Smith, "Bob"' });
+    expect(parsed.to.map((p) => p.address)).toEqual(["alice@example.test", "ops@example.test"]);
+    expect(parsed.subject).toBe("Q2 Café Report");
+    expect(parsed.text).toContain("Soft-wrapped line with Café and = sign.");
+    expect(parsed.attachments).toEqual([
+      expect.objectContaining({ filename: "notes.pdf", contentType: "application/pdf" }),
+    ]);
+
+    // email-protocol.ts: BoundedSocketReader error/close/timeout/overflow + sanitizeEmailTransportError + mailbox edge cases
+    expect(parseMailboxHeader('"Unclosed <a@b.test>')).toBeNull();
+    expect(parseMailboxHeader('"Trailing\\" <a@b.test>')).toBeNull();
+    expect(parseMailboxHeader("a@b.test, c@d.test")).toBeNull();
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "invalid_credentials" }))).toContain("rejected");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "timeout" }))).toContain("Timed out");
+    expect(sanitizeEmailTransportError(new Error("535 AuthenticationFailed"))).toContain("rejected");
+    expect(sanitizeEmailTransportError(new Error("connect timeout"))).toContain("Timed out");
+    expect(sanitizeEmailTransportError(new Error("other"), "Fallback")).toBe("Fallback");
+
+    const s1 = new PassThrough();
+    const r1 = new BoundedSocketReader(s1, { label: "TEST", maxBufferBytes: 16, maxLineBytes: 10, maxLiteralBytes: 8 });
+    s1.write("12345678901234567890");
+    await expect(r1.readLine(50)).rejects.toThrow(/buffer size/i);
+
+    const s2 = new PassThrough();
+    const r2 = new BoundedSocketReader(s2, { label: "TEST", maxBufferBytes: 64, maxLineBytes: 8, maxLiteralBytes: 4 });
+    await expect(r2.readExact(5, 50)).rejects.toThrow(/literal/i);
+    s2.write("0123456789\r\n");
+    await expect(r2.readLine(50)).rejects.toThrow(/line exceeded/i);
+
+    const s3 = new PassThrough();
+    const r3 = new BoundedSocketReader(s3, { label: "TEST", maxBufferBytes: 64, maxLineBytes: 64 });
+    const waitTimeout = expect(r3.readLine(15)).rejects.toThrow(/timeout/i);
+    await waitTimeout;
+    s3.end();
+    await expect(r3.readLine(50)).rejects.toThrow(/closed unexpectedly/i);
+
+    const s4 = new PassThrough();
+    const r4 = new BoundedSocketReader(s4, { label: "TEST", maxBufferBytes: 64, maxLineBytes: 64 });
+    s4.on("error", () => undefined);
+    s4.emit("error", new Error("boom-net"));
+    await expect(r4.readLine(50)).rejects.toThrow(/boom-net/);
+
+    // email-store.ts: corrupted json, sentMessageId recording + cap, approval blob tampering, deleteApproval, clearAll
+    const edgeStoreDir = path.join(tmpDir, "store-edge");
+    const edgeStore = new EmailStore(edgeStoreDir, "bot_edge", "tr_edge");
+    fs.writeFileSync(path.join(edgeStoreDir, "email", "bot_edge", "tr_edge", "credentials.json"), "{bad json", { mode: 0o600 });
+    expect(edgeStore.loadCredentials()).toBeNull();
+    edgeStore.deleteApproval("nonexistent");
+    edgeStore.recordSentMessageId("<sent-1@example.test>");
+    expect(edgeStore.hasSentMessageId("<SENT-1@EXAMPLE.TEST>")).toBe(true);
+    expect(edgeStore.hasSentMessageId("")).toBe(false);
+    edgeStore.clearAll();
+    expect(edgeStore.hasSentMessageId("<sent-1@example.test>")).toBe(false);
+
+    // EmailStore approval edge cases: expired cleanup, blob tamper detection, double claim, stale 24h pruning
+    const apStore = new EmailStore(tmpDir, "bot_ap_edge", "bwh_ap_edge");
+    const attBuf = Buffer.from("hello-att", "utf8");
+    const attHash = crypto.createHash("sha256").update(attBuf).digest("hex");
+    const mkPayload = (expiresAt: string) => ({
+      accountId: "owner@example.test",
+      triggerId: "bwh_ap_edge",
+      replyRef: null,
+      to: ["alice@example.test"],
+      cc: [],
+      bcc: [],
+      subject: "Edge",
+      body: "Body",
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash }],
+      nonce: "nonce_edge_1234",
+      expiresAt,
+    });
+    const stalePayload = mkPayload(new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString());
+    const staleDigest = await computeEmailApprovalPayloadDigest(stalePayload);
+    apStore.saveApproval({
+      approvalId: "emap_stale",
+      payload: stalePayload,
+      digest: staleDigest,
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash, data: attBuf }],
+    });
+    // Flush automatically prunes >24h-expired approvals
+    expect(apStore.getApproval("emap_stale")).toBeNull();
+
+    const expPayload = mkPayload(new Date(Date.now() - 60_000).toISOString());
+    const expDigest = await computeEmailApprovalPayloadDigest(expPayload);
+    apStore.saveApproval({
+      approvalId: "emap_exp",
+      payload: expPayload,
+      digest: expDigest,
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash, data: attBuf }],
+    });
+    expect(await apStore.verifyApprovalForDecision("emap_exp", expDigest)).toEqual({ ok: false, code: "expired" });
+
+    const validPayload = mkPayload(new Date(Date.now() + 300_000).toISOString());
+    const validDigest = await computeEmailApprovalPayloadDigest(validPayload);
+    apStore.saveApproval({
+      approvalId: "emap_tamper",
+      payload: validPayload,
+      digest: validDigest,
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash, data: attBuf }],
+    });
+    expect(apStore.tryClaimApproval("emap_tamper")).toBe(true);
+    expect(apStore.tryClaimApproval("emap_tamper")).toBe(false);
+    apStore.releaseApprovalClaim("emap_tamper");
+    // Tamper blob bytes on disk -> digest_mismatch
+    const blobFile = path.join(tmpDir, "email", "bot_ap_edge", "bwh_ap_edge", "approval-blobs", "emap_tamper-0.bin");
+    fs.writeFileSync(blobFile, Buffer.from("tampered-bytes", "utf8"));
+    expect(await apStore.verifyApprovalForDecision("emap_tamper", validDigest)).toEqual({ ok: false, code: "digest_mismatch" });
+
+    // HTML sanitizer edge cases: comments, unclosed comment/tag, nested hidden tags, hex/out-of-range/unknown entities
+    expect(
+      sanitizeHtmlToPlainText(
+        "<!-- secret comment --><p>Hello &#x41;&#99999999;&unknown;</p><div hidden><div>nested</div>still hidden</div><p>Tail</p><!-- unclosed",
+      ),
+    ).toBe("Hello A&unknown;\n\nTail");
+    expect(sanitizeHtmlToPlainText("<p>Visible</p><div unclosed")).toBe("Visible");
+
+    // gmail-connector.ts: start/stop timer, invalid connect email, oversized message skip, malformed header skip, query search & UIDVALIDITY mismatch
+    const gState: MockImapState = {
+      uidValidity: 3003,
+      uidNext: 4,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Alpha Report\r\nMessage-ID: <g1@example.test>\r\n\r\nAlpha\r\n") }],
+        [2, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 10, raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Oversized\r\nMessage-ID: <g2@example.test>\r\n\r\nBig\r\n") }],
+        [3, { flags: [], raw: Buffer.from("From: not-a-valid-address\r\nSubject: Malformed\r\n\r\nBad\r\n") }],
+      ]),
+      appendedDrafts: [],
+    };
+    const gImaps = await startMockImapsServer(certPair, gState);
+    const gSmtps = await startMockSmtpsServer(certPair, { rawWireData: [] });
+    try {
+      const conn = new GmailConnector(
+        path.join(tmpDir, "state-edge"),
+        {
+          triggerId: "bwh_edge",
+          botId: "bot_edge",
+          provider: "gmail",
+          name: "Edge Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async () => undefined,
+          onBlockedEmail: async () => undefined,
+          imapTestTransport: { connect: createMockTlsConnect(certPair, gImaps.port) },
+          smtpTestTransport: { connect: createMockTlsConnect(certPair, gSmtps.port) },
+          pollIntervalMs: 60_000,
+        },
+      );
+      expect(await conn.connectWithAppPassword("not-an-email", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_request" });
+      expect(await conn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: true });
+      conn.start();
+      conn.stop(false);
+      // Anchor at UID 1 so UID 2 (oversized) and UID 3 (malformed From) are both skipped cleanly
+      conn.store.saveCursor({ uidValidity: 3003, lastUid: 1, updatedAt: new Date().toISOString() });
+      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      // No new UIDs fast path
+      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      // listMessages with query filter matches Alpha and excludes non-matching
+      const qHit = await conn.listMessages({ query: "alpha", limit: 5 });
+      expect(qHit.messages).toHaveLength(1);
+      const qMiss = await conn.listMessages({ query: "zzz-nope", limit: 5 });
+      expect(qMiss.messages).toHaveLength(0);
+      // getMessageDetail returns null when UIDVALIDITY changed or message deleted
+      const hitRef = qHit.messages[0]!.mailRef;
+      gState.messages.delete(1);
+      expect(await conn.getMessageDetail(hitRef)).toBeNull();
+      gState.uidValidity = 9999;
+      expect(await conn.getMessageDetail(hitRef)).toBeNull();
+      // resolveOutboundTarget returns 404 on unknown replyRef
+      expect(conn.resolveOutboundTarget({ replyRef: "ext_gm_missing" })).toMatchObject({ ok: false, status: 404 });
+
+      // Empty UID window scan (uidNext > lastUid but no messages exist in range -> advances cursor cleanly)
+      gState.uidValidity = 3003;
+      gState.uidNext = 10;
+      conn.start();
+      conn.store.saveCursor({ uidValidity: 3003, lastUid: 5, updatedAt: new Date().toISOString() });
+      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      expect(conn.store.loadCursor()?.lastUid).toBe(9);
+      conn.stop(false);
+
+      // connectHardcodedTls success against local TLS server & error against closed port
+      const tlsSock = await connectHardcodedTls({ host: "localhost", port: gImaps.port, rejectUnauthorized: false }, 2_000);
+      tlsSock.destroy();
+      await expect(connectHardcodedTls({ host: "localhost", port: 1, rejectUnauthorized: false }, 500)).rejects.toThrow();
+
+      // Connect failure on IMAP/SMTP auth & pollOnce transport error
+      const failConn = new GmailConnector(
+        path.join(tmpDir, "state-fail"),
+        {
+          triggerId: "bwh_fail",
+          botId: "bot_fail",
+          provider: "gmail",
+          name: "Fail Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: [],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async () => undefined,
+          onBlockedEmail: async () => undefined,
+          imapTestTransport: { connect: async () => { throw Object.assign(new Error("auth fail"), { code: "invalid_credentials" }); } },
+          smtpTestTransport: { connect: async () => { throw new Error("smtp fail"); } },
+          disableBackgroundLoop: true,
+        },
+      );
+      expect(await failConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_credentials" });
+      failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      await expect(failConn.pollOnce()).rejects.toThrow();
+      expect(failConn.getAccountSummary().status).toBe("error");
+
+      conn.stop(true);
+    } finally {
+      await gImaps.close();
+      await gSmtps.close();
+    }
+
+    // IMAP & SMTP protocol error paths (bad greeting, continuation reject, malformed response, 535 invalid credentials)
+    const badGreetStream = new PassThrough();
+    badGreetStream.end("* BYE maintenance\r\n");
+    const badImap = new GmailImapClient({ testTransport: { connect: async () => badGreetStream }, timeoutMs: 200 });
+    await expect(badImap.connect()).rejects.toThrow(/Unexpected IMAP server greeting/);
+
+    const contRejectStream = new PassThrough();
+    contRejectStream.write("* OK ready\r\n");
+    const origWrite = contRejectStream.write.bind(contRejectStream);
+    contRejectStream.write = ((chunk: unknown, ...rest: unknown[]) => {
+      const s = String(chunk);
+      if (s.includes("LOGIN")) origWrite("A0001 NO [AUTHENTICATIONFAILED] bad\r\n");
+      return true;
+    }) as typeof contRejectStream.write;
+    const rejImap = new GmailImapClient({ testTransport: { connect: async () => contRejectStream }, timeoutMs: 200 });
+    await rejImap.connect();
+    await expect(rejImap.login("owner@example.test", "wrongpassword123")).rejects.toThrow(/rejected|Authentication/);
+    rejImap.close();
+
+    const badStatusStream = new PassThrough();
+    badStatusStream.write("* OK ready\r\n");
+    const origWrite2 = badStatusStream.write.bind(badStatusStream);
+    badStatusStream.write = ((chunk: unknown) => {
+      if (String(chunk).includes("SELECT")) origWrite2("A0001 WEIRD status\r\n");
+      return true;
+    }) as typeof badStatusStream.write;
+    const malImap = new GmailImapClient({ testTransport: { connect: async () => badStatusStream }, timeoutMs: 200 });
+    await malImap.connect();
+    await expect(malImap.selectMailbox("INBOX")).rejects.toThrow(/Malformed IMAP tagged status/);
+    malImap.close();
+
+    const badSmtpStream = new PassThrough();
+    badSmtpStream.end("GARBAGE\r\n");
+    const malSmtp = new GmailSmtpClient({ testTransport: { connect: async () => badSmtpStream }, timeoutMs: 200 });
+    await expect(malSmtp.verifyCredentials("owner@example.test", "abcdefghijklmnop")).rejects.toThrow(/Malformed SMTP response/);
+
+    const rejSmtpStream = new PassThrough();
+    rejSmtpStream.end("554 service unavailable\r\n");
+    const rejSmtp = new GmailSmtpClient({ testTransport: { connect: async () => rejSmtpStream }, timeoutMs: 200 });
+    await expect(rejSmtp.verifyCredentials("owner@example.test", "abcdefghijklmnop")).rejects.toThrow(/Unexpected SMTP greeting/);
+
+    const authFailStream = new PassThrough();
+    authFailStream.write("220 smtp.gmail.com ready\r\n");
+    const origSmtpWrite = authFailStream.write.bind(authFailStream);
+    authFailStream.write = ((chunk: unknown) => {
+      const s = String(chunk);
+      if (s.startsWith("EHLO")) origSmtpWrite("250-smtp.gmail.com\r\n250 AUTH PLAIN\r\n");
+      else if (s.startsWith("AUTH PLAIN")) origSmtpWrite("535 5.7.8 Username and Password not accepted\r\n");
+      else if (s.startsWith("QUIT")) origSmtpWrite("221 bye\r\n");
+      return true;
+    }) as typeof authFailStream.write;
+    const authFailSmtp = new GmailSmtpClient({ testTransport: { connect: async () => authFailStream }, timeoutMs: 200 });
+    await expect(authFailSmtp.verifyCredentials("owner@example.test", "abcdefghijklmnop")).rejects.toMatchObject({ code: "invalid_credentials" });
   });
 });

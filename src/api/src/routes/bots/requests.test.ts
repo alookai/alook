@@ -467,5 +467,73 @@ describe("community bots creation-requests and trigger-requests routes", () => {
       dmRef: "/.dm/gus#1813",
       approvalRef: "/.dm/gus#1813#92",
     })
+
+    // Missing trigger on updateCredentials-only approval -> 404
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-gm-miss",
+      row: {
+        id: "tr-gm-miss",
+        requesterId: "bot-1",
+        channelId: "dm-1",
+        messageId: "msg-tr-gm-miss",
+        spec: { action: "update", provider: "gmail", category: "email", targetTriggerId: "wh-missing", targetName: "Work Gmail", update: { updateCredentials: true } },
+      },
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(null)
+    const missUpd = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-gm-miss", { body: { decision: "approve" } })
+    expect(missUpd.status).toBe(404)
+
+    // Decline email trigger request (hits decline + v26 broadcast guard)
+    q.communityBotTriggerRequest.declineBotTriggerRequest.mockResolvedValueOnce({
+      changed: true,
+      row: { id: "tr-gm-dec", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-gm-dec", spec: { action: "create", provider: "gmail", category: "email", targetName: "Work Gmail" } },
+    })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({ id: "tr-gm-dec", status: "declined" })
+    const declinedRes = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-gm-dec", { body: { decision: "decline" } })
+    expect(declinedRes.status).toBe(200)
+
+    // POST /email-approvals edge cases: human caller rejected (403), missing/non-email trigger (404), and owner lookup null fallback
+    const humanCardRes = await req.human("POST", "/api/community/bots/email-approvals", {
+      body: {
+        approvalId: "emap_h",
+        triggerId: "wh-gm-1",
+        accountEmail: "owner@gmail.com",
+        digest: "a".repeat(64),
+        expiresAt: "2026-12-22T12:00:00.000Z",
+        summary: { to: ["bob@example.com"], cc: [], bcc: [], subject: "Hi", attachmentCount: 0, attachments: [], snippet: "Hi", bodyTruncated: false, bodyCharLength: 2 },
+      },
+    })
+    expect(humanCardRes.status).toBe(403)
+
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(null)
+    const notFoundCardRes = await req.bot("POST", "/api/community/bots/email-approvals", {
+      body: {
+        approvalId: "emap_nf",
+        triggerId: "wh-missing",
+        accountEmail: "owner@gmail.com",
+        digest: "a".repeat(64),
+        expiresAt: "2026-12-22T12:00:00.000Z",
+        summary: { to: ["bob@example.com"], cc: [], bcc: [], subject: "Hi", attachmentCount: 0, attachments: [], snippet: "Hi", bodyTruncated: false, bodyCharLength: 2 },
+      },
+    })
+    expect(notFoundCardRes.status).toBe(404)
+
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(gmailWebhook)
+    q.communityBotWebhook.createEmailSendApprovalDmCard.mockResolvedValueOnce({ messageId: "msg_card_fb", channelId: "dm-1", seq: 93 })
+    q.user.getUserPublic.mockResolvedValueOnce(null)
+    const fallbackCardRes = await req.bot("POST", "/api/community/bots/email-approvals", {
+      body: {
+        approvalId: "emap_fb",
+        triggerId: "wh-gm-1",
+        accountEmail: "owner@gmail.com",
+        digest: "a".repeat(64),
+        expiresAt: "2026-12-22T12:00:00.000Z",
+        summary: { to: ["bob@example.com"], cc: [], bcc: [], subject: "Hi", attachmentCount: 0, attachments: [], snippet: "Hi", bodyTruncated: false, bodyCharLength: 2 },
+      },
+    })
+    expect(fallbackCardRes.status).toBe(201)
+    await expect(fallbackCardRes.json()).resolves.toMatchObject({ cardMessageId: "msg_card_fb", approvalRef: null })
   })
 })

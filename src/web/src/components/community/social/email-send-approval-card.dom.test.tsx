@@ -128,6 +128,27 @@ describe("EmailSendApprovalCard", () => {
       mocks.request.mockRejectedValueOnce(new ApiError("Already decided.", 409))
       fireEvent.click(view.getByTestId(tid.emailSendDecline))
       await waitFor(() => expect(invalidateSpy).toHaveBeenCalled())
+
+      // Happy path: 200 approved publishes approved status + sentMessageId locally
+      mocks.publishFields.mockReset()
+      mocks.request.mockResolvedValueOnce({ ok: true, status: "approved", messageId: "<sent@example.com>" })
+      fireEvent.click(view.getByTestId(tid.emailSendApprove))
+      await waitFor(() =>
+        expect(mocks.publishFields).toHaveBeenCalledWith(
+          expect.anything(),
+          "msg-exp-1",
+          {
+            embeds: [
+              expect.objectContaining({
+                approvalId: embed.approvalId,
+                status: "approved",
+                sentMessageId: "<sent@example.com>",
+              }),
+            ],
+          },
+          expect.anything(),
+        ),
+      )
     } finally {
       invalidateSpy.mockRestore()
     }
