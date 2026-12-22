@@ -56,8 +56,23 @@ const adminChannel = z.object({
   creator: z.object({ name: z.string(), handle: id }).nullable(),
 })
 const admin = z.object({ channels: z.array(adminChannel), ...proof })
-  .refine(value => unique(value.channels.map(channel => channel.id)) && value.channels.every(channel => !channel.category
-    || value.channels.every(other => other.category?.id !== channel.category!.id || JSON.stringify(other.category) === JSON.stringify(channel.category))))
+  .refine(value => {
+    const channelIds = new Set<string>()
+    const categoriesById = new Map<string, NonNullable<z.infer<typeof adminChannel>["category"]>>()
+    for (const channel of value.channels) {
+      if (channelIds.has(channel.id)) return false
+      channelIds.add(channel.id)
+      const { category } = channel
+      if (!category) continue
+      const existing = categoriesById.get(category.id)
+      if (!existing) {
+        categoriesById.set(category.id, category)
+      } else if (existing.name !== category.name || existing.private !== category.private) {
+        return false
+      }
+    }
+    return true
+  })
 
 export type BotReadProof = z.infer<z.ZodObject<typeof proof>>
 type BotMembershipWindow = z.infer<typeof memberships>

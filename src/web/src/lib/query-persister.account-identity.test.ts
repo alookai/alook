@@ -2,8 +2,10 @@ import "fake-indexeddb/auto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { dehydrate, QueryClient } from "@tanstack/react-query"
 import { del, get, set } from "idb-keyval"
+import { notifyAccountStorageReset } from "./account-storage-reset"
 import { capturePersistedAccountIdentity } from "./persisted-account-identity"
-import { profileSchema } from "./community-db/schema"
+import { canonicalChannelRow, profileSchema } from "./community-db/schema"
+import { channelResourceFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { communityKeys } from "./query-keys"
 import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, readPersistedAccountIdentity, retirePersistedAccountIdentity } from "./query-persister"
 
@@ -67,6 +69,119 @@ describe("established account recovery", () => {
     expect(await readPersistedAccountIdentity()).toEqual(user)
     await retirePersistedAccountIdentity(origin, () => undefined)
     expect(await owner.isCurrent()).toBe(false)
+    expect(await readPersistedAccountIdentity()).toBeUndefined()
+  })
+
+  it("reads and parses the persisted blob once across cold identity check and initial restore", async () => {
+    const client = new QueryClient()
+    client.setQueryData(communityKeys.communityDbCollection(user.id, "profiles"), [
+      profileSchema.parse({ id: user.id, name: "Cached A", discriminator: "0042", avatar: "A", avatarVersion: 1, aboutMe: "Cached self", bannerColor: null, statusEmoji: null, statusText: "" }),
+    ])
+    client.setQueryData(communityKeys.communityDbCollection(user.id, "channels"), [
+      canonicalChannelRow(channelResourceFixture({ id: "dm-1", type: "dm", serverId: null, name: "dm-1" })),
+    ])
+    client.setQueryData(communityKeys.communityDbCollection(user.id, "messages"), [
+      messageResourceFixture({ id: "m-1", channelId: "dm-1", authorId: user.id, seq: 1, content: "cold boot body" }),
+    ])
+    const writer = createIdbPersister(user.id)
+    await writer.rememberAccountIdentity(user, () => undefined)
+    await writer.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(client) })
+    writer.stopPersisting()
+    client.clear()
+
+    const raw = await get<string>(blob)
+    expect(raw).toEqual(expect.any(String))
+
+    const getSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    const parseSpy = vi.spyOn(JSON, "parse")
+
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    const reader = createIdbPersister(user.id)
+    const restored = await reader.restoreClient()
+    expect(restored?.clientState.queries.find(q => q.queryKey[3] === "profiles")?.state.data).toEqual([
+      expect.objectContaining({ id: user.id, name: "Cached A" }),
+    ])
+    expect(restored?.clientState.queries.find(q => q.queryKey[3] === "messages")?.state.data).toEqual([
+      expect.objectContaining({ id: "m-1", content: "cold boot body" }),
+    ])
+    expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+    expect(parseSpy.mock.calls.filter(([input]) => input === raw)).toHaveLength(1)
+
+    // Handoff is one-shot: a subsequent fresh persister reads from IDB normally.
+    const secondReader = createIdbPersister(user.id)
+    expect(await secondReader.restoreClient()).toBeDefined()
+    expect(getSpy.mock.calls.filter(([query]) => query === blob).length).toBeGreaterThan(1)
+  })
+
+  it("invalidates cold handoff on persist, clear, account switch, storage reset, and epoch drift while isolating domains", async () => {
+    await populate()
+
+    // Application-domain persister for same user does not consume community handoff.
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    const appPersister = createIdbPersister(user.id, "application")
+    expect(await appPersister.isCurrent()).toBe(true)
+    const getSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    const communityReader = createIdbPersister(user.id, "community")
+    expect(await communityReader.restoreClient()).toBeDefined()
+    expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(0)
+    getSpy.mockRestore()
+
+    // Account switch discards handoff and never leaks identity-a into identity-b.
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    const otherAccount = createIdbPersister("identity-b")
+    expect(await otherAccount.restoreClient()).toBeUndefined()
+    const afterSwitchSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    expect(await createIdbPersister(user.id).restoreClient()).toBeDefined()
+    expect(afterSwitchSpy.mock.calls.filter(([query]) => query === blob).length).toBeGreaterThan(0)
+    afterSwitchSpy.mockRestore()
+
+    // persistClient invalidates handoff so fresh writes win.
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    const updatedClient = new QueryClient()
+    updatedClient.setQueryData(communityKeys.communityDbCollection(user.id, "profiles"), [
+      profileSchema.parse({ id: user.id, name: "Updated A", discriminator: "0042", avatar: "A", avatarVersion: 2, aboutMe: "Updated self", bannerColor: null, statusEmoji: null, statusText: "" }),
+    ])
+    const updater = createIdbPersister(user.id)
+    await updater.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(updatedClient) })
+    updatedClient.clear()
+    const afterWrite = await createIdbPersister(user.id).restoreClient()
+    expect(afterWrite?.clientState.queries[0]?.state.data).toEqual([expect.objectContaining({ name: "Updated A" })])
+
+    // notifyAccountStorageReset invalidates even an already-qualified handoff before restoreClient.
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    const pendingReader = createIdbPersister(user.id)
+    expect(await pendingReader.isCurrent()).toBe(true)
+    notifyAccountStorageReset()
+    const afterResetSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    expect(await pendingReader.restoreClient()).toBeDefined()
+    expect(afterResetSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+    afterResetSpy.mockRestore()
+
+    // clearPersistedCache invalidates handoff and removes account data.
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    await clearPersistedCache(user.id)
+    expect(await createIdbPersister(user.id).restoreClient()).toBeUndefined()
+
+    // Epoch drift after identity read rejects stale handoff cleanly.
+    await populate()
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    await set(`${blob}:epoch`, { version: Number(PERSIST_BUSTER), epoch: crypto.randomUUID() })
+    expect(await createIdbPersister(user.id).restoreClient()).toBeDefined()
+  })
+
+  it("ignores malformed non-profile collections during identity check while rejecting invalid profile rows", async () => {
+    await populate()
+    const disk = JSON.parse((await get<string>(blob))!)
+    disk.clientState.queries.push({
+      queryKey: communityKeys.communityDbCollection(user.id, "messages"),
+      queryHash: JSON.stringify(communityKeys.communityDbCollection(user.id, "messages")),
+      state: { status: "success", data: [{ bad: true }], dataUpdatedAt: Date.now() },
+    })
+    await set(blob, JSON.stringify(disk))
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+
+    disk.clientState.queries[0].state.data.push({ id: "corrupt-profile" })
+    await set(blob, JSON.stringify(disk))
     expect(await readPersistedAccountIdentity()).toBeUndefined()
   })
 })

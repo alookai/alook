@@ -219,4 +219,45 @@ describe("pure-ID channel ref pointers persistence, merge, and retirement", () =
     await registry.cleanup()
     client.clear()
   })
+
+  it("resolves top-level refs via indexed lookup with ASCII case folding, filtering, revocation, and cache updates", async () => {
+    const user = "ref-index-parity"
+    const client = new QueryClient()
+    const registry = createCommunityDbRegistry(client, user)
+
+    const s1 = serverResourceFixture({ id: "s1", name: "Alook", discriminator: "5620" })
+    const s2 = serverResourceFixture({ id: "s2", name: "Studio", discriminator: "5620" })
+    const forum = channelResourceFixture({ id: "c-forum", serverId: "s1", type: "forum", name: "fix", parentChannelId: null })
+    const pendingCh = canonicalChannelRow({ ...channelResourceFixture({ id: "c-pending", serverId: "s1", type: "text", name: "pending-ch", parentChannelId: null }), pending: true })
+    const threadCh = channelResourceFixture({ id: "c-thread", serverId: "s1", type: "thread", name: "fix", parentChannelId: "c-forum", parentMessageId: "m1" })
+    const dmCh = channelResourceFixture({ id: "c-dm", serverId: null, type: "dm", name: null, parentChannelId: null })
+
+    client.setQueryData(communityKeys.communityDbCollection(user, "servers"), [s1, s2])
+    client.setQueryData(communityKeys.communityDbCollection(user, "channels"), [dmCh, threadCh, pendingCh, forum])
+    await registry.preload()
+
+    // Case-insensitive server match + ignores non-top-level/pending/DM channels.
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/aLoOk#5620/fix")!)).toEqual({
+      status: "ready",
+      target: { server: { id: "s1", name: "Alook" }, channel: { id: "c-forum", name: "fix", parentChannelId: null } },
+    })
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/Alook#5620/pending-ch")!)).toEqual({ status: "miss" })
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/Alook#9999/fix")!)).toEqual({ status: "miss" })
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/Studio#5620/fix")!)).toEqual({ status: "miss" })
+
+    // Replacing query data array immediately updates the WeakMap index.
+    const studioText = channelResourceFixture({ id: "c-studio", serverId: "s2", type: "text", name: "general", parentChannelId: null })
+    client.setQueryData(communityKeys.communityDbCollection(user, "channels"), [dmCh, threadCh, pendingCh, forum, studioText])
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/studio#5620/general")!)).toEqual({
+      status: "ready",
+      target: { server: { id: "s2", name: "Studio" }, channel: { id: "c-studio", name: "general", parentChannelId: null } },
+    })
+
+    // Revoked server returns revoked status.
+    registry.runtime.ws.actions.revokeServerAccess("s2")
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/studio#5620/general")!)).toEqual({ status: "revoked" })
+
+    await registry.cleanup()
+    client.clear()
+  })
 })

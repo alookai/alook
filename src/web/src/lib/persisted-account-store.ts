@@ -2,6 +2,7 @@ import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persi
 import { createStore as createNativeStore } from "@tanstack/store"
 import type { PersistedClient, Persister } from "@tanstack/react-query-persist-client"
 import { get, promisifyRequest } from "idb-keyval"
+import { registerAccountStorageResetListener } from "./account-storage-reset"
 import {
   PERSIST_VERSION,
   PERSIST_BUSTER,
@@ -32,6 +33,7 @@ export const CACHE_INVALIDATION_STORAGE_KEY = "alook:qc:invalidation"
 export const cacheInvalidation = createNativeStore(0)
 
 export function publishCacheInvalidation() {
+  invalidateColdIdentityHandoff()
   cacheInvalidation.setState((version) => version + 1)
   try {
     if (typeof localStorage !== "undefined") {
@@ -39,6 +41,46 @@ export function publishCacheInvalidation() {
     }
   } catch {}
 }
+
+type ColdIdentityHandoff = {
+  key: string
+  userId: string
+  device: string
+  account: string
+  scope: string
+  raw: string
+  decoded: DecodedDiskSnapshot
+  generation: number
+}
+
+let coldIdentityHandoff: ColdIdentityHandoff | undefined
+let coldHandoffGeneration = 0
+
+export function invalidateColdIdentityHandoff(): void {
+  coldIdentityHandoff = undefined
+  coldHandoffGeneration += 1
+}
+
+export function rememberColdIdentityHandoff(
+  key: string,
+  userId: string,
+  epochs: { device: string; account: string; scope: string },
+  raw: string,
+  decoded: DecodedDiskSnapshot,
+): void {
+  coldIdentityHandoff = {
+    key,
+    userId,
+    device: epochs.device,
+    account: epochs.account,
+    scope: epochs.scope,
+    raw,
+    decoded,
+    generation: coldHandoffGeneration,
+  }
+}
+
+registerAccountStorageResetListener(invalidateColdIdentityHandoff)
 
 export function isVideoPreviewCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
   if (typeof key !== "string") return false
@@ -106,6 +148,7 @@ export async function readEligibility(store: IDBObjectStore, key: string, userId
 
 export async function clearAccountRows(store: IDBObjectStore, userId: string | null, legacyOnly = false): Promise<void> {
   if (!legacyOnly) {
+    invalidateColdIdentityHandoff()
     const identity = accountIdentityRecord(await promisifyRequest<unknown>(store.get(LAST_ACCOUNT_KEY)))
     if (identity?.id === userId) store.delete(LAST_ACCOUNT_KEY)
     store.put(crypto.randomUUID(), accountEpochKey(userId))
@@ -143,18 +186,52 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
   })
 }
 
+function consumeColdIdentityHandoff(
+  key: string,
+  userId: string | null,
+  current: Awaited<ReturnType<typeof readEligibility>>,
+): ColdIdentityHandoff | undefined {
+  const handoff = coldIdentityHandoff
+  if (!handoff) return undefined
+  if (handoff.userId !== userId) {
+    coldIdentityHandoff = undefined
+    return undefined
+  }
+  if (handoff.key !== key) return undefined
+  coldIdentityHandoff = undefined
+  if (
+    current.device !== handoff.device
+    || current.account !== handoff.account
+    || communityScopeEpoch(current.scope) !== handoff.scope
+    || !isPersistedChannelFences(current.channels)
+  ) {
+    return undefined
+  }
+  return handoff
+}
+
 // Qualification starts when the account owner is created, before restore or
 // any throttled persistence. Missing/corrupt eligibility never revives an old
 // writer or trusts its payload; generation tombstones survive payload removal.
 function qualifyPersister(
   key: string,
   userId: string | null,
-  captureSnapshot: (raw: string, decoded: NonNullable<ReturnType<typeof decodeDiskSnapshot>>) => void,
+  captureSnapshot: (raw: string, decoded: DecodedDiskSnapshot, handoffGeneration?: number) => void,
 ): Promise<PersistedAccountEligibility> {
   return cacheTransaction("readwrite", async (store) => {
     await clearAccountRows(store, userId, true)
-    const raw = await promisifyRequest<unknown>(store.get(key))
     const current = await readEligibility(store, key, userId)
+    const handoff = consumeColdIdentityHandoff(key, userId, current)
+    if (handoff) {
+      captureSnapshot(handoff.raw, handoff.decoded, handoff.generation)
+      return {
+        device: handoff.device,
+        scope: handoff.scope,
+        account: handoff.account,
+        channels: current.channels as Map<string, PersistedChannelFence>,
+      }
+    }
+    const raw = await promisifyRequest<unknown>(store.get(key))
     const device = isEpoch(current.device) ? current.device : crypto.randomUUID()
     const intact = isEpoch(current.account) && isPersistedChannelFences(current.channels)
     const account = intact ? current.account as string : crypto.randomUUID()
@@ -239,11 +316,11 @@ export function createAccountIdbPersisterCore(options: {
 }) {
   const { key, userId } = options
   let persisting = true
-  let initialSnapshot: { raw: string; decoded: DecodedDiskSnapshot } | undefined
+  let initialSnapshot: { raw: string; decoded: DecodedDiskSnapshot; handoffGeneration?: number } | undefined
   let captureInitialSnapshot = true
   const discardInitialSnapshot = () => { captureInitialSnapshot = false; initialSnapshot = undefined }
-  const eligibility = qualifyPersister(key, userId, (raw, decoded) => {
-    if (captureInitialSnapshot) initialSnapshot = { raw, decoded }
+  const eligibility = qualifyPersister(key, userId, (raw, decoded, handoffGeneration) => {
+    if (captureInitialSnapshot) initialSnapshot = { raw, decoded, handoffGeneration }
   })
   void eligibility.catch(() => undefined)
   const pendingClients = new Map<string, { client: PersistedClient; version: number }>()
@@ -266,6 +343,7 @@ export function createAccountIdbPersisterCore(options: {
     undefined,
     async (store, current, expected) => {
       if (!persisting || version <= completedVersion) return
+      invalidateColdIdentityHandoff()
       const { device, account } = await eligibility
       await options.writeClient({
         store,
@@ -315,6 +393,7 @@ export function createAccountIdbPersisterCore(options: {
   const persister: Persister = {
     persistClient: (client) => {
       if (!persisting) return
+      invalidateColdIdentityHandoff()
       discardInitialSnapshot()
       const version = ++queuedVersion
       clientVersions.set(client, version)
@@ -324,10 +403,17 @@ export function createAccountIdbPersisterCore(options: {
     restoreClient: async () => {
       try {
         const read = withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store, current) => {
-          const raw = await promisifyRequest<unknown>(store.get(key))
-          const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
-          discardInitialSnapshot()
           const expected = await eligibility
+          const trustedHandoff = initialSnapshot?.handoffGeneration !== undefined
+            && initialSnapshot.handoffGeneration === coldHandoffGeneration
+          let decoded: DecodedDiskSnapshot | undefined
+          if (trustedHandoff) {
+            decoded = initialSnapshot!.decoded
+          } else {
+            const raw = await promisifyRequest<unknown>(store.get(key))
+            decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
+          }
+          discardInitialSnapshot()
           if (!decoded || decoded.ownerEpochs.device !== expected.device || decoded.ownerEpochs.account !== expected.account) {
             store.delete(key)
             return undefined
@@ -347,6 +433,7 @@ export function createAccountIdbPersisterCore(options: {
     },
     removeClient: () => {
       if (!persisting) return
+      invalidateColdIdentityHandoff()
       discardInitialSnapshot()
       invalidateQueuedPersist()
       return writer.removeClient()

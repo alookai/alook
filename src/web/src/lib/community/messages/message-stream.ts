@@ -104,9 +104,26 @@ function updateIntent(
   return { state: { ...state, outboxByNonce }, effects: [] }
 }
 
-function compoundIdentity(message: Partial<Pick<CanonicalMessage, "authorId" | "clientNonce">>): string | undefined {
-  return message.authorId && message.clientNonce && !message.clientNonce.startsWith("srv:")
-    ? JSON.stringify([message.authorId, message.clientNonce]) : undefined
+type CompoundIdentity = { authorId: string; clientNonce: string }
+type IdentityIndex<V> = Map<string, Map<string, V>>
+
+function hasCompoundIdentity(
+  message: Partial<Pick<CanonicalMessage, "authorId" | "clientNonce">>,
+): message is CompoundIdentity {
+  return Boolean(message.authorId && message.clientNonce && !message.clientNonce.startsWith("srv:"))
+}
+
+function getByIdentity<V>(index: IdentityIndex<V>, authorId: string, clientNonce: string): V | undefined {
+  return index.get(authorId)?.get(clientNonce)
+}
+
+function setByIdentity<V>(index: IdentityIndex<V>, authorId: string, clientNonce: string, value: V): void {
+  let byNonce = index.get(authorId)
+  if (!byNonce) {
+    byNonce = new Map()
+    index.set(authorId, byNonce)
+  }
+  byNonce.set(clientNonce, value)
 }
 
 function trimLiveDeltas(liveIds: Set<string>, read: (id: string) => CanonicalMessage | undefined): void {
@@ -116,13 +133,42 @@ function trimLiveDeltas(liveIds: Set<string>, read: (id: string) => CanonicalMes
   for (const id of oldest) liveIds.delete(id)
 }
 
-function upsertLiveCanonical(liveIds: Set<string>, message: CanonicalMessage, read: (id: string) => CanonicalMessage | undefined): void {
-  const identity = compoundIdentity(message)
-  if (identity) for (const id of liveIds) {
-    const current = read(id)
-    if (id !== message.id && current && compoundIdentity(current) === identity) liveIds.delete(id)
+function upsertLiveCanonical(
+  liveIds: Set<string>,
+  message: CanonicalMessage,
+  read: (id: string) => CanonicalMessage | undefined,
+  liveIdsByIdentity?: IdentityIndex<Set<string>>,
+): void {
+  if (hasCompoundIdentity(message)) {
+    if (liveIdsByIdentity) {
+      const existingIds = getByIdentity(liveIdsByIdentity, message.authorId, message.clientNonce)
+      if (existingIds) {
+        for (const id of existingIds) {
+          if (id !== message.id) liveIds.delete(id)
+        }
+        existingIds.clear()
+      }
+    } else {
+      for (const id of liveIds) {
+        const current = read(id)
+        if (id !== message.id && current && current.authorId === message.authorId && current.clientNonce === message.clientNonce) {
+          liveIds.delete(id)
+        }
+      }
+    }
   }
   liveIds.add(message.id)
+  if (liveIdsByIdentity) {
+    const indexed = read(message.id)
+    if (indexed && hasCompoundIdentity(indexed)) {
+      let ids = getByIdentity(liveIdsByIdentity, indexed.authorId, indexed.clientNonce)
+      if (!ids) {
+        ids = new Set()
+        setByIdentity(liveIdsByIdentity, indexed.authorId, indexed.clientNonce, ids)
+      }
+      ids.add(message.id)
+    }
+  }
 }
 
 export function materializeIntent(intent: OutboxIntent): Msg {
@@ -148,15 +194,14 @@ function localUploadAttachments(
 
 function upsertMaterialized(
   byId: Map<string, MaterializedEntry>,
-  idByIdentity: Map<string, string>,
+  idByIdentity: IdentityIndex<string>,
   entry: MaterializedEntry,
 ): void {
   const { message } = entry
-  const identity = compoundIdentity(message)
-  if (identity) {
-    const priorId = idByIdentity.get(identity)
+  if (hasCompoundIdentity(message)) {
+    const priorId = getByIdentity(idByIdentity, message.authorId, message.clientNonce)
     if (priorId && priorId !== message.id) byId.delete(priorId)
-    idByIdentity.set(identity, message.id)
+    setByIdentity(idByIdentity, message.authorId, message.clientNonce, message.id)
   }
   byId.set(message.id, entry)
 }
@@ -196,7 +241,7 @@ export function materializeMessageStream(
   canonical: Pick<ReadonlyMap<string, CanonicalMessage>, "get">,
 ): Msg[] {
   const byId = new Map<string, MaterializedEntry>()
-  const idByIdentity = new Map<string, string>()
+  const idByIdentity: IdentityIndex<string> = new Map()
 
   for (const intent of overlay.outboxByNonce.values()) {
     upsertMaterialized(byId, idByIdentity, {
@@ -310,17 +355,13 @@ export function reduceMessageOverlay(
       const liveIds = new Set(state.liveIds.filter((id) => canonical.get(id) !== undefined))
       const outboxByNonce = new Map(state.outboxByNonce)
       const effects: MessageOverlayEffect[] = []
-      const eventIdentity = compoundIdentity(event.message)
 
-      for (const [intentNonce, intent] of outboxByNonce) {
-        if (intent.message.authorId !== event.message.authorId) continue
-        const intentIdentity = compoundIdentity({
-          authorId: intent.message.authorId,
-          clientNonce: intentNonce,
-        })
-        if (eventIdentity === undefined || eventIdentity !== intentIdentity) continue
-        outboxByNonce.delete(intentNonce)
-        effects.push(...revokeEffects(intent))
+      if (hasCompoundIdentity(event.message)) {
+        const intent = outboxByNonce.get(event.message.clientNonce)
+        if (intent && intent.message.authorId === event.message.authorId) {
+          outboxByNonce.delete(event.message.clientNonce)
+          effects.push(...revokeEffects(intent))
+        }
       }
 
       const read = (id: string) => id === event.message.id ? event.message : canonical.get(id)
@@ -348,40 +389,54 @@ export function reduceMessageOverlay(
 
     case "baseChanged": {
       if (!state.liveIds.length && !state.outboxByNonce.size) return unchanged(state)
-      const baseById = new Map(event.messages.map((message) => [message.id, message]))
-      const baseByIdentity = new Map(
-        event.messages.flatMap((message) => {
-          const identity = compoundIdentity(message)
-          return identity ? [[identity, message] as const] : []
-        }),
-      )
+      const baseById = new Map<string, CanonicalMessage>()
+      const baseByIdentity: IdentityIndex<CanonicalMessage> = new Map()
+      for (const message of event.messages) {
+        baseById.set(message.id, message)
+        if (hasCompoundIdentity(message)) {
+          setByIdentity(baseByIdentity, message.authorId, message.clientNonce, message)
+        }
+      }
       const pruneContained = event.pruneContained === true
       const liveIds = new Set(state.liveIds.filter((id) => canonical.get(id) !== undefined))
       const outboxByNonce = new Map(state.outboxByNonce)
       const effects: MessageOverlayEffect[] = []
 
       const read = (id: string) => baseById.get(id) ?? canonical.get(id)
+      const liveIdsByIdentity: IdentityIndex<Set<string>> | undefined = pruneContained ? undefined : new Map()
+      if (liveIdsByIdentity) {
+        for (const id of liveIds) {
+          const current = read(id)
+          if (current && hasCompoundIdentity(current)) {
+            let ids = getByIdentity(liveIdsByIdentity, current.authorId, current.clientNonce)
+            if (!ids) {
+              ids = new Set()
+              setByIdentity(liveIdsByIdentity, current.authorId, current.clientNonce, ids)
+            }
+            ids.add(id)
+          }
+        }
+      }
       for (const id of state.liveIds) {
         const message = canonical.get(id)
-        const identity = message && compoundIdentity(message)
-        const replacement = baseById.get(id) ?? (identity ? baseByIdentity.get(identity) : undefined)
+        const replacement = baseById.get(id)
+          ?? (message && hasCompoundIdentity(message) ? getByIdentity(baseByIdentity, message.authorId, message.clientNonce) : undefined)
         if (!replacement) continue
         if (pruneContained) {
           liveIds.delete(id)
           liveIds.delete(replacement.id)
         } else {
-          upsertLiveCanonical(liveIds, replacement, read)
+          upsertLiveCanonical(liveIds, replacement, read, liveIdsByIdentity)
         }
       }
       for (const [nonce, intent] of outboxByNonce) {
-        const identity = compoundIdentity({
-          authorId: intent.message.authorId,
-          clientNonce: nonce,
-        })
-        const canonical = identity ? baseByIdentity.get(identity) : undefined
-        if (!canonical) continue
+        const intentIdentity = { authorId: intent.message.authorId, clientNonce: nonce }
+        const matched = hasCompoundIdentity(intentIdentity)
+          ? getByIdentity(baseByIdentity, intentIdentity.authorId, intentIdentity.clientNonce)
+          : undefined
+        if (!matched) continue
         outboxByNonce.delete(nonce)
-        if (!pruneContained) upsertLiveCanonical(liveIds, canonical, read)
+        if (!pruneContained) upsertLiveCanonical(liveIds, matched, read, liveIdsByIdentity)
         effects.push(...revokeEffects(intent))
       }
       trimLiveDeltas(liveIds, read)
