@@ -36,6 +36,7 @@ import {
   collectInboxChannelIds,
   collectInboxProfileIds,
   groupInboxTodos,
+  resolveMarkableUnreadTarget,
   unreadEntryChannelId,
   type UnreadDeckEntry,
   type UnreadRowEntry,
@@ -82,6 +83,7 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
+import { useIsMobile } from "@/hooks/use-mobile"
 import styles from "./community-inbox-popover.module.css"
 import {
   memo,
@@ -645,22 +647,13 @@ function UnreadsTab({
 
   const handleMarkChannelRead = useCallback((channelId: string, throughSeq: number) => {
     latchActiveSelection()
-    return onMarkChannelRead
-      ? onMarkChannelRead(channelId, throughSeq)
-      : Promise.resolve(undefined)
+    return onMarkChannelRead ? onMarkChannelRead(channelId, throughSeq) : Promise.resolve(undefined)
   }, [latchActiveSelection, onMarkChannelRead])
 
-  const handleReplyChannel = useCallback((
-    channelId: string,
-    content: string,
-    nonce: string,
-    options?: InboxChannelReplyOptions,
-  ) => {
+  const handleReplyChannel = useCallback((channelId: string, content: string, nonce: string, options?: InboxChannelReplyOptions) => {
     latchActiveSelection()
     if (!onReplyChannel) return Promise.resolve(undefined)
-    return options
-      ? onReplyChannel(channelId, content, nonce, options)
-      : onReplyChannel(channelId, content, nonce)
+    return options ? onReplyChannel(channelId, content, nonce, options) : onReplyChannel(channelId, content, nonce)
   }, [latchActiveSelection, onReplyChannel])
 
   const handleSendWorkTurn = useCallback((channelId: string, content: string, nonce: string) => {
@@ -674,17 +667,24 @@ function UnreadsTab({
   }, [latchActiveSelection, onRespondWorkInput])
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
+  const isMobile = useIsMobile()
   const unreadsHostRef = useRef<HTMLDivElement>(null)
   const suppressExitRef = useRef(false)
+  const suppressExitKeyRef = useRef<string | null>(null)
   const registry = useOptionalCommunityDbRegistry()
   const getUnreadEntryKey = useCallback((entry: UnreadDeckEntry) => entry.key, [])
   const bindActiveUnreadSlot = useInboxCardExit({
-    hostRef: unreadsHostRef,
-    items: deckEntries,
-    getKey: getUnreadEntryKey,
-    activeKey: activeEntry?.key ?? null,
-    suppressExitRef,
+    hostRef: unreadsHostRef, items: deckEntries, getKey: getUnreadEntryKey,
+    activeKey: activeEntry?.key ?? null, suppressExitRef, suppressExitKeyRef,
   })
+
+  const activeSwipeUpAction = useMemo(() => {
+    if (!isMobile || !onMarkChannelRead) return null
+    const target = resolveMarkableUnreadTarget(activeEntry)
+    if (!target || target.throughSeq <= 0 || channelReadActions?.get(target.channelId)?.status === "pending") return null
+    const activeKey = activeEntry!.key
+    return { label: "Mark read", onTrigger: () => { suppressExitKeyRef.current = activeKey; void handleMarkChannelRead(target.channelId, target.throughSeq).catch(() => undefined) } }
+  }, [activeEntry, channelReadActions, handleMarkChannelRead, isMobile, onMarkChannelRead])
 
   const renderCardMessages = (
     input: InboxUnreadMessagesInput,
@@ -1157,17 +1157,9 @@ function UnreadsTab({
       )}
       {deckEntries.length > 0 && (
         <InboxUnreadCardDeck
-          items={deckEntries}
-          getKey={getUnreadEntryKey}
-          activeIndex={activeIndex}
-          onActiveIndexChange={handleActiveIndexChange}
-          promotedKey={promotedKey}
-          leadingCardOffset={leadingCardOffset}
-          activeSlotRef={bindActiveUnreadSlot}
-          renderCard={(entry, meta) => renderUnreadEntry(entry, {
-            isActive: meta.isActive,
-            isPreviewOnly: meta.isPreviewOnly,
-          })}
+          items={deckEntries} getKey={getUnreadEntryKey} activeIndex={activeIndex} onActiveIndexChange={handleActiveIndexChange}
+          promotedKey={promotedKey} leadingCardOffset={leadingCardOffset} activeSlotRef={bindActiveUnreadSlot} swipeUpAction={activeSwipeUpAction}
+          renderCard={(entry, meta) => renderUnreadEntry(entry, { isActive: meta.isActive, isPreviewOnly: meta.isPreviewOnly })}
         />
       )}
     </div>

@@ -32,6 +32,19 @@ export function unreadEntryChannelId(entry: UnreadDeckEntry): string | null {
   }
 }
 
+export function resolveMarkableUnreadTarget(
+  entry: UnreadDeckEntry | null | undefined,
+): { channelId: string; throughSeq: number } | null {
+  if (!entry) return null
+  if (entry.kind === "dm") return { channelId: entry.dm.channelId, throughSeq: entry.dm.lastUnreadSeq ?? 0 }
+  if (entry.kind === "channel") return { channelId: entry.channel.channelId, throughSeq: entry.channel.lastUnreadSeq ?? 0 }
+  if (entry.kind === "child") return { channelId: entry.child.channelId, throughSeq: entry.child.lastUnreadSeq ?? 0 }
+  if (entry.kind === "work_thread" && !entry.workThread.needsInput) {
+    return { channelId: entry.workThread.channelId, throughSeq: entry.workThread.lastUnreadSeq ?? 0 }
+  }
+  return null
+}
+
 export function groupInboxTodos(todos: readonly InboxTodo[]): {
   todosByMessageId: Map<string, InboxTodo>
   todosByChannel: Map<string, InboxTodo[]>

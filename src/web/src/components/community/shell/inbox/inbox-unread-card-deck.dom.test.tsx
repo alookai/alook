@@ -4,7 +4,8 @@ import React, { useState } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { TiptapEditorHTMLElement } from "@tiptap/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, mockElementGeometry, render, waitFor } from "@/test/react-dom-harness"
+import { SwipePortal, SwipePopup, SwipeRoot, SwipeViewport } from "@/components/ui/swipe-container"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { ingestAttentionSnapshot } from "@/lib/community-db/sync"
@@ -17,6 +18,7 @@ import {
 } from "@/test/community-resource-fixtures"
 import { InboxPopover, type InboxTab } from "./community-inbox-popover"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
+import { resolveMarkableUnreadTarget } from "./inbox-unread-deck-entries"
 
 function dispatchPointer(
   target: Element,
@@ -874,5 +876,529 @@ describe("Inbox Unreads live reply stability", () => {
     expect(css).toContain("calc(var(--app-native-window-height, 100lvh) * 0.75 - 6.5rem - var(--deck-fan-pad-top))")
     expect(css).toContain("calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 6.25rem - var(--deck-fan-pad-top))")
     expect(css).toContain(":global([data-inbox-keyboard-expanded=\"true\"]) .deckContainer {\n  padding: 4px 16px 0;\n}")
+  })
+
+  it("tracks finger upward on non-message header/footer chrome, arms past 88px, commits on release, and cancels below threshold", () => {
+    const onTrigger = vi.fn()
+    const onHeaderClick = vi.fn()
+    const onActiveIndexChange = vi.fn()
+    const view = render(
+      <InboxUnreadCardDeck
+        items={[{ id: "single-1", label: "general" }]}
+        getKey={(item) => item.id}
+        activeIndex={0}
+        onActiveIndexChange={onActiveIndexChange}
+        swipeUpAction={{ label: "Mark read", onTrigger }}
+        renderCard={(item) => (
+          <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
+            <header data-slot="inbox-card-header">
+              <button type="button" data-testid="card-header-btn" onClick={onHeaderClick}>
+                {item.label}
+              </button>
+            </header>
+            <div data-slot="inbox-card-preview">
+              <div data-testid="card-messages">Unread body</div>
+            </div>
+            <div data-slot="inbox-card-footer">
+              <div data-slot="inbox-reply-composer" data-swipe-ignore="">
+                <div data-testid="card-composer-input" contentEditable suppressContentEditableWarning>
+                  Reply
+                </div>
+              </div>
+            </div>
+          </article>
+        )}
+      />,
+    )
+
+    const deck = view.getByTestId(tid.inboxUnreadDeck)
+    const viewport = deck.querySelector<HTMLElement>("[data-deck-phase]")!
+    const headerBtn = view.getByTestId("card-header-btn")
+    const footerComposer = view.getByTestId("card-composer-input")
+
+    // Single-card deck still renders the swipe-up cue and supports upward drag.
+    expect(viewport.querySelector('[data-slot="inbox-swipe-up-cue"]')).not.toBeNull()
+
+    // 1) Dragging up past 88px then pulling back below 88px disarms and cancels without committing.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 1 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 250, pointerId: 1 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+    expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
+    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-50px")
+
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 190, pointerId: 1 })
+    expect(viewport).toHaveAttribute("data-deck-up-armed", "true")
+    expect(Number.parseFloat(viewport.style.getPropertyValue("--deck-front-y"))).toBeLessThan(-88)
+    expect(viewport.style.getPropertyValue("--deck-up-p")).toBe("1")
+
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 245, pointerId: 1 })
+    expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 245, pointerId: 1 })
+    expect(onTrigger).not.toHaveBeenCalled()
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+
+    // Trailing click after upward drag must be suppressed so header links do not navigate.
+    fireEvent.click(headerBtn)
+    expect(onHeaderClick).not.toHaveBeenCalled()
+
+    // 2) Unfocused non-overflowing footer chrome tracks upward and commits past 88px.
+    dispatchPointer(footerComposer, "pointerdown", { clientX: 180, clientY: 500, pointerId: 2 })
+    dispatchPointer(footerComposer, "pointermove", { clientX: 180, clientY: 400, pointerId: 2 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+    expect(viewport).toHaveAttribute("data-deck-up-armed", "true")
+    dispatchPointer(footerComposer, "pointerup", { clientX: 180, clientY: 400, pointerId: 2 })
+    expect(onTrigger).toHaveBeenCalledTimes(1)
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+  })
+
+  it("animates upward exit commit, resets on next card promotion or fallback timer, and cleans up blur/visibility listeners", () => {
+    vi.useFakeTimers()
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
+      matches: false,
+      media,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }) as unknown as MediaQueryList)
+    const addWinSpy = vi.spyOn(window, "addEventListener")
+    const removeWinSpy = vi.spyOn(window, "removeEventListener")
+    const addDocSpy = vi.spyOn(document, "addEventListener")
+    const removeDocSpy = vi.spyOn(document, "removeEventListener")
+
+    try {
+      const onTrigger = vi.fn()
+      function StatefulDeck() {
+        const [deckItems, setDeckItems] = useState([
+          { id: "c1", label: "general" },
+          { id: "c2", label: "design-review" },
+        ])
+        const [idx, setIdx] = useState(0)
+        return (
+          <InboxUnreadCardDeck
+            items={deckItems}
+            getKey={(item) => item.id}
+            activeIndex={idx}
+            onActiveIndexChange={setIdx}
+            swipeUpAction={{
+              label: "Mark read",
+              onTrigger: () => {
+                onTrigger(deckItems[idx]?.id)
+                setDeckItems((prev) => prev.filter((_, i) => i !== idx))
+              },
+            }}
+            renderCard={(item) => (
+              <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
+                <header data-slot="inbox-card-header" data-testid={`header-${item.id}`}>
+                  {item.label}
+                </header>
+                <div data-slot="inbox-card-preview">{item.label} body</div>
+              </article>
+            )}
+          />
+        )
+      }
+
+      const view = render(<StatefulDeck />)
+      const viewport = view.getByTestId(tid.inboxUnreadDeck).querySelector<HTMLElement>("[data-deck-phase]")!
+      const restoreGeom = mockElementGeometry(viewport, { clientWidth: 358, offsetWidth: 358 })
+
+      try {
+        // Zero idle blur/visibilitychange listeners at rest.
+        expect(addWinSpy.mock.calls.filter(([t]) => String(t) === "blur")).toHaveLength(0)
+        expect(addDocSpy.mock.calls.filter(([t]) => String(t) === "visibilitychange")).toHaveLength(0)
+
+        const header1 = view.getByTestId("header-c1")
+
+        // 1) Active drag attaches blur/visibilitychange guards; window blur aborts & detaches them.
+        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 1 })
+        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 230, pointerId: 1 })
+        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        expect(addWinSpy.mock.calls.filter(([t]) => String(t) === "blur")).toHaveLength(1)
+        expect(addDocSpy.mock.calls.filter(([t]) => String(t) === "visibilitychange")).toHaveLength(1)
+
+        act(() => {
+          window.dispatchEvent(new Event("blur"))
+        })
+        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        expect(removeWinSpy.mock.calls.filter(([t]) => String(t) === "blur")).toHaveLength(1)
+        expect(removeDocSpy.mock.calls.filter(([t]) => String(t) === "visibilitychange")).toHaveLength(1)
+
+        // 2) pointercancel springs back cleanly and cleans up listeners.
+        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 2 })
+        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 200, pointerId: 2 })
+        dispatchPointer(header1, "pointercancel", { clientX: 180, clientY: 200, pointerId: 2 })
+        expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+        act(() => {
+          vi.advanceTimersByTime(320)
+        })
+        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        expect(onTrigger).not.toHaveBeenCalled()
+
+        // 3) Releasing past 88px enters settling commit="up", completes on transform transitionend,
+        //    promotes c2, and resets deck immediately via active slot ref.
+        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 3 })
+        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 195, pointerId: 3 })
+        dispatchPointer(header1, "pointerup", { clientX: 180, clientY: 195, pointerId: 3 })
+        expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+        expect(viewport).toHaveAttribute("data-deck-commit", "up")
+        expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-172px")
+
+        const activeSlot = viewport.querySelector<HTMLElement>('[data-deck-slot="0"]')!
+        const transitionEnd = new Event("transitionend", { bubbles: true })
+        Object.defineProperty(transitionEnd, "propertyName", { value: "transform" })
+        act(() => {
+          activeSlot.dispatchEvent(transitionEnd)
+        })
+        expect(onTrigger).toHaveBeenCalledWith("c1")
+        expect(view.getByTestId("card-c2")).toBeInTheDocument()
+        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        expect(viewport).not.toHaveAttribute("data-deck-commit")
+        expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
+
+        // 4) If onTrigger does not remove the active card (e.g. pending/rolled-back), the fallback reset timer returns deck to idle.
+        const stayTrigger = vi.fn()
+        view.rerender(
+          <InboxUnreadCardDeck
+            items={[{ id: "stay-1", label: "stay" }]}
+            getKey={(item) => item.id}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            swipeUpAction={{ label: "Mark read", onTrigger: stayTrigger }}
+            renderCard={(item) => (
+              <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
+                <header data-slot="inbox-card-header" data-testid={`header-${item.id}`}>
+                  {item.label}
+                </header>
+              </article>
+            )}
+          />,
+        )
+        const stayHeader = view.getByTestId("header-stay-1")
+        dispatchPointer(stayHeader, "pointerdown", { clientX: 180, clientY: 300, pointerId: 4 })
+        dispatchPointer(stayHeader, "pointermove", { clientX: 180, clientY: 190, pointerId: 4 })
+        dispatchPointer(stayHeader, "pointerup", { clientX: 180, clientY: 190, pointerId: 4 })
+        const staySlot = viewport.querySelector<HTMLElement>('[data-deck-slot="0"]')!
+        const stayEnd = new Event("transitionend", { bubbles: true })
+        Object.defineProperty(stayEnd, "propertyName", { value: "transform" })
+        act(() => {
+          staySlot.dispatchEvent(stayEnd)
+        })
+        expect(stayTrigger).toHaveBeenCalledTimes(1)
+        act(() => {
+          vi.advanceTimersByTime(150)
+        })
+        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+      } finally {
+        restoreGeom()
+      }
+    } finally {
+      matchMediaSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("isolates card message area scrolling, guards focused inputs/overlays/protected controls, yields downward drags, and handles native touch prevention", () => {
+    const onTrigger = vi.fn()
+    const onActiveIndexChange = vi.fn()
+    const view = render(
+      <div data-testid="outer-host">
+        <InboxUnreadCardDeck
+          items={ITEMS.slice(0, 2)}
+          getKey={(item) => item.id}
+          activeIndex={0}
+          onActiveIndexChange={onActiveIndexChange}
+          swipeUpAction={{ label: "Mark read", onTrigger }}
+          renderCard={(item) => (
+            <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
+              <header data-slot="inbox-card-header" data-testid={`header-${item.id}`}>
+                <span data-testid={`title-${item.id}`}>{item.label}</span>
+                <select data-testid={`select-${item.id}`} aria-label="Scope">
+                  <option value="a">A</option>
+                </select>
+              </header>
+              <div data-slot="inbox-card-preview" data-testid={`preview-${item.id}`}>
+                <div data-slot="scroll-area-viewport" data-testid={`scroller-${item.id}`}>
+                  Message line
+                </div>
+              </div>
+              <div data-slot="inbox-card-footer">
+                <div data-testid={`draft-scroll-${item.id}`} style={{ overflowY: "auto" }}>
+                  <input data-testid={`input-${item.id}`} aria-label="Reply" />
+                </div>
+              </div>
+            </article>
+          )}
+        />
+      </div>,
+    )
+
+    const viewport = view.getByTestId(tid.inboxUnreadDeck).querySelector<HTMLElement>("[data-deck-phase]")!
+    const header = view.getByTestId("header-c1")
+    const previewScroller = view.getByTestId("scroller-c1")
+    const input = view.getByTestId("input-c1")
+    const draftScroll = view.getByTestId("draft-scroll-c1")
+    const select = view.getByTestId("select-c1")
+
+    // 1) Vertical drags starting inside [data-slot="inbox-card-preview"] never start swipe-up.
+    dispatchPointer(previewScroller, "pointerdown", { clientX: 180, clientY: 400, pointerId: 1 })
+    dispatchPointer(previewScroller, "pointermove", { clientX: 180, clientY: 260, pointerId: 1 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("")
+    dispatchPointer(previewScroller, "pointerup", { clientX: 180, clientY: 260, pointerId: 1 })
+    expect(onTrigger).not.toHaveBeenCalled()
+
+    // 2) Protected control (select) inside header does not start swipe-up.
+    dispatchPointer(select, "pointerdown", { clientX: 180, clientY: 200, pointerId: 2 })
+    dispatchPointer(select, "pointermove", { clientX: 180, clientY: 90, pointerId: 2 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    dispatchPointer(select, "pointerup", { clientX: 180, clientY: 90, pointerId: 2 })
+
+    // 3) Vertically overflowing footer scroller does not start swipe-up.
+    const restoreScroll = mockElementGeometry(draftScroll, { clientHeight: 40, scrollHeight: 140 })
+    try {
+      dispatchPointer(input, "pointerdown", { clientX: 180, clientY: 500, pointerId: 3 })
+      dispatchPointer(input, "pointermove", { clientX: 180, clientY: 380, pointerId: 3 })
+      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+      dispatchPointer(input, "pointerup", { clientX: 180, clientY: 380, pointerId: 3 })
+    } finally {
+      restoreScroll()
+    }
+
+    // 4) Focused input disables swipe-up even from card header.
+    input.focus()
+    dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 4 })
+    dispatchPointer(header, "pointermove", { clientX: 180, clientY: 80, pointerId: 4 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 4 })
+    input.blur()
+
+    // 5) Keyboard-expanded ancestor disables swipe-up.
+    const host = view.getByTestId("outer-host")
+    host.setAttribute("data-inbox-keyboard-expanded", "true")
+    dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 5 })
+    dispatchPointer(header, "pointermove", { clientX: 180, clientY: 80, pointerId: 5 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 5 })
+    host.removeAttribute("data-inbox-keyboard-expanded")
+
+    // 6) Open portaled child overlay disables swipe-up.
+    const dialog = document.createElement("div")
+    dialog.setAttribute("data-slot", "dialog-content")
+    document.body.appendChild(dialog)
+    try {
+      dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 6 })
+      dispatchPointer(header, "pointermove", { clientX: 180, clientY: 80, pointerId: 6 })
+      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+      dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 6 })
+    } finally {
+      dialog.remove()
+    }
+
+    // 7) Downward drag on header yields (leaves phase idle for outer drawer dismiss).
+    dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 7 })
+    dispatchPointer(header, "pointermove", { clientX: 180, clientY: 340, pointerId: 7 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    dispatchPointer(header, "pointerup", { clientX: 180, clientY: 340, pointerId: 7 })
+
+    // 8) Native touchmove calls preventDefault on vertical-up from header, never inside preview or on downward drag.
+    const fireNativeTouch = (
+      target: HTMLElement,
+      type: "touchstart" | "touchmove" | "touchend",
+      touches: Array<{ clientX: number; clientY: number }>,
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(ev, "touches", { value: touches })
+      target.dispatchEvent(ev)
+      return ev
+    }
+    fireNativeTouch(header, "touchstart", [{ clientX: 180, clientY: 220 }])
+    const upMove = fireNativeTouch(header, "touchmove", [{ clientX: 180, clientY: 200 }])
+    expect(upMove.defaultPrevented).toBe(true)
+    fireNativeTouch(header, "touchend", [])
+
+    fireNativeTouch(header, "touchstart", [{ clientX: 180, clientY: 220 }])
+    const downMove = fireNativeTouch(header, "touchmove", [{ clientX: 180, clientY: 250 }])
+    expect(downMove.defaultPrevented).toBe(false)
+    fireNativeTouch(header, "touchend", [])
+
+    fireNativeTouch(previewScroller, "touchstart", [{ clientX: 180, clientY: 400 }])
+    const previewUpMove = fireNativeTouch(previewScroller, "touchmove", [{ clientX: 180, clientY: 360 }])
+    expect(previewUpMove.defaultPrevented).toBe(false)
+    fireNativeTouch(previewScroller, "touchend", [])
+
+    expect(onTrigger).not.toHaveBeenCalled()
+    expect(onActiveIndexChange).not.toHaveBeenCalled()
+  })
+
+  it("wires InboxPopover swipe-up mark-read strictly for mobile markable unread cards and disables it on desktop, needsInput, Todo, and Marked", async () => {
+    let mobileMatches = true
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
+      matches: media.includes("max-width: 639px") ? mobileMatches : false,
+      media,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }) as unknown as MediaQueryList)
+
+    const onMarkChannelRead = vi.fn(async () => undefined)
+    const serverFixture = {
+      serverId: "s1",
+      serverName: "Alook",
+      serverIcon: null,
+      channels: [
+        {
+          channelId: "ch1",
+          channelName: "general",
+          type: "text" as const,
+          lastMessageAt: "2026-10-21T09:00:00Z",
+          unreadCount: 2,
+          lastUnreadSeq: 12,
+          mentionCount: 0,
+          children: [],
+        },
+      ],
+    }
+
+    try {
+      // Mobile + markable unread channel -> swipe-up cue present, upward drag triggers onMarkChannelRead,
+      // and removing the card skips the duplicate exit ghost via suppressExitKeyRef.
+      function StatefulMobileInbox() {
+        const [unreads, setUnreads] = useState([serverFixture])
+        return (
+          <SwipeRoot open swipeDirection="down" modal={false} disablePointerDismissal>
+            <SwipePortal inline>
+              <SwipeViewport>
+                <SwipePopup>
+                  <InboxPopover
+                    unreads={unreads}
+                    unreadDms={[]}
+                    mentions={[]}
+                    marked={[]}
+                    hasProjectedUnreads={unreads.length > 0}
+                    hasProjectedMentions={false}
+                    onMarkChannelRead={async (channelId, seq) => {
+                      await onMarkChannelRead(channelId, seq)
+                      setUnreads([])
+                    }}
+                    renderUnreadMessages={() => <div>Unread body</div>}
+                  />
+                </SwipePopup>
+              </SwipeViewport>
+            </SwipePortal>
+          </SwipeRoot>
+        )
+      }
+      const mobileView = render(<StatefulMobileInbox />)
+      expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).not.toBeNull()
+      const header = mobileView.container.querySelector<HTMLElement>('[data-deck-slot="0"] [data-slot="inbox-card-header"]')!
+      dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 260, pointerId: 1 })
+      dispatchPointer(header, "pointermove", { clientX: 180, clientY: 150, pointerId: 1 })
+      await act(async () => {
+        dispatchPointer(header, "pointerup", { clientX: 180, clientY: 150, pointerId: 1 })
+      })
+      expect(onMarkChannelRead).toHaveBeenCalledWith("ch1", 12)
+      expect(mobileView.container.querySelector('[data-inbox-exit-ghost="true"]')).toBeNull()
+
+      // Mobile + work_thread needsInput -> no swipe-up cue.
+      mobileView.rerender(
+        <InboxPopover
+          unreads={[]}
+          unreadDms={[]}
+          unreadWorkThreads={[{
+            channelId: "wt1",
+            title: "Needs decision",
+            status: "idle",
+            lastMessageAt: "2026-10-21T09:00:00Z",
+            lastUnreadSeq: 5,
+            unreadCount: 1,
+            needsInput: true,
+          }]}
+          mentions={[]}
+          marked={[]}
+          hasProjectedUnreads
+          hasProjectedMentions={false}
+          onMarkChannelRead={onMarkChannelRead}
+          renderUnreadMessages={() => <div>Work body</div>}
+        />,
+      )
+      expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).toBeNull()
+
+      // Mobile + Marked tab -> no swipe-up cue.
+      mobileView.rerender(
+        <InboxPopover
+          activeTab="marked"
+          unreads={[serverFixture]}
+          unreadDms={[]}
+          mentions={[]}
+          marked={[{
+            id: "mk1",
+            channelId: "ch1",
+            channel: "general",
+            serverId: "s1",
+            server: "Alook",
+            m: {
+              id: "m1",
+              type: "chat",
+              seq: 1,
+              authorId: "u1",
+              authorName: "Alice",
+              content: "Saved message",
+              createdAt: "2026-10-21T09:00:00Z",
+            },
+          }]}
+          hasProjectedUnreads
+          hasProjectedMentions={false}
+          onMarkChannelRead={onMarkChannelRead}
+          renderUnreadMessages={() => <div>Unread body</div>}
+        />,
+      )
+      expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).toBeNull()
+
+      // Pure projection coverage for all UnreadDeckEntry kinds
+      expect(resolveMarkableUnreadTarget(null)).toBeNull()
+      expect(resolveMarkableUnreadTarget({ kind: "triage", key: "triage", unreadCount: 5 })).toBeNull()
+      expect(resolveMarkableUnreadTarget({
+        kind: "dm",
+        key: "dm:d1",
+        dm: { channelId: "d1", otherUserId: "u2", otherUserName: "Bob", otherUserDiscriminator: "0001", otherUserAvatar: "B", otherUserAvatarVersion: 0, lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 9 },
+      })).toEqual({ channelId: "d1", throughSeq: 9 })
+      expect(resolveMarkableUnreadTarget({
+        kind: "child",
+        key: "child:th1",
+        server: serverFixture,
+        channel: serverFixture.channels[0]!,
+        child: { channelId: "th1", channelName: "thread", type: "thread", lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 4, mentionCount: 0 },
+      })).toEqual({ channelId: "th1", throughSeq: 4 })
+      expect(resolveMarkableUnreadTarget({
+        kind: "work_thread",
+        key: "wt:w1",
+        workThread: { channelId: "w1", title: "Done", status: "idle", lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 7, unreadCount: 1, needsInput: false },
+      })).toEqual({ channelId: "w1", throughSeq: 7 })
+      expect(resolveMarkableUnreadTarget({
+        kind: "work_thread",
+        key: "wt:w2",
+        workThread: { channelId: "w2", title: "Needs input", status: "idle", lastMessageAt: "2026-10-21T09:00:00Z", lastUnreadSeq: 7, unreadCount: 1, needsInput: true },
+      })).toBeNull()
+
+      // Desktop (>= 640px) -> no swipe-up cue even on markable unread card.
+      mobileMatches = false
+      const desktopView = render(
+        <InboxPopover
+          unreads={[serverFixture]}
+          unreadDms={[]}
+          mentions={[]}
+          marked={[]}
+          hasProjectedUnreads
+          hasProjectedMentions={false}
+          onMarkChannelRead={onMarkChannelRead}
+          renderUnreadMessages={() => <div>Unread body</div>}
+        />,
+      )
+      expect(desktopView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).toBeNull()
+    } finally {
+      matchMediaSpy.mockRestore()
+    }
   })
 })

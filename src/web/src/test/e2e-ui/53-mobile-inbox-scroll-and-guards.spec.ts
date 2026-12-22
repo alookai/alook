@@ -411,8 +411,15 @@ test.describe("mobile Inbox deck and navigation", () => {
     await expect(inboxSurface).toHaveCount(0)
     await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${homeId}$`))
 
-    // 2) Mobile Inbox: touch menu, Marked scroll memory, outside-link non-navigation, and non-message swipe-down dismiss
+    // 2) Mobile Inbox: touch menu, Marked scroll memory, outside-link non-navigation, non-message swipe-down dismiss, and swipe-up mark-read
     await seedMessage("alice", targetChId, `Mobile touch menu probe ${stamp}`)
+    for (let i = 1; i <= 12; i += 1) {
+      await seedMessage(
+        "alice",
+        targetChId,
+        `Mobile swipe-up scroll isolation filler #${i} (${stamp}) — enough text to guarantee vertical overflow in card preview`,
+      )
+    }
     const mobileBob = await asUser("bob", {
       viewport: { width: 390, height: 844 },
       hasTouch: true,
@@ -515,13 +522,17 @@ test.describe("mobile Inbox deck and navigation", () => {
 
     // Swiping down from non-message Inbox chrome (card header link, Unreads tab, dots pill) dismisses Inbox
     const cdp = await mobileBob.context.newCDPSession(mobileBob.page)
-    const swipeDownFrom = async (locator: ReturnType<typeof mobileBob.page.locator>) => {
+    const swipeVerticalFrom = async (
+      locator: ReturnType<typeof mobileBob.page.locator>,
+      deltaY: number,
+      { release = true }: { release?: boolean } = {},
+    ) => {
       await expect(locator).toBeVisible()
       const box = await locator.boundingBox()
       expect(box).not.toBeNull()
       const x = box!.x + box!.width / 2
       const startY = box!.y + box!.height / 2
-      const endY = startY + 260
+      const endY = startY + deltaY
       // Pass monotonic 60fps CDP timestamps so Base UI's FAST_SWIPE_VELOCITY (0.5 px/ms)
       // stays deterministic even when parallel E2E stacks stall IPC between touchMove calls.
       const baseSeconds = Date.now() / 1000
@@ -540,11 +551,13 @@ test.describe("mobile Inbox deck and navigation", () => {
           touchPoints: [{ x, y, id: 1 }],
         })
       }
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchEnd",
-        timestamp: baseSeconds + (steps + 1) * stepSeconds,
-        touchPoints: [],
-      })
+      if (release) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          timestamp: baseSeconds + (steps + 1) * stepSeconds,
+          touchPoints: [],
+        })
+      }
     }
 
     try {
@@ -552,7 +565,7 @@ test.describe("mobile Inbox deck and navigation", () => {
       await mobileTrigger.tap()
       await expect(mobileSurface).toBeVisible()
       await waitForElementMotion(mobileSurface)
-      await swipeDownFrom(mobileActiveSlot.locator('[data-slot="inbox-card-header"] :is(a, button)').first())
+      await swipeVerticalFrom(mobileActiveSlot.locator('[data-slot="inbox-card-header"] :is(a, button)').first(), 260)
       await expect(mobileSurface).toHaveCount(0)
       await expect(mobileBob.page).toHaveURL(new RegExp(`/c/channels/${serverId}$`))
 
@@ -560,15 +573,56 @@ test.describe("mobile Inbox deck and navigation", () => {
       await mobileTrigger.tap()
       await expect(mobileSurface).toBeVisible()
       await waitForElementMotion(mobileSurface)
-      await swipeDownFrom(mobileSurface.locator('[data-slot="inbox-header"] [role="tab"]').first())
+      await swipeVerticalFrom(mobileSurface.locator('[data-slot="inbox-header"] [role="tab"]').first(), 260)
       await expect(mobileSurface).toHaveCount(0)
 
       // C) Swipe down starting on the deck dots pill dismisses Inbox
       await mobileTrigger.tap()
       await expect(mobileSurface).toBeVisible()
       await waitForElementMotion(mobileSurface)
-      await swipeDownFrom(mobileBob.page.getByTestId(tid.inboxDeckDots))
+      await swipeVerticalFrom(mobileBob.page.getByTestId(tid.inboxDeckDots), 260)
       await expect(mobileSurface).toHaveCount(0)
+
+      // D) Message-area vertical touch drags scroll messages cleanly with 0 card translate and 0 mark-read
+      await mobileTrigger.tap()
+      await expect(mobileSurface).toBeVisible()
+      await waitForElementMotion(mobileSurface)
+      if (await mobileActiveSlot.getByTestId(tid.inboxUnreadCard(targetChId)).count() === 0) {
+        await mobileBob.page.getByTestId(tid.inboxDeckNext).click()
+      }
+      const swipeReadCard = mobileActiveSlot.getByTestId(tid.inboxUnreadCard(targetChId))
+      await expect(swipeReadCard).toBeVisible()
+      const deckViewport = mobileBob.page.getByTestId(tid.inboxUnreadDeck).locator("[data-deck-phase]")
+      const cardScroller = swipeReadCard.locator('[data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')
+      await expect.poll(() => cardScroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(80)
+
+      await swipeVerticalFrom(swipeReadCard.locator('[data-slot="inbox-card-preview"]'), -140, { release: false })
+      await expect(deckViewport).toHaveAttribute("data-deck-phase", "idle")
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await expect.poll(() => cardScroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(20)
+      await expect(swipeReadCard).toBeVisible()
+
+      await swipeVerticalFrom(swipeReadCard.locator('[data-slot="inbox-card-preview"]'), 120)
+      await expect(mobileSurface).toBeVisible()
+      await expect(swipeReadCard).toBeVisible()
+
+      // E) Header swipe-up below 88px cancels cleanly; past 88px arms and marks channel read on release without navigating
+      const cardHeader = swipeReadCard.locator('[data-slot="inbox-card-header"]')
+      await swipeVerticalFrom(cardHeader, -52)
+      await expect(deckViewport).toHaveAttribute("data-deck-phase", "idle")
+      await expect(swipeReadCard).toBeVisible()
+
+      const markReadPut = mobileBob.page.waitForResponse((response) => (
+        response.request().method() === "PUT"
+        && response.url().includes(`/api/community/channels/${targetChId}/read`)
+      ))
+      await swipeVerticalFrom(cardHeader, -112, { release: false })
+      await expect(deckViewport).toHaveAttribute("data-deck-phase", "dragging-up")
+      await expect(deckViewport).toHaveAttribute("data-deck-up-armed", "true")
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      expect((await markReadPut).status()).toBe(200)
+      await expect(mobileActiveSlot.getByTestId(tid.inboxUnreadCard(targetChId))).toHaveCount(0)
+      await expect(mobileBob.page).toHaveURL(new RegExp(`/c/channels/${serverId}$`))
     } finally {
       await cdp.detach()
     }

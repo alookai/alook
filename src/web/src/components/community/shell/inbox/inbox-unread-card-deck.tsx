@@ -12,46 +12,39 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 import { InboxDeckStaggerContext, useAnimationFrameStage } from "@/hooks/use-deferred-mount"
-import {
-  hasHorizontalScrollableAncestor,
-  isSystemSwipeStart,
-} from "@/components/ui/swipe-gesture-policy"
+import { useLatestRef } from "@/hooks/use-latest-ref"
+import { ArrowUp, Check } from "@/components/icons/lucide"
+import { useCancelActiveSwipe } from "@/components/ui/swipe-container"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
+import {
+  AXIS_RATIO,
+  computeDotWindow,
+  evaluateDeckGestureStart,
+  FALLBACK_DECK_WIDTH_PX,
+  hasActiveSelection,
+  isInteractiveSwipeExclusion,
+  isTouchLikePointer,
+  prefersReducedMotion,
+  resolveDeckSwipeAxis,
+  rubberBandOffset,
+  SETTLE_DURATION_MS,
+  SWIPE_COMMIT_MAX_PX,
+  SWIPE_COMMIT_RATIO,
+  SWIPE_FLICK_DISTANCE_PX,
+  SWIPE_FLICK_VELOCITY,
+  SWIPE_UP_EXIT_Y_PX,
+  SWIPE_UP_RESET_FALLBACK_MS,
+  SWIPE_UP_SETTLE_DURATION_MS,
+  SWIPE_UP_THRESHOLD_PX,
+  swipeUpTranslateY,
+  type DeckSwipeAxis,
+} from "./inbox-deck-gesture"
 
-const AXIS_LOCK_PX = 8
-const AXIS_RATIO = 1.25
-const EDGE_GUARD_PX = 24
-const SWIPE_COMMIT_MAX_PX = 84
-const SWIPE_COMMIT_RATIO = 0.22
-const SWIPE_FLICK_DISTANCE_PX = 24
-const SWIPE_FLICK_VELOCITY = 0.3
-const SETTLE_DURATION_MS = 290
-const FALLBACK_DECK_WIDTH_PX = 340
-
-function isTouchLikePointer(event: ReactPointerEvent<HTMLElement>): boolean {
-  return event.isPrimary && (event.pointerType === "touch" || event.pointerType === "pen")
-}
-
-function hasActiveSelection(target: EventTarget | null): boolean {
-  const doc = target instanceof Element ? target.ownerDocument : typeof document !== "undefined" ? document : null
-  const selection = doc?.getSelection()
-  return Boolean(selection && !selection.isCollapsed && selection.rangeCount > 0)
-}
-
-function isInteractiveSwipeExclusion(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  return Boolean(target.closest("input, textarea, select, [contenteditable='true'], [data-swipe-ignore]"))
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-}
-
-function rubberBandOffset(dx: number): number {
-  return Math.sign(dx) * 26 * (1 - Math.exp(-Math.abs(dx) / 140))
+type InboxDeckSwipeUpAction = {
+  label: string
+  onTrigger: () => void
 }
 
 type DeckSlotOffset = -3 | -2 | -1 | 0 | 1 | 2 | 3
@@ -74,16 +67,8 @@ type InboxUnreadCardDeckProps<T> = {
   leadingCardOffset?: number
   itemLabel?: string
   activeSlotRef?: (node: HTMLDivElement | null) => void
+  swipeUpAction?: InboxDeckSwipeUpAction | null
   className?: string
-}
-
-const MAX_VISIBLE_DOTS = 7
-
-function computeDotWindow(total: number, active: number): { start: number; end: number } {
-  if (total <= MAX_VISIBLE_DOTS) return { start: 0, end: total }
-  const half = Math.floor(MAX_VISIBLE_DOTS / 2)
-  const start = Math.max(0, Math.min(active - half, total - MAX_VISIBLE_DOTS))
-  return { start, end: start + MAX_VISIBLE_DOTS }
 }
 
 export function InboxUnreadCardDeck<T>({
@@ -96,9 +81,11 @@ export function InboxUnreadCardDeck<T>({
   leadingCardOffset = 0,
   itemLabel = "unread channel",
   activeSlotRef,
+  swipeUpAction = null,
   className,
 }: InboxUnreadCardDeckProps<T>) {
   const [entering, setEntering] = useState(true)
+  const cancelParentSwipe = useCancelActiveSwipe()
   const viewportRef = useRef<HTMLDivElement>(null)
   const dotsPillRef = useRef<HTMLDivElement>(null)
   const suppressClickRef = useRef(false)
@@ -108,6 +95,7 @@ export function InboxUnreadCardDeck<T>({
   const interactionBlurCleanupRef = useRef<(() => void) | null>(null)
   const pendingCommitRef = useRef<{ nextIndex: number; commit: () => void } | null>(null)
   const settlingRef = useRef(false)
+  const exitingUpKeyRef = useRef<string | null>(null)
   const rafRef = useRef<number | null>(null)
 
   const scrubRef = useRef<{
@@ -123,27 +111,40 @@ export function InboxUnreadCardDeck<T>({
     startX: number
     startY: number
     startTime: number
-    axis: "pending" | "horizontal" | "vertical"
+    canHorizontal: boolean
+    canSwipeUp: boolean
+    axis: DeckSwipeAxis
   } | null>(null)
 
   const clampedIndex = items.length > 0 ? Math.max(0, Math.min(activeIndex, items.length - 1)) : 0
+  const activeItem = items[clampedIndex]
+  const currentActiveKey = activeItem ? getKey(activeItem) : null
+  const latestRef = useLatestRef({
+    cancelParentSwipe,
+    swipeUpAction,
+    itemCount: items.length,
+    activeKey: currentActiveKey,
+  })
   const hasPrev = clampedIndex > 0
   const hasNext = clampedIndex < items.length - 1
 
   const applyVars = useCallback((vars: {
     frontX: number
+    frontY?: number
+    upP?: number
     nextP: number
     prevP: number
   }) => {
     const el = viewportRef.current
     if (!el) return
     el.style.setProperty("--deck-front-x", `${vars.frontX}px`)
+    el.style.setProperty("--deck-front-y", `${vars.frontY ?? 0}px`)
+    el.style.setProperty("--deck-up-p", `${vars.upP ?? 0}`)
     el.style.setProperty("--deck-next-p", `${vars.nextP}`)
     el.style.setProperty("--deck-prev-p", `${vars.prevP}`)
   }, [])
 
-  const resetDeckImmediate = useCallback(() => {
-    pendingCommitRef.current = null
+  const clearSettleResources = useCallback(() => {
     if (settleCleanupRef.current) {
       settleCleanupRef.current()
       settleCleanupRef.current = null
@@ -156,15 +157,40 @@ export function InboxUnreadCardDeck<T>({
       window.cancelAnimationFrame(rafRef.current)
       rafRef.current = null
     }
+  }, [])
+
+  const watchTransformTransition = useCallback((
+    slotEl: HTMLElement | null,
+    onComplete: () => void,
+    timeoutMs: number,
+  ) => {
+    if (slotEl) {
+      const onTransitionEnd = (event: TransitionEvent) => {
+        if (event.target !== slotEl || event.propertyName !== "transform") return
+        onComplete()
+      }
+      slotEl.addEventListener("transitionend", onTransitionEnd)
+      settleCleanupRef.current = () => {
+        slotEl.removeEventListener("transitionend", onTransitionEnd)
+      }
+    }
+    settleTimerRef.current = window.setTimeout(onComplete, timeoutMs)
+  }, [])
+
+  const resetDeckImmediate = useCallback(() => {
+    pendingCommitRef.current = null
+    exitingUpKeyRef.current = null
+    clearSettleResources()
     settlingRef.current = false
     const el = viewportRef.current
     if (el) {
       el.setAttribute("data-deck-phase", "idle")
       el.removeAttribute("data-deck-commit")
       el.removeAttribute("data-deck-dir")
+      el.removeAttribute("data-deck-up-armed")
     }
-    applyVars({ frontX: 0, nextP: 0, prevP: 0 })
-  }, [applyVars])
+    applyVars({ frontX: 0, frontY: 0, upP: 0, nextP: 0, prevP: 0 })
+  }, [applyVars, clearSettleResources])
 
   const detachInteractionBlurGuard = useCallback(() => {
     interactionBlurCleanupRef.current?.()
@@ -215,36 +241,42 @@ export function InboxUnreadCardDeck<T>({
     return clampedIndex
   }, [clampedIndex, resetDeckImmediate])
 
+  const bindActiveSlotNode = useCallback((node: HTMLDivElement | null) => {
+    activeSlotRef?.(node)
+    if (node && exitingUpKeyRef.current !== null && exitingUpKeyRef.current !== currentActiveKey) {
+      exitingUpKeyRef.current = null
+      resetDeckImmediate()
+    }
+  }, [activeSlotRef, currentActiveKey, resetDeckImmediate])
+
   const bindViewport = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
     if (!node) return
 
-    let touchLock: { startX: number; startY: number; axis: "pending" | "horizontal" | "vertical" } | null = null
+    let touchLock: {
+      startX: number
+      startY: number
+      canHorizontal: boolean
+      canSwipeUp: boolean
+      axis: DeckSwipeAxis
+    } | null = null
 
     const onTouchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1) {
-        touchLock = null
-        return
-      }
-      if (hasActiveSelection(event.target) || isInteractiveSwipeExclusion(event.target)) {
-        touchLock = null
-        return
-      }
-      if (hasHorizontalScrollableAncestor(event.target, node)) {
+      if (event.touches.length !== 1 || hasActiveSelection(event.target)) {
         touchLock = null
         return
       }
       const touch = event.touches[0]!
-      if (isSystemSwipeStart(node, touch.clientX)) {
-        touchLock = null
-        return
-      }
-      const viewportWidth = node.ownerDocument.defaultView?.innerWidth ?? node.clientWidth
-      if (viewportWidth > 0 && touch.clientX < EDGE_GUARD_PX) {
-        touchLock = null
-        return
-      }
-      touchLock = { startX: touch.clientX, startY: touch.clientY, axis: "pending" }
+      const { canHorizontal, canSwipeUp } = evaluateDeckGestureStart({
+        target: event.target,
+        clientX: touch.clientX,
+        root: node,
+        itemCount: latestRef.current.itemCount,
+        hasSwipeUpAction: Boolean(latestRef.current.swipeUpAction),
+      })
+      touchLock = canHorizontal || canSwipeUp
+        ? { startX: touch.clientX, startY: touch.clientY, canHorizontal, canSwipeUp, axis: "pending" }
+        : null
     }
 
     const onTouchMove = (event: TouchEvent) => {
@@ -253,21 +285,19 @@ export function InboxUnreadCardDeck<T>({
       const dx = touch.clientX - touchLock.startX
       const dy = touch.clientY - touchLock.startY
       if (touchLock.axis === "pending") {
-        if (Math.hypot(dx, dy) < AXIS_LOCK_PX) {
+        const nextAxis = resolveDeckSwipeAxis(dx, dy, touchLock.canHorizontal, touchLock.canSwipeUp)
+        if (nextAxis === "pending") {
           // If the gesture is already predominantly horizontal before lock distance, prevent vertical jitter early.
-          if (Math.abs(dx) > 3 && Math.abs(dx) > Math.abs(dy) * AXIS_RATIO && event.cancelable) {
+          if (touchLock.canHorizontal && Math.abs(dx) > 3 && Math.abs(dx) > Math.abs(dy) * AXIS_RATIO && event.cancelable) {
             event.preventDefault()
           }
           return
         }
-        if (Math.abs(dx) > Math.abs(dy) * AXIS_RATIO) {
-          touchLock.axis = "horizontal"
-        } else {
-          touchLock.axis = "vertical"
-          return
-        }
+        touchLock.axis = nextAxis
+        if (nextAxis === "vertical-up") latestRef.current.cancelParentSwipe()
+        else if (nextAxis === "vertical-down") return
       }
-      if (touchLock.axis === "horizontal" && event.cancelable) {
+      if ((touchLock.axis === "horizontal" || touchLock.axis === "vertical-up") && event.cancelable) {
         event.preventDefault()
       }
     }
@@ -287,22 +317,11 @@ export function InboxUnreadCardDeck<T>({
       node.removeEventListener("touchend", clearTouchLock)
       node.removeEventListener("touchcancel", clearTouchLock)
       detachInteractionBlurGuard()
-      if (settleCleanupRef.current) {
-        settleCleanupRef.current()
-        settleCleanupRef.current = null
-      }
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current)
-        settleTimerRef.current = null
-      }
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current)
-        rafRef.current = null
-      }
+      clearSettleResources()
       pendingCommitRef.current = null
       settlingRef.current = false
     }
-  }, [detachInteractionBlurGuard])
+  }, [clearSettleResources, detachInteractionBlurGuard, latestRef])
 
   const animateToStep = useCallback((
     direction: "next" | "prev" | "cancel",
@@ -331,7 +350,8 @@ export function InboxUnreadCardDeck<T>({
       settlingRef.current = true
       el.setAttribute("data-deck-phase", "settling")
       el.removeAttribute("data-deck-commit")
-      applyVars({ frontX: 0, nextP: 0, prevP: 0 })
+      el.removeAttribute("data-deck-up-armed")
+      applyVars({ frontX: 0, frontY: 0, upP: 0, nextP: 0, prevP: 0 })
       settleTimerRef.current = window.setTimeout(() => {
         resetDeckImmediate()
       }, SETTLE_DURATION_MS)
@@ -351,21 +371,8 @@ export function InboxUnreadCardDeck<T>({
     const completeCommit = () => {
       if (completed) return
       completed = true
-      if (pendingCommitRef.current?.commit === completeCommit) {
-        pendingCommitRef.current = null
-      }
-      if (settleCleanupRef.current) {
-        settleCleanupRef.current()
-        settleCleanupRef.current = null
-      }
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current)
-        settleTimerRef.current = null
-      }
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current)
-        rafRef.current = null
-      }
+      if (pendingCommitRef.current?.commit === completeCommit) pendingCommitRef.current = null
+      clearSettleResources()
       // Commit the new active index synchronously and clear CSS vars in the
       // exact same paint frame so the card stack never flashes back 1 frame.
       flushSync(() => {
@@ -379,28 +386,9 @@ export function InboxUnreadCardDeck<T>({
       if (completed) return
       el.setAttribute("data-deck-dir", direction)
       el.setAttribute("data-deck-commit", direction)
-      if (direction === "next") {
-        applyVars({ frontX: -22, nextP: 1, prevP: 0 })
-      } else {
-        applyVars({ frontX: 22, nextP: 0, prevP: 1 })
-      }
-
-      const incomingSlot = el.querySelector<HTMLElement>(
-        `[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`,
-      )
-
-      if (incomingSlot) {
-        const onTransitionEnd = (event: TransitionEvent) => {
-          if (event.target !== incomingSlot || event.propertyName !== "transform") return
-          completeCommit()
-        }
-        incomingSlot.addEventListener("transitionend", onTransitionEnd)
-        settleCleanupRef.current = () => {
-          incomingSlot.removeEventListener("transitionend", onTransitionEnd)
-        }
-      }
-
-      settleTimerRef.current = window.setTimeout(completeCommit, SETTLE_DURATION_MS + 60)
+      applyVars(direction === "next" ? { frontX: -22, nextP: 1, prevP: 0 } : { frontX: 22, nextP: 0, prevP: 1 })
+      const incomingSlot = el.querySelector<HTMLElement>(`[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`)
+      watchTransformTransition(incomingSlot, completeCommit, SETTLE_DURATION_MS + 60)
     }
 
     if (!fromGesture) {
@@ -413,19 +401,72 @@ export function InboxUnreadCardDeck<T>({
     } else {
       commitMotion()
     }
-  }, [applyVars, clampedIndex, items.length, onActiveIndexChange, resetDeckImmediate])
+  }, [applyVars, clampedIndex, clearSettleResources, items.length, onActiveIndexChange, resetDeckImmediate, watchTransformTransition])
+
+  const commitSwipeUp = useCallback(() => {
+    const action = latestRef.current.swipeUpAction
+    const el = viewportRef.current
+    if (!action) {
+      resetDeckImmediate()
+      return
+    }
+    setEntering(false)
+    if (!el || el.clientWidth === 0 || prefersReducedMotion()) {
+      resetDeckImmediate()
+      action.onTrigger()
+      return
+    }
+
+    settlingRef.current = true
+    const committedKey = latestRef.current.activeKey
+    el.setAttribute("data-deck-phase", "settling")
+    el.setAttribute("data-deck-commit", "up")
+    el.removeAttribute("data-deck-up-armed")
+
+    let completed = false
+    const completeCommit = () => {
+      if (completed) return
+      completed = true
+      if (pendingCommitRef.current?.commit === completeCommit) pendingCommitRef.current = null
+      clearSettleResources()
+      exitingUpKeyRef.current = committedKey
+      action.onTrigger()
+      if (latestRef.current.activeKey !== committedKey) {
+        exitingUpKeyRef.current = null
+        resetDeckImmediate()
+        return
+      }
+      settleTimerRef.current = window.setTimeout(() => {
+        if (exitingUpKeyRef.current === committedKey) {
+          exitingUpKeyRef.current = null
+          resetDeckImmediate()
+        }
+      }, SWIPE_UP_RESET_FALLBACK_MS)
+    }
+
+    pendingCommitRef.current = { nextIndex: clampedIndex, commit: completeCommit }
+    applyVars({ frontX: 0, frontY: SWIPE_UP_EXIT_Y_PX, upP: 1, nextP: 0, prevP: 0 })
+    watchTransformTransition(
+      el.querySelector<HTMLElement>('[data-deck-slot="0"]'),
+      completeCommit,
+      SWIPE_UP_SETTLE_DURATION_MS + 60,
+    )
+  }, [applyVars, clampedIndex, clearSettleResources, latestRef, resetDeckImmediate, watchTransformTransition])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     suppressClickRef.current = false
     if (!isTouchLikePointer(event)) return
-    if (items.length <= 1) return
-    if (hasActiveSelection(event.target) || isInteractiveSwipeExclusion(event.target)) return
+    if (hasActiveSelection(event.target)) return
     const root = viewportRef.current
     if (!root) return
-    if (hasHorizontalScrollableAncestor(event.target, root)) return
-    if (isSystemSwipeStart(root, event.clientX)) return
-    const viewportWidth = root.ownerDocument.defaultView?.innerWidth ?? root.clientWidth
-    if (viewportWidth > 0 && event.clientX < EDGE_GUARD_PX) return
+    const { canHorizontal, canSwipeUp } = evaluateDeckGestureStart({
+      target: event.target,
+      clientX: event.clientX,
+      root,
+      itemCount: items.length,
+      hasSwipeUpAction: Boolean(latestRef.current.swipeUpAction),
+    })
+    if (!canHorizontal && !canSwipeUp) return
 
     flushPendingSettle()
 
@@ -434,10 +475,12 @@ export function InboxUnreadCardDeck<T>({
       startX: event.clientX,
       startY: event.clientY,
       startTime: event.timeStamp || Date.now(),
+      canHorizontal,
+      canSwipeUp,
       axis: "pending",
     }
     attachInteractionBlurGuard()
-  }, [attachInteractionBlurGuard, flushPendingSettle, items.length])
+  }, [attachInteractionBlurGuard, flushPendingSettle, items.length, latestRef])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current
@@ -452,18 +495,34 @@ export function InboxUnreadCardDeck<T>({
     const dy = event.clientY - gesture.startY
 
     if (gesture.axis === "pending") {
-      if (Math.hypot(dx, dy) < AXIS_LOCK_PX) return
-      if (Math.abs(dx) > Math.abs(dy) * AXIS_RATIO) {
-        gesture.axis = "horizontal"
-        suppressClickRef.current = true
-        event.currentTarget.setPointerCapture?.(event.pointerId)
-        viewportRef.current?.setAttribute("data-deck-phase", "dragging")
-      } else {
-        gesture.axis = "vertical"
+      const nextAxis = resolveDeckSwipeAxis(dx, dy, gesture.canHorizontal, gesture.canSwipeUp)
+      if (nextAxis === "pending") return
+      gesture.axis = nextAxis
+      if (nextAxis === "vertical-down") {
         gestureRef.current = null
         syncInteractionBlurGuard()
         return
       }
+      suppressClickRef.current = true
+      if (nextAxis === "vertical-up") latestRef.current.cancelParentSwipe()
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      viewportRef.current?.setAttribute("data-deck-phase", nextAxis === "vertical-up" ? "dragging-up" : "dragging")
+    }
+
+    if (gesture.axis === "vertical-up") {
+      const el = viewportRef.current
+      const upDistance = Math.max(0, -dy)
+      const progress = Math.max(0, Math.min(1, upDistance / SWIPE_UP_THRESHOLD_PX))
+      const armed = upDistance >= SWIPE_UP_THRESHOLD_PX
+      el?.setAttribute("data-deck-up-armed", armed ? "true" : "false")
+      applyVars({
+        frontX: 0,
+        frontY: swipeUpTranslateY(upDistance),
+        upP: progress,
+        nextP: 0,
+        prevP: 0,
+      })
+      return
     }
 
     if (gesture.axis !== "horizontal") return
@@ -489,7 +548,7 @@ export function InboxUnreadCardDeck<T>({
       el?.removeAttribute("data-deck-dir")
       applyVars({ frontX: 0, nextP: 0, prevP: 0 })
     }
-  }, [applyVars, hasNext, hasPrev, resetDeckImmediate, syncInteractionBlurGuard])
+  }, [applyVars, hasNext, hasPrev, latestRef, resetDeckImmediate, syncInteractionBlurGuard])
 
   const finishGesture = useCallback((event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const gesture = gestureRef.current
@@ -498,6 +557,15 @@ export function InboxUnreadCardDeck<T>({
     syncInteractionBlurGuard()
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture?.(event.pointerId)
+    }
+    if (gesture.axis === "vertical-up") {
+      const upDistance = Math.max(0, -(event.clientY - gesture.startY))
+      if (!cancelled && upDistance >= SWIPE_UP_THRESHOLD_PX && latestRef.current.swipeUpAction) {
+        commitSwipeUp()
+      } else {
+        animateToStep("cancel", true)
+      }
+      return
     }
     if (gesture.axis !== "horizontal") return
     if (cancelled) {
@@ -519,7 +587,7 @@ export function InboxUnreadCardDeck<T>({
     } else {
       animateToStep("cancel", true)
     }
-  }, [animateToStep, hasNext, hasPrev, syncInteractionBlurGuard])
+  }, [animateToStep, commitSwipeUp, hasNext, hasPrev, latestRef, syncInteractionBlurGuard])
 
   const onClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (!suppressClickRef.current) return
@@ -753,7 +821,7 @@ export function InboxUnreadCardDeck<T>({
             return (
               <div
                 key={key}
-                ref={isActive ? activeSlotRef : undefined}
+                ref={isActive ? bindActiveSlotNode : undefined}
                 data-deck-slot={slot}
                 data-deck-active={isActive ? "true" : "false"}
                 aria-hidden={isRearRim || undefined}
@@ -829,6 +897,25 @@ export function InboxUnreadCardDeck<T>({
               </div>
             )
           })}
+          {swipeUpAction && (
+            <div aria-hidden="true" data-slot="inbox-swipe-up-cue" className={styles.swipeUpCue}>
+              <div
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs leading-none whitespace-nowrap",
+                  styles.swipeUpCuePill,
+                )}
+              >
+                <span className={cn("inline-flex items-center gap-1.5 font-medium", styles.swipeUpCueIdle)}>
+                  <ArrowUp className="size-3.5 shrink-0" />
+                  <span>{swipeUpAction.label}</span>
+                </span>
+                <span className={cn("items-center gap-1.5 font-semibold", styles.swipeUpCueArmed)}>
+                  <Check className="size-3.5 shrink-0" />
+                  <span>Release to mark read</span>
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
       <div className={cn("pointer-events-none flex min-h-7 shrink-0 items-center justify-center gap-2 pt-1.5 pb-0.5", styles.deckDotsRow)}>
