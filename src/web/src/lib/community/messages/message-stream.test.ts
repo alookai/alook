@@ -524,14 +524,22 @@ describe("message stream monotonic visibility", () => {
     const wsReplaced = reduceMessageOverlay(wsRes.state, { type: "wsMessage", message: wsReplacement }, canonicalMap)
     expect(wsReplaced.state.liveIds).toEqual(["m-ab-c-v2"])
 
+    // Outbox intent with srv: nonce is never matched as compound identity.
+    const withSrvIntent = submit(wsReplaced.state, intent("srv:non-identity", 99, {
+      message: { ...localMessage("srv-pending"), authorId: "a:b" },
+    }))
+    const srvBase = canonical("m-srv", 99, "srv:non-identity", { authorId: "a:b" })
+    canonicalMap.set(srvBase.id, srvBase)
+
     // baseChanged for remaining pairs settles exact author+nonce pairs only.
-    const baseRes = reduceMessageOverlay(wsReplaced.state, { type: "baseChanged", messages: baseMessages }, canonicalMap)
-    expect(baseRes.state.outboxByNonce.size).toBe(0)
+    const baseRes = reduceMessageOverlay(withSrvIntent, { type: "baseChanged", messages: [...baseMessages, srvBase] }, canonicalMap)
+    expect(baseRes.state.outboxByNonce.has("srv:non-identity")).toBe(true)
+    expect(baseRes.state.outboxByNonce.size).toBe(1)
     expect(baseRes.state.liveIds).toHaveLength(pairs.length)
     expect(baseRes.state.liveIds).toContain("m-base-0")
     expect(baseRes.state.liveIds).not.toContain("m-ab-c-v2")
 
-    const materialized = materialize(baseMessages, baseRes.state, canonicalMap)
+    const materialized = materialize(baseMessages, { ...baseRes.state, outboxByNonce: new Map() }, canonicalMap)
     expect(materialized.map(m => m.id)).toEqual(baseMessages.map(m => m.id))
     expect(stringifySpy).not.toHaveBeenCalled()
     stringifySpy.mockRestore()

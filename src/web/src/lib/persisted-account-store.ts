@@ -50,15 +50,12 @@ type ColdIdentityHandoff = {
   scope: string
   raw: string
   decoded: DecodedDiskSnapshot
-  generation: number
 }
 
 let coldIdentityHandoff: ColdIdentityHandoff | undefined
-let coldHandoffGeneration = 0
 
 export function invalidateColdIdentityHandoff(): void {
   coldIdentityHandoff = undefined
-  coldHandoffGeneration += 1
 }
 
 export function rememberColdIdentityHandoff(
@@ -76,7 +73,6 @@ export function rememberColdIdentityHandoff(
     scope: epochs.scope,
     raw,
     decoded,
-    generation: coldHandoffGeneration,
   }
 }
 
@@ -216,14 +212,14 @@ function consumeColdIdentityHandoff(
 function qualifyPersister(
   key: string,
   userId: string | null,
-  captureSnapshot: (raw: string, decoded: DecodedDiskSnapshot, handoffGeneration?: number) => void,
+  captureSnapshot: (raw: string, decoded: DecodedDiskSnapshot) => void,
 ): Promise<PersistedAccountEligibility> {
   return cacheTransaction("readwrite", async (store) => {
     await clearAccountRows(store, userId, true)
     const current = await readEligibility(store, key, userId)
     const handoff = consumeColdIdentityHandoff(key, userId, current)
     if (handoff) {
-      captureSnapshot(handoff.raw, handoff.decoded, handoff.generation)
+      captureSnapshot(handoff.raw, handoff.decoded)
       return {
         device: handoff.device,
         scope: handoff.scope,
@@ -316,11 +312,11 @@ export function createAccountIdbPersisterCore(options: {
 }) {
   const { key, userId } = options
   let persisting = true
-  let initialSnapshot: { raw: string; decoded: DecodedDiskSnapshot; handoffGeneration?: number } | undefined
+  let initialSnapshot: { raw: string; decoded: DecodedDiskSnapshot } | undefined
   let captureInitialSnapshot = true
   const discardInitialSnapshot = () => { captureInitialSnapshot = false; initialSnapshot = undefined }
-  const eligibility = qualifyPersister(key, userId, (raw, decoded, handoffGeneration) => {
-    if (captureInitialSnapshot) initialSnapshot = { raw, decoded, handoffGeneration }
+  const eligibility = qualifyPersister(key, userId, (raw, decoded) => {
+    if (captureInitialSnapshot) initialSnapshot = { raw, decoded }
   })
   void eligibility.catch(() => undefined)
   const pendingClients = new Map<string, { client: PersistedClient; version: number }>()
@@ -403,17 +399,10 @@ export function createAccountIdbPersisterCore(options: {
     restoreClient: async () => {
       try {
         const read = withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store, current) => {
-          const expected = await eligibility
-          const trustedHandoff = initialSnapshot?.handoffGeneration !== undefined
-            && initialSnapshot.handoffGeneration === coldHandoffGeneration
-          let decoded: DecodedDiskSnapshot | undefined
-          if (trustedHandoff) {
-            decoded = initialSnapshot!.decoded
-          } else {
-            const raw = await promisifyRequest<unknown>(store.get(key))
-            decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
-          }
+          const raw = await promisifyRequest<unknown>(store.get(key))
+          const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
           discardInitialSnapshot()
+          const expected = await eligibility
           if (!decoded || decoded.ownerEpochs.device !== expected.device || decoded.ownerEpochs.account !== expected.account) {
             store.delete(key)
             return undefined

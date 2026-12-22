@@ -72,7 +72,7 @@ describe("established account recovery", () => {
     expect(await readPersistedAccountIdentity()).toBeUndefined()
   })
 
-  it("reads and parses the persisted blob once across cold identity check and initial restore", async () => {
+  it("parses the persisted blob once and skips qualification reread across cold identity check and initial restore", async () => {
     const client = new QueryClient()
     client.setQueryData(communityKeys.communityDbCollection(user.id, "profiles"), [
       profileSchema.parse({ id: user.id, name: "Cached A", discriminator: "0042", avatar: "A", avatarVersion: 1, aboutMe: "Cached self", bannerColor: null, statusEmoji: null, statusText: "" }),
@@ -96,7 +96,13 @@ describe("established account recovery", () => {
     const parseSpy = vi.spyOn(JSON, "parse")
 
     expect(await readPersistedAccountIdentity()).toEqual(user)
+    expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+
     const reader = createIdbPersister(user.id)
+    expect(await reader.isCurrent()).toBe(true)
+    // Qualification consumed the cold handoff without rereading or reparsing the blob.
+    expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+
     const restored = await reader.restoreClient()
     expect(restored?.clientState.queries.find(q => q.queryKey[3] === "profiles")?.state.data).toEqual([
       expect.objectContaining({ id: user.id, name: "Cached A" }),
@@ -104,16 +110,17 @@ describe("established account recovery", () => {
     expect(restored?.clientState.queries.find(q => q.queryKey[3] === "messages")?.state.data).toEqual([
       expect.objectContaining({ id: "m-1", content: "cold boot body" }),
     ])
-    expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+    // Restore verifies byte freshness (1 read) while reusing the already-parsed snapshot (1 total JSON.parse).
+    expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(2)
     expect(parseSpy.mock.calls.filter(([input]) => input === raw)).toHaveLength(1)
 
-    // Handoff is one-shot: a subsequent fresh persister reads from IDB normally.
+    // Handoff is one-shot: a subsequent fresh persister reads and parses from IDB during qualification.
     const secondReader = createIdbPersister(user.id)
     expect(await secondReader.restoreClient()).toBeDefined()
-    expect(getSpy.mock.calls.filter(([query]) => query === blob).length).toBeGreaterThan(1)
+    expect(parseSpy.mock.calls.filter(([input]) => input === raw)).toHaveLength(2)
   })
 
-  it("invalidates cold handoff on persist, clear, account switch, storage reset, and epoch drift while isolating domains", async () => {
+  it("invalidates cold handoff on persist, clear, account switch, storage reset, epoch drift, and cross-tab disk writes", async () => {
     await populate()
 
     // Application-domain persister for same user does not consume community handoff.
@@ -122,7 +129,7 @@ describe("established account recovery", () => {
     expect(await appPersister.isCurrent()).toBe(true)
     const getSpy = vi.spyOn(IDBObjectStore.prototype, "get")
     const communityReader = createIdbPersister(user.id, "community")
-    expect(await communityReader.restoreClient()).toBeDefined()
+    expect(await communityReader.isCurrent()).toBe(true)
     expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(0)
     getSpy.mockRestore()
 
@@ -131,8 +138,9 @@ describe("established account recovery", () => {
     const otherAccount = createIdbPersister("identity-b")
     expect(await otherAccount.restoreClient()).toBeUndefined()
     const afterSwitchSpy = vi.spyOn(IDBObjectStore.prototype, "get")
-    expect(await createIdbPersister(user.id).restoreClient()).toBeDefined()
-    expect(afterSwitchSpy.mock.calls.filter(([query]) => query === blob).length).toBeGreaterThan(0)
+    const afterSwitchReader = createIdbPersister(user.id)
+    expect(await afterSwitchReader.isCurrent()).toBe(true)
+    expect(afterSwitchSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
     afterSwitchSpy.mockRestore()
 
     // persistClient invalidates handoff so fresh writes win.
@@ -147,13 +155,22 @@ describe("established account recovery", () => {
     const afterWrite = await createIdbPersister(user.id).restoreClient()
     expect(afterWrite?.clientState.queries[0]?.state.data).toEqual([expect.objectContaining({ name: "Updated A" })])
 
-    // notifyAccountStorageReset invalidates even an already-qualified handoff before restoreClient.
+    // Cross-tab disk write after cold identity read (same epochs) is detected on restoreClient.
     expect(await readPersistedAccountIdentity()).toEqual(user)
-    const pendingReader = createIdbPersister(user.id)
-    expect(await pendingReader.isCurrent()).toBe(true)
+    const crossTabReader = createIdbPersister(user.id)
+    expect(await crossTabReader.isCurrent()).toBe(true)
+    const disk = JSON.parse((await get<string>(blob))!)
+    disk.clientState.queries[0].state.data[0].name = "Cross-Tab A"
+    await set(blob, JSON.stringify(disk))
+    const crossTabRestored = await crossTabReader.restoreClient()
+    expect(crossTabRestored?.clientState.queries[0]?.state.data).toEqual([expect.objectContaining({ name: "Cross-Tab A" })])
+
+    // notifyAccountStorageReset clears pending handoff so qualification rereads IDB.
+    expect(await readPersistedAccountIdentity()).toEqual(user)
     notifyAccountStorageReset()
     const afterResetSpy = vi.spyOn(IDBObjectStore.prototype, "get")
-    expect(await pendingReader.restoreClient()).toBeDefined()
+    const resetReader = createIdbPersister(user.id)
+    expect(await resetReader.isCurrent()).toBe(true)
     expect(afterResetSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
     afterResetSpy.mockRestore()
 

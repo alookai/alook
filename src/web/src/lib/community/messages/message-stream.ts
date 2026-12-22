@@ -126,6 +126,20 @@ function setByIdentity<V>(index: IdentityIndex<V>, authorId: string, clientNonce
   byNonce.set(clientNonce, value)
 }
 
+function addToIdentitySet(
+  index: IdentityIndex<Set<string>>,
+  authorId: string,
+  clientNonce: string,
+  id: string,
+): void {
+  let ids = getByIdentity(index, authorId, clientNonce)
+  if (!ids) {
+    ids = new Set()
+    setByIdentity(index, authorId, clientNonce, ids)
+  }
+  ids.add(id)
+}
+
 function trimLiveDeltas(liveIds: Set<string>, read: (id: string) => CanonicalMessage | undefined): void {
   const overflow = liveIds.size - MAX_LIVE_MESSAGE_DELTAS
   if (overflow <= 0) return
@@ -161,12 +175,7 @@ function upsertLiveCanonical(
   if (liveIdsByIdentity) {
     const indexed = read(message.id)
     if (indexed && hasCompoundIdentity(indexed)) {
-      let ids = getByIdentity(liveIdsByIdentity, indexed.authorId, indexed.clientNonce)
-      if (!ids) {
-        ids = new Set()
-        setByIdentity(liveIdsByIdentity, indexed.authorId, indexed.clientNonce, ids)
-      }
-      ids.add(message.id)
+      addToIdentitySet(liveIdsByIdentity, indexed.authorId, indexed.clientNonce, message.id)
     }
   }
 }
@@ -408,12 +417,7 @@ export function reduceMessageOverlay(
         for (const id of liveIds) {
           const current = read(id)
           if (current && hasCompoundIdentity(current)) {
-            let ids = getByIdentity(liveIdsByIdentity, current.authorId, current.clientNonce)
-            if (!ids) {
-              ids = new Set()
-              setByIdentity(liveIdsByIdentity, current.authorId, current.clientNonce, ids)
-            }
-            ids.add(id)
+            addToIdentitySet(liveIdsByIdentity, current.authorId, current.clientNonce, id)
           }
         }
       }
@@ -431,9 +435,8 @@ export function reduceMessageOverlay(
       }
       for (const [nonce, intent] of outboxByNonce) {
         const intentIdentity = { authorId: intent.message.authorId, clientNonce: nonce }
-        const matched = hasCompoundIdentity(intentIdentity)
-          ? getByIdentity(baseByIdentity, intentIdentity.authorId, intentIdentity.clientNonce)
-          : undefined
+        if (!hasCompoundIdentity(intentIdentity)) continue
+        const matched = getByIdentity(baseByIdentity, intentIdentity.authorId, intentIdentity.clientNonce)
         if (!matched) continue
         outboxByNonce.delete(nonce)
         if (!pruneContained) upsertLiveCanonical(liveIds, matched, read, liveIdsByIdentity)
