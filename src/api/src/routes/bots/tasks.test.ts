@@ -677,5 +677,39 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     const noThreadRes = await req.human("GET", "/api/community/bots/tasks/msg_forum_nothread", { env })
     expect(noThreadRes.status).toBe(200)
     expect(await noThreadRes.json()).toMatchObject({ canReply: false, replyChannelId: null, threadChannelId: null })
+
+    // Hidden foreign bot authors on sourceMessage and replies normalize to human /api/community/users/:id/avatar?v=N
+    // (zero /api/community/bots/ leak and zero fallback-initial existence oracle)
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_hid_src", channelId: "ch_1", authorId: "bot_hidden_src",
+      authorName: "HiddenSrc", authorImage: "/api/community/bots/bot_hidden_src/avatar?v=2", authorAvatarVersion: 2,
+      content: "Hidden bot opener", type: "default", seq: 50, replyToId: null, deletedAt: null,
+      createdAt: "2026-12-22T02:00:00.000Z",
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "ch_1", name: "design-review", type: "text", serverId: "srv_1", parentChannelId: null, archived: false }, canSend: true },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{ botId: "bot_1", note: "Working", blocked: 0, createdAt: "2026-12-22T02:01:00.000Z", updatedAt: "2026-12-22T02:01:00.000Z" }],
+      doneEvents: [], ownerDoneHit: false, events: [], hasMoreEvents: false,
+      directReplies: [{
+        id: "r_hid", channelId: "ch_1", authorId: "bot_hidden_reply", content: "Hidden reply",
+        type: "default", seq: 51, replyToId: "msg_hid_src", createdAt: "2026-12-22T02:02:00.000Z",
+        authorName: "HiddenReply", authorImage: "/api/community/bots/bot_hidden_reply/avatar?v=4",
+        authorAvatarVersion: 4, hasAttachments: false,
+      }],
+      threadReplies: [], hasMoreThreadReplies: false, threadChannelId: null, threadArchived: false, sourceHasAttachments: false,
+    })
+    const hidDetailRes = await req.human("GET", "/api/community/bots/tasks/msg_hid_src", { env })
+    expect(hidDetailRes.status).toBe(200)
+    const hidBody = (await hidDetailRes.json()) as {
+      sourceMessage: Record<string, unknown>
+      replies: Array<Record<string, unknown>>
+    }
+    expect(hidBody.sourceMessage.authorAvatar).toBe("/api/community/users/bot_hidden_src/avatar?v=2")
+    expect(hidBody.replies[0]?.authorAvatar).toBe("/api/community/users/bot_hidden_reply/avatar?v=4")
+    expect("authorIsBot" in hidBody.sourceMessage).toBe(false)
+    expect("authorIsBot" in (hidBody.replies[0] ?? {})).toBe(false)
   })
 })

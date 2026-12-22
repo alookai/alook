@@ -6,6 +6,7 @@ import {
   mapMessageForApi,
   readCommunityMessageProfiles,
   readCommunityResourceProfiles,
+  type ApiMessageReplyRow,
   type ApiResourceProfileReader,
 } from "./message-payload"
 import type { ApiDoorTarget } from "./resolve-ref"
@@ -252,7 +253,7 @@ async function enrichMessages(
   profiles: CommunityResourceProfile[]
   relatedMessages: CommunityMessageResource[]
   latestSeq: number
-  openerReplyRows?: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+  openerReplyRows?: ApiMessageReplyRow[]
   newBoundaryTarget?: CommunityMessagePosition | null
   hasBatchedNewBoundaryTarget?: boolean
 }> {
@@ -303,9 +304,7 @@ async function enrichMessages(
   >
   let latestSeq: number
   let initialProfiles: CommunityResourceProfile[] = []
-  let openerReplyRows:
-    | Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
-    | undefined
+  let openerReplyRows: ApiMessageReplyRow[] | undefined
   let newBoundaryTarget: CommunityMessagePosition | null | undefined
   let hasBatchedNewBoundaryTarget = false
   let approvalByMessageId: Awaited<
@@ -687,7 +686,7 @@ export async function readCommunityMessageWindow(
       ok: true
       page: ApiMessagePage
       resolvedAnchorId?: string
-      openerReplyRows?: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+      openerReplyRows?: ApiMessageReplyRow[]
       newBoundaryTarget?: CommunityMessagePosition | null
       hasBatchedNewBoundaryTarget?: boolean
     }

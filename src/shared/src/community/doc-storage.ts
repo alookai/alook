@@ -463,6 +463,9 @@ export async function resolveDocAccess(
       canManageShare: isOwner,
     }
   }
+  if (actor.kind === "work_thread_machine") {
+    return { page, canEdit: false, canManageShare: false }
+  }
 
   if (linkedChannel) {
     if (!linkedChannel.canDelegateEdit) {

@@ -180,7 +180,12 @@ export async function authorizeAttachment(
   actor: Pick<ApiCommunityActor, "userId"> | ApiCommunityActor,
   db: Database,
   attachmentId: string,
-  options?: { requireHuman?: boolean; channelId?: string },
+  options?: {
+    requireHuman?: boolean
+    channelId?: string
+    ownUploadScope?: "bot" | "work_thread"
+    excludeRemoteClone?: boolean
+  },
 ) {
   const row = await withD1Retry(
     () =>

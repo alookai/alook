@@ -354,6 +354,9 @@ export const pagesRoutes = new Hono<AppEnv>()
   })
   .delete("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
+    if (actor.kind === "work_thread_machine") {
+      return Response.json({ error: "forbidden" }, { status: 403 })
+    }
     const pageId = c.req.param("id")
     const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
     const db = getPrimaryDb(c.env.DB)

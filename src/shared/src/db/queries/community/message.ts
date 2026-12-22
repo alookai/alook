@@ -587,6 +587,7 @@ export async function getMessagesByIdsInChannels(db: Database, ids: string[], ch
             friendshipId: communityMessage.friendshipId,
             discriminator: user.discriminator,
             authorEmail: user.email,
+            authorIsBot: user.isBot,
           })
           .from(communityMessage)
           .innerJoin(user, eq(communityMessage.authorId, user.id))

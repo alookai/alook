@@ -418,6 +418,60 @@ describe("pages & public-pages routes", () => {
       "owner_1",
       { ownUploadScope: "work_thread" },
     )
+
+    // work_thread_machine CANNOT edit OTHER user's collaborative Docs/Slides (canEdit: false -> 403)
+    const otherUserDoc = {
+      id: "page_other_doc",
+      artifactId: "doc_other",
+      archiveAttachmentId: "att_other",
+      ownerUserId: "other_user_2",
+      botId: "other_user_2",
+      publicShareToken: null,
+      type: "docs",
+      title: "Other User Doc",
+      createdAt: "2026-12-16T05:00:00.000Z",
+    }
+    q.communityPage.getReadableResource.mockResolvedValueOnce(otherUserDoc)
+    const crossTenantAccess = await resolveDocAccess(
+      {} as never,
+      "page_other_doc",
+      { kind: "work_thread_machine", userId: "owner_1", ownerUserId: "owner_1" },
+    )
+    expect(crossTenantAccess).toEqual({
+      page: otherUserDoc,
+      canEdit: false,
+      canManageShare: false,
+    })
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(otherUserDoc)
+    const crossTenantPut = await app.request(
+      "https://alook.ai/api/community/pages/page_other_doc/doc",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ markdown: "# Hijacked", ifMatch: "etag-1" }),
+      },
+      env,
+    )
+    expect(crossTenantPut.status).toBe(403)
+
+    // work_thread_machine CANNOT delete any page (403)
+    const wtDelete = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_1",
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
+        },
+      },
+      env,
+    )
+    expect(wtDelete.status).toBe(403)
   })
 
   it("supports slides read/write preserving theme.css, page-scoped asset upload/immutable read, and R2 cascade delete", async () => {

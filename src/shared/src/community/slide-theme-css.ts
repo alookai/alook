@@ -131,11 +131,25 @@ function hasUnquotedBraces(src: string): boolean {
   return false
 }
 
+const BLOCKED_GLOBAL_PROPS = new Set(["all", "contain", "isolation", "content-visibility"])
+const BLOCKED_ROOT_PROPS = new Set([
+  "overflow",
+  "overflow-x",
+  "overflow-y",
+  "overflow-block",
+  "overflow-inline",
+  "overflow-clip-margin",
+  "clip",
+  "clip-path",
+  "-webkit-clip-path",
+])
+
 function sanitizeDeclarations(
   body: string,
   assetBaseUrl: string,
   keyframePrefix: string,
   declaredKeyframes: ReadonlySet<string>,
+  isRootScope = false,
 ): string {
   const parts: string[] = []
   for (const { text: raw, balanced } of splitCssTopLevel(body, ";", false)) {
@@ -146,7 +160,8 @@ function sanitizeDeclarations(
     const val = raw.slice(colon + 1).trim()
     if (!prop || !val || val.includes("\\") || /[{}]/.test(val) || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) continue
     const lowerProp = prop.toLowerCase()
-    if (lowerProp === "contain" || lowerProp === "isolation") continue
+    if (BLOCKED_GLOBAL_PROPS.has(lowerProp)) continue
+    if (isRootScope && BLOCKED_ROOT_PROPS.has(lowerProp)) continue
     if (lowerProp === "position") {
       const clean = val.replace(/!important$/i, "").trim().toLowerCase()
       if (clean !== "static" && clean !== "relative" && clean !== "absolute") continue
@@ -235,6 +250,53 @@ function collectDeclaredKeyframes(css: string): Set<string> {
   return names
 }
 
+function stripSelectorGroupings(sel: string): string | null {
+  let out = ""
+  let parenDepth = 0
+  let bracketDepth = 0
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i]!
+    if (ch === "\\" && i + 1 < sel.length) {
+      if (parenDepth === 0 && bracketDepth === 0) out += sel.slice(i, i + 2)
+      i++
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      const end = scanQuotedEnd(sel, i)
+      if (end < 0) return null
+      i = end
+      continue
+    }
+    if (ch === "(") { parenDepth++; continue }
+    if (ch === ")") {
+      if (parenDepth === 0) return null
+      parenDepth--
+      continue
+    }
+    if (ch === "[") { bracketDepth++; continue }
+    if (ch === "]") {
+      if (bracketDepth === 0) return null
+      bracketDepth--
+      continue
+    }
+    if (parenDepth === 0 && bracketDepth === 0) out += ch
+  }
+  return parenDepth === 0 && bracketDepth === 0 ? out.trim() : null
+}
+
+function targetsRootScope(rawSelectors: string): boolean {
+  for (const { text: sel, balanced } of splitCssTopLevel(rawSelectors, ",", true)) {
+    if (!balanced) return true
+    if (!sel) continue
+    const flat = stripSelectorGroupings(sel)
+    if (flat === null) return true
+    if (/^(?::root|html|body|:host|\.alook-slide-stage)(?:$|[:.[#])/i.test(flat) && !/[\s>+~]/.test(flat)) {
+      return true
+    }
+  }
+  return false
+}
+
 function processCssBlocks(
   css: string,
   scopeSelector: string,
@@ -291,7 +353,8 @@ function processCssBlocks(
       continue
     }
     if (hasUnquotedBraces(blockBody)) continue
-    const decls = sanitizeDeclarations(blockBody, assetBaseUrl, keyframePrefix, declaredKeyframes)
+    const isRootScope = insideKeyframes || targetsRootScope(prelude)
+    const decls = sanitizeDeclarations(blockBody, assetBaseUrl, keyframePrefix, declaredKeyframes, isRootScope)
     if (!decls) continue
     if (insideKeyframes) {
       if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) out.push(`${prelude}{${decls}}`)

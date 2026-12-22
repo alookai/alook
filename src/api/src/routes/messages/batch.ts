@@ -1,7 +1,8 @@
-import { canonicalCommunityUserImage } from "@alook/shared"
+import { scopeForChannel } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
+import { getActorEgress } from "../../services/actor-egress"
 import { getDb } from "../../services/db"
 import { stripMessageRowPiiFilterMetadataForViewer } from "../../services/message-payload"
 import { requireMessageSurfaceAccess } from "../../services/permissions"
@@ -33,12 +34,15 @@ export const messageBatchRoutes = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const parentAccess = await requireMessageSurfaceAccess(db, body.channelId, userId)
     if (!parentAccess.ok) return c.json({ error: parentAccess.error }, parentAccess.status)
+    const parentChannel = parentAccess.value.channel
     const [rawMessages, childThreads] = await Promise.all([
       ids.length > 0
         ? queries.communityMessage.getMessagesByIdsInScope(db, ids, { channelId: body.channelId })
         : Promise.resolve([]),
       firstInChannelIds.length > 0
-        ? queries.communityChannel.getDirectChildThreadsByIds(db, body.channelId, firstInChannelIds)
+        ? queries.communityChannel.getDirectChildThreadsByIds(db, body.channelId, firstInChannelIds, {
+            includeArchived: parentChannel.type === "forum",
+          })
         : Promise.resolve([]),
     ])
     if (childThreads.length !== firstInChannelIds.length) {
@@ -47,18 +51,12 @@ export const messageBatchRoutes = new Hono<AppEnv>()
     const firstMessageRows = firstInChannelIds.length > 0
       ? await queries.communityMessage.getFirstMessageResourcesByChannelIds(db, firstInChannelIds)
       : []
-    const messages = rawMessages.map((row) => {
-      const cleaned = stripMessageRowPiiFilterMetadataForViewer(row, userId)
-      const { authorEmail: _authorEmail, ...rest } = cleaned
-      return {
-        ...rest,
-        authorImage: canonicalCommunityUserImage(
-          row.authorId,
-          row.authorImage,
-          row.authorAvatarVersion ?? 0,
-        ),
-      }
-    })
+    const egress = getActorEgress(c, db, userId)
+    const projected = await egress.projectBatchMessages(
+      scopeForChannel(userId, parentChannel),
+      rawMessages,
+    )
+    const messages = projected.map((row) => stripMessageRowPiiFilterMetadataForViewer(row, userId))
     const firstMessages = firstMessageRows.map(({ channelId, content }) => ({ channelId, content }))
     return c.json({ messages, firstMessages })
   })

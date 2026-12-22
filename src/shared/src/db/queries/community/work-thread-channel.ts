@@ -74,6 +74,31 @@ export async function listActiveOwnerBotsForWorkThread(
   return rows.map((row) => ({ id: row.id, userId: row.id, name: row.name, discriminator: row.discriminator }));
 }
 
+async function listEnrolledOwnerBotsForWorkThread(
+  db: Database,
+  channelId: string,
+  ownerUserId: string,
+): Promise<ActiveOwnerBotIdentity[]> {
+  const rows = await db
+    .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+    .from(communityChannelMember)
+    .innerJoin(
+      user,
+      and(
+        eq(user.id, communityChannelMember.userId),
+        eq(user.ownerUserId, ownerUserId),
+        eq(user.isBot, true),
+        isNull(user.deletedAt),
+      ),
+    )
+    .innerJoin(communityBotBinding, activeBotBindingJoin)
+    .where(and(
+      eq(communityChannelMember.channelId, channelId),
+      eq(communityChannelMember.relation, "access"),
+    ));
+  return rows.map((row) => ({ id: row.id, userId: row.id, name: row.name, discriminator: row.discriminator }));
+}
+
 export async function resolveActiveOwnerBotMentionsForWorkThread(
   db: Database,
   input: {
@@ -165,33 +190,60 @@ export async function enrollAndExtractOwnerBotMentions(
     messageCreatedAt?: string;
     authorId?: string;
     ownerBots?: readonly ActiveOwnerBotIdentity[];
+    allowEnroll?: boolean;
   },
 ): Promise<{
   mentionedBotUserIds: string[];
   ownerBots: ActiveOwnerBotIdentity[];
   ownerBotHandles: string[];
 }> {
-  const resolved = await resolveActiveOwnerBotMentionsForWorkThread(db, input);
+  const allowEnroll = input.allowEnroll !== false;
+  let candidateBots = input.ownerBots;
+  if (!allowEnroll) {
+    const enrolled = await listEnrolledOwnerBotsForWorkThread(db, input.channelId, input.ownerUserId);
+    if (input.ownerBots) {
+      const enrolledIds = new Set(enrolled.map((bot) => bot.userId));
+      candidateBots = input.ownerBots.filter((bot) => enrolledIds.has(bot.userId));
+    } else {
+      candidateBots = enrolled;
+    }
+  }
+  const resolved = await resolveActiveOwnerBotMentionsForWorkThread(db, {
+    ...input,
+    ...(candidateBots ? { ownerBots: candidateBots } : {}),
+  });
   if (resolved.mentionedBotUserIds.length > 0) {
     let referenceIso = input.messageCreatedAt;
     let messageSeq = input.messageSeq;
-    if (!referenceIso && input.messageId) {
+    if ((!referenceIso || messageSeq === undefined) && input.messageId) {
       const msgRows = await db
         .select({ createdAt: communityMessage.createdAt, seq: communityMessage.seq })
         .from(communityMessage)
         .where(eq(communityMessage.id, input.messageId))
         .limit(1);
-      referenceIso = msgRows[0]?.createdAt;
+      referenceIso = referenceIso ?? msgRows[0]?.createdAt;
       messageSeq = messageSeq ?? msgRows[0]?.seq;
     }
-    const statements = buildEnrollOwnerBotStatements(db, {
-      channelId: input.channelId,
-      ownerUserId: input.ownerUserId,
-      botUserIds: resolved.mentionedBotUserIds,
-      messageId: input.messageId,
-      messageSeq,
-      addedAt: isoMinusOneMs(referenceIso),
-    });
+    const statements = allowEnroll
+      ? buildEnrollOwnerBotStatements(db, {
+          channelId: input.channelId,
+          ownerUserId: input.ownerUserId,
+          botUserIds: resolved.mentionedBotUserIds,
+          messageId: input.messageId,
+          messageSeq,
+          addedAt: isoMinusOneMs(referenceIso),
+        })
+      : input.messageId
+        ? resolved.mentionedBotUserIds.map((botUserId) =>
+            db.insert(communityMention).values({
+              messageId: input.messageId!,
+              channelId: input.channelId,
+              ...(messageSeq !== undefined ? { messageSeq } : {}),
+              userId: botUserId,
+              kind: MENTION_KIND.MENTION,
+            }).onConflictDoNothing(),
+          )
+        : [];
     if (statements.length > 0) await runBatchDynamic(db, statements);
   }
   return resolved;

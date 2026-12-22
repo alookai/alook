@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   listExistingWorkThreadChannelIds: vi.fn(),
   loadNotificationSettingLookupsForUsers: vi.fn(),
   findWakeCandidates: vi.fn(),
+  getActiveDoNamesForMachine: vi.fn(),
   listMessageAttachments: vi.fn(),
   notify: vi.fn(),
 }))
@@ -61,6 +62,10 @@ vi.mock("@alook/shared/db", async (original) => {
       communityBot: {
         ...mod.queries.communityBot,
         findWakeCandidates: mocks.findWakeCandidates,
+      },
+      communityMachine: {
+        ...mod.queries.communityMachine,
+        getActiveDoNamesForMachine: mocks.getActiveDoNamesForMachine,
       },
       communityAttachment: {
         ...mod.queries.communityAttachment,
@@ -1831,6 +1836,7 @@ describe("machine-work DO streaming and lifecycle", () => {
       ownerUserId: "owner-1",
       messageId: "msg-agent-1",
       content: "Looping in @Claudette#4567 to review this patch.",
+      allowEnroll: false,
     })
     // Owner receives MESSAGE_CREATE; bot receives mention-only agent:wake with canonical /.work/<id> ref
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({ type: "community:message.create", channelId: "wt-bot-1" }), expect.any(String))
@@ -1977,8 +1983,100 @@ describe("machine-work DO streaming and lifecycle", () => {
       ownerUserId: "owner-1",
       messageId: "msg-agent-trailing",
       content: "@Claudette#4567 please take over",
+      allowEnroll: false,
     })
     expect(sentFrames).toHaveLength(1)
+
+    // Cross-machine wakes MUST respect allowRemoteMachines=false (blocked) vs true (allowed)
+    const remoteFetchCalls: Array<{ name: string; url: string }> = []
+    const remoteCtx = {
+      ...ctx,
+      env: {
+        ...ctx.env,
+        WS_DO: {
+          idFromName: (name: string) => name as unknown as DurableObjectId,
+          get: (id: DurableObjectId) => ({
+            fetch: async (req: Request) => {
+              remoteFetchCalls.push({ name: String(id), url: req.url })
+              return new Response("ok", { status: 200 })
+            },
+          }),
+        },
+      },
+    } as unknown as typeof ctx
+    mocks.getActiveDoNamesForMachine.mockResolvedValue(["do-remote-b"])
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: nextThread,
+      message: makeWorkMessage({
+        id: "msg-remote-blocked",
+        channelId: "wt-bot-1",
+        seq: 6,
+        createdAt: "2026-12-15T00:00:05.000Z",
+        content: "@RemoteBlocked#1111 ping",
+        embeds: "[]",
+        authorProfile: null,
+      }),
+    })
+    mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
+      mentionedBotUserIds: ["bot-remote-blocked"],
+      ownerBots: [],
+      ownerBotHandles: ["RemoteBlocked#1111"],
+    })
+    mocks.findWakeCandidates.mockResolvedValueOnce([{
+      ...claudetteCandidate,
+      botUserId: "bot-remote-blocked",
+      name: "RemoteBlocked",
+      discriminator: "1111",
+      machineId: "machine-remote-b",
+      allowRemoteMachines: false,
+    }])
+    await handleWorkUplinkFrame(remoteCtx, {
+      type: "work:turn_done",
+      channelId: "wt-bot-1",
+      turnId: "t-remote-blocked",
+      status: "completed",
+      finalText: "@RemoteBlocked#1111 ping",
+      blocks: [{ kind: "text", text: "@RemoteBlocked#1111 ping" }],
+    }, identity, ws)
+    expect(remoteFetchCalls).toHaveLength(0)
+
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: nextThread,
+      message: makeWorkMessage({
+        id: "msg-remote-allowed",
+        channelId: "wt-bot-1",
+        seq: 7,
+        createdAt: "2026-12-15T00:00:06.000Z",
+        content: "@RemoteAllowed#2222 ping",
+        embeds: "[]",
+        authorProfile: null,
+      }),
+    })
+    mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
+      mentionedBotUserIds: ["bot-remote-allowed"],
+      ownerBots: [],
+      ownerBotHandles: ["RemoteAllowed#2222"],
+    })
+    mocks.findWakeCandidates.mockResolvedValueOnce([{
+      ...claudetteCandidate,
+      botUserId: "bot-remote-allowed",
+      name: "RemoteAllowed",
+      discriminator: "2222",
+      machineId: "machine-remote-b",
+      allowRemoteMachines: true,
+    }])
+    await handleWorkUplinkFrame(remoteCtx, {
+      type: "work:turn_done",
+      channelId: "wt-bot-1",
+      turnId: "t-remote-allowed",
+      status: "completed",
+      finalText: "@RemoteAllowed#2222 ping",
+      blocks: [{ kind: "text", text: "@RemoteAllowed#2222 ping" }],
+    }, identity, ws)
+    expect(remoteFetchCalls).toHaveLength(1)
+    expect(remoteFetchCalls[0]?.name).toBe("community-machine:do-remote-b")
 
     // work:session_close forwards cleanupScratch: true
     const forwarded: string[] = []

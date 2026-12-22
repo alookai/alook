@@ -1,7 +1,8 @@
 import type Sqlite from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
-import { createOrGetDM, getDMBetween, listDMs } from "../../src/db/queries/community/dm"
+import { createOrGetDM, getDMBetween, listDMs, listReadableDmMemberUserIds } from "../../src/db/queries/community/dm"
+import { resolveChannelContentRecipientUserIds, resolveChannelNotificationRecipientUserIds } from "../../src/db/queries/community/members-resolver"
 import { createGroupDM, listGroupDMs } from "../../src/db/queries/community/group-dm"
 import { createMessage } from "../../src/db/queries/community/message"
 import { user } from "../../src/db/schema"
@@ -146,5 +147,22 @@ describe("listDMs ordering", () => {
     expect(readChan(grpOld.id)).toEqual({ messageCount: 3, lastMessageAt: realGrpOld.createdAt })
     expect((await listDMs(db, "viewer")).map((r) => r.id)).toEqual(["dm_old", "dm_new", "dm_empty"])
     expect((await listGroupDMs(db, "viewer")).map((r) => r.id)).toEqual([grpOld.id, grpNew.id])
+  })
+
+  it("excludes blocked DM peers from listReadableDmMemberUserIds and channel recipient resolvers in both directions", async () => {
+    const t0 = "2026-09-27T01:00:00.000Z"
+    sqlite.prepare("INSERT INTO user (id, name, email) VALUES ('u_a', 'Alice', 'a@t.test'), ('u_b', 'Bob', 'b@t.test')").run()
+    sqlite.prepare("INSERT INTO community_channel (id, type, created_at) VALUES ('dm_blk', 'dm', ?)").run(t0)
+    sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('m1', 'dm_blk', 'u_a', 'access', ?), ('m2', 'dm_blk', 'u_b', 'access', ?)").run(t0, t0)
+
+    expect((await listReadableDmMemberUserIds(db, "dm_blk")).sort()).toEqual(["u_a", "u_b"])
+    expect((await resolveChannelContentRecipientUserIds(db, "dm_blk")).sort()).toEqual(["u_a", "u_b"])
+    expect((await resolveChannelNotificationRecipientUserIds(db, "dm_blk")).sort()).toEqual(["u_a", "u_b"])
+
+    sqlite.prepare("INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES ('fr_blk', 'u_a', 'u_b', 'blocked', ?, ?)").run(t0, t0)
+
+    expect(await listReadableDmMemberUserIds(db, "dm_blk")).toEqual([])
+    expect(await resolveChannelContentRecipientUserIds(db, "dm_blk")).toEqual([])
+    expect(await resolveChannelNotificationRecipientUserIds(db, "dm_blk")).toEqual([])
   })
 })
