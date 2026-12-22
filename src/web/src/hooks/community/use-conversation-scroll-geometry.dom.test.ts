@@ -515,8 +515,10 @@ describe("use-conversation-scroll-geometry", () => {
     }
 
     // Leading fold collapse (msg:id:b1 -> msg:id:b3) & expand (msg:id:b3 -> msg:id:b1) are NOT prepends.
-    expect(isLeadingFirstKeyFoldTransition([foldCollapsed, b3], "msg:id:b1", "msg:id:b3")).toBe(true)
-    expect(isLeadingFirstKeyFoldTransition([foldExpanded, b1, b3], "msg:id:b3", "msg:id:b1")).toBe(true)
+    const leading: FlatItem = { kind: "leading", key: "rail:leading", leadingState: "hero" }
+    expect(isLeadingFirstKeyFoldTransition([], "msg:id:b1", "msg:id:b3")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([leading, foldCollapsed, b3], "msg:id:b1", "msg:id:b3")).toBe(true)
+    expect(isLeadingFirstKeyFoldTransition([leading, foldExpanded, b1, b3], "msg:id:b3", "msg:id:b1")).toBe(true)
     // Real pagination prepend (old0 prepended before b3 or before expanded fold) is NOT a fold transition.
     expect(isLeadingFirstKeyFoldTransition([older, foldCollapsed, b3], "msg:id:b3", "msg:id:old0")).toBe(false)
     expect(isLeadingFirstKeyFoldTransition([older, foldExpanded, b1, b3], "msg:id:b1", "msg:id:old0")).toBe(false)
@@ -564,6 +566,7 @@ describe("use-conversation-scroll-geometry", () => {
       viewportOffset: 60,
       firstMessageKey: "msg:id:b3",
     })
+    expect(captureRowKeyAnchor(null, [foldCollapsed, b3], "message-chain-fold:b1")).toBeNull()
     expect(captureRowKeyAnchor(root, [foldCollapsed, b3], "missing-key", bridge)).toBeNull()
   })
 })

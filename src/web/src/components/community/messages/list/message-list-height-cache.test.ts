@@ -810,6 +810,7 @@ describe("message-list-height-cache", () => {
     const foldWithoutReply: FlatItem = { ...foldWithReply, replyTo: undefined }
     expect(estimateFlatItemSize(foldWithReply, 390, 1)).toBe(56 + 12)
     expect(estimateFlatItemSize(foldWithReply, 640, 1)).toBe(54 + 12)
+    expect(estimateFlatItemSize(foldWithReply, 0, 1)).toBe(54 + 12)
     expect(estimateFlatItemSize(foldWithoutReply, 390, 1)).toBe(28 + 12)
     expect(estimateFlatItemSize(foldWithoutReply, 640, 1)).toBe(28 + 12)
   })

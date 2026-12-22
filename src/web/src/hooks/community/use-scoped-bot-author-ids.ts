@@ -63,11 +63,10 @@ function collectScopedBotIds(
   if (!queryClient || (serverId === undefined)) return { botIds, maskedIds }
   const record = (members: readonly ScopedMemberEntry[] = [], observed = false) => {
     for (const member of members) {
-      if (!member.userId) continue
-      if (member.isBot === true || member.kind === "bot") {
+      if (member.userId && (member.isBot === true || member.kind === "bot")) {
         botIds.add(member.userId)
         maskedIds.delete(member.userId)
-      } else if (member.isBot === false || member.kind === "human" || observed) {
+      } else if (member.userId && (member.isBot === false || member.kind === "human" || observed)) {
         if (!botIds.has(member.userId)) maskedIds.add(member.userId)
       }
     }
