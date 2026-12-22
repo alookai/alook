@@ -225,6 +225,10 @@ export function publishCommunityGroupDmCreated(
   const previews = conversation.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
     notifyManager.batch(() => {
+      const existingScope = registry.runtime.ws.get().channelAccessScopes.get(conversation.id)
+      if (!existingScope || (existingScope.generation === 0 && !existingScope.revoked)) {
+        registry.runtime.ws.actions.rememberChannelAccess(null, conversation.id, null, { expectGrantEcho: true })
+      }
       upsertRows(registry, "channels", [canonicalChannelRow({
         ...channel,
         preview: conversation.preview,

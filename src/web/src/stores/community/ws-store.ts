@@ -71,6 +71,7 @@ type ChannelAccessScope = {
   generation: number
   revoked: boolean
   denialCode?: CommunityApiError["code"]
+  pendingSelfCreateGrant?: boolean
 }
 
 export type CommunityWsStoreState = {
@@ -80,7 +81,7 @@ export type CommunityWsStoreState = {
   revokedServerIds: Set<string>
   beginChannelMembershipChange: (serverId: string | null, channelId: string, options?: { preserveRevocation: boolean }) => number
   observeChannelScope: (serverId: string | null, channelId: string, parentChannelId?: string | null) => void
-  rememberChannelAccess: (serverId: string | null, channelId: string, parentChannelId?: string | null) => void
+  rememberChannelAccess: (serverId: string | null, channelId: string, parentChannelId?: string | null, options?: { expectGrantEcho?: boolean }) => void
   revokeChannelAccess: (serverId: string | null, channelId: string, denialCode?: CommunityApiError["code"]) => string[]
   revokeServerAccess: (serverId: string) => void
   grantServerAccess: (serverId: string) => void
@@ -526,8 +527,14 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   beginChannelMembershipChange: (serverId, channelId, options) => {
     const scopes = new Map(get().channelAccessScopes)
     const previous = scopes.get(channelId)
+    if (!options?.preserveRevocation && previous?.pendingSelfCreateGrant && !previous.revoked && previous.serverId === serverId) {
+      const { pendingSelfCreateGrant: _consumed, ...rest } = previous
+      scopes.set(channelId, rest)
+      setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
+      return rest.generation
+    }
     const generation = (previous?.generation ?? 0) + 1
-    const { denialCode, ...prior } = previous ?? {}
+    const { denialCode, pendingSelfCreateGrant: _drop, ...prior } = previous ?? {}
     scopes.set(channelId, { ...prior, serverId, revoked: !!options?.preserveRevocation && !!previous?.revoked, generation,
       ...(options?.preserveRevocation && previous?.revoked && denialCode ? { denialCode } : {}) })
     setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
@@ -542,10 +549,14 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
   },
 
-  rememberChannelAccess: (serverId, channelId, parentChannelId) => {
+  rememberChannelAccess: (serverId, channelId, parentChannelId, options) => {
     const scopes = new Map(get().channelAccessScopes)
     const previous = scopes.get(channelId)
-    scopes.set(channelId, { serverId, parentChannelId, generation: previous?.generation ?? 0, revoked: false })
+    const pendingSelfCreateGrant = !previous?.revoked && (
+      previous?.pendingSelfCreateGrant || (!!options?.expectGrantEcho && (previous?.generation ?? 0) === 0)
+    )
+    scopes.set(channelId, { serverId, parentChannelId, generation: previous?.generation ?? 0, revoked: false,
+      ...(pendingSelfCreateGrant ? { pendingSelfCreateGrant: true } : {}) })
     if (parentChannelId && scopes.get(parentChannelId)?.revoked) {
       const parent = scopes.get(parentChannelId)!
       scopes.set(parentChannelId, { serverId: parent.serverId, parentChannelId: parent.parentChannelId, generation: parent.generation, revoked: false })
@@ -561,7 +572,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     }
     for (const id of affected) {
       const previous = scopes.get(id)
-      scopes.set(id, { serverId, ...previous, generation: (previous?.generation ?? 0) + (previous?.revoked ? 0 : 1), revoked: true,
+      const { pendingSelfCreateGrant: _drop, ...prior } = previous ?? {}
+      scopes.set(id, { serverId, ...prior, generation: (previous?.generation ?? 0) + (previous?.revoked ? 0 : 1), revoked: true,
         ...(denialCode ? { denialCode } : {}) })
     }
     setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))

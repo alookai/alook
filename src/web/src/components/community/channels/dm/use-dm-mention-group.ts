@@ -6,6 +6,7 @@ import type { ComposerHandle, ComposerSendMeta } from "@/components/community/me
 import type { AcceptDmMessageArgs, DmSendReceipt } from "@/hooks/community/use-dm-message-sender"
 import { useBots } from "@/hooks/community/use-bots"
 import { useCreateGroupDm } from "@/hooks/community/use-group-dm-mutations"
+import { useCommunityRuntime } from "@/stores/community/runtime"
 import { isAbortError } from "@/lib/errors"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import type { SendAttachment } from "@/lib/community/models/message"
@@ -55,7 +56,7 @@ export function useDmMentionGroup({
   peer: DmMentionGroupParticipant | null
   peerOwnedByViewer: boolean
   composerRef: RefObject<ComposerHandle | null>
-  captureActiveView: () => ActiveViewGuard
+  captureActiveView: () => ActiveViewGuard & { assertOwner: () => void }
   acceptDmMessage: (args: AcceptDmMessageArgs) => DmSendReceipt
   commitDirectDmSend: (
     markdown: string,
@@ -67,6 +68,7 @@ export function useDmMentionGroup({
   clearReplyTo: () => void
   navigateToDm: (href: string) => void
 }) {
+  const communityRuntime = useCommunityRuntime()
   const botsQuery = useBots({ enabled: false })
   const createGroupDm = useCreateGroupDm()
   const muted = useDmMentionGroupPromptMuted(currentUser.id)
@@ -143,24 +145,31 @@ export function useDmMentionGroup({
     if (!activePrompt || busyPromptIdRef.current === activePrompt.id) return
     const snapshot = activePrompt
     const promptId = snapshot.id
-    const assertActive = captureActiveView()
+    const captured = captureActiveView()
+    const assertView: ActiveViewGuard = Object.assign(() => captured.assertOwner(), { signal: captured.signal })
     busyPromptIdRef.current = promptId
     setPromptState((cur) => (cur?.id === promptId ? { ...cur, creating: true, error: null } : cur))
     void (async () => {
       try {
         const memberIds = [snapshot.peer.userId, ...snapshot.mentionedOthers.map((m) => m.userId)]
         const conversation = await createGroupDm.mutateAsync({ memberIds, name: null })
-        assertActive()
+        assertView()
+        if (communityRuntime.ws.actions.isChannelAccessRevoked(conversation.id, null)) {
+          throw new DOMException("Channel access revoked", "AbortError")
+        }
         const receipt = acceptDmMessage({
-          assertActive,
+          assertActive: assertView,
           dmId: conversation.id,
           content: snapshot.markdown,
           ...(snapshot.mentionType ? { mentionType: snapshot.mentionType } : {}),
           attachments: snapshot.attachments,
           author: currentUser,
         })
-        if (receipt.accepted) await receipt.committed
-        assertActive()
+        if (receipt.accepted) {
+          const commit = await receipt.committed
+          if (!commit.ok && isAbortError(commit.error)) throw commit.error
+        }
+        assertView()
         onEndTyping()
         composerRef.current?.resetAfterSubmit({ transferFiles: receipt.accepted })
         clearReplyTo()
@@ -182,6 +191,7 @@ export function useDmMentionGroup({
     activePrompt,
     captureActiveView,
     clearReplyTo,
+    communityRuntime,
     composerRef,
     createGroupDm,
     currentUser,
