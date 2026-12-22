@@ -162,6 +162,12 @@
   min-height: 280px;
 }
 
+@media (pointer: coarse) {
+  .prose :global(.ProseMirror[contenteditable="true"]) {
+    font-size: max(16px, 1rem);
+  }
+}
+
 .prose :global(.ProseMirror p.is-editor-empty:first-child::before) {
   content: attr(data-placeholder);
   float: left;

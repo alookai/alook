@@ -28,6 +28,7 @@ vi.mock("./invite-accept-client", () => ({
 }))
 
 import InviteShellPage, { metadata } from "./page"
+import { InviteShellFrame } from "./invite-shell-frame"
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -128,5 +129,28 @@ describe("InviteShellPage signup tracking and token parsing", () => {
       }
       container.remove()
     }
+  })
+
+  it("wraps invite content in a safe-area-padded ScrollArea while keeping full-bleed backdrop and dvh bounds", () => {
+    const { container } = render(
+      <InviteShellFrame backdrop={<div data-testid="invite-backdrop" className="absolute inset-0" />}>
+        <h1>Join Alook</h1>
+      </InviteShellFrame>,
+    )
+
+    const landing = container.querySelector('[data-alook="invite-landing"]')
+    const backdrop = container.querySelector('[data-testid="invite-backdrop"]')
+    const viewport = container.querySelector('[data-slot="scroll-area-viewport"]')
+    const content = container.querySelector('[data-slot="scroll-area-content"]')
+    const card = container.querySelector('[data-alook="invite-landing-card"]')
+
+    expect(landing).toHaveClass("h-dvh")
+    expect(landing).not.toHaveClass("min-h-screen")
+    expect(backdrop?.parentElement).toBe(landing)
+    expect(viewport).toHaveClass("overflow-y-auto")
+    expect(content).toHaveClass("min-h-full")
+    expect(content?.className).toMatch(/safeContent/)
+    expect(card).toHaveClass("my-auto")
+    expect(content?.contains(card)).toBe(true)
   })
 })

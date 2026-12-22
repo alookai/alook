@@ -119,11 +119,12 @@ describe("WebView route policy and gesture containment contract", () => {
     }
   })
 
-  it("forbids legacy 100vh / min-h-screen / h-screen utilities on declared /c and /sign-in app roots", () => {
+  it("forbids legacy 100vh / min-h-screen / h-screen utilities on declared /c, /sign-in, and /c/invite-shell app roots", () => {
     const legacyViewportHeightRe = /\b(?:min-h-screen|h-screen)\b|(?:\b(?:min-h|h)-\[100vh\])|(?:(?:min-)?height\s*:\s*100vh\b)/
     const guardedAppRootDirs = [
       resolve(webAppRoot, "c"),
       resolve(webAppRoot, "(auth)"),
+      resolve(webAppRoot, "(public-community)"),
     ]
     const violations: string[] = []
     for (const dir of guardedAppRootDirs) {
