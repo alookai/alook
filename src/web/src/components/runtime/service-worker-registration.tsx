@@ -123,7 +123,19 @@ export function ServiceWorkerRegistration() {
         if (disposed) return
         pendingForceRegisterRef.current = false
         lastSwUpdateAtRef.current = Date.now()
-        await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
+        const registration = await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
+        if (
+          shouldForceRegister
+          && !disposed
+          && registration
+          && !registration.installing
+          && !registration.waiting
+          && typeof registration.update === "function"
+        ) {
+          // Per W3C SW Register Step 6, re-registering an identical scope/scriptURL can resurrect
+          // an uninstalling registration without triggering Update; run an explicit update check.
+          await Promise.resolve(registration.update()).catch(() => {})
+        }
       })()
         .catch(() => { console.warn("Public asset service worker registration unavailable") })
         .finally(() => { if (registrationPromise === pending) registrationPromise = null })
