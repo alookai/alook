@@ -594,6 +594,16 @@ describe("E2E UI workflow", () => {
     expect(mobileWebkit).toContain("path: ~/.cache/ms-playwright")
     expect(mobileWebkit).toContain("key: playwright-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
     expect(mobileWebkit).toContain("playwright install-deps webkit")
+    const mobileWebkitDepsStep = mobileWebkit.match(
+      /- name: Install Playwright WebKit system dependencies\n[\s\S]*?(?=\n      - |\n  [a-z]|$)/,
+    )?.[0]
+    expect(mobileWebkitDepsStep).toBeDefined()
+    expect(mobileWebkitDepsStep).toContain("/etc/systemd/resolved.conf.d/ubuntu-ci.conf")
+    expect(mobileWebkitDepsStep).toContain("trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT")
+    expect(mobileWebkitDepsStep).toContain("/etc/apt/apt-mirrors.txt")
+    expect(mobileWebkitDepsStep!.indexOf("/etc/apt/apt-mirrors.txt")).toBeLessThan(
+      mobileWebkitDepsStep!.indexOf("playwright install-deps webkit"),
+    )
     expect(mobileWebkit).toContain("playwright install webkit")
     expect(mobileWebkit).toContain("e2e-build-artifact.mjs verify")
     expect(mobileWebkit).toContain('ALOOK_E2E_PREBUILT: "1"')
@@ -786,10 +796,22 @@ describe("CI workflow graph", () => {
     expect(e2e).toContain("cp src/queue-worker/.dev.vars.example src/queue-worker/.dev.vars")
     expect(e2e).toContain("src/api/.dev.vars")
     expect(e2e.match(/ci-e2e-encryption-key-32chars!!/g)).toHaveLength(3)
+    expect(e2e).toContain("- name: Restore pristine migrated D1 state cache")
+    expect(e2e).toContain("path: .ci/d1-migrated-state")
+    expect(e2e).toContain("key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/api/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}")
     expect(e2e).toContain("- name: Apply local D1 migrations\n        run: |")
+    expect(e2e).toContain("if [[ -d .ci/d1-migrated-state/v3/d1 ]] && find .ci/d1-migrated-state/v3/d1 -name '*.sqlite' -size +0c -print -quit | grep -q .; then")
+    expect(e2e).toContain("cp -a .ci/d1-migrated-state src/web/.wrangler/state")
     expect(e2e).toContain('log="${RUNNER_TEMP:-/tmp}/db-migrate.log"')
     expect(e2e).toContain('if pnpm run db:migrate >"$log" 2>&1; then')
+    expect(e2e).toContain("cp -a src/web/.wrangler/state .ci/d1-migrated-state")
     expect(e2e).toContain('cat "$log"')
+    expect(e2e.indexOf("Restore pristine migrated D1 state cache")).toBeLessThan(
+      e2e.indexOf("Apply local D1 migrations"),
+    )
+    expect(e2e.indexOf("cp -a src/web/.wrangler/state .ci/d1-migrated-state")).toBeLessThan(
+      e2e.indexOf("- name: Start dev servers"),
+    )
     expect(e2e).toContain("- name: Start dev servers\n        run: |")
     expect(e2e).toContain("- name: Wait for services\n        run: |")
     expect(e2e.indexOf("pnpm --filter @alook/ws-do dev &")).toBeLessThan(
@@ -1306,9 +1328,9 @@ describe("Turbo CI execution", () => {
   ]
 
   it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, WebKit, tsc, web-nm, PrevRelease, and merge CLIs", () => {
-    // 3 chromium + 1 sharded chromium/webkit + 1 webkit + 8 web-nm + 1 prev-release-web + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 18 static caches
+    // 3 chromium + 1 sharded chromium/webkit + 1 webkit + 8 web-nm + 1 prev-release-web + 2 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 19 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 6)
+      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 7)
     // 11 main-only restore/save pairs: 7 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
     expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
       .toHaveLength(cachedJobs.length + 4)
@@ -1419,7 +1441,13 @@ describe("Turbo CI execution", () => {
     )?.[0]
     expect(webkitDepsStep).toBeDefined()
     expect(webkitDepsStep).toContain("if: matrix.shard == 'webkit'")
+    expect(webkitDepsStep).toContain("/etc/systemd/resolved.conf.d/ubuntu-ci.conf")
+    expect(webkitDepsStep).toContain("trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT")
+    expect(webkitDepsStep).toContain("/etc/apt/apt-mirrors.txt")
     expect(webkitDepsStep).toContain("pnpm --filter @alook/web exec playwright install-deps webkit")
+    expect(webkitDepsStep!.indexOf("/etc/apt/apt-mirrors.txt")).toBeLessThan(
+      webkitDepsStep!.indexOf("pnpm --filter @alook/web exec playwright install-deps webkit"),
+    )
     expect(webkitDepsStep).not.toContain("cache-hit")
     expect(updateGate).toContain("needs: [scope, desktop-web-bundles, ui-e2e-build]")
     expect(updateGate).toContain("name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}")
@@ -1488,6 +1516,16 @@ describe("Turbo CI execution", () => {
         { id: 19, size_in_bytes: 2, created_at: "2026-12-16T18:00:00Z", key: `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaOld}` },
         { id: 20, size_in_bytes: 2, created_at: "2026-12-16T19:00:00Z", key: `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaNew}` },
         { id: 21, size_in_bytes: 559, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-x86_64-unknown-linux-gnu-build-unix-Linux-x64-0c0b627b-f6e541c8" },
+        { id: 32, size_in_bytes: 1056, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-desktop-rust-Linux-x64-89e587de-f8626ebc" },
+        { id: 33, size_in_bytes: 1058, created_at: "2026-12-16T19:00:00Z", key: "v0-rust-desktop-rust-Linux-x64-89e587de-3420e6e6" },
+        { id: 34, size_in_bytes: 783, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-android-pr-aarch64-desktop-android-Linux-x64-89e587de-f8626ebc" },
+        { id: 35, size_in_bytes: 784, created_at: "2026-12-16T19:00:00Z", key: "v0-rust-android-pr-aarch64-desktop-android-Linux-x64-89e587de-3420e6e6" },
+        { id: 36, size_in_bytes: 848, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-desktop-rust-Windows_NT-x64-6ed45b39-af2c35d7" },
+        { id: 37, size_in_bytes: 849, created_at: "2026-12-16T19:00:00Z", key: "v0-rust-desktop-rust-Windows_NT-x64-6ed45b39-ddab8e20" },
+        { id: 38, size_in_bytes: 186, created_at: "2026-12-16T17:00:00Z", key: `node-cache-Windows-x64-pnpm-${hash64}` },
+        { id: 39, size_in_bytes: 187, created_at: "2026-12-16T19:00:00Z", key: `node-cache-Windows-x64-pnpm-${hash64New}` },
+        { id: 40, size_in_bytes: 120, created_at: "2026-12-16T17:00:00Z", key: `setup-java-Linux-x64-gradle-${hash64}` },
+        { id: 41, size_in_bytes: 121, created_at: "2026-12-16T19:00:00Z", key: `setup-java-Linux-x64-gradle-${hash64New}` },
         { id: 22, size_in_bytes: 410, created_at: "2026-12-16T17:00:00Z", key: `web-nm-v2-Linux-X64-node22.23.5-${hash64}` },
         { id: 27, size_in_bytes: 412, created_at: "2026-12-16T19:00:00Z", key: `web-nm-v2-Linux-X64-node22.23.5-${hash64New}` },
         { id: 23, size_in_bytes: 506, created_at: "2026-12-16T17:00:00Z", key: `node-cache-Linux-x64-pnpm-${hash64}` },
@@ -1509,7 +1547,7 @@ describe("Turbo CI execution", () => {
       .filter(Boolean)
       .map((line) => Number(line.split("\t")[0]))
       .sort((a, b) => a - b)
-    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30])
+    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40])
   })
 
   it("keeps staging-*.yml workflows strictly workflow_dispatch-only using real YAML parsing", () => {

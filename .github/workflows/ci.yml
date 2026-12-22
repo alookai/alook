@@ -1144,16 +1144,33 @@ jobs:
           printf 'BETTER_AUTH_SECRET=ci-e2e-secret\nBETTER_AUTH_URL=http://localhost:3000\nENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!\n' > src/api/.dev.vars
           cp src/queue-worker/.dev.vars.example src/queue-worker/.dev.vars
           sed -i 's|^ENCRYPTION_KEY=$|ENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!|' src/queue-worker/.dev.vars
+      - name: Restore pristine migrated D1 state cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/d1-migrated-state
+          key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/api/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}
       - name: Apply local D1 migrations
         run: |
-          log="${RUNNER_TEMP:-/tmp}/db-migrate.log"
-          if pnpm run db:migrate >"$log" 2>&1; then
-            lines=$(wc -l < "$log")
-            echo "Applied local D1 migrations successfully (${lines} lines redirected to ${log})."
+          set -euo pipefail
+          if [[ -d .ci/d1-migrated-state/v3/d1 ]] && find .ci/d1-migrated-state/v3/d1 -name '*.sqlite' -size +0c -print -quit | grep -q .; then
+            rm -rf src/web/.wrangler/state
+            mkdir -p src/web/.wrangler
+            cp -a .ci/d1-migrated-state src/web/.wrangler/state
+            echo "Restored pristine migrated D1 state from cache."
           else
-            status=$?
-            cat "$log"
-            exit "$status"
+            log="${RUNNER_TEMP:-/tmp}/db-migrate.log"
+            rm -rf src/web/.wrangler/state
+            if pnpm run db:migrate >"$log" 2>&1; then
+              lines=$(wc -l < "$log")
+              echo "Applied local D1 migrations successfully (${lines} lines redirected to ${log})."
+              rm -rf .ci/d1-migrated-state
+              mkdir -p .ci
+              cp -a src/web/.wrangler/state .ci/d1-migrated-state
+            else
+              status=$?
+              cat "$log"
+              exit "$status"
+            fi
           fi
       - name: Start dev servers
         run: |
@@ -1988,7 +2005,13 @@ jobs:
         if: steps.web-nm-check.outputs.ready != 'true'
         run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - name: Install Playwright WebKit system dependencies
-        run: pnpm --filter @alook/web exec playwright install-deps webkit
+        run: |
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nDomains=~ubuntu.com\n' | sudo tee /etc/systemd/resolved.conf.d/ubuntu-ci.conf
+          trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT
+          sudo systemctl restart systemd-resolved
+          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
+          pnpm --filter @alook/web exec playwright install-deps webkit
       - name: Install Playwright WebKit
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @alook/web exec playwright install webkit
@@ -2104,7 +2127,13 @@ jobs:
         run: pnpm --filter @alook/web exec playwright install ${{ matrix.shard }}
       - name: Install Playwright WebKit system dependencies
         if: matrix.shard == 'webkit'
-        run: pnpm --filter @alook/web exec playwright install-deps webkit
+        run: |
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nDomains=~ubuntu.com\n' | sudo tee /etc/systemd/resolved.conf.d/ubuntu-ci.conf
+          trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT
+          sudo systemctl restart systemd-resolved
+          printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
+          pnpm --filter @alook/web exec playwright install-deps webkit
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
       - name: Download exact-head build artifact for Blog and D1 state
         if: needs.scope.outputs.run_worker_build == 'true'
