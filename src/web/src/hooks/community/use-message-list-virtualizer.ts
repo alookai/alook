@@ -353,12 +353,7 @@ export function useMessageListVirtualizer({
       resolvingEstimatedKeyRef.current = null
       if (isRemeasuringRef.current) return false
       const isInitialEstimateResolution = resolvingKey !== null && resolvingKey === item.key
-      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(
-        item,
-        delta,
-        instance?.scrollOffset,
-        isInitialEstimateResolution,
-      ) ?? false
+      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(item, delta, instance?.scrollOffset, isInitialEstimateResolution) ?? false
     },
     [],
   )

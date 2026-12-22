@@ -382,9 +382,11 @@ export const DesktopMultiAccountPopoverClean: Story = {
       return option!
     })
     // Verify SelectContent (z-70) paints above PopoverContent (z-60) via real hit-testing.
-    const rect = option10.getBoundingClientRect()
-    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
-    await expect(hit && option10.contains(hit)).toBe(true)
+    await waitFor(async () => {
+      const rect = option10.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      await expect(hit && option10.contains(hit)).toBe(true)
+    })
     await userEvent.click(option10)
     await waitFor(async () => {
       await expect(document.querySelector(popoverSelector)).not.toBeNull()
