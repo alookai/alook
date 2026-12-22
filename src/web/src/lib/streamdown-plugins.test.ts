@@ -84,19 +84,30 @@ describe("deferred diagram engine", () => {
     await expect(instance.render("next", "graph TD; A-->B")).resolves.toEqual({ svg: "" })
   })
 
-  it("captures each concurrent render configuration and does not reinitialize repeated renders", async () => {
+  it("captures each concurrent render configuration and initializes every fresh per-render handle", async () => {
     const { mermaid } = await import("./streamdown-plugins")
     const seen: string[] = []
-    let theme = "default"
-    mocks.initialize.mockImplementation((config) => { theme = config.theme })
-    mocks.render.mockImplementation(async () => { seen.push(theme); return { svg: "<svg />" } })
+    mocks.get.mockImplementation(() => {
+      let localTheme = "default"
+      return {
+        initialize(config: { theme?: string }) {
+          mocks.initialize(config)
+          localTheme = config.theme ?? "default"
+        },
+        async render(id: string, source: string) {
+          seen.push(localTheme)
+          return mocks.render(id, source)
+        },
+      }
+    })
     const dark = mermaid.getMermaid({ theme: "dark" }).render("dark", "graph TD; A-->B")
     const forest = mermaid.getMermaid({ theme: "forest" }).render("forest", "graph TD; C-->D")
     await Promise.all([dark, forest])
     expect(seen).toEqual(["dark", "forest"])
     expect(mocks.initialize).toHaveBeenCalledTimes(2)
     await mermaid.getMermaid().render("again", "graph TD; E-->F")
-    expect(mocks.initialize).toHaveBeenCalledTimes(2)
+    expect(seen).toEqual(["dark", "forest", "forest"])
+    expect(mocks.initialize).toHaveBeenCalledTimes(3)
   })
 
   it("allows retry if engine initialization fails", async () => {
