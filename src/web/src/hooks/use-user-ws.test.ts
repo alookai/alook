@@ -12,6 +12,7 @@ import {
   type CommunityWsEvent,
   type CommunityContract,
 } from "@alook/shared"
+import { WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED } from "@/lib/community/ws/ws-connection-types"
 import type { UseUserWsOptions } from "./use-user-ws"
 import * as schemaLifecycle from "../lib/business-schema-lifecycle"
 
@@ -60,6 +61,7 @@ class MockWebSocket {
   onerror: (() => void) | null = null
   onclose: ((event?: { code: number; reason: string; wasClean: boolean }) => void) | null = null
   closed = false
+  closeCalls: Array<{ code: number | undefined; reason: string | undefined }> = []
   sent: string[] = []
 
   constructor(url: string) {
@@ -67,11 +69,15 @@ class MockWebSocket {
     MockWebSocket.instances.push(this)
   }
   send(data: string) { this.sent.push(data) }
-  close(code = 1000, reason = "local detail") {
+  close(code?: number, reason?: string) {
+    if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) {
+      throw new DOMException(`Invalid close code: ${code}`, "InvalidAccessError")
+    }
     if (this.readyState === MockWebSocket.CLOSING || this.readyState === MockWebSocket.CLOSED) return
+    this.closeCalls.push({ code, reason })
     this.closed = true
     this.readyState = MockWebSocket.CLOSED
-    this.onclose?.({ code, reason, wasClean: true })
+    this.onclose?.({ code: code ?? 1000, reason: reason ?? "local detail", wasClean: true })
   }
 
   // Helpers for tests
@@ -831,6 +837,47 @@ describe("useUserWs", () => {
     gate.resolve()
     await flushPromises()
     expect(received).toEqual([])
+  })
+
+  it("closes with a valid RFC 6455 client 4xxx code and schedules reconnect when community admission overloads", async () => {
+    const gate = deferred<void>()
+    const phases: string[] = []
+    const onDisconnect = vi.fn()
+    const { ws } = await mountAuthenticated(
+      {
+        onDisconnect,
+        onConnectionStateChange: (phase) => { phases.push(phase) },
+      },
+      async () => { await gate.promise },
+    )
+    const batch = await resourceBatch()
+    ws.simulateMessage(batch)
+    for (let i = 0; i < 31; i += 1) {
+      ws.simulateMessage({ type: "runtime.status", status: "online" })
+    }
+    expect(ws.closed).toBe(false)
+    expect(ws.closeCalls).toEqual([])
+
+    // 33rd queued frame hits pendingAdmissions >= 32 and must close with a browser-legal code.
+    expect(() => ws.simulateMessage({ type: "runtime.status", status: "online" })).not.toThrow()
+    expect(ws.closed).toBe(true)
+    expect(ws.closeCalls).toEqual([{
+      code: WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED,
+      reason: "Community admission overloaded",
+    }])
+    const closeCode = ws.closeCalls[0]!.code!
+    expect(closeCode === 1000 || (closeCode >= 3000 && closeCode <= 4999)).toBe(true)
+    expect(onDisconnect).toHaveBeenCalledTimes(1)
+    expect(phases.at(-1)).toBe("reconnecting")
+
+    // Reconnect backoff must proceed normally (not treated as permanent/auth rejection).
+    await vi.advanceTimersByTimeAsync(1_500)
+    await flushPromises()
+    expect(MockWebSocket.instances).toHaveLength(2)
+    MockWebSocket.instances[1]!.authenticate()
+    expect(phases.at(-1)).toBe("authenticated")
+    gate.resolve()
+    await flushPromises()
   })
 
   it("connect memo is stable — changing onMessage does NOT create a new connect reference", async () => {
