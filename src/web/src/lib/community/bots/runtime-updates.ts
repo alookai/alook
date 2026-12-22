@@ -32,6 +32,7 @@ const INSTALL_LABELS: Partial<Record<RuntimeInstallMethod, string>> = {
 const MANUAL_BREW_COMMANDS: Readonly<Record<string, string>> = {
   claude: "brew upgrade --cask claude-code",
   "codex-cli": "brew upgrade codex",
+  devin: "brew upgrade --cask devin-cli",
   opencode: "brew upgrade opencode",
 }
 
@@ -46,6 +47,7 @@ const MANUAL_NPM_COMMANDS: Readonly<Record<string, string>> = {
 const MANUAL_SELF_COMMANDS: Readonly<Record<string, string>> = {
   agy: "agy update",
   cursor: "cursor-agent update",
+  devin: "devin update",
 }
 
 export interface MachineWithOptionalCapabilities extends MachineSummary {

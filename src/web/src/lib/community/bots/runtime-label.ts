@@ -5,6 +5,7 @@ const backendLabels = new Map([
   ["codex-cli", "Codex CLI"],
   ["cursor", "Cursor"],
   ["cursor-sdk", "Cursor SDK"],
+  ["devin", "Devin"],
   ["grok", "Grok"],
   ["opencode", "OpenCode"],
   ["pi", "Pi"],

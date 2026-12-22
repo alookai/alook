@@ -1,17 +1,16 @@
 import type { RuntimeReasoningCatalog } from "../../contract.js";
-import type { SpawnedProcessHandle } from "../../internal/adapter.js";
-import { createLineStdoutHandler, DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
-import { spawnAgentProcess } from "../../internal/kill-tree.js";
+import {
+  mapAcpDiscoveryError,
+  runAcpProbeProcess,
+  type DiscoveryProcessDependencies,
+} from "../../internal/discovery-process.js";
 import { normalizeRuntimeModelId, RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
-import { resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
-import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
+import { asRecord } from "../../internal/utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 const AUTH_METHOD_ID = "cached_token";
 const INTERACTIVE_AUTH_METHOD_IDS = new Set(["grok.com"]);
-const CATALOG_PROBE_TIMEOUT_MS = 15_000;
 const CATALOG_NOTIFICATION_GRACE_MS = 50;
-const CATALOG_PROBE_OUTPUT_MAX_BYTES = 1024 * 1024;
 const MODEL_DISPLAY_NAME_MAX = 256;
 const DESCRIPTION_MAX = 512;
 
@@ -112,113 +111,97 @@ export async function probeGrokAcpCatalog(
   command?: string,
   options: GrokAcpCatalogProbeOptions = {},
 ): Promise<GrokAcpProbeResult> {
-  const cwd = options.cwd ?? process.cwd();
-  const spec = resolveSpawnSpec("grok", ["agent", "--no-leader", "stdio"], command);
-  let processHandle: SpawnedProcessHandle;
-  try {
-    processHandle = (options.spawn ?? spawnAgentProcess)(spec.command, spec.args, {
-      cwd,
-      env: scrubbedProbeEnv({ GROK_DISABLE_AUTOUPDATER: "1" }),
-      shell: spec.shell,
-    });
-  } catch {
-    return { status: "unhealthy", lastError: "grok_acp_spawn_failed" };
-  }
-
-  let control: DiscoveryProcessControl<GrokAcpProbeResult>;
-  let expectedId = 1;
   let authenticated = false;
   let catalog: RuntimeReasoningCatalog | undefined;
   let catalogGraceTimer: ReturnType<typeof setTimeout> | undefined;
-  const finish = (value: GrokAcpProbeResult) => {
-    if (catalogGraceTimer) clearTimeout(catalogGraceTimer);
-    control.finish(value);
-  };
-  const write = (method: string, params: Record<string, unknown>, id: number) => {
-    control.write(`${jsonRpcRequest(method, params, id)}\n`);
-  };
-  const onLine = (line: string) => {
-    const message = asRecord(tryParseJsonLine(line));
-    if (!message) return finish({ status: "unhealthy", lastError: "grok_acp_invalid_response" });
-    if (typeof message.method === "string") {
-      if (message.method === "_x.ai/models/update" || message.method === "x.ai/models/update") {
-        catalog = parseGrokModelCatalog(message.params) ?? catalog;
-        if (authenticated && catalog) finish({ status: "compatible", reasoning: catalog });
-      }
-      return;
+  const clearGrace = () => {
+    if (catalogGraceTimer) {
+      clearTimeout(catalogGraceTimer);
+      catalogGraceTimer = undefined;
     }
-    if (message.id !== expectedId) return;
-    if (message.error !== undefined) {
-      return finish({
-        status: "unhealthy",
-        lastError: expectedId === 1
-          ? "grok_acp_initialize_failed"
-          : "grok_acp_authentication_failed",
-      });
-    }
-    if (!("result" in message)) {
-      return finish({ status: "unhealthy", lastError: "grok_acp_invalid_response" });
-    }
-    const result = asRecord(message.result) ?? {};
-    if (expectedId === 1) {
-      const capabilities = asRecord(result.agentCapabilities);
-      const methods = Array.isArray(result.authMethods) ? result.authMethods : [];
-      const methodIds = methods.flatMap((method) => {
-        const id = asRecord(method)?.id;
-        return typeof id === "string" ? [id] : [];
-      });
-      if (result.protocolVersion !== ACP_PROTOCOL_VERSION) {
-        return finish({ status: "unhealthy", lastError: "grok_acp_protocol_incompatible" });
-      }
-      if (capabilities?.loadSession !== true) {
-        return finish({ status: "unhealthy", lastError: "grok_acp_load_session_unsupported" });
-      }
-      if (!methodIds.includes(AUTH_METHOD_ID)) {
-        if (methodIds.some((id) => INTERACTIVE_AUTH_METHOD_IDS.has(id))) {
-          return finish({ status: "unhealthy", lastError: "grok_acp_authentication_failed" });
-        }
-        return finish({ status: "unhealthy", lastError: "grok_acp_cached_auth_unsupported" });
-      }
-      if (options.includeModels === false) return finish({ status: "compatible" });
-      catalog = catalogFromInitialize(result) ?? catalog;
-      expectedId = 2;
-      write("authenticate", { methodId: AUTH_METHOD_ID }, expectedId);
-      return;
-    }
-    authenticated = true;
-    if (catalog) return finish({ status: "compatible", reasoning: catalog });
-    catalogGraceTimer = setTimeout(
-      () => finish({ status: "compatible" }),
-      options.catalogGraceMs ?? CATALOG_NOTIFICATION_GRACE_MS,
-    );
-    catalogGraceTimer.unref?.();
   };
 
-  try {
-    return await runBoundedDiscoveryProcess<GrokAcpProbeResult>({
-      process: processHandle, label: "Grok", timeoutMs: options.timeoutMs ?? CATALOG_PROBE_TIMEOUT_MS,
-      outputMaxBytes: options.outputMaxBytes ?? CATALOG_PROBE_OUTPUT_MAX_BYTES,
-      cleanup: options.cleanup, exitEvent: "exit",
-      onStdout: createLineStdoutHandler(onLine),
-      onExit: () => finish({ status: "unhealthy", lastError: "grok_acp_process_failed" }),
-      onStart: (transport) => {
-        control = transport;
-        write("initialize", {
-          protocolVersion: ACP_PROTOCOL_VERSION,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-          clientInfo: { name: "alook-agent-driver-probe", version: "0.1.31" },
-        }, expectedId);
-      },
-    });
-  } catch (error) {
-    const code = error instanceof DiscoveryProcessError ? error.code : undefined;
-    const lastError = code === "timeout" ? "grok_acp_probe_timeout"
-      : code === "output_limit" ? "grok_acp_output_limit"
-      : code === "transport_unavailable" || code === "write_failed" ? "grok_acp_transport_unavailable"
-      : code === "process_failed" || code === "transport_failed" ? "grok_acp_process_failed"
-      : "grok_acp_probe_failed";
-    return { status: "unhealthy", lastError };
-  } finally {
-    if (catalogGraceTimer) clearTimeout(catalogGraceTimer);
-  }
+  return runAcpProbeProcess<GrokAcpProbeResult>({
+    binary: "grok",
+    args: ["agent", "--no-leader", "stdio"],
+    label: "Grok",
+    command,
+    envOverrides: { GROK_DISABLE_AUTOUPDATER: "1" },
+    deps: options,
+    onSpawnError: () => ({ status: "unhealthy", lastError: "grok_acp_spawn_failed" }),
+    onMalformedJson: (session) => {
+      clearGrace();
+      session.finish({ status: "unhealthy", lastError: "grok_acp_invalid_response" });
+    },
+    onExit: (session) => {
+      clearGrace();
+      session.finish({ status: "unhealthy", lastError: "grok_acp_process_failed" });
+    },
+    onError: (error) => ({ status: "unhealthy", lastError: mapAcpDiscoveryError("grok", error) }),
+    onFinally: clearGrace,
+    onStart: (session) => {
+      session.request("initialize", {
+        protocolVersion: ACP_PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: "alook-agent-driver-probe", version: "0.1.31" },
+      });
+    },
+    onMessage: (message, session) => {
+      const finish = (value: GrokAcpProbeResult) => {
+        clearGrace();
+        session.finish(value);
+      };
+      if (typeof message.method === "string") {
+        if (message.method === "_x.ai/models/update" || message.method === "x.ai/models/update") {
+          catalog = parseGrokModelCatalog(message.params) ?? catalog;
+          if (authenticated && catalog) finish({ status: "compatible", reasoning: catalog });
+        }
+        return;
+      }
+      if (message.id !== session.expectedId) return;
+      if (message.error !== undefined) {
+        return finish({
+          status: "unhealthy",
+          lastError: session.expectedId === 1
+            ? "grok_acp_initialize_failed"
+            : "grok_acp_authentication_failed",
+        });
+      }
+      if (!("result" in message)) {
+        return finish({ status: "unhealthy", lastError: "grok_acp_invalid_response" });
+      }
+      const result = asRecord(message.result) ?? {};
+      if (session.expectedId === 1) {
+        const capabilities = asRecord(result.agentCapabilities);
+        const methods = Array.isArray(result.authMethods) ? result.authMethods : [];
+        const methodIds = methods.flatMap((method) => {
+          const id = asRecord(method)?.id;
+          return typeof id === "string" ? [id] : [];
+        });
+        if (result.protocolVersion !== ACP_PROTOCOL_VERSION) {
+          return finish({ status: "unhealthy", lastError: "grok_acp_protocol_incompatible" });
+        }
+        if (capabilities?.loadSession !== true) {
+          return finish({ status: "unhealthy", lastError: "grok_acp_load_session_unsupported" });
+        }
+        if (!methodIds.includes(AUTH_METHOD_ID)) {
+          if (methodIds.some((id) => INTERACTIVE_AUTH_METHOD_IDS.has(id))) {
+            return finish({ status: "unhealthy", lastError: "grok_acp_authentication_failed" });
+          }
+          return finish({ status: "unhealthy", lastError: "grok_acp_cached_auth_unsupported" });
+        }
+        if (options.includeModels === false) return finish({ status: "compatible" });
+        catalog = catalogFromInitialize(result) ?? catalog;
+        session.request("authenticate", { methodId: AUTH_METHOD_ID });
+        return;
+      }
+      authenticated = true;
+      if (catalog) return finish({ status: "compatible", reasoning: catalog });
+      catalogGraceTimer = setTimeout(
+        () => finish({ status: "compatible" }),
+        options.catalogGraceMs ?? CATALOG_NOTIFICATION_GRACE_MS,
+      );
+      catalogGraceTimer.unref?.();
+    },
+  });
 }

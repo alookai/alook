@@ -3,7 +3,11 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReasoningEffort, RuntimeReasoningCatalog } from "../../contract.js";
-import { normalizeRuntimeModelId, RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
+import {
+  findAcpSelectConfigOption,
+  flattenAcpSelectOptions,
+  normalizeRuntimeModelId,
+} from "../../internal/model-catalog.js";
 import type { ProbeResult, SpawnedProcessHandle } from "../../internal/adapter.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { probeCommandVersion, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
@@ -16,33 +20,6 @@ const AGY_PROBE_EMPTY_CATALOG_RETRY_MS = 500;
 export function agySpawnSpec(command?: string, deps: ProbeDeps = {}, platform = process.platform): { command: string; args: string[]; shell: boolean } {
   const explicit = command?.trim();
   return resolveSpawnSpec("agy", [], explicit || undefined, explicit ? deps : { existsSync, ...deps }, platform);
-}
-
-type OptionEntry = { id: string; displayName?: string };
-
-function flattenSelectOptions(value: unknown): OptionEntry[] {
-  if (!Array.isArray(value)) return [];
-  const entries: OptionEntry[] = [];
-  const seen = new Set<string>();
-  const walk = (items: unknown) => {
-    if (!Array.isArray(items)) return;
-    for (const item of items) {
-      const row = asRecord(item);
-      if (!row) continue;
-      if (Array.isArray(row.options)) {
-        walk(row.options);
-        continue;
-      }
-      const id = normalizeRuntimeModelId(row.value ?? row.modelId);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      const name = typeof row.name === "string" && row.name.trim() ? row.name.trim().slice(0, 256) : undefined;
-      entries.push({ id, ...(name ? { displayName: name } : {}) });
-      if (entries.length >= RUNTIME_MODEL_CATALOG_MAX) return;
-    }
-  };
-  walk(value);
-  return entries;
 }
 
 function sortEfforts(values: Iterable<string>): string[] {
@@ -60,32 +37,27 @@ function sortEfforts(values: Iterable<string>): string[] {
 export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog | undefined {
   const session = asRecord(value);
   if (!session) return undefined;
-  const configOptions = Array.isArray(session.configOptions) ? session.configOptions.map(asRecord) : [];
-  const modelConfig = configOptions.find(
-    (option) => option?.type === "select" && (option.category === "model" || option.id === "model"),
-  );
-  const thoughtConfig = configOptions.find(
-    (option) => option?.type === "select" && (option.category === "thought_level" || option.id === "thought_level"),
-  );
+  const modelConfig = findAcpSelectConfigOption(session.configOptions, "model");
+  const thoughtConfig = findAcpSelectConfigOption(session.configOptions, "thought_level");
   const legacy = asRecord(session.models);
-  const legacyModels = flattenSelectOptions(legacy?.availableModels);
-  const configModels = modelConfig ? flattenSelectOptions(modelConfig.options) : [];
+  const legacyModels = flattenAcpSelectOptions(legacy?.availableModels);
+  const configModels = modelConfig ? flattenAcpSelectOptions(modelConfig.options) : [];
 
   if (configModels.length > 0) {
-    const familyIds = new Set(configModels.map((model) => model.id));
+    const familyIds = new Set(configModels.map((model) => model.value));
     const sortedFamilies = [...familyIds].sort((a, b) => b.length - a.length);
-    const thoughtOptions = thoughtConfig ? flattenSelectOptions(thoughtConfig.options) : [];
-    const allowedEfforts = new Set<string>([...EFFORT_ORDER, ...thoughtOptions.map((option) => option.id)]);
+    const thoughtOptions = thoughtConfig ? flattenAcpSelectOptions(thoughtConfig.options) : [];
+    const allowedEfforts = new Set<string>([...EFFORT_ORDER, ...thoughtOptions.map((option) => option.value)]);
     const thoughtDescriptions = new Map<string, string>();
     for (const option of thoughtOptions) {
-      if (option.displayName) thoughtDescriptions.set(option.id, option.displayName);
+      if (option.name) thoughtDescriptions.set(option.value, option.name);
     }
     const effortsByFamily = new Map<string, string[]>();
     for (const avail of legacyModels) {
-      if (familyIds.has(avail.id)) continue;
-      const family = sortedFamilies.find((candidate) => avail.id.startsWith(`${candidate}-`));
+      if (familyIds.has(avail.value)) continue;
+      const family = sortedFamilies.find((candidate) => avail.value.startsWith(`${candidate}-`));
       if (!family) continue;
-      const effort = avail.id.slice(family.length + 1);
+      const effort = avail.value.slice(family.length + 1);
       if (!effort || !allowedEfforts.has(effort)) continue;
       const list = effortsByFamily.get(family) ?? [];
       list.push(effort);
@@ -96,11 +68,11 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
     const currentThought = normalizeRuntimeModelId(thoughtConfig?.currentValue);
     if (currentModelId && familyIds.has(currentModelId) && thoughtOptions.length > 0) {
       const existing = effortsByFamily.get(currentModelId) ?? [];
-      effortsByFamily.set(currentModelId, [...existing, ...thoughtOptions.map((option) => option.id)]);
+      effortsByFamily.set(currentModelId, [...existing, ...thoughtOptions.map((option) => option.value)]);
     }
 
     const models: RuntimeReasoningCatalog["models"][number][] = configModels.map((model) => {
-      const sorted = sortEfforts(effortsByFamily.get(model.id) ?? []);
+      const sorted = sortEfforts(effortsByFamily.get(model.value) ?? []);
       const supportedReasoningEfforts = sorted.map((effort) => {
         const description = thoughtDescriptions.get(effort);
         return {
@@ -108,12 +80,12 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
           ...(description ? { description } : {}),
         };
       });
-      const defaultEffort = model.id === currentModelId && currentThought && sorted.includes(currentThought)
+      const defaultEffort = model.value === currentModelId && currentThought && sorted.includes(currentThought)
         ? currentThought as ReasoningEffort
         : undefined;
       return {
-        id: model.id,
-        ...(model.displayName ? { displayName: model.displayName } : {}),
+        id: model.value,
+        ...(model.name ? { displayName: model.name } : {}),
         supportedReasoningEfforts,
         ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),
       };
@@ -131,10 +103,10 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
   const currentLegacy = normalizeRuntimeModelId(legacy?.currentModelId);
   return {
     updateMode: "unsupported",
-    ...(currentLegacy && legacyModels.some((model) => model.id === currentLegacy) ? { defaultModelId: currentLegacy } : {}),
+    ...(currentLegacy && legacyModels.some((model) => model.value === currentLegacy) ? { defaultModelId: currentLegacy } : {}),
     models: legacyModels.map((model) => ({
-      id: model.id,
-      ...(model.displayName ? { displayName: model.displayName } : {}),
+      id: model.value,
+      ...(model.name ? { displayName: model.name } : {}),
       supportedReasoningEfforts: [],
     })),
   };

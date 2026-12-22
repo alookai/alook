@@ -32,8 +32,23 @@ describe("builtin config boundary", () => {
     });
   });
 
-  it.each(["codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"])("maps %s without daemon-side switches", (runtime) => {
+  it.each(["codex-app", "codex-cli", "cursor", "devin", "grok", "opencode", "pi", "agy"])("maps %s without daemon-side switches", (runtime) => {
     expect(toBuiltinBackendSelection(config(runtime))).toMatchObject({ backend: runtime });
+  });
+
+  it("maps Devin reasoning without provider configuration", () => {
+    expect(toBuiltinBackendSelection(config("devin", {
+      reasoningEffort: "high",
+      provider: { kind: "custom", apiUrl: "https://example.invalid", apiKey: "must-not-leak" },
+    }))).toEqual({
+      backend: "devin",
+      config: {
+        model: { kind: "default" },
+        command: undefined,
+        environment: undefined,
+        reasoningEffort: "high",
+      },
+    });
   });
 
   it("maps Grok reasoning without provider configuration", () => {

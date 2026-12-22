@@ -14,10 +14,11 @@ import {
   type AcpProcessFactory,
   type JsonRecord,
 } from "../../internal/acp-lane-base.js";
+import { AcpToolCallTracker } from "../../internal/acp-lane-helpers.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
+import { findAcpSelectConfigOption, flattenAcpSelectOptions } from "../../internal/model-catalog.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
 import { asRecord } from "../../internal/utils.js";
-import { flattenCursorAcpSelectOptions } from "./catalog-probe.js";
 
 const AUTH_METHOD_ID = "cursor_login";
 
@@ -26,7 +27,7 @@ export type CursorAcpProcessFactory = AcpProcessFactory<SpawnedProcess>;
 type CursorAcpLaneOptions = AcpLaneBaseOptions;
 
 export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProcess, CursorAcpLaneOptions> {
-  private readonly toolCalls = new Map<string, string | null>();
+  private readonly toolCalls = new AcpToolCallTracker();
 
   constructor(
     factory: CursorAcpProcessFactory,
@@ -94,8 +95,7 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
 
   private async configureModel(session: JsonRecord, ctx: AdapterLaunchContext): Promise<void> {
     const requestedModel = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).model;
-    const configOptions = Array.isArray(session.configOptions) ? session.configOptions : [];
-    const modelConfig = configOptions.map(asRecord).find((option) => option?.id === "model") ?? null;
+    const modelConfig = findAcpSelectConfigOption(session.configOptions, "model", false) ?? null;
     if (!requestedModel) {
       if (typeof modelConfig?.currentValue === "string") {
         this.emitRuntimeEvent({
@@ -108,7 +108,7 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
     if (!modelConfig) {
       throw new AcpIncompatibleError("Installed Cursor ACP does not support model configuration");
     }
-    const options = flattenCursorAcpSelectOptions(modelConfig.options);
+    const options = flattenAcpSelectOptions(modelConfig.options);
     if (options.length === 0) {
       throw new AcpTransientStartError("Cursor ACP model catalog is temporarily unavailable");
     }
@@ -126,8 +126,7 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
     } catch {
       throw new AcpIncompatibleError("Installed Cursor ACP rejected model configuration");
     }
-    const confirmedOptions = Array.isArray(response?.configOptions) ? response.configOptions : [];
-    const confirmedModel = confirmedOptions.map(asRecord).find((option) => option?.id === "model") ?? null;
+    const confirmedModel = findAcpSelectConfigOption(response?.configOptions, "model", false) ?? null;
     if (confirmedModel?.currentValue !== match.value) {
       throw new AcpIncompatibleError("Cursor ACP did not confirm the exact configured model");
     }
@@ -146,12 +145,11 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
     };
     const previousPromptRequestId = this.currentPromptRequestId;
     const previousTerminalOwner = this.terminalOwner;
-    const previousToolCalls = new Map(this.toolCalls);
-    if (delivery === "prompt") this.terminalOwner = prompt.receipt;
-    this.currentPromptRequestId = requestId;
     if (delivery === "prompt") {
+      this.terminalOwner = prompt.receipt;
       this.toolCalls.clear();
     }
+    this.currentPromptRequestId = requestId;
     this.pending.set(requestId, { kind: "prompt", method: "session/prompt", prompt });
     try {
       this.write({
@@ -168,8 +166,6 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
       if (this.currentPromptRequestId === requestId) {
         this.currentPromptRequestId = previousPromptRequestId;
         this.terminalOwner = previousTerminalOwner;
-        this.toolCalls.clear();
-        for (const [toolCallId, name] of previousToolCalls) this.toolCalls.set(toolCallId, name);
       }
       throw error;
     }
@@ -215,43 +211,16 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
     if (this.emitCommonPromptChunkOrPlan(update)) return;
     const updateType = update?.sessionUpdate;
     switch (updateType) {
-      case "tool_call": {
-        if (typeof update.toolCallId !== "string" || typeof update.title !== "string") {
-          this.diagnostic("warning", "Cursor ACP emitted a malformed tool_call update");
-          return;
-        }
-        if (!this.toolCalls.has(update.toolCallId)) {
-          this.toolCalls.set(update.toolCallId, update.title);
-          this.emitRuntimeEvent({
-            kind: "tool_call", callId: update.toolCallId, name: update.title, input: update.rawInput,
-          });
-        }
-        if ((update.status === "completed" || update.status === "failed") && this.toolCalls.get(update.toolCallId) !== null) {
-          this.toolCalls.set(update.toolCallId, null);
-          this.emitRuntimeEvent({
-            kind: "tool_output", callId: update.toolCallId, name: update.title,
-            outcome: update.status === "failed" ? "failed" : "success", output: update.rawOutput,
-          });
-        }
+      case "tool_call":
+        this.toolCalls.handleToolCall(
+          update,
+          (event) => this.emitRuntimeEvent(event),
+          () => this.diagnostic("warning", "Cursor ACP emitted a malformed tool_call update"),
+        );
         return;
-      }
-      case "tool_call_update": {
-        if (
-          typeof update.toolCallId === "string"
-          && (update.status === "completed" || update.status === "failed")
-        ) {
-          const name = this.toolCalls.get(update.toolCallId);
-          if (name === undefined || name === null) return;
-          this.toolCalls.set(update.toolCallId, null);
-          this.emitRuntimeEvent({
-            kind: "tool_output",
-            callId: update.toolCallId,
-            outcome: update.status === "failed" ? "failed" : "success", output: update.rawOutput,
-            name: typeof update.title === "string" ? update.title : name,
-          });
-        }
+      case "tool_call_update":
+        this.toolCalls.handleToolCallUpdate(update, (event) => this.emitRuntimeEvent(event));
         return;
-      }
       default:
         this.diagnostic("warning", `Unsupported Cursor ACP session update: ${this.safeLabel(updateType)}`);
     }

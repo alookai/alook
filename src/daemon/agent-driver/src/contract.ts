@@ -2,7 +2,7 @@ export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | readonly JsonValue[];
 export type JsonObject = { readonly [key: string]: JsonValue };
 
-export type BuiltinBackendId = "claude" | "codex-app" | "codex-cli" | "cursor" | "grok" | "opencode" | "pi" | "agy" | "qoder" | "copilot" | "cursor-sdk" | "pi-durable";
+export type BuiltinBackendId = "claude" | "codex-app" | "codex-cli" | "cursor" | "devin" | "grok" | "opencode" | "pi" | "agy" | "qoder" | "copilot" | "cursor-sdk" | "pi-durable";
 export type BackendInstallMethod = "npm" | "pnpm" | "brew" | "native" | "app_managed" | "unknown";
 export type BackendUpdateCapability = "supported" | "manual" | "app_managed";
 export type ReasoningEffort =
@@ -84,6 +84,9 @@ export interface AgyConfig extends ModelBackendConfig {
   readonly reasoningEffort?: ReasoningEffort;
 }
 export type CursorConfig = ModelBackendConfig;
+export interface DevinConfig extends ModelBackendConfig {
+  readonly reasoningEffort?: ReasoningEffort;
+}
 export interface GrokConfig extends ModelBackendConfig {
   readonly reasoningEffort?: ReasoningEffort;
 }
@@ -137,6 +140,7 @@ export type AgyCapabilities = FixedCapabilities<false, true, false, false, true,
 export type ClaudeCapabilities = FixedCapabilities<true, true, true, true, true, "steer", "persistent">;
 export type CodexCapabilities = FixedCapabilities<false, true, true, false, true, "steer", "persistent">;
 export type CursorCapabilities = FixedCapabilities<false, false, false, false, true, "steer", "persistent">;
+export type DevinCapabilities = FixedCapabilities<false, true, false, false, true, "safe_boundary_queue", "persistent">;
 export type GrokCapabilities = FixedCapabilities<false, true, false, false, true, "safe_boundary_queue", "persistent">;
 export type OpenCodeCapabilities = FixedCapabilities<false, false, false, false, true, "steer", "persistent">;
 export type PiCapabilities = FixedCapabilities<true, true, false, false, false, "steer", "persistent">;
@@ -167,6 +171,7 @@ export interface BuiltinBackendSpecs {
   readonly "codex-app": BackendTypeSpec<CodexConfig, CodexCapabilities, {}, never>;
   readonly "codex-cli": BackendTypeSpec<CodexConfig, CodexCapabilities, {}, never>;
   readonly cursor: BackendTypeSpec<CursorConfig, CursorCapabilities, {}, never>;
+  readonly devin: BackendTypeSpec<DevinConfig, DevinCapabilities, {}, never>;
   readonly grok: BackendTypeSpec<GrokConfig, GrokCapabilities, {}, never>;
   readonly opencode: BackendTypeSpec<OpenCodeConfig, OpenCodeCapabilities, {}, never>;
   readonly pi: BackendTypeSpec<PiConfig, PiCapabilities, {}, never>;

@@ -266,6 +266,13 @@ export function resolveUserLocalCliFallback(
     if (binary === "claude") {
       return firstExistingPath([joinForBase(home, ".local", "bin", "claude.exe")], existsFn);
     }
+    if (binary === "devin") {
+      const localAppData = readEnvValueCaseInsensitive(env, "LOCALAPPDATA") || joinForBase(home, "AppData", "Local");
+      return firstExistingPath([
+        joinForBase(localAppData, "devin", "cli", "devin.exe"),
+        joinForBase(home, ".local", "bin", "devin.exe"),
+      ], existsFn);
+    }
     if (binary === "agy") {
       const localAppData = readEnvValueCaseInsensitive(env, "LOCALAPPDATA") || joinForBase(home, "AppData", "Local");
       const appData = readEnvValueCaseInsensitive(env, "APPDATA") || joinForBase(home, "AppData", "Roaming");
@@ -288,7 +295,9 @@ export function resolveUserLocalCliFallback(
         ? [joinForBase(home, ".local", "bin", "cursor-agent")]
         : binary === "agy"
           ? [joinForBase(home, ".local", "bin", "agy")]
-          : [];
+          : binary === "devin"
+            ? [joinForBase(home, ".local", "bin", "devin")]
+            : [];
   const checkPosix = deps.existsSync ?? isRunnablePosixFile;
   for (const candidate of candidates) {
     if (checkPosix(candidate)) return candidate;

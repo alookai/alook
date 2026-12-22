@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import type {
-  AgentDriverError,
   ReasoningEffort,
   RuntimeReasoningCatalog,
   RuntimeSettingsUpdate,
@@ -25,8 +24,8 @@ import {
   type AcpProcessFactory,
   type JsonRecord,
 } from "../../internal/acp-lane-base.js";
+import { acpSettingsError, AcpToolCallTracker, closeAcpSession } from "../../internal/acp-lane-helpers.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { SESSION_STOP_GRACE_MS } from "../../internal/kill-tree.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { asRecord } from "../../internal/utils.js";
@@ -35,7 +34,6 @@ import { normalizeGrokBilling, projectGrokUsage } from "./telemetry.js";
 
 const AUTH_METHOD_ID = "cached_token";
 const INTERACTIVE_AUTH_METHOD_IDS = new Set(["grok.com"]);
-const SESSION_CLOSE_TIMEOUT_MS = 1_000;
 
 interface GrokPromptRequest extends AcpBasePromptRequest {
   readonly providerPromptId: string;
@@ -46,17 +44,8 @@ export type GrokAcpProcessFactory = AcpProcessFactory<SpawnedProcess>;
 
 type GrokAcpLaneOptions = AcpLaneBaseOptions;
 
-function settingsError(
-  category: AgentDriverError["category"],
-  code: string,
-  message: string,
-  retryable = false,
-): AgentDriverError {
-  return { category, code, message, retryable };
-}
-
 export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, GrokAcpLaneOptions> {
-  private readonly openToolCalls = new Map<string, string>();
+  private readonly toolCalls = new AcpToolCallTracker();
   private readonly usageProjector = new SettledUsageProjector();
   private readonly quotaSourceEpoch = randomBytes(16).toString("base64url");
   private catalog: RuntimeReasoningCatalog | undefined;
@@ -100,33 +89,33 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
 
   async updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
     if (!this.ready || !this.sessionId || this.isClosed()) {
-      return { status: "failed", error: settingsError("process", "settings_session_unavailable", "Grok session is not available", true) };
+      return { status: "failed", error: acpSettingsError("process", "settings_session_unavailable", "Grok session is not available", true) };
     }
     if (this.currentPromptRequestId !== null) {
-      return { status: "failed", error: settingsError("configuration", "settings_runtime_busy", "Grok settings change requires an idle session", true) };
+      return { status: "failed", error: acpSettingsError("configuration", "settings_runtime_busy", "Grok settings change requires an idle session", true) };
     }
     const modelId = this.currentModelId ?? this.catalog?.defaultModelId;
     if (!modelId) {
-      return { status: "failed", error: settingsError("configuration", "settings_model_unavailable", "Grok did not publish the active model") };
+      return { status: "failed", error: acpSettingsError("configuration", "settings_model_unavailable", "Grok did not publish the active model") };
     }
     if (input.reasoningEffort !== null && !this.supportsReasoning(modelId, input.reasoningEffort)) {
-      return { status: "failed", error: settingsError("configuration", "unsupported_reasoning_effort", "Configured Grok reasoning effort is unavailable") };
+      return { status: "failed", error: acpSettingsError("configuration", "unsupported_reasoning_effort", "Configured Grok reasoning effort is unavailable") };
     }
     try {
       await this.setModel(modelId, input.reasoningEffort ?? undefined);
       this.currentReasoningEffort = input.reasoningEffort ?? undefined;
       return { status: "acknowledged", effective: "next_turn" };
     } catch {
-      return { status: "failed", error: settingsError("protocol", "settings_update_failed", "Grok rejected the settings update", true) };
+      return { status: "failed", error: acpSettingsError("protocol", "settings_update_failed", "Grok rejected the settings update", true) };
     }
   }
 
   protected override onStopReset(): void {
-    this.finishOpenTools();
+    this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event));
   }
 
   protected override onProcessTerminalCleanup(): void {
-    this.finishOpenTools();
+    this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event));
   }
 
   protected override admitInitialPrompt(input: LaneStartInput): LaneAdmission {
@@ -134,18 +123,18 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
   }
 
   protected override async stopPhysicalOnce(input: LaneStopInput): Promise<void> {
-    await this.spawnPromise?.catch(() => undefined);
-    const proc = this.process;
-    if (!proc) return;
-    if (this.sessionId && !this.isClosed() && (input.forceAfterMs ?? SESSION_STOP_GRACE_MS) > 0) {
-      await Promise.resolve().then(() => this.call(
-        "session/close",
-        { sessionId: this.sessionId },
-        Math.min(input.forceAfterMs ?? SESSION_CLOSE_TIMEOUT_MS, SESSION_CLOSE_TIMEOUT_MS),
-      )).catch(() => undefined);
-    }
-    this.rejectAllPending(new Error("Grok ACP lane stopped"));
-    await this.killSpawnedProcess(proc, input.forceAfterMs ?? SESSION_STOP_GRACE_MS, input.signal);
+    await closeAcpSession({
+      spawnPromise: this.spawnPromise,
+      getProcess: () => this.process,
+      canClose: true,
+      sessionId: this.sessionId,
+      isClosed: () => this.isClosed(),
+      call: (method, params, timeoutMs) => this.call(method, params, timeoutMs),
+      rejectAllPending: (error) => this.rejectAllPending(error),
+      killProcess: (proc, graceMs, signal) => this.killSpawnedProcess(proc, graceMs, signal),
+      label: "Grok ACP",
+      input,
+    });
   }
 
   protected override async handshake(ctx: AdapterLaunchContext): Promise<void> {
@@ -232,7 +221,7 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     const prompt: GrokPromptRequest = { requestId, receipt, providerPromptId: `alook-${requestId}` };
     this.currentPromptRequestId = requestId;
     this.terminalOwner = receipt;
-    this.openToolCalls.clear();
+    this.toolCalls.clear();
     this.pending.set(requestId, { kind: "prompt", method: "session/prompt", prompt });
     try {
       this.write({
@@ -274,14 +263,14 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     );
     this.currentPromptRequestId = null;
     this.terminalOwner = null;
-    this.finishOpenTools();
+    this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event));
     if (usage) this.emitRuntimeEvent(usage);
     this.emitPromptTurnEnd(terminalOwner, parsed.stopReason);
     void this.refreshBilling();
   }
 
   protected override failPrompt(prompt: GrokPromptRequest, error: unknown, code = "grok.prompt_failed"): void {
-    if (this.emitPromptFailure(prompt, error, code, () => this.finishOpenTools())) {
+    if (this.emitPromptFailure(prompt, error, code, () => this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event)))) {
       void this.refreshBilling();
     }
   }
@@ -321,38 +310,16 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     if (this.emitCommonPromptChunkOrPlan(update)) return;
     const updateType = update?.sessionUpdate;
     switch (updateType) {
-      case "tool_call": {
-        if (typeof update.toolCallId !== "string" || typeof update.title !== "string") {
-          this.diagnostic("warning", "Grok ACP emitted a malformed tool_call update");
-          return;
-        }
-        this.openToolCalls.set(update.toolCallId, update.title);
-        this.emitRuntimeEvent({
-          kind: "tool_call",
-          callId: update.toolCallId,
-          name: update.title,
-          input: update.rawInput,
-        });
+      case "tool_call":
+        this.toolCalls.handleToolCall(
+          update,
+          (event) => this.emitRuntimeEvent(event),
+          () => this.diagnostic("warning", "Grok ACP emitted a malformed tool_call update"),
+        );
         return;
-      }
-      case "tool_call_update": {
-        if (
-          typeof update.toolCallId === "string"
-          && (update.status === "completed" || update.status === "failed")
-        ) {
-          const name = this.openToolCalls.get(update.toolCallId);
-          if (name) {
-            this.openToolCalls.delete(update.toolCallId);
-            this.emitRuntimeEvent({
-              kind: "tool_output",
-              callId: update.toolCallId,
-              outcome: update.status === "failed" ? "failed" : "success", output: update.rawOutput,
-              name: typeof update.title === "string" ? update.title : name,
-            });
-          }
-        }
+      case "tool_call_update":
+        this.toolCalls.handleToolCallUpdate(update, (event) => this.emitRuntimeEvent(event));
         return;
-      }
       case "current_model_update": {
         const modelId = typeof update.modelId === "string" ? update.modelId : update.model_id;
         if (typeof modelId === "string") this.currentModelId = modelId;
@@ -420,12 +387,5 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     } finally {
       this.billingInFlight = false;
     }
-  }
-
-  private finishOpenTools(): void {
-    for (const [callId, name] of this.openToolCalls) {
-      this.emitRuntimeEvent({ kind: "tool_output", callId, name, outcome: "unknown" });
-    }
-    this.openToolCalls.clear();
   }
 }

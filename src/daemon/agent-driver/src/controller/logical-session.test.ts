@@ -39,6 +39,7 @@ const configs: Record<BuiltinBackendId, unknown> = {
   "codex-app": { model: { kind: "default" }, mode: "default" },
   "codex-cli": { model: { kind: "default" }, mode: "default" },
   cursor: { model: { kind: "default" } },
+  devin: { model: { kind: "default" } },
   agy: { model: { kind: "default" } },
   grok: { model: { kind: "default" } },
   opencode: { model: { kind: "default" } },
@@ -653,7 +654,7 @@ async function take<Id extends BuiltinBackendId>(
   return events;
 }
 
-describe.each(["claude", "codex-cli", "cursor", "grok", "opencode", "pi"] as const)("%s logical-session conformance", (backend) => {
+describe.each(["claude", "codex-cli", "cursor", "devin", "grok", "opencode", "pi"] as const)("%s logical-session conformance", (backend) => {
   it("projects the public bounded turn-silence defaults", async () => {
     const { session } = makeSession(backend);
     expect(session.snapshot().diagnostics.turnSilence).toEqual({

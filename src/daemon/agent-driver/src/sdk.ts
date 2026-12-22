@@ -54,6 +54,7 @@ const UPDATABLE_BIN: Partial<Record<BuiltinBackendId, string>> = {
   agy: "agy",
   grok: "grok",
   cursor: "cursor-agent",
+  devin: "devin",
 };
 const SELF_UPDATABLE = new Set<BuiltinBackendId>([
   "claude",

@@ -11,8 +11,9 @@ export type TelemetryCapability = "supported" | "unsupported" | "unknown";
 const tokenUsageBackends: ReadonlySet<string> = new Set([
   "claude", "codex-app", "codex-cli", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable",
 ]);
+const tokenUsageUnsupportedBackends: ReadonlySet<string> = new Set(["cursor", "devin"]);
 const quotaUnsupportedBackends: ReadonlySet<string> = new Set([
-  "opencode", "pi", "pi-durable", "antigravity", "codex",
+  "devin", "opencode", "pi", "pi-durable", "antigravity", "codex",
 ]);
 
 export function isProviderQuotaBackend(backendId: string | null | undefined): backendId is ProviderQuotaBackend {
@@ -22,7 +23,7 @@ export function providerQuotaCapability(backendId: string): TelemetryCapability 
   return isProviderQuotaBackend(backendId) ? "supported" : quotaUnsupportedBackends.has(backendId) ? "unsupported" : "unknown";
 }
 export function tokenUsageCapability(backendId: string): TelemetryCapability {
-  return tokenUsageBackends.has(backendId) ? "supported" : backendId === "cursor" ? "unsupported" : "unknown";
+  return tokenUsageBackends.has(backendId) ? "supported" : tokenUsageUnsupportedBackends.has(backendId) ? "unsupported" : "unknown";
 }
 
 const safeToken = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

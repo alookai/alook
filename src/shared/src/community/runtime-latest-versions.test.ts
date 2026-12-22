@@ -55,6 +55,7 @@ describe("getRuntimeLatestVersions", () => {
           agents: [
             { id: "other", version: "1.0.0" },
             { id: "cursor", version: "2026.12.10" },
+            { id: "devin", version: "3000.17.27" },
           ],
         });
       }
@@ -83,6 +84,7 @@ describe("getRuntimeLatestVersions", () => {
     expect(result.versions.grok).toBe("0.4.2");
     expect(result.versions.agy).toBe("1.5.31");
     expect(result.versions.cursor).toBe("2026.12.10");
+    expect(result.versions.devin).toBe("3000.17.27");
     expect(result.versions["codex-app"]).toBeNull();
     expect(result.versions["cursor-sdk"]).toBeNull();
     expect(result.versions.qoder).toBeNull();
@@ -100,7 +102,7 @@ describe("getRuntimeLatestVersions", () => {
     store.set(
       RUNTIME_LATEST_VERSIONS_KV_KEY,
       JSON.stringify({
-        versions: { claude: "2.1.40", "codex-cli": "0.99.1", agy: "1.5.31", cursor: "2026.12.10", "codex-app": "spoofed-ignored" },
+        versions: { claude: "2.1.40", "codex-cli": "0.99.1", agy: "1.5.31", cursor: "2026.12.10", devin: "3000.17.27", "codex-app": "spoofed-ignored" },
         fetchedAt: "2026-12-14T10:00:00.000Z",
         expiresAt: nowMs + 60_000,
       }),
@@ -114,6 +116,7 @@ describe("getRuntimeLatestVersions", () => {
     expect(result.versions.claude).toBe("2.1.40");
     expect(result.versions.agy).toBe("1.5.31");
     expect(result.versions.cursor).toBe("2026.12.10");
+    expect(result.versions.devin).toBe("3000.17.27");
     expect(result.versions["codex-app"]).toBeNull();
   });
 

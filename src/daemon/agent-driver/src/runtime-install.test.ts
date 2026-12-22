@@ -204,6 +204,24 @@ describe("detectInstallMethod", () => {
     expect(
       detectInstallMethod("qoder", "/usr/local/bin/qoder", { platform: "darwin", realpathSync: (p) => p }),
     ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
+    expect(
+      detectInstallMethod("devin", "/opt/homebrew/bin/devin", {
+        platform: "darwin",
+        realpathSync: () => "/opt/homebrew/Caskroom/devin-cli/3000.17.27/devin",
+      }),
+    ).toEqual({ installMethod: "brew", updateCapability: "manual" });
+    expect(
+      detectInstallMethod("devin", "/Users/dev/.local/bin/devin", {
+        platform: "darwin",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
+    expect(
+      detectInstallMethod("devin", "/Applications/Devin.app/Contents/MacOS/devin", {
+        platform: "darwin",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({ installMethod: "app_managed", updateCapability: "app_managed" });
   });
 
   it("resolves agy fallback paths on Windows LOCALAPPDATA and POSIX ~/.local/bin", () => {
@@ -237,6 +255,36 @@ describe("detectInstallMethod", () => {
       installMethod: "native",
       updateCapability: "supported",
       executablePath: posixBin,
+    });
+
+    const devinWinExe = "C:\\Users\\dev\\AppData\\Local\\devin\\cli\\devin.exe";
+    expect(
+      detectRuntimeInstallInfo("devin", {
+        platform: "win32",
+        homeDir: "C:\\Users\\dev",
+        env: { LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local" },
+        which: () => null,
+        existsSync: (p) => p === devinWinExe,
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "unknown",
+      updateCapability: "manual",
+    });
+
+    const devinPosixBin = "/Users/dev/.local/bin/devin";
+    expect(
+      detectRuntimeInstallInfo("devin", {
+        platform: "darwin",
+        homeDir: "/Users/dev",
+        env: {},
+        which: () => null,
+        existsSync: (p) => p === devinPosixBin,
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "unknown",
+      updateCapability: "manual",
     });
   });
 
