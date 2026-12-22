@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 63 published slugs exactly once", () => {
+  it("covers all 64 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(63);
-    expect(new Set(slugs).size).toBe(63);
+    expect(slugs).toHaveLength(64);
+    expect(new Set(slugs).size).toBe(64);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -78,6 +78,7 @@ describe("blogTopics", () => {
         "claude-cowork-alternatives",
         "claude-duet-alternatives",
         "chatgpt-dots-alternatives",
+        "chatgpt-group-chat-retired-alternatives",
         "open-source-slack-alternatives",
       ],
       [
@@ -203,6 +204,8 @@ describe("blogTopics", () => {
         "Compare open-source, EEA/UK-accessible, and team-ready Claude Duet alternatives by local privacy, schedules, and pricing",
       "chatgpt-dots-alternatives":
         "Compare open-source, local-first, and team-ready ChatGPT Dots alternatives by multi-model freedom, privacy, and per-seat cost",
+      "chatgpt-group-chat-retired-alternatives":
+        "Migrate off retired ChatGPT group chats with export steps and verified team alternatives",
       "open-source-slack-alternatives":
         "Compare open-source Slack alternatives by real license, self-hosting limits, and fit for human teams and local coding agents",
       "claude-code-subagents-vs-independent-agents":
@@ -292,6 +295,7 @@ describe("topic discovery", () => {
       "claude-cowork-alternatives",
       "claude-duet-alternatives",
       "chatgpt-dots-alternatives",
+      "chatgpt-group-chat-retired-alternatives",
       "open-source-slack-alternatives",
     ]);
   });
