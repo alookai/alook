@@ -31,7 +31,7 @@
     "@storybook/nextjs-vite": "11.0.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^25",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitest/browser-playwright": "5.1.2",
     "eslint": "^9",
@@ -44,7 +44,7 @@
     "typescript": "^6.0.3",
     "vite": "8.4.0",
     "vitest": "5.1.2",
-    "tsx": "4.23.15"
+    "tsx": "4.23.16"
   },
   "msw": {
     "workerDirectory": [
