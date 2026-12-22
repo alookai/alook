@@ -5,7 +5,7 @@ import { act, fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { resolve } from "node:path"
 
-import { extractTableDataFromElement } from "streamdown"
+import { extractTableDataFromElement } from "streamdown/core"
 import fullMessagePlugins from "./message-body-full"
 import { isPlainTextMessageBody, needsFullMessageBodyPlugins, MessageBody as RealMessageBody } from "./message-body"
 import { MessageBlockActionsContext } from "./message-block-action-bar"

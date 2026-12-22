@@ -152,13 +152,13 @@ describe("verify-community-budget", () => {
         "community.css": "body{margin:0}",
         "c-shell.js": `function boot(a){return a.A(605205).then(${callback})} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js","static/chunks/w2-db.js"].map(b)).then(()=>a(1)))}];`,
         "w2-clean.js": "console.log('clean')",
-        "w2-db.js": "const a = 'drizzle-orm'; const b = 'SQLiteTable';",
+        "w2-db.js": "const a = 'drizzle-orm'; const b = 'SQLiteTable'; const c = 'IN_HEAD_NO_SCRIPT';",
       },
     })
     const metrics = measureCommunityBuildOutput(wave2WithDrizzle)
     expect(metrics.authenticatedEntry?.jsChunkCount).toBe(2)
     expect(() => assertCommunityBuildBudget(metrics)).toThrow(
-      /Forbidden vendor\/server marker "drizzle-orm" leaked into Wave 2 JS chunk w2-db\.js[\s\S]*Forbidden vendor\/server marker "SQLiteTable" leaked into Wave 2 JS chunk w2-db\.js/,
+      /Forbidden vendor\/server marker "drizzle-orm" leaked into Wave 2 JS chunk w2-db\.js[\s\S]*Forbidden vendor\/server marker "SQLiteTable" leaked into Wave 2 JS chunk w2-db\.js[\s\S]*Forbidden vendor\/server marker "IN_HEAD_NO_SCRIPT" leaked into Wave 2 JS chunk w2-db\.js/,
     )
 
     const wave2Clean = createMockCommunityNextDir({

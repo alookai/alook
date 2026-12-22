@@ -14,6 +14,7 @@ import { serverProjectedQueryFn } from "@/hooks/community/use-servers"
 import { communityKeys } from "@/lib/query-keys"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 
+const INBOX_IDLE_WARMUP_DELAY_MS = 4_000
 const INBOX_IDLE_WARMUP_TIMEOUT_MS = 1_500
 
 type InboxWarmupTarget = { channelId: string; throughSeq: number; serverId?: string }
@@ -60,7 +61,18 @@ export function useInboxWarmup(
   const targetsRef = useRef(targets)
   useLayoutEffect(() => { targetsRef.current = targets }, [targets])
 
-  useEffect(() => (isDataSaverEnabled() ? undefined : scheduleIdleTask(preloadChunk, INBOX_IDLE_WARMUP_TIMEOUT_MS)), [preloadChunk])
+  useEffect(() => {
+    if (isDataSaverEnabled() || typeof window === "undefined") return
+    let cancelIdle: (() => void) | undefined
+    const delayTimer = window.setTimeout(() => {
+      if (isDataSaverEnabled()) return
+      cancelIdle = scheduleIdleTask(preloadChunk, INBOX_IDLE_WARMUP_TIMEOUT_MS)
+    }, INBOX_IDLE_WARMUP_DELAY_MS)
+    return () => {
+      window.clearTimeout(delayTimer)
+      cancelIdle?.()
+    }
+  }, [preloadChunk])
 
   return useCallback(() => {
     preloadChunk()

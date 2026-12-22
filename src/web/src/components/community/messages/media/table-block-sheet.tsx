@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { extractTableDataFromElement, tableDataToMarkdown } from "streamdown"
+import { extractTableDataFromElement, tableDataToMarkdown } from "streamdown/core"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useTableScrollHints } from "@/hooks/community/use-message-block-actions"
 import { tid } from "@/lib/community/testids"

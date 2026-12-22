@@ -59,6 +59,7 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
     "@shikijs",
     "react-easy-crop",
     "videojs",
+    "IN_HEAD_NO_SCRIPT",
   ],
 }
 
