@@ -53,9 +53,12 @@ type LandingPageShellProps = {
   afterTestimonials?: ReactNode
   demoHeading?: ReactNode
   showUseCases?: boolean
+  showTestimonialsAndGallery?: boolean
   valuesBeforeTestimonials?: boolean
   values?: readonly LandingValue[]
+  bodySlot?: ReactNode
   testimonials?: readonly LandingTestimonial[]
+  faqSlot?: ReactNode
   faq?: {
     faqs: readonly LandingFaqItem[]
     kicker: string
@@ -70,20 +73,12 @@ type LandingPageShellProps = {
 }
 
 export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
-  const releaseSection = (
-    <LandingReleaseSection
-      entries={CHANGELOG_ENTRIES}
-      containerClassName={styles.siteContainer}
-    />
-  )
-
   return (
     <LandingPageShell
       isLoggedIn={isLoggedIn}
       primaryCtaMode="download"
       showOpenSourceTrustLink
       secondaryCta={null}
-      afterTestimonials={releaseSection}
     />
   )
 }
@@ -97,9 +92,12 @@ export function LandingPageShell({
   afterTestimonials,
   demoHeading,
   showUseCases = true,
+  showTestimonialsAndGallery = true,
   valuesBeforeTestimonials = false,
   values,
+  bodySlot,
   testimonials,
+  faqSlot,
   faq,
   closing,
 }: LandingPageShellProps) {
@@ -125,6 +123,12 @@ export function LandingPageShell({
     </>
   )
   const valueSections = <LandingValueSections isLoggedIn={isLoggedIn} values={values} />
+  const releaseSection = afterTestimonials ?? (
+    <LandingReleaseSection
+      entries={CHANGELOG_ENTRIES}
+      containerClassName={styles.siteContainer}
+    />
+  )
 
   return (
     <main ref={page} className={`landing ${styles.page}`}>
@@ -218,22 +222,32 @@ export function LandingPageShell({
 
       {showUseCases && <LandingUseCases isLoggedIn={isLoggedIn} />}
 
-      {valuesBeforeTestimonials ? (
-        <>
-          {valueSections}
-          <LandingTestimonials testimonials={testimonials} />
-        </>
+      {showTestimonialsAndGallery ? (
+        valuesBeforeTestimonials ? (
+          <>
+            {valueSections}
+            <LandingTestimonials testimonials={testimonials} />
+            {releaseSection}
+          </>
+        ) : (
+          <>
+            <LandingTestimonials testimonials={testimonials} />
+            {releaseSection}
+            {valueSections}
+          </>
+        )
       ) : (
         <>
-          <LandingTestimonials testimonials={testimonials} />
-          {afterTestimonials}
           {valueSections}
+          {releaseSection}
         </>
       )}
 
-      <LandingFeatureGallery isLoggedIn={isLoggedIn} />
+      {bodySlot}
 
-      {faq ? (
+      {showTestimonialsAndGallery && <LandingFeatureGallery isLoggedIn={isLoggedIn} />}
+
+      {faqSlot ?? (faq ? (
         <LandingFaqSection
           faqs={faq.faqs}
           kicker={faq.kicker}
@@ -242,7 +256,7 @@ export function LandingPageShell({
         />
       ) : (
         <HomepageFaq />
-      )}
+      ))}
 
       <section className={styles.closingSection} data-testid="landing-closing">
         <div data-slot="landing-closing" className={styles.closingCta}>

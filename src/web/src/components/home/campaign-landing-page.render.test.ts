@@ -64,7 +64,7 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         assertStandardHeroLinks(hero!, isLoggedIn)
 
         const trustItems = Array.from(hero!.querySelectorAll('ul[aria-label="Key highlights"] li')).map(li => li.textContent?.trim())
-        expect(trustItems).toEqual([...content.hero.trustPoints])
+        expect(trustItems).toEqual([...content.hero.trustPoints, "100% Open Source↗"])
 
         const workspaceHeading = doc.querySelector("#workspace-heading")?.textContent ?? ""
         expect(workspaceHeading).toContain(content.demoHeading.lead)
@@ -75,6 +75,8 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         expect(doc.querySelector("#testimonials")).toBeNull()
         expect(doc.querySelector("#product")).toBeNull()
         expect(extractTestimonialHandles(doc)).toEqual([])
+        // Dynamic 30-day release heatmap stays synced across all landing pages
+        expect(doc.querySelector('[data-testid="landing-release-section"]')).not.toBeNull()
 
         const valueHeadings = Array.from(doc.querySelectorAll('[data-testid^="landing-value-"] h2'))
         expect(valueHeadings.map(h => h.textContent)).toEqual(content.values.map(v => v.title))

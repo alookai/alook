@@ -193,8 +193,8 @@ describe("standalone interactive second screen", () => {
         const discordH1 = (discordDom.window.document.querySelector('[data-testid="mock-hero-h1"]')?.textContent ?? "").replace(/\s+/g, " ").trim()
         expect(discordH1).toMatch(/^Discord alternative for people & /)
         expect(discordH1).not.toContain("alternativefor")
-        expect(discordDom.window.document.querySelector('[data-testid="landing-release-section"]')).toBeNull()
-        expect(discordDom.window.document.querySelector('[data-testid="landing-release-explore-more"]')).toBeNull()
+        expect(discordDom.window.document.querySelector('[data-testid="landing-release-section"]')).not.toBeNull()
+        expect(discordDom.window.document.querySelector('[data-testid="landing-release-explore-more"]')).not.toBeNull()
       } finally {
         discordDom.window.close()
       }

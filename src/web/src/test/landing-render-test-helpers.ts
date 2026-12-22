@@ -31,24 +31,27 @@ export function assertSublineWithinWordLimit(subline: string, maxWords = 20) {
 
 export function assertStandardHeroLinks(hero: Element, isLoggedIn: boolean) {
   const heroLinks = Array.from(hero.querySelectorAll("a"))
-  expect(heroLinks.some((link) => link.getAttribute("href") === (isLoggedIn ? "/c/me" : "/sign-in"))).toBe(true)
   expect(
     heroLinks.some(
-      (link) => link.getAttribute("href") === "#workspace" && link.textContent?.includes("See how it works"),
+      (link) =>
+        link.getAttribute("data-testid") === "hero-download-cta"
+        && link.getAttribute("href") === "/download",
     ),
   ).toBe(true)
   expect(
-    heroLinks.some((link) => {
-      const href = link.getAttribute("href")
-      if (!href) return false
-      try {
-        const host = new URL(href, "https://alook.ai").hostname
-        return host === "github.com" || host.endsWith(".github.com")
-      } catch {
-        return false
-      }
-    }),
-  ).toBe(false)
+    heroLinks.some(
+      (link) =>
+        link.getAttribute("data-testid") === "hero-web-cta"
+        && link.getAttribute("href") === (isLoggedIn ? "/c/me" : "/sign-in"),
+    ),
+  ).toBe(true)
+  expect(
+    heroLinks.some(
+      (link) =>
+        link.getAttribute("data-testid") === "hero-open-source-link"
+        && link.getAttribute("href") === "https://github.com/alookai/alook",
+    ),
+  ).toBe(true)
 }
 
 export function extractTestimonialHandles(doc: Document): string[] {

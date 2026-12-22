@@ -49,6 +49,7 @@ describe("DiscordAlternativePage render", () => {
 
         expect(doc.querySelector("#workspace-heading")?.textContent).toContain("Feels like Discord")
         expect(doc.querySelector("#use-cases")).toBeNull()
+        expect(doc.querySelector('[data-testid="landing-release-section"]')).not.toBeNull()
 
         const valueTitles = Array.from(doc.querySelectorAll('[data-testid^="landing-value-"] h2')).map(h => h.textContent)
         expect(valueTitles).toEqual(DISCORD_ALTERNATIVE_VALUES.map(v => v.title))

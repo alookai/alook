@@ -18,6 +18,9 @@ export function DiscordAlternativePage() {
   return (
     <LandingPageShell
       isLoggedIn={Boolean(session.data?.user)}
+      primaryCtaMode="download"
+      showOpenSourceTrustLink
+      secondaryCta={null}
       hero={{
         headline: (
           <>
@@ -37,11 +40,6 @@ export function DiscordAlternativePage() {
         loggedOutCta: DISCORD_ALTERNATIVE_HERO.loggedOutCta,
         loggedInCta: DISCORD_ALTERNATIVE_HERO.loggedInCta,
         trustPoints: LANDING_HERO.trustPoints,
-      }}
-      secondaryCta={{
-        kind: "link",
-        href: "#workspace",
-        label: DISCORD_ALTERNATIVE_HERO.secondaryCta,
       }}
       demoHeading={(
         <>
