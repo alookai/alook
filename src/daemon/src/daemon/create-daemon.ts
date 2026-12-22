@@ -2,6 +2,15 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "os";
 import { join, resolve, sep } from "node:path";
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
+import {
+  AccountAutoSwitchCoordinator,
+  AccountLoginManager,
+  AccountStore,
+  backendToAccountPool,
+  createAccountEnvResolver,
+  MachineAccountsService,
+  poolToBackends,
+} from "../accounts/index.js";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
@@ -133,6 +142,88 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ? workingDirectoryBase
     : undefined;
 
+  const accountsDir = opts.accountsDir
+    ?? (opts.workingDirectoryBase ? join(opts.daemonDir ?? opts.workingDirectoryBase, "accounts") : undefined);
+  const accountStore = new AccountStore({ ...(accountsDir ? { accountsDir } : {}) });
+  let localMachineServiceRef: LocalMachineService | null = null;
+  const getLiveRuntime = (id: string) =>
+    localMachineServiceRef?.getRuntime(id) ?? opts.runtimeReport.find((r) => r.id === id);
+  const initialAgy = opts.runtimeReport.find((r) => r.id === "agy");
+  let lastReportedAgyVersion: string | null = initialAgy?.status === "healthy" ? (initialAgy.version ?? null) : null;
+  let cachedAgyVersion: string | null = lastReportedAgyVersion;
+  let cachedAgyCheckedAt = Date.now();
+  let agyVersionProbeInFlight = false;
+  let accountLoginManagerRef: AccountLoginManager | null = null;
+  const getAgyVersion = (): string | null => {
+    const live = getLiveRuntime("agy");
+    if (!live || live.status !== "healthy") return null;
+    const reported = live.version ?? null;
+    if (reported !== lastReportedAgyVersion) {
+      lastReportedAgyVersion = reported;
+      cachedAgyVersion = reported;
+      cachedAgyCheckedAt = Date.now();
+    }
+    if (!stopping && !opts.sessionFactory && !agyVersionProbeInFlight && Date.now() - cachedAgyCheckedAt >= 60_000) {
+      agyVersionProbeInFlight = true;
+      void accountLoginManagerRef?.probeAgyVersion().finally(() => { agyVersionProbeInFlight = false; });
+    }
+    return cachedAgyVersion;
+  };
+  const isPoolInstalled = (pool: "claude" | "codex" | "agy"): boolean =>
+    poolToBackends(pool).some((b) => getLiveRuntime(b)?.status === "healthy");
+  const activeAccountIdFor = (backendId: string): string | null => {
+    const pool = backendToAccountPool(backendId);
+    return pool ? accountStore.getActiveAccount(pool).accountId : null;
+  };
+  const resolveAccountEnv = createAccountEnvResolver(accountStore, { getAgyVersion });
+  let telemetryRef: ReturnType<typeof createDaemonTelemetry> | null = null;
+  let accountsServiceRef: MachineAccountsService | null = null;
+  const accountCoordinator = new AccountAutoSwitchCoordinator({
+    store: accountStore,
+    getAgyVersion,
+    isPoolInstalled,
+    onAccountSwitched: async ({ pool, previousAccountId, nextAccountId, reason, cachedObservation }) => {
+      if (stopping) return;
+      const backends = poolToBackends(pool);
+      for (const backend of backends) {
+        telemetryRef?.applyAccountSwitchedQuota(backend, cachedObservation);
+      }
+      localClonesRef?.runtime.rolloverIdleSessions(backends);
+      workThreadsRef?.rolloverIdleSessions(backends);
+      await managerRef?.rolloverBackendSessions(backends);
+      accountsServiceRef?.emitAutoSwitched({ pool, previousAccountId, nextAccountId, reason });
+    },
+    onQuotaRefreshed: (pool, _accountId, observation) => {
+      if (stopping || !observation) return;
+      for (const backend of poolToBackends(pool)) {
+        telemetryRef?.applyAccountSwitchedQuota(backend, observation);
+      }
+    },
+  });
+  const accountLoginManager = new AccountLoginManager({
+    store: accountStore,
+    onAgyVersionObserved: (version) => {
+      cachedAgyVersion = version;
+      cachedAgyCheckedAt = Date.now();
+    },
+    onUpdate: (pool, flow) => {
+      if (!stopping) accountsServiceRef?.emitLoginProgress(pool, flow);
+    },
+    onCompleted: (pool, accountId) => {
+      if (!stopping) void accountCoordinator.notifyLoginCompleted(pool, accountId).catch(() => {});
+    },
+  });
+  accountLoginManagerRef = accountLoginManager;
+  const accountsService = new MachineAccountsService({
+    store: accountStore,
+    coordinator: accountCoordinator,
+    loginManager: accountLoginManager,
+    onUnsolicitedResult: (frame) => {
+      if (!stopping) channelRef?.reportAccountsResult?.(frame);
+    },
+  });
+  accountsServiceRef = accountsService;
+
   const telemetry = createDaemonTelemetry({
     opts,
     workingDirectoryBase,
@@ -145,7 +236,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getChannel: () => channelRef,
     getRouter: () => router,
     getWorkThreads: () => workThreadsRef,
+    accountCoordinator,
   });
+  telemetryRef = telemetry;
 
   let botSyncRef: DaemonBotSyncController | null = null;
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
@@ -219,6 +312,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       channelRef?.reportRuntimeModels?.(frame);
     },
   });
+  localMachineServiceRef = localMachineService;
   const localSelfUploadCache = new LocalSelfUploadCache();
   const invalidateAgentUnreadBoundary = (agentId: string, preservePending = false, dropLaunchId?: string): void => {
     const hasUnackedWork = inboxAckBeacons.hasActiveTurnPending(agentId)
@@ -281,7 +375,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   brokerRef = broker;
   const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
     log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
-  });
+  }, resolveAccountEnv);
   const syncEffectiveActivity = createEffectiveActivitySync({
     isStopping: () => stopping,
     telemetry,
@@ -354,9 +448,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         ...(identity ? { identity } : {}),
       });
     },
-    onCloneProviderQuota: ({ agentId, backendId, quota }) => {
-      telemetry.handleProviderQuota({ agentId, backendId, quota });
+    onCloneProviderQuota: ({ agentId, backendId, quota, accountId }) => {
+      telemetry.handleProviderQuota({ agentId, backendId, quota, accountId });
     },
+    activeAccountIdFor,
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       router?.recordRuntimeSpawnFailure(runtimeId, reason);
     },
@@ -487,6 +582,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     selfSleepScheduler,
     diagnosticTrace,
     onRuntimeRawLine,
+    resolveAccountEnv,
+    activeAccountIdFor,
+    onRuntimeError: (info) => {
+      if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
+    },
     sessionFactory: daemonSessionFactory,
     prepareUnreadDelivery,
     emitBotAuditEvent,
@@ -535,6 +635,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       machineKey: opts.machineKey,
       agentCliPath: resolvedCliPath ?? opts.agentCliPath,
     },
+    resolveAccountEnv,
     verifyWorkThread: async (channelId) => {
       try {
         const res = await fetch(
@@ -570,6 +671,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       telemetry.observeWorkThreadActivity(channelId, active, attribution);
     },
     onTokenUsage: telemetry.recordWorkThreadTokenUsage,
+    onRuntimeError: (info) => {
+      if (!stopping) void accountCoordinator.handleRuntimeError(info).catch(() => {});
+    },
     logger: log.child("work-threads"),
   });
   workThreadsRef = workThreads;
@@ -604,6 +708,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     imConnectorManager,
     workThreads,
     runtimeUpdater,
+    accountsService,
     localPiiStore,
     inboxAckBeacons,
     selfMachineId: opts.machineId,
@@ -658,6 +763,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         try {
           try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { await telemetry.workThreadActiveRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
+          try { await accountLoginManager.cancelAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           const teardownResults = await Promise.allSettled([
             Promise.resolve().then(() => workThreads.closeAll()),

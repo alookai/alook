@@ -12,6 +12,7 @@ import {
   type WorkHostCommand, type WorkReconcileActiveTurn,
   type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
+import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import { syncWorkThreadGuide, syncWorkThreadInlineHtmlGuide } from "../drivers/workspace-guides.js";
 import type { Logger } from "../logger.js";
 import { checkWorkCwd, listWorkDirs, removeScratchDir, resolveScratchDir, type WorkCwdCheckResult, type WorkListDirsResult } from "./cwd-check.js";
@@ -63,12 +64,20 @@ export type { WorkThreadCliCredential } from "./session-helpers.js";
 export interface WorkThreadManagerOpts {
   sendFrame: (frame: WorkUplinkFrame) => void;
   scratchRootDir?: string; guidesDir?: string; cliCredential?: WorkThreadCliCredential;
+  resolveAccountEnv?: ResolveAccountEnvFn;
   isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean;
   ensureRuntimeHealthy?: (backend: BuiltinBackendId) => Promise<boolean>;
   openSession?: OpenWorkSessionFn;
   verifyWorkThread?: (channelId: string) => Promise<WorkThreadAuthResult>;
   onActivityChange?: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
+  onRuntimeError?: (info: {
+    channelId: string;
+    backendId: BuiltinBackendId;
+    code: string;
+    message: string;
+    accountId: string | null;
+  }) => void;
   maxSessions?: number; idleTimeoutMs?: number; stopGraceMs?: number; streamFlushMs?: number;
   cloudSyncFallbackMs?: number; terminalCacheTtlMs?: number;
   now?: () => number; logger?: Logger;
@@ -91,6 +100,7 @@ export class WorkThreadManager {
   private readonly pendingStartMeta = new Map<string, PendingWorkStartMeta[]>();
   private readonly pendingStops = new Map<string, Set<string>>();
   private readonly pendingSteers = new Map<string, Array<Extract<WorkHostCommand, { type: "work:steer" }>>>();
+  private readonly pendingAccountRollover = new Set<string>();
   private readonly inFlightOpens = new Set<Promise<void>>();
   private readonly stoppingSessions = new Map<string, Promise<void>>();
   private closing = false;
@@ -118,6 +128,7 @@ export class WorkThreadManager {
       stopGraceMs: this.stopGraceMs,
       logger: opts.logger,
       onTokenUsage: opts.onTokenUsage,
+      onRuntimeError: opts.onRuntimeError,
       isClosing: () => this.closing,
       now: () => this.now(),
       sendEmptyDone: (channelId, turnId, status, extra) => this.sendEmptyDone(channelId, turnId, status, extra),
@@ -415,6 +426,26 @@ export class WorkThreadManager {
     this.localWin.clearOnShutdown();
   }
 
+  rolloverIdleSessions(backends: readonly BuiltinBackendId[]): void {
+    if (this.closing || backends.length === 0) return;
+    const targets = new Set<BuiltinBackendId>(backends);
+    this.localWin.forgetExternalSessionsByRuntime(targets);
+    for (const [channelId, entry] of this.sessions) {
+      if (!targets.has(entry.spec.runtime)) continue;
+      if (entry.activeTurn && !entry.activeTurn.settled) {
+        this.pendingAccountRollover.add(channelId);
+        continue;
+      }
+      this.pendingAccountRollover.delete(channelId);
+      void this.serialize(channelId, async () => {
+        const current = this.sessions.get(channelId);
+        if (current === entry && (!current.activeTurn || current.activeTurn.settled)) {
+          await this.closeSession(channelId, "reset");
+        }
+      });
+    }
+  }
+
   async closeAll(): Promise<void> {
     this.beginShutdown();
     const entries = this.shutdownEntries ?? [];
@@ -661,9 +692,18 @@ export class WorkThreadManager {
 
   private async openSession(channelId: string, spec: WorkSessionSpec, gitBranch: string | null, resumeSessionId?: string): Promise<{ ok: true; entry: ManagedThread } | { ok: false; error: string }> {
     try {
-      const opened = await openWorkDriverSession({ channelId, spec, resumeSessionId, cliCredential: this.opts.cliCredential, openSession: this.opts.openSession });
+      let accountId: string | null = null;
+      const opened = await openWorkDriverSession({
+        channelId,
+        spec,
+        resumeSessionId,
+        cliCredential: this.opts.cliCredential,
+        resolveAccountEnv: this.opts.resolveAccountEnv,
+        onAccountResolved: (id) => { accountId = id; },
+        openSession: this.opts.openSession,
+      });
       if (!opened.ok) return { ok: false, error: opened.error.message };
-      return { ok: true, entry: { channelId, session: opened.session, spec, started: false, externalSessionId: resumeSessionId ?? null, resolvedModel: spec.model, gitBranch, activeTurn: null, lastActivityAt: this.now(), idleTimer: null, closing: false } };
+      return { ok: true, entry: { channelId, session: opened.session, spec, accountId, started: false, externalSessionId: resumeSessionId ?? null, resolvedModel: spec.model, gitBranch, activeTurn: null, lastActivityAt: this.now(), idleTimer: null, closing: false } };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Failed to open session" };
     }
@@ -759,6 +799,14 @@ export class WorkThreadManager {
     deleteMapSet(this.pendingStartTurns, entry.channelId, turn.turnId);
     deleteMapSet(this.pendingStops, entry.channelId, turn.turnId);
     this.emitWorkFrame(done);
+    if (this.pendingAccountRollover.delete(entry.channelId) && !this.closing) {
+      void this.serialize(entry.channelId, async () => {
+        const current = this.sessions.get(entry.channelId);
+        if (current === entry && (!current.activeTurn || current.activeTurn.settled)) {
+          await this.closeSession(entry.channelId, "reset");
+        }
+      });
+    }
   }
 
   private async closeSession(

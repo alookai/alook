@@ -105,6 +105,7 @@ export interface ActiveSpawnState {
   superseded: boolean;
   discardEvents: boolean;
   stalledSessionIdAtLaunch: string | null;
+  accountId: string | null;
   spawnFailureReason: string | null;
   terminationSemantics: string | null;
   hadActiveTurnAtInterrupt: boolean;
@@ -270,7 +271,9 @@ export interface ManagerRuntimeOpts {
     byModel?: readonly TokenUsageModelDelta[];
     identity?: TokenUsageIdentity;
   }) => void;
-  onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation }) => void;
+  activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
+  onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation; accountId?: string | null }) => void;
+  onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
   onBotAuditEvent?: (
     agentId: string,
     event:
@@ -336,7 +339,9 @@ type OptionalRuntimeOptKeys =
   | "onTurnCompleted"
   | "onTokenUsageStatus"
   | "onTokenUsage"
+  | "activeAccountIdFor"
   | "onProviderQuota"
+  | "onRuntimeError"
   | "onBotAuditEvent"
   | "onAgentLocallyStopped"
   | "onRuntimeRawLine"

@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { BuiltinBackendId } from "@alook/agent-driver";
 import type {
   AgentDriverHost,
   AgentMessage,
   DeliveryBatchPreparationContext,
+  PrepareExecutionInput,
   PreparedExecutionResource,
 } from "@alook/agent-driver/host";
 import type { HostLaunchContext } from "./host-context.js";
+import { stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
+import { AccountStoreError } from "../accounts/account-store.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/git-identity-env.js";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 
@@ -36,7 +40,7 @@ export function createDaemonAgentDriverHost(
   ) => Promise<readonly AgentMessage[]>,
 ): AgentDriverHost {
   return {
-    async prepareExecution() {
+    async prepareExecution(input?: PrepareExecutionInput) {
       const handoff = ctx.credentialProxy;
       if (!handoff) {
         return {
@@ -81,11 +85,37 @@ export function createDaemonAgentDriverHost(
         );
       })();
       const ownsVoucherLifecycle = !handoff.preMintedVoucher;
+      const baseEnv = sanitizeChildEnv(process.env);
+      const providerKind = (ctx.config.runtimeConfig?.provider as { kind?: string } | undefined)?.kind;
+      const hasCustomEndpoint = providerKind === "custom" || providerKind === "custom_endpoint";
+      const backend = (input?.backend ?? ctx.config.runtimeConfig?.runtime) as BuiltinBackendId | undefined;
+      let accountPatch: ReturnType<NonNullable<HostLaunchContext["resolveAccountEnv"]>> | null = null;
+      if (backend && ctx.resolveAccountEnv) {
+        try {
+          accountPatch = ctx.resolveAccountEnv(backend, { hasCustomEndpoint });
+        } catch (err) {
+          if (err instanceof AccountStoreError) {
+            return {
+              ok: false,
+              error: {
+                category: "configuration" as const,
+                code: err.code,
+                message: err.message,
+                retryable: false,
+              },
+            };
+          }
+          throw err;
+        }
+      }
+      if (accountPatch) {
+        stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)]);
+      }
       const resource: PreparedExecutionResource = {
         executablePath: ctx.agentCliPath,
         environmentLayers: {
-          base: sanitizeChildEnv(process.env),
-          hostStatic: {},
+          base: baseEnv,
+          hostStatic: accountPatch ? { ...accountPatch.env } : {},
           identityProtected: buildGitIdentityEnv({
             agentName: ctx.config.agentName,
             discriminator: ctx.config.agentDiscriminator,

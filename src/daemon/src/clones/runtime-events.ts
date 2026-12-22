@@ -18,6 +18,8 @@ export interface ActiveCloneEntry {
   voucher: string;
   session: CloneManagedSession;
   backendId: BuiltinBackendId | null;
+  accountId: string | null;
+  pendingAccountRollover?: boolean;
   configuredModel: string | null;
   observedModel: string | null;
   ephemeralWorkDir: string;
@@ -168,6 +170,7 @@ export function handleCloneSessionEvent(
         cloneHandle: entry.handle,
         backendId,
         quota: event.quota,
+        accountId: entry.accountId,
       });
     }
     return;

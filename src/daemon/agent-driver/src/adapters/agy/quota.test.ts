@@ -450,4 +450,43 @@ process.exit(${exitCode});
     expect(spawnedArgs).toEqual([agyJs, "usage", "--json"]);
     expect(spawnOpts.shell).toBe(false);
   });
+
+  it("isolates per-accountKey scopes and classifies output_limit errors as invalid_response", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-agy-quota-multi-"));
+    roots.push(root);
+    const scriptBody = `process.stdout.write(${JSON.stringify(JSON.stringify(liveShapeUsage))} + '\\n');\nprocess.exit(0);\n`;
+    const command = process.platform === "win32" ? join(root, "agy.cmd") : join(root, "agy");
+    if (process.platform === "win32") {
+      const jsPath = join(root, "agy.js");
+      writeFileSync(jsPath, scriptBody);
+      writeFileSync(command, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`);
+    } else {
+      writeFileSync(command, `#!${process.execPath}\n${scriptBody}`, { mode: 0o755 });
+    }
+
+    const acc1 = await readAgyQuota({
+      command,
+      home: root,
+      accountKey: "agy:acc_1",
+      env: { PATH: process.env.PATH, GEMINI_HOME: join(root, "a1"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+    });
+    const acc2 = await readAgyQuota({
+      command,
+      home: root,
+      accountKey: "agy:acc_2",
+      env: { PATH: process.env.PATH, GEMINI_HOME: join(root, "a2"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+    });
+    expect(acc1).toMatchObject({ status: "available" });
+    expect(acc2).toMatchObject({ status: "available" });
+    expect(acc1?.sourceEpoch).not.toBe(acc2?.sourceEpoch);
+
+    const overflow = await readAgyQuota({
+      command,
+      home: root,
+      accountKey: "agy:overflow",
+      outputMaxBytes: 16,
+      env: { PATH: process.env.PATH, GEMINI_HOME: join(root, "a3"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+    });
+    expect(overflow).toMatchObject({ status: "error", code: "invalid_response", retryable: true });
+  });
 });

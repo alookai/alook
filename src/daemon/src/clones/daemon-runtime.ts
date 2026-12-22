@@ -90,6 +90,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   idleTimeoutMs?: number;
@@ -480,6 +481,7 @@ export function createDaemonLocalCloneRuntime(
     },
     onCloneTokenUsage: deps.onCloneTokenUsage,
     onCloneProviderQuota: deps.onCloneProviderQuota,
+    activeAccountIdFor: deps.activeAccountIdFor,
     onRuntimeSpawnFailed: deps.onRuntimeSpawnFailed,
     onRuntimeSessionEstablished: deps.onRuntimeSessionEstablished,
     onError: (agentId, cloneHandle, error) => {

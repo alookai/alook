@@ -102,12 +102,15 @@ export type {
   MachineTunnelReqFrame,
   MachineTunnelResFrame,
   LocalClonesTeardownRemoteCommand,
+  MachineAccountsManageCommand,
+  MachineAccountsResultFrame,
 } from "@alook/shared/community-cli-contract";
 
 export {
   RUNTIME_MODEL_DISCOVERY_CAPABILITY,
   RUNTIME_UPDATE_CAPABILITY,
   IM_CONNECTOR_CAPABILITY,
+  MACHINE_ACCOUNTS_CAPABILITY,
   LOCAL_CLONES_MAX_TEXT_BYTES,
   REMOTE_CLONES_CAPABILITY,
   REMOTE_TUNNEL_MAX_BYTES,

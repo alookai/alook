@@ -701,4 +701,56 @@ describe("CodexEventNormalizer — complete owned event family", () => {
     if (after?.kind !== "telemetry" || after.name !== "rate_limits") throw new Error("missing quota");
     expect(after.quota.sourceEpoch).not.toBe(before.quota.sourceEpoch);
   });
+
+  it("isolates quota sourceEpoch and snapshots per Codex home scope across concurrent bots", () => {
+    const botA = new CodexEventNormalizer("/tmp/codex-home-a");
+    const botB = new CodexEventNormalizer("/tmp/codex-home-b");
+
+    botA.registerAccountReadRequest(1);
+    botA.normalizeLine(JSON.stringify({
+      id: 1,
+      result: { account: { type: "chatgpt", email: "a@example.test", planType: "pro" } },
+    }));
+    botA.registerQuotaReadRequest(2);
+    const a1 = botA.normalizeLine(JSON.stringify({
+      id: 2,
+      result: { rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300 } } },
+    }))[0];
+
+    botB.registerAccountReadRequest(1);
+    botB.normalizeLine(JSON.stringify({
+      id: 1,
+      result: { account: { type: "chatgpt", email: "b@example.test", planType: "plus" } },
+    }));
+    botB.registerQuotaReadRequest(2);
+    const b1 = botB.normalizeLine(JSON.stringify({
+      id: 2,
+      result: { rateLimits: { primary: { usedPercent: 50, windowDurationMins: 300 } } },
+    }))[0];
+
+    // Bot B observing account B must NOT reset Bot A's snapshot or rotate Bot A's epoch!
+    const aUpdate = botA.normalizeLine(notify("account/rateLimits/updated", {
+      rateLimits: { primary: { usedPercent: 25, windowDurationMins: 300 } },
+    }))[0];
+
+    if (a1?.kind !== "telemetry" || a1.name !== "rate_limits") throw new Error("missing a1");
+    if (b1?.kind !== "telemetry" || b1.name !== "rate_limits") throw new Error("missing b1");
+    if (aUpdate?.kind !== "telemetry" || aUpdate.name !== "rate_limits") throw new Error("missing aUpdate");
+
+    expect(a1.quota.sourceEpoch).not.toBe(b1.quota.sourceEpoch);
+    expect(aUpdate.quota.sourceEpoch).toBe(a1.quota.sourceEpoch);
+
+    // Changing account on the same scope rotates generation; setQuotaScopeKey switches scope cleanly; null account maps to "none"
+    botA.registerAccountReadRequest(3);
+    botA.normalizeLine(JSON.stringify({ id: 3, result: { account: null } }));
+    botA.setQuotaScopeKey("/tmp/codex-home-c");
+    botA.setQuotaScopeKey("/tmp/codex-home-c");
+    botA.registerQuotaReadRequest(4);
+    const c1 = botA.normalizeLine(JSON.stringify({
+      id: 4,
+      result: { rateLimits: { primary: { usedPercent: 10, windowDurationMins: 300 } } },
+    }))[0];
+    if (c1?.kind !== "telemetry" || c1.name !== "rate_limits") throw new Error("missing c1");
+    expect(c1.quota.sourceEpoch).not.toBe(a1.quota.sourceEpoch);
+  });
 });

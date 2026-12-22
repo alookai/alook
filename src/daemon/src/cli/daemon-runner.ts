@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { createDaemonRefreshHandler } from "./daemon-refresh-handler.js";
 import { WebSocket } from "ws";
@@ -391,6 +392,7 @@ export async function runPreparedDaemon(
       ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),
       daemonDir: prepared.daemonDir,
       daemonDataDir: prepared.baseDir,
+      accountsDir: path.join(process.env.ALOOK_HOME || path.join(os.homedir(), ".alook"), "accounts"),
       machineKey: prepared.machineKey,
       serverUrl: prepared.serverUrl,
       serverWsUrl: prepared.wsUrl,

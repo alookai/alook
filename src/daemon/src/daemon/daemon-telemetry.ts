@@ -18,6 +18,7 @@ import {
   type HostAgentActivity,
   type ProviderQuotaSnapshot,
 } from "@alook/shared";
+import type { AccountAutoSwitchCoordinator } from "../accounts/account-autoswitch.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
@@ -44,6 +45,10 @@ export interface DaemonTelemetryDeps {
   getChannel: () => WsControlChannel | null;
   getRouter: () => AgentRouter | null;
   getWorkThreads?: () => { getThreadRuntimeAttribution: (channelId: string) => WorkThreadRuntimeAttribution | null } | null;
+  accountCoordinator?: Pick<
+    AccountAutoSwitchCoordinator,
+    "resolveActiveQuotaReadTarget" | "isActiveAccount" | "tagObservation" | "observeActiveQuota"
+  >;
 }
 
 export interface DaemonTelemetryController {
@@ -79,7 +84,9 @@ export interface DaemonTelemetryController {
     agentId: string;
     backendId: BuiltinBackendId;
     quota: ProviderQuotaObservation;
+    accountId?: string | null;
   }) => void;
+  applyAccountSwitchedQuota: (backend: BuiltinBackendId, observation: ProviderQuotaObservation | null) => void;
   reportAgentActivity: (info: { agentId: string; state: HostAgentActivity["state"] }) => void;
   reportClonesSnapshot: (agentId: string) => void;
   syncDailyUsage: (agentId: string) => void;
@@ -308,14 +315,27 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     const authBackoff = authFailureBackoffByBackend.get(backend);
     if (authBackoff && Date.now() < authBackoff.retryAfterMs) return;
     const startedAtGen = authRecoveryGenByBackend.get(backend) ?? 0;
+    const target = deps.accountCoordinator?.resolveActiveQuotaReadTarget(backend);
+    if (target?.kind === "blocked") return;
+    const readOptions = target?.kind === "active" ? target.readOptions : undefined;
+    const observedAccountId = target?.kind === "active" ? target.accountId : undefined;
     // Best-effort read-only background quota poll: results are discarded once
     // stopping is true, so never register in telemetryTasks or block stop().
-    void providerQuotaReader(backend).then((observed) => {
+    const readPromise = readOptions
+      ? providerQuotaReader(backend, readOptions)
+      : providerQuotaReader(backend);
+    void readPromise.then((observed) => {
       if (deps.isStopping() || !observed) return;
-      updateAuthFailureBackoff(backend, observed, startedAtGen);
-      recordProviderQuota(backend, observed);
-      const snapshot = providerQuotaSnapshot(backend);
-      if (snapshot) requestReadyQuotaResend([snapshot]);
+      const tagged = deps.accountCoordinator?.tagObservation(backend, observed, observedAccountId) ?? observed;
+      const stillActive = observedAccountId === undefined
+        || deps.accountCoordinator?.isActiveAccount(backend, observedAccountId) !== false;
+      if (stillActive) {
+        updateAuthFailureBackoff(backend, tagged, startedAtGen);
+        recordProviderQuota(backend, tagged);
+        const snapshot = providerQuotaSnapshot(backend);
+        if (snapshot) requestReadyQuotaResend([snapshot]);
+      }
+      void deps.accountCoordinator?.observeActiveQuota(backend, observed, observedAccountId).catch(() => {});
     }).catch(() => { log.warn("machine quota read failed", { backend }); });
   };
   const observeSuccessfulTurn = (backend: string | undefined): void => {
@@ -691,17 +711,41 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         workThreadUsageDirty = true;
       }
     },
-    handleProviderQuota: ({ agentId, backendId, quota }) => {
+    handleProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       if (!isProviderQuotaBackend(backendId)) return;
-      if (supportsBuiltinQuotaPolling(backendId)) {
-        if (quota.status === "error" && quota.code === "unauthorized") {
-          updateAuthFailureBackoff(backendId, quota);
-        } else {
-          clearAuthFailureBackoff(backendId);
+      const tagged = deps.accountCoordinator?.tagObservation(backendId, quota, accountId) ?? quota;
+      const stillActive = accountId === undefined
+        || deps.accountCoordinator?.isActiveAccount(backendId, accountId) !== false;
+      if (stillActive) {
+        if (supportsBuiltinQuotaPolling(backendId)) {
+          if (tagged.status === "error" && tagged.code === "unauthorized") {
+            updateAuthFailureBackoff(backendId, tagged);
+          } else {
+            clearAuthFailureBackoff(backendId);
+          }
         }
+        recordProviderQuota(backendId, tagged);
+        reportTelemetryForIdleAgent(agentId);
       }
-      recordProviderQuota(backendId, quota);
-      reportTelemetryForIdleAgent(agentId);
+      void deps.accountCoordinator?.observeActiveQuota(backendId, quota, accountId).catch(() => {});
+    },
+    applyAccountSwitchedQuota: (backend, observation) => {
+      if (deps.isStopping()) return;
+      if (supportsBuiltinQuotaPolling(backend)) {
+        clearAuthFailureBackoff(backend);
+      }
+      if (observation && isProviderQuotaBackend(backend)) {
+        recordProviderQuota(backend, observation);
+        const snapshot = providerQuotaSnapshot(backend);
+        if (snapshot) requestReadyQuotaResend([snapshot]);
+        return;
+      }
+      if (isProviderQuotaBackend(backend)) {
+        providerQuotaByBackend.delete(backend);
+      }
+      if (supportsBuiltinQuotaPolling(backend)) {
+        refreshMachineQuota(backend);
+      }
     },
     reportAgentActivity,
     reportClonesSnapshot,

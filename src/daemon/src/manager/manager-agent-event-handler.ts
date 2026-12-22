@@ -42,6 +42,13 @@ export function handleAgentEvent(
       && host.canConvergeRuntimeConfigNow(host.state.agents[agentId])
     ) {
       void host.convergeRuntimeConfig(agentId);
+    } else if (
+      host.pendingAccountRollover.has(agentId)
+      && host.sessions.get(agentId) === owner.session
+      && host.canConvergeRuntimeConfigNow(host.state.agents[agentId])
+    ) {
+      host.pendingAccountRollover.delete(agentId);
+      void host.restartForRuntimeConfig(agentId, owner.session, { forgetSession: true });
     }
   }
   const runtimeError = event.type === "session_failed"
@@ -51,6 +58,15 @@ export function handleAgentEvent(
       : undefined;
   if (runtimeError !== undefined && !sessionSuperseded) {
     host.emitErrorAudit(agentId, "runtime", runtimeError.code, runtimeError.message);
+    try {
+      host.opts.onRuntimeError?.({
+        agentId,
+        backendId: runtimeId,
+        code: runtimeError.code,
+        message: runtimeError.message,
+        accountId: owner.accountId,
+      });
+    } catch {}
     if (host.nonCleanEndMarker.get(agentId)?.cause !== "killed_stalled") {
       host.nonCleanEndMarker.set(agentId, { cause: "runtime_error", detail: runtimeError.message });
     }
@@ -131,7 +147,7 @@ export function handleAgentEvent(
     });
   }
   if (event.type === "rate_limits") {
-    host.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota });
+    host.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota, accountId: owner.accountId });
   }
   if (event.type === "turn_started") {
     try {
@@ -349,18 +365,27 @@ export function handleAgentEvent(
         && host.sessions.get(agentId) === owner.session;
       void host.convergeRuntimeConfig(agentId, false).then((result) => {
         if (!isCurrentOwner()) return;
-        if (result === "saved_for_start") host.markResetting(agentId);
+        const needsRollover = host.pendingAccountRollover.delete(agentId);
+        if (result === "saved_for_start" || needsRollover) host.markResetting(agentId);
         host.dispatch(completionEvent, owner);
-        if (result === "saved_for_start" && owner.session) {
-          void host.restartForRuntimeConfig(agentId, owner.session);
+        if ((result === "saved_for_start" || needsRollover) && owner.session) {
+          void host.restartForRuntimeConfig(agentId, owner.session, needsRollover ? { forgetSession: true } : undefined);
         }
       }).catch((error) => {
         host.log.error("runtime config convergence failed", { agentId, error: String(error) });
         if (!isCurrentOwner()) return;
+        const needsRollover = host.pendingAccountRollover.delete(agentId);
         host.markResetting(agentId);
         host.dispatch(completionEvent, owner);
-        if (owner.session) void host.restartForRuntimeConfig(agentId, owner.session);
+        if (owner.session) void host.restartForRuntimeConfig(agentId, owner.session, needsRollover ? { forgetSession: true } : undefined);
       });
+      return;
+    }
+    if (host.pendingAccountRollover.has(agentId) && host.sessions.get(agentId) === owner.session) {
+      host.pendingAccountRollover.delete(agentId);
+      host.markResetting(agentId);
+      host.dispatch(completionEvent, owner);
+      if (owner.session) void host.restartForRuntimeConfig(agentId, owner.session, { forgetSession: true });
       return;
     }
     host.dispatch(completionEvent, owner);

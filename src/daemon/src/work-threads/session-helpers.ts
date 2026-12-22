@@ -22,6 +22,8 @@ import {
   type WorkTurnTerminalStatus,
 } from "@alook/shared/community-cli-contract";
 import type { CredentialBroker } from "../credentials/index.js";
+import { applyAccountEnvToBase, stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
+import type { AccountEnvPatch, ResolveAccountEnvFn } from "../accounts/account-store.js";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import { toAgentBackendSelection } from "../runtime-config.js";
 import type { TurnStreamBridge } from "./turn-bridge.js";
@@ -118,9 +120,19 @@ export function formatWorkPrompt(
   return body ? `${prefix}\n${body}` : prefix;
 }
 
-export function createWorkDriverHost(channelId: string, cli?: WorkThreadCliCredential): AgentDriverHost {
-  const baseEnv = sanitizeChildEnv(process.env);
-  if (!cli) return createDefaultAgentDriverHost({ environment: baseEnv });
+export function createWorkDriverHost(
+  channelId: string,
+  cli?: WorkThreadCliCredential,
+  accountPatch?: AccountEnvPatch,
+): AgentDriverHost {
+  const rawBase = sanitizeChildEnv(process.env);
+  if (!cli) {
+    const baseEnv = accountPatch ? applyAccountEnvToBase(rawBase, accountPatch) : rawBase;
+    return createDefaultAgentDriverHost({ environment: baseEnv });
+  }
+  const baseEnv = { ...rawBase };
+  if (accountPatch) stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)]);
+  const hostStatic = accountPatch ? { ...accountPatch.env } : {};
   return {
     async prepareExecution() {
       const reg = cli.broker.mintWorkThread(channelId, cli.machineKey);
@@ -129,7 +141,7 @@ export function createWorkDriverHost(channelId: string, cli?: WorkThreadCliCrede
         resource: {
           ...(cli.agentCliPath ? { executablePath: cli.agentCliPath } : {}),
           environmentLayers: {
-            base: baseEnv, hostStatic: {}, identityProtected: {}, runtimeProtected: {},
+            base: baseEnv, hostStatic, identityProtected: {}, runtimeProtected: {},
             platformProtected: { ...(cli.agentCliPath ? { ALOOK_CLI: cli.agentCliPath } : {}), ALOOK_WORK_THREAD_ID: channelId },
             networkProtected: {
               NO_PROXY: ["127.0.0.1", "localhost", process.env.NO_PROXY].filter(Boolean).join(","),
@@ -164,6 +176,8 @@ export async function openWorkDriverSession(args: {
   spec: WorkSessionSpec;
   resumeSessionId?: string;
   cliCredential?: WorkThreadCliCredential;
+  resolveAccountEnv?: ResolveAccountEnvFn;
+  onAccountResolved?: (accountId: string | null) => void;
   openSession?: (input: OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>) => Promise<OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>>;
 }): Promise<OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>> {
   const selected = toAgentBackendSelection(makeRuntimeConfig({
@@ -172,6 +186,8 @@ export async function openWorkDriverSession(args: {
     reasoningEffort: args.spec.effort ?? undefined,
     ...(args.spec.runtime === "claude" ? { disallowedTools: CLAUDE_WORK_DISALLOWED_TOOLS } : {}),
   }));
+  const accountPatch = args.resolveAccountEnv?.(selected.backend, { hasCustomEndpoint: false });
+  args.onAccountResolved?.(accountPatch?.accountId ?? null);
   const openInput: OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId> = {
     backend: selected.backend,
     launch: {
@@ -185,7 +201,7 @@ export async function openWorkDriverSession(args: {
   };
   return args.openSession
     ? await args.openSession(openInput)
-    : (await createBuiltinAgentDriverSdk({ host: createWorkDriverHost(args.channelId, args.cliCredential) }).open(openInput as never)) as OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>;
+    : (await createBuiltinAgentDriverSdk({ host: createWorkDriverHost(args.channelId, args.cliCredential, accountPatch) }).open(openInput as never)) as OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>;
 }
 
 export function buildWorkLiveSnapshot(entry: WorkThreadRuntimeView, turn: WorkTurnRuntimeView): WorkLiveTurnSnapshot {

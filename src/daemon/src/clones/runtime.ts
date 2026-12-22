@@ -130,6 +130,7 @@ export interface LocalCloneRuntimeOptions {
   onAllClonesPurged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
@@ -246,6 +247,7 @@ export class LocalCloneRuntime {
       entryKey,
       resolveMainAgent: (agentId) => this.opts.resolveMainAgent(agentId),
       openSession: (input) => this.opts.openSession(input),
+      activeAccountIdFor: opts.activeAccountIdFor,
       onCloneActivityChange: opts.onCloneActivityChange,
       onClonesChanged: opts.onClonesChanged,
       onError: opts.onError,
@@ -924,6 +926,25 @@ export class LocalCloneRuntime {
     return teardownCloneEntry(this.lifecycleHost, entry, { mode: "hibernate" });
   }
 
+  rolloverIdleSessions(backends: readonly BuiltinBackendId[]): void {
+    if (this.closing || backends.length === 0) return;
+    const targets = new Set<string>(backends);
+    for (const agentId of this.store.loadedAgentIdsWithClones()) {
+      for (const clone of this.store.listClones(agentId)) {
+        if (clone.backendId && targets.has(clone.backendId)) this.store.setCloneExternalSessionId(agentId, clone.handle, null);
+      }
+    }
+    for (const entry of [...this.entries.values()]) {
+      if (entry.stopping || !entry.backendId || !targets.has(entry.backendId)) continue;
+      if (entry.busy) {
+        entry.pendingAccountRollover = true;
+        continue;
+      }
+      this.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
+      void this.hibernateEntry(entry).catch(() => {});
+    }
+  }
+
   private isCloneExpired(clone: LocalCloneRecord, now = Date.now()): boolean {
     const expiryAt = computeCloneExpiryAt(clone, this.inactivityDeleteMs, this.maxLifetimeMs);
     return expiryAt !== null && now >= expiryAt;
@@ -931,6 +952,12 @@ export class LocalCloneRuntime {
 
   private handleCloneIdle(entry: ActiveCloneEntry): void {
     if (this.closing || entry.stopping || entry.busy) return;
+    if (entry.pendingAccountRollover) {
+      entry.pendingAccountRollover = false;
+      this.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
+      void this.hibernateEntry(entry).catch(() => {});
+      return;
+    }
     const current = this.store.getClone(entry.agentId, entry.handle);
     if (!current) return;
     if (this.isCloneExpired(current)) {

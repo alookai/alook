@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DaemonImTriggerConfig } from "@alook/shared";
+import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
 import {
@@ -129,6 +130,7 @@ export interface RegisterDaemonWsHandlersDeps {
   imConnectorManager: ImConnectorManager;
   workThreads: WorkThreadManager;
   runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
+  accountsService?: Pick<MachineAccountsService, "handleManage" | "buildSnapshot" | "shouldPushInitialSnapshot">;
   localPiiStore: PiiStore;
   inboxAckBeacons: InboxAckBeaconStore;
   selfMachineId?: string;
@@ -379,6 +381,36 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
+    if (command.type !== "accounts:manage") return;
+    void (async () => {
+      if (!deps.accountsService) {
+        channel.reportAccountsResult({
+          type: "accounts_result",
+          requestId: command.requestId,
+          snapshot: { revision: 0, pools: [] },
+          error: { code: "ACCOUNTS_UNAVAILABLE", message: "Account management is unavailable on this daemon" },
+        });
+        return;
+      }
+      try {
+        const frame = await deps.accountsService.handleManage(command);
+        channel.reportAccountsResult(frame);
+      } catch (err) {
+        log.warn("accounts:manage failed", {
+          requestId: command.requestId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        channel.reportAccountsResult({
+          type: "accounts_result",
+          requestId: command.requestId,
+          snapshot: deps.accountsService.buildSnapshot(),
+          error: { code: "ACCOUNTS_UNAVAILABLE", message: "Account operation failed" },
+        });
+      }
+    })();
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
     if (command.type !== "pii:manage") return;
     void (async () => {
       try {
@@ -528,6 +560,12 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     void recovery.restoreLocalWork().catch((error) => log.warn("local work restore failed", { error: String(error) }));
     void recovery.resyncPendingDiagnostics();
     void syncImTriggers();
+    if (deps.accountsService?.shouldPushInitialSnapshot()) {
+      channel.reportAccountsResult({
+        type: "accounts_result",
+        snapshot: deps.accountsService.buildSnapshot(),
+      });
+    }
     deps.refreshMachineQuotas();
     deps.onWorkThreadUsageResync?.();
   });

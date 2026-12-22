@@ -60,6 +60,7 @@ export interface ManagedThread {
   readonly channelId: string;
   readonly session: WorkSession;
   spec: WorkSessionSpec;
+  accountId: string | null;
   started: boolean;
   closing: boolean;
   externalSessionId: string | null;
@@ -79,6 +80,13 @@ export interface WorkTurnControlHost {
   readonly stopGraceMs: number;
   readonly logger?: Logger;
   readonly onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
+  readonly onRuntimeError?: (info: {
+    channelId: string;
+    backendId: BuiltinBackendId;
+    code: string;
+    message: string;
+    accountId: string | null;
+  }) => void;
   isClosing: () => boolean;
   now: () => number;
   sendEmptyDone: (
@@ -452,11 +460,27 @@ export function handleWorkSessionEvent(
         host.localWin.rememberExternalSession(entry.channelId, entry.spec.runtime, entry.spec.cwd, sid);
       }
       const status: WorkTurnTerminalStatus = turn.stopRequested || event.result.outcome === "interrupted" ? "interrupted" : event.result.outcome === "failed" ? "failed" : "completed";
+      if (event.result.outcome === "failed") {
+        host.onRuntimeError?.({
+          channelId: entry.channelId,
+          backendId: entry.spec.runtime,
+          code: event.result.error.code,
+          message: event.result.error.message,
+          accountId: entry.accountId,
+        });
+      }
       host.settleOrDefer(entry, turn, status, event.result.outcome === "failed" ? event.result.error.message : undefined);
       if (!turn.admitting) host.scheduleIdleClose(entry);
       return;
     }
     case "session_failed":
+      host.onRuntimeError?.({
+        channelId: entry.channelId,
+        backendId: entry.spec.runtime,
+        code: event.error.code,
+        message: event.error.message,
+        accountId: entry.accountId,
+      });
       if (entry.activeTurn && !entry.activeTurn.settled) {
         host.settleOrDefer(entry, entry.activeTurn, entry.activeTurn.stopRequested ? "interrupted" : "failed", event.error.message);
       }
