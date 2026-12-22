@@ -921,6 +921,13 @@ describe("local New boundary derivation and cross-window lookup", () => {
 
     const scope = getQualifiedConversationScope(client, target)!
     expect(findConversationEntryWindow(client, target, scope, value.readState)).toBeUndefined()
+    const missingReadState = { ...value.readState, lastReadMessageId: "deleted-m" }
+    expect(findConversationEntryWindow(
+      client,
+      { ...target, preferTail: false },
+      { ...resource, readStateAtEntry: missingReadState, selection: { reason: "read_pointer_missing", anchorMessageId: null } },
+      missingReadState,
+    )).toBeUndefined()
     expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 40)).toBeUndefined()
     expect(contiguousWindowLatestSeq(client, target, evictedWindow)).toEqual({ latestSeq: 100, liveGap: false })
   })

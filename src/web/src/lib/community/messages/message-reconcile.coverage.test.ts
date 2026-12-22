@@ -8,7 +8,7 @@ import { captureCommunityLiveSnapshotToken, ingestMessages } from "@/lib/communi
 import { messageWindowPage, type MessagesPage, type MessagesReadPage } from "@/lib/community/models/message"
 import type { MessageWindowData } from "@/lib/community/messages/message-window"
 import { prefetchCommunityLatestMessage, prefetchCommunityMessage } from "../../../hooks/community/use-message"
-import { messageReconcileOptions, reconcileConversationLanding, reconcileFocusedMessageQueries, reconcileWindow } from "@/lib/community/messages/message-reconcile"
+import { isMessageWindowRetained, markMessageWindowRetained, messageReconcileOptions, reconcileConversationLanding, reconcileFocusedMessageQueries, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => load(...args) }))
@@ -383,6 +383,8 @@ describe("complete canonical coverage at the existing repair owner", () => {
 
   it("atomically replaces with fresh tail on unbridgeable >100 gap when not retained, leaving zero holes", async () => {
     const h = await setup([1, 2, 3])
+    markMessageWindowRetained(h.client, ["missing-window-key"])
+    expect(isMessageWindowRetained(h.client, ["missing-window-key"])).toBe(false)
     const sincePage = {
       ...page(Array.from({ length: 50 }, (_, i) => row(4 + i)), 150),
       hasMoreNewer: true,

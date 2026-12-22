@@ -273,6 +273,19 @@ describe("native message window identity", () => {
       pageParams: [{ mode: "older" as const, cursor: "2026-10-01T00:00:51.000Z|m51" }],
     }
     expect(normalizeLeadingNewestTailParam(evictedOlder, "newest")).toBe(evictedOlder)
+
+    // Non-newer param ahead of an existing newest param must not collapse.
+    const olderBeforeNewest = {
+      pages: [
+        { messages: [{ id: "m5", seq: 5 }], hasMoreOlder: true, hasMoreNewer: false, latestSeq: 5 },
+        { messages: [{ id: "m4", seq: 4 }], hasMoreOlder: false, hasMoreNewer: false, latestSeq: 5 },
+      ],
+      pageParams: [
+        { mode: "older" as const, cursor: "c6" },
+        { mode: "newest" as const },
+      ],
+    }
+    expect(normalizeLeadingNewestTailParam(olderBeforeNewest, "newest")).toBe(olderBeforeNewest)
   })
 
   it("normalizes anchorSeq mode to valid anchor_seq WAE surface instead of dropping telemetry", async () => {
