@@ -83,7 +83,6 @@ export function BlogMidCallout({
 
           <div className="flex shrink-0 flex-wrap items-center gap-3 sm:flex-col sm:items-center sm:gap-1.5">
             <HeroDownloadCta
-              fallbackLabel={copy.ctaLabel}
               surface="blog_mid"
               size="default"
               testId="blog-mid-download-cta"
@@ -92,7 +91,7 @@ export function BlogMidCallout({
             <BlogCtaLink
               href={buildBlogSignInHref("blog-mid")}
               ctaName="blog_mid_get_started"
-              className="text-xs text-muted-foreground underline decoration-border underline-offset-4 transition-colors hover:text-foreground whitespace-nowrap"
+              className="py-1.5 text-xs text-muted-foreground underline decoration-border underline-offset-4 transition-colors hover:text-foreground whitespace-nowrap"
             >
               or use web
             </BlogCtaLink>

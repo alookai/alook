@@ -219,6 +219,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
 
     expect(downloadCta).toHaveTextContent("Download for Windows")
     expect(downloadCta).toHaveAttribute("href", SAMPLE_INSTALLERS[2]!.url)
+    expect(downloadCta).not.toHaveAttribute("data-size")
     expect(webCta).toHaveTextContent(isLoggedIn ? "Open Web App" : "Use Web")
     expect(webCta).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
     expect(within(hero).queryByRole("link", { name: "View on GitHub" })).toBeNull()

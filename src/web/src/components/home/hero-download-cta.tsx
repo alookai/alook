@@ -63,7 +63,7 @@ export function resolveHeroDownloadAction(
 export function HeroDownloadCta({
   fallbackLabel = "Download Desktop",
   surface = "hero",
-  size = "lg",
+  size,
   testId = "hero-download-cta",
   className,
   highlight = true,
@@ -105,7 +105,7 @@ export function HeroDownloadCta({
       data-variant={variant}
       data-size={size}
       data-testid={testId}
-      className={cn(buttonVariants({ variant, size }), className)}
+      className={cn(buttonVariants({ variant, size: size ?? "lg" }), className)}
     >
       <ArrowDown className="size-4 shrink-0" aria-hidden="true" />
       {label}

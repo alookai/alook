@@ -25,6 +25,7 @@ import { BlogToc } from "./blog-toc";
 
 describe("BlogToc", () => {
   afterEach(() => {
+    mocks.trackDesktopDownloadClicked.mockReset();
     vi.restoreAllMocks();
   });
 

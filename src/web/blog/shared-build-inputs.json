@@ -27,7 +27,6 @@
     "src/lib/analytics.ts",
     "src/lib/analytics-consent.ts",
     "src/lib/analytics-foundation.ts",
-    "src/lib/download-catalog.ts",
     "src/lib/download-platforms.ts",
     "src/lib/first-touch-attribution.ts",
     "src/lib/brand-cjk-font.ts",
