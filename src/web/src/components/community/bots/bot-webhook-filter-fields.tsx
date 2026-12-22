@@ -201,7 +201,7 @@ export function BotWebhookFilterBadges({
 }: {
   webhook: Pick<BotWebhookSummary, "id" | "category" | "eventFilter" | "payloadFilter" | "coalesce">
 }) {
-  if (webhook.category === "im") return null
+  if (webhook.category !== "webhook") return null
   const events = webhook.eventFilter ?? []
   const ruleCount = webhook.payloadFilter?.rules.length ?? 0
   if (events.length === 0 && ruleCount === 0 && !webhook.coalesce) return null

@@ -1,5 +1,10 @@
 import { waitForModelDiscovery } from "./model-discovery-wait"
-import { getCachedImQrStatus, waitForImQrStart } from "./machine-im"
+import {
+  getCachedImQrStatus,
+  waitForEmailApproveSend,
+  waitForEmailConnect,
+  waitForImQrStart,
+} from "./machine-im"
 import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machine-work"
 import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
@@ -160,9 +165,23 @@ export async function handleMachineControlFetch(
     const input = await readBoundedJsonRequest(request, 16 * 1024)
     const command = ImCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
-    const dispatch = () => forwardToCommunityMachine(context, JSON.stringify(command.data), "imConnector")
+    const isEmailCommand =
+      command.data.type === "email:connect" || command.data.type === "email:approve_send"
+    const dispatch = () =>
+      forwardToCommunityMachine(
+        context,
+        JSON.stringify(command.data),
+        isEmailCommand ? "emailConnector" : "imConnector",
+        isEmailCommand,
+      )
     if (url.searchParams.get("wait") === "1" && command.data.type === "im:qr_start") {
       return Response.json(await waitForImQrStart(context, command.data, dispatch))
+    }
+    if (url.searchParams.get("wait") === "1" && command.data.type === "email:connect") {
+      return Response.json(await waitForEmailConnect(command.data, dispatch))
+    }
+    if (url.searchParams.get("wait") === "1" && command.data.type === "email:approve_send") {
+      return Response.json(await waitForEmailApproveSend(command.data, dispatch))
     }
     return Response.json(dispatch())
   }
@@ -468,12 +487,14 @@ type MachineForwardCapability =
   | "machineRefresh"
   | "pii"
   | "imConnector"
+  | "emailConnector"
   | "remoteClones"
 
 function forwardToCommunityMachine(
   context: WsDurableContext,
   message: string,
   capability?: MachineForwardCapability,
+  singleSocket = false,
 ): { sent: number; unsupported: number } {
   let sent = 0
   let unsupported = 0
@@ -484,6 +505,7 @@ function forwardToCommunityMachine(
       try {
         ws.send(message)
         sent++
+        if (singleSocket) break
       } catch { /* ok */ }
     }
   }

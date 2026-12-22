@@ -30,7 +30,7 @@ function buildSafePreviewMsg(anchor: TimelineAnchor, hasExternalProfile: boolean
   const hasRich = Boolean(
     root && (root.deletedAt || root.attachments?.length || root.embeds?.length || root.pages?.length
       || root.forwarded || root.workTurn || root.decisionCard || root.approval
-      || root.botCreation || root.serverSetup || root.botTrigger || root.botError),
+      || root.botCreation || root.serverSetup || root.botTrigger || root.emailSendApproval || root.botError),
   )
   const content = root && !hasRich && !HEAVY_SYNTAX.test(raw) && raw.trim()
     ? raw

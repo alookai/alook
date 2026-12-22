@@ -1,41 +1,23 @@
-import type {
-  BotAuditEvent,
-  HostBotAuditEventWireFrame,
-  SessionErrorFrame,
-} from "../schemas";
+import type { BotAuditEvent, HostBotAuditEventWireFrame, SessionErrorFrame } from "../schemas";
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
 import { RemoteClonesHostCommandSchema, type RemoteClonesHostCommand } from "../contracts/remote-clones-contract";
 export * from "../contracts/remote-clones-contract";
 export * from "../contracts/machine-update-contract";
-import {
-  MachineUpdateRuntimeCommandSchema,
-  type MachineUpdateRuntimeCommand,
-  type RuntimeInstallMethod,
-  type RuntimeUpdateCapability,
-} from "../contracts/runtime-update-contract";
+import { MachineUpdateRuntimeCommandSchema, type MachineUpdateRuntimeCommand, type RuntimeInstallMethod, type RuntimeUpdateCapability } from "../contracts/runtime-update-contract";
 export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
 import { UntrustedRuntimeConfigSchema, WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
 export * from "./work-threads";
-import {
-  ImConfigSyncCommandSchema,
-  ImQrStartCommandSchema,
-  type ExternalSendRequest,
-  type ExternalSendResponse,
-  type ImCommand,
-  type ImStatusFrame,
-} from "../contracts/im-contract";
+import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
+import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
+import type { ExternalReplySendResponse, MailServerApi } from "./cli-mail-contract";
+export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRequest, MailSendRequest, MailServerApi } from "./cli-mail-contract";
 import type { BotMemoryUpdateAgentPayload } from "./bot-memory-update";
 import type { DecisionCardAgentPayload, DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
-import type {
-  ScheduleCreateRequest,
-  ScheduleEvent,
-  ScheduleListResponse,
-  ScheduleUpdateRequest,
-} from "./schedule";
+import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
 /**
  * Server API contract — the agent ⇄ server boundary.
  *
@@ -698,7 +680,7 @@ export interface FriendCard {
  * Channels are addressed by `ChannelRef` path strings (see `parseRef`/`formatRef`);
  * messages by channel + seq. No structured Target or message id crosses the wire.
  */
-export interface ServerApi {
+export interface ServerApi extends MailServerApi {
   platformMachine?(req: PlatformMachineRequest): Promise<Record<string, unknown>>;
   platformFeedback?(req: BotFeedbackInput): Promise<Record<string, unknown>>;
   platformBot?(req: PlatformBotRequest): Promise<Record<string, unknown>>;
@@ -733,11 +715,9 @@ export interface ServerApi {
 
   /** Advance per-channel read waterlines (so drained messages stop reappearing). */
   ack(req: AckRequest): Promise<AckResponse>;
-
   /** Send a message to a channel ref. May be held by the freshness guard. */
   send(req: SendRequest): Promise<SendResponse>;
-  /** Reply to an external IM trigger ref (`ext_tg_*`, `ext_fs_*`, `ext_lk_*`, `ext_sl_*`, `ext_wx_*`). */
-  externalSend?(req: ExternalSendRequest): Promise<ExternalSendResponse>;
+  externalSend?(req: ExternalSendRequest): Promise<ExternalReplySendResponse>;
   pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;
   pageCover(req: { id: string; data: Uint8Array; contentType: string }): Promise<{ id: string; etag: string }>;
@@ -1096,6 +1076,8 @@ export interface HostControlChannel {
   reportRuntimeModels?(frame: HostRuntimeModelsFrame): void;
   reportPiiResult?(frame: PiiResultFrame): void;
   reportImStatus?(frame: ImStatusFrame): void;
+  reportEmailConnectResult?(frame: EmailConnectResultFrame): void;
+  reportEmailApproveSendResult?(frame: EmailApproveSendResultFrame): void;
   /**
    * On-demand resend of the current `ready` snapshot. Used by AgentRouter's
    * runtime-health mutations to push an updated report without waiting for a
@@ -1621,6 +1603,8 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   PiiCommandSchema,
   ImQrStartCommandSchema,
   ImConfigSyncCommandSchema,
+  EmailConnectCommandSchema,
+  EmailApproveSendCommandSchema,
   z.strictObject({
     type: z.literal("machine:heartbeat"),
     nonce: z.string().min(1).max(128),

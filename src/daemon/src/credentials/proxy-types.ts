@@ -1,5 +1,6 @@
 import type { ChannelFollowMutation } from "../daemon/channel-follow-watchdog.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
+import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import type { ExternalSendResponse, Message } from "../server/contract.js";
@@ -7,6 +8,7 @@ import type { Capability } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import type { InboxPullObservationFailure } from "./proxy-inbox-observer.js";
 import type { ComputerDriverFactory } from "./proxy-local-computer.js";
+import type { EmailRateLimitOptions, SendOwnerApprovalCardFn } from "./proxy-local-mail.js";
 import type {
   LocalExternalSendAttachment,
   UpstreamFetchInit,
@@ -67,6 +69,9 @@ export interface CredentialProxyOptions {
   resolveOwnerHandle?: (agentId: string) => string | undefined;
   piiErrorAlertCooldownMs?: number;
   computerDriverFactory?: ComputerDriverFactory;
+  imConnectorManager?: ImConnectorManager;
+  emailRateLimit?: EmailRateLimitOptions;
+  sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
 }
 
 export interface RunningProxy {

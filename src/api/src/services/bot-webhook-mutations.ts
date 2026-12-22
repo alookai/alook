@@ -1,4 +1,22 @@
-import { BOT_IM_PAIRING_CODE_TTL_MS, BOT_WEBHOOK_MAX_PER_BOT, BOT_WEBHOOK_PROVIDER_META, DEFAULT_BOT_IM_CONFIG, defaultBotImAccessPolicy, isFeishuFamilyProvider, resolveFeishuRegion, type BotImConfig, type BotWebhookCreateInput, type BotWebhookSummary, type BotWebhookUpdateInput, type StoredBotWebhook } from "@alook/shared"
+import {
+  BOT_IM_PAIRING_CODE_TTL_MS,
+  BOT_WEBHOOK_MAX_PER_BOT,
+  BOT_WEBHOOK_PROVIDER_META,
+  DEFAULT_BOT_IM_CONFIG,
+  DEFAULT_EMAIL_FOLDER_OR_LABEL,
+  DEFAULT_EMAIL_OUTBOUND_POLICY,
+  DEFAULT_EMAIL_READ_SCOPE,
+  defaultBotImAccessPolicy,
+  isFeishuFamilyProvider,
+  normalizeStrictEmailAddress,
+  resolveFeishuRegion,
+  type BotDaemonTriggerProvider,
+  type BotImConfig,
+  type BotWebhookCreateInput,
+  type BotWebhookSummary,
+  type BotWebhookUpdateInput,
+  type StoredBotWebhook,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { ApiCommunityActor } from "../types"
 import {
@@ -75,6 +93,53 @@ export async function getBotMachineContext(
   return {
     machineName: machine.displayName || machine.hostname || null,
     machineOnline: machine.status === "online",
+  }
+}
+
+function isDaemonTriggerProvider(provider: string): provider is BotDaemonTriggerProvider {
+  return provider === "wechat" || provider === "gmail"
+}
+
+function normalizeEmailAllowedSenders(
+  senders: readonly string[],
+): { ok: true; senders: string[] } | { ok: false; error: string } {
+  const out: string[] = []
+  for (const raw of senders) {
+    const normalized = normalizeStrictEmailAddress(raw)
+    if (!normalized) {
+      return { ok: false, error: "Allowed senders must be valid email addresses." }
+    }
+    if (!out.includes(normalized)) out.push(normalized)
+  }
+  return { ok: true, senders: out }
+}
+
+function buildDaemonTriggerSyncPayload(
+  botId: string,
+  webhook: StoredBotWebhook,
+): Parameters<typeof pushImConfigSyncToMachine>[2] | null {
+  if (webhook.transport !== "daemon_poll" || !isDaemonTriggerProvider(webhook.provider)) {
+    return null
+  }
+  return {
+    type: "im:config_sync",
+    botId,
+    triggerId: webhook.id,
+    provider: webhook.provider,
+    action: "upsert",
+    enabled: webhook.enabled,
+    name: webhook.name,
+    accessPolicy: webhook.config.accessPolicy,
+    allowedSenders: webhook.config.allowedSenders,
+    instruction: webhook.instruction,
+    ...(webhook.category === "email"
+      ? {
+          accountEmail: webhook.config.accountEmail ?? null,
+          folderOrLabel: webhook.config.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
+          outboundPolicy: webhook.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
+          readScope: webhook.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
+        }
+      : {}),
   }
 }
 
@@ -159,6 +224,17 @@ export async function executeCreateBotWebhook(
     accessPolicy: body.accessPolicy ?? defaultBotImAccessPolicy(body.provider),
     allowedSenders: body.allowedSenders ?? [],
     requireMentionInGroups: meta.supportsGroups ? (body.requireMentionInGroups ?? true) : false,
+  }
+  if (meta.category === "email") {
+    const checked = normalizeEmailAllowedSenders(config.allowedSenders)
+    if (!checked.ok) return { ok: false, status: 400, error: checked.error }
+    config.allowedSenders = checked.senders
+    config.accountEmail = body.accountEmail ?? null
+    config.folderOrLabel = body.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL
+    config.outboundPolicy = body.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY
+    config.readScope = body.readScope ?? DEFAULT_EMAIL_READ_SCOPE
+    config.accessPolicy = config.readScope === "folder" ? "anyone" : "allowlist"
+    config.requireMentionInGroups = false
   }
   if (
     meta.category === "im"
@@ -261,7 +337,7 @@ export async function executeCreateBotWebhook(
     transport: meta.transport,
     tokenHash,
     signingSecretEnc,
-    config: meta.category === "im" ? config : null,
+    config: meta.category === "im" || meta.category === "email" ? config : null,
     outboundCredsEnc,
     eventFilter: body.eventFilter ?? null,
     payloadFilter: meta.category === "webhook" ? (body.payloadFilter ?? null) : null,
@@ -277,23 +353,11 @@ export async function executeCreateBotWebhook(
     }
   }
 
-  if (
-    created.webhook.transport === "daemon_poll"
-    && created.webhook.provider === "wechat"
-    && bot.machineId
-  ) {
-    await pushImConfigSyncToMachine(env, bot.machineId, {
-      type: "im:config_sync",
-      botId: bot.id,
-      triggerId: created.webhook.id,
-      provider: "wechat",
-      action: "upsert",
-      enabled: created.webhook.enabled,
-      name: created.webhook.name,
-      accessPolicy: created.webhook.config.accessPolicy,
-      allowedSenders: created.webhook.config.allowedSenders,
-      instruction: created.webhook.instruction,
-    })
+  const syncPayload = bot.machineId
+    ? buildDaemonTriggerSyncPayload(bot.id, created.webhook)
+    : null
+  if (syncPayload && bot.machineId) {
+    await pushImConfigSyncToMachine(env, bot.machineId, syncPayload)
   }
 
   const machineContext = await getBotMachineContext(db, ownerUserId, bot.machineId)
@@ -344,17 +408,47 @@ export async function executeUpdateBotWebhook(
 
   const nextConfig: BotImConfig = { ...existing.config }
   let hasConfig = false
-  if (meta.category === "im") {
+  if (meta.category === "im" || meta.category === "email") {
     if (body.accessPolicy !== undefined) {
       nextConfig.accessPolicy = body.accessPolicy
       hasConfig = true
     }
     if (body.allowedSenders !== undefined) {
-      nextConfig.allowedSenders = body.allowedSenders
+      if (meta.category === "email") {
+        const checked = normalizeEmailAllowedSenders(body.allowedSenders)
+        if (!checked.ok) return { ok: false, status: 400, error: checked.error }
+        nextConfig.allowedSenders = checked.senders
+      } else {
+        nextConfig.allowedSenders = body.allowedSenders
+      }
       hasConfig = true
     }
     if (body.requireMentionInGroups !== undefined && meta.supportsGroups) {
       nextConfig.requireMentionInGroups = body.requireMentionInGroups
+      hasConfig = true
+    }
+  }
+  if (meta.category === "email") {
+    if (body.accountEmail !== undefined) {
+      nextConfig.accountEmail = body.accountEmail
+      hasConfig = true
+    }
+    if (body.folderOrLabel !== undefined) {
+      nextConfig.folderOrLabel = body.folderOrLabel
+      hasConfig = true
+    }
+    if (body.outboundPolicy !== undefined) {
+      nextConfig.outboundPolicy = body.outboundPolicy
+      hasConfig = true
+    }
+    if (body.readScope !== undefined) {
+      nextConfig.readScope = body.readScope
+      hasConfig = true
+    }
+    const effectiveReadScope = nextConfig.readScope ?? DEFAULT_EMAIL_READ_SCOPE
+    const derivedPolicy = effectiveReadScope === "folder" ? "anyone" : "allowlist"
+    if (nextConfig.accessPolicy !== derivedPolicy) {
+      nextConfig.accessPolicy = derivedPolicy
       hasConfig = true
     }
   }
@@ -516,6 +610,14 @@ export async function executeUpdateBotWebhook(
       newToken = newBotWebhookToken()
       newTokenHash = await hashBotWebhookToken(newToken)
     }
+  } else if (existing.category === "email") {
+    if (body.signingSecret !== undefined || body.rotateCredentials === true) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Email triggers do not support signing secrets or credential rotation here.",
+      }
+    }
   } else if (existing.provider !== "wechat") {
     if (body.signingSecret !== undefined) {
       try {
@@ -612,23 +714,11 @@ export async function executeUpdateBotWebhook(
   )
   if (!updated) return { ok: false, status: 404, error: "webhook not found" }
 
-  if (
-    updated.transport === "daemon_poll"
-    && updated.provider === "wechat"
-    && bot.machineId
-  ) {
-    await pushImConfigSyncToMachine(env, bot.machineId, {
-      type: "im:config_sync",
-      botId: bot.id,
-      triggerId: updated.id,
-      provider: "wechat",
-      action: "upsert",
-      enabled: updated.enabled,
-      name: updated.name,
-      accessPolicy: updated.config.accessPolicy,
-      allowedSenders: updated.config.allowedSenders,
-      instruction: updated.instruction,
-    })
+  const updateSyncPayload = bot.machineId
+    ? buildDaemonTriggerSyncPayload(bot.id, updated)
+    : null
+  if (updateSyncPayload && bot.machineId) {
+    await pushImConfigSyncToMachine(env, bot.machineId, updateSyncPayload)
   }
 
   const [lastDelivery, machineContext] = await Promise.all([
@@ -694,14 +784,14 @@ export async function executeDeleteBotWebhook(
     }
   } else if (
     existing.transport === "daemon_poll"
-    && existing.provider === "wechat"
+    && isDaemonTriggerProvider(existing.provider)
     && bot?.machineId
   ) {
     await pushImConfigSyncToMachine(env, bot.machineId, {
       type: "im:config_sync",
       botId,
       triggerId: existing.id,
-      provider: "wechat",
+      provider: existing.provider,
       action: "delete",
     })
   }
@@ -732,28 +822,19 @@ export async function executeAllowBotImSender(
       return { ok: false, status: 404, error: "trigger not found" }
     }
     if (result.code === "not_im") {
-      return { ok: false, status: 400, error: "Allow-sender is only supported on IM triggers" }
+      return { ok: false, status: 400, error: "Allow-sender is only supported on IM and email triggers" }
+    }
+    if (result.code === "invalid_sender") {
+      return { ok: false, status: 400, error: "Invalid sender address" }
     }
     return { ok: false, status: 400, error: "maximum allowed senders reached" }
   }
 
-  if (
-    result.webhook.transport === "daemon_poll"
-    && result.webhook.provider === "wechat"
-    && bot.machineId
-  ) {
-    await pushImConfigSyncToMachine(env, bot.machineId, {
-      type: "im:config_sync",
-      botId: bot.id,
-      triggerId: result.webhook.id,
-      provider: "wechat",
-      action: "upsert",
-      enabled: result.webhook.enabled,
-      name: result.webhook.name,
-      accessPolicy: result.webhook.config.accessPolicy,
-      allowedSenders: result.webhook.config.allowedSenders,
-      instruction: result.webhook.instruction,
-    })
+  const allowSyncPayload = bot.machineId
+    ? buildDaemonTriggerSyncPayload(bot.id, result.webhook)
+    : null
+  if (allowSyncPayload && bot.machineId) {
+    await pushImConfigSyncToMachine(env, bot.machineId, allowSyncPayload)
   }
 
   const [machineContext, lastDelivery] = await Promise.all([

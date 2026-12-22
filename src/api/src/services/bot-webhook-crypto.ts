@@ -1,4 +1,15 @@
-import { computeBotTriggerConnectionStatus, type BotWebhookDelivery, type BotWebhookLastDelivery, type BotWebhookSummary, type StoredBotPrivateInboxEvent, type StoredBotPrivateInboxSummary, type StoredBotWebhook } from "@alook/shared"
+import {
+  DEFAULT_EMAIL_FOLDER_OR_LABEL,
+  DEFAULT_EMAIL_OUTBOUND_POLICY,
+  DEFAULT_EMAIL_READ_SCOPE,
+  computeBotTriggerConnectionStatus,
+  type BotWebhookDelivery,
+  type BotWebhookLastDelivery,
+  type BotWebhookSummary,
+  type StoredBotPrivateInboxEvent,
+  type StoredBotPrivateInboxSummary,
+  type StoredBotWebhook,
+} from "@alook/shared"
 import { dispatchBotPrivateInboxEvent } from "@alook/shared/bot-private-inbox-dispatch"
 import type { Database } from "@alook/shared/db"
 import { pushBotEventToMachine } from "./bot-push"
@@ -254,6 +265,14 @@ export function toBotWebhookSummary(
     machineName: machineContext?.machineName ?? null,
     machineOnline,
     daemonLastError: row.config.daemonLastError ?? null,
+    ...(row.category === "email"
+      ? {
+          accountEmail: row.config.accountEmail ?? null,
+          folderOrLabel: row.config.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
+          outboundPolicy: row.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
+          readScope: row.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
+        }
+      : {}),
     eventFilter: row.eventFilter,
     payloadFilter: row.category === "webhook" ? row.payloadFilter : null,
     coalesce: row.category === "webhook" ? row.coalesce : null,

@@ -10,6 +10,7 @@ import {
   BotWebhookListResponseSchema,
   BotWebhookTestResponseSchema,
   BotWebhookUpdateResponseSchema,
+  EmailConnectResultSchema,
   type BotImAllowSenderResponse,
   type BotImQrStartResponse,
   type BotImQrStatusResponse,
@@ -20,6 +21,8 @@ import {
   type BotWebhookTestResponse,
   type BotWebhookUpdateInput,
   type BotWebhookUpdateResponse,
+  type EmailConnectRequest,
+  type EmailConnectResult,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
@@ -281,6 +284,33 @@ export function useBotWebhooks(
     },
   })
 
+  const connectEmailMutation = useMutation<
+    EmailConnectResult,
+    Error,
+    { triggerId: string; input: EmailConnectRequest }
+  >({
+    mutationKey: [...queryKey, "email-connect"],
+    retry: false,
+    mutationFn: async ({ triggerId, input }) => {
+      const view = source.capture()
+      view()
+      const raw = await origin.fetch<unknown>(
+        `/api/community/bots/${encodeURIComponent(botId)}/triggers/${encodeURIComponent(triggerId)}/email/connect`,
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+          signal: view.signal,
+          assertActive: view,
+        },
+      )
+      view()
+      return EmailConnectResultSchema.parse(raw)
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey, exact: true }).catch(() => undefined)
+    },
+  })
+
   return {
     ...query,
     webhooks: query.data?.webhooks ?? [],
@@ -292,10 +322,13 @@ export function useBotWebhooks(
     allowSender: (webhookId: string, senderId: string) =>
       allowSenderMutation.mutateAsync({ webhookId, senderId }),
     startImQr: startImQrMutation.mutateAsync,
+    connectEmail: (triggerId: string, input: EmailConnectRequest) =>
+      connectEmailMutation.mutateAsync({ triggerId, input }),
     creating: createMutation.isPending,
     updating: updateMutation.isPending,
     deleting: deleteMutation.isPending,
     testing: testMutation.isPending,
+    connectingEmail: connectEmailMutation.isPending,
     testingWebhookId: testMutation.isPending ? (testMutation.variables ?? null) : null,
     togglingWebhookId:
       updateMutation.isPending && updateMutation.variables?.input.enabled !== undefined
@@ -311,7 +344,8 @@ export function useBotWebhooks(
       deleteMutation.isPending ||
       testMutation.isPending ||
       allowSenderMutation.isPending ||
-      startImQrMutation.isPending,
+      startImQrMutation.isPending ||
+      connectEmailMutation.isPending,
     capture: source.capture,
   }
 }

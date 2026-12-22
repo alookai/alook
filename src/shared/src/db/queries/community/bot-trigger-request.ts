@@ -102,9 +102,13 @@ function assertTriggerProposalCompatible(
     allowedSenders?: unknown
     requireMentionInGroups?: unknown
     requireSecret?: boolean
+    accountEmail?: unknown
+    folderOrLabel?: unknown
+    outboundPolicy?: unknown
+    readScope?: unknown
   },
 ) {
-  if (meta.category === "im" && (input.payloadFilter != null || input.coalesce != null)) {
+  if (meta.category !== "webhook" && (input.payloadFilter != null || input.coalesce != null)) {
     throw new BotTriggerRequestError(
       "INVALID_PROPOSAL",
       "Payload filters and coalescing are only supported on webhook triggers",
@@ -114,23 +118,45 @@ function assertTriggerProposalCompatible(
   }
   if (
     meta.category !== "im"
-    && (
-      input.accessPolicy !== undefined
-      || input.allowedSenders !== undefined
-      || input.requireMentionInGroups !== undefined
-    )
+    && (input.accessPolicy !== undefined || input.requireMentionInGroups !== undefined)
   ) {
     throw new BotTriggerRequestError(
       "INVALID_PROPOSAL",
       "IM access settings are only supported on IM triggers",
       400,
+      { field: input.accessPolicy !== undefined ? "accessPolicy" : "requireMentionInGroups" },
+    )
+  }
+  if (meta.category !== "im" && meta.category !== "email" && input.allowedSenders !== undefined) {
+    throw new BotTriggerRequestError(
+      "INVALID_PROPOSAL",
+      "Allowed senders are only supported on IM and email triggers",
+      400,
+      { field: "allowedSenders" },
+    )
+  }
+  if (
+    meta.category !== "email"
+    && (
+      input.accountEmail !== undefined
+      || input.folderOrLabel !== undefined
+      || input.outboundPolicy !== undefined
+      || input.readScope !== undefined
+    )
+  ) {
+    throw new BotTriggerRequestError(
+      "INVALID_PROPOSAL",
+      "Email settings are only supported on email triggers",
+      400,
       {
         field:
-          input.accessPolicy !== undefined
-            ? "accessPolicy"
-            : input.allowedSenders !== undefined
-              ? "allowedSenders"
-              : "requireMentionInGroups",
+          input.accountEmail !== undefined
+            ? "accountEmail"
+            : input.folderOrLabel !== undefined
+              ? "folderOrLabel"
+              : input.outboundPolicy !== undefined
+                ? "outboundPolicy"
+                : "readScope",
       },
     )
   }
@@ -197,6 +223,10 @@ export async function submitBotTriggerRequest(
         ...(input.accessPolicy !== undefined ? { accessPolicy: input.accessPolicy } : {}),
         ...(input.allowedSenders !== undefined ? { allowedSenders: input.allowedSenders } : {}),
         ...(input.requireMentionInGroups !== undefined ? { requireMentionInGroups: input.requireMentionInGroups } : {}),
+        ...(input.accountEmail !== undefined ? { accountEmail: input.accountEmail } : {}),
+        ...(input.folderOrLabel !== undefined ? { folderOrLabel: input.folderOrLabel } : {}),
+        ...(input.outboundPolicy !== undefined ? { outboundPolicy: input.outboundPolicy } : {}),
+        ...(input.readScope !== undefined ? { readScope: input.readScope } : {}),
       },
     }
   } else {
@@ -237,6 +267,10 @@ export async function submitBotTriggerRequest(
           ...(input.allowedSenders !== undefined ? { allowedSenders: input.allowedSenders } : {}),
           ...(input.requireMentionInGroups !== undefined ? { requireMentionInGroups: input.requireMentionInGroups } : {}),
           ...(input.regeneratePairingCode !== undefined ? { regeneratePairingCode: input.regeneratePairingCode } : {}),
+          ...(input.accountEmail !== undefined ? { accountEmail: input.accountEmail } : {}),
+          ...(input.folderOrLabel !== undefined ? { folderOrLabel: input.folderOrLabel } : {}),
+          ...(input.outboundPolicy !== undefined ? { outboundPolicy: input.outboundPolicy } : {}),
+          ...(input.readScope !== undefined ? { readScope: input.readScope } : {}),
         },
       }
     } else if (input.action === "delete") {
@@ -250,10 +284,10 @@ export async function submitBotTriggerRequest(
         reason: input.reason,
       }
     } else {
-      if (target.category !== "im") {
+      if (target.category !== "im" && target.category !== "email") {
         throw new BotTriggerRequestError(
           "INVALID_PROPOSAL",
-          "Allow-sender is only supported for IM triggers",
+          "Allow-sender is only supported for IM and email triggers",
           400,
           { field: "targetTriggerId" },
         )

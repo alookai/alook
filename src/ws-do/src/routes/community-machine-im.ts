@@ -17,7 +17,9 @@ export async function handleMachineIm({ request, env, url }: RouterContext): Pro
     const wait = url.searchParams.get("wait") === "1"
     try {
       const doNames = await queries.communityMachine.getActiveDoNamesForMachine(createDb(env.DB), machineId)
-      if (wait && payload.data.type === "im:qr_start") {
+      const isEmailWaitCommand =
+        payload.data.type === "email:connect" || payload.data.type === "email:approve_send"
+      if (wait && (payload.data.type === "im:qr_start" || isEmailWaitCommand)) {
         let sawUnsupported = false
         for (const name of doNames) {
           const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + name))
@@ -44,7 +46,7 @@ export async function handleMachineIm({ request, env, url }: RouterContext): Pro
         }
         return Response.json(
           { ok: false, code: sawUnsupported ? "unsupported" : "machine_offline" },
-          { status: sawUnsupported ? 409 : 409 },
+          { status: 409 },
         )
       }
 

@@ -320,4 +320,124 @@ describe("bot trigger requests on real migrated SQLite", () => {
       }),
     ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "allowedSenders" } })
   })
+
+  it("enforces email trigger proposal compatibility on create, update, and allow_sender", async () => {
+    const gmailCreate = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-gm-create",
+      action: "create",
+      provider: "gmail",
+      name: "Work Gmail",
+      accountEmail: "owner@gmail.com",
+      folderOrLabel: "Work",
+      outboundPolicy: "approval_required",
+      readScope: "allowed_senders",
+      allowedSenders: ["owner@gmail.com"],
+      instruction: "Triage work inbox",
+      reason: "Connect work Gmail",
+    })
+    expect(gmailCreate.isNew).toBe(true)
+    expect(gmailCreate.row.spec.create).toMatchObject({
+      accountEmail: "owner@gmail.com",
+      folderOrLabel: "Work",
+      outboundPolicy: "approval_required",
+      readScope: "allowed_senders",
+      allowedSenders: ["owner@gmail.com"],
+    })
+
+    // Reject IM-only accessPolicy on email create
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-gm-bad-im-field",
+        action: "create",
+        provider: "gmail",
+        name: "Bad Gmail",
+        accessPolicy: "anyone",
+        instruction: "",
+        reason: "Invalid IM field on email",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "accessPolicy" } })
+
+    // Reject email-only fields on non-email triggers (accountEmail, folderOrLabel, outboundPolicy, readScope)
+    for (const [reqId, extra, expectedField] of [
+      ["req-gh-em-1", { accountEmail: "owner@gmail.com" }, "accountEmail"],
+      ["req-gh-em-2", { folderOrLabel: "INBOX" }, "folderOrLabel"],
+      ["req-gh-em-3", { outboundPolicy: "auto_send" as const }, "outboundPolicy"],
+      ["req-gh-em-4", { readScope: "folder" as const }, "readScope"],
+    ] as const) {
+      await expect(
+        submitBotTriggerRequest(db, "owner", "bot-1", {
+          requestId: reqId,
+          action: "create",
+          provider: "github",
+          name: "Bad GH Email Field",
+          instruction: "",
+          reason: "Should reject email field on webhook",
+          ...extra,
+        }),
+      ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: expectedField } })
+    }
+
+    // Create stored Gmail trigger + verify update with email fields and allow_sender both succeed
+    const existingGmail = await createBotWebhook(db, {
+      ownerUserId: "owner",
+      botUserId: "bot-1",
+      name: "Work Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      tokenHash: "hash_gm_1",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "",
+    })
+    if (!existingGmail.ok) throw new Error("expected gmail trigger")
+
+    const gmailUpd = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-gm-upd",
+      action: "update",
+      targetTriggerId: existingGmail.webhook.id,
+      accountEmail: "owner2@gmail.com",
+      folderOrLabel: "VIP",
+      outboundPolicy: "auto_send",
+      readScope: "folder",
+      reason: "Update email settings",
+    })
+    expect(gmailUpd.row.spec.update).toMatchObject({
+      accountEmail: "owner2@gmail.com",
+      folderOrLabel: "VIP",
+      outboundPolicy: "auto_send",
+      readScope: "folder",
+    })
+
+    const gmailAllow = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-gm-allow",
+      action: "allow_sender",
+      targetTriggerId: existingGmail.webhook.id,
+      senderId: "boss@example.com",
+      reason: "Allow boss email",
+    })
+    expect(gmailAllow.row.spec.allowSender?.senderId).toBe("boss@example.com")
+
+    // Reject allow_sender on webhook trigger
+    const existingWebhook = await createBotWebhook(db, {
+      ownerUserId: "owner",
+      botUserId: "bot-1",
+      name: "GH Hook",
+      provider: "github",
+      tokenHash: "hash_gh_allow",
+      signingSecretEnc: "enc_1",
+      eventFilter: null,
+      instruction: "",
+    })
+    if (!existingWebhook.ok) throw new Error("expected webhook")
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-gh-allow",
+        action: "allow_sender",
+        targetTriggerId: existingWebhook.webhook.id,
+        senderId: "boss@example.com",
+        reason: "Invalid allow_sender on webhook",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "targetTriggerId" } })
+  })
 })

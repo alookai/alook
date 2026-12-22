@@ -48,7 +48,8 @@ const DELIVERY_ERROR_LABELS: Record<string, string> = {
   bot_inactive: "Bot is inactive",
   bot_unbound: "Bot has no machine assigned",
   pairing_code_expired: "Pairing code expired — refresh code to pair",
-  session_expired: "WeChat session expired — re-scan QR to reconnect",
+  session_expired: "Session expired — reconnect to resume",
+  invalid_credentials: "Sign-in expired — update your App Password to reconnect",
 }
 
 const IGNORED_STATE_NOTES: Record<string, string> = {
@@ -90,8 +91,15 @@ function isConnectionHandshake(delivery: Pick<BotWebhookDelivery, "status" | "ev
 
 function triggerStateNote(
   delivery: Pick<BotTriggerDeliveryDisplayItem, "direction" | "status" | "eventType" | "lastError">,
+  category?: BotTriggerCategory,
 ): string | null {
-  if (delivery.direction === "outbound") return delivery.status === "failed" ? "Reply failed" : "Replied"
+  if (delivery.direction === "outbound") {
+    if (category === "email") {
+      if (delivery.status === "pending") return "Waiting for approval"
+      return delivery.status === "failed" ? "Send failed" : "Sent"
+    }
+    return delivery.status === "failed" ? "Reply failed" : "Replied"
+  }
   if (isConnectionHandshake(delivery)) return "Connected"
   if (delivery.status === "dispatched") return null
   if (delivery.status === "pending") return delivery.lastError === "machine_offline" ? "Queued · offline" : "Pending"
@@ -101,14 +109,30 @@ function triggerStateNote(
 }
 
 function triggerDotClass(delivery: Pick<BotWebhookDelivery, "direction" | "status" | "eventType">): string {
-  if (delivery.direction === "outbound") return delivery.status === "failed" ? "bg-destructive" : "bg-status-online"
+  if (delivery.direction === "outbound") {
+    if (delivery.status === "pending") return "bg-warning"
+    return delivery.status === "failed" ? "bg-destructive" : "bg-status-online"
+  }
   return isConnectionHandshake(delivery) ? "bg-status-online" : STATUS_DOT_CLASS[delivery.status]
 }
 
 export type BotTriggerDisplayItem = Pick<
   BotWebhookSummary,
   "id" | "name" | "provider" | "category" | "transport" | "connectionStatus" | "enabled" | "allowedSenders" | "requireMentionInGroups" | "lastTriggeredAt"
-> & Partial<Pick<BotWebhookSummary, "botUsername" | "botAccountLabel" | "machineName" | "region" | "daemonLastError">>
+> & Partial<
+  Pick<
+    BotWebhookSummary,
+    | "botUsername"
+    | "botAccountLabel"
+    | "machineName"
+    | "region"
+    | "daemonLastError"
+    | "accountEmail"
+    | "folderOrLabel"
+    | "outboundPolicy"
+    | "readScope"
+  >
+>
 
 export type BotTriggerDeliveryDisplayItem = Pick<
   BotWebhookDelivery,
@@ -130,16 +154,28 @@ function triggerSubtitle(webhook: BotTriggerDisplayItem): string {
     } else {
       parts.push(webhook.requireMentionInGroups ? "DM & @mentions" : "DM & groups")
     }
+  } else if (webhook.category === "email") {
+    if (webhook.accountEmail) parts.push(webhook.accountEmail)
+    if (webhook.machineName) parts.push(`via ${webhook.machineName}`)
+    if (webhook.outboundPolicy) {
+      parts.push(webhook.outboundPolicy === "auto_send" ? "Send automatically" : "Ask before sending")
+    }
   }
   if (webhook.lastTriggeredAt) {
-    parts.push(`${webhook.category === "im" ? "Last message" : "Last triggered"} ${formatRelativeTime(webhook.lastTriggeredAt)}`)
+    const label =
+      webhook.category === "im"
+        ? "Last message"
+        : webhook.category === "email"
+          ? "Last email"
+          : "Last triggered"
+    parts.push(`${label} ${formatRelativeTime(webhook.lastTriggeredAt)}`)
   }
   return parts.join(" · ")
 }
 
 function TriggerStatusBadge({ webhook }: { webhook: BotTriggerDisplayItem }) {
   if (webhook.connectionStatus === "connected") {
-    return webhook.category === "im" ? (
+    return webhook.category === "im" || webhook.category === "email" ? (
       <span aria-label="Connected" title="Connected" className="inline-block size-2 shrink-0 rounded-full bg-status-online" />
     ) : null
   }
@@ -175,11 +211,14 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
 }) {
   const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
   const isIm = webhook.category === "im"
+  const isEmail = webhook.category === "email"
 
   return (
     <div className="space-y-3 rounded-lg bg-muted/40 p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">{isIm ? "Recent messages" : "Recent triggers"}</span>
+        <span className="text-xs font-medium text-muted-foreground">
+          {isIm ? "Recent messages" : isEmail ? "Recent emails" : "Recent triggers"}
+        </span>
         <IconButton
           type="button"
           variant="ghost"
@@ -208,15 +247,17 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
         <p className="text-xs text-muted-foreground">
           {isIm
             ? `No messages yet. Message your bot in ${meta.label} to verify the connection.`
-            : "No triggers yet. Click Send test to verify it works."}
+            : isEmail
+              ? "No emails yet. New messages from allowed senders will appear here."
+              : "No triggers yet. Click Send test to verify it works."}
         </p>
       ) : (
         <ul className="divide-y divide-border/70">
           {deliveries.map((delivery) => {
-            const stateNote = triggerStateNote(delivery)
+            const stateNote = triggerStateNote(delivery, webhook.category)
             const errorDetail = formatDeliveryError(delivery.lastError ?? null)
             const senderId = delivery.senderId?.trim() || null
-            const isBlockedSender = isIm && delivery.status === "blocked" && Boolean(senderId)
+            const isBlockedSender = (isIm || isEmail) && delivery.status === "blocked" && Boolean(senderId)
             const alreadyAllowed = isBlockedSender && webhook.allowedSenders.includes(senderId!)
             const allowingThis = senderId ? allowingSenderKey === `${webhook.id}:${senderId}` : false
             const actorHeader = [delivery.chatLabel, delivery.senderLabel].filter(Boolean).join(" · ")
@@ -305,6 +346,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
   botName,
   activeTab,
   imTriggers,
+  emailTriggers = [],
   webhookTriggers,
   atLimit = false,
   expandedDeliveriesId = null,
@@ -318,6 +360,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
   botName: string
   activeTab: BotTriggerCategory
   imTriggers: readonly T[]
+  emailTriggers?: readonly T[]
   webhookTriggers: readonly T[]
   atLimit?: boolean
   expandedDeliveriesId?: string | null
@@ -328,9 +371,11 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
   renderHistory?: (webhook: T) => ReactNode
   actions?: BotTriggerListActions<T>
 }) {
-  const visibleTriggers = activeTab === "im" ? imTriggers : webhookTriggers
+  const visibleTriggers =
+    activeTab === "im" ? imTriggers : activeTab === "email" ? emailTriggers : webhookTriggers
   const categoryTabs: readonly [BotTriggerCategory, string, number, string][] = [
     ["im", "Messaging", imTriggers.length, "messaging"],
+    ["email", "Email", emailTriggers.length, "email"],
     ["webhook", "Apps", webhookTriggers.length, "app"],
   ]
 
@@ -359,7 +404,9 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
             <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
               {activeTab === "im"
                 ? `Chat with ${botName} from Telegram, Feishu, Slack, or WeChat.`
-                : `Wake ${botName} from other apps — never posts to channels.`}
+                : activeTab === "email"
+                  ? `Let ${botName} read selected emails, save drafts, and ask before sending.`
+                  : `Wake ${botName} from other apps — never posts to channels.`}
             </p>
             <Button
               type="button"
@@ -370,13 +417,18 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
               onClick={() => actions?.onOpenCreate?.(activeTab)}
             >
               <Plus className="size-4" aria-hidden />
-              {activeTab === "im" ? "Connect messaging" : "Connect an app"}
+              {activeTab === "im"
+                ? "Connect messaging"
+                : activeTab === "email"
+                  ? "Connect email"
+                  : "Connect an app"}
             </Button>
           </div>
 
           <ul className="divide-y divide-border/70">
             {visibleTriggers.map((webhook) => {
               const isIm = webhook.category === "im"
+              const isEmail = webhook.category === "email"
               const isWeChat = webhook.provider === "wechat"
               const canRotateLink = webhook.transport === "cloud_webhook" && webhook.provider !== "telegram"
               const historyExpanded = expandedDeliveriesId === webhook.id
@@ -390,9 +442,22 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                 ? { icon: Smartphone, label: webhook.connectionStatus === "scan_required" ? "Scan QR" : "Re-scan QR", testId: tid.botImRescan(webhook.id), onClick: () => actions?.onOpenQr?.(webhook) }
                 : isIm && !isWeChat && webhook.connectionStatus === "pairing_required"
                   ? { icon: KeyRound, label: "Pair account", testId: tid.botImPairOpen(webhook.id), onClick: () => actions?.onOpenPair?.(webhook) }
-                  : webhook.connectionStatus === "setup_required"
-                    ? { icon: KeyRound, label: isIm ? "Finish setup" : "Add key", testId: undefined, onClick: () => actions?.onEdit?.(webhook) }
-                    : null
+                  : isEmail &&
+                    (webhook.connectionStatus === "setup_required" ||
+                      webhook.connectionStatus === "session_expired" ||
+                      webhook.connectionStatus === "error")
+                    ? {
+                        icon: KeyRound,
+                        label:
+                          webhook.connectionStatus === "setup_required"
+                            ? `Connect ${BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)].label}`
+                            : "Reconnect",
+                        testId: undefined,
+                        onClick: () => actions?.onEdit?.(webhook),
+                      }
+                    : webhook.connectionStatus === "setup_required"
+                      ? { icon: KeyRound, label: isIm ? "Finish setup" : "Add key", testId: undefined, onClick: () => actions?.onEdit?.(webhook) }
+                      : null
 
               return (
                 <li key={webhook.id} data-testid={tid.botWebhookCard(webhook.id)} className="space-y-3 py-4 first:pt-0">
@@ -427,7 +492,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                         {primaryAction.label}
                       </Button>
                     ) : null}
-                    {!isIm ? (
+                    {!isIm && !isEmail ? (
                       <Button type="button" variant="ghost" size="sm" className={cn(ACTION_BTN_CLASS, "text-muted-foreground hover:text-foreground")} data-testid={tid.botWebhookTest(webhook.id)} disabled={testingThis} onClick={() => { void actions?.onSendTest?.(webhook) }}>
                         <Play className="size-3.5" aria-hidden />
                         {testingThis ? "Sending…" : "Send test"}

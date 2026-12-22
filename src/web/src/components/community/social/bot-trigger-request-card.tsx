@@ -10,10 +10,16 @@ import {
   type BotTriggerRequestPayload,
   type BotWebhookProvider,
 } from "@alook/shared"
-import { Check, Smartphone, X } from "@/components/icons/lucide"
+import { Check, CircleCheck, Smartphone, X } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
+import {
+  EmailAccountCredentialInputs,
+  formatEmailOutboundPolicyLabel,
+  runEmailConnectSafely,
+  validateEmailCredentials,
+} from "@/components/community/bots/bot-email-trigger-fields"
 import {
   CopyableWellField,
   DisclosureToggle,
@@ -22,12 +28,12 @@ import {
   ImProviderCredentialFields,
   MonoInputField,
   SetupStepsList,
-  TriggerProposalFilterDetails,
   triggerUrlLabel,
   WeChatQrStage,
 } from "@/components/community/bots/bot-trigger-shared"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import {
+  useBotTriggerConnectEmail,
   useBotTriggerDecision,
   useBotTriggerRefreshPairingCode,
   useBotTriggerSaveExternalSecret,
@@ -37,27 +43,53 @@ import {
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
-import { cn } from "@/lib/utils"
+import { BotTriggerProposalDetails } from "./bot-trigger-proposal-details"
 
 function actionEyebrow(request: BotTriggerRequestPayload, providerLabel: string): string {
   const pending = request.status === "pending"
   const isIm = request.category === "im"
+  const isEmail = request.category === "email"
   switch (request.action) {
     case "create":
-      return pending
-        ? `New ${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
-        : `${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
+      return isEmail
+        ? pending
+          ? `New ${providerLabel} email connection`
+          : `${providerLabel} email connection`
+        : pending
+          ? `New ${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
+          : `${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
     case "update":
-      return pending ? `Update ${providerLabel} trigger` : `${providerLabel} trigger update`
+      return isEmail
+        ? pending
+          ? `Update ${providerLabel} connection`
+          : `${providerLabel} connection update`
+        : pending
+          ? `Update ${providerLabel} trigger`
+          : `${providerLabel} trigger update`
     case "allow_sender":
       return pending ? `Allow ${providerLabel} sender` : `${providerLabel} sender access`
     case "delete":
-      return pending ? `Delete ${providerLabel} trigger` : `${providerLabel} trigger removal`
+      return isEmail
+        ? pending
+          ? `Delete ${providerLabel} connection`
+          : `${providerLabel} connection removal`
+        : pending
+          ? `Delete ${providerLabel} trigger`
+          : `${providerLabel} trigger removal`
   }
 }
 
-function approveButtonLabel(action: BotTriggerRequestPayload["action"], pending: boolean): string {
-  switch (action) {
+function approveButtonLabel(
+  request: Pick<BotTriggerRequestPayload, "action" | "category" | "update">,
+  pending: boolean,
+): string {
+  if (
+    request.category === "email" &&
+    (request.action === "create" || (request.action === "update" && Boolean(request.update?.updateCredentials)))
+  ) {
+    return pending ? "Connecting…" : "Approve & connect"
+  }
+  switch (request.action) {
     case "create":
       return pending ? "Creating…" : "Approve & create"
     case "update":
@@ -84,7 +116,11 @@ function hasOtherUpdateFields(update: NonNullable<BotTriggerRequestPayload["upda
     update.accessPolicy !== undefined ||
     update.allowedSenders !== undefined ||
     update.requireMentionInGroups !== undefined ||
-    update.regeneratePairingCode === true
+    update.regeneratePairingCode === true ||
+    update.accountEmail !== undefined ||
+    update.folderOrLabel !== undefined ||
+    update.outboundPolicy !== undefined ||
+    update.readScope !== undefined
   )
 }
 
@@ -94,6 +130,9 @@ function providerAcceptsOwnerSecretsOnCard(
   updateCredentials: boolean,
 ): boolean {
   const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+  if (meta.category === "email") {
+    return action === "create" || (action === "update" && updateCredentials)
+  }
   if (action === "create") {
     if (provider === "telegram" || isFeishuFamilyProvider(provider) || provider === "slack") return true
     if (meta.category === "webhook" && meta.secretMode === "external") return true
@@ -103,241 +142,6 @@ function providerAcceptsOwnerSecretsOnCard(
     return provider !== "wechat" && meta.secretMode !== "generated"
   }
   return false
-}
-
-function ProposalDetails({
-  request,
-  showFeishuAppIdRow,
-}: {
-  request: BotTriggerRequestPayload
-  showFeishuAppIdRow: boolean
-}) {
-  const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
-
-  if (request.action === "create" && request.create) {
-    const spec = request.create
-    const badges: string[] = []
-    if (spec.feishuRegion) {
-      badges.push(spec.feishuRegion === "global" ? "Lark" : "Feishu")
-    }
-    if (spec.accessPolicy) {
-      badges.push(spec.accessPolicy === "anyone" ? "Anyone can message" : "Allowlist only")
-    }
-    if (meta.category === "im" && meta.supportsGroups && spec.requireMentionInGroups !== undefined) {
-      badges.push(spec.requireMentionInGroups ? "Groups: @mention only" : "Groups: all messages")
-    }
-    if (spec.requireSecret === true) {
-      badges.push("Verification key enabled")
-    }
-    if (request.provider === "wechat") {
-      badges.push("1:1 DMs via QR login")
-    }
-
-    const hasDetails =
-      badges.length > 0 ||
-      (showFeishuAppIdRow && Boolean(spec.feishuAppId)) ||
-      (spec.allowedSenders && spec.allowedSenders.length > 0) ||
-      (spec.eventFilter && spec.eventFilter.length > 0) ||
-      Boolean(spec.payloadFilter?.rules.length) ||
-      Boolean(spec.coalesce) ||
-      Boolean(spec.instruction)
-
-    if (!hasDetails) return null
-
-    return (
-      <div className="space-y-2 border-t border-border/60 pt-2.5 text-xs">
-        {badges.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {badges.map((item) => (
-              <Badge key={item} variant="secondary" className="font-normal">
-                {item}
-              </Badge>
-            ))}
-          </div>
-        ) : null}
-
-        {showFeishuAppIdRow && spec.feishuAppId ? (
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-muted-foreground">App ID</span>
-            <span className="truncate font-mono text-foreground">{spec.feishuAppId}</span>
-          </div>
-        ) : null}
-
-        {spec.allowedSenders && spec.allowedSenders.length > 0 ? (
-          <div className="space-y-1">
-            <p className="text-muted-foreground">
-              Allowed senders ({spec.allowedSenders.length})
-            </p>
-            <div className="flex flex-wrap gap-1">
-              {spec.allowedSenders.map((sender) => (
-                <Badge key={sender} variant="outline" className="max-w-full truncate font-mono font-normal">
-                  {sender}
-                </Badge>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        <TriggerProposalFilterDetails
-          mode="create"
-          eventFilter={spec.eventFilter}
-          payloadFilter={spec.payloadFilter}
-          coalesce={spec.coalesce}
-        />
-
-        {spec.instruction ? (
-          <div className="space-y-0.5 rounded-lg bg-muted/40 p-2">
-            <p className="font-medium text-foreground">Instruction</p>
-            <p className="wrap-anywhere whitespace-pre-wrap leading-5 text-muted-foreground">
-              {spec.instruction}
-            </p>
-          </div>
-        ) : null}
-      </div>
-    )
-  }
-
-  if (request.action === "update" && request.update) {
-    const u = request.update
-    const rows: Array<{ key: string; label: string; value: string; mono?: boolean }> = []
-    if (u.name !== undefined) rows.push({ key: "name", label: "Name", value: u.name })
-    if (u.enabled !== undefined) {
-      rows.push({ key: "enabled", label: "Status", value: u.enabled ? "Enable trigger" : "Pause trigger" })
-    }
-    if (u.feishuRegion !== undefined) {
-      rows.push({
-        key: "feishuRegion",
-        label: "Region",
-        value: u.feishuRegion === "global" ? "Lark" : "Feishu",
-      })
-    }
-    if (u.feishuAppId !== undefined) {
-      rows.push({ key: "feishuAppId", label: "App ID", value: u.feishuAppId, mono: true })
-    }
-    if (u.accessPolicy !== undefined) {
-      rows.push({
-        key: "accessPolicy",
-        label: "Access",
-        value: u.accessPolicy === "anyone" ? "Anyone" : "Allowlist only",
-      })
-    }
-    if (u.requireMentionInGroups !== undefined) {
-      rows.push({
-        key: "requireMentionInGroups",
-        label: "Groups",
-        value: u.requireMentionInGroups ? "@mention only" : "All messages",
-      })
-    }
-    if (u.requireSecret !== undefined) {
-      rows.push({
-        key: "requireSecret",
-        label: "Verification key",
-        value: u.requireSecret ? "Enable" : "Disable",
-      })
-    }
-    if (u.rotateCredentials) {
-      rows.push({ key: "rotate", label: "Credentials", value: "Rotate URL & verification key" })
-    }
-    if (u.updateCredentials) {
-      rows.push({ key: "updateCreds", label: "Credentials", value: "Update secret (owner input)" })
-    }
-    if (u.regeneratePairingCode) {
-      rows.push({ key: "pairing", label: "Pairing", value: "Generate new 6-digit code" })
-    }
-
-    return (
-      <div className="space-y-2 border-t border-border/60 pt-2.5 text-xs">
-        <p className="font-medium text-foreground">Proposed changes</p>
-        {rows.length > 0 ? (
-          <dl className="space-y-1.5">
-            {rows.map((row) => (
-              <div key={row.key} className="flex items-baseline justify-between gap-3">
-                <dt className="shrink-0 text-muted-foreground">{row.label}</dt>
-                <dd
-                  className={cn(
-                    "min-w-0 truncate text-right text-foreground",
-                    row.mono && "font-mono",
-                  )}
-                >
-                  {row.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-
-        <TriggerProposalFilterDetails
-          mode="update"
-          eventFilter={u.eventFilter}
-          payloadFilter={u.payloadFilter}
-          coalesce={u.coalesce}
-        />
-
-        {u.allowedSenders !== undefined ? (
-          <div className="space-y-1">
-            <p className="text-muted-foreground">
-              Allowed senders ({u.allowedSenders.length})
-            </p>
-            {u.allowedSenders.length > 0 ? (
-              <div className="flex flex-wrap gap-1">
-                {u.allowedSenders.map((sender) => (
-                  <Badge key={sender} variant="outline" className="max-w-full truncate font-mono font-normal">
-                    {sender}
-                  </Badge>
-                ))}
-              </div>
-            ) : (
-              <p className="text-foreground">Clear allowlist</p>
-            )}
-          </div>
-        ) : null}
-
-        {u.instruction !== undefined ? (
-          <div className="space-y-0.5 rounded-lg bg-muted/40 p-2">
-            <p className="font-medium text-foreground">Instruction</p>
-            <p className="wrap-anywhere whitespace-pre-wrap leading-5 text-muted-foreground">
-              {u.instruction ? u.instruction : "Clear instruction"}
-            </p>
-          </div>
-        ) : null}
-      </div>
-    )
-  }
-
-  if (request.action === "allow_sender" && request.allowSender) {
-    const { senderId, senderLabel, chatLabel } = request.allowSender
-    return (
-      <div className="space-y-1.5 border-t border-border/60 pt-2.5 text-xs">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="shrink-0 text-muted-foreground">Sender ID</span>
-          <span className="min-w-0 truncate font-mono text-foreground">{senderId}</span>
-        </div>
-        {senderLabel ? (
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="shrink-0 text-muted-foreground">Sender</span>
-            <span className="min-w-0 truncate text-foreground">{senderLabel}</span>
-          </div>
-        ) : null}
-        {chatLabel ? (
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="shrink-0 text-muted-foreground">Chat</span>
-            <span className="min-w-0 truncate text-foreground">{chatLabel}</span>
-          </div>
-        ) : null}
-      </div>
-    )
-  }
-
-  if (request.action === "delete" && request.status === "pending") {
-    return (
-      <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 text-xs leading-5 text-destructive">
-        Permanently removes <span className="font-medium">{request.targetName}</span>. Incoming{" "}
-        {meta.label} events will stop waking this bot.
-      </div>
-    )
-  }
-
-  return null
 }
 
 export function BotTriggerRequestCard({
@@ -354,6 +158,7 @@ export function BotTriggerRequestCard({
   const saveExternalSecret = useBotTriggerSaveExternalSecret(request.requesterId)
   const refreshPairing = useBotTriggerRefreshPairingCode(request.requesterId)
   const startImQr = useBotTriggerStartImQr(request.requesterId)
+  const connectEmail = useBotTriggerConnectEmail(request.requesterId)
 
   const [localDecision, setLocalDecision] = useState<BotTriggerDecisionResponse | null>(null)
   const [validationError, setValidationError] = useState<string | null>(null)
@@ -366,6 +171,12 @@ export function BotTriggerRequestCard({
   const [feishuAppSecret, setFeishuAppSecret] = useState("")
   const [feishuVerificationToken, setFeishuVerificationToken] = useState("")
   const [feishuEncryptKey, setFeishuEncryptKey] = useState("")
+  const [emailAddress, setEmailAddress] = useState(
+    () => request.create?.accountEmail ?? request.update?.accountEmail ?? "",
+  )
+  const [emailAppPassword, setEmailAppPassword] = useState("")
+  const [connectedEmailAddress, setConnectedEmailAddress] = useState<string | null>(null)
+  const [postEmailConnectError, setPostEmailConnectError] = useState<string | null>(null)
 
   const [postExternalSecret, setPostExternalSecret] = useState("")
   const [postExternalSecretSaved, setPostExternalSecretSaved] = useState(false)
@@ -396,6 +207,8 @@ export function BotTriggerRequestCard({
       isUpdateCredentials,
     )
 
+  const isEmail = effectiveRequest.category === "email"
+  const isBusy = decide.isPending || connectEmail.isPending
   const mutationError = actionable && !isAbortError(decide.error) ? decide.error : null
   const displayError = validationError ?? mutationError?.message ?? null
 
@@ -457,7 +270,7 @@ export function BotTriggerRequestCard({
   }
 
   const handleApprove = async () => {
-    if (decide.isPending) return
+    if (isBusy) return
     setValidationError(null)
 
     const trimmedBotToken = botToken.trim()
@@ -466,6 +279,16 @@ export function BotTriggerRequestCard({
     const trimmedFeishuAppSecret = feishuAppSecret.trim()
     const trimmedFeishuVerifyToken = feishuVerificationToken.trim()
     const trimmedFeishuEncryptKey = feishuEncryptKey.trim()
+
+    let validatedEmailConnect: { accountEmail: string; appPassword: string } | null = null
+    if (isEmail && showSecretInputs) {
+      const checked = validateEmailCredentials(emailAddress, emailAppPassword)
+      if (!checked.ok) {
+        setValidationError(checked.error)
+        return
+      }
+      validatedEmailConnect = checked.credentials
+    }
 
     if (effectiveRequest.action === "create") {
       if (effectiveRequest.provider === "telegram" && !trimmedBotToken) {
@@ -516,7 +339,8 @@ export function BotTriggerRequestCard({
         return
       }
       const anyCredentialProvided = Boolean(
-        trimmedBotToken ||
+        validatedEmailConnect ||
+          trimmedBotToken ||
           trimmedSigningSecret ||
           trimmedFeishuAppId ||
           trimmedFeishuAppSecret ||
@@ -560,6 +384,21 @@ export function BotTriggerRequestCard({
         setPostExternalSecretSaved(true)
       }
       const createdTriggerId = res.webhook?.id ?? res.botTrigger.result?.triggerId ?? null
+      if (validatedEmailConnect && res.botTrigger.status === "approved" && createdTriggerId) {
+        const outcome = await runEmailConnectSafely(
+          (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
+          createdTriggerId,
+          validatedEmailConnect,
+          "Approved, but could not verify your Google App Password. Retry below.",
+        )
+        if (!outcome.ok) {
+          if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
+          return
+        }
+        setEmailAppPassword("")
+        setPostEmailConnectError(null)
+        setConnectedEmailAddress(outcome.accountEmail)
+      }
       if (
         res.botTrigger.status === "approved" &&
         res.botTrigger.provider === "wechat" &&
@@ -592,6 +431,37 @@ export function BotTriggerRequestCard({
       }
     }
   }
+
+  const handlePostEmailConnect = async () => {
+    if (!triggerId || connectEmail.isPending) return
+    setPostEmailConnectError(null)
+    const checked = validateEmailCredentials(emailAddress, emailAppPassword)
+    if (!checked.ok) {
+      setPostEmailConnectError(checked.error)
+      return
+    }
+    const outcome = await runEmailConnectSafely(
+      (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
+      triggerId,
+      checked.credentials,
+      "Could not connect Gmail. Make sure your computer is online and try again.",
+    )
+    if (!outcome.ok) {
+      if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
+      return
+    }
+    setEmailAppPassword("")
+    setConnectedEmailAddress(outcome.accountEmail)
+  }
+
+  const isEmailConnected = Boolean(
+    !postEmailConnectError &&
+      !connectEmail.isPending &&
+      (connectedEmailAddress ||
+        (!isUpdateCredentials &&
+          (matchedDecision?.webhook?.connectionStatus === "connected" ||
+            effectiveRequest.result?.connectionStatus === "connected"))),
+  )
 
   const urlLabel = triggerUrlLabel(effectiveRequest.provider)
   const displayName = effectiveRequest.result?.name ?? effectiveRequest.targetName
@@ -647,14 +517,31 @@ export function BotTriggerRequestCard({
         </p>
       </OverlayScrollArea>
 
-      <ProposalDetails
+      <BotTriggerProposalDetails
         request={effectiveRequest}
         showFeishuAppIdRow={!showSecretInputs || !isFeishuFamilyProvider(effectiveRequest.provider)}
+        showEmailAccountRow={!showSecretInputs}
       />
 
       {showSecretInputs ? (
         <div className="space-y-3 border-t border-border/60 pt-3">
-          {effectiveRequest.provider === "telegram" ||
+          {isEmail ? (
+            <EmailAccountCredentialInputs
+              idPrefix={`${idPrefix}-email`}
+              accountEmail={emailAddress}
+              appPassword={emailAppPassword}
+              onAccountEmailChange={setEmailAddress}
+              onAppPasswordChange={setEmailAppPassword}
+              isEdit={isUpdateCredentials}
+              alreadyConnected={false}
+              disabled={isBusy}
+              compact
+              testIds={{
+                accountEmail: tid.botTriggerEmailAddressInput,
+                appPassword: tid.botTriggerEmailAppPasswordInput,
+              }}
+            />
+          ) : effectiveRequest.provider === "telegram" ||
           isFeishuFamilyProvider(effectiveRequest.provider) ||
           effectiveRequest.provider === "slack" ? (
             <ImProviderCredentialFields
@@ -850,17 +737,90 @@ export function BotTriggerRequestCard({
       !showCredentialsPanel &&
       !showPairingPanel &&
       !isWeChatApproved ? (
-        <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
-          {effectiveRequest.action === "delete"
-            ? "Trigger deleted."
-            : effectiveRequest.action === "allow_sender"
-              ? effectiveRequest.result?.added === false
-                ? "Sender was already allowed."
-                : "Sender added to allowlist."
-              : effectiveRequest.action === "update"
-                ? "Changes applied."
-                : "Trigger created."}
-        </div>
+        isEmail &&
+        (effectiveRequest.action === "create" ||
+          (effectiveRequest.action === "update" && Boolean(effectiveRequest.update?.updateCredentials))) ? (
+          isEmailConnected ? (
+            <div className="flex items-start gap-2 border-t border-border/60 pt-2.5 text-xs">
+              <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-status-online" />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="font-medium text-foreground">{meta.label} connected</p>
+                <p className="wrap-break-word leading-5 text-muted-foreground">
+                  {[
+                    connectedEmailAddress ??
+                      matchedDecision?.webhook?.accountEmail ??
+                      effectiveRequest.result?.accountEmail ??
+                      effectiveRequest.create?.accountEmail,
+                    (matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName)
+                      ? `via ${matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName}`
+                      : null,
+                    formatEmailOutboundPolicyLabel(
+                      matchedDecision?.webhook?.outboundPolicy ??
+                        effectiveRequest.result?.outboundPolicy ??
+                        effectiveRequest.create?.outboundPolicy,
+                    ),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+            </div>
+          ) : isOwner && triggerId ? (
+            <div className="space-y-3 border-t border-border/60 pt-3">
+              <EmailAccountCredentialInputs
+                idPrefix={`${idPrefix}-post-email`}
+                accountEmail={emailAddress}
+                appPassword={emailAppPassword}
+                onAccountEmailChange={setEmailAddress}
+                onAppPasswordChange={setEmailAppPassword}
+                isEdit={false}
+                alreadyConnected={false}
+                disabled={connectEmail.isPending}
+                compact
+                testIds={{
+                  accountEmail: tid.botTriggerEmailAddressInput,
+                  appPassword: tid.botTriggerEmailAppPasswordInput,
+                }}
+              />
+              {postEmailConnectError ? (
+                <p role="alert" className="wrap-anywhere text-xs text-destructive">
+                  {postEmailConnectError}
+                </p>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                className="h-9 sm:h-8"
+                disabled={connectEmail.isPending}
+                onClick={() => {
+                  void handlePostEmailConnect()
+                }}
+              >
+                {connectEmail.isPending
+                  ? "Connecting…"
+                  : postEmailConnectError
+                    ? `Retry ${meta.label} connect`
+                    : `Connect ${meta.label}`}
+              </Button>
+            </div>
+          ) : (
+            <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+              Finish connecting {meta.label} from your computer.
+            </div>
+          )
+        ) : (
+          <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+            {effectiveRequest.action === "delete"
+              ? "Trigger deleted."
+              : effectiveRequest.action === "allow_sender"
+                ? effectiveRequest.result?.added === false
+                  ? "Sender was already allowed."
+                  : "Sender added to allowlist."
+                : effectiveRequest.action === "update"
+                  ? "Changes applied."
+                  : "Trigger created."}
+          </div>
+        )
       ) : null}
     </article>
   )
@@ -888,24 +848,24 @@ export function BotTriggerRequestCard({
               {displayError}
             </p>
           ) : null}
-          <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
+          <div className="flex justify-start gap-2" aria-busy={isBusy}>
             <Button
               type="submit"
               size="lg"
               variant={effectiveRequest.action === "delete" ? "destructive" : "default"}
-              disabled={decide.isPending}
+              disabled={isBusy}
               data-testid={tid.botTriggerApprove}
             >
               {approveButtonLabel(
-                effectiveRequest.action,
-                decide.isPending && decide.variables?.decision === "approve",
+                effectiveRequest,
+                connectEmail.isPending || (decide.isPending && decide.variables?.decision === "approve"),
               )}
             </Button>
             <Button
               type="button"
               size="lg"
               variant="ghost"
-              disabled={decide.isPending}
+              disabled={isBusy}
               data-testid={tid.botTriggerDecline}
               onClick={() => {
                 void handleDecline()

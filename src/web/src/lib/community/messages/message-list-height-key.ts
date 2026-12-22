@@ -25,6 +25,7 @@ export function hasStructuredMessageCard(message: RenderMsg): boolean {
     message.botCreation
     || message.serverSetup
     || message.botTrigger
+    || message.emailSendApproval
     || message.approval
     || message.decisionCard
     || message.botError
@@ -139,6 +140,9 @@ function structuredCardSignature(message: RenderMsg): string {
   }
   if (message.botTrigger) {
     return `bt:${message.botTrigger.status ?? ""}:${message.botTrigger.action ?? ""}:${message.botTrigger.result ? 1 : 0}`
+  }
+  if (message.emailSendApproval) {
+    return `ea:${message.emailSendApproval.status}:${message.emailSendApproval.summary.attachmentCount}`
   }
   if (message.approval) {
     return `ap:${message.approval.status ?? ""}:${message.approval.waitingOn ?? ""}`

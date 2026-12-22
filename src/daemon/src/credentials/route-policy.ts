@@ -1,6 +1,7 @@
 import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
+  LOCAL_MAIL_PATH,
   LOCAL_MEMORY_COMMIT_PATH,
   LOCAL_PII_PATH,
 } from "./local-paths.js";
@@ -29,6 +30,7 @@ export type LocalHandlerId =
   | "clonesManage"
   | "clonesChat"
   | "computerLocal"
+  | "mailLocal"
   | "localExternalSend"
   | "machineInfo"
   | "machineModels"
@@ -112,6 +114,23 @@ const SELF_MACHINE_SENTINEL = "self";
 function isSelfMachine(ctx: LocalityPredicateContext): boolean {
   if (ctx.params.id === SELF_MACHINE_SENTINEL) return true;
   return Boolean(ctx.hasLocalMachineService && ctx.machineId && ctx.params.id === ctx.machineId);
+}
+
+function localMailRoute(
+  id: string,
+  method: "GET" | "POST",
+  suffix: string,
+  extra?: Partial<Pick<ProxyRouteSpec, "params" | "auditOperation">>,
+): ProxyRouteSpec {
+  return {
+    id,
+    methods: [method],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}${suffix}$`),
+    capability: method === "GET" ? "read" : "send",
+    auditOperation: extra?.auditOperation ?? null,
+    ...(extra?.params ? { params: extra.params } : {}),
+    locality: { kind: "local_only", handler: "mailLocal" },
+  };
 }
 
 export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
@@ -201,6 +220,11 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesManage" },
   },
+  localMailRoute("local.mail.accounts", "GET", "/accounts"),
+  localMailRoute("local.mail.messages", "GET", "/messages"),
+  localMailRoute("local.mail.message", "GET", "/messages/([^/]+)", { params: (m) => ({ mailRef: decodeSegment(m[1]!) }) }),
+  localMailRoute("local.mail.drafts", "POST", "/drafts", { auditOperation: "send" }),
+  localMailRoute("local.mail.send", "POST", "/send", { auditOperation: "send" }),
   {
     id: "local.deniedFallback",
     methods: "*",
@@ -316,7 +340,11 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     responseTransform: ["annotatePii"],
     locality: {
       kind: "local_first",
-      shouldHandleLocally: (ctx) => Boolean(ctx.externalRef?.startsWith("ext_wx_")),
+      shouldHandleLocally: (ctx) =>
+        Boolean(
+          ctx.externalRef?.startsWith("ext_wx_")
+          || ctx.externalRef?.startsWith("ext_gm_"),
+        ),
       handler: "localExternalSend",
     },
   },

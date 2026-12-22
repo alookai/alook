@@ -1,0 +1,731 @@
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { PassThrough } from "node:stream";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { computeEmailApprovalPayloadDigest, EMAIL_REFERENCES_MAX_LENGTH } from "@alook/shared";
+import {
+  BoundedSocketReader,
+  connectHardcodedTls,
+  dotStuffSmtpData,
+  encodeImapModifiedUtf7,
+  extractStrictAddrSpec,
+  formatImapLiteral,
+  isEmailSenderAllowed,
+  parseMailboxHeader,
+  reconcileImapCursor,
+  sanitizeEmailTransportError,
+  validateEmailHeaders,
+} from "./email-protocol.js";
+import { EmailStore } from "./email-store.js";
+import { GmailConnector } from "./gmail-connector.js";
+import { sanitizeHtmlToPlainText } from "./html-sanitizer.js";
+import { GmailImapClient, IMAP_MAX_LITERAL_BYTES } from "./imap-client.js";
+import { parseRawEmail } from "./mime-parser.js";
+import { GmailSmtpClient, buildRfc5322Message } from "./smtp-client.js";
+import {
+  createMockTlsConnect,
+  getCachedLocalTlsCert,
+  startMockImapsServer,
+  startMockSmtpsServer,
+  type MockImapState,
+  type MockSmtpState,
+  type TestCertPair,
+} from "./__tests__/mock-gmail-tls.js";
+
+describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sanitizer", () => {
+  let tmpDir: string;
+  let certPair: TestCertPair;
+
+  beforeAll(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-email-transport-"));
+    certPair = getCachedLocalTlsCert();
+  });
+
+  afterAll(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("enforces protocol guards (RFC 5322, Modified UTF-7, IMAP literals, SMTP dot-stuffing, strict headers, cursor)", () => {
+    expect(parseMailboxHeader('"Owner" <owner@example.test>')).toEqual({ address: "owner@example.test", name: "Owner" });
+    expect(extractStrictAddrSpec('"owner@example.test" <attacker@evil.test>')).toBeNull();
+    expect(isEmailSenderAllowed("Alice <alice@example.test>", ["ALICE@EXAMPLE.TEST"])).toBe(true);
+    expect(isEmailSenderAllowed("owner@example.test <attacker@evil.test>", ["owner@example.test"])).toBe(false);
+    expect(formatImapLiteral("héllo")).toBe("{6}\r\nhéllo");
+    expect(encodeImapModifiedUtf7("工作&收件箱")).toBe("&XeVPXA-&-&ZTZO9nux-"); // cjk-fixture
+    expect(dotStuffSmtpData("A\r\n.\r\nMAIL FROM:<x>")).toBe("A\r\n..\r\nMAIL FROM:<x>");
+    expect(validateEmailHeaders({ inReplyTo: "<a@example.test>\t<b@example.test>" }).ok).toBe(false);
+    expect(validateEmailHeaders({ inReplyTo: "not-a-msg-id" }).ok).toBe(false);
+    expect(validateEmailHeaders({ inReplyTo: "<ok@example.test>", references: ["<r1@example.test>"] }).ok).toBe(true);
+    expect(reconcileImapCursor({ uidValidity: 100, lastUid: 5 }, 200, 99)).toMatchObject({
+      reanchored: true,
+      reason: "uidvalidity_changed",
+      cursor: { uidValidity: 200, lastUid: 99 },
+    });
+  });
+
+  it("uses header-first IMAP fetch, enforces loop/auto-responder guard, X-GM-THRID, pagination, and Bcc drafts", async () => {
+    const imapState: MockImapState = {
+      uidValidity: 1001,
+      uidNext: 3,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], threadId: "7701", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 1\r\nDate: Mon, 21 Dec 2026 01:00:00 GMT\r\nMessage-ID: <old1@example.test>\r\n\r\nOld body 1\r\n") }],
+        [2, { flags: ["\\Seen"], threadId: "7702", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 2\r\nDate: Mon, 21 Dec 2026 02:00:00 GMT\r\nMessage-ID: <old2@example.test>\r\n\r\nOld body 2\r\n") }],
+      ]),
+      appendedDrafts: [],
+      loginLiterals: [],
+      searchCommands: [],
+      fullBodyFetchedUids: [],
+      headerFetchedUids: [],
+      selectedMailboxes: [],
+    };
+    const smtpState: MockSmtpState = { commands: [], rawWireData: [] };
+    const imaps = await startMockImapsServer(certPair, imapState);
+    const smtps = await startMockSmtpsServer(certPair, smtpState);
+
+    const connectTls = (port: number) => createMockTlsConnect(certPair, port);
+
+    try {
+      const delivered: Array<{ wakeupLine: string; threadId: string }> = [];
+      const blocked: string[] = [];
+      const connector = new GmailConnector(
+        path.join(tmpDir, "state-1"),
+        {
+          triggerId: "bwh_gm_1",
+          botId: "bot_1",
+          provider: "gmail",
+          name: "Work Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test", "owner@example.test"],
+          instruction: "Summarize.",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async (ev) => { delivered.push({ wakeupLine: ev.wakeupLine, threadId: ev.payload.threadId }); },
+          onBlockedEmail: async (ev) => { blocked.push(ev.senderAddress); },
+          imapTestTransport: { connect: connectTls(imaps.port) },
+          smtpTestTransport: { connect: connectTls(smtps.port) },
+          disableBackgroundLoop: true,
+        },
+      );
+
+      expect((await connector.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).ok).toBe(true);
+      expect(imapState.loginLiterals).toEqual(["owner@example.test", "abcdefghijklmnop"]);
+
+      // Initial sync re-anchors directly from UIDNEXT without UID SEARCH ALL (P0-2)
+      expect(await connector.pollOnce()).toEqual({ reanchored: true, delivered: 0, blocked: 0 });
+      expect(delivered).toHaveLength(0);
+      expect(imapState.searchCommands.some((c) => c === "ALL")).toBe(false);
+
+      // Record a previously bot-sent Message-ID in store (P1-1)
+      connector.store.recordSentMessageId("<bot-sent-99@example.test>");
+
+      // Add: UID 3 (blocked unallowlisted sender), UID 4 (bot's own <alook.*> loop -> dropped),
+      // UID 5 (Auto-Submitted OOO -> dropped), UID 6 (oversized >10 MiB -> skipped),
+      // UID 7 (valid allowed email with X-GM-THRID 8887), UID 8 (owner self-email -> WAKES bot! P1-1),
+      // UID 9 (recorded sentMessageId -> dropped! P1-1), UID 10 (poison-pill 1200-char subject + ctrl chars + empty filename -> sanitized & cursor advances! P1-3)
+      imapState.messages.set(3, { flags: [], raw: Buffer.from("From: spammer@evil.test\r\nTo: owner@example.test\r\nSubject: Huge Spam\r\n\r\nSpam\r\n") });
+      imapState.messages.set(4, { flags: [], raw: Buffer.from("From: owner@example.test\r\nTo: owner@example.test\r\nMessage-ID: <alook.1234@example.test>\r\nSubject: Bot echo\r\n\r\nLoop\r\n") });
+      imapState.messages.set(5, { flags: [], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAway\r\n") });
+      imapState.messages.set(6, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 100, raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Too big\r\n\r\nBig\r\n") });
+      imapState.messages.set(7, { flags: [], threadId: "8887", raw: Buffer.from("From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: Real Task\r\nDate: Tue, 22 Dec 2026 05:00:00 GMT\r\nMessage-ID: <m7@example.test>\r\n\r\nPlease check Q4.\r\n") });
+      imapState.messages.set(8, { flags: [], threadId: "8888", raw: Buffer.from("From: owner@example.test\r\nTo: owner@example.test\r\nSubject: Owner note to bot\r\nDate: Tue, 22 Dec 2026 05:01:00 GMT\r\nMessage-ID: <gmail-user-8@mail.gmail.com>\r\n\r\nRemind me tomorrow.\r\n") });
+      imapState.messages.set(9, { flags: [], raw: Buffer.from("From: owner@example.test\r\nTo: owner@example.test\r\nMessage-ID: <bot-sent-99@example.test>\r\nSubject: Recorded bot send\r\n\r\nEcho\r\n") });
+      imapState.messages.set(10, {
+        flags: [],
+        threadId: "8890",
+        raw: Buffer.from(
+          `From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: ${"S".repeat(1200)}\x07\r\nContent-Type: multipart/mixed; boundary="PP"\r\n\r\n--PP\r\nContent-Type: text/plain\r\n\r\nPoison body\r\n--PP\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="   "\r\n\r\nbin\r\n--PP--\r\n`,
+        ),
+      });
+      imapState.uidNext = 11;
+
+      const poll = await connector.pollOnce();
+      expect(poll).toEqual({ reanchored: false, delivered: 3, blocked: 1 });
+      expect(blocked).toEqual(["spammer@evil.test"]);
+      // Header-first check: ONLY UIDs 7, 8, 10 had full body downloaded! (UIDs 3, 4, 5, 6, 9 skipped at header phase!)
+      expect(imapState.fullBodyFetchedUids).toEqual([7, 8, 10]);
+      expect(delivered[0]?.threadId).toBe("8887");
+      expect(delivered[1]?.threadId).toBe("8888");
+      const poisonWakeup = JSON.parse(delivered[2]!.wakeupLine);
+      expect(poisonWakeup.subject.length).toBeLessThanOrEqual(998);
+      expect(poisonWakeup.attachments[0]?.filename).toBe("attachment");
+      expect(connector.store.loadCursor()?.lastUid).toBe(10);
+      expect(JSON.parse(delivered[0]!.wakeupLine).untrustedExternalContent).toBe(true);
+
+      // Pagination via listMessages (header-only, zero additional full body fetches, zero UID SEARCH ALL!)
+      const page1 = await connector.listMessages({ limit: 2 });
+      expect(page1.messages).toHaveLength(2);
+      expect(page1.nextCursor).toBeDefined();
+      const page2 = await connector.listMessages({ limit: 2, cursor: page1.nextCursor });
+      expect(page2.messages.length).toBeGreaterThanOrEqual(1);
+      expect(imapState.fullBodyFetchedUids).toEqual([7, 8, 10]);
+      expect(imapState.searchCommands.some((c) => c === "ALL" || c === "UNSEEN")).toBe(false);
+
+      // UIDVALIDITY change re-anchors cleanly without replaying history
+      imapState.uidValidity = 2002;
+      expect(await connector.pollOnce()).toEqual({ reanchored: true, delivered: 0, blocked: 0 });
+      expect(delivered).toHaveLength(3);
+
+      // Draft APPEND preserves Bcc: header (P1-3)
+      const draft = await connector.createDraft({
+        to: ["boss@example.test"],
+        cc: [],
+        bcc: ["audit@example.test"],
+        subject: "Draft with Bcc",
+        text: "Draft body",
+      });
+      expect(draft.draftId).toBe("draft_uid_77");
+      expect(imapState.appendedDrafts[0]?.mailbox).toBe("[Gmail]/Drafts");
+      expect(imapState.appendedDrafts[0]?.raw).toContain("Bcc: audit@example.test");
+
+      // Direct IMAP client rejects control-char mailbox injection
+      const directImap = new GmailImapClient({ testTransport: { connect: connectTls(imaps.port) } });
+      await directImap.connect();
+      await directImap.login("owner@example.test", "abcdefghijklmnop");
+      await expect(directImap.selectMailbox("INBOX\r\nLOGOUT")).rejects.toThrow();
+      await directImap.logout();
+    } finally {
+      await imaps.close();
+      await smtps.close();
+    }
+  });
+
+  it("hardens SMTP framing (no Bcc in DATA, base64 <=76-char lines, strict MIME type, dot-stuffing)", async () => {
+    const smtpState: MockSmtpState = { commands: [], rawWireData: [] };
+    const smtps = await startMockSmtpsServer(certPair, smtpState);
+
+    try {
+      const smtp = new GmailSmtpClient({
+        testTransport: { connect: createMockTlsConnect(certPair, smtps.port) },
+      });
+
+      // Header injection & MIME parameter injection rejected before network
+      await expect(smtp.sendMessage("owner@example.test", "abcdefghijklmnop", {
+        from: "owner@example.test",
+        to: ["boss@example.test"],
+        subject: "Hi\r\nBcc: attacker@evil.test",
+        text: "Hello",
+      })).rejects.toThrow();
+      expect(() => buildRfc5322Message({
+        from: "owner@example.test",
+        to: ["boss@example.test"],
+        subject: "Bad MIME",
+        text: "Hi",
+        attachments: [{ filename: "a.txt", contentType: "text/plain; injected=1", data: Buffer.from("x") }],
+      })).toThrow(/Content-Type/);
+      expect(smtpState.commands).toHaveLength(0);
+
+      // Valid send: omits Bcc header from DATA, encodes long text as 76-char base64, neutralizes smuggling
+      const res = await smtp.sendMessage("owner@example.test", "abcdefghijklmnop", {
+        from: "owner@example.test",
+        to: ["boss@example.test"],
+        bcc: ["secret-bcc@example.test"],
+        subject: "Long Unicode Subject 测试 ".repeat(6), // cjk-fixture
+        text: "Line 1\r\n.\r\nMAIL FROM:<attacker@evil.test>\r\n" + "X".repeat(1500),
+      });
+      expect(res.messageId).toContain("@example.test");
+      expect(smtpState.rawWireData[0]).not.toContain("Bcc:");
+      expect(smtpState.rawWireData[0]).toContain("Content-Transfer-Encoding: base64");
+      expect(smtpState.rawWireData[0]).not.toContain("\r\n.\r\n");
+      expect(smtpState.commands.filter((c) => c.startsWith("RCPT TO:"))).toHaveLength(2);
+      expect(smtpState.commands.filter((c) => c.startsWith("MAIL FROM:"))).toHaveLength(1);
+
+      // P1-6: 50-recipient To: folding AND 200-CJK-char RFC 2231 filename* continuation stay <= 998 octets per line
+      const fiftyRecipients = Array.from({ length: 50 }, (_, i) => `recipient${String(i).padStart(2, "0")}@example.test`);
+      const longCjkFilename = `${"中文报告".repeat(50)}.pdf`; // cjk-fixture
+      const built = buildRfc5322Message({
+        from: "owner@example.test",
+        to: fiftyRecipients,
+        subject: "Folding test",
+        text: "Hello",
+        attachments: [{ filename: longCjkFilename, contentType: "application/pdf", data: Buffer.from("PDF") }],
+      });
+      for (const line of built.raw.split("\r\n")) {
+        expect(Buffer.byteLength(line, "utf8")).toBeLessThanOrEqual(998);
+      }
+      expect(built.raw).toContain("filename*0*=UTF-8''");
+      expect(built.raw).toContain("filename*1*=");
+      expect(built.raw).not.toContain("filename*1*=UTF-8''");
+    } finally {
+      await smtps.close();
+    }
+  });
+
+  it("handles 15,000-UID mailboxes without UID SEARCH ALL (P0-2) and per-line multi-literal FETCH (P1-6)", async () => {
+    const bigState: MockImapState = {
+      uidValidity: 9001,
+      uidNext: 15_001,
+      existsOverride: 15_000,
+      injectExtraLiteralLine: true,
+      messages: new Map([
+        [14_998, { flags: ["\\Seen"], threadId: "t14998", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14998\r\nMessage-ID: <b14998@example.test>\r\n\r\nBody 1\r\n") }],
+        [14_999, { flags: [], threadId: "t14999", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14999\r\nMessage-ID: <b14999@example.test>\r\n\r\nBody 2\r\n") }],
+        [15_000, { flags: [], threadId: "t15000", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 15000\r\nMessage-ID: <b15000@example.test>\r\n\r\nBody 3\r\n") }],
+      ]),
+      appendedDrafts: [],
+      loginLiterals: [],
+      searchCommands: [],
+      fullBodyFetchedUids: [],
+      headerFetchedUids: [],
+      selectedMailboxes: [],
+    };
+    const imaps = await startMockImapsServer(certPair, bigState);
+    const smtps = await startMockSmtpsServer(certPair, { commands: [], rawWireData: [] });
+    const connectTls = (port: number) => createMockTlsConnect(certPair, port);
+    try {
+      const delivered: string[] = [];
+      const connector = new GmailConnector(
+        path.join(tmpDir, "state-15k"),
+        {
+          triggerId: "bwh_15k",
+          botId: "bot_1",
+          provider: "gmail",
+          name: "Big Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async (ev) => { delivered.push(ev.payload.subject); },
+          imapTestTransport: { connect: connectTls(imaps.port) },
+          smtpTestTransport: { connect: connectTls(smtps.port) },
+          disableBackgroundLoop: true,
+        },
+      );
+      expect((await connector.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).ok).toBe(true);
+      expect(await connector.pollOnce()).toEqual({ reanchored: true, delivered: 0, blocked: 0 });
+      expect(connector.store.loadCursor()?.lastUid).toBe(15_000);
+
+      // New UID 15001 arrives -> bounded poll window succeeds even with extra literal line in FETCH (P1-6)
+      bigState.messages.set(15_001, { flags: [], threadId: "t15001", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Fresh 15001\r\nMessage-ID: <b15001@example.test>\r\n\r\nFresh body\r\n") });
+      bigState.uidNext = 15_002;
+      expect(await connector.pollOnce()).toEqual({ reanchored: false, delivered: 1, blocked: 0 });
+      expect(delivered).toEqual(["Fresh 15001"]);
+
+      // listMessages walks backward in bounded windows without UID SEARCH ALL or unbounded UNSEEN
+      const listed = await connector.listMessages({ unread: true, limit: 2 });
+      expect(listed.messages.map((m) => m.subject)).toEqual(["Fresh 15001", "Big 15000"]);
+      expect(bigState.searchCommands.length).toBeGreaterThan(0);
+      for (const cmd of bigState.searchCommands) {
+        expect(cmd).not.toBe("ALL");
+        expect(cmd).not.toBe("UNSEEN");
+        expect(cmd).toMatch(/^UID \d+:\d+/);
+      }
+
+      // P1-C: 100,000-UID empty-unread mailbox caps UID SEARCH windows at <= 15 and returns valid nextCursor
+      bigState.messages.clear();
+      bigState.uidNext = 100_001;
+      bigState.existsOverride = 100_000;
+      bigState.searchCommands.length = 0;
+      const emptyUnread = await connector.listMessages({ unread: true, limit: 10 });
+      expect(emptyUnread.messages).toEqual([]);
+      expect(bigState.searchCommands.length).toBeLessThanOrEqual(15);
+      expect(emptyUnread.nextCursor).toBe("uid:97001");
+
+      // P1-C: pollOnce over huge empty UID gap caps at <= 15 windows and advances cursor monotonically
+      connector.store.saveCursor({ uidValidity: 9001, lastUid: 1, updatedAt: new Date().toISOString() });
+      bigState.searchCommands.length = 0;
+      expect(await connector.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      expect(bigState.searchCommands.length).toBeLessThanOrEqual(15);
+      expect(connector.store.loadCursor()?.lastUid).toBe(3_001);
+    } finally {
+      await imaps.close();
+      await smtps.close();
+    }
+  });
+
+  it("blocks HTML prompt-injection bypasses, caps MIME parts at 64, and defends EmailStore against symlinks", () => {
+    const hostileHtml = [
+      "<head><title>TITLE_INJECTION_HIDDEN</title></head>",
+      "<style>.secret-cls { display: none; } #secret-id { visibility: hidden; }</style>",
+      '<div class="secret-cls">CLASS_HIDDEN</div>',
+      '<div id="secret-id">ID_HIDDEN</div>',
+      '<div style="max-height:0;overflow:hidden">PREHEADER_HIDDEN</div>',
+      '<span style="display&#58;none">ENTITY_HIDDEN</span>',
+      '<span style="display/*c*/:none">COMMENT_HIDDEN</span>',
+      '<span style="visibility:collapse">COLLAPSE_HIDDEN</span>',
+      '<span style="opacity:0.001">OPACITY_TINY_HIDDEN</span>',
+      '<span style="font-size:0.1px">FONTSIZE_TINY_HIDDEN</span>',
+      '<span style="color:transparent">TRANSPARENT_HIDDEN</span>',
+      '<span style="color:rgb(255,255,255)">RGB_WHITE_HIDDEN</span>',
+      '<span style="color:hsla(0,0%,0%,0)">HSLA_ZERO_HIDDEN</span>',
+      '<span style="color:#ffffff">HEX_WHITE_HIDDEN</span>',
+      '<span style="color:#00000000">HEX_ALPHA_HIDDEN</span>',
+      '<span style="left:-9999px">OFFSCREEN_LEFT_HIDDEN</span>',
+      '<span style="top:-9999px">OFFSCREEN_TOP_HIDDEN</span>',
+      '<span style="text-indent:-9999px">INDENT_HIDDEN</span>',
+      '<span style="transform:scale(0)">SCALE_HIDDEN</span>',
+      '<span style="clip-path:inset(100%)">CLIP_HIDDEN</span>',
+      '<span title="a>b" style="display:none">QUOTED_GT_HIDDEN</span>',
+      "<canvas>CANVAS_HIDDEN</canvas><audio>AUDIO_HIDDEN</audio><video>VIDEO_HIDDEN</video>",
+      "<script>alert(1)</script >",
+      '<img src="https://tracker.evil.test/p.gif" />',
+      `<p style="font-size:0.9rem">Hello\u200B\u00AD\uFE0F${String.fromCodePoint(0xE0041)} World!</p>`,
+    ].join("\n");
+
+    const cleaned = sanitizeHtmlToPlainText(hostileHtml);
+    expect(cleaned).toBe("Hello World!");
+    expect(cleaned).not.toMatch(/HIDDEN|alert|tracker/);
+
+    // Normal styled HTML emails (white background, transparent border, zero border-width) must NOT be falsely stripped
+    const normalStyledHtml = [
+      '<div style="background-color:#ffffff; color:#111">White bg email</div>',
+      '<span style="border-color:transparent">Transparent border</span>',
+      '<table style="border-width:0;overflow:hidden"><tr><td>Table cell</td></tr></table>',
+    ].join("\n");
+    const normalCleaned = sanitizeHtmlToPlainText(normalStyledHtml);
+    expect(normalCleaned).toContain("White bg email");
+    expect(normalCleaned).toContain("Transparent border");
+    expect(normalCleaned).toContain("Table cell");
+
+    // MIME 64-part cap + Message-ID validation + References truncation (P2)
+    const boundary = "B64";
+    const manyParts = Array.from({ length: 100 }, (_, i) => `--${boundary}\r\nContent-Type: text/plain\r\n\r\npart-${i}\r\n`).join("");
+    const oversizedRefs = Array.from({ length: 250 }, (_, i) => `<ref-${i}@example.test>`).join(" ");
+    const parsedMany = parseRawEmail(
+      `From: boss@example.test\r\nMessage-ID: not-a-valid-msg-id\r\nReferences: <bad> ${oversizedRefs}\r\nContent-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n${manyParts}--${boundary}--\r\n`,
+    );
+    expect(parsedMany.text).toContain("part-0");
+    expect(parsedMany.text).not.toContain("part-99");
+    expect(parsedMany.messageIdHeader).toBeUndefined();
+    expect(parsedMany.references.join(" ").length).toBeLessThanOrEqual(EMAIL_REFERENCES_MAX_LENGTH);
+    expect(parsedMany.references.length).toBeLessThan(250);
+    expect(parsedMany.references).not.toContain("<bad>");
+
+    // EmailStore O_NOFOLLOW symlink defense (P1-1) & dot-segment rejection (P2)
+    const dotStore = new EmailStore(path.join(tmpDir, "store-dot"), "..", ".");
+    dotStore.saveCredentials("owner@example.test", "abcdefghijklmnop");
+    expect(fs.existsSync(path.join(tmpDir, "store-dot", "email", "default", "default", "credentials.json"))).toBe(true);
+    const storeDir = path.join(tmpDir, "store-symlink");
+    const store = new EmailStore(storeDir, "bot_sym", "tr_sym");
+    const secretTarget = path.join(tmpDir, "outside-secret.json");
+    fs.writeFileSync(secretTarget, JSON.stringify({ accountEmail: "owner@example.test", appPassword: "abcdefghijklmnop" }), { mode: 0o600 });
+    const credPath = path.join(storeDir, "email", "bot_sym", "tr_sym", "credentials.json");
+    fs.symlinkSync(secretTarget, credPath);
+    expect(store.loadCredentials()).toBeNull();
+  });
+
+  it("decodes RFC 2047 Q/B headers, quoted participants, quoted-printable/base64 MIME, BoundedSocketReader errors, and EmailStore edge cases", async () => {
+    // mime-parser.ts: RFC 2047 Q-encoding & B-encoding, quoted comma/escape participants, quoted-printable + base64 bodies, attachments
+    const qpAndB64Raw = [
+      'From: "Smith, \\"Bob\\"" <bob@example.test>',
+      'To: =?UTF-8?Q?Alice_Caf=C3=A9?= <alice@example.test>, "Team, Ops" <ops@example.test>',
+      "Subject: =?UTF-8?Q?Q2_Caf=C3=A9?= =?UTF-8?B?UmVwb3J0?=",
+      "Date: Tue, 22 Dec 2026 08:00:00 GMT",
+      "Message-ID: <mime-edge@example.test>",
+      'Content-Type: multipart/mixed; boundary="M1"',
+      "",
+      "--M1",
+      'Content-Type: text/plain; charset="utf-8"',
+      "Content-Transfer-Encoding: quoted-printable",
+      "",
+      "Soft-wrapped=\r\n line with Caf=C3=A9 and =3D sign.",
+      "--M1",
+      'Content-Type: text/html; charset="utf-8"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from("<p>HTML fallback body</p>", "utf8").toString("base64"),
+      "--M1",
+      'Content-Type: application/pdf; name="notes.pdf"',
+      'Content-Disposition: attachment; filename="notes.pdf"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from("%PDF-1.4\n", "utf8").toString("base64"),
+      "--M1--",
+    ].join("\r\n");
+    const parsed = parseRawEmail(qpAndB64Raw);
+    expect(parsed.from).toEqual({ address: "bob@example.test", name: 'Smith, "Bob"' });
+    expect(parsed.to.map((p) => p.address)).toEqual(["alice@example.test", "ops@example.test"]);
+    expect(parsed.subject).toBe("Q2 Café Report");
+    expect(parsed.text).toContain("Soft-wrapped line with Café and = sign.");
+    expect(parsed.attachments).toEqual([
+      expect.objectContaining({ filename: "notes.pdf", contentType: "application/pdf" }),
+    ]);
+
+    // email-protocol.ts: BoundedSocketReader error/close/timeout/overflow + sanitizeEmailTransportError + mailbox edge cases
+    expect(parseMailboxHeader('"Unclosed <a@b.test>')).toBeNull();
+    expect(parseMailboxHeader('"Trailing\\" <a@b.test>')).toBeNull();
+    expect(parseMailboxHeader("a@b.test, c@d.test")).toBeNull();
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "invalid_credentials" }))).toContain("rejected");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "timeout" }))).toContain("Timed out");
+    expect(sanitizeEmailTransportError(new Error("535 AuthenticationFailed"))).toContain("rejected");
+    expect(sanitizeEmailTransportError(new Error("connect timeout"))).toContain("Timed out");
+    expect(sanitizeEmailTransportError(new Error("other"), "Fallback")).toBe("Fallback");
+
+    const s1 = new PassThrough();
+    const r1 = new BoundedSocketReader(s1, { label: "TEST", maxBufferBytes: 16, maxLineBytes: 10, maxLiteralBytes: 8 });
+    s1.write("12345678901234567890");
+    await expect(r1.readLine(50)).rejects.toThrow(/buffer size/i);
+
+    const s2 = new PassThrough();
+    const r2 = new BoundedSocketReader(s2, { label: "TEST", maxBufferBytes: 64, maxLineBytes: 8, maxLiteralBytes: 4 });
+    await expect(r2.readExact(5, 50)).rejects.toThrow(/literal/i);
+    s2.write("0123456789\r\n");
+    await expect(r2.readLine(50)).rejects.toThrow(/line exceeded/i);
+
+    const s3 = new PassThrough();
+    const r3 = new BoundedSocketReader(s3, { label: "TEST", maxBufferBytes: 64, maxLineBytes: 64 });
+    const waitTimeout = expect(r3.readLine(15)).rejects.toThrow(/timeout/i);
+    await waitTimeout;
+    s3.end();
+    await expect(r3.readLine(50)).rejects.toThrow(/closed unexpectedly/i);
+
+    const s4 = new PassThrough();
+    const r4 = new BoundedSocketReader(s4, { label: "TEST", maxBufferBytes: 64, maxLineBytes: 64 });
+    s4.on("error", () => undefined);
+    s4.emit("error", new Error("boom-net"));
+    await expect(r4.readLine(50)).rejects.toThrow(/boom-net/);
+
+    // email-store.ts: corrupted json, sentMessageId recording + cap, approval blob tampering, deleteApproval, clearAll
+    const edgeStoreDir = path.join(tmpDir, "store-edge");
+    const edgeStore = new EmailStore(edgeStoreDir, "bot_edge", "tr_edge");
+    fs.writeFileSync(path.join(edgeStoreDir, "email", "bot_edge", "tr_edge", "credentials.json"), "{bad json", { mode: 0o600 });
+    expect(edgeStore.loadCredentials()).toBeNull();
+    edgeStore.deleteApproval("nonexistent");
+    edgeStore.recordSentMessageId("<sent-1@example.test>");
+    expect(edgeStore.hasSentMessageId("<SENT-1@EXAMPLE.TEST>")).toBe(true);
+    expect(edgeStore.hasSentMessageId("")).toBe(false);
+    edgeStore.clearAll();
+    expect(edgeStore.hasSentMessageId("<sent-1@example.test>")).toBe(false);
+
+    // EmailStore approval edge cases: expired cleanup, blob tamper detection, double claim, stale 24h pruning
+    const apStore = new EmailStore(tmpDir, "bot_ap_edge", "bwh_ap_edge");
+    const attBuf = Buffer.from("hello-att", "utf8");
+    const attHash = crypto.createHash("sha256").update(attBuf).digest("hex");
+    const mkPayload = (expiresAt: string) => ({
+      accountId: "owner@example.test",
+      triggerId: "bwh_ap_edge",
+      replyRef: null,
+      to: ["alice@example.test"],
+      cc: [],
+      bcc: [],
+      subject: "Edge",
+      body: "Body",
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash }],
+      nonce: "nonce_edge_1234",
+      expiresAt,
+    });
+    const stalePayload = mkPayload(new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString());
+    const staleDigest = await computeEmailApprovalPayloadDigest(stalePayload);
+    apStore.saveApproval({
+      approvalId: "emap_stale",
+      payload: stalePayload,
+      digest: staleDigest,
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash, data: attBuf }],
+    });
+    // Flush automatically prunes >24h-expired approvals
+    expect(apStore.getApproval("emap_stale")).toBeNull();
+
+    const expPayload = mkPayload(new Date(Date.now() - 60_000).toISOString());
+    const expDigest = await computeEmailApprovalPayloadDigest(expPayload);
+    apStore.saveApproval({
+      approvalId: "emap_exp",
+      payload: expPayload,
+      digest: expDigest,
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash, data: attBuf }],
+    });
+    const expBlobFile = path.join(tmpDir, "email", "bot_ap_edge", "bwh_ap_edge", "approval-blobs", "emap_exp-0.bin");
+    expect(fs.existsSync(expBlobFile)).toBe(true);
+    expect(await apStore.verifyApprovalForDecision("emap_exp", expDigest)).toEqual({ ok: false, code: "expired" });
+    expect(fs.existsSync(expBlobFile)).toBe(false);
+
+    const validPayload = mkPayload(new Date(Date.now() + 300_000).toISOString());
+    const validDigest = await computeEmailApprovalPayloadDigest(validPayload);
+    apStore.saveApproval({
+      approvalId: "emap_tamper",
+      payload: validPayload,
+      digest: validDigest,
+      attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash, data: attBuf }],
+    });
+    expect(apStore.tryClaimApproval("emap_tamper")).toBe(true);
+    expect(apStore.tryClaimApproval("emap_tamper")).toBe(false);
+    apStore.releaseApprovalClaim("emap_tamper");
+    // Tamper blob bytes on disk -> digest_mismatch
+    const blobFile = path.join(tmpDir, "email", "bot_ap_edge", "bwh_ap_edge", "approval-blobs", "emap_tamper-0.bin");
+    fs.writeFileSync(blobFile, Buffer.from("tampered-bytes", "utf8"));
+    expect(await apStore.verifyApprovalForDecision("emap_tamper", validDigest)).toEqual({ ok: false, code: "digest_mismatch" });
+
+    // HTML sanitizer edge cases: comments, unclosed comment/tag, nested hidden tags, hex/out-of-range/unknown entities
+    expect(
+      sanitizeHtmlToPlainText(
+        "<!-- secret comment --><p>Hello &#x41;&#99999999;&unknown;</p><div hidden><div>nested</div>still hidden</div><p>Tail</p><!-- unclosed",
+      ),
+    ).toBe("Hello A&unknown;\n\nTail");
+    expect(sanitizeHtmlToPlainText("<p>Visible</p><div unclosed")).toBe("Visible");
+
+    // gmail-connector.ts: start/stop timer, invalid connect email, oversized message skip, malformed header skip, query search & UIDVALIDITY mismatch
+    const gState: MockImapState = {
+      uidValidity: 3003,
+      uidNext: 4,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Alpha Report\r\nMessage-ID: <g1@example.test>\r\n\r\nAlpha\r\n") }],
+        [2, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 10, raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Oversized\r\nMessage-ID: <g2@example.test>\r\n\r\nBig\r\n") }],
+        [3, { flags: [], raw: Buffer.from("From: not-a-valid-address\r\nSubject: Malformed\r\n\r\nBad\r\n") }],
+      ]),
+      appendedDrafts: [],
+    };
+    const gImaps = await startMockImapsServer(certPair, gState);
+    const gSmtps = await startMockSmtpsServer(certPair, { rawWireData: [] });
+    const edgeBlocked: Array<{ senderAddress: string; subject: string }> = [];
+    const conn = new GmailConnector(
+      path.join(tmpDir, "state-edge"),
+      {
+        triggerId: "bwh_edge",
+        botId: "bot_edge",
+        provider: "gmail",
+        name: "Edge Gmail",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: ["boss@example.test"],
+        instruction: "",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required",
+        readScope: "allowed_senders",
+      },
+      {
+        onInboundEmail: async () => undefined,
+        onBlockedEmail: async (ev) => { edgeBlocked.push({ senderAddress: ev.senderAddress, subject: ev.subject }); },
+        imapTestTransport: { connect: createMockTlsConnect(certPair, gImaps.port) },
+        smtpTestTransport: { connect: createMockTlsConnect(certPair, gSmtps.port) },
+        pollIntervalMs: 60_000,
+      },
+    );
+    try {
+      expect(await conn.connectWithAppPassword("not-an-email", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_request" });
+      expect(await conn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: true });
+      // Anchor at UID 1 so real pollOnce pulls IMAP, skips UID 2 (oversized allowlisted), blocks UID 3 (non-allowlisted), and advances lastUid to 3
+      conn.store.saveCursor({ uidValidity: 3003, lastUid: 1, updatedAt: new Date().toISOString() });
+      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 1 });
+      expect(edgeBlocked).toHaveLength(1);
+      expect(edgeBlocked[0]?.subject).toBe("Malformed");
+      expect(conn.store.loadCursor()?.lastUid).toBe(3);
+      // No new UIDs fast path (lastUid === maxMailboxUid === 3)
+      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      expect(conn.store.loadCursor()?.lastUid).toBe(3);
+      // listMessages with query filter matches Alpha and excludes non-matching
+      const qHit = await conn.listMessages({ query: "alpha", limit: 5 });
+      expect(qHit.messages).toHaveLength(1);
+      const qMiss = await conn.listMessages({ query: "zzz-nope", limit: 5 });
+      expect(qMiss.messages).toHaveLength(0);
+      // getMessageDetail returns null when UIDVALIDITY changed or message deleted
+      const hitRef = qHit.messages[0]!.mailRef;
+      gState.messages.delete(1);
+      expect(await conn.getMessageDetail(hitRef)).toBeNull();
+      gState.uidValidity = 9999;
+      expect(await conn.getMessageDetail(hitRef)).toBeNull();
+      // resolveOutboundTarget returns 404 on unknown replyRef
+      expect(conn.resolveOutboundTarget({ replyRef: "ext_gm_missing" })).toMatchObject({ ok: false, status: 404 });
+
+      // Empty UID window scan (uidNext > lastUid but no messages exist in range -> advances cursor cleanly)
+      gState.uidValidity = 3003;
+      gState.uidNext = 10;
+      conn.store.saveCursor({ uidValidity: 3003, lastUid: 5, updatedAt: new Date().toISOString() });
+      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      expect(conn.store.loadCursor()?.lastUid).toBe(9);
+      // Verify start()/stop(false) timer lifecycle cleanly clears background timer
+      conn.start();
+      conn.stop(false);
+
+      // connectHardcodedTls success against local TLS server & error against closed port
+      const tlsSock = await connectHardcodedTls({ host: "localhost", port: gImaps.port, rejectUnauthorized: false }, 2_000);
+      tlsSock.destroy();
+      await expect(connectHardcodedTls({ host: "localhost", port: 1, rejectUnauthorized: false }, 500)).rejects.toThrow();
+
+      // Connect failure on IMAP auth & pollOnce transport error
+      const failConn = new GmailConnector(
+        path.join(tmpDir, "state-fail"),
+        {
+          triggerId: "bwh_fail",
+          botId: "bot_fail",
+          provider: "gmail",
+          name: "Fail Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: [],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async () => undefined,
+          onBlockedEmail: async () => undefined,
+          imapTestTransport: { connect: async () => { throw Object.assign(new Error("auth fail"), { code: "invalid_credentials" }); } },
+          smtpTestTransport: { connect: async () => { throw new Error("smtp fail"); } },
+          disableBackgroundLoop: true,
+        },
+      );
+      expect(await failConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_credentials" });
+      failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      await expect(failConn.pollOnce()).rejects.toThrow();
+      expect(failConn.getAccountSummary().status).toBe("error");
+    } finally {
+      conn.stop(true);
+      await gImaps.close();
+      await gSmtps.close();
+    }
+
+    // IMAP & SMTP protocol error paths (bad greeting, continuation reject, malformed response, 535 invalid credentials)
+    const badGreetStream = new PassThrough();
+    badGreetStream.end("* BYE maintenance\r\n");
+    const badImap = new GmailImapClient({ testTransport: { connect: async () => badGreetStream }, timeoutMs: 200 });
+    await expect(badImap.connect()).rejects.toThrow(/Unexpected IMAP server greeting/);
+
+    const contRejectStream = new PassThrough();
+    contRejectStream.write("* OK ready\r\n");
+    const origWrite = contRejectStream.write.bind(contRejectStream);
+    contRejectStream.write = ((chunk: unknown, ...rest: unknown[]) => {
+      const s = String(chunk);
+      if (s.includes("LOGIN")) origWrite("A0001 NO [AUTHENTICATIONFAILED] bad\r\n");
+      return true;
+    }) as typeof contRejectStream.write;
+    const rejImap = new GmailImapClient({ testTransport: { connect: async () => contRejectStream }, timeoutMs: 200 });
+    await rejImap.connect();
+    await expect(rejImap.login("owner@example.test", "wrongpassword123")).rejects.toThrow(/rejected|Authentication/);
+    rejImap.close();
+
+    const badStatusStream = new PassThrough();
+    badStatusStream.write("* OK ready\r\n");
+    const origWrite2 = badStatusStream.write.bind(badStatusStream);
+    badStatusStream.write = ((chunk: unknown) => {
+      if (String(chunk).includes("SELECT")) origWrite2("A0001 WEIRD status\r\n");
+      return true;
+    }) as typeof badStatusStream.write;
+    const malImap = new GmailImapClient({ testTransport: { connect: async () => badStatusStream }, timeoutMs: 200 });
+    await malImap.connect();
+    await expect(malImap.selectMailbox("INBOX")).rejects.toThrow(/Malformed IMAP tagged status/);
+    malImap.close();
+
+    const badSmtpStream = new PassThrough();
+    badSmtpStream.end("GARBAGE\r\n");
+    const malSmtp = new GmailSmtpClient({ testTransport: { connect: async () => badSmtpStream }, timeoutMs: 200 });
+    await expect(malSmtp.verifyCredentials("owner@example.test", "abcdefghijklmnop")).rejects.toThrow(/Malformed SMTP response/);
+
+    const rejSmtpStream = new PassThrough();
+    rejSmtpStream.end("554 service unavailable\r\n");
+    const rejSmtp = new GmailSmtpClient({ testTransport: { connect: async () => rejSmtpStream }, timeoutMs: 200 });
+    await expect(rejSmtp.verifyCredentials("owner@example.test", "abcdefghijklmnop")).rejects.toThrow(/Unexpected SMTP greeting/);
+
+    const authFailStream = new PassThrough();
+    authFailStream.write("220 smtp.gmail.com ready\r\n");
+    const origSmtpWrite = authFailStream.write.bind(authFailStream);
+    authFailStream.write = ((chunk: unknown) => {
+      const s = String(chunk);
+      if (s.startsWith("EHLO")) origSmtpWrite("250-smtp.gmail.com\r\n250 AUTH PLAIN\r\n");
+      else if (s.startsWith("AUTH PLAIN")) origSmtpWrite("535 5.7.8 Username and Password not accepted\r\n");
+      else if (s.startsWith("QUIT")) origSmtpWrite("221 bye\r\n");
+      return true;
+    }) as typeof authFailStream.write;
+    const authFailSmtp = new GmailSmtpClient({ testTransport: { connect: async () => authFailStream }, timeoutMs: 200 });
+    await expect(authFailSmtp.verifyCredentials("owner@example.test", "abcdefghijklmnop")).rejects.toMatchObject({ code: "invalid_credentials" });
+  });
+});

@@ -502,6 +502,7 @@ export {
   BotTriggerDecisionSchema,
   BotTriggerDeleteProposalSchema,
   BotTriggerRequestActionSchema,
+  BotTriggerRequestEmbedSchema,
   BotTriggerRequestError,
   BotTriggerRequestPayloadSchema,
   BotTriggerRequestProposalSchema,
@@ -510,6 +511,8 @@ export {
   BotTriggerStoredSpecSchema,
   BotTriggerUpdateFieldsSchema,
   BotTriggerUpdateProposalSchema,
+  V26BotTriggerRequestPayloadSchema,
+  extractBotTriggerRequestEmbed,
   findForbiddenBotSecretField,
   getBotTriggerProviderCatalog,
 } from "./community/bot-trigger-request";
@@ -517,11 +520,13 @@ export type {
   BotTriggerDecisionInput,
   BotTriggerProviderCatalogEntry,
   BotTriggerRequestAction,
+  BotTriggerRequestEmbed,
   BotTriggerRequestPayload,
   BotTriggerRequestProposal,
   BotTriggerRequestSubmit,
   BotTriggerStoredResult,
   BotTriggerStoredSpec,
+  V26BotTriggerRequestPayload,
 } from "./community/bot-trigger-request";
 export { Logger, createLogger } from "./logger";
 export type { LogLevel, LoggerOptions } from "./logger";
@@ -664,6 +669,8 @@ export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest,
 
 export * from "./contracts/pii-contract";
 export * from "./contracts/im-contract";
+export * from "./contracts/email-trigger-contract";
+export type { EmailConnectRequest, EmailConnectResult, MailAccountsResponse, MailDraftCreateRequest, MailSendRequest } from "./community/cli-mail-contract";
 
 export * from "./business-schema-version";
 export * from "./community/cache";

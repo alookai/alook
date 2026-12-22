@@ -7,7 +7,7 @@ import { FORUM_ARCHIVE_TAG, PARTICIPANT_SOURCE } from "../constants/community"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
 import { PiiAttachmentFiltersSchema } from "./pii-redactions"
-import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
+import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { LocalWakesArraySchema } from "./cli-contract"
 import { hasWorkTurnEmbed } from "./work-turn-embed"
 
@@ -142,7 +142,7 @@ export const CommunityMessageResourceSchema = z.object({
   approval: FriendApprovalPayloadSchema.optional(),
   botCreation: BotCreationPayloadSchema.optional(),
   serverSetup: ServerSetupPayloadSchema.optional(),
-  botTrigger: BotTriggerRequestPayloadSchema.optional(),
+  botTrigger: V26BotTriggerRequestPayloadSchema.optional(),
 })
 
 const CommunityMessagePositionSchema = CommunityMessageResourceSchema.pick({

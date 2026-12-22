@@ -37,6 +37,7 @@ import type {
 } from "./proxy-inbox-observer.js";
 import { handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
 import { createLazyComputerDriverController } from "./proxy-local-computer.js";
+import { EmailOutboundRateLimiter } from "./proxy-local-mail.js";
 import {
   DEFAULT_CAPABILITY_RESOLVER,
   type CapabilityResolver,
@@ -110,6 +111,8 @@ export async function startCredentialProxy(
   const piiProxy = localServices?.pii ?? options.pii;
   const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
   const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
+  const imConnectorManager = localServices?.imConnectorManager ?? options.imConnectorManager;
+  const emailRateLimiter = new EmailOutboundRateLimiter(options.emailRateLimit);
   const machineService = localServices?.machine;
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
   const machineApiKey = localServices?.machineApiKey;
@@ -195,6 +198,13 @@ export async function startCredentialProxy(
           selfMachineId,
           remoteTunnel,
           computerController,
+          imConnectorManager,
+          emailRateLimiter,
+          resolveOwnerHandle: options.resolveOwnerHandle,
+          piiAlertCooldowns,
+          piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
+          sendOwnerApprovalCard: options.sendOwnerApprovalCard,
+          emitProxyRequestObservation,
         });
         return;
       }
@@ -435,6 +445,12 @@ export async function startCredentialProxy(
           selfUploads,
           piiProxy,
           localExternalSend,
+          imConnectorManager,
+          emailRateLimiter,
+          resolveOwnerHandle: options.resolveOwnerHandle,
+          piiAlertCooldowns,
+          piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
+          sendOwnerApprovalCard: options.sendOwnerApprovalCard,
           extFiltered,
           piiTriggeredFilters,
           emitProxyRequestObservation,

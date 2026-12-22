@@ -43,6 +43,7 @@ import { registerCommunityCommands } from "./cli-community-commands.js";
 import { registerSettingCommands } from "./cli-setting-commands.js";
 import { registerDaemonCommands, renderDaemonList } from "./cli-daemon-commands.js";
 import { registerComputerCommands, setComputerRuntimeForTesting } from "./cli-computer-commands.js";
+import { registerMailCommands } from "./cli-mail-commands.js";
 
 export {
   decodeTextEscapes,
@@ -86,6 +87,7 @@ function buildProgram(stdin: CliInputStream): Command {
   registerSettingCommands(program, stdin);
   registerDaemonCommands(program);
   registerComputerCommands(program, stdin);
+  registerMailCommands(program, stdin);
 
   return program;
 }

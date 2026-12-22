@@ -1006,6 +1006,30 @@
     ],
     "reason": "The authored story mounts BotWebhookFilterFields and BotWebhookFilterBadges directly with realistic multi-operator rules and coalescing configuration."
   },
+  "src/web/src/components/community/bots/bot-email-trigger-fields.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-bot-email-triggers--connect-gmail-light",
+        "region": "Connect Gmail form covering Gmail address, App Password, outbound policy, allowed senders, folder, and read scope"
+      },
+      {
+        "story": "web-business-bot-email-triggers--bot-email-request-cards-light",
+        "region": "Inline Gmail credentials inside BotTriggerRequestCard"
+      }
+    ],
+    "reason": "Direct stories render GmailCredentialsFields and BotEmailTriggerFields in both light and dark modes."
+  },
+  "src/web/src/components/community/bots/bot-im-pairing-panel.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Activity and memberships > Triggers"
+      }
+    ],
+    "reason": "Extracted IM pairing panel rendered inside BotWebhooksSheet for WeChat QR and IM pairing code flows."
+  },
   "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": {
     "kind": "composition",
     "examples": [
@@ -1877,6 +1901,34 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/social/bot-trigger-proposal-details.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--friends-profiles-and-approvals",
+        "region": "Bot trigger request specimens covering IM, webhook, and email trigger proposals"
+      },
+      {
+        "story": "web-business-bot-email-triggers--bot-email-request-cards-light",
+        "region": "Email trigger proposal summary rows inside BotTriggerRequestCard"
+      }
+    ],
+    "reason": "Proposal details table extracted from BotTriggerRequestCard and rendered inside both DM trigger request stories."
+  },
+  "src/web/src/components/community/social/email-send-approval-card.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-bot-email-triggers--email-send-approval-cards-light",
+        "region": "Outbound email send approval DM cards covering pending, truncated preview with attachments, sent, and declined states"
+      },
+      {
+        "story": "web-business-bot-email-triggers--email-send-approval-cards-dark",
+        "region": "Dark-mode outbound email send approval DM cards"
+      }
+    ],
+    "reason": "Direct stories render EmailSendApprovalCard across pending, truncated preview, attachment chips, sent, and declined states; live mutation wiring is covered by DOM tests."
   },
   "src/web/src/components/community/social/bot-trigger-request-card.tsx": {
     "kind": "composition",

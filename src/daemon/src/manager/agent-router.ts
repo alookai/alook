@@ -1,7 +1,7 @@
 import { MEMORY_COMMIT_LOG_PREPARATION, MEMORY_REVIEW_STEPS } from "./memory-review-prompt.js";
 
 import type { HostCommand, HostControlChannel, HostReady, HostReadyRuntime, UnreadNotice, AgentSessionReport, SessionErrorFrame, AgentId, HostAgentActivity } from "../server/contract.js";
-import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, REMOTE_CLONES_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
+import { EMAIL_CONNECTOR_CAPABILITY, IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, REMOTE_CLONES_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
@@ -179,6 +179,7 @@ export class AgentRouter {
         ...(this.opts.supportsMachineRefresh ? [MACHINE_REFRESH_CAPABILITY] : []),
         ...(this.opts.channel.reportPiiResult ? [PII_CAPABILITY] : []),
         ...(this.opts.channel.reportImStatus ? [IM_CONNECTOR_CAPABILITY] : []),
+        ...(this.opts.channel.reportEmailConnectResult ? [EMAIL_CONNECTOR_CAPABILITY] : []),
         CONTROL_HEARTBEAT_CAPABILITY,
         ...(this.opts.supportsMachineStop ? [MACHINE_STOP_CAPABILITY] : []),
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),

@@ -93,6 +93,7 @@ export type {
   ImStatusFrame,
   ExternalSendRequest,
   ExternalSendResponse,
+  ExternalReplySendResponse,
   DaemonImTriggerConfig,
   DaemonImDeliveryReport,
   E2eeEnvelope,

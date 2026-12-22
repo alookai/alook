@@ -1,0 +1,202 @@
+"use client"
+
+import { BOT_WEBHOOK_PROVIDER_META, type BotTriggerRequestPayload } from "@alook/shared"
+import { Badge } from "@/components/ui/badge"
+import {
+  formatEmailFolderLabel,
+  formatEmailOutboundPolicyLabel,
+  formatEmailReadScopeLabel,
+} from "@/components/community/bots/bot-email-trigger-fields"
+import { TriggerProposalFilterDetails } from "@/components/community/bots/bot-trigger-shared"
+import { cn } from "@/lib/utils"
+
+function AllowedSendersList({ senders, emptyLabel }: { senders: readonly string[]; emptyLabel?: string }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-muted-foreground">Allowed senders ({senders.length})</p>
+      {senders.length > 0 ? (
+        <div className="flex flex-wrap gap-1">
+          {senders.map((sender) => (
+            <Badge key={sender} variant="outline" className="max-w-full truncate font-mono font-normal">
+              {sender}
+            </Badge>
+          ))}
+        </div>
+      ) : emptyLabel ? (
+        <p className="text-foreground">{emptyLabel}</p>
+      ) : null}
+    </div>
+  )
+}
+
+function InstructionBlock({ text, emptyLabel }: { text: string; emptyLabel?: string }) {
+  return (
+    <div className="space-y-0.5 rounded-lg bg-muted/40 p-2">
+      <p className="font-medium text-foreground">Instruction</p>
+      <p className="wrap-anywhere whitespace-pre-wrap leading-5 text-muted-foreground">
+        {text || emptyLabel}
+      </p>
+    </div>
+  )
+}
+
+function KeyValueRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className={cn("min-w-0 truncate text-right text-foreground", mono && "font-mono")}>{value}</dd>
+    </div>
+  )
+}
+
+export function BotTriggerProposalDetails({
+  request,
+  showFeishuAppIdRow,
+  showEmailAccountRow = false,
+}: {
+  request: BotTriggerRequestPayload
+  showFeishuAppIdRow: boolean
+  showEmailAccountRow?: boolean
+}) {
+  const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
+
+  if (request.action === "create" && request.create) {
+    const spec = request.create
+    const badges = [
+      spec.feishuRegion && (spec.feishuRegion === "global" ? "Lark" : "Feishu"),
+      spec.accessPolicy && (spec.accessPolicy === "anyone" ? "Anyone can message" : "Allowlist only"),
+      meta.category === "im" && meta.supportsGroups && spec.requireMentionInGroups !== undefined
+        && (spec.requireMentionInGroups ? "Groups: @mention only" : "Groups: all messages"),
+      spec.requireSecret === true && "Verification key enabled",
+      request.provider === "wechat" && "1:1 DMs via QR login",
+      ...(meta.category === "email"
+        ? [
+            formatEmailOutboundPolicyLabel(spec.outboundPolicy),
+            `Folder: ${formatEmailFolderLabel(spec.folderOrLabel)}`,
+            `Read: ${formatEmailReadScopeLabel(spec.readScope)}`,
+          ]
+        : []),
+    ].filter((item): item is string => Boolean(item))
+
+    const hasDetails =
+      badges.length > 0 ||
+      (showFeishuAppIdRow && Boolean(spec.feishuAppId)) ||
+      (showEmailAccountRow && Boolean(spec.accountEmail)) ||
+      Boolean(spec.allowedSenders?.length) ||
+      Boolean(spec.eventFilter?.length) ||
+      Boolean(spec.payloadFilter?.rules.length) ||
+      Boolean(spec.coalesce) ||
+      Boolean(spec.instruction)
+    if (!hasDetails) return null
+
+    return (
+      <div className="space-y-2 border-t border-border/60 pt-2.5 text-xs">
+        {badges.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {badges.map((item) => (
+              <Badge key={item} variant="secondary" className="font-normal">
+                {item}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
+
+        {showFeishuAppIdRow && spec.feishuAppId ? (
+          <dl><KeyValueRow label="App ID" value={spec.feishuAppId} mono /></dl>
+        ) : null}
+
+        {showEmailAccountRow && spec.accountEmail ? (
+          <dl><KeyValueRow label="Account" value={spec.accountEmail} mono /></dl>
+        ) : null}
+
+        {spec.allowedSenders && spec.allowedSenders.length > 0 ? (
+          <AllowedSendersList senders={spec.allowedSenders} />
+        ) : null}
+
+        <TriggerProposalFilterDetails
+          mode="create"
+          eventFilter={spec.eventFilter}
+          payloadFilter={spec.payloadFilter}
+          coalesce={spec.coalesce}
+        />
+
+        {spec.instruction ? <InstructionBlock text={spec.instruction} /> : null}
+      </div>
+    )
+  }
+
+  if (request.action === "update" && request.update) {
+    const u = request.update
+    const rows: Array<{ key: string; label: string; value: string; mono?: boolean }> = [
+      u.name !== undefined && { key: "name", label: "Name", value: u.name },
+      u.enabled !== undefined && { key: "enabled", label: "Status", value: u.enabled ? "Enable trigger" : "Pause trigger" },
+      u.feishuRegion !== undefined && { key: "feishuRegion", label: "Region", value: u.feishuRegion === "global" ? "Lark" : "Feishu" },
+      u.feishuAppId !== undefined && { key: "feishuAppId", label: "App ID", value: u.feishuAppId, mono: true },
+      u.accessPolicy !== undefined && { key: "accessPolicy", label: "Access", value: u.accessPolicy === "anyone" ? "Anyone" : "Allowlist only" },
+      u.requireMentionInGroups !== undefined && { key: "requireMentionInGroups", label: "Groups", value: u.requireMentionInGroups ? "@mention only" : "All messages" },
+      u.requireSecret !== undefined && { key: "requireSecret", label: "Verification key", value: u.requireSecret ? "Enable" : "Disable" },
+      u.rotateCredentials && { key: "rotate", label: "Credentials", value: "Rotate URL & verification key" },
+      u.updateCredentials && {
+        key: "updateCreds",
+        label: "Credentials",
+        value: meta.category === "email" ? "Update Google App Password" : "Update secret (owner input)",
+      },
+      u.accountEmail !== undefined && { key: "accountEmail", label: "Account", value: u.accountEmail, mono: true },
+      u.outboundPolicy !== undefined && { key: "outboundPolicy", label: "Sending", value: formatEmailOutboundPolicyLabel(u.outboundPolicy) },
+      u.folderOrLabel !== undefined && { key: "folderOrLabel", label: "Folder", value: formatEmailFolderLabel(u.folderOrLabel) },
+      u.readScope !== undefined && { key: "readScope", label: "Read scope", value: formatEmailReadScopeLabel(u.readScope) },
+      u.regeneratePairingCode && { key: "pairing", label: "Pairing", value: "Generate new 6-digit code" },
+    ].filter((row): row is { key: string; label: string; value: string; mono?: boolean } => Boolean(row))
+
+    return (
+      <div className="space-y-2 border-t border-border/60 pt-2.5 text-xs">
+        <p className="font-medium text-foreground">Proposed changes</p>
+        {rows.length > 0 ? (
+          <dl className="space-y-1.5">
+            {rows.map((row) => <KeyValueRow key={row.key} label={row.label} value={row.value} mono={row.mono} />)}
+          </dl>
+        ) : null}
+
+        <TriggerProposalFilterDetails
+          mode="update"
+          eventFilter={u.eventFilter}
+          payloadFilter={u.payloadFilter}
+          coalesce={u.coalesce}
+        />
+
+        {u.allowedSenders !== undefined ? (
+          <AllowedSendersList senders={u.allowedSenders} emptyLabel="Clear allowlist" />
+        ) : null}
+
+        {u.instruction !== undefined ? (
+          <InstructionBlock text={u.instruction} emptyLabel="Clear instruction" />
+        ) : null}
+      </div>
+    )
+  }
+
+  if (request.action === "allow_sender" && request.allowSender) {
+    const { senderId, senderLabel, chatLabel } = request.allowSender
+    const items: Array<[string, string, boolean]> = [
+      [request.category === "email" ? "Email address" : "Sender ID", senderId, true],
+      ...(senderLabel ? [["Sender", senderLabel, false] as [string, string, boolean]] : []),
+      ...(chatLabel ? [["Chat", chatLabel, false] as [string, string, boolean]] : []),
+    ]
+    return (
+      <dl className="space-y-1.5 border-t border-border/60 pt-2.5 text-xs">
+        {items.map(([label, value, mono]) => <KeyValueRow key={label} label={label} value={value} mono={mono} />)}
+      </dl>
+    )
+  }
+
+  if (request.action === "delete" && request.status === "pending") {
+    return (
+      <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 text-xs leading-5 text-destructive">
+        Permanently removes <span className="font-medium">{request.targetName}</span>. Incoming{" "}
+        {meta.label} events will stop waking this bot.
+      </div>
+    )
+  }
+
+  return null
+}

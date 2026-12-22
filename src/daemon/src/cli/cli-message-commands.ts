@@ -254,7 +254,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
   const message = silentCommand(
     program,
     "message",
-    "send messages/cards/pages/IM replies (send), manage reactions/tags/marks (property, mark), and upload/download attachments (attachment)",
+    "send messages/cards/pages/IM & email replies (send), manage reactions/tags/marks (property, mark), and upload/download attachments (attachment)",
   );
 
   registerMessageSendCommand(message, program, stdin);
@@ -306,13 +306,13 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
   const attachment = silentCommand(
     message,
     "attachment",
-    "upload local files for reusable attachment IDs (max 25 MiB) or download accessible attachments (upload|download)",
+    "upload local files for reusable attachment IDs (max 25 MiB; use with message send / mail draft / mail send -a) or download accessible attachments (upload|download)",
   );
 
   silentCommand(
     attachment,
     "upload",
-    "upload a local file (max 25 MiB; auto-computes image dimensions/thumbnails) and return its reusable attachment id; files are not delivered until sent via `message send -a <id>`",
+    "upload a local file (max 25 MiB; auto-computes image dimensions/thumbnails) and return its reusable attachment id; files are not delivered until sent via `message send -a <id>`, `mail draft -a <id>`, or `mail send -a <id>`",
   )
     .option("--target <ref>", "target ref: required as /.local/<machineId> when sharing a file with a remote machine's clone group; optional legacy channel/DM/thread ref")
     .option("--file <path>", "local file to upload (required)")
@@ -322,7 +322,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
       [
         "",
         "Notes:",
-        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>` (1:1 DM attachments cannot be forwarded outward by reference — run `message attachment download --id <id>` then `message attachment upload --file <path>`).",
+        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>`, `mail draft -a <id>`, or `mail send -a <id>` (email: max 10 attachments, 18 MiB cumulative raw bytes; email attachments must be uploaded first by this bot via `message attachment upload`; 1:1 DM attachments cannot be forwarded outward by reference — run `message attachment download --id <id>` then `message attachment upload --file <path>`).",
         "  - To share a file with a remote machine's clone group, pass `--target /.local/<machineId>` so the remote machine is authorized to download it.",
         "  - For inline HTML previews, upload a self-contained UTF-8 .html file (<= 2 MiB) and see @alook-rich-format.md.",
         "",
@@ -333,8 +333,8 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     )
     .action(jsonAction(cmdAttachmentUpload));
 
-  silentCommand(attachment, "download", "download an attachment you can read by id to disk, including your own unsent uploads")
-    .option("--id <id>", "attachment id (from inbox pull / channel history / send response)")
+  silentCommand(attachment, "download", "download an attachment you can read by id to disk, including your own unsent uploads (not inbound email attachments from `mail read`)")
+    .option("--id <id>", "attachment id (from inbox pull / channel history / send response; not inbound email attachments from `mail read`)")
     .option("--out <path>", "explicit output path (default: ~/.alook/downloads/alook-attachments/<agent>/<id>/<filename>)")
     .addHelpText(
       "after",

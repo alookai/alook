@@ -1,5 +1,5 @@
 import { handlePiiResultFrame } from "./machine-pii"
-import { handleImStatusFrame } from "./machine-im"
+import { handleEmailApproveSendResultFrame, handleEmailConnectResultFrame, handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
 import { handleWorkUplinkFrame } from "./machine-work"
 import { handleMachineTunnelUplinkFrame } from "./machine-control"
@@ -86,6 +86,12 @@ export async function handleCommunityMachineMessage(
       return
     case "im_status":
       await handleImStatusFrame(context, parsed, identity)
+      return
+    case "email:connect_result":
+      await handleEmailConnectResultFrame(context, parsed, identity)
+      return
+    case "email:approve_send_result":
+      await handleEmailApproveSendResultFrame(context, parsed, identity)
       return
     case "runtime_models":
       await handleRuntimeModelsFrame(context, parsed, identity)

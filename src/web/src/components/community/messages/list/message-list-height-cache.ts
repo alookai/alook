@@ -320,6 +320,8 @@ export function estimateFlatItemSize(
       bodyHeight += STRUCTURED_CARD_HEIGHT_PX
     } else if (m.botTrigger) {
       bodyHeight += STRUCTURED_CARD_HEIGHT_PX
+    } else if (m.emailSendApproval) {
+      bodyHeight += STRUCTURED_CARD_HEIGHT_PX
     } else if (m.approval) {
       bodyHeight += STRUCTURED_CARD_HEIGHT_PX
     } else if (m.decisionCard) {

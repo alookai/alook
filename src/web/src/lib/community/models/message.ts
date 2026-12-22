@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { BotErrorEmbed, BotMemoryUpdateEmbed, BuiltinMemeSlug, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, ForwardedMessageEmbed, WorkTurnEmbed } from "@alook/shared"
+import type { BotErrorEmbed, BotMemoryUpdateEmbed, BotTriggerRequestPayload, BuiltinMemeSlug, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, EmailSendApprovalEmbed, ForwardedMessageEmbed, WorkTurnEmbed } from "@alook/shared"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import type { FlightRect } from "@/lib/motion/lightbox-flight"
@@ -66,7 +66,7 @@ export type ReplyTarget = Pick<NonNullable<CommunityMessageResource["replyTo"]>,
 }
 
 export type Msg = Pick<CommunityMessageResource, "id" | "type"> & Partial<Omit<CommunityMessageResource,
-  "id" | "type" | "channelId" | "replyToId" | "clientNonce" | "attachments" | "embeds" | "authorAvatar" | "thread" | "replyTo"
+  "id" | "type" | "channelId" | "replyToId" | "clientNonce" | "attachments" | "embeds" | "authorAvatar" | "thread" | "replyTo" | "botTrigger"
 >> & {
   replyTo?: NonNullable<CommunityMessageResource["replyTo"]> & { text: string; loading?: boolean }
   color?: string
@@ -75,6 +75,8 @@ export type Msg = Pick<CommunityMessageResource, "id" | "type"> & Partial<Omit<C
   attachments?: Attachment[]
   embeds?: Embed[]
   pages?: AlookPageEmbed[]
+  botTrigger?: BotTriggerRequestPayload
+  emailSendApproval?: EmailSendApprovalEmbed
   decisionCard?: DecisionCardEmbed
   botError?: BotErrorEmbed
   botMemoryUpdate?: BotMemoryUpdateEmbed
@@ -98,9 +100,9 @@ export function applyMessageReaction(source: Msg["reactions"], emoji: string, us
 }
 
 export function isApprovalCardMessage(
-  message: Pick<Msg, "botCreation" | "serverSetup" | "botTrigger">,
+  message: Pick<Msg, "botCreation" | "serverSetup" | "botTrigger" | "emailSendApproval">,
 ): boolean {
-  return Boolean(message.botCreation || message.serverSetup || message.botTrigger)
+  return Boolean(message.botCreation || message.serverSetup || message.botTrigger || message.emailSendApproval)
 }
 
 export function isWorkAgentApprovalCardMessage(

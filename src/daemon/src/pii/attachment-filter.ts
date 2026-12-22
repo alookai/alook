@@ -6,6 +6,7 @@ import {
 } from "@alook/shared";
 import { detectArchiveKind, scanArchiveBytes, type ArchiveScanState } from "./archive-scan.js";
 import { collectFilenameScanStrings, parseHeaderParams, parseMultipartFormData } from "./attachment-multipart.js";
+export { collectFilenameScanStrings };
 import { PiiError } from "./evaluator.js";
 import { createPiiBlockedError, type PiiProxy } from "./proxy.js";
 
@@ -17,7 +18,7 @@ const PII_SCAN_OVERLAP_CHARS = 2048;
 const PII_SCAN_EDGE_EXPAND_MAX_CHARS = 1024;
 const PII_SCAN_BATCH_SIZE = 8;
 const PII_ATTACHMENT_IDLE_READ_TIMEOUT_MS = 30_000;
-const PII_ATTACHMENT_SCAN_TIMEOUT_MS = 8_000;
+export const PII_ATTACHMENT_SCAN_TIMEOUT_MS = 8_000;
 const MAX_PEM_LABEL_CHARS = 64;
 const BINARY_SMALL_BYTE_LIMIT = 4 * 1024;
 const BINARY_TEXT_RATIO_SAMPLE_HALF_BYTES = 64 * 1024;
@@ -635,7 +636,7 @@ async function scanSegmentBatch(pii: PiiProxy, botId: string, segments: readonly
   if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
 }
 
-async function scanTextForPii(pii: PiiProxy, botId: string, text: string, deadlineMs: number): Promise<void> {
+export async function scanTextForPii(pii: PiiProxy, botId: string, text: string, deadlineMs: number): Promise<void> {
   if (text.length === 0) return;
   if (pii.hasEnabledFilters && !pii.hasEnabledFilters(botId)) return;
   if (text.length <= PII_SCAN_WINDOW_CHARS) {
@@ -666,7 +667,7 @@ async function scanTextForPii(pii: PiiProxy, botId: string, text: string, deadli
   }
 }
 
-async function scanBytesForPii(
+export async function scanBytesForPii(
   pii: PiiProxy,
   botId: string,
   bytes: Uint8Array,

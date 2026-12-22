@@ -21,6 +21,7 @@ import { BotCreationRequestCard } from "../social/bot-creation-request-card"
 import { ServerSetupRequestCard } from "../social/server-setup-request-card"
 import {
   LazyBotTriggerRequestCard as BotTriggerRequestCard,
+  LazyEmailSendApprovalCard as EmailSendApprovalCard,
   LazyWorkTurnBlocks as WorkTurnBlocks,
 } from "./message-rich-blocks-lazy"
 import { BotErrorCard } from "./bot-error-card"
@@ -343,7 +344,7 @@ function useMessageRowView({
     : (m.replyTo?.authorName ?? "Deleted user")
   const visibleContent = m.content ?? ""
   const workTurnVisibleFinalText = m.workTurn ? extractVisibleFinalText(m.workTurn.blocks) : ""
-  const htmlPreviewSource = m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.decisionCard || m.botError
+  const htmlPreviewSource = m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.emailSendApproval || m.decisionCard || m.botError
     ? ""
     : m.workTurn
       ? (workTurnVisibleFinalText || visibleContent)
@@ -419,7 +420,7 @@ function useMessageRowView({
     selectMode,
     selectable,
     hoverCapable,
-    isBotCreation: Boolean(m.botCreation || m.serverSetup || m.botTrigger),
+    isBotCreation: Boolean(m.botCreation || m.serverSetup || m.botTrigger || m.emailSendApproval),
     disableSwipeReply,
     menuHandlers,
     onCopy: effectiveOnCopy,
@@ -605,6 +606,8 @@ function useMessageRowView({
               <ServerSetupRequestCard key={m.serverSetup.requestId} request={m.serverSetup} messageId={m.id} viewerUserId={readOnly ? undefined : viewerUserId} onOpenProfile={onOpenProfile} />
             ) : m.botTrigger ? (
               <BotTriggerRequestCard key={m.botTrigger.requestId} request={m.botTrigger} messageId={m.id} viewerUserId={readOnly ? undefined : viewerUserId} />
+            ) : m.emailSendApproval ? (
+              <EmailSendApprovalCard key={m.emailSendApproval.approvalId} embed={m.emailSendApproval} messageId={m.id} botName={authorName} canDecide={!readOnly && isOwnBotMessage && m.emailSendApproval.botId === m.authorId} />
             ) : m.approval ? (
               <BotApprovalCard approval={m.approval} readOnly={readOnly} />
             ) : m.decisionCard ? (
