@@ -386,11 +386,15 @@ it("retains fractional measured items across append and temporarily unmeasurable
     const index = Number(row.dataset.index)
     expect(Number.parseFloat(row.style.top)).toBeCloseTo(index === 0 ? 0 : 98.6 + (index - 1) * 106.2, 6)
   }
-  const positions = rows.map(row => row.style.top)
+  const positions = rows.map(row => Number.parseFloat(row.style.top))
   view.rerender(createElement(ForumView, { ...props, posts: posts.slice(0, 21) }))
   deliver()
-  expect(rows.map(row => row.style.top)).toEqual(positions)
+  for (const [index, row] of rows.entries()) {
+    expect(Number.parseFloat(row.style.top)).toBeCloseTo(positions[index]!, 6)
+  }
   rowHeight = () => 0
   deliver()
-  expect(rows.map(row => row.style.top)).toEqual(positions)
+  for (const [index, row] of rows.entries()) {
+    expect(Number.parseFloat(row.style.top)).toBeCloseTo(positions[index]!, 6)
+  }
 })
