@@ -19,7 +19,7 @@ const STRIP_ATTRS = [
   "tabindex",
 ] as const
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
@@ -104,18 +104,20 @@ export function useInboxCardExit<T>({
     const currentKeys = new Set(items.map(getKey))
     const prev = prevRef.current
 
+    const activeRemoved = prev.activeKey !== null
+      && prev.keys.has(prev.activeKey)
+      && !currentKeys.has(prev.activeKey)
+    const activeChanged = prev.activeKey !== null && activeKey !== prev.activeKey
     const suppressedByKey = prev.activeKey !== null
       && suppressExitKeyRef?.current === prev.activeKey
-    if (suppressedByKey && suppressExitKeyRef) {
+    if (suppressedByKey && suppressExitKeyRef && (activeRemoved || activeChanged)) {
       suppressExitKeyRef.current = null
     }
 
     if (
       !suppressExitRef?.current
       && !suppressedByKey
-      && prev.activeKey !== null
-      && prev.keys.has(prev.activeKey)
-      && !currentKeys.has(prev.activeKey)
+      && activeRemoved
       && prev.node
       && prev.box
       && hostRef.current

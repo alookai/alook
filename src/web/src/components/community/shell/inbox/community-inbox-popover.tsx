@@ -28,6 +28,8 @@ import {
   InboxIdentityBadge,
   InboxServerCardIdentity,
   resolveInboxChannelLocation,
+  useInboxCardDirectory,
+  type InboxCardDirectory,
 } from "./inbox-unread-indicator"
 import { InboxUnreadsSkeleton, LazyInboxWorkThreadCard } from "./inbox-deck-placeholders"
 import {
@@ -35,6 +37,7 @@ import {
   buildInboxUnreadEntries,
   collectInboxChannelIds,
   collectInboxProfileIds,
+  groupInboxMentionsByChannel,
   groupInboxTodos,
   resolveMarkableUnreadTarget,
   unreadEntryChannelId,
@@ -76,7 +79,7 @@ import type { InboxChannelReadAction } from "@/hooks/community/use-inbox-channel
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
 import { tid } from "@/lib/community/testids"
 import type { CommunityProfile } from "@/lib/community/models/people"
-import { useCanonicalCategoriesById, useCanonicalIdentitiesByUserId, useCanonicalServersById, useChannelsByIds, useDmProjection, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useCanonicalIdentitiesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { cn } from "@/lib/utils"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -121,30 +124,6 @@ function InboxIconAction({ children, className, compact, ...props }:
     </IconButton>
   )
 }
-
-function useInboxCardDirectory(channelIds: readonly string[]) {
-  const directChannels = useChannelsByIds(channelIds, channelIds.length > 0)
-  const parentIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const channel of directChannels.values()) {
-      if (channel.parentChannelId && !directChannels.has(channel.parentChannelId)) ids.add(channel.parentChannelId)
-    }
-    return [...ids]
-  }, [directChannels])
-  const parentChannels = useChannelsByIds(parentIds, parentIds.length > 0)
-  const channels = useMemo(() => {
-    if (parentChannels.size === 0) return directChannels
-    const merged = new Map(directChannels)
-    for (const [id, row] of parentChannels) merged.set(id, row)
-    return merged
-  }, [directChannels, parentChannels])
-  const categories = useCanonicalCategoriesById()
-  const servers = useCanonicalServersById()
-  const dms = useDmProjection({ includePresence: false })
-  return useMemo(() => ({ channels, categories, servers, dms }), [categories, channels, dms, servers])
-}
-
-type InboxCardDirectory = ReturnType<typeof useInboxCardDirectory>
 
 function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
   const content = selectedText ?? message.content ?? ""
@@ -476,19 +455,7 @@ function UnreadsTab({
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
   const copyMessageHandler = onCopyMessage ?? copyInboxMessageText
-  const mentionsByChannel = useMemo(() => {
-    const map = new Map<string, Mention[]>()
-    for (const mention of mentions) {
-      if (!mention.channelId) continue
-      let bucket = map.get(mention.channelId)
-      if (!bucket) {
-        bucket = []
-        map.set(mention.channelId, bucket)
-      }
-      bucket.push(mention)
-    }
-    return map
-  }, [mentions])
+  const mentionsByChannel = useMemo(() => groupInboxMentionsByChannel(mentions), [mentions])
   const renderMessages = renderUnreadMessages ?? (liveUnreadMessages
     ? (input: InboxUnreadMessagesInput) => <InboxUnreadMessages {...input} />
     : (input: InboxUnreadMessagesInput) => {
@@ -647,13 +614,22 @@ function UnreadsTab({
 
   const handleMarkChannelRead = useCallback((channelId: string, throughSeq: number) => {
     latchActiveSelection()
-    return onMarkChannelRead ? onMarkChannelRead(channelId, throughSeq) : Promise.resolve(undefined)
+    return onMarkChannelRead
+      ? onMarkChannelRead(channelId, throughSeq)
+      : Promise.resolve(undefined)
   }, [latchActiveSelection, onMarkChannelRead])
 
-  const handleReplyChannel = useCallback((channelId: string, content: string, nonce: string, options?: InboxChannelReplyOptions) => {
+  const handleReplyChannel = useCallback((
+    channelId: string,
+    content: string,
+    nonce: string,
+    options?: InboxChannelReplyOptions,
+  ) => {
     latchActiveSelection()
     if (!onReplyChannel) return Promise.resolve(undefined)
-    return options ? onReplyChannel(channelId, content, nonce, options) : onReplyChannel(channelId, content, nonce)
+    return options
+      ? onReplyChannel(channelId, content, nonce, options)
+      : onReplyChannel(channelId, content, nonce)
   }, [latchActiveSelection, onReplyChannel])
 
   const handleSendWorkTurn = useCallback((channelId: string, content: string, nonce: string) => {
@@ -674,16 +650,33 @@ function UnreadsTab({
   const registry = useOptionalCommunityDbRegistry()
   const getUnreadEntryKey = useCallback((entry: UnreadDeckEntry) => entry.key, [])
   const bindActiveUnreadSlot = useInboxCardExit({
-    hostRef: unreadsHostRef, items: deckEntries, getKey: getUnreadEntryKey,
-    activeKey: activeEntry?.key ?? null, suppressExitRef, suppressExitKeyRef,
+    hostRef: unreadsHostRef,
+    items: deckEntries,
+    getKey: getUnreadEntryKey,
+    activeKey: activeEntry?.key ?? null,
+    suppressExitRef,
+    suppressExitKeyRef,
   })
 
   const activeSwipeUpAction = useMemo(() => {
     if (!isMobile || !onMarkChannelRead) return null
     const target = resolveMarkableUnreadTarget(activeEntry)
-    if (!target || target.throughSeq <= 0 || channelReadActions?.get(target.channelId)?.status === "pending") return null
+    if (
+      !target
+      || target.throughSeq <= 0
+      || channelReadActions?.get(target.channelId)?.status === "pending"
+    ) {
+      return null
+    }
     const activeKey = activeEntry!.key
-    return { label: "Mark read", onTrigger: () => { suppressExitKeyRef.current = activeKey; void handleMarkChannelRead(target.channelId, target.throughSeq).catch(() => undefined) } }
+    return () => {
+      suppressExitKeyRef.current = activeKey
+      void handleMarkChannelRead(target.channelId, target.throughSeq).catch(() => {
+        if (suppressExitKeyRef.current === activeKey) {
+          suppressExitKeyRef.current = null
+        }
+      })
+    }
   }, [activeEntry, channelReadActions, handleMarkChannelRead, isMobile, onMarkChannelRead])
 
   const renderCardMessages = (
@@ -1157,9 +1150,18 @@ function UnreadsTab({
       )}
       {deckEntries.length > 0 && (
         <InboxUnreadCardDeck
-          items={deckEntries} getKey={getUnreadEntryKey} activeIndex={activeIndex} onActiveIndexChange={handleActiveIndexChange}
-          promotedKey={promotedKey} leadingCardOffset={leadingCardOffset} activeSlotRef={bindActiveUnreadSlot} swipeUpAction={activeSwipeUpAction}
-          renderCard={(entry, meta) => renderUnreadEntry(entry, { isActive: meta.isActive, isPreviewOnly: meta.isPreviewOnly })}
+          items={deckEntries}
+          getKey={getUnreadEntryKey}
+          activeIndex={activeIndex}
+          onActiveIndexChange={handleActiveIndexChange}
+          promotedKey={promotedKey}
+          leadingCardOffset={leadingCardOffset}
+          activeSlotRef={bindActiveUnreadSlot}
+          onSwipeUpAction={activeSwipeUpAction}
+          renderCard={(entry, meta) => renderUnreadEntry(entry, {
+            isActive: meta.isActive,
+            isPreviewOnly: meta.isPreviewOnly,
+          })}
         />
       )}
     </div>

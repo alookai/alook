@@ -45,6 +45,20 @@ export function resolveMarkableUnreadTarget(
   return null
 }
 
+export function groupInboxMentionsByChannel(mentions: readonly Mention[]): Map<string, Mention[]> {
+  const map = new Map<string, Mention[]>()
+  for (const mention of mentions) {
+    if (!mention.channelId) continue
+    let bucket = map.get(mention.channelId)
+    if (!bucket) {
+      bucket = []
+      map.set(mention.channelId, bucket)
+    }
+    bucket.push(mention)
+  }
+  return map
+}
+
 export function groupInboxTodos(todos: readonly InboxTodo[]): {
   todosByMessageId: Map<string, InboxTodo>
   todosByChannel: Map<string, InboxTodo[]>
