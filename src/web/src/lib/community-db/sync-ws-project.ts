@@ -38,10 +38,9 @@ function maskCachedMemberQueriesForBot(
       if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, pages: data.pages.map((p) => ({ ...p, members: maskList(p.members) })) })
     } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
       if (serverId !== undefined) {
-        const chServerId = typeof scopeId === "string"
-          ? (registry.collections.channels.get(scopeId)?.serverId
-            ?? registry.runtime.ws.get().channelAccessScopes.get(scopeId)?.serverId)
-          : undefined
+        const channelId = String(scopeId)
+        const chServerId = registry.collections.channels.get(channelId)?.serverId
+          ?? registry.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId
         if (chServerId !== serverId) continue
       }
       const data = query.state.data as { members?: MemberEntry[] } | undefined

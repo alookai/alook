@@ -434,6 +434,10 @@ describe("Hide My Bots privacy & scoped resolution for message-chain folding", (
       client.setQueryData(communityKeys.channelMembers("ch_srv_b"), {
         members: [{ id: "mem_ext_b", userId: "bot_ext", isBot: true, ownerUserId: "u_other" }],
       })
+      registry.runtime.ws.actions.observeChannelScope("srv_a", "ch_scope_only_a")
+      client.setQueryData(communityKeys.channelMembers("ch_scope_only_a"), {
+        members: [{ id: "mem_ext_s", userId: "bot_ext", isBot: true, ownerUserId: "u_other" }],
+      })
     })
     act(() => {
       projectCommunityWsEventToDb(client, {
@@ -454,12 +458,15 @@ describe("Hide My Bots privacy & scoped resolution for message-chain folding", (
     expect(untouchedSrvBMembers?.pages[0]?.members[0]?.isBot).toBe(true)
     const maskedChannelMembers = client.getQueryData<{ members: Array<{ userId: string; isBot?: boolean }> }>(communityKeys.channelMembers("ch_srv_a"))
     expect(maskedChannelMembers?.members[0]?.isBot).toBe(false)
+    const maskedScopeOnlyMembers = client.getQueryData<{ members: Array<{ userId: string; isBot?: boolean }> }>(communityKeys.channelMembers("ch_scope_only_a"))
+    expect(maskedScopeOnlyMembers?.members[0]?.isBot).toBe(false)
     const untouchedSrvBChannelMembers = client.getQueryData<{ members: Array<{ userId: string; isBot?: boolean }> }>(communityKeys.channelMembers("ch_srv_b"))
     expect(untouchedSrvBChannelMembers?.members[0]?.isBot).toBe(true)
     act(() => {
       client.removeQueries({ queryKey: communityKeys.members("srv_a") })
       client.removeQueries({ queryKey: communityKeys.members("srv_b") })
       client.removeQueries({ queryKey: communityKeys.channelMembers("ch_srv_a") })
+      client.removeQueries({ queryKey: communityKeys.channelMembers("ch_scope_only_a") })
       client.removeQueries({ queryKey: communityKeys.channelMembers("ch_srv_b") })
     })
 
