@@ -242,34 +242,44 @@ export async function requireChannelMember(
   return ok(channel)
 }
 
+async function requireDMSurfaceAccess(
+  db: Database,
+  channelId: string,
+  userId: string,
+  checkCommunication: boolean,
+): Promise<PermissionResult<DMAccess>> {
+  const ctx = await withD1Retry(
+    () =>
+      queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
+        includeCommunicationChecks: checkCommunication,
+      }),
+    { route: checkCommunication ? "community/permissions:dm-communication" : "community/permissions:dm-access" },
+  )
+  if (
+    !ctx
+    || !visibilityIsDmParticipant(ctx.channel.type)
+    || !ctx.hasAnchorAccess
+    || !ctx.dmOtherUserId
+  ) {
+    return err(404, "dm not found")
+  }
+  if (ctx.dmBlocked) return err(403, "blocked")
+  if (checkCommunication && !ctx.dmAreFriends) return err(403, "accepted friendship required")
+  return ok({
+    id: ctx.channel.id,
+    lastMessageAt: ctx.channel.lastMessageAt,
+    createdAt: ctx.channel.createdAt,
+    otherUserId: ctx.dmOtherUserId,
+  })
+}
+
 export async function requireDMAccess(
   db: Database,
   channelId: string,
   userId: string,
 ): Promise<PermissionResult<DMAccess>> {
   if (canUseSurfaceAccessContext(db)) {
-    const ctx = await withD1Retry(
-      () =>
-        queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
-          includeCommunicationChecks: false,
-        }),
-      { route: "community/permissions:dm-access" },
-    )
-    if (
-      !ctx
-      || !visibilityIsDmParticipant(ctx.channel.type)
-      || !ctx.hasAnchorAccess
-      || !ctx.dmOtherUserId
-    ) {
-      return err(404, "dm not found")
-    }
-    if (ctx.dmBlocked) return err(403, "blocked")
-    return ok({
-      id: ctx.channel.id,
-      lastMessageAt: ctx.channel.lastMessageAt,
-      createdAt: ctx.channel.createdAt,
-      otherUserId: ctx.dmOtherUserId,
-    })
+    return requireDMSurfaceAccess(db, channelId, userId, false)
   }
   const [dm, peer] = await Promise.all([
     queries.communityDm.getDM(db, channelId),
@@ -293,29 +303,7 @@ export async function requireDMCommunicationAccess(
   userId: string,
 ): Promise<PermissionResult<DMAccess>> {
   if (canUseSurfaceAccessContext(db)) {
-    const ctx = await withD1Retry(
-      () =>
-        queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
-          includeCommunicationChecks: true,
-        }),
-      { route: "community/permissions:dm-communication" },
-    )
-    if (
-      !ctx
-      || !visibilityIsDmParticipant(ctx.channel.type)
-      || !ctx.hasAnchorAccess
-      || !ctx.dmOtherUserId
-    ) {
-      return err(404, "dm not found")
-    }
-    if (ctx.dmBlocked) return err(403, "blocked")
-    if (!ctx.dmAreFriends) return err(403, "accepted friendship required")
-    return ok({
-      id: ctx.channel.id,
-      lastMessageAt: ctx.channel.lastMessageAt,
-      createdAt: ctx.channel.createdAt,
-      otherUserId: ctx.dmOtherUserId,
-    })
+    return requireDMSurfaceAccess(db, channelId, userId, true)
   }
   const access = await requireDMAccess(db, channelId, userId)
   if (!access.ok) return access

@@ -24,6 +24,32 @@ export interface WeChatQrLoginContext {
   onFinished?: () => void;
 }
 
+function emitWeChatStatus(
+  ctx: WeChatQrLoginContext,
+  config: DaemonImTriggerConfig,
+  fields: Omit<ImStatusFrame, "type" | "botId" | "triggerId" | "provider">,
+): void {
+  ctx.onStatus({
+    type: "im_status",
+    botId: config.botId,
+    triggerId: config.triggerId,
+    provider: "wechat",
+    ...fields,
+  });
+}
+
+function ilinkGetJson<T>(ctx: WeChatQrLoginContext, url: string, signal: AbortSignal) {
+  return ctx.fetchImpl(url, {
+    method: "GET",
+    headers: ilinkGetHeaders(),
+    redirect: "manual",
+    signal,
+  }).then(async (res) => ({
+    res,
+    data: (await res.json().catch(() => null)) as T | null,
+  }));
+}
+
 export async function runWeChatQrLogin(
   ctx: WeChatQrLoginContext,
   requestId: string,
@@ -31,20 +57,11 @@ export async function runWeChatQrLogin(
 ): Promise<void> {
   const config = ctx.getConfig();
   try {
-    const res = await ctx.fetchImpl(
-      `${ctx.state.baseUrl}/ilink/bot/get_bot_qrcode?bot_type=3`,
-      {
-        method: "GET",
-        headers: ilinkGetHeaders(),
-        redirect: "manual",
-        signal,
-      },
-    );
-    const data = (await res.json().catch(() => null)) as {
+    const { res, data } = await ilinkGetJson<{
       qrcode?: string;
       qrcode_img_content?: string;
       errmsg?: string;
-    } | null;
+    }>(ctx, `${ctx.state.baseUrl}/ilink/bot/get_bot_qrcode?bot_type=3`, signal);
     if (signal.aborted || ctx.isStopped()) {
       ctx.onFinished?.();
       return;
@@ -59,12 +76,8 @@ export async function runWeChatQrLogin(
         status: res.status,
         errmsg: data?.errmsg ?? null,
       });
-      ctx.onStatus({
-        type: "im_status",
+      emitWeChatStatus(ctx, config, {
         requestId,
-        botId: config.botId,
-        triggerId: config.triggerId,
-        provider: "wechat",
         status: "error",
         error: data?.errmsg || `WeChat QR request failed (${res.status})`,
       });
@@ -73,12 +86,8 @@ export async function runWeChatQrLogin(
     }
 
     const expiresAt = new Date(Date.now() + ILINK_QR_TTL_MS).toISOString();
-    ctx.onStatus({
-      type: "im_status",
+    emitWeChatStatus(ctx, config, {
       requestId,
-      botId: config.botId,
-      triggerId: config.triggerId,
-      provider: "wechat",
       status: "pending",
       sessionId: qrcode,
       qrUrl,
@@ -100,12 +109,8 @@ export async function runWeChatQrLogin(
       triggerId: currentConfig.triggerId,
       err: err instanceof Error ? err.message : String(err),
     });
-    ctx.onStatus({
-      type: "im_status",
+    emitWeChatStatus(ctx, currentConfig, {
       requestId,
-      botId: currentConfig.botId,
-      triggerId: currentConfig.triggerId,
-      provider: "wechat",
       status: "error",
       error: err instanceof Error ? err.message : "Failed to reach WeChat iLink",
     });
@@ -122,46 +127,37 @@ async function pollWeChatQrStatus(
   const deadlineMs = Date.parse(expiresAt);
   let lastStatus = "wait";
   let currentBaseUrl = ctx.state.baseUrl;
+  const emitExpired = (config: DaemonImTriggerConfig) =>
+    emitWeChatStatus(ctx, config, { status: "expired", sessionId: qrcode, error: "QR code expired" });
   try {
     while (!signal.aborted && !ctx.isStopped() && Date.now() < deadlineMs) {
       const config = ctx.getConfig();
       try {
-        const res = await ctx.fetchImpl(
-          `${currentBaseUrl}/ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`,
-          {
-            method: "GET",
-            headers: ilinkGetHeaders(),
-            redirect: "manual",
-            signal,
-          },
-        );
-        const data = (await res.json().catch(() => null)) as {
+        const { data } = await ilinkGetJson<{
           status?: string;
           redirect_host?: string;
           bot_token?: string;
           ilink_bot_id?: string;
           ilink_user_id?: string;
           baseurl?: string;
-        } | null;
+        }>(ctx, `${currentBaseUrl}/ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`, signal);
         if (signal.aborted || ctx.isStopped()) return;
 
         const status = data?.status ?? "wait";
-        if (status === "scaned_but_redirect" && typeof data?.redirect_host === "string") {
-          const redirected = sanitizeRedirectBaseUrl(data.redirect_host);
-          if (redirected) {
-            currentBaseUrl = redirected;
-            ctx.logger?.info("wechat qr redirected to regional host", {
-              triggerId: config.triggerId,
-              baseUrl: currentBaseUrl,
-            });
+        if (status === "scaned_but_redirect" || status === "scaned") {
+          if (status === "scaned_but_redirect" && typeof data?.redirect_host === "string") {
+            const redirected = sanitizeRedirectBaseUrl(data.redirect_host);
+            if (redirected) {
+              currentBaseUrl = redirected;
+              ctx.logger?.info("wechat qr redirected to regional host", {
+                triggerId: config.triggerId,
+                baseUrl: currentBaseUrl,
+              });
+            }
           }
           if (lastStatus !== "scaned") {
             lastStatus = "scaned";
-            ctx.onStatus({
-              type: "im_status",
-              botId: config.botId,
-              triggerId: config.triggerId,
-              provider: "wechat",
+            emitWeChatStatus(ctx, config, {
               status: "scanned",
               sessionId: qrcode,
               qrUrl,
@@ -169,19 +165,6 @@ async function pollWeChatQrStatus(
               error: null,
             });
           }
-        } else if (status === "scaned" && lastStatus !== "scaned") {
-          lastStatus = "scaned";
-          ctx.onStatus({
-            type: "im_status",
-            botId: config.botId,
-            triggerId: config.triggerId,
-            provider: "wechat",
-            status: "scanned",
-            sessionId: qrcode,
-            qrUrl,
-            expiresAt,
-            error: null,
-          });
         } else if (status === "confirmed" && typeof data?.bot_token === "string" && data.bot_token.trim()) {
           ctx.state.token = data.bot_token.trim();
           ctx.state.accountId = typeof data.ilink_bot_id === "string" && data.ilink_bot_id.trim()
@@ -202,11 +185,7 @@ async function pollWeChatQrStatus(
             baseUrl: ctx.state.baseUrl,
             hasOwnerUserId: Boolean(ctx.state.ownerUserId),
           });
-          ctx.onStatus({
-            type: "im_status",
-            botId: config.botId,
-            triggerId: config.triggerId,
-            provider: "wechat",
+          emitWeChatStatus(ctx, config, {
             status: "confirmed",
             sessionId: qrcode,
             botAccountLabel: ctx.state.accountId,
@@ -215,15 +194,7 @@ async function pollWeChatQrStatus(
           ctx.onConfirmed();
           return;
         } else if (status === "expired") {
-          ctx.onStatus({
-            type: "im_status",
-            botId: config.botId,
-            triggerId: config.triggerId,
-            provider: "wechat",
-            status: "expired",
-            sessionId: qrcode,
-            error: "QR code expired",
-          });
+          emitExpired(config);
           return;
         }
       } catch (err) {
@@ -238,16 +209,7 @@ async function pollWeChatQrStatus(
     }
 
     if (!signal.aborted && !ctx.isStopped()) {
-      const config = ctx.getConfig();
-      ctx.onStatus({
-        type: "im_status",
-        botId: config.botId,
-        triggerId: config.triggerId,
-        provider: "wechat",
-        status: "expired",
-        sessionId: qrcode,
-        error: "QR code expired",
-      });
+      emitExpired(ctx.getConfig());
     }
   } finally {
     ctx.onFinished?.();

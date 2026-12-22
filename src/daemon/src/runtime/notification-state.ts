@@ -33,17 +33,6 @@ export function inboxNoticeMessageIdentity(message: InboxMessageLike): string {
   return id.length > 0 ? `m:${id}` : "";
 }
 
-export function computeInboxNoticeFingerprint(messages: InboxMessageLike[]): string {
-  const keys: string[] = [];
-  for (const m of messages) {
-    const key = inboxNoticeMessageIdentity(m);
-    if (key.length > 0) keys.push(key);
-  }
-  if (keys.length === 0) return "";
-  keys.sort();
-  return keys.join(",");
-}
-
 export class RuntimeNotificationState {
   private pendingCountValue = 0;
   private timerValue: ReturnType<typeof setTimeout> | null = null;

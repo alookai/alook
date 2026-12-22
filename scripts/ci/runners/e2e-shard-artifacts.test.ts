@@ -39,46 +39,78 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function artifactRoot(attempts = [1, 2]) {
-  const root = mkdtempSync(join(tmpdir(), "alook-shard-artifacts-"))
-  roots.push(root)
-  for (let shard = 1; shard <= 2; shard += 1) {
-    const artifact = join(root, `blob-report-run-1-${shard}`)
-    mkdirSync(join(artifact, "blob-report"), { recursive: true })
-    mkdirSync(join(artifact, "e2e-shard-manifest"), { recursive: true })
-    writeFileSync(join(artifact, "blob-report", `report-${shard}.zip`), `zip-${shard}`)
-    writeFileSync(join(artifact, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
-      createShardManifest({
-        runId: "run-1",
-        attempt: attempts[shard - 1],
-        sha: "abc123",
-        shard,
-        total: 2,
-        specs: matrix.include[shard - 1]!.specs,
-        caseKeys: matrix.include[shard - 1]!.case_keys,
-      }),
-    ))
-  }
-  return root
+function fetchShards(overrides: Record<string, unknown> = {}) {
+  return fetchExecutedShards({
+    repository: "alookai/alook",
+    runId: "run-1",
+    attempt: 2,
+    expectedTotal: 2,
+    token: "redacted",
+    apiUrl: "https://example.invalid",
+    ...overrides,
+  } as Parameters<typeof fetchExecutedShards>[0])
 }
 
-function flatArtifactRoot() {
-  const root = mkdtempSync(join(tmpdir(), "alook-flat-shard-artifact-"))
-  roots.push(root)
-  mkdirSync(join(root, "blob-report"), { recursive: true })
-  mkdirSync(join(root, "e2e-shard-manifest"), { recursive: true })
-  writeFileSync(join(root, "blob-report", "report-1.zip"), "zip-1")
-  writeFileSync(join(root, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
-    createShardManifest({
+function verifyClosure(root: string, overrides: Record<string, unknown> = {}) {
+  return verifyArtifactClosure({
+    root,
+    output: join(root, "merged"),
+    matrix,
+    runId: "run-1",
+    attempt: 2,
+    sha: "abc123",
+    executedShards: new Set([1, 2]),
+    ...overrides,
+  } as Parameters<typeof verifyArtifactClosure>[0])
+}
+
+function makeTempDir(prefix: string) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  roots.push(dir)
+  return dir
+}
+
+function writeManifest(artifactDir: string, overrides: Record<string, unknown>) {
+  writeFileSync(
+    join(artifactDir, "e2e-shard-manifest", "shard-manifest.json"),
+    JSON.stringify(createShardManifest({
       runId: "run-1",
       attempt: 1,
       sha: "abc123",
       shard: 1,
       total: 1,
-      specs: singleShardMatrix.include[0]!.specs,
-      caseKeys: singleShardMatrix.include[0]!.case_keys,
-    }),
-  ))
+      ...overrides,
+    } as Parameters<typeof createShardManifest>[0])),
+  )
+}
+
+function artifactRoot(attempts = [1, 2]) {
+  const root = makeTempDir("alook-shard-artifacts-")
+  for (let shard = 1; shard <= 2; shard += 1) {
+    const artifact = join(root, `blob-report-run-1-${shard}`)
+    mkdirSync(join(artifact, "blob-report"), { recursive: true })
+    mkdirSync(join(artifact, "e2e-shard-manifest"), { recursive: true })
+    writeFileSync(join(artifact, "blob-report", `report-${shard}.zip`), `zip-${shard}`)
+    writeManifest(artifact, {
+      attempt: attempts[shard - 1],
+      shard,
+      total: 2,
+      specs: matrix.include[shard - 1]!.specs,
+      caseKeys: matrix.include[shard - 1]!.case_keys,
+    })
+  }
+  return root
+}
+
+function flatArtifactRoot() {
+  const root = makeTempDir("alook-flat-shard-artifact-")
+  mkdirSync(join(root, "blob-report"), { recursive: true })
+  mkdirSync(join(root, "e2e-shard-manifest"), { recursive: true })
+  writeFileSync(join(root, "blob-report", "report-1.zip"), "zip-1")
+  writeManifest(root, {
+    specs: singleShardMatrix.include[0]!.specs,
+    caseKeys: singleShardMatrix.include[0]!.case_keys,
+  })
   return root
 }
 
@@ -154,15 +186,7 @@ describe("resolveExecutedShards", () => {
           : { run_attempt: 2, run_started_at: "2026-08-25T17:13:19Z" },
       } as Response
     }
-    await expect(fetchExecutedShards({
-      repository: "alookai/alook",
-      runId: "run-1",
-      attempt: 2,
-      expectedTotal: 2,
-      token: "redacted",
-      fetchImpl,
-      apiUrl: "https://example.invalid",
-    })).resolves.toEqual(new Set([2]))
+    await expect(fetchShards({ fetchImpl })).resolves.toEqual(new Set([2]))
     expect(urls).toHaveLength(2)
     expect(urls[1]).toContain("/attempts/2/jobs?per_page=30&page=1")
   })
@@ -188,15 +212,7 @@ describe("resolveExecutedShards", () => {
             : { run_attempt: 2, run_started_at: "2026-08-25T17:13:19Z" },
       } as Response
     }
-    await expect(fetchExecutedShards({
-      repository: "alookai/alook",
-      runId: "run-1",
-      attempt: 2,
-      expectedTotal: 2,
-      token: "redacted",
-      fetchImpl,
-      apiUrl: "https://example.invalid",
-    })).resolves.toEqual(new Set([2]))
+    await expect(fetchShards({ fetchImpl })).resolves.toEqual(new Set([2]))
     expect(urls).toEqual([
       "https://example.invalid/repos/alookai/alook/actions/runs/run-1",
       "https://example.invalid/repos/alookai/alook/actions/runs/run-1/attempts/2/jobs?per_page=30&page=1",
@@ -221,14 +237,8 @@ describe("resolveExecutedShards", () => {
       return { ok: true, json: async () => ({ jobs }) } as Response
     })
 
-    await expect(fetchExecutedShards({
-      repository: "alookai/alook",
-      runId: "run-1",
-      attempt: 2,
-      expectedTotal: 2,
-      token: "redacted",
+    await expect(fetchShards({
       fetchImpl,
-      apiUrl: "https://example.invalid",
       retryDelayMs: 100,
       sleep: async (ms: number) => { delays.push(ms) },
     })).resolves.toEqual(new Set([2]))
@@ -237,14 +247,8 @@ describe("resolveExecutedShards", () => {
 
     const forbiddenFetch = vi.fn(async () => ({ ok: false, status: 403 } as Response))
     const forbiddenDelays: number[] = []
-    await expect(fetchExecutedShards({
-      repository: "alookai/alook",
-      runId: "run-1",
-      attempt: 2,
-      expectedTotal: 2,
-      token: "redacted",
+    await expect(fetchShards({
       fetchImpl: forbiddenFetch,
-      apiUrl: "https://example.invalid",
       retryDelayMs: 100,
       sleep: async (ms: number) => { forbiddenDelays.push(ms) },
     })).rejects.toThrow("GitHub API 403")
@@ -255,14 +259,8 @@ describe("resolveExecutedShards", () => {
   it("throws after exhausting max retry attempts on persistent 504", async () => {
     const delays: number[] = []
     const fetchImpl = vi.fn(async () => ({ ok: false, status: 504 } as Response))
-    await expect(fetchExecutedShards({
-      repository: "alookai/alook",
-      runId: "run-1",
-      attempt: 2,
-      expectedTotal: 2,
-      token: "redacted",
+    await expect(fetchShards({
       fetchImpl,
-      apiUrl: "https://example.invalid",
       maxAttempts: 3,
       retryDelayMs: 50,
       sleep: async (ms: number) => { delays.push(ms) },
@@ -296,13 +294,10 @@ describe("verifyArtifactClosure", () => {
     const output = join(root, "..", `${root.split("/").at(-1)}-merged`)
     roots.push(output)
 
-    const result = verifyArtifactClosure({
-      root,
+    const result = verifyClosure(root, {
       output,
       matrix: singleShardMatrix,
-      runId: "run-1",
       attempt: 1,
-      sha: "abc123",
       executedShards: new Set([1]),
     })
 
@@ -312,37 +307,21 @@ describe("verifyArtifactClosure", () => {
 
   it("rejects flat multi-shard, mixed, and incomplete layouts", () => {
     const multiShard = flatArtifactRoot()
-    expect(() => verifyArtifactClosure({
-      root: multiShard,
-      output: join(multiShard, "merged"),
-      matrix,
-      runId: "run-1",
-      attempt: 1,
-      sha: "abc123",
-      executedShards: new Set([1, 2]),
-    })).toThrow("exactly match matrix shards")
+    expect(() => verifyClosure(multiShard, { attempt: 1 })).toThrow("exactly match matrix shards")
 
     const mixed = flatArtifactRoot()
     mkdirSync(join(mixed, "blob-report-run-1-1"))
-    expect(() => verifyArtifactClosure({
-      root: mixed,
-      output: join(mixed, "merged"),
+    expect(() => verifyClosure(mixed, {
       matrix: singleShardMatrix,
-      runId: "run-1",
       attempt: 1,
-      sha: "abc123",
       executedShards: new Set([1]),
     })).toThrow("exactly match matrix shards")
 
     const incomplete = flatArtifactRoot()
     rmSync(join(incomplete, "e2e-shard-manifest"), { recursive: true })
-    expect(() => verifyArtifactClosure({
-      root: incomplete,
-      output: join(incomplete, "merged"),
+    expect(() => verifyClosure(incomplete, {
       matrix: singleShardMatrix,
-      runId: "run-1",
       attempt: 1,
-      sha: "abc123",
       executedShards: new Set([1]),
     })).toThrow("exactly match matrix shards")
   })
@@ -351,15 +330,7 @@ describe("verifyArtifactClosure", () => {
     const root = artifactRoot([1, 1])
     const output = join(root, "..", `${root.split("/").at(-1)}-merged`)
     roots.push(output)
-    const result = verifyArtifactClosure({
-      root,
-      output,
-      matrix,
-      runId: "run-1",
-      attempt: 2,
-      sha: "abc123",
-      executedShards: new Set(),
-    })
+    const result = verifyClosure(root, { output, executedShards: new Set() })
     expect(result.manifests.map((manifest) => manifest.attempt)).toEqual([1, 1])
     expect(readFileSync(join(output, "shard-1-report-1.zip"), "utf8")).toBe("zip-1")
     expect(readFileSync(join(output, "shard-2-report-2.zip"), "utf8")).toBe("zip-2")
@@ -369,30 +340,15 @@ describe("verifyArtifactClosure", () => {
     const root = artifactRoot([1, 2])
     const output = join(root, "..", `${root.split("/").at(-1)}-merged`)
     roots.push(output)
-    const result = verifyArtifactClosure({
-      root,
-      output,
-      matrix,
-      runId: "run-1",
-      attempt: 2,
-      sha: "abc123",
-      executedShards: new Set([2]),
-    })
+    const result = verifyClosure(root, { output, executedShards: new Set([2]) })
     expect(result.expectedSpecs).toEqual(["a.spec.ts", "b.spec.ts"])
     expect(readFileSync(join(output, "shard-2-report-2.zip"), "utf8")).toBe("zip-2")
   })
 
   it("fails when an executed shard still has the previous attempt manifest", () => {
     const root = artifactRoot([1, 1])
-    expect(() => verifyArtifactClosure({
-      root,
-      output: join(root, "merged"),
-      matrix,
-      runId: "run-1",
-      attempt: 2,
-      sha: "abc123",
-      executedShards: new Set([2]),
-    })).toThrow("shard 2 executed in attempt 2 but artifact is stale from attempt 1")
+    expect(() => verifyClosure(root, { executedShards: new Set([2]) }))
+      .toThrow("shard 2 executed in attempt 2 but artifact is stale from attempt 1")
   })
 
   it.each([
@@ -407,43 +363,19 @@ describe("verifyArtifactClosure", () => {
     const manifest = JSON.parse(readFileSync(path, "utf8"))
     mutate(manifest)
     writeFileSync(path, JSON.stringify(manifest))
-    expect(() => verifyArtifactClosure({
-      root,
-      output: join(root, "merged"),
-      matrix,
-      runId: "run-1",
-      attempt: 2,
-      sha: "abc123",
-      executedShards: new Set([1, 2]),
-    })).toThrow(message)
+    expect(() => verifyClosure(root)).toThrow(message)
   })
 
   it("rejects a missing shard directory", () => {
     const root = artifactRoot([2, 2])
     rmSync(join(root, "blob-report-run-1-1"), { recursive: true })
-    expect(() => verifyArtifactClosure({
-      root,
-      output: join(root, "merged"),
-      matrix,
-      runId: "run-1",
-      attempt: 2,
-      sha: "abc123",
-      executedShards: new Set([1, 2]),
-    })).toThrow("exactly match matrix shards")
+    expect(() => verifyClosure(root)).toThrow("exactly match matrix shards")
   })
 
   it("rejects an unexpected shard directory", () => {
     const root = artifactRoot([2, 2])
     mkdirSync(join(root, "blob-report-run-1-3"))
-    expect(() => verifyArtifactClosure({
-      root,
-      output: join(root, "merged"),
-      matrix,
-      runId: "run-1",
-      attempt: 2,
-      sha: "abc123",
-      executedShards: new Set([1, 2]),
-    })).toThrow("exactly match matrix shards")
+    expect(() => verifyClosure(root)).toThrow("exactly match matrix shards")
   })
 
   it.each([
@@ -459,15 +391,7 @@ describe("verifyArtifactClosure", () => {
   ])("rejects an artifact with a %s", (_, mutate, message) => {
     const root = artifactRoot([2, 2])
     mutate(join(root, "blob-report-run-1-1"))
-    expect(() => verifyArtifactClosure({
-      root,
-      output: join(root, "merged"),
-      matrix,
-      runId: "run-1",
-      attempt: 2,
-      sha: "abc123",
-      executedShards: new Set([1, 2]),
-    })).toThrow(message)
+    expect(() => verifyClosure(root)).toThrow(message)
   })
 
   it("verifies multi-stack shard artifacts with exact stackCount zip closure and rejects missing/tampered stack counts or invalid stacks", () => {
@@ -500,87 +424,39 @@ describe("verifyArtifactClosure", () => {
         stacks: [{ index: 0, port_offset: 0, specs: ["src/test/e2e-ui/a.spec.ts"] }],
       }],
     })).toThrow("stack specs mismatch")
-    const root = mkdtempSync(join(tmpdir(), "alook-multi-stack-artifacts-"))
-    roots.push(root)
+    const root = makeTempDir("alook-multi-stack-artifacts-")
     const artifact = join(root, "blob-report-run-9-1")
     mkdirSync(join(artifact, "blob-report", "stack-0"), { recursive: true })
     mkdirSync(join(artifact, "blob-report", "stack-1"), { recursive: true })
     mkdirSync(join(artifact, "e2e-shard-manifest"), { recursive: true })
     writeFileSync(join(artifact, "blob-report", "stack-0", "report-stack-0.zip"), "zip-stack-0")
     writeFileSync(join(artifact, "blob-report", "stack-1", "report-stack-1.zip"), "zip-stack-1")
-    writeFileSync(join(artifact, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
-      createShardManifest({
-        runId: "run-9",
-        attempt: 1,
-        sha: "abc123",
-        shard: 1,
-        total: 1,
-        specs: multiMatrix.include[0]!.specs,
-        caseKeys: multiMatrix.include[0]!.case_keys,
-        stackCount: 2,
-      }),
-    ))
+    const multiManifest = {
+      runId: "run-9",
+      specs: multiMatrix.include[0]!.specs,
+      caseKeys: multiMatrix.include[0]!.case_keys,
+    }
+    writeManifest(artifact, { ...multiManifest, stackCount: 2 })
 
-    const outputRoot = mkdtempSync(join(tmpdir(), "alook-shard-multi-out-"))
-    roots.push(outputRoot)
-    const output = join(outputRoot, "verified")
-    const result = verifyArtifactClosure({
-      root,
+    const output = join(makeTempDir("alook-shard-multi-out-"), "verified")
+    const verifyMulti = () => verifyClosure(root, {
       output,
       matrix: multiMatrix,
       runId: "run-9",
       attempt: 1,
-      sha: "abc123",
       executedShards: new Set([1]),
     })
+    const result = verifyMulti()
     expect(result.expectedSpecs).toEqual(["a.spec.ts", "b.spec.ts"])
     expect(readFileSync(join(output, "shard-1-stack-1-report-stack-0.zip"), "utf8")).toBe("zip-stack-0")
     expect(readFileSync(join(output, "shard-1-stack-2-report-stack-1.zip"), "utf8")).toBe("zip-stack-1")
 
-    writeFileSync(join(artifact, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
-      createShardManifest({
-        runId: "run-9",
-        attempt: 1,
-        sha: "abc123",
-        shard: 1,
-        total: 1,
-        specs: multiMatrix.include[0]!.specs,
-        caseKeys: multiMatrix.include[0]!.case_keys,
-        stackCount: 1,
-      }),
-    ))
-    expect(() => verifyArtifactClosure({
-      root,
-      output,
-      matrix: multiMatrix,
-      runId: "run-9",
-      attempt: 1,
-      sha: "abc123",
-      executedShards: new Set([1]),
-    })).toThrow("stackCount mismatch")
+    writeManifest(artifact, { ...multiManifest, stackCount: 1 })
+    expect(verifyMulti).toThrow("stackCount mismatch")
 
-    writeFileSync(join(artifact, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
-      createShardManifest({
-        runId: "run-9",
-        attempt: 1,
-        sha: "abc123",
-        shard: 1,
-        total: 1,
-        specs: multiMatrix.include[0]!.specs,
-        caseKeys: multiMatrix.include[0]!.case_keys,
-        stackCount: 2,
-      }),
-    ))
+    writeManifest(artifact, { ...multiManifest, stackCount: 2 })
     rmSync(join(artifact, "blob-report", "stack-1", "report-stack-1.zip"))
-    expect(() => verifyArtifactClosure({
-      root,
-      output,
-      matrix: multiMatrix,
-      runId: "run-9",
-      attempt: 1,
-      sha: "abc123",
-      executedShards: new Set([1]),
-    })).toThrow("shard 1 must contain exactly 2 blob zips (found 1)")
+    expect(verifyMulti).toThrow("shard 1 must contain exactly 2 blob zips (found 1)")
   })
 })
 

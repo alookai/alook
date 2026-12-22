@@ -25,10 +25,6 @@ export const BUILD_OUTPUT_ROOTS = [
   "src/web/out",
   "src/web/blog/out",
 ]
-export const BUILD_ENTRYPOINTS = [
-  "src/web/out/index.html",
-  "src/web/blog/out/blog.html",
-]
 
 export function buildOutputRoots(zones = ["web", "blog"]) {
   if (!Array.isArray(zones) || !zones.length || new Set(zones).size !== zones.length

@@ -37,29 +37,70 @@ const botMessage = (id: string, overrides: Partial<RenderMsg> = {}): RenderMsg =
   ...overrides,
 })
 
+type CloneFixture = {
+  id: string
+  purpose: string
+  status: "working" | "idle"
+  createdAt: string
+  workingSince?: string | null
+  backend?: string | null
+  model?: string | null
+}
+
+const DEFAULT_CREATED_AT = "2026-12-13T10:00:00.000Z"
+
+function cloneFixture(
+  id: string,
+  purpose: string,
+  overrides: Partial<Omit<CloneFixture, "id" | "purpose">> = {},
+): CloneFixture {
+  return { id, purpose, status: "working", createdAt: DEFAULT_CREATED_AT, ...overrides }
+}
+
+function evanDm(overrides: Partial<DM> = {}): DM {
+  return {
+    id: "dm_evan",
+    userId: "bot_evan",
+    name: "Evan You",
+    discriminator: "6524",
+    avatar: "E",
+    avatarVersion: 1,
+    status: "online",
+    preview: "Old preview",
+    ...overrides,
+  }
+}
+
+function mayaDm(overrides: Partial<DM> = {}): DM {
+  return {
+    id: "dm_maya",
+    userId: "u_maya",
+    peerKind: "human",
+    name: "Maya",
+    discriminator: "2048",
+    avatar: "M",
+    avatarVersion: 1,
+    status: "online",
+    preview: "Human preview",
+    ...overrides,
+  }
+}
+
 function createRegistryWithBot({
-  viewerId,
-  ownerId,
-  working,
+  viewerId = "u_owner",
+  ownerId = "u_owner",
+  working = true,
   statusEmoji = "🧠",
   statusText = "Thinking",
   clones = [],
 }: {
-  viewerId: string
-  ownerId: string
-  working: boolean
+  viewerId?: string
+  ownerId?: string
+  working?: boolean
   statusEmoji?: string | null
   statusText?: string | null
-  clones?: Array<{
-    id: string
-    purpose: string
-    status: "working" | "idle"
-    createdAt: string
-    workingSince?: string | null
-    backend?: string | null
-    model?: string | null
-  }>
-}) {
+  clones?: CloneFixture[]
+} = {}) {
   const queryClient = new QueryClient()
   const registry = createCommunityDbRegistry(queryClient, viewerId)
   registerCommunityDbRegistry(registry)
@@ -94,17 +135,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
   it("never renders BotWorkingBadge on historical MessageList rows", () => {
     const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
-      clones: [{
-        id: "c_0123456789abcdef",
-        purpose: "Audit live surfaces",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      clones: [cloneFixture("c_0123456789abcdef", "Audit live surfaces")],
     })
 
     const renderer = renderDom(
@@ -119,44 +150,23 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
   it("renders on DmHeader with live statusText, opens a Parallel tasks Popover (omitting redundant Running label while keeping Idle/model/elapsed cleanly), and syncs live WS updates", () => {
     const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
       clones: [
-        {
-          id: "c_0123456789abcdef",
-          purpose: "Audit Following-style Popover",
-          status: "working",
-          createdAt: "2026-12-13T10:00:00.000Z",
+        cloneFixture("c_0123456789abcdef", "Audit Following-style Popover", {
           workingSince: "2026-12-13T10:01:00.000Z",
           model: "gpt-5.4",
-        },
-        {
-          id: "c_fedcba9876543210",
-          purpose: "Idle background clone",
+        }),
+        cloneFixture("c_fedcba9876543210", "Idle background clone", {
           status: "idle",
           createdAt: "2026-12-13T09:50:00.000Z",
           workingSince: null,
           model: "claude-sonnet-4-6",
-        },
+        }),
       ],
     })
-    const botDm: DM = {
-      id: "dm_evan",
-      userId: "bot_evan",
-      name: "Evan You",
-      discriminator: "6524",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Old preview",
-    }
 
     const renderer = renderDom(
       <CommunityDbProvider registry={registry}>
-        <DmHeader dm={botDm} titleState="ready" />
+        <DmHeader dm={evanDm()} titleState="ready" />
       </CommunityDbProvider>,
     )
 
@@ -233,31 +243,14 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
   it("renders a static non-clickable live status badge with zero count for non-owners on DmHeader", () => {
     const { registry } = createRegistryWithBot({
       viewerId: "u_other",
-      ownerId: "u_owner",
-      working: true,
       statusEmoji: "🛠️",
       statusText: "Cooking",
-      clones: [{
-        id: "c_0123456789abcdef",
-        purpose: "Private owner task",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      clones: [cloneFixture("c_0123456789abcdef", "Private owner task")],
     })
-    const botDm: DM = {
-      id: "dm_evan",
-      userId: "bot_evan",
-      name: "Evan You",
-      discriminator: "6524",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "online",
-      preview: "",
-    }
 
     const renderer = renderDom(
       <CommunityDbProvider registry={registry}>
-        <DmHeader dm={botDm} titleState="ready" />
+        <DmHeader dm={evanDm({ preview: "" })} titleState="ready" />
       </CommunityDbProvider>,
     )
 
@@ -275,17 +268,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
   it("never renders BotWorkingBadge on MemberList rows", () => {
     const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
-      clones: [{
-        id: "c_mem0000000000001",
-        purpose: "Member list sync task",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      clones: [cloneFixture("c_mem0000000000001", "Member list sync task")],
     })
     const onOpenProfile = vi.fn()
     const botMember: Member = {
@@ -322,21 +305,14 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
   })
 
   it("renders static line-2 badge and collapsible parallel tasks folder on DmSidebar for owner bots only, with Show more / Show fewer above 5 tasks", () => {
-    const sevenTasks = Array.from({ length: 7 }, (_, idx) => ({
-      id: `c_dm0000000000000${idx + 1}`,
-      purpose: idx < 3 ? `Active parallel task ${idx + 1}` : `Idle background task ${idx + 1}`,
-      status: (idx < 3 ? "working" : "idle") as "working" | "idle",
-      createdAt: "2026-12-13T10:00:00.000Z",
-      workingSince: idx < 3 ? "2026-12-13T10:01:00.000Z" : null,
-    }))
-    const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
-      clones: sevenTasks,
-    })
+    const sevenTasks = Array.from({ length: 7 }, (_, idx) =>
+      cloneFixture(
+        `c_dm0000000000000${idx + 1}`,
+        idx < 3 ? `Active parallel task ${idx + 1}` : `Idle background task ${idx + 1}`,
+        { status: idx < 3 ? "working" : "idle", workingSince: idx < 3 ? "2026-12-13T10:01:00.000Z" : null },
+      ),
+    )
+    const { registry } = createRegistryWithBot({ clones: sevenTasks })
     writeCommunityCollectionChanges(registry, "profiles", [{
       id: "bot_other",
       name: "Alli",
@@ -355,20 +331,11 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     registry.runtime.ws.actions.setBotActivity("bot_other", "🛠️", "Cooking")
     registry.runtime.ws.actions.applyBotRuntimeUpdate([{
       botId: "bot_other", machineId: "m_1", online: true, state: "working",
-      clones: [{ id: "c_private000000000", purpose: "Should never leak to non-owner", status: "working", createdAt: "2026-12-13T10:00:00.000Z" }],
+      clones: [cloneFixture("c_private000000000", "Should never leak to non-owner")],
     }])
 
     const onPickDm = vi.fn()
-    const ownerBotDm: DM = {
-      id: "dm_evan",
-      userId: "bot_evan",
-      name: "Evan You",
-      discriminator: "6524",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Old preview message",
-    }
+    const ownerBotDm = evanDm({ preview: "Old preview message" })
     const otherBotDm: DM = {
       id: "dm_alli",
       userId: "bot_other",
@@ -522,29 +489,12 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
   it("renders label-only when statusEmoji is absent across DmSidebar and DmHeader and updates when WS clears statusEmoji", () => {
     const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
       working: false,
       statusEmoji: null,
       statusText: null,
-      clones: [{
-        id: "c_noemoji000000001",
-        purpose: "Background verification task",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      clones: [cloneFixture("c_noemoji000000001", "Background verification task")],
     })
-    const botDm: DM = {
-      id: "dm_evan",
-      userId: "bot_evan",
-      peerKind: "bot",
-      name: "Evan You",
-      discriminator: "6524",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Idle preview",
-    }
+    const botDm = evanDm({ peerKind: "bot", preview: "Idle preview" })
 
     const renderer = renderDom(
       <CommunityDbProvider registry={registry}>
@@ -588,44 +538,11 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
   it("aligns dm-bot-tasks-toggle on the shared px-2 w-7 sm:w-6 right rail without translate positioning and coexists cleanly with pinned and unread indicators", () => {
     const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
-      clones: [{
-        id: "c_pinned0000000001",
-        purpose: "Coexist with pinned badge",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      clones: [cloneFixture("c_pinned0000000001", "Coexist with pinned badge")],
     })
     const onPickDm = vi.fn()
-    const pinnedBotDm: DM = {
-      id: "dm_evan",
-      userId: "bot_evan",
-      peerKind: "bot",
-      name: "Evan You",
-      discriminator: "6524",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Old preview",
-      pinnedAt: "2026-12-13T09:00:00.000Z",
-      unread: true,
-    }
-    const pinnedHumanDm: DM = {
-      id: "dm_maya",
-      userId: "u_maya",
-      peerKind: "human",
-      name: "Maya",
-      discriminator: "2048",
-      avatar: "M",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Pinned human",
-      pinnedAt: "2026-12-13T08:00:00.000Z",
-    }
+    const pinnedBotDm = evanDm({ peerKind: "bot", pinnedAt: "2026-12-13T09:00:00.000Z", unread: true })
+    const pinnedHumanDm = mayaDm({ preview: "Pinned human", pinnedAt: "2026-12-13T08:00:00.000Z" })
 
     const renderer = renderDom(
       <CommunityDbProvider registry={registry}>
@@ -675,15 +592,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
   it("never subscribes to registry.runtime.ws when useCanonicalBotClones receives null", () => {
     const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      clones: [{
-        id: "c_0123456789abcdef",
-        purpose: "Initial task",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      clones: [cloneFixture("c_0123456789abcdef", "Initial task")],
     })
     const subscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
     let renderCount = 0
@@ -717,17 +626,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
   it("keeps zero ws-store and profile live-query subscriptions for human DM rows and header, and single-hook subscriptions per owned running bot row", () => {
     const { registry } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
-      clones: [{
-        id: "c_0123456789abcdef",
-        purpose: "Single subscription task",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      clones: [cloneFixture("c_0123456789abcdef", "Single subscription task")],
     })
     writeCommunityCollectionChanges(registry, "profiles", [{
       id: "u_human",
@@ -741,28 +640,8 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
       presence: "online",
     }])
 
-    const botDm: DM = {
-      id: "dm_evan",
-      userId: "bot_evan",
-      peerKind: "bot",
-      name: "Evan You",
-      discriminator: "6524",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Bot preview",
-    }
-    const humanDm: DM = {
-      id: "dm_maya",
-      userId: "u_human",
-      peerKind: "human",
-      name: "Maya",
-      discriminator: "2048",
-      avatar: "M",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Human preview",
-    }
+    const botDm = evanDm({ peerKind: "bot", preview: "Bot preview" })
+    const humanDm = mayaDm({ userId: "u_human" })
 
     const wsSubscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
     const profileSubscribeSpy = vi.spyOn(registry.collections.profiles, "subscribeChanges")
@@ -872,42 +751,21 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
   it("hydrates DmSidebar, DmHeader, and BotMarkSticker task models reactively from cached communityKeys.bots() with 0 network fetches", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
     const { registry, queryClient } = createRegistryWithBot({
-      viewerId: "u_owner",
-      ownerId: "u_owner",
-      working: true,
-      statusEmoji: "🧠",
-      statusText: "Thinking",
       clones: [
-        {
-          id: "c_cross_model",
-          purpose: "Cross-model working task",
-          status: "working",
-          createdAt: "2026-12-13T10:00:00.000Z",
+        cloneFixture("c_cross_model", "Cross-model working task", {
           workingSince: "2026-12-13T10:01:00.000Z",
           backend: "claude",
           model: "claude-sonnet-4-5-20250929",
-        },
-        {
-          id: "c_inherited_idle",
-          purpose: "Inherited idle task",
+        }),
+        cloneFixture("c_inherited_idle", "Inherited idle task", {
           status: "idle",
           createdAt: "2026-12-13T09:50:00.000Z",
           workingSince: null,
           model: null,
-        },
+        }),
       ],
     })
-    const botDm: DM = {
-      id: "dm_evan",
-      userId: "bot_evan",
-      peerKind: "bot",
-      name: "Evan You",
-      discriminator: "6524",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "online",
-      preview: "Old preview",
-    }
+    const botDm = evanDm({ peerKind: "bot" })
 
     const renderer = renderDom(
       <QueryClientProvider client={queryClient}>
@@ -980,73 +838,14 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
         fallbackModelProvider={null}
         fallbackModelLabel={null}
         tasks={[
-          {
-            id: "w_model_elapsed",
-            purpose: "Working with model and elapsed",
-            status: "working",
-            createdAt: "2026-12-13T10:00:00.000Z",
-            workingSince: "2026-12-13T10:06:00.000Z",
-            backend: "claude",
-            model: "claude-sonnet-4-5",
-          },
-          {
-            id: "w_elapsed_only",
-            purpose: "Working without model",
-            status: "working",
-            createdAt: "2026-12-13T10:06:00.000Z",
-            workingSince: "2026-12-13T10:06:00.000Z",
-            model: null,
-          },
-          {
-            id: "w_model_only",
-            purpose: "Working with model and no timestamp",
-            status: "working",
-            createdAt: "",
-            workingSince: null,
-            backend: "codex-cli",
-            model: "gpt-5.4",
-          },
-          {
-            id: "w_all_empty",
-            purpose: "Working with no model or timestamp",
-            status: "working",
-            createdAt: "",
-            workingSince: null,
-            model: null,
-          },
-          {
-            id: "w_started_only",
-            purpose: "Working with raw started-at label only",
-            status: "working",
-            createdAt: "just now",
-            workingSince: null,
-            model: null,
-          },
-          {
-            id: "i_model_elapsed",
-            purpose: "Idle with model and elapsed",
-            status: "idle",
-            createdAt: "2026-12-13T10:00:00.000Z",
-            workingSince: null,
-            backend: "claude",
-            model: "claude-sonnet-4-5",
-          },
-          {
-            id: "i_elapsed_only",
-            purpose: "Idle without model",
-            status: "idle",
-            createdAt: "2026-12-13T10:00:00.000Z",
-            workingSince: null,
-            model: null,
-          },
-          {
-            id: "i_label_only",
-            purpose: "Idle with no model or timestamp",
-            status: "idle",
-            createdAt: "",
-            workingSince: null,
-            model: null,
-          },
+          cloneFixture("w_model_elapsed", "Working with model and elapsed", { workingSince: "2026-12-13T10:06:00.000Z", backend: "claude", model: "claude-sonnet-4-5" }),
+          cloneFixture("w_elapsed_only", "Working without model", { createdAt: "2026-12-13T10:06:00.000Z", workingSince: "2026-12-13T10:06:00.000Z", model: null }),
+          cloneFixture("w_model_only", "Working with model and no timestamp", { createdAt: "", workingSince: null, backend: "codex-cli", model: "gpt-5.4" }),
+          cloneFixture("w_all_empty", "Working with no model or timestamp", { createdAt: "", workingSince: null, model: null }),
+          cloneFixture("w_started_only", "Working with raw started-at label only", { createdAt: "just now", workingSince: null, model: null }),
+          cloneFixture("i_model_elapsed", "Idle with model and elapsed", { status: "idle", workingSince: null, backend: "claude", model: "claude-sonnet-4-5" }),
+          cloneFixture("i_elapsed_only", "Idle without model", { status: "idle", workingSince: null, model: null }),
+          cloneFixture("i_label_only", "Idle with no model or timestamp", { status: "idle", createdAt: "", workingSince: null, model: null }),
         ]}
       />,
     )

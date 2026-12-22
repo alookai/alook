@@ -463,114 +463,75 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+const DARK_SERVER_BASE = {
+  mode: "server" as const,
+  themeMode: "dark" as const,
+  homeUnreadCount: 12,
+  inboxUnreadCount: 6,
+}
+
+const FORUM_ARCHIVED_ARGS = {
+  mode: "server" as const,
+  homeUnreadCount: 2,
+  serverMentions: 0,
+  inboxUnreadCount: 3,
+  inboxTodoCount: 0,
+  initialInboxOpen: true,
+  inboxScenario: "forum-archived" as const,
+}
+
+const FRIEND_REQUEST_BASE = {
+  mode: "server" as const,
+  homeUnreadCount: 1,
+  inboxTodoCount: 0,
+  friendRequestCount: 1,
+  initialInboxOpen: true,
+  inboxScenario: "friend-requests" as const,
+}
+
 export const DesktopLightUnreadHome: Story = {
-  args: {
-    mode: "home",
-    themeMode: "light",
-    breakpoint: "desktop",
-    homeUnreadCount: 5,
-    serverMentions: 3,
-    inboxUnreadCount: 4,
-    inboxTodoCount: 1,
-    initialInboxOpen: false,
-  },
+  args: { mode: "home" },
 }
 
 export const DesktopDarkUnreadServer: Story = {
   globals: { theme: "dark" },
-  args: {
-    mode: "server",
-    themeMode: "dark",
-    breakpoint: "desktop",
-    homeUnreadCount: 12,
-    serverMentions: 3,
-    inboxUnreadCount: 6,
-    inboxTodoCount: 1,
-    initialInboxOpen: false,
-  },
+  args: { ...DARK_SERVER_BASE },
 }
 
 export const DesktopLightIdleServer: Story = {
   args: {
     mode: "server",
-    themeMode: "light",
-    breakpoint: "desktop",
     homeUnreadCount: 0,
     serverMentions: 0,
     inboxUnreadCount: 0,
     inboxTodoCount: 0,
-    initialInboxOpen: false,
   },
 }
 
 export const DesktopLightInboxUnreads: Story = {
-  args: {
-    mode: "home",
-    themeMode: "light",
-    breakpoint: "desktop",
-    homeUnreadCount: 5,
-    serverMentions: 3,
-    inboxUnreadCount: 4,
-    inboxTodoCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-  },
+  args: { mode: "home", initialInboxOpen: true },
 }
 
 export const DesktopLightInboxPinned: Story = {
-  args: {
-    mode: "home",
-    themeMode: "light",
-    breakpoint: "desktop",
-    homeUnreadCount: 5,
-    serverMentions: 3,
-    inboxUnreadCount: 4,
-    inboxTodoCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "pinned",
-  },
+  args: { mode: "home", initialInboxOpen: true, initialInboxTab: "pinned" },
 }
 
 export const DesktopDarkInboxPinned: Story = {
   globals: { theme: "dark" },
-  args: {
-    mode: "server",
-    themeMode: "dark",
-    breakpoint: "desktop",
-    homeUnreadCount: 12,
-    serverMentions: 3,
-    inboxUnreadCount: 6,
-    inboxTodoCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "pinned",
-  },
+  args: { ...DARK_SERVER_BASE, initialInboxOpen: true, initialInboxTab: "pinned" },
 }
 
 export const MobileLightInboxPinned: Story = {
-  args: {
-    mode: "home",
-    themeMode: "light",
-    breakpoint: "mobile",
-    homeUnreadCount: 5,
-    serverMentions: 3,
-    inboxUnreadCount: 4,
-    inboxTodoCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "pinned",
-  },
+  args: { mode: "home", breakpoint: "mobile", initialInboxOpen: true, initialInboxTab: "pinned" },
 }
 
 export const MobileDarkUnread: Story = {
   globals: { theme: "dark" },
   args: {
-    mode: "server",
-    themeMode: "dark",
+    ...DARK_SERVER_BASE,
     breakpoint: "mobile",
-    homeUnreadCount: 12,
-    serverMentions: 3,
     inboxUnreadCount: 1,
     inboxTodoCount: 0,
-    initialInboxOpen: false,
     showUpdateBadge: true,
   },
   play: async ({ canvasElement }) => {
@@ -626,14 +587,20 @@ async function assertJoinedMobileExtensionGeometry(canvasElement: HTMLElement) {
   })
 }
 
+async function assertMobileUpdatePopover(canvasElement: HTMLElement) {
+  await waitFor(async () => {
+    await expect(canvasElement.querySelector(`[data-testid="${tid.daemonUpdateBadge}"]`)).not.toBeNull()
+    await expect(document.querySelector(`[data-testid="${tid.serverRailDaemonUpdatePopover}"]`)).not.toBeNull()
+    await expect(document.querySelector(`[data-testid="${tid.daemonUpdateNotice}"]`)).not.toBeNull()
+    await expect(canvasElement.querySelector(`[data-testid="${tid.userBarExtension}"]`)).toBeNull()
+  })
+}
+
 export const MobileDarkProfile: Story = {
   globals: { theme: "dark" },
   args: {
-    mode: "server",
-    themeMode: "dark",
+    ...DARK_SERVER_BASE,
     breakpoint: "mobile",
-    homeUnreadCount: 12,
-    serverMentions: 3,
     inboxUnreadCount: 1,
     inboxTodoCount: 0,
     initialExtension: "profile",
@@ -647,32 +614,21 @@ export const MobileDarkProfile: Story = {
 export const MobileDarkUpdate: Story = {
   globals: { theme: "dark" },
   args: {
-    mode: "server",
-    themeMode: "dark",
+    ...DARK_SERVER_BASE,
     breakpoint: "mobile",
-    homeUnreadCount: 12,
-    serverMentions: 3,
     inboxUnreadCount: 1,
     inboxTodoCount: 0,
     initialExtension: "update",
   },
   play: async ({ canvasElement }) => {
-    await waitFor(async () => {
-      await expect(canvasElement.querySelector(`[data-testid="${tid.daemonUpdateBadge}"]`)).not.toBeNull()
-      await expect(document.querySelector(`[data-testid="${tid.serverRailDaemonUpdatePopover}"]`)).not.toBeNull()
-      await expect(document.querySelector(`[data-testid="${tid.daemonUpdateNotice}"]`)).not.toBeNull()
-      await expect(canvasElement.querySelector(`[data-testid="${tid.userBarExtension}"]`)).toBeNull()
-    })
+    await assertMobileUpdatePopover(canvasElement)
   },
 }
 
 export const MobileLightProfile: Story = {
   args: {
     mode: "home",
-    themeMode: "light",
     breakpoint: "mobile",
-    homeUnreadCount: 5,
-    serverMentions: 3,
     inboxUnreadCount: 1,
     inboxTodoCount: 0,
     initialExtension: "profile",
@@ -686,34 +642,21 @@ export const MobileLightProfile: Story = {
 export const MobileLightUpdate: Story = {
   args: {
     mode: "home",
-    themeMode: "light",
     breakpoint: "mobile",
-    homeUnreadCount: 5,
-    serverMentions: 3,
     inboxUnreadCount: 1,
     inboxTodoCount: 0,
     initialExtension: "update",
   },
   play: async ({ canvasElement }) => {
-    await waitFor(async () => {
-      await expect(canvasElement.querySelector(`[data-testid="${tid.daemonUpdateBadge}"]`)).not.toBeNull()
-      await expect(document.querySelector(`[data-testid="${tid.serverRailDaemonUpdatePopover}"]`)).not.toBeNull()
-      await expect(document.querySelector(`[data-testid="${tid.daemonUpdateNotice}"]`)).not.toBeNull()
-      await expect(canvasElement.querySelector(`[data-testid="${tid.userBarExtension}"]`)).toBeNull()
-    })
+    await assertMobileUpdatePopover(canvasElement)
   },
 }
 
 export const MobileDarkInboxPinned: Story = {
   globals: { theme: "dark" },
   args: {
-    mode: "server",
-    themeMode: "dark",
+    ...DARK_SERVER_BASE,
     breakpoint: "mobile",
-    homeUnreadCount: 12,
-    serverMentions: 3,
-    inboxUnreadCount: 6,
-    inboxTodoCount: 1,
     initialInboxOpen: true,
     initialInboxTab: "pinned",
   },
@@ -750,7 +693,6 @@ export const MobileDarkSingleUnread: Story = {
     inboxUnreadCount: 1,
     inboxTodoCount: 0,
     initialInboxOpen: true,
-    initialInboxTab: "unreads",
     inboxScenario: "single-unread",
   },
   play: async ({ canvasElement }) => {
@@ -777,65 +719,21 @@ export const MobileDarkSingleUnread: Story = {
 }
 
 export const DesktopLightInboxForumArchived: Story = {
-  args: {
-    mode: "server",
-    themeMode: "light",
-    breakpoint: "desktop",
-    homeUnreadCount: 2,
-    serverMentions: 0,
-    inboxUnreadCount: 3,
-    inboxTodoCount: 0,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "forum-archived",
-  },
+  args: { ...FORUM_ARCHIVED_ARGS },
 }
 
 export const DesktopDarkInboxForumArchived: Story = {
   globals: { theme: "dark" },
-  args: {
-    mode: "server",
-    themeMode: "dark",
-    breakpoint: "desktop",
-    homeUnreadCount: 2,
-    serverMentions: 0,
-    inboxUnreadCount: 3,
-    inboxTodoCount: 0,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "forum-archived",
-  },
+  args: { ...FORUM_ARCHIVED_ARGS, themeMode: "dark" },
 }
 
 export const MobileLightInboxForumArchived: Story = {
-  args: {
-    mode: "server",
-    themeMode: "light",
-    breakpoint: "mobile",
-    homeUnreadCount: 2,
-    serverMentions: 0,
-    inboxUnreadCount: 3,
-    inboxTodoCount: 0,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "forum-archived",
-  },
+  args: { ...FORUM_ARCHIVED_ARGS, breakpoint: "mobile" },
 }
 
 export const MobileDarkInboxForumArchived: Story = {
   globals: { theme: "dark" },
-  args: {
-    mode: "server",
-    themeMode: "dark",
-    breakpoint: "mobile",
-    homeUnreadCount: 2,
-    serverMentions: 0,
-    inboxUnreadCount: 3,
-    inboxTodoCount: 0,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "forum-archived",
-  },
+  args: { ...FORUM_ARCHIVED_ARGS, themeMode: "dark", breakpoint: "mobile" },
 }
 
 async function assertFriendRequestDeckAlignment(
@@ -868,18 +766,12 @@ async function assertFriendRequestDeckAlignment(
 export const MobileDarkFriendRequestSingleUnread: Story = {
   globals: { theme: "dark" },
   args: {
-    mode: "server",
+    ...FRIEND_REQUEST_BASE,
     themeMode: "dark",
     breakpoint: "mobile",
     constrainMobileFrame: true,
-    homeUnreadCount: 1,
     serverMentions: 0,
     inboxUnreadCount: 1,
-    inboxTodoCount: 0,
-    friendRequestCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "friend-requests",
   },
   play: async ({ canvasElement }) => {
     await expect(document.documentElement.classList.contains("dark")).toBe(true)
@@ -889,18 +781,11 @@ export const MobileDarkFriendRequestSingleUnread: Story = {
 
 export const MobileLightFriendRequestSingleUnread: Story = {
   args: {
-    mode: "server",
-    themeMode: "light",
+    ...FRIEND_REQUEST_BASE,
     breakpoint: "mobile",
     constrainMobileFrame: true,
-    homeUnreadCount: 1,
     serverMentions: 0,
     inboxUnreadCount: 1,
-    inboxTodoCount: 0,
-    friendRequestCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "friend-requests",
   },
   play: async ({ canvasElement }) => {
     await assertFriendRequestDeckAlignment(canvasElement, { minGapPx: 8, maxGapPx: 16 })
@@ -910,18 +795,12 @@ export const MobileLightFriendRequestSingleUnread: Story = {
 export const MobileDarkFriendRequestFannedUnreads: Story = {
   globals: { theme: "dark" },
   args: {
-    mode: "server",
+    ...FRIEND_REQUEST_BASE,
     themeMode: "dark",
     breakpoint: "mobile",
     constrainMobileFrame: true,
-    homeUnreadCount: 1,
     serverMentions: 2,
     inboxUnreadCount: 3,
-    inboxTodoCount: 0,
-    friendRequestCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "friend-requests",
   },
   play: async () => {
     await expect(document.documentElement.classList.contains("dark")).toBe(true)
@@ -932,17 +811,10 @@ export const MobileDarkFriendRequestFannedUnreads: Story = {
 export const DesktopDarkFriendRequestFannedUnreads: Story = {
   globals: { theme: "dark" },
   args: {
-    mode: "server",
+    ...FRIEND_REQUEST_BASE,
     themeMode: "dark",
-    breakpoint: "desktop",
-    homeUnreadCount: 1,
     serverMentions: 2,
     inboxUnreadCount: 3,
-    inboxTodoCount: 0,
-    friendRequestCount: 1,
-    initialInboxOpen: true,
-    initialInboxTab: "unreads",
-    inboxScenario: "friend-requests",
   },
   play: async () => {
     await expect(document.documentElement.classList.contains("dark")).toBe(true)

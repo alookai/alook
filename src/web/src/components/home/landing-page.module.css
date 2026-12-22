@@ -274,8 +274,7 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
   color: var(--landing-text);
 }
 
-.nav a:focus-visible,
-.primaryAction:focus-visible {
+.nav a:focus-visible {
   outline: 2px solid var(--landing-text);
   outline-offset: 4px;
 }
@@ -350,32 +349,6 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 
 .heroCopy > .heroActions {
   margin-top: auto;
-}
-
-.primaryAction {
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 0 24px;
-  border: 1px solid var(--landing-text);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.02em;
-  transition:
-    background-color 150ms ease-out,
-    color 150ms ease-out;
-}
-
-.primaryAction {
-  background: var(--landing-text);
-  color: var(--landing-bg);
-}
-
-.primaryAction:hover {
-  background: transparent;
-  color: var(--landing-text);
 }
 
 .faqSection,
@@ -509,18 +482,6 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
   width: 100%;
   max-width: 1240px;
   margin: 0 auto;
-}
-
-.desktopShell {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 82%;
-  overflow: hidden;
-  border: 1px solid var(--landing-border);
-  border-radius: var(--radius-xl);
-  background: var(--background);
-  box-shadow: var(--shadow-md);
 }
 
 .phone {
@@ -1155,10 +1116,6 @@ main.page > .footer {
     align-items: stretch;
   }
 
-  .primaryAction {
-    flex: 1 1 100%;
-  }
-
   .faqSection,
   .closingSection {
     padding: var(--landing-section-space) 24px;
@@ -1234,11 +1191,6 @@ main.page > .footer {
     bottom: 4px;
   }
 
-  .desktopShell {
-    position: relative;
-    width: 100%;
-  }
-
   .phone {
     position: relative;
     right: auto;
@@ -1305,8 +1257,7 @@ main.page > .footer {
     transition: none;
   }
 
-  .nav a,
-  .primaryAction {
+  .nav a {
     transition: none;
   }
 

@@ -358,6 +358,35 @@ export function useWorkSidebarDragBinding({
   }, [drag, dragConnectRef, elementRef])
 }
 
+function useWorkSidebarDropTarget(
+  controller: WorkSidebarDndController | null,
+  resolve: RegisteredWorkDropTarget["resolve"],
+) {
+  return useDrop<OwnedWorkSidebarDragItem, void, { targetId: TargetId }>(
+    () => ({
+      accept: WORK_SIDEBAR_DND_ITEM_TYPE,
+      canDrop: (dragged, monitor) => {
+        if (!controller || dragged.owner !== controller.owner) return false
+        const handlerId = monitor.getHandlerId()
+        const currentFeedback = controller.store.get().feedback
+        if (currentFeedback && handlerId !== null && currentFeedback.targetId === handlerId) {
+          return true
+        }
+        return resolve(dragged, monitor.getClientOffset()) !== null
+      },
+      drop: (dragged, monitor) => {
+        if (!controller || monitor.didDrop()) return
+        const resolved = resolve(dragged, monitor.getClientOffset())
+        if (resolved) controller.executeAction(resolved.action)
+      },
+      collect: (monitor) => ({
+        targetId: monitor.getHandlerId(),
+      }),
+    }),
+    [controller, resolve],
+  )
+}
+
 export function useWorkSidebarDropBinding({
   elementRef,
   dropConnectRef,
@@ -402,29 +431,7 @@ export function useWorkSidebarDropBinding({
     [controller, elementRef, needsPlacement],
   )
 
-  const [{ targetId }, drop] = useDrop<OwnedWorkSidebarDragItem, void, { targetId: TargetId }>(
-    () => ({
-      accept: WORK_SIDEBAR_DND_ITEM_TYPE,
-      canDrop: (dragged, monitor) => {
-        if (!controller || dragged.owner !== controller.owner) return false
-        const handlerId = monitor.getHandlerId()
-        const currentFeedback = controller.store.get().feedback
-        if (currentFeedback && handlerId !== null && currentFeedback.targetId === handlerId) {
-          return true
-        }
-        return resolve(dragged, monitor.getClientOffset()) !== null
-      },
-      drop: (dragged, monitor) => {
-        if (!controller || monitor.didDrop()) return
-        const resolved = resolve(dragged, monitor.getClientOffset())
-        if (resolved) controller.executeAction(resolved.action)
-      },
-      collect: (monitor) => ({
-        targetId: monitor.getHandlerId(),
-      }),
-    }),
-    [controller, resolve],
-  )
+  const [{ targetId }, drop] = useWorkSidebarDropTarget(controller, resolve)
 
   useLayoutEffect(() => {
     const connect = (node: HTMLElement | null) => {
@@ -464,29 +471,7 @@ export function useWorkSidebarDropZone({
     [controller, target],
   )
 
-  const [{ targetId }, drop] = useDrop<OwnedWorkSidebarDragItem, void, { targetId: TargetId }>(
-    () => ({
-      accept: WORK_SIDEBAR_DND_ITEM_TYPE,
-      canDrop: (dragged, monitor) => {
-        if (!controller || dragged.owner !== controller.owner) return false
-        const handlerId = monitor.getHandlerId()
-        const currentFeedback = controller.store.get().feedback
-        if (currentFeedback && handlerId !== null && currentFeedback.targetId === handlerId) {
-          return true
-        }
-        return resolve(dragged) !== null
-      },
-      drop: (dragged, monitor) => {
-        if (!controller || monitor.didDrop()) return
-        const resolved = resolve(dragged)
-        if (resolved) controller.executeAction(resolved.action)
-      },
-      collect: (monitor) => ({
-        targetId: monitor.getHandlerId(),
-      }),
-    }),
-    [controller, resolve],
-  )
+  const [{ targetId }, drop] = useWorkSidebarDropTarget(controller, resolve)
 
   useLayoutEffect(() => {
     if (!controller || targetId === null) return

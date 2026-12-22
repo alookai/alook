@@ -56,6 +56,74 @@ function postedMessage(id: string, seq: number, channelId: string, fields: Parti
     embeds: [{ title: "Canonical embed" }], ...fields })
 }
 
+function postedEnvelope(id: string, seq: number, channelId: string, fields: Partial<import("@alook/shared").CommunityMessageResource> = {}) {
+  const message = postedMessage(id, seq, channelId, fields)
+  return { message, profiles: messageProfilesFixture([message]) }
+}
+
+const DEFAULT_SEND_AUTHOR = { id: "u_me", name: "me", avatar: "M" }
+
+function makeSendArgs(
+  channelId: string,
+  content: string,
+  nonce: string,
+  extra: Record<string, unknown> = {},
+) {
+  return { serverId: "s1", channelId, content, nonce, author: DEFAULT_SEND_AUTHOR, ...extra }
+}
+
+function makeMentionQuestionScenario(channelId: string, mentionId: string, questionId: string, questionContent = "Confirm rollout") {
+  return attentionScenarioFixture({
+    scopes: [{
+      scopeId: channelId, channelId, serverId: "s_1", parentChannelId: null,
+      ordinaryUnread: true, lastUnreadSeq: 5, attentionCount: 1, lastAttentionSeq: 5,
+    }],
+    items: [
+      {
+        id: `mention:${mentionId}`, sourceId: mentionId, kind: "mention" as const,
+        scopeId: channelId, messageId: mentionId, actorUserId: "u_2",
+        createdAt: "2026-11-23T01:00:00.000Z",
+      },
+      {
+        id: `question:${questionId}`, sourceId: questionId, kind: "question" as const,
+        scopeId: channelId, messageId: questionId, actorUserId: "u_2",
+        createdAt: "2026-11-23T01:00:00.000Z",
+      },
+    ],
+    limit: 100,
+    truncated: false,
+    included: attentionIncluded({
+      profiles: [{ userId: "u_2", name: "Two", discriminator: "0002", avatar: "T", avatarVersion: 1 }],
+      messages: [
+        { id: mentionId, channelId, authorId: "u_2", content: "Ping", createdAt: "2026-11-23T01:00:00.000Z", seq: 5 },
+        { id: questionId, channelId, authorId: "u_2", content: questionContent, createdAt: "2026-11-23T01:00:00.000Z", seq: 4, type: "question" },
+      ],
+    }),
+  })
+}
+
+function makeSingleMentionScenario() {
+  return attentionScenarioFixture({
+    scopes: [{
+      scopeId: "ch_1", channelId: "ch_1", serverId: "s_1", parentChannelId: null,
+      ordinaryUnread: false, lastUnreadSeq: 4, lastAttentionSeq: 4, attentionCount: 1,
+    }],
+    items: [{
+      id: "mention:men_1", kind: "mention" as const, sourceId: "men_1", scopeId: "ch_1",
+      messageId: "m_1", actorUserId: "u_2", createdAt: "2026-09-27T00:00:00.000Z",
+    }],
+    limit: 100,
+    truncated: false,
+    included: attentionIncluded({
+      profiles: [{ userId: "u_2", name: "Two", discriminator: "0002", avatar: "T", avatarVersion: 1 }],
+      messages: [{
+        id: "m_1", channelId: "ch_1", authorId: "u_2", content: "hello",
+        createdAt: "2026-09-27T00:00:00.000Z", seq: 4, type: "chat",
+      }],
+    }),
+  })
+}
+
 function sidebarData(threadId = "post_1") {
   return {
     channels: [],
@@ -1003,27 +1071,7 @@ describe("useDeleteMention — rollback", () => {
     const mod = await loadMod()
     await installCanonicalRegistry()
     const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
-    const canonical = attentionScenarioFixture({
-      scopes: [{
-        scopeId: "ch_1", channelId: "ch_1", serverId: "s_1", parentChannelId: null,
-        ordinaryUnread: false, lastUnreadSeq: 4, lastAttentionSeq: 4, attentionCount: 1,
-      }],
-      items: [{
-        id: "mention:men_1", kind: "mention" as const, sourceId: "men_1", scopeId: "ch_1",
-        messageId: "m_1", actorUserId: "u_2", createdAt: "2026-09-27T00:00:00.000Z",
-      }],
-      limit: 100,
-      truncated: false,
-      included: attentionIncluded({
-        profiles: [{
-          userId: "u_2", name: "Two", discriminator: "0002", avatar: "T", avatarVersion: 1,
-        }],
-        messages: [{
-          id: "m_1", channelId: "ch_1", authorId: "u_2", content: "hello",
-          createdAt: "2026-09-27T00:00:00.000Z", seq: 4, type: "chat",
-        }],
-      }),
-    })
+    const canonical = makeSingleMentionScenario()
     ingestAttentionSnapshot(canonicalRegistry!, canonical)
     apiFetchMock.mockImplementation(async (path: string) => (
       path === "/api/community/users/me/attention"
@@ -1048,27 +1096,7 @@ describe("useDeleteMention — rollback", () => {
     const { ingestAttentionSnapshot, ingestMessages, projectCommunityWsEventToDb } = await import(
       "@/lib/community-db/sync"
     )
-    const canonical = attentionScenarioFixture({
-      scopes: [{
-        scopeId: "ch_1", channelId: "ch_1", serverId: "s_1", parentChannelId: null,
-        ordinaryUnread: false, lastUnreadSeq: 4, lastAttentionSeq: 4, attentionCount: 1,
-      }],
-      items: [{
-        id: "mention:men_1", kind: "mention" as const, sourceId: "men_1", scopeId: "ch_1",
-        messageId: "m_1", actorUserId: "u_2", createdAt: "2026-09-27T00:00:00.000Z",
-      }],
-      limit: 100,
-      truncated: false,
-      included: attentionIncluded({
-        profiles: [{
-          userId: "u_2", name: "Two", discriminator: "0002", avatar: "T", avatarVersion: 1,
-        }],
-        messages: [{
-          id: "m_1", channelId: "ch_1", authorId: "u_2", content: "hello",
-          createdAt: "2026-09-27T00:00:00.000Z", seq: 4, type: "chat",
-        }],
-      }),
-    })
+    const canonical = makeSingleMentionScenario()
     ingestAttentionSnapshot(canonicalRegistry!, canonical)
     let fail!: (error: Error) => void
     const held = new Promise((_, reject) => { fail = reject })
@@ -1758,55 +1786,7 @@ describe("useReplyInboxChannel", () => {
     const mod = await loadMod()
     await installCanonicalRegistry()
     const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
-    const canonical = attentionScenarioFixture({
-      scopes: [{
-        scopeId: "ch_1",
-        channelId: "ch_1",
-        serverId: "s_1",
-        parentChannelId: null,
-        ordinaryUnread: true,
-        lastUnreadSeq: 5,
-        attentionCount: 1,
-        lastAttentionSeq: 5,
-      }],
-      items: [
-        {
-          id: "mention:m_5",
-          sourceId: "m_5",
-          kind: "mention" as const,
-          scopeId: "ch_1",
-          messageId: "m_5",
-          actorUserId: "u_2",
-          createdAt: "2026-11-23T01:00:00.000Z",
-        },
-        {
-          id: "question:m_q1",
-          sourceId: "m_q1",
-          kind: "question" as const,
-          scopeId: "ch_1",
-          messageId: "m_q1",
-          actorUserId: "u_2",
-          createdAt: "2026-11-23T01:00:00.000Z",
-        },
-      ],
-      limit: 100,
-      truncated: false,
-      included: attentionIncluded({
-        profiles: [{
-          userId: "u_2", name: "Two", discriminator: "0002", avatar: "T", avatarVersion: 1,
-        }],
-        messages: [
-          {
-            id: "m_5", channelId: "ch_1", authorId: "u_2", content: "Ping",
-            createdAt: "2026-11-23T01:00:00.000Z", seq: 5,
-          },
-          {
-            id: "m_q1", channelId: "ch_1", authorId: "u_2", content: "Confirm rollout",
-            createdAt: "2026-11-23T01:00:00.000Z", seq: 4, type: "question",
-          },
-        ],
-      }),
-    })
+    const canonical = makeMentionQuestionScenario("ch_1", "m_5", "m_q1")
     ingestAttentionSnapshot(canonicalRegistry!, canonical)
 
     const reply = postedMessage("m_reply_10", 6, "ch_1", {
@@ -1933,55 +1913,7 @@ describe("useReplyInboxChannel", () => {
     const { ApiError } = await import("@/lib/errors")
     await installCanonicalRegistry()
     const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
-    const canonical = attentionScenarioFixture({
-      scopes: [{
-        scopeId: "ch_opt",
-        channelId: "ch_opt",
-        serverId: "s_1",
-        parentChannelId: null,
-        ordinaryUnread: true,
-        lastUnreadSeq: 5,
-        attentionCount: 1,
-        lastAttentionSeq: 5,
-      }],
-      items: [
-        {
-          id: "mention:m_opt_5",
-          sourceId: "m_opt_5",
-          kind: "mention" as const,
-          scopeId: "ch_opt",
-          messageId: "m_opt_5",
-          actorUserId: "u_2",
-          createdAt: "2026-11-23T01:00:00.000Z",
-        },
-        {
-          id: "question:m_opt_q1",
-          sourceId: "m_opt_q1",
-          kind: "question" as const,
-          scopeId: "ch_opt",
-          messageId: "m_opt_q1",
-          actorUserId: "u_2",
-          createdAt: "2026-11-23T01:00:00.000Z",
-        },
-      ],
-      limit: 100,
-      truncated: false,
-      included: attentionIncluded({
-        profiles: [{
-          userId: "u_2", name: "Two", discriminator: "0002", avatar: "T", avatarVersion: 1,
-        }],
-        messages: [
-          {
-            id: "m_opt_5", channelId: "ch_opt", authorId: "u_2", content: "Ping",
-            createdAt: "2026-11-23T01:00:00.000Z", seq: 5,
-          },
-          {
-            id: "m_opt_q1", channelId: "ch_opt", authorId: "u_2", content: "Confirm",
-            createdAt: "2026-11-23T01:00:00.000Z", seq: 4, type: "question",
-          },
-        ],
-      }),
-    })
+    const canonical = makeMentionQuestionScenario("ch_opt", "m_opt_5", "m_opt_q1", "Confirm")
     ingestAttentionSnapshot(canonicalRegistry!, canonical)
 
     let rejectPost!: (reason: unknown) => void
@@ -2080,20 +2012,8 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
     let dm1!: Promise<unknown>
     let dm2!: Promise<unknown>
     act(() => {
-      ch1 = sendChannel.mutateAsync({
-        serverId: "s1",
-        channelId: "ch_fifo",
-        content: "first-ch",
-        nonce: "n_ch_1",
-        author: { id: "u_me", name: "me", avatar: "M" },
-      })
-      ch2 = sendChannel.mutateAsync({
-        serverId: "s1",
-        channelId: "ch_fifo",
-        content: "second-ch",
-        nonce: "n_ch_2",
-        author: { id: "u_me", name: "me", avatar: "M" },
-      })
+      ch1 = sendChannel.mutateAsync(makeSendArgs("ch_fifo", "first-ch", "n_ch_1"))
+      ch2 = sendChannel.mutateAsync(makeSendArgs("ch_fifo", "second-ch", "n_ch_2"))
       dm1 = sendDm.mutateAsync({ dmId: "dm_fifo", content: "first-dm", nonce: "n_dm_1" })
       dm2 = sendDm.mutateAsync({ dmId: "dm_fifo", content: "second-dm", nonce: "n_dm_2" })
     })
@@ -2105,28 +2025,23 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
       ["/api/community/channels/dm_fifo/messages", "first-dm"],
     ])
 
-    const mCh1 = postedMessage("srv_ch_1", 1, "ch_fifo", { content: "first-ch", clientNonce: "n_ch_1" })
-    const mCh2 = postedMessage("srv_ch_2", 2, "ch_fifo", { content: "second-ch", clientNonce: "n_ch_2" })
-    const mDm1 = postedMessage("srv_dm_1", 1, "dm_fifo", { content: "first-dm", clientNonce: "n_dm_1" })
-    const mDm2 = postedMessage("srv_dm_2", 2, "dm_fifo", { content: "second-dm", clientNonce: "n_dm_2" })
-
     await act(async () => {
-      resolvers[0]!.resolve({ message: mCh1, profiles: messageProfilesFixture([mCh1]) })
+      resolvers[0]!.resolve(postedEnvelope("srv_ch_1", 1, "ch_fifo", { content: "first-ch", clientNonce: "n_ch_1" }))
       await ch1
     })
     await waitFor(() => expect(resolvers).toHaveLength(3))
     expect(resolvers[2]).toMatchObject({ url: "/api/community/channels/ch_fifo/messages", content: "second-ch" })
 
     await act(async () => {
-      resolvers[1]!.resolve({ message: mDm1, profiles: messageProfilesFixture([mDm1]) })
+      resolvers[1]!.resolve(postedEnvelope("srv_dm_1", 1, "dm_fifo", { content: "first-dm", clientNonce: "n_dm_1" }))
       await dm1
     })
     await waitFor(() => expect(resolvers).toHaveLength(4))
     expect(resolvers[3]).toMatchObject({ url: "/api/community/channels/dm_fifo/messages", content: "second-dm" })
 
     await act(async () => {
-      resolvers[2]!.resolve({ message: mCh2, profiles: messageProfilesFixture([mCh2]) })
-      resolvers[3]!.resolve({ message: mDm2, profiles: messageProfilesFixture([mDm2]) })
+      resolvers[2]!.resolve(postedEnvelope("srv_ch_2", 2, "ch_fifo", { content: "second-ch", clientNonce: "n_ch_2" }))
+      resolvers[3]!.resolve(postedEnvelope("srv_dm_2", 2, "dm_fifo", { content: "second-dm", clientNonce: "n_dm_2" }))
       await Promise.all([ch2, dm2])
     })
     expect(apiFetchMock).toHaveBeenCalledTimes(4)
@@ -2147,20 +2062,8 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
     let err1!: Promise<unknown>
     let ok2!: Promise<unknown>
     act(() => {
-      err1 = sendChannel.mutateAsync({
-        serverId: "s1",
-        channelId: "ch_err",
-        content: "m1-fail",
-        nonce: "n_err_1",
-        author: { id: "u_me", name: "me", avatar: "M" },
-      }).catch((e) => e)
-      ok2 = sendChannel.mutateAsync({
-        serverId: "s1",
-        channelId: "ch_err",
-        content: "m2-ok",
-        nonce: "n_err_2",
-        author: { id: "u_me", name: "me", avatar: "M" },
-      })
+      err1 = sendChannel.mutateAsync(makeSendArgs("ch_err", "m1-fail", "n_err_1")).catch((e) => e)
+      ok2 = sendChannel.mutateAsync(makeSendArgs("ch_err", "m2-ok", "n_err_2"))
     })
     await waitFor(() => expect(pending).toHaveLength(1))
     expect(pending[0]?.content).toBe("m1-fail")
@@ -2173,9 +2076,8 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
     await waitFor(() => expect(pending).toHaveLength(2))
     expect(pending[1]?.content).toBe("m2-ok")
 
-    const m2Confirmed = postedMessage("srv_err_2", 2, "ch_err", { content: "m2-ok", clientNonce: "n_err_2" })
     await act(async () => {
-      pending[1]!.resolve({ message: m2Confirmed, profiles: messageProfilesFixture([m2Confirmed]) })
+      pending[1]!.resolve(postedEnvelope("srv_err_2", 2, "ch_err", { content: "m2-ok", clientNonce: "n_err_2" }))
       await ok2
     })
 
@@ -2194,29 +2096,9 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
     let aborted2!: Promise<unknown>
     let ok3!: Promise<unknown>
     act(() => {
-      aborted1 = sendChannel.mutateAsync({
-        serverId: "s1",
-        channelId: "ch_abort",
-        content: "m1-abort",
-        nonce: "n_ab_1",
-        assertActive: assert1,
-        author: { id: "u_me", name: "me", avatar: "M" },
-      }).catch((e) => e)
-      aborted2 = sendChannel.mutateAsync({
-        serverId: "s1",
-        channelId: "ch_abort",
-        content: "m2-queued-abort",
-        nonce: "n_ab_2",
-        assertActive: assert2,
-        author: { id: "u_me", name: "me", avatar: "M" },
-      }).catch((e) => e)
-      ok3 = sendChannel.mutateAsync({
-        serverId: "s1",
-        channelId: "ch_abort",
-        content: "m3-after-abort",
-        nonce: "n_ab_3",
-        author: { id: "u_me", name: "me", avatar: "M" },
-      })
+      aborted1 = sendChannel.mutateAsync(makeSendArgs("ch_abort", "m1-abort", "n_ab_1", { assertActive: assert1 })).catch((e) => e)
+      aborted2 = sendChannel.mutateAsync(makeSendArgs("ch_abort", "m2-queued-abort", "n_ab_2", { assertActive: assert2 })).catch((e) => e)
+      ok3 = sendChannel.mutateAsync(makeSendArgs("ch_abort", "m3-after-abort", "n_ab_3"))
     })
 
     await waitFor(() => expect(pending).toHaveLength(1))
@@ -2240,9 +2122,8 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
     await waitFor(() => expect(pending).toHaveLength(2))
     expect(pending[1]?.content).toBe("m3-after-abort")
 
-    const m3Confirmed = postedMessage("srv_ab_3", 3, "ch_abort", { content: "m3-after-abort", clientNonce: "n_ab_3" })
     await act(async () => {
-      pending[1]!.resolve({ message: m3Confirmed, profiles: messageProfilesFixture([m3Confirmed]) })
+      pending[1]!.resolve(postedEnvelope("srv_ab_3", 3, "ch_abort", { content: "m3-after-abort", clientNonce: "n_ab_3" }))
       await ok3
     })
   })
@@ -2270,27 +2151,9 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
       let p2!: Promise<unknown>
       let pOtherQc!: Promise<unknown>
       act(() => {
-        p1 = sendChannel.mutateAsync({
-          serverId: "s1",
-          channelId: "ch_shared",
-          content: "qc1-ch1",
-          nonce: "n_iso_1",
-          author: { id: "u_me", name: "me", avatar: "M" },
-        })
-        p2 = sendChannel.mutateAsync({
-          serverId: "s1",
-          channelId: "ch_other",
-          content: "qc1-ch2",
-          nonce: "n_iso_2",
-          author: { id: "u_me", name: "me", avatar: "M" },
-        })
-        pOtherQc = otherSend.mutateAsync({
-          serverId: "s1",
-          channelId: "ch_shared",
-          content: "qc2-ch1",
-          nonce: "n_iso_3",
-          author: { id: "u_me", name: "me", avatar: "M" },
-        })
+        p1 = sendChannel.mutateAsync(makeSendArgs("ch_shared", "qc1-ch1", "n_iso_1"))
+        p2 = sendChannel.mutateAsync(makeSendArgs("ch_other", "qc1-ch2", "n_iso_2"))
+        pOtherQc = otherSend.mutateAsync(makeSendArgs("ch_shared", "qc2-ch1", "n_iso_3"))
       })
 
       await waitFor(() => expect(inFlight).toHaveLength(3))
@@ -2300,13 +2163,10 @@ describe("useSendScopedMessage — per-scope FIFO serialization", () => {
         ["/api/community/channels/ch_shared/messages", "qc2-ch1"],
       ])
 
-      const m1 = postedMessage("srv_iso_1", 1, "ch_shared", { content: "qc1-ch1", clientNonce: "n_iso_1" })
-      const m2 = postedMessage("srv_iso_2", 1, "ch_other", { content: "qc1-ch2", clientNonce: "n_iso_2" })
-      const m3 = postedMessage("srv_iso_3", 1, "ch_shared", { content: "qc2-ch1", clientNonce: "n_iso_3" })
       await act(async () => {
-        inFlight[0]!.resolve({ message: m1, profiles: messageProfilesFixture([m1]) })
-        inFlight[1]!.resolve({ message: m2, profiles: messageProfilesFixture([m2]) })
-        inFlight[2]!.resolve({ message: m3, profiles: messageProfilesFixture([m3]) })
+        inFlight[0]!.resolve(postedEnvelope("srv_iso_1", 1, "ch_shared", { content: "qc1-ch1", clientNonce: "n_iso_1" }))
+        inFlight[1]!.resolve(postedEnvelope("srv_iso_2", 1, "ch_other", { content: "qc1-ch2", clientNonce: "n_iso_2" }))
+        inFlight[2]!.resolve(postedEnvelope("srv_iso_3", 1, "ch_shared", { content: "qc2-ch1", clientNonce: "n_iso_3" }))
         await Promise.all([p1, p2, pOtherQc])
       })
     } finally {

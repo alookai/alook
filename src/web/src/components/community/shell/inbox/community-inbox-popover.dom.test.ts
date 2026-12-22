@@ -43,6 +43,140 @@ function renderInboxMessages(element: React.ReactElement) {
   return render(React.createElement(QueryClientProvider, { client: new QueryClient() }, element))
 }
 
+type InboxPopoverProps = React.ComponentProps<typeof InboxPopover>
+
+function popoverProps(overrides: Partial<InboxPopoverProps> = {}): InboxPopoverProps {
+  return {
+    unreads: [],
+    unreadDms: [],
+    mentions: [],
+    marked: [],
+    hasProjectedUnreads: false,
+    hasProjectedMentions: false,
+    ...overrides,
+  }
+}
+
+function popoverEl(overrides: Partial<InboxPopoverProps> = {}) {
+  return React.createElement(InboxPopover, popoverProps(overrides))
+}
+
+function renderPopover(overrides: Partial<InboxPopoverProps> = {}) {
+  return render(popoverEl(overrides))
+}
+
+function renderPopoverWithQuery(overrides: Partial<InboxPopoverProps> = {}) {
+  return renderInboxMessages(popoverEl(overrides))
+}
+
+async function withMatchMedia<T>(matcher: (query: string) => boolean, run: () => Promise<T> | T): Promise<T> {
+  const originalMatchMedia = window.matchMedia
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: matcher(query),
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+  try {
+    return await run()
+  } finally {
+    window.matchMedia = originalMatchMedia
+  }
+}
+
+function makeUnreadDm(overrides: Partial<UnreadDm> & Pick<UnreadDm, "channelId">): UnreadDm {
+  return {
+    otherUserId: "u_peer",
+    otherUserName: "Peer",
+    otherUserDiscriminator: "0001",
+    otherUserAvatar: "P",
+    otherUserAvatarVersion: 0,
+    lastMessageAt: "2026-11-23T03:00:00.000Z",
+    ...overrides,
+  }
+}
+
+function makeTextServer(
+  channel: Partial<UnreadServer["channels"][number]> & { channelId: string; channelName?: string },
+  server: { serverId?: string; serverName?: string } = {},
+): UnreadServer {
+  return {
+    serverId: server.serverId ?? "s1",
+    serverName: server.serverName ?? "Alook",
+    channels: [{
+      channelName: "gus-uiux",
+      type: "text",
+      lastMessageAt: "2026-11-23T03:00:00.000Z",
+      lastUnreadSeq: 2,
+      unreadCount: 1,
+      mentionCount: 1,
+      hasDirectUnread: true,
+      children: [],
+      ...channel,
+    }],
+  }
+}
+
+function makeDecisionCard(
+  summary: string,
+  question: string,
+  options: Array<{ id: string; label: string; recommended?: boolean }>,
+  assignees: Array<{ userId: string; handle: string }> = [{ userId: "u_gus", handle: "gus#1813" }],
+  extra: { id?: string; multiSelect?: boolean; allowOther?: boolean } = {},
+) {
+  return buildDecisionCardEmbed(
+    DecisionCardInputSchema.parse({
+      summary,
+      questions: [{
+        id: extra.id ?? "q1",
+        question,
+        ...(extra.multiSelect !== undefined ? { multiSelect: extra.multiSelect } : {}),
+        ...(extra.allowOther !== undefined ? { allowOther: extra.allowOther } : {}),
+        options,
+      }],
+    }),
+    assignees,
+  )
+}
+
+function makeInboxTodo(
+  overrides: Partial<Omit<InboxTodo, "m">> & {
+    messageId: string
+    summary: string
+    decisionCard: NonNullable<InboxTodo["m"]["decisionCard"]>
+    m?: Partial<InboxTodo["m"]>
+  },
+): InboxTodo {
+  const { messageId, summary, decisionCard, m, ...rest } = overrides
+  const createdAt = rest.createdAt ?? "2026-11-23T03:50:00.000Z"
+  return {
+    id: `question:${messageId}`,
+    messageId,
+    channelId: `ch_${messageId}`,
+    serverId: "srv_1",
+    server: "Alook",
+    channel: "gus-uiux",
+    parentChannelId: null,
+    createdAt,
+    ...rest,
+    m: {
+      id: messageId,
+      type: "question",
+      seq: 20,
+      authorId: "bot_evan",
+      authorName: "Evan You",
+      createdAt,
+      content: summary,
+      decisionCard,
+      ...m,
+    },
+  }
+}
+
 vi.mock("@/components/ui/tabs", () => ({
   Tabs: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => {
     mocks.tabs(props)
@@ -169,16 +303,7 @@ function unreadFixture(): UnreadServer[] {
 }
 
 function popover(onOpenChannel: ReturnType<typeof vi.fn>, onOpenThread: ReturnType<typeof vi.fn>) {
-  return React.createElement(InboxPopover, {
-    unreads: unreadFixture(),
-    unreadDms: [],
-    mentions: [],
-    marked: [],
-    hasProjectedUnreads: true,
-    hasProjectedMentions: false,
-    onOpenChannel,
-    onOpenThread,
-  })
+  return popoverEl({ unreads: unreadFixture(), hasProjectedUnreads: true, onOpenChannel, onOpenThread })
 }
 
 describe("InboxPopover thread opener rows", () => {
@@ -311,16 +436,7 @@ describe("InboxPopover thread opener rows", () => {
     const unreads = unreadFixture()
     unreads[0]!.channels[0]!.hasDirectUnread = false
     const onOpenChannel = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads,
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      onOpenChannel,
-      onOpenThread: vi.fn(),
-    }))
+    const renderer = renderPopover({ unreads, hasProjectedUnreads: true, onOpenChannel, onOpenThread: vi.fn() })
     const parentRows = renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))
     expect(parentRows).toHaveLength(0)
     expect(renderer.queryAllByTestId(tid.inboxUnreadChild("p1"))).toHaveLength(1)
@@ -333,16 +449,7 @@ describe("InboxPopover thread opener rows", () => {
     const unreads = unreadFixture()
     unreads[0]!.channels[0]!.mentionCount = 2
     unreads[0]!.channels[0]!.unreadCount = 3
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads,
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      onOpenChannel,
-      onOpenThread: vi.fn(),
-    }))
+    const renderer = renderPopover({ unreads, hasProjectedUnreads: true, onOpenChannel, onOpenThread: vi.fn() })
     const parentRows = renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))
     expect(parentRows).toHaveLength(1)
     expect(renderer.queryAllByTestId(tid.inboxUnreadChild("p1"))).toHaveLength(1)
@@ -359,15 +466,7 @@ describe("InboxPopover thread opener rows", () => {
     const unreads = unreadFixture()
     unreads[0]!.channels[0]!.hasDirectUnread = false
     unreads[0]!.channels[0]!.children = unreads[0]!.channels[0]!.children.slice(0, 1)
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads,
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      onOpenThread: vi.fn(),
-    }))
+    const renderer = renderPopover({ unreads, hasProjectedUnreads: true, onOpenThread: vi.fn() })
     expect(renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))).toHaveLength(0)
     expect(renderer.queryAllByTestId(tid.inboxUnreadChild("p1"))).toHaveLength(1)
     expect(renderer.queryAllByTestId(tid.inboxUnreadChild("t1"))).toHaveLength(0)
@@ -381,16 +480,7 @@ describe("InboxPopover thread opener rows", () => {
     parent.unreadCount = 3
     parent.children[0]!.unreadCount = 5
     parent.children[1]!.unreadCount = 1
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads,
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      onOpenChannel,
-      onOpenThread: vi.fn(),
-    }))
+    const renderer = renderPopover({ unreads, hasProjectedUnreads: true, onOpenChannel, onOpenThread: vi.fn() })
     const parentRows = renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))
     const openerRows = renderer.queryAllByTestId(tid.inboxUnreadChild("p1"))
     expect(parentRows).toHaveLength(1)
@@ -510,26 +600,22 @@ describe("InboxPopover friend requests", () => {
     mocks.profiles.set("u_friend", { id: "u_friend", name: "Ada", discriminator: "0001" })
     const onOpenFriendRequests = vi.fn()
     const onAcceptFriendRequest = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
+    const renderer = renderPopover({
       friendRequests: [friendRequest],
       unreads: unreadFixture(),
-      unreadDms: [{
+      unreadDms: [makeUnreadDm({
         channelId: "dm1",
         otherUserId: "u2",
         otherUserName: "Grace",
-        otherUserDiscriminator: "0001",
         otherUserAvatar: "G",
         otherUserAvatarVersion: 1,
         lastMessageAt: "2026-09-12T00:00:00Z",
-      }],
-      mentions: [],
-      marked: [],
+      })],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onOpenFriendRequests,
       onAcceptFriendRequest,
       onOpenThread: vi.fn(),
-    }))
+    })
     const text = renderer.container.textContent ?? ""
     expect(text).not.toContain("sent you a friend request")
     const requestTitle = renderer.getByText("Friend requests — 1")
@@ -556,52 +642,31 @@ describe("InboxPopover friend requests", () => {
   })
 
   it("keeps request-only state out of Caught up while hiding Mark all read", () => {
-    const renderer = render(React.createElement(InboxPopover, {
-      friendRequests: [friendRequest],
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-      onMarkAllRead: vi.fn(),
-    }))
+    const renderer = renderPopover({ friendRequests: [friendRequest], onMarkAllRead: vi.fn() })
     expect(renderer.queryByText("Caught up")).toBeNull()
     expect(renderer.queryByRole("button", { name: "Mark all read" })).toBeNull()
   })
 
   it("renders a pending tombstone and an accessible retryable error", () => {
     const onRetryFriendRequest = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
+    const renderer = renderPopover({
       friendRequests: [{
         ...friendRequest,
         action: "accept",
         status: "error",
         error: "Couldn’t accept this request. Try again.",
       }],
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
       onRetryFriendRequest,
-    }))
+    })
     expect(renderer.getByRole("status").textContent).toContain("Couldn’t accept")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(onRetryFriendRequest).toHaveBeenCalledTimes(1)
   })
 
   it("announces row-local pending state and locks only that request", () => {
-    const renderer = render(React.createElement(InboxPopover, {
+    const renderer = renderPopover({
       friendRequests: [{ ...friendRequest, action: "accept", status: "pending" }],
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-    }))
+    })
     expect(renderer.getByTestId(tid.inboxFriendRequest("fr_1"))).toHaveAttribute(
       "aria-busy",
       "true",
@@ -611,23 +676,18 @@ describe("InboxPopover friend requests", () => {
   })
 
   it("aligns friend request horizontal gutters with the unread deck and collapses single-card fan depth", () => {
-    const renderer = render(React.createElement(InboxPopover, {
+    const renderer = renderPopover({
       friendRequests: [friendRequest],
-      unreads: [],
-      unreadDms: [{
+      unreadDms: [makeUnreadDm({
         channelId: "dm1",
         otherUserId: "u2",
         otherUserName: "Grace",
-        otherUserDiscriminator: "0001",
         otherUserAvatar: "G",
         otherUserAvatarVersion: 1,
         lastMessageAt: "2026-09-12T00:00:00Z",
-      }],
-      mentions: [],
-      marked: [],
+      })],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-    }))
+    })
     const requestRow = renderer.getByTestId(tid.inboxFriendRequest("fr_1"))
     const scrollContent = requestRow.parentElement!
     expect(scrollContent.className).toContain("px-4")
@@ -640,7 +700,7 @@ describe("InboxPopover friend requests", () => {
 
 it("keeps failed marked reads distinct from empty and disables pending retry", () => {
   const onRetryMarked = vi.fn()
-  const props = { unreads: [], unreadDms: [], mentions: [], marked: [], markedError: true, onRetryMarked, hasProjectedUnreads: false, hasProjectedMentions: false }
+  const props = popoverProps({ markedError: true, onRetryMarked })
   const renderer = render(React.createElement(InboxPopover, props))
   expect(renderer.queryByText("No marked messages")).toBeNull()
   fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
@@ -654,34 +714,19 @@ it("keeps failed marked reads distinct from empty and disables pending retry", (
 describe("InboxPopover attention errors", () => {
   it("shows Marked failure and retries without claiming an empty list", () => {
     const onRetryMarked = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [], unreadDms: [], mentions: [], marked: [], markedError: true, onRetryMarked,
-      hasProjectedUnreads: false, hasProjectedMentions: false,
-    }))
+    const renderer = renderPopover({ markedError: true, onRetryMarked })
     const marked = renderer.getByTestId(tid.inboxTabScroll("marked"))
     expect(marked.textContent).not.toContain("No marked messages")
     expect(marked.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load Inbox")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(onRetryMarked).toHaveBeenCalledOnce()
-    renderer.rerender(React.createElement(InboxPopover, {
-      unreads: [], unreadDms: [], mentions: [], marked: [], markedError: false,
-      hasProjectedUnreads: false, hasProjectedMentions: false,
-    }))
+    renderer.rerender(popoverEl({ markedError: false }))
     expect(marked.textContent).toContain("No marked messages")
   })
 
   it("shows Retry instead of Caught up on an initial attention failure", () => {
     const onRetryAttention = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      attentionError: true,
-      onRetryAttention,
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-    }))
+    const renderer = renderPopover({ attentionError: true, onRetryAttention })
     expect(renderer.queryByText("Caught up")).toBeNull()
     expect(renderer.getAllByRole("alert")).toHaveLength(1)
     expect(renderer.getAllByRole("alert")[0]).toHaveTextContent("Couldn\'t load Inbox")
@@ -691,17 +736,7 @@ describe("InboxPopover attention errors", () => {
 
   it("keeps Pinned tab loading and failure states distinct from empty and wires retry", () => {
     const onRetryPinned = vi.fn()
-    const baseProps = {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      pinnedDms: [],
-      activeTab: "pinned" as const,
-      onRetryPinned,
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-    }
+    const baseProps = popoverProps({ pinnedDms: [], activeTab: "pinned", onRetryPinned })
     const renderer = render(React.createElement(InboxPopover, { ...baseProps, pinnedLoading: true }))
     const pinned = renderer.getByTestId(tid.inboxTabScroll("pinned"))
     expect(pinned.querySelector('[role="status"]')).not.toBeNull()
@@ -830,26 +865,22 @@ describe("InboxPopover DM rows", () => {
   })
 
   it("opens the same DM from its header and preview text", () => {
-    const dm: UnreadDm = {
+    const dm = makeUnreadDm({
       channelId: "dm-new",
       otherUserId: "user-new",
       otherUserName: "New peer",
       otherUserDiscriminator: "2222",
       otherUserAvatar: "N",
       lastMessageAt: "2026-08-24T00:00:00.000Z",
-    }
+    })
     const onOpenDm = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
+    const renderer = renderPopover({
       unreadDms: [dm],
-      mentions: [],
-      marked: [],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onOpenThread: vi.fn(),
       onOpenDm,
       renderUnreadMessages: () => React.createElement("span", null, "Current DM preview"),
-    }))
+    })
 
     const row = renderer.getByTestId(tid.inboxUnreadDm(dm.channelId))
     expect(row).toHaveAttribute("href", "/c/me/dm-new")
@@ -867,10 +898,7 @@ describe("InboxPopover responsive continuity", () => {
   it("keeps active tab controlled and notifies when Marked tab is selected", () => {
     const onActiveTabChange = vi.fn()
     const onMarkedTabSelected = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
+    const renderer = renderPopover({
       marked: [
         {
           id: "mk-1",
@@ -889,13 +917,11 @@ describe("InboxPopover responsive continuity", () => {
           m: { id: "m2", seq: 2, type: "chat", authorName: "Bob", content: "Second marked" },
         },
       ],
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
       activeTab: "marked",
       onActiveTabChange,
       onMarkedTabSelected,
       surface: "mobile",
-    }))
+    })
 
     const tabs = mocks.tabs.mock.calls.at(-1)![0] as {
       onValueChange: (value: string) => void
@@ -915,16 +941,7 @@ describe("InboxPopover responsive continuity", () => {
 
   it("does not reserve extension header space for a shell close button and renders Mark all read inside the Inbox Dock when unreads exist", () => {
     const onMarkAllRead = vi.fn()
-    const emptyRenderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-      onMarkAllRead,
-      surface: "extension",
-    }))
+    const emptyRenderer = renderPopover({ onMarkAllRead, surface: "extension" })
 
     const header = emptyRenderer.container.querySelector('[data-slot="inbox-header"]')
     expect(header).toBeInTheDocument()
@@ -933,13 +950,9 @@ describe("InboxPopover responsive continuity", () => {
     expect(emptyRenderer.container.querySelector('[data-slot="separator"]')).toBeNull()
     expect(emptyRenderer.queryByRole("button", { name: "Mark all read" })).toBeNull()
 
-    emptyRenderer.rerender(React.createElement(InboxPopover, {
+    emptyRenderer.rerender(popoverEl({
       unreads: unreadFixture(),
-      unreadDms: [],
-      mentions: [],
-      marked: [],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onMarkAllRead,
       surface: "extension",
     }))
@@ -954,16 +967,12 @@ describe("InboxPopover responsive continuity", () => {
 
   it("renders Mark all read at the right end of the Inbox Dock only on the Unreads tab and exposes only Unreads and Marked tabs", () => {
     const onMarkAllRead = vi.fn()
-    const renderer = render(React.createElement(InboxPopover, {
+    const renderer = renderPopover({
       unreads: unreadFixture(),
-      unreadDms: [],
-      mentions: [],
-      marked: [],
       activeTab: "unreads",
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onMarkAllRead,
-    }))
+    })
 
     const markAllButtons = renderer.getAllByRole("button", { name: "Mark all read" })
     expect(markAllButtons).toHaveLength(1)
@@ -974,14 +983,10 @@ describe("InboxPopover responsive continuity", () => {
     expect(renderer.container.querySelector('tabs-content[value="marked"]')?.contains(markAll)).toBe(false)
     expect(renderer.queryByRole("tab", { name: /Questions/i })).toBeNull()
 
-    renderer.rerender(React.createElement(InboxPopover, {
+    renderer.rerender(popoverEl({
       unreads: unreadFixture(),
-      unreadDms: [],
-      mentions: [],
-      marked: [],
       activeTab: "marked",
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onMarkAllRead,
     }))
     expect(renderer.queryByRole("button", { name: "Mark all read" })).toBeNull()
@@ -990,58 +995,32 @@ describe("InboxPopover responsive continuity", () => {
 
 describe("InboxPopover Questions in unified Unreads stream", () => {
   it("renders pending question cards and submits directly inside Inbox without navigating away", async () => {
-    const card = buildDecisionCardEmbed(
-      DecisionCardInputSchema.parse({
-        summary: "Confirm release timing",
-        questions: [{
-          id: "timing",
-          question: "When should we publish?",
-          options: [
-            { id: "today", label: "Today", recommended: true },
-            { id: "next", label: "Next week" },
-          ],
-        }],
-      }),
-      [{ userId: "u_gus", handle: "gus#1813" }],
-    )
-    const todo: InboxTodo = {
-      id: "question:m_q1",
+    const card = makeDecisionCard("Confirm release timing", "When should we publish?", [
+      { id: "today", label: "Today", recommended: true },
+      { id: "next", label: "Next week" },
+    ], undefined, { id: "timing" })
+    const todo = makeInboxTodo({
       messageId: "m_q1",
       channelId: "thread_1",
-      serverId: "srv_1",
-      server: "Alook",
       channel: "gus-issues",
-      parentChannelId: null,
       createdAt: "2026-11-21T07:00:00.000Z",
-      m: {
-        id: "m_q1",
-        type: "question",
-        seq: 12,
-        authorId: "bot_evan",
-        authorName: "Evan You",
-        createdAt: "2026-11-21T07:00:00.000Z",
-        content: "Confirm release timing",
-        decisionCard: card,
-      },
-    }
+      summary: "Confirm release timing",
+      decisionCard: card,
+      m: { seq: 12 },
+    })
     const onOpenTodo = vi.fn()
     const onSubmitTodo = vi.fn(async () => ({ replyToId: "m_q1" }))
     const onDismissTodo = vi.fn()
 
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
+    const renderer = renderPopover({
       todos: [todo],
-      marked: [],
       activeTab: "unreads",
       viewerUserId: "u_gus",
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onOpenTodo,
       onSubmitTodo,
       onDismissTodo,
-    }))
+    })
 
     expect(renderer.getByTestId(tid.inboxTabScroll("unreads"))).toBeInTheDocument()
     expect(renderer.getByTestId(tid.inboxTodoCard("m_q1"))).toBeInTheDocument()
@@ -1069,56 +1048,32 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
   })
 
   it("shows zero mention badges for a Nothing-muted channel while keeping its assigned question card answerable after reload/reconnect", async () => {
-    const card = buildDecisionCardEmbed(
-      DecisionCardInputSchema.parse({
-        summary: "Approve hotfix rollout",
-        questions: [{
-          id: "q1",
-          question: "Ship now?",
-          multiSelect: false,
-          allowOther: false,
-          options: [
-            { id: "yes", label: "Yes" },
-            { id: "no", label: "No" },
-          ],
-        }],
-      }),
+    const card = makeDecisionCard(
+      "Approve hotfix rollout",
+      "Ship now?",
+      [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
       [{ userId: "u_viewer", handle: "viewer#0001" }],
+      { multiSelect: false, allowOther: false },
     )
-    const todo: InboxTodo = {
-      id: "question:m_muted_q",
+    const todo = makeInboxTodo({
       messageId: "m_muted_q",
       channelId: "ch_nothing",
-      serverId: "srv_1",
       server: "Ops",
       channel: "quiet-channel",
-      parentChannelId: null,
       createdAt: "2026-11-26T00:02:00.000Z",
-      m: {
-        id: "m_muted_q",
-        type: "question",
-        seq: 2,
-        authorId: "bot_helper",
-        authorName: "Helper",
-        createdAt: "2026-11-26T00:02:00.000Z",
-        content: "Approve hotfix rollout",
-        decisionCard: card,
-      },
-    }
+      summary: "Approve hotfix rollout",
+      decisionCard: card,
+      m: { seq: 2, authorId: "bot_helper", authorName: "Helper" },
+    })
     const onSubmitTodo = vi.fn(async () => ({ replyToId: "m_muted_q" }))
 
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
+    const renderer = renderPopover({
       todos: [todo],
-      marked: [],
       activeTab: "unreads",
       viewerUserId: "u_viewer",
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onSubmitTodo,
-    }))
+    })
 
     expect(renderer.queryByTestId(tid.inboxUnreadChannel("ch_nothing"))).toBeNull()
     expect(renderer.queryByTestId(tid.inboxMention("men_regular"))).toBeNull()
@@ -1138,16 +1093,7 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
   })
 
   it("renders Caught up with a Check icon (distinct from the Dock Inbox icon) when there are neither pending questions nor unreads", () => {
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      todos: [],
-      marked: [],
-      activeTab: "unreads",
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-    }))
+    const renderer = renderPopover({ todos: [], activeTab: "unreads" })
 
     const emptyCard = renderer.container.querySelector('[data-slot="inbox-empty-card"]')
     expect(emptyCard).toBeInTheDocument()
@@ -1160,141 +1106,58 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
   })
 
   it("renders a plus suffix on the Todo badge when pending questions are truncated", () => {
-    const todo = {
-      id: "question:m_q2",
+    const todo = makeInboxTodo({
       messageId: "m_q2",
       channelId: "c1",
       serverId: "s1",
-      server: "Alook",
       channel: "general",
-      parentChannelId: null,
       createdAt: "2026-09-27T00:00:00.000Z",
-      m: {
-        id: "m_q2",
-        authorId: "u_bot",
-        authorName: "Evan",
-        authorAvatar: null,
-        authorAvatarVersion: 0,
-        content: "Ship now?",
-        type: "question" as const,
-        createdAt: "2026-09-27T00:00:00.000Z",
-        seq: 5,
-        decisionCard: {
-          kind: "decision_card" as const,
-          version: 1 as const,
-          summary: "Ship now?",
-          assignees: [{ userId: "u_gus", handle: "gus#1813" }],
-          questions: [{
-            id: "q1",
-            question: "Ship now?",
-            multiSelect: false,
-            allowOther: false,
-            options: [
-              { id: "yes", label: "Yes" },
-              { id: "no", label: "No" },
-            ],
-          }],
-        },
-      },
-    }
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      todos: [todo],
-      todosTruncated: true,
-      marked: [],
-      activeTab: "unreads",
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-    }))
+      summary: "Ship now?",
+      decisionCard: makeDecisionCard(
+        "Ship now?",
+        "Ship now?",
+        [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+        undefined,
+        { multiSelect: false, allowOther: false },
+      ),
+      m: { authorId: "u_bot", authorName: "Evan", authorAvatar: null, authorAvatarVersion: 0, seq: 5 },
+    })
+    const renderer = renderPopover({ todos: [todo], todosTruncated: true, activeTab: "unreads" })
 
     expect(renderer.getByLabelText("1+ pending questions")).toHaveTextContent("1+")
   })
 
   it("submits free-text Todo reply via persistent inline bar, validates replyToId, and preserves ChannelIcon aspect ratio", async () => {
-    const card = buildDecisionCardEmbed(
-      DecisionCardInputSchema.parse({
-        summary: "Confirm release timing",
-        questions: [{
-          id: "timing",
-          question: "When should we publish?",
-          options: [
-            { id: "today", label: "Today", recommended: true },
-            { id: "next", label: "Next week" },
-          ],
-        }],
-      }),
-      [{ userId: "u_gus", handle: "gus#1813" }],
-    )
-    const todo: InboxTodo = {
-      id: "question:m_q3",
+    const card = makeDecisionCard("Confirm release timing", "When should we publish?", [
+      { id: "today", label: "Today", recommended: true },
+      { id: "next", label: "Next week" },
+    ], undefined, { id: "timing" })
+    const todo = makeInboxTodo({
       messageId: "m_q3",
       channelId: "ch_uiux",
-      serverId: "srv_1",
-      server: "Alook",
-      channel: "gus-uiux",
-      parentChannelId: null,
-      createdAt: "2026-11-23T03:50:00.000Z",
-      m: {
-        id: "m_q3",
-        type: "question",
-        seq: 20,
-        authorId: "bot_evan",
-        authorName: "Evan You",
-        createdAt: "2026-11-23T03:50:00.000Z",
-        content: "Confirm release timing",
-        decisionCard: card,
-      },
-    }
+      summary: "Confirm release timing",
+      decisionCard: card,
+    })
     const onOpenTodo = vi.fn()
     const onReplyTodo = vi.fn()
       .mockResolvedValueOnce({ replyToId: null })
       .mockResolvedValueOnce({ replyToId: "m_q3" })
-
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
+    const todoProps = {
       todos: [todo],
-      marked: [],
-      activeTab: "unreads",
+      activeTab: "unreads" as const,
       viewerUserId: "u_gus",
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onOpenTodo,
       onReplyTodo,
-    }))
+    }
+    const renderer = renderPopover(todoProps)
 
     const headerButton = renderer.getByTestId(tid.inboxTodoOpen("m_q3"))
     const channelIcon = headerButton.querySelector("svg[viewBox='7 0 14 24']")
     expect(channelIcon).not.toBeNull()
 
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === "(hover: hover) and (pointer: fine)",
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
-    try {
-      renderer.rerender(React.createElement(InboxPopover, {
-        unreads: [],
-        unreadDms: [],
-        mentions: [],
-        todos: [todo],
-        marked: [],
-        activeTab: "unreads",
-        viewerUserId: "u_gus",
-        hasProjectedUnreads: true,
-        hasProjectedMentions: false,
-        onOpenTodo,
-        onReplyTodo,
-      }))
+    await withMatchMedia((query) => query === "(hover: hover) and (pointer: fine)", async () => {
+      renderer.rerender(popoverEl(todoProps))
       const input = renderer.getByTestId(tid.inboxTodoReplyInput("m_q3")) as HTMLTextAreaElement
       const send = renderer.getByTestId(tid.inboxTodoReplySend("m_q3")) as HTMLButtonElement
       expect(send).toBeDisabled()
@@ -1318,64 +1181,31 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
       })
       expect(onReplyTodo).toHaveBeenLastCalledWith(todo, "Hold until afternoon", expect.any(String))
       expect(onOpenTodo).not.toHaveBeenCalled()
-    } finally {
-      window.matchMedia = originalMatchMedia
-    }
+    })
   })
 
   it("floats pending question cards ahead of unread channels in one unified horizontal deck and promotes cleanly on dismiss", () => {
-    const makeTodo = (id: string, summary: string, channel: string): InboxTodo => ({
-      id: `question:${id}`,
+    const makeTodo = (id: string, summary: string, channel: string): InboxTodo => makeInboxTodo({
       messageId: id,
-      channelId: `ch_${id}`,
-      serverId: "srv_1",
-      server: "Alook",
       channel,
-      parentChannelId: null,
-      createdAt: "2026-11-23T03:50:00.000Z",
-      m: {
-        id,
-        type: "question",
-        seq: 20,
-        authorId: "bot_evan",
-        authorName: "Evan You",
-        createdAt: "2026-11-23T03:50:00.000Z",
-        content: summary,
-        decisionCard: buildDecisionCardEmbed(
-          DecisionCardInputSchema.parse({
-            summary,
-            questions: [{
-              id: `q_${id}`,
-              question: summary,
-              options: [
-                { id: "yes", label: "Yes", recommended: true },
-                { id: "no", label: "No" },
-              ],
-            }],
-          }),
-          [{ userId: "u_gus", handle: "gus#1813" }],
-        ),
-      },
+      summary,
+      decisionCard: makeDecisionCard(summary, summary, [
+        { id: "yes", label: "Yes", recommended: true },
+        { id: "no", label: "No" },
+      ], undefined, { id: `q_${id}` }),
     })
 
     const todo1 = makeTodo("m_d1", "Ship unified Inbox stream?", "gus-uiux")
     const todo2 = makeTodo("m_d2", "Keep 7-dot scrubber?", "gus-issues")
     const onDismissTodo = vi.fn()
-    const baseProps = {
+    const baseProps = popoverProps({
       unreads: unreadFixture(),
-      unreadDms: [],
-      mentions: [],
-      marked: [],
-      activeTab: "unreads" as const,
+      activeTab: "unreads",
       viewerUserId: "u_gus",
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onDismissTodo,
-    }
-    const view = render(React.createElement(InboxPopover, {
-      ...baseProps,
-      todos: [todo1, todo2],
-    }))
+    })
+    const view = render(React.createElement(InboxPopover, { ...baseProps, todos: [todo1, todo2] }))
 
     // 2 pending questions float ahead of the 3 unread channels/threads in one unified deck
     expect(view.getByTestId(tid.inboxUnreadDeck)).toBeInTheDocument()
@@ -1394,10 +1224,7 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
 
     fireEvent.click(view.getByTestId(tid.inboxTodoDismiss("m_d2")))
     expect(onDismissTodo).toHaveBeenCalledExactlyOnceWith(todo2)
-    view.rerender(React.createElement(InboxPopover, {
-      ...baseProps,
-      todos: [todo1],
-    }))
+    view.rerender(React.createElement(InboxPopover, { ...baseProps, todos: [todo1] }))
     // Dismissing the second question promotes the first unread channel straight to slot 0
     expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 4")
     expect(view.getByTestId(tid.inboxUnreadCard(firstUnreadId)).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
@@ -1406,18 +1233,7 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
 
 describe("InboxPopover inline reply in Unreads", () => {
   it("renders inline reply in expanded DM, text channel, and thread cards, omits it on forum containers, and clears immediately while sending in background", async () => {
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === "(hover: hover) and (pointer: fine)",
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
-    try {
+    await withMatchMedia((query) => query === "(hover: hover) and (pointer: fine)", async () => {
       const onOpenChannel = vi.fn()
       const onOpenDm = vi.fn()
       let rejectFirst!: (reason: unknown) => void
@@ -1425,7 +1241,7 @@ describe("InboxPopover inline reply in Unreads", () => {
         .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectFirst = reject }))
         .mockResolvedValueOnce({ id: "m_sent", seq: 9 })
 
-      const renderer = render(React.createElement(InboxPopover, {
+      const renderer = renderPopover({
         unreads: [{
           serverId: "s1",
           serverName: "Alook",
@@ -1462,25 +1278,21 @@ describe("InboxPopover inline reply in Unreads", () => {
             },
           ],
         }],
-        unreadDms: [{
+        unreadDms: [makeUnreadDm({
           channelId: "dm_1",
           otherUserId: "u_alli",
           otherUserName: "Alli",
           otherUserDiscriminator: "6011",
           otherUserAvatar: "A",
-          otherUserAvatarVersion: 0,
           lastMessageAt: "2026-11-23T03:03:00.000Z",
           lastUnreadSeq: 4,
           unreadCount: 1,
-        }],
-        mentions: [],
-        marked: [],
+        })],
         hasProjectedUnreads: true,
-        hasProjectedMentions: false,
         onOpenChannel,
         onOpenDm,
         onReplyChannel,
-      }))
+      })
 
       // Deck order: dm_1 (0) -> ch_text (1) -> ch_thread (2) -> ch_forum (3)
       // Only the active card mounts a live TipTap InboxReplyComposer; rear cards render the inert ComposerStaticShell.
@@ -1570,46 +1382,19 @@ describe("InboxPopover inline reply in Unreads", () => {
 
       fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
       expect(renderer.queryByTestId(tid.inboxReplyInput("ch_forum"))).toBeNull()
-    } finally {
-      window.matchMedia = originalMatchMedia
-    }
+    })
   })
 
   it("allows submitting unread Decision Cards directly inside Unreads without navigating away", async () => {
-    const card = buildDecisionCardEmbed(
-      DecisionCardInputSchema.parse({
-        summary: "Merge PR #1405?",
-        questions: [{
-          id: "merge",
-          question: "Merge now?",
-          options: [
-            { id: "yes", label: "Merge", recommended: true },
-            { id: "wait", label: "Wait" },
-          ],
-        }],
-      }),
-      [{ userId: "u_gus", handle: "gus#1813" }],
-    )
+    const card = makeDecisionCard("Merge PR #1405?", "Merge now?", [
+      { id: "yes", label: "Merge", recommended: true },
+      { id: "wait", label: "Wait" },
+    ], undefined, { id: "merge" })
     const onOpenChannel = vi.fn()
     const onSubmitDecisionCard = vi.fn(async () => ({ replyToId: "m_dc_1" }))
 
-    const renderer = renderInboxMessages(React.createElement(InboxPopover, {
-      unreads: [{
-        serverId: "s1",
-        serverName: "Alook",
-        channels: [{
-          channelId: "ch_1",
-          channelName: "gus-uiux",
-          type: "text",
-          lastMessageAt: "2026-11-23T03:00:00.000Z",
-          lastUnreadSeq: 2,
-          unreadCount: 1,
-          mentionCount: 1,
-          hasDirectUnread: true,
-          children: [],
-        }],
-      }],
-      unreadDms: [],
+    const renderer = renderPopoverWithQuery({
+      unreads: [makeTextServer({ channelId: "ch_1" })],
       mentions: [{
         id: "mention_dc",
         server: "Alook",
@@ -1627,13 +1412,12 @@ describe("InboxPopover inline reply in Unreads", () => {
           decisionCard: card,
         },
       }],
-      marked: [],
       viewerUserId: "u_gus",
       hasProjectedUnreads: true,
       hasProjectedMentions: true,
       onOpenChannel,
       onSubmitDecisionCard,
-    }))
+    })
 
     fireEvent.click(renderer.getByText("Merge"))
     fireEvent.click(renderer.getByRole("button", { name: "Send answer" }))
@@ -1646,18 +1430,7 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("formats ApiError (429, 403 blocked, generic) and non-Error failures when background send rejects while mounted", async () => {
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
-    try {
+    await withMatchMedia(() => false, async () => {
       const onReplyChannel = vi.fn()
         .mockRejectedValueOnce(new ApiError("Too many requests", 429))
         .mockRejectedValueOnce(new ApiError("User is blocked", 403))
@@ -1665,25 +1438,11 @@ describe("InboxPopover inline reply in Unreads", () => {
         .mockRejectedValueOnce("unexpected")
         .mockResolvedValueOnce({ id: "m_ok", seq: 5 })
 
-      const renderer = render(React.createElement(InboxPopover, {
-        unreads: [],
-        unreadDms: [{
-          channelId: "dm_err",
-          otherUserId: "u_peer",
-          otherUserName: "Peer",
-          otherUserDiscriminator: "0001",
-          otherUserAvatar: "P",
-          otherUserAvatarVersion: 0,
-          lastMessageAt: "2026-11-23T03:00:00.000Z",
-          lastUnreadSeq: 2,
-          unreadCount: 1,
-        }],
-        mentions: [],
-        marked: [],
+      const renderer = renderPopover({
+        unreadDms: [makeUnreadDm({ channelId: "dm_err", lastUnreadSeq: 2, unreadCount: 1 })],
         hasProjectedUnreads: true,
-        hasProjectedMentions: false,
         onReplyChannel,
-      }))
+      })
 
       const fileInput = renderer.getByTestId(tid.inboxReplyFileInput("dm_err")) as HTMLInputElement
       const send = renderer.getByTestId(tid.inboxReplySend("dm_err")) as HTMLButtonElement
@@ -1728,43 +1487,16 @@ describe("InboxPopover inline reply in Unreads", () => {
         expect(onReplyChannel).toHaveBeenCalledTimes(5)
       })
       expect(renderer.queryByRole("alert")).toBeNull()
-    } finally {
-      window.matchMedia = originalMatchMedia
-    }
+    })
   })
 
   it("pins the unified chat composer in a sticky footer inside the active unread deck card without leaking scroll", async () => {
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
-    try {
-      const renderer = render(React.createElement(InboxPopover, {
-        unreads: [],
-        unreadDms: [{
-          channelId: "dm_kb",
-          otherUserId: "u_peer",
-          otherUserName: "Peer",
-          otherUserDiscriminator: "0001",
-          otherUserAvatar: "P",
-          otherUserAvatarVersion: 0,
-          lastMessageAt: "2026-11-23T03:00:00.000Z",
-          lastUnreadSeq: 2,
-          unreadCount: 1,
-        }],
-        mentions: [],
-        marked: [],
+    await withMatchMedia(() => false, async () => {
+      const renderer = renderPopover({
+        unreadDms: [makeUnreadDm({ channelId: "dm_kb", lastUnreadSeq: 2, unreadCount: 1 })],
         hasProjectedUnreads: true,
-        hasProjectedMentions: false,
         onReplyChannel: vi.fn().mockResolvedValue({ id: "m_ok", seq: 3 }),
-      }))
+      })
 
       const composerInput = renderer.getByTestId(tid.inboxReplyInput("dm_kb"))
       const editable = await waitFor(() => {
@@ -1786,46 +1518,18 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(footer.querySelector(`[data-testid="${tid.inboxReplyAttach("dm_kb")}"]`)).not.toBeNull()
       editable.focus()
       expect(document.activeElement).toBe(editable)
-    } finally {
-      window.matchMedia = originalMatchMedia
-    }
+    })
   })
 
   it("supports message quick actions (reaction, copy, reply) in Unread cards and wires reply header + replyToId into the unified composer", async () => {
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === "(hover: hover) and (pointer: fine)",
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }))
-    try {
+    await withMatchMedia((query) => query === "(hover: hover) and (pointer: fine)", async () => {
       const onReplyChannel = vi.fn().mockResolvedValue({ id: "m_reply", seq: 3 })
       const onReactMessage = vi.fn()
       const onToggleReactionMessage = vi.fn()
       const onCopyMessage = vi.fn()
 
-      const renderer = renderInboxMessages(React.createElement(InboxPopover, {
-        unreads: [{
-          serverId: "s1",
-          serverName: "Alook",
-          channels: [{
-            channelId: "ch_qa",
-            channelName: "gus-uiux",
-            type: "text",
-            lastMessageAt: "2026-11-23T03:00:00.000Z",
-            lastUnreadSeq: 2,
-            unreadCount: 1,
-            mentionCount: 1,
-            hasDirectUnread: true,
-            children: [],
-          }],
-        }],
-        unreadDms: [],
+      const renderer = renderPopoverWithQuery({
+        unreads: [makeTextServer({ channelId: "ch_qa" })],
         mentions: [{
           id: "mention_qa",
           server: "Alook",
@@ -1842,7 +1546,6 @@ describe("InboxPopover inline reply in Unreads", () => {
             reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u_gus"] }],
           },
         }],
-        marked: [],
         viewerUserId: "u_evan",
         hasProjectedUnreads: true,
         hasProjectedMentions: true,
@@ -1850,7 +1553,7 @@ describe("InboxPopover inline reply in Unreads", () => {
         onReactMessage,
         onToggleReactionMessage,
         onCopyMessage,
-      }))
+      })
 
       const mentionRow = renderer.getByTestId(tid.inboxMention("mention_qa"))
       const messageRow = mentionRow.querySelector<HTMLElement>("[data-message-context-menu]")!
@@ -1911,9 +1614,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       })
       fireEvent.click(renderer.getByRole("button", { name: "Cancel reply" }))
       expect(renderer.container.querySelector('[data-slot="composer-reply-preview"]')).toBeNull()
-    } finally {
-      window.matchMedia = originalMatchMedia
-    }
+    })
   })
 
   it("renders Marked messages in the fanned card deck and promotes cleanly when unmarked", () => {
@@ -1936,17 +1637,12 @@ describe("InboxPopover inline reply in Unreads", () => {
       },
     ]
     const onUnmark = vi.fn()
-    const makeProps = (marked: Marked[]) => ({
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
+    const makeProps = (marked: Marked[]) => popoverProps({
       todos: [],
       marked,
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-      activeTab: "marked" as const,
+      activeTab: "marked",
       onUnmark,
-      surface: "extension" as const,
+      surface: "extension",
     })
 
     const view = renderInboxMessages(React.createElement(InboxPopover, makeProps(markedItems)))
@@ -2007,16 +1703,13 @@ describe("InboxPopover inline reply in Unreads", () => {
           children: [],
         })),
       }]
-      const view = renderInboxMessages(React.createElement(InboxPopover, {
+      const view = renderPopoverWithQuery({
         unreads: manyUnreads,
-        unreadDms: [],
-        mentions: [],
         todos: [],
         marked: manyMarked,
         hasProjectedUnreads: true,
-        hasProjectedMentions: false,
         activeTab: "marked",
-      }))
+      })
       const renderedMarkedCards = view.container.querySelectorAll('[data-testid^="community-inbox-marked-card-"]')
       const renderedUnreadCards = view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')
       expect(renderedMarkedCards.length).toBeGreaterThan(0)
@@ -2045,15 +1738,11 @@ describe("InboxPopover inline reply in Unreads", () => {
     const makeProps = (
       channels: typeof allChannels,
       channelReadActions?: ReadonlyMap<string, { status: "pending" | "error"; throughSeq: number }>,
-    ) => ({
+    ) => popoverProps({
       unreads: [{ serverId: "s1", serverName: "Server", channels }],
-      unreadDms: [],
-      mentions: [],
       todos: [],
-      marked: [],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      activeTab: "unreads" as const,
+      activeTab: "unreads",
       onMarkChannelRead,
       channelReadActions,
     })
@@ -2108,16 +1797,12 @@ describe("InboxPopover inline reply in Unreads", () => {
       lastUnreadSeq: 5,
       unreadCount: 2,
     }
-    const view = render(React.createElement(InboxPopover, {
-      unreads: [],
+    const view = renderPopover({
       unreadDms: [groupDm],
-      mentions: [],
-      marked: [],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
       onOpenDm,
       renderUnreadMessages,
-    }))
+    })
     const row = view.getByTestId(tid.inboxUnreadDm("grp12345"))
     expect(row.querySelector('[title="Launch Crew"]')?.textContent).toBe("Launch Crew")
     expect(row.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
@@ -2150,10 +1835,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       preview: "",
       unread: false,
     })
-    const view = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
+    const view = renderPopover({
       marked: [{
         id: "mk1",
         server: "Server unavailable",
@@ -2170,10 +1852,8 @@ describe("InboxPopover inline reply in Unreads", () => {
           type: "chat",
         },
       }],
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
       activeTab: "marked",
-    }))
+    })
     const card = view.getByTestId(tid.inboxMarkedCard("mk1"))
     expect(card.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
     expect(card).toHaveTextContent("Launch Crew")
@@ -2190,23 +1870,8 @@ describe("InboxPopover inline reply in Unreads", () => {
       React.createElement(
         ApplicationOwnerProvider,
         { owner },
-        React.createElement(InboxPopover, {
-          unreads: [{
-            serverId: "s1",
-            serverName: "Alook",
-            channels: [{
-              channelId: "ch_img",
-              channelName: "gus-uiux",
-              type: "text",
-              lastMessageAt: "2026-11-24T05:00:00.000Z",
-              lastUnreadSeq: 3,
-              unreadCount: 1,
-              mentionCount: 1,
-              hasDirectUnread: true,
-              children: [],
-            }],
-          }],
-          unreadDms: [],
+        popoverEl({
+          unreads: [makeTextServer({ channelId: "ch_img", lastMessageAt: "2026-11-24T05:00:00.000Z", lastUnreadSeq: 3 })],
           mentions: [{
             id: "m_img_mention",
             server: "Alook",
@@ -2232,7 +1897,6 @@ describe("InboxPopover inline reply in Unreads", () => {
             },
           }],
           todos: [],
-          marked: [],
           hasProjectedUnreads: true,
           hasProjectedMentions: true,
           onOpenChannel,
@@ -2260,61 +1924,31 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("suppresses single-todo duplicate unread cards and replaces mixed-channel duplicate question cards with a clickable Todo jump row", () => {
-    const card = buildDecisionCardEmbed(
-      DecisionCardInputSchema.parse({
-        summary: "Confirm Inbox polish",
-        questions: [{
-          id: "q1",
-          question: "Ship now?",
-          options: [
-            { id: "yes", label: "Yes", recommended: true },
-            { id: "no", label: "No" },
-          ],
-        }],
-      }),
-      [{ userId: "u_gus", handle: "gus#1813" }],
-    )
-    const todoOnly: InboxTodo = {
-      id: "question:m_only",
+    const card = makeDecisionCard("Confirm Inbox polish", "Ship now?", [
+      { id: "yes", label: "Yes", recommended: true },
+      { id: "no", label: "No" },
+    ])
+    const todoOnly = makeInboxTodo({
       messageId: "m_only",
       channelId: "ch_only",
       serverId: "s1",
-      server: "Alook",
       channel: "only-question",
-      parentChannelId: null,
       createdAt: "2026-11-24T05:00:00.000Z",
-      m: {
-        id: "m_only",
-        type: "question",
-        seq: 5,
-        authorId: "bot_alli",
-        authorName: "Alli",
-        createdAt: "2026-11-24T05:00:00.000Z",
-        content: "Confirm Inbox polish",
-        decisionCard: card,
-      },
-    }
-    const todoMixed: InboxTodo = {
-      id: "question:m_mixed_q",
+      summary: "Confirm Inbox polish",
+      decisionCard: card,
+      m: { seq: 5, authorId: "bot_alli", authorName: "Alli" },
+    })
+    const todoMixed = makeInboxTodo({
       messageId: "m_mixed_q",
       channelId: "ch_mixed",
       serverId: "s1",
-      server: "Alook",
       channel: "mixed-channel",
-      parentChannelId: null,
       createdAt: "2026-11-24T05:01:00.000Z",
-      m: {
-        id: "m_mixed_q",
-        type: "question",
-        seq: 11,
-        authorId: "bot_alli",
-        authorName: "Alli",
-        createdAt: "2026-11-24T05:01:00.000Z",
-        content: "Confirm Inbox polish",
-        decisionCard: card,
-      },
-    }
-    const view = renderInboxMessages(React.createElement(InboxPopover, {
+      summary: "Confirm Inbox polish",
+      decisionCard: card,
+      m: { seq: 11, authorId: "bot_alli", authorName: "Alli" },
+    })
+    const view = renderPopoverWithQuery({
       unreads: [{
         serverId: "s1",
         serverName: "Alook",
@@ -2343,7 +1977,6 @@ describe("InboxPopover inline reply in Unreads", () => {
           },
         ],
       }],
-      unreadDms: [],
       mentions: [
         {
           id: "men_q",
@@ -2370,11 +2003,10 @@ describe("InboxPopover inline reply in Unreads", () => {
         },
       ],
       todos: [todoOnly, todoMixed],
-      marked: [],
       viewerUserId: "u_gus",
       hasProjectedUnreads: true,
       hasProjectedMentions: true,
-    }))
+    })
 
     // ch_only has unreadCount === 1 covered strictly by todoOnly, so only 3 cards exist: todoOnly, todoMixed, ch_mixed
     expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 3")
@@ -2420,35 +2052,30 @@ describe("InboxPopover inline reply in Unreads", () => {
       hasDirectUnread: true,
       children: [],
     }
-    const dmNew: UnreadDm = {
+    const dmNew = makeUnreadDm({
       channelId: "dm_new",
       otherUserId: "u_new",
       otherUserName: "Zed",
       otherUserDiscriminator: "0009",
       otherUserAvatar: "Z",
-      otherUserAvatarVersion: 0,
       lastMessageAt: "2026-11-24T05:05:00.000Z",
       unreadCount: 1,
-    }
-    const dmNewer: UnreadDm = {
+    })
+    const dmNewer = makeUnreadDm({
       channelId: "dm_newer",
       otherUserId: "u_newer",
       otherUserName: "Yuki",
       otherUserDiscriminator: "0010",
       otherUserAvatar: "Y",
-      otherUserAvatarVersion: 0,
       lastMessageAt: "2026-11-24T05:06:00.000Z",
       unreadCount: 1,
-    }
-    const makeProps = (channels: typeof channelA[], unreadDms: UnreadDm[]) => ({
+    })
+    const makeProps = (channels: typeof channelA[], unreadDms: UnreadDm[]) => popoverProps({
       unreads: channels.length > 0 ? [{ serverId: "s1", serverName: "Alook", channels }] : [],
       unreadDms,
-      mentions: [],
       todos: [],
-      marked: [],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      activeTab: "unreads" as const,
+      activeTab: "unreads",
     })
 
     const queryClient = new QueryClient()
@@ -2486,23 +2113,10 @@ describe("InboxPopover inline reply in Unreads", () => {
 
   it("renders the top header above the localized backdrop halo and full-stage archival empty and error cards", () => {
     const queryClient = new QueryClient()
-    const baseProps = {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      todos: [],
-      marked: [],
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-    }
+    const renderTab = (overrides: Partial<InboxPopoverProps>) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, popoverEl({ todos: [], ...overrides }))
 
-    const view = render(
-      React.createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        React.createElement(InboxPopover, { ...baseProps, activeTab: "unreads" }),
-      ),
-    )
+    const view = render(renderTab({ activeTab: "unreads" }))
 
     const backdrop = view.container.querySelector('[data-slot="inbox-backdrop"]')
     const header = view.container.querySelector('[data-slot="inbox-header"]')
@@ -2514,29 +2128,12 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(emptyCard!.parentElement?.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
     expect(view.getByText("Caught up")).toBeInTheDocument()
 
-    view.rerender(
-      React.createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        React.createElement(InboxPopover, { ...baseProps, activeTab: "marked" }),
-      ),
-    )
+    view.rerender(renderTab({ activeTab: "marked" }))
     expect(view.container.querySelector('[data-slot="inbox-empty-card"]')).not.toBeNull()
     expect(view.getByText("No marked messages")).toBeInTheDocument()
 
     const onRetryAttention = vi.fn()
-    view.rerender(
-      React.createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        React.createElement(InboxPopover, {
-          ...baseProps,
-          activeTab: "unreads",
-          attentionError: true,
-          onRetryAttention,
-        }),
-      ),
-    )
+    view.rerender(renderTab({ activeTab: "unreads", attentionError: true, onRetryAttention }))
     expect(view.getByText("Couldn't load Inbox")).toBeInTheDocument()
     view.getByRole("button", { name: "Retry" }).click()
     expect(onRetryAttention).toHaveBeenCalledOnce()
@@ -2547,20 +2144,10 @@ describe("InboxPopover inline reply in Unreads", () => {
   it("jumps to quoted original messages from Inbox Unreads and Marked cards and keeps deleted quotes non-interactive", () => {
     const onOpenReplyTarget = vi.fn()
     const onOpenMarked = vi.fn()
-    const unreadServer: UnreadServer = {
-      serverId: "s1",
-      serverName: "Studio",
-      channels: [{
-        channelId: "c1",
-        channelName: "general",
-        type: "text",
-        lastMessageAt: "2026-10-24T00:05:00Z",
-        lastUnreadSeq: 5,
-        unreadCount: 1,
-        mentionCount: 1,
-        children: [],
-      }],
-    }
+    const unreadServer = makeTextServer(
+      { channelId: "c1", channelName: "general", lastMessageAt: "2026-10-24T00:05:00Z", lastUnreadSeq: 5 },
+      { serverName: "Studio" },
+    )
     const mention: Mention = {
       id: "mn-reply",
       server: "Studio",
@@ -2609,9 +2196,8 @@ describe("InboxPopover inline reply in Unreads", () => {
         replyTo: { id: "m-gone", authorName: "Carol", text: "", deleted: true },
       },
     }
-    const view = renderInboxMessages(React.createElement(InboxPopover, {
+    const view = renderPopoverWithQuery({
       unreads: [unreadServer],
-      unreadDms: [],
       mentions: [mention],
       marked: [markedLive],
       activeTab: "unreads",
@@ -2619,7 +2205,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       hasProjectedMentions: true,
       onOpenReplyTarget,
       onOpenMarked,
-    }))
+    })
 
     fireEvent.click(view.getByRole("button", { name: "Show original message: @Bob Original unread target" }))
     expect(onOpenReplyTarget).toHaveBeenCalledWith({
@@ -2636,14 +2222,9 @@ describe("InboxPopover inline reply in Unreads", () => {
     })
     expect(onOpenMarked).not.toHaveBeenCalled()
 
-    view.rerender(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
+    view.rerender(popoverEl({
       marked: [markedDeleted],
       activeTab: "marked",
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
       onOpenReplyTarget,
       onOpenMarked,
     }))
@@ -2660,20 +2241,10 @@ describe("InboxPopover inline reply in Unreads", () => {
     const onScrollOffsetChange = (tab: "unreads" | "marked", scrollTop: number, cardKey?: string) => {
       offsets.set(`${tab}:${cardKey ?? ""}`, scrollTop)
     }
-    const unreadServer: UnreadServer = {
-      serverId: "s1",
-      serverName: "Studio",
-      channels: [{
-        channelId: "c1",
-        channelName: "general",
-        type: "text",
-        lastMessageAt: "2026-10-24T00:05:00Z",
-        lastUnreadSeq: 5,
-        unreadCount: 1,
-        mentionCount: 1,
-        children: [],
-      }],
-    }
+    const unreadServer = makeTextServer(
+      { channelId: "c1", channelName: "general", lastMessageAt: "2026-10-24T00:05:00Z", lastUnreadSeq: 5 },
+      { serverName: "Studio" },
+    )
     const mention: Mention = {
       id: "mn-scroll",
       server: "Studio",
@@ -2682,16 +2253,14 @@ describe("InboxPopover inline reply in Unreads", () => {
       channelId: "c1",
       m: { id: "m-scroll", seq: 5, type: "chat", authorId: "u-alice", authorName: "Alice", content: "Scrollable body" },
     }
-    const baseProps = {
+    const baseProps = popoverProps({
       unreads: [unreadServer],
-      unreadDms: [],
       mentions: [mention],
-      marked: [],
       hasProjectedUnreads: true,
       hasProjectedMentions: true,
       getScrollOffset,
       onScrollOffsetChange,
-    }
+    })
     const view = renderInboxMessages(React.createElement(InboxPopover, { ...baseProps, activeTab: "unreads" }))
     const viewport = view.getByTestId(tid.inboxUnreadCard("c1"))
       .querySelector<HTMLDivElement>('[data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')!
@@ -2720,11 +2289,7 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("renders the Pinned tab trigger without a count badge even when pinned chats exist", () => {
-    const view = renderInboxMessages(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [],
-      mentions: [],
-      marked: [],
+    const view = renderPopoverWithQuery({
       pinnedDms: [{
         channelId: "dm-pin-1",
         kind: "dm",
@@ -2738,9 +2303,7 @@ describe("InboxPopover inline reply in Unreads", () => {
         unread: false,
       }],
       activeTab: "pinned",
-      hasProjectedUnreads: false,
-      hasProjectedMentions: false,
-    }))
+    })
 
     const tabList = view.getByTestId(tid.inboxTabList)
     const pinnedTab = tabList.querySelector<HTMLElement>('tabs-trigger[value="pinned"]')!
@@ -2753,32 +2316,22 @@ describe("InboxPopover inline reply in Unreads", () => {
   it("forwards mentionsOnly=true and mention-only unreadCount to InboxUnreadMessages while keeping ✓ mark-read throughSeq", () => {
     const renderUnreadMessages = vi.fn(() => React.createElement("div", { "data-testid": "mentions-only-preview" }, "Only mentions"))
     const onMarkChannelRead = vi.fn().mockResolvedValue(undefined)
-    const unreads: UnreadServer[] = [{
-      serverId: "s1",
-      serverName: "Workspace",
-      channels: [{
-        channelId: "ch-mentions",
-        channelName: "alerts",
-        type: "text",
-        lastMessageAt: "2026-12-16T05:00:00.000Z",
-        lastUnreadSeq: 120,
-        unreadCount: 2,
-        mentionCount: 2,
-        mentionsOnly: true,
-        hasDirectUnread: true,
-        children: [],
-      }],
-    }]
-    const view = renderInboxMessages(React.createElement(InboxPopover, {
+    const unreads = [makeTextServer({
+      channelId: "ch-mentions",
+      channelName: "alerts",
+      lastMessageAt: "2026-12-16T05:00:00.000Z",
+      lastUnreadSeq: 120,
+      unreadCount: 2,
+      mentionCount: 2,
+      mentionsOnly: true,
+    }, { serverName: "Workspace" })]
+    const view = renderPopoverWithQuery({
       unreads,
-      unreadDms: [],
-      mentions: [],
-      marked: [],
       hasProjectedUnreads: true,
       hasProjectedMentions: true,
       renderUnreadMessages,
       onMarkChannelRead,
-    }))
+    })
     try {
       expect(renderUnreadMessages).toHaveBeenCalledWith(expect.objectContaining({
         channelId: "ch-mentions",
@@ -2820,30 +2373,28 @@ describe("InboxPopover inline reply in Unreads", () => {
       },
     })
 
-    const memoryOnlyDm: UnreadDm = {
+    const memoryOnlyDm = makeUnreadDm({
       channelId: "dm-mem-only",
       kind: "dm",
       otherUserId: "bot-evan",
       otherUserName: "Evan",
       otherUserDiscriminator: "6524",
       otherUserAvatar: "E",
-      otherUserAvatarVersion: 0,
       lastMessageAt: "2026-12-19T13:20:00.000Z",
       lastUnreadSeq: 10,
       unreadCount: 1,
-    }
-    const mixedDm: UnreadDm = {
+    })
+    const mixedDm = makeUnreadDm({
       channelId: "dm-mem-mixed",
       kind: "dm",
       otherUserId: "bot-alli",
       otherUserName: "Alli",
       otherUserDiscriminator: "6011",
       otherUserAvatar: "A",
-      otherUserAvatarVersion: 0,
       lastMessageAt: "2026-12-19T13:22:00.000Z",
       lastUnreadSeq: 21,
       unreadCount: 2,
-    }
+    })
     const mentions: Mention[] = [
       { id: "m-only-1", server: "", channel: "Evan", channelId: "dm-mem-only", m: makeMemoryMsg("msg-only-1", 10) },
       { id: "m-mix-1", server: "", channel: "Alli", channelId: "dm-mem-mixed", m: makeMemoryMsg("msg-mix-1", 20) },
@@ -2864,14 +2415,11 @@ describe("InboxPopover inline reply in Unreads", () => {
       },
     ]
 
-    const view = renderInboxMessages(React.createElement(InboxPopover, {
-      unreads: [],
+    const view = renderPopoverWithQuery({
       unreadDms: [memoryOnlyDm, mixedDm],
       mentions,
-      marked: [],
       hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-    }))
+    })
     try {
       const onlyCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-only"))
       const onlyRow = onlyCard.querySelector('[data-private-system-event="memory"]')

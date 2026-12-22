@@ -24,22 +24,54 @@ const PREFETCH_INTENT_DELAY_MS = 50
 const inFlightByClient = new WeakMap<QueryClient, Map<string, Promise<PageViewerTokenResponse>>>()
 const docInFlightByClient = new WeakMap<QueryClient, Map<string, Promise<AlookDocPayload>>>()
 
-function getInFlightMap(client: QueryClient): Map<string, Promise<PageViewerTokenResponse>> {
-  let map = inFlightByClient.get(client)
+function getClientInFlightMap<T>(
+  store: WeakMap<QueryClient, Map<string, Promise<T>>>,
+  client: QueryClient,
+): Map<string, Promise<T>> {
+  let map = store.get(client)
   if (!map) {
     map = new Map()
-    inFlightByClient.set(client, map)
+    store.set(client, map)
   }
   return map
 }
 
-function getDocInFlightMap(client: QueryClient): Map<string, Promise<AlookDocPayload>> {
-  let map = docInFlightByClient.get(client)
-  if (!map) {
-    map = new Map()
-    docInFlightByClient.set(client, map)
-  }
-  return map
+function startOwnedPrefetch<T>({
+  owner,
+  queryKey,
+  inFlightStore,
+  flightKey,
+  extractFresh,
+  fetchFn,
+}: {
+  owner: ReturnType<typeof useApplicationOwner>
+  queryKey: ReturnType<typeof applicationKey>
+  inFlightStore: WeakMap<QueryClient, Map<string, Promise<T>>>
+  flightKey: string
+  extractFresh: (data: T | undefined, updatedAt: number | undefined) => T | undefined
+  fetchFn: (signal: AbortSignal | undefined) => Promise<T>
+}) {
+  const inFlightMap = getClientInFlightMap(inFlightStore, owner.queryClient)
+  if (inFlightMap.has(flightKey)) return
+  const existing = owner.queryClient.getQueryState<T>(queryKey)
+  if (extractFresh(existing?.data, existing?.dataUpdatedAt)) return
+
+  const token = captureApplicationOwner(owner)
+  const task = owner.queryClient.query({
+    queryKey,
+    staleTime: PAGE_VIEWER_PREFETCH_TTL_MS,
+    gcTime: PAGE_VIEWER_PREFETCH_TTL_MS,
+    queryFn: async ({ signal }) => {
+      assertApplicationOwner(token, signal)
+      const result = await fetchFn(signal)
+      assertApplicationOwner(token, signal)
+      return result
+    },
+  })
+  inFlightMap.set(flightKey, task)
+  void task.catch(() => {}).finally(() => {
+    if (inFlightMap.get(flightKey) === task) inFlightMap.delete(flightKey)
+  })
 }
 
 function extractFreshDoc(
@@ -122,89 +154,63 @@ export function usePageViewerPrefetchAction(
   const trimmedSourceMessageId = sourceMessageId?.trim() || undefined
 
   return useCallback(() => {
+    const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
     if (pageType === "docs" || pageType === "slides") {
-      const queryKey = applicationKey(
+      startOwnedPrefetch({
         owner,
-        "alook-doc-content-prefetch",
-        pageId,
-        trimmedSourceMessageId ?? null,
-      )
-      const inFlightMap = getDocInFlightMap(owner.queryClient)
-      const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
-      if (inFlightMap.has(flightKey)) return
-      const existing = owner.queryClient.getQueryState<AlookDocPayload>(queryKey)
-      if (extractFreshDoc(existing?.data, existing?.dataUpdatedAt)) return
-
-      const token = captureApplicationOwner(owner)
-      const task = owner.queryClient.query({
-        queryKey,
-        staleTime: PAGE_VIEWER_PREFETCH_TTL_MS,
-        gcTime: PAGE_VIEWER_PREFETCH_TTL_MS,
-        queryFn: async ({ signal }) => {
-          assertApplicationOwner(token, signal)
-          const result = await fetchDocContent(pageId, { signal, sourceMessageId: trimmedSourceMessageId })
-          assertApplicationOwner(token, signal)
-          return result
-        },
-      })
-      inFlightMap.set(flightKey, task)
-      void task.catch(() => {}).finally(() => {
-        if (inFlightMap.get(flightKey) === task) inFlightMap.delete(flightKey)
+        queryKey: applicationKey(owner, "alook-doc-content-prefetch", pageId, trimmedSourceMessageId ?? null),
+        inFlightStore: docInFlightByClient,
+        flightKey,
+        extractFresh: extractFreshDoc,
+        fetchFn: (signal) => fetchDocContent(pageId, { signal, sourceMessageId: trimmedSourceMessageId }),
       })
       return
     }
 
-    const queryKey = applicationKey(
+    startOwnedPrefetch({
       owner,
-      "open-artifact-viewer-token-prefetch",
-      pageId,
-      trimmedSourceMessageId ?? null,
-    )
-    const inFlightMap = getInFlightMap(owner.queryClient)
-    const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
-    if (inFlightMap.has(flightKey)) return
-    const existing = owner.queryClient.getQueryState<PageViewerTokenResponse>(queryKey)
-    if (extractFreshDirectViewer(existing?.data, existing?.dataUpdatedAt)) return
-
-    const token = captureApplicationOwner(owner)
-    const task = owner.queryClient.query({
-      queryKey,
-      staleTime: PAGE_VIEWER_PREFETCH_TTL_MS,
-      gcTime: PAGE_VIEWER_PREFETCH_TTL_MS,
-      queryFn: async ({ signal }) => {
-        assertApplicationOwner(token, signal)
+      queryKey: applicationKey(owner, "open-artifact-viewer-token-prefetch", pageId, trimmedSourceMessageId ?? null),
+      inFlightStore: inFlightByClient,
+      flightKey,
+      extractFresh: extractFreshDirectViewer,
+      fetchFn: async (signal) => {
         const result = await fetchPageViewerToken(pageId, { signal, sourceMessageId: trimmedSourceMessageId })
-        assertApplicationOwner(token, signal)
         const contentOrigin = result.contentOrigin ? normalizeAllowedOrigin(result.contentOrigin) : null
         if (contentOrigin) preconnect(contentOrigin)
         return result
       },
     })
-    inFlightMap.set(flightKey, task)
-    void task.catch(() => {}).finally(() => {
-      if (inFlightMap.get(flightKey) === task) inFlightMap.delete(flightKey)
-    })
   }, [owner, pageId, pageType, trimmedSourceMessageId])
 }
 
-function useConsumePrefetchedDoc(
-  pageId: string | null,
-  sourceMessageId: string | undefined,
-  open: boolean,
-) {
+function useConsumePrefetchedValue<T>({
+  pageId,
+  sourceMessageId,
+  open,
+  keyPrefix,
+  inFlightStore,
+  extractFresh,
+  validateSettled,
+}: {
+  pageId: string | null
+  sourceMessageId: string | undefined
+  open: boolean
+  keyPrefix: string
+  inFlightStore: WeakMap<QueryClient, Map<string, Promise<T>>>
+  extractFresh: (data: T | undefined, updatedAt: number | undefined) => T | undefined
+  validateSettled?: (result: T) => T | null
+}) {
   const owner = useApplicationOwner()
   const trimmedSourceMessageId = sourceMessageId?.trim() || undefined
-  const prefetchKey = useMemo(() => applicationKey(
-    owner,
-    "alook-doc-content-prefetch",
-    pageId,
-    trimmedSourceMessageId ?? null,
-  ), [owner, pageId, trimmedSourceMessageId])
+  const prefetchKey = useMemo(
+    () => applicationKey(owner, keyPrefix, pageId, trimmedSourceMessageId ?? null),
+    [keyPrefix, owner, pageId, trimmedSourceMessageId],
+  )
 
-  const [initialData] = useState<AlookDocPayload | undefined>(() => {
+  const [initialData] = useState<T | undefined>(() => {
     if (!open || !pageId) return undefined
-    const state = owner.queryClient.getQueryState<AlookDocPayload>(prefetchKey)
-    return extractFreshDoc(state?.data, state?.dataUpdatedAt)
+    const state = owner.queryClient.getQueryState<T>(prefetchKey)
+    return extractFresh(state?.data, state?.dataUpdatedAt)
   })
 
   useEffect(() => {
@@ -213,15 +219,24 @@ function useConsumePrefetchedDoc(
     }
   }, [initialData, owner.queryClient, prefetchKey])
 
-  const consumeInFlightPrefetch = useCallback(async (signal?: AbortSignal): Promise<AlookDocPayload | null> => {
+  const clearPrefetch = useCallback(() => {
+    if (pageId) {
+      getClientInFlightMap(inFlightStore, owner.queryClient).delete(
+        prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId),
+      )
+    }
+    owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
+  }, [inFlightStore, owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId])
+
+  const consumeInFlightPrefetch = useCallback(async (signal?: AbortSignal): Promise<T | null> => {
     if (!pageId) return null
-    const state = owner.queryClient.getQueryState<AlookDocPayload>(prefetchKey)
-    const ready = extractFreshDoc(state?.data, state?.dataUpdatedAt)
+    const state = owner.queryClient.getQueryState<T>(prefetchKey)
+    const ready = extractFresh(state?.data, state?.dataUpdatedAt)
     if (ready) {
       owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
       return ready
     }
-    const inFlightMap = getDocInFlightMap(owner.queryClient)
+    const inFlightMap = getClientInFlightMap(inFlightStore, owner.queryClient)
     const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
     const pending = inFlightMap.get(flightKey)
     if (!pending) return null
@@ -230,14 +245,29 @@ function useConsumePrefetchedDoc(
       const result = await awaitWithAbort(pending, signal)
       owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
       if (!result || signal?.aborted) return null
-      return result
+      return validateSettled ? validateSettled(result) : result
     } catch {
       owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
       return null
     }
-  }, [owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId])
+  }, [extractFresh, inFlightStore, owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId, validateSettled])
 
-  return { initialData, consumeInFlightPrefetch }
+  return { initialData, clearPrefetch, consumeInFlightPrefetch }
+}
+
+function useConsumePrefetchedDoc(
+  pageId: string | null,
+  sourceMessageId: string | undefined,
+  open: boolean,
+) {
+  return useConsumePrefetchedValue({
+    pageId,
+    sourceMessageId,
+    open,
+    keyPrefix: "alook-doc-content-prefetch",
+    inFlightStore: docInFlightByClient,
+    extractFresh: extractFreshDoc,
+  })
 }
 
 const DOC_CONTENT_GC_TIME_MS = 5 * 60_000
@@ -297,62 +327,21 @@ export function useTrackPagePreview(activePageKey: string | null, pageType: stri
   }, [activePageKey, pageType])
 }
 
+const validateSettledDirectViewer = (result: PageViewerTokenResponse) =>
+  extractFreshDirectViewer(result, Date.now()) ?? null
+
 export function useConsumePrefetchedPageViewer(
   pageId: string | null,
   sourceMessageId: string | undefined,
   open: boolean,
 ) {
-  const owner = useApplicationOwner()
-  const trimmedSourceMessageId = sourceMessageId?.trim() || undefined
-  const prefetchKey = useMemo(() => applicationKey(
-    owner,
-    "open-artifact-viewer-token-prefetch",
+  return useConsumePrefetchedValue({
     pageId,
-    trimmedSourceMessageId ?? null,
-  ), [owner, pageId, trimmedSourceMessageId])
-
-  const [initialData] = useState<PageViewerTokenResponse | undefined>(() => {
-    if (!open || !pageId) return undefined
-    const state = owner.queryClient.getQueryState<PageViewerTokenResponse>(prefetchKey)
-    return extractFreshDirectViewer(state?.data, state?.dataUpdatedAt)
+    sourceMessageId,
+    open,
+    keyPrefix: "open-artifact-viewer-token-prefetch",
+    inFlightStore: inFlightByClient,
+    extractFresh: extractFreshDirectViewer,
+    validateSettled: validateSettledDirectViewer,
   })
-
-  useEffect(() => {
-    if (initialData) {
-      owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
-    }
-  }, [initialData, owner.queryClient, prefetchKey])
-
-  const clearPrefetch = useCallback(() => {
-    if (pageId) {
-      getInFlightMap(owner.queryClient).delete(prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId))
-    }
-    owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
-  }, [owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId])
-
-  const consumeInFlightPrefetch = useCallback(async (signal?: AbortSignal): Promise<PageViewerTokenResponse | null> => {
-    if (!pageId) return null
-    const state = owner.queryClient.getQueryState<PageViewerTokenResponse>(prefetchKey)
-    const ready = extractFreshDirectViewer(state?.data, state?.dataUpdatedAt)
-    if (ready) {
-      owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
-      return ready
-    }
-    const inFlightMap = getInFlightMap(owner.queryClient)
-    const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
-    const pending = inFlightMap.get(flightKey)
-    if (!pending) return null
-    inFlightMap.delete(flightKey)
-    try {
-      const result = await awaitWithAbort(pending, signal)
-      owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
-      if (!result || signal?.aborted) return null
-      return extractFreshDirectViewer(result, Date.now()) ?? null
-    } catch {
-      owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
-      return null
-    }
-  }, [owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId])
-
-  return { initialData, clearPrefetch, consumeInFlightPrefetch }
 }
