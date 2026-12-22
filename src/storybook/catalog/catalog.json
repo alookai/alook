@@ -2205,6 +2205,27 @@
       "reason": "The existing AppComponents Bot list mounts BotListMachineGroup and its original BotCardView. Machine transport and bot commands remain outside the local appearance example."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-email-trigger-fields.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotEmailTriggerFields",
+        "EmailAccountCredentialInputs",
+        "PolicyRadioGroup"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-bot-email-triggers--connect-gmail-light",
+          "region": "Connect Gmail form covering Gmail address, App Password, outbound policy, allowed senders, folder, and read scope"
+        },
+        {
+          "story": "web-business-bot-email-triggers--bot-email-request-cards-light",
+          "region": "Inline Gmail credentials inside BotTriggerRequestCard"
+        }
+      ],
+      "reason": "Direct stories render GmailCredentialsFields and BotEmailTriggerFields in both light and dark modes."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-form-fields.tsx",
       "application": "Web",
       "candidates": [
@@ -2219,6 +2240,22 @@
         }
       ],
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-im-pairing-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "ImPairingPanel",
+        "ImPairingSection"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Activity and memberships > Triggers"
+        }
+      ],
+      "reason": "Extracted IM pairing panel rendered inside BotWebhooksSheet for WeChat QR and IM pairing code flows."
     },
     {
       "source": "src/web/src/components/community/bots/bot-list-machine-group.tsx",
@@ -2712,8 +2749,6 @@
         "BotWebhooksSheet",
         "BotWebhooksSheetContent",
         "CredentialsReveal",
-        "ImPairingPanel",
-        "ImPairingSection",
         "TriggerForm",
         "TriggerHistoryPanel",
         "WeChatQrPanel"
@@ -5299,6 +5334,7 @@
       "application": "Web",
       "candidates": [
         "LazyBotTriggerRequestCard",
+        "LazyEmailSendApprovalCard",
         "LazyWorkTurnBlocks"
       ],
       "kind": "composition",
@@ -7604,11 +7640,32 @@
       "reason": "Direct authored story mounting BotParallelTasksList in compact Popover and Bot log card configurations; empty state and sorting transitions are covered by DOM tests."
     },
     {
+      "source": "src/web/src/components/community/social/bot-trigger-proposal-details.tsx",
+      "application": "Web",
+      "candidates": [
+        "AllowedSendersList",
+        "BotTriggerProposalDetails",
+        "InstructionBlock",
+        "KeyValueRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "Bot trigger request specimens covering IM, webhook, and email trigger proposals"
+        },
+        {
+          "story": "web-business-bot-email-triggers--bot-email-request-cards-light",
+          "region": "Email trigger proposal summary rows inside BotTriggerRequestCard"
+        }
+      ],
+      "reason": "Proposal details table extracted from BotTriggerRequestCard and rendered inside both DM trigger request stories."
+    },
+    {
       "source": "src/web/src/components/community/social/bot-trigger-request-card.tsx",
       "application": "Web",
       "candidates": [
-        "BotTriggerRequestCard",
-        "ProposalDetails"
+        "BotTriggerRequestCard"
       ],
       "kind": "composition",
       "examples": [
@@ -7661,6 +7718,27 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/social/email-send-approval-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "EmailSendApprovalCard",
+        "EnvelopeRecipientRow",
+        "LiveEmailSendApprovalCard"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-bot-email-triggers--email-send-approval-cards-light",
+          "region": "Outbound email send approval DM cards covering pending, truncated preview with attachments, sent, and declined states"
+        },
+        {
+          "story": "web-business-bot-email-triggers--email-send-approval-cards-dark",
+          "region": "Dark-mode outbound email send approval DM cards"
+        }
+      ],
+      "reason": "Direct stories render EmailSendApprovalCard across pending, truncated preview, attachment chips, sent, and declined states; live mutation wiring is covered by DOM tests."
     },
     {
       "source": "src/web/src/components/community/social/friends-page-skeleton.tsx",
@@ -12323,6 +12401,60 @@
       "title": "Web/Business/Attachments and rich content",
       "name": "Inline Content",
       "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--triggers-and-chooser-light",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Triggers And Chooser Light",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--triggers-and-chooser-dark",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Triggers And Chooser Dark",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--connect-gmail-light",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Connect Gmail Light",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--connect-gmail-dark",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Connect Gmail Dark",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--bot-email-request-cards-light",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Bot Email Request Cards Light",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--bot-email-request-cards-dark",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Bot Email Request Cards Dark",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--email-send-approval-cards-light",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Email Send Approval Cards Light",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--email-send-approval-cards-dark",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Email Send Approval Cards Dark",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--interactive-sheet",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Interactive Sheet",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
     },
     {
       "id": "web-business-boterrorcard--with-model-and-scope",

@@ -101,7 +101,6 @@ async function dispatchSend(
 
 async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStream): Promise<unknown> {
   const api = getApi();
-  const agent = agentId(opts);
   const channel = opts.target as string | undefined;
   const externalRef = (opts.externalRef as string | undefined)?.trim();
   const attachmentIds = Array.isArray(opts.attachment) ? (opts.attachment as string[]) : [];
@@ -175,6 +174,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     };
   }
 
+  const agent = agentId(opts);
   if (!channel) throw new CliError("message send: --target <ref> or --external-ref <ref> is required (e.g. /demo-workspace#1234/general)");
   const parsedTarget = parseRef(channel);
   if (parsedTarget.seq !== undefined) {

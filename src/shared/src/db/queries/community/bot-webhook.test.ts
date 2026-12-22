@@ -18,6 +18,7 @@ import {
   allowBotImTriggerSender,
   createBotWebhook,
   createBotWebhookDelivery,
+  createEmailSendApprovalDmCard,
   deleteBotWebhook,
   getBotImReplyRef,
   getBotWebhookById,
@@ -27,6 +28,7 @@ import {
   listDaemonPollImTriggersForBots,
   updateBotImDaemonStatus,
   updateBotWebhook,
+  updateEmailSendApprovalDmCardStatus,
   upsertBotImReplyRef,
 } from "./bot-webhook"
 import { softDeleteBot } from "./bot"
@@ -489,5 +491,56 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(await getBotWebhookByTokenHash(db, "hash_soft_del")).toBeNull()
     expect(await getBotWebhookById(db, "owner_1", "bot_1", created.webhook.id)).toBeNull()
     expect(await getBotImReplyRef(db, "bot_1", "ext_tg_softdel")).toBeNull()
+  })
+
+  it("creates and updates email send approval DM card embed status only when approvalId and digest match", async () => {
+    const batchableDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      batch: async (stmts: Array<Promise<unknown>>) => {
+        const out: unknown[] = []
+        for (const stmt of stmts) out.push(await stmt)
+        return out
+      },
+    }) as Database
+    const digest = "a".repeat(64)
+    const embed = {
+      kind: "email_send_approval" as const,
+      approvalId: "emap_sql_1",
+      botId: "bot_1",
+      triggerId: "bwh_gm_1",
+      accountEmail: "owner@example.test",
+      digest,
+      expiresAt: "2026-12-22T00:15:00.000Z",
+      status: "pending" as const,
+      summary: {
+        to: ["bob@example.test"],
+        cc: [],
+        bcc: [],
+        subject: "Launch update",
+        attachmentCount: 0,
+        attachments: [],
+        snippet: "Ready to ship.",
+        bodyTruncated: false,
+        bodyCharLength: 14,
+      },
+    }
+    const createdCard = await createEmailSendApprovalDmCard(batchableDb, "owner_1", "bot_1", embed)
+
+    // Wrong digest leaves row unchanged
+    expect(
+      await updateEmailSendApprovalDmCardStatus(batchableDb, "owner_1", "bot_1", createdCard.messageId, "emap_sql_1", "b".repeat(64), "approved"),
+    ).toBe(false)
+
+    // Matching approvalId + digest updates status and records sentMessageId
+    expect(
+      await updateEmailSendApprovalDmCardStatus(batchableDb, "owner_1", "bot_1", createdCard.messageId, "emap_sql_1", digest, "approved", "<m1@example.test>"),
+    ).toBe(true)
+
+    const updatedRow = sqlite
+      .prepare("SELECT embeds FROM community_message WHERE id = ?")
+      .get(createdCard.messageId) as { embeds: string }
+    const parsedEmbeds = JSON.parse(updatedRow.embeds) as Array<{ status: string; sentMessageId?: string; decidedAt?: string }>
+    expect(parsedEmbeds[0]?.status).toBe("approved")
+    expect(parsedEmbeds[0]?.sentMessageId).toBe("<m1@example.test>")
+    expect(parsedEmbeds[0]?.decidedAt).toBeTruthy()
   })
 })

@@ -15,6 +15,7 @@ export default mergeConfig(shared, defineConfig({
     alias: {
       "@alook/shared/community-cli-contract": resolve(root, "src/shared/src/community/cli-contract.ts"),
       "@alook/shared/community-local-clones-ref": resolve(root, "src/shared/src/community/local-clones-ref.ts"),
+      "@alook/shared/email-trigger-contract": resolve(root, "src/shared/src/contracts/email-trigger-contract.ts"),
       "@alook/shared/lib/discriminator": resolve(root, "src/shared/src/lib/discriminator.ts"),
       "@alook/test-utils": resolve(root, "tests/utils/src/index.ts"),
       "@alook/shared": resolve(root, "src/shared/src/index.ts"),

@@ -80,6 +80,7 @@ function ensurePrivateChain(baseDir: string, segments: readonly string[]): strin
 function readPrivateNoFollow(filePath: string): Buffer | null {
   let fd: number | null = null;
   try {
+    if (fs.lstatSync(filePath).isSymbolicLink()) return null;
     fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return null;

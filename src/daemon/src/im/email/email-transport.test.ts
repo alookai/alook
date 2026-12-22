@@ -274,7 +274,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     expect(isEmailSenderAllowed("Alice <alice@example.test>", ["ALICE@EXAMPLE.TEST"])).toBe(true);
     expect(isEmailSenderAllowed("owner@example.test <attacker@evil.test>", ["owner@example.test"])).toBe(false);
     expect(formatImapLiteral("héllo")).toBe("{6}\r\nhéllo");
-    expect(encodeImapModifiedUtf7("工作&收件箱")).toBe("&XeVPXA-&-&ZTZO9nux-");
+    expect(encodeImapModifiedUtf7("工作&收件箱")).toBe("&XeVPXA-&-&ZTZO9nux-"); // cjk-fixture
     expect(dotStuffSmtpData("A\r\n.\r\nMAIL FROM:<x>")).toBe("A\r\n..\r\nMAIL FROM:<x>");
     expect(validateEmailHeaders({ inReplyTo: "<a@example.test>\t<b@example.test>" }).ok).toBe(false);
     expect(validateEmailHeaders({ inReplyTo: "not-a-msg-id" }).ok).toBe(false);
@@ -456,7 +456,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
         from: "owner@example.test",
         to: ["boss@example.test"],
         bcc: ["secret-bcc@example.test"],
-        subject: "Long Unicode Subject 测试 ".repeat(6),
+        subject: "Long Unicode Subject 测试 ".repeat(6), // cjk-fixture
         text: "Line 1\r\n.\r\nMAIL FROM:<attacker@evil.test>\r\n" + "X".repeat(1500),
       });
       expect(res.messageId).toContain("@example.test");
@@ -468,7 +468,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
 
       // P1-6: 50-recipient To: folding AND 200-CJK-char RFC 2231 filename* continuation stay <= 998 octets per line
       const fiftyRecipients = Array.from({ length: 50 }, (_, i) => `recipient${String(i).padStart(2, "0")}@example.test`);
-      const longCjkFilename = `${"中文报告".repeat(50)}.pdf`;
+      const longCjkFilename = `${"中文报告".repeat(50)}.pdf`; // cjk-fixture
       const built = buildRfc5322Message({
         from: "owner@example.test",
         to: fiftyRecipients,

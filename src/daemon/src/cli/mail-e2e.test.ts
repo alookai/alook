@@ -1,10 +1,12 @@
 import { execFile, execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Readable } from "node:stream";
 import * as tls from "node:tls";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { Command, CommanderError } from "commander";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -401,10 +403,10 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
       fs.writeFileSync(tokenFile, reg.voucher, { mode: 0o600 });
 
       try {
-        // Real subprocess against actual src/cli/index.ts entry
-        const tsxBin = path.resolve(import.meta.dirname, "../../node_modules/.bin/tsx");
+        // Real subprocess against actual src/cli/index.ts entry (cross-platform node --import tsx)
+        const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
         const cliEntry = path.resolve(import.meta.dirname, "./index.ts");
-        const { stdout: subStdout } = await execFileAsync(tsxBin, [cliEntry, "mail", "accounts"], {
+        const { stdout: subStdout } = await execFileAsync(process.execPath, ["--import", tsxLoader, cliEntry, "mail", "accounts"], {
           env: { ...process.env, ALOOK_PROXY_URL: proxy.url, ALOOK_PROXY_TOKEN_FILE: tokenFile, ALOOK_AGENT_ID: "bot_e2e" },
           timeout: 15_000,
         });
@@ -444,16 +446,34 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
 
         // --external-ref & mail send under approval_required -> approval_pending with ZERO nonce, truncation metadata & attachment details (P1-5)
         // Also proves P1-B end-to-end: >4 KiB (~8 KiB) body + 5 attachments pass CLI -> credential-proxy -> filterPiiExternalSendRequest -> local mail send
+        // Run with ambient ALOOK_AGENT_ID unset so proxy-derived identity works without --agent.
+        const savedAgentEnv = {
+          ALOOK_AGENT_ID: process.env.ALOOK_AGENT_ID,
+          ALOOK_ID: process.env.ALOOK_ID,
+          ALOOK_WORK_THREAD_ID: process.env.ALOOK_WORK_THREAD_ID,
+        };
+        delete process.env.ALOOK_AGENT_ID;
+        delete process.env.ALOOK_ID;
+        delete process.env.ALOOK_WORK_THREAD_ID;
         const largeReplyBody = "Detailed email reply paragraph for launch review. ".repeat(170).trim();
         expect(largeReplyBody.length).toBeGreaterThan(8_000);
-        const extReplyEnv = await runRealCliCommand(
-          [
-            "message", "send", "--external-ref", wakeup.ref,
-            "-a", "att_r4_1", "-a", "att_r4_2", "-a", "att_r4_3", "-a", "att_r4_4", "-a", "att_r4_5",
-            "--stdin",
-          ],
-          largeReplyBody,
-        );
+        let extReplyEnv: CliEnvelope;
+        try {
+          extReplyEnv = await runRealCliCommand(
+            [
+              "message", "send", "--external-ref", wakeup.ref,
+              "-a", "att_r4_1", "-a", "att_r4_2", "-a", "att_r4_3", "-a", "att_r4_4", "-a", "att_r4_5",
+              "--stdin",
+            ],
+            largeReplyBody,
+          );
+        } finally {
+          for (const [k, v] of Object.entries(savedAgentEnv)) {
+            if (v === undefined) delete process.env[k];
+            else process.env[k] = v;
+          }
+        }
+        expect(extReplyEnv.error).toBeUndefined();
         expect(extReplyEnv.success).toMatchObject({
           state: "approval_pending",
           externalRef: wakeup.ref,
