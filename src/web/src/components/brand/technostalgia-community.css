@@ -1065,7 +1065,7 @@ body[data-tn-page-mode="dark"] {
   box-shadow:
     0 var(--tn-key-depth) 0 rgb(60 45 20 / 28%),
     0 5px 8px -4px rgb(60 45 20 / 35%);
-  transition: transform 90ms ease-out, box-shadow 90ms ease-out;
+  transition: transform 90ms ease-out;
 }
 
 .alook-tn :is([data-testid^="community-server-icon-"], [data-slot="server-rail-home"], [data-slot="forward-rail-server"]) > div::after {
