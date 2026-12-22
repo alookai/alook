@@ -55,12 +55,12 @@ function RelatedGuideCard({ guide }: { guide: CampaignRelatedGuide }) {
         <span className="inline-block font-mono text-xs text-(--landing-text-muted)">
           {guide.kind}
         </span>
-        <h3 className="text-base font-semibold tracking-tight text-(--landing-text) group-hover:text-(--landing-accent)">
+        <h3 className="text-base font-semibold tracking-tight text-(--landing-text) group-hover:text-(--landing-accent-dim) dark:group-hover:text-(--landing-accent)">
           {guide.title}
         </h3>
         <p className="text-sm leading-relaxed text-(--landing-text-muted)">{guide.summary}</p>
       </div>
-      <span className="inline-flex items-center gap-1.5 text-sm font-medium text-(--landing-accent)">
+      <span className="inline-flex items-center gap-1.5 text-sm font-medium text-(--landing-accent-dim) dark:text-(--landing-accent)">
         <span>Read guide</span>
         <ArrowRight size={14} aria-hidden="true" />
       </span>
@@ -187,7 +187,7 @@ export function CampaignPillarSections({ pillar }: { pillar: CampaignPillarConte
             <div className="mt-8 grid gap-4 lg:grid-cols-3">
               {pillar.setupSteps.steps.map((step) => (
                 <Card key={step.step} className="flex flex-col gap-2.5 p-6">
-                  <span className="font-mono text-xs text-(--landing-accent)">{step.step}</span>
+                  <span className="font-mono text-xs text-(--landing-accent-dim) dark:text-(--landing-accent)">{step.step}</span>
                   <h3 className="text-base font-semibold tracking-tight text-(--landing-text)">
                     {step.title}
                   </h3>
