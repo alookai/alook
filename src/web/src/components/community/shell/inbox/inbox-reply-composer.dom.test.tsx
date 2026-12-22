@@ -143,7 +143,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
       />,
     )
     expect(mocks.serverMembers).toHaveBeenCalledWith(null)
-    expect(mocks.channelMembers).toHaveBeenCalledWith("grp_1", true, undefined, "access")
+    expect(mocks.channelMembers).toHaveBeenCalledWith("grp_1", true, null, "access")
     expect(mocks.composerProps?.members).toEqual([
       expect.objectContaining({ userId: "u_alli", name: "Alli" }),
     ])

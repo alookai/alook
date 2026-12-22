@@ -144,7 +144,6 @@ export function ComboCardDeck({
     if (el) {
       el.setAttribute("data-deck-phase", "idle")
       el.removeAttribute("data-deck-commit")
-      el.removeAttribute("data-deck-dir")
     }
     applyVars({ frontX: 0, nextP: 0, prevP: 0 })
   }, [applyVars, clearSettleResources])
@@ -232,7 +231,6 @@ export function ComboCardDeck({
 
     const commitMotion = () => {
       if (completed) return
-      el.setAttribute("data-deck-dir", direction)
       el.setAttribute("data-deck-commit", direction)
       applyVars(direction === "next" ? { frontX: -22, nextP: 1, prevP: 0 } : { frontX: 22, nextP: 0, prevP: 1 })
       const incoming = el.querySelector<HTMLElement>(`[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`)
@@ -351,8 +349,6 @@ export function ComboCardDeck({
       hasNext,
       hasPrev,
     })
-    if (drag.dir) el?.setAttribute("data-deck-dir", drag.dir)
-    else el?.removeAttribute("data-deck-dir")
     applyVars({ frontX: drag.frontX, nextP: drag.nextP, prevP: drag.prevP })
   }, [applyVars, detachBlurGuard, hasNext, hasPrev, latestRef, resetDeckImmediate])
 

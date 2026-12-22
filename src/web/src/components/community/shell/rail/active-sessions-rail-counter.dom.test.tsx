@@ -128,6 +128,9 @@ vi.mock("@/components/ui/popover", async (importOriginal) => {
         sideOffset: _sideOffset,
         align: _align,
         alignOffset: _alignOffset,
+        collisionPadding: _collisionPadding,
+        collisionAvoidance: _collisionAvoidance,
+        positionMethod: _positionMethod,
         initialFocus: _initialFocus,
         finalFocus: _finalFocus,
         ...rest

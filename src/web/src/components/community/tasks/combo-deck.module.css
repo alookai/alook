@@ -5,18 +5,15 @@
   --combo-fan-s: 0.955;
   --combo-fan-r: 2.2deg;
   position: relative;
-  padding: 50px 14px 0 14px;
-  overflow-x: clip;
-  overflow-y: visible;
-  contain: layout;
+  padding: 50px 16px 0 16px;
+  overflow: visible;
 }
 @media (min-width: 640px) {
   .comboDeckStage {
     --combo-fan-x: 16px;
     --combo-fan-y: -50px;
     --combo-fan-r: 2.6deg;
-    padding: 52px 22px 0 22px;
-    overflow: visible;
+    padding: 52px 24px 0 24px;
   }
 }
 
@@ -29,7 +26,6 @@
   height: min(29rem, calc(100dvh - 12rem));
   touch-action: pan-y;
   overscroll-behavior: contain;
-  contain: layout;
 }
 .comboDeckViewport[data-deck-phase="dragging"] :global([data-slot="combo-card-scroll"]) {
   touch-action: none;

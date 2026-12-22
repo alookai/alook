@@ -1,6 +1,26 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { communityBotTaskEvent, communityChannel, communityMessage, communityMessageMark } from "../../community-schema";
+import {
+  communityBotTaskEvent,
+  communityChannel,
+  communityMessage,
+  communityMessageAttachment,
+  communityMessageMark,
+} from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
@@ -10,6 +30,25 @@ export const BOT_TASK_EVENT_KINDS = ["marked", "progress", "blocked", "resumed",
 export type BotTaskEventKind = (typeof BOT_TASK_EVENT_KINDS)[number];
 export const BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE = 50;
 export const BOT_TASK_PRUNE_INTERVAL = 10;
+export const BOT_TASK_REPLY_CHAIN_MAX_DEPTH = 50;
+export const BOT_TASK_REPLY_CHAIN_LIMIT = 500;
+export const BOT_TASK_DETAIL_DEFAULT_LIMIT = 30;
+export const BOT_TASK_DETAIL_MAX_LIMIT = 100;
+
+export type BotTaskDetailCursor = {
+  createdAt: string;
+  id: string;
+};
+
+function clampDetailLimit(limit?: number): number {
+  return Math.max(1, Math.min(limit ?? BOT_TASK_DETAIL_DEFAULT_LIMIT, BOT_TASK_DETAIL_MAX_LIMIT));
+}
+
+function sliceNewestPage<T>(raw: readonly T[], pageLimit: number) {
+  const hasMore = raw.length > pageLimit;
+  const rows = (hasMore ? raw.slice(0, pageLimit) : raw).slice().reverse();
+  return { rows, hasMore };
+}
 
 function buildPruneBotTaskEventsStatement(db: Database, botId: string, messageId: string) {
   return db.delete(communityBotTaskEvent).where(and(
@@ -126,6 +165,24 @@ const taskTargetCols = {
   parentChannelId: communityChannel.parentChannelId,
 };
 
+const botProfileCols = {
+  botName: user.name,
+  botImage: user.image,
+  botAvatarVersion: user.avatarVersion,
+  botIsBot: user.isBot,
+  botOwnerUserId: user.ownerUserId,
+  botDeletedAt: user.deletedAt,
+};
+
+const eventCols = {
+  id: communityBotTaskEvent.id,
+  botId: communityBotTaskEvent.botId,
+  kind: communityBotTaskEvent.kind,
+  note: communityBotTaskEvent.note,
+  createdAt: communityBotTaskEvent.createdAt,
+  ...botProfileCols,
+};
+
 const replyCols = {
   id: communityMessage.id,
   channelId: communityMessage.channelId,
@@ -134,11 +191,91 @@ const replyCols = {
   type: communityMessage.type,
   seq: communityMessage.seq,
   replyToId: communityMessage.replyToId,
+  clientNonce: communityMessage.clientNonce,
+  embeds: communityMessage.embeds,
+  deletedAt: communityMessage.deletedAt,
   createdAt: communityMessage.createdAt,
+  hasAttachments: sql<string | null>`${communityMessageAttachment.messageId}`.as("has_attachments"),
   authorName: sql<string>`${user.name}`.as("author_name"),
   authorImage: sql<string | null>`${user.image}`.as("author_image"),
   authorAvatarVersion: sql<number | null>`${user.avatarVersion}`.as("author_avatar_version"),
 };
+
+type TaskReplyRow = {
+  id: string;
+  channelId: string;
+  authorId: string;
+  content: string;
+  type: string;
+  seq: number;
+  replyToId: string | null;
+  clientNonce: string | null;
+  embeds: string | null;
+  createdAt: string;
+  hasAttachments: boolean;
+  authorName: string;
+  authorImage: string | null;
+  authorAvatarVersion: number | null;
+};
+
+type RawTaskReplyRow = Omit<TaskReplyRow, "hasAttachments"> & {
+  deletedAt: string | null;
+  hasAttachments: string | null;
+};
+
+function toReplyRow({ deletedAt: _deletedAt, hasAttachments, ...row }: RawTaskReplyRow): TaskReplyRow {
+  return {
+    ...row,
+    hasAttachments: Boolean(hasAttachments),
+  };
+}
+
+function beforeCursorCond(
+  createdAtCol: SQLWrapper,
+  idCol: SQLWrapper,
+  before: BotTaskDetailCursor | undefined,
+): SQL | undefined {
+  if (!before) return undefined;
+  return and(
+    lte(createdAtCol, before.createdAt),
+    or(
+      lt(createdAtCol, before.createdAt),
+      and(eq(createdAtCol, before.createdAt), lt(idCol, before.id)),
+    ),
+  );
+}
+
+export async function listBotTaskEventsPage(
+  db: Database,
+  opts: {
+    messageId: string;
+    before?: BotTaskDetailCursor;
+    limit?: number;
+    excludeBotIds?: readonly string[];
+  },
+) {
+  const pageLimit = clampDetailLimit(opts.limit);
+  const conds: SQL[] = [eq(communityBotTaskEvent.messageId, opts.messageId)];
+  const cursorCond = beforeCursorCond(communityBotTaskEvent.createdAt, communityBotTaskEvent.id, opts.before);
+  if (cursorCond) conds.push(cursorCond);
+
+  const excluded = [...new Set(opts.excludeBotIds ?? [])];
+  if (excluded.length > 0) {
+    conds.push(
+      sql`${communityBotTaskEvent.botId} NOT IN (SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify(excluded)}))`,
+    );
+  }
+
+  const raw = await db
+    .select(eventCols)
+    .from(communityBotTaskEvent)
+    .innerJoin(user, eq(communityBotTaskEvent.botId, user.id))
+    .where(and(...conds))
+    .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
+    .limit(pageLimit + 1);
+  const { rows: events, hasMore: hasMoreEvents } = sliceNewestPage(raw, pageLimit);
+  return { events, hasMoreEvents };
+}
 
 export async function listOwnerBotTaskData(
   db: Database,
@@ -154,11 +291,19 @@ export async function listOwnerBotTaskData(
   const uniqueBotIds = [...new Set(opts.botIds)];
   const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
   if (uniqueBotIds.length === 0 || uniqueAnchorIds.length === 0) {
-    return { activeMarks: [], activePeerMarks: [], recentDoneEvents: [], activeDoneParticipants: [] };
+    return {
+      activeMarks: [],
+      activePeerMarks: [],
+      recentDoneEvents: [],
+      activeDoneParticipants: [],
+    };
   }
   const maxActivePerBot = opts.maxActivePerBot ?? 100;
   const maxDone = opts.maxDone ?? 60;
-  const anchorCond = inArray(sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`, jsonTextSet(db, uniqueAnchorIds));
+  const anchorCond = inArray(
+    sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+    jsonTextSet(db, uniqueAnchorIds),
+  );
 
   const perBotQueries = uniqueBotIds.map((botId) =>
     db
@@ -175,7 +320,11 @@ export async function listOwnerBotTaskData(
       .from(communityMessageMark)
       .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
       .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId))
-      .where(and(eq(communityMessageMark.userId, botId), isNull(communityMessage.deletedAt), anchorCond))
+      .where(and(
+        eq(communityMessageMark.userId, botId),
+        isNull(communityMessage.deletedAt),
+        anchorCond,
+      ))
       .orderBy(desc(communityMessageMark.createdAt))
       .limit(maxActivePerBot),
   );
@@ -204,10 +353,13 @@ export async function listOwnerBotTaskData(
 
   const [recentDoneEvents, ...perBotResults] = await runBatch(db, [recentDoneQuery, ...perBotQueries]);
   const activeMarks = (perBotResults as Array<Awaited<(typeof perBotQueries)[number]>>).flat();
-  const taskMessageIds = [...new Set([
-    ...activeMarks.map((m) => m.messageId),
-    ...(recentDoneEvents as Array<{ messageId: string }>).map((e) => e.messageId),
-  ])];
+  const taskMessageIds = [
+    ...new Set([
+      ...activeMarks.map((m) => m.messageId),
+      ...(recentDoneEvents as Array<{ messageId: string }>).map((e) => e.messageId),
+    ]),
+  ];
+
   const [activePeerMarks, activeDoneParticipants] = taskMessageIds.length > 0
     ? await runBatch(db, [
         db
@@ -247,12 +399,55 @@ export async function listOwnerBotTaskData(
 
 export async function getOwnerBotTaskDetailData(
   db: Database,
-  opts: { botIds: readonly string[]; messageId: string; channelId: string },
+  opts: {
+    ownerUserId?: string;
+    botIds: readonly string[];
+    messageId: string;
+    channelId: string;
+    before?: BotTaskDetailCursor;
+    limit?: number;
+  },
 ) {
   const uniqueBotIds = [...new Set(opts.botIds)];
-  if (uniqueBotIds.length === 0) return { activeMarks: [], events: [], directReplies: [], threadReplies: [], threadArchived: false };
+  if (uniqueBotIds.length === 0) {
+    return {
+      activeMarks: [],
+      doneEvents: [],
+      ownerDoneHit: false,
+      eventBotIds: [] as string[],
+      events: [],
+      hasMoreEvents: false,
+      directReplies: [],
+      threadReplies: [],
+      hasMoreThreadReplies: false,
+      threadChannelId: null as string | null,
+      threadArchived: false,
+      sourceHasAttachments: false,
+    };
+  }
 
-  const [activeMarks, events, directReplies, childThreads] = await runBatch(db, [
+  const pageLimit = clampDetailLimit(opts.limit);
+  const eventBeforeCond = beforeCursorCond(communityBotTaskEvent.createdAt, communityBotTaskEvent.id, opts.before);
+  const messageBeforeCond = beforeCursorCond(communityMessage.createdAt, communityMessage.id, opts.before);
+  const ownedBotIdsJson = JSON.stringify(uniqueBotIds);
+  const ownedBotIdFilter = sql`${communityBotTaskEvent.botId} IN (
+    SELECT CAST(value AS TEXT) FROM json_each(${ownedBotIdsJson})
+  )`;
+
+  // Single-wave D1 batch: marks, done history, active-owned done probe, all event bot IDs,
+  // paged events, bounded recursive reply chain (with INSTR cycle guard), child thread + paged replies,
+  // and source attachment probe.
+  const [
+    activeMarks,
+    doneEvents,
+    ownerDoneRows,
+    eventBotRows,
+    rawEvents,
+    rawChainReplies,
+    childThreads,
+    rawThreadReplies,
+    sourceAttachmentRows,
+  ] = await runBatch(db, [
     db
       .select({
         botId: communityMessageMark.userId,
@@ -260,6 +455,7 @@ export async function getOwnerBotTaskDetailData(
         blocked: communityMessageMark.blocked,
         createdAt: communityMessageMark.createdAt,
         updatedAt: communityMessageMark.updatedAt,
+        ...botProfileCols,
       })
       .from(communityMessageMark)
       .innerJoin(user, eq(communityMessageMark.userId, user.id))
@@ -268,49 +464,145 @@ export async function getOwnerBotTaskDetailData(
       .select({
         id: communityBotTaskEvent.id,
         botId: communityBotTaskEvent.botId,
-        kind: communityBotTaskEvent.kind,
+        note: communityBotTaskEvent.note,
+        createdAt: communityBotTaskEvent.createdAt,
+        ...botProfileCols,
+      })
+      .from(communityBotTaskEvent)
+      .innerJoin(user, eq(communityBotTaskEvent.botId, user.id))
+      .where(and(eq(communityBotTaskEvent.messageId, opts.messageId), eq(communityBotTaskEvent.kind, "done")))
+      .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
+      .limit(50),
+    db
+      .select({
+        id: communityBotTaskEvent.id,
+        botId: communityBotTaskEvent.botId,
         note: communityBotTaskEvent.note,
         createdAt: communityBotTaskEvent.createdAt,
       })
       .from(communityBotTaskEvent)
-      .where(eq(communityBotTaskEvent.messageId, opts.messageId))
+      .where(and(
+        eq(communityBotTaskEvent.messageId, opts.messageId),
+        eq(communityBotTaskEvent.kind, "done"),
+        ownedBotIdFilter,
+        ...(opts.ownerUserId ? [eq(communityBotTaskEvent.ownerUserId, opts.ownerUserId)] : []),
+      ))
       .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
-      .limit(100),
+      .limit(1),
+    // Seeks idx_bot_task_event_message_created without DISTINCT/TEMP B-TREE; deduped in JS for single-pass Hide-My-Bots
+    db
+      .select({ botId: communityBotTaskEvent.botId })
+      .from(communityBotTaskEvent)
+      .where(eq(communityBotTaskEvent.messageId, opts.messageId)),
+    db
+      .select(eventCols)
+      .from(communityBotTaskEvent)
+      .innerJoin(user, eq(communityBotTaskEvent.botId, user.id))
+      .where(
+        eventBeforeCond
+          ? and(eq(communityBotTaskEvent.messageId, opts.messageId), eventBeforeCond)
+          : eq(communityBotTaskEvent.messageId, opts.messageId),
+      )
+      .orderBy(desc(communityBotTaskEvent.createdAt), desc(communityBotTaskEvent.id))
+      .limit(pageLimit + 1),
+    // Single-RTT bounded recursive CTE seeking idx_message_channel_reply_seq (0 SCAN, 0 TEMP B-TREE) with INSTR cycle guard.
+    // Note: bounded to BOT_TASK_REPLY_CHAIN_LIMIT (500) direct reply-chain rows.
+    db
+      .select(replyCols)
+      .from(sql`(
+        WITH RECURSIVE reply_chain(id, depth, path) AS (
+          SELECT cm.id, 1, '|' || ${opts.messageId} || '|' || cm.id || '|'
+          FROM community_message cm
+          WHERE cm.channel_id = ${opts.channelId}
+            AND cm.reply_to_id IS NOT NULL
+            AND cm.reply_to_id = ${opts.messageId}
+          UNION ALL
+          SELECT cm.id, rc.depth + 1, rc.path || cm.id || '|'
+          FROM reply_chain rc
+          CROSS JOIN community_message cm
+            ON cm.channel_id = ${opts.channelId}
+           AND cm.reply_to_id IS NOT NULL
+           AND cm.reply_to_id = rc.id
+          WHERE rc.depth < ${BOT_TASK_REPLY_CHAIN_MAX_DEPTH}
+            AND INSTR(rc.path, '|' || cm.id || '|') = 0
+          LIMIT ${BOT_TASK_REPLY_CHAIN_LIMIT}
+        )
+        SELECT id FROM reply_chain
+      ) AS rc`)
+      .crossJoin(communityMessage)
+      .innerJoin(user, eq(communityMessage.authorId, user.id))
+      .leftJoin(
+        communityMessageAttachment,
+        and(eq(communityMessageAttachment.messageId, communityMessage.id), eq(communityMessageAttachment.position, 0)),
+      )
+      .where(
+        messageBeforeCond
+          ? and(eq(communityMessage.id, sql<string>`rc.id`), isNull(communityMessage.deletedAt), messageBeforeCond)
+          : and(eq(communityMessage.id, sql<string>`rc.id`), isNull(communityMessage.deletedAt)),
+      ),
+    db
+      .select({ id: communityChannel.id, archived: communityChannel.archived })
+      .from(communityChannel)
+      .where(and(
+        eq(communityChannel.parentChannelId, opts.channelId),
+        isNotNull(communityChannel.parentMessageId),
+        eq(communityChannel.parentMessageId, opts.messageId),
+        eq(communityChannel.type, "thread"),
+      ))
+      .limit(1),
     db
       .select(replyCols)
       .from(communityMessage)
       .innerJoin(user, eq(communityMessage.authorId, user.id))
+      .leftJoin(
+        communityMessageAttachment,
+        and(eq(communityMessageAttachment.messageId, communityMessage.id), eq(communityMessageAttachment.position, 0)),
+      )
       .where(and(
-        eq(communityMessage.channelId, opts.channelId),
-        isNotNull(communityMessage.replyToId),
-        eq(communityMessage.replyToId, opts.messageId),
+        eq(
+          communityMessage.channelId,
+          sql`(SELECT id FROM community_channel WHERE parent_channel_id = ${opts.channelId} AND parent_message_id IS NOT NULL AND parent_message_id = ${opts.messageId} AND type = 'thread' LIMIT 1)`,
+        ),
         isNull(communityMessage.deletedAt),
+        ...(messageBeforeCond ? [messageBeforeCond] : []),
       ))
-      .orderBy(desc(communityMessage.seq))
-      .limit(50),
+      .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
+      .limit(pageLimit + 1),
     db
-      .select({ id: communityChannel.id, archived: communityChannel.archived })
-      .from(communityChannel)
-      .where(and(eq(communityChannel.parentChannelId, opts.channelId), eq(communityChannel.parentMessageId, opts.messageId), eq(communityChannel.type, "thread")))
+      .select({ ok: sql<number>`1`.as("ok") })
+      .from(communityMessageAttachment)
+      .where(eq(communityMessageAttachment.messageId, opts.messageId))
       .limit(1),
   ]);
 
+  const { rows: events, hasMore: hasMoreEvents } = sliceNewestPage(rawEvents, pageLimit);
+  const seenReplyIds = new Set<string>([opts.messageId]);
+  const directReplies: TaskReplyRow[] = [];
+  for (const row of rawChainReplies) {
+    if (seenReplyIds.has(row.id)) continue;
+    seenReplyIds.add(row.id);
+    directReplies.push(toReplyRow(row));
+  }
+
   const thread = childThreads[0] ?? null;
-  const threadReplies = thread
-    ? await db
-        .select(replyCols)
-        .from(communityMessage)
-        .innerJoin(user, eq(communityMessage.authorId, user.id))
-        .where(and(eq(communityMessage.channelId, thread.id), isNull(communityMessage.deletedAt)))
-        .orderBy(desc(communityMessage.seq))
-        .limit(50)
-    : [];
+  const threadPage = thread ? sliceNewestPage(rawThreadReplies, pageLimit) : { rows: [], hasMore: false };
+  const mergedDoneEvents =
+    ownerDoneRows.length > 0 && !doneEvents.some((e) => e.id === ownerDoneRows[0]!.id)
+      ? [...doneEvents, ownerDoneRows[0]!]
+      : doneEvents;
 
   return {
     activeMarks,
-    events: events.reverse(),
-    directReplies: directReplies.reverse(),
-    threadReplies: threadReplies.reverse(),
+    doneEvents: mergedDoneEvents,
+    ownerDoneHit: ownerDoneRows.length > 0,
+    eventBotIds: [...new Set(eventBotRows.map((r) => r.botId))],
+    events,
+    hasMoreEvents,
+    directReplies,
+    threadReplies: threadPage.rows.map(toReplyRow),
+    hasMoreThreadReplies: threadPage.hasMore,
+    threadChannelId: thread?.id ?? null,
     threadArchived: Boolean(thread?.archived),
+    sourceHasAttachments: sourceAttachmentRows.length > 0,
   };
 }

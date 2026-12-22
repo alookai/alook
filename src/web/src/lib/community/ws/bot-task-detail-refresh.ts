@@ -1,0 +1,273 @@
+import type { InfiniteData, QueryClient } from "@tanstack/react-query"
+import type { CommunityMessageAttachment, CommunityMessageResource } from "@alook/shared"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
+import { apiFetch } from "@/lib/api/client"
+import { projectMessageRichContent } from "@/lib/community/messages/message-wire"
+import type { BotTaskDetailResponse, TaskDetailMsg } from "@/lib/community/models/bot-task"
+import { communityKeys } from "@/lib/query-keys"
+
+type RawTaskDetailMessage = Omit<TaskDetailMsg, "attachments" | "embeds" | "type"> & {
+  type?: string
+  attachments?: readonly (CommunityMessageAttachment | NonNullable<TaskDetailMsg["attachments"]>[number])[]
+  embeds?: unknown[]
+}
+
+type DetailCursor = {
+  createdAt: string
+  id: string
+}
+
+type RefreshSlot = {
+  timer?: ReturnType<typeof setTimeout>
+  controller?: AbortController
+  pending: boolean
+}
+
+function normalizeTaskDetailMessage(raw: RawTaskDetailMessage | null | undefined): TaskDetailMsg {
+  if (!raw) return raw as unknown as TaskDetailMsg
+  const type = (!raw.type || raw.type === "default" ? "chat" : raw.type) as TaskDetailMsg["type"]
+  const hasWireAttachments = Boolean(raw.attachments?.some((att) => !("kind" in att)))
+  const hasEmbeds = Array.isArray(raw.embeds) && raw.embeds.length > 0
+  if (!hasWireAttachments && !hasEmbeds) {
+    return { ...(raw as TaskDetailMsg), type }
+  }
+  const { attachments: projectedAttachments, ...projectedRest } = projectMessageRichContent({
+    attachments: hasWireAttachments ? (raw.attachments as CommunityMessageResource["attachments"]) : [],
+    ...(hasEmbeds ? { embeds: raw.embeds as CommunityMessageResource["embeds"] } : {}),
+  })
+  const { embeds: _rawEmbeds, attachments: _rawAttachments, ...rest } = raw
+  return {
+    ...(rest as TaskDetailMsg),
+    type,
+    ...(hasWireAttachments
+      ? { attachments: projectedAttachments }
+      : raw.attachments
+        ? { attachments: raw.attachments as TaskDetailMsg["attachments"] }
+        : {}),
+    ...projectedRest,
+  }
+}
+
+export type BotTaskDetailLoadSurface = "initial" | "older" | "refresh"
+
+export async function fetchBotTaskDetailPage(
+  messageId: string,
+  pageParam: string | null,
+  signal?: AbortSignal,
+  surface?: BotTaskDetailLoadSurface,
+): Promise<BotTaskDetailResponse> {
+  const qs = pageParam ? `?before=${encodeURIComponent(pageParam)}` : ""
+  const data = await measureAnalyticsOperation(
+    "task_detail.load",
+    () => apiFetch<Omit<BotTaskDetailResponse, "sourceMessage" | "replies"> & {
+      sourceMessage: RawTaskDetailMessage
+      replies: RawTaskDetailMessage[]
+    }>(`/api/community/bots/tasks/${encodeURIComponent(messageId)}${qs}`, { signal }),
+    { surface: surface ?? (pageParam ? "older" : "initial") },
+  )
+  return {
+    ...data,
+    sourceMessage: normalizeTaskDetailMessage(data.sourceMessage),
+    replies: data.replies.map(normalizeTaskDetailMessage),
+  }
+}
+
+function parseCursor(raw: string | null | undefined): DetailCursor | null {
+  if (!raw) return null
+  const idx = raw.indexOf("|")
+  if (idx <= 0 || idx === raw.length - 1) return null
+  return { createdAt: raw.slice(0, idx), id: raw.slice(idx + 1) }
+}
+
+function isBeforeCursor(createdAt: string | undefined, id: string, boundary: DetailCursor): boolean {
+  const ts = createdAt ?? ""
+  return ts < boundary.createdAt || (ts === boundary.createdAt && id < boundary.id)
+}
+
+function resolveFreshBoundary(page: BotTaskDetailResponse): DetailCursor | null {
+  const parsed = parseCursor(page.nextBeforeCursor)
+  if (parsed) return parsed
+  let oldest: DetailCursor | null = null
+  for (const item of [...page.replies, ...page.events]) {
+    const createdAt = item.createdAt ?? ""
+    if (!oldest || isBeforeCursor(createdAt, item.id, oldest)) {
+      oldest = { createdAt, id: item.id }
+    }
+  }
+  return oldest
+}
+
+function mergeFreshHeadPage(
+  prev: InfiniteData<BotTaskDetailResponse, string | null>,
+  freshPage0: BotTaskDetailResponse,
+): InfiniteData<BotTaskDetailResponse, string | null> | null {
+  if (!freshPage0.hasMoreOlder) {
+    return { pages: [freshPage0], pageParams: [null] }
+  }
+
+  const existingReplyIds = new Set<string>()
+  const existingEventIds = new Set<string>()
+  for (const page of prev.pages) {
+    for (const r of page.replies) existingReplyIds.add(r.id)
+    for (const e of page.events) existingEventIds.add(e.id)
+  }
+
+  const freshHasItems = freshPage0.replies.length > 0 || freshPage0.events.length > 0
+  const hasOverlap =
+    !freshHasItems
+    || freshPage0.replies.some((r) => existingReplyIds.has(r.id))
+    || freshPage0.events.some((e) => existingEventIds.has(e.id))
+  if (!hasOverlap) return null
+
+  const prevHead = prev.pages[0]!
+  const boundary = resolveFreshBoundary(freshPage0)
+  const freshReplyIds = new Set(freshPage0.replies.map((r) => r.id))
+  const freshEventIds = new Set(freshPage0.events.map((e) => e.id))
+
+  const bridgeReplies = boundary
+    ? prevHead.replies.filter((r) => !freshReplyIds.has(r.id) && isBeforeCursor(r.createdAt, r.id, boundary))
+    : []
+  const bridgeEvents = boundary
+    ? prevHead.events.filter((e) => !freshEventIds.has(e.id) && isBeforeCursor(e.createdAt, e.id, boundary))
+    : []
+
+  const mergedHead: BotTaskDetailResponse = {
+    ...freshPage0,
+    replies: [...bridgeReplies, ...freshPage0.replies],
+    events: [...bridgeEvents, ...freshPage0.events],
+    hasMoreOlder: prevHead.hasMoreOlder,
+    nextBeforeCursor: prevHead.nextBeforeCursor,
+  }
+  return {
+    ...prev,
+    pages: [mergedHead, ...prev.pages.slice(1)],
+  }
+}
+
+const REFRESH_COALESCE_MS = 250
+const slotsByClient = new WeakMap<QueryClient, Map<string, RefreshSlot>>()
+
+function clearSlot(slot: RefreshSlot): void {
+  if (slot.timer) {
+    clearTimeout(slot.timer)
+    slot.timer = undefined
+  }
+  if (slot.controller) {
+    slot.controller.abort()
+    slot.controller = undefined
+  }
+  slot.pending = false
+}
+
+export function cancelBotTaskDetailRefresh(queryClient: QueryClient, messageId?: string): void {
+  const slots = slotsByClient.get(queryClient)
+  if (!slots) return
+  if (messageId) {
+    const slot = slots.get(messageId)
+    if (slot) clearSlot(slot)
+    slots.delete(messageId)
+    return
+  }
+  for (const slot of slots.values()) {
+    clearSlot(slot)
+  }
+  slots.clear()
+}
+
+function getOrCreateSlots(queryClient: QueryClient): Map<string, RefreshSlot> {
+  let slots = slotsByClient.get(queryClient)
+  if (!slots) {
+    slots = new Map()
+    slotsByClient.set(queryClient, slots)
+  }
+  return slots
+}
+
+function armRefreshTimer(queryClient: QueryClient, messageId: string, slot: RefreshSlot): void {
+  const key = communityKeys.botTaskDetail(messageId)
+  slot.timer = setTimeout(() => {
+    slot.timer = undefined
+    const slots = slotsByClient.get(queryClient)
+    if (slots?.get(messageId) !== slot) return
+
+    const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+    if (!query || query.getObserversCount() === 0) {
+      slots.delete(messageId)
+      return
+    }
+    // Never interrupt an in-flight fetchNextPage or active query fetch; retry after debounce.
+    if (query.state.fetchStatus === "fetching") {
+      armRefreshTimer(queryClient, messageId, slot)
+      return
+    }
+
+    const current = queryClient.getQueryData<InfiniteData<BotTaskDetailResponse, string | null>>(key)
+    if (!current || current.pages.length <= 1) {
+      slots.delete(messageId)
+      void queryClient.invalidateQueries(
+        { queryKey: key, exact: true, refetchType: "active" },
+        { cancelRefetch: false },
+      )
+      return
+    }
+
+    const controller = new AbortController()
+    slot.controller = controller
+    void fetchBotTaskDetailPage(messageId, null, controller.signal, "refresh")
+      .then((freshPage0) => {
+        if (controller.signal.aborted || slotsByClient.get(queryClient)?.get(messageId) !== slot) return
+        const latestQuery = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+        if (!latestQuery || latestQuery.getObserversCount() === 0) return
+
+        let needsFullInvalidate = false
+        queryClient.setQueryData<InfiniteData<BotTaskDetailResponse, string | null>>(key, (prev) => {
+          if (!prev || prev.pages.length === 0) return prev
+          if (prev.pages.length === 1) return { pages: [freshPage0], pageParams: [null] }
+          const merged = mergeFreshHeadPage(prev, freshPage0)
+          if (!merged) {
+            needsFullInvalidate = true
+            return prev
+          }
+          return merged
+        })
+        if (needsFullInvalidate) {
+          void queryClient.invalidateQueries(
+            { queryKey: key, exact: true, refetchType: "active" },
+            { cancelRefetch: false },
+          )
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        const activeSlots = slotsByClient.get(queryClient)
+        if (activeSlots?.get(messageId) !== slot) return
+        slot.controller = undefined
+        const latestQuery = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+        if (slot.pending && latestQuery && latestQuery.getObserversCount() > 0) {
+          slot.pending = false
+          armRefreshTimer(queryClient, messageId, slot)
+        } else {
+          activeSlots.delete(messageId)
+        }
+      })
+  }, REFRESH_COALESCE_MS)
+}
+
+export function scheduleBotTaskDetailNewestRefresh(queryClient: QueryClient, messageId: string): void {
+  const key = communityKeys.botTaskDetail(messageId)
+  const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+  if (!query || query.getObserversCount() === 0) return
+
+  const slots = getOrCreateSlots(queryClient)
+  let slot = slots.get(messageId)
+  if (!slot) {
+    slot = { pending: false }
+    slots.set(messageId, slot)
+  }
+  if (slot.controller) {
+    slot.pending = true
+    return
+  }
+  if (slot.timer) return
+  armRefreshTimer(queryClient, messageId, slot)
+}

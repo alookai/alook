@@ -7,6 +7,7 @@ import {
   BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE,
   getOwnerBotTaskDetailData,
   hasOwnerBotTasks,
+  listBotTaskEventsPage,
   listOwnerBotTaskData,
 } from "../../src/db/queries/community/bot-task"
 import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel"
@@ -67,7 +68,20 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(await listOwnerBotTaskData(db, { ownerUserId: "u_owner", botIds: [], visibleAnchorChannelIds: ["ch_pub"], doneSinceIso: "2026-12-15T00:00:00.000Z" }))
       .toEqual({ activeMarks: [], activePeerMarks: [], recentDoneEvents: [], activeDoneParticipants: [] })
     expect(await getOwnerBotTaskDetailData(db, { botIds: [], messageId: "m_pub", channelId: "ch_pub" }))
-      .toEqual({ activeMarks: [], events: [], directReplies: [], threadReplies: [], threadArchived: false })
+      .toEqual({
+        activeMarks: [],
+        doneEvents: [],
+        ownerDoneHit: false,
+        eventBotIds: [],
+        events: [],
+        hasMoreEvents: false,
+        directReplies: [],
+        threadReplies: [],
+        hasMoreThreadReplies: false,
+        threadChannelId: null,
+        threadArchived: false,
+        sourceHasAttachments: false,
+      })
 
     // Mark -> unmark -> re-mark (re-open) + side-thread mark inheritance (th_pub inherits anchor ch_pub)
     await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "First pass" })
@@ -118,27 +132,197 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(eqp.some((r) => r.detail.includes("idx_bot_task_event_owner_kind_created"))).toBe(false)
     expect(eqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
-    // P1-1 EQP: directReplies uses partial composite index idx_message_channel_reply_seq (0 SCAN, 0 TEMP B-TREE)
+    // Deep multi-turn reply chain: m_pub -> m_reply -> m_reply_2 -> m_reply_3 -> m_reply_4,
+    // plus soft-deleted intermediate m_reply_deleted -> m_reply_after_deleted (deleted intermediate MUST NOT sever descendant, and deleted row itself is NEVER returned)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
+      .run("m_reply_2", "b_alli", "Bot A reply to user reply", "m_reply", "2026-12-20T01:02:00.000Z", "ch_pub", 4)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
+      .run("m_reply_3", "u_owner", "User follow-up", "m_reply_2", "2026-12-20T01:03:00.000Z", "ch_pub", 5)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
+      .run("m_reply_4", "b_sam", "Bot B follow-up", "m_reply_3", "2026-12-20T01:04:00.000Z", "ch_pub", 6)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, deleted_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?, ?)")
+      .run("m_reply_deleted", "b_sam", "Deleted intermediate", "m_reply_2", "2026-12-20T01:04:30.000Z", "2026-12-20T01:04:40.000Z", "ch_pub", 7)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
+      .run("m_reply_after_deleted", "u_owner", "Descendant after deleted", "m_reply_deleted", "2026-12-20T01:04:50.000Z", "ch_pub", 8)
+
+    // Bug #4 & P1-1 EQP: single-RTT WITH RECURSIVE reply-chain with path cycle guard uses idx_message_channel_reply_seq
+    // with 0 SCAN on community_message/user and 0 TEMP B-TREE (synced to depth < 50 / LIMIT 500)
     const repliesEqp = sqlite.prepare(`
       EXPLAIN QUERY PLAN
-      SELECT id FROM community_message
-      WHERE channel_id = 'ch_pub' AND reply_to_id IS NOT NULL AND reply_to_id = 'm_pub' AND deleted_at IS NULL
-      ORDER BY seq DESC
-      LIMIT 50
+      SELECT cm.id, u.name
+      FROM (
+        WITH RECURSIVE reply_chain(id, depth, path) AS (
+          SELECT cm.id, 1, '|' || 'm_pub' || '|' || cm.id || '|'
+          FROM community_message cm
+          WHERE cm.channel_id = 'ch_pub'
+            AND cm.reply_to_id IS NOT NULL
+            AND cm.reply_to_id = 'm_pub'
+          UNION ALL
+          SELECT cm.id, rc.depth + 1, rc.path || cm.id || '|'
+          FROM reply_chain rc
+          CROSS JOIN community_message cm
+            ON cm.channel_id = 'ch_pub'
+           AND cm.reply_to_id IS NOT NULL
+           AND cm.reply_to_id = rc.id
+          WHERE rc.depth < 50
+            AND INSTR(rc.path, '|' || cm.id || '|') = 0
+          LIMIT 500
+        )
+        SELECT id FROM reply_chain
+      ) AS rc
+      CROSS JOIN community_message cm
+      INNER JOIN user u ON cm.author_id = u.id
+      WHERE cm.id = rc.id AND cm.deleted_at IS NULL
     `).all() as Array<{ detail: string }>
     expect(repliesEqp.some((r) => r.detail.includes("idx_message_channel_reply_seq"))).toBe(true)
-    expect(repliesEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(repliesEqp.some((r) => /\bSCAN (?:cm|community_message|u|user)\b/.test(r.detail))).toBe(false)
     expect(repliesEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
-    // Detail with thread replies (m_pub) and without thread (m_done)
+    // P0-1 EQP: eventBotRows seeks idx_bot_task_event_message_created with 0 SCAN and 0 TEMP B-TREE
+    const eventBotsEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT bot_id FROM community_bot_task_event WHERE message_id = 'm_pub'
+    `).all() as Array<{ detail: string }>
+    expect(eventBotsEqp.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(eventBotsEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(eventBotsEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    // P1-1: Reply cycle m_pub -> m_cyc_b -> m_cyc_c -> m_pub terminates cleanly via INSTR path guard without exhausting 500-row cap
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
+      .run("m_cyc_b", "b_alli", "Cycle B", "m_pub", "2026-12-20T01:04:51.000Z", "ch_pub", 9)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")
+      .run("m_cyc_c", "b_sam", "Cycle C", "m_cyc_b", "2026-12-20T01:04:52.000Z", "ch_pub", 10)
+    sqlite.prepare("UPDATE community_message SET reply_to_id = 'm_cyc_c' WHERE id = 'm_pub'").run()
+    const cycleCheck = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli"], messageId: "m_pub", channelId: "ch_pub" })
+    expect(cycleCheck.directReplies.some((r) => r.id === "m_cyc_b")).toBe(true)
+    expect(cycleCheck.directReplies.some((r) => r.id === "m_cyc_c")).toBe(true)
+    expect(cycleCheck.eventBotIds.sort()).toEqual(["b_alli", "b_sam"])
+    sqlite.prepare("UPDATE community_message SET reply_to_id = NULL WHERE id = 'm_pub'").run()
+    sqlite.prepare("DELETE FROM community_message WHERE id IN ('m_cyc_b', 'm_cyc_c')").run()
+
+    // P2-2: ownerDoneHit filters strictly to active uniqueBotIds even when ownerUserId matches an unbound/excluded bot
+    const nonOwnerProbe = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli"], messageId: "m_done", channelId: "ch_pub" })
+    expect(nonOwnerProbe.ownerDoneHit).toBe(false)
+    const unboundOwnedBotProbe = await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      messageId: "m_done",
+      channelId: "ch_pub",
+    })
+    expect(unboundOwnedBotProbe.ownerDoneHit).toBe(false)
+
+    // Verify doneEvents EQP (0 SCAN, 0 TEMP B-TREE)
+    const doneEventsEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT id, bot_id, note, created_at
+      FROM community_bot_task_event
+      WHERE message_id = 'm_pub' AND kind = 'done'
+      ORDER BY created_at DESC, id DESC
+      LIMIT 50
+    `).all() as Array<{ detail: string }>
+    expect(doneEventsEqp.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(doneEventsEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(doneEventsEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    // Detail with multi-turn reply chain + deleted intermediate bridge + side thread (m_pub) and without thread (m_done)
     const detail = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub" })
     expect(detail.activeMarks).toHaveLength(1)
+    expect(detail.activeMarks[0]).toMatchObject({ botId: "b_alli", botName: "Alli", botIsBot: true, botOwnerUserId: "u_owner" })
     expect(detail.events.map((e) => [e.botId, e.kind])).toEqual([["b_alli", "blocked"], ["b_sam", "done"]])
-    expect(detail.directReplies.map((r) => r.id)).toEqual(["m_reply"])
+    expect(detail.events[0]).toMatchObject({ botName: "Alli", botIsBot: true })
+    expect(detail.directReplies.map((r) => r.id).sort()).toEqual(["m_reply", "m_reply_2", "m_reply_3", "m_reply_4", "m_reply_after_deleted"])
+    expect(detail.directReplies.some((r) => r.id === "m_reply_deleted")).toBe(false)
+    expect(detail.directReplies.every((r) => r.hasAttachments === false)).toBe(true)
     expect(detail.threadReplies.map((r) => r.id)).toEqual(["m_thread_msg"])
+    expect(detail.threadReplies[0]?.hasAttachments).toBe(false)
+    expect(detail.threadChannelId).toBe("th_pub")
+    expect(detail.sourceHasAttachments).toBe(false)
+
+    // Attachment existence probe returns true ONLY for messages that actually have attachments
+    sqlite.prepare("INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run("att_src", "u_owner", "k/src.png", "src.png", "2026-12-20T01:00:00.000Z")
+    sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0)")
+      .run("m_pub", "att_src")
+    sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0)")
+      .run("m_thread_msg", "att_src")
+    const detailWithAtt = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub" })
+    expect(detailWithAtt.sourceHasAttachments).toBe(true)
+    expect(detailWithAtt.threadReplies.find((r) => r.id === "m_thread_msg")?.hasAttachments).toBe(true)
+    expect(detailWithAtt.directReplies.every((r) => r.hasAttachments === false)).toBe(true)
 
     const doneDetail = await getOwnerBotTaskDetailData(db, { botIds: ["b_sam"], messageId: "m_done", channelId: "ch_pub" })
     expect(doneDetail.threadReplies).toEqual([])
+    expect(doneDetail.threadChannelId).toBeNull()
+    expect(doneDetail.sourceHasAttachments).toBe(false)
+
+    // Newest-first cursor pagination EQP + real multi-page read on events & folded scalar-subquery thread replies (0 SCAN, 0 full TEMP B-TREE)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?)")
+      .run("m_thread_msg_2", "u_owner", "Thread reply 2", "2026-12-20T01:06:00.000Z", "th_pub", 2)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?)")
+      .run("m_thread_msg_3", "b_alli", "Thread reply 3", "2026-12-20T01:07:00.000Z", "th_pub", 3)
+    const threadPageEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT cm.id, cma.message_id AS has_attachments
+      FROM community_message cm
+      INNER JOIN user u ON cm.author_id = u.id
+      LEFT JOIN community_message_attachment cma ON cma.message_id = cm.id AND cma.position = 0
+      WHERE cm.channel_id = (
+        SELECT id FROM community_channel
+        WHERE parent_channel_id = 'ch_pub' AND parent_message_id IS NOT NULL AND parent_message_id = 'm_pub' AND type = 'thread'
+        LIMIT 1
+      )
+        AND cm.deleted_at IS NULL
+        AND cm.created_at <= '2026-12-20T01:07:00.000Z'
+      ORDER BY cm.created_at DESC, cm.id DESC
+      LIMIT 3
+    `).all() as Array<{ detail: string }>
+    expect(threadPageEqp.some((r) => r.detail.includes("idx_message_channel_created"))).toBe(true)
+    expect(threadPageEqp.some((r) => r.detail.includes("SEARCH cma USING COVERING INDEX") && r.detail.includes("message_id=? AND position=?"))).toBe(true)
+    expect(threadPageEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(threadPageEqp.some((r) => r.detail.includes("TEMP B-TREE") && !r.detail.includes("LAST TERM OF ORDER BY"))).toBe(false)
+
+    const eventPageEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT id FROM community_bot_task_event
+      WHERE message_id = 'm_pub' AND created_at <= '2026-12-20T00:15:00.000Z'
+      ORDER BY created_at DESC, id DESC
+      LIMIT 3
+    `).all() as Array<{ detail: string }>
+    expect(eventPageEqp.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(eventPageEqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
+    expect(eventPageEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    const page1 = await getOwnerBotTaskDetailData(db, { botIds: ["b_alli", "b_sam"], messageId: "m_pub", channelId: "ch_pub", limit: 2 })
+    expect(page1.threadReplies.map((r) => r.id)).toEqual(["m_thread_msg_2", "m_thread_msg_3"])
+    expect(page1.hasMoreThreadReplies).toBe(true)
+    const page2 = await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam"],
+      messageId: "m_pub",
+      channelId: "ch_pub",
+      limit: 2,
+      before: { createdAt: "2026-12-20T01:06:00.000Z", id: "m_thread_msg_2" },
+    })
+    expect(page2.threadReplies.map((r) => r.id)).toEqual(["m_thread_msg"])
+    expect(page2.hasMoreThreadReplies).toBe(false)
+    expect(page2.doneEvents.map((e) => e.botId)).toEqual(["b_sam"])
+    expect(page2.ownerDoneHit).toBe(true)
+
+    // P0-2: listBotTaskEventsPage excludes hidden peer bot IDs in SQL using idx_bot_task_event_message_created
+    const filteredEvents = await listBotTaskEventsPage(db, {
+      messageId: "m_pub",
+      limit: 10,
+      excludeBotIds: ["b_alli"],
+    })
+    expect(filteredEvents.events.map((e) => e.botId)).toEqual(["b_sam"])
+    expect(filteredEvents.hasMoreEvents).toBe(false)
+    const filteredEventsWithBefore = await listBotTaskEventsPage(db, {
+      messageId: "m_pub",
+      limit: 10,
+      before: { createdAt: "2026-12-20T00:15:00.000Z", id: "zzz" },
+      excludeBotIds: ["b_alli"],
+    })
+    expect(filteredEventsWithBefore.events.map((e) => e.botId)).toEqual(["b_sam"])
   })
 
   it("returns the 100 most recent events chronologically (P1-3), automatically caps at 50/bot, and cleans up on soft-deletes", async () => {
@@ -155,7 +339,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
         createdAt: `2026-12-20T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
       })
     }
-    const recentDetail = await getOwnerBotTaskDetailData(db, { botIds: [...bots], messageId: "m_pub", channelId: "ch_pub" })
+    const recentDetail = await getOwnerBotTaskDetailData(db, { botIds: [...bots], messageId: "m_pub", channelId: "ch_pub", limit: 100 })
     expect(recentDetail.events).toHaveLength(100)
     expect(recentDetail.events[0]!.note).toBe("Step 10")
     expect(recentDetail.events[99]!.note).toBe("Step 109")

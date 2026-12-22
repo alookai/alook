@@ -42,6 +42,23 @@ export type BotTask = {
 }
 
 export type TaskOverviewGroupBy = "status" | "bot"
+export type TaskDetailMsg = Msg & { channelId?: string }
+
+export type BotTasksResponse = {
+  tasks: BotTask[]
+}
+
+export type BotTaskDetailResponse = {
+  task: BotTask
+  sourceMessage: TaskDetailMsg
+  replies: TaskDetailMsg[]
+  events: BotTaskEvent[]
+  canReply: boolean
+  replyChannelId?: string | null
+  threadChannelId?: string | null
+  hasMoreOlder?: boolean
+  nextBeforeCursor?: string | null
+}
 
 const OPEN_STATUS_ORDER: readonly ("blocked" | "running")[] = ["blocked", "running"]
 const STATUS_RANK: Record<BotTaskStatus, number> = { blocked: 0, running: 1, done: 2 }
@@ -94,39 +111,176 @@ export function groupTasksByBot(tasks: readonly BotTask[]) {
     .sort((a, b) => b.blockedCount - a.blockedCount || b.activeTasks.length - a.activeTasks.length || a.botName.localeCompare(b.botName))
 }
 
+const MENTION_DISCRIMINATOR_RE = /(^|[\s([{"'“‘])@([^\s@#]+)#\d{4}(?=\b|[\s,.:;!?)\]}"'”’]|$)/gu
+const MARKDOWN_LINK_RE = /\[([^\]]+)\]\((?:[^()\s]+)\)/gu
+const BLOCK_PREFIX_RE = /^(?:(?:#{1,6}|>)\s+|[-*+]\s+)/u
+const MARKDOWN_UNDERLINE_EMPHASIS_RE = /(^|[^\p{L}\p{N}_])_{1,2}([^_]+?)_{1,2}(?=$|[^\p{L}\p{N}_])/gu
+const LEADING_ANY_MENTION_RE = /^@[^\s@#]+(?=[\s,:;—–-]|$)[\s,:;—–-]*/u
+
+export function formatTaskPreviewText(
+  raw: string | null | undefined,
+  participantNames?: readonly string[],
+): string {
+  const collapsed = (raw ?? "")
+    .replace(/\r?\n+/g, " ")
+    .replace(BLOCK_PREFIX_RE, "")
+    .replace(MARKDOWN_LINK_RE, "$1")
+    .replace(MENTION_DISCRIMINATOR_RE, "$1@$2")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+  const names = participantNames?.map((n) => n.trim()).filter(Boolean)
+  if (!collapsed || !names?.length) return collapsed
+
+  const escapedNames = names.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
+  const leadingParticipant = new RegExp(`^@(?:${escapedNames})(?=[\\s,:;—–-]|$)[\\s,:;—–-]*`, "iu")
+
+  let rest = collapsed
+  const kept: string[] = []
+  while (rest.length > 0) {
+    const pMatch = rest.match(leadingParticipant)
+    if (pMatch) {
+      rest = rest.slice(pMatch[0].length)
+      continue
+    }
+    const anyMatch = rest.match(LEADING_ANY_MENTION_RE)
+    if (anyMatch) {
+      kept.push(anyMatch[0].trim())
+      rest = rest.slice(anyMatch[0].length)
+      continue
+    }
+    break
+  }
+  return [...kept, rest].filter(Boolean).join(" ").trim() || collapsed
+}
+
+export function formatTaskTitle(
+  task: Pick<BotTask, "title" | "participants">,
+  participantNames?: readonly string[],
+): string {
+  return formatTaskPreviewText(task.title, participantNames ?? task.participants.map((p) => p.botName))
+}
+
+export function formatTaskPlainText(
+  raw: string | null | undefined,
+  participantNames?: readonly string[],
+): string {
+  return formatTaskPreviewText(raw, participantNames)
+    .replace(MARKDOWN_UNDERLINE_EMPHASIS_RE, "$1$2")
+    .replace(/[`*~]/g, "")
+}
+
+export function formatTaskBotLabel(participants: readonly Pick<BotTaskParticipant, "botName">[]): string {
+  if (participants.length === 0) return ""
+  if (participants.length === 1) return participants[0]!.botName
+  return `${participants[0]!.botName} +${participants.length - 1}`
+}
+
+export function formatTaskLocationLabel(
+  task: Pick<BotTask, "channelName" | "channelType" | "participants">,
+  serverName?: string | null,
+): string {
+  const pill = taskChannelPillMeta(task, serverName)
+  if (task.channelType === "dm") return pill.label ? `DM · ${pill.label}` : "DM"
+  if (pill.serverPrefix) return `${pill.serverPrefix} / ${pill.label}`
+  return pill.showIcon ? `/ ${pill.label}` : pill.label
+}
+
 export function taskChannelPillMeta(
   task: Pick<BotTask, "channelName" | "channelType" | "participants">,
   serverName?: string | null,
 ): { showIcon: boolean; icon?: "channel" | "group"; serverPrefix?: string; label: string } {
-  if (task.channelName) {
+  if (task.channelType === "work_thread") {
     return {
-      showIcon: true,
-      icon: task.channelType === "group_dm" ? "group" : "channel",
-      serverPrefix: task.channelType === "group_dm" ? "Group" : (serverName || undefined),
-      label: task.channelName,
+      showIcon: false,
+      serverPrefix: "Workbench",
+      label: task.channelName || "Work thread",
     }
   }
-  if (task.channelType === "work" || task.channelType === "work_thread") {
-    return { showIcon: false, serverPrefix: "Workbench", label: "Work thread" }
-  }
   if (task.channelType === "group_dm") {
-    return { showIcon: true, icon: "group", serverPrefix: "Group", label: "Group chat" }
+    return {
+      showIcon: true,
+      icon: "group",
+      serverPrefix: "Group",
+      label: task.channelName || "Group chat",
+    }
   }
   if (task.channelType === "dm") {
-    return { showIcon: false, serverPrefix: "DM", label: `@${task.participants[0]?.botName ?? "Bot"}` }
+    return {
+      showIcon: false,
+      serverPrefix: "DM",
+      label: task.channelName || `@${task.participants[0]?.botName ?? "Bot"}`,
+    }
   }
-  return { showIcon: true, serverPrefix: serverName || undefined, label: "channel" }
+  return {
+    showIcon: true,
+    ...(task.channelName ? { icon: "channel" as const } : {}),
+    serverPrefix: serverName || undefined,
+    label: task.channelName || "channel",
+  }
 }
 
-type TaskTimelineItem =
-  | { kind: "message"; id: string; createdAt: string; message: Msg; isSource: boolean }
+type TaskTimelineItem<M extends Msg = Msg> =
+  | { kind: "message"; id: string; createdAt: string; message: M; isSource: boolean }
   | { kind: "event"; id: string; createdAt: string; event: BotTaskEvent; actionLabel: string }
 
-export function buildTaskDetailTimeline(sourceMessage: Msg | null, replies: readonly Msg[], events: readonly BotTaskEvent[]): TaskTimelineItem[] {
-  const items: Array<{ item: TaskTimelineItem; t: number; rank: number; i: number }> = []
-  let i = 0
-  if (sourceMessage) items.push({ item: { kind: "message", id: `msg:${sourceMessage.id}`, createdAt: sourceMessage.createdAt ?? "", message: sourceMessage, isSource: true }, t: ts(sourceMessage.createdAt), rank: 0, i: i++ })
-  for (const m of replies) if (!sourceMessage || m.id !== sourceMessage.id) items.push({ item: { kind: "message", id: `msg:${m.id}`, createdAt: m.createdAt ?? "", message: m, isSource: false }, t: ts(m.createdAt), rank: 1, i: i++ })
-  for (const e of events) items.push({ item: { kind: "event", id: `ev:${e.id}`, createdAt: e.createdAt, event: e, actionLabel: EVENT_LABELS[e.kind] }, t: ts(e.createdAt), rank: 2, i: i++ })
-  return items.sort((a, b) => (a.rank === 0 ? -1 : b.rank === 0 ? 1 : a.t !== b.t ? a.t - b.t : a.rank !== b.rank ? a.rank - b.rank : a.i - b.i)).map((x) => x.item)
+export function buildTaskDetailTimeline<M extends Msg = Msg>(
+  sourceMessage: M | null,
+  replies: readonly M[],
+  events: readonly BotTaskEvent[],
+): TaskTimelineItem<M>[] {
+  const items: Array<{ item: TaskTimelineItem<M>; t: number; rank: number; id: string }> = []
+  if (sourceMessage) {
+    items.push({
+      item: {
+        kind: "message",
+        id: `msg:${sourceMessage.id}`,
+        createdAt: sourceMessage.createdAt ?? "",
+        message: sourceMessage,
+        isSource: true,
+      },
+      t: ts(sourceMessage.createdAt),
+      rank: 0,
+      id: sourceMessage.id,
+    })
+  }
+  for (const m of replies) {
+    if (sourceMessage && m.id === sourceMessage.id) continue
+    items.push({
+      item: {
+        kind: "message",
+        id: `msg:${m.id}`,
+        createdAt: m.createdAt ?? "",
+        message: m,
+        isSource: false,
+      },
+      t: ts(m.createdAt),
+      rank: 1,
+      id: m.id,
+    })
+  }
+  for (const e of events) {
+    items.push({
+      item: {
+        kind: "event",
+        id: `ev:${e.id}`,
+        createdAt: e.createdAt,
+        event: e,
+        actionLabel: EVENT_LABELS[e.kind],
+      },
+      t: ts(e.createdAt),
+      rank: 2,
+      id: e.id,
+    })
+  }
+  return items
+    .sort((a, b) => {
+      if (a.rank === 0) return -1
+      if (b.rank === 0) return 1
+      if (a.t !== b.t) return a.t - b.t
+      if (a.item.createdAt !== b.item.createdAt) {
+        return a.item.createdAt < b.item.createdAt ? -1 : 1
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    })
+    .map((x) => x.item)
 }

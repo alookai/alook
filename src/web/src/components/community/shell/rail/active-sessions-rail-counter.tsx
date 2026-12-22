@@ -296,8 +296,10 @@ export function ActiveSessionsRailCounterView({
       <PopoverContent
         side={isMobile ? "top" : "right"}
         align={isMobile ? "start" : "end"}
-        alignOffset={isMobile ? 6 : undefined}
-        sideOffset={10}
+        sideOffset={isMobile ? 8 : 10}
+        collisionPadding={isMobile ? 8 : undefined}
+        collisionAvoidance={isMobile ? { side: "shift", align: "shift", fallbackAxisSide: "none" } : undefined}
+        positionMethod={isMobile ? "fixed" : undefined}
         initialFocus={pinned ? (openType) => openType === "keyboard" : false}
         finalFocus={false}
         data-testid={tid.serverRailActiveSessionsPopover}
@@ -308,10 +310,10 @@ export function ActiveSessionsRailCounterView({
         onPointerLeave={handlePointerLeave}
         className={isStacked
           ? (isMobile
-              ? "w-[calc(100vw-1.5rem)] max-w-96 overflow-visible border-0 bg-transparent p-0 shadow-none"
+              ? "w-[calc(var(--app-safe-width,100vw)-1rem)] max-w-96 overflow-visible border-0 bg-transparent p-0 shadow-none"
               : "w-92 overflow-visible border-0 bg-transparent p-0 shadow-none")
           : (isMobile
-              ? "flex max-h-[min(32rem,calc(100dvh-7.5rem))] w-[calc(100vw-1.5rem)] max-w-96 flex-col overflow-hidden p-0"
+              ? "flex max-h-[min(32rem,calc(100dvh-7.5rem))] w-[calc(var(--app-safe-width,100vw)-1rem)] max-w-96 flex-col overflow-hidden p-0"
               : cn("flex max-h-[min(34rem,calc(100dvh-7.5rem))] flex-col overflow-hidden p-0", hasTasks ? "w-86" : "w-80"))}
       >
         {open && (

@@ -1,4 +1,5 @@
 import { communityKeys } from "@/lib/query-keys"
+import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
 import { invalidateBotSurfaces } from "@/hooks/community/use-bots"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -81,24 +82,52 @@ function shouldSkipRedundantOverlayDispatch(
   return true
 }
 
+function pruneDeletedMessageFromOpenBotTaskDetails(
+  queryClient: CommunityWsHandlerContext["queryClient"],
+  deletedMessageId: string,
+) {
+  type DetailPage = { replies?: Array<{ id: string }> }
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
+    if (query.queryKey.length !== 3) continue
+    queryClient.setQueryData<{ pages?: DetailPage[]; pageParams?: unknown[] } | undefined>(query.queryKey, (prev) => {
+      if (!prev?.pages?.length) return prev
+      let changed = false
+      const nextPages = prev.pages.map((page) => {
+        if (!page.replies?.some((r) => r.id === deletedMessageId)) return page
+        changed = true
+        return { ...page, replies: page.replies.filter((r) => r.id !== deletedMessageId) }
+      })
+      return changed ? { ...prev, pages: nextPages } : prev
+    })
+  }
+}
+
 function invalidateOpenChannelBotTaskDetails(
   queryClient: CommunityWsHandlerContext["queryClient"],
   channelId: string,
   directMessageId?: string | null,
 ) {
   if (directMessageId) {
-    const key = communityKeys.botTaskDetail(directMessageId)
-    if (queryClient.getQueryState(key)) {
-      void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" })
-    }
+    scheduleBotTaskDetailNewestRefresh(queryClient, directMessageId)
   }
   const parentMsgId = getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)?.parentMessageId
   for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
-    if (query.queryKey.length !== 3) continue
-    const detail = query.state.data as { task?: { messageId: string; channelId: string } } | undefined
+    if (query.queryKey.length !== 3 || query.getObserversCount() === 0) continue
+    type DetailShape = {
+      task?: { messageId: string; channelId: string }
+      replyChannelId?: string | null
+      threadChannelId?: string | null
+    }
+    const raw = query.state.data as (DetailShape & { pages?: DetailShape[] }) | undefined
+    const detail = raw?.pages ? raw.pages[0] : raw
     if (!detail?.task) continue
-    if (detail.task.channelId === channelId || (parentMsgId && detail.task.messageId === parentMsgId)) {
-      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" })
+    if (
+      detail.task.channelId === channelId
+      || detail.replyChannelId === channelId
+      || detail.threadChannelId === channelId
+      || (parentMsgId && detail.task.messageId === parentMsgId)
+    ) {
+      scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
     }
   }
 }
@@ -278,6 +307,7 @@ export function handleMessageDelete(
   if (cachedBotTasks?.tasks?.some((t) => t.messageId === event.messageId)) {
     void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
   }
+  pruneDeletedMessageFromOpenBotTaskDetails(context.queryClient, event.messageId)
   invalidateOpenChannelBotTaskDetails(context.queryClient, event.channelId, event.messageId)
   const registry = getCommunityDbRegistry(context.queryClient)
   const needsAttentionReconcile = !registry || (

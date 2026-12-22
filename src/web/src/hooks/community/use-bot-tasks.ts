@@ -1,25 +1,38 @@
 "use client"
 
-import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react"
-import { QueryClientContext, useQuery, type QueryClient } from "@tanstack/react-query"
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react"
+import {
+  QueryClientContext,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
-import type { BotTask, BotTaskEvent } from "@/lib/community/models/bot-task"
-import { useLatestRef } from "@/hooks/use-latest-ref"
+import type {
+  BotTask,
+  BotTaskDetailResponse,
+  BotTaskEvent,
+  BotTasksResponse,
+  TaskDetailMsg,
+} from "@/lib/community/models/bot-task"
 import { apiFetch } from "@/lib/api/client"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
-import type { Msg } from "@/lib/community/models/message"
+import {
+  cancelBotTaskDetailRefresh,
+  fetchBotTaskDetailPage,
+} from "@/lib/community/ws/bot-task-detail-refresh"
 import { communityKeys } from "@/lib/query-keys"
-
-export type BotTasksResponse = { tasks: BotTask[] }
-
-export type BotTaskDetailResponse = {
-  task: BotTask
-  sourceMessage: Msg
-  replies: Msg[]
-  events: BotTaskEvent[]
-  canReply: boolean
-}
 
 const EMPTY_TASKS: readonly BotTask[] = Object.freeze([])
 const ABSENT_WS_STORE = createStore<{ botRuntimeHydrated: boolean; hasBotTasks: boolean }>({
@@ -28,8 +41,7 @@ const ABSENT_WS_STORE = createStore<{ botRuntimeHydrated: boolean; hasBotTasks: 
 })
 
 export function useBotTasks({ enabled }: { enabled: boolean }) {
-  const registry = useOptionalCommunityDbRegistry()
-  const wsStore = registry?.runtime.ws ?? ABSENT_WS_STORE
+  const wsStore = useOptionalCommunityDbRegistry()?.runtime.ws ?? ABSENT_WS_STORE
   const botRuntimeHydrated = useSelector(enabled ? wsStore : ABSENT_WS_STORE, (s) => s.botRuntimeHydrated)
   const hasBotTasks = useSelector(enabled ? wsStore : ABSENT_WS_STORE, (s) => s.hasBotTasks)
   const botsQuery = useQuery({ ...botsOptions(), enabled })
@@ -37,12 +49,12 @@ export function useBotTasks({ enabled }: { enabled: boolean }) {
     () => (botsQuery.data?.bots ?? []).some((b) => b.isActive !== false),
     [botsQuery.data?.bots],
   )
-  const queryEnabled = Boolean(enabled && hasOwnedActiveBots && botRuntimeHydrated && hasBotTasks)
 
   const query = useQuery<BotTasksResponse>({
-    enabled: queryEnabled,
+    enabled: Boolean(enabled && hasOwnedActiveBots && botRuntimeHydrated && hasBotTasks),
     queryKey: communityKeys.botTasks(),
-    queryFn: async ({ signal }) => (await apiFetch<BotTasksResponse>("/api/community/bots/tasks", { signal })) ?? { tasks: [] },
+    queryFn: async ({ signal }) =>
+      (await apiFetch<BotTasksResponse>("/api/community/bots/tasks", { signal })) ?? { tasks: [] },
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnMount: false,
@@ -55,32 +67,114 @@ export function useBotTasks({ enabled }: { enabled: boolean }) {
   }
 }
 
+function mergeTaskDetailPages(
+  data: InfiniteData<BotTaskDetailResponse, string | null> | undefined,
+): BotTaskDetailResponse | undefined {
+  const pages = data?.pages
+  if (!pages?.length) return undefined
+  const newest = pages[0]!
+  const oldest = pages[pages.length - 1]!
+  const repliesById = new Map<string, TaskDetailMsg>()
+  const eventsById = new Map<string, BotTaskEvent>()
+  for (let i = pages.length - 1; i >= 0; i -= 1) {
+    for (const r of pages[i]!.replies) repliesById.set(r.id, r)
+    for (const e of pages[i]!.events) eventsById.set(e.id, e)
+  }
+  return {
+    ...newest,
+    replies: [...repliesById.values()],
+    events: [...eventsById.values()],
+    hasMoreOlder: Boolean(oldest.hasMoreOlder && oldest.nextBeforeCursor),
+    nextBeforeCursor: oldest.nextBeforeCursor ?? null,
+  }
+}
+
 export function useBotTaskDetail(messageId: string | null | undefined) {
-  return useQuery<BotTaskDetailResponse>({
+  const queryClient = useQueryClient()
+  const queryKey = useMemo(
+    () => (messageId ? communityKeys.botTaskDetail(messageId) : (["disabled-bot-task-detail"] as const)),
+    [messageId],
+  )
+  const query = useInfiniteQuery<
+    BotTaskDetailResponse,
+    Error,
+    InfiniteData<BotTaskDetailResponse, string | null>,
+    readonly unknown[],
+    string | null
+  >({
     enabled: Boolean(messageId),
-    queryKey: messageId ? communityKeys.botTaskDetail(messageId) : ["disabled-bot-task-detail"],
-    queryFn: ({ signal }) =>
-      apiFetch<BotTaskDetailResponse>(`/api/community/bots/tasks/${encodeURIComponent(messageId!)}`, { signal }),
-    staleTime: 30_000,
+    queryKey,
+    initialPageParam: null,
+    queryFn: ({ pageParam, signal }) => {
+      const surface = pageParam
+        ? "older"
+        : queryClient.getQueryData(queryKey)
+          ? "refresh"
+          : "initial"
+      return fetchBotTaskDetailPage(messageId!, pageParam, signal, surface)
+    },
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMoreOlder && lastPage.nextBeforeCursor ? lastPage.nextBeforeCursor : undefined,
+    staleTime: 0,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
   })
+
+  useEffect(() => {
+    if (!messageId) return undefined
+    return () => {
+      const cached = queryClient.getQueryCache().find({ queryKey, exact: true })
+      if (!cached || cached.getObserversCount() === 0) {
+        cancelBotTaskDetailRefresh(queryClient, messageId)
+      }
+    }
+  }, [messageId, queryClient, queryKey])
+
+  const merged = useMemo(() => mergeTaskDetailPages(query.data), [query.data])
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query
+  const loadOlder = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage])
+
+  return {
+    data: merged,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    hasMoreOlder: Boolean(merged?.hasMoreOlder),
+    isLoadingOlder: isFetchingNextPage,
+    loadOlder,
+  }
 }
 
 const NOOP_SUBSCRIBE = () => () => {}
 
-function sameChannelTaskMap(prev: ReadonlyMap<string, BotTask> | undefined, next: ReadonlyMap<string, BotTask> | undefined): boolean {
+function sameChannelTaskMap(
+  prev: ReadonlyMap<string, BotTask> | undefined,
+  next: ReadonlyMap<string, BotTask> | undefined,
+): boolean {
   if (prev === next) return true
   if (!prev || !next || prev.size !== next.size) return false
   for (const [id, task] of next) {
     const prior = prev.get(id)
-    if (!prior || prior.status !== task.status || prior.updatedAt !== task.updatedAt || prior.latestNote !== task.latestNote || prior.title !== task.title || prior.participants.length !== task.participants.length) {
+    if (
+      !prior
+      || prior.status !== task.status
+      || prior.updatedAt !== task.updatedAt
+      || prior.latestNote !== task.latestNote
+      || prior.title !== task.title
+      || prior.participants.length !== task.participants.length
+    ) {
       return false
     }
   }
   return true
 }
 
-const channelMapCache = new WeakMap<QueryClient, Map<string, { tasks: readonly BotTask[] | undefined; map: ReadonlyMap<string, BotTask> | undefined }>>()
+type ChannelTaskCacheEntry = {
+  tasks: readonly BotTask[] | undefined
+  map: ReadonlyMap<string, BotTask> | undefined
+}
+const channelMapCache = new WeakMap<QueryClient, Map<string, ChannelTaskCacheEntry>>()
 
 function getStableChannelTasksMap(
   queryClient: QueryClient | undefined,
@@ -89,30 +183,35 @@ function getStableChannelTasksMap(
   if (!queryClient || !channelId) return undefined
   const tasks = queryClient.getQueryData<BotTasksResponse>(communityKeys.botTasks())?.tasks
   let byChannel = channelMapCache.get(queryClient)
-  if (!byChannel) { byChannel = new Map(); channelMapCache.set(queryClient, byChannel) }
+  if (!byChannel) {
+    byChannel = new Map()
+    channelMapCache.set(queryClient, byChannel)
+  }
   const cached = byChannel.get(channelId)
   if (cached && cached.tasks === tasks) return cached.map
   let next: Map<string, BotTask> | undefined
-  if (tasks?.length) {
-    for (const task of tasks) {
-      if (task.channelId !== channelId) continue
-      next ??= new Map()
-      next.set(task.messageId, task)
-    }
+  for (const task of tasks ?? EMPTY_TASKS) {
+    if (task.channelId !== channelId) continue
+    ;(next ??= new Map()).set(task.messageId, task)
   }
   const stable = cached && sameChannelTaskMap(cached.map, next) ? cached.map : next
   byChannel.set(channelId, { tasks, map: stable })
   return stable
 }
 
-export function useChannelBotTasksMap(channelId: string | null | undefined): ReadonlyMap<string, BotTask> | undefined {
+export function useChannelBotTasksMap(
+  channelId: string | null | undefined,
+): ReadonlyMap<string, BotTask> | undefined {
   const queryClient = useContext(QueryClientContext)
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!queryClient || !channelId) return NOOP_SUBSCRIBE()
-      return queryClient.getQueryCache().subscribe((event) => {
-        const key = event.query.queryKey
-        if (key[0] === "community" && key[1] === "bot-tasks" && key.length === 2) {
+      return queryClient.getQueryCache().subscribe(({ query }) => {
+        if (
+          query.queryKey[0] === "community"
+          && query.queryKey[1] === "bot-tasks"
+          && query.queryKey.length === 2
+        ) {
           onStoreChange()
         }
       })
@@ -126,14 +225,121 @@ export function useChannelBotTasksMap(channelId: string | null | undefined): Rea
   )
 }
 
-export function useEscapeKey(active: boolean, onEscape: () => void) {
-  const latestRef = useLatestRef(onEscape)
+type TaskTimelineScrollAnchorOptions = {
+  taskId: string
+  firstTimelineId: string | null
+  lastTimelineId: string | null
+  timelineLength: number
+  hasMoreOlder: boolean
+  isLoadingOlder: boolean
+  onLoadOlder?: () => void
+}
+
+export function useTaskTimelineScrollAnchor({
+  taskId,
+  firstTimelineId,
+  lastTimelineId,
+  timelineLength,
+  hasMoreOlder,
+  isLoadingOlder,
+  onLoadOlder,
+}: TaskTimelineScrollAnchorOptions) {
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const rafRef = useRef<number | null>(null)
+  const stateRef = useRef({
+    taskId: "" as string,
+    placed: false,
+    firstId: null as string | null,
+    lastId: null as string | null,
+    height: 0,
+    top: 0,
+    nearBottom: true,
+    pendingPrepend: false,
+    wasLoading: false,
+  })
+
   useEffect(() => {
-    if (!active) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); latestRef.current() }
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
     }
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
-  }, [active, latestRef])
+  }, [])
+
+  useLayoutEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const s = stateRef.current
+    if (s.taskId !== taskId) {
+      Object.assign(s, {
+        taskId,
+        placed: false,
+        firstId: null,
+        lastId: null,
+        height: 0,
+        top: 0,
+        nearBottom: true,
+        pendingPrepend: false,
+        wasLoading: false,
+      })
+    }
+    if (!s.placed && timelineLength > 0) {
+      el.scrollTop = el.scrollHeight
+      s.placed = true
+    } else if (s.placed && s.pendingPrepend && firstTimelineId && s.firstId && firstTimelineId !== s.firstId) {
+      const delta = el.scrollHeight - s.height
+      if (delta > 0) el.scrollTop = s.top + delta
+      s.pendingPrepend = false
+    } else if (s.placed && lastTimelineId && s.lastId && lastTimelineId !== s.lastId && s.nearBottom) {
+      el.scrollTop = el.scrollHeight
+    }
+    if (s.wasLoading && !isLoadingOlder) s.pendingPrepend = false
+    Object.assign(s, {
+      wasLoading: isLoadingOlder,
+      firstId: firstTimelineId,
+      lastId: lastTimelineId,
+      height: el.scrollHeight,
+      top: el.scrollTop,
+      nearBottom: el.scrollHeight - el.scrollTop - el.clientHeight <= 64,
+    })
+  }, [firstTimelineId, isLoadingOlder, lastTimelineId, taskId, timelineLength])
+
+  const captureAnchor = useCallback(() => {
+    const el = viewportRef.current
+    if (el) {
+      Object.assign(stateRef.current, {
+        height: el.scrollHeight,
+        top: el.scrollTop,
+        pendingPrepend: true,
+      })
+    }
+  }, [])
+
+  const onScroll = useCallback(() => {
+    const el = viewportRef.current
+    if (!el) return
+    Object.assign(stateRef.current, {
+      height: el.scrollHeight,
+      top: el.scrollTop,
+      nearBottom: el.scrollHeight - el.scrollTop - el.clientHeight <= 64,
+    })
+    if (hasMoreOlder && !isLoadingOlder && onLoadOlder && el.scrollTop <= 48) {
+      stateRef.current.pendingPrepend = true
+      onLoadOlder()
+    }
+  }, [hasMoreOlder, isLoadingOlder, onLoadOlder])
+
+  const scrollToBottom = useCallback(() => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null
+      if (viewportRef.current) viewportRef.current.scrollTop = viewportRef.current.scrollHeight
+    })
+  }, [])
+
+  const handleImageLoad = useCallback(() => {
+    if (viewportRef.current && stateRef.current.nearBottom) {
+      viewportRef.current.scrollTop = viewportRef.current.scrollHeight
+    }
+  }, [])
+
+  return { viewportRef, captureAnchor, onScroll, scrollToBottom, handleImageLoad }
 }

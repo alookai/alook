@@ -1,8 +1,15 @@
-import { canonicalCommunityUserImage, scopeForChannel } from "@alook/shared"
+import {
+  canonicalCommunityUserImage,
+  messagePreviewText,
+  scopeForChannel,
+  stripPiiRedactionEmbeds,
+  type CommunityMessageAttachment,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"
+import { groupAttachments } from "../../services/member-dto"
 import { avatarInitial } from "../../services/misc-domain"
 import { requireMessageSurfaceAccess } from "../../services/permissions"
 import type { AppEnv } from "../../types"
@@ -12,42 +19,202 @@ const MAX_OVERVIEW_TASKS = 200
 const STATUS_RANK = { blocked: 0, running: 1, done: 2 } as const
 
 type ApiBotTaskStatus = keyof typeof STATUS_RANK
-type BotMeta = { id: string; name: string; avatar: string }
+type BotMeta = {
+  id: string
+  name: string
+  avatar: string
+}
+type CursorItem = {
+  createdAt: string
+  id: string
+}
+type ReplyPreview = {
+  id: string
+  channelId: string
+  authorId: string
+  authorName: string
+  text: string
+}
 type ApiBotTaskParticipant = {
-  botId: string; botName: string; botAvatar: string; status: ApiBotTaskStatus
-  latestNote: string | null; updatedAt: string; createdAt: string
+  botId: string
+  botName: string
+  botAvatar: string
+  status: ApiBotTaskStatus
+  latestNote: string | null
+  updatedAt: string
+  createdAt: string
 }
 type TaskTargetMeta = {
-  messageId: string; channelId: string; channelName: string | null; channelType: string | null
-  serverId: string | null; parentChannelId: string | null; messageSeq: number
-  title: string; createdAt: string
+  messageId: string
+  channelId: string
+  channelName: string | null
+  channelType: string | null
+  serverId: string | null
+  parentChannelId: string | null
+  messageSeq: number
+  title: string
+  createdAt: string
+}
+type PeerScopeEntry = {
+  serverId: string | null
+  channelType: string | null
+  ids: Set<string>
+}
+type PeerCandidate = {
+  id: string
+  name: string
+  image?: string | null
+  avatarVersion?: number | null
+  isBot: boolean
+  ownerUserId?: string | null
+}
+type PrefetchedPeerRow = {
+  botId: string
+  botName?: string
+  botImage?: string | null
+  botAvatarVersion?: number | null
+  botIsBot?: boolean | number | null
+  botOwnerUserId?: string | null
+  botDeletedAt?: string | null
+}
+type UserAvatarInput = {
+  id: string
+  name: string
+  image?: string | null
+  avatarVersion?: number | null
+}
+
+function peerScopeKey(serverId: string | null, channelType: string | null): string {
+  return `${serverId ?? ""}:${channelType ?? ""}`
+}
+
+function isBeforeCursor(a: CursorItem, b: CursorItem): boolean {
+  return a.createdAt < b.createdAt || (a.createdAt === b.createdAt && a.id < b.id)
+}
+
+function compareDescBinary(a: CursorItem, b: CursorItem): number {
+  if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1
+  return a.id > b.id ? -1 : a.id < b.id ? 1 : 0
+}
+
+function parseBeforeCursor(raw: string | undefined): CursorItem | null | undefined {
+  if (!raw) return undefined
+  const idx = raw.indexOf("|")
+  if (idx <= 0 || idx === raw.length - 1) return null
+  const createdAt = raw.slice(0, idx)
+  const id = raw.slice(idx + 1)
+  return id && Number.isFinite(Date.parse(createdAt)) ? { createdAt, id } : null
+}
+
+function parseDetailLimit(raw: string | undefined): number | null {
+  const defaultLimit = queries.communityBotTask?.BOT_TASK_DETAIL_DEFAULT_LIMIT ?? 30
+  const maxLimit = queries.communityBotTask?.BOT_TASK_DETAIL_MAX_LIMIT ?? 100
+  if (!raw) return defaultLimit
+  if (!/^[1-9]\d*$/.test(raw)) return null
+  const n = Number(raw)
+  return Number.isSafeInteger(n) && n >= 1 && n <= maxLimit ? n : null
 }
 
 function clip(text: string | null | undefined, max: number): string | null {
   const t = text?.trim()
-  return !t ? null : t.length > max ? `${t.slice(0, max - 1)}…` : t
+  if (!t) return null
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
 
 function extractTitle(content: string | null | undefined): string {
-  return clip((content ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean), 120) ?? "Untitled task"
+  const firstLine = (content ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean)
+  return clip(firstLine, 120) ?? "Untitled task"
 }
 
-function formatAvatar(u: { id: string; name: string; image?: string | null; avatarVersion?: number | null }) {
+function formatAvatar(u: UserAvatarInput): string {
   return canonicalCommunityUserImage(u.id, u.image ?? null, u.avatarVersion ?? 0) ?? avatarInitial(u.name)
 }
 
-function buildBotMap(bots: ReadonlyArray<{ id: string; name: string; image?: string | null; avatarVersion?: number | null }>) {
-  return new Map<string, BotMeta>(bots.map((b) => [b.id, { id: b.id, name: b.name, avatar: formatAvatar(b) }]))
+function buildBotMap(bots: ReadonlyArray<UserAvatarInput>): Map<string, BotMeta> {
+  return new Map(bots.map((b) => [b.id, { id: b.id, name: b.name, avatar: formatAvatar(b) }]))
+}
+
+function toReplyPreview(
+  m: { id: string; channelId: string; authorId: string; content: string },
+  authorName: string,
+): ReplyPreview {
+  return {
+    id: m.id,
+    channelId: m.channelId,
+    authorId: m.authorId,
+    authorName,
+    text: messagePreviewText({ content: m.content }),
+  }
+}
+
+function sanitizeEmbeds(raw: unknown): unknown[] | undefined {
+  let arr: unknown[] | undefined
+  if (Array.isArray(raw)) {
+    arr = raw
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) arr = parsed
+    } catch {
+      return undefined
+    }
+  }
+  if (!arr?.length) return undefined
+  const stripped = stripPiiRedactionEmbeds(arr)?.filter(
+    (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "bot_trigger_request"),
+  )
+  return stripped?.length ? stripped : undefined
 }
 
 function formatMessage(
-  m: { id: string; channelId: string; authorId: string; content: string; type: string; seq: number; replyToId: string | null; createdAt: string },
-  author: { id: string; name: string; image?: string | null; avatarVersion?: number | null },
+  m: {
+    id: string
+    channelId: string
+    authorId: string
+    content: string
+    type: string
+    seq: number
+    replyToId: string | null
+    clientNonce?: string | null
+    embeds?: unknown
+    createdAt: string
+  },
+  author: UserAvatarInput,
+  viewerId: string,
+  attachments?: readonly CommunityMessageAttachment[],
+  replyPreviewById?: ReadonlyMap<string, ReplyPreview>,
 ) {
+  const matchedReply = m.replyToId ? replyPreviewById?.get(m.replyToId) : undefined
+  const replyTo = m.replyToId
+    ? matchedReply && matchedReply.channelId === m.channelId
+      ? {
+          id: matchedReply.id,
+          authorId: matchedReply.authorId,
+          authorName: matchedReply.authorName,
+          text: matchedReply.text,
+        }
+      : { id: m.replyToId, authorName: "Deleted user", deleted: true as const }
+    : undefined
+  const embeds = sanitizeEmbeds(m.embeds)
+  const clientNonce =
+    m.authorId === viewerId && m.clientNonce && !m.clientNonce.startsWith("srv:")
+      ? m.clientNonce
+      : undefined
   return {
-    id: m.id, channelId: m.channelId, authorId: author.id, authorName: author.name,
-    authorAvatar: formatAvatar(author), content: m.content, type: m.type, seq: m.seq,
-    replyToId: m.replyToId, createdAt: m.createdAt,
+    id: m.id,
+    channelId: m.channelId,
+    authorId: author.id,
+    authorName: author.name,
+    authorAvatar: formatAvatar(author),
+    content: m.content,
+    type: m.type,
+    seq: m.seq,
+    replyToId: m.replyToId,
+    createdAt: m.createdAt,
+    ...(clientNonce ? { clientNonce } : {}),
+    ...(replyTo ? { replyTo } : {}),
+    ...(attachments?.length ? { attachments } : {}),
+    ...(embeds ? { embeds } : {}),
   }
 }
 
@@ -58,56 +225,118 @@ function applyActiveMark(
   noteMax?: number,
 ) {
   byBot.set(bot.id, {
-    botId: bot.id, botName: bot.name, botAvatar: bot.avatar,
+    botId: bot.id,
+    botName: bot.name,
+    botAvatar: bot.avatar,
     status: m.blocked !== 0 ? "blocked" : "running",
     latestNote: noteMax ? clip(m.note, noteMax) : (m.note ?? null),
-    updatedAt: m.updatedAt ?? m.createdAt, createdAt: m.createdAt,
+    updatedAt: m.updatedAt ?? m.createdAt,
+    createdAt: m.createdAt,
   })
 }
 
-function upsertDoneParticipant(byBot: Map<string, ApiBotTaskParticipant>, bot: BotMeta, note: string | null, createdAt: string) {
+function upsertDoneParticipant(
+  byBot: Map<string, ApiBotTaskParticipant>,
+  bot: BotMeta,
+  note: string | null,
+  createdAt: string,
+) {
   const prev = byBot.get(bot.id)
   if (prev && (prev.status !== "done" || prev.updatedAt >= createdAt)) return
   byBot.set(bot.id, {
-    botId: bot.id, botName: bot.name, botAvatar: bot.avatar, status: "done",
-    latestNote: note ?? prev?.latestNote ?? null, updatedAt: createdAt, createdAt: prev?.createdAt ?? createdAt,
+    botId: bot.id,
+    botName: bot.name,
+    botAvatar: bot.avatar,
+    status: "done",
+    latestNote: note ?? prev?.latestNote ?? null,
+    updatedAt: createdAt,
+    createdAt: prev?.createdAt ?? createdAt,
   })
 }
 
-type PeerScopeEntry = { serverId: string | null; channelType: string | null; ids: Set<string> }
-const peerScopeKey = (serverId: string | null, channelType: string | null) => `${serverId ?? ""}:${channelType ?? ""}`
+function collectPrefetchedPeers(
+  target: Map<string, PeerCandidate | null>,
+  rows: ReadonlyArray<PrefetchedPeerRow>,
+) {
+  for (const r of rows) {
+    if (r.botName === undefined || target.has(r.botId)) continue
+    const activeBot = (r.botIsBot === true || r.botIsBot === 1) && r.botDeletedAt == null
+    target.set(
+      r.botId,
+      activeBot
+        ? {
+            id: r.botId,
+            name: r.botName,
+            image: r.botImage ?? null,
+            avatarVersion: r.botAvatarVersion ?? 0,
+            isBot: true,
+            ownerUserId: r.botOwnerUserId ?? null,
+          }
+        : null,
+    )
+  }
+}
 
-// Fail-closed Hide-My-Bots gate: collaborating non-owned bots are ONLY visible when
-// explicitly verified as active (non-deleted) bots AND not hidden for the viewer via canonical scopeForChannel.
+// Fail-closed Hide-My-Bots gate: non-owned bots are ONLY visible when verified active AND unhidden for viewer scope.
 async function resolveVisiblePeerBotsByScope(
   db: Database,
   viewerId: string,
   ownedBotMap: ReadonlyMap<string, BotMeta>,
   peerScopes: ReadonlyMap<string, PeerScopeEntry>,
+  prefetched?: ReadonlyMap<string, PeerCandidate | null>,
 ): Promise<Map<string, Map<string, BotMeta>>> {
-  const allForeignIds = [...new Set([...peerScopes.values()].flatMap((entry) => [...entry.ids]))]
+  const allForeignIds = [...new Set([...peerScopes.values()].flatMap((e) => [...e.ids]))]
     .filter((id) => !ownedBotMap.has(id))
   const out = new Map<string, Map<string, BotMeta>>()
-  if (allForeignIds.length === 0) return out
-  const users = await withD1Retry(() => queries.user.getUsersByIdsInternal(db, allForeignIds), { route: "community/bots/tasks:peer-users" })
-  const foreignUserById = new Map(users.filter((u) => u.isBot === true && u.deletedAt == null).map((u) => [u.id, u]))
   const resolveHidden = queries.communityUserProfile?.resolveHiddenBotIds
-  if (!resolveHidden) return out
+  if (allForeignIds.length === 0 || !resolveHidden) return out
 
-  await Promise.all([...peerScopes.entries()].map(async ([key, { serverId, channelType, ids }]) => {
-    const candidates = [...ids].map((id) => foreignUserById.get(id)).filter((u): u is NonNullable<typeof u> => Boolean(u))
-    if (candidates.length === 0) return
-    const scope = scopeForChannel(viewerId, { serverId, type: channelType ?? undefined })
-    const hidden = await withD1Retry(
-      () => resolveHidden(db, scope, candidates),
-      { route: "community/bots/tasks:peer-mask" },
-    )
-    const visible = new Map<string, BotMeta>()
-    for (const u of candidates) {
-      if (!hidden.has(u.id)) visible.set(u.id, { id: u.id, name: u.name, avatar: formatAvatar(u) })
+  const missingIds = allForeignIds.filter((id) => !prefetched?.has(id))
+  const fetchedUsers = missingIds.length > 0
+    ? await withD1Retry(
+        () => queries.user.getUsersByIdsInternal(db, missingIds),
+        { route: "community/bots/tasks:peer-users" },
+      )
+    : []
+
+  const foreignUserById = new Map<string, PeerCandidate>()
+  for (const id of allForeignIds) {
+    const pre = prefetched?.get(id)
+    if (pre) foreignUserById.set(id, pre)
+  }
+  for (const u of fetchedUsers) {
+    if (u.isBot === true && u.deletedAt == null) {
+      foreignUserById.set(u.id, {
+        id: u.id,
+        name: u.name,
+        image: u.image,
+        avatarVersion: u.avatarVersion,
+        isBot: true,
+        ownerUserId: u.ownerUserId,
+      })
     }
-    out.set(key, visible)
-  }))
+  }
+
+  await Promise.all(
+    [...peerScopes.entries()].map(async ([key, { serverId, channelType, ids }]) => {
+      const candidates = [...ids]
+        .map((id) => foreignUserById.get(id))
+        .filter((u): u is PeerCandidate => Boolean(u))
+      if (candidates.length === 0) return
+      const hidden = await withD1Retry(
+        () => resolveHidden(db, scopeForChannel(viewerId, { serverId, type: channelType ?? undefined }), candidates),
+        { route: "community/bots/tasks:peer-mask" },
+      )
+      out.set(
+        key,
+        new Map(
+          candidates
+            .filter((u) => !hidden.has(u.id))
+            .map((u) => [u.id, { id: u.id, name: u.name, avatar: formatAvatar(u) }]),
+        ),
+      )
+    }),
+  )
   return out
 }
 
@@ -116,12 +345,31 @@ function buildSummary(meta: TaskTargetMeta, byBot: Map<string, ApiBotTaskPartici
     (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || b.updatedAt.localeCompare(a.updatedAt),
   )
   const status: ApiBotTaskStatus = participants.some((p) => p.status === "blocked")
-    ? "blocked" : participants.some((p) => p.status === "running") ? "running" : "done"
-  const blockedNotes = status === "blocked" ? participants.filter((p) => p.status === "blocked" && p.latestNote) : []
+    ? "blocked"
+    : participants.some((p) => p.status === "running")
+      ? "running"
+      : "done"
+  const blockedNotes = status === "blocked"
+    ? participants.filter((p) => p.status === "blocked" && p.latestNote)
+    : []
   const pool = blockedNotes.length > 0 ? blockedNotes : participants.filter((p) => p.latestNote)
-  const latestNote = pool.length > 0 ? [...pool].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!.latestNote : null
+  const latestNote = pool.length > 0
+    ? [...pool].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!.latestNote
+    : null
   const updatedAt = participants.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), meta.createdAt)
   return { id: meta.messageId, ...meta, status, latestNote, updatedAt, participants }
+}
+
+type TaskBucketTargetRow = {
+  messageId: string
+  channelId: string
+  channelName: string | null
+  channelType: string | null
+  serverId: string | null
+  parentChannelId: string | null
+  messageSeq: number
+  messageContent: string
+  messageCreatedAt: string
 }
 
 export const botsTasksRoutes = new Hono<AppEnv>()
@@ -136,7 +384,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       ]),
       { route: "community/bots/tasks:scope" },
     )
-    if (ownedBots.length === 0 || anchorScope.anchorChannelIds.length === 0) return c.json({ tasks: [] }, 200)
+    if (ownedBots.length === 0 || anchorScope.anchorChannelIds.length === 0) {
+      return c.json({ tasks: [] }, 200)
+    }
 
     const botById = buildBotMap(ownedBots)
     const { activeMarks, activePeerMarks = [], recentDoneEvents, activeDoneParticipants } = await withD1Retry(
@@ -150,18 +400,20 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     )
 
     const buckets = new Map<string, { meta: TaskTargetMeta; byBot: Map<string, ApiBotTaskParticipant> }>()
-    const ensureBucket = (r: {
-      messageId: string; channelId: string; channelName: string | null; channelType: string | null
-      serverId: string | null; parentChannelId: string | null; messageSeq: number
-      messageContent: string; messageCreatedAt: string
-    }) => {
+    const ensureBucket = (r: TaskBucketTargetRow) => {
       let b = buckets.get(r.messageId)
       if (!b) {
         b = {
           meta: {
-            messageId: r.messageId, channelId: r.channelId, channelName: r.channelName, channelType: r.channelType,
-            serverId: r.serverId, parentChannelId: r.parentChannelId, messageSeq: r.messageSeq,
-            title: extractTitle(r.messageContent), createdAt: r.messageCreatedAt,
+            messageId: r.messageId,
+            channelId: r.channelId,
+            channelName: r.channelName,
+            channelType: r.channelType,
+            serverId: r.serverId,
+            parentChannelId: r.parentChannelId,
+            messageSeq: r.messageSeq,
+            title: extractTitle(r.messageContent),
+            createdAt: r.messageCreatedAt,
           },
           byBot: new Map(),
         }
@@ -174,6 +426,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       const bot = botById.get(m.botId)
       if (bot) applyActiveMark(ensureBucket(m).byBot, bot, m, 280)
     }
+
     const activeIds = new Set(buckets.keys())
     for (const d of recentDoneEvents) {
       if (activeIds.has(d.messageId)) continue
@@ -181,19 +434,21 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       if (bot) upsertDoneParticipant(ensureBucket(d).byBot, bot, clip(d.note, 280), d.createdAt)
     }
 
-    // Resolve collaborating non-owned bots strictly through Hide-My-Bots per canonical channel scope
     const peerScopes = new Map<string, PeerScopeEntry>()
-    const recordPeer = (messageId: string, botId: string) => {
-      if (botById.has(botId)) return
-      const b = buckets.get(messageId)
-      if (!b) return
+    for (const r of [...activePeerMarks, ...activeDoneParticipants]) {
+      if (botById.has(r.botId)) continue
+      const b = buckets.get(r.messageId)
+      if (!b) continue
       const key = peerScopeKey(b.meta.serverId, b.meta.channelType)
-      let entry = peerScopes.get(key)
-      if (!entry) { entry = { serverId: b.meta.serverId, channelType: b.meta.channelType, ids: new Set() }; peerScopes.set(key, entry) }
-      entry.ids.add(botId)
+      const entry = peerScopes.get(key) ?? {
+        serverId: b.meta.serverId,
+        channelType: b.meta.channelType,
+        ids: new Set(),
+      }
+      entry.ids.add(r.botId)
+      peerScopes.set(key, entry)
     }
-    for (const m of activePeerMarks) recordPeer(m.messageId, m.botId)
-    for (const d of activeDoneParticipants) recordPeer(d.messageId, d.botId)
+
     const visiblePeersByScope = await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerScopes)
     const resolveBot = (meta: TaskTargetMeta, botId: string) =>
       botById.get(botId) ?? visiblePeersByScope.get(peerScopeKey(meta.serverId, meta.channelType))?.get(botId)
@@ -219,6 +474,10 @@ export const botsTasksRoutes = new Hono<AppEnv>()
   .get("/tasks/:messageId", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
     const messageId = c.req.param("messageId")
+    const beforeCursor = parseBeforeCursor(c.req.query("before"))
+    if (beforeCursor === null) return c.json({ error: "invalid before cursor" }, 400)
+    const pageLimit = parseDetailLimit(c.req.query("limit"))
+    if (pageLimit === null) return c.json({ error: "invalid limit" }, 400)
     const db = getPrimaryDb(c.env.DB)
 
     const [ownedBots, sourceMessage] = await withD1Retry(
@@ -231,6 +490,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     if (!sourceMessage || sourceMessage.deletedAt !== null || ownedBots.length === 0) {
       return c.json({ error: "task not found" }, 404)
     }
+
     const access = await withD1Retry(
       () => requireMessageSurfaceAccess(db, sourceMessage.channelId, authUser.userId, { computeCanSend: true }),
       { route: "community/bots/tasks/[messageId]:access" },
@@ -238,67 +498,255 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: "task not found" }, 404)
 
     const botById = buildBotMap(ownedBots)
-    const [detailData, authors] = await withD1Retry(
-      () => Promise.all([
-        queries.communityBotTask.getOwnerBotTaskDetailData(db, {
-          botIds: [...botById.keys()], messageId, channelId: sourceMessage.channelId,
-        }),
-        queries.user.getUsersByIdsInternal(db, [sourceMessage.authorId]),
-      ]),
+    const detailData = await withD1Retry(
+      () => queries.communityBotTask.getOwnerBotTaskDetailData(db, {
+        ownerUserId: authUser.userId,
+        botIds: [...botById.keys()],
+        messageId,
+        channelId: sourceMessage.channelId,
+        ...(beforeCursor ? { before: beforeCursor } : {}),
+        limit: pageLimit,
+      }),
       { route: "community/bots/tasks/[messageId]:hydrate" },
     )
 
-    // Viewer's OWN bot must have participated (active mark or terminal 'done' event;
-    // events are capped at the 100 most recent per task).
-    const ownerParticipated =
+    const doneEvents = detailData.doneEvents ?? detailData.events.filter((ev) => ev.kind === "done")
+    const hasOwnedTaskEvidence =
       detailData.activeMarks.some((m) => botById.has(m.botId))
-      || detailData.events.some((ev) => ev.kind === "done" && botById.has(ev.botId))
-    if (!ownerParticipated) return c.json({ error: "task not found" }, 404)
+      || detailData.ownerDoneHit
+      || doneEvents.some((ev) => botById.has(ev.botId))
+    if (!hasOwnedTaskEvidence) {
+      return c.json({ error: "task not found" }, 404)
+    }
 
     const channel = access.value.channel
-    const peerIds = new Set<string>()
-    for (const m of detailData.activeMarks) if (!botById.has(m.botId)) peerIds.add(m.botId)
-    for (const ev of detailData.events) if (!botById.has(ev.botId)) peerIds.add(ev.botId)
     const detailScopeKey = peerScopeKey(channel.serverId ?? null, channel.type ?? null)
-    const visiblePeers = peerIds.size > 0
-      ? (await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, new Map([[detailScopeKey, { serverId: channel.serverId ?? null, channelType: channel.type ?? null, ids: peerIds }]]))).get(detailScopeKey)
-      : undefined
-    const resolveBot = (botId: string) => botById.get(botId) ?? visiblePeers?.get(botId)
+    const visiblePeers = new Map<string, BotMeta>()
+    const hiddenPeerBotIds = new Set<string>()
+    const prefetchedPeers = new Map<string, PeerCandidate | null>()
+    collectPrefetchedPeers(prefetchedPeers, detailData.activeMarks)
+    collectPrefetchedPeers(prefetchedPeers, doneEvents)
+    collectPrefetchedPeers(prefetchedPeers, detailData.events)
+
+    const eventBotIds = detailData.eventBotIds ?? detailData.events.map((ev) => ev.botId)
+    const allPeerIds = new Set(
+      [
+        ...detailData.activeMarks.map((m) => m.botId),
+        ...doneEvents.map((ev) => ev.botId),
+        ...eventBotIds,
+      ].filter((id) => !botById.has(id)),
+    )
+
+    const resolvePeersOnce = async () => {
+      if (allPeerIds.size === 0) return
+      const scopes = new Map([
+        [detailScopeKey, { serverId: channel.serverId ?? null, channelType: channel.type ?? null, ids: allPeerIds }],
+      ])
+      const resolved = (await resolveVisiblePeerBotsByScope(
+        db,
+        authUser.userId,
+        botById,
+        scopes,
+        prefetchedPeers,
+      )).get(detailScopeKey)
+      for (const id of allPeerIds) {
+        const meta = resolved?.get(id)
+        if (meta) visiblePeers.set(id, meta)
+        else hiddenPeerBotIds.add(id)
+      }
+    }
+    const resolveBot = (botId: string) => botById.get(botId) ?? visiblePeers.get(botId)
+
+    const sourceAuthor: UserAvatarInput = {
+      id: sourceMessage.authorId,
+      name: sourceMessage.authorName ?? "Unknown",
+      image: sourceMessage.authorImage ?? null,
+      avatarVersion: sourceMessage.authorAvatarVersion ?? 0,
+    }
+    const dedupReplies = new Map<string, (typeof detailData.directReplies)[number]>()
+    for (const r of [...detailData.directReplies, ...detailData.threadReplies]) {
+      if (r.id !== sourceMessage.id && !dedupReplies.has(r.id)) dedupReplies.set(r.id, r)
+    }
+    const allReplies = [...dedupReplies.values()]
+    const replyPreviewById = new Map<string, ReplyPreview>([
+      [sourceMessage.id, toReplyPreview(sourceMessage, sourceAuthor.name)],
+      ...allReplies.map((r) => [r.id, toReplyPreview(r, r.authorName)] as const),
+    ])
+    const threadChannelId = detailData.threadChannelId ?? null
+    const replyLookupChannels =
+      threadChannelId && threadChannelId !== sourceMessage.channelId
+        ? [sourceMessage.channelId, threadChannelId]
+        : [sourceMessage.channelId]
+
+    let currentEvents = detailData.events
+    let hasMoreEvents = Boolean(detailData.hasMoreEvents)
+
+    const slicePage = () => {
+      const visibleEvents = currentEvents.flatMap((ev) => {
+        const bot = resolveBot(ev.botId)
+        if (!bot) return []
+        return [{
+          id: ev.id,
+          botId: bot.id,
+          botName: bot.name,
+          botAvatar: bot.avatar,
+          kind: ev.kind,
+          note: ev.note,
+          createdAt: ev.createdAt,
+        }]
+      })
+      const combined = [
+        ...allReplies.map((reply) => ({ kind: "reply" as const, id: reply.id, createdAt: reply.createdAt, reply })),
+        ...visibleEvents.map((event) => ({ kind: "event" as const, id: event.id, createdAt: event.createdAt, event })),
+      ]
+      const eligible = beforeCursor ? combined.filter((item) => isBeforeCursor(item, beforeCursor)) : combined
+      eligible.sort(compareDescBinary)
+      const selectedAsc = eligible.slice(0, pageLimit).reverse()
+      const oldest = selectedAsc[0] ?? null
+      const hasMoreOlder =
+        Boolean(oldest)
+        && (eligible.length > pageLimit || hasMoreEvents || Boolean(detailData.hasMoreThreadReplies))
+      return {
+        pageRawReplies: selectedAsc.flatMap((e) => (e.kind === "reply" ? [e.reply] : [])),
+        pageEvents: selectedAsc.flatMap((e) => (e.kind === "event" ? [e.event] : [])),
+        hasMoreOlder,
+        nextBeforeCursor: hasMoreOlder && oldest ? `${oldest.createdAt}|${oldest.id}` : null,
+      }
+    }
+
+    type AttachmentRows = Awaited<ReturnType<typeof queries.communityAttachment.listByMessageIds>>
+    type HydratedReplyRows = Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+    const hydrateFor = (
+      pageRawReplies: ReadonlyArray<(typeof allReplies)[number]>,
+    ): Promise<[AttachmentRows, HydratedReplyRows]> => {
+      const attachmentMessageIds = [
+        ...(detailData.sourceHasAttachments !== false ? [sourceMessage.id] : []),
+        ...pageRawReplies.filter((r) => r.hasAttachments !== false).map((r) => r.id),
+      ]
+      const missingReplyIds = [
+        ...new Set(
+          [sourceMessage, ...pageRawReplies]
+            .map((m) => m.replyToId)
+            .filter((id): id is string => Boolean(id && !replyPreviewById.has(id))),
+        ),
+      ]
+      if (attachmentMessageIds.length === 0 && missingReplyIds.length === 0) {
+        return Promise.resolve([[], []])
+      }
+      return withD1Retry(
+        () => Promise.all([
+          attachmentMessageIds.length > 0 && queries.communityAttachment?.listByMessageIds
+            ? queries.communityAttachment.listByMessageIds(db, attachmentMessageIds)
+            : Promise.resolve<AttachmentRows>([]),
+          missingReplyIds.length > 0 && queries.communityMessage?.getMessagesByIdsInChannels
+            ? queries.communityMessage.getMessagesByIdsInChannels(db, missingReplyIds, replyLookupChannels)
+            : Promise.resolve<HydratedReplyRows>([]),
+        ]),
+        { route: "community/bots/tasks/[messageId]:hydrate-page" },
+      )
+    }
+
+    const peerEventsExist = eventBotIds.some((id) => !botById.has(id))
+    let sliced: ReturnType<typeof slicePage>
+    let attachmentRows: AttachmentRows
+    let hydratedReplyTargets: HydratedReplyRows
+
+    if (!peerEventsExist) {
+      sliced = slicePage()
+      const [, [attRows, replyRows]] = await Promise.all([resolvePeersOnce(), hydrateFor(sliced.pageRawReplies)])
+      attachmentRows = attRows
+      hydratedReplyTargets = replyRows
+    } else {
+      await resolvePeersOnce()
+      // Single SQL re-fetch excluding every hidden bot BEFORE LIMIT+1 so hidden bots never leak via +1 sentinels
+      if (hasMoreEvents && hiddenPeerBotIds.size > 0 && queries.communityBotTask.listBotTaskEventsPage) {
+        const nextPage = await withD1Retry(
+          () => queries.communityBotTask.listBotTaskEventsPage(db, {
+            messageId,
+            ...(beforeCursor ? { before: beforeCursor } : {}),
+            limit: pageLimit,
+            excludeBotIds: [...hiddenPeerBotIds],
+          }),
+          { route: "community/bots/tasks/[messageId]:visible-events" },
+        )
+        currentEvents = nextPage.events
+        hasMoreEvents = nextPage.hasMoreEvents
+      }
+      sliced = slicePage()
+      ;[attachmentRows, hydratedReplyTargets] = await hydrateFor(sliced.pageRawReplies)
+    }
 
     const byBot = new Map<string, ApiBotTaskParticipant>()
     for (const m of detailData.activeMarks) {
       const bot = resolveBot(m.botId)
       if (bot) applyActiveMark(byBot, bot, m)
     }
-    for (const ev of detailData.events) {
-      if (ev.kind !== "done") continue
+    for (const ev of doneEvents) {
       const bot = resolveBot(ev.botId)
       if (bot) upsertDoneParticipant(byBot, bot, ev.note, ev.createdAt)
     }
-    if (byBot.size === 0) return c.json({ error: "task not found" }, 404)
+    const hasOwnedParticipant = [...byBot.keys()].some((botId) => botById.has(botId))
+    if (byBot.size === 0 || !hasOwnedParticipant) {
+      return c.json({ error: "task not found" }, 404)
+    }
 
-    const task = buildSummary({
-      messageId: sourceMessage.id, channelId: sourceMessage.channelId,
-      channelName: channel.name ?? null, channelType: channel.type ?? null,
-      serverId: channel.serverId ?? null, parentChannelId: channel.parentChannelId ?? null,
-      messageSeq: sourceMessage.seq, title: extractTitle(sourceMessage.content), createdAt: sourceMessage.createdAt,
-    }, byBot)
+    const task = buildSummary(
+      {
+        messageId: sourceMessage.id,
+        channelId: sourceMessage.channelId,
+        channelName: channel.name ?? null,
+        channelType: channel.type ?? null,
+        serverId: channel.serverId ?? null,
+        parentChannelId: channel.parentChannelId ?? null,
+        messageSeq: sourceMessage.seq,
+        title: extractTitle(sourceMessage.content),
+        createdAt: sourceMessage.createdAt,
+      },
+      byBot,
+    )
 
-    const sourceAuthor = authors[0] ?? { id: sourceMessage.authorId, name: "Unknown", image: null, avatarVersion: 0 }
-    const replies = [...detailData.directReplies, ...detailData.threadReplies]
-      .filter((r) => r.id !== sourceMessage.id)
-      .map((r) => formatMessage(r, { id: r.authorId, name: r.authorName, image: r.authorImage, avatarVersion: r.authorAvatarVersion }))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    const events = detailData.events.flatMap((ev) => {
-      const bot = resolveBot(ev.botId)
-      return bot ? [{ id: ev.id, botId: bot.id, botName: bot.name, botAvatar: bot.avatar, kind: ev.kind, note: ev.note, createdAt: ev.createdAt }] : []
-    })
+    const attachmentsByMessage = groupAttachments(attachmentRows)
+    for (const target of hydratedReplyTargets) {
+      if (target.deletedAt === null) {
+        replyPreviewById.set(target.id, toReplyPreview(target, target.authorName))
+      }
+    }
+
+    const replies = sliced.pageRawReplies.map((r) => formatMessage(
+      r,
+      {
+        id: r.authorId,
+        name: r.authorName,
+        image: r.authorImage,
+        avatarVersion: r.authorAvatarVersion,
+      },
+      authUser.userId,
+      attachmentsByMessage[r.id],
+      replyPreviewById,
+    ))
+    const replyChannelId = channel.type === "work_thread"
+      ? null
+      : channel.type === "forum"
+        ? threadChannelId
+        : sourceMessage.channelId
+    const replyTargetArchived =
+      Boolean(channel.archived) || (replyChannelId === threadChannelId && detailData.threadArchived)
 
     return c.json({
       task,
-      sourceMessage: formatMessage(sourceMessage, sourceAuthor),
+      sourceMessage: formatMessage(
+        sourceMessage,
+        sourceAuthor,
+        authUser.userId,
+        attachmentsByMessage[sourceMessage.id],
+        replyPreviewById,
+      ),
       replies,
-      events,
-      canReply: Boolean(access.value.canSend !== false && !channel.archived && !detailData.threadArchived),
+      events: sliced.pageEvents,
+      canReply: Boolean(access.value.canSend !== false && replyChannelId !== null && !replyTargetArchived),
+      replyChannelId,
+      threadChannelId,
+      hasMoreOlder: sliced.hasMoreOlder,
+      nextBeforeCursor: sliced.nextBeforeCursor,
     }, 200)
   })

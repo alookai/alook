@@ -45,8 +45,8 @@ const NO_REPLY_TARGET: object = {}
 const richContentCache = new WeakMap<CommunityMessageResource, RichContentProjection>()
 const presentedMessageCache = new WeakMap<CommunityMessageResource, WeakMap<object, Msg>>()
 
-function projectMessageRichContent(value: CommunityMessageResource): RichContentProjection {
-  const cached = richContentCache.get(value)
+export function projectMessageRichContent(value: Pick<CommunityMessageResource, "attachments" | "embeds">): RichContentProjection {
+  const cached = richContentCache.get(value as CommunityMessageResource)
   if (cached) return cached
   const { attachments, embeds } = richContentSchema.parse(value)
   const extracted = extractDecisionCardFromEmbeds(embeds)
@@ -76,7 +76,7 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
     ...(extractedForward.card ? { forwarded: extractedForward.card } : {}),
     ...(extractedWorkTurn.workTurn ? { workTurn: extractedWorkTurn.workTurn } : {}),
   }
-  richContentCache.set(value, projected)
+  richContentCache.set(value as CommunityMessageResource, projected)
   return projected
 }
 
