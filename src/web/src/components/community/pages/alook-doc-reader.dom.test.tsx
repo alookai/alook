@@ -1,0 +1,145 @@
+import React from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+
+const mocks = vi.hoisted(() => ({
+  tauri: false,
+  openUrl: vi.fn().mockResolvedValue(undefined),
+}))
+
+vi.mock("@alook/shared/mode", () => ({
+  isTauri: () => mocks.tauri,
+}))
+
+import type { DocNode } from "@alook/shared/doc-markdown-ast"
+import { AlookDocReader } from "./alook-doc-reader"
+
+describe("AlookDocReader mailto routing and clipboard feedback", () => {
+  const originalTauriInternals = (window as { __TAURI__?: unknown }).__TAURI__
+  const originalClipboard = navigator.clipboard
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  const originalExecCommand = document.execCommand
+
+  beforeEach(() => {
+    mocks.tauri = false
+    mocks.openUrl.mockReset().mockResolvedValue(undefined)
+    ;(window as { __TAURI__?: unknown }).__TAURI__ = {
+      opener: { openUrl: mocks.openUrl },
+    }
+  })
+
+  afterEach(() => {
+    ;(window as { __TAURI__?: unknown }).__TAURI__ = originalTauriInternals
+    Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true })
+    Object.defineProperty(document, "execCommand", { value: originalExecCommand, configurable: true })
+  })
+
+  it("routes mailto links through MessageExternalLink without target=_blank and intercepts under isTauri()", async () => {
+    mocks.tauri = true
+    const parsedDoc: DocNode = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Contact " },
+            { type: "text", text: "Support", marks: [{ type: "link", attrs: { href: "MAILTO:support@example.com" } }] },
+            { type: "text", text: " or visit " },
+            { type: "text", text: "Docs", marks: [{ type: "link", attrs: { href: "https://example.com/docs" } }] },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Jump to " },
+            { type: "text", text: "Overview", marks: [{ type: "link", attrs: { href: "#overview" } }] },
+            { type: "text", text: " or " },
+            { type: "text", text: "Home", marks: [{ type: "link", attrs: { href: "/c/me" } }] },
+          ],
+        },
+      ],
+    }
+
+    render(
+      <AlookDocReader
+        title="Guide"
+        markdown="Guide"
+        parsedDoc={parsedDoc}
+        fullscreen={false}
+      />,
+    )
+
+    const mailtoLink = screen.getByRole("link", { name: "Support" })
+    expect(mailtoLink.getAttribute("href")).toBe("mailto:support@example.com")
+    expect(mailtoLink.getAttribute("target")).toBeNull()
+
+    const clickEvent = new MouseEvent("click", { bubbles: true, cancelable: true })
+    mailtoLink.dispatchEvent(clickEvent)
+    expect(clickEvent.defaultPrevented).toBe(true)
+    await vi.waitFor(() => {
+      expect(mocks.openUrl).toHaveBeenCalledExactlyOnceWith("mailto:support@example.com")
+    })
+
+    const httpsLink = screen.getByRole("link", { name: "Docs" })
+    expect(httpsLink.getAttribute("href")).toBe("https://example.com/docs")
+    expect(httpsLink.getAttribute("target")).toBe("_blank")
+    expect(httpsLink.getAttribute("rel")).toBe("noopener noreferrer")
+
+    const hashLink = screen.getByRole("link", { name: "Overview" })
+    expect(hashLink.getAttribute("href")).toBe("#overview")
+    expect(hashLink.getAttribute("target")).toBeNull()
+
+    const internalLink = screen.getByRole("link", { name: "Home" })
+    expect(internalLink.getAttribute("href")).toBe("/c/me")
+    expect(internalLink.getAttribute("target")).toBeNull()
+  })
+
+  it("does not display Copied when code block copy fails", async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("Clipboard denied")).mockResolvedValueOnce(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+    Object.defineProperty(document, "execCommand", {
+      value: vi.fn().mockReturnValue(false),
+      configurable: true,
+    })
+    const parsedDoc: DocNode = {
+      type: "doc",
+      content: [
+        {
+          type: "codeBlock",
+          attrs: { language: "ts" },
+          content: [{ type: "text", text: "const x = 1" }],
+        },
+      ],
+    }
+
+    render(
+      <AlookDocReader
+        title="Code"
+        markdown="const x = 1"
+        parsedDoc={parsedDoc}
+        fullscreen={false}
+      />,
+    )
+
+    const copyBtn = screen.getByRole("button", { name: "Copy code" })
+    await act(async () => {
+      fireEvent.click(copyBtn)
+    })
+
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledOnce()
+    })
+    expect(copyBtn.textContent).toContain("Copy")
+    expect(copyBtn.textContent).not.toContain("Copied")
+
+    await act(async () => {
+      fireEvent.click(copyBtn)
+    })
+    await vi.waitFor(() => {
+      expect(copyBtn.textContent).toContain("Copied")
+    })
+  })
+})

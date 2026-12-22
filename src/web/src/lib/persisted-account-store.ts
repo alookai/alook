@@ -25,6 +25,7 @@ import {
   cacheTransaction,
   IDB_RESTORE_TIMEOUT_MS,
   IDB_RETIRE_TIMEOUT_MS,
+  isRecoverableIdbConnectionError,
   withIdbRejectTimeout,
   withIdbTimeout,
 } from "./query-cache-store"
@@ -357,47 +358,64 @@ export function createAccountIdbPersisterCore(options: {
     pendingClients.clear()
     completedVersion = Math.max(completedVersion, ++queuedVersion)
   }
-  const writeSnapshot = (rawClient: PersistedClient, version: number) => withEligiblePersister(
-    key,
-    userId,
-    eligibility,
-    "readwrite",
-    undefined,
-    async (store, current, expected) => {
-      if (!persisting || version <= completedVersion) return
-      invalidateColdIdentityHandoff()
-      const { device, account } = await eligibility
-      await options.writeClient({
-        store,
-        rawClient,
-        current,
-        expected,
-        device,
-        account,
-        canCommit: () => persisting && version > completedVersion,
-        markCommitted: () => { completedVersion = version },
-      })
-    },
-  )
+  const writeSnapshot = async (rawClient: PersistedClient, version: number) => {
+    let committedWrite = false
+    await withEligiblePersister(
+      key,
+      userId,
+      eligibility,
+      "readwrite",
+      undefined,
+      async (store, current, expected) => {
+        committedWrite = false
+        if (!persisting || version <= completedVersion) return
+        invalidateColdIdentityHandoff()
+        const { device, account } = await eligibility
+        await options.writeClient({
+          store,
+          rawClient,
+          current,
+          expected,
+          device,
+          account,
+          canCommit: () => persisting && version > completedVersion,
+          markCommitted: () => { committedWrite = true },
+        })
+      },
+    )
+    if (committedWrite && version > completedVersion) {
+      completedVersion = version
+    }
+  }
   const writer = createAsyncStoragePersister({
     storage: {
       getItem: (get<string>).bind(undefined, key, cacheStore),
-      setItem: (_k: string, value: string) => {
+      setItem: async (_k: string, value: string) => {
         const pending = pendingClients.get(value)
         if (pending !== undefined) pendingClients.delete(value)
         const rawClient = pending?.client ?? (JSON.parse(value) as PersistedClient)
         const version = pending?.version ?? activeSerializeVersion ?? ++queuedVersion
         activeSerializeVersion = undefined
-        return writeSnapshot(rawClient, version)
+        try {
+          await writeSnapshot(rawClient, version)
+        } catch (error) {
+          if (!isRecoverableIdbConnectionError(error)) throw error
+        }
       },
-      removeItem: () => withEligiblePersister(
-        key,
-        userId,
-        eligibility,
-        "readwrite",
-        undefined,
-        async (store) => { if (persisting) store.delete(key) },
-      ),
+      removeItem: async () => {
+        try {
+          await withEligiblePersister(
+            key,
+            userId,
+            eligibility,
+            "readwrite",
+            undefined,
+            async (store) => { if (persisting) store.delete(key) },
+          )
+        } catch (error) {
+          if (!isRecoverableIdbConnectionError(error)) throw error
+        }
+      },
     },
     key: "alook-query-cache",
     ...(options.throttleTime !== undefined ? { throttleTime: options.throttleTime } : {}),
@@ -442,6 +460,9 @@ export function createAccountIdbPersisterCore(options: {
         })
         if (!input) return undefined
         return options.restoreDecoded(input.decoded, input.current)
+      } catch (error) {
+        if (isRecoverableIdbConnectionError(error)) return undefined
+        throw error
       } finally {
         discardInitialSnapshot()
       }
@@ -466,7 +487,11 @@ export function createAccountIdbPersisterCore(options: {
       if (!persisting) return
       const pending = queuedClient
       if (!pending || pending.version <= completedVersion) return
-      await writeSnapshot(pending.client, pending.version)
+      try {
+        await writeSnapshot(pending.client, pending.version)
+      } catch (error) {
+        if (!isRecoverableIdbConnectionError(error)) throw error
+      }
     },
     retireAccount: async () => {
       invalidateColdIdentityHandoff()

@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 import { BRAND_DESCRIPTION, BRAND_TITLE } from "../brand-copy"
+import { webviewGestureContainmentBootstrapScript } from "../native-app-routes"
 import {
   SITE_OG_IMAGE_URL,
   SITE_URL,
@@ -55,11 +57,37 @@ describe("canonical site metadata", () => {
     ])
   })
 
-  it("scopes iOS WKWebView gesturestart zoom lock to /c and exports communityViewport from /c layout", () => {
+  it("scopes iOS WKWebView gesturestart zoom lock via policy bootstrap and exports communityViewport from /c layout", () => {
     const layoutSource = readFileSync(resolve(__dirname, "../../app/layout.tsx"), "utf8")
-    expect(layoutSource).toContain("addEventListener('gesturestart'")
-    expect(layoutSource).toContain("location.pathname === '/c' || location.pathname.startsWith('/c/')")
-    expect(layoutSource).toContain("e.preventDefault()")
+    expect(layoutSource).toContain("webviewGestureContainmentBootstrapScript")
+
+    const runGesture = (pathname: string, nativeTop: boolean) => {
+      let listener: ((event: { preventDefault: () => void }) => void) | null = null
+      const win: Record<string, unknown> = nativeTop
+        ? { __ALOOK_NATIVE_RUNTIME__: { platform: "ios", formFactor: "mobile" } }
+        : {}
+      win.top = win
+      runInNewContext(webviewGestureContainmentBootstrapScript, {
+        window: win,
+        location: { pathname },
+        document: {
+          addEventListener: (name: string, fn: (event: { preventDefault: () => void }) => void) => {
+            if (name === "gesturestart") listener = fn
+          },
+        },
+      })
+      let prevented = false
+      listener?.({ preventDefault: () => { prevented = true } })
+      return prevented
+    }
+
+    expect(runGesture("/c/me", false)).toBe(true)
+    expect(runGesture("/c/preview/abc", true)).toBe(false)
+    expect(runGesture("/sign-in", false)).toBe(false)
+    expect(runGesture("/sign-in", true)).toBe(true)
+    expect(runGesture("/c/invite/tok123456", false)).toBe(false)
+    expect(runGesture("/c/invite/tok123456", true)).toBe(true)
+    expect(runGesture("/", true)).toBe(false)
 
     const communityLayoutSource = readFileSync(resolve(__dirname, "../../app/c/layout.tsx"), "utf8")
     expect(communityLayoutSource).toContain("export const viewport: Viewport = communityViewport")

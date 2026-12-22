@@ -5,6 +5,7 @@ import { botErrorActivityHref, formatBotErrorFixPrompt, formatBotErrorTitle, typ
 import { Check, ChevronRight, CircleAlert, Copy } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { useTransientState } from "@/hooks/use-transient-state"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { useUiHandlers } from "@/stores/community"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -61,7 +62,7 @@ export function BotErrorCard({
     if (readOnly) return
     const prompt = formatBotErrorFixPrompt(card)
     try {
-      await navigator.clipboard?.writeText(prompt)
+      await copyTextToClipboard(prompt)
       setCopied(true)
     } catch {
       // Ignore clipboard permission failures.

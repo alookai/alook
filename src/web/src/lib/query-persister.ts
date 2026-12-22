@@ -664,26 +664,32 @@ export function createIdbPersister(
     onRestoreTimeoutCheck: () => isCurrentFn(),
   })
   const { eligibility, discardInitialSnapshot } = core
-  const getRetirementStatus = (options?: { fallbackOnTimeout?: boolean }): Promise<PersisterRetirementStatus> =>
-    withIdbTimeout(
+  const getRetirementStatus = (options?: { fallbackOnTimeout?: boolean }): Promise<PersisterRetirementStatus> => {
+    const fallback: PersisterRetirementStatus = options?.fallbackOnTimeout ? "current" : "device"
+    return withIdbTimeout(
       (async () => {
-        const expected = await eligibility
-        return cacheTransaction("readonly", async (store) => {
-          const current = await readEligibility(store, key, userId)
-          if (current.device !== expected.device) return "device"
-          if (
-            communityScopeEpoch(current.scope) !== expected.scope
-            || current.account !== expected.account
-            || !isChannelFences(current.channels)
-          ) {
-            return "account"
-          }
-          return "current"
-        })
+        try {
+          const expected = await eligibility
+          return await cacheTransaction("readonly", async (store) => {
+            const current = await readEligibility(store, key, userId)
+            if (current.device !== expected.device) return "device"
+            if (
+              communityScopeEpoch(current.scope) !== expected.scope
+              || current.account !== expected.account
+              || !isChannelFences(current.channels)
+            ) {
+              return "account"
+            }
+            return "current"
+          })
+        } catch {
+          return fallback
+        }
       })(),
       IDB_RESTORE_TIMEOUT_MS,
-      options?.fallbackOnTimeout ? "current" : "device",
+      fallback,
     )
+  }
   const isCurrent = (options?: { fallbackOnTimeout?: boolean }) =>
     getRetirementStatus(options).then((status) => status === "current")
   isCurrentFn = isCurrent

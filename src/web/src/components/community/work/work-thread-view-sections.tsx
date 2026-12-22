@@ -2,6 +2,7 @@
 
 import { memo, useContext, useMemo, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { toast } from "sonner"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import { useSelector } from "@tanstack/react-store"
 import type {
   WorkPendingInput,
@@ -434,8 +435,10 @@ function WorkTurnCopyActionBar({
         size="icon-sm"
         data-testid={testId}
         onClick={() => {
-          void navigator.clipboard?.writeText(copyText)
-          toast("Copied to clipboard")
+          void copyTextWithFeedback(copyText, {
+            onSuccess: () => toast("Copied to clipboard"),
+            onError: () => toast.error("Couldn't copy to clipboard"),
+          })
         }}
         className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         tooltip="Copy text"

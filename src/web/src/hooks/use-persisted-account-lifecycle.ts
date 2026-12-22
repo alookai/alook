@@ -32,9 +32,9 @@ export function usePersistedAccountLifecycle(
     }
     const onResume = () => { if (document.visibilityState !== "hidden") void check() }
     const onHide = () => {
-      if (document.visibilityState === "hidden") void persister.flushPendingPersist?.()
+      if (document.visibilityState === "hidden") void persister.flushPendingPersist?.().catch(() => undefined)
     }
-    const onPageHide = () => { void persister.flushPendingPersist?.() }
+    const onPageHide = () => { void persister.flushPendingPersist?.().catch(() => undefined) }
     void check()
     window.addEventListener("storage", onStorage)
     window.addEventListener("pageshow", onResume)

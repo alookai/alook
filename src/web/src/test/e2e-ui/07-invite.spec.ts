@@ -376,6 +376,10 @@ test.describe("invite accept", () => {
     try {
       expect((await context.cookies(WEB_URL)).filter((c) => c.name.startsWith("better-auth"))).toEqual([])
       const page = await context.newPage()
+      const pageErrors: string[] = []
+      page.on("pageerror", (error) => {
+        pageErrors.push(error.message)
+      })
       const mediaResponses: Array<{ pathname: string; status: number; nosniff: string | undefined }> = []
       const failedMediaResponses: Array<{ pathname: string; status: number }> = []
       page.on("response", (response) => {
@@ -404,6 +408,7 @@ test.describe("invite accept", () => {
         expect(avatarSrcs.some((src) => src.includes(avatarPath))).toBe(true)
       }
 
+      expect(pageErrors).toEqual([])
       expect(failedMediaResponses).toEqual([])
       for (const pathname of [iconPath, ...avatarPaths]) {
         expect(mediaResponses.find((r) => r.pathname === pathname)).toEqual({

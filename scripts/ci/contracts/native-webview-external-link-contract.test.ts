@@ -8,6 +8,8 @@ const webSourceRoot = resolve(repositoryRoot, "src/web/src")
 const guardedRoots = [
   resolve(webSourceRoot, "app/c"),
   resolve(webSourceRoot, "app/(auth)"),
+  resolve(webSourceRoot, "app/(public-community)"),
+  resolve(webSourceRoot, "app/demo"),
   resolve(webSourceRoot, "components/community"),
   resolve(webSourceRoot, "hooks"),
   resolve(webSourceRoot, "lib/community"),
@@ -117,15 +119,91 @@ function expressionContainsBlankLiteral(node: ts.Node): boolean {
   return found
 }
 
-function targetMentionsBlank(initializer: ts.JsxAttributeValue | undefined): boolean {
+function targetMentionsBlank(
+  initializer: ts.JsxAttributeValue | undefined,
+  localDecls: ReadonlyMap<string, readonly ts.Node[]>,
+  visited = new Set<string>(),
+): boolean {
   if (!initializer) return false
   if (ts.isStringLiteral(initializer)) {
     return initializer.text.toLowerCase() === "_blank"
   }
   if (ts.isJsxExpression(initializer) && initializer.expression) {
-    return expressionContainsBlankLiteral(initializer.expression)
+    const expr = unwrapExpression(initializer.expression)
+    if (expressionContainsBlankLiteral(expr)) return true
+    if (ts.isIdentifier(expr) && !visited.has(expr.text)) {
+      visited.add(expr.text)
+      const bodies = localDecls.get(expr.text)
+      if (bodies) {
+        for (const body of bodies) {
+          if (expressionContainsBlankLiteral(body)) return true
+        }
+      }
+    }
   }
   return false
+}
+
+function expressionContainsExternalScheme(
+  node: ts.Node,
+  localDecls: ReadonlyMap<string, readonly ts.Node[]>,
+  visited = new Set<string>(),
+): "mailto:" | "tel:" | null {
+  const checkText = (text: string): "mailto:" | "tel:" | null => {
+    const trimmed = text.trim().toLowerCase()
+    if (trimmed.startsWith("mailto:")) return "mailto:"
+    if (trimmed.startsWith("tel:")) return "tel:"
+    return null
+  }
+  const direct = stringLiteralText(node)
+  if (direct !== null) return checkText(direct)
+  if (ts.isTemplateExpression(node)) {
+    const headScheme = checkText(node.head.text)
+    if (headScheme) return headScheme
+  }
+  if (ts.isIdentifier(node) && !visited.has(node.text)) {
+    visited.add(node.text)
+    const bodies = localDecls.get(node.text)
+    if (bodies) {
+      for (const body of bodies) {
+        const found = expressionContainsExternalScheme(body, localDecls, visited)
+        if (found) return found
+      }
+    }
+  }
+  let found: "mailto:" | "tel:" | null = null
+  function visit(child: ts.Node) {
+    if (found) return
+    const text = stringLiteralText(child)
+    if (text !== null) {
+      found = checkText(text)
+      if (found) return
+    }
+    if (ts.isTemplateExpression(child)) {
+      found = checkText(child.head.text)
+      if (found) return
+    }
+    ts.forEachChild(child, visit)
+  }
+  ts.forEachChild(node, visit)
+  return found
+}
+
+function hrefMentionsExternalScheme(
+  initializer: ts.JsxAttributeValue | undefined,
+  localDecls: ReadonlyMap<string, readonly ts.Node[]>,
+): "mailto:" | "tel:" | null {
+  if (!initializer) return null
+  if (ts.isStringLiteral(initializer)) {
+    const trimmed = initializer.text.trim().toLowerCase()
+    if (trimmed.startsWith("mailto:")) return "mailto:"
+    if (trimmed.startsWith("tel:")) return "tel:"
+    return null
+  }
+  if (ts.isJsxExpression(initializer) && initializer.expression) {
+    return expressionContainsExternalScheme(unwrapExpression(initializer.expression), localDecls)
+  }
+  return null
 }
 
 function collectLocalDeclarations(sourceFile: ts.SourceFile): Map<string, ts.Node[]> {
@@ -184,10 +262,6 @@ function nodeInterceptsNativeNavigation(
         inspectIdentifier(callee.text)
         if (intercepted) return
       } else if (ts.isPropertyAccessExpression(callee)) {
-        if (callee.name.text === "preventDefault") {
-          intercepted = true
-          return
-        }
         if (nativeExternalLinkInterceptors.has(callee.name.text)) {
           intercepted = true
           return
@@ -209,25 +283,60 @@ function collectNativeWebviewExternalLinkViolations(source: string, fileLabel: s
   const scriptKind = fileLabel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   const sourceFile = ts.createSourceFile(fileLabel, source, ts.ScriptTarget.Latest, true, scriptKind)
   const localDecls = collectLocalDeclarations(sourceFile)
+  const windowOpenAliases = new Set<string>()
   const violations: string[] = []
+
+  function collectAliases(node: ts.Node) {
+    if (
+      ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name)
+      && node.initializer
+      && isGlobalWindowOpenExpression(node.initializer)
+    ) {
+      windowOpenAliases.add(node.name.text)
+    }
+    ts.forEachChild(node, collectAliases)
+  }
+  collectAliases(sourceFile)
 
   function inspectJsxElement(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement) {
     if (!ts.isIdentifier(node.tagName) || !guardedAnchorTags.has(node.tagName.text)) return
 
     let targetAttr: ts.JsxAttribute | undefined
+    let hrefAttr: ts.JsxAttribute | undefined
+    let downloadAttr: ts.JsxAttribute | undefined
     let onClickAttr: ts.JsxAttribute | undefined
     for (const prop of node.attributes.properties) {
       if (!ts.isJsxAttribute(prop) || !ts.isIdentifier(prop.name)) continue
       if (prop.name.text === "target") targetAttr = prop
+      else if (prop.name.text === "href") hrefAttr = prop
+      else if (prop.name.text === "download") downloadAttr = prop
       else if (prop.name.text === "onClick") onClickAttr = prop
     }
-
-    if (!targetAttr || !targetMentionsBlank(targetAttr.initializer)) return
 
     const onClickExpr =
       onClickAttr?.initializer && ts.isJsxExpression(onClickAttr.initializer)
         ? onClickAttr.initializer.expression
         : undefined
+    const hasVerifiedInterceptor = Boolean(
+      onClickExpr && nodeInterceptsNativeNavigation(unwrapExpression(onClickExpr), localDecls),
+    )
+
+    if (downloadAttr && node.tagName.text === "a") {
+      violations.push(
+        `${fileLabel}:${formatLine(sourceFile, node)} raw <a download> anchor in native-reachable code; route file downloads through @/lib/file-save`,
+      )
+    }
+
+    const externalScheme = hrefMentionsExternalScheme(hrefAttr?.initializer, localDecls)
+    if (externalScheme && !hasVerifiedInterceptor) {
+      violations.push(
+        `${fileLabel}:${formatLine(sourceFile, node)} unintercepted <${node.tagName.text} href="${externalScheme}...">; use <MessageExternalLink> or intercept with handleMessageExternalLinkClick/openExternalLink`,
+      )
+    }
+
+    if (!targetAttr || !targetMentionsBlank(targetAttr.initializer, localDecls)) return
+
     if (!onClickExpr) {
       violations.push(
         `${fileLabel}:${formatLine(sourceFile, node)} unintercepted <${node.tagName.text} target="_blank">; use <MessageExternalLink> or intercept with handleMessageExternalLinkClick/openExternalLink`,
@@ -235,7 +344,7 @@ function collectNativeWebviewExternalLinkViolations(source: string, fileLabel: s
       return
     }
 
-    if (!nodeInterceptsNativeNavigation(unwrapExpression(onClickExpr), localDecls)) {
+    if (!hasVerifiedInterceptor) {
       violations.push(
         `${fileLabel}:${formatLine(sourceFile, node)} <${node.tagName.text} target="_blank"> onClick does not intercept native WebView navigation`,
       )
@@ -250,7 +359,9 @@ function collectNativeWebviewExternalLinkViolations(source: string, fileLabel: s
         ts.isPropertyAccessExpression(callee) &&
         reflectedCallMethods.has(callee.name.text) &&
         isGlobalWindowOpenExpression(callee.expression)
-      if (isDirectWindowOpen || isReflectedWindowOpen) {
+      const isAliasedWindowOpen =
+        ts.isIdentifier(callee) && windowOpenAliases.has(callee.text)
+      if (isDirectWindowOpen || isReflectedWindowOpen || isAliasedWindowOpen) {
         violations.push(
           `${fileLabel}:${formatLine(sourceFile, node)} raw window.open call; route external links through openExternalLink/handleMessageExternalLinkClick`,
         )
@@ -304,11 +415,17 @@ describe("native WebView external-link static contract", () => {
     ["globalThis bracket open", `export function go() { globalThis["open"]("https://example.com", "_blank") }`],
     ["reflected self.open.call", `export function go() { self.open.call(self, "https://example.com", "_blank") }`],
     ["destructured window.open", `export function go() { const { open } = window; open("https://example.com") }`],
+    ["aliased window.open", `export function go() { const opener = window.open; opener("https://example.com", "_blank") }`],
     ["bare <a target=\"_blank\">", `export function LinkView() { return <a href="https://example.com" target="_blank" rel="noopener noreferrer">Docs</a> }`],
     ["expression <a target={\"_blank\"}>", `export function LinkView() { return <a href="https://example.com" target={"_blank"}>Docs</a> }`],
+    ["constant _blank target", `const BLANK = "_blank"; export function LinkView() { return <a href="https://example.com" target={BLANK}>Docs</a> }`],
     ["conditional _blank without interception", `export function LinkView({ ext }: { ext: boolean }) { return <a href="https://example.com" target={ext ? "_blank" : undefined}>Docs</a> }`],
     ["<a target=\"_blank\"> with analytics-only onClick", `export function LinkView() { const track = () => {}; return <a href="https://example.com" target="_blank" onClick={track}>Docs</a> }`],
+    ["<a target=\"_blank\"> with preventDefault-only onClick", `export function LinkView() { return <a href="https://example.com" target="_blank" onClick={(event) => { event.preventDefault() }}>Docs</a> }`],
     ["unintercepted <Link target=\"_blank\">", `export function LinkView() { return <Link href="/terms" target="_blank">Terms</Link> }`],
+    ["bare mailto anchor", `export function LinkView() { return <a href="mailto:support@example.com">Email</a> }`],
+    ["bare tel anchor", `export function LinkView() { return <a href="tel:+15550100">Call</a> }`],
+    ["raw <a download> anchor", `export function LinkView() { return <a href="/files/report.pdf" download>Save</a> }`],
   ])("rejects %s", (_label, fixture) => {
     expect(collectNativeWebviewExternalLinkViolations(fixture, "fixture.tsx")).not.toEqual([])
   })
@@ -337,15 +454,11 @@ describe("native WebView external-link static contract", () => {
             <a href="https://example.com" target="_blank" rel="noopener noreferrer" onClick={onExternal}>
               Helper intercepted
             </a>
-            <a
-              href="/c/channels/s1"
-              target={nativeApp ? undefined : "_blank"}
-              onClick={(event) => {
-                if (!nativeApp) return
-                event.preventDefault()
-              }}
-            >
-              Internal native fallback
+            <MessageExternalLink href="mailto:support@example.com">
+              Contact
+            </MessageExternalLink>
+            <a href="mailto:support@example.com" onClick={onExternal}>
+              Intercepted mailto
             </a>
             <a href="/c/me">Same-tab internal</a>
           </div>

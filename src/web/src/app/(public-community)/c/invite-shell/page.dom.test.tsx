@@ -1,6 +1,8 @@
 import React from "react"
+import { hydrateRoot } from "react-dom/client"
+import { renderToString } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen } from "@/test/react-dom-harness"
+import { act, render, screen } from "@/test/react-dom-harness"
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -91,6 +93,40 @@ describe("InviteShellPage signup tracking and token parsing", () => {
       expect(fetchSpy).not.toHaveBeenCalled()
     } finally {
       fetchSpy.mockRestore()
+    }
+  })
+
+  it.each([
+    "/c/invite/tok-invite",
+    "/c/invite/tok-invite?autojoin=1",
+  ])("hydrates static /c/invite-shell HTML onto %s without React hydration mismatch (#418)", async (clientUrl) => {
+    mocks.pathname = "/c/invite-shell"
+    const ssrHtml = renderToString(<InviteShellPage />)
+    expect(ssrHtml).not.toContain("Page not found")
+    expect(ssrHtml).not.toContain("tok-invite")
+
+    const clientPath = clientUrl.split("?", 1)[0] ?? "/c/invite/tok-invite"
+    mocks.pathname = clientPath
+    window.history.replaceState(null, "", clientUrl)
+
+    const container = document.createElement("div")
+    container.innerHTML = ssrHtml
+    document.body.appendChild(container)
+    const onRecoverableError = vi.fn()
+    let root: ReturnType<typeof hydrateRoot> | null = null
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, <InviteShellPage />, { onRecoverableError })
+      })
+      expect(onRecoverableError).not.toHaveBeenCalled()
+      expect(container.querySelector('[data-testid="invite-client"]')?.textContent).toBe("tok-invite")
+    } finally {
+      if (root) {
+        await act(async () => {
+          root?.unmount()
+        })
+      }
+      container.remove()
     }
   })
 })

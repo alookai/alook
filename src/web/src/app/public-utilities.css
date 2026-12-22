@@ -14,6 +14,7 @@
 @source not "../../blog";
 @source not "../../app-store-capture";
 @source not "../../readme-capture";
+@source not "../../scripts";
 /* Community components rendered by public routes, lazy landing/sign-in previews, /agents/*, and /pricing */
 @source "../components/community/billing/founder-plan-change-dialog.tsx";
 @source "../components/community/community-avatar.tsx";

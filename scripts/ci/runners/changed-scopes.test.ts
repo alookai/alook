@@ -1763,6 +1763,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
+        "scripts/ci/contracts/webview-route-policy-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
