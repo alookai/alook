@@ -39,7 +39,7 @@
     "eslint-plugin-tailwind-canonical-classes": "^1.6.1",
     "msw": "^3.0.8",
     "msw-storybook-addon": "^3.0.3",
-    "playwright": "1.65.1",
+    "playwright": "1.66.1",
     "storybook": "11.0.2",
     "typescript": "^6.0.3",
     "vite": "8.4.0",
