@@ -7,6 +7,7 @@ import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { ApiError, CommunityApiError } from "@/lib/errors"
 import { useUploadFile } from "./uploads"
+import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/service-worker/auto-reload-guard"
 
 const api = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => api(...args) }))
@@ -187,5 +188,23 @@ describe("useUploadFile timeout and transient retry", () => {
     midAbort.abort(new DOMException("Navigated away", "AbortError"))
     await expect(pending).rejects.toMatchObject({ name: "AbortError" })
     expect(api).toHaveBeenCalledTimes(1)
+  })
+
+  it("holds an auto-reload blocker for the entire in-flight upload and releases it on settlement", async () => {
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    let releaseUpload!: (value: unknown) => void
+    api.mockImplementationOnce(() => new Promise((resolve) => { releaseUpload = resolve }))
+    try {
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+      const { result } = renderHook(() => useUploadFile(), { wrapper: Owner })
+      const pending = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sampleFile() })
+      await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1))
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      releaseUpload({ attachment: { id: "att-1" } })
+      await pending
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+    } finally {
+      removeProbe()
+    }
   })
 })

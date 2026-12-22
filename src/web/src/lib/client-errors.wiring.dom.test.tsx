@@ -261,6 +261,13 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
       },
     })
     try {
+      sessionStorage.setItem("alook:business-schema-update-attempt", JSON.stringify({
+        marker: businessUpdateMarker(BUSINESS_SCHEMA_VERSION, "build-auto-next"),
+        attempts: 1,
+        at: Date.now() - 60_000,
+        totalAttempts: 1,
+        windowStartedAt: Date.now() - 60_000,
+      }))
       noteAvailableDocumentBuild("build-auto-next")
       expect(maybeAutoUpdateHiddenDocument()).toBe(true)
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })

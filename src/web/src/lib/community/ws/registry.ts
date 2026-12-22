@@ -235,7 +235,7 @@ function dispatchLazyWorkEvent(
       })
       .catch((error: unknown) => {
         pendingWorkEvents.length = 0
-        if (isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true })
+        if (isChunkLoadError(error)) void discoverDocumentUpdate({ reloadIfClean: true, force: true })
       })
       .finally(() => {
         workEventsLoadPromise = null

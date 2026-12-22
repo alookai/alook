@@ -74,7 +74,7 @@ export function createPreloadableResource<T extends object>(loader: () => Promis
         setExpired(pending)
         fail(lastError ?? "Lazy resource load timed out after 15s")
         if (!consumers.size) pending = null
-        void discoverDocumentUpdate({ reloadIfClean: true })
+        void discoverDocumentUpdate({ reloadIfClean: true, force: true })
       }, 15_000)
       function detach() {
         clearTimeout(slow)

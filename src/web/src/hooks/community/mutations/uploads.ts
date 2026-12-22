@@ -11,6 +11,7 @@ import { useCommunityMutationOrigin } from "../community-origin"
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
+import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 
 const ATTACHMENT_UPLOAD_BASE_TIMEOUT_MS = 30_000
 const ATTACHMENT_UPLOAD_MAX_TIMEOUT_MS = 180_000
@@ -93,7 +94,7 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
   type Intent = UploadFileArgs & { original: ReturnType<typeof origin.begin>["token"] }
   const native = useMutation<UploadFileResult, Error, Intent>({
     mutationKey: ["community", "file-upload"], gcTime: options.gcTime ?? 0,
-    mutationFn: async ({ target, file, builtinMemeSlug, thumbnailBlob, width, height, displayMode, original, assertActive, assertCommand }) => {
+    mutationFn: ({ target, file, builtinMemeSlug, thumbnailBlob, width, height, displayMode, original, assertActive, assertCommand }) => runWithAutoReloadBlocker(async () => {
       const assertEligible = assertCommand ?? assertActive
       const checkEligible = () => { origin.assert(original); assertEligible?.() }
       checkEligible()
@@ -131,7 +132,7 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
       )
       if (isSticker) trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "composer", target: "sticker_meme" })
       return result
-    },
+    }),
   })
   const capture = useCallback((input: UploadFileArgs): Intent => { (input.assertCommand ?? input.assertActive)?.(); return { ...input, original: input.assertCommand ? captureCommunityLiveSnapshotToken(queryClient, input.target.threadId ?? input.target.dmId ?? input.target.channelId) : origin.begin().token } }, [origin, queryClient])
   const assertCurrent = useCallback((args: Intent) => { origin.assert(args.original); args.assertActive?.() }, [origin])

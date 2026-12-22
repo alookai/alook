@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 
 const mocks = vi.hoisted(() => ({
-  discoverDocumentUpdate: vi.fn(async (_options?: { reloadIfClean?: boolean }) => undefined),
+  discoverDocumentUpdate: vi.fn(async (_options?: { reloadIfClean?: boolean; force?: boolean }) => undefined),
   reloadForLatestDocument: vi.fn(async () => undefined),
 }))
 
@@ -10,7 +10,7 @@ vi.mock("@/lib/business-schema-lifecycle", async (original) => {
   const mod = await original<typeof import("@/lib/business-schema-lifecycle")>()
   return {
     ...mod,
-    discoverDocumentUpdate: (options?: { reloadIfClean?: boolean }) => mocks.discoverDocumentUpdate(options),
+    discoverDocumentUpdate: (options?: { reloadIfClean?: boolean; force?: boolean }) => mocks.discoverDocumentUpdate(options),
     reloadForLatestDocument: () => mocks.reloadForLatestDocument(),
   }
 })
@@ -42,7 +42,7 @@ describe("CommunityChunkErrorBoundary", () => {
     )
 
     expect(screen.getByText("Couldn't load this view")).toBeVisible()
-    expect(mocks.discoverDocumentUpdate).toHaveBeenCalledExactlyOnceWith({ reloadIfClean: true })
+    expect(mocks.discoverDocumentUpdate).toHaveBeenCalledExactlyOnceWith({ reloadIfClean: true, force: true })
     expect(mocks.reloadForLatestDocument).not.toHaveBeenCalled()
     expect(rawReload).not.toHaveBeenCalled()
   })

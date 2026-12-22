@@ -327,6 +327,18 @@ describe("actual native community account provider", () => {
     vi.stubGlobal("navigator", {
       serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })) },
     })
+    let priorAttempt: string | null = null
+    if (scenario === "visibility-change") {
+      // Attempt 1 skips SW unregister on fast path; seed Attempt 1 so visibility-change exercises Attempt 2 mid-unregister cancellation.
+      priorAttempt = JSON.stringify({
+        marker: `${BUSINESS_SCHEMA_VERSION}:next-build`,
+        attempts: 1,
+        at: Date.now() - 60_000,
+        totalAttempts: 1,
+        windowStartedAt: Date.now() - 60_000,
+      })
+      sessionStorage.setItem("alook:business-schema-update-attempt", priorAttempt)
+    }
     try {
       await act(async () => {
         noteAvailableDocumentBuild("next-build")
@@ -346,7 +358,7 @@ describe("actual native community account provider", () => {
       expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "current", availableBuildId: "next-build" })
       expect(registry.runtime.lifecycle.get().active).toBe(true)
       expect(mounted.container.textContent).toContain("A")
-      expect(sessionStorage.getItem("alook:business-schema-update-attempt")).toBeNull()
+      expect(sessionStorage.getItem("alook:business-schema-update-attempt")).toBe(priorAttempt)
 
       // A later hidden+clean attempt for the same build succeeds and retires only on pagehide.
       failReplace = false

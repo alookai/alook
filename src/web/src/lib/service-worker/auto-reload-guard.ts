@@ -68,3 +68,31 @@ export function isDocumentCleanForAutoUpdate(): boolean {
   }
   return true
 }
+
+const PUSH_ACTIVATION_LOCK_MAX_MS = 1_500
+
+let activePushActivationRelease: (() => void) | null = null
+let activePushActivationTimer: ReturnType<typeof setTimeout> | undefined
+
+export function releasePushActivationLock(): void {
+  activePushActivationRelease?.()
+}
+
+export function armPushActivationLock(timeoutMs = PUSH_ACTIVATION_LOCK_MAX_MS): () => void {
+  releasePushActivationLock()
+  const unregister = registerAutoReloadBlocker(() => true)
+  notifyAutoReloadBlockerChanged()
+  const release = () => {
+    if (activePushActivationRelease !== release) return
+    activePushActivationRelease = null
+    if (activePushActivationTimer !== undefined) {
+      clearTimeout(activePushActivationTimer)
+      activePushActivationTimer = undefined
+    }
+    unregister()
+    notifyAutoReloadBlockerChanged()
+  }
+  activePushActivationRelease = release
+  activePushActivationTimer = setTimeout(release, Math.max(0, timeoutMs))
+  return release
+}

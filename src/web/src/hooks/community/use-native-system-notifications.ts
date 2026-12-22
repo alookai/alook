@@ -1,5 +1,7 @@
 "use client"
 import { createNotificationActivationDrain } from "@/lib/community/notifications/notification-activation-drain";
+import { businessSchemaLifecycle } from "@/lib/business-schema-lifecycle"
+import { releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
@@ -327,6 +329,7 @@ export function createDesktopSystemNotificationActivationController(
     queueDismiss: (id, href, targetId) => deps.queueDismiss(id, href, targetId),
     prewarm: deps.prewarm,
     navigate: (href) => deps.navigate(href),
+    shouldAbortAck: () => businessSchemaLifecycle.get().phase !== "current",
   })
   let unlisten: (() => void) | undefined
   return {
@@ -420,6 +423,7 @@ export function useNativeSystemNotifications(
       const { frame: actualFrame, navigation: currentNavigation } = currentRoute.current
       if (currentNavigation.navigationPending
         || normalizeCommunityHref(currentNavigation.publishedHref).href !== actualFrame.href) return
+      releasePushActivationLock()
       if (!platform) return
       dismissPendingNativeSystemNotification(platform, viewerUserId, actualFrame.pathname,
         dismissal, platform === "desktop" ? dismissDesktopSystemNotification : dismissMobileSystemNotification,
@@ -427,6 +431,7 @@ export function useNativeSystemNotifications(
     }
     committedDismissal.current = dismissPending
     const releaseDismissal = () => {
+      releasePushActivationLock()
       if (presentationWindow.alookNativeNotificationPresentationV1 === presentation) delete presentationWindow.alookNativeNotificationPresentationV1
       if (committedDismissal.current === dismissPending) committedDismissal.current = () => undefined
       if (conversationDismissal.current === dismissConversation) conversationDismissal.current = null
@@ -521,6 +526,7 @@ export function useNativeSystemNotifications(
         })
       },
       navigate: (href) => { original(); currentRoute.current.navigation.pushImmediate(href); dismissPending() },
+      shouldAbortAck: () => businessSchemaLifecycle.get().phase !== "current",
     })
     let disposed = false
     let unlisten: (() => void) | undefined
