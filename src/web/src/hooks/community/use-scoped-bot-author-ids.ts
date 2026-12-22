@@ -71,7 +71,6 @@ function collectScopedBotIds(
 }
 
 const getServerSnapshot = () => 0
-const NO_FRIEND_IDS: readonly string[] = []
 
 /**
  * Resolves visible Bot author IDs for message-chain folding without bypassing
@@ -115,7 +114,8 @@ export function useScopedBotAuthorIds({
 
   // Only subscribe to friendships for confirmed non-server channels (DM / Group DM).
   const friendships = useFriendshipRows(
-    enabled && !overrideBotAuthorIds && resolvedServerId === null ? undefined : NO_FRIEND_IDS,
+    undefined,
+    Boolean(enabled && !overrideBotAuthorIds && resolvedServerId === null),
   )
 
   const subscribeActive = Boolean(

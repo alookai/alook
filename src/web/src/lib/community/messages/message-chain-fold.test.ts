@@ -309,6 +309,15 @@ describe("message chain folding", () => {
     })
     expect(botInitiatedFolded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual(["br-1", "br-4"])
     const botRootFold = botInitiatedFolded.find((i) => i.kind === "message_chain_fold")
+    expect(botRootFold?.kind === "message_chain_fold" && {
+      groupId: botRootFold.groupId,
+      hidden: botRootFold.hiddenMessageIds,
+      replyToId: botRootFold.replyTo?.id,
+    }).toEqual({
+      groupId: "br-2",
+      hidden: ["br-2", "br-3"],
+      replyToId: "br-1",
+    })
     // P1-2: Channels with > 400 loaded messages keep old replyTo chains folded (no 400-message cliff).
     const longHistory: Msg[] = [
       msg({ id: "old-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Old root", createdAt: atSec(0) }),

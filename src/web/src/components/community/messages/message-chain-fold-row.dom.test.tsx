@@ -294,9 +294,6 @@ describe("useMessageListController message-chain integration", () => {
       content: `older ${idx}`,
       createdAt: atSec(-300 + idx * 5),
     }))
-    act(() => {
-      result.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
-    })
     const { result: prepended, rerender: rerenderPrepended } = renderHook(
       (props: ResolvedMessageListProps) => useMessageListController(props),
       { initialProps: { ...baseProps, channelId: "ch-chain-prepend" } },
@@ -310,13 +307,48 @@ describe("useMessageListController message-chain integration", () => {
       ["b2", false],
     ])
 
-    // scrollToMessageId targeting a hidden intermediate Bot message auto-expands ONLY that chain
-    const { result: deepLink } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
-      initialProps: { ...baseProps, channelId: "ch-chain-deeplink", scrollToMessageId: "b3" },
-    })
+    // Persistent initialPositionMessageId / scrollToMessageId auto-expands ONLY that chain,
+    // and manual toggling dismisses the prop reveal so collapsing or switching to a sibling sticks on the first click.
+    const { result: deepLink, rerender: rerenderDeepLink } = renderHook(
+      (props: ResolvedMessageListProps) => useMessageListController(props),
+      { initialProps: { ...baseProps, channelId: "ch-chain-deeplink", initialPositionMessageId: "b3" } },
+    )
     expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
       ["a2", false],
       ["b2", true],
+    ])
+    act(() => {
+      deepLink.current.toggleMessageChainGroup("b2", ["b2", "b3"])
+    })
+    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", false],
+      ["b2", false],
+    ])
+    act(() => {
+      deepLink.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
+    })
+    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", true],
+      ["b2", false],
+    ])
+    // A new incoming scrollToMessageId re-reveals its target chain cleanly.
+    rerenderDeepLink({ ...baseProps, channelId: "ch-chain-deeplink", initialPositionMessageId: "b3", scrollToMessageId: "b3" })
+    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", true],
+      ["b2", false],
+    ])
+    rerenderDeepLink({ ...baseProps, channelId: "ch-chain-deeplink", initialPositionMessageId: "b3", scrollToMessageId: "b2" })
+    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", false],
+      ["b2", true],
+    ])
+    // Directly clicking sibling chain while scrollToMessageId is still set switches cleanly with zero bounce-back.
+    act(() => {
+      deepLink.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
+    })
+    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", true],
+      ["b2", false],
     ])
   })
 

@@ -173,21 +173,27 @@ export function useMessageListController({
     overrideBotAuthorIds: botAuthorIdsProp,
     enabled: effectiveFoldMessageChains && (Boolean(botAuthorIdsProp?.size) || messageAuthorIds.length > 0),
   })
-  const [revealedChainTarget, setRevealedChainTarget] = useState<{
+  const [revealState, setRevealState] = useState<{
     scopeKey: string
-    messageId: string | null
-  }>(() => ({ scopeKey, messageId: null }))
-  const activeRevealTargetId = targetRevealId
-    ?? (revealedChainTarget.scopeKey === scopeKey ? revealedChainTarget.messageId : null)
+    targetRevealProp: string | null
+    dismissedProp: boolean
+    jumpedTargetId: string | null
+  }>(() => ({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: false, jumpedTargetId: null }))
+  const effectivePropRevealId = targetRevealId
+    && !(revealState.scopeKey === scopeKey && revealState.targetRevealProp === targetRevealId && revealState.dismissedProp)
+    ? targetRevealId
+    : null
+  const activeRevealTargetId = effectivePropRevealId
+    ?? (revealState.scopeKey === scopeKey ? revealState.jumpedTargetId : null)
   const {
     groups: expandedMessageChainGroups,
     toggleGroup: toggleMessageChainGroupRaw,
     expandGroup: expandMessageChainGroup,
   } = useRememberedFoldGroups(rememberedMessageChainGroups, scopeKey, null, true)
   const toggleMessageChainGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
-    setRevealedChainTarget((prev) => (prev.messageId === null && prev.scopeKey === scopeKey ? prev : { scopeKey, messageId: null }))
+    setRevealState({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: null })
     toggleMessageChainGroupRaw(groupId, memberIds)
-  }, [scopeKey, toggleMessageChainGroupRaw])
+  }, [scopeKey, targetRevealId, toggleMessageChainGroupRaw])
   const messageChainFoldConfig = useMemo(
     () => (
       effectiveFoldMessageChains && effectiveBotAuthorIds && effectiveBotAuthorIds.size > 0
@@ -393,12 +399,12 @@ export function useMessageListController({
       if (containingFold?.kind === "message_chain_fold") {
         expandMessageChainGroup(containingFold.groupId)
       }
-      setRevealedChainTarget({ scopeKey, messageId: id })
+      setRevealState({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: id })
     }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     onScrollTargetConsumed?.(id)
-  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onScrollTargetConsumed, scopeKey, setJumpRevision, setJumped])
+  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onScrollTargetConsumed, scopeKey, setJumpRevision, setJumped, targetRevealId])
   const scrollResult = useConversationScroll({
     items,
     messageRows: messages,
@@ -525,16 +531,16 @@ export function useMessageListController({
       expandBotErrorGroup(containingFold.groupId)
     } else if (containingFold?.kind === "message_chain_fold") {
       expandMessageChainGroup(containingFold.groupId)
-      setRevealedChainTarget({ scopeKey, messageId: id })
+      setRevealState({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: id })
     } else if (messagesRef.current.some((message) => message.id === id && Boolean(message.botMemoryUpdate || message.type === "system"))) {
       expandPrivateEventGroup(id)
     } else {
-      setRevealedChainTarget({ scopeKey, messageId: id })
+      setRevealState({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: id })
     }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     jumpToIndex(id, behavior)
-  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onOpenContextId, onOpenContextSeq, jumpToIndex, scopeKey, setJumped, setJumpRevision])
+  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onOpenContextId, onOpenContextSeq, jumpToIndex, scopeKey, setJumped, setJumpRevision, targetRevealId])
   useEffect(() => {
     if (!jumped) return
     const id = jumped
