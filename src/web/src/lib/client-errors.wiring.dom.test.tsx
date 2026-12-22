@@ -39,8 +39,9 @@ import {
   resetBusinessSchemaLifecycleForTests,
   retryBusinessSchemaUpdate,
 } from "@/lib/business-schema-lifecycle"
-import { resetClientErrorTelemetryForTests } from "@/lib/client-errors"
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import { LazyFeedback, LazyRenderBoundary } from "@/lib/lazy-feedback"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { businessUpdateMarker } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 
@@ -117,11 +118,11 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {})
     const reset = vi.fn()
 
-    const v1 = render(<RootError error={new Error("root crash")} reset={reset} />)
+    const v1 = render(<RootError error={Object.assign(new Error("root crash"), { digest: "NEXT_DIGEST_ROOT" })} reset={reset} />)
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     v1.unmount()
 
-    const v2 = render(<GlobalError error={new Error("global crash")} reset={reset} />)
+    const v2 = render(<GlobalError error={Object.assign(new Error("global crash"), { digest: "NEXT_DIGEST_GLOBAL" })} reset={reset} />)
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     v2.unmount()
 
@@ -149,8 +150,17 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     expect(retryLazy).toHaveBeenCalledOnce()
     v8.unmount()
 
+    const LazyBroken = createPreloadableLazy(
+      () => Promise.reject(Object.assign(new Error("Loading chunk https://alook.ai/_next/static/chunks/lazy-99.js failed"), { name: "ChunkLoadError" })),
+      undefined,
+      { label: "settings" },
+    ).Component
+    const vLazy = render(<LazyBroken />)
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load settings."))
+    vLazy.unmount()
+
     const v9 = render(
-      <ErrorContent error={Object.assign(new Error("Loading chunk 9 failed"), { name: "ChunkLoadError" })} reset={reset} boundary="root_error" />,
+      <ErrorContent error={Object.assign(new Error("Loading chunk 9 failed"), { name: "ChunkLoadError", digest: "NEXT_DIGEST_CHUNK" })} reset={reset} boundary="root_error" />,
     )
     fireEvent.click(screen.getByRole("button", { name: "Reload" }))
     v9.unmount()
@@ -165,10 +175,22 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     expect(boundaries.has("community_chunk_boundary")).toBe(true)
     expect(boundaries.has("lazy_render_boundary")).toBe(true)
     expect(boundaries.has("lazy_feedback")).toBe(true)
-    expect(events.some((e) => e.boundary === "community_chunk_boundary" && e.code === "try_again")).toBe(true)
-    expect(events.some((e) => e.boundary === "lazy_feedback" && e.code === "try_again")).toBe(true)
-    expect(events.some((e) => e.boundary === "root_error" && e.code === "try_again")).toBe(true)
-    expect(events.some((e) => e.boundary === "root_error" && e.code === "reload")).toBe(true)
+    // Distinct digest preserved even when Try again / Reload sets action code
+    expect(events.some((e) => e.boundary === "root_error" && e.kind === "ui_retry" && e.code === "try_again" && (e.state as { digest?: string })?.digest === "NEXT_DIGEST_ROOT")).toBe(true)
+    expect(events.some((e) => e.boundary === "global_error" && e.kind === "ui_retry" && e.code === "try_again" && (e.state as { digest?: string })?.digest === "NEXT_DIGEST_GLOBAL")).toBe(true)
+    expect(events.some((e) => e.boundary === "root_error" && e.kind === "ui_retry" && e.code === "reload" && (e.state as { digest?: string })?.digest === "NEXT_DIGEST_CHUNK")).toBe(true)
+    // Class boundaries capture React componentStack
+    const chunkBoundaryCrash = events.find((e) => e.boundary === "community_chunk_boundary" && e.kind === "react_boundary")
+    expect(Array.isArray(chunkBoundaryCrash?.componentStack)).toBe(true)
+    expect((chunkBoundaryCrash?.componentStack as string[]).length).toBeGreaterThan(0)
+    const lazyBoundaryCrash = events.find((e) => e.boundary === "lazy_render_boundary" && e.kind === "react_boundary")
+    expect(Array.isArray(lazyBoundaryCrash?.componentStack)).toBe(true)
+    expect((lazyBoundaryCrash?.componentStack as string[]).length).toBeGreaterThan(0)
+    // Retries emit kind="ui_retry" and synthetic string fallbacks emit stack: []
+    expect(events.some((e) => e.boundary === "community_chunk_boundary" && e.kind === "ui_retry" && e.code === "try_again")).toBe(true)
+    expect(events.some((e) => e.boundary === "lazy_feedback" && e.kind === "ui_retry" && e.code === "try_again" && Array.isArray(e.stack) && e.stack.length === 0)).toBe(true)
+    // preloadable-lazy threads real caught import() error + assetPath to LazyFeedback
+    expect(events.some((e) => e.boundary === "lazy_feedback" && e.kind === "chunk_load" && (e.state as { assetPath?: string })?.assetPath === "/_next/static/chunks/lazy-99.js")).toBe(true)
   })
 
   it("reports from UpdateOverlayErrorBoundary when the lazy update overlay chunk fails", async () => {
@@ -191,7 +213,10 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
         view.unmount()
       }
       const events = await decodeBeacons(sendBeaconMock)
-      expect(events.some((e) => e.boundary === "update_overlay_boundary")).toBe(true)
+      const overlayEvent = events.find((e) => e.boundary === "update_overlay_boundary")
+      expect(overlayEvent).toBeTruthy()
+      expect(Array.isArray(overlayEvent?.componentStack)).toBe(true)
+      expect((overlayEvent?.componentStack as string[]).length).toBeGreaterThan(0)
     } finally {
       vi.doUnmock("@/components/runtime/business-schema-update-overlay")
       vi.resetModules()
@@ -285,11 +310,14 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
       kind: "sw_update_failed",
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       webBuildId: WEB_BUILD_ID,
+      stack: [],
       state: expect.objectContaining({
         expectedSchemaVersion: BUSINESS_SCHEMA_VERSION + 1,
         swState: "activated",
         online: true,
         visibilityState: "visible",
+        probeReason: "http_error",
+        httpStatus: 503,
       }),
     })
     expect((deadlineEvent?.state as { elapsedMs?: number })?.elapsedMs).toBeGreaterThanOrEqual(300_000)

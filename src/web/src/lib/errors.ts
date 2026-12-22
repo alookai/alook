@@ -10,12 +10,14 @@ export function isAbortError(error: unknown): error is { name: "AbortError" } {
 export class ApiError extends Error {
   status: number;
   details?: string[];
+  readonly endpoint?: string;
 
-  constructor(message: string, status: number, details?: string[]) {
+  constructor(message: string, status: number, details?: string[], endpoint?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.details = details;
+    this.endpoint = endpoint;
   }
 
   get isNetworkError(): boolean {
@@ -35,19 +37,19 @@ export class CommunityApiError extends ApiError {
   readonly code: CommunityApiErrorPayload["code"]
   readonly retryable: CommunityApiErrorPayload["retryable"]
 
-  constructor(error: CommunityApiErrorPayload, status: number, message = error.message) {
-    super(message, status, error.details)
+  constructor(error: CommunityApiErrorPayload, status: number, message = error.message, endpoint?: string) {
+    super(message, status, error.details, endpoint)
     this.code = error.code
     this.retryable = error.retryable
   }
 }
 
 export class UnauthorizedError extends ApiError {
-  constructor() { super("Unauthorized", 401) }
+  constructor(endpoint?: string) { super("Unauthorized", 401, undefined, endpoint) }
 }
 
 export class CommunityResourceError extends Error {
-  constructor(cause: unknown, public readonly status?: number) {
+  constructor(cause: unknown, public readonly status?: number, public readonly endpoint?: string) {
     super("Couldn't load this content. Try again.", { cause })
     this.name = "CommunityResourceError"
   }

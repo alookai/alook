@@ -81,6 +81,7 @@ function MeDmSidebar({
     dms,
     isDisplayReady,
     isInitialError: initialError,
+    error: dmsError,
     isFetching,
     refetch,
   } = useDms()
@@ -157,7 +158,7 @@ function MeDmSidebar({
         activeDm={currentChannelId}
         blockedUserIds={blockedUserIds}
         loading={dmsLoading}
-        loadError={initialError ? { retrying: isFetching, onRetry: retryDms } : undefined}
+        loadError={initialError ? { retrying: isFetching, onRetry: retryDms, error: dmsError } : undefined}
         onPickDm={enterDm}
         onTogglePinDm={handleTogglePinDm}
         onCreateGroupDm={openCreateGroup}

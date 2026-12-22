@@ -152,7 +152,7 @@ export function BotPiiView({
   }
   const selected = bots.bots.find(bot => bot.id === chosenId) ?? bots.bots[0]
   if (bots.isPending || bots.profilesPending) return <BotPiiSkeleton includeHeader={false} label="Loading bots" />
-  if (bots.isError && !bots.data) return <div className="flex min-h-0 flex-1 flex-col p-6"><div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-0 flex-1 flex-col`}><ConversationResolutionErrorFrame as="div" title="Could not load your bots." retrying={bots.isFetching} onRetry={() => { void bots.refetch() }} /></div></div>
+  if (bots.isError && !bots.data) return <div className="flex min-h-0 flex-1 flex-col p-6"><div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-0 flex-1 flex-col`}><ConversationResolutionErrorFrame as="div" title="Could not load your bots." source="bot_pii" error={bots.error} retrying={bots.isFetching} onRetry={() => { void bots.refetch() }} /></div></div>
   const machine = machines.machines.find(item => item.id === selected?.machineId)
   const matchesRequestedBot = Boolean(selected && (!requestedBotId || selected.id === requestedBotId))
   const filterKey = selected && requestedFilterId && matchesRequestedBot ? `${selected.id}:${requestedFilterId}` : null

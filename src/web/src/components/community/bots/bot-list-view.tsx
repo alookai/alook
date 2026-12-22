@@ -48,7 +48,7 @@ export function renderBotListView(
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {backBar}
-        <ConversationResolutionErrorFrame as="div" retrying={controller.retryingInitialLoad} onRetry={controller.retryInitialLoad} />
+        <ConversationResolutionErrorFrame as="div" source="bot_list" error={controller.initialLoadError} retrying={controller.retryingInitialLoad} onRetry={controller.retryInitialLoad} />
       </div>
     )
   }

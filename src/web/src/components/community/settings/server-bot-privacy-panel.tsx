@@ -150,6 +150,8 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
       <ConversationResolutionErrorFrame
         as="div"
         title="Could not load bot privacy settings."
+        source="server_bot_privacy"
+        error={prefsQuery.error}
         retrying={prefsQuery.isFetching}
         onRetry={() => { void prefsQuery.refetch() }}
       />

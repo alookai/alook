@@ -1,6 +1,6 @@
 "use client"
 
-import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ReactNode } from "react"
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ErrorInfo, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
 import {
@@ -36,8 +36,12 @@ class UpdateOverlayErrorBoundary extends Component<
 > {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
-  componentDidCatch(error: Error) {
-    reportClientError(error, { boundary: "update_overlay_boundary" })
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    reportClientError(error, {
+      defaultKind: "react_boundary",
+      boundary: "update_overlay_boundary",
+      componentStack: errorInfo.componentStack,
+    })
   }
   render() { return this.state.failed ? this.props.fallback : this.props.children }
 }

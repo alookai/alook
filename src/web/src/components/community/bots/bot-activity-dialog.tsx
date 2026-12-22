@@ -64,6 +64,7 @@ export function BotActivityModal({
   const online = profile?.presence === "online"
   const {
     events,
+    error: activityError,
     isLoading,
     isError,
     refetch,
@@ -234,7 +235,7 @@ export function BotActivityModal({
         <SkeletonRows />
       ) : isError && allChronological.length === 0 ? (
         <div className="flex h-full flex-col">
-          <ConversationResolutionErrorFrame as="div" title="Could not load activity." retrying={isFetching} onRetry={() => { void refetch() }} />
+          <ConversationResolutionErrorFrame as="div" title="Could not load activity." source="bot_activity" error={activityError} retrying={isFetching} onRetry={() => { void refetch() }} />
         </div>
       ) : allChronological.length === 0 ? (
         <div className="flex h-full flex-col">

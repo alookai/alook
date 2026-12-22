@@ -61,17 +61,21 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
   const currentUserId = currentUser?.id
   const [retry, setRetry] = useState(0)
   const [signOutFailedFor, setSignOutFailedFor] = useState<number | null>(null)
+  const [signOutError, setSignOutError] = useState<unknown>(null)
   const [entryLoadFailedFor, setEntryLoadFailedFor] = useState<string | null>(null)
   const signOutFailed = signOutFailedFor === retry
   const entryLoadFailed = Boolean(currentUserId && entryLoadFailedFor === currentUserId)
   const redirectingToSignIn = authoritative && !currentUserId && !signOutFailed
   const sessionEntryError = Boolean(session.error || signOutFailed)
+  const activeSessionError = signOutFailed ? signOutError : session.error
+  const sessionEndpoint = signOutFailed ? "/api/auth/sign-out" : "/api/auth/get-session"
 
   useAutoReloadCleanlinessProbe()
   useOnlineErrorSurfaceTelemetry(
     !currentUser && sessionEntryError,
     "community_session_entry",
     signOutFailed ? "sign_out_failed" : "session_check_failed",
+    { error: activeSessionError, endpoint: sessionEndpoint },
   )
   useCommunityBootStageSignal(
     currentUser ? "entry_chunk" : "session_check",
@@ -100,9 +104,19 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
     let active = true
     void signOut().then(result => {
       if (!active) return
-      if (result.error) setSignOutFailedFor(retry)
-      else redirect()
-    }).catch(() => { if (active) setSignOutFailedFor(retry) })
+      if (result.error) {
+        setSignOutError(result.error)
+        setSignOutFailedFor(retry)
+      } else {
+        setSignOutError(null)
+        redirect()
+      }
+    }).catch((err: unknown) => {
+      if (active) {
+        setSignOutError(err)
+        setSignOutFailedFor(retry)
+      }
+    })
     return () => { active = false }
   }, [authoritative, currentUserId, invalid, pathname, retry, router, search])
 
@@ -116,7 +130,10 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
       <Button
         variant="outline"
         onClick={() => {
-          reportOnlineRetryAction("community_session_entry", "retry")
+          reportOnlineRetryAction("community_session_entry", "retry", {
+            error: activeSessionError,
+            endpoint: sessionEndpoint,
+          })
           setRetry(value => value + 1)
           void session.refetch()
         }}

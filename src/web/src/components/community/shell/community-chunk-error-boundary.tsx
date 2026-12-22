@@ -40,16 +40,20 @@ export class CommunityChunkErrorBoundary extends Component<
     return null
   }
 
+  private lastError: Error | null = null
+
   constructor(props: CommunityChunkErrorBoundaryProps) {
     super(props)
     this.state = { hasError: false, prevResetKey: props.resetKey }
   }
 
   override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    this.lastError = error
     this.props.onError?.(error, errorInfo)
     reportClientError(error, {
       kind: isChunkLoadError(error) ? "chunk_load" : "react_boundary",
       boundary: "community_chunk_boundary",
+      componentStack: errorInfo.componentStack,
     })
     if (isChunkLoadError(error)) {
       void discoverDocumentUpdate({ reloadIfClean: true })
@@ -57,12 +61,15 @@ export class CommunityChunkErrorBoundary extends Component<
   }
 
   private handleRetry = () => {
-    reportClientError(new Error("Community chunk boundary retry"), {
-      kind: this.state.chunk ? "chunk_load" : "react_boundary",
+    const err = this.lastError
+    reportClientError(err ?? "Community chunk boundary retry", {
+      kind: "ui_retry",
       boundary: "community_chunk_boundary",
       code: "try_again",
+      noStack: !err,
       force: true,
     })
+    this.lastError = null
     this.props.onRetry?.()
     this.setState({ hasError: false })
   }

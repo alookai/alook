@@ -31,6 +31,7 @@ export type BotListController = {
   pendingActiveBotIds: ReadonlySet<string>
   setBotActive: (bot: BotSummary, active: boolean) => Promise<void>
   initialError: boolean
+  initialLoadError?: unknown
   retryInitialLoad: () => void
   retryingInitialLoad: boolean
   isLoading: boolean

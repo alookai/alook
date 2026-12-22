@@ -161,6 +161,7 @@ export function useChannelRouteModel(
     retryingServer: Boolean(serverIsFetching),
     retryServer,
     metadataError,
+    metadataErrorDetail: metaQuery.error,
     retryingMetadata,
     retryMetadata,
     sharedResource: metaQuery.sharedResource,

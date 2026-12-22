@@ -14,6 +14,7 @@ interface BootStallTrackerState {
   fired: boolean
   stage: string
   timer: ReturnType<typeof setTimeout> | null
+  timerStartedAt: number | null
 }
 
 const tracker: BootStallTrackerState = {
@@ -23,6 +24,7 @@ const tracker: BootStallTrackerState = {
   fired: false,
   stage: "hydration",
   timer: null,
+  timerStartedAt: null,
 }
 
 function clearTimer(): void {
@@ -30,6 +32,7 @@ function clearTimer(): void {
     clearTimeout(tracker.timer)
     tracker.timer = null
   }
+  tracker.timerStartedAt = null
 }
 
 function hasActiveErrorOrLazyFailureSurface(): boolean {
@@ -49,7 +52,7 @@ function isEligibleNow(): boolean {
   if (!tracker.active || tracker.ready || tracker.hasError || tracker.fired) return false
   if (isTelemetryPreviewEnvironment()) return false
   if (typeof document !== "undefined" && document.visibilityState !== "visible") return false
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return false
+  if (typeof navigator !== "undefined" && navigator.onLine !== true) return false
   if (businessSchemaLifecycle.get().phase !== "current") return false
   if (hasActiveErrorOrLazyFailureSurface()) return false
   return true
@@ -62,19 +65,24 @@ function syncTimer(reset = false): void {
   }
   if (reset) clearTimer()
   if (tracker.timer !== null) return
+  tracker.timerStartedAt = Date.now()
   tracker.timer = setTimeout(() => {
+    const startedAt = tracker.timerStartedAt
     tracker.timer = null
+    tracker.timerStartedAt = null
     if (!isEligibleNow()) return
     tracker.fired = true
     const stage = tracker.stage
+    const elapsedMs = startedAt !== null ? Math.max(COMMUNITY_BOOT_STALL_MS, Date.now() - startedAt) : COMMUNITY_BOOT_STALL_MS
     recordClientErrorBreadcrumb(`boot:stall:${stage}`)
-    reportClientError(new Error(`Community boot stalled at ${stage}`), {
+    reportClientError(`Community boot stalled at ${stage}`, {
       kind: "boot_stall",
       boundary: "community_boot_stall",
       code: "boot_stall",
+      noStack: true,
       state: {
         stallStage: stage,
-        elapsedMs: COMMUNITY_BOOT_STALL_MS,
+        elapsedMs,
       },
     })
   }, COMMUNITY_BOOT_STALL_MS)

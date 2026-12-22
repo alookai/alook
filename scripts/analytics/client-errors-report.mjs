@@ -5,6 +5,7 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DATASET_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const BROWSER_OS_FILTER_RE = /^[a-z0-9_./-]{1,32}$/;
 const ALLOWED_PLATFORMS = new Set(["web", "desktop_macos", "desktop_windows", "desktop_linux", "ios", "android"]);
 const ALLOWED_KINDS = new Set([
   "js_error",
@@ -13,6 +14,8 @@ const ALLOWED_KINDS = new Set([
   "chunk_load",
   "sw_update_failed",
   "boot_stall",
+  "ui_load_failed",
+  "ui_retry",
   "webview_terminated",
   "rust_panic",
   "native_exception",
@@ -33,6 +36,8 @@ export function buildClientErrorsReportQueries({
   compare = null,
   platform = null,
   kind = null,
+  browser = null,
+  os = null,
   limit = 50,
 }) {
   if (!DATASET_RE.test(dataset)) throw new Error(`invalid dataset name: ${dataset}`);
@@ -45,6 +50,8 @@ export function buildClientErrorsReportQueries({
   }
   if (platform !== null && !ALLOWED_PLATFORMS.has(platform)) throw new Error(`invalid platform filter: ${platform}`);
   if (kind !== null && !ALLOWED_KINDS.has(kind)) throw new Error(`invalid kind filter: ${kind}`);
+  if (browser !== null && !BROWSER_OS_FILTER_RE.test(browser)) throw new Error(`invalid browser filter: ${browser}`);
+  if (os !== null && !BROWSER_OS_FILTER_RE.test(os)) throw new Error(`invalid os filter: ${os}`);
 
   const lim = Math.max(1, Math.min(200, Math.floor(Number(limit) || 50)));
   const clauses = [
@@ -53,14 +60,17 @@ export function buildClientErrorsReportQueries({
   ];
   if (platform !== null) clauses.push(`blob1 = '${platform}'`);
   if (kind !== null) clauses.push(`blob6 = '${kind}'`);
+  if (browser !== null) clauses.push(`blob12 = '${browser}'`);
+  if (os !== null) clauses.push(`blob13 = '${os}'`);
 
   const baseWhere = clauses.join(" AND ");
   const where = version !== null ? `${baseWhere} AND blob2 = '${version}'` : baseWhere;
   const day = `toStartOfInterval(timestamp, INTERVAL '1' DAY, 'Asia/Shanghai')`;
 
   const queries = {
-    topErrors: `SELECT blob8 AS fingerprint, blob6 AS kind, blob7 AS boundary, blob5 AS surface, blob9 AS error_name, blob10 AS error_code, blob1 AS platform, blob2 AS app_version, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, app_version ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    topErrors: `SELECT blob8 AS fingerprint, blob6 AS kind, blob7 AS boundary, blob5 AS surface, blob9 AS error_name, blob10 AS error_code, blob1 AS platform, blob2 AS app_version, blob12 AS browser, blob13 AS os, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY fingerprint, kind, boundary, surface, error_name, error_code, platform, app_version, browser, os ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     byPlatformVersion: `SELECT blob1 AS platform, blob2 AS app_version, blob3 AS web_build_id, blob6 AS kind, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY platform, app_version, web_build_id, kind ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
+    byBrowserOs: `SELECT blob12 AS browser, blob13 AS os, blob1 AS platform, blob6 AS kind, SUM(_sample_interval) AS events, MAX(_sample_interval) AS max_sample_interval FROM ${dataset} WHERE ${where} GROUP BY browser, os, platform, kind ORDER BY events DESC LIMIT ${lim} FORMAT JSON`,
     dailyTrend: `SELECT ${day} AS day_utc8, blob1 AS platform, blob2 AS app_version, blob6 AS kind, SUM(_sample_interval) AS events FROM ${dataset} WHERE ${where} GROUP BY day_utc8, platform, app_version, kind ORDER BY day_utc8 DESC, events DESC LIMIT ${lim} FORMAT JSON`,
   };
   if (compare) {
@@ -100,6 +110,8 @@ export function parseClientErrorsCliArgs(argv, now = new Date()) {
   let compare = null;
   let platform = null;
   let kind = null;
+  let browser = null;
+  let os = null;
   let limit = 50;
   let dataset = "alook_client_errors";
   let json = false;
@@ -115,6 +127,8 @@ export function parseClientErrorsCliArgs(argv, now = new Date()) {
     else if (arg === "--version") version = argv[++i];
     else if (arg === "--platform") platform = argv[++i];
     else if (arg === "--kind") kind = argv[++i];
+    else if (arg === "--browser") browser = argv[++i];
+    else if (arg === "--os") os = argv[++i];
     else if (arg === "--limit") limit = Number(argv[++i]);
     else if (arg === "--dataset") dataset = argv[++i];
     else if (arg === "--compare") compare = [argv[++i], argv[++i]];
@@ -126,7 +140,7 @@ export function parseClientErrorsCliArgs(argv, now = new Date()) {
     if (!Number.isFinite(days) || days <= 0 || days > 90) throw new Error("days must be between 1 and 90");
     since = new Date(Date.parse(until) - days * DAY_MS).toISOString();
   }
-  return { dataset, since, until, version, compare, platform, kind, limit, json, sqlOnly };
+  return { dataset, since, until, version, compare, platform, kind, browser, os, limit, json, sqlOnly };
 }
 
 const formatTable = (rows) => (!rows?.length
@@ -139,9 +153,10 @@ const formatTable = (rows) => (!rows?.length
 
 export async function runClientErrorsReport(opts, runner = queryClientErrorsWaeSql) {
   const q = buildClientErrorsReportQueries(opts);
-  const [topErrors, byPlatformVersion, dailyTrend, versionCompare] = await Promise.all([
+  const [topErrors, byPlatformVersion, byBrowserOs, dailyTrend, versionCompare] = await Promise.all([
     runner(q.topErrors),
     runner(q.byPlatformVersion),
+    runner(q.byBrowserOs),
     runner(q.dailyTrend),
     q.versionCompare ? runner(q.versionCompare) : Promise.resolve(null),
   ]);
@@ -155,10 +170,13 @@ export async function runClientErrorsReport(opts, runner = queryClientErrorsWaeS
       compare: opts.compare,
       platform: opts.platform,
       kind: opts.kind,
+      browser: opts.browser ?? null,
+      os: opts.os ?? null,
     },
     maxSampleInterval,
     topErrors,
     byPlatformVersion,
+    byBrowserOs,
     dailyTrend,
     ...(versionCompare ? { versionCompare } : {}),
   };
@@ -179,8 +197,9 @@ async function main() {
   for (const [title, rows] of [
     ["1. Top Client Errors", r.topErrors],
     ["2. Errors by Platform, Version & Build", r.byPlatformVersion],
-    ["3. Daily Trend (UTC+8)", r.dailyTrend],
-    ...(r.versionCompare ? [["4. Version Release Comparison", r.versionCompare]] : []),
+    ["3. Errors by Browser & OS", r.byBrowserOs],
+    ["4. Daily Trend (UTC+8)", r.dailyTrend],
+    ...(r.versionCompare ? [["5. Version Release Comparison", r.versionCompare]] : []),
   ]) {
     console.log(`## ${title}\n${formatTable(rows)}\n`);
   }

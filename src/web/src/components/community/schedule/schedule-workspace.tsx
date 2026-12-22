@@ -112,6 +112,7 @@ export function ScheduleWorkspace({
   loading = false,
   refreshing = false,
   error = null,
+  errorCause,
   retrying = false,
   onRetry,
   onBack,
@@ -135,6 +136,7 @@ export function ScheduleWorkspace({
   loading?: boolean
   refreshing?: boolean
   error?: string | null
+  errorCause?: unknown
   retrying?: boolean
   onRetry?: () => void
   onBack?: () => void
@@ -433,6 +435,8 @@ export function ScheduleWorkspace({
           <ConversationResolutionErrorFrame
             as="div"
             title={error}
+            source="schedule"
+            error={errorCause}
             retrying={retrying}
             onRetry={() => onRetry?.()}
           />

@@ -429,6 +429,7 @@ export function useBotListController(): BotListController {
     setBotActive,
     isLoading,
     initialError: botsQuery.data === undefined && botsQuery.isError,
+    initialLoadError: botsQuery.error,
     retryInitialLoad: () => { void botsQuery.refetch() },
     retryingInitialLoad: botsQuery.isFetching,
     machines,

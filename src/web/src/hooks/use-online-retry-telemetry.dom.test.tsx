@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
-import { resetClientErrorTelemetryForTests } from "@/lib/client-errors"
+import { ApiError, CommunityResourceError } from "@/lib/errors"
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import {
   isTelemetryPreviewEnvironment,
   reportOnlineRetryAction,
@@ -85,28 +86,56 @@ describe("online Retry surface telemetry guardrails", () => {
     vi.restoreAllMocks()
   })
 
-  it("emits once per mount when ConversationResolutionErrorFrame shows online and records Retry clicks", async () => {
+  it("emits once per mount when ConversationResolutionErrorFrame shows online with ui_load_failed, passes real error/source/endpoint, and records ui_retry clicks without fake hook stacks", async () => {
     const onRetry = vi.fn()
-    const view = render(<ConversationResolutionErrorFrame retrying={false} onRetry={onRetry} />)
+    const apiErr = new ApiError("Upstream gateway error", 502, undefined, "/api/community/channels/:id/messages")
+    const wrapped = new CommunityResourceError(apiErr, 502, "/api/community/channels/:id/messages")
+    const view = render(
+      <ConversationResolutionErrorFrame retrying={false} onRetry={onRetry} source="message_list" error={wrapped} />,
+    )
     expect(sendBeaconMock).toHaveBeenCalledTimes(1)
 
     // Rerendering while mounted does not duplicate the mount report
-    view.rerender(<ConversationResolutionErrorFrame retrying={false} onRetry={onRetry} />)
+    view.rerender(
+      <ConversationResolutionErrorFrame retrying={false} onRetry={onRetry} source="message_list" error={wrapped} />,
+    )
     expect(sendBeaconMock).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     expect(onRetry).toHaveBeenCalledOnce()
     expect(sendBeaconMock).toHaveBeenCalledTimes(2)
 
+    // Frame without an error object emits stack: [] (zero synthetic hook stack)
+    const bare = render(<ConversationResolutionErrorFrame retrying={false} onRetry={onRetry} source="fallback_surface" />)
+    bare.unmount()
+
     const events = await decodeBeacons(sendBeaconMock)
     expect(events[0]).toMatchObject({
-      boundary: "conversation_resolution_error",
-      code: "load_failed",
+      kind: "ui_load_failed",
+      boundary: "conversation_resolution_error:message_list",
+      code: "http_502",
       surface: "/c/channel",
+      name: "CommunityResourceError",
+      state: expect.objectContaining({
+        httpStatus: 502,
+        endpoint: "/api/community/channels/:id/messages",
+        cause: expect.stringContaining("ApiError(502)"),
+      }),
     })
     expect(events[1]).toMatchObject({
-      boundary: "conversation_resolution_error",
+      kind: "ui_retry",
+      boundary: "conversation_resolution_error:message_list",
       code: "retry",
+      state: expect.objectContaining({
+        httpStatus: 502,
+        endpoint: "/api/community/channels/:id/messages",
+      }),
+    })
+    expect(events[2]).toMatchObject({
+      kind: "ui_load_failed",
+      boundary: "conversation_resolution_error:fallback_surface",
+      code: "load_failed",
+      stack: [],
     })
     view.unmount()
   })
@@ -177,11 +206,14 @@ describe("online Retry surface telemetry guardrails", () => {
     v2.unmount()
 
     const events = await decodeBeacons(sendBeaconMock)
-    expect(events.map((e) => `${e.boundary}:${e.code}`)).toEqual([
-      "community_session_entry:session_check_failed",
-      "community_session_entry:try_again",
-      "community_shell_bootstrap:profile_stall",
-      "community_shell_bootstrap:try_again",
+    expect(events.map((e) => `${e.kind}:${e.boundary}:${e.code}`)).toEqual([
+      "ui_load_failed:community_session_entry:session_check_failed",
+      "ui_retry:community_session_entry:try_again",
+      "ui_load_failed:community_shell_bootstrap:profile_stall",
+      "ui_retry:community_shell_bootstrap:try_again",
     ])
+    for (const ev of events) {
+      expect(ev.stack).toEqual([])
+    }
   })
 })

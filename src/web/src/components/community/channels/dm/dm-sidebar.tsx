@@ -255,7 +255,7 @@ export const DmSidebar = memo(function DmSidebar({
   activeDm: string | null
   blockedUserIds?: Set<string>
   loading?: boolean
-  loadError?: { retrying: boolean; onRetry: () => void }
+  loadError?: { retrying: boolean; onRetry: () => void; error?: unknown }
   onPickDm: (id: string) => void
   onTogglePinDm?: (dm: DM) => void
   onCreateGroupDm?: () => void
@@ -420,7 +420,7 @@ export const DmSidebar = memo(function DmSidebar({
         <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
           <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-col">
             {loadError ? (
-              <ConversationResolutionErrorFrame as="div" title="Couldn't load direct messages" {...loadError} />
+              <ConversationResolutionErrorFrame as="div" title="Couldn't load direct messages" source="dm_sidebar" {...loadError} />
             ) : loading && dms.length === 0 ? (
               <DmRowsSkeleton />
             ) : dms.length === 0 ? (

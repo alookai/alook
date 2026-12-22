@@ -179,7 +179,7 @@ export function renderMessageListView(
                 }
               >
               {showError ? (
-                <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}
+                <ConversationResolutionErrorFrame as="div" source="message_list" error={props.initialLoadError} retrying={!!props.retryingInitialLoad}
                   onRetry={props.onRetryInitialLoad ?? (() => {})} />
               ) : controller.initialPosition.phase === "skeleton" ? (
                 suppressSkeleton ? null : (

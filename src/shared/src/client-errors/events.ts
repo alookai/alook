@@ -1,10 +1,15 @@
 import {
   CLIENT_ERROR_MAX_BREADCRUMBS,
+  CLIENT_ERROR_MAX_CAUSE_LENGTH,
   CLIENT_ERROR_MAX_MESSAGE_LENGTH,
   CLIENT_ERROR_NAME_RE,
   computeClientErrorFingerprint,
   redactClientErrorText,
+  sanitizeClientErrorAssetPath,
   sanitizeClientErrorBreadcrumb,
+  sanitizeClientErrorComponentStack,
+  sanitizeClientErrorDigest,
+  sanitizeClientErrorEndpoint,
   sanitizeClientErrorRoute,
   sanitizeClientErrorSlug,
   sanitizeClientErrorStack,
@@ -13,12 +18,18 @@ import {
   type ClientErrorPlatform,
   type ClientErrorState,
 } from "./client-core"
+import { collectorState } from "./collector-state"
 
 export {
   buildClientErrorEvent,
+  CLIENT_ERROR_MAX_ASSET_PATH_LENGTH,
   CLIENT_ERROR_MAX_BREADCRUMB_LENGTH,
   CLIENT_ERROR_MAX_BREADCRUMBS,
+  CLIENT_ERROR_MAX_CAUSE_LENGTH,
   CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES,
+  CLIENT_ERROR_MAX_COMPONENT_FRAME_LENGTH,
+  CLIENT_ERROR_MAX_COMPONENT_STACK_FRAMES,
+  CLIENT_ERROR_MAX_ENDPOINT_LENGTH,
   CLIENT_ERROR_MAX_FRAME_LENGTH,
   CLIENT_ERROR_MAX_MESSAGE_LENGTH,
   CLIENT_ERROR_MAX_STACK_FRAMES,
@@ -26,7 +37,11 @@ export {
   extractSafeErrorFields,
   redactClientErrorText,
   resolveClientErrorPlatform,
+  sanitizeClientErrorAssetPath,
   sanitizeClientErrorBreadcrumb,
+  sanitizeClientErrorComponentStack,
+  sanitizeClientErrorDigest,
+  sanitizeClientErrorEndpoint,
   sanitizeClientErrorRoute,
   sanitizeClientErrorStack,
   serializeBoundedClientErrorBatch,
@@ -54,6 +69,8 @@ export const CLIENT_ERROR_KINDS = [
   "chunk_load",
   "sw_update_failed",
   "boot_stall",
+  "ui_load_failed",
+  "ui_retry",
   "webview_terminated",
   "rust_panic",
   "native_exception",
@@ -63,8 +80,12 @@ export const CLIENT_ERROR_MAX_BATCH_EVENTS = 5
 export const CLIENT_ERROR_MAX_REQUEST_BYTES = 8 * 1024
 export const CLIENT_ERROR_MAX_INDEX_BYTES = 96
 
+const AGENT_TOKEN_RE = /^[a-z0-9_]{2,16}(?:\/[1-9]\d{0,2})?$/
+
 export interface NormalizedClientErrorEvent {
   platform: ClientErrorPlatform
+  browser: string
+  os: string
   kind: ClientErrorKind
   appVersion: string
   webBuildId: string
@@ -76,6 +97,7 @@ export interface NormalizedClientErrorEvent {
   code: string
   message: string
   stack: string[]
+  componentStack?: string[]
   breadcrumbs: string[]
   state?: ClientErrorState
 }
@@ -83,6 +105,8 @@ export interface NormalizedClientErrorEvent {
 export interface ClientErrorWaeDataPoint {
   indexes: [string]
   blobs: [
+    string,
+    string,
     string,
     string,
     string,
@@ -102,7 +126,14 @@ function clampInt(v: unknown, max: number): number | undefined {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? Math.min(v, max) : undefined
 }
 
-export function normalizeClientErrorEvent(input: ClientErrorEventInput): NormalizedClientErrorEvent {
+function sanitizeAgentToken(raw: string | undefined): string {
+  return typeof raw === "string" && AGENT_TOKEN_RE.test(raw) ? raw : "other"
+}
+
+export function normalizeClientErrorEvent(
+  input: ClientErrorEventInput,
+  serverAgent?: { browser?: string; os?: string },
+): NormalizedClientErrorEvent {
   const appVersion = typeof input.appVersion === "string" && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,23}$/.test(input.appVersion) ? input.appVersion : ""
   const webBuildId = typeof input.webBuildId === "string" && /^[\w.-]{1,48}$/.test(input.webBuildId) ? input.webBuildId : ""
   const schemaVersion = clampInt(input.schemaVersion, 999_999) ?? 0
@@ -112,6 +143,7 @@ export function normalizeClientErrorEvent(input: ClientErrorEventInput): Normali
   const code = sanitizeClientErrorSlug(input.code)
   const message = redactClientErrorText(input.message, CLIENT_ERROR_MAX_MESSAGE_LENGTH)
   const stack = sanitizeClientErrorStack(input.stack)
+  const componentStack = sanitizeClientErrorComponentStack(input.componentStack)
   const breadcrumbs = Array.isArray(input.breadcrumbs)
     ? input.breadcrumbs.slice(-CLIENT_ERROR_MAX_BREADCRUMBS).map(sanitizeClientErrorBreadcrumb).filter(Boolean)
     : []
@@ -129,6 +161,17 @@ export function normalizeClientErrorEvent(input: ClientErrorEventInput): Normali
     const elapsedMs = clampInt(rawState.elapsedMs, 86_400_000)
     if (elapsedMs !== undefined) state.elapsedMs = elapsedMs
     if (typeof rawState.stallStage === "string" && /^[a-z0-9_:-]{1,32}$/.test(rawState.stallStage)) state.stallStage = rawState.stallStage
+    const assetPath = sanitizeClientErrorAssetPath(rawState.assetPath)
+    if (assetPath) state.assetPath = assetPath
+    const digest = sanitizeClientErrorDigest(rawState.digest)
+    if (digest) state.digest = digest
+    const cause = redactClientErrorText(rawState.cause, CLIENT_ERROR_MAX_CAUSE_LENGTH)
+    if (cause) state.cause = cause
+    const httpStatus = clampInt(rawState.httpStatus, 599)
+    if (httpStatus !== undefined) state.httpStatus = httpStatus
+    const endpoint = sanitizeClientErrorEndpoint(rawState.endpoint)
+    if (endpoint) state.endpoint = endpoint
+    if (typeof rawState.probeReason === "string" && /^[a-z0-9_]{1,24}$/.test(rawState.probeReason)) state.probeReason = rawState.probeReason
   }
   const hasState = Object.keys(state).length > 0
   const fingerprint = typeof input.fingerprint === "string" && /^[a-z0-9_-]{4,48}$/.test(input.fingerprint)
@@ -137,6 +180,8 @@ export function normalizeClientErrorEvent(input: ClientErrorEventInput): Normali
 
   return {
     platform: input.platform,
+    browser: sanitizeAgentToken(serverAgent?.browser),
+    os: sanitizeAgentToken(serverAgent?.os),
     kind: input.kind,
     appVersion,
     webBuildId,
@@ -148,6 +193,7 @@ export function normalizeClientErrorEvent(input: ClientErrorEventInput): Normali
     code,
     message,
     stack,
+    ...(componentStack.length > 0 ? { componentStack } : {}),
     breadcrumbs,
     ...(hasState ? { state } : {}),
   }
@@ -168,7 +214,18 @@ export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): Client
       e.name,
       e.code,
       e.state?.swState ?? "",
+      e.browser || "other",
+      e.os || "other",
     ],
     doubles: [1, e.state?.recoveryAttempt ?? 0],
   }
+}
+
+export function resetClientErrorTelemetryForTests(): void {
+  collectorState[0].length = 0
+  collectorState[1].clear()
+  collectorState[2] = 0
+  collectorState[3] = 0
+  collectorState[4]?.()
+  collectorState[4] = null
 }

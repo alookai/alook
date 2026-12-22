@@ -205,7 +205,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
         </div>
         <Button variant="outline" className={`${control} shrink-0`} data-testid={tid.automationCreate} onClick={() => { setError(null); setEditing("new") }}>Create access code</Button>
       </div>
-      {list.isError ? <ConversationResolutionErrorFrame as="div" title="Could not load access codes." retrying={list.isFetching} onRetry={() => { void list.refetch() }} /> : null}
+      {list.isError ? <ConversationResolutionErrorFrame as="div" title="Could not load access codes." source="automation_codes" error={list.error} retrying={list.isFetching} onRetry={() => { void list.refetch() }} /> : null}
       {list.isPending && !list.data ? <div aria-label="Loading access codes" role="status" className="space-y-4">{[0, 1].map((i) => <div key={i} className="space-y-2 py-4"><Skeleton className="h-5 w-40" /><Skeleton className="h-4 w-64 max-w-full" /><Skeleton className="h-4 w-48" /></div>)}</div>
         : !list.data ? null : !list.data.accessCodes.length ? <EmptyState icon={KeyRound} label="No access codes yet" description="Create one to allow a script to act on your behalf." />
         : <ul className="divide-y divide-border">{list.data.accessCodes.map((code) => <li key={code.id} data-testid={tid.automationCode(code.id)} className="space-y-4 py-4 first:pt-0">

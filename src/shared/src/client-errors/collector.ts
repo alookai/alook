@@ -4,22 +4,26 @@ import {
   buildClientErrorEvent,
   redactClientErrorText,
   resolveClientErrorPlatform,
+  sanitizeClientErrorAssetPath,
   sanitizeClientErrorRoute,
   serializeBoundedClientErrorBatch,
   type ClientErrorKind,
   type ClientErrorState,
 } from "./client-core"
-
-export { sanitizeClientErrorRoute }
+import { collectorState as cs } from "./collector-state"
 
 const ENDPOINT = "/api/client-errors"
 const JSON_TYPE = "application/json"
 const HOST_RE = /^(?:(?:staging\.)?alook\.ai|localhost|127\.0\.0\.1)$/i
 
 interface CollectorEventLike {
+  type?: unknown
   target?: { tagName?: unknown; src?: unknown; href?: unknown } | null
   error?: unknown
   message?: unknown
+  filename?: unknown
+  lineno?: unknown
+  colno?: unknown
   reason?: unknown
 }
 type CollectorListener = (event: CollectorEventLike) => void
@@ -28,7 +32,7 @@ interface CollectorEventTarget {
   removeEventListener: (type: string, listener: CollectorListener, capture?: boolean) => void
 }
 interface CollectorWindow extends CollectorEventTarget {
-  location?: { hostname?: string; pathname?: string }
+  location?: { origin?: string; hostname?: string; pathname?: string }
   __ALOOK_NATIVE_RUNTIME__?: { platform?: unknown }
 }
 interface CollectorNavigator {
@@ -51,36 +55,21 @@ export interface ReportClientErrorOptions {
   defaultKind?: ClientErrorKind
   boundary?: string
   code?: string
+  defaultCode?: string
+  componentStack?: string | readonly string[] | null
+  noStack?: boolean
+  fallbackFrame?: string
   state?: ClientErrorState
   force?: boolean
 }
 
-const crumbs: string[] = []
-const seen = new Set<string>()
-let sent = 0
-let refs = 0
-let unbind: (() => void) | null = null
-let webBuildId = ""
+const trimStr = (v: unknown) => (typeof v === "string" ? v.trim() : "")
 
-export function configureClientErrorBuildId(id: string): void {
-  if (id) webBuildId = id
-}
-
-const send = (nav: CollectorNavigator | undefined, body: string): boolean => {
+export function recordClientErrorBreadcrumb(entry: string, route?: boolean): void {
   try {
-    if (nav?.sendBeacon?.(ENDPOINT, new Blob([body], { type: JSON_TYPE }))) return true
-  } catch {}
-  try {
-    if (typeof fetch !== "function") return false
-    void fetch(ENDPOINT, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": JSON_TYPE }, body } as RequestInit).catch(() => {})
-    return true
-  } catch { return false }
-}
-
-export function recordClientErrorBreadcrumb(entry: string): void {
-  try {
-    const clean = redactClientErrorText(entry, 64)
-    if (!clean || crumbs[crumbs.length - 1] === clean) return
+    const clean = route ? `route:${sanitizeClientErrorRoute(entry)}` : redactClientErrorText(entry, 64)
+    const crumbs = cs[0]
+    if (!clean || crumbs.at(-1) === clean) return
     if (crumbs.length >= 15) crumbs.shift()
     crumbs.push(clean)
   } catch {}
@@ -89,88 +78,85 @@ export function recordClientErrorBreadcrumb(entry: string): void {
 export function reportClientError(error: unknown, options?: ReportClientErrorOptions): boolean {
   try {
     const { window: win, navigator: nav, document: doc } = globalThis as CollectorGlobal
-    let host = win?.location?.hostname ?? ""
+    let host = trimStr(win?.location?.hostname)
     while (host.endsWith(".")) host = host.slice(0, -1)
-    if (!host || !HOST_RE.test(host) || sent >= 20) return false
+    if (!HOST_RE.test(host) || cs[2] >= 20) return false
     let swState = "unsupported"
-    if (nav) {
-      try { if ("serviceWorker" in nav) swState = nav.serviceWorker?.controller?.state ?? "none" }
-      catch { swState = "unavailable" }
+    try { swState = nav && "serviceWorker" in nav ? (nav.serviceWorker?.controller?.state ?? "none") : swState }
+    catch { swState = "unavailable" }
+    const state: ClientErrorState = {
+      swState,
+      online: nav?.onLine,
+      visibilityState: doc?.visibilityState,
+      ...options?.state,
     }
     const ev = buildClientErrorEvent(error, {
+      ...options,
       platform: resolveClientErrorPlatform(isTauri(), isMobile(), nav?.userAgent ?? "", win?.__ALOOK_NATIVE_RUNTIME__?.platform),
-      kind: options?.kind,
-      defaultKind: options?.defaultKind,
       appVersion: process.env.NEXT_PUBLIC_APP_VERSION ?? "",
-      webBuildId: webBuildId || process.env.NEXT_PUBLIC_WEB_BUILD_ID || "development",
+      webBuildId: process.env.NEXT_PUBLIC_WEB_BUILD_ID || "development",
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       pathname: win?.location?.pathname,
-      boundary: options?.boundary,
-      code: options?.code,
-      breadcrumbs: crumbs,
-      state: {
-        ...(typeof nav?.onLine === "boolean" ? { online: nav.onLine } : {}),
-        swState,
-        ...(doc?.visibilityState ? { visibilityState: doc.visibilityState } : {}),
-        ...options?.state,
-      },
+      breadcrumbs: cs[0],
+      state,
     })
-    if (!ev || (!options?.force && ev.fingerprint && seen.has(ev.fingerprint))) return false
+    if (!ev || (!options?.force && cs[1].has(ev.fingerprint!))) return false
     const body = serializeBoundedClientErrorBatch(ev)
     if (!body) return false
-    if (ev.fingerprint) seen.add(ev.fingerprint)
-    sent += 1
-    return send(nav, body)
+    cs[1].add(ev.fingerprint!)
+    cs[2] += 1
+    try { if (nav?.sendBeacon?.(ENDPOINT, new Blob([body], { type: JSON_TYPE }))) return true } catch {}
+    return typeof fetch === "function" && (void fetch(ENDPOINT, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": JSON_TYPE }, body } as RequestInit).catch(() => {}), true)
   } catch { return false }
 }
 
 export function installGlobalClientErrorListeners(): () => void {
   const { window: win, document: doc } = globalThis as CollectorGlobal
   if (!win) return () => {}
-  if ((refs += 1) === 1 && !unbind) {
-    const add: Array<[CollectorEventTarget | undefined, string, CollectorListener, boolean?]> = [
-      [win, "error", (ev) => {
-        const t = ev.target
-        const tag = typeof t?.tagName === "string" ? t.tagName.toUpperCase() : ""
-        if (tag === "SCRIPT" || tag === "LINK") {
-          const u = String(t?.src || t?.href || "")
-          if (!u || u.includes("/_next/static/")) {
-            recordClientErrorBreadcrumb("err:chunk")
-            reportClientError(new Error(`Chunk load (${tag})`), { kind: "chunk_load", boundary: "window_error", code: "chunk_resource_error" })
-          }
-          return
+  if ((cs[3] += 1) === 1) {
+    const onNet: CollectorListener = (ev) => recordClientErrorBreadcrumb(`net:${ev.type}`)
+    const onErr: CollectorListener = (ev) => {
+      const t = ev.target
+      const tag = trimStr(t?.tagName).toUpperCase()
+      if (tag === "SCRIPT" || tag === "LINK") {
+        const p = sanitizeClientErrorAssetPath((t?.src || t?.href) as string, win.location?.origin)
+        if (p) {
+          recordClientErrorBreadcrumb("err:chunk")
+          reportClientError(`Chunk load (${tag}): ${p}`, { kind: "chunk_load", boundary: "window_error", code: "chunk_resource_error", noStack: true })
         }
-        if (ev.error || ev.message) reportClientError(ev.error ?? ev.message, { boundary: "window_error" })
-      }, true],
-      [win, "unhandledrejection", (ev) => {
-        reportClientError(ev.reason ?? "Unhandled rejection", { defaultKind: "unhandled_rejection", boundary: "unhandled_rejection" })
-      }],
-      [win, "online", () => recordClientErrorBreadcrumb("net:online")],
-      [win, "offline", () => recordClientErrorBreadcrumb("net:offline")],
-      [doc, "visibilitychange", () => recordClientErrorBreadcrumb(`vis:${doc?.visibilityState ?? ""}`)],
-    ]
-    const toggle = (on: boolean) => {
-      for (const [el, ty, fn, cap] of add) el?.[on ? "addEventListener" : "removeEventListener"](ty, fn, cap)
+        return
+      }
+      const msg = trimStr(ev.message)
+      if (ev.error || msg) {
+        const fn = redactClientErrorText(ev.filename as string)
+        const ln = +(ev.lineno as number) || 0
+        reportClientError(ev.error ?? msg, {
+          boundary: "window_error",
+          code: !ev.error && !fn && !ln && /^Script error\.?$/i.test(msg) ? "cross_origin_script_error" : undefined,
+          fallbackFrame: fn ? `at ${fn}:${ln}:${+(ev.colno as number) || 0}` : undefined,
+        })
+      }
     }
-    toggle(true)
-    unbind = () => {
-      toggle(false)
-      unbind = null
+    const onRej: CollectorListener = (ev) => reportClientError(ev.reason ?? "Unhandled rejection", { defaultKind: "unhandled_rejection", boundary: "unhandled_rejection" })
+    const onVis: CollectorListener = () => recordClientErrorBreadcrumb(`vis:${doc?.visibilityState ?? ""}`)
+    const bind = (m: "addEventListener" | "removeEventListener") => {
+      win[m]("error", onErr, true)
+      win[m]("unhandledrejection", onRej)
+      win[m]("online", onNet)
+      win[m]("offline", onNet)
+      doc?.[m]("visibilitychange", onVis)
     }
+    bind("addEventListener")
+    cs[4] = () => bind("removeEventListener")
   }
   let on = true
   return () => {
     if (on) {
       on = false
-      if ((refs = Math.max(0, refs - 1)) === 0) unbind?.()
+      if (cs[3] > 0 && (cs[3] -= 1) === 0) {
+        cs[4]?.()
+        cs[4] = null
+      }
     }
   }
-}
-
-export function resetClientErrorTelemetryForTests(): void {
-  crumbs.length = 0
-  seen.clear()
-  sent = 0
-  refs = 0
-  unbind?.()
 }

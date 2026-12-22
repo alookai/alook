@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { clearAllPersistedCaches } from "@/lib/query-persister"
-import { resetClientErrorTelemetryForTests } from "@/lib/client-errors"
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import { resetCommunityBootStallForTests } from "@/hooks/use-community-boot-stall"
 
 const fixtures = vi.hoisted(() => ({
@@ -130,8 +130,18 @@ describe("CommunityLayoutClient & CommunityShell real Retry telemetry", () => {
     view.unmount()
 
     const events = await decodeBeacons(sendBeaconMock)
-    expect(events.some((e) => e.boundary === "community_session_entry" && e.code === "session_check_failed")).toBe(true)
-    expect(events.some((e) => e.boundary === "community_session_entry" && e.code === "retry")).toBe(true)
+    expect(events.some((e) =>
+      e.kind === "ui_load_failed"
+      && e.boundary === "community_session_entry"
+      && e.code === "session_check_failed"
+      && e.message === "session unavailable"
+      && (e.state as { endpoint?: string })?.endpoint === "/api/auth/get-session",
+    )).toBe(true)
+    expect(events.some((e) =>
+      e.kind === "ui_retry"
+      && e.boundary === "community_session_entry"
+      && e.code === "retry",
+    )).toBe(true)
 
     // Offline suppresses both show and Retry click
     sendBeaconMock.mockClear()
@@ -160,7 +170,18 @@ describe("CommunityLayoutClient & CommunityShell real Retry telemetry", () => {
     }
 
     const events = await decodeBeacons(sendBeaconMock)
-    expect(events.some((e) => e.boundary === "community_shell_bootstrap" && e.code === "profile_stall")).toBe(true)
-    expect(events.some((e) => e.boundary === "community_shell_bootstrap" && e.code === "try_again")).toBe(true)
+    expect(events.some((e) =>
+      e.kind === "ui_load_failed"
+      && e.boundary === "community_shell_bootstrap"
+      && e.code === "profile_stall"
+      && Array.isArray(e.stack) && e.stack.length === 0
+      && (e.state as { endpoint?: string })?.endpoint === "/api/community/users/me/profile",
+    )).toBe(true)
+    expect(events.some((e) =>
+      e.kind === "ui_retry"
+      && e.boundary === "community_shell_bootstrap"
+      && e.code === "try_again"
+      && Array.isArray(e.stack) && e.stack.length === 0,
+    )).toBe(true)
   })
 })

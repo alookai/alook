@@ -2,8 +2,9 @@ import { createHmac } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ClientErrorPlatform } from "@alook/shared/client-errors"
 import { app } from "../app"
-import { resetApiClientErrorLogSamplingForTests } from "../services/client-errors"
+import { parseApiClientUserAgent, resetApiClientErrorLogSamplingForTests } from "../services/client-errors"
 import type { ApiEnv } from "../types"
 import { createRouteRequester, makeApiEnv, makeSignedSessionCookie } from "./route-test-helpers"
 
@@ -318,5 +319,98 @@ describe("POST /api/client-errors", () => {
     expect(stagingSection).toMatch(/\[\[env\.staging\.analytics_engine_datasets\]\]\s+binding = "CLIENT_ERRORS"\s+dataset = "alook_client_errors_staging"/m)
     expect(prodSection).not.toContain('dataset = "alook_client_errors_staging"')
     expect(stagingSection).not.toContain('dataset = "alook_client_errors"\n')
+  })
+
+  it("parses low-cardinality browser/os from UA + Client Hints with proper precedence, writes blob12/blob13, logs diagnostic fields, and rejects client-spoofed browser/os or bad assetPath", async () => {
+    const cases: Array<[Record<string, string>, string, string, ClientErrorPlatform?]> = [
+      [{ "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36" }, "chrome/134", "macos"],
+      [{ "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0" }, "edge/134", "windows"],
+      [{ "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0" }, "webview2/134", "windows", "desktop_windows"],
+      [{ "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/134.0.0.0 Mobile/15E148 Safari/604.1" }, "chrome_ios/134", "ios/18"],
+      [{ "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/136.0 Mobile/15E148 Safari/605.1.15" }, "firefox_ios/136", "ios/18"],
+      [{ "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15" }, "safari/18", "macos"],
+      [{ "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" }, "wkwebview", "ios/17"],
+      [{ "User-Agent": "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/134.0.0.0 Mobile Safari/537.36" }, "android_webview/134", "android/15"],
+      [{ "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0" }, "firefox/136", "linux"],
+      [{ "Sec-CH-UA": '"Google Chrome";v="135", "Not:A-Brand";v="99"', "Sec-CH-UA-Platform": '"macOS"' }, "chrome/135", "macos"],
+      [{ "User-Agent": "a".repeat(20_000) }, "other", "other"],
+    ]
+    for (const [hdrs, expectedBrowser, expectedOs, platform] of cases) {
+      expect(parseApiClientUserAgent(new Headers(hdrs), platform)).toEqual({ browser: expectedBrowser, os: expectedOs })
+    }
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const rawUa = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    const okRes = await req.raw("POST", "/api/client-errors", {
+      headers: { ...SAME_ORIGIN, "User-Agent": rawUa },
+      body: {
+        events: [
+          {
+            platform: "web",
+            kind: "ui_load_failed",
+            appVersion: "0.1.110",
+            webBuildId: "b-1",
+            schemaVersion: 3,
+            surface: "/c/channel",
+            boundary: "conversation_resolution_error:channel_metadata",
+            name: "CommunityResourceError",
+            code: "load_failed",
+            message: "Couldn't load this content.",
+            stack: [],
+            componentStack: ["at ChannelRoute", "at CommunityShell"],
+            state: {
+              assetPath: "/_next/static/chunks/channel-abc.js",
+              digest: "NEXT_DIGEST_77",
+              cause: "ApiError(502): upstream gateway error",
+              httpStatus: 502,
+              endpoint: "/api/community/channels/:id/messages",
+              probeReason: "http_error",
+            },
+          },
+        ],
+      },
+    })
+    expect(okRes.status).toBe(204)
+    const waePoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[] }
+    expect(waePoint.blobs).toHaveLength(13)
+    expect(waePoint.blobs[11]).toBe("chrome/134")
+    expect(waePoint.blobs[12]).toBe("macos")
+    const waeText = JSON.stringify(waePoint)
+    expect(waeText).not.toContain(rawUa)
+    expect(waeText).not.toContain("channel-abc.js")
+    expect(waeText).not.toContain("ChannelRoute")
+    expect(waeText).not.toContain("NEXT_DIGEST_77")
+
+    const logLine = String(warnSpy.mock.calls[0]?.[0])
+    expect(logLine).not.toContain(rawUa)
+    expect(JSON.parse(logLine)).toMatchObject({
+      browser: "chrome/134",
+      os: "macos",
+      componentStack: ["at ChannelRoute", "at CommunityShell"],
+      state: {
+        assetPath: "/_next/static/chunks/channel-abc.js",
+        digest: "NEXT_DIGEST_77",
+        cause: "ApiError(502): upstream gateway error",
+        httpStatus: 502,
+        endpoint: "/api/community/channels/:id/messages",
+        probeReason: "http_error",
+      },
+    })
+
+    // Client-spoofed browser/os and invalid assetPath/endpoint/digest MUST be rejected with 400
+    for (const badEvent of [
+      { platform: "web", kind: "js_error", browser: "chrome/134" },
+      { platform: "web", kind: "js_error", os: "macos" },
+      { platform: "web", kind: "chunk_load", state: { assetPath: "https://evil.example/a.js" } },
+      { platform: "web", kind: "chunk_load", state: { assetPath: "/_next/static/../secret.js" } },
+      { platform: "web", kind: "ui_load_failed", state: { endpoint: "/not-api/foo" } },
+      { platform: "web", kind: "react_boundary", state: { digest: "invalid digest!" } },
+    ]) {
+      const badRes = await req.raw("POST", "/api/client-errors", {
+        headers: SAME_ORIGIN,
+        body: { events: [badEvent] },
+      })
+      expect(badRes.status).toBe(400)
+    }
   })
 })

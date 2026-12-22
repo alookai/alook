@@ -171,6 +171,7 @@ export default function MeSchedulePage() {
       loading={scheduleQuery.isPending && !scheduleQuery.data}
       refreshing={scheduleQuery.isFetching && scheduleQuery.isPlaceholderData}
       error={loadError}
+      errorCause={scheduleQuery.error}
       retrying={scheduleQuery.isFetching}
       onRetry={() => {
         void scheduleQuery.refetch()

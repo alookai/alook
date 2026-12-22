@@ -439,7 +439,7 @@ function ChannelTargetPane({
 
   const content = (() => {
     if (routeModel.metadataError) {
-      return <ConversationResolutionErrorFrame retrying={routeModel.retryingMetadata} onRetry={() => { void routeModel.retryMetadata() }} />
+      return <ConversationResolutionErrorFrame source="channel_metadata" error={routeModel.metadataErrorDetail} retrying={routeModel.retryingMetadata} onRetry={() => { void routeModel.retryMetadata() }} />
     }
     if (subtype === "unknown") return <ConversationResolutionPendingFrame />
     if (subtype === "thread") {

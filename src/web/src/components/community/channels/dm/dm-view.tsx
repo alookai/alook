@@ -741,7 +741,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   useReportSkeletonVisibility(dmLoadingPending)
 
   if (missingPeerError) {
-    return <DmRouteErrorFrame onRetry={() => { void dmsQuery.refetch({ cancelRefetch: false }) }}
+    return <DmRouteErrorFrame source="dm_missing_peer" error={dmsQuery.error} onRetry={() => { void dmsQuery.refetch({ cancelRefetch: false }) }}
       retrying={dmsQuery.isFetching} reserveBackSlot />
   }
 
@@ -750,9 +750,9 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     : readDenied
       ? <div role="alert" className="flex min-h-0 flex-1 flex-col p-4"><EmptyState icon={Lock} label="You can no longer read this conversation." /></div>
       : metadata.status === "retryable-error"
-        ? <ConversationResolutionErrorFrame as="div" onRetry={metadata.retry} retrying={metadata.retrying} />
+        ? <ConversationResolutionErrorFrame as="div" source="dm_metadata" error={metadata.error} onRetry={metadata.retry} retrying={metadata.retrying} />
         : !historyAllowed && initialLoadError
-          ? <ConversationResolutionErrorFrame as="div" onRetry={retryInitialLoad} retrying={retryingInitialLoad} />
+          ? <ConversationResolutionErrorFrame as="div" source="dm_messages" error={initialLoadError} onRetry={retryInitialLoad} retrying={retryingInitialLoad} />
           : undefined
 
   return (

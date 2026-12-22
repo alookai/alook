@@ -5,7 +5,7 @@ import {
   businessSchemaLifecycle,
   resetBusinessSchemaLifecycleForTests,
 } from "@/lib/business-schema-lifecycle"
-import { resetClientErrorTelemetryForTests } from "@/lib/client-errors"
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
 import {
   COMMUNITY_BOOT_STALL_MS,
   resetCommunityBootStallForTests,
@@ -110,6 +110,7 @@ describe("useCommunityBootStallMonitor (>10s foreground-visible boot_stall)", ()
       surface: "/c",
       boundary: "community_boot_stall",
       code: "boot_stall",
+      stack: [],
       state: {
         stallStage: "profile_bootstrap",
         swState: "activated",

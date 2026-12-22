@@ -48,7 +48,7 @@ export const clientErrorsRoutes = new Hono<AppEnv>().post("/", async (c) => {
   const raw = await readBoundedJsonRequest(c.req.raw, CLIENT_ERROR_MAX_REQUEST_BYTES)
   if (!raw.ok) return emptyResponse(raw.reason === "oversized" ? 413 : 400)
 
-  const parsed = parseApiClientErrorBatch(raw.value)
+  const parsed = parseApiClientErrorBatch(raw.value, c.req.raw.headers)
   if (!parsed.ok) return emptyResponse(400)
 
   ingestApiClientErrors(c.env, parsed.events)
