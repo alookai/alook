@@ -19,6 +19,13 @@ export function BlogNavCenter() {
         Use Cases
       </ZoneLink>
       <ZoneLink
+        href="/download"
+        zone="blog"
+        className="transition-colors hover:text-foreground"
+      >
+        Download
+      </ZoneLink>
+      <ZoneLink
         href="/pricing"
         zone="blog"
         className="transition-colors hover:text-foreground"

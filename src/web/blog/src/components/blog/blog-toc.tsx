@@ -1,14 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
-import { ArrowRight, Check, Copy } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
+import { HeroDownloadCta } from "@/components/home/hero-download-cta";
 import { Button, buttonVariants } from "@/components/ui/button";
 import technostalgia from "@/components/brand/technostalgia";
 import { cn } from "@/lib/utils";
 import type { BlogHeading } from "@blog/lib/blog/headings";
-import { buildBlogSignInHref } from "@blog/lib/blog/conversion-copy";
-import { BlogCtaLink } from "./blog-cta-link";
 
 type IndicatorMetrics = {
   top: number;
@@ -379,17 +378,12 @@ export function BlogToc({
               className="tn-blog-bot-perch rounded-full ring-2 ring-(--tn-paper)"
             />
           </div>
-          <BlogCtaLink
-            href={buildBlogSignInHref("blog-sidebar")}
-            ctaName="blog_sidebar_get_started"
-            data-variant="default"
-            data-size="default"
-            data-testid="blog-sidebar-try-alook"
-            className={cn(buttonVariants({ size: "default" }), "h-10 w-full justify-center gap-2 text-sm")}
-          >
-            Try Alook
-            <ArrowRight size={14} />
-          </BlogCtaLink>
+          <HeroDownloadCta
+            surface="blog_sidebar"
+            size="default"
+            testId="blog-sidebar-try-alook"
+            className="h-10 w-full justify-center gap-2 text-sm whitespace-nowrap"
+          />
         </div>
       </div>
     </div>

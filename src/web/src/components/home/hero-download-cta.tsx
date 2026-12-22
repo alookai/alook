@@ -6,6 +6,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { useDownloadCatalog } from "@/hooks/use-download-catalog"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
+import type { DesktopDownloadSurface } from "@/lib/product-analytics-contract"
 import {
   currentDownloadTargets,
   type DownloadEnvironment,
@@ -61,12 +62,18 @@ export function resolveHeroDownloadAction(
 
 export function HeroDownloadCta({
   fallbackLabel = "Download Desktop",
+  surface = "hero",
+  size = "lg",
+  testId = "hero-download-cta",
   className,
   highlight = true,
   onMouseEnter,
   onMouseLeave,
 }: {
   fallbackLabel?: string
+  surface?: DesktopDownloadSurface
+  size?: "default" | "sm" | "lg"
+  testId?: string
   className?: string
   highlight?: boolean
   onMouseEnter?: () => void
@@ -87,7 +94,7 @@ export function HeroDownloadCta({
     <a
       href={href}
       onClick={() => trackDesktopDownloadClicked({
-        surface: "hero",
+        surface,
         platform: environment.platform,
         delivery: href.startsWith("/download") ? "download_page" : "direct_installer",
       })}
@@ -96,8 +103,9 @@ export function HeroDownloadCta({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       data-variant={variant}
-      data-testid="hero-download-cta"
-      className={cn(buttonVariants({ variant, size: "lg" }), className)}
+      data-size={size}
+      data-testid={testId}
+      className={cn(buttonVariants({ variant, size }), className)}
     >
       <ArrowDown className="size-4 shrink-0" aria-hidden="true" />
       {label}

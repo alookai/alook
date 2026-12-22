@@ -2,13 +2,11 @@
 
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
+import { HeroDownloadCta } from "@/components/home/hero-download-cta";
 import technostalgia from "@/components/brand/technostalgia";
-import { cn } from "@/lib/utils";
 import { BlogCtaLink } from "./blog-cta-link";
 import { buildBlogSignInHref, type BlogConversionCopy } from "@blog/lib/blog/conversion-copy";
 
@@ -83,16 +81,20 @@ export function BlogMidCallout({
             </p>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex shrink-0 flex-wrap items-center gap-3 sm:flex-col sm:items-center sm:gap-1.5">
+            <HeroDownloadCta
+              fallbackLabel={copy.ctaLabel}
+              surface="blog_mid"
+              size="default"
+              testId="blog-mid-download-cta"
+              className="h-9 gap-2 px-4 text-sm whitespace-nowrap"
+            />
             <BlogCtaLink
               href={buildBlogSignInHref("blog-mid")}
               ctaName="blog_mid_get_started"
-              data-variant="default"
-              data-size="default"
-              className={cn(buttonVariants({ size: "default" }), "h-9 gap-2 px-4 text-sm whitespace-nowrap")}
+              className="text-xs text-muted-foreground underline decoration-border underline-offset-4 transition-colors hover:text-foreground whitespace-nowrap"
             >
-              {copy.ctaLabel}
-              <ArrowRight size={14} />
+              or use web
             </BlogCtaLink>
           </div>
         </div>
