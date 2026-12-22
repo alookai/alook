@@ -98,9 +98,12 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     });
   });
 
-  async function seedKernelFixture() {
+  async function seedKernelFixture(options?: { recursiveTriggers?: boolean }) {
     const setup = createMigratedDb();
     sqlite = setup.sqlite;
+    if (options?.recursiveTriggers !== undefined) {
+      sqlite.pragma(`recursive_triggers = ${options.recursiveTriggers ? "ON" : "OFF"}`);
+    }
     const { db } = setup;
     const t0 = "2026-12-20T00:00:00.000Z";
 
@@ -1396,6 +1399,191 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       expect(botCreatorAuth.ok).toBe(true);
       if (botCreatorAuth.ok) {
         expect(botCreatorAuth.resolved.canManage).toBe(false);
+      }
+    });
+  });
+
+  describe.each([false, true])("0168 bidirectional bridge trigger parity (PRAGMA recursive_triggers = %s)", (recursiveTriggers) => {
+    it("exercises all 15 bridge triggers without loops, conflicts, or stale rows and proves recursive trigger detection", async () => {
+      const { db, sqlite: raw } = await seedKernelFixture({ recursiveTriggers });
+      expect(raw.pragma("recursive_triggers", { simple: true })).toBe(recursiveTriggers ? 1 : 0);
+
+      const bridgeTriggers = raw
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_bridge_%' ORDER BY name")
+        .all() as Array<{ name: string }>;
+      expect(bridgeTriggers.map((t) => t.name)).toEqual([
+        "trg_bridge_channel_member_del",
+        "trg_bridge_channel_member_ins",
+        "trg_bridge_cursor_to_read_state_ins",
+        "trg_bridge_cursor_to_read_state_rewind",
+        "trg_bridge_cursor_to_read_state_upd",
+        "trg_bridge_msg_hard_del",
+        "trg_bridge_msg_soft_del_upd",
+        "trg_bridge_msg_visible_seq_ins",
+        "trg_bridge_msg_work_role_ins",
+        "trg_bridge_read_state_to_cursor_ins",
+        "trg_bridge_read_state_to_cursor_upd",
+        "trg_bridge_seq_channel_to_legacy_upd",
+        "trg_bridge_seq_legacy_to_channel_ins",
+        "trg_bridge_seq_legacy_to_channel_upd",
+        "trg_bridge_work_thread_ch_ins",
+      ]);
+
+      // 1-3, 11-12: community_message_seq <-> community_channel.last_seq & account_channel_cursor INS/UPD -> community_read_state
+      await db.insert(communityChannel).values({
+        id: "ch_bridge_rt",
+        serverId: "srv_main",
+        name: "bridge-rt",
+        type: "text",
+        creatorId: "u_owner",
+        lastSeq: 10,
+        lastVisibleSeq: 10,
+      }).run();
+      raw.prepare("INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('ch_bridge_rt', 10)").run();
+      raw.prepare("UPDATE community_message_seq SET next_seq = 11 WHERE channel_id = 'ch_bridge_rt'").run();
+      raw.prepare(
+        "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('m_rt_11', 'u_owner', 'legacy 11', '2026-12-22T00:00:00.000Z', 'ch_bridge_rt', 11)",
+      ).run();
+      expect(raw.prepare("SELECT last_seq, last_visible_seq FROM community_channel WHERE id = 'ch_bridge_rt'").get()).toEqual({
+        last_seq: 11,
+        last_visible_seq: 11,
+      });
+
+      const m12 = await appendMessage(db, {
+        channelId: "ch_bridge_rt",
+        authorId: "u_owner",
+        authorKind: "human",
+        content: "kernel 12",
+      });
+      expect(m12.kind === "committed" && m12.message.seq === 12).toBe(true);
+      expect(raw.prepare("SELECT next_seq FROM community_message_seq WHERE channel_id = 'ch_bridge_rt'").get()).toEqual({
+        next_seq: 12,
+      });
+
+      // Cursor INSERT -> trg_bridge_cursor_to_read_state_ins, then Cursor UPDATE -> trg_bridge_cursor_to_read_state_upd
+      const adv11 = await advanceCursor(db, "u_peer", "ch_bridge_rt", 11, { actorKind: "human" });
+      expect(adv11.changed).toBe(true);
+      expect(raw.prepare("SELECT last_read_seq, last_read_message_id FROM community_read_state WHERE user_id = 'u_peer' AND channel_id = 'ch_bridge_rt'").get()).toEqual({
+        last_read_seq: 11,
+        last_read_message_id: "m_rt_11",
+      });
+      const adv12 = await advanceCursor(db, "u_peer", "ch_bridge_rt", 12, { actorKind: "human" });
+      expect(adv12.changed).toBe(true);
+      expect(raw.prepare("SELECT last_read_seq, last_read_message_id FROM community_read_state WHERE user_id = 'u_peer' AND channel_id = 'ch_bridge_rt'").get()).toEqual({
+        last_read_seq: 12,
+        last_read_message_id: m12.kind === "committed" ? m12.message.id : "",
+      });
+
+      // 1, 5-9: thread notify member INS/DEL, message INS, soft-delete, hard-delete
+      const root = await appendMessage(db, { channelId: "ch_pub", authorId: "u_owner", authorKind: "human", content: "rt root" });
+      const rootId = root.kind === "committed" ? root.message.id : "";
+      raw.prepare(
+        "INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, creator_id, created_at) VALUES ('th_rt_bridge', 'srv_main', 'ch_pub', ?, 'RT Thread', 'thread', 'u_owner', '2026-12-22T00:00:00.000Z')",
+      ).run(rootId);
+      raw.prepare(
+        "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('ccm_rt_1', 'th_rt_bridge', 'u_peer', 'notify', 'added', '2026-12-22T00:00:00.000Z')",
+      ).run();
+      expect(raw.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_rt_bridge'").get()).toEqual({
+        participating: 1,
+        floor_seq: 0,
+        has_unread: 0,
+      });
+      raw.prepare("INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('th_rt_bridge', 1)").run();
+      expect(raw.prepare("SELECT last_seq FROM community_channel WHERE id = 'th_rt_bridge'").get()).toEqual({ last_seq: 1 });
+      raw.prepare(
+        "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('m_rt_th_1', 'u_owner', 'legacy thread 1', '2026-12-22T00:01:00.000Z', 'th_rt_bridge', 1)",
+      ).run();
+      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_rt_bridge'").get()).toEqual({
+        has_unread: 1,
+      });
+      raw.prepare("UPDATE community_message SET deleted_at = '2026-12-22T00:02:00.000Z' WHERE id = 'm_rt_th_1'").run();
+      expect(raw.prepare("SELECT last_visible_seq FROM community_channel WHERE id = 'th_rt_bridge'").get()).toEqual({ last_visible_seq: 0 });
+      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_rt_bridge'").get()).toEqual({
+        has_unread: 0,
+      });
+      raw.prepare("UPDATE community_message_seq SET next_seq = 2 WHERE channel_id = 'th_rt_bridge'").run();
+      raw.prepare(
+        "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('m_rt_th_2', 'u_owner', 'legacy thread 2', '2026-12-22T00:03:00.000Z', 'th_rt_bridge', 2)",
+      ).run();
+      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_rt_bridge'").get()).toEqual({
+        has_unread: 1,
+      });
+      raw.prepare("DELETE FROM community_message WHERE id = 'm_rt_th_2'").run();
+      expect(raw.prepare("SELECT last_visible_seq FROM community_channel WHERE id = 'th_rt_bridge'").get()).toEqual({ last_visible_seq: 0 });
+      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_rt_bridge'").get()).toEqual({
+        has_unread: 0,
+      });
+      raw.prepare("DELETE FROM community_channel_member WHERE channel_id = 'th_rt_bridge' AND user_id = 'u_peer'").run();
+      expect(raw.prepare("SELECT participating, has_unread FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'th_rt_bridge'").get()).toEqual({
+        participating: 0,
+        has_unread: 0,
+      });
+
+      // 4, 10: work_thread auto-cursor + work_agent role inference
+      raw.prepare(
+        "INSERT INTO community_channel (id, server_id, name, type, creator_id, created_at) VALUES ('wt_rt_bridge', NULL, 'RT Work', 'work_thread', 'u_owner', '2026-12-22T00:00:00.000Z')",
+      ).run();
+      expect(raw.prepare("SELECT participating, floor_seq FROM account_channel_cursor WHERE account_id = 'u_owner' AND channel_id = 'wt_rt_bridge'").get()).toEqual({
+        participating: 1,
+        floor_seq: 0,
+      });
+      raw.prepare("INSERT INTO community_message_seq (channel_id, next_seq) VALUES ('wt_rt_bridge', 1)").run();
+      raw.prepare(
+        "INSERT INTO community_message (id, author_id, content, client_nonce, created_at, channel_id, seq) VALUES ('m_wt_rt_1', 'u_owner', 'Agent reply', 'srv:work-turn:rt-1', '2026-12-22T00:01:00.000Z', 'wt_rt_bridge', 1)",
+      ).run();
+      expect(raw.prepare("SELECT author_role FROM community_message WHERE id = 'm_wt_rt_1'").get()).toEqual({ author_role: "work_agent" });
+      expect(raw.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_owner' AND channel_id = 'wt_rt_bridge'").get()).toEqual({
+        has_unread: 1,
+      });
+
+      // 13-15: community_read_state INS & UPD -> account_channel_cursor, then downward rewind (3 -> 1 -> 0)
+      raw.prepare("INSERT OR REPLACE INTO community_read_state_revision (user_id, revision, full_sync_revision) VALUES ('u_peer', 7, 1)").run();
+      raw.prepare(
+        "INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq, revision) VALUES ('rs_rt_test', 'u_peer', 'ch_pub', '2026-12-22T00:00:00.000Z', 'm_rt_2', 2, 0)",
+      ).run();
+      expect(raw.prepare("SELECT read_seq, read_message_id, updated_rev FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'ch_pub'").get()).toEqual({
+        read_seq: 2,
+        read_message_id: "m_rt_2",
+        updated_rev: 7,
+      });
+      raw.prepare(
+        "UPDATE community_read_state SET last_read_seq = 3, last_read_message_id = 'm_rt_3', last_read_at = '2026-12-22T00:05:00.000Z' WHERE user_id = 'u_peer' AND channel_id = 'ch_pub'",
+      ).run();
+      expect(raw.prepare("SELECT read_seq, read_message_id FROM account_channel_cursor WHERE account_id = 'u_peer' AND channel_id = 'ch_pub'").get()).toEqual({
+        read_seq: 3,
+        read_message_id: "m_rt_3",
+      });
+      raw.prepare("UPDATE account_channel_cursor SET read_seq = 1, read_message_id = 'm_rt_1' WHERE account_id = 'u_peer' AND channel_id = 'ch_pub'").run();
+      expect(raw.prepare("SELECT last_read_seq, last_read_message_id FROM community_read_state WHERE user_id = 'u_peer' AND channel_id = 'ch_pub'").get()).toEqual({
+        last_read_seq: 1,
+        last_read_message_id: "m_rt_1",
+      });
+      raw.prepare("UPDATE account_channel_cursor SET read_seq = 0, read_message_id = NULL WHERE account_id = 'u_peer' AND channel_id = 'ch_pub'").run();
+      expect(raw.prepare("SELECT last_read_seq FROM community_read_state WHERE user_id = 'u_peer' AND channel_id = 'ch_pub'").get()).toBeUndefined();
+
+      // Direct DELETE FROM community_read_state fires 0137 trg_read_state_full_sync_on_delete cleanly under both OFF and ON
+      raw.prepare("INSERT OR REPLACE INTO community_read_state_revision (user_id, revision, full_sync_revision) VALUES ('u_owner', 9, 2)").run();
+      raw.prepare("DELETE FROM community_read_state WHERE user_id = 'u_owner' AND channel_id = 'ch_pub'").run();
+      expect(raw.prepare("SELECT last_read_seq FROM community_read_state WHERE user_id = 'u_owner' AND channel_id = 'ch_pub'").get()).toBeUndefined();
+      expect(raw.prepare("SELECT revision, full_sync_revision FROM community_read_state_revision WHERE user_id = 'u_owner'").get()).toEqual({
+        revision: 9,
+        full_sync_revision: 9,
+      });
+
+      // Fault-injection proof: an unguarded self-updating trigger loops and throws ONLY when recursive_triggers = ON
+      raw.exec(`
+        CREATE TEMP TABLE _rt_loop_probe (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);
+        INSERT INTO _rt_loop_probe (id, n) VALUES (1, 0);
+        CREATE TEMP TRIGGER _trg_rt_loop AFTER UPDATE ON _rt_loop_probe
+        BEGIN
+          UPDATE _rt_loop_probe SET n = NEW.n + 1 WHERE id = NEW.id;
+        END;
+      `);
+      if (recursiveTriggers) {
+        expect(() => raw.prepare("UPDATE _rt_loop_probe SET n = 1 WHERE id = 1").run()).toThrow(/too many levels of trigger recursion/i);
+      } else {
+        raw.prepare("UPDATE _rt_loop_probe SET n = 1 WHERE id = 1").run();
+        expect(raw.prepare("SELECT n FROM _rt_loop_probe WHERE id = 1").get()).toEqual({ n: 2 });
       }
     });
   });

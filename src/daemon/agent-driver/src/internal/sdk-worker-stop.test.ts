@@ -18,15 +18,16 @@ afterEach(() => {
 });
 
 function worker() {
-  processAuthority.spawn.mockReturnValue(Object.assign(new EventEmitter(), {
+  const child = Object.assign(new EventEmitter(), {
     pid: 4_242, stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(),
-  }));
+  });
+  processAuthority.spawn.mockReturnValue(child);
   const lane = new SdkWorkerLane(async () => ({ status: "healthy" }), {
     modulePath: "unused", cwd: process.cwd(), config: {}, probe: { includeModels: false },
   }, {});
   const directory = (lane as unknown as { directory: string }).directory;
   directories.push(directory);
-  return { lane, directory };
+  return { lane, child, directory };
 }
 
 it("retains worker files until process authority confirms termination", async () => {
@@ -48,4 +49,40 @@ it("preserves termination failure and worker files when cleanup cannot complete"
   expect(existsSync(directory)).toBe(true);
   await expect(lane.stop()).rejects.toBe(failure);
   expect(processAuthority.stop).toHaveBeenCalledOnce();
+});
+
+it("handles async stdin errors across active, non-Error, stopping, and exited states", async () => {
+  const { lane, child } = worker();
+  const errors: unknown[] = [];
+  lane.on("error", (err) => errors.push(err));
+
+  // Active Error instance: rejects pending RPC and emits error.
+  const first = lane.probe(5_000);
+  const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+  expect(() => child.stdin.emit("error", epipe)).not.toThrow();
+  await expect(first).rejects.toBe(epipe);
+  expect(errors).toEqual([epipe]);
+
+  // Active non-Error value: normalizes to Error, rejects pending RPC, emits error.
+  const second = lane.probe(5_000);
+  expect(() => child.stdin.emit("error", "broken pipe")).not.toThrow();
+  await expect(second).rejects.toThrow("broken pipe");
+  expect(errors).toHaveLength(2);
+  expect(errors[1]).toBeInstanceOf(Error);
+  expect((errors[1] as Error).message).toBe("broken pipe");
+
+  // Stopping state: suppresses error emission while still safely absorbing stdin error.
+  let finishStop!: () => void;
+  processAuthority.stop.mockReturnValue(new Promise<void>((resolve) => { finishStop = resolve; }));
+  const stopping = lane.stop();
+  expect(() => child.stdin.emit("error", epipe)).not.toThrow();
+  expect(errors).toHaveLength(2);
+
+  // Exited state: early no-op return.
+  child.emit("exit", 0, null);
+  expect(() => child.stdin.emit("error", epipe)).not.toThrow();
+  expect(errors).toHaveLength(2);
+
+  finishStop();
+  await stopping;
 });

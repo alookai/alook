@@ -58,6 +58,12 @@ export class SdkWorkerLane implements RuntimeLane {
       const text = this.stderr.end();
       if (text) this.events.emit("stderr", scrubDriverErrorMessage(text));
     });
+    this.child.stdin?.on?.("error", (error) => {
+      if (this.exited) return;
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      this.rejectPending(normalized);
+      if (!this.stopping) this.events.emit("error", normalized);
+    });
     this.child.on("error", (error) => {
       this.rejectPending(error);
       this.events.emit("error", error);

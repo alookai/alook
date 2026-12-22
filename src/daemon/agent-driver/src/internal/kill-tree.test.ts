@@ -112,6 +112,26 @@ describe("killProcessTree", () => {
     expect(isAlive(proc.pid!)).toBe(false);
   });
 
+  it("attaches a default stdin error guard on spawnAgentProcess before any lane attaches", async () => {
+    const piped = spawnAgentProcess(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      cwd: process.cwd(),
+      env: process.env,
+    });
+    ownProcess(piped);
+    await new Promise((r) => piped.once("spawn", r));
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    expect(() => piped.stdin!.emit("error", epipe)).not.toThrow();
+    await killProcessTree(piped.pid!, { graceMs: 1000 });
+
+    const ignored = spawnAgentProcess(process.execPath, ["-e", "process.exit(0)"], {
+      cwd: process.cwd(),
+      env: process.env,
+      stdin: "ignore",
+    });
+    ownProcess(ignored);
+    expect(ignored.stdin).toBeNull();
+  });
+
   it("still kills a NON-detached child — regression test for the ESRCH-treated-as-dead bug", async () => {
     // Deliberately spawned WITHOUT detached, reproducing every driver's
     // pre-fix spawn() call. `process.kill(-pid, sig)` throws ESRCH here

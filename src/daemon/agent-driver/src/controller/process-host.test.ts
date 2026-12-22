@@ -331,6 +331,88 @@ describe("ProcessLane prompt admission ownership", () => {
     await expect(session.send({ text: "next", mode: "idle" })).rejects.toThrow("stdin exploded");
   });
 
+  it("handles async stdin EPIPE without crashing and settles pending prompt admission", async () => {
+    const { driver, process: proc } = controllableDriver(() => []);
+    Object.assign(driver, {
+      execution: {
+        lifetime: "session",
+        transport: { kind: "stdio_rpc", protocol: "test.rpc.v1" },
+        wakeStart: "immediate",
+        terminalOwnership: "transport_request",
+      },
+      encodeMessage: () => "encoded",
+    });
+    const session = new ProcessLane(driver, minimalCtx());
+    const errors: unknown[] = [];
+    session.on("error", (err) => errors.push(err));
+    const starting = session.start({ text: "go" });
+    await Promise.resolve();
+
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
+    await expect(starting).resolves.toEqual({
+      ok: false,
+      reason: "runtime_error",
+      error: "write EPIPE",
+    });
+    expect(errors).toEqual([epipe]);
+
+    // Non-Error values emitted on stdin are normalized cleanly into Error instances.
+    const next = session.send({ text: "retry", mode: "idle" });
+    expect(() => proc.stdin!.emit("error", "broken pipe")).not.toThrow();
+    await expect(next).resolves.toEqual({
+      ok: false,
+      reason: "runtime_error",
+      error: "broken pipe",
+    });
+    expect(errors).toHaveLength(2);
+    expect(errors[1]).toBeInstanceOf(Error);
+    expect((errors[1] as Error).message).toBe("broken pipe");
+  });
+
+  it("absorbs async stdin EPIPE during active turns without an error listener, during stop (with or without reason), and after exit", async () => {
+    const { driver, process: proc } = controllableDriver(() => []);
+    Object.assign(driver, {
+      execution: {
+        lifetime: "session",
+        transport: { kind: "stdio_stream", protocol: "test.stream.v1" },
+        wakeStart: "immediate",
+        terminalOwnership: "vendor_message",
+      },
+      encodeMessage: () => "encoded",
+    });
+    const session = new ProcessLane(driver, minimalCtx());
+    await expect(session.start({ text: "go", terminalOwner: "owner-start" })).resolves.toMatchObject({ ok: true });
+    await expect(session.send({ text: "steer", mode: "busy" })).resolves.toMatchObject({ ok: true, acceptedAs: "steer" });
+
+    // No error listener on session: async stdin EPIPE must still never throw uncaught EventEmitter error.
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
+
+    // Argumentless stop() (requestedStopReason undefined, stopPromise set) must suppress stdin errors.
+    const errors: unknown[] = [];
+    session.on("error", (err) => errors.push(err));
+    await session.stop();
+    const destroyed = Object.assign(new Error("stream destroyed"), { code: "ERR_STREAM_DESTROYED" });
+    expect(() => proc.stdin!.emit("error", destroyed)).not.toThrow();
+    expect(errors).toEqual([]);
+
+    // Post-exit late stdin error is ignored safely.
+    Object.assign(proc, { exitCode: 1 });
+    expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
+    expect(errors).toEqual([]);
+
+    // Explicit stop({ reason }) also suppresses subsequent stdin errors.
+    const { driver: reasonDriver, process: reasonProc } = controllableDriver(() => []);
+    const reasonSession = new ProcessLane(reasonDriver, minimalCtx());
+    const reasonErrors: unknown[] = [];
+    reasonSession.on("error", (err) => reasonErrors.push(err));
+    await reasonSession.start({ text: "go", terminalOwner: "owner-reason" });
+    await reasonSession.stop({ reason: "shutdown", forceAfterMs: 0 });
+    expect(() => reasonProc.stdin!.emit("error", destroyed)).not.toThrow();
+    expect(reasonErrors).toEqual([]);
+  });
+
   it.each(["missing", "destroyed", "ended"] as const)(
     "rejects start when persistent runtime stdin is %s",
     async (state) => {

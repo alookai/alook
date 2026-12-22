@@ -524,6 +524,7 @@ export function buildWindowsSupervisorBaseEnv(parentEnv: NodeJS.ProcessEnv = pro
 
 export function spawnAgentProcess(command: string, args: string[], opts: AgentSpawnOptions): ChildProcess {
   const childEnv = scrubAgentSpawnEnv(opts.env);
+  let proc: ChildProcess;
   if (!isPosix) {
     if (opts.shell) assertSafeWindowsShellArgs(command, args);
     const encodedTargetEnv = Buffer.from(JSON.stringify(copyWindowsEnvironment(childEnv))).toString("base64");
@@ -564,7 +565,6 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
       [WINDOWS_JOB_STDIN_PIPE_ENV]: stdinPipe,
       [WINDOWS_JOB_ENV_COUNT_ENV]: String(chunks),
     };
-    let proc: ChildProcess;
     try {
       const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
       const powershell = systemRoot ? win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "powershell.exe";
@@ -598,17 +598,19 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
         if (windowsProcesses.get(pid) === completion) windowsProcesses.delete(pid);
       });
     }
-    return proc;
+  } else {
+    proc = spawn(command, args, {
+      cwd: opts.cwd,
+      // stdout/stderr always piped (we read stream-json/JSON-RPC); stdin defaults
+      // to pipe for persistent transports. See AgentSpawnOptions.stdin.
+      stdio: [opts.stdin ?? "pipe", "pipe", "pipe"],
+      env: childEnv,
+      shell: false,
+      detached: isPosix,
+    });
   }
-  return spawn(command, args, {
-    cwd: opts.cwd,
-    // stdout/stderr always piped (we read stream-json/JSON-RPC); stdin defaults
-    // to pipe for persistent transports. See AgentSpawnOptions.stdin.
-    stdio: [opts.stdin ?? "pipe", "pipe", "pipe"],
-    env: childEnv,
-    shell: false,
-    detached: isPosix,
-  });
+  proc.stdin?.on("error", () => {});
+  return proc;
 }
 
 function isValidExternalPid(pid: unknown): pid is number {
