@@ -1,7 +1,18 @@
 import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { extendTailwindMerge } from "tailwind-merge"
 import { resolveMode, cliCommand, daemonCommand, isTauri, isMobile, type AlookMode } from "@alook/shared/mode"
 import { devWsDoPort } from "@alook/shared/constants"
+
+// Tailwind CSS v4 controls line-height via --tw-leading independently of
+// font-size utilities, so opt out of tailwind-merge's legacy v3
+// font-size -> leading conflict group while keeping v3.7.3+ ellipsis-truncation rules.
+const twMerge = extendTailwindMerge({
+  override: {
+    conflictingClassGroups: {
+      "font-size": [],
+    },
+  },
+})
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))

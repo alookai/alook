@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   cliCmd,
+  cn,
   daemonStartCmd,
   getAppMode,
   isLocalServiceEnvironment,
@@ -69,5 +70,19 @@ describe("browser runtime and service environment", () => {
 
     expect(getAppMode()).toBe("desktop")
     expect(isLocalServiceEnvironment()).toBe(true)
+  })
+})
+
+describe("cn", () => {
+  it("keeps earlier leading-* utilities when a later text-* font-size utility is merged", () => {
+    expect(cn("leading-snug", "text-xs")).toBe("leading-snug text-xs")
+  })
+
+  it("deduplicates conflicting leading-* utilities to the last value", () => {
+    expect(cn("leading-snug", "leading-tight")).toBe("leading-tight")
+  })
+
+  it("resolves whitespace-nowrap conflicts when truncate is applied", () => {
+    expect(cn("whitespace-nowrap", "truncate")).toBe("truncate")
   })
 })
