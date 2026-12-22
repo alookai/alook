@@ -97,6 +97,68 @@ export type BotBinding = {
 
 const BOT_ENTITLEMENT_LIMIT_ERROR = "BOT_ENTITLEMENT_LIMIT_REACHED";
 
+const BOT_RUNTIME_COLUMNS = {
+  runtime: communityBotBinding.runtime,
+  modelName: communityBotBinding.modelName,
+  reasoningEffort: communityBotBinding.reasoningEffort,
+  runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
+} as const;
+
+const BOT_BINDING_STATE_COLUMNS = {
+  machineId: communityBotBinding.machineId,
+  ...BOT_RUNTIME_COLUMNS,
+  isActive: communityBotBinding.isActive,
+  allowRemoteMachines: communityBotBinding.allowRemoteMachines,
+} as const;
+
+const BOT_USER_BASE_COLUMNS = {
+  id: user.id,
+  name: user.name,
+  discriminator: user.discriminator,
+  image: user.image,
+  avatarVersion: user.avatarVersion,
+  ownerUserId: user.ownerUserId,
+  createdAt: user.createdAt,
+  updatedAt: user.updatedAt,
+  lastRefreshContextAt: user.lastRefreshContextAt,
+  description: communityUserProfile.aboutMe,
+} as const;
+
+function mapBotRowBase(r: {
+  id: string;
+  name: string;
+  discriminator: string;
+  image: string | null;
+  avatarVersion: number;
+  ownerUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastRefreshContextAt: string | null;
+  description: string | null;
+}): BotRow {
+  return {
+    id: r.id,
+    name: r.name,
+    discriminator: r.discriminator,
+    image: r.image,
+    avatarVersion: r.avatarVersion,
+    ownerUserId: r.ownerUserId!,
+    description: r.description ?? "",
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    lastRefreshContextAt: r.lastRefreshContextAt ?? null,
+  };
+}
+
+function ownerBotWhere(botId: string, ownerId: string, opts?: { forcePkSeek?: boolean }) {
+  return and(
+    eq(user.id, botId),
+    opts?.forcePkSeek ? sql`+${user.ownerUserId} = ${ownerId}` : eq(user.ownerUserId, ownerId),
+    eq(user.isBot, true),
+    isNull(user.deletedAt),
+  )!;
+}
+
 export function isBotEntitlementLimitError(error: unknown): boolean {
   return error instanceof Error && error.message.includes(BOT_ENTITLEMENT_LIMIT_ERROR);
 }
@@ -112,25 +174,10 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
 }>> {
   const rows = await db
     .select({
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      ownerUserId: user.ownerUserId,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt,
-      lastRefreshContextAt: user.lastRefreshContextAt,
-      description: communityUserProfile.aboutMe,
+      ...BOT_USER_BASE_COLUMNS,
       statusEmoji: communityUserProfile.statusEmoji,
       statusText: communityUserProfile.statusText,
-      machineId: communityBotBinding.machineId,
-      runtime: communityBotBinding.runtime,
-      modelName: communityBotBinding.modelName,
-      reasoningEffort: communityBotBinding.reasoningEffort,
-      runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
-      isActive: communityBotBinding.isActive,
-      allowRemoteMachines: communityBotBinding.allowRemoteMachines,
+      ...BOT_BINDING_STATE_COLUMNS,
       machineStatus: communityMachine.status,
       tokenUsageTimeZone: communityMachine.timeZone,
       modelObservation: communityBotBinding.modelObservation,
@@ -143,16 +190,7 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
   return rows.map((r) => {
     const observation = currentModelObservation(r, r.modelObservation);
     return {
-      id: r.id,
-      name: r.name,
-      discriminator: r.discriminator,
-      image: r.image,
-      avatarVersion: r.avatarVersion,
-      ownerUserId: r.ownerUserId!,
-      description: r.description ?? "",
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-      lastRefreshContextAt: r.lastRefreshContextAt ?? null,
+      ...mapBotRowBase(r),
       machineId: r.machineId,
       runtime: r.runtime,
       ...normalizeRuntimeConfigFields(r),
@@ -242,53 +280,22 @@ export async function getBotOwnedBy(
 }) | null> {
   const rows = await db
     .select({
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
+      ...BOT_USER_BASE_COLUMNS,
       avatarObjectKey: user.avatarObjectKey,
-      ownerUserId: user.ownerUserId,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt,
-      lastRefreshContextAt: user.lastRefreshContextAt,
-      description: communityUserProfile.aboutMe,
-      machineId: communityBotBinding.machineId,
-      runtime: communityBotBinding.runtime,
-      modelName: communityBotBinding.modelName,
-      reasoningEffort: communityBotBinding.reasoningEffort,
-      runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
-      isActive: communityBotBinding.isActive,
-      allowRemoteMachines: communityBotBinding.allowRemoteMachines,
+      ...BOT_BINDING_STATE_COLUMNS,
     })
     .from(user)
     .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(user.id, botId),
-        eq(user.isBot, true),
-        // Unary `+` keeps SQLite on PK `user(id=?)` instead of scanning
-        // `idx_user_ownerUserId_isBot(ownerUserId, isBot)` and filtering `id` post-seek.
-        sql`+${user.ownerUserId} = ${ownerId}`,
-        isNull(user.deletedAt)
-      )
-    )
+    // Unary `+` keeps SQLite on PK `user(id=?)` instead of scanning
+    // `idx_user_ownerUserId_isBot(ownerUserId, isBot)` and filtering `id` post-seek.
+    .where(ownerBotWhere(botId, ownerId, { forcePkSeek: true }))
     .limit(1);
   const r = rows[0];
   if (!r) return null;
   return {
-    id: r.id,
-    name: r.name,
-    discriminator: r.discriminator,
-    image: r.image,
-    avatarVersion: r.avatarVersion,
+    ...mapBotRowBase(r),
     avatarObjectKey: r.avatarObjectKey,
-    ownerUserId: r.ownerUserId!,
-    description: r.description ?? "",
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-    lastRefreshContextAt: r.lastRefreshContextAt ?? null,
     machineId: r.machineId ?? null,
     runtime: r.runtime ?? null,
     ...normalizeRuntimeConfigFields(r),
@@ -397,14 +404,8 @@ export async function getBotBinding(
 } | null> {
   const rows = await db
     .select({
-      machineId: communityBotBinding.machineId,
+      ...BOT_BINDING_STATE_COLUMNS,
       machineTimeZone: communityMachine.timeZone,
-      runtime: communityBotBinding.runtime,
-      modelName: communityBotBinding.modelName,
-      reasoningEffort: communityBotBinding.reasoningEffort,
-      runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
-      isActive: communityBotBinding.isActive,
-      allowRemoteMachines: communityBotBinding.allowRemoteMachines,
     })
     .from(communityBotBinding)
     .leftJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
@@ -432,15 +433,7 @@ function ownerScopedBotIds(
     .select({ id: user.id })
     .from(user)
     .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
-    .where(
-      and(
-        eq(user.id, botId),
-        sql`+${user.ownerUserId} = ${ownerId}`,
-        eq(user.isBot, true),
-        isNull(user.deletedAt),
-        eq(communityBotBinding.isActive, isActive),
-      ),
-    );
+    .where(and(ownerBotWhere(botId, ownerId, { forcePkSeek: true }), eq(communityBotBinding.isActive, isActive)));
 }
 
 function activationCursorCatchupBuilder(
@@ -524,10 +517,7 @@ function activationReadStateRevisionBuilder(
     .from(user)
     .where(
       and(
-        eq(user.id, botId),
-        sql`+${user.ownerUserId} = ${ownerId}`,
-        eq(user.isBot, true),
-        isNull(user.deletedAt),
+        ownerBotWhere(botId, ownerId, { forcePkSeek: true }),
         exists(ownerScopedBotIds(db, botId, ownerId, false)),
       ),
     )
@@ -583,23 +573,10 @@ export async function setBotActive(
   // Repeat the owner-scoped state check in the final UPDATE. The preflight and
   // cursor statements are not authorization; this subquery is the mutation's
   // race-safe ownership boundary.
-  const ownerScopedInactiveIds = db
-    .select({ id: user.id })
-    .from(user)
-    .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
-    .where(
-      and(
-        eq(user.id, botId),
-        sql`+${user.ownerUserId} = ${ownerId}`,
-        eq(user.isBot, true),
-        isNull(user.deletedAt),
-        eq(communityBotBinding.isActive, false),
-      ),
-    );
   const activate = db
     .update(communityBotBinding)
     .set({ isActive: true })
-    .where(inArray(communityBotBinding.userId, ownerScopedInactiveIds))
+    .where(inArray(communityBotBinding.userId, ownerScopedBotIds(db, botId, ownerId, false)))
     .returning({ botId: communityBotBinding.userId });
   try {
     const results = await db.batch([cursorCatchup, revision, activate] as any) as unknown as [
@@ -691,10 +668,7 @@ const BOT_WAKE_COLUMNS = {
   isBot: user.isBot,
   deletedAt: user.deletedAt,
   machineId: communityBotBinding.machineId,
-  runtime: communityBotBinding.runtime,
-  modelName: communityBotBinding.modelName,
-  reasoningEffort: communityBotBinding.reasoningEffort,
-  runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
+  ...BOT_RUNTIME_COLUMNS,
 };
 
 function toWakeBotFields<TName extends string | null>(botUserId: string, r: {
@@ -714,9 +688,7 @@ function toWakeBotFields<TName extends string | null>(botUserId: string, r: {
     ownerUserId: r.ownerUserId ?? null,
     machineId: r.machineId,
     runtime: r.runtime,
-    modelName: r.modelName ?? null,
-    reasoningEffort: r.reasoningEffort ?? null,
-    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+    ...normalizeRuntimeConfigFields(r),
   };
 }
 
@@ -829,10 +801,7 @@ export async function listBotsForMachine(
       description: communityUserProfile.aboutMe,
       ownerName: owner.name,
       ownerDiscriminator: owner.discriminator,
-      runtime: communityBotBinding.runtime,
-      modelName: communityBotBinding.modelName,
-      reasoningEffort: communityBotBinding.reasoningEffort,
-      runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
+      ...BOT_RUNTIME_COLUMNS,
     })
     .from(communityBotBinding)
     .crossJoin(user)
@@ -1019,25 +988,12 @@ export async function updateBot(
 
   const beforeAvatarQuery = imageUpdating
     ? db
-        .select({
-          image: user.image,
-          avatarObjectKey: user.avatarObjectKey,
-        })
+        .select({ image: user.image, avatarObjectKey: user.avatarObjectKey })
         .from(user)
-        .where(
-          and(
-            eq(user.id, botId),
-            sql`+${user.ownerUserId} = ${ownerId}`,
-            eq(user.isBot, true),
-            isNull(user.deletedAt)
-          )
-        )
+        .where(ownerBotWhere(botId, ownerId, { forcePkSeek: true }))
         .limit(1)
     : null;
 
-  let rows: Array<{ id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }>;
-  let previousImage: string | null = null;
-  let previousAvatarObjectKey: string | null = null;
   const botUpdateReturning = {
     id: user.id,
     name: user.name,
@@ -1045,27 +1001,20 @@ export async function updateBot(
     image: user.image,
     avatarVersion: user.avatarVersion,
   };
-  const ownerBotWhere = and(
-    eq(user.id, botId),
-    eq(user.ownerUserId, ownerId),
-    eq(user.isBot, true),
-    isNull(user.deletedAt),
-  )!;
-  const extractBeforeAvatar = (row: { image: string | null; avatarObjectKey: string | null } | undefined) => {
-    previousImage = row?.image ?? null;
-    previousAvatarObjectKey = row?.avatarObjectKey ?? null;
-  };
+  const ownerWhere = ownerBotWhere(botId, ownerId);
 
+  let updateUserStmt = db.update(user).set(set).where(ownerWhere).returning(botUpdateReturning);
+  let profileUpsertStmt: ReturnType<ReturnType<Database["insert"]>["select"]> | null = null;
   if (data.description !== undefined) {
-    const ownerScopedIds = db.select({ id: user.id }).from(user).where(ownerBotWhere);
+    const ownerScopedIds = db.select({ id: user.id }).from(user).where(ownerWhere);
     const ownerScopedBindingIds = db
       .select({ id: communityBotBinding.userId })
       .from(communityBotBinding)
       .where(inArray(communityBotBinding.userId, ownerScopedIds));
-    const s1 = db
+    updateUserStmt = db
       .update(user)
       .set(set)
-      .where(and(ownerBotWhere, inArray(user.id, ownerScopedBindingIds)))
+      .where(and(ownerWhere, inArray(user.id, ownerScopedBindingIds)))
       .returning(botUpdateReturning);
     const profileUpsertSource = db
       .select({
@@ -1077,27 +1026,34 @@ export async function updateBot(
       })
       .from(communityBotBinding)
       .where(inArray(communityBotBinding.userId, ownerScopedIds));
-    const s2 = db
+    profileUpsertStmt = db
       .insert(communityUserProfile)
       .select(profileUpsertSource)
       .onConflictDoUpdate({
         target: communityUserProfile.userId,
         set: { aboutMe: sql`excluded.about_me` },
       });
-    const statements = beforeAvatarQuery ? [beforeAvatarQuery, s1, s2] : [s1, s2];
-    const results = (await db.batch(statements as any)) as any[];
-    const offset = beforeAvatarQuery ? 1 : 0;
-    if (beforeAvatarQuery && Array.isArray(results?.[0])) {
-      extractBeforeAvatar(results[0][0]);
-    }
-    rows = Array.isArray(results?.[offset]) ? results[offset] : [];
-  } else if (beforeAvatarQuery) {
-    const updateUser = db.update(user).set(set).where(ownerBotWhere).returning(botUpdateReturning);
-    const results = (await db.batch([beforeAvatarQuery, updateUser] as any)) as any[];
-    if (Array.isArray(results?.[0])) extractBeforeAvatar(results[0][0]);
-    rows = Array.isArray(results?.[1]) ? results[1] : [];
+  }
+
+  let rows: Array<{ id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }>;
+  let previousImage: string | null = null;
+  let previousAvatarObjectKey: string | null = null;
+  const statements = [
+    ...(beforeAvatarQuery ? [beforeAvatarQuery] : []),
+    updateUserStmt,
+    ...(profileUpsertStmt ? [profileUpsertStmt] : []),
+  ];
+  if (statements.length === 1) {
+    rows = await updateUserStmt;
   } else {
-    rows = await db.update(user).set(set).where(ownerBotWhere).returning(botUpdateReturning);
+    const results = (await db.batch(statements as any)) as any[];
+    if (beforeAvatarQuery && Array.isArray(results?.[0])) {
+      const prev = results[0][0] as { image: string | null; avatarObjectKey: string | null } | undefined;
+      previousImage = prev?.image ?? null;
+      previousAvatarObjectKey = prev?.avatarObjectKey ?? null;
+    }
+    const updateIdx = beforeAvatarQuery ? 1 : 0;
+    rows = Array.isArray(results?.[updateIdx]) ? results[updateIdx] : [];
   }
 
   if (rows.length === 0) return null;
@@ -1230,14 +1186,7 @@ export async function softDeleteBot(
   const s1 = db
     .update(user)
     .set({ deletedAt: nowIso, updatedAt: nowIso })
-    .where(
-      and(
-        eq(user.id, botId),
-        eq(user.ownerUserId, ownerId),
-        eq(user.isBot, true),
-        isNull(user.deletedAt)
-      )
-    )
+    .where(ownerBotWhere(botId, ownerId))
     .returning({ id: user.id });
   const s2 = db
     .delete(communityServerMember)
