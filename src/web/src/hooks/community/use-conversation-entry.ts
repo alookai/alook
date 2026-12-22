@@ -28,6 +28,7 @@ import { messageWindowIdentity, pageCoversNewestTail, type MessageWindowData } f
 import { communityKeys } from "@/lib/query-keys"
 import { markMessageWindowRetained, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 import { isConversationAccessError, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
+import { useCommunityOnlineAccount } from "./community-origin"
 
 type EntryWindow = NonNullable<ReturnType<typeof findConversationEntryWindow>>
 
@@ -323,8 +324,9 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     currentCutoff = { client, cutoffScope, intent, providedCutoff, restoring, afterSeq: captureCutoff() }
     setEntryCutoff(currentCutoff)
   }
+  const onlineAccount = useCommunityOnlineAccount()
   const newAfterSeq = currentCutoff.afterSeq
-  const enabled = target !== null && networkEnabled && !restoring
+  const enabled = target !== null && networkEnabled && !restoring && onlineAccount
   const baseInput = useMemo(() => ({ channelId, serverId, anchorMessageId, anchorSeq, tag, preferTail, newAfterSeq }), [channelId, serverId, anchorMessageId, anchorSeq, tag, preferTail, newAfterSeq])
   const qualification = useMemo(() => ({ accountEpoch, accessEpoch, generation, parentGeneration, lifetime, parentId: canonical?.parentChannelId }),
     [accountEpoch, accessEpoch, generation, parentGeneration, lifetime, canonical?.parentChannelId])
@@ -373,13 +375,13 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   useEffect(() => { if (presented && enabled && verification.needed) void refetch({ cancelRefetch: false }) }, [refetch, verification, enabled, presented])
   const queryProofCurrent = query.data ? isChannelMetadataTokenCurrent(query.data.proof) : true
   useEffect(() => {
-    if (!presented || restoring || !target || revoked || !query.data || queryProofCurrent || query.isFetching || query.isError) return
+    if (!presented || restoring || !onlineAccount || !target || revoked || !query.data || queryProofCurrent || query.isFetching || query.isError) return
     void client.invalidateQueries({ queryKey: options.queryKey, exact: true })
-  }, [client, options.queryKey, query.data, query.isFetching, query.isError, queryProofCurrent, revoked, target, presented, restoring])
+  }, [client, options.queryKey, query.data, query.isFetching, query.isError, queryProofCurrent, revoked, target, presented, restoring, onlineAccount])
   const fallbackRefetch = fallback.refetch
   const retryVerification = useCallback(() => (anchorMissing ? fallbackRefetch : refetch)({ cancelRefetch: false }), [anchorMissing, fallbackRefetch, refetch])
   useEffect(() => {
-    if (!presented || restoring || !target || !intent || revoked || !query.data || query.isFetching || query.isError) return
+    if (!presented || !enabled || !target || !intent || revoked || !query.data || query.isFetching || query.isError) return
     if (client.getQueryData(options.queryKey) !== query.data) return
     const pointer = currentConversationReadState(client, channelId)
     const received = client.getQueryData<MessageWindowData>(query.data.windowKey)
@@ -389,7 +391,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
       : pageCoversNewestTail(received?.pages?.[0], received?.pageParams?.[0])
     if (receivedHasTarget) return
     if (pointer && !findConversationEntryWindow(client, input, query.data, pointer)) void client.query({ ...options, select: undefined }).catch(() => undefined)
-  }, [client, channelId, intent, input, options, query.data, query.isFetching, query.isError, revoked, target, presented, restoring])
+  }, [client, channelId, enabled, intent, input, options, query.data, query.isFetching, query.isError, revoked, target, presented])
   const currentPointer = read.readState ?? (read.hasSnapshot ? currentConversationReadState(client, channelId) : undefined)
   const isForumFeedSurface = canonical?.type === "forum" && !anchorMessageId && anchorSeq == null
   const tailAppendSuppressionRef = useRef<TailAppendSuppression>({
@@ -593,6 +595,7 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   const workThreadPath = target && target.serverId === null ? `/c/me/threads/${encodeURIComponent(target.channelId)}` : null
   const active = useConversationActivity()
   const presented = useConversationPresentation()
+  const onlineAccount = useCommunityOnlineAccount()
   const currentIntentPathname = currentIntent ? normalizeCommunityHref(currentIntent.href).pathname : null
   const incomingIntent = currentIntent && (currentIntentPathname === expectedPath || (workThreadPath !== null && currentIntentPathname === workThreadPath)) ? currentIntent : null
   const [retainedIntent, setRetainedIntent] = useState({ path: expectedPath, intent: incomingIntent })
@@ -763,7 +766,7 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
     entry.state.setState(prev => prev.retained ? prev : { ...prev, window, retained: true })
   }, [canRead, client, entry, releaseRetainedMarker, window])
   useEffect(() => {
-    if (!presented || query.isFetching || !canRead || !selected.covered || !window || !resource || hashKey(window.key) === hashKey(resource.windowKey)) return
+    if (!presented || !onlineAccount || query.isFetching || !canRead || !selected.covered || !window || !resource || hashKey(window.key) === hashKey(resource.windowKey)) return
     if (client.getQueryData(entryOptions.queryKey) !== resource) return
     const retained = entry.state.get()
     if (!retained.covered || retained.window !== window) return
@@ -779,7 +782,7 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
       kind: input.serverId === null ? "dm" : "channel", scopeId: input.channelId, serverId: input.serverId ?? undefined,
     }, window.key, target, undefined, owner ? { query: owner, signal: controller.signal } : undefined).catch(() => undefined)
     return () => controller.abort()
-  }, [canRead, client, entryOptions.queryKey, input.channelId, input.serverId, resource, window, presented, selected.covered, entry.state, query.isFetching])
+  }, [canRead, client, entryOptions.queryKey, input.channelId, input.serverId, onlineAccount, resource, window, presented, selected.covered, entry.state, query.isFetching])
   const activeQuery = query
   const refetch = activeQuery.refetch
   const retry = useCallback(() => refetch({ cancelRefetch: false }), [refetch])

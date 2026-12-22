@@ -20,6 +20,7 @@ import { messageProfileIds, type ForumThread, type Msg } from "@/lib/community/m
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useForumTags } from "./use-channel-panels"
+import { useCommunityOnlineAccount } from "./community-origin"
 import { useStoredForumTag } from "./use-stored-forum-tag"
 import { createSharedConversationResource, useConversationResource } from "./use-conversation-entry"
 import { forumFeedMatchesTags, forumFeedWindow, normalizeThreadResources, projectForumThread, reconcileForumFeedFirstPage, type ForumFeedPage } from "@/lib/community/channels/forum-feed-window"
@@ -242,6 +243,7 @@ export function mapForumFeedPages(pages: ForumFeedPage[], messages: ReadonlyMap<
 
 export function useForumFeed(serverId: string, channelId: string, options?: { routeTag?: string | null; onSelectTag?: (tag: string) => void }) {
   const presented = useConversationPresentation()
+  const onlineAccount = useCommunityOnlineAccount()
   const queryClient = useQueryClient()
   const persistedTag = useStoredForumTag(channelId)
   const routeTag = forumTagFromUrl(options?.routeTag)
@@ -282,7 +284,7 @@ export function useForumFeed(serverId: string, channelId: string, options?: { ro
   const canRead = entry.canRead
   const queryKey = communityKeys.forumFeed(canRead ? channelId : "__none__", selectedTag)
   const query = useInfiniteQuery({ queryKey, queryFn: forumFeedPageQueryFn(channelId, selectedTag, queryClient), initialPageParam: null as string | null, getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
-    enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: Infinity, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
+    enabled: presented && selectionReady && canRead && onlineAccount && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: Infinity, refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey }).retry), networkMode: "always" })
   const displayCandidate = selectionReady && canRead && entry?.displayWindow !== undefined
   const channels = useChildChannelsByParentId(channelId, displayCandidate)

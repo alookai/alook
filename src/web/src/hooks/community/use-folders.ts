@@ -20,6 +20,7 @@ import {
   captureCommunityLiveSnapshotToken,
   publishCommunityLiveSnapshot,
 } from "@/lib/community-db/sync"
+import { useCommunityOnlineAccount } from "./community-origin"
 
 type RawFolder = {
   id: string
@@ -65,11 +66,13 @@ export function useFolders(): UseQueryResult<string[]> & {
   folders: CommunityFolder[]
   topOrder?: ServerRailEntry[]
 } {
+  const onlineAccount = useCommunityOnlineAccount()
   const dbRail = useServerRailStructure()
   const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: communityKeys.folders(),
     queryFn: foldersProjectedQueryFn(queryClient),
+    enabled: onlineAccount,
     staleTime: 30_000,
   })
   return {

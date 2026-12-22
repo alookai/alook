@@ -18,7 +18,7 @@ import { notifLevelDisplay, type ServerDefaultNotificationLevel } from "@alook/s
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { useCallback } from "react"
-import { useCommunityMutationOrigin } from "./community-origin"
+import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { fetchBotDirectory, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
@@ -105,11 +105,12 @@ export function useNotificationSettings(enabled = true): UseQueryResult<Notifica
   server: Record<string, string>
   channel: Record<string, string>
 } {
+  const onlineAccount = useCommunityOnlineAccount()
   const dbSettings = useNotificationSettingsProjection()
   const query = useQuery({
     queryKey: communityKeys.notificationSettings(),
     queryFn: notificationSettingsQueryFn,
-    enabled,
+    enabled: enabled && onlineAccount,
     subscribed: enabled,
   })
   return {
@@ -128,13 +129,14 @@ export function useBotNotificationSetting(
   botId: string | null,
   scope: BotNotificationScope,
 ) {
+  const onlineAccount = useCommunityOnlineAccount()
   const query = useQuery({
     queryKey: communityKeys.botNotificationSetting(botId ?? "", scope.kind, scope.id),
     queryFn: async context => {
       const data = await fetchBotDirectory<BotNotificationSetting>(context, `/api/community/bots/${botId}/notifications/${scope.kind}/${scope.id}`)
       return scope.kind === "server" ? { ...data, serverId: scope.id } : data
     },
-    enabled: Boolean(botId),
+    enabled: Boolean(botId) && onlineAccount,
     subscribed: Boolean(botId),
   })
   const forbidden = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status)

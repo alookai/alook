@@ -82,6 +82,7 @@ export function useThreads(channelId: string | null, requested = true): UseQuery
 } {
   const queryClient = useQueryClient()
   const presented = useConversationPresentation()
+  const online = useCommunityOnlineAccount()
   const enabled = !!channelId
   const active = enabled && presented && requested
   const channels = useChildChannelsByParentId(channelId, active)
@@ -90,7 +91,7 @@ export function useThreads(channelId: string | null, requested = true): UseQuery
     queryFn: enabled
       ? threadsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
-    enabled: active,
+    enabled: active && online,
     subscribed: active,
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,
   })
@@ -166,13 +167,14 @@ export function usePins(channelId: string | null, requested = true): UseQueryRes
 } {
   const queryClient = useQueryClient()
   const presented = useConversationPresentation()
+  const online = useCommunityOnlineAccount()
   const enabled = !!channelId && requested
   const query = useQuery({
     queryKey: enabled ? communityKeys.pins(channelId!) : communityKeys.pins("__none__"),
     queryFn: enabled
       ? pinsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
-    enabled: enabled && presented,
+    enabled: enabled && presented && online,
     subscribed: enabled && presented,
     staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,

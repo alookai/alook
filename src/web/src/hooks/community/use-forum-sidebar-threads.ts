@@ -4,6 +4,7 @@ import { FORUM_ARCHIVE_TAG, FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVE_W
 import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useMountedClock } from "@/hooks/use-mounted-clock"
+import { useCommunityOnlineAccount } from "./community-origin"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 
@@ -536,10 +537,11 @@ export function useForumSidebarThreads(
   enabled = true,
 ) {
   const queryClient = useQueryClient()
+  const onlineAccount = useCommunityOnlineAccount()
   const accessEpoch = useCommunityWsStore((state) => state.accessEpoch)
   const query = useQuery<ForumSidebarQueryData>({
     queryKey: communityKeys.forumSidebarThreads(serverId),
-    enabled: !!serverId && enabled,
+    enabled: !!serverId && enabled && onlineAccount,
     staleTime: Infinity,
     queryFn: async ({ signal }) => {
       const token = captureCommunityLiveSnapshotToken(queryClient)
@@ -553,11 +555,12 @@ export function useForumSidebarThreads(
   const result = useMemo(() => readForumSidebarWindowResult(query.data), [query.data])
   const previousRetainId = useRef(retainId)
   useEffect(() => {
+    if (!onlineAccount) return
     if (previousRetainId.current === retainId) return
     previousRetainId.current = retainId
     if (isVerifiedSidebarRetainCandidate(queryClient, serverId, retainId, result?.window)) return
     void invalidateForumSidebarBaseExact(queryClient, serverId)
-  }, [queryClient, result, retainId, serverId])
+  }, [onlineAccount, queryClient, result, retainId, serverId])
 
   const hydratedClient = useHydratedClient()
   const [clockNowMs, setClockNowMs] = useMountedClock()
@@ -567,9 +570,9 @@ export function useForumSidebarThreads(
   const sidebar = useServerSidebarProjection(serverId, retainId, serverNowMs, result?.window, query.isError)
   const canonical = sidebar.projection
   useEffect(() => {
-    if (!enabled || !(sidebar.needsRead || query.data !== undefined && !result && sidebar.status === "pending") || query.isFetching || query.isError) return
+    if (!enabled || !onlineAccount || !(sidebar.needsRead || query.data !== undefined && !result && sidebar.status === "pending") || query.isFetching || query.isError) return
     void invalidateForumSidebarBaseExact(queryClient, serverId)
-  }, [enabled, sidebar.needsRead, sidebar.status, result, query.data, query.isFetching, query.isError, queryClient, serverId])
+  }, [enabled, onlineAccount, sidebar.needsRead, sidebar.status, result, query.data, query.isFetching, query.isError, queryClient, serverId])
   const projection = canonical ?? { threads: [], parentUnread: {} }
 
   useEffect(() => {

@@ -30,6 +30,7 @@ import {
   type CommunityDbRegistry,
 } from "@/lib/community-db/collections"
 import { projectReadCoordinatorSnapshot } from "./read-coordinator-snapshot-projection"
+import { useCommunityOnlineAccount } from "./community-origin"
 import { prefetchCommunityMessage, prefetchCommunityLatestMessage } from "./use-message"
 
 class StaleAttentionReadError extends Error {
@@ -208,6 +209,7 @@ function accountAttentionOptions(queryClient: QueryClient, includeReadState = fa
 
 export function useAccountAttention(options?: { enabled?: boolean; includeReadState?: boolean }) {
   const queryClient = useQueryClient()
+  const onlineAccount = useCommunityOnlineAccount()
   const scopes = useAttentionScopes()
   const items = useAttentionItems()
   const query = useQuery({
@@ -216,7 +218,7 @@ export function useAccountAttention(options?: { enabled?: boolean; includeReadSt
       const registry = getCommunityDbRegistry(queryClient)
       return registry && accountAttentionMatchesReadState(registry) ? Infinity : 0
     },
-    enabled: options?.enabled ?? true,
+    enabled: (options?.enabled ?? true) && onlineAccount,
     refetchOnMount: () => {
       const registry = getCommunityDbRegistry(queryClient)
       return !registry || !accountAttentionMatchesReadState(registry)
