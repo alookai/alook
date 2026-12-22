@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.111",
+    "date": "2026-12-22",
+    "summary": "Desktop Release, Multi-Account Quota Switching, Unified Tasks Deck, and Gmail Triggers",
+    "highlights": [
+      "Shipped the v0.1.111 Desktop release (macOS, Windows, Linux) with built-in computer-control permission guidance, Windows Azure code signing, and machine multi-account management with quota auto-switching plus Devin CLI and OpenCode account support.",
+      "Unified active sessions and bot tasks into a swipeable card deck with a three-state task lifecycle, full-width progress previews, global server and channel pills, Inbox-aligned vertical-scroll swipe isolation, and collapsible contiguous bot message chains in channels and Inbox cards.",
+      "Added owner Gmail triggers with local IMAP/SMTP proxy and approval cards, mobile Inbox swipe-up mark-read, persistent mobile composer focus after sending, interaction-only lazy Turnstile verification on sign-in, and fixes for DM @mention group creation.",
+      "Eliminated cold-boot double reads, batched profile and conversation queries, hardened large attachment uploads and network retries, replaced local 60-minute follow auto-cancel with steady keepalive reminders, and hardened static page sandboxing, remote clone encryption, and PII filters."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.111"
+  },
+  {
     "version": "v0.1.110",
     "date": "2026-12-22",
     "summary": "Desktop Release, Instant Thread & Inbox Jumps, Desktop Timeline Navigation, and Built-In Computer Control",

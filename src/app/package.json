@@ -1,6 +1,6 @@
 {
   "name": "@alook/app",
-  "version": "0.1.110",
+  "version": "0.1.111",
   "description": "Run Alook locally — one command, no clone needed",
   "license": "Apache-2.0",
   "homepage": "https://alook.ai",
