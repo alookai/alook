@@ -10,10 +10,12 @@ export function SignInEmailField({
   email,
   error,
   onChange,
+  onFocus,
 }: {
   email: string
   error?: string
   onChange: React.ChangeEventHandler<HTMLInputElement>
+  onFocus?: React.FocusEventHandler<HTMLInputElement>
 }) {
   return (
     <Field data-invalid={!!error}>
@@ -29,6 +31,7 @@ export function SignInEmailField({
         className="h-11 px-4"
         value={email}
         onChange={onChange}
+        onFocus={onFocus}
         aria-invalid={!!error}
         aria-describedby={error ? "sign-in-email-error" : undefined}
         required

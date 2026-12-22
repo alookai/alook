@@ -52,6 +52,10 @@ const MAX_TURNSTILE_TOKEN_LENGTH = 2048
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 const TURNSTILE_VERIFY_TIMEOUT_MS = 5000
 const TURNSTILE_TOKEN_HEADER = "X-Turnstile-Token"
+const ALLOWED_OTP_SEND_TURNSTILE_ACTIONS = new Set([
+  "email-otp-send",
+  "email-otp-resend",
+])
 const OTP_SEND_PRIMARY_SUBPATH = "/email-otp/send-verification-otp"
 const OTP_VERIFY_SUBPATHS = new Set([
   "/sign-in/email-otp",
@@ -162,6 +166,7 @@ async function verifyTurnstileToken(input: {
     const payload = rawPayload as {
       success?: unknown
       hostname?: unknown
+      action?: unknown
       "error-codes"?: unknown
     }
     if (payload.success === true) {
@@ -171,6 +176,16 @@ async function verifyTurnstileToken(input: {
           : ""
         if (!input.expectedHostname || !returnedHost || returnedHost !== input.expectedHostname) {
           return { ok: false, reason: "hostname_mismatch" }
+        }
+      }
+      // Spec: tolerate missing/empty action from older cached Web/Desktop clients during rollout,
+      // while rejecting any non-empty or non-string action outside the OTP send allowlist.
+      if (payload.action !== undefined && payload.action !== null && payload.action !== "") {
+        if (
+          typeof payload.action !== "string"
+          || !ALLOWED_OTP_SEND_TURNSTILE_ACTIONS.has(payload.action)
+        ) {
+          return { ok: false, reason: "action_mismatch" }
         }
       }
       return { ok: true }
