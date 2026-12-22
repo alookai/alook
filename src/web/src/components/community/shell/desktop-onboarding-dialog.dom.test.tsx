@@ -926,7 +926,7 @@ describe("DesktopOnboardingPrompt", () => {
       expect(completeDesktopOnboardingSetupReply({ channelId: "ch-send-fail", status: "completed" })).toBe(false)
       errView.view.unmount()
 
-      // 3. Skip from no-agents emits stage: "agents", target: "no_agents"
+      // 3. Skip from no-agents emits stage: "agents", target: "no_agents"; skip from connect error emits connectErrorCode
       trackSpy.mockClear()
       mocks.machines.machines = []
       const skipView = renderPrompt({ accountId: "acct-wae-skip" })
@@ -944,6 +944,21 @@ describe("DesktopOnboardingPrompt", () => {
         errorCode: "skipped",
       }))
       skipView.view.unmount()
+
+      trackSpy.mockClear()
+      mocks.machines.machines = []
+      mocks.pair.connectTimedOut = true
+      const skipErrView = renderPrompt({ accountId: "acct-wae-skip-err" })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
+      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "lifecycle",
+        name: "desktop.onboarding",
+        surface: "connect",
+        target: "timeout",
+        outcome: "cancelled",
+        errorCode: "skipped",
+      }))
+      skipErrView.view.unmount()
     } finally {
       clearDesktopOnboardingSetupTurns()
       trackSpy.mockRestore()

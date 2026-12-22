@@ -623,6 +623,13 @@ export function handleWorkThreadUpdated(
   }
 
   const completedTurnId = prevThread?.activeTurnId ?? liveTurn?.turnId
+  if (merged.status === "failed" && completedTurnId) {
+    completeDesktopOnboardingSetupReply({
+      channelId: thread.channelId,
+      turnId: completedTurnId,
+      status: "failed",
+    })
+  }
   if (liveTurn?.terminal && (!completedTurnId || liveTurn.turnId === completedTurnId)) {
     if (isEmptyLocalTerminalTurn(liveTurn) || hasPersistedWorkTurnMessage(queryClient, thread.channelId, liveTurn.turnId)) {
       clearWorkLiveTurn(thread.channelId, liveTurn.turnId)

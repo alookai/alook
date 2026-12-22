@@ -211,7 +211,7 @@ export function completeDesktopOnboardingSetupReply(input: {
   durationMs?: number
 }): boolean {
   const entry = pendingSetupTurns.get(input.channelId)
-  if (!entry || (entry.turnId && input.turnId && entry.turnId !== input.turnId)) return false
+  if (!entry || (entry.turnId && input.turnId !== entry.turnId)) return false
   pendingSetupTurns.delete(input.channelId)
   const elapsedMs = Date.now() - entry.startedAtMs
   if (elapsedMs > SETUP_TURN_TTL_MS) return false

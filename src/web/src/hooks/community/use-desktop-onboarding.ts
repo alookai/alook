@@ -331,7 +331,7 @@ export function useDesktopOnboarding({
     trackDesktopOnboardingEvent({
       stage: connectedMachine ? "agents" : "connect",
       outcome: "cancelled",
-      target: connectedMachine ? (healthyAgents.length > 0 ? "pick_agent" : "no_agents") : "connecting",
+      target: connectedMachine ? (healthyAgents.length > 0 ? "pick_agent" : "no_agents") : (connectErrorCode ?? "connecting"),
       errorCode: "skipped",
       durationMs: elapsedMs,
     })
@@ -340,7 +340,7 @@ export function useDesktopOnboarding({
     setHadConnectedMachine(false)
     setConnectSilentError(null)
     setConnectElapsedSec(0)
-  }, [accountId, connectedMachine, healthyAgents.length])
+  }, [accountId, connectErrorCode, connectedMachine, healthyAgents.length])
 
   const handleRefresh = useCallback(() => {
     void machinesQuery.refetch()
@@ -493,15 +493,7 @@ export function useDesktopOnboarding({
     ],
   )
 
-  const isWaitingToConnect =
-    sessionActive
-    && !connectedMachine
-    && source.online
-    && !(!checkingRuntime && runtimeCapability && !runtimeCapability.available)
-    && !launchError
-    && !connectSilentError
-    && !connectTimedOut
-    && !(hadConnectedMachine && !connecting)
+  const isWaitingToConnect = sessionActive && !connectedMachine && !connectErrorCode
 
   useEffect(() => {
     if (!isWaitingToConnect) return

@@ -269,6 +269,7 @@ describe("desktop-onboarding WAE funnel signals", () => {
     const startedAt = Date.now() - 1200
     registerDesktopOnboardingSetupTurn("ch-welcome", "Claude", startedAt)
     bindDesktopOnboardingSetupTurnId("ch-welcome", "turn-1")
+    expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome", turnId: undefined, status: "completed" })).toBe(false)
     expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome", turnId: "turn-other", status: "completed" })).toBe(false)
     expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome", turnId: "turn-1", status: "completed", durationMs: 950 })).toBe(true)
     expect(trackSpy).toHaveBeenLastCalledWith({
