@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { relative, resolve } from "node:path"
+import { dirname, posix, relative, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { scrubAgentSpawnEnv, scrubbedProbeEnv } from "../../../src/daemon/agent-driver/src/internal/probe"
@@ -8,7 +8,10 @@ import { enclosingFn, propName, scriptKindFor, TEST_FILE_RE, toPosix, unwrap } f
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const GUARDED_ROOTS = ["src/daemon/src", "src/daemon/agent-driver/src", "src/app/src"] as const
+const DAEMON_STDIN_GUARDED_ROOTS = ["src/daemon/src", "src/daemon/agent-driver/src"] as const
 const WINDOWS_PATH_GUARDED_ROOTS = ["src/daemon/src", "src/app/src"] as const
+const STDIN_LISTENER_METHODS = new Set(["on", "once", "addListener"])
+const VERIFIED_HOST_SYMBOLS = new Set(["createProcessLane", "ProcessLane", "AcpLaneBase"])
 const CHILD_METHODS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"])
 const SANITIZERS = new Set(["sanitizeChildEnv", "scrubbedProbeEnv"])
 const DIRECT_PATH_READ_ALLOWLIST: Readonly<Record<string, string>> = {}
@@ -267,6 +270,176 @@ function scanSubprocessEnvHygiene(
   return { scannedFiles: files.length, checkedCalls, violations, staleAllowlist: Object.keys(allowlist).filter((k) => !matchedAllowlist.has(k)).sort() }
 }
 
+function isStringLiteralText(expr: ts.Expression | undefined, expected: string): boolean {
+  if (!expr) return false
+  const u = unwrap(expr)
+  return (ts.isStringLiteral(u) || ts.isNoSubstitutionTemplateLiteral(u)) && u.text === expected
+}
+
+function isChildStdinExpr(expr: ts.Expression | undefined, fromNode: ts.Node, depth = 0): boolean {
+  if (!expr || depth > 4) return false
+  const u = unwrap(expr)
+  if (ts.isPropertyAccessExpression(u)) return u.name.text === "stdin"
+  if (ts.isElementAccessExpression(u)) return isStringLiteralText(u.argumentExpression, "stdin")
+  if (ts.isCallExpression(u)) {
+    const callee = unwrap(u.expression)
+    if (ts.isIdentifier(callee) && /stdin/i.test(callee.text)) return true
+    if (ts.isPropertyAccessExpression(callee) && /stdin/i.test(callee.name.text)) return true
+    return false
+  }
+  if (!ts.isIdentifier(u)) return false
+  const name = u.text
+  for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
+    if (ts.isForOfStatement(cur) && ts.isVariableDeclarationList(cur.initializer)) {
+      const decl = cur.initializer.declarations[0]
+      if (decl && ts.isIdentifier(decl.name) && decl.name.text === name) {
+        const iter = unwrap(cur.expression)
+        if (ts.isArrayLiteralExpression(iter)) {
+          return iter.elements.some((el) => ts.isExpression(el) && isChildStdinExpr(el, cur, depth + 1))
+        }
+      }
+    }
+  }
+  const binding = findScopedBinding(fromNode, name)
+  if (binding?.expr) return isChildStdinExpr(binding.expr, fromNode, depth + 1)
+  return false
+}
+
+function collectStreamErrorHelpers(sf: ts.SourceFile): Map<string, { streamIdx: number; eventIdx: number }> {
+  const helpers = new Map<string, { streamIdx: number; eventIdx: number }>()
+  for (const stmt of sf.statements) {
+    if (!ts.isFunctionDeclaration(stmt) || !stmt.name || !stmt.body) continue
+    const params = stmt.parameters.map((p) => (ts.isIdentifier(p.name) ? p.name.text : undefined))
+    let match: { streamIdx: number; eventIdx: number } | undefined
+    const walk = (node: ts.Node) => {
+      if (match) return
+      if (ts.isCallExpression(node)) {
+        const callee = unwrap(node.expression)
+        if (ts.isPropertyAccessExpression(callee) && STDIN_LISTENER_METHODS.has(callee.name.text)) {
+          const recv = unwrap(callee.expression)
+          const firstArg = node.arguments[0] ? unwrap(node.arguments[0]) : undefined
+          if (ts.isIdentifier(recv) && firstArg && ts.isIdentifier(firstArg) && node.arguments.length >= 2) {
+            const streamIdx = params.indexOf(recv.text)
+            const eventIdx = params.indexOf(firstArg.text)
+            if (streamIdx >= 0 && eventIdx >= 0) match = { streamIdx, eventIdx }
+          }
+        }
+      }
+      ts.forEachChild(node, walk)
+    }
+    walk(stmt.body)
+    if (match) helpers.set(stmt.name.text, match)
+  }
+  return helpers
+}
+
+function resolveRelativeTsImport(fromFile: string, specifier: string): string | undefined {
+  if (!specifier.startsWith(".")) return undefined
+  const base = posix.normalize(posix.join(dirname(fromFile), specifier))
+  if (/\.[cm]?js$/.test(base)) return base.replace(/\.([cm]?)js$/, ".$1ts")
+  if (/\.[cm]?ts$/.test(base)) return base
+  return `${base}.ts`
+}
+
+function scanChildStdinErrorListeners(files: ReadonlyArray<{ file: string; source: string }>) {
+  interface FileAnalysis {
+    readonly writeLines: number[]
+    readonly hasDirectListener: boolean
+    readonly delegatedHosts: string[]
+  }
+  const analyses = new Map<string, FileAnalysis>()
+
+  for (const { file, source } of files) {
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
+    const helpers = collectStreamErrorHelpers(sf)
+    const importedHostSymbols = new Map<string, { hostFile: string; imported: string }>()
+    const writeLines: number[] = []
+    let hasDirectListener = false
+    const delegatedHosts = new Set<string>()
+
+    for (const stmt of sf.statements) {
+      if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || !stmt.importClause || stmt.importClause.isTypeOnly) {
+        continue
+      }
+      const hostFile = resolveRelativeTsImport(file, stmt.moduleSpecifier.text)
+      if (!hostFile) continue
+      const bindings = stmt.importClause.namedBindings
+      if (!bindings || !ts.isNamedImports(bindings)) continue
+      for (const el of bindings.elements) {
+        const imported = el.propertyName?.text ?? el.name.text
+        if (!el.isTypeOnly && VERIFIED_HOST_SYMBOLS.has(imported)) {
+          importedHostSymbols.set(el.name.text, { hostFile, imported })
+        }
+      }
+    }
+
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node)) {
+        const callee = unwrap(node.expression)
+        if (ts.isPropertyAccessExpression(callee)) {
+          const method = callee.name.text
+          if (method === "write" && isChildStdinExpr(callee.expression, node)) {
+            writeLines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
+          } else if (
+            STDIN_LISTENER_METHODS.has(method)
+            && isChildStdinExpr(callee.expression, node)
+            && isStringLiteralText(node.arguments[0], "error")
+            && node.arguments.length >= 2
+          ) {
+            hasDirectListener = true
+          }
+        } else if (ts.isIdentifier(callee)) {
+          const helper = helpers.get(callee.text)
+          if (
+            helper
+            && isChildStdinExpr(node.arguments[helper.streamIdx], node)
+            && isStringLiteralText(node.arguments[helper.eventIdx], "error")
+            && node.arguments.length >= 3
+          ) {
+            hasDirectListener = true
+          }
+          const host = importedHostSymbols.get(callee.text)
+          if (host?.imported === "createProcessLane") delegatedHosts.add(host.hostFile)
+        }
+      } else if (ts.isNewExpression(node)) {
+        const expr = unwrap(node.expression)
+        if (ts.isIdentifier(expr)) {
+          const host = importedHostSymbols.get(expr.text)
+          if (host?.imported === "ProcessLane") delegatedHosts.add(host.hostFile)
+        }
+      } else if (ts.isClassDeclaration(node) && node.heritageClauses) {
+        for (const clause of node.heritageClauses) {
+          if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue
+          for (const type of clause.types) {
+            const expr = unwrap(type.expression)
+            if (ts.isIdentifier(expr)) {
+              const host = importedHostSymbols.get(expr.text)
+              if (host?.imported === "AcpLaneBase") delegatedHosts.add(host.hostFile)
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    analyses.set(file, { writeLines, hasDirectListener, delegatedHosts: [...delegatedHosts] })
+  }
+
+  const violations: string[] = []
+  let checkedFiles = 0
+  for (const [file, info] of analyses) {
+    if (info.writeLines.length === 0) continue
+    checkedFiles += 1
+    if (info.hasDirectListener) continue
+    const coveredByHost = info.delegatedHosts.some((host) => analyses.get(host)?.hasDirectListener === true)
+    if (coveredByHost) continue
+    violations.push(
+      `${file}:${info.writeLines[0]} writes to child stdin without a stdin "error" listener (directly or via a verified lane host)`,
+    )
+  }
+  return { scannedFiles: files.length, checkedFiles, violations }
+}
+
 describe("subprocess env hygiene static CI contract", () => {
   it("enforces sanitized env on every child_process call in daemon, agent-driver, and app with zero stale allowlist entries", () => {
     const files = listGuardedFiles(REPO_ROOT).map((abs) => ({ file: toPosix(relative(REPO_ROOT, abs)), source: readFileSync(abs, "utf8") }))
@@ -399,5 +572,65 @@ describe("subprocess env hygiene static CI contract", () => {
       "src/daemon/src/bad-path.ts:11 (src/daemon/src/bad-path.ts:leaky:9) reads { PATH } directly; use readPathEnv()",
     ])
     expect(report.staleAllowlist).toEqual(["src/daemon/src/stale.ts:oldFn:1"])
+  })
+
+  it("enforces a stdin error listener on every child-process stdin.write host/lane in daemon", () => {
+    const files = listGuardedFiles(REPO_ROOT, DAEMON_STDIN_GUARDED_ROOTS).map((abs) => ({
+      file: toPosix(relative(REPO_ROOT, abs)),
+      source: readFileSync(abs, "utf8"),
+    }))
+    const report = scanChildStdinErrorListeners(files)
+    expect(report.scannedFiles).toBeGreaterThan(40)
+    expect(report.checkedFiles).toBeGreaterThanOrEqual(7)
+    expect(report.violations).toEqual([])
+  })
+
+  it("catches unguarded child stdin.write, wrong event names, process-only error listeners, and unguarded host delegation", () => {
+    const report = scanChildStdinErrorListeners([
+      {
+        file: "src/daemon/agent-driver/src/controller/process-host.ts",
+        source: [
+          "export class ProcessLane {",
+          "  attach(proc: any) { proc.on('error', () => {}); proc.stdin?.on('close', () => {}); }",
+          "  send(proc: any) { const stdin = proc.stdin; stdin.write('hi\\n'); }",
+          "}",
+          "export function createProcessLane() { return new ProcessLane(); }",
+        ].join("\n"),
+      },
+      {
+        file: "src/daemon/agent-driver/src/adapters/fake/index.ts",
+        source: [
+          'import { createProcessLane } from "../../controller/process-host.js";',
+          "export class FakeDriver {",
+          "  openLane() { return createProcessLane(); }",
+          "  spawn(proc: any) { proc.stdin?.write('init\\n'); }",
+          "}",
+        ].join("\n"),
+      },
+      {
+        file: "src/daemon/src/unguarded-helper.ts",
+        source: [
+          "export function sendInput(child: any) {",
+          "  child.on('error', () => {});",
+          "  child.stdin!.write('payload\\n');",
+          "}",
+        ].join("\n"),
+      },
+      {
+        file: "src/daemon/src/guarded-helper.ts",
+        source: [
+          "export function sendInput(child: any) {",
+          "  child.stdin?.on?.('error', () => {});",
+          "  child.stdin!.write('payload\\n');",
+          "}",
+        ].join("\n"),
+      },
+    ])
+
+    expect(report.violations).toEqual([
+      'src/daemon/agent-driver/src/controller/process-host.ts:3 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
+      'src/daemon/agent-driver/src/adapters/fake/index.ts:4 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
+      'src/daemon/src/unguarded-helper.ts:3 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
+    ])
   })
 })

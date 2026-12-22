@@ -147,4 +147,16 @@ describe("owned SDK worker transport", () => {
       scopedVoucher: "/tmp/scoped-sdk-voucher",
     });
   });
+
+  it("handles async child stdin EPIPE without crashing and rejects pending requests", async () => {
+    const lane = worker(() => new Promise(() => {}));
+    const errors: unknown[] = [];
+    lane.on("error", (err) => errors.push(err));
+    const pending = lane.probe(5_000);
+    const owned = lane as unknown as { child: import("node:child_process").ChildProcess };
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    expect(() => owned.child.stdin?.emit("error", epipe)).not.toThrow();
+    await expect(pending).rejects.toThrow("write EPIPE");
+    expect(errors).toEqual([epipe]);
+  });
 });

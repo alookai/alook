@@ -331,6 +331,66 @@ describe("ProcessLane prompt admission ownership", () => {
     await expect(session.send({ text: "next", mode: "idle" })).rejects.toThrow("stdin exploded");
   });
 
+  it("handles async stdin EPIPE without crashing and settles pending prompt admission", async () => {
+    const { driver, process: proc } = controllableDriver(() => []);
+    Object.assign(driver, {
+      execution: {
+        lifetime: "session",
+        transport: { kind: "stdio_rpc", protocol: "test.rpc.v1" },
+        wakeStart: "immediate",
+        terminalOwnership: "transport_request",
+      },
+      encodeMessage: () => "encoded",
+    });
+    const session = new ProcessLane(driver, minimalCtx());
+    const errors: unknown[] = [];
+    session.on("error", (err) => errors.push(err));
+    const starting = session.start({ text: "go" });
+    await Promise.resolve();
+
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
+    await expect(starting).resolves.toEqual({
+      ok: false,
+      reason: "runtime_error",
+      error: "write EPIPE",
+    });
+    expect(errors).toEqual([epipe]);
+  });
+
+  it("absorbs async stdin EPIPE during active turns without an error listener, during stop, and after exit", async () => {
+    const { driver, process: proc } = controllableDriver(() => []);
+    Object.assign(driver, {
+      execution: {
+        lifetime: "session",
+        transport: { kind: "stdio_stream", protocol: "test.stream.v1" },
+        wakeStart: "immediate",
+        terminalOwnership: "vendor_message",
+      },
+      encodeMessage: () => "encoded",
+    });
+    const session = new ProcessLane(driver, minimalCtx());
+    await expect(session.start({ text: "go", terminalOwner: "owner-start" })).resolves.toMatchObject({ ok: true });
+    await expect(session.send({ text: "steer", mode: "busy" })).resolves.toMatchObject({ ok: true, acceptedAs: "steer" });
+
+    // No error listener on session: async stdin EPIPE must still never throw uncaught EventEmitter error.
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
+
+    // Requested stop suppresses subsequent stdin stream errors.
+    const errors: unknown[] = [];
+    session.on("error", (err) => errors.push(err));
+    await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    const destroyed = Object.assign(new Error("stream destroyed"), { code: "ERR_STREAM_DESTROYED" });
+    expect(() => proc.stdin!.emit("error", destroyed)).not.toThrow();
+    expect(errors).toEqual([]);
+
+    // Post-exit late stdin error is ignored safely.
+    Object.assign(proc, { exitCode: 1 });
+    expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
+    expect(errors).toEqual([]);
+  });
+
   it.each(["missing", "destroyed", "ended"] as const)(
     "rejects start when persistent runtime stdin is %s",
     async (state) => {
