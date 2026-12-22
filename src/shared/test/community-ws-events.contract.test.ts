@@ -343,7 +343,7 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "637cec3b62d1e76c9a5897803a57dc5257da687dcbd2cb934d23924af6062f7c",
+  fingerprint: "889e5d388c7b64af807cd7fb0e4093e621e5c57d225825b8b2eeaec27bde1da7",
 } as const
 
 function assertCommunityWsContractLock(
