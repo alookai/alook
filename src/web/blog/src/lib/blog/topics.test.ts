@@ -52,8 +52,8 @@ describe("blogTopics", () => {
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(60);
-    expect(new Set(slugs).size).toBe(60);
+    expect(slugs).toHaveLength(61);
+    expect(new Set(slugs).size).toBe(61);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -91,6 +91,7 @@ describe("blogTopics", () => {
         "claude-cowork-vs-claude-code",
         "claude-code-vs-codex",
         "claude-code-vs-antigravity-cli",
+        "antigravity-vs-cursor",
         "claude-code-vs-github-copilot",
         "claude-code-codex-cursor-grok-which-to-choose",
         "claude-code-subagents-vs-independent-agents",
@@ -154,6 +155,7 @@ describe("blogTopics", () => {
       "claude-cowork-vs-claude-code": "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff",
       "claude-code-vs-codex": "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage",
       "claude-code-vs-antigravity-cli": "Compare Claude Code and Google Antigravity CLI (agy) by pricing, models, OS sandboxing, rules, and running both on one team",
+      "antigravity-vs-cursor": "Compare Google Antigravity and Cursor (now Grok Build) by editor control, browser verification, models, quotas, and running both together",
       "claude-code-vs-github-copilot": "Choose Claude Code or GitHub Copilot by task, pricing limits, CLI workflow, and using both together",
       "opencode-vs-claude-code": "Choose OpenCode or Claude Code by model choice, cost, memory and migration needs",
       "codex-vs-cursor": "Choose Codex or Cursor by workflow, pricing, and how they work together",
