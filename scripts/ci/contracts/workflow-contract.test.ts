@@ -391,6 +391,61 @@ describe("E2E UI workflow", () => {
     }
   })
 
+  it("keeps narrow version-pinned Dependabot ignores and ignores generated storybook.lock", () => {
+    const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+    const yaml = knipRequire("yaml") as {
+      parse: (source: string, options?: { uniqueKeys?: boolean }) => {
+        version: number
+        updates: Array<{
+          "package-ecosystem": string
+          ignore?: Array<{ "dependency-name": string; "update-types"?: string[]; versions?: string[] }>
+        }>
+      }
+    }
+    const parsed = yaml.parse(dependabotConfig, { uniqueKeys: true })
+    expect(parsed.version).toBe(2)
+
+    const ignoresByEcosystem = (ecosystem: string) => {
+      const entry = parsed.updates.find((update) => update["package-ecosystem"] === ecosystem)
+      expect(entry, ecosystem).toBeDefined()
+      return entry!.ignore ?? []
+    }
+
+    const npmIgnores = ignoresByEcosystem("npm")
+    const gradleIgnores = ignoresByEcosystem("gradle")
+    for (const [ecosystem, list] of [["npm", npmIgnores], ["gradle", gradleIgnores]] as const) {
+      for (const rule of list) {
+        if (rule["dependency-name"] === "*") continue
+        expect(
+          Array.isArray(rule.versions) && rule.versions.length > 0,
+          `${ecosystem}:${rule["dependency-name"]} must have an explicit versions bound`,
+        ).toBe(true)
+      }
+    }
+
+    expect(npmIgnores).toEqual(
+      expect.arrayContaining([
+        { "dependency-name": "*", "update-types": ["version-update:semver-major"] },
+        { "dependency-name": "@tiptap/*", versions: ["3.35.3"] },
+        { "dependency-name": "@tanstack/react-virtual", versions: ["3.15.x"] },
+        { "dependency-name": "@playwright/*", versions: ["1.66.x"] },
+        { "dependency-name": "playwright", versions: ["1.66.x"] },
+        { "dependency-name": "playwright-core", versions: ["1.66.x"] },
+      ]),
+    )
+    expect(gradleIgnores).toEqual(
+      expect.arrayContaining([
+        { "dependency-name": "*", "update-types": ["version-update:semver-major"] },
+        { "dependency-name": "androidx.core:core-ktx", versions: [">=1.19.0"] },
+      ]),
+    )
+
+    const gitignoreLines = normalizeWorkflow(readFileSync(resolve(repositoryRoot, ".gitignore"), "utf8"))
+      .split("\n")
+      .map((line) => line.trim())
+    expect(gitignoreLines).toContain("src/storybook/.storybook/storybook.lock")
+  })
+
   it("keeps local Tauri plugins with links as Cargo workspace members with explicit build scripts", () => {
     const pluginsDir = resolve(repositoryRoot, "src/desktop/src-tauri/plugins")
     const pluginDirs = readdirSync(pluginsDir, { withFileTypes: true })
