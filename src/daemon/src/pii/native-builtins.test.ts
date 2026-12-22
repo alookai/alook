@@ -192,6 +192,41 @@ describe("Native V8 vs QuickJS WASM boolean parity", () => {
     }
   });
 
+  it("enforces RFC 3629 UTF-8 and canonical Base64 validation for standalone Basic credentials with V8/QuickJS parity", async () => {
+    const basicBytes = (bytes: readonly number[]) => `Basic ${Buffer.from(bytes).toString("base64")}`;
+    const utf8BasicCases: ReadonlyArray<readonly [string, boolean]> = [
+      // Valid 4-byte UTF-8 (emoji), plus valid 3-byte (0xe0/0xed non-surrogate) and 4-byte (0xf0/0xf4 boundaries)
+      [basicAuth("u:🔑🔑"), true],
+      [basicBytes([0x75, 0x3a, 0xe0, 0xa0, 0x80, 0xed, 0x9f, 0xbf]), true],
+      [basicBytes([0x75, 0x3a, 0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf]), true],
+      // Invalid Base64 length / padding / trailing bits
+      [`Basic ${"A".repeat(9)}=`, false],
+      [`Basic ${"A".repeat(9)}`, false],
+      [`Basic ${Buffer.from("abc:def").toString("base64").slice(0, -3)}B==`, false],
+      // Invalid 2-byte UTF-8: truncated, C1 control (0xc2 0x85), bad continuation
+      [basicBytes([0x75, 0x3a, 0x61, 0x61, 0x61, 0xc3]), false],
+      [basicBytes([0x75, 0x3a, 0x61, 0x61, 0xc2, 0x85]), false],
+      [basicBytes([0x75, 0x3a, 0x61, 0x61, 0xc3, 0x28]), false],
+      // Invalid 3-byte UTF-8: truncated, overlong 0xe0, surrogate 0xed, bad continuation
+      [basicBytes([0x75, 0x3a, 0x61, 0x61, 0xe4, 0xb8]), false],
+      [basicBytes([0x75, 0x3a, 0x61, 0xe0, 0x80, 0x80]), false],
+      [basicBytes([0x75, 0x3a, 0x61, 0xed, 0xa0, 0x80]), false],
+      [basicBytes([0x75, 0x3a, 0x61, 0xe4, 0x28, 0x80]), false],
+      // Invalid 4-byte UTF-8: truncated, overlong 0xf0, out-of-range 0xf4, bad continuation
+      [basicBytes([0x75, 0x3a, 0xf0, 0x9f, 0x94]), false],
+      [basicBytes([0x75, 0x3a, 0xf0, 0x80, 0x80, 0x80]), false],
+      [basicBytes([0x75, 0x3a, 0xf4, 0x90, 0x80, 0x80]), false],
+      [basicBytes([0x75, 0x3a, 0xf1, 0x28, 0x80, 0x80]), false],
+      // Invalid lead byte (0xf5) and DEL (0x7f)
+      [basicBytes([0x75, 0x3a, 0x61, 0x61, 0x61, 0xf5]), false],
+      [basicBytes([0x75, 0x3a, 0x61, 0x61, 0x61, 0x7f]), false],
+    ];
+    for (const [input, expected] of utf8BasicCases) {
+      const res = await assertV8QuickJsParity([byId.get("builtin.secrets")!], input);
+      expect(res.triggers[0]!.triggered, `builtin.secrets on ${JSON.stringify(input)}`).toBe(expected);
+    }
+  });
+
   it("matches across the full 5-builtin multi-plugin pipeline with CJK, emoji, PEM, and batch evaluation", async () => {
     const complexInputs = [
       `🚀 报告：-----BEGIN PRIVATE KEY-----\nsecret-body\n-----END PRIVATE KEY-----\nEmail alice@example.com (keep config.json), 📞 +86 13800138000, SSN: 219-09-9999, 💳 4111 1111 1111 1111, UUID aaaa4111-1111-1111-9007-123456789012 👨‍👩‍👧‍👦`,
