@@ -1411,7 +1411,23 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       const bridgeTriggers = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_bridge_%' ORDER BY name")
         .all() as Array<{ name: string }>;
-      expect(bridgeTriggers).toHaveLength(15);
+      expect(bridgeTriggers.map((t) => t.name)).toEqual([
+        "trg_bridge_channel_member_del",
+        "trg_bridge_channel_member_ins",
+        "trg_bridge_cursor_to_read_state_ins",
+        "trg_bridge_cursor_to_read_state_rewind",
+        "trg_bridge_cursor_to_read_state_upd",
+        "trg_bridge_msg_hard_del",
+        "trg_bridge_msg_soft_del_upd",
+        "trg_bridge_msg_visible_seq_ins",
+        "trg_bridge_msg_work_role_ins",
+        "trg_bridge_read_state_to_cursor_ins",
+        "trg_bridge_read_state_to_cursor_upd",
+        "trg_bridge_seq_channel_to_legacy_upd",
+        "trg_bridge_seq_legacy_to_channel_ins",
+        "trg_bridge_seq_legacy_to_channel_upd",
+        "trg_bridge_work_thread_ch_ins",
+      ]);
 
       // 1-3, 11-12: community_message_seq <-> community_channel.last_seq & account_channel_cursor INS/UPD -> community_read_state
       await db.insert(communityChannel).values({
@@ -1544,6 +1560,15 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       });
       raw.prepare("UPDATE account_channel_cursor SET read_seq = 0, read_message_id = NULL WHERE account_id = 'u_peer' AND channel_id = 'ch_pub'").run();
       expect(raw.prepare("SELECT last_read_seq FROM community_read_state WHERE user_id = 'u_peer' AND channel_id = 'ch_pub'").get()).toBeUndefined();
+
+      // Direct DELETE FROM community_read_state fires 0137 trg_read_state_full_sync_on_delete cleanly under both OFF and ON
+      raw.prepare("INSERT OR REPLACE INTO community_read_state_revision (user_id, revision, full_sync_revision) VALUES ('u_owner', 9, 2)").run();
+      raw.prepare("DELETE FROM community_read_state WHERE user_id = 'u_owner' AND channel_id = 'ch_pub'").run();
+      expect(raw.prepare("SELECT last_read_seq FROM community_read_state WHERE user_id = 'u_owner' AND channel_id = 'ch_pub'").get()).toBeUndefined();
+      expect(raw.prepare("SELECT revision, full_sync_revision FROM community_read_state_revision WHERE user_id = 'u_owner'").get()).toEqual({
+        revision: 9,
+        full_sync_revision: 9,
+      });
 
       // Fault-injection proof: an unguarded self-updating trigger loops and throws ONLY when recursive_triggers = ON
       raw.exec(`

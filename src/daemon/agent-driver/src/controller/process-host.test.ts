@@ -356,9 +356,21 @@ describe("ProcessLane prompt admission ownership", () => {
       error: "write EPIPE",
     });
     expect(errors).toEqual([epipe]);
+
+    // Non-Error values emitted on stdin are normalized cleanly into Error instances.
+    const next = session.send({ text: "retry", mode: "idle" });
+    expect(() => proc.stdin!.emit("error", "broken pipe")).not.toThrow();
+    await expect(next).resolves.toEqual({
+      ok: false,
+      reason: "runtime_error",
+      error: "broken pipe",
+    });
+    expect(errors).toHaveLength(2);
+    expect(errors[1]).toBeInstanceOf(Error);
+    expect((errors[1] as Error).message).toBe("broken pipe");
   });
 
-  it("absorbs async stdin EPIPE during active turns without an error listener, during stop, and after exit", async () => {
+  it("absorbs async stdin EPIPE during active turns without an error listener, during stop (with or without reason), and after exit", async () => {
     const { driver, process: proc } = controllableDriver(() => []);
     Object.assign(driver, {
       execution: {
@@ -377,10 +389,10 @@ describe("ProcessLane prompt admission ownership", () => {
     const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
 
-    // Requested stop suppresses subsequent stdin stream errors.
+    // Argumentless stop() (requestedStopReason undefined, stopPromise set) must suppress stdin errors.
     const errors: unknown[] = [];
     session.on("error", (err) => errors.push(err));
-    await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    await session.stop();
     const destroyed = Object.assign(new Error("stream destroyed"), { code: "ERR_STREAM_DESTROYED" });
     expect(() => proc.stdin!.emit("error", destroyed)).not.toThrow();
     expect(errors).toEqual([]);
@@ -389,6 +401,16 @@ describe("ProcessLane prompt admission ownership", () => {
     Object.assign(proc, { exitCode: 1 });
     expect(() => proc.stdin!.emit("error", epipe)).not.toThrow();
     expect(errors).toEqual([]);
+
+    // Explicit stop({ reason }) also suppresses subsequent stdin errors.
+    const { driver: reasonDriver, process: reasonProc } = controllableDriver(() => []);
+    const reasonSession = new ProcessLane(reasonDriver, minimalCtx());
+    const reasonErrors: unknown[] = [];
+    reasonSession.on("error", (err) => reasonErrors.push(err));
+    await reasonSession.start({ text: "go", terminalOwner: "owner-reason" });
+    await reasonSession.stop({ reason: "shutdown", forceAfterMs: 0 });
+    expect(() => reasonProc.stdin!.emit("error", destroyed)).not.toThrow();
+    expect(reasonErrors).toEqual([]);
   });
 
   it.each(["missing", "destroyed", "ended"] as const)(

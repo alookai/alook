@@ -318,10 +318,10 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       if (text) this.events.emit("stderr", text);
     });
     proc.stdin?.on?.("error", (err) => {
-      if (this.process !== proc || this.closed) return;
+      if (this.closed) return;
       const normalized = err instanceof Error ? err : new Error(String(err));
       this.settlePendingPrompt({ ok: false, reason: "runtime_error", error: normalized.message });
-      if (this.requestedStopReason) return;
+      if (this.requestedStopReason || this.stopPromise) return;
       if (this.events.listenerCount("error") > 0) this.events.emit("error", normalized);
     });
     proc.on("error", (err) => {

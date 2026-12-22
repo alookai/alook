@@ -8,8 +8,8 @@ import { enclosingFn, propName, scriptKindFor, TEST_FILE_RE, toPosix, unwrap } f
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const GUARDED_ROOTS = ["src/daemon/src", "src/daemon/agent-driver/src", "src/app/src"] as const
-const DAEMON_STDIN_GUARDED_ROOTS = ["src/daemon/src", "src/daemon/agent-driver/src"] as const
 const WINDOWS_PATH_GUARDED_ROOTS = ["src/daemon/src", "src/app/src"] as const
+const STDIN_WRITE_METHODS = new Set(["write", "end"])
 const STDIN_LISTENER_METHODS = new Set(["on", "once", "addListener"])
 const VERIFIED_HOST_SYMBOLS = new Set(["createProcessLane", "ProcessLane", "AcpLaneBase"])
 const CHILD_METHODS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"])
@@ -276,11 +276,95 @@ function isStringLiteralText(expr: ts.Expression | undefined, expected: string):
   return (ts.isStringLiteral(u) || ts.isNoSubstitutionTemplateLiteral(u)) && u.text === expected
 }
 
+function isGlobalProcessExpr(expr: ts.Expression, fromNode: ts.Node): boolean {
+  const u = unwrap(expr)
+  if (ts.isIdentifier(u) && u.text === "process") return findScopedBinding(fromNode, "process") === undefined
+  if (ts.isPropertyAccessExpression(u) && u.name.text === "process") {
+    const base = unwrap(u.expression)
+    return ts.isIdentifier(base) && (base.text === "globalThis" || base.text === "global")
+  }
+  return false
+}
+
+function findScopedStdinBinding(fromNode: ts.Node, name: string): { isChildStdin?: boolean; expr?: ts.Expression; atNode?: ts.Node } | undefined {
+  for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
+    if (ts.isFunctionLike(cur)) {
+      for (const param of cur.parameters) {
+        if (ts.isIdentifier(param.name) && param.name.text === name) {
+          return param.initializer ? { expr: unwrap(param.initializer), atNode: param } : {}
+        }
+        if (ts.isObjectBindingPattern(param.name)) {
+          for (const el of param.name.elements) {
+            if (!ts.isIdentifier(el.name) || el.name.text !== name) continue
+            const key = el.propertyName ? propName(el.propertyName) : el.name.text
+            if (key === "stdin") return { isChildStdin: true }
+            return el.initializer ? { expr: unwrap(el.initializer), atNode: el } : {}
+          }
+        }
+      }
+    }
+    if (!ts.isBlock(cur) && !ts.isSourceFile(cur)) continue
+    for (let i = cur.statements.length - 1; i >= 0; i -= 1) {
+      const stmt = cur.statements[i]!
+      if (stmt.pos >= fromNode.pos) continue
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name) && decl.name.text === name) {
+            return decl.initializer ? { expr: unwrap(decl.initializer), atNode: decl } : {}
+          }
+          if (ts.isObjectBindingPattern(decl.name)) {
+            for (const el of decl.name.elements) {
+              if (!ts.isIdentifier(el.name) || el.name.text !== name) continue
+              const key = el.propertyName ? propName(el.propertyName) : el.name.text
+              if (key === "stdin") {
+                const fromGlobalProcess = decl.initializer ? isGlobalProcessExpr(decl.initializer, decl) : false
+                return fromGlobalProcess ? { isChildStdin: false } : { isChildStdin: true }
+              }
+              return el.initializer ? { expr: unwrap(el.initializer), atNode: el } : {}
+            }
+          }
+        }
+      } else if (ts.isExpressionStatement(stmt)) {
+        const expr = unwrap(stmt.expression)
+        if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+          const left = unwrap(expr.left)
+          if (ts.isIdentifier(left) && left.text === name) return { expr: unwrap(expr.right), atNode: stmt }
+          if (ts.isObjectLiteralExpression(left)) {
+            for (const prop of left.properties) {
+              const key = prop.name ? propName(prop.name) : undefined
+              const target = ts.isShorthandPropertyAssignment(prop)
+                ? prop.name
+                : (ts.isPropertyAssignment(prop) ? unwrap(prop.initializer) : undefined)
+              if (key === "stdin" && target && ts.isIdentifier(target) && target.text === name) {
+                return isGlobalProcessExpr(expr.right, stmt) ? { isChildStdin: false } : { isChildStdin: true }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return undefined
+}
+
 function isChildStdinExpr(expr: ts.Expression | undefined, fromNode: ts.Node, depth = 0): boolean {
   if (!expr || depth > 4) return false
   const u = unwrap(expr)
-  if (ts.isPropertyAccessExpression(u)) return u.name.text === "stdin"
-  if (ts.isElementAccessExpression(u)) return isStringLiteralText(u.argumentExpression, "stdin")
+  if (ts.isPropertyAccessExpression(u)) {
+    return u.name.text === "stdin" && !isGlobalProcessExpr(u.expression, fromNode)
+  }
+  if (ts.isElementAccessExpression(u)) {
+    return isStringLiteralText(u.argumentExpression, "stdin") && !isGlobalProcessExpr(u.expression, fromNode)
+  }
+  if (
+    ts.isBinaryExpression(u)
+    && (u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || u.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    return isChildStdinExpr(u.left, fromNode, depth + 1) || isChildStdinExpr(u.right, fromNode, depth + 1)
+  }
+  if (ts.isConditionalExpression(u)) {
+    return isChildStdinExpr(u.whenTrue, fromNode, depth + 1) || isChildStdinExpr(u.whenFalse, fromNode, depth + 1)
+  }
   if (ts.isCallExpression(u)) {
     const callee = unwrap(u.expression)
     if (ts.isIdentifier(callee) && /stdin/i.test(callee.text)) return true
@@ -300,8 +384,9 @@ function isChildStdinExpr(expr: ts.Expression | undefined, fromNode: ts.Node, de
       }
     }
   }
-  const binding = findScopedBinding(fromNode, name)
-  if (binding?.expr) return isChildStdinExpr(binding.expr, fromNode, depth + 1)
+  const binding = findScopedStdinBinding(fromNode, name)
+  if (binding?.isChildStdin !== undefined) return binding.isChildStdin
+  if (binding?.expr) return isChildStdinExpr(binding.expr, binding.atNode ?? fromNode, depth + 1)
   return false
 }
 
@@ -378,7 +463,7 @@ function scanChildStdinErrorListeners(files: ReadonlyArray<{ file: string; sourc
         const callee = unwrap(node.expression)
         if (ts.isPropertyAccessExpression(callee)) {
           const method = callee.name.text
-          if (method === "write" && isChildStdinExpr(callee.expression, node)) {
+          if (STDIN_WRITE_METHODS.has(method) && isChildStdinExpr(callee.expression, node)) {
             writeLines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
           } else if (
             STDIN_LISTENER_METHODS.has(method)
@@ -574,18 +659,18 @@ describe("subprocess env hygiene static CI contract", () => {
     expect(report.staleAllowlist).toEqual(["src/daemon/src/stale.ts:oldFn:1"])
   })
 
-  it("enforces a stdin error listener on every child-process stdin.write host/lane in daemon", () => {
-    const files = listGuardedFiles(REPO_ROOT, DAEMON_STDIN_GUARDED_ROOTS).map((abs) => ({
+  it("enforces a stdin error listener on every child-process stdin write/end host/lane in daemon and app", () => {
+    const files = listGuardedFiles(REPO_ROOT, GUARDED_ROOTS).map((abs) => ({
       file: toPosix(relative(REPO_ROOT, abs)),
       source: readFileSync(abs, "utf8"),
     }))
     const report = scanChildStdinErrorListeners(files)
-    expect(report.scannedFiles).toBeGreaterThan(40)
+    expect(report.scannedFiles).toBeGreaterThan(50)
     expect(report.checkedFiles).toBeGreaterThanOrEqual(7)
     expect(report.violations).toEqual([])
   })
 
-  it("catches unguarded child stdin.write, wrong event names, process-only error listeners, and unguarded host delegation", () => {
+  it("catches unguarded child stdin write/end, destructuring, nullish coalescing, wrong events, and unguarded hosts while allowing process.stdin", () => {
     const report = scanChildStdinErrorListeners([
       {
         file: "src/daemon/agent-driver/src/controller/process-host.ts",
@@ -608,11 +693,40 @@ describe("subprocess env hygiene static CI contract", () => {
         ].join("\n"),
       },
       {
-        file: "src/daemon/src/unguarded-helper.ts",
+        file: "src/daemon/src/unguarded-end.ts",
         source: [
           "export function sendInput(child: any) {",
           "  child.on('error', () => {});",
-          "  child.stdin!.write('payload\\n');",
+          "  child.stdin!.end('payload\\n');",
+          "}",
+        ].join("\n"),
+      },
+      {
+        file: "src/daemon/src/unguarded-destructured.ts",
+        source: [
+          "export function sendInput(child: any) {",
+          "  const { stdin: input } = child;",
+          "  input?.write('payload\\n');",
+          "}",
+        ].join("\n"),
+      },
+      {
+        file: "src/app/src/unguarded-nullish.ts",
+        source: [
+          "export function sendInput(child: any, fallback: any) {",
+          "  const stream = child.stdin ?? fallback;",
+          "  stream.end('done');",
+          "}",
+        ].join("\n"),
+      },
+      {
+        file: "src/app/src/process-stdin-allowed.ts",
+        source: [
+          "export function closeSelf() {",
+          "  process.stdin.end();",
+          "  const { stdin } = process;",
+          "  stdin.end();",
+          "  globalThis.process.stdin.end();",
           "}",
         ].join("\n"),
       },
@@ -620,8 +734,9 @@ describe("subprocess env hygiene static CI contract", () => {
         file: "src/daemon/src/guarded-helper.ts",
         source: [
           "export function sendInput(child: any) {",
-          "  child.stdin?.on?.('error', () => {});",
-          "  child.stdin!.write('payload\\n');",
+          "  const { stdin } = child;",
+          "  stdin?.on?.('error', () => {});",
+          "  stdin?.end('payload\\n');",
           "}",
         ].join("\n"),
       },
@@ -630,7 +745,9 @@ describe("subprocess env hygiene static CI contract", () => {
     expect(report.violations).toEqual([
       'src/daemon/agent-driver/src/controller/process-host.ts:3 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
       'src/daemon/agent-driver/src/adapters/fake/index.ts:4 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
-      'src/daemon/src/unguarded-helper.ts:3 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
+      'src/daemon/src/unguarded-end.ts:3 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
+      'src/daemon/src/unguarded-destructured.ts:3 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
+      'src/app/src/unguarded-nullish.ts:3 writes to child stdin without a stdin "error" listener (directly or via a verified lane host)',
     ])
   })
 })
