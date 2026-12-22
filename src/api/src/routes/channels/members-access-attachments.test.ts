@@ -222,8 +222,7 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     expect(delRes.status).toBe(200)
     expect(q.communityChannel.clearChannelPermissionOverride).toHaveBeenCalledOnce()
 
-    // Hidden server bots (ownerHideMyBots: true) must preserve human parity (targetIsBot: false)
-    // so setting permission: "read" does not unmask them via child-thread notify side effects.
+    // Hidden server bots (ownerHideMyBots: true) keep human parity (targetIsBot: false) on read overrides.
     q.communityChannel.setChannelPermissionOverride.mockClear()
     q.communityMember.getMembersByUserIds.mockResolvedValueOnce([
       { userId: "bot_hidden", role: "member", userIsBot: true, ownerHideMyBots: true },

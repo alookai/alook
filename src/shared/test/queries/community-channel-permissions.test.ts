@@ -162,7 +162,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
 
       // Verify state after tightening:
       // - b_admin: readable & writable on anchor + child thread
-      // - b_peer: readable (`perm_read`), NOT writable, excluded from bulk wake, notification level capped to mentions
+      // - b_peer: readable (`perm_read`), NOT writable, keeps normal visibility & notification policy
       // - b_member: NOT readable (`none`) on anchor + child thread, hidden from visible channels & scope members
       expect(await channelQueries.canUserWriteChannel(db, chText.id, "b_admin")).toBe(true);
       expect(await channelQueries.canUserWriteChannel(db, chTextThread.id, "b_admin")).toBe(true);
@@ -548,10 +548,9 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       await db.insert(user).values([
         { id: "u_owner", name: "Owner", email: "o@example.test", isBot: false },
         { id: "u_member", name: "Member", email: "m@example.test", isBot: false },
-        { id: "b_all", name: "AllBot", email: "ba@example.test", isBot: true, ownerUserId: "u_owner" },
-        { id: "b_mentions", name: "MentionsBot", email: "bm@example.test", isBot: true, ownerUserId: "u_owner" },
-        { id: "b_nothing", name: "MutedBot", email: "bn@example.test", isBot: true, ownerUserId: "u_member" },
-        { id: "b_none", name: "NoneBot", email: "bx@example.test", isBot: true, ownerUserId: "u_member" },
+        ...(["b_all", "b_mentions", "b_nothing", "b_none"] as const).map((id, i) => ({
+          id, name: id, email: `${id}@example.test`, isBot: true, ownerUserId: i < 2 ? "u_owner" : "u_member",
+        })),
       ]).run();
       await db.insert(communityServer).values({ id: "srv_ro", name: "HQ", discriminator: "5620", ownerId: "u_owner" }).run();
       await db.insert(communityServerMember).values([

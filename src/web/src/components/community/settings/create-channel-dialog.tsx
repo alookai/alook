@@ -190,7 +190,7 @@ export function CreateChannelDialog({
                       >
                         <SelectValue>{selectedBotPermissionOption.label}</SelectValue>
                       </SelectTrigger>
-                      <SelectContent align="end" alignItemWithTrigger={false}>
+                      <SelectContent align="end" alignItemWithTrigger={false} className="w-max min-w-(--anchor-width) max-w-[calc(var(--app-safe-width)-2rem)]">
                         {CHANNEL_BOT_PERMISSION_OPTIONS.map((o) => (
                           <SelectItem
                             key={o.value}
@@ -220,7 +220,7 @@ export function CreateChannelDialog({
                     <SelectTrigger aria-labelledby="channel-default-notif-label" data-testid={tid.channelDefaultNotifSelect} size="sm" className="shrink-0 bg-background">
                       <SelectValue>{selectedDefaultNotifOption.shortLabel}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent align="end" alignItemWithTrigger={false}>
+                    <SelectContent align="end" alignItemWithTrigger={false} className="w-max min-w-(--anchor-width) max-w-[calc(var(--app-safe-width)-2rem)]">
                       {defaultNotifOptions.map((o) => (
                         <SelectItem key={o.value} value={o.value} data-testid={tid.channelDefaultNotifOption(o.value)}>{o.label}</SelectItem>
                       ))}

@@ -185,15 +185,24 @@ describe("CreateChannelDialog bot permissions", () => {
 
     const advancedToggle = screen.getByTestId(tid.createChannelAdvancedToggle)
     await user.click(advancedToggle)
+    const assertSingleRowLayout = () => {
+      for (const [id, triggerId] of [["channel-bot-permission-label", tid.channelBotPermissionSelect], ["channel-default-notif-label", tid.channelDefaultNotifSelect]] as const) {
+        const label = document.getElementById(id)
+        expect(label).toHaveClass("min-w-0", "truncate")
+        expect(label?.parentElement).not.toHaveClass("flex-wrap")
+        expect(screen.getByTestId(triggerId)).toHaveClass("shrink-0")
+      }
+    }
+    assertSingleRowLayout()
     const notifTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
     expect(notifTrigger).toHaveTextContent("Server default")
     expect(notifTrigger).not.toHaveTextContent("Server default (Mentions)")
     expect(screen.getByText("Inherits Only @mentions")).toBeVisible()
-    expect(document.getElementById("channel-bot-permission-label")?.parentElement).not.toHaveClass("flex-wrap")
-    expect(document.getElementById("channel-default-notif-label")?.parentElement).not.toHaveClass("flex-wrap")
 
     await user.click(notifTrigger)
-    expect(await screen.findByTestId(tid.channelDefaultNotifOption(CHANNEL_DEFAULT_NOTIFICATION_INHERIT))).toHaveTextContent("Server default (Mentions)")
+    const inheritOpt = await screen.findByTestId(tid.channelDefaultNotifOption(CHANNEL_DEFAULT_NOTIFICATION_INHERIT))
+    expect(inheritOpt).toHaveTextContent("Server default (Mentions)")
+    expect(inheritOpt.closest("[data-slot='select-content']")).toHaveClass("w-max", "min-w-(--anchor-width)")
     const allOpt = await screen.findByTestId(tid.channelDefaultNotifOption("all"))
     expect(allOpt).toHaveTextContent("All messages")
     await user.click(allOpt)
@@ -230,6 +239,10 @@ describe("CreateChannelDialog bot permissions", () => {
         onCreate={onEdit}
       />,
     )
+    assertSingleRowLayout()
+    await user.click(screen.getByTestId(tid.channelBotPermissionSelect))
+    expect((await screen.findByTestId(tid.channelBotPermissionOption("write"))).closest("[data-slot='select-content']")).toHaveClass("w-max", "min-w-(--anchor-width)")
+    await user.keyboard("{Escape}")
     const editTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
     expect(editTrigger).toHaveTextContent("All")
     await chooseSelectOption(

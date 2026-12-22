@@ -978,16 +978,13 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
   })
 
   it("delivers @everyone/reply mentions and emoji reactions to read-only bots while blocking writes (403) and isolating none bots (404)", async () => {
-    seedUser(store, { id: "owner_ro", name: "OwnerRo", discriminator: "0011" })
-    seedUser(store, { id: "owner_none", name: "OwnerNone", discriminator: "0012" })
-    seedUser(store, { id: "bot_ro", name: "RoBot", discriminator: "9011", isBot: true, ownerUserId: "owner_ro" })
-    seedUser(store, { id: "bot_none", name: "NoneBot", discriminator: "9012", isBot: true, ownerUserId: "owner_none" })
+    for (const u of [
+      { id: "owner_ro", name: "OwnerRo", discriminator: "0011" }, { id: "owner_none", name: "OwnerNone", discriminator: "0012" },
+      { id: "bot_ro", name: "RoBot", discriminator: "9011", isBot: true, ownerUserId: "owner_ro" }, { id: "bot_none", name: "NoneBot", discriminator: "9012", isBot: true, ownerUserId: "owner_none" },
+    ]) seedUser(store, u)
     const roToken = await seedBotToken(store, "owner_ro", "bot_ro", "mach_ro1")
     const noneToken = await seedBotToken(store, "owner_none", "bot_none", "mach_ro2")
-    seedServerAndMembers(store, "srv_ro", "owner_ro", [
-      { userId: "owner_ro", role: "owner" }, { userId: "owner_none", role: "member" },
-      { userId: "bot_ro", role: "member" }, { userId: "bot_none", role: "member" },
-    ])
+    seedServerAndMembers(store, "srv_ro", "owner_ro", [{ userId: "owner_ro", role: "owner" }, { userId: "owner_none", role: "member" }, { userId: "bot_ro", role: "member" }, { userId: "bot_none", role: "member" }])
     store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_ro'").run()
     store.sqlite.prepare("INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id,posting_policy,bot_default_permission) VALUES ('ch_ro','srv_ro','announcements','text','',0,0,0,?,'owner_ro','admins_only','read')").run(STAMP)
     store.sqlite.prepare("INSERT INTO community_channel_member (id,channel_id,user_id,relation,source,added_at) VALUES ('cm_none','ch_ro','bot_none','perm_none','explicit',?)").run(STAMP)
