@@ -87,12 +87,13 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       raw: Buffer.from("From: Boss <boss@example.test>\r\nReply-To: attacker@evil.test\r\nTo: owner@example.test\r\nSubject: Hijack\r\nDate: Tue, 22 Dec 2026 04:05:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nReply to me.\r\n"),
     });
 
+    const managerDeliveryReports: Array<{ status: string; lastError?: string | null; summary?: string }> = [];
     const manager = new ImConnectorManager({
       stateRootDir: path.join(tmpDir, "im-state"),
       onStatus: () => undefined,
       onEmailConnectResult: () => undefined,
       onDeliverImEvent: async () => undefined,
-      onReportDelivery: async () => undefined,
+      onReportDelivery: async (report) => { managerDeliveryReports.push(report); },
       gmailImapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
       gmailSmtpTestTransport: { connect: createMockTlsConnect(certPair, smtps.port) },
       disableEmailBackgroundLoop: true,
@@ -402,47 +403,59 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         expect(manager.hasEmailReplyRef("bot_1", "ext_tg_1")).toBe(false);
         expect(await manager.getEmailMessageDetail("bot_1", "ext_gm_nope")).toBeNull();
         manager.reportEmailOutboundDelivery({ botId: "bot_1", triggerId: "bwh_gm_1", ok: false, summary: "Failed send", lastError: "SMTP 550" });
+        expect(managerDeliveryReports.at(-1)).toMatchObject({ status: "failed", summary: "Failed send", lastError: "SMTP 550" });
 
+        const connectFrames: Array<{ requestId: string; ok: boolean; code?: string; accountEmail?: string }> = [];
         const approveFrames: Array<{ ok: boolean; code?: string }> = [];
+        const mgr2Statuses: unknown[] = [];
+        const mgr2Deliveries: unknown[] = [];
         const mgr2 = new ImConnectorManager({
           stateRootDir: path.join(tmpDir, "im-state-2"),
-          onStatus: () => undefined,
-          onEmailConnectResult: () => undefined,
+          onStatus: (status) => { mgr2Statuses.push(status); },
+          onEmailConnectResult: (frame) => { connectFrames.push(frame); },
           onEmailApproveSendResult: (frame) => { approveFrames.push(frame); },
-          onDeliverImEvent: async () => undefined,
-          onReportDelivery: async () => undefined,
+          onDeliverImEvent: async (ev) => { mgr2Deliveries.push(ev); },
+          onReportDelivery: async (rep) => { mgr2Deliveries.push(rep); },
           gmailImapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
           gmailSmtpTestTransport: { connect: createMockTlsConnect(certPair, smtps.port) },
           disableEmailBackgroundLoop: true,
         });
-        await mgr2.handleCommand({
-          type: "email:approve_send", requestId: "ap_no_exec", botId: "bot_2", approvalId: "emap_x", decision: "approve", digest: "a".repeat(64),
-        });
-        expect(approveFrames.at(-1)).toMatchObject({ ok: false, code: "unsupported" });
-        mgr2.setEmailApproveSendExecutor(async (cmd) => executeEmailApproveSendCommand(mgr2, piiProxy, cmd));
-        await mgr2.handleCommand({
-          type: "email:approve_send", requestId: "ap_exec", botId: "bot_2", approvalId: "emap_x", decision: "approve", digest: "a".repeat(64),
-        });
-        expect(approveFrames.at(-1)).toMatchObject({ ok: false, code: "not_found" });
-        await mgr2.handleCommand({
-          type: "email:connect", requestId: "c_new", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
-        });
-        expect((await mgr2.listEmailMessages("bot_2", {})).messages).toEqual([]);
-        await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", action: "upsert", enabled: true, readScope: "folder", folderOrLabel: "INBOX" });
-        expect((await mgr2.listEmailMessages("bot_2", {})).messages.length).toBeGreaterThan(0);
-        // Unsupported provider on email:connect & syncTriggers eviction
-        await mgr2.handleCommand({
-          type: "email:connect", requestId: "c_unsup", botId: "bot_2", triggerId: "bwh_gm_2", provider: "other" as "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
-        });
-        await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_3", provider: "gmail", action: "upsert", enabled: true });
-        await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_3", provider: "gmail", action: "delete" });
-        mgr2.syncTriggers([]);
-        await expect(mgr2.listEmailMessages("bot_2", {})).rejects.toThrow(/No connected Gmail/);
-        mgr2.stopAll();
+        try {
+          await mgr2.handleCommand({
+            type: "email:approve_send", requestId: "ap_no_exec", botId: "bot_2", approvalId: "emap_x", decision: "approve", digest: "a".repeat(64),
+          });
+          expect(approveFrames.at(-1)).toMatchObject({ ok: false, code: "unsupported" });
+          mgr2.setEmailApproveSendExecutor(async (cmd) => executeEmailApproveSendCommand(mgr2, piiProxy, cmd));
+          await mgr2.handleCommand({
+            type: "email:approve_send", requestId: "ap_exec", botId: "bot_2", approvalId: "emap_x", decision: "approve", digest: "a".repeat(64),
+          });
+          expect(approveFrames.at(-1)).toMatchObject({ ok: false, code: "not_found" });
+          await mgr2.handleCommand({
+            type: "email:connect", requestId: "c_new", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
+          });
+          expect(connectFrames.at(-1)).toMatchObject({ requestId: "c_new", ok: true, accountEmail: "owner@example.test" });
+          expect((await mgr2.listEmailMessages("bot_2", {})).messages).toEqual([]);
+          await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", action: "upsert", enabled: true, readScope: "folder", folderOrLabel: "INBOX" });
+          expect((await mgr2.listEmailMessages("bot_2", {})).messages.length).toBeGreaterThan(0);
+          // Unsupported provider on email:connect & syncTriggers eviction
+          await mgr2.handleCommand({
+            type: "email:connect", requestId: "c_unsup", botId: "bot_2", triggerId: "bwh_gm_2", provider: "other" as "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
+          });
+          expect(connectFrames.at(-1)).toMatchObject({ requestId: "c_unsup", ok: false, code: "unsupported" });
+          await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_3", provider: "gmail", action: "upsert", enabled: true });
+          await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_3", provider: "gmail", action: "delete" });
+          mgr2.syncTriggers([]);
+          await expect(mgr2.listEmailMessages("bot_2", {})).rejects.toThrow(/No connected Gmail/);
+          expect(mgr2Statuses).toEqual([]);
+          expect(mgr2Deliveries).toEqual([]);
+        } finally {
+          mgr2.stopAll();
+        }
 
-        // 3) Rate limiter key eviction cap (>256 keys) & proxy 503 when imConnectorManager omitted
+        // 3) Rate limiter key eviction cap (>256 keys): oldest key k_0 evicted (ok: true), newest key k_259 still throttled (ok: false)
         const rl = new EmailOutboundRateLimiter({ maxRequests: 1, windowMs: 60_000 });
         for (let k = 0; k < 260; k += 1) expect(rl.consume(`k_${k}`)).toEqual({ ok: true });
+        expect(rl.consume("k_0")).toEqual({ ok: true });
         expect(rl.consume("k_259")).toMatchObject({ ok: false });
 
         const noMgrProxy = await startCredentialProxy(broker, { localServices: { pii: piiProxy } });
@@ -451,6 +464,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
             headers: { authorization: `Bearer ${reg.voucher}` },
           });
           expect(r503.status).toBe(503);
+          expect(await r503.json()).toMatchObject({ code: "email_unavailable" });
         } finally {
           await noMgrProxy.close();
         }
@@ -461,10 +475,12 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
           headers: { authorization: `Bearer ${reg.voucher}` },
         });
         expect(rNoAcc.status).toBe(404);
+        expect(await rNoAcc.json()).toMatchObject({ code: "account_not_found" });
         const rNoRef = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.message("ext_gm_missing")}`, {
           headers: { authorization: `Bearer ${reg.voucher}` },
         });
         expect(rNoRef.status).toBe(404);
+        expect(await rNoRef.json()).toMatchObject({ code: "not_found" });
 
         const failPending = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.send}`, {
           method: "POST",
@@ -484,6 +500,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
             digest: failPendingJson.digest,
           });
           expect(sendFailFrame).toMatchObject({ ok: false, code: "send_failed" });
+          expect(managerDeliveryReports.at(-1)).toMatchObject({ status: "failed" });
         } finally {
           sendSpy.mockRestore();
         }
@@ -504,6 +521,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
             body: JSON.stringify({ to: ["alice@example.test"], subject: "Card boom", text: "Hello" }),
           });
           expect(rBoom.status).toBe(502);
+          expect(await rBoom.json()).toMatchObject({ code: "approval_card_delivery_failed" });
         } finally {
           await deadCardProxy.close();
         }
@@ -514,6 +532,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
             headers: { authorization: `Bearer ${reg.voucher}` },
           });
           expect(r502.status).toBe(502);
+          expect(await r502.json()).toMatchObject({ code: "mail_operation_failed" });
         } finally {
           listSpy.mockRestore();
         }
@@ -526,6 +545,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
           body: JSON.stringify({ to: ["alice@example.test"], subject: "Hdr", text: "Hi", attachmentIds: ["att_crlf"] }),
         });
         expect(rBadHdr.status).toBe(400);
+        expect(await rBadHdr.json()).toMatchObject({ code: "invalid_headers" });
 
         const noUploadsProxy = await startCredentialProxy(broker, {
           localServices: { pii: piiProxy, imConnectorManager: manager },
@@ -537,6 +557,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
             body: JSON.stringify({ to: ["alice@example.test"], subject: "NoUp", text: "Hi", attachmentIds: ["att_clean"] }),
           });
           expect(rNoUp.status).toBe(403);
+          expect(await rNoUp.json()).toMatchObject({ code: "attachment_not_owned" });
         } finally {
           await noUploadsProxy.close();
         }

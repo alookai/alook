@@ -441,25 +441,27 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
     q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "gus", discriminator: "1813" })
 
-    const cardRes = await req.bot("POST", "/api/community/bots/email-approvals", {
-      body: {
-        approvalId: "emap_99",
-        triggerId: "wh-gm-1",
-        accountEmail: "owner@gmail.com",
-        digest: "a".repeat(64),
-        expiresAt: "2026-12-22T12:00:00.000Z",
-        summary: {
-          to: ["bob@example.com"],
-          cc: [],
-          bcc: [],
-          subject: "Hello",
-          attachmentCount: 0,
-          attachments: [],
-          snippet: "Body preview",
-          bodyTruncated: false,
-          bodyCharLength: 12,
-        },
+    const makeEmailApprovalBody = (overrides: { approvalId: string; triggerId?: string; subject?: string; snippet?: string } ) => ({
+      approvalId: overrides.approvalId,
+      triggerId: overrides.triggerId ?? "wh-gm-1",
+      accountEmail: "owner@gmail.com",
+      digest: "a".repeat(64),
+      expiresAt: "2026-12-22T12:00:00.000Z",
+      summary: {
+        to: ["bob@example.com"],
+        cc: [],
+        bcc: [],
+        subject: overrides.subject ?? "Hi",
+        attachmentCount: 0,
+        attachments: [],
+        snippet: overrides.snippet ?? "Hi",
+        bodyTruncated: false,
+        bodyCharLength: (overrides.snippet ?? "Hi").length,
       },
+    })
+
+    const cardRes = await req.bot("POST", "/api/community/bots/email-approvals", {
+      body: makeEmailApprovalBody({ approvalId: "emap_99", subject: "Hello", snippet: "Body preview" }),
     })
     expect(cardRes.status).toBe(201)
     await expect(cardRes.json()).resolves.toMatchObject({
@@ -496,27 +498,13 @@ describe("community bots creation-requests and trigger-requests routes", () => {
 
     // POST /email-approvals edge cases: human caller rejected (403), missing/non-email trigger (404), and owner lookup null fallback
     const humanCardRes = await req.human("POST", "/api/community/bots/email-approvals", {
-      body: {
-        approvalId: "emap_h",
-        triggerId: "wh-gm-1",
-        accountEmail: "owner@gmail.com",
-        digest: "a".repeat(64),
-        expiresAt: "2026-12-22T12:00:00.000Z",
-        summary: { to: ["bob@example.com"], cc: [], bcc: [], subject: "Hi", attachmentCount: 0, attachments: [], snippet: "Hi", bodyTruncated: false, bodyCharLength: 2 },
-      },
+      body: makeEmailApprovalBody({ approvalId: "emap_h" }),
     })
     expect(humanCardRes.status).toBe(403)
 
     q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(null)
     const notFoundCardRes = await req.bot("POST", "/api/community/bots/email-approvals", {
-      body: {
-        approvalId: "emap_nf",
-        triggerId: "wh-missing",
-        accountEmail: "owner@gmail.com",
-        digest: "a".repeat(64),
-        expiresAt: "2026-12-22T12:00:00.000Z",
-        summary: { to: ["bob@example.com"], cc: [], bcc: [], subject: "Hi", attachmentCount: 0, attachments: [], snippet: "Hi", bodyTruncated: false, bodyCharLength: 2 },
-      },
+      body: makeEmailApprovalBody({ approvalId: "emap_nf", triggerId: "wh-missing" }),
     })
     expect(notFoundCardRes.status).toBe(404)
 
@@ -524,14 +512,7 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     q.communityBotWebhook.createEmailSendApprovalDmCard.mockResolvedValueOnce({ messageId: "msg_card_fb", channelId: "dm-1", seq: 93 })
     q.user.getUserPublic.mockResolvedValueOnce(null)
     const fallbackCardRes = await req.bot("POST", "/api/community/bots/email-approvals", {
-      body: {
-        approvalId: "emap_fb",
-        triggerId: "wh-gm-1",
-        accountEmail: "owner@gmail.com",
-        digest: "a".repeat(64),
-        expiresAt: "2026-12-22T12:00:00.000Z",
-        summary: { to: ["bob@example.com"], cc: [], bcc: [], subject: "Hi", attachmentCount: 0, attachments: [], snippet: "Hi", bodyTruncated: false, bodyCharLength: 2 },
-      },
+      body: makeEmailApprovalBody({ approvalId: "emap_fb" }),
     })
     expect(fallbackCardRes.status).toBe(201)
     await expect(fallbackCardRes.json()).resolves.toMatchObject({ cardMessageId: "msg_card_fb", approvalRef: null })

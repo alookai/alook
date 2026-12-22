@@ -533,7 +533,10 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       digest: expDigest,
       attachments: [{ filename: "a.txt", contentType: "text/plain", sha256: attHash, data: attBuf }],
     });
+    const expBlobFile = path.join(tmpDir, "email", "bot_ap_edge", "bwh_ap_edge", "approval-blobs", "emap_exp-0.bin");
+    expect(fs.existsSync(expBlobFile)).toBe(true);
     expect(await apStore.verifyApprovalForDecision("emap_exp", expDigest)).toEqual({ ok: false, code: "expired" });
+    expect(fs.existsSync(expBlobFile)).toBe(false);
 
     const validPayload = mkPayload(new Date(Date.now() + 300_000).toISOString());
     const validDigest = await computeEmailApprovalPayloadDigest(validPayload);
@@ -572,39 +575,42 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     };
     const gImaps = await startMockImapsServer(certPair, gState);
     const gSmtps = await startMockSmtpsServer(certPair, { rawWireData: [] });
+    const edgeBlocked: Array<{ senderAddress: string; subject: string }> = [];
+    const conn = new GmailConnector(
+      path.join(tmpDir, "state-edge"),
+      {
+        triggerId: "bwh_edge",
+        botId: "bot_edge",
+        provider: "gmail",
+        name: "Edge Gmail",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: ["boss@example.test"],
+        instruction: "",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required",
+        readScope: "allowed_senders",
+      },
+      {
+        onInboundEmail: async () => undefined,
+        onBlockedEmail: async (ev) => { edgeBlocked.push({ senderAddress: ev.senderAddress, subject: ev.subject }); },
+        imapTestTransport: { connect: createMockTlsConnect(certPair, gImaps.port) },
+        smtpTestTransport: { connect: createMockTlsConnect(certPair, gSmtps.port) },
+        pollIntervalMs: 60_000,
+      },
+    );
     try {
-      const conn = new GmailConnector(
-        path.join(tmpDir, "state-edge"),
-        {
-          triggerId: "bwh_edge",
-          botId: "bot_edge",
-          provider: "gmail",
-          name: "Edge Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test"],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
-        },
-        {
-          onInboundEmail: async () => undefined,
-          onBlockedEmail: async () => undefined,
-          imapTestTransport: { connect: createMockTlsConnect(certPair, gImaps.port) },
-          smtpTestTransport: { connect: createMockTlsConnect(certPair, gSmtps.port) },
-          pollIntervalMs: 60_000,
-        },
-      );
       expect(await conn.connectWithAppPassword("not-an-email", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_request" });
       expect(await conn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: true });
-      conn.start();
-      conn.stop(false);
-      // Anchor at UID 1 so UID 2 (oversized) and UID 3 (malformed From) are both skipped cleanly
+      // Anchor at UID 1 so real pollOnce pulls IMAP, skips UID 2 (oversized allowlisted), blocks UID 3 (non-allowlisted), and advances lastUid to 3
       conn.store.saveCursor({ uidValidity: 3003, lastUid: 1, updatedAt: new Date().toISOString() });
+      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 1 });
+      expect(edgeBlocked).toHaveLength(1);
+      expect(edgeBlocked[0]?.subject).toBe("Malformed");
+      expect(conn.store.loadCursor()?.lastUid).toBe(3);
+      // No new UIDs fast path (lastUid === maxMailboxUid === 3)
       expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
-      // No new UIDs fast path
-      expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      expect(conn.store.loadCursor()?.lastUid).toBe(3);
       // listMessages with query filter matches Alpha and excludes non-matching
       const qHit = await conn.listMessages({ query: "alpha", limit: 5 });
       expect(qHit.messages).toHaveLength(1);
@@ -622,10 +628,11 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       // Empty UID window scan (uidNext > lastUid but no messages exist in range -> advances cursor cleanly)
       gState.uidValidity = 3003;
       gState.uidNext = 10;
-      conn.start();
       conn.store.saveCursor({ uidValidity: 3003, lastUid: 5, updatedAt: new Date().toISOString() });
       expect(await conn.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
       expect(conn.store.loadCursor()?.lastUid).toBe(9);
+      // Verify start()/stop(false) timer lifecycle cleanly clears background timer
+      conn.start();
       conn.stop(false);
 
       // connectHardcodedTls success against local TLS server & error against closed port
@@ -633,7 +640,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       tlsSock.destroy();
       await expect(connectHardcodedTls({ host: "localhost", port: 1, rejectUnauthorized: false }, 500)).rejects.toThrow();
 
-      // Connect failure on IMAP/SMTP auth & pollOnce transport error
+      // Connect failure on IMAP auth & pollOnce transport error
       const failConn = new GmailConnector(
         path.join(tmpDir, "state-fail"),
         {
@@ -661,9 +668,8 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       await expect(failConn.pollOnce()).rejects.toThrow();
       expect(failConn.getAccountSummary().status).toBe("error");
-
-      conn.stop(true);
     } finally {
+      conn.stop(true);
       await gImaps.close();
       await gSmtps.close();
     }
