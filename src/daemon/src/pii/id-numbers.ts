@@ -33,7 +33,7 @@ export const ID_NUMBERS_SOURCE = String.raw`export default (text: string): boole
     "10X98765432"[weighted(value.slice(0, 17), [7,9,10,5,8,4,2,1,6,3,7,9,10,5,8,4,2]) % 11] === value[17])) return true;
 
   if (match(/[A-Z]{1,2}\d{6}\([\dA]\)/gi, validHkid)) return true;
-  if (match(/[A-Z]{1,2}\d{6}[\dA]/gi, validHkid, label("hkid|hong[ _-]+kong[ _-]+id|香港身份[证證]|身份[证證]"))) return true;
+  if (match(/[A-Z]{1,2}\d{6}[\dA]/gi, validHkid, label("hk[ _-]?id|hong[ _-]+kong[ _-]+id|(?:香港)?身份[证證](?:[号號][码碼]?)?"))) return true;
   if (match(/[A-Z][12]\d{8}/g, value => {
     const code = [10,11,12,13,14,15,16,17,34,18,19,20,21,22,35,23,24,25,26,27,28,29,32,30,31,33][value.charCodeAt(0) - 65];
     return varied(value.slice(1)) && (Math.floor(code / 10) + code % 10 * 9 + weighted(value.slice(1), [8,7,6,5,4,3,2,1,1])) % 10 === 0;

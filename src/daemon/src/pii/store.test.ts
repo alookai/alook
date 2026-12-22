@@ -310,6 +310,16 @@ export default (text: string) => {
 };`;
     expect(createHash("sha256").update(v3SecretsSource).digest("hex"))
       .toBe("bd1a3b6a55a79868473c8e583f2c175d8cf21f6cba114d41fe0f32a6435396e5");
+    const v3EmailsSource = String.raw`export default (text: string): boolean => {
+  if (!text.includes("@")) return false;
+  const re = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9_%+-]|\.[A-Za-z0-9-])/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) if (!/\.(?:png|jpe?g|gif|webp|svg|txt|md|tsx?|jsx?|json|css|log)$/i.test(m[0])) return true;
+  return false;
+};`;
+    expect(createHash("sha256").update(v3EmailsSource).digest("hex"))
+      .toBe("10cbb65a22a1a48ed3a80ccfbd2cbfcadb92c71d2a172f1ad6234ca5394fd2f1");
+    const customEditedPhones = 'export default (text: string): boolean => text.includes("CUSTOM_PHONE_MARKER");';
     const v3Dir = join(path, "v3-bot", "pii");
     mkdirSync(v3Dir, { recursive: true });
     const v3File = join(v3Dir, "pipelines.json");
@@ -318,13 +328,20 @@ export default (text: string) => {
       revision: 2,
       plugins: [
         { id: "builtin.secrets", name: "Keys", description: "Blocks keys, tokens and passwords.", enabled: true, source: v3SecretsSource },
+        { id: "builtin.emails", name: "Email addresses", description: "Blocks email addresses.", enabled: false, source: v3EmailsSource },
+        { id: "builtin.phones", name: "Phone numbers", description: "User edited", enabled: true, source: customEditedPhones },
       ],
     }));
     const v3Store = storeAt(path);
     expect(await v3Store.filter("v3-bot", "This describes the basic framework.")).toBe(false);
     expect(await v3Store.filter("v3-bot", `Basic ${Buffer.from("abc:def").toString("base64")}`)).toBe(true);
-    const savedV3 = JSON.parse(readFileSync(v3File, "utf8")) as { plugins: Array<{ source: string }> };
+    expect(await v3Store.filter("v3-bot", "alice@example.com")).toBe(false);
+    expect(await v3Store.filter("v3-bot", "CUSTOM_PHONE_MARKER")).toBe(true);
+    const savedV3 = JSON.parse(readFileSync(v3File, "utf8")) as { plugins: Array<{ id: string; enabled: boolean; source: string }> };
     expect(savedV3.plugins[0]!.source).toBe(PII_DEFAULTS[0].source);
+    expect(savedV3.plugins[1]!.enabled).toBe(false);
+    expect(savedV3.plugins[1]!.source).toBe(PII_DEFAULTS[1].source);
+    expect(savedV3.plugins[2]!.source).toBe(customEditedPhones);
   });
 
   it("fails closed on corrupt and missing established config", async () => {
@@ -514,10 +531,10 @@ describe("default filter categories", () => {
       expect(await store.filter("a", `Email me at lin@example.com${punctuation}`)).toBe(true);
     }
     expect(await store.filter("a", "image@2x.png. Notes follow.")).toBe(false);
-    for (const clean of ["hero@2x.avif", "banner@3x.heic", "favicon@2x.ico", "report@2.pdf", "draft@2.docx", "sheet@1.xlsx", "spec@1.yaml", "inter@2.woff2", "pkg@1.0.beta", "typescript@5.8.dev"]) {
+    for (const clean of ["hero@2x.avif", "banner@3x.heic", "favicon@2x.ico", "report@2.pdf", "draft@2.docx", "sheet@1.xlsx", "spec@1.yaml", "inter@2.woff", "pkg@v1.0.beta", "pkg@1.0.beta", "typescript@5.8.beta", "pkg@5.8.rc"]) {
       expect(await store.filter("a", clean), clean).toBe(false);
     }
-    for (const email of ["alice@company.dev", "alice@123.dev", "user@163.com"]) {
+    for (const email of ["alice@company.dev", "alice@123.dev", "user@v0.dev", "dev@v8.dev", "user@v1.dev", "user@1.0.dev", "user@v2.next", "user@163.com"]) {
       expect(await store.filter("a", email), email).toBe(true);
     }
   });
@@ -525,9 +542,11 @@ describe("default filter categories", () => {
     const { store } = create();
     for (const card of [
       "4111 1111 1111 1111", "4111-1111-1111-1111", "4111111111119", "4111111111111111110",
-      "5105 1051 0510 5100", "3782 822463 10005", "3782-822463-10005",
+      "5105 1051 0510 5100", "2221 0000 0000 0009", "2720-9900-0000-0007",
+      "3782 822463 10005", "3782-822463-10005",
       "6221 2600 0000 0000", "6221 2600 0000 0000 001", "6011-1111-1111-1117",
       "3566002020360505", "3056 930902 5904",
+      "5018000000007", "50200000000005", "503800000000005", "6706000000000004", "5067000000000009",
     ]) {
       expect(await store.filter("a", `Card ${card}.`), card).toBe(true);
     }
@@ -537,6 +556,7 @@ describe("default filter categories", () => {
       'd="M9 8 34 7.5 62 8.2 91 7.6 117 8.3 135 8 135.5 21 135 39.5 110 39 83 40 57 39.4 31 40 9 39.5 8.5 25Z"',
       "Row 3 14 15 92 65 35 89 2", "Item 42 2024-01-15 2022",
       "Tracking 312345678901234", "Order 411111111111116", "ID 6212345678903", "Invoice 5912345678901237",
+      "Order 2220000000000000", "Order 2721000000000004", "Date 2024010100000006",
     ]) {
       expect(await store.filter("a", nonCard), nonCard).toBe(false);
     }

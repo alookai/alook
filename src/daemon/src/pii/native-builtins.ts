@@ -16,8 +16,11 @@ const AUTH_TOKEN_RE = /\b(Authorization["']?[ \t]*:[ \t]*["']?)?(Bearer|Basic)[ 
 const AUTH_BASIC_SCHEME_RE = /^basic$/i;
 const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const TITLE_WORD_RE = /^[A-Z][a-z]+$/;
+const LOWER_WORD_RE = /^[a-z]+$/;
 const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BEARER_SYMBOL_RE = /[_+\/=~.]/;
+const BEARER_MULTI_HYPHEN_RE = /-[^-]*-/;
+const BEARER_ALL_UPPER_RE = /^[A-Z]{16,}$/;
 const BEARER_UPPER2_RE = /[A-Z][^A-Z]*[A-Z]/;
 const BEARER_LOWER2_RE = /[a-z][^a-z]*[a-z]/;
 const BEARER_WORD_CASE_RE = /^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[A-Z][a-z]+(?:-[A-Z][a-z]+)*)$/;
@@ -27,8 +30,9 @@ const SECRET_FIELD_RUN_RE = /[A-Za-z0-9_.-]+/g;
 const SECRET_LEADING_PUNCT_RE = /^[.-]+/;
 const SECRET_KEYWORD_RE = /(?:password(?!less)|passwd|secret(?!ar(?:y|iat)|ion)|token(?!iz)|api[_-]?key|access[_-]?key|credential)/i;
 const SECRET_ASSIGN_SUFFIX_RE = /(["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_\-./+=~!@#%^&*]{8,})/y;
-const IGNORED_FIELD_CI_RE = /(?:id|ids|uuid|guid|hash|digest|checksum|cursor|[_.-](?:at|date|time|timestamp|ttl|expir(?:y|es|ation)|timeout|duration|count|len|length|size|limit|min|max|path|file|dir|url|uri|endpoint|type|kind|status|state|mode|version|format|policy|enabled|disabled|required|created|updated|modified|deleted|rotated|revoked))$/i;
-const IGNORED_FIELD_CS_RE = /(?:At|Date|Time|Timestamp|Ttl|Expiry|Expires|Expiration|Timeout|Duration|Count|Len|Length|Size|Limit|Min|Max|Path|File|Dir|Url|Uri|Endpoint|Type|Kind|Status|State|Mode|Version|Format|Policy|Enabled|Disabled|Required|Created|Updated|Modified|Deleted|Rotated|Revoked)$/;
+const IGNORED_META_SUFFIX = "At|Date|Time|Timestamp|Ttl|Expir(?:y|es|ation)|Timeout|Duration|Count|Len|Length|Size|Limit|Min|Max|Path|File|Dir|Url|Uri|Endpoint|Type|Kind|Status|State|Mode|Version|Format|Policy|Enabled|Disabled|Required|Created|Updated|Modified|Deleted|Rotated|Revoked";
+const IGNORED_FIELD_CI_RE = new RegExp("(?:id|ids|uuid|guid|hash|digest|checksum|cursor|[_.-](?:" + IGNORED_META_SUFFIX + "))$", "i");
+const IGNORED_FIELD_CS_RE = new RegExp("(?:" + IGNORED_META_SUFFIX + ")$");
 const ENV_REF_RE = /^(?:process\.env|import\.meta\.env|os\.|Bun\.env|Deno\.env)/;
 const ISO_TS_PREFIX_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2})?$/;
 const HAS_LETTER_RE = /[A-Za-z]/;
@@ -43,9 +47,7 @@ function isBasicAuthToken(tok: string): boolean {
     end--;
     if (tok[end - 1] === "=") end--;
   }
-  let colon = -1;
-  let outLen = 0;
-  let cred = false;
+  const out: number[] = [];
   for (let i = 0; i < end; i += 4) {
     const rem = end - i;
     const v0 = B64_CHARS.indexOf(tok[i]!);
@@ -53,24 +55,66 @@ function isBasicAuthToken(tok: string): boolean {
     const v2 = rem > 2 ? B64_CHARS.indexOf(tok[i + 2]!) : 0;
     const v3 = rem > 3 ? B64_CHARS.indexOf(tok[i + 3]!) : 0;
     if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0 || (rem === 2 && (v1 & 15) !== 0) || (rem === 3 && (v2 & 3) !== 0)) return false;
-    const bytes = rem > 3
-      ? [(v0 << 2) | (v1 >> 4), ((v1 & 15) << 4) | (v2 >> 2), ((v2 & 3) << 6) | v3]
-      : rem > 2
-        ? [(v0 << 2) | (v1 >> 4), ((v1 & 15) << 4) | (v2 >> 2)]
-        : [(v0 << 2) | (v1 >> 4)];
-    for (const b of bytes) {
-      if (b < 32 || b > 126) return false;
-      if (b === 58 && colon === -1) colon = outLen;
+    out.push((v0 << 2) | (v1 >> 4));
+    if (rem > 2) out.push(((v1 & 15) << 4) | (v2 >> 2));
+    if (rem > 3) out.push(((v2 & 3) << 6) | v3);
+  }
+  let colon = -1;
+  let cred = false;
+  let nonAscii = false;
+  for (let i = 0; i < out.length;) {
+    const b = out[i]!;
+    if (b < 32 || b === 127) return false;
+    if (b < 127) {
+      if (b === 58 && colon === -1) colon = i;
       else if (b !== 32) cred = true;
-      outLen++;
+      i++;
+    } else if (b >= 0xc2 && b <= 0xdf) {
+      if (i + 1 >= out.length) return false;
+      const b1 = out[i + 1]!;
+      if ((b1 & 0xc0) !== 0x80 || (b === 0xc2 && b1 < 0xa0)) return false;
+      cred = true;
+      nonAscii = true;
+      i += 2;
+    } else if (b >= 0xe0 && b <= 0xef) {
+      if (i + 2 >= out.length) return false;
+      const b1 = out[i + 1]!;
+      const b2 = out[i + 2]!;
+      if ((b2 & 0xc0) !== 0x80 || (b === 0xe0 ? b1 < 0xa0 || b1 > 0xbf : b === 0xed ? b1 < 0x80 || b1 > 0x9f : (b1 & 0xc0) !== 0x80)) {
+        return false;
+      }
+      cred = true;
+      nonAscii = true;
+      i += 3;
+    } else if (b >= 0xf0 && b <= 0xf4) {
+      if (i + 3 >= out.length) return false;
+      const b1 = out[i + 1]!;
+      const b2 = out[i + 2]!;
+      const b3 = out[i + 3]!;
+      if ((b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80 || (b === 0xf0 ? b1 < 0x90 || b1 > 0xbf : b === 0xf4 ? b1 < 0x80 || b1 > 0x8f : (b1 & 0xc0) !== 0x80)) {
+        return false;
+      }
+      cred = true;
+      nonAscii = true;
+      i += 4;
+    } else {
+      return false;
     }
   }
-  return colon !== -1 && cred && (colon > 0 || !TITLE_WORD_RE.test(tok));
+  return colon !== -1 && cred && (colon > 0 || !TITLE_WORD_RE.test(tok)) && (!nonAscii || !LOWER_WORD_RE.test(tok));
 }
 
 function isStandaloneBearerToken(tok: string): boolean {
   if (tok.length < 8 || ISO_DATE_ONLY_RE.test(tok)) return false;
-  if (HAS_DIGIT_RE.test(tok) || BEARER_SYMBOL_RE.test(tok)) return true;
+  if (
+    tok.length >= 24
+    || HAS_DIGIT_RE.test(tok)
+    || BEARER_SYMBOL_RE.test(tok)
+    || BEARER_MULTI_HYPHEN_RE.test(tok)
+    || BEARER_ALL_UPPER_RE.test(tok)
+  ) {
+    return true;
+  }
   return BEARER_UPPER2_RE.test(tok) && BEARER_LOWER2_RE.test(tok) && !BEARER_WORD_CASE_RE.test(tok);
 }
 
@@ -81,16 +125,14 @@ function hasSecretAssignment(text: string): boolean {
   while ((runMatch = SECRET_FIELD_RUN_RE.exec(text)) !== null) {
     const runEnd = runMatch.index + runMatch[0].length;
     const field = runMatch[0].replace(SECRET_LEADING_PUNCT_RE, "");
-    if (!field || !SECRET_KEYWORD_RE.test(field)) continue;
+    if (!field || !SECRET_KEYWORD_RE.test(field) || IGNORED_FIELD_CI_RE.test(field) || IGNORED_FIELD_CS_RE.test(field)) continue;
     SECRET_ASSIGN_SUFFIX_RE.lastIndex = runEnd;
     const suffixMatch = SECRET_ASSIGN_SUFFIX_RE.exec(text);
     if (!suffixMatch) continue;
     const value = suffixMatch[2]!;
     SECRET_FIELD_RUN_RE.lastIndex = runEnd + suffixMatch[0].length;
     if (
-      !IGNORED_FIELD_CI_RE.test(field)
-      && !IGNORED_FIELD_CS_RE.test(field)
-      && !ENV_REF_RE.test(value)
+      !ENV_REF_RE.test(value)
       && !ISO_TS_PREFIX_RE.test(value)
       && HAS_LETTER_RE.test(value)
       && HAS_DIGIT_RE.test(value)
@@ -134,8 +176,8 @@ function runBuiltinSecrets(text: string): boolean {
 }
 
 const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9_%+-]|\.[A-Za-z0-9-])/g;
-const EMAIL_IGNORED_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg|ico|bmp|tiff?|pdf|woff2?|ttf|otf|txt|mdx?|docx|xlsx|pptx|csv|tsv|tsx?|jsx?|mjs|cjs|mts|cts|json|ya?ml|toml|xml|html?|css|scss|less|wasm|log|lock|map)$/i;
-const EMAIL_PRERELEASE_VER_RE = /@(?:v\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)\.(?:alpha|beta|rc|canary|nightly|snapshot|next|latest|dev|pre)$/i;
+const EMAIL_IGNORED_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg|ico|bmp|tiff?|pdf|woff|ttf|otf|txt|mdx?|docx|xlsx|pptx|csv|tsv|tsx?|jsx?|mjs|cjs|mts|cts|json|ya?ml|toml|xml|html?|css|scss|less|wasm|log|lock|map)$/i;
+const EMAIL_PRERELEASE_VER_RE = /@v?\d+\.\d+(?:\.\d+)*\.(?:alpha|beta|rc|canary|nightly|snapshot|next|latest|pre)$/i;
 
 function runBuiltinEmails(text: string): boolean {
   if (!text.includes("@")) return false;
@@ -230,7 +272,7 @@ const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; c
   {
     pattern: /[A-Z]{1,2}\d{6}[\dA]/gi,
     valid: isValidHkid,
-    context: makeIdLabel("hkid|hong[ _-]+kong[ _-]+id|香港身份[证證]|身份[证證]"),
+    context: makeIdLabel("hk[ _-]?id|hong[ _-]+kong[ _-]+id|(?:香港)?身份[证證](?:[号號][码碼]?)?"),
   },
   {
     pattern: /[A-Z][12]\d{8}/g,
@@ -417,12 +459,8 @@ const PHONE_YEAR_RANGE_RE = /^(?:19|20)\d{2}-(?:19|20)\d{2}$/;
 const PHONE_BARE_CELL_RE = /^cell$/i;
 const PHONE_INTL_RE = /(?<![\p{L}\p{N}_@/.-])[+＋]\d[\d ().-]{3,48}\d(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/gu;
 const PHONE_LABELED_RE = /(?<![\p{L}\p{N}_])((?:phone(?:[ _-]?(?:number|no))?|telephone|tel|mobile(?:[ _-]?(?:number|no))?|cell(?:[ _-]?(?:phone|number|no))?|telefon|téléphone|teléfono|telefone|celular|телефон|手机号?|电话|電話|携帯|휴대폰|전화)["']?(?:[ \t]*[:=：](?:[ \t]*["'])?[ \t]*|[ \t]+))((?:[+＋]?\d|\(\d{1,5}\))[\d ().-]{3,48}\d)(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/giu;
-const PHONE_NANP_RE = /(?<![A-Za-z0-9_./-])(?:(?:1[ .-]?)?\([2-9]\d{2}\)[ .-]?[2-9]\d{2}[ .-]\d{4}|1([ .-])[2-9]\d{2}\1[2-9]\d{2}\1\d{4}|[2-9]\d{2}([ .-])[2-9]\d{2}\2\d{4})(?![A-Za-z0-9_/-]|\.[A-Za-z0-9-])/;
-const PHONE_CN_MOBILE_RE = /(?<![A-Za-z0-9_./-])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9_/-]|\.\d)/g;
-const HEX_END_RE = /[a-fA-F0-9-]+$/;
-const HEX_START_RE = /^[a-fA-F0-9-]+/;
-const UUID_RE = /^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$/;
-const HEX_32_RE = /^[a-fA-F0-9]{32,}$/;
+const PHONE_NANP_RE = /(?<![A-Za-z0-9_./-])(?:(?:1[ .-]?)?\([2-9]\d{2}\)[ .-]?[2-9]\d{2}[ .-]\d{4}|1([ .-])[2-9]\d{2}\1[2-9]\d{2}\1\d{4}|(?:1[ -])?[2-9]\d{2} [2-9]\d{2}-\d{4}|[2-9]\d{2}([ .-])[2-9]\d{2}\2\d{4})(?![A-Za-z0-9_/-]|\.[A-Za-z0-9-])/;
+const PHONE_CN_MOBILE_RE = /(?<![A-Za-z0-9_.-])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9_-]|\.\d)/;
 
 function isNonPhoneShape(value: string): boolean {
   return PHONE_SINGLE_DECIMAL_RE.test(value) || PHONE_NON_PHONE_PUNCT_RE.test(value);
@@ -462,33 +500,18 @@ function runBuiltinPhones(text: string): boolean {
     if (!PHONE_BARE_CELL_RE.test(m[1]!.trim()) && isValidNationalPhone(m[2]!)) return true;
   }
   if (PHONE_NANP_RE.test(text)) return true;
-  PHONE_CN_MOBILE_RE.lastIndex = 0;
-  while ((m = PHONE_CN_MOBILE_RE.exec(text)) !== null) {
-    const value = m[0];
-    const offset = m.index;
-    const before = text.slice(Math.max(0, offset - 37), offset).match(HEX_END_RE)?.[0] ?? "";
-    const after = text.slice(offset + value.length, offset + value.length + 37).match(HEX_START_RE)?.[0] ?? "";
-    const whole = before + value + after;
-    if (!UUID_RE.test(whole) && !HEX_32_RE.test(whole)) return true;
-  }
-  return false;
+  return PHONE_CN_MOBILE_RE.test(text);
 }
 
-const BANK_CARD_RE = /(?<![A-Za-z0-9]|\d\.|\d-)(?:[3-6]\d{12,18}|[3-6]\d{3}([- ])\d{4}\1\d{4}\1\d{1,4}(?:\1\d{1,3})?|[3-6]\d{3}([- ])\d{6}\2\d{4,5})(?![A-Za-z0-9]|\.\d|-\d)/g;
-const BANK_CARD_BIN_RE = /^(?:4(?:\d{12}|\d{15}|\d{18})|5[1-5]\d{14}|3[47]\d{13}|62\d{14,17}|(?:6011|64[4-9]\d|65\d\d)\d{12,15}|35(?:2[89]|[3-8]\d)\d{12,15}|3(?:0[0-5]\d|095|[689]\d\d)\d{10,15}|(?:50(?:18|20|38|8\d)|5[6-8]\d\d|6(?:0\d\d|304|759|76[1-3]))\d{12,15}|67677[04]\d{10,13})$/;
+const BANK_CARD_RE = /(?<![A-Za-z0-9]|\d\.|\d-)(?:[2-6]\d{12,18}|[2-6]\d{3}([- ])\d{4}\1\d{4}\1\d{1,4}(?:\1\d{1,3})?|[3-6]\d{3}([- ])\d{6}\2\d{4,5})(?![A-Za-z0-9]|\.\d|-\d)/g;
+const BANK_CARD_BIN_RE = /^(?:4(?:\d{12}|\d{15}|\d{18})|5[1-5]\d{14}|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720)\d{12}|3[47]\d{13}|62\d{14,17}|(?:50(?:67|8\d)|60\d\d|64[4-9]\d|65\d\d)\d{12,15}|35(?:2[89]|[3-8]\d)\d{12,15}|3(?:0[0-5]\d|095|[689]\d\d)\d{10,15}|(?:50(?:18|20|38)|5[6-8]\d\d|6(?:304|706|759|76[1-3]))\d{9,15}|67677[04]\d{7,13})$/;
 const BANK_CARD_SEP_RE = /[ -]/g;
 
 function runBuiltinBankCards(text: string): boolean {
   BANK_CARD_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = BANK_CARD_RE.exec(text)) !== null) {
-    const value = m[0];
-    const offset = m.index;
-    const before = text.slice(Math.max(0, offset - 37), offset).match(HEX_END_RE)?.[0] ?? "";
-    const after = text.slice(offset + value.length, offset + value.length + 37).match(HEX_START_RE)?.[0] ?? "";
-    const whole = before + value + after;
-    if (UUID_RE.test(whole) || HEX_32_RE.test(whole)) continue;
-    const digits = value.replace(BANK_CARD_SEP_RE, "");
+    const digits = m[0].replace(BANK_CARD_SEP_RE, "");
     if (!BANK_CARD_BIN_RE.test(digits)) continue;
     let sum = 0;
     let twice = false;

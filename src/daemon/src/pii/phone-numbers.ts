@@ -28,14 +28,6 @@ export default (text: string): boolean => {
   }
   const labeledRe = /(?<![\p{L}\p{N}_])((?:phone(?:[ _-]?(?:number|no))?|telephone|tel|mobile(?:[ _-]?(?:number|no))?|cell(?:[ _-]?(?:phone|number|no))?|telefon|téléphone|teléfono|telefone|celular|телефон|手机号?|电话|電話|携帯|휴대폰|전화)["']?(?:[ \t]*[:=：](?:[ \t]*["'])?[ \t]*|[ \t]+))((?:[+＋]?\d|\(\d{1,5}\))[\d ().-]{3,48}\d)(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/giu;
   while ((m = labeledRe.exec(text)) !== null) if (!/^cell$/i.test(m[1].trim()) && national(m[2])) return true;
-  if (/(?<![A-Za-z0-9_./-])(?:(?:1[ .-]?)?\([2-9]\d{2}\)[ .-]?[2-9]\d{2}[ .-]\d{4}|1([ .-])[2-9]\d{2}\1[2-9]\d{2}\1\d{4}|[2-9]\d{2}([ .-])[2-9]\d{2}\2\d{4})(?![A-Za-z0-9_/-]|\.[A-Za-z0-9-])/.test(text)) return true;
-  const cnRe = /(?<![A-Za-z0-9_./-])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9_/-]|\.\d)/g;
-  while ((m = cnRe.exec(text)) !== null) {
-    const value = m[0], offset = m.index;
-    const before = text.slice(Math.max(0, offset - 37), offset).match(/[a-fA-F0-9-]+$/)?.[0] || "";
-    const after = text.slice(offset + value.length, offset + value.length + 37).match(/^[a-fA-F0-9-]+/)?.[0] || "";
-    const whole = before + value + after;
-    if (!/^[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$/.test(whole) && !/^[a-fA-F0-9]{32,}$/.test(whole)) return true;
-  }
-  return false;
+  if (/(?<![A-Za-z0-9_./-])(?:(?:1[ .-]?)?\([2-9]\d{2}\)[ .-]?[2-9]\d{2}[ .-]\d{4}|1([ .-])[2-9]\d{2}\1[2-9]\d{2}\1\d{4}|(?:1[ -])?[2-9]\d{2} [2-9]\d{2}-\d{4}|[2-9]\d{2}([ .-])[2-9]\d{2}\2\d{4})(?![A-Za-z0-9_/-]|\.[A-Za-z0-9-])/.test(text)) return true;
+  return /(?<![A-Za-z0-9_.-])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9_-]|\.\d)/.test(text);
 };`;

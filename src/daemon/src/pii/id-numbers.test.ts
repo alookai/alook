@@ -75,7 +75,10 @@ it.each([
   "12345678-Z",
   "12345678 Z",
   "HKID: A1234563",
+  "HK ID: A1234563",
   "香港身份证：A1234563",
+  "身份证号：A1234563",
+  "香港身份證號碼 A1234563",
 ])("recognizes labeled, JSON, local-language and case variants: %s", async (input) => {
   expect(await matches(input)).toBe(true);
 });
