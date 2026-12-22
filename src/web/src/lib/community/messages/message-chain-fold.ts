@@ -63,28 +63,38 @@ const MAX_PARTICIPANTS = 3
 
 /**
  * Iterative path-compressed O(N) root resolver across ALL messages (no 400-message cap),
- * mapping each message participating in a `replyTo` chain to its canonical root ID.
+ * mapping each bot message participating in a `replyTo` chain to its nearest non-bot
+ * ancestor (human, unknown, or hidden-as-human bot) or bot-initiated opener so multi-human
+ * branches under the same top-level message stay strictly isolated.
  */
-function resolveRootByMessageId(messages: readonly Msg[]): Map<string, string> {
+function resolveRootByMessageId(
+  messages: readonly Msg[],
+  botAuthorIds: ReadonlySet<string>,
+): Map<string, string> {
   const parentById = new Map<string, string>()
+  const isBotById = new Map<string, boolean>()
   for (const m of messages) {
+    isBotById.set(m.id, Boolean(m.authorId && botAuthorIds.has(m.authorId)))
     if (m.replyTo?.id && m.replyTo.id !== m.id) parentById.set(m.id, m.replyTo.id)
   }
   const rootById = new Map<string, string>()
   for (const startId of parentById.keys()) {
+    if (!isBotById.get(startId)) continue
     const path: string[] = []
     const visited = new Set<string>()
     let cur: string | undefined = startId
     while (cur && !rootById.has(cur) && !visited.has(cur)) {
       visited.add(cur)
       path.push(cur)
+      if (!isBotById.get(cur)) break
       const parent = parentById.get(cur)
       if (!parent) break
       cur = parent
     }
     const root = (cur && rootById.get(cur)) ?? cur ?? startId
-    for (const id of path) rootById.set(id, root)
-    if (!rootById.has(root)) rootById.set(root, root)
+    for (const id of path) {
+      if (isBotById.get(id)) rootById.set(id, root)
+    }
   }
   return rootById
 }
@@ -126,7 +136,7 @@ function isFoldableStep(
   if (m.id === newDividerBefore || m.mentionType === "everyone" || unfoldableIds?.has(m.id)) return false
   if ((!allowReplyTo && m.replyTo) || m.thread) return false
   if (m.decisionCard || m.approval || isApprovalCardMessage(m) || m.botError || m.botMemoryUpdate || m.workTurn || m.forwarded) return false
-  return !(m.attachments?.length || m.embeds?.length || m.pages?.length || m.reactions?.length)
+  return !(m.attachments?.length || m.pages?.length)
 }
 
 function resolveReplyTarget(
@@ -156,21 +166,22 @@ function resolveReplyTarget(
   }
 }
 
+type PlannedFold = {
+  groupId: string
+  steps: readonly MessageFlatItem[]
+  anchor: MessageFlatItem
+  replyTo?: MessageChainReplyTarget
+  hideReplyPreview: boolean
+}
+
 function emitFoldSegment<TItem extends ChainOutputItem>(
   output: TItem[],
-  foldedSteps: readonly MessageFlatItem[],
-  anchor: MessageFlatItem,
-  replyTo: MessageChainReplyTarget | undefined,
-  hideReplyPreview: boolean,
-  expandedGroups: ReadonlySet<string> | undefined,
-  revealMessageId: string | null | undefined,
+  plan: PlannedFold,
+  expanded: boolean,
   ctx: FoldBuildContext,
 ): void {
-  const groupId = foldedSteps[0]!.m.id
+  const { groupId, steps: foldedSteps, anchor, replyTo, hideReplyPreview } = plan
   const memberIds = foldedSteps.map((step) => step.m.id)
-  const expanded = foldedSteps.some(
-    (step) => Boolean(expandedGroups?.has(step.m.id)) || step.m.id === revealMessageId,
-  )
 
   output.push({
     kind: "message_chain_fold",
@@ -182,7 +193,7 @@ function emitFoldSegment<TItem extends ChainOutputItem>(
     hiddenMessageIds: memberIds,
     participants: collectParticipants(foldedSteps),
     ...(replyTo ? { replyTo } : {}),
-    paddingTop: foldedSteps[0]!.paddingTop,
+    paddingTop: (hideReplyPreview ? anchor.paddingTop : foldedSteps[0]!.paddingTop) ?? ctx.rowVerticalPaddingPx,
     paddingBottom: FOLD_BOTTOM_PADDING_PX,
   } as TItem)
 
@@ -226,6 +237,21 @@ function emitFoldSegment<TItem extends ChainOutputItem>(
   } as TItem)
 }
 
+function resolveSingleExpandedGroupId(
+  folds: Iterable<PlannedFold>,
+  expandedGroups: ReadonlySet<string> | undefined,
+  revealMessageId: string | null | undefined,
+): string | null {
+  let matchedExpanded: string | null = null
+  for (const plan of folds) {
+    if (revealMessageId && plan.steps.some((step) => step.m.id === revealMessageId)) return plan.groupId
+    if (!matchedExpanded && expandedGroups?.size && plan.steps.some((step) => expandedGroups.has(step.m.id))) {
+      matchedExpanded = plan.groupId
+    }
+  }
+  return matchedExpanded
+}
+
 export function foldMergeableMessageChains<TItem extends { kind: string }>(
   messages: readonly Msg[],
   items: TItem[],
@@ -237,109 +263,144 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   const botAuthorIds = options?.enabled ? options.botAuthorIds : undefined
   if (!botAuthorIds || botAuthorIds.size === 0) return items
 
-  const rootById = resolveRootByMessageId(messages)
+  const rootById = resolveRootByMessageId(messages, botAuthorIds)
   const messageById = new Map<string, Msg>()
   const humanRepliedTargetIds = new Set<string>()
-  const replyRefCount = new Map<string, number>()
   for (const m of messages) {
     messageById.set(m.id, m)
     const targetId = m.replyTo?.id
-    if (!targetId) continue
-    replyRefCount.set(targetId, (replyRefCount.get(targetId) ?? 0) + 1)
-    if (!(m.authorId && botAuthorIds.has(m.authorId))) humanRepliedTargetIds.add(targetId)
+    if (targetId && !(m.authorId && botAuthorIds.has(m.authorId))) humanRepliedTargetIds.add(targetId)
   }
 
-  const expandedGroups = options?.expandedGroups
-  const revealMessageId = options?.revealMessageId
-  const output: TItem[] = []
-  let i = 0
+  type RunEntry = { item: MessageFlatItem; index: number }
+  const omittedIndices = new Set<number>()
+  const foldByAnchorIdx = new Map<number, PlannedFold>()
 
-  while (i < items.length) {
-    const item = items[i]!
-    if (!isBotMessageItem(item, botAuthorIds)) {
-      output.push(item)
-      i += 1
+  const registerFold = (
+    entries: readonly RunEntry[],
+    anchor: MessageFlatItem,
+    anchorIndex: number,
+    replyTo: MessageChainReplyTarget | undefined,
+    hideReplyPreview: boolean,
+  ) => {
+    const steps = entries.map((entry) => entry.item)
+    for (const entry of entries) omittedIndices.add(entry.index)
+    foldByAnchorIdx.set(anchorIndex, {
+      groupId: steps[0]!.m.id,
+      steps,
+      anchor,
+      ...(replyTo ? { replyTo } : {}),
+      hideReplyPreview,
+    })
+  }
+
+  // Pass 1 (Case A): Track ALL concurrent interleaved `replyTo` chains in parallel,
+  // partitioned strictly by calendar day and `divider` / `newDividerBefore` boundaries.
+  const activeRunByRoot = new Map<string, { partition: string; entries: RunEntry[] }>()
+  const flushTrailingRun = (entries: RunEntry[], rootMessage: Msg | undefined) => {
+    if (entries.length > MIN_FOLDED_STEPS) {
+      const last = entries[entries.length - 1]!
+      registerFold(entries.slice(0, -1), last.item, last.index, resolveReplyTarget(entries[0]!.item, messageById, rootMessage), true)
+    }
+    entries.length = 0
+  }
+
+  let dividerEpoch = 0
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const raw = items[idx]!
+    if (raw.kind === "divider") {
+      dividerEpoch += 1
+      continue
+    }
+    if (raw.kind !== "message") continue
+    const item = raw as unknown as MessageFlatItem
+    if (item.m.id === newDividerBefore) dividerEpoch += 1
+
+    if (!isBotMessageItem(raw, botAuthorIds)) {
+      const targetId = item.m.replyTo?.id
+      if (targetId) {
+        const breakRootId = rootById.get(targetId) ?? targetId
+        const active = activeRunByRoot.get(breakRootId)
+        if (active) flushTrailingRun(active.entries, messageById.get(breakRootId))
+      }
       continue
     }
 
     const rootId = rootById.get(item.m.id)
+    if (!rootId || item.m.id === rootId) continue
 
-    // Case A: Contiguous chronological burst within a replyTo chain (excluding the rootId opener).
-    if (rootId && item.m.id !== rootId) {
-      const burstDay = dateKey(item.m.createdAt)
-      const rootMessage = messageById.get(rootId)
-      let run: MessageFlatItem[] = []
-
-      const emitIfFoldable = (steps: readonly MessageFlatItem[], anchor: MessageFlatItem) => {
-        if (steps.length >= MIN_FOLDED_STEPS) {
-          emitFoldSegment(output as unknown as ChainOutputItem[], steps, anchor, resolveReplyTarget(steps[0]!, messageById, rootMessage), true, expandedGroups, revealMessageId, ctx)
-        } else {
-          for (const step of steps) output.push(step as unknown as TItem)
-          output.push(anchor as unknown as TItem)
-        }
-      }
-
-      while (i < items.length) {
-        const cur = items[i]!
-        if (!isBotMessageItem(cur, botAuthorIds) || rootById.get(cur.m.id) !== rootId || cur.m.id === rootId) break
-        const curDay = dateKey(cur.m.createdAt)
-        if (burstDay && curDay && curDay !== burstDay) break
-
-        const isAnchor = humanRepliedTargetIds.has(cur.m.id)
-          || (replyRefCount.get(cur.m.id) ?? 0) >= 2
-          || !isFoldableStep(cur.m, unfoldableIds, newDividerBefore, true)
-
-        if (isAnchor) {
-          emitIfFoldable(run, cur)
-          run = []
-          i += 1
-          continue
-        }
-        run.push(cur)
-        i += 1
-      }
-      if (run.length > MIN_FOLDED_STEPS) {
-        emitIfFoldable(run.slice(0, -1), run[run.length - 1]!)
-      } else {
-        for (const step of run) output.push(step as unknown as TItem)
-      }
-      continue
+    const partition = `${dividerEpoch}:${dateKey(item.m.createdAt)}`
+    const rootMessage = messageById.get(rootId)
+    let state = activeRunByRoot.get(rootId)
+    if (!state) {
+      state = { partition, entries: [] }
+      activeRunByRoot.set(rootId, state)
+    } else if (state.partition !== partition) {
+      flushTrailingRun(state.entries, rootMessage)
+      state.partition = partition
     }
 
-    // Case B: Contiguous un-replied Bot streak fallback (excluding replyTo root openers).
-    if (!rootId && !item.m.replyTo) {
-      const streak: MessageFlatItem[] = [item]
+    if (humanRepliedTargetIds.has(item.m.id) || !isFoldableStep(item.m, unfoldableIds, newDividerBefore, true)) {
+      if (state.entries.length >= MIN_FOLDED_STEPS) {
+        registerFold(state.entries, item, idx, resolveReplyTarget(state.entries[0]!.item, messageById, rootMessage), true)
+      }
+      state.entries.length = 0
+      continue
+    }
+    state.entries.push({ item, index: idx })
+  }
+  for (const [rootId, state] of activeRunByRoot) flushTrailingRun(state.entries, messageById.get(rootId))
+
+  // Pass 2 (Case B): Contiguous un-replied Bot streaks (no `replyTo` link across unrelated topics).
+  let i = 0
+  while (i < items.length) {
+    const raw = items[i]!
+    if (!isBotMessageItem(raw, botAuthorIds) || raw.m.replyTo || rootById.has(raw.m.id)) {
       i += 1
-      while (i < items.length) {
-        const next = items[i]!
-        if (!isBotMessageItem(next, botAuthorIds) || next.m.replyTo || rootById.has(next.m.id)) break
-        const prev = streak[streak.length - 1]!
-        if (!withinWindow(prev, next, ctx.groupWindowMs) || dateKey(prev.m.createdAt) !== dateKey(next.m.createdAt)) break
-        streak.push(next)
-        i += 1
-      }
-      let cursor = 0
-      while (cursor < streak.length) {
-        if (!isFoldableStep(streak[cursor]!.m, unfoldableIds, newDividerBefore)) {
-          output.push(streak[cursor]! as unknown as TItem)
-          cursor += 1
-          continue
-        }
-        let end = cursor
-        while (end < streak.length && isFoldableStep(streak[end]!.m, unfoldableIds, newDividerBefore)) end += 1
-        const anchorIndex = end < streak.length ? end : end - 1
-        if (anchorIndex - cursor >= MIN_FOLDED_STEPS) {
-          emitFoldSegment(output as unknown as ChainOutputItem[], streak.slice(cursor, anchorIndex), streak[anchorIndex]!, undefined, false, expandedGroups, revealMessageId, ctx)
-        } else {
-          for (let k = cursor; k <= anchorIndex; k += 1) output.push(streak[k]! as unknown as TItem)
-        }
-        cursor = anchorIndex + 1
-      }
       continue
     }
-
-    output.push(item as unknown as TItem)
+    const streak: RunEntry[] = [{ item: raw, index: i }]
     i += 1
+    while (i < items.length) {
+      if (omittedIndices.has(i)) {
+        i += 1
+        continue
+      }
+      const next = items[i]!
+      if (!isBotMessageItem(next, botAuthorIds) || next.m.replyTo || rootById.has(next.m.id)) break
+      const prev = streak[streak.length - 1]!.item
+      if (!withinWindow(prev, next, ctx.groupWindowMs) || dateKey(prev.m.createdAt) !== dateKey(next.m.createdAt)) break
+      streak.push({ item: next, index: i })
+      i += 1
+    }
+    let cursor = 0
+    while (cursor < streak.length) {
+      if (!isFoldableStep(streak[cursor]!.item.m, unfoldableIds, newDividerBefore)) {
+        cursor += 1
+        continue
+      }
+      let end = cursor
+      while (end < streak.length && isFoldableStep(streak[end]!.item.m, unfoldableIds, newDividerBefore)) end += 1
+      const anchorOffset = end < streak.length ? end : end - 1
+      if (anchorOffset - cursor >= MIN_FOLDED_STEPS) {
+        registerFold(streak.slice(cursor, anchorOffset), streak[anchorOffset]!.item, streak[anchorOffset]!.index, undefined, false)
+      }
+      cursor = anchorOffset + 1
+    }
+  }
+
+  if (foldByAnchorIdx.size === 0) return items
+
+  const activeExpandedGroupId = resolveSingleExpandedGroupId(foldByAnchorIdx.values(), options?.expandedGroups, options?.revealMessageId)
+  const output: TItem[] = []
+  for (let idx = 0; idx < items.length; idx += 1) {
+    if (omittedIndices.has(idx)) continue
+    const plan = foldByAnchorIdx.get(idx)
+    if (plan) {
+      emitFoldSegment(output as unknown as ChainOutputItem[], plan, plan.groupId === activeExpandedGroupId, ctx)
+      continue
+    }
+    output.push(items[idx]!)
   }
 
   return output
