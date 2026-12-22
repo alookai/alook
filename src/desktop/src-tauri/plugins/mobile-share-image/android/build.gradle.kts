@@ -28,7 +28,7 @@ repositories {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.18.0")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1")
