@@ -24,4 +24,15 @@ describe("character-only logo interaction", () => {
     fireEvent.blur(button)
     expect(orange).toHaveAttribute("transform", transformForProgress(0))
   })
+
+  it("binds hover and focus motion to an ancestor interactive button or link through an inner wrapper", () => {
+    const view = render(<a href="/c/me"><div><AnimatedAlookLogo /></div></a>)
+    const link = view.getByRole("link")
+    const orange = view.container.querySelector('[data-face="orange"]')!
+
+    fireEvent.focus(link)
+    expect(orange).toHaveAttribute("transform", transformForProgress(1))
+    fireEvent.blur(link)
+    expect(orange).toHaveAttribute("transform", transformForProgress(0))
+  })
 })

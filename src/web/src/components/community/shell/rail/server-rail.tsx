@@ -584,6 +584,7 @@ function ServerRailContent({
           <CommunityNavigationLink
             href={homeHref}
             active={isHomeActive}
+            data-slot="server-rail-home"
             data-active={isHomeActive ? "true" : undefined}
             onActivate={onHome}
             onPointerEnter={preloadMeRoutesBundle}
@@ -591,9 +592,11 @@ function ServerRailContent({
             navigationDisabled={dragSource !== null}
             aria-label={homeAriaLabel}
             data-testid={tid.homeButton}
-            className="group/alook grid size-10 shrink-0 place-items-center rounded-[10px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="group/alook grid size-10 shrink-0 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
-            <AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />
+            <div className={`pointer-events-none relative grid size-10 place-items-center overflow-hidden rounded-xl${characterOnly ? " bg-card" : ""}`}>
+              <AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />
+            </div>
           </CommunityNavigationLink>
           {homeBadgeCount > 0 && (
             <span

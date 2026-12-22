@@ -93,7 +93,7 @@ function useLogoMotion(
   useEffect(() => {
     const svg = svgRef.current
     const foreground = foregroundRef.current
-    const trigger = svg?.parentElement
+    const trigger = svg?.closest("a, button") ?? svg?.parentElement
     if (!svg || !foreground || !trigger) return
     if (characterOnly) {
       progressRef.current = 0
