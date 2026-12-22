@@ -1,9 +1,15 @@
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { WorkThreadSummary } from "@alook/shared"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
+import {
+  bindDesktopOnboardingSetupTurnId,
+  clearDesktopOnboardingSetupTurns,
+  registerDesktopOnboardingSetupTurn,
+} from "@/lib/community/desktop-onboarding"
 import { communityKeys } from "@/lib/query-keys"
 import { clearWorkEventClientState } from "@/lib/community/work/work-event-state"
-import { runWorkMessagePersistedHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { runWorkAccountResetHooks, runWorkMessagePersistedHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import { handleLocalWorkFrame } from "@/lib/community/work/local-work-events"
 import {
   getWorkPendingTerminalTurns,
@@ -984,6 +990,70 @@ describe("work WS events (Route B)", () => {
       activeTurnId: null,
       lastMessageAt: "2026-12-12T08:11:00.000Z",
     })
+  })
+
+  it("completes desktop onboarding setup_reply on persisted work_turn messages and clears pending turns on account reset", () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const queryClient = createWorkClient([makeThread({ status: "running", activeTurnId: "turn_onb_ws" })])
+    try {
+      registerDesktopOnboardingSetupTurn("ch_wt_1", "claude")
+      bindDesktopOnboardingSetupTurnId("ch_wt_1", "turn_onb_ws")
+      runWorkMessagePersistedHooks(queryClient, {
+        channelId: "ch_wt_1",
+        embeds: [{ kind: "work_turn", turnId: "turn_onb_ws", status: "failed" }],
+        createdAt: "2026-12-12T08:12:00.000Z",
+      })
+      expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+        kind: "lifecycle",
+        name: "desktop.onboarding",
+        surface: "setup_reply",
+        target: "claude",
+        outcome: "error",
+        errorCode: "turn_failed",
+      }))
+
+      // Empty-output failure / disconnect reconcile pushes work_thread.updated (failed) without a persisted message
+      trackSpy.mockClear()
+      setWorkThreads(queryClient, [makeThread({ status: "running", activeTurnId: "turn_onb_empty_fail" })])
+      registerDesktopOnboardingSetupTurn("ch_wt_1", "claude")
+      bindDesktopOnboardingSetupTurnId("ch_wt_1", "turn_onb_empty_fail")
+      pushThreadUpdate(queryClient, {
+        status: "failed",
+        activeTurnId: null,
+        lastError: "Agent exited without output",
+        updatedAt: "2026-12-12T08:12:30.000Z",
+      })
+      expect(trackSpy).toHaveBeenCalledTimes(1)
+      expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+        kind: "lifecycle",
+        name: "desktop.onboarding",
+        surface: "setup_reply",
+        target: "claude",
+        outcome: "error",
+        errorCode: "turn_failed",
+      }))
+      // Dedupe: subsequent persisted message or duplicate failed update must not double-emit
+      runWorkMessagePersistedHooks(queryClient, {
+        channelId: "ch_wt_1",
+        embeds: [{ kind: "work_turn", turnId: "turn_onb_empty_fail", status: "failed" }],
+        createdAt: "2026-12-12T08:12:31.000Z",
+      })
+      expect(trackSpy).toHaveBeenCalledTimes(1)
+
+      // Account reset clears pending onboarding turns so another account never emits stale replies
+      trackSpy.mockClear()
+      registerDesktopOnboardingSetupTurn("ch_wt_1", "codex")
+      runWorkAccountResetHooks(queryClient)
+      runWorkMessagePersistedHooks(queryClient, {
+        channelId: "ch_wt_1",
+        clientNonce: "srv:work-turn:turn_after_reset",
+        createdAt: "2026-12-12T08:13:00.000Z",
+      })
+      expect(trackSpy).not.toHaveBeenCalled()
+    } finally {
+      clearDesktopOnboardingSetupTurns()
+      trackSpy.mockRestore()
+    }
   })
 
   it("invalidates active workThreads once per turn when community:work.stream arrives on a stale idle cache without resurrecting an unverified ghost turn", () => {

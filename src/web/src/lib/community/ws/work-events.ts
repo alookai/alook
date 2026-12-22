@@ -9,6 +9,7 @@ import {
   type WorkSessionUsage,
   type WorkThreadStatus,
   type WorkThreadSummary,
+  type WorkTurnTerminalStatus,
 } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
@@ -25,6 +26,10 @@ import {
   recordPersistedTurn,
   recordServerUpdatedAt,
 } from "@/lib/community/work/work-event-state"
+import {
+  clearDesktopOnboardingSetupTurns,
+  completeDesktopOnboardingSetupReply,
+} from "@/lib/community/desktop-onboarding"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
 import { communityKeys } from "@/lib/query-keys"
@@ -618,6 +623,13 @@ export function handleWorkThreadUpdated(
   }
 
   const completedTurnId = prevThread?.activeTurnId ?? liveTurn?.turnId
+  if (merged.status === "failed" && completedTurnId) {
+    completeDesktopOnboardingSetupReply({
+      channelId: thread.channelId,
+      turnId: completedTurnId,
+      status: "failed",
+    })
+  }
   if (liveTurn?.terminal && (!completedTurnId || liveTurn.turnId === completedTurnId)) {
     if (isEmptyLocalTerminalTurn(liveTurn) || hasPersistedWorkTurnMessage(queryClient, thread.channelId, liveTurn.turnId)) {
       clearWorkLiveTurn(thread.channelId, liveTurn.turnId)
@@ -686,15 +698,12 @@ export function handleWorkStream(
   applyWorkStreamEvent(event)
 }
 
-function extractPersistedWorkTurnId(
+function extractPersistedWorkTurn(
   clientNonce: string | null | undefined,
   embeds: readonly unknown[] | null | undefined,
-): string | undefined {
-  if (clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) {
-    return clientNonce.slice(WORK_TURN_NONCE_PREFIX.length)
-  }
+): { turnId: string; status: WorkTurnTerminalStatus } | undefined {
   const embed = embeds?.find(
-    (entry): entry is { kind: "work_turn"; turnId: string } =>
+    (entry): entry is { kind: "work_turn"; turnId: string; status?: unknown } =>
       Boolean(
         entry
         && typeof entry === "object"
@@ -702,21 +711,33 @@ function extractPersistedWorkTurnId(
         && typeof (entry as { turnId?: unknown }).turnId === "string",
       ),
   )
-  return embed?.turnId
+  const rawStatus = embed?.status
+  const status: WorkTurnTerminalStatus =
+    rawStatus === "failed" || rawStatus === "interrupted" ? rawStatus : "completed"
+  if (clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) {
+    return { turnId: clientNonce.slice(WORK_TURN_NONCE_PREFIX.length), status }
+  }
+  return embed ? { turnId: embed.turnId, status } : undefined
 }
 
 export function ensureWorkLifecycleHooksRegistered(): void {
   registerWorkLifecycleHooks("work-events", {
     onResetAccount: (queryClient) => {
       clearWorkUndoAction()
+      clearDesktopOnboardingSetupTurns()
       if (queryClient) clearWorkEventClientState(queryClient)
       resetWorkStreamStore()
     },
     onPruneChannel: pruneWorkThreadFromCache,
     onMessagePersisted: (queryClient, payload) => {
-      const workTurnId = extractPersistedWorkTurnId(payload.clientNonce, payload.embeds)
-      if (workTurnId) {
-        markWorkThreadTurnPersisted(queryClient, payload.channelId, workTurnId, payload.createdAt)
+      const workTurn = extractPersistedWorkTurn(payload.clientNonce, payload.embeds)
+      if (workTurn) {
+        completeDesktopOnboardingSetupReply({
+          channelId: payload.channelId,
+          turnId: workTurn.turnId,
+          status: workTurn.status,
+        })
+        markWorkThreadTurnPersisted(queryClient, payload.channelId, workTurn.turnId, payload.createdAt)
       }
     },
   })

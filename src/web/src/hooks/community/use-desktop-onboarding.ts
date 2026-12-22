@@ -15,12 +15,17 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { hasOtherOpenDialogInDocument } from "@/lib/community/active-dialog"
 import {
+  bindDesktopOnboardingSetupTurnId,
+  cancelDesktopOnboardingSetupTurn,
   DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC,
   DESKTOP_ONBOARDING_SETUP_PROMPT,
   extractHealthyDesktopAgents,
   markDesktopOnboardingCompleted,
+  registerDesktopOnboardingSetupTurn,
+  resolveDesktopOnboardingConnectErrorCode,
   resolveDesktopOnboardingConnectProgress,
   resolveDesktopOnboardingConnectStage,
+  trackDesktopOnboardingEvent,
   useDesktopOnboardingCompleted,
   type DesktopOnboardingAgent,
   type DesktopOnboardingViewState,
@@ -176,6 +181,21 @@ export function useDesktopOnboarding({
   const connectInFlightRef = useRef(false)
   const retryingRuntimeRef = useRef(false)
   const [retryingRuntime, setRetryingRuntime] = useState(false)
+  const connectStartedAtRef = useRef<number | null>(null)
+  const connectSuccessLoggedRef = useRef(false)
+  const connectErrorLoggedRef = useRef<string | null>(null)
+  const agentsLoggedRef = useRef<"ok" | "no_agents" | null>(null)
+
+  useEffect(() => {
+    if (sessionActive) {
+      if (connectStartedAtRef.current === null) connectStartedAtRef.current = Date.now()
+      return
+    }
+    connectStartedAtRef.current = null
+    connectSuccessLoggedRef.current = false
+    connectErrorLoggedRef.current = null
+    agentsLoggedRef.current = null
+  }, [sessionActive])
 
   const runConnect = useCallback(async (options?: { capabilityAvailable?: boolean }) => {
     const capabilityAvailable = options?.capabilityAvailable ?? Boolean(runtimeCapability?.available)
@@ -261,13 +281,66 @@ export function useDesktopOnboarding({
     [connectedMachine],
   )
 
+  const connectErrorCode = sessionActive && !connectedMachine
+    ? resolveDesktopOnboardingConnectErrorCode({
+      online: source.online,
+      hadConnectedMachine,
+      connecting,
+      checkingRuntime,
+      runtimeAvailable: runtimeCapability ? runtimeCapability.available : true,
+      launchError,
+      connectTimedOut,
+      connectSilentError,
+    })
+    : null
+
+  useEffect(() => {
+    if (!sessionActive) return
+    const elapsedMs = connectStartedAtRef.current !== null ? Math.max(0, Date.now() - connectStartedAtRef.current) : 0
+    if (connectedMachine) {
+      if (!connectSuccessLoggedRef.current) {
+        connectSuccessLoggedRef.current = true
+        connectErrorLoggedRef.current = null
+        trackDesktopOnboardingEvent({ stage: "connect", outcome: "ok", durationMs: elapsedMs })
+      }
+      const nextAgentState = healthyAgents.length > 0 ? "ok" : "no_agents"
+      if (agentsLoggedRef.current !== nextAgentState && !(agentsLoggedRef.current === "ok" && nextAgentState === "no_agents")) {
+        agentsLoggedRef.current = nextAgentState
+        trackDesktopOnboardingEvent({
+          stage: "agents",
+          outcome: nextAgentState === "ok" ? "ok" : "error",
+          errorCode: nextAgentState === "no_agents" ? "no_agents" : undefined,
+          value: healthyAgents.length,
+        })
+      }
+      return
+    }
+    if (connectErrorCode && connectErrorLoggedRef.current !== connectErrorCode) {
+      connectErrorLoggedRef.current = connectErrorCode
+      trackDesktopOnboardingEvent({
+        stage: "connect",
+        outcome: connectErrorCode === "timeout" ? "timeout" : "error",
+        errorCode: connectErrorCode,
+        durationMs: elapsedMs,
+      })
+    }
+  }, [connectErrorCode, connectedMachine, healthyAgents.length, sessionActive])
+
   const handleSkip = useCallback(() => {
+    const elapsedMs = connectStartedAtRef.current !== null ? Math.max(0, Date.now() - connectStartedAtRef.current) : 0
+    trackDesktopOnboardingEvent({
+      stage: connectedMachine ? "agents" : "connect",
+      outcome: "cancelled",
+      target: connectedMachine ? (healthyAgents.length > 0 ? "pick_agent" : "no_agents") : (connectErrorCode ?? "connecting"),
+      errorCode: "skipped",
+      durationMs: elapsedMs,
+    })
     markDesktopOnboardingCompleted(accountId)
     setSessionStarted(false)
     setHadConnectedMachine(false)
     setConnectSilentError(null)
     setConnectElapsedSec(0)
-  }, [accountId])
+  }, [accountId, connectErrorCode, connectedMachine, healthyAgents.length])
 
   const handleRefresh = useCallback(() => {
     void machinesQuery.refetch()
@@ -275,6 +348,8 @@ export function useDesktopOnboarding({
 
   const handleRetry = useCallback(() => {
     if (retryingRuntimeRef.current || connectInFlightRef.current || connecting || !source.online) return
+    connectStartedAtRef.current = Date.now()
+    connectErrorLoggedRef.current = null
     setConnectSilentError(null)
     setHadConnectedMachine(false)
     setConnectElapsedSec(0)
@@ -312,6 +387,7 @@ export function useDesktopOnboarding({
       if (!connectedMachine || startingAgentId) return
       setStartingAgentId(agent.id)
       setLaunchAgentError(null)
+      const startedAtMs = Date.now()
       const model = requiresExplicitModel(agent.id) ? (agent.defaultModelId ?? null) : null
       let targetChannelId: string | null = null
       let clientNonce: string | null = null
@@ -367,6 +443,7 @@ export function useDesktopOnboarding({
         if (uiHandlers.replacePath) uiHandlers.replacePath(href)
         else router.replace(href)
 
+        registerDesktopOnboardingSetupTurn(targetChannelId, agent.id, startedAtMs)
         const res = await sendWorkTurnLocalFirst(
           queryClient,
           {
@@ -379,13 +456,19 @@ export function useDesktopOnboarding({
           },
           currentUser.id,
         )
+        bindDesktopOnboardingSetupTurnId(targetChannelId, res.turnId)
+        trackDesktopOnboardingEvent({ stage: "setup_prompt", target: agent.id, outcome: "ok", durationMs: Math.max(0, Date.now() - startedAtMs) })
         settleOptimisticLiveTurn(targetChannelId, optimisticTurnId, res)
       } catch (err) {
+        const elapsedMs = Math.max(0, Date.now() - startedAtMs)
         if (navigated && targetChannelId) {
+          cancelDesktopOnboardingSetupTurn(targetChannelId)
+          trackDesktopOnboardingEvent({ stage: "setup_prompt", target: agent.id, outcome: "error", errorCode: "send_failed", durationMs: elapsedMs })
           rollbackOptimisticSend(registry, targetChannelId, clientNonce, optimisticTurnId)
           toastApiError(err, "Failed to send setup prompt")
           return
         }
+        trackDesktopOnboardingEvent({ stage: "setup_prompt", target: agent.id, outcome: "error", errorCode: "create_thread_failed", durationMs: elapsedMs })
         setStartingAgentId(null)
         const message = getErrorMessage(err, "Couldn't start this agent. Try again.")
         setLaunchAgentError(message)
@@ -410,15 +493,7 @@ export function useDesktopOnboarding({
     ],
   )
 
-  const isWaitingToConnect =
-    sessionActive
-    && !connectedMachine
-    && source.online
-    && !(!checkingRuntime && runtimeCapability && !runtimeCapability.available)
-    && !launchError
-    && !connectSilentError
-    && !connectTimedOut
-    && !(hadConnectedMachine && !connecting)
+  const isWaitingToConnect = sessionActive && !connectedMachine && !connectErrorCode
 
   useEffect(() => {
     if (!isWaitingToConnect) return

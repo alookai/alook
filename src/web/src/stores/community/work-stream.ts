@@ -12,6 +12,7 @@ import {
   type WorkTurnBlock,
   type WorkTurnTerminalStatus,
 } from "@alook/shared"
+import { completeDesktopOnboardingSetupReply } from "@/lib/community/desktop-onboarding"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
 
 type BufferedStreamPatch = {
@@ -541,6 +542,12 @@ export function applyLocalWorkTurnDone(
   },
 ): void {
   if (!frame.turnId || isWorkTurnFinalized(frame.turnId)) return
+  completeDesktopOnboardingSetupReply({
+    channelId,
+    turnId: frame.turnId,
+    status: frame.status,
+    durationMs: frame.durationMs,
+  })
   if (
     isHiddenWorkTurn({
       status: frame.status,

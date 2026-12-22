@@ -9,10 +9,13 @@ import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import {
+  clearDesktopOnboardingSetupTurns,
+  completeDesktopOnboardingSetupReply,
   DESKTOP_ONBOARDING_SETUP_PROMPT,
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
 } from "@/lib/community/desktop-onboarding"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
@@ -806,5 +809,160 @@ describe("DesktopOnboardingPrompt", () => {
     await act(async () => { await Promise.resolve() })
     expectDismissibleError("Couldn't finish setup. Try again.")
     third.view.unmount()
+  })
+
+  it("emits deduplicated WAE desktop.onboarding lifecycle signals across connect, no-agents -> agents, setup_prompt, and setup_reply without firing first_human_message", async () => {
+    clearDesktopOnboardingSetupTurns()
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const analytics = await import("@/lib/product-analytics")
+    const firstHumanSpy = vi.spyOn(analytics, "captureFirstHumanMessage")
+
+    try {
+      // 1. Timeout -> Retry -> Connected (no_agents) -> Agents found -> Pick agent -> setup_reply dedup
+      mocks.pair.connectTimedOut = true
+      const { rerender, view } = renderPrompt({ accountId: "acct-wae-flow" })
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          kind: "lifecycle",
+          name: "desktop.onboarding",
+          surface: "connect",
+          outcome: "timeout",
+          errorCode: "timeout",
+        }))
+      })
+      expect(trackSpy.mock.calls.filter(([e]) => e.surface === "connect" && e.outcome === "timeout")).toHaveLength(1)
+
+      mocks.pair.connectTimedOut = false
+      mocks.pair.connect.mockResolvedValue({ key: "pair-1" })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingRetry))
+      mocks.machines.machines = [
+        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [] }),
+      ]
+      rerender({ accountId: "acct-wae-flow" })
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          kind: "lifecycle",
+          name: "desktop.onboarding",
+          surface: "connect",
+          outcome: "ok",
+        }))
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          kind: "lifecycle",
+          name: "desktop.onboarding",
+          surface: "agents",
+          outcome: "error",
+          errorCode: "no_agents",
+          value: 0,
+        }))
+      })
+
+      rerender({ accountId: "acct-wae-flow" })
+      expect(trackSpy.mock.calls.filter(([e]) => e.surface === "connect" && e.outcome === "ok")).toHaveLength(1)
+      expect(trackSpy.mock.calls.filter(([e]) => e.surface === "agents" && e.errorCode === "no_agents")).toHaveLength(1)
+
+      mocks.machines.machines = [
+        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] }),
+      ]
+      rerender({ accountId: "acct-wae-flow" })
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          kind: "lifecycle",
+          name: "desktop.onboarding",
+          surface: "agents",
+          outcome: "ok",
+          value: 1,
+        }))
+      })
+
+      mocks.createThreadMutateAsync.mockResolvedValue({ thread: { channelId: "ch-welcome-wae" } })
+      mocks.sendWorkTurnLocalFirst.mockResolvedValue({ turnId: "turn-wae-1" })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          kind: "lifecycle",
+          name: "desktop.onboarding",
+          surface: "setup_prompt",
+          target: "claude",
+          outcome: "ok",
+        }))
+      })
+
+      expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome-wae", turnId: "turn-wae-1", status: "completed", durationMs: 1400 })).toBe(true)
+      expect(completeDesktopOnboardingSetupReply({ channelId: "ch-welcome-wae", turnId: "turn-wae-1", status: "completed" })).toBe(false)
+      expect(trackSpy.mock.calls.filter(([e]) => e.surface === "setup_reply")).toHaveLength(1)
+      expect(firstHumanSpy).not.toHaveBeenCalled()
+      view.unmount()
+
+      // 2. create_thread_failed & send_failed (cancels pending setup turn)
+      trackSpy.mockClear()
+      mocks.machines.machines = []
+      mocks.createThreadMutateAsync.mockRejectedValueOnce(new Error("thread boom"))
+      const errView = renderPrompt({ accountId: "acct-wae-err" })
+      mocks.machines.machines = [
+        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] }),
+      ]
+      errView.rerender({ accountId: "acct-wae-err" })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          surface: "setup_prompt",
+          target: "claude",
+          outcome: "error",
+          errorCode: "create_thread_failed",
+        }))
+      })
+
+      mocks.createThreadMutateAsync.mockResolvedValueOnce({ thread: { channelId: "ch-send-fail" } })
+      mocks.sendWorkTurnLocalFirst.mockRejectedValueOnce(new Error("send boom"))
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          surface: "setup_prompt",
+          target: "claude",
+          outcome: "error",
+          errorCode: "send_failed",
+        }))
+      })
+      expect(completeDesktopOnboardingSetupReply({ channelId: "ch-send-fail", status: "completed" })).toBe(false)
+      errView.view.unmount()
+
+      // 3. Skip from no-agents emits stage: "agents", target: "no_agents"; skip from connect error emits connectErrorCode
+      trackSpy.mockClear()
+      mocks.machines.machines = []
+      const skipView = renderPrompt({ accountId: "acct-wae-skip" })
+      mocks.machines.machines = [
+        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [] }),
+      ]
+      skipView.rerender({ accountId: "acct-wae-skip" })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
+      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "lifecycle",
+        name: "desktop.onboarding",
+        surface: "agents",
+        target: "no_agents",
+        outcome: "cancelled",
+        errorCode: "skipped",
+      }))
+      skipView.view.unmount()
+
+      trackSpy.mockClear()
+      mocks.machines.machines = []
+      mocks.pair.connectTimedOut = true
+      const skipErrView = renderPrompt({ accountId: "acct-wae-skip-err" })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
+      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "lifecycle",
+        name: "desktop.onboarding",
+        surface: "connect",
+        target: "timeout",
+        outcome: "cancelled",
+        errorCode: "skipped",
+      }))
+      skipErrView.view.unmount()
+    } finally {
+      clearDesktopOnboardingSetupTurns()
+      trackSpy.mockRestore()
+      firstHumanSpy.mockRestore()
+    }
   })
 })
