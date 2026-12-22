@@ -243,7 +243,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     category: "email",
     transport: "daemon_poll",
     supportsGroups: false,
-    shortDescription: "Owner Gmail inbox sync, drafts, and policy-gated replies on your machine",
+    shortDescription: "Owner Gmail inbox sync, drafts, and policy-gated replies on your computer",
     defaultNamePlaceholder: "e.g. Work Gmail",
     protocol: "gmail",
     secretMode: "none",

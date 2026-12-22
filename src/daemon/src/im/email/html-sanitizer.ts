@@ -21,15 +21,15 @@ export function decodeHtmlEntities(text: string): string {
 function isCssHidden(raw: string): boolean {
   const css = decodeHtmlEntities(raw).replace(/\/\*[\s\S]*?\*\//g, "").toLowerCase();
   if (
-    /\bdisplay\s*:\s*none\b|\bvisibility\s*:\s*(?:hidden|collapse)\b|\b(?:left|top|text-indent)\s*:\s*-\d{3,}px\b|\bclip\s*:\s*rect\s*\(\s*0|\btransform\s*:\s*scale\s*\(\s*0(?:\.0+)?\s*\)|\bclip-path\s*:\s*inset\s*\(\s*100%/.test(css)
-    || /\bcolor\s*:\s*(?:transparent|white|#fff(?:fff(?:ff)?)?|#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b|rgb\s*\(\s*255\s*,\s*255\s*,\s*255\s*\)|rgba\s*\(\s*255\s*,\s*255\s*,\s*255\s*,[^)]*\)|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?\s*\))(?:\s*!important)?(?:\s*;|\s*$)/.test(css)
-    || (/\b(?:max-)?(?:width|height)\s*:\s*0(?:\.0+)?(?:px|pt|em|rem|%)?(?:\s*!important)?(?:\s*;|\s*$)/.test(css) && /\boverflow(?:-[xy])?\s*:\s*hidden\b/.test(css))
+    /(?<![-\w])display\s*:\s*none\b|(?<![-\w])visibility\s*:\s*(?:hidden|collapse)\b|(?<![-\w])(?:left|top|text-indent)\s*:\s*-\d{3,}px\b|(?<![-\w])clip\s*:\s*rect\s*\(\s*0|(?<![-\w])transform\s*:\s*scale\s*\(\s*0(?:\.0+)?\s*\)|(?<![-\w])clip-path\s*:\s*inset\s*\(\s*100%/.test(css)
+    || /(?<![-\w])color\s*:\s*(?:transparent|white|#fff(?:fff(?:ff)?)?|#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b|rgb\s*\(\s*255\s*,\s*255\s*,\s*255\s*\)|rgba\s*\(\s*255\s*,\s*255\s*,\s*255\s*,[^)]*\)|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?\s*\))(?:\s*!important)?(?:\s*;|\s*$)/.test(css)
+    || (/(?<![-\w])(?:max-)?(?:width|height)\s*:\s*0(?:\.0+)?(?:px|pt|em|rem|%)?(?:\s*!important)?(?:\s*;|\s*$)/.test(css) && /(?<![-\w])overflow(?:-[xy])?\s*:\s*hidden\b/.test(css))
   ) {
     return true;
   }
-  const opacity = css.match(/\bopacity\s*:\s*([0-9]*\.?[0-9]+)(?:\s*!important)?(?:\s*;|\s*$)/);
+  const opacity = css.match(/(?<![-\w])opacity\s*:\s*([0-9]*\.?[0-9]+)(?:\s*!important)?(?:\s*;|\s*$)/);
   if (opacity && Number.parseFloat(opacity[1]!) <= 0.05) return true;
-  const fontSize = css.match(/\bfont-size\s*:\s*([0-9]*\.?[0-9]+)(px|pt|em|rem|%)?(?:\s*!important)?(?:\s*;|\s*$)/);
+  const fontSize = css.match(/(?<![-\w])font-size\s*:\s*([0-9]*\.?[0-9]+)(px|pt|em|rem|%)?(?:\s*!important)?(?:\s*;|\s*$)/);
   if (fontSize) {
     const val = Number.parseFloat(fontSize[1]!);
     const unit = fontSize[2] ?? "px";

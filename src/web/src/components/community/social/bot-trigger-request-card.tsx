@@ -455,9 +455,12 @@ export function BotTriggerRequestCard({
   }
 
   const isEmailConnected = Boolean(
-    connectedEmailAddress ||
-      matchedDecision?.webhook?.connectionStatus === "connected" ||
-      effectiveRequest.result?.connectionStatus === "connected",
+    !postEmailConnectError &&
+      !connectEmail.isPending &&
+      (connectedEmailAddress ||
+        (!isUpdateCredentials &&
+          (matchedDecision?.webhook?.connectionStatus === "connected" ||
+            effectiveRequest.result?.connectionStatus === "connected"))),
   )
 
   const urlLabel = triggerUrlLabel(effectiveRequest.provider)

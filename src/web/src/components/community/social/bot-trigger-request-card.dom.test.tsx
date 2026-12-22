@@ -962,4 +962,70 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByText("Account")).toBeInTheDocument()
     expect(screen.getByText("owner@gmail.com")).toBeInTheDocument()
   })
+
+  it("keeps retry form visible when Gmail updateCredentials connect fails on an already-connected trigger and recovers on retry", async () => {
+    const emailReauthReq = requestFixture({
+      requestId: "req-gm-reauth-fail",
+      action: "update",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      targetTriggerId: "wh-gm-connected",
+      targetName: "Work Gmail",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+
+    mocks.request
+      .mockResolvedValueOnce({
+        botTrigger: {
+          ...emailReauthReq,
+          status: "approved",
+          resolvedAt: "2026-12-22T10:15:00.000Z",
+          result: {
+            triggerId: "wh-gm-connected",
+            name: "Work Gmail",
+            provider: "gmail",
+            category: "email",
+            transport: "daemon_poll",
+            connectionStatus: "connected",
+          },
+        },
+        webhook: webhookFixture({
+          id: "wh-gm-connected",
+          provider: "gmail",
+          category: "email",
+          transport: "daemon_poll",
+          connectionStatus: "connected",
+          name: "Work Gmail",
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        code: "invalid_credentials",
+        error: "Gmail rejected the email address or App Password.",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        accountEmail: "owner@gmail.com",
+        status: "connected",
+      })
+
+    render(<BotTriggerRequestCard request={emailReauthReq} messageId="msg-gm-reauth-fail" viewerUserId="owner-1" />)
+    fireEvent.change(screen.getByTestId(tid.botTriggerEmailAddressInput), { target: { value: "owner@gmail.com" } })
+    fireEvent.change(screen.getByTestId(tid.botTriggerEmailAppPasswordInput), { target: { value: "xxxx xxxx xxxx xxxx" } })
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Gmail rejected the email address or App Password."),
+    )
+    expect(screen.queryByText("Gmail connected")).toBeNull()
+    expect(screen.getByRole("button", { name: "Retry Gmail connect" })).toBeInTheDocument()
+
+    fireEvent.change(screen.getByTestId(tid.botTriggerEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
+    fireEvent.click(screen.getByRole("button", { name: "Retry Gmail connect" }))
+
+    await waitFor(() => expect(screen.getByText("Gmail connected")).toBeInTheDocument())
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
 })

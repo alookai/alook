@@ -371,6 +371,17 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     expect(cleaned).toBe("Hello World!");
     expect(cleaned).not.toMatch(/HIDDEN|alert|tracker/);
 
+    // Normal styled HTML emails (white background, transparent border, zero border-width) must NOT be falsely stripped
+    const normalStyledHtml = [
+      '<div style="background-color:#ffffff; color:#111">White bg email</div>',
+      '<span style="border-color:transparent">Transparent border</span>',
+      '<table style="border-width:0;overflow:hidden"><tr><td>Table cell</td></tr></table>',
+    ].join("\n");
+    const normalCleaned = sanitizeHtmlToPlainText(normalStyledHtml);
+    expect(normalCleaned).toContain("White bg email");
+    expect(normalCleaned).toContain("Transparent border");
+    expect(normalCleaned).toContain("Table cell");
+
     // MIME 64-part cap + Message-ID validation + References truncation (P2)
     const boundary = "B64";
     const manyParts = Array.from({ length: 100 }, (_, i) => `--${boundary}\r\nContent-Type: text/plain\r\n\r\npart-${i}\r\n`).join("");

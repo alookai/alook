@@ -263,13 +263,13 @@ export function validateEmailHeaderValue(
   }
   if (field === "To" || field === "Cc" || field === "Bcc") {
     const normalized = normalizeStrictEmailAddress(value);
-    return normalized ? { ok: true, value: normalized } : { ok: false, field, error: `${field} must be a valid RFC 5322 addr-spec` };
+    return normalized ? { ok: true, value: normalized } : { ok: false, field, error: `${field} must be a valid email address` };
   }
   if (field === "In-Reply-To" || field === "References") {
     if (CTRL_RE.test(value)) return { ok: false, field, error: `${field} must not contain control characters or tabs` };
     const tokens = value.trim().split(/\s+/).filter(Boolean);
     if (!tokens.length || !tokens.every((t) => MSG_ID_RE.test(t))) {
-      return { ok: false, field, error: `${field} must contain valid RFC 5322 <msg-id> values` };
+      return { ok: false, field, error: `${field} must contain valid Message-ID values` };
     }
   }
   const max = field === "References" ? EMAIL_REFERENCES_MAX_LENGTH : field === "Attachment-Filename" ? EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH : EMAIL_HEADER_VALUE_MAX_LENGTH;
