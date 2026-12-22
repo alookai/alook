@@ -1,3 +1,6 @@
+// RFC 6455 / WHATWG WebSocket.close(code) permits only 1000 or 3000-4999 from browsers/WKWebView.
+export const WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED = 4011
+
 export type CommunityWsSubscription = {
   channelId?: string
   secondaryChannelId?: string

@@ -14,7 +14,7 @@ import {
   type CommunityBrowserEventFailureReason,
   type CommunityWsEvent,
 } from "@alook/shared"
-import { type CommunityWsLifecycleRecoveryTrigger } from "@/lib/community/ws/ws-connection-types"
+import { WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED, type CommunityWsLifecycleRecoveryTrigger } from "@/lib/community/ws/ws-connection-types"
 import { createDesktopWsActivityReporter, resolveUserWsClientKind, type DesktopWsActivityReporter } from "@/lib/desktop-ws-activity"
 import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
@@ -713,7 +713,7 @@ export function useUserWs(
         if (!ownsAuthenticatedConnection(ws, generation) || isOffline() || callback !== onMessageRef.current) throw new DOMException("Retired WebSocket admission", "AbortError")
       }
       if (isCommunityBatch || pendingAdmissions > 0) {
-        if (pendingAdmissions >= 32) { ws.close(1011, "Community admission overloaded"); return }
+        if (pendingAdmissions >= 32) { ws.close(WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED, "Community admission overloaded"); return }
         pendingAdmissions++
         communityAdmission = communityAdmission.then(async () => {
           if (!ownsAuthenticatedConnection(ws, generation) || isOffline() || callback !== onMessageRef.current) return
