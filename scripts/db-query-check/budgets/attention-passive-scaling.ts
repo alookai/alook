@@ -2,13 +2,19 @@ import type Sqlite from "better-sqlite3"
 import { measureSqlCost } from "../lib.mjs"
 import { createMigratedDb } from "../../../src/shared/test/helpers/migrated-db"
 import { getAccountAttentionProjection } from "../../../src/shared/src/db/queries/community/attention"
-import { listVisibleTopLevelChannelsForUser } from "../../../src/shared/src/db/queries/community/channel"
+import { discoverVisibleTopLevelChannelsForUser } from "../../../src/shared/src/community/kernel"
 import {
   listEligibleUnreadChannels,
   listEligibleUnreadDms,
   listEligibleUnreadGroupDms,
-  listEligibleUnreadGroupDmThreads,
 } from "../../../src/shared/src/db/queries/community/inbox"
+import {
+  buildHomeUnreadQuery,
+  buildParticipatingUnreadCandidateThreadsQuery,
+  mapHomeUnreadRows,
+  partitionHomeChannelsByLevel,
+  runUnreadBuckets,
+} from "../../../src/shared/src/db/queries/community/inbox-unread-helpers"
 import { loadUserNotificationSettingLookup } from "../../../src/shared/src/db/queries/community/notification-eligibility"
 
 export const PASSIVE_SCALING_SMALL_N = 20
@@ -120,18 +126,25 @@ export function createPassiveUnreadScalingFixture(n: number, level: "nothing" | 
     const insMsg = sqlite.prepare(
       "INSERT INTO community_message (id, author_id, content, channel_id, seq, created_at) VALUES (?, 'author', ?, ?, ?, ?)",
     )
-    const insSeq = sqlite.prepare("INSERT INTO community_message_seq (channel_id, next_seq) VALUES (?, ?)")
-    const insRead = sqlite.prepare(
-      "INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, 'viewer', ?, ?, ?, ?)",
+    const updSeq = sqlite.prepare("UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = ?")
+    const insCursor = sqlite.prepare(
+      "INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES ('viewer', ?, ?, 0, ?, ?, ?, ?, 0)",
     )
     const insMention = sqlite.prepare(
       "INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at) VALUES (?, ?, ?, 'mention', 0, ?)",
     )
 
-    const seedUnreadBacklog = (channelId: string, withReadState: boolean) => {
+    const seedUnreadBacklog = (channelId: string, withReadState: boolean, participating = false) => {
       insMsg.run(`${channelId}_m0`, "baseline message", channelId, 1, "2026-12-01T01:00:00.000Z")
-      if (withReadState) {
-        insRead.run(`rs_${channelId}`, channelId, "2026-12-01T01:00:00.000Z", `${channelId}_m0`, 1)
+      if (withReadState || participating) {
+        insCursor.run(
+          channelId,
+          participating ? 1 : 0,
+          withReadState ? 1 : 0,
+          withReadState ? `${channelId}_m0` : null,
+          withReadState ? "2026-12-01T01:00:00.000Z" : null,
+          participating ? 1 : 0,
+        )
       }
       for (let i = 1; i <= n; i++) {
         const hh = String(Math.floor(i / 3600)).padStart(2, "0")
@@ -139,56 +152,56 @@ export function createPassiveUnreadScalingFixture(n: number, level: "nothing" | 
         const ss = String(i % 60).padStart(2, "0")
         insMsg.run(`${channelId}_m${i}`, `unread ${i}`, channelId, i + 1, `2026-12-02T${hh}:${mm}:${ss}.000Z`)
       }
-      insSeq.run(channelId, n + 1)
+      updSeq.run(n + 1, n + 1, channelId)
     }
 
     if (level === "nothing") {
       insCh.run("ch_muted_rs", "srv_1", "muted-rs", "text", 0, null, null, startIso, lastIso)
       insNotif.run("ns_ch_muted_rs", "ch_muted_rs", "nothing")
-      seedUnreadBacklog("ch_muted_rs", true)
+      seedUnreadBacklog("ch_muted_rs", true, false)
       insMention.run("mnt_unrelated_muted", "ch_muted_rs_m0", "author", startIso)
 
       insCh.run("ch_muted_no_rs", "srv_1", "muted-no-rs", "text", 1, null, null, startIso, lastIso)
       insNotif.run("ns_ch_muted_no_rs", "ch_muted_no_rs", "nothing")
-      seedUnreadBacklog("ch_muted_no_rs", false)
+      seedUnreadBacklog("ch_muted_no_rs", false, false)
 
       insCh.run("dm_muted", null, null, "dm", 0, null, null, startIso, lastIso)
       insMem.run("cm_dm_v", "dm_muted", "viewer", "access", startIso)
       insMem.run("cm_dm_a", "dm_muted", "author", "access", startIso)
       insNotif.run("ns_dm_muted", "dm_muted", "nothing")
-      seedUnreadBacklog("dm_muted", true)
+      seedUnreadBacklog("dm_muted", true, true)
 
       insCh.run("grp_muted", null, "Muted Group", "group_dm", 0, null, null, startIso, lastIso)
       insMem.run("cm_grp_v", "grp_muted", "viewer", "access", startIso)
       insMem.run("cm_grp_a", "grp_muted", "author", "access", startIso)
       insNotif.run("ns_grp_muted", "grp_muted", "nothing")
-      seedUnreadBacklog("grp_muted", true)
+      seedUnreadBacklog("grp_muted", true, true)
 
       insCh.run("grp_th_muted", null, "Muted Thread", "thread", 0, "grp_muted", "grp_muted_m0", startIso, lastIso)
       insNotif.run("ns_grp_th_muted", "grp_th_muted", "nothing")
-      seedUnreadBacklog("grp_th_muted", true)
+      seedUnreadBacklog("grp_th_muted", true, true)
       insMem.run("cm_grp_th_v", "grp_th_muted", "viewer", "notify", startIso)
     } else {
       insCh.run("ch_mentions", "srv_1", "mentions-only", "text", 0, null, null, startIso, lastIso)
       insNotif.run("ns_ch_mentions", "ch_mentions", "mentions")
-      seedUnreadBacklog("ch_mentions", true)
+      seedUnreadBacklog("ch_mentions", true, false)
       insMention.run("mnt_unrelated_mentions", "ch_mentions_m0", "author", startIso)
 
       insCh.run("dm_mentions", null, null, "dm", 0, null, null, startIso, lastIso)
       insMem.run("cm_dm_v", "dm_mentions", "viewer", "access", startIso)
       insMem.run("cm_dm_a", "dm_mentions", "author", "access", startIso)
       insNotif.run("ns_dm_mentions", "dm_mentions", "mentions")
-      seedUnreadBacklog("dm_mentions", true)
+      seedUnreadBacklog("dm_mentions", true, true)
 
       insCh.run("grp_mentions", null, "Mentions Group", "group_dm", 0, null, null, startIso, lastIso)
       insMem.run("cm_grp_v", "grp_mentions", "viewer", "access", startIso)
       insMem.run("cm_grp_a", "grp_mentions", "author", "access", startIso)
       insNotif.run("ns_grp_mentions", "grp_mentions", "mentions")
-      seedUnreadBacklog("grp_mentions", true)
+      seedUnreadBacklog("grp_mentions", true, true)
 
       insCh.run("grp_th_mentions", null, "Mentions Thread", "thread", 0, "grp_mentions", "grp_mentions_m0", startIso, lastIso)
       insNotif.run("ns_grp_th_mentions", "grp_th_mentions", "mentions")
-      seedUnreadBacklog("grp_th_mentions", true)
+      seedUnreadBacklog("grp_th_mentions", true, true)
       insMem.run("cm_grp_th_v", "grp_th_mentions", "viewer", "notify", startIso)
     }
   })()
@@ -364,17 +377,35 @@ async function sampleAtBacklog(n: number, failures: string[]): Promise<Attention
       const passiveOnlyQueries = queries.filter((entry) => /\bpassive_msg\b/i.test(entry.sql))
       mentionsPassiveProbes = measureCapturedSqlCost(fixture.sqlite, passiveOnlyQueries)
 
-      const visibleTopLevelChannels = await listVisibleTopLevelChannelsForUser(fixture.db, "viewer")
+      const visibleTopLevelChannels = await discoverVisibleTopLevelChannelsForUser(fixture.db, "viewer")
       const settings = await loadUserNotificationSettingLookup(fixture.db, "viewer", { includeServerDefaults: true })
       const runUnreadSurfaces = async (includePassive: boolean) => {
-        const res = await fixture.captureQueries(() =>
-          Promise.all([
+        const res = await fixture.captureQueries(async () => {
+          const groupThreads = await buildParticipatingUnreadCandidateThreadsQuery(
+            fixture.db,
+            "viewer",
+            ["grp_mentions"],
+            { unarchivedOnly: true },
+          )
+          await Promise.all([
             listEligibleUnreadChannels(fixture.db, "viewer", [], { settings, visibleTopLevelChannels, includePassive }),
             listEligibleUnreadDms(fixture.db, "viewer", { settings, dmChannelIds: ["dm_mentions"], includePassive }),
             listEligibleUnreadGroupDms(fixture.db, "viewer", { settings, groupDmChannelIds: ["grp_mentions"], includePassive }),
-            listEligibleUnreadGroupDmThreads(fixture.db, "viewer", { settings, groupDmChannelIds: ["grp_mentions"], includePassive }),
-          ]),
-        )
+            groupThreads.length > 0
+              ? runUnreadBuckets(
+                  fixture.db,
+                  partitionHomeChannelsByLevel(
+                    groupThreads.map((t) => t.id),
+                    settings,
+                    includePassive,
+                    new Map(groupThreads.map((t) => [t.id, t.parentChannelId])),
+                  ),
+                  (ids, mode) => buildHomeUnreadQuery(fixture.db, "viewer", ids, mode),
+                  mapHomeUnreadRows,
+                )
+              : Promise.resolve([]),
+          ])
+        })
         return measureCapturedSqlCost(fixture.sqlite, res.queries)
       }
 

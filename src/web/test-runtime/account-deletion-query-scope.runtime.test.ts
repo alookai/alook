@@ -25,7 +25,7 @@ it("bounds account snapshots and deletion as unrelated live accounts and read st
     await raw.batch([
       raw.prepare("INSERT INTO user(id,name,email,discriminator) VALUES(?,?,?,'9999')").bind(owner, owner, `${owner}@test.example`),
       raw.prepare("INSERT INTO community_message(id,channel_id,author_id,seq,created_at) VALUES(?,?,?,2,'2026-01-02')").bind(authored, channel, owner),
-      raw.prepare("INSERT INTO community_read_state(id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES(?,?,?,?,2,'2026-01-02') ON CONFLICT(user_id,channel_id) DO UPDATE SET last_read_message_id=excluded.last_read_message_id,last_read_seq=excluded.last_read_seq").bind(`${prefix}_read`, reader, channel, authored),
+      raw.prepare("INSERT INTO account_channel_cursor(account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES(?,?,1,0,2,?,'2026-01-02',0,0) ON CONFLICT(account_id,channel_id) DO UPDATE SET read_message_id=excluded.read_message_id,read_seq=excluded.read_seq").bind(reader, channel, authored),
     ])
   }
   try {
@@ -40,12 +40,12 @@ it("bounds account snapshots and deletion as unrelated live accounts and read st
     for (const count of [10, 1000, 10000]) {
       await raw.prepare("WITH RECURSIVE n(i) AS (SELECT ? UNION ALL SELECT i+1 FROM n WHERE i+1<=?) INSERT INTO user(id,name,email,discriminator) SELECT ?||i,?||i,?||i||'@test.example','0001' FROM n").bind(previous+1,count,`${prefix}_foreign_`,`${prefix}_foreign_`,`${prefix}_foreign_`).run()
       await raw.prepare("INSERT INTO community_channel(id,type,created_at) SELECT id||'_dm','dm','2026-01-01' FROM user WHERE id>=? AND id<? AND NOT EXISTS(SELECT 1 FROM community_channel WHERE id=user.id||'_dm')").bind(`${prefix}_foreign_`,`${prefix}_foreign_\uffff`).run()
-      await raw.prepare("INSERT INTO community_read_state(id,user_id,channel_id,last_read_seq,last_read_at) SELECT id||'_read',id,id||'_dm',0,'2026-01-01' FROM user WHERE id>=? AND id<? AND NOT EXISTS(SELECT 1 FROM community_read_state WHERE user_id=user.id)").bind(`${prefix}_foreign_`,`${prefix}_foreign_\uffff`).run()
+      await raw.prepare("INSERT OR REPLACE INTO account_channel_cursor(account_id,channel_id,participating,floor_seq,read_seq,read_at,has_unread,updated_rev) SELECT id,id||'_dm',1,0,0,'2026-01-01',0,0 FROM user WHERE id>=? AND id<? AND NOT EXISTS(SELECT 1 FROM account_channel_cursor WHERE account_id=user.id)").bind(`${prefix}_foreign_`,`${prefix}_foreign_\uffff`).run()
       await seed()
       const snapshots = await raw.batch(snapshotSql.map(q => raw.prepare(q.sql).bind(...q.params)))
       const deleted = await raw.batch(mutations.map(q => raw.prepare(q.sql).bind(...q.params)))
       expect(deleted.at(-1)!.results).toEqual([{ id: owner }])
-      expect(await raw.prepare("SELECT last_read_message_id AS id,last_read_seq AS seq FROM community_read_state WHERE user_id=? AND channel_id=?").bind(reader,channel).first()).toEqual({ id:prior,seq:1 })
+      expect(await raw.prepare("SELECT read_message_id AS id,read_seq AS seq FROM account_channel_cursor WHERE account_id=? AND channel_id=?").bind(reader,channel).first()).toEqual({ id:prior,seq:1 })
       expect(await raw.prepare("SELECT id FROM user WHERE id=?").bind(reader).first()).toEqual({id:reader})
       reads.push([...snapshots, ...deleted].map(r => r.meta.rows_read)); previous = count
     }

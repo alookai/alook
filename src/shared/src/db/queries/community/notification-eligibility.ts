@@ -1,11 +1,11 @@
 import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import {
+  accountChannelCursor,
   communityMention,
   communityMessage,
   communityChannel,
   communityNotificationSetting,
-  communityReadState,
   communityServer,
   communityServerMember,
 } from "../../community-schema";
@@ -48,70 +48,8 @@ export async function loadUserNotificationSettingLookup(
   userId: string,
   opts?: { includeServerDefaults?: boolean },
 ): Promise<NotificationSettingLookup> {
-  const settingsQuery = db
-    .select({
-      serverId: communityNotificationSetting.serverId,
-      channelId: communityNotificationSetting.channelId,
-      level: communityNotificationSetting.level,
-    })
-    .from(communityNotificationSetting)
-    .where(eq(communityNotificationSetting.userId, userId));
-  const [rows, serverDefaultRows, channelDefaultRows] = opts?.includeServerDefaults
-    ? await runBatch(db, [
-        settingsQuery,
-        db
-          .select({
-            serverId: communityServer.id,
-            defaultNotificationLevel: communityServer.defaultNotificationLevel,
-          })
-          .from(communityServerMember)
-          .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
-          .where(eq(communityServerMember.userId, userId)),
-        db
-          .select({
-            channelId: communityChannel.id,
-            defaultNotificationLevel: communityChannel.defaultNotificationLevel,
-          })
-          .from(communityServerMember)
-          .crossJoin(communityChannel)
-          .where(
-            and(
-              eq(communityServerMember.userId, userId),
-              eq(communityChannel.serverId, communityServerMember.serverId),
-              isNull(communityChannel.parentChannelId),
-              isNotNull(communityChannel.defaultNotificationLevel),
-            ),
-          ),
-      ])
-    : [await settingsQuery, [], []];
-  const byChannelId = new Map<string, NotificationLevelValue>();
-  const byServerId = new Map<string, NotificationLevelValue>();
-  const serverDefaultByServerId = new Map<string, NotificationLevelValue>();
-  const channelDefaultByChannelId = new Map<string, NotificationLevelValue>();
-  for (const row of rows) {
-    const level = row.level as NotificationLevelValue;
-    if (row.channelId) byChannelId.set(row.channelId, level);
-    else if (row.serverId) byServerId.set(row.serverId, level);
-  }
-  for (const row of serverDefaultRows) {
-    if (row.defaultNotificationLevel === "mentions" || row.defaultNotificationLevel === "all") {
-      serverDefaultByServerId.set(row.serverId, row.defaultNotificationLevel);
-    }
-  }
-  for (const row of channelDefaultRows) {
-    if (isChannelDefaultNotificationLevel(row.defaultNotificationLevel)) {
-      channelDefaultByChannelId.set(row.channelId, row.defaultNotificationLevel);
-    }
-  }
-  return {
-    byChannelId,
-    byServerId,
-    ...(serverDefaultByServerId.size > 0 ? { serverDefaultByServerId } : {}),
-    ...(channelDefaultByChannelId.size > 0 ? { channelDefaultByChannelId } : {}),
-    ...(opts?.includeServerDefaults
-      ? { viewerServerIds: [...new Set(serverDefaultRows.map((row) => row.serverId))] }
-      : {}),
-  };
+  const lookups = await loadNotificationSettingLookupsForUsers(db, [userId], opts);
+  return lookups.get(userId) ?? { byChannelId: new Map(), byServerId: new Map() };
 }
 
 export async function loadNotificationSettingLookupsForUsers(
@@ -125,6 +63,9 @@ export async function loadNotificationSettingLookupsForUsers(
     result.set(userId, { byChannelId: new Map(), byServerId: new Map() });
   }
   if (uniqueUserIds.length === 0) return result;
+  const singleId = uniqueUserIds.length === 1 ? uniqueUserIds[0]! : null;
+  const matchUser = (col: typeof communityNotificationSetting.userId | typeof communityServerMember.userId) =>
+    singleId !== null ? eq(col, singleId) : inArray(col, jsonTextSet(db, uniqueUserIds));
   const settingsQuery = db
     .select({
       userId: communityNotificationSetting.userId,
@@ -133,7 +74,7 @@ export async function loadNotificationSettingLookupsForUsers(
       level: communityNotificationSetting.level,
     })
     .from(communityNotificationSetting)
-    .where(inArray(communityNotificationSetting.userId, jsonTextSet(db, uniqueUserIds)));
+    .where(matchUser(communityNotificationSetting.userId));
   const [rows, serverDefaultRows, channelDefaultRows] = opts?.includeServerDefaults
     ? await runBatch(db, [
         settingsQuery,
@@ -145,7 +86,7 @@ export async function loadNotificationSettingLookupsForUsers(
           })
           .from(communityServerMember)
           .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
-          .where(inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds))),
+          .where(matchUser(communityServerMember.userId)),
         db
           .select({
             userId: communityServerMember.userId,
@@ -156,7 +97,7 @@ export async function loadNotificationSettingLookupsForUsers(
           .crossJoin(communityChannel)
           .where(
             and(
-              inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds)),
+              matchUser(communityServerMember.userId),
               eq(communityChannel.serverId, communityServerMember.serverId),
               isNull(communityChannel.parentChannelId),
               isNotNull(communityChannel.defaultNotificationLevel),
@@ -171,24 +112,33 @@ export async function loadNotificationSettingLookupsForUsers(
     if (row.channelId) lookup.byChannelId.set(row.channelId, level);
     else if (row.serverId) lookup.byServerId.set(row.serverId, level);
   }
+  const serverIdsByUser = opts?.includeServerDefaults ? new Map<string, Set<string>>() : null;
   for (const row of serverDefaultRows) {
     const lookup = result.get(row.userId);
     if (!lookup) continue;
-    if (row.defaultNotificationLevel === "mentions" || row.defaultNotificationLevel === "all") {
-      if (!lookup.serverDefaultByServerId) {
-        lookup.serverDefaultByServerId = new Map();
+    if (serverIdsByUser) {
+      let set = serverIdsByUser.get(row.userId);
+      if (!set) {
+        set = new Set();
+        serverIdsByUser.set(row.userId, set);
       }
-      lookup.serverDefaultByServerId.set(row.serverId, row.defaultNotificationLevel);
+      set.add(row.serverId);
+    }
+    if (row.defaultNotificationLevel === "mentions" || row.defaultNotificationLevel === "all") {
+      (lookup.serverDefaultByServerId ??= new Map()).set(row.serverId, row.defaultNotificationLevel);
+    }
+  }
+  if (serverIdsByUser) {
+    for (const userId of uniqueUserIds) {
+      const lookup = result.get(userId);
+      if (lookup) lookup.viewerServerIds = [...(serverIdsByUser.get(userId) ?? [])];
     }
   }
   for (const row of channelDefaultRows) {
     const lookup = result.get(row.userId);
     if (!lookup) continue;
     if (isChannelDefaultNotificationLevel(row.defaultNotificationLevel)) {
-      if (!lookup.channelDefaultByChannelId) {
-        lookup.channelDefaultByChannelId = new Map();
-      }
-      lookup.channelDefaultByChannelId.set(row.channelId, row.defaultNotificationLevel);
+      (lookup.channelDefaultByChannelId ??= new Map()).set(row.channelId, row.defaultNotificationLevel);
     }
   }
   return result;
@@ -339,32 +289,19 @@ export function hasDirectMentionSql(userId: SqlValue, messageId: SqlValue) {
   )`;
 }
 
-/** Web mention badges count only attention facts not dismissed in that tab. */
-export function hasUnreadAttentionSql(userId: SqlValue, messageId: SqlValue) {
-  return sql<boolean>`exists(
-    select 1 from ${communityMention}
-    where ${communityMention.userId} = ${userId}
-      and ${communityMention.messageId} = ${messageId}
-      and +${communityMention.read} = 0
-  )`;
-}
-
-export function policyAllowsSql(level: SQLWrapper, hasAttention: SQLWrapper) {
-  return sql<boolean>`case
-    when ${level} = 'all' then 1
-    when ${level} = 'mentions' then ${hasAttention}
-    else 0
-  end`;
-}
-
 /** Current-policy attention gate shared by every unread and wake surface. */
 export function notificationEligibleSql(
   userId: SqlValue,
   channel: NotificationChannelSql,
   message: NotificationMessageSql,
 ) {
+  const level = currentEffectiveLevelSql(userId, channel);
   const attention = hasAttentionSql(userId, message.id);
-  return policyAllowsSql(currentEffectiveLevelSql(userId, channel), attention);
+  return sql<boolean>`case
+    when ${level} = 'all' then 1
+    when ${level} = 'mentions' then ${attention}
+    else 0
+  end`;
 }
 
 export type NotificationEligibilityState = {
@@ -375,16 +312,11 @@ export type NotificationEligibilityState = {
   isBot?: boolean;
 };
 
-/** Resolve current policy, attention, and cursor state in one batched snapshot. */
-export async function resolveNotificationEligibilityForUsers(
+export function buildNotificationEligibilityQuery(
   db: Database,
-  userIds: string[],
+  uniqueIds: readonly string[],
   messageId: string,
-): Promise<Map<string, NotificationEligibilityState>> {
-  const result = new Map<string, NotificationEligibilityState>();
-  const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
-  if (uniqueIds.length === 0) return result;
-
+) {
   const channelSql = {
     id: communityChannel.id,
     serverId: communityChannel.serverId,
@@ -393,14 +325,18 @@ export async function resolveNotificationEligibilityForUsers(
     type: communityChannel.type,
   };
   const attention = hasAttentionSql(user.id, communityMessage.id);
-  const rows = await db
+  return db
     .select({
       userId: user.id,
       isBot: user.isBot,
-      currentLevel: currentEffectiveLevelSql(user.id, channelSql),
-      hasAttention: attention,
-      isUnread: sql<boolean>`${communityMessage.deletedAt} IS NULL AND COALESCE(${communityMessage.type}, 'default') != 'system' AND ${communityMessage.seq} > coalesce(${communityReadState.lastReadSeq}, 0)`,
-      isReadable: and(
+      currentLevel: currentEffectiveLevelSql(user.id, channelSql).as("current_level"),
+      hasAttention: sql<boolean>`(${attention})`.as("has_attention"),
+      isUnread: sql<boolean>`
+        ${communityMessage.deletedAt} IS NULL
+        AND COALESCE(${communityMessage.type}, 'default') != 'system'
+        AND ${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))
+      `.as("is_unread"),
+      isReadable: sql<boolean>`(${and(
         channelReadableSql(user.id, {
           id: communityChannel.id,
           type: communityChannel.type,
@@ -412,19 +348,32 @@ export async function resolveNotificationEligibilityForUsers(
           ne(communityChannel.type, "dm"),
           dmPeerReadableSql(db, user.id, communityChannel.id),
         ),
-      )!,
+      )!})`.as("is_readable"),
     })
     .from(user)
     .innerJoin(communityMessage, eq(communityMessage.id, messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .leftJoin(
-      communityReadState,
+      accountChannelCursor,
       and(
-        eq(communityReadState.userId, user.id),
-        eq(communityReadState.channelId, communityMessage.channelId),
+        eq(accountChannelCursor.accountId, user.id),
+        eq(accountChannelCursor.channelId, communityMessage.channelId),
       ),
     )
     .where(and(inArray(user.id, jsonTextSet(db, uniqueIds)), isNull(user.deletedAt)));
+}
+
+export function mapNotificationEligibilityRows(
+  rows: ReadonlyArray<{
+    userId: string;
+    isBot?: boolean | null;
+    currentLevel: NotificationLevelValue;
+    hasAttention: boolean;
+    isUnread: boolean;
+    isReadable: boolean;
+  }>,
+): Map<string, NotificationEligibilityState> {
+  const result = new Map<string, NotificationEligibilityState>();
   for (const row of rows) {
     result.set(row.userId, {
       currentLevel: row.currentLevel,
@@ -435,4 +384,15 @@ export async function resolveNotificationEligibilityForUsers(
     });
   }
   return result;
+}
+
+/** Resolve current policy, attention, and cursor state in one batched snapshot. */
+export async function resolveNotificationEligibilityForUsers(
+  db: Database,
+  userIds: string[],
+  messageId: string,
+): Promise<Map<string, NotificationEligibilityState>> {
+  const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return new Map();
+  return mapNotificationEligibilityRows(await buildNotificationEligibilityQuery(db, uniqueIds, messageId));
 }

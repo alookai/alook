@@ -1,20 +1,18 @@
 import { and, asc, desc, eq, gt, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Database } from "../..";
 import {
+  accountChannelCursor,
   communityChannel,
   communityMessage,
   communityMessageAttachment,
-  communityMessageSeq,
-  communityReadState,
 } from "../../community-schema";
 import { workProject, workThreadMeta } from "../../work-threads-schema";
 import type { ActiveWorkThreadSnapshot } from "../../../community/ws-events";
-import { WORK_TURN_NONCE_PREFIX, type WorkThreadStatus } from "../../../community/work-threads";
+import type { WorkThreadStatus } from "../../../community/work-threads";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import type { AttentionIncludedWorkThread } from "../../../community/attention";
 import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
 
-const WORK_TURN_NONCE_GLOB_PATTERN = `${WORK_TURN_NONCE_PREFIX}*`;
 export const MAX_ATTENTION_WORK_THREADS_LIMIT = 100;
 
 function isApprovalCardType() {
@@ -31,7 +29,7 @@ export function isOwnerUnreadCandidateMessage(ownerUserId: string) {
     sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
     or(
       ne(communityMessage.authorId, ownerUserId),
-      sql`${communityMessage.clientNonce} GLOB ${WORK_TURN_NONCE_GLOB_PATTERN}`,
+      eq(communityMessage.authorRole, "work_agent"),
       isApprovalCardType(),
     ),
   );
@@ -39,7 +37,10 @@ export function isOwnerUnreadCandidateMessage(ownerUserId: string) {
 
 export function isVisibleWorkThreadMessage() {
   const trimmedContent = sql`trim(COALESCE(${communityMessage.content}, ''), ' ' || char(9, 10, 13))`;
-  const isSilentWorkTurnSentinel = sql`(COALESCE(${communityMessage.clientNonce}, '') GLOB ${WORK_TURN_NONCE_GLOB_PATTERN} AND ${trimmedContent} IN ('NO_REPLY', '\`NO_REPLY\`'))`;
+  const isSilentWorkTurnSentinel = sql`(
+    ${communityMessage.authorRole} = 'work_agent'
+    AND ${trimmedContent} IN ('NO_REPLY', '\`NO_REPLY\`')
+  )`;
   return or(
     isApprovalCardType(),
     eq(communityMessage.type, "question"),
@@ -54,23 +55,61 @@ export function isVisibleWorkThreadMessage() {
   );
 }
 
+function sortAndFilterAttentionWorkThreadRows<
+  T extends {
+    id: string;
+    status: string;
+    lastMessageAt: string | null;
+    updatedAt: string;
+    unreadCount: number;
+  },
+>(rows: readonly T[], limit = MAX_ATTENTION_WORK_THREADS_LIMIT): T[] {
+  const boundedLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_WORK_THREADS_LIMIT));
+  const filtered = rows.filter((row) => Number(row.unreadCount ?? 0) > 0 || row.status === "waiting_input");
+  if (filtered.length > 1) {
+    filtered.sort((a, b) => {
+      const aTime = a.lastMessageAt ?? a.updatedAt;
+      const bTime = b.lastMessageAt ?? b.updatedAt;
+      return (bTime < aTime ? -1 : bTime > aTime ? 1 : 0) || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0);
+    });
+  }
+  return filtered.slice(0, boundedLimit);
+}
+
 /**
  * Isolated `work_thread` unread & `waiting_input` query for `GET /attention`.
  * Driven by `idx_work_thread_meta_owner_updated (owner_user_id)` and strictly
- * scoped to active non-archived owner work threads. Assistant replies
- * (`client_nonce GLOB 'srv:work-turn:*'`), invited bot messages
- * (`author_id != owner_user_id`), and work-agent approval cards are matched as
- * residual filters after the indexed `(channel_id, seq > last_read_seq)` range
- * scan on `idx_message_channel_seq`, using the unique `(message_id, position=0)`
- * attachment join to detect attachment-only messages without correlated EXISTS.
+ * scoped to active non-archived owner work threads. Uses indexed scalar
+ * aggregates over `idx_message_channel_seq` (`seq > COALESCE(read_seq, 0)`)
+ * so SQLite needs neither `TEMP B-TREE FOR GROUP BY` nor `TEMP B-TREE FOR ORDER BY`.
  */
 export function buildAttentionWorkThreadsQuery(
   db: Database,
   ownerUserId: string,
-  limit = MAX_ATTENTION_WORK_THREADS_LIMIT,
 ) {
-  const boundedLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_WORK_THREADS_LIMIT));
-  const visibleUnread = and(isNotNull(communityMessage.id), isVisibleWorkThreadMessage());
+  const unreadWhere = and(
+    eq(communityMessage.channelId, workThreadMeta.channelId),
+    gt(communityMessage.seq, sql<number>`COALESCE(${accountChannelCursor.readSeq}, 0)`),
+    isOwnerUnreadCandidateMessage(ownerUserId),
+    isVisibleWorkThreadMessage(),
+  );
+  const unreadCountSql = sql<number>`(
+    SELECT COUNT(*)
+    FROM ${communityMessage}
+    LEFT JOIN ${communityMessageAttachment}
+      ON ${communityMessageAttachment.messageId} = ${communityMessage.id}
+      AND ${communityMessageAttachment.position} = 0
+    WHERE ${unreadWhere}
+  )`.mapWith(Number).as("unread_count");
+  const lastUnreadSeqSql = sql<number>`(
+    SELECT COALESCE(MAX(${communityMessage.seq}), 0)
+    FROM ${communityMessage}
+    LEFT JOIN ${communityMessageAttachment}
+      ON ${communityMessageAttachment.messageId} = ${communityMessage.id}
+      AND ${communityMessageAttachment.position} = 0
+    WHERE ${unreadWhere}
+  )`.mapWith(Number).as("last_unread_seq");
+
   return db
     .select({
       ...CHANNEL_COLUMNS,
@@ -78,32 +117,16 @@ export function buildAttentionWorkThreadsQuery(
       machineId: workThreadMeta.machineId,
       status: workThreadMeta.status,
       updatedAt: workThreadMeta.updatedAt,
-      lastUnreadSeq: sql<number>`COALESCE(MAX(CASE WHEN ${visibleUnread} THEN ${communityMessage.seq} END), 0)`.mapWith(Number).as("last_unread_seq"),
-      unreadCount: sql<number>`COUNT(CASE WHEN ${visibleUnread} THEN ${communityMessage.id} END)`.mapWith(Number).as("unread_count"),
+      lastUnreadSeq: lastUnreadSeqSql,
+      unreadCount: unreadCountSql,
     })
     .from(workThreadMeta)
     .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
     .leftJoin(
-      communityReadState,
+      accountChannelCursor,
       and(
-        eq(communityReadState.userId, ownerUserId),
-        eq(communityReadState.channelId, workThreadMeta.channelId),
-      ),
-    )
-    .leftJoin(communityMessageSeq, eq(communityMessageSeq.channelId, workThreadMeta.channelId))
-    .leftJoin(
-      communityMessage,
-      and(
-        eq(communityMessage.channelId, workThreadMeta.channelId),
-        gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
-        isOwnerUnreadCandidateMessage(ownerUserId),
-      ),
-    )
-    .leftJoin(
-      communityMessageAttachment,
-      and(
-        eq(communityMessageAttachment.messageId, communityMessage.id),
-        eq(communityMessageAttachment.position, 0),
+        eq(accountChannelCursor.accountId, ownerUserId),
+        eq(accountChannelCursor.channelId, workThreadMeta.channelId),
       ),
     )
     .where(
@@ -115,23 +138,11 @@ export function buildAttentionWorkThreadsQuery(
         eq(communityChannel.creatorId, ownerUserId),
         or(
           sql`${workThreadMeta.status} = 'waiting_input'`,
-          and(isNull(communityMessageSeq.nextSeq), gt(communityChannel.messageCount, 0)),
-          gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+          and(eq(communityChannel.lastSeq, 0), gt(communityChannel.messageCount, 0)),
+          gt(communityChannel.lastSeq, sql<number>`COALESCE(${accountChannelCursor.readSeq}, 0)`),
         ),
       ),
-    )
-    .groupBy(workThreadMeta.channelId)
-    .having(
-      or(
-        sql`COUNT(CASE WHEN ${visibleUnread} THEN ${communityMessage.id} END) > 0`,
-        sql`${workThreadMeta.status} = 'waiting_input'`,
-      ),
-    )
-    .orderBy(
-      desc(sql`COALESCE(${communityChannel.lastMessageAt}, ${workThreadMeta.updatedAt})`),
-      desc(workThreadMeta.channelId),
-    )
-    .limit(boundedLimit);
+    );
 }
 
 export type RawAttentionWorkThreadRow = Awaited<ReturnType<typeof buildAttentionWorkThreadsQuery>>[number];
@@ -141,20 +152,23 @@ export async function listAttentionWorkThreadsForOwner(
   ownerUserId: string,
   limit = MAX_ATTENTION_WORK_THREADS_LIMIT,
 ): Promise<RawAttentionWorkThreadRow[]> {
-  return buildAttentionWorkThreadsQuery(db, ownerUserId, limit);
+  const rows = await buildAttentionWorkThreadsQuery(db, ownerUserId);
+  return sortAndFilterAttentionWorkThreadRows(rows, limit);
 }
 
-export function mapAttentionWorkThreadRows(rows: readonly RawAttentionWorkThreadRow[]): {
+export function mapAttentionWorkThreadRows(
+  rows: readonly RawAttentionWorkThreadRow[],
+  limit = MAX_ATTENTION_WORK_THREADS_LIMIT,
+): {
   workThreads: AttentionIncludedWorkThread[];
   channels: CommunityChannelRow[];
 } {
   const workThreads: AttentionIncludedWorkThread[] = [];
   const channels: CommunityChannelRow[] = [];
-  for (const row of rows) {
+  for (const row of sortAndFilterAttentionWorkThreadRows(rows, limit)) {
     const unreadCount = Number(row.unreadCount ?? 0);
     const lastUnreadSeq = Number(row.lastUnreadSeq ?? 0);
     const status = row.status as WorkThreadStatus;
-    if (unreadCount <= 0 && status !== "waiting_input") continue;
     workThreads.push({
       channelId: row.id,
       projectId: row.projectId ?? null,
@@ -198,13 +212,12 @@ export async function listActiveWorkThreadChannelIdsForOwner(
     .from(workThreadMeta)
     .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
     .leftJoin(
-      communityReadState,
+      accountChannelCursor,
       and(
-        eq(communityReadState.userId, ownerUserId),
-        eq(communityReadState.channelId, workThreadMeta.channelId),
+        eq(accountChannelCursor.accountId, ownerUserId),
+        eq(accountChannelCursor.channelId, workThreadMeta.channelId),
       ),
     )
-    .leftJoin(communityMessageSeq, eq(communityMessageSeq.channelId, workThreadMeta.channelId))
     .where(
       and(
         eq(workThreadMeta.ownerUserId, ownerUserId),
@@ -213,8 +226,8 @@ export async function listActiveWorkThreadChannelIdsForOwner(
         sql`${communityChannel.type} = 'work_thread'`,
         eq(communityChannel.creatorId, ownerUserId),
         or(
-          and(isNull(communityMessageSeq.nextSeq), gt(communityChannel.messageCount, 0)),
-          gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+          and(eq(communityChannel.lastSeq, 0), gt(communityChannel.messageCount, 0)),
+          gt(communityChannel.lastSeq, sql<number>`COALESCE(${accountChannelCursor.readSeq}, 0)`),
         ),
       ),
     );

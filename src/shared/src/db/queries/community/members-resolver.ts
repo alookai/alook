@@ -1,5 +1,6 @@
 import { aliasedTable, and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
+  communityCategory,
   communityChannel,
   communityServerMember,
 } from "../../community-schema";
@@ -17,11 +18,9 @@ import {
   isStoredChannelType,
 } from "../../../lib/community-roles";
 import {
-  getChannelAnchorScope,
   getChannelScopeDescriptor,
   getChannelType,
   filterChannelReadableUserIds,
-  isCategoryPrivate,
   isChannelPrivate,
   listChannelMemberUserIds,
   listPrivateAnchorAudienceUserIds,
@@ -112,71 +111,49 @@ export async function resolveChannelContentRecipientUserIds(
   opts?: { forPresenceRoster?: boolean },
 ): Promise<string[]> {
   const filterOpts = opts?.forPresenceRoster ? { includeUnattendedPrivateBots: true } : undefined;
+  let scope: {
+    type: string | null;
+    serverId: string | null;
+    parentChannelId: string | null;
+    anchorId: string;
+    anchorCreatorId: string | null;
+    anchorBotDefaultPermission: string | null | undefined;
+    isPrivate: boolean;
+  } | null = null;
+
   if (preloadedChannel && preloadedChannel.id === channelId) {
-    if (!isStoredChannelType(preloadedChannel.type)) return [];
-    if (preloadedChannel.type === "dm" || preloadedChannel.type === "group_dm") {
-      return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
-    }
-    if (preloadedChannel.type === "work_thread") {
-      const memberIds = await runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
-      return preloadedChannel.creatorId && !memberIds.includes(preloadedChannel.creatorId)
-        ? [...memberIds, preloadedChannel.creatorId]
-        : memberIds;
-    }
-    if (!preloadedChannel.serverId) {
-      if (preloadedChannel.parentChannelId) {
-        return runQuery("dm-members", () => listChannelMemberUserIds(db, preloadedChannel.parentChannelId!));
+    if (Boolean(preloadedChannel.serverId) && Boolean(preloadedChannel.parentChannelId) && !preloadedChannel.anchorScope) {
+      scope = await runQuery("scope-members", () => getChannelScopeDescriptor(db, channelId));
+    } else {
+      const anchor = preloadedChannel.parentChannelId ? preloadedChannel.anchorScope : undefined;
+      let isPrivate = anchor ? anchor.isPrivate : preloadedChannel.isPrivate;
+      if (isPrivate === undefined) {
+        if (!preloadedChannel.serverId || !preloadedChannel.categoryId) isPrivate = false;
+        else {
+          const [cat] = await runQuery("scope-members", () =>
+            db
+              .select({ private: communityCategory.private })
+              .from(communityCategory)
+              .where(eq(communityCategory.id, preloadedChannel.categoryId!))
+              .limit(1),
+          );
+          isPrivate = Boolean(cat?.private);
+        }
       }
-      return [];
+      scope = {
+        type: preloadedChannel.type,
+        serverId: preloadedChannel.serverId,
+        parentChannelId: preloadedChannel.parentChannelId,
+        anchorId: preloadedChannel.parentChannelId ?? preloadedChannel.id,
+        anchorCreatorId: anchor ? anchor.creatorId : preloadedChannel.creatorId,
+        anchorBotDefaultPermission: anchor ? (anchor.botDefaultPermission ?? "write") : preloadedChannel.botDefaultPermission,
+        isPrivate,
+      };
     }
-
-    let isPrivate = false;
-    let anchorId = preloadedChannel.id;
-    let anchorCreatorId: string | null = preloadedChannel.creatorId;
-    let anchorBotDefaultPermission: string | null | undefined = preloadedChannel.botDefaultPermission;
-    if (preloadedChannel.parentChannelId) {
-      anchorId = preloadedChannel.parentChannelId;
-      if (preloadedChannel.anchorScope) {
-        isPrivate = preloadedChannel.anchorScope.isPrivate;
-        anchorCreatorId = preloadedChannel.anchorScope.creatorId;
-        anchorBotDefaultPermission = preloadedChannel.anchorScope.botDefaultPermission ?? "write";
-      } else {
-        const anchor = await runQuery(
-          "scope-members",
-          () => getChannelAnchorScope(db, preloadedChannel.parentChannelId!),
-        );
-        isPrivate = anchor?.isPrivate ?? false;
-        anchorCreatorId = anchor?.creatorId ?? null;
-        anchorBotDefaultPermission = anchor?.botDefaultPermission ?? "write";
-      }
-    } else if (preloadedChannel.isPrivate !== undefined) {
-      isPrivate = preloadedChannel.isPrivate;
-    } else if (preloadedChannel.categoryId) {
-      isPrivate = await runQuery(
-        "scope-members",
-        () => isCategoryPrivate(db, preloadedChannel.categoryId!),
-      );
-    }
-
-    if (!isPrivate) {
-      return runQuery("scope-members", () =>
-        listReadableServerChannelMemberUserIds(
-          db,
-          preloadedChannel.serverId!,
-          anchorId,
-          anchorBotDefaultPermission,
-        ),
-      );
-    }
-    const candidates = await runQuery(
-      "scope-members",
-      () => listPrivateAnchorAudienceUserIds(db, anchorId, anchorCreatorId),
-    );
-    if (candidates.length === 0) return [];
-    return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates, filterOpts));
+  } else {
+    scope = await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId));
   }
 
-  const scope = await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId));
   if (!scope || !isStoredChannelType(scope.type)) return [];
   if (scope.type === "dm" || scope.type === "group_dm") {
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
@@ -188,24 +165,17 @@ export async function resolveChannelContentRecipientUserIds(
       : memberIds;
   }
   if (!scope.serverId) {
-    if (scope.parentChannelId) {
-      return runQuery("dm-members", () => listChannelMemberUserIds(db, scope.parentChannelId!));
-    }
-    return [];
+    return scope.parentChannelId
+      ? runQuery("dm-members", () => listChannelMemberUserIds(db, scope.parentChannelId!))
+      : [];
   }
   if (!scope.isPrivate) {
     return runQuery("scope-members", () =>
-      listReadableServerChannelMemberUserIds(
-        db,
-        scope.serverId!,
-        scope.anchorId,
-        scope.anchorBotDefaultPermission,
-      ),
+      listReadableServerChannelMemberUserIds(db, scope.serverId!, scope.anchorId, scope.anchorBotDefaultPermission),
     );
   }
-  const candidates = await runQuery(
-    "scope-members",
-    () => listPrivateAnchorAudienceUserIds(db, scope.anchorId, scope.anchorCreatorId),
+  const candidates = await runQuery("scope-members", () =>
+    listPrivateAnchorAudienceUserIds(db, scope.anchorId, scope.anchorCreatorId),
   );
   if (candidates.length === 0) return [];
   return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates, filterOpts));

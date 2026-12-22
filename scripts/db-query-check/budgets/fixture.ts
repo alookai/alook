@@ -234,11 +234,11 @@ export function seedFixture(sqlite: Sqlite.Database, preset: HotPathPreset): num
     const insMsg = sqlite.prepare(
       "INSERT INTO community_message (id, author_id, content, channel_id, seq, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
-    const insSeq = sqlite.prepare(
-      "INSERT INTO community_message_seq (channel_id, next_seq) VALUES (?, ?)",
+    const updSeq = sqlite.prepare(
+      "UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = ?",
     )
-    const insRead = sqlite.prepare(
-      "INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)",
+    const insCursor = sqlite.prepare(
+      "INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 0)",
     )
     const insNotify = sqlite.prepare(
       "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES (?, ?, ?, 'notify', 'spoke', ?)",
@@ -246,16 +246,17 @@ export function seedFixture(sqlite: Sqlite.Database, preset: HotPathPreset): num
     const unreadStart = Math.max(0, preset.srv0Threads - 2)
     insMsg.run("msg_parent_0", "owner_1", "parent opener 0", "ch_0_0", 1, startIso)
     insMsg.run("msg_parent_1", "owner_1", "parent opener 1", "ch_0_0", 2, startIso)
-    insSeq.run("ch_0_0", 2)
-    insRead.run("rs_bot1_ch0", "bot_1", "ch_0_0", startIso, "msg_parent_1", 2)
+    updSeq.run(2, 2, "ch_0_0")
+    insCursor.run("bot_1", "ch_0_0", 0, 2, "msg_parent_1", startIso, 0)
     sqlite.prepare("UPDATE community_channel SET parent_message_id = 'msg_parent_0' WHERE id = ?").run(`th_${unreadStart}`)
     sqlite.prepare("UPDATE community_channel SET parent_message_id = 'msg_parent_1' WHERE id = ?").run(`th_${unreadStart + 1}`)
     const unreadTime = "2026-12-07T01:00:00.000Z"
     for (let t = 0; t < preset.srv0Threads; t++) {
       const tid = `th_${t}`
       const isUnread = t >= unreadStart
-      insSeq.run(tid, isUnread ? 2 : 1)
-      insRead.run(`rs_bot1_${t}`, "bot_1", tid, startIso, `msg_${t}_1`, 1)
+      const seq = isUnread ? 2 : 1
+      updSeq.run(seq, seq, tid)
+      insCursor.run("bot_1", tid, 1, 1, `msg_${t}_1`, startIso, isUnread ? 1 : 0)
       insNotify.run(`cm_notify_bot1_${t}`, tid, "bot_1", startIso)
       if (isUnread) {
         insMsg.run(`msg_${t}_2`, "owner_1", `unread thread msg ${t}`, tid, 2, unreadTime)

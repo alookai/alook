@@ -94,13 +94,13 @@ async function readRevision(userId: string): Promise<number> {
 async function readStateSummary(fixture: Fixture) {
   return first<{ total: number; aligned: number }>(
     `SELECT COUNT(*) AS total,
-            SUM(CASE WHEN rs.last_read_message_id = m.id
-                       AND rs.last_read_at = m.created_at
-                       AND rs.last_read_seq = m.seq
+            SUM(CASE WHEN c.read_message_id = m.id
+                       AND c.read_at = m.created_at
+                       AND c.read_seq = m.seq
                      THEN 1 ELSE 0 END) AS aligned
-       FROM community_read_state rs
-       JOIN community_message m ON m.id = rs.last_read_message_id
-      WHERE rs.user_id = ? AND rs.channel_id LIKE ?`,
+       FROM account_channel_cursor c
+       JOIN community_message m ON m.id = c.read_message_id
+      WHERE c.account_id = ? AND c.channel_id LIKE ?`,
     fixture.userId,
     `${fixture.prefix}_channel_%`,
   )
@@ -182,7 +182,7 @@ describe("markAllServerChannelsRead real D1 bind limit", () => {
     await runtimeEnv.DB.prepare(`INSERT INTO ${counterTable} (attempts) VALUES (0)`).run()
     await runtimeEnv.DB.prepare(`
       CREATE TRIGGER ${trigger}
-      BEFORE INSERT ON community_read_state
+      BEFORE INSERT ON account_channel_cursor
       BEGIN
         UPDATE ${counterTable} SET attempts = attempts + 1;
         SELECT CASE WHEN (SELECT attempts FROM ${counterTable}) = 3

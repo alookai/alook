@@ -1,5 +1,6 @@
 import { eq, and, asc, exists, inArray, isNull, sql, count } from "drizzle-orm";
 import {
+  accountChannelCursor,
   communityServer,
   communityCategory,
   communityChannel,
@@ -7,7 +8,6 @@ import {
   communityServerMember,
   communityMention,
   communityMessage,
-  communityReadState,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -343,7 +343,7 @@ function unreadRailMentionWhere(userId: string) {
     eq(communityMention.kind, MENTION_KIND.MENTION),
     isNull(communityMessage.deletedAt),
     sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
-    sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
+    sql`${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
     channelReadableSql(userId, {
       id: communityChannel.id,
       type: communityChannel.type,
@@ -397,10 +397,10 @@ export async function listUserServers(db: Database, userId: string) {
     .innerJoin(communityMessage, eq(communityMessage.id, communityMention.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .leftJoin(
-      communityReadState,
+      accountChannelCursor,
       and(
-        eq(communityReadState.userId, userId),
-        eq(communityReadState.channelId, communityChannel.id)
+        eq(accountChannelCursor.accountId, userId),
+        eq(accountChannelCursor.channelId, communityChannel.id)
       )
     )
     .where(unreadRailMentionWhere(userId))
@@ -469,8 +469,7 @@ export function buildUserServerSummariesByIdsQuery(
         eq(communityServerMember.userId, userId),
       ),
     )
-    .where(inArray(communityServer.id, jsonTextSet(db, uniqueIds)))
-    .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id));
+    .where(inArray(communityServer.id, jsonTextSet(db, uniqueIds)));
 }
 
 export async function listUserServerSummariesByIds(
@@ -511,10 +510,10 @@ export async function listUnreadMentionSources(db: Database, userId: string) {
     .innerJoin(communityMessage, eq(communityMessage.id, communityMention.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .leftJoin(
-      communityReadState,
+      accountChannelCursor,
       and(
-        eq(communityReadState.userId, userId),
-        eq(communityReadState.channelId, communityChannel.id),
+        eq(accountChannelCursor.accountId, userId),
+        eq(accountChannelCursor.channelId, communityChannel.id),
       ),
     )
     .where(unreadRailMentionWhere(userId))

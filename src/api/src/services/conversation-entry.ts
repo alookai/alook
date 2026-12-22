@@ -11,6 +11,7 @@ import {
   type CommunityResourceProfile,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { channelRowFromKernelHead, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { resolveMessagePageRefs } from "./channel-ref-target"
 import {
   readCommunityForumRows,
@@ -119,11 +120,11 @@ async function readOpener(db: Database, viewerId: string, channelId: string, mes
 }
 
 async function readParent(db: Database, viewerId: string, channelId: string) {
-  const parent = await withD1Retry(
-    () => queries.communityChannel.getChannelForMember(db, channelId, viewerId),
+  const res = await withD1Retry(
+    () => resolveAndAuthorize(db, { kind: "channel_id", channelId, accountId: viewerId }),
     { route: "community/messages:entry-parent" },
   )
-  return parent ? communityChannelResourceFromStorage(parent) : undefined
+  return res.ok ? communityChannelResourceFromStorage(channelRowFromKernelHead(res.resolved.channel)) : undefined
 }
 
 async function readEntryWindow(

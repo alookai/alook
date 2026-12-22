@@ -1,12 +1,12 @@
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { describe, expect, it } from "vitest"
 import { DECISION_CARD_MESSAGE_TYPE } from "../../src/community/decision-card"
 import {
   communityChannelMember,
+  accountChannelCursor,
   communityMention,
   communityNotificationSetting,
   communityQuestionTodo,
-  communityReadState,
 } from "../../src/db/community-schema"
 import { batchReadResourceBundle } from "../../src/db/queries/community/batch-reads"
 import {
@@ -18,12 +18,12 @@ import {
   findServerMembersByHandles,
   setAllowBotInPrivateWithoutOwner,
 } from "../../src/db/queries/community/member"
-import { markChannelMentionsReadBuilder } from "../../src/db/queries/community/mention"
+import { markManyChannelMentionsReadBuilder } from "../../src/db/queries/community/mention"
 import {
   createMessage,
-  listMessagesByChannelAndSeqs,
   listReplierUserIdsByReplyTargets,
 } from "../../src/db/queries/community/message"
+import { listMessagesByChannelAndSeqPairs } from "../../src/db/queries/community/read-state"
 import { removeServerOverride } from "../../src/db/queries/community/notification-setting"
 import { pinMessage, unpinMessage } from "../../src/db/queries/community/pin"
 import { resolveServerByNameForMember } from "../../src/db/queries/community/server"
@@ -221,7 +221,7 @@ describe("community query contracts", () => {
         { id: "mn-other", messageId: "m-other", userId: "target", kind: "mention", read: 0 },
       ])
 
-      await markChannelMentionsReadBuilder(db, "target", "ch-1", 1)
+      await markManyChannelMentionsReadBuilder(db, "target", [{ channelId: "ch-1", targetSeq: 1 }])
 
       const rows = await db
         .select({ id: communityMention.id, read: communityMention.read })
@@ -296,9 +296,9 @@ describe("community query contracts", () => {
       })
 
       const [srvReadState] = await db
-        .select({ lastReadSeq: communityReadState.lastReadSeq })
-        .from(communityReadState)
-        .where(eq(communityReadState.id, "rs-srv"))
+        .select({ lastReadSeq: accountChannelCursor.readSeq })
+        .from(accountChannelCursor)
+        .where(and(eq(accountChannelCursor.accountId, "alice"), eq(accountChannelCursor.channelId, "ch-srv")))
       expect(srvReadState?.lastReadSeq).toBe(0)
 
       const [replyMention] = await db
@@ -326,13 +326,18 @@ describe("community query contracts", () => {
       })
 
       const [dmReadState] = await db
-        .select({ lastReadSeq: communityReadState.lastReadSeq })
-        .from(communityReadState)
-        .where(eq(communityReadState.id, "rs-dm"))
+        .select({ lastReadSeq: accountChannelCursor.readSeq })
+        .from(accountChannelCursor)
+        .where(and(eq(accountChannelCursor.accountId, "alice"), eq(accountChannelCursor.channelId, "ch-dm")))
       expect(dmReadState?.lastReadSeq).toBe(dmReply.seq)
 
-      // Verify listMessagesByChannelAndSeqs and listReplierUserIdsByReplyTargets
-      const bySeqs = await listMessagesByChannelAndSeqs(db, "ch-srv", [1, 3, 99, 0])
+      // Verify listMessagesByChannelAndSeqPairs and listReplierUserIdsByReplyTargets
+      const bySeqs = await listMessagesByChannelAndSeqPairs(db, [
+        { channelId: "ch-srv", seq: 1 },
+        { channelId: "ch-srv", seq: 3 },
+        { channelId: "ch-srv", seq: 99 },
+        { channelId: "ch-srv", seq: 0 },
+      ])
       expect(bySeqs.map((m) => m.seq).toSorted((a, b) => a - b)).toEqual([1, 3])
 
       const repliers = await listReplierUserIdsByReplyTargets(db, "ch-srv", [srvQuestion.id])

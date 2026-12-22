@@ -8,7 +8,6 @@ import {
   communityMention,
   communityMessage,
   communityMessageAttachment,
-  communityMessageSeq,
 } from "../../src/db/community-schema";
 import { communityPage } from "../../src/db/page-schema";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
@@ -25,10 +24,11 @@ import {
   type WorkTurnEmbed,
 } from "../../src/community/work-threads";
 import * as workThread from "../../src/db/queries/community/work-thread";
-import * as refResolve from "../../src/db/queries/community/ref-resolve";
+import { resolveAndAuthorize } from "../../src/community/kernel";
 import { createAssistantWorkMessageWithAttachmentFallback } from "../../src/db/queries/community/work-thread-local-sync";
 import { computeRetainedMetaWindow } from "../../src/db/queries/community/work-thread-meta-retention";
 import * as messageQueries from "../../src/db/queries/community/message";
+import * as inboxQueries from "../../src/db/queries/community/inbox";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import * as dmQueries from "../../src/db/queries/community/dm";
@@ -254,11 +254,10 @@ describe("work threads on migrated SQLite", () => {
     });
 
     expect(await dmQueries.listDMs(db, "owner")).toHaveLength(0);
-    expect(await channelQueries.resolveChannelAccessContext(db, thread.channelId, "stranger")).toBeNull();
-    expect(await channelQueries.resolveChannelAccessContext(db, thread.channelId, "owner")).toMatchObject({
-      role: "owner",
-      isCreator: true,
-      permission: "write",
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.channelId, accountId: "stranger" })).ok).toBe(false);
+    expect(await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.channelId, accountId: "owner" })).toMatchObject({
+      ok: true,
+      resolved: { channel: { id: thread.channelId, type: "work_thread" }, canManage: true, canWrite: true },
     });
     expect(await membersResolver.resolveChannelNotificationRecipientUserIds(db, thread.channelId)).toEqual(["owner"]);
     expect(await membersResolver.resolveChannelContentRecipientUserIds(db, thread.channelId)).toEqual(["owner"]);
@@ -952,10 +951,8 @@ describe("work threads on migrated SQLite", () => {
         createdAt: "2026-12-22T00:00:00.000Z",
       },
     ]).run();
-    await db.insert(communityMessageSeq).values([
-      { channelId: "dm_private_owner", nextSeq: 1 },
-      { channelId: localSyncThread.channelId, nextSeq: 1 },
-    ]).run();
+    await db.update(communityChannel).set({ lastSeq: 1, lastVisibleSeq: 1 }).where(eq(communityChannel.id, "dm_private_owner")).run();
+    await db.update(communityChannel).set({ lastSeq: 1, lastVisibleSeq: 1 }).where(eq(communityChannel.id, localSyncThread.channelId)).run();
     await db.insert(communityMessageAttachment).values([
       { messageId: "msg_dm_private_1", attachmentId: "att-dm-private", position: 0 },
       { messageId: "msg_wt_same_1", attachmentId: "att-same-thread", position: 0 },
@@ -1972,7 +1969,7 @@ describe("work threads on migrated SQLite", () => {
 
     // Before enrollment, bot cannot access the work thread
     expect(await requireMessageSurfaceAccess(db, thread.channelId, "bot_1")).toMatchObject({ ok: false, status: 404 });
-    expect(await channelQueries.resolveChannelAccessContext(db, thread.channelId, "bot_1")).toBeNull();
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.channelId, accountId: "bot_1" })).ok).toBe(false);
 
     // Owner sends a plain message (seq 1) and Thread Agent replies with a work_turn embed mentioning bot_1 (seq 2)
     const msg1 = await sendOwnerMessage(db, thread.channelId, "Initial private context without mention");
@@ -2036,7 +2033,7 @@ describe("work threads on migrated SQLite", () => {
 
     // Human DM list stays clean (no work_thread pollution)
     expect(await dmQueries.listDMs(db, "owner")).toHaveLength(0);
-    expect(await dmQueries.listDmChannelIdsForUser(db, "owner", { includeGroupDms: true })).toEqual([]);
+    expect(await inboxQueries.listReadableDmChannelIds(db, "owner")).toEqual([]);
 
     // Attach 3 files: (a) exclusive to work thread (with thumb), (b) shared with another channel, (c) referenced by community_page
     const otherThread = await createOwnerThread(db);
@@ -2126,13 +2123,13 @@ describe("work threads on migrated SQLite", () => {
       finalText: "NO_REPLY",
     })).toMatchObject({ isDuplicate: true });
 
-    // Widened resolveGroupRefTargetForMember resolves work_thread for access members
-    expect(await refResolve.resolveGroupRefTargetForMember(db, "owner", { groupId: thread.channelId, channelType: "work_thread" }))
-      .toEqual({ kind: "channel", channelId: thread.channelId, creatorId: "owner", canonicalRef: `/.work/${thread.channelId}` });
-    expect(await refResolve.resolveGroupRefTargetForMember(db, "owner_bot_active", { groupId: thread.channelId, channelType: "work_thread" }))
-      .toEqual({ kind: "channel", channelId: thread.channelId, creatorId: "owner", canonicalRef: `/.work/${thread.channelId}` });
-    expect(await refResolve.resolveGroupRefTargetForMember(db, "stranger_owner", { groupId: thread.channelId, channelType: "work_thread" }))
-      .toEqual({ kind: "group_not_found" });
+    // resolveAndAuthorize resolves work_thread for owner and active owner bots, rejecting strangers
+    expect(await resolveAndAuthorize(db, { kind: "ref", ref: `/.work/${thread.channelId}`, accountId: "owner" }))
+      .toMatchObject({ ok: true, resolved: { channel: { id: thread.channelId, creatorId: "owner" }, canonicalRef: `/.work/${thread.channelId}` } });
+    expect(await resolveAndAuthorize(db, { kind: "ref", ref: `/.work/${thread.channelId}`, accountId: "owner_bot_active" }))
+      .toMatchObject({ ok: true, resolved: { channel: { id: thread.channelId, creatorId: "owner" }, canonicalRef: `/.work/${thread.channelId}` } });
+    expect(await resolveAndAuthorize(db, { kind: "ref", ref: `/.work/${thread.channelId}`, accountId: "stranger_owner" }))
+      .toMatchObject({ ok: false, status: 404 });
 
     // P1-4: 3-hop consecutive bot work-turn counting excludes owner's initial work_turn, allows 3 full bot hops, and does not reset past 20 bot msgs
     const workEmbed = JSON.stringify([{ kind: "work_turn", turnId: "t1", runtime: "claude", status: "completed", blocks: [] }]);
@@ -2235,8 +2232,8 @@ describe("work threads on migrated SQLite", () => {
     // P1-6c: Revoking/deactivating bot immediately blocks SQL/direct-ID read paths
     database.sqlite.prepare("UPDATE community_bot_binding SET is_active = 0 WHERE user_id = ?").run("bot_p16");
     expect(await workThread.listAccessibleWorkThreadsForUser(db, "bot_p16")).toEqual([]);
-    expect(await channelQueries.getChannelForMember(db, thread.channelId, "bot_p16")).toBeNull();
-    expect(await dmQueries.listReadableDmAndGroupAnchorChannelsForUser(db, "bot_p16")).toEqual([]);
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.channelId, accountId: "bot_p16" })).ok).toBe(false);
+    expect((await agentInbox.listAccessVisibleAnchorScopeForUser(db, "bot_p16")).dmAndGroupChannels).toEqual([]);
     expect((await requireMessageSurfaceAccess(db, thread.channelId, "bot_p16")).ok).toBe(false);
   });
 

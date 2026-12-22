@@ -7,7 +7,7 @@
  * so a soft-deleted bot's activity is not surfaced (see plan §Data model).
  */
 
-import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, exists, isNull, lt, or, sql } from "drizzle-orm";
 import { communityBotActivityEvent } from "../../community-schema";
 import { user } from "../../schema";
 import type { AuditLogWakeTriggerPayload, BotAuditEventKind } from "../../../schemas";
@@ -401,4 +401,55 @@ export async function insertBotAuditProviderChanged(
     kind: "provider_changed",
     payload: JSON.stringify({ from: data.from, to: data.to }),
   });
+}
+
+/**
+ * Record the bot's latest context-refresh boundary (`last_refresh_context_at`)
+ * for nap/reset/switch/wake flows without reconstructing it from the audit log.
+ */
+export async function touchBotRefreshContext(
+  db: Database,
+  botId: string,
+  now: string,
+): Promise<void> {
+  await db
+    .update(user)
+    .set({ lastRefreshContextAt: now })
+    .where(and(eq(user.id, botId), eq(user.isBot, true), isNull(user.deletedAt)));
+}
+
+/**
+ * Batchable Awake stamp for a reliable audit insert. The exact audit row must
+ * exist with the same validated completion timestamp, so a duplicate event-id
+ * retry cannot move Awake or create an audit/timestamp split. The monotonic
+ * predicate also prevents a delayed reset from overwriting a newer wake/reset.
+ */
+export function touchBotRefreshContextForAuditEventStatement(
+  db: Database,
+  botId: string,
+  eventId: string,
+  createdAt: string,
+) {
+  const exactInsertedEvent = db
+    .select({ id: communityBotActivityEvent.id })
+    .from(communityBotActivityEvent)
+    .where(
+      and(
+        eq(communityBotActivityEvent.id, eventId),
+        eq(communityBotActivityEvent.botId, botId),
+        eq(communityBotActivityEvent.createdAt, createdAt),
+      ),
+    );
+  return db
+    .update(user)
+    .set({ lastRefreshContextAt: createdAt })
+    .where(
+      and(
+        eq(user.id, botId),
+        eq(user.isBot, true),
+        isNull(user.deletedAt),
+        or(isNull(user.lastRefreshContextAt), lt(user.lastRefreshContextAt, createdAt)),
+        exists(exactInsertedEvent),
+      ),
+    );
 }

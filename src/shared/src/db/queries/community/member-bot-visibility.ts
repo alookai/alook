@@ -1,28 +1,17 @@
-import { aliasedTable, and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
-  communityCategory,
   communityChannel,
   communityChannelMember,
   communityFriendship,
   communityServerMember,
 } from "../../community-schema";
-import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import {
-  canSeePrivateChannel,
-  reachIsParticipantSet,
-  visibilityIsDmParticipant,
-  visibilityIsGroupMember,
-} from "../../../lib/community-roles";
-import {
-  isChannelPermissionOverrideRelation,
-  resolveChannelPermission,
-} from "../../../lib/community-capabilities";
+import { reachIsParticipantSet } from "../../../lib/community-roles";
 import { jsonTextSet } from "../json-set";
-import { resolveChannelAccessContext } from "./channel";
-import { channelPermissionOverrideSql } from "./channel-posters";
+import { resolveAndAuthorize } from "../../../community/kernel/authorize";
+import { CHANNEL_COLUMNS, channelReadableSql } from "./channel";
 import { isThreadParticipant } from "./thread";
 
 export async function setHideMyBots(
@@ -292,91 +281,16 @@ export async function canBotReadWakeScope(
   botUserId: string,
   scope: { channelId: string },
 ): Promise<boolean> {
-  const ctx = await resolveChannelAccessContext(db, scope.channelId, botUserId);
-  if (!ctx) return false;
-  if (ctx.channel.type === "dm") {
-    const readable = await listReadableDmMemberUserIds(db, scope.channelId, [botUserId]);
-    return readable.has(botUserId);
-  }
-
-  const accessible = !ctx.isPrivate || canSeePrivateChannel({ isCreator: ctx.isCreator, isChannelMember: ctx.isChannelMember });
-  if (!accessible) return false;
-  if (ctx.isPrivate && ctx.channel.serverId) {
-    const blocked = await findUnattendedPrivateChannelBotIds(db, {
-      serverId: ctx.channel.serverId,
-      channelId: ctx.anchor.id,
-      channelCreatorId: ctx.anchor.creatorId,
-      botUserIds: [botUserId],
-    });
-    if (blocked.has(botUserId)) return false;
-  }
-
-  if (reachIsParticipantSet(ctx.channel.type)) {
+  const res = await resolveAndAuthorize(db, {
+    kind: "channel_id",
+    channelId: scope.channelId,
+    accountId: botUserId,
+  });
+  if (!res.ok) return false;
+  if (reachIsParticipantSet(res.resolved.channel.type)) {
     return isThreadParticipant(db, scope.channelId, botUserId);
   }
   return true;
-}
-
-async function listReadableDmMemberUserIds(
-  db: Database,
-  channelId: string,
-  userIds: readonly string[],
-): Promise<Set<string>> {
-  if (userIds.length === 0) return new Set();
-  const memberRows = await db
-    .select({ userId: communityChannelMember.userId, deletedAt: user.deletedAt })
-    .from(communityChannelMember)
-    .innerJoin(user, eq(user.id, communityChannelMember.userId))
-    .where(and(
-      eq(communityChannelMember.channelId, channelId),
-      eq(communityChannelMember.relation, "access"),
-    ));
-  if (memberRows.length < 2) return new Set();
-  const candidateSet = new Set(userIds);
-  const activeCandidates = memberRows
-    .filter((member) => member.deletedAt === null && candidateSet.has(member.userId))
-    .map((member) => member.userId);
-  if (activeCandidates.length === 0) return new Set();
-  const memberIds = memberRows.map((member) => member.userId);
-  const blockRows = await db
-    .select({
-      requesterId: communityFriendship.requesterId,
-      addresseeId: communityFriendship.addresseeId,
-    })
-    .from(communityFriendship)
-    .where(and(
-      eq(communityFriendship.status, "blocked"),
-      inArray(communityFriendship.requesterId, jsonTextSet(db, memberIds)),
-      inArray(communityFriendship.addresseeId, jsonTextSet(db, memberIds)),
-    ));
-  const blockedPairs = new Set(blockRows.map((row) => `${row.requesterId}\0${row.addresseeId}`));
-  const isPairBlocked = (a: string, b: string) =>
-    blockedPairs.has(`${a}\0${b}`) || blockedPairs.has(`${b}\0${a}`);
-  return new Set(
-    activeCandidates.filter((id) =>
-      !memberIds.some((peerId) => peerId !== id && isPairBlocked(id, peerId)),
-    ),
-  );
-}
-
-async function listChannelMemberUserIdsByRelation(
-  db: Database,
-  channelId: string,
-  relation: "access" | "notify",
-  userIds: readonly string[],
-): Promise<Set<string>> {
-  if (userIds.length === 0) return new Set();
-  const rows = await db
-    .select({ userId: communityChannelMember.userId })
-    .from(communityChannelMember)
-    .innerJoin(user, eq(user.id, communityChannelMember.userId))
-    .where(and(
-      eq(communityChannelMember.channelId, channelId),
-      eq(communityChannelMember.relation, relation),
-      inArray(communityChannelMember.userId, jsonTextSet(db, userIds)),
-      isNull(user.deletedAt),
-    ));
-  return new Set(rows.map((r) => r.userId));
 }
 
 export async function canBotsReadWakeScope(
@@ -393,156 +307,71 @@ export async function canBotsReadWakeScope(
     return result;
   }
 
-  const parent = aliasedTable(communityChannel, "wake_scope_parent");
-  const anchorCategory = alias(communityCategory, "wake_scope_anchor_cat");
-  const scopeRows = await db
-    .select({
-      id: communityChannel.id,
-      type: communityChannel.type,
-      serverId: communityChannel.serverId,
-      parentChannelId: communityChannel.parentChannelId,
-      creatorId: communityChannel.creatorId,
-      postingPolicy: communityChannel.postingPolicy,
-      botDefaultPermission: communityChannel.botDefaultPermission,
-      parentId: parent.id,
-      parentType: parent.type,
-      parentCreatorId: parent.creatorId,
-      parentPostingPolicy: parent.postingPolicy,
-      parentBotDefaultPermission: parent.botDefaultPermission,
-      anchorCategoryPrivate: anchorCategory.private,
-    })
+  const head = (
+    await db
+      .select({ type: communityChannel.type })
+      .from(communityChannel)
+      .where(eq(communityChannel.id, scope.channelId))
+      .limit(1)
+  )[0];
+  if (!head) return result;
+
+  if (head.type === "dm") {
+    const members = await db
+      .select({ userId: communityChannelMember.userId, deletedAt: user.deletedAt })
+      .from(communityChannelMember)
+      .innerJoin(user, eq(user.id, communityChannelMember.userId))
+      .where(and(
+        eq(communityChannelMember.channelId, scope.channelId),
+        eq(communityChannelMember.relation, "access"),
+      ));
+    if (members.length < 2) return result;
+    const memberIds = members.map((m) => m.userId);
+    const active = members.filter((m) => m.deletedAt === null && result.has(m.userId));
+    if (active.length === 0) return result;
+    const blocks = await db
+      .select({ requesterId: communityFriendship.requesterId, addresseeId: communityFriendship.addresseeId })
+      .from(communityFriendship)
+      .where(and(
+        eq(communityFriendship.status, "blocked"),
+        inArray(communityFriendship.requesterId, jsonTextSet(db, memberIds)),
+        inArray(communityFriendship.addresseeId, jsonTextSet(db, memberIds)),
+      ));
+    const blocked = new Set(
+      blocks.flatMap((b) => [
+        `${b.requesterId}\0${b.addresseeId}`,
+        `${b.addresseeId}\0${b.requesterId}`,
+      ]),
+    );
+    for (const m of active) {
+      if (!memberIds.some((peer) => peer !== m.userId && blocked.has(`${m.userId}\0${peer}`))) {
+        result.set(m.userId, true);
+      }
+    }
+    return result;
+  }
+
+  const notifyMember = alias(communityChannelMember, "wake_scope_notify");
+  const rows = await db
+    .select({ userId: user.id })
     .from(communityChannel)
-    .leftJoin(parent, eq(parent.id, communityChannel.parentChannelId))
+    .innerJoin(user, inArray(user.id, jsonTextSet(db, uniqueIds)))
     .leftJoin(
-      anchorCategory,
-      eq(
-        anchorCategory.id,
-        sql`CASE WHEN ${communityChannel.parentChannelId} IS NOT NULL THEN ${parent.categoryId} ELSE ${communityChannel.categoryId} END`,
+      notifyMember,
+      and(
+        eq(notifyMember.channelId, communityChannel.id),
+        eq(notifyMember.userId, user.id),
+        eq(notifyMember.relation, "notify"),
       ),
     )
-    .where(eq(communityChannel.id, scope.channelId))
-    .limit(1);
-  const row = scopeRows[0];
-  if (!row) return result;
-
-  const needsNotify = reachIsParticipantSet(row.type);
-  if (row.type === "work_thread") {
-    if (row.creatorId && result.has(row.creatorId)) result.set(row.creatorId, true);
-    const nonCreatorIds = uniqueIds.filter((id) => id !== row.creatorId);
-    if (row.creatorId && nonCreatorIds.length > 0) {
-      const rows = await db
-        .select({ userId: user.id })
-        .from(user)
-        .innerJoin(
-          communityBotBinding,
-          and(eq(communityBotBinding.userId, user.id), eq(communityBotBinding.isActive, true)),
-        )
-        .innerJoin(
-          communityChannelMember,
-          and(
-            eq(communityChannelMember.channelId, row.id),
-            eq(communityChannelMember.userId, user.id),
-            eq(communityChannelMember.relation, "access"),
-          ),
-        )
-        .where(and(
-          inArray(user.id, jsonTextSet(db, nonCreatorIds)),
-          sql`+${user.ownerUserId} = ${row.creatorId}`,
-          sql`+${user.isBot} = 1`,
-          isNull(user.deletedAt),
-        ));
-      for (const r of rows) result.set(r.userId, true);
-    }
-    return result;
-  }
-
-  if (visibilityIsDmParticipant(row.type)) {
-    for (const uid of await listReadableDmMemberUserIds(db, row.id, uniqueIds)) {
-      result.set(uid, true);
-    }
-    return result;
-  }
-
-  if (visibilityIsGroupMember(row.type)) {
-    for (const uid of await listChannelMemberUserIdsByRelation(db, row.id, "access", uniqueIds)) {
-      result.set(uid, true);
-    }
-    return result;
-  }
-
-  if (row.serverId === null && row.parentChannelId !== null) {
-    if (!row.parentId || row.parentType !== "group_dm") return result;
-    const access = await listChannelMemberUserIdsByRelation(db, row.parentId, "access", uniqueIds);
-    const allowed = needsNotify
-      ? await listChannelMemberUserIdsByRelation(db, row.id, "notify", [...access])
-      : access;
-    for (const uid of allowed) result.set(uid, true);
-    return result;
-  }
-
-  if (row.serverId === null) return result;
-  const isChild = row.parentChannelId !== null;
-  const anchorId = isChild ? row.parentId : row.id;
-  if (!anchorId) return result;
-  const anchorCreatorId = isChild ? row.parentCreatorId : row.creatorId;
-  const anchorPolicy = {
-    postingPolicy: isChild ? row.parentPostingPolicy : row.postingPolicy,
-    botDefaultPermission: isChild ? row.parentBotDefaultPermission : row.botDefaultPermission,
-  };
-  const isPrivate = Boolean(row.anchorCategoryPrivate);
-
-  const serverMember = alias(communityServerMember, "wake_scope_sm");
-  const botOwnerMember = alias(communityServerMember, "wake_scope_owner_sm");
-  const selfAccess = alias(communityChannelMember, "wake_scope_access");
-  const selfNotify = alias(communityChannelMember, "wake_scope_notify");
-
-  const memberQuery = db
-    .select({
-      userId: user.id,
-      isBot: user.isBot,
-      serverMemberId: serverMember.id,
-      serverMemberRole: serverMember.role,
-      botOwnerHideMyBots: botOwnerMember.hideMyBots,
-      selfAccessId: selfAccess.id,
-      selfNotifyId: needsNotify ? selfNotify.id : sql<string | null>`NULL`,
-      selfPermRelation: channelPermissionOverrideSql(anchorId, user.id),
-    })
-    .from(user)
-    .leftJoin(serverMember, and(eq(serverMember.serverId, row.serverId), eq(serverMember.userId, user.id)))
-    .leftJoin(botOwnerMember, and(eq(botOwnerMember.serverId, row.serverId), eq(botOwnerMember.userId, user.ownerUserId)))
-    .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorId), eq(selfAccess.userId, user.id), eq(selfAccess.relation, "access")));
-  const memberRows = await (needsNotify
-    ? memberQuery.leftJoin(selfNotify, and(eq(selfNotify.channelId, row.id), eq(selfNotify.userId, user.id), eq(selfNotify.relation, "notify")))
-    : memberQuery
-  ).where(and(inArray(user.id, jsonTextSet(db, uniqueIds)), isNull(user.deletedAt)));
-
-  const candidates: string[] = [];
-  for (const r of memberRows) {
-    if (r.serverMemberId === null) continue;
-    const permOverride = isChannelPermissionOverrideRelation(r.selfPermRelation) ? r.selfPermRelation : null;
-    const permission = resolveChannelPermission(
-      anchorPolicy,
-      { userId: r.userId, role: r.serverMemberRole, isBot: Boolean(r.isBot) && r.botOwnerHideMyBots === false },
-      permOverride,
+    .where(
+      and(
+        eq(communityChannel.id, scope.channelId),
+        isNull(user.deletedAt),
+        channelReadableSql(user.id, CHANNEL_COLUMNS),
+        or(ne(communityChannel.type, "thread"), isNotNull(notifyMember.id)),
+      ),
     );
-    if (permission === "none") continue;
-    if (isPrivate && !canSeePrivateChannel({ isCreator: anchorCreatorId === r.userId, isChannelMember: r.selfAccessId !== null })) {
-      continue;
-    }
-    if (needsNotify && r.selfNotifyId === null) continue;
-    candidates.push(r.userId);
-  }
-
-  const blocked = isPrivate && candidates.length > 0
-    ? await findUnattendedPrivateChannelBotIds(db, {
-        serverId: row.serverId,
-        channelId: anchorId,
-        channelCreatorId: anchorCreatorId,
-        botUserIds: candidates,
-      })
-    : null;
-  for (const uid of candidates) {
-    if (!blocked?.has(uid)) result.set(uid, true);
-  }
+  for (const r of rows) result.set(r.userId, true);
   return result;
 }

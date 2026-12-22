@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { communityPushDevice } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -232,6 +232,7 @@ export async function listActivePushDevicesForUsers(
       platform: communityPushDevice.platform,
       providerEnvironment: communityPushDevice.providerEnvironment,
       providerTokenEncrypted: communityPushDevice.providerTokenEncrypted,
+      createdAt: communityPushDevice.createdAt,
     })
     .from(communityPushDevice)
     .where(
@@ -239,11 +240,8 @@ export async function listActivePushDevicesForUsers(
         inArray(communityPushDevice.userId, jsonTextSet(db, uniqueIds)),
         isNull(communityPushDevice.disabledAt),
       ),
-    )
-    .orderBy(
-      asc(communityPushDevice.createdAt),
-      asc(communityPushDevice.id),
     );
+  rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 
   for (const row of rows) {
     const device: ActivePushDevice = {
@@ -268,32 +266,35 @@ export interface ActivePushTarget {
   installationId: string;
 }
 
+export function buildActivePushTargetsQuery(db: Database, uniqueIds: readonly string[]) {
+  return db
+    .select({
+      id: communityPushDevice.id,
+      userId: communityPushDevice.userId,
+      installationId: communityPushDevice.installationId,
+      createdAt: communityPushDevice.createdAt,
+      isBot: user.isBot,
+      deletedAt: user.deletedAt,
+    })
+    .from(communityPushDevice)
+    .innerJoin(user, eq(user.id, communityPushDevice.userId))
+    .where(and(inArray(communityPushDevice.userId, jsonTextSet(db, uniqueIds)), isNull(communityPushDevice.disabledAt)));
+}
+
+export function mapActivePushTargetRows(
+  rows: Awaited<ReturnType<typeof buildActivePushTargetsQuery>>,
+): ActivePushTarget[] {
+  return rows
+    .filter((row) => !row.isBot && row.deletedAt === null)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .map((row) => ({ userId: row.userId, installationId: row.installationId }));
+}
+
 export async function listActivePushTargetsForUsers(
   db: Database,
   userIds: readonly string[],
 ): Promise<ActivePushTarget[]> {
   const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return [];
-  const rows = await db
-    .select({
-      userId: communityPushDevice.userId,
-      installationId: communityPushDevice.installationId,
-      isBot: user.isBot,
-      deletedAt: user.deletedAt,
-    })
-    .from(communityPushDevice)
-    .innerJoin(user, eq(user.id, communityPushDevice.userId))
-    .where(
-      and(
-        inArray(communityPushDevice.userId, jsonTextSet(db, uniqueIds)),
-        isNull(communityPushDevice.disabledAt),
-      ),
-    )
-    .orderBy(asc(communityPushDevice.createdAt), asc(communityPushDevice.id));
-  return rows
-    .filter((row) => !row.isBot && row.deletedAt === null)
-    .map((row) => ({
-      userId: row.userId,
-      installationId: row.installationId,
-    }));
+  return mapActivePushTargetRows(await buildActivePushTargetsQuery(db, uniqueIds));
 }

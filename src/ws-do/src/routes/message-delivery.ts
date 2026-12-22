@@ -14,7 +14,6 @@ import {
   type PreparedCommunityDeliveryEvent,
 } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
-import { isExactCommunityDeliveryReceipt, isExactCommunityDeliveryCancellation } from "../community-delivery-receipt"
 import { createInternalCommunityUserBundleRequest } from "../internal-user-broadcast"
 import type { RouterContext } from "../router-context"
 import { settleWithConcurrency } from "../settle-in-batches"
@@ -83,14 +82,28 @@ async function deliverTarget(
     } catch {
       return { ok: false, kind: "invalid-json" }
     }
-    if (response.status === 200 && isExactCommunityDeliveryCancellation(receipt, {
-      targetUserId: userId, operationId, operationDigest: prepared.prepared.digest, eventCount: items.length,
-    })) return { ok: true, outcome: "cancelled" }
-    if (!isExactCommunityDeliveryReceipt(receipt, {
-      operationId,
-      operationDigest: prepared.prepared.digest,
-      eventCount: items.length,
-    })) {
+    const r = (typeof receipt === "object" && receipt !== null && !Array.isArray(receipt))
+      ? receipt as Record<string, unknown>
+      : null
+    if (!r) return { ok: false, kind: "invalid-receipt" }
+    if (
+      response.status === 200
+      && r.status === "cancelled"
+      && r.reason === "access-revoked"
+      && r.targetUserId === userId
+      && r.operationId === operationId
+      && r.operationDigest === prepared.prepared.digest
+      && r.eventCount === items.length
+    ) {
+      return { ok: true, outcome: "cancelled" }
+    }
+    if (
+      r.status !== "complete"
+      || r.operationId !== operationId
+      || r.operationDigest !== prepared.prepared.digest
+      || r.eventCount !== items.length
+      || (typeof r.failed === "number" && r.failed > 0)
+    ) {
       return { ok: false, kind: "invalid-receipt" }
     }
     return { ok: true, outcome: "delivered" }

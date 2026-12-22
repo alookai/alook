@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WS_EVENTS } from "@alook/shared"
+import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries } from "@alook/shared/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { communityAttachment, communityChannelMember, communityMessageAttachment } from "../../../../shared/src/db/community-schema"
@@ -760,7 +761,7 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
     await expect(clearNotif.json()).resolves.toMatchObject({ override: null, effective: "mentions" })
 
     // Advance bot_own read state past msg1, then owner sends a non-mention message
-    await queries.communityReadState.bumpReadCursor(db, "bot_own", { channelId: thread.channelId }, msg1!.seq)
+    await advanceCursor(db, "bot_own", thread.channelId, msg1!.seq, { actorKind: "bot" })
     await queries.communityMessage.createMessage(db, {
       channelId: thread.channelId,
       authorId: "owner_1",

@@ -1,12 +1,12 @@
 import Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
-import { eq } from "drizzle-orm"
+import { eq, or } from "drizzle-orm"
 import { user } from "../../src/db/schema"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
+import { markManyKernelCursorsBuilder } from "../../src/community/kernel"
 import {
-  advanceReadStateRevisionWhenAnyBuilder,
-  markReadToMessageBuilder,
+  advanceReadStateRevisionWhenBuilder,
   getChannelReadStateSnapshot,
 } from "../../src/db/queries/community/read-state"
 
@@ -18,15 +18,40 @@ describe("community read-state SQLite monotonicity", () => {
     sqlite = new Sqlite(":memory:")
     sqlite.exec(`
       CREATE TABLE user (id TEXT PRIMARY KEY);
-      CREATE TABLE community_read_state (
+      CREATE TABLE community_channel (
         id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'text',
+        last_seq INTEGER NOT NULL DEFAULT 0,
+        last_visible_seq INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE community_channel_member (
+        id TEXT PRIMARY KEY,
         channel_id TEXT NOT NULL,
-        last_read_at TEXT NOT NULL,
-        last_read_message_id TEXT,
-        last_read_seq INTEGER NOT NULL DEFAULT 0,
-        revision INTEGER NOT NULL DEFAULT 0,
-        UNIQUE(user_id, channel_id)
+        user_id TEXT NOT NULL,
+        relation TEXT NOT NULL DEFAULT 'access'
+      );
+      CREATE TABLE community_message (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL,
+        author_id TEXT NOT NULL,
+        author_role TEXT NOT NULL DEFAULT 'member',
+        content TEXT NOT NULL DEFAULT '',
+        type TEXT DEFAULT 'default',
+        seq INTEGER NOT NULL,
+        deleted_at TEXT
+      );
+      INSERT INTO community_channel (id, type, last_seq, last_visible_seq) VALUES ('c1', 'text', 6, 6), ('c2', 'text', 2, 2);
+      CREATE TABLE account_channel_cursor (
+        account_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        participating INTEGER NOT NULL DEFAULT 0,
+        floor_seq INTEGER NOT NULL DEFAULT 0,
+        read_seq INTEGER NOT NULL DEFAULT 0,
+        read_message_id TEXT,
+        read_at TEXT,
+        has_unread INTEGER NOT NULL DEFAULT 0,
+        updated_rev INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(account_id, channel_id)
       );
       CREATE TABLE community_read_state_revision (
         user_id TEXT PRIMARY KEY,
@@ -40,25 +65,19 @@ describe("community read-state SQLite monotonicity", () => {
   afterEach(() => sqlite.close())
 
   it("orders equal-timestamp messages by seq and never regresses the aligned triple", () => {
-    ;(markReadToMessageBuilder(db, {
-      userId: "u1",
-      channelId: "c1",
-      message: { id: "m5", createdAt: "2026-08-24T00:00:00.000Z", seq: 5 },
-    }) as any).run()
-    ;(markReadToMessageBuilder(db, {
-      userId: "u1",
-      channelId: "c1",
-      message: { id: "m6", createdAt: "2026-08-24T00:00:00.000Z", seq: 6 },
-    }) as any).run()
-    ;(markReadToMessageBuilder(db, {
-      userId: "u1",
-      channelId: "c1",
-      message: { id: "m4", createdAt: "2026-08-24T00:01:00.000Z", seq: 4 },
-    }) as any).run()
+    ;(markManyKernelCursorsBuilder(db, "u1", [
+      { id: "m5", channelId: "c1", createdAt: "2026-08-24T00:00:00.000Z", seq: 5 },
+    ]) as any).run()
+    ;(markManyKernelCursorsBuilder(db, "u1", [
+      { id: "m6", channelId: "c1", createdAt: "2026-08-24T00:00:00.000Z", seq: 6 },
+    ]) as any).run()
+    ;(markManyKernelCursorsBuilder(db, "u1", [
+      { id: "m4", channelId: "c1", createdAt: "2026-08-24T00:01:00.000Z", seq: 4 },
+    ]) as any).run()
 
     expect(sqlite.prepare(`
-      SELECT last_read_message_id AS id, last_read_at AS at, last_read_seq AS seq
-      FROM community_read_state WHERE user_id = 'u1' AND channel_id = 'c1'
+      SELECT read_message_id AS id, read_at AS at, read_seq AS seq
+      FROM account_channel_cursor WHERE account_id = 'u1' AND channel_id = 'c1'
     `).get()).toEqual({
       id: "m6",
       at: "2026-08-24T00:00:00.000Z",
@@ -67,9 +86,9 @@ describe("community read-state SQLite monotonicity", () => {
   })
 
   it("reads one viewer and channel with its account revision in one snapshot batch", async () => {
-    sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)").run("r1", "viewer", "c1", "at1", "m1", 1)
-    sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)").run("r2", "viewer", "c2", "at2", "m2", 2)
-    sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)").run("r3", "other", "c1", "private", "private", 9)
+    sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, read_at, read_message_id, read_seq) VALUES (?, ?, ?, ?, ?)").run("viewer", "c1", "at1", "m1", 1)
+    sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, read_at, read_message_id, read_seq) VALUES (?, ?, ?, ?, ?)").run("viewer", "c2", "at2", "m2", 2)
+    sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, read_at, read_message_id, read_seq) VALUES (?, ?, ?, ?, ?)").run("other", "c1", "private", "private", 9)
     sqlite.prepare("INSERT INTO community_read_state_revision (user_id, revision) VALUES (?, ?)").run("viewer", 4)
     sqlite.prepare("INSERT INTO community_read_state_revision (user_id, revision) VALUES (?, ?)").run("other", 9)
     Object.assign(db, { batch: async (statements: Array<{ all: () => unknown }>) => sqlite.transaction(() => statements.map((statement) => statement.all()))() })
@@ -90,10 +109,10 @@ describe("community read-state SQLite monotonicity", () => {
       sqlite.exec("INSERT INTO user (id) VALUES ('target'), ('neighbor')")
       sqlite.exec("INSERT INTO community_read_state_revision (user_id, revision) VALUES ('neighbor', 9)")
 
-      const rows = (advanceReadStateRevisionWhenAnyBuilder(db, "target", [
+      const rows = (advanceReadStateRevisionWhenBuilder(db, "target", or(
         eq(user.id, left ? "target" : "neighbor"),
         eq(user.id, right ? "target" : "neighbor"),
-      ]) as any).all()
+      )!) as any).all()
 
       expect(rows).toEqual(expectedRevision === 0 ? [] : [{ revision: 1 }])
       expect(sqlite.prepare(`

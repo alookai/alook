@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
+  accountChannelCursor,
   communityBotChannelFollow,
   communityChannel,
   communityChannelMember,
   communityMention,
   communityMessage,
-  communityMessageSeq,
   communityNotificationSetting,
   communityQuestionTodo,
   communityUserProfile,
@@ -121,14 +121,22 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
         { id: "m_override_1", channelId: "th_override_all", authorId: "author", content: "Explicitly unmuted @Viewer#0001", seq: 1, createdAt: "2026-12-01T00:13:00.000Z" },
       ]).run();
 
-      await db.insert(communityMessageSeq).values([
-        { channelId: "gdm_live", nextSeq: 2 },
-        { channelId: "gdm_muted", nextSeq: 2 },
-        { channelId: "th_live", nextSeq: 3 },
-        { channelId: "th_child_muted", nextSeq: 2 },
-        { channelId: "th_parent_muted", nextSeq: 1 },
-        { channelId: "th_override_all", nextSeq: 1 },
-      ]).run();
+      for (const [channelId, seq] of [
+        ["gdm_live", 2],
+        ["gdm_muted", 2],
+        ["th_live", 3],
+        ["th_child_muted", 2],
+        ["th_parent_muted", 1],
+        ["th_override_all", 1],
+      ] as const) {
+        sqlite.prepare("UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = ?").run(seq, seq, channelId);
+      }
+      await db.insert(accountChannelCursor).values([
+        { accountId: "viewer", channelId: "th_live", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+        { accountId: "viewer", channelId: "th_child_muted", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+        { accountId: "viewer", channelId: "th_parent_muted", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+        { accountId: "viewer", channelId: "th_override_all", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+      ]).onConflictDoNothing().run();
 
       await db.insert(communityMention).values([
         { id: "men_live", messageId: "m_live_2", channelId: "th_live", userId: "viewer", kind: "mention", read: 0, createdAt: "2026-12-01T00:10:00.000Z" },

@@ -13,13 +13,13 @@ import {
   acceptRequest,
   getFriendship,
   hydrateApprovalsForDmMessages,
-  listActionableIncomingRequests,
   listAgentFriends,
   listBlocked,
   listPending,
   removeFriend,
   sendRequest,
 } from "../../src/db/queries/community/friendship"
+import { buildAccountFriendshipAttentionQuery } from "../../src/community/kernel/discovery"
 import { createMigratedDb } from "../helpers/migrated-db"
 
 describe("listActionableIncomingRequests", () => {
@@ -80,7 +80,20 @@ describe("listActionableIncomingRequests", () => {
   afterEach(() => sqlite.close())
 
   it("returns only ungated incoming pending rows in deterministic newest-first order", async () => {
-    await expect(listActionableIncomingRequests(db, "viewer")).resolves.toEqual([
+    const raw = await buildAccountFriendshipAttentionQuery(db, "viewer")
+    const incoming = raw
+      .filter((r) => r.status === "pending" && r.reqName !== null)
+      .map((r) => ({
+        id: r.id,
+        userId: r.requesterId,
+        name: r.reqName!,
+        discriminator: r.reqDiscriminator ?? "",
+        image: r.reqImage,
+        avatarVersion: r.reqAvatarVersion ?? 0,
+        createdAt: r.createdAt,
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+    expect(incoming).toEqual([
       {
         id: "fr_newer",
         userId: "newer",

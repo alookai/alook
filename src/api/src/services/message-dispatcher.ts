@@ -1,5 +1,16 @@
 import { buildUnreadWakeCommandFromResolved, type WakeAuditInput } from "@alook/shared/wake-dispatch"
-import { BUSINESS_SCHEMA_VERSION, createLogger, mapWithConcurrency, MAX_LOCAL_WAKE_FRAMES, reachIsParticipantSet, type AgentWakeCommand, type AlookQueueTask, type HostCommand } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  createLogger,
+  formatCanonicalRef,
+  formatHandle,
+  mapWithConcurrency,
+  MAX_LOCAL_WAKE_FRAMES,
+  reachIsParticipantSet,
+  type AgentWakeCommand,
+  type AlookQueueTask,
+  type HostCommand,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
 import {
@@ -68,7 +79,7 @@ async function runWithConcurrency<T>(
 
 async function buildWakeCommandsForCandidates(
   db: Database,
-  core: Pick<ApiCommittedMessageCore, "message" | "channel" | "attentionIds">,
+  core: Pick<ApiCommittedMessageCore, "message" | "channel" | "attentionIds" | "authorResourceProfile">,
   candidates: readonly ApiWakeCandidateRow[],
   prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome> | null,
 ): Promise<{
@@ -121,26 +132,33 @@ async function buildWakeCommandsForCandidates(
   for (const candidate of candidates) {
     let channelRef = sharedChannelRef
     if (core.channel.type === "dm") {
-      try {
-        channelRef = await withD1Retry(
-          () =>
-            queries.communityAgentInbox.resolveUnreadNoticeChannel(
-              db,
-              { channelId: core.channel.id, channel: core.channel },
-              candidate.botUserId,
-            ),
-          { route: "message-dispatcher:wake-channel-ref" },
-        )
-      } catch (err) {
-        log.warn("committed_message_direct_wake_fallback", {
-          messageId: core.message.id,
-          machineId: candidate.machineId,
-          reason: "channel_ref_lookup_failed",
-          botCount: 1,
-          err: String(err),
+      if (core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
+        channelRef = formatCanonicalRef({
+          type: "dm",
+          peerSegment: formatHandle(core.authorResourceProfile.name, core.authorResourceProfile.discriminator),
         })
-        fallbackBotIds.push(candidate.botUserId)
-        continue
+      } else {
+        try {
+          channelRef = await withD1Retry(
+            () =>
+              queries.communityAgentInbox.resolveUnreadNoticeChannel(
+                db,
+                { channelId: core.channel.id, channel: core.channel },
+                candidate.botUserId,
+              ),
+            { route: "message-dispatcher:wake-channel-ref" },
+          )
+        } catch (err) {
+          log.warn("committed_message_direct_wake_fallback", {
+            messageId: core.message.id,
+            machineId: candidate.machineId,
+            reason: "channel_ref_lookup_failed",
+            botCount: 1,
+            err: String(err),
+          })
+          fallbackBotIds.push(candidate.botUserId)
+          continue
+        }
       }
       if (!channelRef) continue
     }
@@ -260,6 +278,7 @@ function createCommittedMessageDispatchHandle(
   messageId: string,
   structural: ApiCommittedMessageStructuralOutcome,
   committed?: ApiCommittedMessageDispatchContext,
+  env?: ApiWsDoEnv,
 ): CommittedDispatchHandle {
   const prefetchedMessage =
     committed?.message && committed.message.id === messageId ? committed.message : undefined
@@ -268,7 +287,7 @@ function createCommittedMessageDispatchHandle(
     : withD1Retry(() => queries.communityMessage.getMessage(db, messageId), {
         route: "message-dispatcher:message",
       })
-  const corePromise = loadCommittedMessageCore(db, messageId, structural, messagePromise, committed)
+  const corePromise = loadCommittedMessageCore(db, messageId, structural, messagePromise, committed, env)
   const audiencePromise = corePromise.then((core) => resolveAudienceAndWake(db, core))
   const sharedChannelRefPromise = corePromise.then(
     (core): Promise<SharedChannelRefOutcome | null> | null => {
@@ -331,7 +350,10 @@ async function runCommittedMessageDispatch(
   )
 
   const pushDelivery = audiencePromise.then(async (audience) => {
-    const pushTargets = await resolvePushTargets(deps.db, audience.candidatePushUserIds)
+    const pushTargets =
+      audience.prefetchedPushTargets !== undefined
+        ? audience.prefetchedPushTargets
+        : await resolvePushTargets(deps.db, audience.candidatePushUserIds)
     const pushTasks: AlookQueueTask[] = pushTargets.map((target) => ({
       version: 1 as const,
       kind: "mobile-push" as const,
@@ -539,7 +561,7 @@ export function dispatchCommittedMessage(
   structural: ApiCommittedMessageStructuralOutcome = {},
   committed?: ApiCommittedMessageDispatchContext,
 ): Promise<void> {
-  const handle = createCommittedMessageDispatchHandle(deps.db, messageId, structural, committed)
+  const handle = createCommittedMessageDispatchHandle(deps.db, messageId, structural, committed, deps.env)
   const work = runCommittedMessageDispatch(deps, handle).catch((err) => {
     log.warn("committed_message_dispatch_failed", { messageId, err: String(err) })
   })

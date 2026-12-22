@@ -2,9 +2,9 @@ import type Sqlite from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
-import { getMessageSurfaceAccessContext } from "../../src/db/queries/community/channel";
+import { resolveAndAuthorize } from "../../src/community/kernel";
 import { getDM, getDMPeer } from "../../src/db/queries/community/dm";
-import { createMessage, getIssuedSeq } from "../../src/db/queries/community/message";
+import { createMessage, getLatestMessageSeq } from "../../src/db/queries/community/message";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 describe("getMessageSurfaceAccessContext & createMessage hot-path optimizations (real SQLite)", () => {
@@ -79,86 +79,69 @@ describe("getMessageSurfaceAccessContext & createMessage hot-path optimizations 
     const { loggedDb, queries } = countQueries();
 
     // Unknown channel
-    expect(await getMessageSurfaceAccessContext(loggedDb, "ch_missing", "u_owner")).toBeNull();
+    expect((await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "ch_missing", accountId: "u_owner" })).ok).toBe(false);
     expect(queries).toHaveLength(1);
 
     // Public channel & read-only parent thread
     queries.length = 0;
-    const roThread = await getMessageSurfaceAccessContext(loggedDb, "th_ro", "u_member", { includeCommunicationChecks: true });
+    const roThread = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "th_ro", accountId: "u_member", includeCommunicationChecks: true });
     expect(queries).toHaveLength(1);
     expect(roThread).toMatchObject({
-      serverMemberRole: "member",
-      parentExists: true,
-      parentPostingPolicy: "admins_only",
-      anchorCategoryPrivate: false,
+      ok: true,
+      resolved: { serverRole: "member", canWrite: false, caps: { isPrivate: false }, parentChannel: { id: "ch_ro" } },
     });
 
     // Private channel & private thread (owner not added has no access)
     queries.length = 0;
-    const privOwner = await getMessageSurfaceAccessContext(loggedDb, "th_priv", "u_owner", { includeCommunicationChecks: false });
+    const privOwner = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "th_priv", accountId: "u_owner", includeCommunicationChecks: false });
     expect(queries).toHaveLength(1);
-    expect(privOwner).toMatchObject({
-      serverMemberRole: "owner",
-      parentExists: true,
-      parentCreatorId: "u_member",
-      anchorCategoryPrivate: true,
-      hasAnchorAccess: false,
-    });
+    expect(privOwner).toMatchObject({ ok: false, status: 403 });
 
     // Group DM & group DM side thread
     queries.length = 0;
-    const grpThread = await getMessageSurfaceAccessContext(loggedDb, "th_grp", "u_owner", { includeCommunicationChecks: true });
+    const grpThread = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "th_grp", accountId: "u_owner", includeCommunicationChecks: true });
     expect(queries).toHaveLength(1);
     expect(grpThread).toMatchObject({
-      parentExists: true,
-      parentServerId: null,
-      hasAnchorAccess: true,
+      ok: true,
+      resolved: { canWrite: true, parentChannel: { id: "grp_1", serverId: null } },
     });
 
     // DM accepted friend (read & communicate)
     queries.length = 0;
-    const dmRead = await getMessageSurfaceAccessContext(loggedDb, "dm_friends", "u_owner", { includeCommunicationChecks: false });
+    const dmRead = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "dm_friends", accountId: "u_owner", includeCommunicationChecks: false });
     expect(queries).toHaveLength(1);
     expect(dmRead).toMatchObject({
-      hasAnchorAccess: true,
-      dmOtherUserId: "u_peer",
-      dmBlocked: false,
+      ok: true,
+      resolved: { dmOtherUserId: "u_peer", dmBlocked: false },
     });
 
     queries.length = 0;
-    const dmComm = await getMessageSurfaceAccessContext(loggedDb, "dm_friends", "u_owner", { includeCommunicationChecks: true });
+    const dmComm = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "dm_friends", accountId: "u_owner", includeCommunicationChecks: true });
     expect(queries).toHaveLength(1);
     expect(dmComm).toMatchObject({
-      hasAnchorAccess: true,
-      dmOtherUserId: "u_peer",
-      dmBlocked: false,
-      dmAreFriends: true,
+      ok: true,
+      resolved: { dmOtherUserId: "u_peer", dmBlocked: false, dmAreFriends: true, canWrite: true },
     });
 
     // DM blocked peer
     queries.length = 0;
-    const dmBlocked = await getMessageSurfaceAccessContext(loggedDb, "dm_blocked", "u_member", { includeCommunicationChecks: true });
+    const dmBlocked = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "dm_blocked", accountId: "u_member", includeCommunicationChecks: true });
     expect(queries).toHaveLength(1);
-    expect(dmBlocked).toMatchObject({
-      hasAnchorAccess: true,
-      dmOtherUserId: "u_peer",
-      dmBlocked: true,
-      dmAreFriends: false,
-    });
+    expect(dmBlocked).toMatchObject({ ok: false, status: 403, code: "blocked" });
 
     // DM owner <-> own-bot implicit friendship (both directions)
     queries.length = 0;
-    const dmOwnerToBot = await getMessageSurfaceAccessContext(loggedDb, "dm_ownbot", "u_owner", { includeCommunicationChecks: true });
-    const dmBotToOwner = await getMessageSurfaceAccessContext(loggedDb, "dm_ownbot", "b_own", { includeCommunicationChecks: true });
+    const dmOwnerToBot = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "dm_ownbot", accountId: "u_owner", includeCommunicationChecks: true });
+    const dmBotToOwner = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "dm_ownbot", accountId: "b_own", includeCommunicationChecks: true });
     expect(queries).toHaveLength(2);
-    expect(dmOwnerToBot).toMatchObject({ hasAnchorAccess: true, dmOtherUserId: "b_own", dmBlocked: false, dmAreFriends: true });
-    expect(dmBotToOwner).toMatchObject({ hasAnchorAccess: true, dmOtherUserId: "u_owner", dmBlocked: false, dmAreFriends: true });
+    expect(dmOwnerToBot).toMatchObject({ ok: true, resolved: { dmOtherUserId: "b_own", dmBlocked: false, dmAreFriends: true } });
+    expect(dmBotToOwner).toMatchObject({ ok: true, resolved: { dmOtherUserId: "u_owner", dmBlocked: false, dmAreFriends: true } });
 
     // DM outsider
     queries.length = 0;
-    const dmStranger = await getMessageSurfaceAccessContext(loggedDb, "dm_friends", "u_outsider", { includeCommunicationChecks: true });
+    const dmStranger = await resolveAndAuthorize(loggedDb, { kind: "channel_id", channelId: "dm_friends", accountId: "u_outsider", includeCommunicationChecks: true });
     expect(queries).toHaveLength(1);
-    expect(dmStranger?.hasAnchorAccess).toBe(false);
+    expect(dmStranger.ok).toBe(false);
 
     // Legacy DM helpers remain consistent with the consolidated context
     expect(await getDM(db, "dm_friends")).toMatchObject({ id: "dm_friends", type: "dm" });
@@ -166,7 +149,7 @@ describe("getMessageSurfaceAccessContext & createMessage hot-path optimizations 
   });
 
   it("uses initialSeq to skip pre-insert getIssuedSeq, retries CAS when stale, and returns authorProfile from batch", async () => {
-    expect(await getIssuedSeq(db, "ch_pub")).toBe(0);
+    expect(await getLatestMessageSeq(db, "ch_pub")).toBe(0);
 
     const first = await createMessage(db, {
       authorId: "u_owner",

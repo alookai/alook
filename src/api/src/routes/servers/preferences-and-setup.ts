@@ -1,4 +1,5 @@
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, CommunityServerOnboardRequestSchema, formatHandle, makeRuntimeConfig, readBoundedJsonRequest, resolveModelConfig, SERVER_SETUP_BODY_MAX_BYTES, ServerSetupDecisionSchema, ServerSetupSubmitSchema, WS_EVENTS } from "@alook/shared"
+import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -409,14 +410,16 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
 
       const readerIds = [...new Set([ownerUserId, ...eventBots.map(({ bot }) => bot.id)])]
       const readStates = await Promise.all(
-        readerIds.map(async (userId) => ({
-          userId,
-          result: await queries.communityReadState.markReadToMessageWithRevision(db, {
+        readerIds.map(async (userId) => {
+          const res = await advanceCursor(db, userId, publicChannel.id, gettingReady.row.seq, {
+            actorKind: userId === ownerUserId ? "human" : "bot",
+            expectedMessageId: gettingReady.row.id,
+          })
+          return {
             userId,
-            channelId: publicChannel.id,
-            message: gettingReady.row,
-          }),
-        })),
+            result: { count: res.advanced ? 1 : 0, changed: res.changed, revision: res.revision },
+          }
+        }),
       )
 
       const ownerReadState = readStates.find(({ userId }) => userId === ownerUserId)?.result

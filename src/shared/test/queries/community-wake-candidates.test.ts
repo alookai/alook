@@ -103,10 +103,12 @@ describe("findWakeCandidates", () => {
         CREATE TABLE community_message (
           id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, seq INTEGER NOT NULL, created_at TEXT NOT NULL
         );
-        CREATE TABLE community_read_state (
-          id TEXT PRIMARY KEY, user_id TEXT NOT NULL, channel_id TEXT NOT NULL,
-          last_read_seq INTEGER NOT NULL, last_read_message_id TEXT NOT NULL,
-          last_read_at TEXT NOT NULL, UNIQUE(user_id, channel_id)
+        CREATE TABLE account_channel_cursor (
+          account_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+          participating INTEGER NOT NULL DEFAULT 0, floor_seq INTEGER NOT NULL DEFAULT 0,
+          read_seq INTEGER NOT NULL DEFAULT 0, read_message_id TEXT, read_at TEXT,
+          has_unread INTEGER NOT NULL DEFAULT 0, updated_rev INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(account_id, channel_id)
         );
         INSERT INTO user VALUES ('bot1', 'zoe', '0001', 'owner1', 1, NULL), ('bot_neighbor', 'other', '0002', 'owner2', 1, NULL);
         INSERT INTO community_bot_binding VALUES
@@ -119,9 +121,9 @@ describe("findWakeCandidates", () => {
           ('dm-7', 'dm1', 7, '2026-01-01T00:00:07.000Z'),
           ('c-1', 'c1', 1, '2026-01-01T00:00:01.000Z'),
           ('c-7', 'c1', 7, '2026-01-01T00:00:07.000Z');
-        INSERT INTO community_read_state VALUES
-          ('rs-dm', 'bot1', 'dm1', 7, 'dm-7', '2026-01-01T00:00:07.000Z'),
-          ('rs-c', 'bot1', 'c1', 1, 'c-1', '2026-01-01T00:00:01.000Z');
+        INSERT OR REPLACE INTO account_channel_cursor VALUES
+          ('bot1', 'dm1', 1, 0, 7, 'dm-7', '2026-01-01T00:00:07.000Z', 0, 0),
+          ('bot1', 'c1', 0, 0, 1, 'c-1', '2026-01-01T00:00:01.000Z', 0, 0);
       `);
       const db = drizzle(sqlite) as unknown as Database;
       expect(await findWakeCandidates(db, { recipients: ["bot1"], channelId: "dm1", newSeq: 7 }))

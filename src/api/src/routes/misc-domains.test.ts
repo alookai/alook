@@ -1,3 +1,4 @@
+import { mockMessagingKernelFromLegacyQueries } from "../../test/messaging-kernel-v2/legacy-route-mock"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WORK_THREAD_HEADER } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
@@ -54,6 +55,21 @@ const m = vi.hoisted(() => ({
 
 vi.mock("../services/db", () => makeMockDbServices())
 
+vi.mock("@alook/shared/messaging-kernel", () =>
+  mockMessagingKernelFromLegacyQueries({
+    communityChannel: {
+      resolveChannelByNameForMember: m.resolveChannelByNameForMember,
+      getChannel: m.getChannel,
+      getChannelForMember: m.getChannelForMember,
+      resolveChannelAccessContext: m.resolveChannelAccessContext,
+    },
+    communityServer: {
+      getServer: m.getServer,
+      resolveServerByNameForMember: m.resolveServerByNameForMember,
+    },
+    communityWorkThread: { getWorkThreadByChannelId: m.getWorkThreadByChannelId },
+  }),
+)
 vi.mock("@alook/shared/db", () =>
   mockSharedDbQueries({
     session: { getSessionWithUserByToken: m.getSessionWithUserByToken },

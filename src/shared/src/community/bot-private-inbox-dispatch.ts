@@ -10,6 +10,7 @@ import * as communityBotPrivateInbox from "../db/queries/community/bot-private-i
 import type { StoredBotPrivateInboxEvent } from "../db/queries/community/bot-private-inbox"
 import * as communityBotWebhook from "../db/queries/community/bot-webhook"
 import * as communityChannel from "../db/queries/community/channel"
+import { resolveAndAuthorize } from "./kernel/authorize"
 import * as communityDm from "../db/queries/community/dm"
 import * as communityFriendship from "../db/queries/community/friendship"
 import * as communityMessage from "../db/queries/community/message"
@@ -177,11 +178,11 @@ async function canBotAccessMessageSurface(
     )
     return !blocked
   }
-  const channel = await withD1Retry(
-    () => communityChannel.getChannelForMember(db, channelId, botUserId),
+  const auth = await withD1Retry(
+    () => resolveAndAuthorize(db, { kind: "channel_id", channelId, accountId: botUserId }),
     { route: "bot-private-inbox:channel-member" },
   )
-  return channel !== null
+  return auth.ok
 }
 
 export async function dispatchBotPrivateInboxEvent(

@@ -73,9 +73,9 @@ describe("notification setting read-state isolation contract", () => {
   afterEach(() => sqlite.close());
 
   const cursors = () => sqlite.prepare(`
-    SELECT channel_id, last_read_message_id, last_read_at, last_read_seq
-    FROM community_read_state
-    WHERE user_id = 'u'
+    SELECT channel_id, read_message_id AS last_read_message_id, read_at AS last_read_at, read_seq AS last_read_seq
+    FROM account_channel_cursor
+    WHERE account_id = 'u' AND read_message_id IS NOT NULL
     ORDER BY channel_id
   `).all();
 
@@ -89,9 +89,9 @@ describe("notification setting read-state isolation contract", () => {
 
   it("sets a server policy without manufacturing or advancing channel cursors", async () => {
     sqlite.exec(`
-      INSERT INTO community_read_state
-        (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES ('rs', 'u', 'parent', '2026-01-01T00:00:01Z', 'parent-1', 1);
+      INSERT OR REPLACE INTO account_channel_cursor
+        (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('u', 'parent', 0, 0, 1, 'parent-1', '2026-01-01T00:00:01Z', 0, 0);
     `);
 
     const result = await setServerLevel(db, {
@@ -192,9 +192,9 @@ describe("notification setting read-state isolation contract", () => {
 
   it("a DM setting and override removal preserve its unread cursor", async () => {
     sqlite.exec(`
-      INSERT INTO community_read_state
-        (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES ('dm-rs', 'u', 'dm', '2026-01-01T00:00:05Z', 'dm-5', 5);
+      INSERT OR REPLACE INTO account_channel_cursor
+        (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('u', 'dm', 1, 0, 5, 'dm-5', '2026-01-01T00:00:05Z', 0, 0);
     `);
     const before = cursors();
 
@@ -220,7 +220,7 @@ describe("notification setting read-state isolation contract", () => {
 
   it("succeeds even when the database rejects every read-state insert", async () => {
     sqlite.exec(`
-      CREATE TRIGGER reject_read_state BEFORE INSERT ON community_read_state
+      CREATE TRIGGER reject_read_state BEFORE INSERT ON account_channel_cursor
       BEGIN SELECT RAISE(ABORT, 'cursor rejected'); END;
     `);
 
@@ -254,8 +254,8 @@ describe("notification setting read-state isolation contract", () => {
   it("counts only unread viewer mentions beyond the cursor in server channels", async () => {
     sqlite.exec(`
       UPDATE community_channel SET type = 'dm' WHERE id = 'dm';
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES ('rs-parent', 'u', 'parent', '2026-01-01T00:00:01Z', 'parent-1', 1);
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('u', 'parent', 0, 0, 1, 'parent-1', '2026-01-01T00:00:01Z', 0, 0);
       INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES
         ('counted', 'parent-2', 'u', 'mention', 0),
         ('other-viewer', 'parent-2', 'author', 'mention', 0),

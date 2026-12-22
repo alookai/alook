@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
+  accountChannelCursor,
   communityCategory,
   communityChannel,
   communityChannelMember,
@@ -9,17 +10,20 @@ import {
   communityMessage,
   communityNotificationSetting,
   communityQuestionTodo,
-  communityReadState,
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
-import { listUnreadMentions, listUnreadMentionScopes, markChannelMentionsReadBuilder } from "../../src/db/queries/community/mention";
+import { advanceCursor } from "../../src/community/kernel";
+import {
+  buildUnreadMentionScopesAnchorScopedQuery,
+  filterUnreadMentionScopes,
+  listUnreadMentions,
+} from "../../src/db/queries/community/mention";
 import { createMessage } from "../../src/db/queries/community/message";
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
-import { markReadToExistingMessageBuilder } from "../../src/db/queries/community/read-state";
 import {
   buildDecisionCardEmbed,
   DecisionCardInputSchema,
@@ -133,9 +137,18 @@ describe("HTTP account attention muted mention suppression", () => {
         { id: "cm_grp_author", channelId: "grp_muted", userId: "author", relation: "access", source: "added", addedAt: BASE_TS },
         { id: "cm_grp_peer", channelId: "grp_muted", userId: "peer", relation: "access", source: "added", addedAt: BASE_TS },
       ]).run();
-      await db.insert(communityReadState).values([
-        { id: "rs_parent", userId: "viewer", channelId: "ch_thread_parent", lastReadAt: "2026-01-02T00:00:30.000Z", lastReadMessageId: "m_thread_opener", lastReadSeq: 1 },
-      ]).run();
+      await db.insert(accountChannelCursor).values([
+        { accountId: "viewer", channelId: "ch_thread_parent", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "m_thread_opener", readAt: "2026-01-02T00:00:30.000Z", hasUnread: 0, updatedRev: 0 },
+        { accountId: "viewer", channelId: "ch_thread_muted", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+        { accountId: "viewer", channelId: "grp_muted", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
+      ]).onConflictDoUpdate({
+        target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+        set: {
+          participating: 1,
+          floorSeq: 0,
+          hasUnread: 1,
+        },
+      }).run();
       await db.insert(communityMessage).values([
         { id: "m_pub_muted", channelId: "ch_pub_muted", authorId: "author", content: "hi @Viewer#0001", seq: 1, createdAt: "2026-01-02T00:02:00.000Z" },
         { id: "m_priv_muted", channelId: "ch_priv_muted", authorId: "author", content: "secret @Viewer#0001", seq: 1, createdAt: "2026-01-02T00:03:00.000Z" },
@@ -191,7 +204,10 @@ describe("HTTP account attention muted mention suppression", () => {
       const allChannelIds = ["ch_pub_muted", "ch_pub_live", "ch_priv_muted", "ch_thread_muted", "ch_forum_muted", "grp_muted"];
       const legacyMentions = await listUnreadMentions(db, "viewer", { visibleChannelIds: allChannelIds, limit: 1, settings });
       expect(legacyMentions.map((row) => row.mention.id)).toEqual(["men_pub_live"]);
-      const legacyScopes = await listUnreadMentionScopes(db, "viewer", allChannelIds, { settings });
+      const legacyScopes = filterUnreadMentionScopes(
+        await buildUnreadMentionScopesAnchorScopedQuery(db, "viewer", allChannelIds),
+        settings,
+      );
       expect(legacyScopes.map((row) => row.channelId)).toEqual(["ch_pub_live"]);
     });
   });
@@ -211,9 +227,9 @@ describe("HTTP account attention muted mention suppression", () => {
         { id: "th_unmuted_override", serverId: "srv_muted", name: "Thread Override", type: "thread", parentChannelId: "ch_inherit_muted", parentMessageId: "m_open_1", createdAt: "2026-01-02T00:00:00.000Z" },
         { id: "th_muted_override", serverId: "srv_muted", name: "Muted Thread Override", type: "thread", parentChannelId: "ch_parent_mentions", parentMessageId: "m_open_2", createdAt: "2026-01-02T00:00:01.000Z" },
       ]).run();
-      await db.insert(communityReadState).values([
-        { id: "rs_1", userId: "viewer", channelId: "ch_inherit_muted", lastReadAt: "2026-01-02T00:00:05.000Z", lastReadMessageId: "m_open_1", lastReadSeq: 1 },
-        { id: "rs_2", userId: "viewer", channelId: "ch_parent_mentions", lastReadAt: "2026-01-02T00:00:05.000Z", lastReadMessageId: "m_open_2", lastReadSeq: 1 },
+      await db.insert(accountChannelCursor).values([
+        { accountId: "viewer", channelId: "ch_inherit_muted", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "m_open_1", readAt: "2026-01-02T00:00:05.000Z", hasUnread: 0, updatedRev: 0 },
+        { accountId: "viewer", channelId: "ch_parent_mentions", participating: 0, floorSeq: 0, readSeq: 1, readMessageId: "m_open_2", readAt: "2026-01-02T00:00:05.000Z", hasUnread: 0, updatedRev: 0 },
       ]).run();
       await db.insert(communityNotificationSetting).values([
         { id: "ns_srv", userId: "viewer", serverId: "srv_muted", level: "nothing" },
@@ -463,13 +479,16 @@ describe("HTTP account attention muted mention suppression", () => {
       });
 
       // Reading through the mention (seq 2) clears active mention/ordinary unread but retains passiveUnread through seq 4.
-      await db.insert(communityReadState).values({
-        id: "rs_mix_2",
-        userId: "viewer",
+      await db.insert(accountChannelCursor).values({
+        accountId: "viewer",
         channelId: "ch_mentions_mixed",
-        lastReadAt: "2026-01-02T00:02:00.000Z",
-        lastReadMessageId: "m_mix_2",
-        lastReadSeq: 2,
+        participating: 0,
+        floorSeq: 0,
+        readSeq: 2,
+        readMessageId: "m_mix_2",
+        readAt: "2026-01-02T00:02:00.000Z",
+        hasUnread: 0,
+        updatedRev: 0,
       }).run();
       sqlite.prepare("UPDATE community_mention SET read = 1 WHERE id = 'men_mix_2'").run();
       const afterMentionRead = await getAccountAttentionProjection(db, "viewer", 50);
@@ -486,7 +505,7 @@ describe("HTTP account attention muted mention suppression", () => {
       });
 
       // Reading past seq 4 clears passiveUnread completely.
-      sqlite.prepare("UPDATE community_read_state SET last_read_seq = 4, last_read_message_id = 'm_mix_4', last_read_at = '2026-01-02T00:04:00.000Z' WHERE id = 'rs_mix_2'").run();
+      sqlite.prepare("UPDATE account_channel_cursor SET read_seq = 4, read_message_id = 'm_mix_4', read_at = '2026-01-02T00:04:00.000Z' WHERE account_id = 'viewer' AND channel_id = 'ch_mentions_mixed'").run();
       const afterFullRead = await getAccountAttentionProjection(db, "viewer", 50);
       expect(afterFullRead.scopes.find((s) => s.scopeId === "ch_mentions_mixed")).toBeUndefined();
     });
@@ -510,13 +529,16 @@ describe("HTTP account attention muted mention suppression", () => {
         seq: 1,
         createdAt: "2026-01-02T00:00:00.000Z",
       }).run();
-      await db.insert(communityReadState).values({
-        id: "rs_parent",
-        userId: "viewer",
+      await db.insert(accountChannelCursor).values({
+        accountId: "viewer",
         channelId: "ch_parent",
-        lastReadMessageId: "m_opener",
-        lastReadAt: "2026-01-02T00:00:00.000Z",
-        lastReadSeq: 1,
+        participating: 0,
+        floorSeq: 0,
+        readSeq: 1,
+        readMessageId: "m_opener",
+        readAt: "2026-01-02T00:00:00.000Z",
+        hasUnread: 0,
+        updatedRev: 0,
       }).run();
       await db.insert(communityChannel).values({
         id: "th_non_part",
@@ -573,13 +595,16 @@ describe("HTTP account attention muted mention suppression", () => {
         { id: "ns_m2", userId: "viewer", channelId: "ch_muted_no_rs", level: "nothing" },
         { id: "ns_m3", userId: "viewer", channelId: "ch_mentions_backlog", level: "mentions" },
       ]).run();
-      await db.insert(communityReadState).values({
-        id: "rs_m1",
-        userId: "viewer",
+      await db.insert(accountChannelCursor).values({
+        accountId: "viewer",
         channelId: "ch_muted_rs",
-        lastReadMessageId: "m_rs_1",
-        lastReadAt: "2026-01-02T00:00:01.000Z",
-        lastReadSeq: 1,
+        participating: 0,
+        floorSeq: 0,
+        readSeq: 1,
+        readMessageId: "m_rs_1",
+        readAt: "2026-01-02T00:00:01.000Z",
+        hasUnread: 0,
+        updatedRev: 0,
       }).run();
       const backlog = [];
       for (let seq = 1; seq <= 40; seq++) {
@@ -624,7 +649,7 @@ describe("HTTP account attention muted mention suppression", () => {
           ]);
 
         // Passive probe uses LIMIT 1 scalar index seeks without COUNT(*) or community_mention EXISTS.
-        const passiveProbe = capturedSql.find((entry) => entry.sql.includes("passive_msg"));
+        const passiveProbe = capturedSql.find((entry) => /ORDER BY passive_msg\.(seq|created_at) DESC\s+LIMIT 1/i.test(entry.sql));
         expect(passiveProbe).toBeDefined();
         expect(passiveProbe!.sql).toMatch(/ORDER BY passive_msg\.seq DESC\s+LIMIT 1/i);
         expect(passiveProbe!.sql).toMatch(/ORDER BY passive_msg\.created_at DESC\s+LIMIT 1/i);
@@ -634,7 +659,7 @@ describe("HTTP account attention muted mention suppression", () => {
         expect(passiveProbe!.plan.some((line) => line.includes("idx_message_channel_created"))).toBe(true);
 
         // No GROUP BY / COUNT(*) aggregation ran for the muted-only channels when no `all`-level channels exist.
-        const activeAggQueries = capturedSql.filter((entry) => /GROUP BY/i.test(entry.sql));
+        const activeAggQueries = capturedSql.filter((entry) => /GROUP BY|COUNT\(/i.test(entry.sql));
         expect(activeAggQueries).toHaveLength(1); // Only the mentions-level query driven via idx_mention_user_channel_seq
         expect(activeAggQueries[0]!.sql).not.toMatch(/EXISTS\s*\(/i);
         expect(activeAggQueries[0]!.plan.some((line) => line.includes("idx_mention_user_channel_seq"))).toBe(true);
@@ -680,13 +705,16 @@ describe("HTTP account attention muted mention suppression", () => {
         parentMessageId: "mf1",
         createdAt: "2026-01-02T00:00:07.000Z",
       }).run();
-      await db.insert(communityReadState).values({
-        id: "rs_1",
-        userId: "viewer",
+      await db.insert(accountChannelCursor).values({
+        accountId: "viewer",
         channelId: "ch_mentions",
-        lastReadMessageId: "m1",
-        lastReadAt: "2026-01-02T00:00:01.000Z",
-        lastReadSeq: 1,
+        participating: 0,
+        floorSeq: 0,
+        readSeq: 1,
+        readMessageId: "m1",
+        readAt: "2026-01-02T00:00:01.000Z",
+        hasUnread: 0,
+        updatedRev: 0,
       }).run();
       // Include a historical stale read=0 mention at seq 1 (already <= lastReadSeq) — must never resurface!
       await db.insert(communityMention).values([
@@ -712,14 +740,10 @@ describe("HTTP account attention muted mention suppression", () => {
       expect(snap1.items.filter((i) => i.kind === "forum_post").map((i) => i.messageId)).toEqual(["mf1"]);
 
       // Clicking ✓ advances watermark through seq 6 and marks mentions <= 6 read.
-      await db.batch([
-        markReadToExistingMessageBuilder(db, {
-          userId: "viewer",
-          channelId: "ch_mentions",
-          message: { id: "m6", channelId: "ch_mentions", createdAt: "2026-01-02T00:00:06.000Z", seq: 6 },
-        }),
-        markChannelMentionsReadBuilder(db, "viewer", "ch_mentions", 6),
-      ] as any);
+      await advanceCursor(db, "viewer", "ch_mentions", 6, {
+        actorKind: "human",
+        expectedMessageId: "m6",
+      });
       const snapAfterMark = await getAccountAttentionProjection(db, "viewer", 50);
       expect(snapAfterMark.scopes.find((s) => s.scopeId === "ch_mentions")).toBeUndefined();
 
@@ -749,7 +773,7 @@ describe("HTTP account attention muted mention suppression", () => {
       expect(snapAfterNewPing.items.filter((i) => i.scopeId === "ch_mentions").map((i) => i.messageId)).toEqual(["m8"]);
 
       // Human reply via createMessage advances last_read_seq AND marks prior channel mentions read=1 atomically.
-      sqlite.prepare("INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch_mentions', 8)").run();
+      sqlite.prepare("UPDATE community_channel SET last_seq = 8, last_visible_seq = 8 WHERE id = 'ch_mentions'").run();
       await createMessage(db, {
         channelId: "ch_mentions",
         authorId: "viewer",

@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  accountChannelCursor,
   communityChannel,
   communityChannelMember,
   communityServer,
@@ -11,8 +12,8 @@ import {
 } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import { createMessage } from "../../src/db/queries/community/message";
-import { bumpReadCursor } from "../../src/db/queries/community/read-state";
-import { listParticipatingUnreadCandidateThreads } from "../../src/db/queries/community/inbox";
+import { advanceCursor } from "../../src/community/kernel";
+import { buildParticipatingUnreadCandidateThreadsQuery } from "../../src/db/queries/community/inbox-unread-helpers";
 import { deleteAccountRows, getAccountDeletionSnapshot } from "../../src/db/queries/account-deletion";
 import { createMigratedDb } from "../helpers/migrated-db";
 
@@ -28,7 +29,7 @@ describe("0144 notify unread drift migration and triggers", () => {
   afterEach(() => sqlite?.close());
 
   it("backfills stuck has_unread rows on empty and tail-deleted threads and is idempotent", () => {
-    const setup = createMigratedDb();
+    const setup = createMigratedDb({ throughMigration: "0152_community_message_deleted_at.sql" });
     sqlite = setup.sqlite;
     const t0 = "2026-06-01T00:00:00.000Z";
     sqlite.exec(`
@@ -112,12 +113,12 @@ describe("0144 notify unread drift migration and triggers", () => {
 
     const readHasUnread = (userId: string, channelId: string): number | undefined => {
       const row = migrated
-        .prepare("SELECT has_unread FROM community_channel_member WHERE user_id = ? AND channel_id = ? AND relation = 'notify'")
+        .prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = ? AND channel_id = ? AND participating = 1")
         .get(userId, channelId) as { has_unread: number } | undefined;
       return row?.has_unread;
     };
 
-    // F5: Brand-new forum post creates an empty child thread; author's notify row starts at has_unread = 0.
+    // F5: Brand-new forum post creates an empty child thread; author's participating cursor starts at has_unread = 0.
     await createMessage(db, {
       channelId: "ch_forum",
       authorId: "u_owner",
@@ -126,7 +127,7 @@ describe("0144 notify unread drift migration and triggers", () => {
       forumThread: { id: "th_post", serverId: "srv_1", name: "Forum post title" },
     });
     expect(readHasUnread("u_owner", "th_post")).toBe(0);
-    expect(await listParticipatingUnreadCandidateThreads(db, "u_owner", ["ch_forum"])).toEqual([]);
+    expect(await buildParticipatingUnreadCandidateThreadsQuery(db, "u_owner", ["ch_forum"])).toEqual([]);
 
     // Adding another notify participant to an empty thread also lands at has_unread = 0.
     await db.insert(communityChannelMember).values({
@@ -136,9 +137,21 @@ describe("0144 notify unread drift migration and triggers", () => {
       relation: "notify",
       source: "added",
     }).run();
+    await db.insert(accountChannelCursor).values({
+      accountId: "u_leaver",
+      channelId: "th_post",
+      participating: 1,
+      floorSeq: 0,
+      readSeq: 0,
+      hasUnread: 0,
+      updatedRev: 0,
+    }).onConflictDoUpdate({
+      target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
+      set: { participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 0, updatedRev: 0 },
+    }).run();
     expect(readHasUnread("u_leaver", "th_post")).toBe(0);
 
-    // Alice posts seq 1; Bob posts tail seq 2 -> Alice has unread (seq 2 > last_read_seq 1).
+    // Alice posts seq 1; Bob posts tail seq 2 -> Alice has unread (seq 2 > read_seq 1).
     await createMessage(db, {
       channelId: "th_post",
       authorId: "u_owner",
@@ -155,28 +168,27 @@ describe("0144 notify unread drift migration and triggers", () => {
       content: "Tail reply from Bob",
     });
     expect(readHasUnread("u_owner", "th_post")).toBe(1);
-    expect((await listParticipatingUnreadCandidateThreads(db, "u_owner", ["ch_forum"])).map((t) => t.id))
+    expect((await buildParticipatingUnreadCandidateThreadsQuery(db, "u_owner", ["ch_forum"])).map((t) => t.id))
       .toEqual(["th_post"]);
 
-    // F1: Bob deletes his account (tail seq 2 deleted, community_message_seq.next_seq stays 2).
+    // F1: Bob deletes his account (tail seq 2 deleted, community_channel.last_seq stays 2, last_visible_seq drops to 1).
     // Alice already read seq 1, so has_unread must clear 1 -> 0 immediately.
     const snapshot = await getAccountDeletionSnapshot(db, "u_leaver");
     expect(snapshot).not.toBeNull();
     await deleteAccountRows(db, snapshot!);
-    expect(migrated.prepare("SELECT next_seq FROM community_message_seq WHERE channel_id = 'th_post'").get())
-      .toEqual({ next_seq: 2 });
+    expect(migrated.prepare("SELECT last_seq, last_visible_seq FROM community_channel WHERE id = 'th_post'").get())
+      .toEqual({ last_seq: 2, last_visible_seq: 1 });
     expect(readHasUnread("u_owner", "th_post")).toBe(0);
-    expect(await listParticipatingUnreadCandidateThreads(db, "u_owner", ["ch_forum"])).toEqual([]);
+    expect(await buildParticipatingUnreadCandidateThreadsQuery(db, "u_owner", ["ch_forum"])).toEqual([]);
 
-    // Re-reading at surviving seq 1 must keep has_unread = 0 (never stuck on next_seq = 2).
-    await bumpReadCursor(db, "u_owner", { channelId: "th_post" }, 1);
+    // Re-reading at surviving seq 1 must keep has_unread = 0 (never stuck on last_seq = 2).
+    await advanceCursor(db, "u_owner", "th_post", 1, { actorKind: "bot" });
     expect(readHasUnread("u_owner", "th_post")).toBe(0);
 
-    // Deleting the last surviving message and then deleting read_state on the emptied thread
-    // must keep has_unread = 0 (Catch 2 guard on trg_notify_unread_on_read_delete).
+    // Deleting the last surviving message on the emptied thread keeps has_unread = 0.
     migrated.prepare("DELETE FROM community_message WHERE channel_id = 'th_post'").run();
-    migrated.prepare("DELETE FROM community_read_state WHERE user_id = 'u_owner' AND channel_id = 'th_post'").run();
+    migrated.prepare("UPDATE community_channel SET last_visible_seq = 0 WHERE id = 'th_post'").run();
     expect(readHasUnread("u_owner", "th_post")).toBe(0);
-    expect(await listParticipatingUnreadCandidateThreads(db, "u_owner", ["ch_forum"])).toEqual([]);
+    expect(await buildParticipatingUnreadCandidateThreadsQuery(db, "u_owner", ["ch_forum"])).toEqual([]);
   });
 });

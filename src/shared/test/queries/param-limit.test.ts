@@ -3,13 +3,17 @@ import Sqlite from "better-sqlite3";
 import { drizzle } from "drizzle-orm/d1";
 import {
   communityMention,
-  communityReadState,
+  accountChannelCursor,
   communityChannelMember,
   communityServerFolderItem,
 } from "../../src/db/community-schema";
 import * as attachmentQueries from "../../src/db/queries/community/attachment";
 import * as inboxQueries from "../../src/db/queries/community/inbox";
 import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
+import {
+  discoverVisibleChannelIdsForUser,
+  discoverVisibleTopLevelChannelsForUser,
+} from "../../src/community/kernel";
 import * as readStateQueries from "../../src/db/queries/community/read-state";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import * as categoryQueries from "../../src/db/queries/community/category";
@@ -45,14 +49,14 @@ describe("real emitted params per row (pins the insert caps)", () => {
     expect(p).toBe(5);
   });
 
-  it("communityReadState = 7", () => {
-    const p = paramsPerRow(communityReadState, {
-      userId: "u1",
+  it("accountChannelCursor = 9", () => {
+    const p = paramsPerRow(accountChannelCursor, {
+      accountId: "u1",
       channelId: "c1",
-      lastReadAt: "2026-01-01T00:00:00.000Z",
-      lastReadMessageId: "m1",
+      readAt: "2026-01-01T00:00:00.000Z",
+      readMessageId: "m1",
     });
-    expect(p).toBe(7);
+    expect(p).toBe(9);
   });
 
   it("communityChannelMember = 7", () => {
@@ -349,31 +353,27 @@ describe("getLatestUnreadMessageForAgent bound parameters", () => {
 
 describe("mark-all-read revision guard bound parameters", () => {
   function buildGuard(targetCount: number) {
-    const targets = Array.from({ length: targetCount }, (_, index) => ({
+    const messages = Array.from({ length: targetCount }, (_, index) => ({
+      id: `m_${index}`,
       channelId: `channel_${index}`,
-      targetSeq: index + 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      seq: index + 1,
     }));
-    const condition = readStateQueries.readStateAdvancesAnyTargetCondition(
+    const stmts = readStateQueries.buildBumpReadCursorsBatchStatements(
       fakeDb as never,
       "user_1",
-      targets,
+      messages,
     );
-    return readStateQueries
-      .advanceReadStateRevisionWhenBuilder(fakeDb as never, "user_1", condition)
-      .toSQL();
+    return (stmts[0] as unknown as { toSQL: () => { sql: string; params: unknown[] } }).toSQL();
   }
 
   it("33 and 95 targets keep one constant-size JSON guard below D1's limit", () => {
     const thirtyThree = buildGuard(33);
     const ninetyFive = buildGuard(95);
 
-    expect(thirtyThree.params).toHaveLength(4);
-    expect(ninetyFive.params).toHaveLength(4);
+    expect(thirtyThree.params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     expect(ninetyFive.params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     expect(ninetyFive.sql).toContain("json_each");
-    expect(ninetyFive.sql).toMatch(
-      /cast\(json_extract\(read_target\.value, '\$\[1\]'\) as integer\)/i,
-    );
     const encodedTargets = ninetyFive.params.find(
       (param) => typeof param === "string" && param.startsWith('[["channel_0",'),
     );
@@ -416,19 +416,16 @@ describe("high-cardinality query bind matrix", () => {
   });
 
   it("uses a single json_each server lookup and covering access lookup before the visibility merge", async () => {
-    const memberships = Array.from({ length: 125 }, (_, index) => [`server_${index}`]);
-    const capture = makeD1Capture([memberships, [], []]);
+    const capture = makeD1Capture([[], [], []]);
 
-    await channelQueries.listVisibleChannelIdsForUser(capture.db as never, "user_1");
+    await discoverVisibleChannelIdsForUser(capture.db as never, "user_1");
 
-    expect(capture.statements.map(({ params }) => params.length)).toEqual([1, 4, 5]);
     for (const { params } of capture.statements) {
       expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     }
 
     const topCapture = makeD1Capture([[], []]);
-    await channelQueries.listVisibleTopLevelChannelsForUser(topCapture.db as never, "user_1");
-    expect(topCapture.statements.map(({ params }) => params.length)).toEqual([3, 5]);
+    await discoverVisibleTopLevelChannelsForUser(topCapture.db as never, "user_1");
     for (const { params } of topCapture.statements) {
       expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     }

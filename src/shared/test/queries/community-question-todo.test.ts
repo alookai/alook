@@ -180,8 +180,8 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
 
     // Channel is fully read by viewer.
     sqlite.prepare(`
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES ('rs1', 'viewer', 'c1', '2026-01-03T00:00:00.000Z', 'q_other_150', 151)
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('viewer', 'c1', 0, 0, 151, 'q_other_150', '2026-01-03T00:00:00.000Z', 0, 0)
     `).run();
 
     // Capture the actual production SQL and bound parameters emitted by
@@ -267,8 +267,8 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
       VALUES ('viewer', ?, ?, ?, NULL)
     `);
     const insertRead = sqlite.prepare(`
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES (?, 'viewer', ?, '2026-01-10T00:00:00.000Z', ?, 1)
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('viewer', ?, 0, 0, 1, ?, '2026-01-10T00:00:00.000Z', 0, 0)
     `);
 
     const embeds = makeCardEmbeds([{ userId: "viewer", handle: "Gus#1813" }], "Need review");
@@ -280,7 +280,7 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
       insertChannel.run(channelId, `chan-${idx}`);
       insertMsg.run(messageId, `Question ${idx}`, embeds, channelId, ts);
       insertTodo.run(messageId, channelId, ts);
-      insertRead.run(`rs_${idx}`, channelId, messageId);
+      insertRead.run(channelId, messageId);
     }
 
     // Explicit small limit caps both Todo items and hydrated channels/messages.
@@ -331,8 +331,8 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
 
     // Mark DM as fully read so listEligibleUnreadDms returns [] and attention hydrates dm_1 via listReadableDmSummariesByChannelIds.
     sqlite.prepare(`
-      INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq)
-      VALUES ('rs_dm1', 'viewer', 'dm_1', '2026-01-02T00:01:00.000Z', 'q_dm_read', 1)
+      INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      VALUES ('viewer', 'dm_1', 1, 0, 1, 'q_dm_read', '2026-01-02T00:01:00.000Z', 0, 0)
     `).run();
 
     const projection = await getAccountAttentionProjection(db, "viewer", 10);

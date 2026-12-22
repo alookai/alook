@@ -1,10 +1,17 @@
-import { CommunityAgentSendRequestSchema, createLogger, formatCanonicalMessageRef, formatHandle, formatSeq, PARTICIPANT_SOURCE, WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
+import {
+  CommunityAgentSendRequestSchema,
+  createLogger,
+  formatCanonicalMessageRef,
+  formatHandle,
+  formatSeq,
+  type CommunityAgentCursor,
+  type CommunityCliAckResponse,
+} from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { flattenError } from "zod"
 import type { ApiWorkThreadMachineActor } from "../types"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { createMessageWithThread } from "./create-channels"
-import { fanOutToUsers } from "./fanout"
 import {
   CLIENT_NONCE_CONFLICT_ERROR,
   createCommunityMessage,
@@ -241,21 +248,6 @@ export async function handleBotSend(
       ? { ...(prefetchedScopeRefs ? { prefetchedScopeRefs } : {}), ...(prefetchedUsers ? { prefetchedUsers } : {}), ...(prefetchedReplyRefs ? { prefetchedReplyRefs } : {}) }
       : undefined
   }
-  const fanoutThreadAutoJoin = () => {
-    const event = {
-      type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-      relation: "notify",
-      present: true,
-      serverId: target.kind === "thread" ? target.serverId : null,
-      channelId,
-      userId: botUserId,
-    } as const
-    const work = queries.communityThread
-      .listThreadParticipantUserIds(db, channelId)
-      .then((recipients) => fanOutToUsers(deps, [...new Set(recipients)], event))
-      .catch((err) => log.warn("bot_thread_auto_join_fanout_failed", { botUserId, channelId, err: String(err) }))
-    deps.executionCtx?.waitUntil(work)
-  }
 
   const formatReplayResponse = async (
     replay: NonNullable<Awaited<ReturnType<typeof getCommunityMessageReplay>>>,
@@ -336,8 +328,18 @@ export async function handleBotSend(
     const shouldPrefetchReply = body.replyToSeq !== undefined && target.kind !== "forum"
     let initialReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
     let replyTargetRow: typeof prefetchedReplyTarget
+    const canReuseKernelPreflight =
+      body.nonce === undefined
+      && !shouldPrefetchReply
+      && resolved.value.prefetchedSeq !== undefined
+      && (!requireAlignment || resolved.value.prefetchedReadSeq !== undefined)
 
-    if (canBatchPreflight) {
+    if (canReuseKernelPreflight) {
+      currentLatestSeq = resolved.value.prefetchedSeq
+      readState = resolved.value.prefetchedReadSeq !== undefined
+        ? { lastReadSeq: resolved.value.prefetchedReadSeq }
+        : null
+    } else if (canBatchPreflight) {
       const preflight = await withD1Retry(
         () =>
           queries.communityBatchReads.batchBotSendPreflight(db, {
@@ -360,41 +362,29 @@ export async function handleBotSend(
           initialReplay = {
             ok: true,
             row: preflight.replayRow,
-            attachments: storedAtts.map((a) => ({ id: a.id, filename: a.filename, url: "", contentType: a.contentType, size: a.size, width: a.width, height: a.height })),
+            attachments: storedAtts.map((a) => ({
+              id: a.id,
+              filename: a.filename,
+              url: "",
+              contentType: a.contentType,
+              size: a.size,
+              width: a.width,
+              height: a.height,
+            })),
             deduped: true,
           }
         }
       }
     } else {
-      ;[initialReplay, currentLatestSeq, readState, replyTargetRow] = await Promise.all([
-        getCommunityMessageReplay({
-          db,
-          authorId: botUserId,
-          channelId,
-          clientNonce: body.nonce,
-        }),
-        requireAlignment
-          ? withD1Retry(() => queries.communityAgentInbox.getLatestSeqForScope(db, channelId), {
-              route: "community/messages:latest-seq",
-            })
-          : Promise.resolve(undefined),
-        requireAlignment
-          ? withD1Retry(
-              () => queries.communityReadState.getReadState(db, { userId: botUserId, ...scopeTarget }),
-              { route: "community/messages:read-state" },
-            )
-          : Promise.resolve(null),
-        shouldPrefetchReply
-          ? withD1Retry(
-              () =>
-                queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, body.replyToSeq!),
-              { route: "community/messages:reply-lookup" },
-            )
-          : Promise.resolve(undefined),
-      ])
+      initialReplay = await getCommunityMessageReplay({
+        db,
+        authorId: botUserId,
+        channelId,
+        clientNonce: body.nonce,
+      })
     }
     if (initialReplay) return formatReplayResponse(initialReplay)
-    if (shouldPrefetchReply) {
+    if (shouldPrefetchReply && canBatchPreflight) {
       prefetchedReplyTarget = replyTargetRow
       hasPrefetchedReplyTarget = true
     }
@@ -403,21 +393,8 @@ export async function handleBotSend(
     if (replay) return replay
   }
 
-  if (target.kind === "thread") {
-    const created = await withD1Retry(
-      () =>
-        queries.communityThread.addThreadParticipant(db, {
-          threadChannelId: channelId,
-          userId: botUserId,
-          source: PARTICIPANT_SOURCE.ADDED,
-        }),
-      { route: "community/messages:thread-auto-join" },
-    )
-    if (created) fanoutThreadAutoJoin()
-  }
-
   if (requireAlignment) {
-    if (!isRealDb) {
+    if (currentLatestSeq === undefined) {
       ;[currentLatestSeq, readState] = await Promise.all([
         withD1Retry(() => queries.communityAgentInbox.getLatestSeqForScope(db, channelId), {
           route: "community/messages:latest-seq",
@@ -590,6 +567,7 @@ export async function handleBotSend(
     target,
     body: { content: effectiveContent, replyToId },
     source: "cli",
+    deferBroadcast: !options.localMachineId,
     ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
     ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
@@ -600,6 +578,12 @@ export async function handleBotSend(
       : {}),
     ...(target.kind !== "dm" && resolved.value.canonicalRef
       ? { resolvedChannelRef: resolved.value.canonicalRef }
+      : {}),
+    ...(resolved.value.dmPeerIsBot !== undefined
+      ? { resolvedDmPeerIsBot: resolved.value.dmPeerIsBot }
+      : {}),
+    ...(resolved.value.prefetchedThreadParticipant
+      ? { authorAlreadyThreadParticipant: true }
       : {}),
     ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
     attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
@@ -707,5 +691,14 @@ export async function handleBotSend(
   if (!result.deduped) {
     await emitWorkThreadSendReceipts(message.channel, result.row.seq, piggybackAck)
   }
-  return botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })
+  const response = botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })
+  if (result.broadcast) {
+    const broadcastFn = result.broadcast
+    deps.executionCtx?.waitUntil(
+      Promise.resolve().then(broadcastFn).catch((error) => {
+        log.warn("post_commit_notification_failed", { messageId: result.row.id, error: String(error) })
+      }),
+    )
+  }
+  return response
 }

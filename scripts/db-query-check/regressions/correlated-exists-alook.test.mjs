@@ -27,11 +27,11 @@ const R1_GROUPED_MENTIONS_PASSIVE_SQL = `
     MAX(m.seq),
     COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id) THEN 1 ELSE 0 END), 0)
   FROM community_channel c
-  LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+  LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
   CROSS JOIN community_message m
   WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
     AND m.channel_id = c.id AND m.deleted_at IS NULL AND m.author_id <> ?
-    AND m.seq > COALESCE(rs.last_read_seq, 0)
+    AND m.seq > COALESCE(rs.read_seq, 0)
   GROUP BY c.id
 `
 const R1_GROUPED_PARAMS = ['u1', 'u1', 'u1', '["c1"]', 'u1']
@@ -104,14 +104,14 @@ test('PR #2005 R1 regression: flags correlated EXISTS inside grouped and non-gro
     `SELECT m.channel_id, COUNT(*),
        SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.kind = ?) THEN 1 ELSE 0 END)
      FROM community_channel c
-     LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+     LEFT JOIN account_channel_cursor rs ON rs.account_id = ? AND rs.channel_id = c.id
      LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
      CROSS JOIN community_message m
      WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
        AND m.author_id <> ?
        AND (
-         (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
-         OR (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > COALESCE(sm.joined_at, ?))
+         (rs.read_message_id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.read_seq, 0))
+         OR (rs.read_message_id IS NULL AND m.channel_id = c.id AND m.created_at > COALESCE(sm.joined_at, ?))
        )
      GROUP BY m.channel_id`,
     ['u1', 'mention', 'u1', 'u1', '["c1"]', 'u1', ''],
@@ -598,8 +598,8 @@ test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated
   // 2. Composite unique-index point lookup
   const uniqueLookup = analyzeQuery(
     db,
-    `SELECT rs.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = rs.user_id AND cm.message_id = rs.last_read_message_id)
-     FROM community_read_state rs WHERE rs.user_id = ? AND rs.channel_id = ?`,
+    `SELECT rs.account_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = rs.account_id AND cm.message_id = rs.read_message_id)
+     FROM account_channel_cursor rs WHERE rs.account_id = ? AND rs.channel_id = ?`,
     ['u1', 'c1'],
   )
   assert.equal(uniqueLookup.error, undefined)
@@ -612,7 +612,7 @@ test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated
      FROM user u
      INNER JOIN community_message m ON m.id = ?
      INNER JOIN community_channel c ON c.id = m.channel_id
-     LEFT JOIN community_read_state rs ON rs.user_id = u.id AND rs.channel_id = m.channel_id
+     LEFT JOIN account_channel_cursor rs ON rs.account_id = u.id AND rs.channel_id = m.channel_id
      WHERE u.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
     ['m1', '["u1","u2"]'],
   )
@@ -1170,10 +1170,10 @@ test('PR #2039 regression: flags flattened semi-join EXISTS inside outer scan lo
     db,
     `SELECT c.id, MAX(m.seq), COUNT(*)
      FROM community_channel c
-     LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+     LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
      CROSS JOIN community_message m
      WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
-       AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0)
+       AND m.channel_id = c.id AND m.seq > COALESCE(rs.read_seq, 0)
        AND EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id)
      GROUP BY c.id`,
     ['u1', '["c1"]', 'u1'],

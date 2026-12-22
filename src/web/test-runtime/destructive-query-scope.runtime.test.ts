@@ -27,13 +27,13 @@ it.each(["forum", "channel", "server"] as const)("keeps %s deletion work indepen
       raw.prepare("INSERT OR IGNORE INTO community_server(id,name,discriminator,owner_id,created_at) VALUES(?,?,'1111',?,'2026-01-01')").bind(server, server, owner),
       raw.prepare("INSERT OR IGNORE INTO community_channel(id,server_id,type,created_at,message_count) VALUES(?,?,?,'2026-01-01',1)").bind(channel, server, kind === "forum" ? "forum" : "text"),
       raw.prepare("INSERT INTO community_message(id,channel_id,author_id,created_at,seq) VALUES(?,?,?,'2026-01-01',1)").bind(message, channel, owner),
-      raw.prepare("INSERT INTO community_read_state(id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES(?,?,?,?,1,'2026-01-01') ON CONFLICT(user_id,channel_id) DO UPDATE SET last_read_message_id=excluded.last_read_message_id,last_read_seq=excluded.last_read_seq").bind(`${prefix}_read`, owner, channel, message),
+      raw.prepare("INSERT INTO account_channel_cursor(account_id,channel_id,read_message_id,read_seq,read_at) VALUES(?,?,?,1,'2026-01-01') ON CONFLICT(account_id,channel_id) DO UPDATE SET read_message_id=excluded.read_message_id,read_seq=excluded.read_seq").bind(owner, channel, message),
     ])
     if (kind === "forum") {
       await raw.batch([
         raw.prepare("INSERT INTO community_channel(id,server_id,type,parent_channel_id,parent_message_id,created_at) VALUES(?,?,'thread',?,?,'2026-01-01')").bind(child, server, channel, message),
         raw.prepare("INSERT INTO community_message(id,channel_id,author_id,created_at,seq) VALUES(?,?,?,'2026-01-01',1)").bind(`${prefix}_body`, child, owner),
-        raw.prepare("INSERT INTO community_read_state(id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES(?,?,?,?,1,'2026-01-01')").bind(`${prefix}_child_read`, owner, child, `${prefix}_body`),
+        raw.prepare("INSERT OR REPLACE INTO account_channel_cursor(account_id,channel_id,read_message_id,read_seq,read_at) VALUES(?,?,?,1,'2026-01-01')").bind(owner, child, `${prefix}_body`),
       ])
     }
   }

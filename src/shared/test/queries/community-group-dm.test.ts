@@ -15,15 +15,14 @@ import {
   listGroupDmMembersWithMeta,
   listGroupDMs,
 } from "../../src/db/queries/community/group-dm";
+import { resolveAndAuthorize } from "../../src/community/kernel";
 import {
   createChannel,
   deleteChannelMemberAndChildParticipants,
   filterChannelVisibleUserIds,
   getChannel,
-  getChannelForMember,
   isChannelPrivate,
   listChannelMemberUserIds,
-  resolveChannelAccessContext,
 } from "../../src/db/queries/community/channel";
 import { createMessage } from "../../src/db/queries/community/message";
 import { markMessage } from "../../src/db/queries/community/mark";
@@ -252,11 +251,10 @@ describe("group_dm D1 queries & ref syntax", () => {
     });
 
     expect(await isChannelPrivate(db, group.id)).toBe(true);
-    expect(await getChannelForMember(db, group.id, "u_bob")).not.toBeNull();
-    expect(await getChannelForMember(db, group.id, "u_outsider")).toBeNull();
-    expect((await resolveChannelAccessContext(db, group.id, "u_owner"))?.isCreator).toBe(true);
-    expect((await resolveChannelAccessContext(db, group.id, "u_bob"))?.isCreator).toBe(false);
-    expect(await resolveChannelAccessContext(db, group.id, "u_outsider")).toBeNull();
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: group.id, accountId: "u_bob" })).ok).toBe(true);
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: group.id, accountId: "u_outsider" })).ok).toBe(false);
+    expect(await resolveAndAuthorize(db, { kind: "channel_id", channelId: group.id, accountId: "u_owner" })).toMatchObject({ ok: true, resolved: { canManage: true } });
+    expect(await resolveAndAuthorize(db, { kind: "channel_id", channelId: group.id, accountId: "u_bob" })).toMatchObject({ ok: true, resolved: { canManage: false } });
 
     const visible = await filterChannelVisibleUserIds(db, group.id, ["u_owner", "u_bob", "u_outsider"]);
     expect([...visible].sort()).toEqual(["u_bob", "u_owner"]);
@@ -289,14 +287,12 @@ describe("group_dm D1 queries & ref syntax", () => {
       content: "thread ping",
     });
 
-    expect(await getChannelForMember(db, thread.id, "u_bob")).not.toBeNull();
-    expect(await getChannelForMember(db, thread.id, "u_outsider")).toBeNull();
-    expect(await resolveChannelAccessContext(db, thread.id, "u_bob")).toMatchObject({
-      isPrivate: true,
-      isChannelMember: true,
-      isCreator: false,
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.id, accountId: "u_bob" })).ok).toBe(true);
+    expect((await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.id, accountId: "u_outsider" })).ok).toBe(false);
+    expect(await resolveAndAuthorize(db, { kind: "channel_id", channelId: thread.id, accountId: "u_bob" })).toMatchObject({
+      ok: true,
+      resolved: { caps: { isPrivate: true }, canManage: false },
     });
-    expect(await resolveChannelAccessContext(db, thread.id, "u_outsider")).toBeNull();
     expect((await resolveChannelContentRecipientUserIds(db, thread.id)).sort()).toEqual(["u_bob", "u_bot", "u_owner"]);
 
     // Unread group DMs for Bob (default all -> sees rootMsg)

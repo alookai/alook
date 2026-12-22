@@ -88,14 +88,14 @@ describe("db-query-check hot-path budgets", () => {
         MAX(m.seq) AS last_unread_seq,
         COUNT(*) AS unread_count
       FROM community_channel c
-      LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+      LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
       CROSS JOIN community_message m
       WHERE c.id = ?
         AND m.channel_id = c.id
         AND m.deleted_at IS NULL
         AND COALESCE(m.type, 'default') != 'system'
         AND m.author_id != ?
-        AND m.seq > COALESCE(rs.last_read_seq, 0)
+        AND m.seq > COALESCE(rs.read_seq, 0)
       GROUP BY c.id
     `
     const measureAt = (n: number): AttentionPassiveScalingSample => {
@@ -133,14 +133,14 @@ describe("db-query-check hot-path budgets", () => {
         MAX(m.seq) AS last_unread_seq,
         COUNT(*) AS unread_count
       FROM community_channel c
-      LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+      LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
       CROSS JOIN community_message m
       WHERE c.id = ?
         AND m.channel_id = c.id
         AND m.deleted_at IS NULL
         AND COALESCE(m.type, 'default') != 'system'
         AND m.author_id != ?
-        AND m.seq > COALESCE(rs.last_read_seq, 0)
+        AND m.seq > COALESCE(rs.read_seq, 0)
         AND EXISTS (SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
       GROUP BY c.id
     `
@@ -153,14 +153,14 @@ describe("db-query-check hot-path budgets", () => {
         SUM(CASE WHEN EXISTS (SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND +cm.read = 0) THEN 1 ELSE 0 END) AS mention_count,
         MAX(CASE WHEN EXISTS (SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND +cm.read = 0) THEN m.seq ELSE NULL END) AS last_attention_seq
       FROM community_channel c
-      LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+      LEFT JOIN account_channel_cursor rs ON rs.channel_id = c.id AND rs.account_id = ?
       CROSS JOIN community_message m
       WHERE c.id = ?
         AND m.channel_id = c.id
         AND m.deleted_at IS NULL
         AND COALESCE(m.type, 'default') != 'system'
         AND m.author_id != ?
-        AND m.seq > COALESCE(rs.last_read_seq, 0)
+        AND m.seq > COALESCE(rs.read_seq, 0)
       GROUP BY c.id
     `
     const measureAt = (n: number): AttentionPassiveScalingSample => {

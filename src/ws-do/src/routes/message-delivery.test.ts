@@ -10,8 +10,8 @@ import {
   type CommunityWsEvent,
   type MessageDeliveryBatch,
 } from "@alook/shared"
-import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
+import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { useRouterSuite } from "./test-harness"
 
 const messageEvent = {
@@ -57,13 +57,15 @@ type InternalBundleBody = {
 
 async function successfulReceipt(request: Request): Promise<Response> {
   const body = await request.clone().json() as InternalBundleBody
-  return Response.json(createCommunityDeliveryReceipt({
+  return Response.json({
     status: "complete",
     operationId: body.operationId,
     operationDigest: body.operationDigest,
     eventCount: body.events.length,
-    results: [],
-  }))
+    matched: 0,
+    enqueued: 0,
+    failed: 0,
+  })
 }
 
 async function deliveryRequest(value: MessageDeliveryBatch = batch): Promise<Request> {
@@ -78,6 +80,42 @@ async function deliveryRequest(value: MessageDeliveryBatch = batch): Promise<Req
 
 describe("message delivery route", () => {
   const suite = useRouterSuite()
+
+  it("synthesizes rolling-upgrade-compatible delivery receipts with exact results.length === matched", () => {
+    const receipt = createCommunityDeliveryReceipt({
+      status: "incomplete",
+      operationId: "op-1",
+      operationDigest: "a".repeat(64),
+      eventCount: 2,
+      matched: 3,
+      enqueued: 2,
+      failed: 1,
+    })
+    expect(receipt.matched).toBe(3)
+    expect(receipt.attempted).toBe(3)
+    expect(receipt.enqueued).toBe(2)
+    expect(receipt.failed).toBe(1)
+    expect(receipt.results).toHaveLength(3)
+    expect(receipt.results).toEqual([
+      { socketIndex: 0, outcome: "enqueued", frameCount: 1, persistedNextFrameIndex: 1, ambiguousClosed: false },
+      { socketIndex: 1, outcome: "enqueued", frameCount: 1, persistedNextFrameIndex: 1, ambiguousClosed: false },
+      { socketIndex: 2, outcome: "failed", frameCount: 1, persistedNextFrameIndex: 0, ambiguousClosed: false },
+    ])
+
+    const explicit = createCommunityDeliveryReceipt({
+      status: "complete",
+      operationId: "op-2",
+      operationDigest: "b".repeat(64),
+      eventCount: 1,
+      results: [
+        { socketIndex: 0, outcome: "alreadyEnqueued", frameCount: 1, persistedNextFrameIndex: 1, ambiguousClosed: false },
+      ],
+    })
+    expect(explicit.matched).toBe(1)
+    expect(explicit.alreadyEnqueued).toBe(1)
+    expect(explicit.attempted).toBe(0)
+    expect(explicit.results).toHaveLength(1)
+  })
 
   it("delivers every actual joined participant and one bounded roster refresh to each other reader", async () => {
     const inputs = new Map<string, InternalBundleBody>()
@@ -401,25 +439,20 @@ describe("message delivery route", () => {
     expect(suite.doMock.stubFetch).toHaveBeenCalledTimes(4)
   })
 
-  it("classifies a complete receipt with frameCount=2 as invalid and returns the target in 207", async () => {
-    const frameCount = 2
+  it("classifies a delivery response with failed > 0 as invalid and returns the target in 207", async () => {
     suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
       const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
       if (userId !== "overlap") return successfulReceipt(request)
       const body = await request.clone().json() as InternalBundleBody
-      return Response.json(createCommunityDeliveryReceipt({
+      return Response.json({
         status: "complete",
         operationId: body.operationId,
         operationDigest: body.operationDigest,
         eventCount: body.events.length,
-        results: [{
-          socketIndex: 0,
-          outcome: "enqueued",
-          frameCount,
-          persistedNextFrameIndex: frameCount,
-          ambiguousClosed: false,
-        }],
-      }))
+        matched: 1,
+        enqueued: 0,
+        failed: 1,
+      })
     })
 
     const response = await suite.handler.fetch(await deliveryRequest(), suite.env as never)

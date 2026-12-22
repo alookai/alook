@@ -3,6 +3,7 @@ import { communityChannel, communityChannelMember, communityForumPostCount, comm
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatchDynamic } from "../../batch";
+import { upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { CHANNEL_COLUMNS } from "./channel";
 import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -35,16 +36,22 @@ export async function addThreadParticipant(
   db: Database,
   data: { threadChannelId: string; userId: string; source: ParticipantSource }
 ) {
-  const rows = await db
-    .insert(communityChannelMember)
-    .values({
-      channelId: data.threadChannelId,
-      userId: data.userId,
-      relation: "notify",
-      source: data.source,
-    })
-    .onConflictDoNothing({ target: [...NOTIFY_CONFLICT_TARGET] })
-    .returning();
+  const [rows] = (await db.batch([
+    db
+      .insert(communityChannelMember)
+      .values({
+        channelId: data.threadChannelId,
+        userId: data.userId,
+        relation: "notify",
+        source: data.source,
+      })
+      .onConflictDoNothing({ target: [...NOTIFY_CONFLICT_TARGET] })
+      .returning(),
+    upsertParticipatingCursorsBuilder(db, data.threadChannelId, [data.userId], {
+      initialHasUnread: data.source === "mention",
+      floorToCurrentHead: data.source !== "mention",
+    }),
+  ] as any)) as [Array<typeof communityChannelMember.$inferSelect>, unknown];
   return rows[0] ?? null;
 }
 

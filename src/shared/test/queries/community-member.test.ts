@@ -92,6 +92,9 @@ describe("removeMemberAndOwnerBots", () => {
     messageMarkStatement.where = vi.fn(() => messageMarkStatement);
     const channelPinStatement: any = {};
     channelPinStatement.where = vi.fn(() => channelPinStatement);
+    const accountCursorStatement: any = {};
+    accountCursorStatement.set = vi.fn(() => accountCursorStatement);
+    accountCursorStatement.where = vi.fn(() => accountCursorStatement);
     const targetStatement: any = {};
     targetStatement.where = vi.fn(() => targetStatement);
     targetStatement.returning = vi.fn(() => targetStatement);
@@ -104,7 +107,8 @@ describe("removeMemberAndOwnerBots", () => {
       update: vi
         .fn()
         .mockReturnValueOnce(handoffStatement)
-        .mockReturnValueOnce(pruneRailStatement),
+        .mockReturnValueOnce(pruneRailStatement)
+        .mockReturnValueOnce(accountCursorStatement),
       delete: vi
         .fn()
         .mockReturnValueOnce(cleanupStatement)
@@ -151,6 +155,7 @@ describe("removeMemberAndOwnerBots", () => {
       botsStatement,
       channelPinStatement,
       taskEventsStatement,
+      accountCursorStatement,
     ]);
   });
 

@@ -11,10 +11,11 @@ import { getAccountAttentionProjection } from "../../../src/shared/src/db/querie
 import { recordBotModelObservation } from "../../../src/shared/src/db/queries/community/bot"
 import { listFollowingBotsForServer } from "../../../src/shared/src/db/queries/community/bot-follow"
 import {
-  listVisibleChannelIdsForUser,
-  listVisibleTopLevelChannelsForUser,
-} from "../../../src/shared/src/db/queries/community/channel"
-import { listParticipatingUnreadCandidateThreads } from "../../../src/shared/src/db/queries/community/inbox"
+  advanceCursor,
+  discoverVisibleChannelIdsForUser,
+  discoverVisibleTopLevelChannelsForUser,
+} from "../../../src/shared/src/community/kernel"
+import { buildParticipatingUnreadCandidateThreadsQuery } from "../../../src/shared/src/db/queries/community/inbox-unread-helpers"
 import { findCredentialByHash } from "../../../src/shared/src/db/queries/community/machine"
 import { transitionMachineSessionEpoch } from "../../../src/shared/src/db/queries/community/machine-session-epoch"
 import { listUserIdsWithAnyMarks } from "../../../src/shared/src/db/queries/community/mark"
@@ -23,7 +24,6 @@ import {
   loadNotificationSettingLookupsForUsers,
   loadUserNotificationSettingLookup,
 } from "../../../src/shared/src/db/queries/community/notification-eligibility"
-import { bumpReadCursor } from "../../../src/shared/src/db/queries/community/read-state"
 import { listParticipatingForumThreads } from "../../../src/shared/src/db/queries/community/thread"
 import {
   prepareMachineTimeZoneUpdate,
@@ -350,7 +350,7 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
       const serverIds = ["srv_0", "srv_1", "srv_2", "srv_3", "srv_4"]
       captured.length = 0
       capturing = true
-      const topRows = await listVisibleTopLevelChannelsForUser(db, "owner_1", { serverIds })
+      const topRows = await discoverVisibleTopLevelChannelsForUser(db, "owner_1", { serverIds })
       capturing = false
 
       const topSqlCount = captured.length
@@ -372,12 +372,12 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
 
       captured.length = 0
       capturing = true
-      const allIds = await listVisibleChannelIdsForUser(db, "owner_1")
+      const allIds = await discoverVisibleChannelIdsForUser(db, "owner_1")
       capturing = false
       const allChannelQuery = captured.find((entry) => /community_channel/i.test(entry.sql) && /json_each/i.test(entry.sql))
       const allPlan = allChannelQuery ? explainDetails(sqlite, allChannelQuery) : []
-      if (!allPlan.some((line) => line.includes("idx_channel_server_position"))) {
-        failures.push(`6A all-channels query missed idx_channel_server_position: ${allPlan.join(" | ")}`)
+      if (!allPlan.some((line) => line.includes("idx_channel_parent") || line.includes("idx_channel_server_position"))) {
+        failures.push(`6A all-channels query missed idx_channel_parent/idx_channel_server_position: ${allPlan.join(" | ")}`)
       }
       if (allIds.length < expectedTopCount) {
         failures.push(`expected >= ${expectedTopCount} total visible channels/threads, got ${allIds.length}`)
@@ -385,7 +385,7 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
 
       const t0 = performance.now()
       for (let i = 0; i < preset.iterations.visibleChannels; i++) {
-        await listVisibleTopLevelChannelsForUser(db, "owner_1", { serverIds })
+        await discoverVisibleTopLevelChannelsForUser(db, "owner_1", { serverIds })
       }
       const elapsed = performance.now() - t0
       budgets.push(
@@ -443,7 +443,7 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
 
       captured.length = 0
       capturing = true
-      const candidates = await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])
+      const candidates = await buildParticipatingUnreadCandidateThreadsQuery(db, "bot_1", ["ch_0_0"])
       capturing = false
 
       const sqlCount = captured.length
@@ -454,18 +454,18 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
       if (JSON.stringify(candidateIds) !== JSON.stringify(expectedIds)) {
         failures.push(`expected unread threads ${expectedIds.join(",")}, got ${candidateIds.join(",")}`)
       }
-      if (!plan[0]?.includes("idx_channel_member_user_notify_unread")) {
-        failures.push(`notify thread query did not drive from idx_channel_member_user_notify_unread: ${plan.join(" | ")}`)
+      if (!plan[0]?.includes("idx_cursor_account_unread")) {
+        failures.push(`notify thread query did not drive from idx_cursor_account_unread: ${plan.join(" | ")}`)
       }
 
       const t0 = performance.now()
       for (let i = 0; i < preset.iterations.notifyThreads; i++) {
-        await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])
+        await buildParticipatingUnreadCandidateThreadsQuery(db, "bot_1", ["ch_0_0"])
       }
       const elapsed = performance.now() - t0
 
-      await bumpReadCursor(db, "bot_1", { channelId: unreadA }, 2)
-      const afterAck = (await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])).map((c) => c.id)
+      await advanceCursor(db, "bot_1", unreadA, 2, { actorKind: "bot" })
+      const afterAck = (await buildParticipatingUnreadCandidateThreadsQuery(db, "bot_1", ["ch_0_0"])).map((c) => c.id)
       if (afterAck.length !== 1 || afterAck[0] !== unreadB) {
         failures.push(`expected only ${unreadB} after acking ${unreadA}, got ${afterAck.join(",")}`)
       }
@@ -475,11 +475,11 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
         channelId: "th_0",
         content: "wake read thread",
       })
-      const afterNewMsg = (await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])).map((c) => c.id).sort()
+      const afterNewMsg = (await buildParticipatingUnreadCandidateThreadsQuery(db, "bot_1", ["ch_0_0"])).map((c) => c.id).sort()
       if (JSON.stringify(afterNewMsg) !== JSON.stringify(["th_0", unreadB].sort())) {
         failures.push(`expected th_0 + ${unreadB} after new message on th_0, got ${afterNewMsg.join(",")}`)
       }
-      await bumpReadCursor(db, "bot_1", { channelId: "th_0" }, 2)
+      await advanceCursor(db, "bot_1", "th_0", 2, { actorKind: "bot" })
 
       budgets.push(
         recordMetric(
@@ -487,7 +487,7 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
           preset.iterations.notifyThreads,
           sqlCount,
           0,
-          `idx_channel_member_user_notify_unread (2/${preset.srv0Threads} threads)`,
+          `idx_cursor_account_unread (2/${preset.srv0Threads} threads)`,
           elapsed,
           failures,
         ),

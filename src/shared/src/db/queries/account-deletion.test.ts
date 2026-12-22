@@ -228,8 +228,8 @@ describe("account deletion snapshot and delete queries", () => {
       botMessage, bot, now, dm,
     )
     run(
-      "INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES ('reader_state', ?, ?, ?, ?, 3), ('early_state', ?, ?, ?, ?, 1)",
-      reader, dm, now, botMessage, earlyReader, dm, now, priorMessage,
+      "INSERT INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES (?, ?, 1, 0, 3, ?, ?, 0, 0), (?, ?, 1, 0, 1, ?, ?, 0, 0)",
+      reader, dm, botMessage, now, earlyReader, dm, priorMessage, now,
     )
     run(
       "INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES ('reader_mention', ?, ?, 'mention', 0)",

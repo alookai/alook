@@ -15,26 +15,26 @@ import type { Database } from "../..";
 import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
-import {
-  CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
-  isChannelPermissionOverrideRelation,
-  resolveChannelPermission,
-  type ChannelPermissionOverrideRelation,
-} from "../../../lib/community-capabilities";
+import { CHANNEL_PERMISSION_OVERRIDE_RELATIONS } from "../../../lib/community-capabilities";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
-import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
+import {
+  CHANNEL_COLUMNS,
+  foldUserChannelAccessAndOverrides,
+  resolveViewerServerChannelPermission,
+  type CommunityChannelRow,
+} from "./channel";
 import {
   addReactionSummarySlots,
   buildMessageAttachmentsQuery,
   buildMessagesByIdsInChannelsQuery,
   mapParsedMessages,
-  mergeChannelPermissionOverride,
+  sortBatchedAttachments,
   type BatchedAttachmentRow,
   type BatchedMessageRow,
 } from "./batch-reads";
 import {
-  buildProbePassiveServerUnreadChannelsQuery,
-  mapPassiveServerUnreadRows,
+  buildServerUnreadQuery,
+  mapServerUnreadRows,
 } from "./inbox-unread-helpers";
 import type { SummarizedReaction } from "./reaction";
 import { buildUserServerSummariesByIdsQuery } from "./server";
@@ -63,25 +63,6 @@ export type BatchedPinnedSidebarThreadRow = BatchedSidebarThreadRow & {
 const sidebarParentChannel = aliasedTable(communityChannel, "sidebar_parent_channel");
 const sidebarBotOwnerMember = alias(communityServerMember, "sidebar_bot_owner_member");
 const sidebarBotOwnerAccess = alias(communityChannelMember, "sidebar_bot_owner_access");
-
-function foldServerChannelAccessAndOverrides(
-  memberRows: ReadonlyArray<{ channelId: string; relation: string }>,
-): {
-  accessChannelIds: Set<string>;
-  overrideByChannelId: Map<string, ChannelPermissionOverrideRelation>;
-} {
-  const accessChannelIds = new Set<string>();
-  const overrideByChannelId = new Map<string, ChannelPermissionOverrideRelation>();
-  for (const row of memberRows) {
-    if (row.relation === "access") {
-      accessChannelIds.add(row.channelId);
-    } else if (isChannelPermissionOverrideRelation(row.relation)) {
-      const merged = mergeChannelPermissionOverride(overrideByChannelId.get(row.channelId), row.relation);
-      if (merged) overrideByChannelId.set(row.channelId, merged);
-    }
-  }
-  return { accessChannelIds, overrideByChannelId };
-}
 
 /**
  * Caller-first Wave 2 read for `GET /api/community/servers/:id/channels` (both
@@ -171,23 +152,16 @@ export async function listServerChannelsForServerMember(
 
   if (rows.length === 0) return null;
 
-  const { accessChannelIds, overrideByChannelId } = foldServerChannelAccessAndOverrides(memberRows);
+  const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
   const out: CommunityChannelRow[] = [];
   for (const row of rows) {
     if (!row.id) continue;
-    const isPrivate = row.categoryId != null && row.categoryPrivate === 1;
-    if (isPrivate && row.creatorId !== userId && !accessChannelIds.has(row.id)) continue;
-    const isUnattendedPrivateBot = Boolean(row.viewerIsBot) && isPrivate
-      && Boolean(row.viewerOwnerUserId) && row.botOwnerAllowInPrivate !== true
-      && row.creatorId !== row.viewerOwnerUserId && row.botOwnerAccessId === null;
-    if (isUnattendedPrivateBot) continue;
-    const effectiveIsBot = Boolean(row.viewerIsBot) && row.botOwnerHideMyBots === false;
-    const permission = resolveChannelPermission(
-      { postingPolicy: row.postingPolicy, botDefaultPermission: row.botDefaultPermission },
-      { userId, role: row.memberRole, isBot: effectiveIsBot },
-      overrideByChannelId.get(row.id),
-    );
-    if (permission === "none") continue;
+    if (
+      resolveViewerServerChannelPermission(row, userId, accessChannelIds, overrideByChannelId)
+      === "none"
+    ) {
+      continue;
+    }
     const {
       serverMemberId: _serverMemberId,
       memberRole: _memberRole,
@@ -411,7 +385,7 @@ export async function batchReadSidebarHydration(
   const viewerProfileSlot = plan.add(buildResourceProfilesQuery(db, [input.viewerId], input.serverId));
   const unreadSlot = plan.addIf(
     uniqueThreadIds.length > 0,
-    () => buildProbePassiveServerUnreadChannelsQuery(db, input.viewerId, uniqueThreadIds),
+    () => buildServerUnreadQuery(db, input.viewerId, uniqueThreadIds, "passive"),
     [],
   );
 
@@ -434,7 +408,7 @@ export async function batchReadSidebarHydration(
     membershipRows.filter((row) => row.relation === "notify").map((row) => row.channelId),
   );
   const unreadThreadIds = new Set<string>();
-  for (const row of mapPassiveServerUnreadRows(res.get(unreadSlot))) {
+  for (const row of mapServerUnreadRows(res.get(unreadSlot), "passive")) {
     if (notifyChannelIds.has(row.channelId)) {
       unreadThreadIds.add(row.channelId);
     }
@@ -445,7 +419,7 @@ export async function batchReadSidebarHydration(
     serverRows: res.get(serverSlot),
     membershipRows,
     initialProfiles,
-    contextAttachments: res.get(attSlot),
+    contextAttachments: sortBatchedAttachments(res.get(attSlot)),
     contextReactionsByMessage: reactionSlots.read(res),
     unreadThreadIds,
   };

@@ -1,11 +1,10 @@
 import { and, eq, gt, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
+  accountChannelCursor,
   communityChannel,
   communityChannelMember,
   communityMessage,
-  communityMessageSeq,
-  communityReadState,
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
@@ -14,12 +13,10 @@ import { runBatch, runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { formatCanonicalMessageRef, type ChannelListLastMessage } from "../../../community/cli-contract";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
-import { WORK_TURN_NONCE_PREFIX } from "../../../community/work-threads";
 import { formatAgentSender } from "./agent-notice-ref";
 
 export const CHANNEL_LIST_SNIPPET_MAX_CHARS = 160;
 const UNREAD_SCAN_WINDOW = 200;
-const WORK_TURN_NONCE_GLOB = `${WORK_TURN_NONCE_PREFIX}*`;
 
 export interface ChannelListEnrichTarget {
   id: string;
@@ -84,7 +81,7 @@ export function formatChannelListSnippet(
 }
 
 function isOwnReplyMessage(
-  msg: { authorId: string; clientNonce: string | null },
+  msg: { authorId: string; authorRole: string },
   userId: string,
   channelType: string,
   channelCreatorId: string | null,
@@ -93,8 +90,7 @@ function isOwnReplyMessage(
   return !(
     channelType === "work_thread"
     && channelCreatorId === userId
-    && typeof msg.clientNonce === "string"
-    && msg.clientNonce.startsWith(WORK_TURN_NONCE_PREFIX)
+    && msg.authorRole === "work_agent"
   );
 }
 
@@ -130,7 +126,7 @@ export async function enrichChannelListMetadata(
     .select({
       channelId: communityMessage.channelId, seq: communityMessage.seq, createdAt: communityMessage.createdAt,
       content: communityMessage.content, type: communityMessage.type, embeds: communityMessage.embeds,
-      clientNonce: communityMessage.clientNonce, authorId: communityMessage.authorId,
+      authorRole: communityMessage.authorRole, authorId: communityMessage.authorId,
       authorName: user.name, authorDiscriminator: user.discriminator,
       hasAttachment: sql<number | null>`(
         SELECT 1 FROM community_message_attachment AS ma WHERE ma.message_id = ${communityMessage.id} LIMIT 1
@@ -160,14 +156,21 @@ export async function enrichChannelListMetadata(
     .select({
       channelId: sql<string>`${communityChannel.id}`.as("channel_id"),
       channelType: communityChannel.type, creatorId: communityChannel.creatorId, serverId: communityChannel.serverId,
-      readStateId: sql<string | null>`${communityReadState.id}`.as("read_state_id"),
-      lastReadSeq: communityReadState.lastReadSeq, nextSeq: communityMessageSeq.nextSeq,
+      readMessageId: accountChannelCursor.readMessageId,
+      lastReadSeq: accountChannelCursor.readSeq,
+      floorSeq: accountChannelCursor.floorSeq,
+      nextSeq: communityChannel.lastSeq,
       addedAt: communityChannelMember.addedAt, joinedAt: communityServerMember.joinedAt,
     })
     .from(cursorIds)
     .innerJoin(communityChannel, eq(communityChannel.id, cursorIds.value))
-    .leftJoin(communityReadState, and(eq(communityReadState.userId, userId), eq(communityReadState.channelId, communityChannel.id)))
-    .leftJoin(communityMessageSeq, eq(communityMessageSeq.channelId, communityChannel.id))
+    .leftJoin(
+      accountChannelCursor,
+      and(
+        eq(accountChannelCursor.accountId, userId),
+        eq(accountChannelCursor.channelId, communityChannel.id),
+      ),
+    )
     .leftJoin(
       communityChannelMember,
       and(
@@ -193,10 +196,10 @@ export async function enrichChannelListMetadata(
     if (!latest) continue;
     const cursor = cursorByChannel.get(channelId);
     const channelType = cursor?.channelType ?? targetById.get(channelId)!.type;
-    const lastReadSeq = cursor?.lastReadSeq ?? 0;
+    const lastReadSeq = Math.max(cursor?.lastReadSeq ?? 0, cursor?.floorSeq ?? 0);
 
-    if (cursor?.readStateId) {
-      if (latest.seq > lastReadSeq && (cursor.nextSeq == null || cursor.nextSeq > lastReadSeq)) {
+    if (cursor?.readMessageId || (cursor?.floorSeq ?? 0) > 0) {
+      if (latest.seq > lastReadSeq && (cursor?.nextSeq === 0 || (cursor?.nextSeq ?? 0) > lastReadSeq)) {
         unreadSpecs.push({ c: channelId, lo: Math.max(lastReadSeq, latest.seq - UNREAD_SCAN_WINDOW), hi: latest.seq, at: "" });
       }
     } else if (latest.seq > 0) {
@@ -220,7 +223,11 @@ export async function enrichChannelListMetadata(
   const liveMsgCond = and(isNull(communityMessage.deletedAt), sql`COALESCE(${communityMessage.type}, 'default') != 'system'`);
   const unreadSenderCond = or(
     ne(communityMessage.authorId, userId),
-    and(eq(communityChannel.type, "work_thread"), eq(communityChannel.creatorId, userId), sql`${communityMessage.clientNonce} GLOB ${WORK_TURN_NONCE_GLOB}`),
+    and(
+      eq(communityChannel.type, "work_thread"),
+      eq(communityChannel.creatorId, userId),
+      eq(communityMessage.authorRole, "work_agent"),
+    ),
   );
 
   if (unreadSpecs.length > 0) {
@@ -270,7 +277,11 @@ export async function enrichChannelListMetadata(
             AND rm.deleted_at IS NULL
             AND COALESCE(rm.type, 'default') != 'system'
             AND rm.author_id = ${userId}
-            AND NOT (${communityChannel.type} = 'work_thread' AND ${communityChannel.creatorId} = ${userId} AND rm.client_nonce GLOB ${WORK_TURN_NONCE_GLOB})
+            AND NOT (
+              ${communityChannel.type} = 'work_thread'
+              AND ${communityChannel.creatorId} = ${userId}
+              AND rm.author_role = 'work_agent'
+            )
           ORDER BY rm.seq DESC LIMIT 1
         )`.as("reply_seq"),
       })

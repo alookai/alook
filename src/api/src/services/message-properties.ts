@@ -62,12 +62,9 @@ async function authorizeForumTagTarget(
   }
 
   const needsRoleCheck = requireEdit && message.authorId !== userId
-  const needsWriteCheck = requireEdit && !opts?.skipWriteCheck
-  const [thread, canWrite, member] = await Promise.all([
+  const canWrite = !requireEdit || opts?.skipWriteCheck || surface.value.canSend !== false
+  const [thread, member] = await Promise.all([
     queries.communityChannel.getThreadChannelByParentMessage(db, message.channelId, message.id),
-    needsWriteCheck
-      ? queries.communityChannel.canUserWriteChannel(db, message.channelId, userId)
-      : Promise.resolve(true),
     needsRoleCheck && surface.value.channel.serverId
       ? queries.communityMember.getMember(db, surface.value.channel.serverId, userId)
       : Promise.resolve(null),

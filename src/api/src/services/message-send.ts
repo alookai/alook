@@ -129,9 +129,9 @@ export async function handleHumanSend(
 
   let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
   let prefetchedReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
-  let prefetchedSeq: number | undefined
+  const prefetchedSeq: number | undefined = undefined
   if (isDirectChannelId) {
-    ;[resolved, prefetchedReplay, prefetchedSeq] = await Promise.all([
+    ;[resolved, prefetchedReplay] = await Promise.all([
       resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
       clientNonce !== undefined
         ? getCommunityMessageReplay({
@@ -141,10 +141,6 @@ export async function handleHumanSend(
             clientNonce,
           })
         : Promise.resolve(null),
-      typeof queries.communityMessage.getIssuedSeq === "function"
-      && typeof (db as unknown as { select?: unknown })?.select === "function"
-        ? queries.communityMessage.getIssuedSeq(db, descriptor.id)
-        : Promise.resolve(undefined),
     ])
   } else if (canParallelizeTargetResolve) {
     resolved = await resolveMessageTarget(db, userId, descriptor, "human", "communicate")
@@ -278,6 +274,7 @@ export async function handleHumanSend(
     source: "web",
     clientNonce,
     skipNoncePrecheck: true,
+    deferBroadcast: !options.localMachineId,
     ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
       ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
@@ -287,6 +284,12 @@ export async function handleHumanSend(
       : {}),
     ...(target.kind !== "dm" && resolved.value.canonicalRef
       ? { resolvedChannelRef: resolved.value.canonicalRef }
+      : {}),
+    ...(resolved.value.dmPeerIsBot !== undefined
+      ? { resolvedDmPeerIsBot: resolved.value.dmPeerIsBot }
+      : {}),
+    ...(resolved.value.prefetchedThreadParticipant
+      ? { authorAlreadyThreadParticipant: true }
       : {}),
     beforeHeavyReads: checkSettledRateLimit,
     beforeWrite: async () => toRateLimitBlocked(await rateLimitPromise),
@@ -311,7 +314,7 @@ export async function handleHumanSend(
       ? Promise.resolve(undefined)
       : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId),
   ])
-  return humanMessageConfirmation(
+  const response = await humanMessageConfirmation(
     db,
     contract,
     target.channelId,
@@ -327,6 +330,15 @@ export async function handleHumanSend(
     }),
     result.deduped ? undefined : result.authorResourceProfile,
   )
+  if (result.broadcast) {
+    const broadcastFn = result.broadcast
+    deps.executionCtx?.waitUntil(
+      Promise.resolve().then(broadcastFn).catch((error) => {
+        log.warn("post_commit_notification_failed", { messageId: result.row.id, error: String(error) })
+      }),
+    )
+  }
+  return response
 }
 
 export async function sendHumanForwardedMessage(

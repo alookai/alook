@@ -1,5 +1,6 @@
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION, isDmRef, isGroupDm, isThread, isWorkThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { createActorEgress, projectServerCliMembers } from "../../services/actor-egress"
@@ -537,9 +538,13 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         && (parentChannel!.creatorId === targetUserId || hasAccess)
         && (isHumanManager || !hasPermNone)
     } else {
-      hasParentMembership = Boolean(
-        await queries.communityChannel.getChannelForMember(db, parentId, targetUserId),
-      )
+      hasParentMembership = (
+        await resolveAndAuthorize(db, {
+          kind: "channel_id",
+          channelId: parentId,
+          accountId: targetUserId,
+        })
+      ).ok
     }
     if (!hasParentMembership) {
       return c.json({ error: "user is not a member of the parent channel" }, 400)

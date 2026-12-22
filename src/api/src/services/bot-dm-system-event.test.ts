@@ -60,7 +60,7 @@ describe("bot third-party DM owner system events", () => {
   function listReadStates(userId: string) {
     return database.sqlite
       .prepare(
-        "SELECT channel_id AS channelId, last_read_seq AS lastReadSeq FROM community_read_state WHERE user_id = ?",
+        "SELECT channel_id AS channelId, read_seq AS lastReadSeq FROM account_channel_cursor WHERE account_id = ? AND read_message_id IS NOT NULL",
       )
       .all(userId) as Array<{ channelId: string; lastReadSeq: number }>
   }
@@ -185,11 +185,12 @@ describe("bot third-party DM owner system events", () => {
     if (replayRes.ok) expect(replayRes.deduped).toBe(true)
     await flushWaitUntil()
 
-    // 3. Owner's Bot A -> Human Alice
+    // 3. Owner's Bot A -> Human Alice (explicit resolvedDmPeerIsBot: false MUST still mirror to owner↔bot DM!)
     const sendRes = await createCommunityMessage(deps, {
       authorId: "u_bot_a",
       authorKind: "bot",
       target: { kind: "dm", channelId: aliceBotDm.id, otherUserId: "u_alice" },
+      resolvedDmPeerIsBot: false,
       body: { content: "Almost ready, ETA 30 mins." },
       source: "cli",
     })

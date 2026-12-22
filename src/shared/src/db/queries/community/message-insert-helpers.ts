@@ -47,10 +47,18 @@ function errorChainMessages(error: unknown): string[] {
 
 export function isMessageSeqConflict(error: unknown): boolean {
   return errorChainMessages(error).some((message) =>
-    /not null constraint failed: community_message_seq.next_seq/i.test(message) ||
+    /not null constraint failed: community_channel\.last_seq/i.test(message) ||
     (/unique constraint failed/i.test(message) &&
       ((message.includes("community_message.channel_id") && message.includes("community_message.seq")) ||
         message.includes("uq_community_message_channel_seq")))
+  );
+}
+
+export function isMessageClientNonceConflict(error: unknown): boolean {
+  return errorChainMessages(error).some((message) =>
+    /unique constraint failed/i.test(message) &&
+    ((message.includes("community_message.author_id") && message.includes("community_message.client_nonce")) ||
+      message.includes("uq_message_author_client_nonce"))
   );
 }
 
@@ -92,18 +100,5 @@ export function parseInsertedAuthorProfile(
       avatarVersion: author.avatarVersion,
       ...(author.isBot ? { kind: "bot" as const, ownerUserId: author.ownerUserId ?? null } : {}),
     }),
-  };
-}
-
-export function parseUpdatedChannelMetrics(
-  rows: unknown,
-): { messageCount: number; lastMessageAt: string | null } | undefined {
-  const first = Array.isArray(rows)
-    ? (rows[0] as { messageCount?: unknown; lastMessageAt?: unknown } | undefined)
-    : undefined;
-  if (!first || typeof first.messageCount !== "number") return undefined;
-  return {
-    messageCount: first.messageCount,
-    lastMessageAt: typeof first.lastMessageAt === "string" ? first.lastMessageAt : null,
   };
 }

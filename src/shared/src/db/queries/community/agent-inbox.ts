@@ -1,20 +1,36 @@
 import { getAlookPageEmbeds } from "../../../community/page";
-
-import { eq, and, or, inArray, isNotNull, isNull, gt, lt, ne, asc, desc, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
-  communityMessage,
-  communityMention,
+  accountChannelCursor,
   communityChannel,
   communityChannelMember,
-  communityServerMember,
+  communityMention,
+  communityMessage,
   communityServer,
-  communityReadState,
-  communityMessageSeq,
+  communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch } from "../../batch";
+import { createBatchPlan, runBatch, runBatchDynamic } from "../../batch";
+import {
+  addAccountDiscoverySlots,
+  discoverAccountAnchorScope,
+} from "../../../community/kernel/discovery";
+import { buildMessageAttachmentsQuery, sortBatchedAttachments } from "./batch-reads";
+import { buildUserMarkAnchorsQuery } from "./mark";
+import { buildBumpReadCursorsBatchStatements } from "./read-state";
 import {
   formatCanonicalRef,
   formatSeq,
@@ -35,21 +51,14 @@ import {
   toDecisionCardAgentPayload,
 } from "../../../community/decision-card";
 import {
-  extractForwardedMessageFromEmbeds, formatForwardedMessageAgentText,
+  extractForwardedMessageFromEmbeds,
+  formatForwardedMessageAgentText,
   mergeForwardedPageEmbeds,
 } from "../../../community/forward";
 import { formatHandle } from "../../../lib/discriminator";
-import {
-  listVisibleTopLevelChannelsForUser,
-  type VisibleTopLevelChannel,
-} from "./channel";
-import {
-  listReadableDmAndGroupAnchorChannelsForUser,
-  type ReadableHomeAnchorChannel,
-} from "./dm";
-import {
-  batchUnreadCandidatesAndThreads,
-} from "./inbox";
+import type { VisibleTopLevelChannel } from "./channel";
+import type { ReadableHomeAnchorChannel } from "./dm";
+import { batchUnreadCandidatesAndThreads } from "./inbox";
 import { agentMentionUnreadConditions } from "./inbox-unread-helpers";
 import { listParticipatingThreadIds } from "./thread";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
@@ -62,7 +71,6 @@ import {
   resolveEffectiveNotificationLevel,
   type NotificationSettingLookup,
 } from "./notification-eligibility";
-
 import {
   formatAgentSender,
   resolveAgentReplyRefs,
@@ -83,31 +91,18 @@ export {
   type UnreadNoticeChannelHint,
 };
 
-type RawAgentMessage = {
-  id: string;
-  authorId: string;
-  content: string;
-  createdAt: string;
-  channelId: string;
-  seq: number;
-  replyToId: string | null;
-  type?: string | null;
-  embeds?: unknown;
-};
+import { listMessagesBySeq, SEQ_MESSAGE_COLUMNS, type RawSeqMessage } from "./message";
+export { listMessagesBySeq };
+export type RawAgentMessage = RawSeqMessage;
 
-const AGENT_MESSAGE_COLUMNS = {
-  id: communityMessage.id,
-  authorId: communityMessage.authorId,
-  content: communityMessage.content,
-  createdAt: communityMessage.createdAt,
-  channelId: communityMessage.channelId,
-  seq: communityMessage.seq,
-  replyToId: communityMessage.replyToId,
-  type: communityMessage.type,
-  embeds: communityMessage.embeds,
-} as const;
-
-type ScopeInfo = PrefetchedScopeInfo;
+const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') != 'system'`;
+const channelJoinBaselineGuard = sql`
+  ${communityMessage.createdAt} > COALESCE(
+    ${communityChannelMember.addedAt},
+    ${communityServerMember.joinedAt},
+    ''
+  )
+`;
 
 function chunkedQuery<T>(
   ids: string[],
@@ -117,9 +112,43 @@ function chunkedQuery<T>(
   if (ids.length === 0) return Promise.resolve([]);
   return Promise.all(
     chunk(ids, D1_MAX_IN_PARAMS).map((batch) =>
-      retryRoute ? withD1Retry(() => run(batch), { route: retryRoute }) : run(batch)
-    )
+      retryRoute ? withD1Retry(() => run(batch), { route: retryRoute }) : run(batch),
+    ),
   ).then((rows) => rows.flat());
+}
+
+function buildScopeInfo(
+  ch: PrefetchedScopeChannel,
+  ctx: {
+    peerSegment?: string;
+    parent?: { id: string; name: string | null; type: string | null };
+    rootSeq?: number;
+    serverHandle?: string;
+  },
+): PrefetchedScopeInfo | null {
+  const storedType = (ch.type ?? "text") as StoredChannelType;
+  const emitType: StoredChannelType =
+    ch.parentChannelId && ch.parentMessageId && ctx.parent && ctx.rootSeq !== undefined
+      ? "thread"
+      : storedType;
+  const ref = formatCanonicalRef({
+    type: emitType,
+    serverHandle: ctx.serverHandle,
+    name: ch.name ?? undefined,
+    parentName: ctx.parent?.name ?? undefined,
+    rootSeq: ctx.rootSeq,
+    peerSegment: ctx.peerSegment,
+    groupId:
+      storedType === "group_dm"
+        ? ch.id
+        : ctx.parent?.type === "group_dm"
+          ? ctx.parent.id
+          : undefined,
+    workThreadId: storedType === "work_thread" ? ch.id : undefined,
+  });
+  return ref === null
+    ? null
+    : { ref, isThread: emitType === "thread", isDm: storedType === "dm", isForum: storedType === "forum" };
 }
 
 async function resolveScopeRefs(
@@ -127,20 +156,19 @@ async function resolveScopeRefs(
   scopes: Array<{ channelId: string }>,
   viewerId: string,
   prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>,
-): Promise<Map<string, ScopeInfo>> {
+): Promise<Map<string, PrefetchedScopeInfo>> {
   const channelIds = [...new Set(scopes.map((s) => s.channelId))];
   if (channelIds.length === 0) return new Map();
 
   const prefetchedList: PrefetchedScopeChannel[] = [];
-  const missingChannelIds: string[] = [];
+  const missingIds: string[] = [];
   for (const id of channelIds) {
     const cached = prefetchedChannels?.get(id);
     if (cached) prefetchedList.push(cached);
-    else missingChannelIds.push(id);
+    else missingIds.push(id);
   }
-
   const fetchedChannels = await chunkedQuery(
-    missingChannelIds,
+    missingIds,
     (ids) =>
       db
         .select({
@@ -156,97 +184,85 @@ async function resolveScopeRefs(
     "community/agent-inbox:scope-channels",
   );
   const channels = [...prefetchedList, ...fetchedChannels];
-
-  const dmChannelIds = channels.filter((c) => c.type === "dm").map((c) => c.id);
-  const knownChannelById = new Map<string, { id: string; name: string | null; type: string | null }>();
-  if (prefetchedChannels) {
-    for (const [id, ch] of prefetchedChannels) {
-      knownChannelById.set(id, { id: ch.id, name: ch.name, type: ch.type });
-    }
+  const knownById = new Map<string, { id: string; name: string | null; type: string | null }>();
+  for (const ch of [...(prefetchedChannels?.values() ?? []), ...channels]) {
+    knownById.set(ch.id, { id: ch.id, name: ch.name, type: ch.type });
   }
-  for (const ch of channels) {
-    knownChannelById.set(ch.id, { id: ch.id, name: ch.name, type: ch.type });
-  }
-  const uniqueIds = (vals: Array<string | null | undefined>) => [...new Set(vals.filter((x): x is string => !!x))];
-  const missingParentChannelIds = uniqueIds(channels.map((c) => c.parentChannelId)).filter((id) => !knownChannelById.has(id));
-  const parentMessageIds = uniqueIds(channels.map((c) => c.parentMessageId));
-  const serverIds = uniqueIds(channels.map((c) => c.serverId));
 
-  const [dmPeerRows, fetchedParentChannels, servers, parentMessages] = await Promise.all([
+  const uniq = (vals: Array<string | null | undefined>) => [
+    ...new Set(vals.filter((x): x is string => Boolean(x))),
+  ];
+  const [dmPeers, fetchedParents, servers, parentMsgs] = await Promise.all([
     chunkedQuery(
-      dmChannelIds,
+      channels.filter((c) => c.type === "dm").map((c) => c.id),
       (ids) =>
         db
           .select({
             channelId: communityChannelMember.channelId,
-            id: user.id,
             name: user.name,
             discriminator: user.discriminator,
           })
           .from(communityChannelMember)
           .innerJoin(user, eq(user.id, communityChannelMember.userId))
-          .where(and(
-            inArray(communityChannelMember.channelId, ids),
-            eq(communityChannelMember.relation, "access"),
-            ne(communityChannelMember.userId, viewerId),
-          )),
+          .where(
+            and(
+              inArray(communityChannelMember.channelId, ids),
+              eq(communityChannelMember.relation, "access"),
+              ne(communityChannelMember.userId, viewerId),
+            ),
+          ),
       "community/agent-inbox:dm-peers",
     ),
     chunkedQuery(
-      missingParentChannelIds,
-      (ids) => db.select({ id: communityChannel.id, name: communityChannel.name, type: communityChannel.type }).from(communityChannel).where(inArray(communityChannel.id, ids)),
+      uniq(channels.map((c) => c.parentChannelId)).filter((id) => !knownById.has(id)),
+      (ids) =>
+        db
+          .select({ id: communityChannel.id, name: communityChannel.name, type: communityChannel.type })
+          .from(communityChannel)
+          .where(inArray(communityChannel.id, ids)),
       "community/agent-inbox:scope-context",
     ),
     chunkedQuery(
-      serverIds,
-      (ids) => db.select({ id: communityServer.id, name: communityServer.name, discriminator: communityServer.discriminator }).from(communityServer).where(inArray(communityServer.id, ids)),
+      uniq(channels.map((c) => c.serverId)),
+      (ids) =>
+        db
+          .select({ id: communityServer.id, name: communityServer.name, discriminator: communityServer.discriminator })
+          .from(communityServer)
+          .where(inArray(communityServer.id, ids)),
       "community/agent-inbox:scope-context",
     ),
     chunkedQuery(
-      parentMessageIds,
-      (ids) => db.select({ id: communityMessage.id, seq: communityMessage.seq }).from(communityMessage).where(inArray(communityMessage.id, ids)),
+      uniq(channels.map((c) => c.parentMessageId)),
+      (ids) =>
+        db
+          .select({ id: communityMessage.id, seq: communityMessage.seq })
+          .from(communityMessage)
+          .where(inArray(communityMessage.id, ids)),
       "community/agent-inbox:scope-context",
     ),
   ]);
 
-  const peerByDmChannel = new Map<string, { id: string; name: string; discriminator: string }>();
-  for (const row of dmPeerRows) {
-    if (!peerByDmChannel.has(row.channelId)) {
-      peerByDmChannel.set(row.channelId, { id: row.id, name: row.name, discriminator: row.discriminator });
-    }
+  const peerByDm = new Map<string, string>();
+  for (const row of dmPeers) {
+    if (!peerByDm.has(row.channelId)) peerByDm.set(row.channelId, formatHandle(row.name, row.discriminator));
   }
-  const parentChannelById = new Map(knownChannelById);
-  for (const c of fetchedParentChannels) parentChannelById.set(c.id, c);
+  const parentById = new Map(knownById);
+  for (const c of fetchedParents) parentById.set(c.id, c);
   const serverHandleById = new Map(servers.map((s) => [s.id, formatHandle(s.name, s.discriminator)]));
-  const parentSeqById = new Map(parentMessages.map((m) => [m.id, m.seq]));
+  const parentSeqById = new Map(parentMsgs.map((m) => [m.id, m.seq]));
 
-  const out = new Map<string, ScopeInfo>();
+  const out = new Map<string, PrefetchedScopeInfo>();
   for (const ch of channels) {
-    const storedType = (ch.type ?? "text") as StoredChannelType;
-    const isDm = storedType === "dm";
-    let peerSegment: string | undefined;
-    if (isDm) {
-      const peer = peerByDmChannel.get(ch.id);
-      if (!peer) throw new Error("DM peer identity unavailable");
-      peerSegment = formatHandle(peer.name, peer.discriminator);
-    }
-    const serverHandle = ch.serverId ? serverHandleById.get(ch.serverId) : undefined;
-    const parent = ch.parentChannelId ? parentChannelById.get(ch.parentChannelId) : undefined;
-    const rootSeq = ch.parentMessageId ? parentSeqById.get(ch.parentMessageId) : undefined;
-    const emitType: StoredChannelType =
-      ch.parentChannelId && ch.parentMessageId && parent && rootSeq !== undefined ? "thread" : storedType;
-    const ref = formatCanonicalRef({
-      type: emitType,
-      serverHandle,
-      name: ch.name,
-      parentName: parent?.name ?? undefined,
-      rootSeq,
+    const peerSegment = ch.type === "dm" ? peerByDm.get(ch.id) : undefined;
+    if (ch.type === "dm" && !peerSegment) throw new Error("DM peer identity unavailable");
+    const info = buildScopeInfo(ch, {
       peerSegment,
-      groupId: storedType === "group_dm" ? ch.id : parent?.type === "group_dm" ? parent.id : undefined,
-      workThreadId: storedType === "work_thread" ? ch.id : undefined,
+      parent: ch.parentChannelId ? parentById.get(ch.parentChannelId) : undefined,
+      rootSeq: ch.parentMessageId ? parentSeqById.get(ch.parentMessageId) : undefined,
+      serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
     });
-    if (ref === null) throw new Error("Channel identity unavailable");
-    out.set(ch.id, { ref, isThread: emitType === "thread", isDm, isForum: storedType === "forum" });
+    if (!info) throw new Error("Channel identity unavailable");
+    out.set(ch.id, info);
   }
   return out;
 }
@@ -255,11 +271,12 @@ export async function toAgentMessages(
   db: Database,
   rows: RawAgentMessage[],
   viewerId: string,
-  attachmentsByMessageId?: Map<string, AgentAttachmentRef[]> | Promise<Map<string, AgentAttachmentRef[]>>,
+  attachmentsByMessageId?:
+    | Map<string, AgentAttachmentRef[]>
+    | Promise<Map<string, AgentAttachmentRef[]>>,
   opts?: ToAgentMessageOptions,
 ): Promise<Message[]> {
   if (rows.length === 0) return [];
-
   const missingScopes = opts?.prefetchedScopeRefs
     ? rows.filter((r) => !opts.prefetchedScopeRefs!.has(r.channelId))
     : rows;
@@ -268,42 +285,41 @@ export async function toAgentMessages(
     ? authorIds.filter((id) => !opts.prefetchedUsers!.has(id))
     : authorIds;
   const missingReplyRows = opts?.prefetchedReplyRefs
-    ? rows.filter((r) => r.replyToId && !opts.prefetchedReplyRefs!.has(`${r.channelId}\u0000${r.replyToId}`))
+    ? rows.filter(
+        (r) => r.replyToId && !opts.prefetchedReplyRefs!.has(`${r.channelId}\u0000${r.replyToId}`),
+      )
     : rows;
-  const [fetchedRefs, fetchedUsers, fetchedReplyByMessageId, resolvedAttachments] = await Promise.all([
+  const [fetchedRefs, fetchedUsers, fetchedReplies, resolvedAtts] = await Promise.all([
     missingScopes.length > 0
       ? resolveScopeRefs(db, missingScopes, viewerId, opts?.prefetchedChannels)
-      : Promise.resolve(new Map<string, ScopeInfo>()),
+      : Promise.resolve(new Map<string, PrefetchedScopeInfo>()),
     chunkedQuery(missingAuthorIds, (ids) =>
-      db.select({ id: user.id, name: user.name, discriminator: user.discriminator }).from(user).where(inArray(user.id, ids))
+      db
+        .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+        .from(user)
+        .where(inArray(user.id, ids)),
     ),
     missingReplyRows.some((r) => r.replyToId)
       ? resolveAgentReplyRefs(db, missingReplyRows)
       : Promise.resolve(new Map<string, ReplyRef>()),
     attachmentsByMessageId ? Promise.resolve(attachmentsByMessageId) : Promise.resolve(undefined),
   ]);
-  const refs = new Map<string, ScopeInfo>(opts?.prefetchedScopeRefs);
-  for (const [k, v] of fetchedRefs) refs.set(k, v);
+  const refs = new Map<string, PrefetchedScopeInfo>([...(opts?.prefetchedScopeRefs ?? []), ...fetchedRefs]);
   const userById = new Map<string, PrefetchedAgentUser>(opts?.prefetchedUsers);
   for (const u of fetchedUsers) userById.set(u.id, u);
-  const replyByMessageId = new Map<string, ReplyRef>();
-  if (opts?.prefetchedReplyRefs) {
-    for (const [k, v] of opts.prefetchedReplyRefs) {
-      if (v) replyByMessageId.set(k, v);
-    }
-  }
-  for (const [k, v] of fetchedReplyByMessageId) replyByMessageId.set(k, v);
+  const replyById = new Map<string, ReplyRef>();
+  for (const [k, v] of opts?.prefetchedReplyRefs ?? []) if (v) replyById.set(k, v);
+  for (const [k, v] of fetchedReplies) replyById.set(k, v);
 
   return rows.map((r) => {
     const scope = refs.get(r.channelId);
     if (!scope) throw new Error("Channel identity unavailable");
-    const channel = scope.ref;
-    const atts = resolvedAttachments?.get(r.id);
     const rawEmbeds = parseRawEmbedsArray(r.embeds);
-    const sender = formatAgentSender(userById.get(r.authorId), rawEmbeds);
-    const decisionCard = r.type === DECISION_CARD_MESSAGE_TYPE ? extractDecisionCardFromEmbeds(rawEmbeds).card : undefined;
+    const decisionCard =
+      r.type === DECISION_CARD_MESSAGE_TYPE ? extractDecisionCardFromEmbeds(rawEmbeds).card : undefined;
     const forwardedCard = !decisionCard ? extractForwardedMessageFromEmbeds(rawEmbeds).card : undefined;
-    const memoryUpdate = !decisionCard && !forwardedCard ? extractBotMemoryUpdateFromEmbeds(rawEmbeds).card : undefined;
+    const memoryUpdate =
+      !decisionCard && !forwardedCard ? extractBotMemoryUpdateFromEmbeds(rawEmbeds).card : undefined;
     const content: MessageContent = decisionCard
       ? { question: toDecisionCardAgentPayload(decisionCard) }
       : forwardedCard
@@ -311,41 +327,47 @@ export async function toAgentMessages(
         : memoryUpdate
           ? { memoryUpdate: toBotMemoryUpdateAgentPayload(memoryUpdate) }
           : { text: r.content };
-    if (atts && atts.length > 0) content.attachments = atts;
+    const atts = resolvedAtts?.get(r.id);
+    if (atts?.length) content.attachments = atts;
     const pages = mergeForwardedPageEmbeds(getAlookPageEmbeds(rawEmbeds), forwardedCard);
-    if (pages.length > 0) content.pages = pages;
-    const replyTo = r.replyToId ? replyByMessageId.get(`${r.channelId}\u0000${r.replyToId}`) : undefined;
+    if (pages.length) content.pages = pages;
+    const replyTo = r.replyToId ? replyById.get(`${r.channelId}\u0000${r.replyToId}`) : undefined;
     if (replyTo) content.replyTo = replyTo;
     return {
       seq: formatSeq(r.seq),
-      channel,
-      sender,
+      channel: scope.ref,
+      sender: formatAgentSender(userById.get(r.authorId), rawEmbeds),
       content,
-      ...(scope.isForum ? { hint: `This is a forum post, please reply in ${channel}/${formatSeq(r.seq)}.` } : {}),
+      ...(scope.isForum ? { hint: `This is a forum post, please reply in ${scope.ref}/${formatSeq(r.seq)}.` } : {}),
       time: r.createdAt,
     };
   });
 }
 
 export async function toAgentMessage(
-  db: Database, row: RawAgentMessage, viewerId: string,
+  db: Database,
+  row: RawAgentMessage,
+  viewerId: string,
   attachments?: AgentAttachmentRef[],
   prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>,
   opts?: Omit<ToAgentMessageOptions, "prefetchedChannels">,
 ): Promise<Message> {
-  const map = attachments && attachments.length > 0 ? new Map([[row.id, attachments]]) : undefined;
-  const mergedOpts: ToAgentMessageOptions | undefined =
-    prefetchedChannels || opts ? { ...opts, ...(prefetchedChannels ? { prefetchedChannels } : {}) } : undefined;
-  const [msg] = await toAgentMessages(db, [row], viewerId, map, mergedOpts);
-  return msg!;
+  const map = attachments?.length ? new Map([[row.id, attachments]]) : undefined;
+  return (await toAgentMessages(
+    db,
+    [row],
+    viewerId,
+    map,
+    prefetchedChannels || opts ? { ...opts, ...(prefetchedChannels ? { prefetchedChannels } : {}) } : undefined,
+  ))[0]!;
 }
 
 export async function getLatestSeqForScope(db: Database, channelId: string): Promise<Seq> {
   const rows = await db
-    .select({ nextSeq: communityMessageSeq.nextSeq })
-    .from(communityMessageSeq)
-    .where(eq(communityMessageSeq.channelId, channelId));
-  return rows[0]?.nextSeq ?? 0;
+    .select({ lastSeq: communityChannel.lastSeq })
+    .from(communityChannel)
+    .where(eq(communityChannel.id, channelId));
+  return rows[0]?.lastSeq ?? 0;
 }
 
 export type AccessVisibleAnchorScope = {
@@ -354,27 +376,88 @@ export type AccessVisibleAnchorScope = {
   anchorChannelIds: string[];
 };
 
-export async function listAccessVisibleAnchorScopeForUser(
+export const listAccessVisibleAnchorScopeForUser = (
   db: Database,
   userId: string,
-): Promise<AccessVisibleAnchorScope> {
-  const [topLevelServerChannels, dmAndGroupChannels] = await Promise.all([
-    listVisibleTopLevelChannelsForUser(db, userId),
-    listReadableDmAndGroupAnchorChannelsForUser(db, userId),
+): Promise<AccessVisibleAnchorScope> => discoverAccountAnchorScope(db, userId);
+
+export async function discoverAgentInboxPull(db: Database, botUserId: string) {
+  const plan = createBatchPlan();
+  const readDiscovery = addAccountDiscoverySlots(plan, db, botUserId, { includeWorkThreads: true });
+  const marksSlot = plan.add(buildUserMarkAnchorsQuery(db, botUserId));
+  const res = await plan.execute(db);
+  const { discovery } = readDiscovery(res);
+  const anchorSet = new Set([
+    ...discovery.visibleTopLevelChannels.map((ch) => ch.id),
+    ...discovery.dmChannelIds,
+    ...discovery.groupDmChannelIds,
+    ...discovery.workThreadChannelIds,
   ]);
-  const anchorChannelIds = [
-    ...new Set([
-      ...topLevelServerChannels.map((c) => c.id),
-      ...dmAndGroupChannels.map((c) => c.id),
-    ]),
-  ];
-  return { topLevelServerChannels, dmAndGroupChannels, anchorChannelIds };
+  const markedCount = res.get(marksSlot).filter((m) => anchorSet.has(m.anchorId)).length;
+
+  const resolvedChannels = new Map<string, PrefetchedScopeChannel>();
+  const prefetchedScopeRefs = new Map<string, PrefetchedScopeInfo>();
+  const serverHandleById = new Map(
+    [...discovery.serverSummaryById.values()].map((s) => [s.id, formatHandle(s.name, s.discriminator)]),
+  );
+  for (const [id, ch] of discovery.channelById) {
+    resolvedChannels.set(id, {
+      id: ch.id,
+      name: ch.name,
+      type: ch.type,
+      serverId: ch.serverId,
+      parentChannelId: ch.parentChannelId,
+      parentMessageId: ch.parentMessageId,
+    });
+    if (ch.parentChannelId) continue;
+    const peer = ch.type === "dm" ? discovery.dmPeerByChannelId.get(id) : undefined;
+    const info = buildScopeInfo(ch, {
+      peerSegment: peer ? formatHandle(peer.otherUserName, peer.otherUserDiscriminator) : undefined,
+      serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
+    });
+    if (info) prefetchedScopeRefs.set(id, info);
+  }
+
+  const allIds: string[] = [];
+  const mentionsIds: string[] = [];
+  const addByLevel = (ch: {
+    id: string;
+    serverId: string | null;
+    parentChannelId: string | null;
+    type?: string | null;
+    defaultNotificationLevel?: string | null;
+  }) => {
+    const level = resolveEffectiveNotificationLevel(discovery.notificationSettings, ch);
+    if (level === "all") allIds.push(ch.id);
+    else if (level === "mentions") mentionsIds.push(ch.id);
+  };
+  for (const id of [
+    ...discovery.candidateTopLevelIds,
+    ...discovery.candidateDmIds,
+    ...discovery.candidateGroupDmIds,
+    ...discovery.candidateWorkThreadIds,
+  ]) {
+    const ch = discovery.channelById.get(id);
+    if (ch && !reachIsParticipantSet(ch.type)) addByLevel(ch);
+  }
+  for (const th of [...discovery.candidateServerThreads, ...discovery.candidateGroupDmThreads]) {
+    if (reachIsParticipantSet(th.type)) addByLevel(th);
+  }
+  return { allIds, mentionsIds, markedCount, resolvedChannels, prefetchedScopeRefs };
 }
 
-type AgentChannelsByPolicy = {
-  allIds: string[];
-  mentionsIds: string[];
-};
+export async function batchFetchAttachmentsAndAckCursors(
+  db: Database,
+  botUserId: string,
+  messageIds: readonly string[],
+  directTargets: ReadonlyArray<{ id: string; channelId: string; createdAt: string; seq: number }>,
+) {
+  const [attRows] = await runBatchDynamic(db, [
+    buildMessageAttachmentsQuery(db, [...new Set(messageIds)]),
+    ...buildBumpReadCursorsBatchStatements(db, botUserId, directTargets),
+  ]);
+  return sortBatchedAttachments(attRows as Awaited<ReturnType<typeof buildMessageAttachmentsQuery>>);
+}
 
 async function resolveAgentDeliverableChannelsByPolicy(
   db: Database,
@@ -384,12 +467,28 @@ async function resolveAgentDeliverableChannelsByPolicy(
     anchorScope?: AccessVisibleAnchorScope;
     settings?: NotificationSettingLookup;
     resolvedChannels?: Map<string, PrefetchedScopeChannel>;
-  }
-): Promise<AgentChannelsByPolicy> {
+  },
+): Promise<{ allIds: string[]; mentionsIds: string[] }> {
+  const allIds: string[] = [];
+  const mentionsIds: string[] = [];
+  const pushByLevel = (
+    settings: NotificationSettingLookup,
+    ch: {
+      id: string;
+      serverId: string | null;
+      parentChannelId: string | null;
+      type?: string | null;
+      defaultNotificationLevel?: string | null;
+    },
+  ) => {
+    const level = resolveEffectiveNotificationLevel(settings, ch);
+    if (level === "all") allIds.push(ch.id);
+    else if (level === "mentions") mentionsIds.push(ch.id);
+  };
+
   if (opts?.accessVisibleChannelIds !== undefined) {
     const uniqueVisibleIds = [...new Set(opts.accessVisibleChannelIds)];
-    if (uniqueVisibleIds.length === 0) return { allIds: [], mentionsIds: [] };
-
+    if (uniqueVisibleIds.length === 0) return { allIds, mentionsIds };
     const [typeRows, settings] = await Promise.all([
       db
         .select({
@@ -400,108 +499,104 @@ async function resolveAgentDeliverableChannelsByPolicy(
           defaultNotificationLevel: communityChannel.defaultNotificationLevel,
         })
         .from(communityChannel)
-        .where(inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds))),
+        .where(
+          and(
+            inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds)),
+            eq(communityChannel.archived, 0),
+          ),
+        ),
       opts.settings
         ? Promise.resolve(opts.settings)
         : loadUserNotificationSettingLookup(db, botUserId, { includeServerDefaults: true }),
     ]);
-    const narrowIds = typeRows
-      .filter((r) => reachIsParticipantSet(r.type))
-      .map((r) => r.id);
-    const notifiedChannelIds =
+    const narrowIds = typeRows.filter((r) => reachIsParticipantSet(r.type)).map((r) => r.id);
+    const notifiedSet =
       narrowIds.length > 0
         ? new Set(await listParticipatingThreadIds(db, narrowIds, botUserId))
         : new Set<string>();
     const narrowSet = new Set(narrowIds);
-
-    const allIds: string[] = [];
-    const mentionsIds: string[] = [];
     for (const ch of typeRows) {
-      if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
-      const level = resolveEffectiveNotificationLevel(settings, ch);
-      if (level === "all") allIds.push(ch.id);
-      else if (level === "mentions") mentionsIds.push(ch.id);
+      if (narrowSet.has(ch.id) && !notifiedSet.has(ch.id)) continue;
+      pushByLevel(settings, ch);
     }
     return { allIds, mentionsIds };
   }
 
+  if (!opts?.anchorScope && !opts?.settings) {
+    const discovered = await discoverAgentInboxPull(db, botUserId);
+    if (opts?.resolvedChannels) {
+      for (const [id, ch] of discovered.resolvedChannels) opts.resolvedChannels.set(id, ch);
+    }
+    return { allIds: discovered.allIds, mentionsIds: discovered.mentionsIds };
+  }
+
   const [anchorScope, settings] = await Promise.all([
-    opts?.anchorScope ? Promise.resolve(opts.anchorScope) : listAccessVisibleAnchorScopeForUser(db, botUserId),
-    opts?.settings
+    opts.anchorScope ? Promise.resolve(opts.anchorScope) : listAccessVisibleAnchorScopeForUser(db, botUserId),
+    opts.settings
       ? Promise.resolve(opts.settings)
       : loadUserNotificationSettingLookup(db, botUserId, { includeServerDefaults: true }),
   ]);
-  if (anchorScope.anchorChannelIds.length === 0) return { allIds: [], mentionsIds: [] };
+  if (anchorScope.anchorChannelIds.length === 0) return { allIds, mentionsIds };
 
-  const nonThreadLevelById = new Map<string, "all" | "mentions">();
-  for (const ch of [...anchorScope.topLevelServerChannels, ...anchorScope.dmAndGroupChannels]) {
-    if (opts?.resolvedChannels && ch.name !== undefined) {
+  const recordChannel = (ch: {
+    id: string;
+    name?: string | null;
+    type: string | null;
+    serverId: string | null;
+    parentChannelId: string | null;
+    parentMessageId?: string | null;
+  }) => {
+    if (opts.resolvedChannels && ch.name !== undefined) {
       opts.resolvedChannels.set(ch.id, {
         id: ch.id,
         name: ch.name,
         type: ch.type,
         serverId: ch.serverId,
         parentChannelId: ch.parentChannelId,
-        parentMessageId: null,
+        parentMessageId: ch.parentMessageId ?? null,
       });
     }
+  };
+  const nonThreadLevelById = new Map<string, "all" | "mentions">();
+  for (const ch of [...anchorScope.topLevelServerChannels, ...anchorScope.dmAndGroupChannels]) {
+    recordChannel(ch);
     if (reachIsParticipantSet(ch.type)) continue;
     const level = resolveEffectiveNotificationLevel(settings, ch);
-    if (level === "all" || level === "mentions") {
-      nonThreadLevelById.set(ch.id, level);
-    }
+    if (level === "all" || level === "mentions") nonThreadLevelById.set(ch.id, level);
   }
   const visibleParentIds = [
     ...anchorScope.topLevelServerChannels.map((c) => c.id),
     ...anchorScope.dmAndGroupChannels.filter((c) => c.type === "group_dm").map((c) => c.id),
   ];
-
   const [candidateNonThreadIds, candidateThreads] = await batchUnreadCandidatesAndThreads(
     db,
     botUserId,
     [...nonThreadLevelById.keys()],
     visibleParentIds,
+    { unarchivedOnly: true },
   );
-
-  const allIds: string[] = [];
-  const mentionsIds: string[] = [];
   for (const id of candidateNonThreadIds) {
-    const level = nonThreadLevelById.get(id);
-    if (level === "all") allIds.push(id);
-    else if (level === "mentions") mentionsIds.push(id);
+    (nonThreadLevelById.get(id) === "all" ? allIds : mentionsIds).push(id);
   }
   for (const ch of candidateThreads) {
-    if (opts?.resolvedChannels && ch.name !== undefined && ch.parentMessageId !== undefined) {
-      opts.resolvedChannels.set(ch.id, {
-        id: ch.id,
-        name: ch.name,
-        type: ch.type,
-        serverId: ch.serverId,
-        parentChannelId: ch.parentChannelId,
-        parentMessageId: ch.parentMessageId,
-      });
-    }
-    if (!reachIsParticipantSet(ch.type)) continue;
-    const level = resolveEffectiveNotificationLevel(settings, ch);
-    if (level === "all") allIds.push(ch.id);
-    else if (level === "mentions") mentionsIds.push(ch.id);
+    recordChannel(ch);
+    if (reachIsParticipantSet(ch.type)) pushByLevel(settings, ch);
   }
   return { allIds, mentionsIds };
 }
 
-const channelJoinBaselineGuard = sql`${communityMessage.createdAt} > COALESCE(${communityChannelMember.addedAt}, ${communityServerMember.joinedAt}, '')`;
-const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') != 'system'`;
-export const agentUnreadMessageWindow = or(
+const agentUnreadMessageWindow = or(
   and(
-    isNotNull(communityReadState.id),
+    or(isNotNull(accountChannelCursor.readMessageId), sql`COALESCE(${accountChannelCursor.floorSeq}, 0) > 0`),
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
     nonSystemAgentMessage,
-    sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
+    sql`${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
     channelJoinBaselineGuard,
   ),
   and(
-    isNull(communityReadState.id),
+    isNull(accountChannelCursor.readMessageId),
+    sql`COALESCE(${accountChannelCursor.floorSeq}, 0) = 0`,
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
     nonSystemAgentMessage,
@@ -516,19 +611,74 @@ function applyPolicyUnread<T extends { leftJoin: any; crossJoin: any; where: any
   ids: readonly string[],
   mentionsOnly: boolean,
   base: T,
+  explicitSeenSeq?: number,
 ): T {
-  const joined = base
-    .leftJoin(communityReadState, and(eq(communityReadState.userId, botUserId), eq(communityReadState.channelId, communityChannel.id)))
-    .leftJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityChannel.id), eq(communityChannelMember.userId, botUserId), eq(communityChannelMember.relation, "access")))
-    .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)));
-  return mentionsOnly
-    ? joined
-        .crossJoin(communityMention)
-        .crossJoin(communityMessage)
-        .where(and(...agentMentionUnreadConditions(db, botUserId, ids)))
-    : joined
-        .crossJoin(communityMessage)
-        .where(and(inArray(communityChannel.id, jsonTextSet(db, ids)), ne(communityMessage.authorId, botUserId), agentUnreadMessageWindow));
+  const joined = (
+    explicitSeenSeq === undefined
+      ? base.leftJoin(
+          accountChannelCursor,
+          and(
+            eq(accountChannelCursor.accountId, botUserId),
+            eq(accountChannelCursor.channelId, communityChannel.id),
+          ),
+        )
+      : base
+  )
+    .leftJoin(
+      communityChannelMember,
+      and(
+        eq(communityChannelMember.channelId, communityChannel.id),
+        eq(communityChannelMember.userId, botUserId),
+        eq(communityChannelMember.relation, "access"),
+      ),
+    )
+    .leftJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, communityChannel.serverId),
+        eq(communityServerMember.userId, botUserId),
+      ),
+    );
+  const chanPred =
+    ids.length === 1
+      ? eq(communityChannel.id, ids[0]!)
+      : inArray(communityChannel.id, jsonTextSet(db, ids));
+  if (mentionsOnly) {
+    const conds =
+      explicitSeenSeq === undefined
+        ? agentMentionUnreadConditions(db, botUserId, ids)
+        : [
+            chanPred,
+            eq(communityMention.userId, botUserId),
+            eq(communityMention.read, 0),
+            eq(communityMention.channelId, communityChannel.id),
+            gt(communityMention.messageSeq, explicitSeenSeq),
+            eq(communityMessage.id, communityMention.messageId),
+            eq(communityMessage.channelId, communityChannel.id),
+            isNull(communityMessage.deletedAt),
+            nonSystemAgentMessage,
+            ne(communityMessage.authorId, botUserId),
+            channelJoinBaselineGuard,
+          ];
+    return joined.crossJoin(communityMention).crossJoin(communityMessage).where(and(...conds));
+  }
+  return joined
+    .crossJoin(communityMessage)
+    .where(
+      and(
+        chanPred,
+        ne(communityMessage.authorId, botUserId),
+        explicitSeenSeq === undefined
+          ? agentUnreadMessageWindow
+          : and(
+              eq(communityMessage.channelId, communityChannel.id),
+              gt(communityMessage.seq, explicitSeenSeq),
+              isNull(communityMessage.deletedAt),
+              nonSystemAgentMessage,
+              channelJoinBaselineGuard,
+            ),
+      ),
+    );
 }
 
 async function runPolicyGroups<T extends BatchItem<"sqlite"> & PromiseLike<readonly any[]>>(
@@ -538,7 +688,10 @@ async function runPolicyGroups<T extends BatchItem<"sqlite"> & PromiseLike<reado
   buildQuery: (ids: readonly string[], mentionsOnly: boolean) => T,
 ): Promise<Array<Awaited<T>[number]>> {
   if (allIds.length > 0 && mentionsIds.length > 0) {
-    const [allRows, mentionRows] = await runBatch(db, [buildQuery(allIds, false), buildQuery(mentionsIds, true)]);
+    const [allRows, mentionRows] = await runBatch(db, [
+      buildQuery(allIds, false),
+      buildQuery(mentionsIds, true),
+    ]);
     return [...(allRows as Awaited<T>), ...(mentionRows as Awaited<T>)];
   }
   if (allIds.length > 0) return [...(await buildQuery(allIds, false))];
@@ -555,40 +708,60 @@ export async function listUnreadMessagesForAgent(
     anchorScope?: AccessVisibleAnchorScope;
     settings?: NotificationSettingLookup;
     resolvedChannels?: Map<string, PrefetchedScopeChannel>;
-  }
+    prefetchedAllIds?: string[];
+    prefetchedMentionsIds?: string[];
+    prefetchedUsers?: Map<string, PrefetchedAgentUser>;
+  },
 ): Promise<RawAgentMessage[]> {
-  const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(db, botUserId, {
-    accessVisibleChannelIds: opts.visibleChannelIds,
-    anchorScope: opts.anchorScope,
-    settings: opts.settings,
-    resolvedChannels: opts.resolvedChannels,
-  });
+  const { allIds, mentionsIds } =
+    opts.prefetchedAllIds !== undefined && opts.prefetchedMentionsIds !== undefined
+      ? { allIds: opts.prefetchedAllIds, mentionsIds: opts.prefetchedMentionsIds }
+      : await resolveAgentDeliverableChannelsByPolicy(db, botUserId, {
+          accessVisibleChannelIds: opts.visibleChannelIds,
+          anchorScope: opts.anchorScope,
+          settings: opts.settings,
+          resolvedChannels: opts.resolvedChannels,
+        });
   if (allIds.length === 0 && mentionsIds.length === 0) return [];
 
-  const merged = await runPolicyGroups(db, allIds, mentionsIds, (ids, mentionsOnly) => {
-    const query = applyPolicyUnread(
-      db,
-      botUserId,
-      ids,
-      mentionsOnly,
-      db.select({
-        ...AGENT_MESSAGE_COLUMNS,
-        lastReadSeq: sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`.as("last_read_seq"),
-      }).from(communityChannel),
-    );
-    return (mentionsOnly ? query.groupBy(communityMessage.id) : query)
-      .orderBy(asc(communityMessage.channelId), asc(communityMessage.seq))
-      .limit(opts.max);
+  const merged = await runPolicyGroups(db, allIds, mentionsIds, (rawIds, mentionsOnly) => {
+    const sortedIds = rawIds.length > 1 ? [...rawIds].sort() : rawIds;
+    const base = db
+      .select({
+        ...SEQ_MESSAGE_COLUMNS,
+        authorName: user.name,
+        authorDiscriminator: user.discriminator,
+      })
+      .from(communityChannel);
+    return applyPolicyUnread(db, botUserId, sortedIds, mentionsOnly, base)
+      .innerJoin(user, eq(user.id, communityMessage.authorId))
+      .limit(mentionsOnly ? opts.max * 2 : opts.max);
   });
-  merged.sort((a, b) => (a.channelId === b.channelId ? a.seq - b.seq : a.channelId < b.channelId ? -1 : 1));
-  return merged.slice(0, opts.max).map(({ lastReadSeq: _lastReadSeq, ...rest }) => rest);
+
+  const seenMsgIds = new Set<string>();
+  const uniqueRows = merged.filter((r) => {
+    if (seenMsgIds.has(r.id)) return false;
+    seenMsgIds.add(r.id);
+    if (opts.prefetchedUsers && !opts.prefetchedUsers.has(r.authorId)) {
+      opts.prefetchedUsers.set(r.authorId, {
+        id: r.authorId,
+        name: r.authorName,
+        discriminator: r.authorDiscriminator,
+      });
+    }
+    return true;
+  });
+  uniqueRows.sort((a, b) =>
+    a.channelId === b.channelId ? a.seq - b.seq : a.channelId < b.channelId ? -1 : 1,
+  );
+  return uniqueRows.slice(0, opts.max).map(({ authorName: _n, authorDiscriminator: _d, ...rest }) => rest);
 }
 
 export async function hasDeliverableUnreadForAgentScope(
   db: Database,
   botUserId: string,
   channelId: string,
-  seen: number
+  seen: number,
 ): Promise<boolean> {
   const [typeRows, settings] = await Promise.all([
     db
@@ -606,55 +779,25 @@ export async function hasDeliverableUnreadForAgentScope(
   ]);
   const channel = typeRows[0];
   if (!channel) return false;
-
   const level = resolveEffectiveNotificationLevel(settings, channel);
   if (level !== "all" && level !== "mentions") return false;
 
-  const needsParticipation = reachIsParticipantSet(channel.type);
-  if (needsParticipation && typeof db.batch !== "function") {
-    const participating = await listParticipatingThreadIds(db, [channelId], botUserId);
-    if (participating.length === 0) return false;
-  }
+  const isMentions = level === "mentions";
+  const unreadQuery = applyPolicyUnread(
+    db,
+    botUserId,
+    [channelId],
+    isMentions,
+    db.select({ seq: communityMessage.seq }).from(communityChannel),
+    seen,
+  ).limit(1);
 
-  const participatingPromise = needsParticipation && typeof db.batch === "function"
-    ? listParticipatingThreadIds(db, [channelId], botUserId)
-    : null;
-  const baseMessageConds = [
-    eq(communityMessage.channelId, channelId),
-    isNull(communityMessage.deletedAt),
-    nonSystemAgentMessage,
-    ne(communityMessage.authorId, botUserId),
-    channelJoinBaselineGuard,
-  ];
-  const scopeBase = (
-    level === "mentions"
-      ? db.select({ seq: communityMessage.seq }).from(communityMention).crossJoin(communityMessage)
-      : db.select({ seq: communityMessage.seq }).from(communityMessage)
-  )
-    .leftJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .leftJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityMessage.channelId), eq(communityChannelMember.userId, botUserId), eq(communityChannelMember.relation, "access")))
-    .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)));
-  const unreadQuery = scopeBase
-    .where(and(
-      ...(level === "mentions"
-        ? [
-            eq(communityMention.userId, botUserId),
-            eq(communityMention.read, 0),
-            eq(communityMention.channelId, channelId),
-            gt(communityMention.messageSeq, seen),
-            eq(communityMessage.id, communityMention.messageId),
-          ]
-        : [gt(communityMessage.seq, seen)]),
-      ...baseMessageConds,
-    ))
-    .limit(1);
-
-  if (participatingPromise) {
-    const [participating, rows] = await Promise.all([participatingPromise, unreadQuery]);
-    return participating.length > 0 && rows.length > 0;
-  }
-
-  return (await unreadQuery).length > 0;
+  if (!reachIsParticipantSet(channel.type)) return (await unreadQuery).length > 0;
+  const [participating, rows] = await Promise.all([
+    listParticipatingThreadIds(db, [channelId], botUserId),
+    unreadQuery,
+  ]);
+  return participating.length > 0 && rows.length > 0;
 }
 
 export type InboxSnapshotRow = {
@@ -683,16 +826,24 @@ export async function getInboxSnapshotForAgent(
       botUserId,
       ids,
       mentionsOnly,
-      db.select({
-        channelId: communityMessage.channelId,
-        pendingCount: (mentionsOnly ? sql<number>`COUNT(DISTINCT ${communityMessage.id})` : sql<number>`COUNT(*)`).as("pending_count"),
-        firstPendingSeq: sql<number>`MIN(${communityMessage.seq})`.as("first_pending_seq"),
-        latestSeq: sql<number>`MAX(${communityMessage.seq})`.as("latest_seq"),
-        mentionCount: (mentionsOnly
-          ? sql<number>`COUNT(DISTINCT CASE WHEN ${communityMention.kind} = 'mention' THEN ${communityMessage.id} END)`
-          : sql<number>`SUM(CASE WHEN ${hasDirectMentionSql(botUserId, communityMessage.id)} THEN 1 ELSE 0 END)`).as("mention_count"),
-      }).from(communityChannel),
-    ).groupBy(communityMessage.channelId).as("pending_inbox");
+      db
+        .select({
+          channelId: communityMessage.channelId,
+          pendingCount: (mentionsOnly
+            ? sql<number>`COUNT(DISTINCT ${communityMessage.id})`
+            : sql<number>`COUNT(*)`
+          ).as("pending_count"),
+          firstPendingSeq: sql<number>`MIN(${communityMessage.seq})`.as("first_pending_seq"),
+          latestSeq: sql<number>`MAX(${communityMessage.seq})`.as("latest_seq"),
+          mentionCount: (mentionsOnly
+            ? sql<number>`COUNT(DISTINCT CASE WHEN ${communityMention.kind} = 'mention' THEN ${communityMessage.id} END)`
+            : sql<number>`SUM(CASE WHEN ${hasDirectMentionSql(botUserId, communityMessage.id)} THEN 1 ELSE 0 END)`
+          ).as("mention_count"),
+        })
+        .from(communityChannel),
+    )
+      .groupBy(communityMessage.channelId)
+      .as("pending_inbox");
 
     return db
       .select({
@@ -705,7 +856,13 @@ export async function getInboxSnapshotForAgent(
         sender: { id: user.id, name: user.name, discriminator: user.discriminator },
       })
       .from(pending)
-      .innerJoin(communityMessage, and(eq(communityMessage.channelId, pending.channelId), eq(communityMessage.seq, pending.latestSeq)))
+      .innerJoin(
+        communityMessage,
+        and(
+          eq(communityMessage.channelId, pending.channelId),
+          eq(communityMessage.seq, pending.latestSeq),
+        ),
+      )
       .leftJoin(user, eq(user.id, communityMessage.authorId));
   };
 
@@ -726,15 +883,8 @@ export async function getInboxSnapshotForAgent(
 export async function toInboxRows(
   db: Database,
   rows: InboxSnapshotRow[],
-  viewerId: string
-): Promise<Array<{
-  channel: string;
-  pendingCount: number;
-  firstPendingSeq: number;
-  latestSeq: number;
-  latestSender: string;
-  flags: Array<"dm" | "thread" | "mention">;
-}>> {
+  viewerId: string,
+) {
   if (rows.length === 0) return [];
   const refs = await resolveScopeRefs(db, rows, viewerId);
   return rows.map((r) => {
@@ -766,7 +916,9 @@ export function buildAgentLatestUnreadPolicyQuery(
     botUserId,
     ids,
     mentionsOnly,
-    db.select({ id: communityMessage.id, createdAt: communityMessage.createdAt }).from(communityChannel),
+    db
+      .select({ id: communityMessage.id, createdAt: communityMessage.createdAt })
+      .from(communityChannel),
   )
     .orderBy(desc(communityMessage.createdAt))
     .limit(1);
@@ -787,7 +939,6 @@ export async function getLatestUnreadMessageForAgent(
     settings: opts?.settings,
   });
   if (allIds.length === 0 && mentionsIds.length === 0) return null;
-
   const winners = await runPolicyGroups(db, allIds, mentionsIds, (ids, mentionsOnly) =>
     buildAgentLatestUnreadPolicyQuery(db, botUserId, ids, mentionsOnly),
   );
@@ -795,52 +946,4 @@ export async function getLatestUnreadMessageForAgent(
   let best = winners[0]!;
   for (const w of winners) if (w.createdAt > best.createdAt) best = w;
   return { messageId: best.id };
-}
-
-export async function listMessagesBySeq(
-  db: Database,
-  target: { channelId: string },
-  opts: { before?: Seq; after?: Seq; around?: Seq; limit?: number }
-): Promise<{ items: RawAgentMessage[]; hasMore: boolean; latestSeq?: Seq }> {
-  const limit = Math.min(opts.limit ?? 50, 200);
-  const scopeCond = and(eq(communityMessage.channelId, target.channelId), isNull(communityMessage.deletedAt), nonSystemAgentMessage);
-  const excludeSentinel = gt(communityMessage.seq, 0);
-  const selectSeq = (cond: SQL | undefined, order?: SQL, rowLimit?: number) => {
-    const q = db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(cond);
-    const ordered = order ? q.orderBy(order) : q;
-    return rowLimit !== undefined ? ordered.limit(rowLimit) : ordered;
-  };
-  const pageLatestSeq = (list: RawAgentMessage[]) => (list.length > 0 ? list[list.length - 1]!.seq : undefined);
-
-  if (opts.around !== undefined) {
-    const maxBeforeLimit = Math.floor(limit / 2);
-    const maxAfterLimit = limit - maxBeforeLimit;
-    const [at, before, after] = await runBatch(db, [
-      selectSeq(and(scopeCond, excludeSentinel, eq(communityMessage.seq, opts.around))),
-      selectSeq(and(scopeCond, excludeSentinel, lt(communityMessage.seq, opts.around)), desc(communityMessage.seq), maxBeforeLimit + 1),
-      selectSeq(and(scopeCond, gt(communityMessage.seq, Math.max(0, opts.around))), asc(communityMessage.seq), maxAfterLimit + 1),
-    ]);
-    const includesAnchor = at.length > 0;
-    const beforeLimit = Math.floor((limit - (includesAnchor ? 1 : 0)) / 2);
-    const afterLimit = limit - (includesAnchor ? 1 : 0) - beforeLimit;
-    const items = [...before.slice(0, beforeLimit).reverse(), ...at, ...after.slice(0, afterLimit)];
-    return { items, hasMore: before.length > beforeLimit || after.length > afterLimit, latestSeq: pageLatestSeq(items) };
-  }
-
-  let items: RawAgentMessage[];
-  if (opts.after !== undefined) {
-    items = await selectSeq(and(scopeCond, gt(communityMessage.seq, Math.max(0, opts.after))), asc(communityMessage.seq), limit + 1);
-  } else {
-    const cond = opts.before !== undefined
-      ? and(scopeCond, excludeSentinel, lt(communityMessage.seq, opts.before))
-      : and(scopeCond, excludeSentinel);
-    items = await selectSeq(cond, desc(communityMessage.seq), limit + 1);
-    items.reverse();
-  }
-
-  const hasMore = items.length > limit;
-  if (hasMore) {
-    items = opts.after !== undefined ? items.slice(0, limit) : items.slice(items.length - limit);
-  }
-  return { items, hasMore, latestSeq: pageLatestSeq(items) };
 }

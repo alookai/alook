@@ -13,11 +13,11 @@ import {
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
+import { upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { workThreadMeta } from "../../work-threads-schema";
 import { extractMentionedUserIds } from "../../../lib/community-mentions";
 import { formatHandle } from "../../../lib/discriminator";
 import { MENTION_KIND } from "../../../constants/community";
-import { WORK_TURN_NONCE_PREFIX } from "../../../community/work-threads";
 
 export const MAX_CONSECUTIVE_BOT_WORK_TURNS = 3;
 
@@ -33,15 +33,7 @@ const activeBotBindingJoin = and(
   eq(communityBotBinding.isActive, true),
 );
 
-const isWorkTurnMessageSql = sql`(
-  (${communityMessage.clientNonce} IS NOT NULL AND ${communityMessage.clientNonce} LIKE ${`${WORK_TURN_NONCE_PREFIX}%`})
-  OR (
-    ${communityMessage.embeds} IS NOT NULL
-    AND json_valid(${communityMessage.embeds}) = 1
-    AND json_type(${communityMessage.embeds}) = 'array'
-    AND json_extract(${communityMessage.embeds}, '$[0].kind') = 'work_turn'
-  )
-)`;
+const isWorkTurnMessageSql = eq(communityMessage.authorRole, "work_agent");
 
 /**
  * Resolves the work-thread `creator_id` that `userId` is permitted to read:
@@ -80,25 +72,6 @@ export async function listActiveOwnerBotsForWorkThread(
     .innerJoin(communityBotBinding, activeBotBindingJoin)
     .where(and(eq(user.ownerUserId, ownerUserId), eq(user.isBot, true), isNull(user.deletedAt)));
   return rows.map((row) => ({ id: row.id, userId: row.id, name: row.name, discriminator: row.discriminator }));
-}
-
-export async function isActiveOwnerBot(
-  db: Database,
-  botUserId: string,
-  ownerUserId: string,
-): Promise<boolean> {
-  const rows = await db
-    .select({ id: user.id })
-    .from(user)
-    .innerJoin(communityBotBinding, activeBotBindingJoin)
-    .where(and(
-      eq(user.id, botUserId),
-      sql`+${user.ownerUserId} = ${ownerUserId}`,
-      sql`+${user.isBot} = 1`,
-      isNull(user.deletedAt),
-    ))
-    .limit(1);
-  return rows.length > 0;
 }
 
 export async function resolveActiveOwnerBotMentionsForWorkThread(
@@ -174,6 +147,9 @@ export function buildEnrollOwnerBotStatements(
         }).onConflictDoNothing(),
       );
     }
+  }
+  if (input.botUserIds.length > 0) {
+    statements.push(upsertParticipatingCursorsBuilder(db, input.channelId, input.botUserIds, { initialHasUnread: true }));
   }
   return statements;
 }

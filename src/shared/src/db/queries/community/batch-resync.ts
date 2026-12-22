@@ -14,11 +14,13 @@ import { jsonTextSet } from "../json-set";
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
-  resolveChannelPermission,
   type ChannelPermissionOverrideRelation,
 } from "../../../lib/community-capabilities";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
-import type { VisibleTopLevelChannel } from "./channel";
+import {
+  resolveViewerServerChannelPermission,
+  type VisibleTopLevelChannel,
+} from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import {
   buildAgentLatestUnreadPolicyQuery,
@@ -216,42 +218,30 @@ export async function listAccessVisibleAnchorScopesForUsers(
   }
 
   const topLevelByUser = new Map<string, VisibleTopLevelChannel[]>();
+  const emptyAccess = new Set<string>();
+  const emptyOverrides = new Map<string, ChannelPermissionOverrideRelation>();
   for (const r of serverChannelRows) {
-    const isPrivate = r.categoryId != null && r.categoryPrivate === 1;
-    const accessSet = accessByUser.get(r.viewerId);
-    if (!isPrivate || r.creatorId === r.viewerId || accessSet?.has(r.id)) {
-      if (
-        isPrivate
-        && r.viewerIsBot
-        && r.viewerOwnerUserId
-        && r.botOwnerAllowInPrivate !== true
-        && r.creatorId !== r.viewerOwnerUserId
-        && r.botOwnerAccessId === null
-      ) {
-        continue;
-      }
-      const effectiveIsBot = Boolean(r.viewerIsBot) && r.botOwnerHideMyBots === false;
-      const permission = resolveChannelPermission(
-        { postingPolicy: r.postingPolicy, botDefaultPermission: r.botDefaultPermission },
-        { userId: r.viewerId, role: r.memberRole, isBot: effectiveIsBot },
-        overrideByUser.get(r.viewerId)?.get(r.id),
-      );
-      if (permission === "none") continue;
-      let list = topLevelByUser.get(r.viewerId);
-      if (!list) {
-        list = [];
-        topLevelByUser.set(r.viewerId, list);
-      }
-      list.push({
-        id: r.id,
-        ...(r.name !== undefined ? { name: r.name } : {}),
-        type: r.type,
-        serverId: r.serverId,
-        parentChannelId: r.parentChannelId,
-        archived: r.archived,
-        permission,
-      });
+    const permission = resolveViewerServerChannelPermission(
+      r,
+      r.viewerId,
+      accessByUser.get(r.viewerId) ?? emptyAccess,
+      overrideByUser.get(r.viewerId) ?? emptyOverrides,
+    );
+    if (permission === "none") continue;
+    let list = topLevelByUser.get(r.viewerId);
+    if (!list) {
+      list = [];
+      topLevelByUser.set(r.viewerId, list);
     }
+    list.push({
+      id: r.id,
+      ...(r.name !== undefined ? { name: r.name } : {}),
+      type: r.type,
+      serverId: r.serverId,
+      parentChannelId: r.parentChannelId,
+      archived: r.archived,
+      permission,
+    });
   }
 
   const homesByUser = new Map<string, ReadableHomeAnchorChannel[]>();

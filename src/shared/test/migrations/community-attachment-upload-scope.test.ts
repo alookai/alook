@@ -108,7 +108,7 @@ describe("0166 community_attachment upload_scope migration", () => {
       INSERT INTO community_message(id, channel_id, seq, author_id, content, created_at) VALUES
         ('msg_legacy_srv', 'channel', 1, 'author', 'legacy server file', '2026-12-20'),
         ('msg_legacy_dm', 'owner_dm', 1, 'author', 'legacy dm file', '2026-12-20');
-      INSERT INTO community_message_seq(channel_id, next_seq) VALUES ('channel', 1), ('owner_dm', 1);
+      UPDATE community_channel SET last_seq = 1, last_visible_seq = 1 WHERE id IN ('channel', 'owner_dm');
       INSERT INTO community_message_attachment(message_id, attachment_id, position) VALUES
         ('msg_legacy_srv', 'att_legacy_server', 0),
         ('msg_legacy_dm', 'att_legacy_dm', 0);

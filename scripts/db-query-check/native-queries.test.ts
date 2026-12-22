@@ -28,14 +28,14 @@ it.each(["forum", "channel", "server"] as const)("executes the real %s guard for
     sqlite.exec(`
       INSERT INTO user(id,name,email,discriminator) VALUES('owner','Owner','owner@query-check.example','9999');
       INSERT INTO community_server(id,name,discriminator,owner_id,created_at) VALUES('server','Server','1111','owner','2026-01-01');
-      INSERT INTO community_channel(id,server_id,type,created_at,message_count) VALUES('channel','server','${kind === "forum" ? "forum" : "text"}','2026-01-01',1);
+      INSERT INTO community_channel(id,server_id,type,created_at,message_count,last_seq,last_visible_seq) VALUES('channel','server','${kind === "forum" ? "forum" : "text"}','2026-01-01',1,1,1);
       INSERT INTO community_message(id,channel_id,author_id,created_at,seq) VALUES('message','channel','owner','2026-01-01',1);
-      INSERT INTO community_read_state(id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES('rs','owner','channel','message',1,'2026-01-01');
+      INSERT INTO account_channel_cursor(account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES('owner','channel',0,0,1,'message','2026-01-01',0,0);
     `)
     if (kind === "forum") sqlite.exec(`
-      INSERT INTO community_channel(id,server_id,type,parent_channel_id,parent_message_id,created_at) VALUES('child','server','thread','channel','message','2026-01-01');
+      INSERT INTO community_channel(id,server_id,type,parent_channel_id,parent_message_id,created_at,last_seq,last_visible_seq) VALUES('child','server','thread','channel','message','2026-01-01',1,1);
       INSERT INTO community_message(id,channel_id,author_id,created_at,seq) VALUES('body','child','owner','2026-01-01',1);
-      INSERT INTO community_read_state(id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES('child-rs','owner','child','body',1,'2026-01-01');
+      INSERT INTO account_channel_cursor(account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES('owner','child',1,0,1,'body','2026-01-01',0,0);
     `)
     if (kind === "forum") await deleteForumPost(db, { openerId: "message", openerSeq: 1, forumChannelId: "channel", childChannelId: "child" })
     else if (kind === "channel") await deleteChannelWithMedia(db, { channelId: "channel", serverId: "server" })

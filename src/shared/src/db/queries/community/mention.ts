@@ -1,5 +1,5 @@
 import { eq, and, gt, inArray, isNull, desc, exists, lte, sql, type SQL } from "drizzle-orm";
-import { communityChannel, communityMention, communityMessage, communityReadState } from "../../community-schema";
+import { accountChannelCursor, communityChannel, communityMention, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
@@ -62,10 +62,10 @@ function buildUnreadMentionScopesQuery(
     .crossJoin(communityMessage)
     .crossJoin(communityChannel)
     .leftJoin(
-      communityReadState,
+      accountChannelCursor,
       and(
-        eq(communityReadState.userId, userId),
-        eq(communityReadState.channelId, communityMessage.channelId),
+        eq(accountChannelCursor.accountId, userId),
+        eq(accountChannelCursor.channelId, communityMessage.channelId),
       ),
     )
     .leftJoin(
@@ -79,7 +79,10 @@ function buildUnreadMentionScopesQuery(
       ...liveNonSystemMentionMessageConds,
       eq(communityChannel.id, communityMessage.channelId),
       isNull(archivedForumOpenerTag.messageId),
-      gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+      gt(
+        communityMessage.seq,
+        sql<number>`MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
+      ),
       channelScopePredicate,
     ))
     .groupBy(communityChannel.id);
@@ -116,6 +119,163 @@ export function filterUnreadMentionScopes<
   );
 }
 
+export function buildUnreadMentionsBatchQuery(
+  db: Database,
+  userId: string,
+  limit?: number,
+  extra: SQL<unknown>[] = [],
+  suppressMuted = false,
+) {
+  const channelSql = {
+    id: communityChannel.id,
+    serverId: communityChannel.serverId,
+    parentChannelId: communityChannel.parentChannelId,
+    defaultNotificationLevel: communityChannel.defaultNotificationLevel,
+    type: communityChannel.type,
+  };
+  const q = db
+    .select({
+      mentionId: sql<string>`${communityMention.id}`.as("mnt_id"),
+      mentionKind: sql<string>`${communityMention.kind}`.as("mnt_kind"),
+      mentionUserId: sql<string>`${communityMention.userId}`.as("mnt_user_id"),
+      mentionChannelId: sql<string>`${communityMention.channelId}`.as("mnt_channel_id"),
+      mentionMessageId: sql<string>`${communityMention.messageId}`.as("mnt_message_id"),
+      mentionMessageSeq: sql<number>`${communityMention.messageSeq}`.as("mnt_message_seq"),
+      mentionRead: sql<number>`${communityMention.read}`.as("mnt_read"),
+      mentionCreatedAt: sql<string>`${communityMention.createdAt}`.as("mnt_created_at"),
+      msgId: sql<string>`${communityMessage.id}`.as("msg_id"),
+      msgChannelId: sql<string>`${communityMessage.channelId}`.as("msg_channel_id"),
+      msgAuthorId: sql<string>`${communityMessage.authorId}`.as("msg_author_id"),
+      msgSeq: sql<number>`${communityMessage.seq}`.as("msg_seq"),
+      msgContent: sql<string>`${communityMessage.content}`.as("msg_content"),
+      msgType: sql<string>`${communityMessage.type}`.as("msg_type"),
+      msgMentionType: sql<string | null>`${communityMessage.mentionType}`.as("msg_mention_type"),
+      msgReplyToId: sql<string | null>`${communityMessage.replyToId}`.as("msg_reply_to_id"),
+      msgEmbeds: sql<string | null>`${communityMessage.embeds}`.as("msg_embeds"),
+      msgCreatedAt: sql<string>`${communityMessage.createdAt}`.as("msg_created_at"),
+      msgClientNonce: sql<string | null>`${communityMessage.clientNonce}`.as("msg_client_nonce"),
+      msgFriendshipId: sql<string | null>`${communityMessage.friendshipId}`.as("msg_friendship_id"),
+      authorId: sql<string>`${user.id}`.as("author_id"),
+      authorName: sql<string>`${user.name}`.as("author_name"),
+      authorDiscriminator: sql<string>`${user.discriminator}`.as("author_discriminator"),
+      authorImage: sql<string | null>`${user.image}`.as("author_image"),
+      authorAvatarVersion: sql<number>`${user.avatarVersion}`.as("author_avatar_version"),
+      authorOwnerUserId: sql<string | null>`${user.ownerUserId}`.as("author_owner_user_id"),
+      channelServerId: sql<string | null>`${communityChannel.serverId}`.as("ch_server_id"),
+      channelParentChannelId: sql<string | null>`${communityChannel.parentChannelId}`.as(
+        "ch_parent_channel_id",
+      ),
+    })
+    .from(communityMention)
+    .innerJoin(communityMessage, eq(communityMention.messageId, communityMessage.id))
+    .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+    .innerJoin(user, eq(communityMessage.authorId, user.id))
+    .leftJoin(
+      accountChannelCursor,
+      and(
+        eq(accountChannelCursor.accountId, userId),
+        eq(accountChannelCursor.channelId, communityMessage.channelId),
+      ),
+    )
+    .leftJoin(
+      archivedForumOpenerTag,
+      archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id),
+    )
+    .where(
+      and(
+        eq(communityMention.userId, userId),
+        sql`${communityMention.read} = 0`,
+        ...liveNonSystemMentionMessageConds,
+        isNull(archivedForumOpenerTag.messageId),
+        gt(
+          communityMessage.seq,
+          sql<number>`MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
+        ),
+        ...extra,
+        ...(suppressMuted ? [mentionNotificationEligibleSql(userId, channelSql)] : []),
+      ),
+    )
+    .orderBy(desc(communityMention.createdAt));
+  return limit !== undefined ? q.limit(limit) : q;
+}
+
+export type UnreadMentionBatchRow = Awaited<ReturnType<typeof buildUnreadMentionsBatchQuery>>[number];
+
+export function mapUnreadMentionBatchRow(row: UnreadMentionBatchRow) {
+  return {
+    mention: {
+      id: row.mentionId,
+      kind: row.mentionKind,
+      userId: row.mentionUserId,
+      channelId: row.mentionChannelId,
+      messageId: row.mentionMessageId,
+      messageSeq: row.mentionMessageSeq,
+      read: row.mentionRead,
+      createdAt: row.mentionCreatedAt,
+    },
+    message: {
+      id: row.msgId,
+      channelId: row.msgChannelId,
+      authorId: row.msgAuthorId,
+      seq: row.msgSeq,
+      content: row.msgContent,
+      type: row.msgType,
+      mentionType: row.msgMentionType,
+      replyToId: row.msgReplyToId,
+      embeds: row.msgEmbeds,
+      createdAt: row.msgCreatedAt,
+      deletedAt: null as string | null,
+      clientNonce: row.msgClientNonce,
+      friendshipId: row.msgFriendshipId,
+    },
+    author: {
+      id: row.authorId,
+      name: row.authorName,
+      discriminator: row.authorDiscriminator,
+      image: row.authorImage,
+      avatarVersion: row.authorAvatarVersion,
+      ownerUserId: row.authorOwnerUserId,
+    },
+    channelServerId: row.channelServerId,
+    channelParentChannelId: row.channelParentChannelId,
+  };
+}
+
+export function deriveMentionScopesFromRows(
+  rows: ReadonlyArray<{
+    message: { channelId: string; seq: number };
+    channelServerId: string | null;
+    channelParentChannelId: string | null;
+  }>,
+) {
+  const byChannel = new Map<
+    string,
+    {
+      channelId: string;
+      serverId: string | null;
+      parentChannelId: string | null;
+      attentionCount: number;
+      lastAttentionSeq: number;
+    }
+  >();
+  for (const row of rows) {
+    const existing = byChannel.get(row.message.channelId);
+    if (existing) {
+      existing.attentionCount += 1;
+      if (row.message.seq > existing.lastAttentionSeq) existing.lastAttentionSeq = row.message.seq;
+    } else {
+      byChannel.set(row.message.channelId, {
+        channelId: row.message.channelId,
+        serverId: row.channelServerId,
+        parentChannelId: row.channelParentChannelId,
+        attentionCount: 1,
+        lastAttentionSeq: row.message.seq,
+      });
+    }
+  }
+  return [...byChannel.values()];
+}
+
 export async function listUnreadMentions(
   db: Database,
   userId: string,
@@ -124,66 +284,14 @@ export async function listUnreadMentions(
     visibleChannelIds?: string[];
     visibleAnchorChannelIds?: string[];
     settings?: NotificationSettingLookup;
-  }
+  },
 ) {
   const settings = opts.settings;
   const suppressMuted = settings !== undefined && hasSuppressedNotificationSetting(settings);
-  const channelSql = {
-    id: communityChannel.id,
-    serverId: communityChannel.serverId,
-    parentChannelId: communityChannel.parentChannelId,
-    defaultNotificationLevel: communityChannel.defaultNotificationLevel,
-    type: communityChannel.type,
-  };
-  const baseConditions = [
-    eq(communityMention.userId, userId),
-    // SQL literal so Cloudflare D1 (no STAT4) matches partial index
-    // `idx_mention_user_unread_created (user_id, created_at DESC) WHERE read = 0`.
-    sql`${communityMention.read} = 0`,
-  ];
-
-  const runWithChannelJoin = async (extra: ReturnType<typeof inArray>[]) => {
-    const q = db
-      .select({
-        mention: communityMention,
-        message: communityMessage,
-        author: user,
-        channelServerId: communityChannel.serverId,
-        channelParentChannelId: communityChannel.parentChannelId,
-      })
-      .from(communityMention)
-      .innerJoin(
-        communityMessage,
-        eq(communityMention.messageId, communityMessage.id)
-      )
-      .innerJoin(
-        communityChannel,
-        eq(communityChannel.id, communityMessage.channelId)
-      )
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
-      .leftJoin(
-        communityReadState,
-        and(
-          eq(communityReadState.userId, userId),
-          eq(communityReadState.channelId, communityMessage.channelId),
-        ),
-      )
-      .leftJoin(
-        archivedForumOpenerTag,
-        archivedForumOpenerJoinCondition(communityChannel.type, communityMessage.id),
-      )
-      .where(
-        and(
-          ...baseConditions,
-          ...liveNonSystemMentionMessageConds,
-          isNull(archivedForumOpenerTag.messageId),
-          gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
-          ...extra,
-          ...(suppressMuted ? [mentionNotificationEligibleSql(userId, channelSql)] : []),
-        ),
-      )
-      .orderBy(desc(communityMention.createdAt));
-    const rows = await (opts.limit !== undefined ? q.limit(opts.limit) : q);
+  const runScoped = async (extra: SQL<unknown>[]) => {
+    const rows = (
+      await buildUnreadMentionsBatchQuery(db, userId, opts.limit, extra, suppressMuted)
+    ).map(mapUnreadMentionBatchRow);
     const filtered = suppressMuted
       ? rows.filter((row) =>
           notificationLevelAllowsMentions(
@@ -201,7 +309,7 @@ export async function listUnreadMentions(
   if (opts.visibleAnchorChannelIds !== undefined) {
     const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
     if (uniqueAnchorIds.length === 0) return [];
-    return runWithChannelJoin([
+    return runScoped([
       inArray(
         sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
         jsonTextSet(db, uniqueAnchorIds),
@@ -209,85 +317,17 @@ export async function listUnreadMentions(
     ]);
   }
 
-  const runQuery = async (extra: ReturnType<typeof inArray>[] = []) => {
-    if (suppressMuted) return runWithChannelJoin(extra);
-    const q = db
-      .select({
-        mention: communityMention,
-        message: communityMessage,
-        author: user,
-      })
-      .from(communityMention)
-      .innerJoin(
-        communityMessage,
-        eq(communityMention.messageId, communityMessage.id)
-      )
-      .innerJoin(user, eq(communityMessage.authorId, user.id))
-      .leftJoin(
-        communityReadState,
-        and(
-          eq(communityReadState.userId, userId),
-          eq(communityReadState.channelId, communityMessage.channelId),
-        ),
-      )
-      .where(and(
-        ...baseConditions,
-        ...liveNonSystemMentionMessageConds,
-        gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
-        ...extra,
-      ))
-      // Deterministic truncation: stream in `idx_mention_user_read_created` order
-      // without materializing all unread mentions into a TEMP B-TREE.
-      .orderBy(desc(communityMention.createdAt));
-    return opts.limit !== undefined ? q.limit(opts.limit) : q;
-  };
-
   const visibleChannelIds = opts.visibleChannelIds ?? [];
   if (visibleChannelIds.length === 0) return [];
-
-  // D1 caps a statement at 100 bound params. `visibleChannelIds` is an
-  // unbounded authorization scope (all channels the viewer can see across every
-  // server), so chunk the `inArray` and merge: each chunk runs the SAME
-  // order+limit, then we re-sort by createdAt desc and re-apply the limit so the
-  // global newest wins (not each chunk's newest). `message.createdAt` is in the
-  // projection, so the JS re-sort is exact.
-  const chunks = chunk(visibleChannelIds, D1_MAX_IN_PARAMS);
   const merged = (
     await Promise.all(
-      chunks.map((ids) => runQuery([inArray(communityMessage.channelId, ids)]))
+      chunk(visibleChannelIds, D1_MAX_IN_PARAMS).map((ids) =>
+        runScoped([inArray(communityMessage.channelId, ids)]),
+      ),
     )
   ).flat();
   merged.sort((a, b) => (a.message.createdAt < b.message.createdAt ? 1 : -1));
   return opts.limit !== undefined ? merged.slice(0, opts.limit) : merged;
-}
-
-export async function listUnreadMentionScopes(
-  db: Database,
-  userId: string,
-  visibleChannelIds: string[],
-  opts?: { anchorScoped?: boolean; settings?: NotificationSettingLookup },
-) {
-  const uniqueIds = [...new Set(visibleChannelIds)];
-  if (uniqueIds.length === 0) return [];
-  if (opts?.anchorScoped) {
-    const rows = await buildUnreadMentionScopesQuery(
-      db,
-      userId,
-      inArray(
-        sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
-        jsonTextSet(db, uniqueIds),
-      ),
-    );
-    return filterUnreadMentionScopes(rows, opts?.settings);
-  }
-  const rows = (
-    await Promise.all(
-      chunk(uniqueIds, D1_MAX_IN_PARAMS).map((ids) =>
-        buildUnreadMentionScopesQuery(db, userId, inArray(communityChannel.id, ids)),
-      ),
-    )
-  ).flat();
-  return filterUnreadMentionScopes(rows, opts?.settings);
 }
 
 async function runMentionRevisionBatch(
@@ -326,45 +366,6 @@ export async function markAllMentionsReadWithRevision(
   );
 }
 
-/**
- * Batch-friendly builder version of `markChannelMentionsRead`. Collapses the
- * two-step "select-ids-then-update" into a single UPDATE with a correlated
- * subquery, so it can be composed into `db.batch([...])`.
- *
- * Note: this always fires the UPDATE — even when there are no matching rows,
- * the statement is a no-op. That's fine for a batch; the batch cost is one
- * round-trip regardless.
- */
-export function markChannelMentionsReadBuilder(
-  db: Database,
-  userId: string,
-  channelId: string,
-  targetSeq?: number,
-  guard?: SQL<unknown>,
-) {
-  const matchingMentionIds = db
-    .select({ id: communityMention.id })
-    .from(communityMention)
-    .crossJoin(communityMessage)
-    .where(
-      and(
-        eq(communityMention.userId, userId),
-        eq(communityMention.read, 0),
-        eq(communityMessage.id, communityMention.messageId),
-        eq(communityMessage.channelId, channelId),
-        ...(targetSeq === undefined ? [] : [lte(communityMessage.seq, targetSeq)])
-      )
-    );
-
-  return db
-    .update(communityMention)
-    .set({ read: 1 })
-    .where(and(
-      inArray(communityMention.id, matchingMentionIds),
-      ...(guard ? [guard] : []),
-    ));
-}
-
 export function markMessageMentionReadBuilder(db: Database, userId: string, messageId: string) {
   return db
     .update(communityMention)
@@ -376,31 +377,6 @@ export function markMessageMentionReadBuilder(db: Database, userId: string, mess
         eq(communityMention.read, 0),
       ),
     );
-}
-
-export function unreadChannelMentionThroughSeqCondition(
-  db: Database,
-  userId: string,
-  channelId: string,
-  targetSeq: number,
-  guard?: SQL<unknown>,
-): SQL<unknown> {
-  const unreadExists = exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(communityMention)
-      .crossJoin(communityMessage)
-      .where(
-        and(
-          eq(communityMention.userId, userId),
-          eq(communityMention.read, 0),
-          eq(communityMessage.id, communityMention.messageId),
-          eq(communityMessage.channelId, channelId),
-          lte(communityMessage.seq, targetSeq)
-        )
-      )
-  );
-  return guard ? and(guard, unreadExists)! : unreadExists;
 }
 
 function matchingUnreadMentionIdsQuery(

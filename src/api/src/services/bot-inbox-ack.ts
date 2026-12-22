@@ -1,12 +1,7 @@
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { advanceCursor, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
 import { broadcastToUserSafe, type ApiFanoutDeps } from "./fanout"
-import {
-  requireChannelMember,
-  requireDMAccess,
-  requireMessageSurfaceAccess,
-} from "./permissions"
-import { resolveTargetForMember } from "./resolve-ref"
 
 const ACK_CONCURRENCY = 6
 
@@ -96,34 +91,24 @@ async function resolveTargetAuth(
   botUserId: string,
   target: { channel: string; channelId?: string },
   isolateTransientErrors: boolean,
-  callerKind: "bot" | "human",
 ): Promise<ChannelAuthResolution> {
   try {
-    if (target.channelId) {
-      const access = await requireMessageSurfaceAccess(db, target.channelId, botUserId)
-      return access.ok
-        ? { ok: true, channelId: target.channelId }
-        : {
-            ok: false,
-            code: access.status === 404 ? "unresolvable" : "forbidden",
-            error: access.error,
-          }
-    }
-    const resolved = await resolveTargetForMember(db, botUserId, target.channel, {
-      createDmIfMissing: false,
-      createThreadIfMissing: false,
-      callerKind,
-    })
-    if ("error" in resolved) {
-      return { ok: false, code: "unresolvable", error: resolved.message }
-    }
-    const accessGate =
-      resolved.kind === "dm"
-        ? await requireDMAccess(db, resolved.channelId, botUserId)
-        : await requireChannelMember(db, resolved.channelId, botUserId)
-    return accessGate.ok
-      ? { ok: true, channelId: resolved.channelId }
-      : { ok: false, code: "forbidden", error: accessGate.error }
+    const res = await resolveAndAuthorize(
+      db,
+      target.channelId
+        ? { kind: "channel_id", channelId: target.channelId, accountId: botUserId }
+        : { kind: "ref", ref: target.channel, accountId: botUserId },
+    )
+    if (res.ok) return { ok: true, channelId: res.resolved.channel.id }
+    const code =
+      target.channelId
+        ? res.status === 404
+          ? "unresolvable"
+          : "forbidden"
+        : res.code === "forbidden" || res.code === "blocked"
+          ? "forbidden"
+          : "unresolvable"
+    return { ok: false, code, error: res.error }
   } catch (err) {
     if (!isolateTransientErrors) throw err
     return {
@@ -173,7 +158,6 @@ export async function applyBotAckCursors(
   } = {},
 ): Promise<CommunityCliAckResponse> {
   const isolateTransientErrors = options.isolateTransientErrors === true
-  const callerKind = options.callerKind ?? "bot"
   const ownerSync = options.syncOwnerReadState
   if (cursors.length === 0) return { ok: true, applied: [], failed: [] }
 
@@ -225,7 +209,7 @@ export async function applyBotAckCursors(
   await runWithConcurrency(serialAuthTargets, ACK_CONCURRENCY, async ([key, target]) => {
     channelResolutionByKey.set(
       key,
-      await resolveTargetAuth(db, botUserId, target, isolateTransientErrors, callerKind),
+      await resolveTargetAuth(db, botUserId, target, isolateTransientErrors),
     )
   })
 
@@ -333,14 +317,13 @@ export async function applyBotAckCursors(
       [...cursorsByChannelId.entries()],
       ACK_CONCURRENCY,
       async ([channelId, group]) => {
-        const scopeTarget = { channelId }
         for (const entry of group) {
           try {
             const bumped = await withD1Retry(
-              () => queries.communityReadState.bumpReadCursor(db, botUserId, scopeTarget, entry.seq),
+              () => advanceCursor(db, botUserId, channelId, entry.seq, { actorKind: "bot" }),
               { route: "community/users/me/inbox/ack:bump" },
             )
-            outcomes[entry.index] = bumped
+            outcomes[entry.index] = bumped.found
               ? { ok: true, channel: entry.channel, channelId, seq: entry.seq }
               : failOutcome(
                   { ...entry, channelId },

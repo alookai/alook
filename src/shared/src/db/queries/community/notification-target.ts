@@ -21,7 +21,7 @@ export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attac
   seq?: number;
   authorName: string;
   content: string;
-  conversationKind: "dm" | "group_dm" | "channel" | "thread";
+  conversationKind: "dm" | "group_dm" | "group_dm_thread" | "channel" | "thread";
   serverName: string | null;
   channelName: string | null;
   parentChannelName: string | null;
@@ -57,6 +57,7 @@ export async function getPushNotificationTarget(
       friendshipId: communityMessage.friendshipId,
       embeds: communityMessage.embeds,
       channelType: sql<string>`${communityChannel.type}`.as("channel_type"),
+      channelServerId: sql<string | null>`${communityChannel.serverId}`.as("channel_server_id"),
       channelName: sql<string | null>`${communityChannel.name}`.as("channel_name"),
       parentChannelId: communityChannel.parentChannelId,
       parentChannelName: sql<string | null>`${parentChannel.name}`.as("parent_channel_name"),
@@ -109,7 +110,7 @@ export async function getPushNotificationTarget(
       : message.channelType === "group_dm"
         ? "group_dm"
         : message.parentChannelId
-          ? "thread"
+          ? (message.channelServerId ? "thread" : "group_dm_thread")
           : "channel",
     serverName: message.serverName,
     channelName: message.channelName,

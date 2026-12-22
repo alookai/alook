@@ -22,6 +22,7 @@ import { buildCreatorHandoffStatement } from "./channel";
 import { buildDeleteBotTaskEventsForUsersInServerChannels } from "./bot-task";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 import { buildPruneServerRailStatement } from "./server-rail";
+import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { chunk, maxInParams } from "../chunk";
 
 export async function addMember(
@@ -108,6 +109,11 @@ export function buildMemberRemovalCleanupStatements(
     removedUserIds,
     serverChannelIds,
   );
+  const cleanupAccountCursors = deactivateParticipatingCursorsBuilder(
+    db,
+    serverChannelIds,
+    removedUserIds,
+  );
   const removeBots = removeOwnerBotsFromServerStatement(db, serverId, botUserIds);
   return {
     handoffCreators,
@@ -119,6 +125,7 @@ export function buildMemberRemovalCleanupStatements(
     cleanupMessageMarks,
     cleanupBotTaskEvents,
     cleanupChannelPins,
+    cleanupAccountCursors,
     removeBots,
   };
 }
@@ -152,6 +159,7 @@ export async function removeMemberAndOwnerBots(
     cleanup.removeBots,
     cleanup.cleanupChannelPins,
     cleanup.cleanupBotTaskEvents,
+    cleanup.cleanupAccountCursors,
   ] as any)) as any[];
   const removed = (results[7] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
   if (!removed) return null;

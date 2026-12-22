@@ -1,4 +1,5 @@
 import { canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
+import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -622,48 +623,14 @@ export const channelItemRoutes = new Hono<AppEnv>()
       seq: message.seq,
     }
 
-    const canonicalTargetExists = queries.communityReadState.canonicalReadTargetExistsCondition(
-      db,
-      target,
-    )
-    const pointerAdvances = queries.communityReadState.readStateAdvancesCondition(
-      db,
-      { userId, channelId, targetSeq: target.seq },
-      canonicalTargetExists,
-    )
-    const eligibleMentionChanges = queries.communityMention.unreadChannelMentionThroughSeqCondition(
-      db,
-      userId,
-      channelId,
-      target.seq,
-      canonicalTargetExists,
-    )
-    const results = await withD1Retry(
+    const { changed, revision } = await withD1Retry(
       () =>
-        db.batch([
-          queries.communityReadState.advanceReadStateRevisionWhenAnyBuilder(db, userId, [
-            pointerAdvances,
-            eligibleMentionChanges,
-          ]),
-          queries.communityReadState.markReadToExistingMessageBuilder(db, {
-            userId,
-            channelId,
-            message: target,
-          }),
-          queries.communityMention.markChannelMentionsReadBuilder(
-            db,
-            userId,
-            channelId,
-            target.seq,
-            canonicalTargetExists,
-          ),
-          queries.communityReadState.accountReadStateRevisionBuilder(db, userId),
-        ]),
+        advanceCursor(db, userId, channelId, target.seq, {
+          actorKind: "human",
+          expectedMessageId: target.id,
+        }),
       { route: "community/channel-read:commit" },
     )
-
-    const changed = (results[0] as Array<{ revision: number }>).length > 0
-    const revision = (results[3] as Array<{ revision: number }> | undefined)?.[0]?.revision ?? 0
 
     if (changed) {
       void broadcastToUserSafe(fanoutDeps, userId, {

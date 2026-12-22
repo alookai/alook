@@ -504,7 +504,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
       .run(STAMP, STAMP)
     store.sqlite
       .prepare(
-        "INSERT INTO community_read_state (id,user_id,channel_id,last_read_at,last_read_message_id,last_read_seq) VALUES ('rs_dm','alice','dm_ab',?,'dm_m1',1)",
+        "INSERT OR REPLACE INTO account_channel_cursor (account_id,channel_id,participating,floor_seq,read_seq,read_message_id,read_at,has_unread,updated_rev) VALUES ('alice','dm_ab',1,0,1,'dm_m1',?,0,0)",
       )
       .run(STAMP)
 

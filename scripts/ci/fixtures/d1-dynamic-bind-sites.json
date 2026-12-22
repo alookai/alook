@@ -186,12 +186,6 @@
     "key": "src/shared/src/db/queries/community/attachment.ts:messageAttachments:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/attention.ts:batchPreliminaryOwners:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/attention.ts:batchPreliminaryOwners:inArray:2"
-  },
-  {
     "key": "src/shared/src/db/queries/community/batch-forum-reads.ts:batchReadForumThreadIncludes:inArray:1"
   },
   {
@@ -393,7 +387,7 @@
     "key": "src/shared/src/db/queries/community/bot.ts:activationCursorCatchupBuilder:notInArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/bot.ts:findWakeCandidates:inArray:1"
+    "key": "src/shared/src/db/queries/community/bot.ts:buildWakeCandidatesQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/bot.ts:getBotWakeContexts:inArray:1"
@@ -477,6 +471,9 @@
     "key": "src/shared/src/db/queries/community/channel.ts:buildUserChannelAccessAndOverridesQuery:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:channelOrChild:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:clearChannelPermissionOverride:inArray:1"
   },
   {
@@ -490,12 +487,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:4"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:5"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:filterChannelReadableUserIds:inArray:1"
@@ -525,10 +516,7 @@
     "key": "src/shared/src/db/queries/community/channel.ts:listReadableMessageChannelsForUser:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/channel.ts:matchRemovedUser:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:resolveTopLevelChannelsForRefBatch:inArray:1"
+    "key": "src/shared/src/db/queries/community/channel.ts:removedUserPred:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:setChannelPermissionOverride:inArray:1"
@@ -559,9 +547,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/dm.ts:dmChannelQuery:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/dm.ts:listDmChannelIdsForUser:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/dm.ts:listOtherDmAccessMembers:inArray:1"
@@ -633,13 +618,10 @@
     "key": "src/shared/src/db/queries/community/inbox-unread-helpers.ts:buildParticipatingUnreadCandidateThreadsQuery:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/inbox-unread-helpers.ts:homeUnreadMentionConditions:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/inbox-unread-helpers.ts:homeUnreadMessageConditions:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/inbox-unread-helpers.ts:serverMentionUnreadConditions:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/inbox.ts:buildThreadOpenersByChildIdsQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/inbox.ts:listDismissedQuestionMessageIdsForUser:inArray:1"
@@ -654,16 +636,7 @@
     "key": "src/shared/src/db/queries/community/inbox.ts:listPendingQuestionMessages:inArray:2"
   },
   {
-    "key": "src/shared/src/db/queries/community/inbox.ts:listReadableDmSummariesByChannelIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/inbox.ts:listThreadOpenersByChildIds:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/inbox.ts:listUnreadForumOpeners:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/inbox.ts:runAggregation:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/machine-session-epoch.ts:transitionLiveLease:inArray:1"
@@ -711,19 +684,13 @@
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:canBotsReadWakeScope:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:canBotsReadWakeScope:inArray:3"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:getBotCoMemberAudienceSplit:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:getVisibleBotCoMemberUserIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:listChannelMemberUserIdsByRelation:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:listReadableDmMemberUserIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:listReadableDmMemberUserIds:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:resolvePrivateChannelOwnerConstraints:inArray:1"
@@ -786,22 +753,16 @@
     "key": "src/shared/src/db/queries/community/mention.ts:listMentionedUserIdsForMessage:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentionScopes:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentionScopes:inArray:2"
-  },
-  {
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentions:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentions:inArray:2"
   },
   {
-    "key": "src/shared/src/db/queries/community/mention.ts:markChannelMentionsReadBuilder:inArray:1"
+    "key": "src/shared/src/db/queries/community/mention.ts:markManyChannelMentionsReadBuilder:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/mention.ts:markManyChannelMentionsReadBuilder:inArray:1"
+    "key": "src/shared/src/db/queries/community/message-delete.ts:notKnown:notInArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:1"
@@ -811,24 +772,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:4"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:5"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:6"
   },
   {
     "key": "src/shared/src/db/queries/community/message-tag.ts:addMessageTagsBatch:values:1"
@@ -843,9 +786,6 @@
     "key": "src/shared/src/db/queries/community/message-tag.ts:removeMessageTagsBatch:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/message.ts:eligibleAttachments:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/message.ts:getMessagesByIdsInChannels:inArray:1"
   },
   {
@@ -855,58 +795,31 @@
     "key": "src/shared/src/db/queries/community/message.ts:getWakeMessageScopesByIds:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/message.ts:insertMessageRow:values:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message.ts:insertMessageRow:values:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message.ts:insertMessageRow:values:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message.ts:insertMessageRow:values:4"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message.ts:listMessagesByChannelAndSeqs:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/message.ts:listMessagesReferencingFriendship:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/message.ts:listReplierUserIdsByReplyTargets:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:loadNotificationSettingLookupsForUsers:inArray:1"
+    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:buildNotificationEligibilityQuery:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:loadNotificationSettingLookupsForUsers:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:loadNotificationSettingLookupsForUsers:inArray:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:resolveNotificationEligibilityForUsers:inArray:1"
+    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:matchUser:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/page.ts:listOwnedPages:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/push-device.ts:buildActivePushTargetsQuery:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/push-device.ts:listActivePushDevicesForUsers:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/push-device.ts:listActivePushTargetsForUsers:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/reaction.ts:buildSummarizeReactionQueries:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/reaction.ts:buildSummarizeReactionQueries:inArray:2"
+    "key": "src/shared/src/db/queries/community/reaction.ts:buildSummarizeReactionsQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/reaction.ts:listReactionsByMessageIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/read-state.ts:advanceReadStateRevisionWhenAnyBuilder:or-map:1"
   },
   {
     "key": "src/shared/src/db/queries/community/reliability.ts:deletePendingMediaCleanupKeys:inArray:1"

@@ -2,21 +2,22 @@ import { describe, expect, it } from "vitest";
 import { createMigratedDb } from "../helpers/migrated-db";
 import * as accountDeletionQueries from "../../src/db/queries/account-deletion";
 import * as channelQueries from "../../src/db/queries/community/channel";
-import * as inboxQueries from "../../src/db/queries/community/inbox";
+import { buildParticipatingUnreadCandidateThreadsQuery } from "../../src/db/queries/community/inbox-unread-helpers";
 import * as memberQueries from "../../src/db/queries/community/member";
 import * as messageQueries from "../../src/db/queries/community/message";
-import * as readStateQueries from "../../src/db/queries/community/read-state";
+import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
+import { advanceCursor } from "../../src/community/kernel";
 import * as serverQueries from "../../src/db/queries/community/server";
 
 function getHasUnread(sqlite: ReturnType<typeof createMigratedDb>["sqlite"], channelId: string, userId: string): number {
   const row = sqlite
     .prepare(
-      `SELECT has_unread FROM community_channel_member
-       WHERE channel_id = ? AND user_id = ? AND relation = 'notify'`,
+      `SELECT has_unread FROM account_channel_cursor
+       WHERE channel_id = ? AND account_id = ? AND participating = 1`,
     )
     .get(channelId, userId) as { has_unread: number } | undefined;
   if (!row) {
-    throw new Error(`Missing notify row for channel=${channelId} user=${userId}`);
+    throw new Error(`Missing participating cursor for channel=${channelId} user=${userId}`);
   }
   return row.has_unread;
 }
@@ -61,17 +62,10 @@ describe("Suite 4: Thread has_unread & account deletion round-trip (real migrate
       // Empty forum thread MUST have has_unread = 0 and MUST NOT appear as an unread candidate.
       expect(getHasUnread(sqlite, threadId!, "u_author")).toBe(0);
       expect(
-        await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_author", [forum.id]),
+        await buildParticipatingUnreadCandidateThreadsQuery(db, "u_author", [forum.id]),
       ).toEqual([]);
 
-      // 2. Author posts reply seq=1; reader joins thread (notify) and marks read at seq=1.
-      const reply1 = await messageQueries.createMessage(db, {
-        channelId: threadId!,
-        authorId: "u_author",
-        content: "First surviving reply",
-      });
-      expect(reply1.seq).toBe(1);
-
+      // 2. Reader and leaver join thread (notify), then author posts reply seq=1 and both mark read at seq=1.
       await channelQueries.createChannelMember(db, {
         channelId: threadId!,
         userId: "u_reader",
@@ -82,14 +76,20 @@ describe("Suite 4: Thread has_unread & account deletion round-trip (real migrate
         userId: "u_leaver",
         relation: "notify",
       });
+      const reply1 = await messageQueries.createMessage(db, {
+        channelId: threadId!,
+        authorId: "u_author",
+        content: "First surviving reply",
+      });
+      expect(reply1.seq).toBe(1);
       expect(getHasUnread(sqlite, threadId!, "u_reader")).toBe(1);
 
-      await readStateQueries.bumpReadCursor(db, "u_author", { channelId: threadId! }, 1);
-      await readStateQueries.bumpReadCursor(db, "u_reader", { channelId: threadId! }, 1);
+      await advanceCursor(db, "u_author", threadId!, 1, { actorKind: "bot" });
+      await advanceCursor(db, "u_reader", threadId!, 1, { actorKind: "bot" });
       expect(getHasUnread(sqlite, threadId!, "u_author")).toBe(0);
       expect(getHasUnread(sqlite, threadId!, "u_reader")).toBe(0);
       expect(
-        await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_reader", [forum.id]),
+        await buildParticipatingUnreadCandidateThreadsQuery(db, "u_reader", [forum.id]),
       ).toEqual([]);
 
       // 3. u_leaver posts tail reply seq=2 -> both author and reader become unread.
@@ -102,7 +102,7 @@ describe("Suite 4: Thread has_unread & account deletion round-trip (real migrate
       expect(getHasUnread(sqlite, threadId!, "u_author")).toBe(1);
       expect(getHasUnread(sqlite, threadId!, "u_reader")).toBe(1);
       expect(
-        (await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_reader", [forum.id])).map((t) => t.id),
+        (await buildParticipatingUnreadCandidateThreadsQuery(db, "u_reader", [forum.id])).map((t) => t.id),
       ).toEqual([threadId]);
 
       // 4. u_leaver deletes their account via deleteAccountRows -> deletes seq=2 while next_seq stays at 3.
@@ -116,38 +116,36 @@ describe("Suite 4: Thread has_unread & account deletion round-trip (real migrate
       expect(getHasUnread(sqlite, threadId!, "u_author")).toBe(0);
       expect(getHasUnread(sqlite, threadId!, "u_reader")).toBe(0);
       expect(
-        await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_author", [forum.id]),
+        await buildParticipatingUnreadCandidateThreadsQuery(db, "u_author", [forum.id]),
       ).toEqual([]);
       expect(
-        await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_reader", [forum.id]),
+        await buildParticipatingUnreadCandidateThreadsQuery(db, "u_reader", [forum.id]),
       ).toEqual([]);
 
-      // 5. Simulate an unread participant whose read state is missing/behind surviving seq=1 while
-      // next_seq is still ahead (3). Reading the surviving tail (seq=1) via bumpReadCursor must
-      // settle has_unread -> 0 instead of remaining stuck at 1 against next_seq=3.
+      // 5. Simulate an unread participant whose read cursor is reset behind surviving seq=1 while
+      // last_seq is still ahead (2). Reading the surviving tail (seq=1) via advanceCursor must
+      // settle has_unread -> 0 instead of remaining stuck at 1 against last_seq=2.
       sqlite
-        .prepare("DELETE FROM community_read_state WHERE user_id = ? AND channel_id = ?")
+        .prepare(
+          "UPDATE account_channel_cursor SET read_seq = 0, read_message_id = NULL, read_at = NULL, has_unread = 1 WHERE account_id = ? AND channel_id = ?",
+        )
         .run("u_reader", threadId!);
       expect(getHasUnread(sqlite, threadId!, "u_reader")).toBe(1);
       expect(
-        (await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_reader", [forum.id])).map((t) => t.id),
+        (await buildParticipatingUnreadCandidateThreadsQuery(db, "u_reader", [forum.id])).map((t) => t.id),
       ).toEqual([threadId]);
 
-      await readStateQueries.bumpReadCursor(db, "u_reader", { channelId: threadId! }, 1);
+      await advanceCursor(db, "u_reader", threadId!, 1, { actorKind: "bot" });
       expect(getHasUnread(sqlite, threadId!, "u_reader")).toBe(0);
       expect(
-        await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_reader", [forum.id]),
+        await buildParticipatingUnreadCandidateThreadsQuery(db, "u_reader", [forum.id]),
       ).toEqual([]);
 
-      // 6. Deleting the last surviving message empties the thread; deleting read_state afterwards
-      // must keep has_unread = 0 (trg_notify_unread_on_read_delete EXISTS guard).
-      sqlite.prepare("DELETE FROM community_message WHERE id = ?").run(reply1.id);
-      sqlite
-        .prepare("DELETE FROM community_read_state WHERE user_id = ? AND channel_id = ?")
-        .run("u_reader", threadId!);
+      // 6. Soft-deleting the last surviving message empties the thread and clears has_unread -> 0.
+      await softDeleteMessage(db, { messageId: reply1.id, channelId: threadId! });
       expect(getHasUnread(sqlite, threadId!, "u_reader")).toBe(0);
       expect(
-        await inboxQueries.listParticipatingUnreadCandidateThreads(db, "u_reader", [forum.id]),
+        await buildParticipatingUnreadCandidateThreadsQuery(db, "u_reader", [forum.id]),
       ).toEqual([]);
 
       expect(sqlite.pragma("foreign_key_check")).toEqual([]);

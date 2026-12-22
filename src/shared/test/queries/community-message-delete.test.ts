@@ -121,8 +121,8 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     sqlite.prepare("INSERT INTO community_attachment (id, uploader_id, r2_key, thumbnail_r2_key, filename, created_at) VALUES ('a_keep', 'u_author', 'k_keep', NULL, 'keep.png', ?), ('a_thread_only', 'u_author', 'k_thread', 'k_thread_t', 'th.png', ?), ('a_thread_dup', 'u_author', 'attachments/sha256/shared-digest', 'attachments/sha256/shared-thumb', 'dup.png', ?), ('a_other_surviving', 'u_author', 'attachments/sha256/shared-digest', 'attachments/sha256/shared-thumb', 'dup2.png', ?)").run(t3, t3, t3, t3)
     sqlite.prepare("INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('m1', 'a_keep', 0), ('m1', 'a_other_surviving', 1), ('tm1', 'a_keep', 0), ('tm1', 'a_thread_only', 1), ('tm1', 'a_thread_dup', 2)").run()
 
-    // Thread read-state, mentions, active question todo, unread notify member, bot notify member, pin, mark.
-    sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES ('rs1', 'u_read', 'th1', ?, 'tm1', 1)").run(t3)
+    // Thread cursor, mentions, active question todo, unread notify member, bot notify member, pin, mark.
+    sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES ('u_read', 'th1', 1, 0, 1, 'tm1', ?, 0, 0), ('u_notify', 'th1', 1, 0, 0, NULL, NULL, 1, 0), ('u_bot', 'th1', 1, 0, 0, NULL, NULL, 1, 0)").run(t3)
     sqlite.prepare("INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES ('mn_th', 'tm1', 'u_mention', 'mention', 0), ('mn_bot', 'tm1', 'u_bot', 'mention', 0)").run()
     sqlite.prepare("INSERT INTO community_question_todo (user_id, message_id, channel_id, created_at) VALUES ('u_todo', 'tm1', 'th1', ?)").run(t3)
     sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread) VALUES ('cm_n', 'th1', 'u_notify', 'notify', 'added', ?, 1), ('cm_b', 'th1', 'u_bot', 'notify', 'added', ?, 1)").run(t3, t3)
@@ -151,7 +151,7 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     expect(sqlite.prepare("SELECT id FROM community_channel WHERE id = 'th1'").get()).toBeUndefined()
     expect(sqlite.prepare("SELECT id FROM community_message WHERE channel_id = 'th1'").get()).toBeUndefined()
     expect(sqlite.prepare("SELECT id FROM community_channel_member WHERE channel_id = 'th1'").get()).toBeUndefined()
-    expect(sqlite.prepare("SELECT id FROM community_read_state WHERE channel_id = 'th1'").get()).toBeUndefined()
+    expect(sqlite.prepare("SELECT account_id FROM account_channel_cursor WHERE channel_id = 'th1'").get()).toBeUndefined()
     expect(sqlite.prepare("SELECT id FROM community_mention WHERE message_id = 'tm1'").get()).toBeUndefined()
     expect(sqlite.prepare("SELECT message_id FROM community_question_todo WHERE channel_id = 'th1'").get()).toBeUndefined()
     expect(sqlite.prepare("SELECT channel_id FROM community_channel_pin WHERE channel_id = 'th1'").get()).toBeUndefined()
@@ -189,6 +189,7 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     sqlite.prepare("INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, creator_id, message_count, last_message_at, created_at) VALUES ('th_gdm', NULL, 'gdm-thread', 'thread', 'gdm1', 'm_gdm', 'u1', 1, ?, ?)").run(t2, t1)
     sqlite.prepare("INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('tm_gdm', 'u2', 'gdm reply', ?, 'th_gdm', 1)").run(t2)
     sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread) VALUES ('tgm2', 'th_gdm', 'u2', 'notify', 'spoke', ?, 1)").run(t2)
+    sqlite.prepare("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev) VALUES ('u2', 'th_gdm', 1, 0, 0, 1, 0)").run()
 
     const gdmRes = await softDeleteMessage(db as never, { messageId: "m_gdm", channelId: "gdm1" })
     expect(gdmRes.deleted).toBe(true)

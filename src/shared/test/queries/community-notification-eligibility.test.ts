@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountChannelCursor,
   communityChannel,
   communityChannelMember,
   communityFriendship,
   communityMention,
   communityMessage,
   communityNotificationSetting,
-  communityReadState,
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
@@ -65,8 +65,8 @@ describe("resolveNotificationEligibilityForUsers", () => {
       await db.insert(communityMention).values([
         { id: "mn_120", messageId: "m1", channelId: "ch_1", userId: "u120", kind: "mention" },
       ]).run();
-      await db.insert(communityReadState).values([
-        { id: "rs_149", userId: "u149", channelId: "ch_1", lastReadSeq: 5, lastReadAt: "2026-12-20T00:00:00.000Z" },
+      await db.insert(accountChannelCursor).values([
+        { accountId: "u149", channelId: "ch_1", participating: 0, floorSeq: 0, readSeq: 5, readMessageId: "m1", readAt: "2026-12-20T00:00:00.000Z", hasUnread: 0, updatedRev: 0 },
       ]).run();
 
       queries.length = 0;

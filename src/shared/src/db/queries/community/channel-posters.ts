@@ -2,8 +2,11 @@ import { and, asc, eq, inArray, isNotNull, isNull, or, sql, type SQLWrapper } fr
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityChannelMember,
+  communityPushDevice,
   communityServerMember,
 } from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
+import { runBatch } from "../../batch";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { ROLES } from "../../../lib/community-roles";
@@ -107,6 +110,7 @@ export async function listReadableServerChannelMemberUserIds(
   serverId: string,
   anchorId: string,
   botDefaultPermission?: string | null,
+  limit?: number,
 ): Promise<string[]> {
   const botDefault = normalizeChannelBotDefaultPermission(botDefaultPermission);
   const ownerMember = alias(communityServerMember, "readable_bot_owner_member");
@@ -139,7 +143,7 @@ export async function listReadableServerChannelMemberUserIds(
     );
 
   if (botDefault === "none") {
-    const rows = await baseQuery
+    const q = baseQuery
       .leftJoin(
         posterRow,
         and(
@@ -173,14 +177,90 @@ export async function listReadableServerChannelMemberUserIds(
           ),
         ),
       );
+    const rows = limit !== undefined ? await q.limit(limit) : await q;
     return rows.map((row) => row.userId);
   }
 
-  const rows = await baseQuery.where(
+  const q = baseQuery.where(
     and(
       eq(communityServerMember.serverId, serverId),
       or(isHumanAdmin, isNull(permNoneRow.id)),
     ),
   );
+  const rows = limit !== undefined ? await q.limit(limit) : await q;
   return rows.map((row) => row.userId);
+}
+
+/**
+ * Targeted O(bots + pushDevices) recipient query for large public server channels
+ * (> 50 members) where online browsers are fetched via 1 ScopeRoom presence RPC
+ * instead of materializing all 50k+ server member IDs into JS / WS-DO batches.
+ * Excludes `perm_none` users in SQL (human owners/admins bypass `perm_none`).
+ */
+export async function listPublicServerTargetedRecipientUserIds(
+  db: Database,
+  serverId: string,
+  channelId: string,
+): Promise<string[]> {
+  const botPermNone = alias(communityChannelMember, "targeted_bot_perm_none");
+  const pushPermNone = alias(communityChannelMember, "targeted_push_perm_none");
+  const isHumanAdmin = and(
+    sql`COALESCE(${user.isBot}, 0) = 0`,
+    or(
+      eq(communityServerMember.role, "owner"),
+      eq(communityServerMember.role, "admin"),
+    ),
+  );
+  const [botRows, pushRows] = await runBatch(db, [
+    db
+      .select({ userId: communityServerMember.userId })
+      .from(communityServerMember)
+      .innerJoin(
+        communityBotBinding,
+        and(
+          eq(communityBotBinding.userId, communityServerMember.userId),
+          eq(communityBotBinding.isActive, true),
+        ),
+      )
+      .leftJoin(
+        botPermNone,
+        and(
+          eq(botPermNone.channelId, channelId),
+          eq(botPermNone.userId, communityServerMember.userId),
+          eq(botPermNone.relation, "perm_none"),
+        ),
+      )
+      .where(
+        and(
+          eq(communityServerMember.serverId, serverId),
+          isNull(botPermNone.id),
+        ),
+      ),
+    db
+      .select({ userId: communityServerMember.userId })
+      .from(communityServerMember)
+      .innerJoin(
+        communityPushDevice,
+        and(
+          eq(communityPushDevice.userId, communityServerMember.userId),
+          isNull(communityPushDevice.disabledAt),
+        ),
+      )
+      .innerJoin(user, eq(user.id, communityServerMember.userId))
+      .leftJoin(
+        pushPermNone,
+        and(
+          eq(pushPermNone.channelId, channelId),
+          eq(pushPermNone.userId, communityServerMember.userId),
+          eq(pushPermNone.relation, "perm_none"),
+        ),
+      )
+      .where(
+        and(
+          eq(communityServerMember.serverId, serverId),
+          or(isHumanAdmin, isNull(pushPermNone.id)),
+        ),
+      ),
+  ]);
+  return [...new Set([...botRows.map((r) => r.userId), ...pushRows.map((r) => r.userId)])];
 }

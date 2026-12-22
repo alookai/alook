@@ -351,6 +351,16 @@ export function buildCountMarksForUserAnchorScopedQuery(
     );
 }
 
+export function buildUserMarkAnchorsQuery(db: Database, userId: string) {
+  return db
+    .select({
+      anchorId: sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`.as("mark_anchor_id"),
+    })
+    .from(communityMessageMark)
+    .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId))
+    .where(eq(communityMessageMark.userId, userId));
+}
+
 export async function countMarksForUser(
   db: Database,
   userId: string,

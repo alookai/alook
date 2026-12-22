@@ -91,9 +91,9 @@ describe("minimal account deletion real D1 batch", () => {
       prior, reader, now, dm, authored, owner, now, dm, botAuthored, bot, now, dm,
     )
     await run(
-      "INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, 3), (?, ?, ?, ?, ?, 1)",
-      `read_${stamp}`, reader, dm, now, botAuthored,
-      `read_early_${stamp}`, earlyReader, dm, now, prior,
+      "INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, read_at, read_message_id, read_seq) VALUES (?, ?, 1, ?, ?, 3), (?, ?, 1, ?, ?, 1)",
+      reader, dm, now, botAuthored,
+      earlyReader, dm, now, prior,
     )
     await run(
       "INSERT INTO community_channel (id, type, message_count, last_message_at, created_at) VALUES (?, 'forum', 1, ?, ?)",
@@ -141,11 +141,11 @@ describe("minimal account deletion real D1 batch", () => {
       "SELECT message_count, last_message_at FROM community_channel WHERE id = ?",
       dm,
     )).toEqual({ message_count: 1, last_message_at: now })
-    expect(await first<{ last_read_message_id: string; last_read_seq: number }>(
-      "SELECT last_read_message_id, last_read_seq FROM community_read_state WHERE user_id = ? AND channel_id = ?",
+    expect(await first<{ read_message_id: string; read_seq: number }>(
+      "SELECT read_message_id, read_seq FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?",
       reader,
       dm,
-    )).toEqual({ last_read_message_id: prior, last_read_seq: 1 })
+    )).toEqual({ read_message_id: prior, read_seq: 1 })
     expect(result.readStateRevisions.sort((left, right) => left.userId.localeCompare(right.userId)))
       .toEqual([
         { userId: earlyReader, revision: 1 },
@@ -153,11 +153,11 @@ describe("minimal account deletion real D1 batch", () => {
       ].sort((left, right) => left.userId.localeCompare(right.userId)))
     expect(await first("SELECT revision FROM community_read_state_revision WHERE user_id = ?", reader))
       .toEqual({ revision: 1 })
-    expect(await first<{ last_read_message_id: string; last_read_seq: number }>(
-      "SELECT last_read_message_id, last_read_seq FROM community_read_state WHERE user_id = ? AND channel_id = ?",
+    expect(await first<{ read_message_id: string; read_seq: number }>(
+      "SELECT read_message_id, read_seq FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?",
       earlyReader,
       dm,
-    )).toEqual({ last_read_message_id: prior, last_read_seq: 1 })
+    )).toEqual({ read_message_id: prior, read_seq: 1 })
     expect(await first("SELECT revision FROM community_read_state_revision WHERE user_id = ?", earlyReader))
       .toEqual({ revision: 1 })
     expect(await runtimeEnv.DB.prepare("PRAGMA foreign_key_check").all()).toMatchObject({ results: [] })

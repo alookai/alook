@@ -1,3 +1,4 @@
+import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
 import { DECISION_CARD_MESSAGE_TYPE } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -57,6 +58,18 @@ const m = vi.hoisted(() => ({
 
 vi.mock("../../services/db", () => makeMockDbServices())
 
+vi.mock("@alook/shared/messaging-kernel", () =>
+  mockMessagingKernelFromLegacyQueries({
+    communityChannel: {
+      resolveChannelAccessContext: m.resolveChannelAccessContext,
+      listReadableMessageChannelsForUser: m.listReadableMessageChannelsForUser,
+      listVisibleChannelIdsForUser: m.listVisibleChannelIdsForUser,
+      getChannel: m.getChannel,
+      getChannelForMember: m.getChannelForMember,
+    },
+    communityReadState: { bumpReadCursor: m.bumpReadCursor },
+  }),
+)
 vi.mock("@alook/shared/db", () =>
   mockSharedDbQueries({
     session: { getSessionWithUserByToken: m.getSessionWithUserByToken },
@@ -113,6 +126,36 @@ vi.mock("@alook/shared/db", () =>
     },
     communityAgentInbox: {
       listAccessVisibleAnchorScopeForUser: m.listAccessVisibleAnchorScopeForUser,
+      discoverAgentInboxPull: async (db: unknown, botId: string) => {
+        const scope = (await m.listAccessVisibleAnchorScopeForUser(db, botId)) as {
+          anchorChannelIds?: string[]
+        } | undefined
+        const anchorIds = scope?.anchorChannelIds?.length ? scope.anchorChannelIds : ["ch_1"]
+        const markedCount = (await m.countMarksForUser(db, botId, { visibleAnchorChannelIds: anchorIds })) ?? 0
+        return {
+          allIds: anchorIds,
+          mentionsIds: [],
+          markedCount,
+          resolvedChannels: new Map(),
+          prefetchedScopeRefs: new Map(),
+        }
+      },
+      batchFetchAttachmentsAndAckCursors: async (
+        db: unknown,
+        botId: string,
+        messageIds: readonly string[],
+        directTargets: ReadonlyArray<{ id: string; channelId: string; createdAt: string; seq: number }>,
+      ) => {
+        const [atts] = await Promise.all([
+          m.listByMessageIds(db, [...messageIds]),
+          directTargets.length === 1
+            ? m.bumpReadCursor(db, botId, { channelId: directTargets[0]!.channelId }, directTargets[0]!.seq)
+            : directTargets.length > 1
+              ? m.bumpReadCursorsBatch(db, botId, directTargets)
+              : Promise.resolve(),
+        ])
+        return atts ?? []
+      },
       getInboxSnapshotForAgent: m.getInboxSnapshotForAgent,
       toInboxRows: m.toInboxRows,
       listUnreadMessagesForAgent: m.listUnreadMessagesForAgent,
@@ -128,7 +171,14 @@ vi.mock("@alook/shared/db", () =>
     },
     communityReadState: {
       bumpReadCursor: m.bumpReadCursor,
-      bumpReadCursorsBatch: m.bumpReadCursorsBatch,
+      bumpReadCursorsBatch: async (
+        db: unknown,
+        botId: string,
+        targets: ReadonlyArray<{ channelId: string; seq: number }>,
+      ) => {
+        for (const t of targets) await m.bumpReadCursor(db, botId, { channelId: t.channelId }, t.seq)
+        return m.bumpReadCursorsBatch(db, botId, targets)
+      },
       markAllDmsRead: m.markAllDmsRead,
       markAllServerChannelsRead: m.markAllServerChannelsRead,
     },
@@ -137,6 +187,10 @@ vi.mock("@alook/shared/db", () =>
       dismissMentionWithRevision: m.dismissMentionWithRevision,
     },
     communityInbox: {
+      listReadableDmChannelIds: async (db: unknown, userId: string) => {
+        const rows = (await m.listDMs(db, userId)) as Array<{ id: string }> | undefined
+        return (rows ?? []).map((r) => r.id)
+      },
       listEligibleUnreadDms: m.listEligibleUnreadDms,
       listEligibleUnreadGroupDms: m.listEligibleUnreadGroupDms,
       dismissQuestionTodoWithRevision: m.dismissQuestionTodoWithRevision,
@@ -171,6 +225,7 @@ const botReq = (method: string, path: string, body?: unknown, rawBody?: string, 
 describe("community/users DMs, pins, attention, marks & inbox routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    m.resolveChannelAccessContext.mockReset()
     m.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "u_alice", email: "alice@example.test" }))
     m.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "u_owner", machineId: "m_1", agentId: "b_1" }))
     m.getUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })

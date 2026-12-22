@@ -1,5 +1,6 @@
 import { isStoredChannelType, MAX_MARK_NOTE_BYTES, messagePropertyCapabilities, WS_EVENTS, type BotTaskEventKind, type ChannelFollowSyncDelta, type MessagePropertyMutation } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
@@ -436,22 +437,20 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   }
 
   if (parsed.property.type === "tag") {
-    let checkedWrite = false
-    if (typeof queries.communityChannel.canUserWriteChannel === "function") {
-      const canWrite = await queries.communityChannel.canUserWriteChannel(
-        db,
-        target.channelId,
-        agentActor.userId,
-      )
-      if (!canWrite) return c.json({ error: "This channel is read-only" }, 403)
-      checkedWrite = true
+    const auth = await resolveAndAuthorize(db, {
+      kind: "channel_id",
+      channelId: target.channelId,
+      accountId: agentActor.userId,
+    })
+    if (!auth.ok || !auth.resolved.canWrite) {
+      return c.json({ error: "This channel is read-only" }, 403)
     }
     const result = await mutateForumTagsForActor(fanoutDeps, {
       messageId: target.messageId,
       userId: agentActor.userId,
       action,
       tags: parsed.property.value,
-      ...(checkedWrite ? { skipWriteCheck: true } : {}),
+      skipWriteCheck: true,
     })
     if (!result.ok) return c.json({ error: result.error }, result.status)
     if (result.value.changed) await emitPropertyReceipt("tag", parsed.property.value)
