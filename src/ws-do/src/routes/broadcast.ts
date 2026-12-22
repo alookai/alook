@@ -7,6 +7,8 @@ import {
   type CommunityContract,
 } from "@alook/shared"
 import {
+  chunkEncodedCommunityBodies,
+  createInternalCommunityUserBatchRequest,
   createInternalCommunityUserBroadcastRequest,
   createInternalUserBroadcastRequest,
 } from "../internal-user-broadcast"
@@ -436,15 +438,43 @@ export async function handleCommunityDeliveriesBroadcast({ request, env, url, tr
     })
   }
 
-  const reqLog = log.child({ traceId, targetCount: normalizedDeliveries.length })
+  const byUser = new Map<string, { userId: string; contract: CommunityContract; bodies: string[] }>()
+  for (const delivery of normalizedDeliveries) {
+    const existing = byUser.get(delivery.userId)
+    if (existing) existing.bodies.push(delivery.body)
+    else byUser.set(delivery.userId, { userId: delivery.userId, contract: delivery.contract, bodies: [delivery.body] })
+  }
+
+  const sendUserGroup = async (group: { userId: string; contract: CommunityContract; bodies: string[] }): Promise<BulkTargetResult> => {
+    let sent = 0
+    for (const chunk of chunkEncodedCommunityBodies(group.bodies, 128)) {
+      const res = await sendBulkTargetRequest(env, group.userId, (signal) =>
+        chunk.length === 1
+          ? createInternalCommunityUserBroadcastRequest(group.userId, chunk[0]!, group.contract, signal)
+          : createInternalCommunityUserBatchRequest(group.userId, chunk, group.contract, signal),
+      )
+      if (!res.ok && chunk.length > 1 && res.failureKind === "non-ok" && res.status === 426) {
+        for (const bodyText of chunk) {
+          const fallback = await sendBulkTargetRequest(env, group.userId, (signal) =>
+            createInternalCommunityUserBroadcastRequest(group.userId, bodyText, group.contract, signal),
+          )
+          if (!fallback.ok) return fallback
+          sent += fallback.sent
+        }
+        continue
+      }
+      if (!res.ok) return res
+      sent += res.sent
+    }
+    return { ok: true, sent }
+  }
+
+  const userGroups = [...byUser.values()]
+  const reqLog = log.child({ traceId, targetCount: userGroups.length })
   return executeBulkBroadcastFanout({
-    items: normalizedDeliveries,
-    getUserId: (delivery) => delivery.userId,
-    send: (delivery) => sendBulkTargetRequest(
-      env,
-      delivery.userId,
-      (signal) => createInternalCommunityUserBroadcastRequest(delivery.userId, delivery.body, delivery.contract, signal),
-    ),
+    items: userGroups,
+    getUserId: (group) => group.userId,
+    send: sendUserGroup,
     reqLog,
     warnEvent: "community bulk deliveries broadcast target failed",
     completeEvent: "community bulk deliveries broadcast complete",

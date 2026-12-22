@@ -679,7 +679,7 @@ export function createUnreadWakeBatchContext(
   db: Database,
   env: { WS_DO_WORKER: FetcherLike },
   inputs: readonly { messageId: string; botUserId: string }[],
-  options?: { waitUntil?: (promise: Promise<unknown>) => void },
+  options?: { waitUntil?: (promise: Promise<unknown>) => void; coalesceByMachine?: boolean },
 ): UnreadWakeBatchContext {
   const byMessage = new Map<string, string[]>();
   const allBotIds = new Set<string>();
@@ -705,6 +705,15 @@ export function createUnreadWakeBatchContext(
 
       const botCtxPromise = bot.getBotWakeContexts(db, [...allBotIds]);
       botCtxPromise.catch(() => {});
+      let prefetchedMessages: Map<string, NonNullable<Awaited<ReturnType<typeof message.getWakeMessageScopeById>>>> | null = null;
+      if (byMessage.size > 1 && typeof message.getWakeMessageScopesByIds === "function") {
+        try {
+          const batchMap = await message.getWakeMessageScopesByIds(db, [...byMessage.keys()]);
+          if (batchMap instanceof Map) prefetchedMessages = batchMap;
+        } catch {
+          prefetchedMessages = null;
+        }
+      }
       const sharedNoticeByChannel = new Map<string, Promise<ChannelRef | null>>();
       const resolveSharedNoticeChannel = (channelId: string): Promise<ChannelRef | null> => {
         let pending = sharedNoticeByChannel.get(channelId);
@@ -723,14 +732,17 @@ export function createUnreadWakeBatchContext(
       type ReadyEntry = { key: string; machineId: string; command: HostCommand; audit: WakeAuditInput };
       const readyEntries: ReadyEntry[] = [];
 
+      // Cap at 3 concurrent messages when prefetched (3 * 2 = 6 max parallel D1 calls per wave).
       await mapWithConcurrency(
         [...byMessage.entries()],
-        WAKE_BATCH_MESSAGE_CONCURRENCY,
+        prefetchedMessages ? 3 : WAKE_BATCH_MESSAGE_CONCURRENCY,
         async ([messageId, botIds]) => {
           try {
             const [botCtxById, msg, policyByUser] = await Promise.all([
               botCtxPromise,
-              message.getWakeMessageScopeById(db, messageId),
+              prefetchedMessages
+                ? Promise.resolve(prefetchedMessages.get(messageId) ?? null)
+                : message.getWakeMessageScopeById(db, messageId),
               notificationEligibility.resolveNotificationEligibilityForUsers(db, botIds, messageId),
             ]);
 
@@ -800,12 +812,14 @@ export function createUnreadWakeBatchContext(
       const auditPromise = runWakeTriggerAuditsBatchSafe(db, env, readyEntries.map((e) => e.audit));
       options?.waitUntil?.(auditPromise);
 
-      const byMachineAndMessage = new Map<string, { machineId: string; entries: ReadyEntry[] }>();
+      const groupedByMachine = new Map<string, { machineId: string; entries: ReadyEntry[] }>();
       for (const entry of readyEntries) {
-        const groupKey = `${entry.machineId}\0${entry.audit.messageId}`;
-        const group = byMachineAndMessage.get(groupKey);
+        const groupKey = options?.coalesceByMachine
+          ? entry.machineId
+          : `${entry.machineId}\0${entry.audit.messageId}`;
+        const group = groupedByMachine.get(groupKey);
         if (group) group.entries.push(entry);
-        else byMachineAndMessage.set(groupKey, { machineId: entry.machineId, entries: [entry] });
+        else groupedByMachine.set(groupKey, { machineId: entry.machineId, entries: [entry] });
       }
 
       const machineChunks: Array<{
@@ -814,7 +828,7 @@ export function createUnreadWakeBatchContext(
         resolve: (value: DispatchOneWakeResult) => void;
         reject: (error: unknown) => void;
       }> = [];
-      for (const { machineId, entries } of byMachineAndMessage.values()) {
+      for (const { machineId, entries } of groupedByMachine.values()) {
         for (const chunk of chunkMachineWakeEntries(entries)) {
           let resolve!: (value: DispatchOneWakeResult) => void;
           let reject!: (error: unknown) => void;

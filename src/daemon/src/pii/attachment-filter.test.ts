@@ -697,4 +697,53 @@ describe("credential proxy attachment PII filtering", () => {
 
     expect(extractPiiScanTexts(Buffer.alloc(64 * 1024, 0), "zeros.bin", "application/octet-stream")).toEqual([]);
   });
+
+  it("batches small ZIP entry scans into multi-segment worker batches while still catching PII in the final entry", async () => {
+    const { store, seen, upload } = await createUploadProxyFixture();
+    await store.local("bot-a", {
+      action: "add",
+      name: "Secret Token Guard",
+      description: "Blocks internal secret tag",
+      source: 'export default (text: string) => text.includes("SECRET_ZIP_MARKER_99");',
+    });
+
+    const spyBatch = vi.spyOn(store, "filterBatchWithResult");
+    const cleanEntries = Array.from({ length: 64 }, (_, i) => ({
+      path: `pages/file-${i}.html`,
+      data: Buffer.from(`<p>Clean document page ${i}</p>`, "utf8"),
+    }));
+    const cleanZip = Buffer.from(createPageZip(cleanEntries, "site"));
+    const cleanRes = await upload(cleanZip, "site.zip", "application/zip");
+    expect(cleanRes.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    // 64 entries = 128+ filename/body segments -> batched into bounded worker IPC calls instead of 128+.
+    expect(spyBatch.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(spyBatch.mock.calls.length).toBeLessThanOrEqual(12);
+
+    const taintedEntries = [
+      ...cleanEntries.slice(0, 63),
+      { path: "pages/file-63.html", data: Buffer.from("<p>leak: SECRET_ZIP_MARKER_99</p>", "utf8") },
+    ];
+    const taintedZip = Buffer.from(createPageZip(taintedEntries, "site"));
+    await expectErrorCode(await upload(taintedZip, "site.zip", "application/zip"), "PII_BLOCKED");
+    expect(seen).toHaveLength(1);
+
+    // Interleaved > 16 KiB large entry + small entries + nested ZIP archive sharing batcher
+    const nestedInner = Buffer.from(
+      createPageZip([{ path: "nested/secret.txt", data: Buffer.from("nested SECRET_ZIP_MARKER_99", "utf8") }], "inner"),
+    );
+    const interleavedZip = Buffer.from(
+      createPageZip(
+        [
+          { path: "small-1.txt", data: Buffer.from("clean-1", "utf8") },
+          { path: "large.txt", data: Buffer.from("A".repeat(20_000), "utf8") },
+          { path: "small-2.txt", data: Buffer.from("clean-2", "utf8") },
+          { path: "inner.zip", data: nestedInner },
+        ],
+        "outer",
+      ),
+    );
+    await expectErrorCode(await upload(interleavedZip, "outer.zip", "application/zip"), "PII_BLOCKED");
+    expect(seen).toHaveLength(1);
+  });
 });

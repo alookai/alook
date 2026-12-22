@@ -37,18 +37,38 @@ export type BroadcastableWorkMessage = {
   } | null
 }
 
+export function buildWorkThreadUpdatedEvent(
+  row: Parameters<typeof queries.communityWorkThread.toWorkThreadSummary>[0],
+  overrides?: Partial<WorkThreadSummary>,
+) {
+  const summary = queries.communityWorkThread.toWorkThreadSummary(row)
+  return {
+    type: WS_EVENTS.WORK_THREAD_UPDATED,
+    channelId: row.channelId,
+    thread: overrides ? { ...summary, ...overrides } : summary,
+  }
+}
+
 export async function broadcastWorkThreadUpdated(
   context: WsDurableContext,
   userId: string,
   row: Parameters<typeof queries.communityWorkThread.toWorkThreadSummary>[0],
   overrides?: Partial<WorkThreadSummary>,
 ): Promise<void> {
-  const summary = queries.communityWorkThread.toWorkThreadSummary(row)
-  await notifyUserDO(context, userId, {
-    type: WS_EVENTS.WORK_THREAD_UPDATED,
-    channelId: row.channelId,
-    thread: overrides ? { ...summary, ...overrides } : summary,
-  })
+  await notifyUserDO(context, userId, buildWorkThreadUpdatedEvent(row, overrides))
+}
+
+export function buildWorkUnreadBumpEvent(
+  userId: string,
+  channelId: string,
+  opts?: { passive?: boolean },
+) {
+  return {
+    type: WS_EVENTS.UNREAD_BUMP,
+    userId,
+    channelId,
+    ...(opts?.passive ? { passive: true } : {}),
+  }
 }
 
 export async function emitWorkUnreadBump(
@@ -57,12 +77,7 @@ export async function emitWorkUnreadBump(
   channelId: string,
   opts?: { passive?: boolean },
 ): Promise<void> {
-  await notifyUserDO(context, userId, {
-    type: WS_EVENTS.UNREAD_BUMP,
-    userId,
-    channelId,
-    ...(opts?.passive ? { passive: true } : {}),
-  })
+  await notifyUserDO(context, userId, buildWorkUnreadBumpEvent(userId, channelId, opts))
 }
 const WORK_MESSAGE_PREVIEW_BUDGETS = [32_000, 12_000, 4_000, 512] as const
 

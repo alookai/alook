@@ -19,12 +19,15 @@ import {
   broadcastAssistantWorkMessage,
   broadcastUserWorkMessage,
   broadcastWorkThreadUpdated,
+  buildWorkThreadUpdatedEvent,
+  buildWorkUnreadBumpEvent,
   emitWorkUnreadBump,
   extractTrailingWorkTextForMentions,
   loadAssistantWorkAttachments,
   notifyWorkMentions,
 } from "./machine-work-broadcast"
 import { notifyUserDO } from "./presence-typing"
+import { notifyUserDOBatch } from "./user-broadcast-batch"
 import { applyWorkStreamBlocksWithinCap } from "./work-stream-cap"
 
 const MAX_LIVE_TURNS_PER_MACHINE = 64
@@ -455,20 +458,18 @@ export async function handleWorkUplinkFrame(
             state.pendingStreamRecoveries.delete(recoveryKey)
           }
         }
-        for (const item of toEmit) {
-          if (
-            state.offlineEpoch !== startOfflineEpoch
-            || getChannelLifecycleEpoch(state, frame.channelId) !== startChannelEpoch
-          ) {
-            break
-          }
-          await notifyUserDO(context, identity.userId, {
+        if (toEmit.length > 0) {
+          const payloads = toEmit.map((item) => ({
             type: WS_EVENTS.WORK_STREAM,
             channelId: frame.channelId,
             turnId: frame.turnId,
             streamSeq: item.streamSeq,
             patch: item.patch,
-          })
+          }))
+          const shouldContinue = () =>
+            state.offlineEpoch === startOfflineEpoch
+            && getChannelLifecycleEpoch(state, frame.channelId) === startChannelEpoch
+          await notifyUserDOBatch(context, identity.userId, payloads, { shouldContinue })
         }
       })()
       state.pendingStreamRecoveries.set(recoveryKey, entry)
@@ -618,6 +619,13 @@ export async function handleWorkUplinkFrame(
         })
       const attentionChangedSet = new Set(attentionChangedChannelIds ?? [])
 
+      const reconcileEventsByUser = new Map<string, unknown[]>()
+      const queueReconcileEvent = (ownerUserId: string, event: unknown) => {
+        const list = reconcileEventsByUser.get(ownerUserId)
+        if (list) list.push(event)
+        else reconcileEventsByUser.set(ownerUserId, [event])
+      }
+
       for (const thread of reconciledActive) {
         if (state && startCloseEpochs) {
           const startClose = startCloseEpochs.get(thread.channelId) ?? 0
@@ -663,13 +671,13 @@ export async function handleWorkUplinkFrame(
         const pendingInput = reported?.pendingInput !== undefined ? reported.pendingInput : liveOverlay?.pendingInput
         const sessionPhase = reported?.sessionPhase !== undefined ? reported.sessionPhase : liveOverlay?.sessionPhase
         const subagents = reported?.subagents !== undefined ? reported.subagents : liveOverlay?.subagents
-        await broadcastWorkThreadUpdated(context, thread.ownerUserId, thread, {
+        queueReconcileEvent(thread.ownerUserId, buildWorkThreadUpdatedEvent(thread, {
           ...(pendingInput !== undefined ? { pendingInput } : {}),
           ...(sessionPhase !== undefined ? { sessionPhase } : {}),
           ...(subagents !== undefined ? { subagents } : {}),
-        })
+        }))
         if (attentionChangedSet.has(thread.channelId) || thread.status === "waiting_input") {
-          await emitWorkUnreadBump(context, thread.ownerUserId, thread.channelId)
+          queueReconcileEvent(thread.ownerUserId, buildWorkUnreadBumpEvent(thread.ownerUserId, thread.channelId))
         }
       }
 
@@ -681,10 +689,14 @@ export async function handleWorkUplinkFrame(
           bumpChannelLifecycleEpoch(state, thread.channelId)
           state.liveTurns.delete(thread.channelId)
         }
-        await broadcastWorkThreadUpdated(context, thread.ownerUserId, thread)
+        queueReconcileEvent(thread.ownerUserId, buildWorkThreadUpdatedEvent(thread))
         if (attentionChangedSet.has(thread.channelId)) {
-          await emitWorkUnreadBump(context, thread.ownerUserId, thread.channelId)
+          queueReconcileEvent(thread.ownerUserId, buildWorkUnreadBumpEvent(thread.ownerUserId, thread.channelId))
         }
+      }
+
+      if (reconcileEventsByUser.size > 0) {
+        await Promise.all([...reconcileEventsByUser].map(([u, evs]) => notifyUserDOBatch(context, u, evs)))
       }
 
       // Offline delete convergence: close and purge local scratch for threads deleted from D1.

@@ -843,6 +843,9 @@
     "key": "src/shared/src/db/queries/community/message.ts:getMessagesByIdsInChannels:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/message.ts:getWakeMessageScopesByIds:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/message.ts:insertMessageRow:values:1"
   },
   {

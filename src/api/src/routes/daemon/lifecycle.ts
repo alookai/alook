@@ -7,10 +7,10 @@ import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { broadcastToUser } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe } from "../../services/fanout"
+import { broadcastDeliveriesSafe } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
 import type { AppEnv } from "../../types"
-import { parseJsonBody, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
+import { parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 const activateLog = createLogger({ service: "api-community-daemon-activate" })
 const DAEMON_PLATFORMS: Record<string, AnalyticsPlatform> = { darwin: "macos", macos: "macos", win32: "windows", windows: "windows", linux: "linux" }
@@ -296,19 +296,19 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
         unfollowedTargets.set(thread.channelId, thread.serverId ?? null)
       }
     }
-    const fanoutTasks = [...unfollowedTargets.entries()].map(
-      ([channelId, serverId]) => () =>
-        broadcastToUserSafe(fanoutDeps, daemon.userId, {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId,
-          serverId,
-          botId,
-          state: "unfollowed",
-          updatedAt,
-        }),
-    )
-    if (fanoutTasks.length > 0) {
-      const work = runBoundedTasks(fanoutTasks, 2)
+    const deliveries = [...unfollowedTargets.entries()].map(([channelId, serverId]) => ({
+      userId: daemon.userId,
+      event: {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId,
+        serverId,
+        botId,
+        state: "unfollowed" as const,
+        updatedAt,
+      },
+    }))
+    if (deliveries.length > 0) {
+      const work = broadcastDeliveriesSafe(fanoutDeps, deliveries)
       tryGetExecutionCtx(c)?.waitUntil(work)
     }
     return c.json({ ok: true, cleared: cleared.clearedChannelIds }, 200)

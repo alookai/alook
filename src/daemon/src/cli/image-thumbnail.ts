@@ -1,3 +1,4 @@
+import { sniffStickerImage } from "@alook/shared/community-meme";
 import {
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
@@ -20,6 +21,26 @@ export type CommunityImageUploadPreparation = {
   height?: number;
 };
 
+function hasValidRasterContainerStructure(bytes: Uint8Array, contentType: string): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (contentType === "image/png") {
+    for (let offset = 8; offset + 12 <= bytes.byteLength; ) {
+      const length = view.getUint32(offset, false);
+      const next = offset + 12 + length;
+      if (next > bytes.byteLength) return false;
+      if (view.getUint32(offset + 4, false) === 0x49454e44) return length === 0;
+      offset = next;
+    }
+    return false;
+  }
+  if (contentType === "image/webp") {
+    const riffSize = bytes.byteLength >= 20 ? view.getUint32(4, true) : 0;
+    return riffSize >= 12 && bytes.byteLength >= 8 + riffSize;
+  }
+  if (contentType === "image/gif") return bytes.byteLength >= 14 && bytes[bytes.byteLength - 1] === 0x3b;
+  return contentType === "image/jpeg";
+}
+
 export async function prepareCommunityImageUpload(
   bytes: Uint8Array,
   contentType: string,
@@ -27,6 +48,17 @@ export async function prepareCommunityImageUpload(
   if (!RASTER_CONTENT_TYPES.has(contentType)) return {};
 
   let required = bytes.byteLength > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES;
+  if (!required) {
+    const sniffed = sniffStickerImage(bytes);
+    if (
+      sniffed
+      && sniffed.contentType === contentType
+      && Math.max(sniffed.width, sniffed.height) <= MAX_ATTACHMENT_THUMBNAIL_EDGE_PX
+      && hasValidRasterContainerStructure(bytes, contentType)
+    ) {
+      return { width: sniffed.width, height: sniffed.height };
+    }
+  }
   try {
     const { image } = await decodeRasterImage(bytes);
     const { width, height } = image;

@@ -301,7 +301,13 @@ describe("community/users notifications & account deletion routes", () => {
         botBindings: [{ botId: "bot_a", machineId: "cm_1" }, { botId: "bot_b", machineId: "cm_1" }],
       }),
     )
-    q.accountDeletion.deleteAccountRows.mockResolvedValue({ deleted: true, readStateRevisions: [] })
+    q.accountDeletion.deleteAccountRows.mockResolvedValue({
+      deleted: true,
+      readStateRevisions: [
+        { userId: "u_peer_1", revision: 11 },
+        { userId: "u_peer_2", revision: 12 },
+      ],
+    })
     q.communityPushDevice.disablePushDevice.mockResolvedValue(undefined)
 
     const okRes = await req.human("POST", "/api/community/users/me/account-deletion", {
@@ -333,6 +339,20 @@ describe("community/users notifications & account deletion routes", () => {
     )
     expect(revokeRequests).toEqual([
       { url: expect.stringContaining("/user/u_alice/revoke-session"), body: {} },
+    ])
+    const deliveryRequests = await Promise.all(
+      wsFetchCalls
+        .map(([input, init]) => (input instanceof Request ? input : new Request(String(input), init)))
+        .filter((r) => r.url.includes("/broadcast/community/deliveries"))
+        .map(async (r) => JSON.parse(await r.clone().text()) as { deliveries: unknown[] }),
+    )
+    expect(deliveryRequests).toEqual([
+      {
+        deliveries: [
+          { userId: "u_peer_1", event: expect.objectContaining({ type: "community:read_state.advanced", revision: 11, inboxChanged: true }) },
+          { userId: "u_peer_2", event: expect.objectContaining({ type: "community:read_state.advanced", revision: 12, inboxChanged: true }) },
+        ],
+      },
     ])
   })
 

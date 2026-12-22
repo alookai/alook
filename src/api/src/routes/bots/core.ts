@@ -23,6 +23,7 @@ import {
 import { BULK_BROADCAST_MAX_ACTIVE } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
+  broadcastDeliveriesSafe,
   broadcastToUserSafe,
   fanOutToServerMembers,
 } from "../../services/fanout"
@@ -476,30 +477,28 @@ export const botsCoreRoutes = new Hono<AppEnv>()
 
     const fanoutDeps = makeFanoutDeps(c, db)
     const followUpdatedAt = new Date().toISOString()
+    const ownerDeliveries = [
+      { userId: authUser.userId, event: { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [id] } },
+      ...priorFollows.map((follow) => ({
+        userId: authUser.userId,
+        event: {
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: follow.channelId,
+          serverId: follow.serverId,
+          botId: id,
+          state: "unfollowed" as const,
+          updatedAt: followUpdatedAt,
+        },
+      })),
+    ]
     const fanoutTasks: Array<() => Promise<unknown>> = [
-      () =>
-        broadcastToUserSafe(fanoutDeps, authUser.userId, {
-          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-          bots: [],
-          removedBotIds: [id],
-        }),
+      () => broadcastDeliveriesSafe(fanoutDeps, ownerDeliveries),
       ...priorMemberships.map(
         (serverId) => () =>
           fanOutToServerMembers(fanoutDeps, serverId, {
             type: WS_EVENTS.MEMBER_LEAVE,
             serverId,
             userId: id,
-          }),
-      ),
-      ...priorFollows.map(
-        (follow) => () =>
-          broadcastToUserSafe(fanoutDeps, authUser.userId, {
-            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-            channelId: follow.channelId,
-            serverId: follow.serverId,
-            botId: id,
-            state: "unfollowed",
-            updatedAt: followUpdatedAt,
           }),
       ),
     ]

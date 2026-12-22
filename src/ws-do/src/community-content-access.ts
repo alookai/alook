@@ -70,98 +70,105 @@ export const communityContentAccessKinds = {
 
 type Scope = { id: string; serverId?: string | null; parentChannelId?: string }
 
+async function resolveEventScopes(
+  db: Database,
+  targetUserId: string,
+  event: CommunityWsEvent,
+): Promise<Scope[] | "deny"> {
+  const kind = communityContentAccessKinds[event.type]
+  if (kind === "control") return []
+  switch (event.type) {
+    case "community:mention.create": {
+      if (event.userId !== targetUserId) return "deny"
+      const id = event.channelId ?? await queries.communityChannel.getReadableMessageChannelId(
+        db, targetUserId, event.messageId,
+      )
+      return id ? [{ id }] : "deny"
+    }
+    case "community:unread.bump":
+      if (event.userId !== targetUserId) return "deny"
+      return [{ id: event.channelId, serverId: event.serverId }]
+    case "community:channel.child_create":
+      return [{ id: event.parentChannelId }, { id: event.channel.id, parentChannelId: event.parentChannelId }]
+    case "community:channel.child_update":
+      return [{ id: event.parentChannelId }, { id: event.channelId, parentChannelId: event.parentChannelId }]
+    case "community:channel.create":
+      return [{ id: event.channel.id, serverId: event.serverId }]
+    case "community:message.create":
+      return [{ id: event.channelId, serverId: event.serverId, parentChannelId: event.parentChannelId }]
+    case "community:channel.update":
+    case "community:channel.poster.change":
+      return [{ id: event.channelId, serverId: event.serverId }]
+    case "community:message.delete":
+      return [{
+        id: event.channelId,
+        ...(event.serverId !== undefined ? { serverId: event.serverId } : {}),
+        ...(event.parentChannelId !== undefined ? { parentChannelId: event.parentChannelId } : {}),
+      }]
+    case "community:message.updated":
+    case "community:reaction.add":
+    case "community:reaction.remove":
+    case "community:pin.add":
+    case "community:pin.remove":
+    case "community:bot_follow.update":
+    case "community:typing.start":
+    case "community:typing.stop":
+      return [{ id: event.channelId }]
+    default:
+      return "deny"
+  }
+}
+
+export async function filterDeliverableCommunityContent(
+  db: Database,
+  targetUserId: string,
+  events: readonly CommunityWsEvent[],
+  cache?: ChannelAccessCache,
+): Promise<boolean[]> {
+  const perEvent: Array<Scope[] | "deny"> = []
+  const uniqueScopeIds = new Set<string>()
+  for (const event of events) {
+    const resolved = await resolveEventScopes(db, targetUserId, event)
+    perEvent.push(resolved)
+    if (resolved !== "deny") {
+      for (const scope of resolved) uniqueScopeIds.add(scope.id)
+    }
+  }
+  if (uniqueScopeIds.size === 0) {
+    return perEvent.map((resolved) => resolved !== "deny")
+  }
+  const now = Date.now()
+  const readable = new Map<string, { serverId: string | null; parentChannelId: string | null }>()
+  const missingIds: string[] = []
+  for (const id of uniqueScopeIds) {
+    const cached = cache?.getReadable(targetUserId, id, now)
+    if (cached) readable.set(id, cached)
+    else missingIds.push(id)
+  }
+  if (missingIds.length > 0) {
+    const rows = await queries.communityChannel.listReadableChannelsForUser(db, targetUserId, missingIds)
+    cache?.setReadable(targetUserId, rows, now)
+    for (const row of rows) {
+      readable.set(row.id, { serverId: row.serverId, parentChannelId: row.parentChannelId })
+    }
+  }
+  return perEvent.map((resolved) => {
+    if (resolved === "deny") return false
+    return resolved.every((scope) => {
+      const row = readable.get(scope.id)
+      return row !== undefined
+        && (scope.serverId === undefined || row.serverId === scope.serverId)
+        && (scope.parentChannelId === undefined || row.parentChannelId === scope.parentChannelId)
+    })
+  })
+}
+
 export async function canDeliverCommunityContent(
   db: Database,
   targetUserId: string,
   events: readonly CommunityWsEvent[],
   cache?: ChannelAccessCache,
 ): Promise<boolean> {
-  const scopes: Scope[] = []
-  for (const event of events) {
-    const kind = communityContentAccessKinds[event.type]
-    if (kind === "control") continue
-    switch (event.type) {
-      case "community:mention.create": {
-        if (event.userId !== targetUserId) return false
-        const id = event.channelId ?? await queries.communityChannel.getReadableMessageChannelId(
-          db, targetUserId, event.messageId,
-        )
-        if (!id) return false
-        scopes.push({ id })
-        break
-      }
-      case "community:unread.bump":
-        if (event.userId !== targetUserId) return false
-        scopes.push({ id: event.channelId, serverId: event.serverId })
-        break
-      case "community:channel.child_create":
-        scopes.push({ id: event.parentChannelId }, {
-          id: event.channel.id, parentChannelId: event.parentChannelId,
-        })
-        break
-      case "community:channel.child_update":
-        scopes.push({ id: event.parentChannelId }, {
-          id: event.channelId, parentChannelId: event.parentChannelId,
-        })
-        break
-      case "community:channel.create":
-        scopes.push({ id: event.channel.id, serverId: event.serverId })
-        break
-      case "community:message.create":
-        scopes.push({ id: event.channelId, serverId: event.serverId,
-          parentChannelId: event.parentChannelId })
-        break
-      case "community:channel.update":
-      case "community:channel.poster.change":
-        scopes.push({ id: event.channelId, serverId: event.serverId })
-        break
-      case "community:message.delete":
-        scopes.push({
-          id: event.channelId,
-          ...(event.serverId !== undefined ? { serverId: event.serverId } : {}),
-          ...(event.parentChannelId !== undefined ? { parentChannelId: event.parentChannelId } : {}),
-        })
-        break
-      case "community:message.updated":
-      case "community:reaction.add":
-      case "community:reaction.remove":
-      case "community:pin.add":
-      case "community:pin.remove":
-      case "community:bot_follow.update":
-      case "community:typing.start":
-      case "community:typing.stop":
-        scopes.push({ id: event.channelId })
-        break
-      default:
-        return false
-    }
-  }
-  if (scopes.length === 0) return true
-  const now = Date.now()
-  const readable = new Map<string, { serverId: string | null; parentChannelId: string | null }>()
-  const missingIds: string[] = []
-  for (const scope of scopes) {
-    if (readable.has(scope.id)) continue
-    const cached = cache?.getReadable(targetUserId, scope.id, now)
-    if (cached) {
-      readable.set(scope.id, cached)
-    } else {
-      missingIds.push(scope.id)
-    }
-  }
-  if (missingIds.length > 0) {
-    const rows = await queries.communityChannel.listReadableChannelsForUser(
-      db, targetUserId, [...new Set(missingIds)],
-    )
-    cache?.setReadable(targetUserId, rows, now)
-    for (const row of rows) {
-      readable.set(row.id, { serverId: row.serverId, parentChannelId: row.parentChannelId })
-    }
-  }
-  return scopes.every((scope) => {
-    const row = readable.get(scope.id)
-    return row !== undefined
-      && (scope.serverId === undefined || row.serverId === scope.serverId)
-      && (scope.parentChannelId === undefined || row.parentChannelId === scope.parentChannelId)
-  })
+  const allowed = await filterDeliverableCommunityContent(db, targetUserId, events, cache)
+  return allowed.every(Boolean)
 }

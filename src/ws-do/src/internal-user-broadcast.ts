@@ -1,9 +1,11 @@
 import {
   BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_BULK_BODY_MAX_BYTES,
   encodeCommunityBrowserEvent,
   COMMUNITY_CONTRACT_HEADER,
   type CommunityContract,
   isCommunityEventCandidate,
+  utf8ByteLength,
 } from "@alook/shared"
 
 export const INTERNAL_USER_TARGET_HEADER = "x-alook-internal-user-target"
@@ -48,6 +50,46 @@ export function createInternalCommunityUserBroadcastRequest(
     body,
     ...(signal ? { signal } : {}),
   })
+}
+
+export function createInternalCommunityUserBatchRequest(
+  targetUserId: string,
+  preEncodedEventBodies: readonly string[],
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  signal?: AbortSignal,
+): Request {
+  return new Request("http://internal/community-broadcast-batch", {
+    method: "POST",
+    headers: new Headers({
+      "content-type": "application/json",
+      [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+      [COMMUNITY_CONTRACT_HEADER]: String(contract),
+    }),
+    body: `{"events":[${preEncodedEventBodies.join(",")}]}`,
+    ...(signal ? { signal } : {}),
+  })
+}
+
+export function chunkEncodedCommunityBodies(
+  bodies: readonly string[],
+  maxItems: number,
+  maxBytes = COMMUNITY_BULK_BODY_MAX_BYTES,
+): string[][] {
+  const chunks: string[][] = []
+  let current: string[] = []
+  let currentBytes = 16
+  for (const body of bodies) {
+    const nextBytes = utf8ByteLength(body) + 1
+    if (current.length > 0 && (current.length >= maxItems || currentBytes + nextBytes > maxBytes)) {
+      chunks.push(current)
+      current = []
+      currentBytes = 16
+    }
+    current.push(body)
+    currentBytes += nextBytes
+  }
+  if (current.length > 0) chunks.push(current)
+  return chunks
 }
 
 export function createInternalCommunityUserBundleRequest(

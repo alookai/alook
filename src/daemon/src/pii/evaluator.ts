@@ -114,10 +114,17 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       throw 0;
     }
   };
-  const runOne = (plugins, input, send, strictBoolean) => {
+  const runOne = (plugins, input, send, strictBoolean, activeState) => {
     const triggers = [];
     for (const plugin of plugins) {
-      send({ active: plugin.id });
+      const now = Date.now();
+      if (!activeState || activeState.id !== plugin.id || now - activeState.sentAt >= 50) {
+        send({ active: plugin.id });
+        if (activeState) {
+          activeState.id = plugin.id;
+          activeState.sentAt = now;
+        }
+      }
       let entry;
       let arg;
       let result;
@@ -176,8 +183,9 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
     const strict = Boolean(strictBoolean);
     if (Array.isArray(texts)) {
       const results = [];
+      const activeState = { id: undefined, sentAt: 0 };
       for (const item of texts) {
-        const res = runOne(plugins, item, send, strict);
+        const res = runOne(plugins, item, send, strict, activeState);
         if (!res) return;
         results.push(res);
         if (stopOnTrigger && res.triggers.some(t => t.triggered)) break;
@@ -185,7 +193,7 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       send({ results });
       return;
     }
-    const res = runOne(plugins, input, send, strict);
+    const res = runOne(plugins, input, send, strict, null);
     if (!res) return;
     send(res);
   });

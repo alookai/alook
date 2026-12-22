@@ -37,7 +37,7 @@ import {
   withCommunityDeliveryProgress,
   type CommunityDeliveryProgress,
 } from "./community-delivery-state"
-import { canDeliverCommunityContent } from "../community-content-access"
+import { canDeliverCommunityContent, filterDeliverableCommunityContent } from "../community-content-access"
 import { handleUserAgentInterrupt } from "./agent-interrupt"
 import {
   applyOwnedBotRuntimeBroadcastUpdate,
@@ -50,6 +50,7 @@ import {
   USER_SESSION_CHECK_INTERVAL_MS,
   refreshSockets,
 } from "./user-session-refresh"
+import { handleUserBroadcastBatch } from "./user-broadcast-batch"
 
 const MAX_UNAUTHENTICATED_USER_SOCKETS = 8
 const MAX_UNAUTHENTICATED_PER_IP = 4
@@ -84,32 +85,25 @@ function hasUnverifiedTargetSocket(unverifiedSockets: ReadonlySet<WebSocket>, ta
   return false
 }
 
-async function authorizeCommunityDelivery(
+async function authorizeCommunityDeliveryEvents(
   context: WsDurableContext,
   targetUserId: string,
   events: Parameters<typeof canDeliverCommunityContent>[2],
   unverifiedSockets: ReadonlySet<WebSocket>,
-  options: {
-    readonly route: string
-    readonly errorLog: string
-    readonly operationId?: string
-  },
-): Promise<"deliver" | "denied" | Response> {
-  for (const ev of events) {
-    context.channelAccessCache.invalidateForControlEvent(targetUserId, ev)
-  }
+  options: { readonly route: string; readonly errorLog: string; readonly operationId?: string },
+): Promise<boolean[] | Response> {
+  for (const ev of events) context.channelAccessCache.invalidateForControlEvent(targetUserId, ev)
   await evictRevokedFocusForControlEvents(context, targetUserId, events)
   const errorBase = options.operationId !== undefined ? { operationId: options.operationId } : {}
   if (hasUnverifiedTargetSocket(unverifiedSockets, targetUserId)) {
     return jsonResponse({ ...errorBase, error: "session_check_failed" }, 503)
   }
-  if (!hasAuthenticatedTargetSocket(context, targetUserId)) return "deliver"
+  if (!hasAuthenticatedTargetSocket(context, targetUserId)) return events.map(() => true)
   try {
-    const allowed = await withD1Retry(
-      () => canDeliverCommunityContent(createDb(context.env.DB), targetUserId, events, context.channelAccessCache),
+    return await withD1Retry(
+      () => filterDeliverableCommunityContent(createDb(context.env.DB), targetUserId, events, context.channelAccessCache),
       { route: options.route },
     )
-    return allowed ? "deliver" : "denied"
   } catch (error) {
     context.log.warn(options.errorLog, {
       targetUserId,
@@ -120,14 +114,31 @@ async function authorizeCommunityDelivery(
   }
 }
 
+async function authorizeCommunityDelivery(
+  context: WsDurableContext,
+  targetUserId: string,
+  events: Parameters<typeof canDeliverCommunityContent>[2],
+  unverifiedSockets: ReadonlySet<WebSocket>,
+  options: { readonly route: string; readonly errorLog: string; readonly operationId?: string },
+): Promise<"deliver" | "denied" | Response> {
+  const allowed = await authorizeCommunityDeliveryEvents(context, targetUserId, events, unverifiedSockets, options)
+  return allowed instanceof Response ? allowed : allowed.every(Boolean) ? "deliver" : "denied"
+}
+
 export async function handleUserFetch(
   context: WsDurableContext,
   request: Request,
   url: URL,
 ): Promise<Response | null> {
   const unverifiedSockets = new Set<WebSocket>()
-  if (["/community-broadcast-bundle", "/community-broadcast", "/broadcast", "/check-user-online", "/owned-bot-runtime"].includes(url.pathname)) {
+  if (["/community-broadcast-bundle", "/community-broadcast-batch", "/community-broadcast", "/broadcast", "/check-user-online", "/owned-bot-runtime"].includes(url.pathname)) {
     await refreshSockets(context, context.ctx.getWebSockets(), { isCurrentBusinessSocket, deactivateUserSocket }, unverifiedSockets)
+  }
+  if (url.pathname === "/community-broadcast-batch" && request.method === "POST") {
+    return handleUserBroadcastBatch(context, request, unverifiedSockets, {
+      authorizeCommunityDeliveryEvents,
+      broadcastCommunity,
+    })
   }
   if (url.pathname === "/community-broadcast-bundle" && request.method === "POST") {
     const targetUserId = getInternalCommunityUserTarget(request)

@@ -88,41 +88,44 @@ export function openSnapshotJsonLineStream(args: {
         let parts: Buffer[] = [];
         let lineBytes = 0;
         let oversize = false;
+        const chunkBuf = file.size > 0 ? Buffer.allocUnsafe(Math.min(64 * 1024, file.size)) : null;
         try {
-          while (position < file.size) {
-            const chunk = Buffer.alloc(Math.min(64 * 1024, file.size - position));
-            const count = readSync(file.fd, chunk, 0, chunk.length, position);
+          while (chunkBuf && position < file.size) {
+            const toRead = Math.min(chunkBuf.length, file.size - position);
+            const count = readSync(file.fd, chunkBuf, 0, toRead, position);
             if (count === 0) break;
             position += count;
+            const view = count === chunkBuf.length ? chunkBuf : chunkBuf.subarray(0, count);
             let start = 0;
-            for (let index = 0; index < count; index += 1) {
-              if (chunk[index] !== 0x0a) continue;
-              const segment = chunk.subarray(start, index);
-              if (!oversize && lineBytes + segment.length <= args.maxLineBytes) {
-                parts.push(segment);
-                lineBytes += segment.length;
-              } else {
-                oversize = true;
-              }
-              if (oversize) {
+            while (start < count) {
+              const nl = view.indexOf(0x0a, start);
+              if (nl === -1) break;
+              const segLen = nl - start;
+              if (oversize || lineBytes + segLen > args.maxLineBytes) {
                 pushWarning(warnings, "line_too_long"); stats.droppedRows += 1; ordinal += 1;
+              } else if (parts.length === 0) {
+                const row = acceptLine(view.subarray(start, nl));
+                if (row) yield row;
               } else {
-                const row = acceptLine(Buffer.concat(parts, lineBytes));
+                if (segLen > 0) parts.push(view.subarray(start, nl));
+                const row = acceptLine(Buffer.concat(parts, lineBytes + segLen));
                 if (row) yield row;
               }
               parts = [];
               lineBytes = 0;
               oversize = false;
-              start = index + 1;
+              start = nl + 1;
             }
-            const remainder = chunk.subarray(start, count);
-            if (!oversize && lineBytes + remainder.length <= args.maxLineBytes) {
-              parts.push(remainder);
-              lineBytes += remainder.length;
-            } else if (remainder.length > 0) {
-              oversize = true;
-              parts = [];
-              lineBytes = 0;
+            const remLen = count - start;
+            if (remLen > 0) {
+              if (!oversize && lineBytes + remLen <= args.maxLineBytes) {
+                parts.push(Buffer.from(view.subarray(start, count)));
+                lineBytes += remLen;
+              } else {
+                oversize = true;
+                parts = [];
+                lineBytes = 0;
+              }
             }
           }
           if (lineBytes > 0 || oversize) {

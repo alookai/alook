@@ -193,6 +193,109 @@ describe("registerSlidesAttachment", () => {
     }
     expect([...store.keys()]).toEqual(["att/race.zip"]);
   });
+
+  it("uploads multi-asset Slides ZIP with bounded R2 concurrency (<= 6)", async () => {
+    const zip = createPageZip([
+      { path: "slides.md", data: new TextEncoder().encode("# Bounded Deck\n\n---\n\n## Slide 2") },
+      { path: "theme.css", data: new TextEncoder().encode(":root { --slide-accent: #111; }") },
+      ...Array.from({ length: 20 }, (_, i) => ({ path: `assets/img-${i}.png`, data: PNG_1X1 })),
+    ], "deck");
+    const { bucket, store } = makeMemoryBucket({ "att/many.zip": zip });
+    const origPut = bucket.put.bind(bucket);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    bucket.put = async (key, value, options) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      try {
+        return await origPut(key, value, options);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_many", r2Key: "att/many.zip", filename: "many.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "bot",
+    } as never);
+
+    const res = await registerSlidesAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_many");
+    expect(res.ok).toBe(true);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(6);
+    expect(store.size).toBe(23); // 1 source zip + content.md + theme.css + 20 assets
+  });
+
+  it("waits for all in-flight R2 writes to settle before cleanup and stops launching new writes on error", async () => {
+    const zip = createPageZip([
+      { path: "slides.md", data: new TextEncoder().encode("# Fail Deck") },
+      { path: "theme.css", data: new TextEncoder().encode(":root{}") },
+      ...Array.from({ length: 18 }, (_, i) => ({ path: `assets/img-${i}.png`, data: PNG_1X1 })),
+    ], "deck");
+    const { bucket, store } = makeMemoryBucket({ "att/fail.zip": zip });
+    const origPut = bucket.put.bind(bucket);
+    const origDelete = bucket.delete.bind(bucket);
+    const origList = bucket.list!.bind(bucket);
+    let inFlight = 0;
+    let putCount = 0;
+    let inFlightWhenCleanupStarted = -1;
+
+    bucket.put = async (key, value, options) => {
+      inFlight += 1;
+      const seq = ++putCount;
+      try {
+        await new Promise((r) => setTimeout(r, seq === 2 ? 2 : 12));
+        if (seq === 2) throw new Error("Simulated mid-flight R2 error");
+        return await origPut(key, value, options);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    bucket.delete = async (keys) => {
+      if (inFlightWhenCleanupStarted === -1) inFlightWhenCleanupStarted = inFlight;
+      return origDelete(keys);
+    };
+    bucket.list = async (options) => {
+      if (inFlightWhenCleanupStarted === -1) inFlightWhenCleanupStarted = inFlight;
+      return origList(options);
+    };
+
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_fail", r2Key: "att/fail.zip", filename: "fail.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "bot",
+    } as never);
+
+    await expect(
+      registerSlidesAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_fail"),
+    ).rejects.toThrow("Simulated mid-flight R2 error");
+    expect(inFlightWhenCleanupStarted).toBe(0);
+    expect(putCount).toBeLessThan(20);
+    expect([...store.keys()]).toEqual(["att/fail.zip"]);
+  });
+
+  it("preserves an earlier deterministic R2 write failure over a later in-flight throw", async () => {
+    const docStorage = await import("./doc-storage");
+    const zip = createPageZip([
+      { path: "slides.md", data: new TextEncoder().encode("# Det Fail Deck") },
+      ...Array.from({ length: 8 }, (_, i) => ({ path: `assets/img-${i}.png`, data: PNG_1X1 })),
+    ], "deck");
+    const { bucket, store } = makeMemoryBucket({ "att/detfail.zip": zip });
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValue({
+      id: "att_detfail", r2Key: "att/detfail.zip", filename: "detfail.zip", contentType: "application/zip", size: zip.byteLength, uploadScope: "bot",
+    } as never);
+    let callNum = 0;
+    vi.spyOn(docStorage, "writePageAssetToR2").mockImplementation(async () => {
+      const idx = ++callNum;
+      if (idx === 1) {
+        await new Promise((r) => setTimeout(r, 2));
+        return { ok: false, status: 400, error: "Deterministic bad asset" };
+      }
+      await new Promise((r) => setTimeout(r, 10));
+      throw new Error("Later in-flight network error");
+    });
+
+    const res = await registerSlidesAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_detfail");
+    expect(res).toEqual({ ok: false, status: 400, error: "Deterministic bad asset" });
+    expect([...store.keys()]).toEqual(["att/detfail.zip"]);
+  });
 });
 
 describe("updatePageArchive", () => {
