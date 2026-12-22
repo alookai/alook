@@ -118,4 +118,21 @@ describe("runtime perf antipattern contract (byte-by-byte stream reads & nested 
       rmSync(tmpRoot, { recursive: true, force: true })
     }
   })
+
+  it("rejects Workers outbound concurrency constants > 6 while allowing <= 6 and non-Workers code", () => {
+    const badWorkers = [
+      "const SLIDES_R2_WRITE_CONCURRENCY = 8",
+      "const opts = { maxConcurrency: 10 }",
+      "const OK_CONCURRENCY = 6",
+    ].join("\n")
+
+    const violations = findRuntimePerfAntipatternsInSource("src/shared/src/community/example.ts", badWorkers)
+    expect(violations.map((v) => ({ line: v.line, rule: v.rule }))).toEqual([
+      { line: 1, rule: "no-workers-concurrency-over-6" },
+      { line: 2, rule: "no-workers-concurrency-over-6" },
+    ])
+
+    expect(findRuntimePerfAntipatternsInSource("src/daemon/src/example.ts", badWorkers)).toEqual([])
+    expect(findRuntimePerfAntipatternsInSource("src/web/src/example.ts", badWorkers)).toEqual([])
+  })
 })

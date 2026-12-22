@@ -6,6 +6,7 @@ export type ActorEgressViolationKind =
   | "low-level-masking-helper"
   | "disallowed-owner-self-scope"
   | "raw-bot-identity-egress"
+  | "unscoped-handle-lookup"
 
 export interface ActorEgressViolation {
   kind: ActorEgressViolationKind
@@ -57,11 +58,27 @@ const OWNER_SELF_ALLOWLIST_FILES = new Set([
 ])
 
 /**
+ * Global `@handle#NNNN` lookup helpers that can resolve arbitrary users across
+ * tenants; callers MUST be verified scoped gateways returning uniform errors.
+ */
+const UNSCOPED_HANDLE_LOOKUP_SYMBOLS = new Set([
+  "getUsersByHandlesInternal",
+  "getUserByNameAndDiscriminator",
+])
+
+const SCOPED_HANDLE_LOOKUP_ALLOWLIST_FILES = new Set([
+  "src/api/src/routes/friends/mutations.ts",
+  "src/api/src/routes/messages/mark-blocked-by.ts",
+  "src/api/src/services/resolve-ref.ts",
+])
+
+/**
  * Cross-user endpoints residing inside owner-management directories that MUST
  * still be scanned for both `owner_self` and raw bot-identity egress.
  */
 const CROSS_USER_SURFACE_EXCLUSIONS = new Set([
   "src/api/src/routes/bots/avatar.ts",
+  "src/api/src/routes/bots/tasks.ts",
 ])
 
 /**
@@ -343,7 +360,52 @@ function scanSourceText(
     ts.forEachChild(node, scanEgressExpr)
   }
 
+  const reportedHandleLookups = new Set<string>()
+  const recordHandleLookupViolation = (node: ts.Node, symbol: string, detail: string) => {
+    const line = lineNumber(sourceFile, node)
+    const key = `${line}:${symbol}`
+    if (reportedHandleLookups.has(key)) return
+    reportedHandleLookups.add(key)
+    violations.push({
+      kind: "unscoped-handle-lookup",
+      file: relPath,
+      line,
+      symbol,
+      detail,
+    })
+  }
+
   const visit = (node: ts.Node) => {
+    if (options.checkLowLevelHelpers && !SCOPED_HANDLE_LOOKUP_ALLOWLIST_FILES.has(relPath)) {
+      if (ts.isImportDeclaration(node) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)) {
+        for (const element of node.importClause.namedBindings.elements) {
+          const importedName = element.propertyName?.text ?? element.name.text
+          if (UNSCOPED_HANDLE_LOOKUP_SYMBOLS.has(importedName)) {
+            recordHandleLookupViolation(
+              element,
+              importedName,
+              `Global handle lookup "${importedName}" imported outside scoped handle gateways`,
+            )
+          }
+        }
+      } else if (ts.isCallExpression(node)) {
+        const name = calleeName(node.expression)
+        if (name && UNSCOPED_HANDLE_LOOKUP_SYMBOLS.has(name)) {
+          recordHandleLookupViolation(
+            node,
+            name,
+            `Global handle lookup "${name}()" called outside scoped handle gateways`,
+          )
+        }
+      } else if (ts.isPropertyAccessExpression(node) && UNSCOPED_HANDLE_LOOKUP_SYMBOLS.has(node.name.text)) {
+        recordHandleLookupViolation(
+          node,
+          node.name.text,
+          `Global handle lookup "${node.name.text}" referenced outside scoped handle gateways`,
+        )
+      }
+    }
+
     if (options.checkLowLevelHelpers && !GATEWAY_FILES.has(relPath)) {
       if (ts.isImportDeclaration(node) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)) {
         for (const element of node.importClause.namedBindings.elements) {

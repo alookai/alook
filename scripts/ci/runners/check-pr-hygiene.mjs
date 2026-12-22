@@ -90,6 +90,27 @@ const LOCKFILE_PATTERN = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lo
 
 const BINARY_EXTENSION_PATTERN =
   /\.(?:png|jpe?g|gif|webp|ico|icns|pdf|woff2?|ttf|otf|mp4|mov|webm|zip|gz|tgz|wasm|exe|dmg)$/i
+const JS_TS_CODE_EXTENSION_PATTERN = /\.(?:[cm]?[jt]s|[jt]sx)$/
+const SINGLE_LINE_LOOP_MULTI_STMT_PATTERN = /^\s*(?:for|while)\s*\([^)]*\)\s*\{[^}]*;[^}]*\}\s*$/
+const SINGLE_LINE_TRY_CATCH_PACKED_PATTERN = /^\s*try\s*\{[^}]+\}\s*catch(?:\s*\([^)]*\))?\s*\{[^}]+\}\s*$/
+const SINGLE_LINE_PACKED_TYPE_PATTERN =
+  /^\s*(?:export\s+)?(?:type|interface)\s+\w+[^{]*\{[^}]*;[^}]*;[^}]*;[^}]*\}\s*$/
+
+export function findHorizontalCompressionIssue(filePath, lineContent) {
+  if (!isNonGeneratedProductionCodeFile(filePath) || !JS_TS_CODE_EXTENSION_PATTERN.test(filePath)) {
+    return null
+  }
+  if (SINGLE_LINE_LOOP_MULTI_STMT_PATTERN.test(lineContent)) {
+    return "packs multiple semicolon-separated statements into a single-line loop block"
+  }
+  if (lineContent.length > 90 && SINGLE_LINE_TRY_CATCH_PACKED_PATTERN.test(lineContent)) {
+    return "packs a non-empty try/catch block onto a single >90ch line"
+  }
+  if (lineContent.length > 140 && SINGLE_LINE_PACKED_TYPE_PATTERN.test(lineContent)) {
+    return "packs a >=4-field type/interface declaration onto a single >140ch line"
+  }
+  return null
+}
 
 function normalizeNewlines(text) {
   return String(text ?? "").replace(/\r\n/g, "\n")
@@ -506,6 +527,17 @@ export function analyzeDiff(diffText, options = {}) {
           line: currentLine,
           snippet: homeMatch.snippet,
           message: `${currentFile}:${currentLine} adds a personal local home path ("${homeMatch.snippet}"). Replace "${homeMatch.username}" with a neutral placeholder (e.g. "alice", "dev", "user") or a relative/temp path.`,
+        })
+      }
+
+      const compressionIssue = findHorizontalCompressionIssue(currentFile, content)
+      if (compressionIssue) {
+        violations.push({
+          rule: "diff-horizontal-compression",
+          file: currentFile,
+          line: currentLine,
+          snippet: truncateSnippet(content),
+          message: `${currentFile}:${currentLine} ${compressionIssue} ("${truncateSnippet(content, 80)}"). Expand to readable multi-line formatting instead of compressing lines horizontally.`,
         })
       }
     }

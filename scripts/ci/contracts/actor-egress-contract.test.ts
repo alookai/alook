@@ -151,5 +151,50 @@ describe("Actor Egress Privacy Gateway AST contract", () => {
     expect(wsViolations).toHaveLength(1)
     expect(wsViolations[0]?.kind).toBe("raw-bot-identity-egress")
     expect(wsViolations[0]?.symbol).toBe("isBot")
+
+    // Cross-user src/api/src/routes/bots/tasks.ts MUST be scanned for raw bot-identity egress.
+    const tasksRawViolations = scanActorEgressContracts(REPO_ROOT, {
+      file: "src/api/src/routes/bots/tasks.ts",
+      source: `
+        export function handler(c: any, row: any) {
+          return c.json({ peer: { id: row.id, isBot: row.isBot } })
+        }
+      `,
+    })
+    expect(tasksRawViolations).toHaveLength(1)
+    expect(tasksRawViolations[0]?.symbol).toBe("isBot")
+  })
+
+  it("restricts global handle lookup helpers to verified scoped gateways", () => {
+    const blocked = scanActorEgressContracts(REPO_ROOT, {
+      file: "src/api/src/routes/messages/properties.ts",
+      source: `
+        import { getUsersByHandlesInternal } from "@alook/shared"
+        export async function handler(db: any, handles: any) {
+          const alias = queries.user.getUserByNameAndDiscriminator
+          return [
+            await getUsersByHandlesInternal(db, handles),
+            await queries.user.getUsersByHandlesInternal(db, handles),
+            alias,
+          ]
+        }
+      `,
+    })
+    expect(blocked.map((v) => `${v.kind}:${v.symbol}`)).toEqual([
+      "unscoped-handle-lookup:getUsersByHandlesInternal",
+      "unscoped-handle-lookup:getUserByNameAndDiscriminator",
+      "unscoped-handle-lookup:getUsersByHandlesInternal",
+      "unscoped-handle-lookup:getUsersByHandlesInternal",
+    ])
+
+    const allowed = scanActorEgressContracts(REPO_ROOT, {
+      file: "src/api/src/routes/messages/mark-blocked-by.ts",
+      source: `
+        export async function resolveScoped(db: any, handles: any) {
+          return queries.user.getUsersByHandlesInternal(db, handles)
+        }
+      `,
+    })
+    expect(allowed).toEqual([])
   })
 })
