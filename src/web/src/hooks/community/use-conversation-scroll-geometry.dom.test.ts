@@ -594,5 +594,17 @@ describe("use-conversation-scroll-geometry", () => {
     expect(estimatePrependPrefixDelta([older, b3], "msg:id:old0", prefixBridge)).toBe(0)
     expect(estimatePrependPrefixDelta([older, b3], "msg:id:b3", bridge)).toBe(0)
     expect(estimatePrependPrefixDelta([older, b3], "msg:id:b3", prefixBridge)).toBe(80)
+
+    // computeDragAnchorAdjustment falls back to estimatePrependPrefixDelta when the detached anchor is absent during prefix change.
+    expect(
+      computeDragAnchorAdjustment(
+        root,
+        { items: [older, b3], virtualizerBridge: prefixBridge },
+        { anchorId: "missing", anchorKey: "msg:id:missing", viewportOffset: 40, firstMessageKey: "msg:id:b3" },
+        { clientHeight: 300, clientWidth: 400, scrollHeight: 900, scrollTop: 120 },
+        "msg:id:old0",
+        true,
+      ),
+    ).toEqual({ kind: "compensate", delta: 80 })
   })
 })

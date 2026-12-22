@@ -1463,6 +1463,51 @@ describe("MessageList virtualized scroll integration", () => {
       ]),
     ).toBeNull()
 
+    // 6. Detach on a visible message that gets removed during an older-page prepend -> falls back to estimatePrependPrefixDelta cleanly,
+    // and switching channelId resets entry state cleanly.
+    act(() => {
+      root.scrollTop = Math.max(0, root.scrollTop - 40)
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    const anchorToDrop = firstVisibleMessageId(root)
+    const beforeDropTop = root.scrollTop
+    const prependedWithDrop: Msg[] = [
+      { id: "pre-1", type: "chat", seq: 0, authorId: "human-gus", authorName: "Gus", content: "Older 1", createdAt: at(-20) },
+      { id: "pre-2", type: "chat", seq: 0, authorId: "human-gus", authorName: "Gus", content: "Older 2", createdAt: at(-10) },
+      ...messages.filter((m) => m.id !== anchorToDrop),
+    ]
+    view.rerender(React.createElement(MessageList, {
+      channelId: "chan-fold-anchor-stability",
+      channel: "general",
+      messages: prependedWithDrop,
+      viewerUserId: "human-gus",
+      botAuthorIds,
+      foldMessageChains: true,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    expect(root.scrollTop).toBeGreaterThan(beforeDropTop)
+
+    view.rerender(React.createElement(MessageList, {
+      channelId: "chan-fold-anchor-stability-2",
+      channel: "other",
+      messages,
+      viewerUserId: "human-gus",
+      botAuthorIds,
+      foldMessageChains: true,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(true)
+
     view.unmount()
   })
 })

@@ -419,8 +419,20 @@ describe("Hide My Bots privacy & scoped resolution for message-chain folding", (
         }],
         pageParams: [undefined],
       })
+      client.setQueryData(communityKeys.members("srv_b"), {
+        pages: [{
+          members: [{ id: "mem_ext_b", userId: "bot_ext", isBot: true, ownerUserId: "u_other" }],
+          hasMore: false,
+          limit: 50,
+          observed: true,
+        }],
+        pageParams: [undefined],
+      })
       client.setQueryData(communityKeys.channelMembers("ch_srv_a"), {
         members: [{ id: "mem_ext", userId: "bot_ext", isBot: true, ownerUserId: "u_other" }],
+      })
+      client.setQueryData(communityKeys.channelMembers("ch_srv_b"), {
+        members: [{ id: "mem_ext_b", userId: "bot_ext", isBot: true, ownerUserId: "u_other" }],
       })
     })
     act(() => {
@@ -438,11 +450,17 @@ describe("Hide My Bots privacy & scoped resolution for message-chain folding", (
     expect(registry.collections.profiles.get("bot_ext")?.kind).toBe("bot")
     const maskedServerMembers = client.getQueryData<{ pages: Array<{ members: Array<{ userId: string; isBot?: boolean }> }> }>(communityKeys.members("srv_a"))
     expect(maskedServerMembers?.pages[0]?.members[0]?.isBot).toBe(false)
+    const untouchedSrvBMembers = client.getQueryData<{ pages: Array<{ members: Array<{ userId: string; isBot?: boolean }> }> }>(communityKeys.members("srv_b"))
+    expect(untouchedSrvBMembers?.pages[0]?.members[0]?.isBot).toBe(true)
     const maskedChannelMembers = client.getQueryData<{ members: Array<{ userId: string; isBot?: boolean }> }>(communityKeys.channelMembers("ch_srv_a"))
     expect(maskedChannelMembers?.members[0]?.isBot).toBe(false)
+    const untouchedSrvBChannelMembers = client.getQueryData<{ members: Array<{ userId: string; isBot?: boolean }> }>(communityKeys.channelMembers("ch_srv_b"))
+    expect(untouchedSrvBChannelMembers?.members[0]?.isBot).toBe(true)
     act(() => {
       client.removeQueries({ queryKey: communityKeys.members("srv_a") })
+      client.removeQueries({ queryKey: communityKeys.members("srv_b") })
       client.removeQueries({ queryKey: communityKeys.channelMembers("ch_srv_a") })
+      client.removeQueries({ queryKey: communityKeys.channelMembers("ch_srv_b") })
     })
 
     // P1-1: community:member.leave clears only the departed server's scoped bot visibility.
