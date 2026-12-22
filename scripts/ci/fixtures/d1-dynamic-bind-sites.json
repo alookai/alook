@@ -345,6 +345,27 @@
     "key": "src/shared/src/db/queries/community/bot-remote.ts:updateBotAllowRemoteMachines:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-task.ts:buildDeleteBotTaskEventsForUsersInChannelTree:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-task.ts:buildDeleteBotTaskEventsForUsersInChannelTree:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-task.ts:buildDeleteBotTaskEventsForUsersInServerChannels:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-task.ts:buildDeleteBotTaskEventsForUsersInServerChannels:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-task.ts:buildSoftDeleteBotTaskStatements:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-task.ts:buildSoftDeleteBotTaskStatements:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-task.ts:listOwnerBotTaskData:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-trigger-request.ts:hydrateBotTriggerRequestsForDmMessages:inArray:1"
   },
   {

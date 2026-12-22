@@ -858,6 +858,12 @@ function policyExecutors(
         refetchType: "active",
       })
     },
+    "bot-tasks": async () => {
+      await queryClient.invalidateQueries({
+        queryKey: communityKeys.botTasks(),
+        refetchType: "active",
+      })
+    },
     "schedule": async () => {
       await queryClient.invalidateQueries({
         queryKey: communityKeys.schedule(),

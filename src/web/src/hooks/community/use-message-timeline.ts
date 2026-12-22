@@ -2,6 +2,7 @@
 
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react"
 import type { Msg } from "@/lib/community/models/message"
+import type { BotTask } from "@/lib/community/models/bot-task"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
   buildMessageTimeline, computeTimelineMaxTicks, sampleTimelineAnchors,
@@ -86,9 +87,10 @@ function findActiveAnchor(
 }
 
 export function useMessageTimeline({
-  messages, items, viewerUserId, resolveUserName, scrollRef, containerRef: externalContainerRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
+  messages, items, viewerUserId, resolveUserName, botTasksByMessageId, scrollRef, containerRef: externalContainerRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
 }: {
   messages: readonly Msg[]; items: readonly FlatItem[]; viewerUserId?: string; resolveUserName?: (userId: string) => string
+  botTasksByMessageId?: ReadonlyMap<string, BotTask>
   scrollRef: RefObject<HTMLDivElement | null>; containerRef?: RefObject<HTMLDivElement | null>; virtualizerBridge?: VirtualizerScrollBridge
   capsuleHeight: number; scopeKey: string; enabled: boolean; ready?: boolean; defaultWide?: boolean
   onJump: (id: string, seq?: number) => void
@@ -123,8 +125,8 @@ export function useMessageTimeline({
   const reserveSlot = enabled && (size.width > 0 ? size.width >= MIN_RAIL_WIDTH_PX : defaultWide)
   const railEligible = enabled && ready && size.width >= MIN_RAIL_WIDTH_PX
   const timeline = useMemo(
-    () => (railEligible ? buildMessageTimeline(messages, { viewerUserId, resolveUserName }) : EMPTY_TIMELINE),
-    [messages, railEligible, resolveUserName, viewerUserId],
+    () => (railEligible ? buildMessageTimeline(messages, { viewerUserId, resolveUserName, botTasksByMessageId }) : EMPTY_TIMELINE),
+    [botTasksByMessageId, messages, railEligible, resolveUserName, viewerUserId],
   )
   const anchorIds = useMemo(() => new Set(timeline.anchors.map((a) => a.id)), [timeline.anchors])
   const visible = railEligible && timeline.anchors.length > 0

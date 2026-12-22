@@ -27,6 +27,8 @@ import {
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
+import { MessageTaskPill } from "../tasks/message-task-pill"
+import type { BotTask } from "@/lib/community/models/bot-task"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
@@ -302,6 +304,8 @@ type MessageProps = {
   workspaceCwd?: string | null
   workAgentRuntime?: string | null
   defaultExpandMemoryUpdate?: boolean
+  botTask?: BotTask
+  onOpenTask?: (task: BotTask) => void
 }
 
 function useMessageRowView({
@@ -320,6 +324,7 @@ function useMessageRowView({
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
     disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd, workAgentRuntime,
+    botTask, onOpenTask,
   } = props
 
   const preview = useCommunityPreviewNavigation()
@@ -707,6 +712,10 @@ function useMessageRowView({
                   trailingControl={m.reactions.length ? reactionAddControl : undefined}
                 />
               </div>
+            )}
+
+            {botTask && !compact && (
+              <MessageTaskPill task={botTask} onOpen={onOpenTask} />
             )}
 
             {m.thread && !compact && onOpenThread && (

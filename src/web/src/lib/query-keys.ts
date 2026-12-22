@@ -168,6 +168,10 @@ export const communityKeys = {
     [...communityKeys.all, "bot", botId, "wake-triggers"] as const,
   botMarks: (botId: string) =>
     [...communityKeys.all, "bot", botId, "marks"] as const,
+  botTasks: () =>
+    [...communityKeys.all, "bot-tasks"] as const,
+  botTaskDetail: (messageId: string) =>
+    [...communityKeys.all, "bot-tasks", messageId] as const,
 
   // ── Notification settings ───────────────────────────────────────────────
   notificationSettings: () =>

@@ -2182,4 +2182,66 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     measureElementSpy.mockRestore()
     view.unmount()
   })
+
+  it("synchronously remeasures mounted rows and invalidates offscreen itemSizeCache when hasBotTask flips (P1-4)", () => {
+    const scopeKey = "channel:has-bot-task-remeasure"
+    const m0 = makeMessageItem("m0", 1)
+    const m1 = makeMessageItem("m1", 2)
+    // Add enough items so the last item is offscreen (> 700px viewport)
+    const tail = makeMessageItems("tail", 20, 3)
+    const baseItems: FlatItem[] = [m0, m1, ...tail]
+    const offscreenIdx = baseItems.length - 1
+    const offscreenPlain = baseItems[offscreenIdx]!
+    const offscreenWithTask: FlatItem = offscreenPlain.kind === "message"
+      ? { ...offscreenPlain, hasBotTask: true }
+      : offscreenPlain
+    const m1WithTask: FlatItem = m1.kind === "message" ? { ...m1, hasBotTask: true } : m1
+
+    // Estimate increases when hasBotTask is true
+    expect(resolveItemSize(scopeKey, m1WithTask, 640)).toBeGreaterThan(resolveItemSize(scopeKey, m1, 640))
+
+    let m1Height = 88
+    const readsByIndex = new Map<number, number>()
+    const onRowRef = makePerIndexOffsetHeightRef(readsByIndex, (idx) => (idx === 1 ? m1Height : 88))
+    let virtInstance: VirtualizerInstance | null = null
+    const bridgeProxy = createVirtualizerBridgeProxy()
+    const scrollBridgeControl = createMockScrollBridgeControl()
+    const renderList = (items: FlatItem[]) => (
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={scrollBridgeControl}
+        bridgeProxy={bridgeProxy}
+        setupScroller={installScrollerMetrics}
+        onRowRef={onRowRef}
+        onVirtualizer={(instance) => { virtInstance = instance }}
+      />
+    )
+    const view = render(renderList(baseItems))
+    const row1 = view.container.querySelector('[data-index="1"]')
+    expect(row1).not.toBeNull()
+    expect(virtInstance!.itemSizeCache.get(m1.key)).toBe(88)
+
+    // Pre-populate stale offscreen measurement in itemSizeCache
+    virtInstance!.itemSizeCache.set(offscreenPlain.key, 88)
+    const measureElementSpy = vi.spyOn(virtInstance!, "measureElement")
+
+    // Flip hasBotTask on mounted row 1 (same m1.m reference!) AND offscreen tail row
+    m1Height = 122
+    const nextItems = baseItems.map((it, idx) => (idx === 1 ? m1WithTask : idx === offscreenIdx ? offscreenWithTask : it))
+    view.rerender(renderList(nextItems))
+
+    // Mounted row 1 was synchronously remeasured without remeasuring unchanged sibling row 0
+    expect(measureElementSpy).toHaveBeenCalledTimes(1)
+    expect(measureElementSpy).toHaveBeenCalledWith(row1)
+    expect(virtInstance!.itemSizeCache.get(m1.key)).toBe(122)
+    // Offscreen row's stale itemSizeCache entry (88) was evicted and resized to the new hasBotTask estimate
+    const expectedOffscreenSize = resolveItemSize(scopeKey, offscreenWithTask, 640)
+    expect(expectedOffscreenSize).not.toBe(88)
+    expect(virtInstance!.itemSizeCache.get(offscreenPlain.key)).toBe(expectedOffscreenSize)
+    expect(virtInstance!.measurementsCache[offscreenIdx]!.size).toBe(expectedOffscreenSize)
+
+    measureElementSpy.mockRestore()
+    view.unmount()
+  })
 })

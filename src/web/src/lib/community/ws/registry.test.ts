@@ -75,6 +75,7 @@ vi.mock("./presence-machine-events", () => ({
   handleBotAuditEvent: handlers.handleBotAuditEvent,
   handleBotRuntimeSnapshot: handlers.handleBotRuntimeSnapshot,
   handleBotRuntimeUpdate: handlers.handleBotRuntimeUpdate,
+  handleBotTaskUpdate: handlers.handleBotTaskUpdate,
   handleMachineCreated: handlers.handleMachineCreated,
   handleMachineQuotaUpdated: handlers.handleMachineQuotaUpdated,
   handleMachineRemoved: handlers.handleMachineRemoved,
@@ -102,7 +103,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(62)
+    expect(eventTypes).toHaveLength(63)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -115,8 +116,8 @@ describe("community WebSocket registry", () => {
   })
 
   it("deduplicates the complete policy set", () => {
-    expect(communityWsReconnectPolicies).toHaveLength(18)
-    expect(new Set(communityWsReconnectPolicies).size).toBe(18)
+    expect(communityWsReconnectPolicies).toHaveLength(19)
+    expect(new Set(communityWsReconnectPolicies).size).toBe(19)
   })
 
   it.each([

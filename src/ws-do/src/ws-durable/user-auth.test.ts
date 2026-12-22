@@ -29,6 +29,7 @@ import {
   mockGetValidSessionWithIdentity,
   mockListReadableChannelsForUser,
   mockListRunningWorkThreadsForOwner,
+  mockHasOwnerBotTasks,
   mockLogWarn,
   mockStubFetch,
   mockUpdateProfile,
@@ -1491,6 +1492,7 @@ describe("current socket frame version admission", () => {
 
     ws1.send.mockClear()
     mockListRunningWorkThreadsForOwner.mockResolvedValue([])
+    mockHasOwnerBotTasks.mockResolvedValueOnce(true)
     await sendWsJson(durable, ws1, { type: "community:bot.runtime_resync", schemaVersion: BUSINESS_SCHEMA_VERSION })
     await flushAsyncWork()
     expect(readSentFrames(ws1)).toEqual([{
@@ -1501,6 +1503,14 @@ describe("current socket frame version admission", () => {
       ],
       runningWorkThreads: [],
       snapshotAt: expect.any(String),
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }, {
+      type: "community:bot_task.update",
+      botId: "*",
+      channelId: "*",
+      messageId: "*",
+      state: "sync",
+      updatedAt: expect.any(String),
       schemaVersion: BUSINESS_SCHEMA_VERSION,
     }])
   })

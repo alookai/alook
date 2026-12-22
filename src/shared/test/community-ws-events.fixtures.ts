@@ -109,6 +109,14 @@ export const communityWsEventFixtures = {
       running: true,
     },
   },
+  "community:bot_task.update": {
+    type: "community:bot_task.update",
+    botId: "bot-1",
+    channelId: "channel-1",
+    messageId: "message-1",
+    state: "blocked",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
   "community:typing.start": {
     type: "community:typing.start",
     channelId: "channel-1",
@@ -467,6 +475,7 @@ export const requiredFixturePaths = {
   "community:pin.add": ["messageId"],
   "community:pin.remove": ["messageId"],
   "community:bot_follow.update": ["botId"],
+  "community:bot_task.update": ["messageId"],
   "community:typing.start": ["userId"],
   "community:typing.stop": ["userId"],
   "community:channel.child_create": ["channel"],

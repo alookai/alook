@@ -193,6 +193,15 @@ const communityChannelReorderSchema = z.strictObject({
   channels: z.array(positionedIdSchema),
 })
 
+const communityBotTaskUpdateSchema = z.strictObject({
+  type: z.literal("community:bot_task.update"),
+  botId: string,
+  channelId: string,
+  messageId: string,
+  state: z.enum(["running", "blocked", "done", "sync"]),
+  updatedAt: string,
+})
+
 const communityChannelMembershipChangeSchema = z.strictObject({
   type: z.literal("community:channel.membership.change"),
   channelId: string,
@@ -573,6 +582,7 @@ const commonCommunityEventSchemas = [
   communityPinAddSchema,
   communityPinRemoveSchema,
   communityBotFollowUpdateSchema,
+  communityBotTaskUpdateSchema,
   communityTypingStartSchema,
   communityTypingStopSchema,
   communityServerUpdateSchema,
@@ -641,6 +651,7 @@ export type CommunityReactionRemove = Extract<CommunityWsEvent, { type: "communi
 export type CommunityPinAdd = Extract<CommunityWsEvent, { type: "community:pin.add" }>
 export type CommunityPinRemove = Extract<CommunityWsEvent, { type: "community:pin.remove" }>
 export type CommunityBotFollowUpdate = Extract<CommunityWsEvent, { type: "community:bot_follow.update" }>
+export type CommunityBotTaskUpdate = Extract<CommunityWsEvent, { type: "community:bot_task.update" }>
 export type CommunityTypingStart = Extract<CommunityWsEvent, { type: "community:typing.start" }>
 export type CommunityTypingStop = Extract<CommunityWsEvent, { type: "community:typing.stop" }>
 export type CommunityChildChannelCreate = Extract<CommunityWsEvent, { type: "community:channel.child_create" }>
@@ -740,6 +751,7 @@ export const WS_EVENTS = {
   PIN_ADD: "community:pin.add",
   PIN_REMOVE: "community:pin.remove",
   BOT_FOLLOW_UPDATE: "community:bot_follow.update",
+  BOT_TASK_UPDATE: "community:bot_task.update",
   TYPING_START: "community:typing.start",
   TYPING_STOP: "community:typing.stop",
   CHILD_CHANNEL_CREATE: "community:channel.child_create",

@@ -44,6 +44,9 @@ import {
 } from "../message-overlay-host"
 import { MessageUpdateMotionContext, useMessageArrivalMotion } from "./message-update-motion"
 import { ConversationPresentationContext, useConversationActivity } from "@/contexts/view-activity"
+import { useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import type { BotTask } from "@/lib/community/models/bot-task"
 
 export function MessageList({
   variant = "channel",
@@ -243,8 +246,17 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     }
     return map
   }, [visibleMessages])
+  const registry = useOptionalCommunityDbRegistry()
+  const cachedTasksByMessageId = useChannelBotTasksMap(props.tasksByMessageId ? null : props.channelId)
+  const tasksByMessageId = props.tasksByMessageId ?? cachedTasksByMessageId
+  const openCachedTask = useCallback((task: BotTask) => {
+    registry?.runtime.ui.actions.setActiveTaskMessageId(task.messageId)
+  }, [registry])
+  const onOpenTask = props.onOpenTask ?? (tasksByMessageId ? openCachedTask : undefined)
   const resolvedProps: ResolvedMessageListProps = {
     ...props,
+    tasksByMessageId,
+    onOpenTask,
     onPreviewImage: props.onPreviewImage ? previewImage : undefined,
     messages: visibleMessages,
     variant,
@@ -302,6 +314,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
       items={controller.items}
       viewerUserId={props.viewerUserId ?? props.positionScope?.proof.viewerId ?? undefined}
       resolveUserName={resolveUserName}
+      botTasksByMessageId={tasksByMessageId}
       scrollRef={controller.scrollRef}
       containerRef={streamRowRef}
       virtualizerBridge={virtualizerBridgeProxy}

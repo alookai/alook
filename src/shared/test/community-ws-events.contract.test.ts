@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 62-event inventory", () => {
-    expect(names).toHaveLength(62)
+  it("locks the exact 63-event inventory", () => {
+    expect(names).toHaveLength(63)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -343,7 +343,7 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "41388a90de7e8e7d5e29471059f85a0b4660b3e5f2bd6578194f4ef55d8b310d",
+  fingerprint: "889e5d388c7b64af807cd7fb0e4093e621e5c57d225825b8b2eeaec27bde1da7",
 } as const
 
 function assertCommunityWsContractLock(

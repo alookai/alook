@@ -5,6 +5,7 @@ import { handleMachineUpdateStatus } from "./machine-update-status-events"
 import { handleScheduleChanged } from "./schedule-events"
 import { handleServerRailChanged } from "./server-rail-reconciliation"
 
+import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { discoverDocumentUpdate, isChunkLoadError } from "@/lib/business-schema-lifecycle"
 
@@ -53,6 +54,7 @@ import {
   handleBotModelChanged,
   handleBotRuntimeSnapshot,
   handleBotRuntimeUpdate,
+  handleBotTaskUpdate,
   handleMachineCreated,
   handleMachineQuotaUpdated,
   handleMachineRemoved,
@@ -311,6 +313,7 @@ export const communityWsRegistry = {
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
   "community:work.stream": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },
   "community:work_thread.updated": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },
+  "community:bot_task.update": { handler: handleBotTaskUpdate, reconnectPolicies: ["bot-tasks"] },
 } satisfies CommunityWsRegistry
 
 export function dispatchCommunityWsEvent(
@@ -416,6 +419,7 @@ export function dispatchCommunityWsEvents(
         || (event.type === "community:channel.permission.change" && event.permission === "none" && event.userId === viewerUserId)
       ) {
         scheduleAccountAttentionReconcile(context.queryClient)
+        void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), refetchType: "active" })
       }
     }
     })

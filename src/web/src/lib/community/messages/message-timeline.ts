@@ -1,4 +1,12 @@
 import { isWorkAgentApprovalCardMessage, type Msg } from "@/lib/community/models/message"
+import type { BotTask, BotTaskStatus } from "@/lib/community/models/bot-task"
+
+const BOT_TASK_PRIORITY: Record<BotTaskStatus, number> = { blocked: 2, running: 1, done: 0 }
+const shouldReplaceTimelineTask = (prev: BotTask | undefined, next: BotTask): boolean => {
+  if (!prev) return true
+  const delta = BOT_TASK_PRIORITY[next.status] - BOT_TASK_PRIORITY[prev.status]
+  return delta !== 0 ? delta > 0 : next.updatedAt > prev.updatedAt
+}
 
 export type TimelineParticipant = { id?: string; name: string; avatar?: string | null }
 export type TimelineAnchor = {
@@ -13,6 +21,7 @@ export type TimelineAnchor = {
   secondaryMessage?: Msg
   secondaryAuthor?: string
   threadName?: string
+  botTask?: BotTask
 }
 export type MessageTimelineModel = {
   anchors: TimelineAnchor[]
@@ -34,7 +43,11 @@ function pushParticipant(list: TimelineParticipant[], candidate: TimelinePartici
 
 export function buildMessageTimeline(
   messages: readonly Msg[],
-  { viewerUserId, resolveUserName }: { viewerUserId?: string; resolveUserName?: (userId: string) => string } = {},
+  { viewerUserId, resolveUserName, botTasksByMessageId }: {
+    viewerUserId?: string
+    resolveUserName?: (userId: string) => string
+    botTasksByMessageId?: ReadonlyMap<string, BotTask>
+  } = {},
 ): MessageTimelineModel {
   const rootByMessageId = new Map<string, string>()
   const indexById = new Map<string, number>()
@@ -126,6 +139,12 @@ export function buildMessageTimeline(
         for (const p of msg.thread.participants ?? []) pushParticipant(bucket.participants, { id: p.id, name: p.name, avatar: p.avatar })
         rootByMessageId.set(msg.id, rootId)
       }
+    }
+    const botTask = botTasksByMessageId?.get(msg.id)
+    if (botTask) {
+      const bucket = ensureBucket(rootId)
+      if (bucket && shouldReplaceTimelineTask(bucket.botTask, botTask)) bucket.botTask = botTask
+      rootByMessageId.set(msg.id, rootId)
     }
   }
 

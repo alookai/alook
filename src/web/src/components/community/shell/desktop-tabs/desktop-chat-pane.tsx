@@ -3,7 +3,7 @@
 import { useCallback, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { PanelRight, PanelRightClose } from "lucide-react"
 import { toast } from "sonner"
-import { Code2Icon, File, FileSpreadsheet, FileText, Globe, MessageSquare, MessagesSquare, Network, Presentation, X } from "@/components/icons/lucide"
+import { ClipboardCheck, Code2Icon, File, FileSpreadsheet, FileText, Globe, MessageSquare, MessagesSquare, Network, Presentation, X } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import {
@@ -48,7 +48,7 @@ type Panel = { items: PaneEntry[]; active: Key }
 
 const PANE_ICONS: Record<DesktopPaneIcon, ComponentType<{ className?: string }>> = {
   doc: FileText, slides: Presentation, page: Globe, html: Globe, code: Code2Icon, table: FileSpreadsheet,
-  file: File, forwarded: MessagesSquare, message: MessageSquare, diagram: Network,
+  file: File, forwarded: MessagesSquare, message: MessageSquare, diagram: Network, tasks: ClipboardCheck,
 }
 
 function PaneItemHost({ item, active, slotId, onClose, onCloseKey, onGuard }: {

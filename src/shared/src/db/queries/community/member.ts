@@ -19,6 +19,7 @@ import {
 import { escapeLikePattern } from "../../../lib/sql-like";
 import { jsonTextSet } from "../json-set";
 import { buildCreatorHandoffStatement } from "./channel";
+import { buildDeleteBotTaskEventsForUsersInServerChannels } from "./bot-task";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 import { buildPruneServerRailStatement } from "./server-rail";
 import { chunk, maxInParams } from "../chunk";
@@ -101,6 +102,7 @@ export function buildMemberRemovalCleanupStatements(
       inArray(communityMessageMark.channelId, serverChannelIds),
       inArray(communityMessageMark.userId, jsonTextSet(db, removedUserIds)),
     ));
+  const cleanupBotTaskEvents = buildDeleteBotTaskEventsForUsersInServerChannels(db, serverChannelIds, removedUserIds);
   const cleanupChannelPins = buildDeleteChannelPinsForUsersInChannelsStatement(
     db,
     removedUserIds,
@@ -115,6 +117,7 @@ export function buildMemberRemovalCleanupStatements(
     cleanupBotFollows,
     cleanupChannelMemberships,
     cleanupMessageMarks,
+    cleanupBotTaskEvents,
     cleanupChannelPins,
     removeBots,
   };
@@ -148,6 +151,7 @@ export async function removeMemberAndOwnerBots(
     removeTarget,
     cleanup.removeBots,
     cleanup.cleanupChannelPins,
+    cleanup.cleanupBotTaskEvents,
   ] as any)) as any[];
   const removed = (results[7] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
   if (!removed) return null;

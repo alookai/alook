@@ -1238,4 +1238,39 @@ describe("useMessageListController", () => {
       view.unmount()
     }
   })
+
+  it("keeps items referentially stable across bot task note/status updates when task message IDs are unchanged (P1-5)", () => {
+    const messages = [
+      { ...baseMessage, id: "m1", authorId: "u1", authorName: "Alice", content: "Ship it", createdAt: "2026-06-01T12:00:00Z" },
+      { ...baseMessage, id: "m2", authorId: "u2", authorName: "Bob", content: "Looks good", createdAt: "2026-06-01T12:01:00Z" },
+    ]
+    const taskV1 = {
+      id: "m1", messageId: "m1", channelId: "general", title: "Ship it", status: "running" as const,
+      latestNote: "Step 1", createdAt: "2026-06-01T12:00:00Z", updatedAt: "2026-06-01T12:02:00Z", participants: [],
+    }
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({ messages, tasksByMessageId: new Map([["m1", taskV1]]) }),
+    }))
+    try {
+      const itemsV1 = latest.items
+      expect(itemsV1.some((it) => it.kind === "message" && it.m.id === "m1" && it.hasBotTask)).toBe(true)
+
+      // Note & status update with identical message ID keys -> MUST preserve exact items reference
+      const taskV2 = { ...taskV1, status: "blocked" as const, latestNote: "Need answer", updatedAt: "2026-06-01T12:03:00Z" }
+      view.rerender(React.createElement(Probe, {
+        value: props({ messages, tasksByMessageId: new Map([["m1", taskV2]]) }),
+      }))
+      expect(latest.items).toBe(itemsV1)
+
+      // Adding a new task key + pinnedIds merges unfoldableMessageIds cleanly and marks m2 with hasBotTask
+      const taskM2 = { ...taskV1, id: "m2", messageId: "m2", title: "Looks good" }
+      view.rerender(React.createElement(Probe, {
+        value: props({ messages, pinnedIds: new Set(["m1"]), tasksByMessageId: new Map([["m1", taskV2], ["m2", taskM2]]) }),
+      }))
+      expect(latest.items).not.toBe(itemsV1)
+      expect(latest.items.some((it) => it.kind === "message" && it.m.id === "m2" && it.hasBotTask)).toBe(true)
+    } finally {
+      view.unmount()
+    }
+  })
 })

@@ -81,6 +81,28 @@ function shouldSkipRedundantOverlayDispatch(
   return true
 }
 
+function invalidateOpenChannelBotTaskDetails(
+  queryClient: CommunityWsHandlerContext["queryClient"],
+  channelId: string,
+  directMessageId?: string | null,
+) {
+  if (directMessageId) {
+    const key = communityKeys.botTaskDetail(directMessageId)
+    if (queryClient.getQueryState(key)) {
+      void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" })
+    }
+  }
+  const parentMsgId = getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)?.parentMessageId
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
+    if (query.queryKey.length !== 3) continue
+    const detail = query.state.data as { task?: { messageId: string; channelId: string } } | undefined
+    if (!detail?.task) continue
+    if (detail.task.channelId === channelId || (parentMsgId && detail.task.messageId === parentMsgId)) {
+      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" })
+    }
+  }
+}
+
 export function handleMessageCreate(
   event: CommunityMessageCreate,
   {
@@ -178,6 +200,7 @@ export function handleMessageCreate(
   }
 
   clearTypingIndicator(queryClient, typingScopeKey(event, sub), event.message.authorId)
+  invalidateOpenChannelBotTaskDetails(queryClient, event.channelId, event.message.replyToId ?? projected.replyTo?.id)
 
   if (
     event.serverId &&
@@ -241,6 +264,7 @@ export function handleMessageUpdated(
   if (event.approval && (event.approval.status !== "pending" || event.approval.waitingOn !== "you")) {
     invalidateFriends(context.projection)
   }
+  invalidateOpenChannelBotTaskDetails(context.queryClient, event.channelId, event.messageId)
 }
 
 export function handleMessageDelete(
@@ -250,6 +274,11 @@ export function handleMessageDelete(
   if (event.wasPinned) {
     invalidatePins(context.projection, event.channelId)
   }
+  const cachedBotTasks = context.queryClient.getQueryData<{ tasks?: Array<{ messageId: string }> }>(communityKeys.botTasks())
+  if (cachedBotTasks?.tasks?.some((t) => t.messageId === event.messageId)) {
+    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
+  }
+  invalidateOpenChannelBotTaskDetails(context.queryClient, event.channelId, event.messageId)
   const registry = getCommunityDbRegistry(context.queryClient)
   const needsAttentionReconcile = !registry || (
     [...registry.collections.attentionScopes.values()].some(

@@ -10,6 +10,7 @@ import {
 } from "../../community-schema";
 import { jsonTextSet } from "../json-set";
 import { filterChannelVisibleUserIds, listReadableChannelsForUser } from "./channel";
+import { buildDeleteBotTaskEventsForUsersInChannelTree } from "./bot-task";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 
 export interface RemovedBotFollowRow {
@@ -192,6 +193,7 @@ export async function cleanupDroppedPermissionState(
             ),
           ),
         ),
+      buildDeleteBotTaskEventsForUsersInChannelTree(db, channelId, childIds, userIds[0]!, userIds, []),
     );
   }
   if (opts.clearChildNotify) {

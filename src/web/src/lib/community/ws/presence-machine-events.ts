@@ -18,6 +18,7 @@ import {
   type CommunityBotAuditEvent,
   type CommunityBotRuntimeSnapshot,
   type CommunityBotRuntimeUpdate,
+  type CommunityBotTaskUpdate,
   type CommunityMachineCreated,
   type CommunityMachineQuotaUpdated,
   type CommunityMachineRemoved,
@@ -126,6 +127,17 @@ export function handleBotRuntimeSnapshot(event: CommunityBotRuntimeSnapshot, { q
 
 export function handleBotRuntimeUpdate(event: CommunityBotRuntimeUpdate, { queryClient }: PresenceMachineEventContext) {
   getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
+  if (event.removedBotIds?.length) {
+    void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
+  }
+}
+
+export function handleBotTaskUpdate(event: CommunityBotTaskUpdate, { queryClient }: PresenceMachineEventContext) {
+  getCommunityRuntime(queryClient).ws.actions.setHasBotTasks(true)
+  if (event.state === "sync") return
+  void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
+  void queryClient.invalidateQueries({ queryKey: communityKeys.botTaskDetail(event.messageId), exact: true, refetchType: "active" })
+  void queryClient.invalidateQueries({ queryKey: communityKeys.botMarks(event.botId), exact: true, refetchType: "active" })
 }
 
 export async function handleMachineCreated(

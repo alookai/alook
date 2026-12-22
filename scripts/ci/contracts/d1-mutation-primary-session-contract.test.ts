@@ -251,6 +251,10 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Primary-authoritative security credential listing after access-code create/revoke",
   "src/api/src/routes/billing.ts:GET:/":
     "Calls getBillingSummary -> reconcileBilling(), which writes reconciled Stripe state to D1",
+  "src/api/src/routes/bots/tasks.ts:GET:/tasks":
+    "Immediately refetched on BOT_TASK_UPDATE WS push after mark/unmark writes; must avoid D1 read-replica lag",
+  "src/api/src/routes/bots/tasks.ts:GET:/tasks/:messageId":
+    "Immediately refetched on BOT_TASK_UPDATE / message.create WS push and after reply POST; must avoid D1 read-replica lag",
   "src/api/src/routes/daemon/lifecycle.ts:GET:/bots":
     "Uses getDb() on normal polls; switches to getPrimaryDb() only when ?includeInactive=true",
   "src/api/src/routes/daemon/lifecycle.ts:GET:/follow":

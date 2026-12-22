@@ -398,6 +398,7 @@ export function estimateFlatItemSize(
   }
   if (m.pages?.length) bodyHeight += m.pages.length * PAGE_EMBED_HEIGHT_PX
   if (m.reactions?.length) bodyHeight += REACTIONS_HEIGHT_PX
+  if (item.hasBotTask) bodyHeight += THREAD_PILL_HEIGHT_PX
   if (m.thread) bodyHeight += THREAD_PILL_HEIGHT_PX
   if (m.failed) bodyHeight += FAILED_BAR_HEIGHT_PX
 

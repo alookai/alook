@@ -52,6 +52,7 @@ import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
 import { getLoadedDmRoute } from "./dm-route-cache"
 import { DesktopChatPane } from "./desktop-tabs/desktop-chat-pane"
+import { LazyTaskDetailSheet } from "../tasks/lazy-task-detail-sheet"
 
 const LazyDmRoute = createPreloadableLazy(
   () => import("./community-me-routes-bundle").then(m => m.DmRoute),
@@ -474,12 +475,14 @@ export function ShellFrameView({
           <div hidden={Boolean(slotId)} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
             <DesktopChatPane key={profile.currentUser.id} active={!slotId} enablePane={breakpoint === "desktop"} guardSlotId={desktopSlotId(profile.currentUser.id, DESKTOP_HOME_ID)}>
               {!slotId ? (awaitingDesktopSlot ? <CommunityPendingFrame href={contentHref} /> : main) : null}
+              {!slotId && <LazyTaskDetailSheet />}
             </DesktopChatPane>
           </div>
           {desktopTabs?.focusedSlots?.map(({ slotId: id, routeKey }) => (
             <div key={id} hidden={id !== slotId} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
               <DesktopDestination key={routeKey} routeKey={routeKey} slotId={id} active={id === slotId} enablePane={breakpoint === "desktop"}>
                 {id === slotId ? main : null}
+                {id === slotId && <LazyTaskDetailSheet />}
               </DesktopDestination>
             </div>
           ))}

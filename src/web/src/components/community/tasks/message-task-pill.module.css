@@ -1,0 +1,81 @@
+/* ── Task Status Tokens & Badge (Technostalgia backlit amber focal > calm emerald > quiet muted) ── */
+.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip {
+  --tb-amber: #d97706;
+  --tb-ink: #231404;
+  --tb-border: #d97706;
+  --tb-badge-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 1px 2px rgb(180 83 9 / 0.22);
+  --tb-chip-bg: #fffbeb;
+  --tb-chip-border: rgb(217 119 6 / 0.45);
+  --tb-chip-hover-bg: #fef3c7;
+  --tb-dot-bg: #f59e0b;
+  --tb-dot-shadow: 0 0 0 2px rgb(245 158 11 / 0.28);
+}
+:global(.alook-tn[data-tn-mode="dark"]) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip),
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip),
+:global(.dark) :is(.taskStatusBadge, .taskGlyphBlocked, .taskTimelineDotBlocked, .taskChip) {
+  --tb-amber: #fbbf24;
+  --tb-ink: #1c1002;
+  --tb-border: #fcd34d;
+  --tb-badge-shadow: inset 0 1px 0 rgb(255 255 255 / 0.48), 0 0 12px -2px rgb(245 158 11 / 0.5);
+  --tb-chip-bg: rgb(245 158 11 / 0.11);
+  --tb-chip-border: rgb(251 191 36 / 0.4);
+  --tb-chip-hover-bg: rgb(245 158 11 / 0.18);
+  --tb-dot-bg: #fbbf24;
+  --tb-dot-shadow: 0 0 0 2px rgb(251 191 36 / 0.34), 0 0 8px rgb(245 158 11 / 0.55);
+}
+
+.taskStatusBadge {
+  display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.3125rem;
+  border-radius: 9999px; padding: 0.125rem 0.5625rem;
+  border: 1px solid color-mix(in oklab, var(--status-online) 35%, transparent);
+  background: color-mix(in oklab, var(--status-online) 12%, transparent);
+  font-size: 0.75rem; font-weight: 600; line-height: 1.125rem; color: var(--approval-pass);
+}
+.taskStatusBadge[data-task-status="blocked"], .taskChipBlockedPill {
+  border-color: var(--tb-border);
+  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%);
+  color: var(--tb-ink);
+  box-shadow: var(--tb-badge-shadow);
+}
+.taskStatusBadge[data-task-status="blocked"] { letter-spacing: -0.005em; }
+.taskChipBlockedPill {
+  display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.25rem;
+  border-radius: 9999px; border: 1px solid var(--tb-border); padding: 0.0625rem 0.4375rem;
+  font-size: 0.6875rem; font-weight: 700; line-height: 1rem;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.42);
+}
+:is(.taskStatusBadge[data-task-status="blocked"], .taskChipBlockedPill) [data-task-status-glyph="blocked"] { color: currentColor; }
+.taskStatusBadge[data-task-status="done"] {
+  border-color: color-mix(in oklab, var(--border) 85%, transparent);
+  background: color-mix(in oklab, var(--muted) 68%, transparent);
+  color: var(--muted-foreground);
+}
+
+.taskGlyphBlocked { color: var(--tb-amber); }
+.taskGlyphDone { color: var(--approval-pass); opacity: 0.8; }
+.taskTimelineDotBlocked { background: var(--tb-dot-bg); box-shadow: var(--tb-dot-shadow); }
+
+/* ── In-chat Task Pill (matches native Thread pill family; zero left accent bar) ── */
+.taskChip {
+  position: relative; display: inline-flex; align-items: center; gap: 0.375rem;
+  min-width: 0; max-width: 100%; min-height: 1.625rem; overflow: hidden;
+  border-radius: 0.5rem; padding: 0.1875rem 0.5625rem; text-align: left;
+  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  background: color-mix(in oklab, var(--muted) 45%, transparent);
+  font-size: 0.75rem; line-height: 1.125rem; color: var(--foreground); cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 90ms ease-out;
+}
+.taskChip::before { content: ""; position: absolute; inset: -0.5rem 0; }
+@media (min-width: 640px) { .taskChip::before { display: none; } }
+.taskChip[data-task-status="blocked"] { border-color: var(--tb-chip-border); background: var(--tb-chip-bg); }
+.taskChipArrow { width: 0.75rem; height: 0.75rem; flex-shrink: 0; color: color-mix(in oklab, var(--muted-foreground) 60%, transparent); transition: transform 150ms ease-out, color 150ms ease-out; }
+.taskChip:active { transform: translate3d(0, 1px, 0); }
+@media (hover: hover) and (pointer: fine) {
+  .taskChip:hover { border-color: var(--border); background: color-mix(in oklab, var(--accent) 70%, transparent); }
+  .taskChip[data-task-status="blocked"]:hover { border-color: var(--tb-border); background: var(--tb-chip-hover-bg); }
+  .taskChip:hover .taskChipArrow { transform: translate3d(2px, -2px, 0); color: var(--foreground); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .taskChip, .taskChipArrow { transition: none !important; }
+  .taskChip:active { transform: none; }
+}

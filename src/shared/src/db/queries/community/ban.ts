@@ -140,6 +140,7 @@ export async function banUserFromServer(
     removeTargetMember,
     ...(input.botUserIds.length > 0 ? [cleanup.removeBots] : []),
     cleanup.cleanupChannelPins,
+    cleanup.cleanupBotTaskEvents,
   ] as any)) as any[];
 
   const ban = (results[0] as Array<typeof communityServerBan.$inferSelect>)[0]!;

@@ -102,6 +102,9 @@ type CommunityStoreState = {
   // Reply → navigate → destination page seeds its composer). See `PendingReply`.
   pendingReply: PendingReply | null
 
+  // Currently opened Bot Task detail (by source messageId); hosted in DesktopChatPane or CommunitySheet.
+  activeTaskMessageId: string | null
+
   secondaryChannelOwner: symbol | null
 
   // What the WS handler should treat as "focused" for setQueryData vs
@@ -121,6 +124,7 @@ type CommunityStoreState = {
   unsubscribe: () => void
   setAcceptedMachinePairing: (receipt: { tokenId: string; machineId: string } | null) => void
   setPendingReply: (reply: PendingReply | null) => void
+  setActiveTaskMessageId: (messageId: string | null) => void
   registerUiHandlers: (handlers: CommunityUiHandlers) => void
   reset: () => void
 }
@@ -136,6 +140,7 @@ const initialState = (): Pick<
   | "lastTypingSent"
   | "acceptedMachinePairing"
   | "pendingReply"
+  | "activeTaskMessageId"
   | "secondaryChannelOwner"
   | "subscription"
   | "uiHandlers"
@@ -147,13 +152,14 @@ const initialState = (): Pick<
   lastTypingSent: new Map(),
   acceptedMachinePairing: null,
   pendingReply: null,
+  activeTaskMessageId: null,
   secondaryChannelOwner: null,
   subscription: {},
   uiHandlers: {},
 })
 
 export function createCommunityStore() {
-  return createStore<ReturnType<typeof initialState>, Pick<CommunityStoreState, "setCurrentServerId" | "setCurrentChannelId" | "subscribe" | "claimSecondaryChannel" | "releaseSecondaryChannel" | "unsubscribe" | "setAcceptedMachinePairing" | "setPendingReply" | "registerUiHandlers" | "reset">>(initialState(), ({ setState, get }) => ({
+  return createStore<ReturnType<typeof initialState>, Pick<CommunityStoreState, "setCurrentServerId" | "setCurrentChannelId" | "subscribe" | "claimSecondaryChannel" | "releaseSecondaryChannel" | "unsubscribe" | "setAcceptedMachinePairing" | "setPendingReply" | "setActiveTaskMessageId" | "registerUiHandlers" | "reset">>(initialState(), ({ setState, get }) => ({
 
   setCurrentServerId: (id) => {
     if (get().currentServerId === id) return
@@ -224,6 +230,11 @@ export function createCommunityStore() {
     if (samePendingReply(get().pendingReply, reply)) return
     setState((state) => ({ ...state, ...{ pendingReply: reply } }))
     notifyAutoReloadBlockerChanged()
+  },
+
+  setActiveTaskMessageId: (messageId) => {
+    if (get().activeTaskMessageId === messageId) return
+    setState((state) => ({ ...state, activeTaskMessageId: messageId }))
   },
 
   registerUiHandlers: (handlers) => {

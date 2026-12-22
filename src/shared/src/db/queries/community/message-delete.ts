@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, notExists, notInArray, sql } from "drizzle-orm";
 import {
   communityAttachment,
+  communityBotTaskEvent,
   communityChannel,
   communityChannelMember,
   communityMention,
@@ -466,6 +467,10 @@ async function softDeleteMessageAttempt(
     .delete(communityServerSetupRequest)
     .where(and(eq(communityServerSetupRequest.messageId, input.messageId), messageDeletedGuard));
 
+  const deleteBotTaskEvents = db
+    .delete(communityBotTaskEvent)
+    .where(and(eq(communityBotTaskEvent.messageId, input.messageId), messageDeletedGuard));
+
   const preSoftDeleteCleanup = [
     deleteAttachments,
     deletePins,
@@ -480,6 +485,7 @@ async function softDeleteMessageAttempt(
     deleteBotCreationRequests,
     deleteBotTriggerRequests,
     deleteServerSetupRequests,
+    deleteBotTaskEvents,
   ];
   const hasImpacted = impactedUserIds.length > 0;
   const revisionIndex = 0;

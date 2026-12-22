@@ -229,6 +229,39 @@ describe("buildMessageTimeline", () => {
     expect(capped.indexById.has("w0")).toBe(false)
     expect(capped.anchors.at(-1)!.id).toBe(`w${MAX_TIMELINE_SCAN_MESSAGES + 119}`)
   })
+
+  it("promotes messages present in botTasksByMessageId into timeline anchors and bubbles mid-chain tasks to rootId with blocked > running > done precedence", () => {
+    const messages: Msg[] = [
+      makeMsg("m1", { authorId: "u-peer", authorName: "Peer", content: "Normal peer message" }),
+      makeMsg("m2", { authorId: "u-peer", authorName: "Peer", content: "Bot task on peer message" }),
+      makeMsg("m3", { authorId: "u-me", authorName: "Viewer", content: "Viewer ask with running task" }),
+      makeMsg("m4", { authorId: "u-peer", authorName: "Peer", content: "Mid-chain blocked task", replyTo: { id: "m3", authorId: "u-me", authorName: "Viewer", text: "Viewer ask" } }),
+      makeMsg("m5", { authorId: "u-peer", authorName: "Peer", content: "Later done task in same chain", replyTo: { id: "m4", authorId: "u-peer", authorName: "Peer", text: "Mid-chain" } }),
+    ]
+    const botTasksByMessageId = new Map([
+      ["m2", {
+        id: "m2", messageId: "m2", channelId: "ch1", title: "Peer task", status: "running" as const,
+        latestNote: "In progress", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z", participants: [],
+      }],
+      ["m3", {
+        id: "m3", messageId: "m3", channelId: "ch1", title: "Root running task", status: "running" as const,
+        latestNote: "Running", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:06:00.000Z", participants: [],
+      }],
+      ["m4", {
+        id: "m4", messageId: "m4", channelId: "ch1", title: "Mid-chain blocker", status: "blocked" as const,
+        latestNote: "Need decision", createdAt: "2026-12-22T01:07:00.000Z", updatedAt: "2026-12-22T01:07:00.000Z", participants: [],
+      }],
+      ["m5", {
+        id: "m5", messageId: "m5", channelId: "ch1", title: "Done subtask", status: "done" as const,
+        latestNote: "Finished", createdAt: "2026-12-22T01:08:00.000Z", updatedAt: "2026-12-22T01:08:00.000Z", participants: [],
+      }],
+    ])
+    const model = buildMessageTimeline(messages, { viewerUserId: "u-me", botTasksByMessageId })
+    expect(model.anchors.map((a) => [a.id, a.botTask?.id, a.botTask?.status])).toEqual([
+      ["m2", "m2", "running"],
+      ["m3", "m4", "blocked"],
+    ])
+  })
 })
 
 describe("computeTimelineMaxTicks & sampleTimelineAnchors", () => {
