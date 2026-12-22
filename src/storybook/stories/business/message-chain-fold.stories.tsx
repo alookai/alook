@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
@@ -59,12 +59,17 @@ const S6 = storyMsg("split-b6", 8, "demo-alli", 100, "Inbox cards are wired with
 const MID_THREAD_HUMAN_SPLIT: Msg[] = [S0, S1, S2, S3, SH, S4, S5, S6]
 
 function ChannelPane({
-  paneId, channelId, messages, label, isMobile = false, scrollToMessageId, className,
+  paneId, channelId, messages, label, isMobile = false, defaultExpandFirstChain = false, className,
 }: {
-  paneId: string; channelId: string; messages: Msg[]; label?: string; isMobile?: boolean; scrollToMessageId?: string; className?: string
+  paneId: string; channelId: string; messages: Msg[]; label?: string; isMobile?: boolean; defaultExpandFirstChain?: boolean; className?: string
 }) {
+  const paneRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!defaultExpandFirstChain) return
+    paneRef.current?.querySelector<HTMLButtonElement>('[data-slot="message-chain-fold-trigger"][aria-expanded="false"]')?.click()
+  }, [defaultExpandFirstChain])
   return (
-    <div data-testid={paneId} className={className ?? "flex min-h-0 min-w-0 flex-1 flex-col gap-1.5"}>
+    <div ref={paneRef} data-testid={paneId} className={className ?? "flex min-h-0 min-w-0 flex-1 flex-col gap-1.5"}>
       {label ? <div className="px-1 text-xs font-medium text-muted-foreground">{label}</div> : null}
       <AppSurface className={isMobile
         ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -80,7 +85,6 @@ function ChannelPane({
                 messages={messages}
                 viewerUserId="demo-gus"
                 botAuthorIds={DEMO_BOT_IDS}
-                scrollToMessageId={scrollToMessageId}
                 historyStartKnown
                 onOpenThread={fn()}
                 onReply={fn()}
@@ -114,7 +118,7 @@ function DesktopLightSideBySideScene() {
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 gap-2">
         <ChannelPane paneId="chain-fold-pane-collapsed" channelId="story-chain-fold-light-collapsed" messages={TWO_TOPIC_BURSTS} label="Collapsed (2 concurrent bursts)" />
-        <ChannelPane paneId="chain-fold-pane-expanded" channelId="story-chain-fold-light-expanded" messages={TWO_TOPIC_BURSTS} scrollToMessageId="topic-a-step-1" label="Topic A expanded (single-open)" className="hidden min-h-0 min-w-0 flex-1 flex-col gap-1.5 md:flex" />
+        <ChannelPane paneId="chain-fold-pane-expanded" channelId="story-chain-fold-light-expanded" messages={TWO_TOPIC_BURSTS} defaultExpandFirstChain label="Topic A expanded (single-open)" className="hidden min-h-0 min-w-0 flex-1 flex-col gap-1.5 md:flex" />
       </div>
     </div>
   )
@@ -180,7 +184,7 @@ export const DesktopDarkWithPreference: Story = {
   render: () => (
     <div className="flex h-screen w-full gap-2.5 overflow-hidden bg-(--app-frame) p-2.5">
       <ChannelPane paneId="chain-fold-pane-collapsed" channelId="story-chain-fold-dark-collapsed" messages={TWO_TOPIC_BURSTS} label="Collapsed (2 concurrent bursts)" />
-      <ChannelPane paneId="chain-fold-pane-expanded" channelId="story-chain-fold-dark-expanded" messages={TWO_TOPIC_BURSTS} scrollToMessageId="topic-a-step-1" label="Topic A expanded (single-open)" className="hidden min-h-0 min-w-0 flex-1 flex-col gap-1.5 md:flex" />
+      <ChannelPane paneId="chain-fold-pane-expanded" channelId="story-chain-fold-dark-expanded" messages={TWO_TOPIC_BURSTS} defaultExpandFirstChain label="Topic A expanded (single-open)" className="hidden min-h-0 min-w-0 flex-1 flex-col gap-1.5 md:flex" />
       <div className="hidden w-92 shrink-0 flex-col gap-1.5 lg:flex">
         <div className="px-1 text-xs font-medium text-muted-foreground">User Settings → Appearance</div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-(--shell-radius) border border-border/50 bg-(--settings-frame) p-5">
