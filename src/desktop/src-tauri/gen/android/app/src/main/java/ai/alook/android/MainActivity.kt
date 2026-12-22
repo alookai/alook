@@ -238,9 +238,11 @@ class MainActivity : TauriActivity() {
         val trustedOrigins = AndroidNativeBridge.allowedOriginRules(isDebug)
         // Defense-in-depth alongside RustWebView blocking JS interface registration
         // for "ipc" and neutered Ipc.kt: remove any frame-blind "ipc" JS interface and
-        // install an origin- and main-frame-verified WebMessageListener for window.ipc.
+        // any prior "ipc" WebMessageListener before installing our origin- and
+        // main-frame-verified WebMessageListener for window.ipc.
         webView.removeJavascriptInterface("ipc")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.removeWebMessageListener(webView, "ipc")
             val rustWebView = webView as? RustWebView
             if (rustWebView != null) {
                 WebViewCompat.addWebMessageListener(
@@ -249,7 +251,8 @@ class MainActivity : TauriActivity() {
                     trustedOrigins,
                 ) { view, message, sourceOrigin, isMainFrame, _ ->
                     if (isDestroyed || isFinishing || mainWebView !== view) return@addWebMessageListener
-                    val payload = message.data ?: return@addWebMessageListener
+                    val payload = try { message.data } catch (e: IllegalStateException) { null }
+                        ?: return@addWebMessageListener
                     val currentUrl = view.url ?: return@addWebMessageListener
                     if (!AndroidNativeBridge.shouldDispatchMainFrameIpc(
                             isMainFrame = isMainFrame,
@@ -271,7 +274,8 @@ class MainActivity : TauriActivity() {
             ) { view, message, sourceOrigin, isMainFrame, replyProxy ->
                 if (!isMainFrame || isDestroyed || isFinishing || mainWebView !== view) return@addWebMessageListener
                 if (!AndroidNativeBridge.isAllowedOrigin(sourceOrigin.toString(), isDebug)) return@addWebMessageListener
-                when (val parsed = AndroidNativeBridge.parseMessage(message.data)) {
+                val payload = try { message.data } catch (e: IllegalStateException) { null }
+                when (val parsed = AndroidNativeBridge.parseMessage(payload)) {
                     is AndroidNativeBridge.BridgeMessage.Bootstrap -> {
                         activeReplyProxy = replyProxy
                         pushNativeState(replyProxy)

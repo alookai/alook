@@ -299,8 +299,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
                 let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
                     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
                 #[cfg(all(target_os = "macos", debug_assertions))]
-                if let Some(store) = config.data_store_identifier {
-                    builder = builder.data_store_identifier(store);
+                if let Some(store) = config.profile_identifier {
+                    builder = builder.profile_identifier(store);
                 }
                 builder.build()?;
             }
@@ -469,7 +469,7 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
                 .find(|window| window.label == "main")
                 .expect("qa_main_unavailable");
             main.create = false;
-            main.data_store_identifier = Some(commands::QA_NOTIFICATION_STORE_ID);
+            main.profile_identifier = Some(commands::QA_NOTIFICATION_STORE_ID);
         }
     }
     #[cfg(all(desktop, not(windows)))]

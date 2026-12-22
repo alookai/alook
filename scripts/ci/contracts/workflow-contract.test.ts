@@ -141,6 +141,9 @@ const externalLinksCapability = JSON.parse(
 const desktopMacConfig = JSON.parse(
   readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.macos.conf.json"), "utf8"),
 ) as { bundle?: { macOS?: { entitlements?: string; hardenedRuntime?: boolean; signingIdentity?: string } } }
+const desktopLinuxConfig = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.linux.conf.json"), "utf8"),
+) as { bundle?: { targets?: string[] | string } }
 const desktopIosConfig = JSON.parse(
   readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.ios.conf.json"), "utf8"),
 ) as { identifier?: string }
@@ -1916,6 +1919,19 @@ describe("Desktop updater release", () => {
     expect(releaseManifestLib).toContain('"windows-x86_64-nsis"')
     expect(desktopUpdateRoute).toContain("isDesktopUpdaterPlatformKey")
     expect(desktopUpdateRoute).toContain("readReleaseManifestFromKv")
+  })
+
+  it("keeps Linux desktop bundle targets aligned with release artifacts and excludes pacman", async () => {
+    const { targetSpec } = await import("../release/desktop-release-artifacts.mjs")
+    const linuxTargets = desktopLinuxConfig.bundle?.targets
+    expect(Array.isArray(linuxTargets)).toBe(true)
+    expect(linuxTargets).toEqual(["deb", "rpm", "appimage"])
+    expect(linuxTargets).not.toContain("pacman")
+    expect(linuxTargets).not.toContain("all")
+    const linuxSpecSources = targetSpec("linux-x86_64", "0.1.110")
+      .filter((entry) => !entry.roles.includes("signature"))
+      .map((entry) => entry.source.split("/")[1])
+    expect(linuxSpecSources).toEqual(linuxTargets)
   })
 
   it("uses an inline unsigned-build overlay without mutating tracked configuration", () => {

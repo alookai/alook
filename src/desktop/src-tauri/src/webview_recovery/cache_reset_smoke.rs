@@ -82,7 +82,7 @@ fn apply_config(
         main.visible = true;
         #[cfg(target_os = "macos")]
         {
-            main.data_store_identifier = Some(store_uuid(run_id));
+            main.profile_identifier = Some(store_uuid(run_id));
         }
     }
 }
