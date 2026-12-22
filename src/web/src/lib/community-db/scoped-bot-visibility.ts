@@ -66,6 +66,6 @@ export function clearServerScopedBotVisibility(
   store.setState(() => next)
 }
 
-export function clearAllServerScopedBotVisibility(store: ServerBotVisibilityStore): void {
-  if (store.get().size > 0) store.setState(() => new Map())
+export function clearAllServerScopedBotVisibility(store: ServerBotVisibilityStore | undefined): void {
+  if (store && store.get().size > 0) store.setState(() => new Map())
 }
