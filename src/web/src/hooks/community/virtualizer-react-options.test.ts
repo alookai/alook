@@ -6,6 +6,7 @@ import {
   measureCommunityVirtualizerElementFromResizeObserver,
   measureCommunityVirtualizerElementWithStatus,
   observeCommunityVirtualizerRect,
+  observeCommunityVirtualizerRectFromResizeObserver,
 } from "./virtualizer-react-options"
 
 function makeElement(offsetHeight: number, index = 0): HTMLElement {
@@ -145,5 +146,47 @@ describe("observeCommunityVirtualizerRect", () => {
     expect(rawCb).toHaveBeenLastCalledWith({ width: 390, height: 700 })
     expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 390, height: 700 })
     unsub?.()
+  })
+
+  it("seeds initialRect with zero synchronous clientWidth/clientHeight reads in observeCommunityVirtualizerRectFromResizeObserver", () => {
+    let roCb: ((entries: ResizeObserverEntry[]) => void) | null = null
+    class MockRo {
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) { roCb = cb }
+      observe() {}
+      disconnect() {}
+    }
+    let syncReads = 0
+    const scrollEl = {
+      get clientWidth() { syncReads += 1; return 280 },
+      get clientHeight() { syncReads += 1; return 720 },
+      offsetWidth: 280,
+      offsetHeight: 720,
+      getBoundingClientRect: () => ({ width: 280, height: 720 }),
+    }
+    const virtualizerCb = vi.fn()
+    const rawCb = vi.fn()
+    const unsub = observeCommunityVirtualizerRectFromResizeObserver(
+      { scrollElement: scrollEl, targetWindow: { ResizeObserver: MockRo }, options: { initialRect: { width: 240, height: 600 } } } as unknown as Virtualizer<HTMLDivElement, HTMLElement>,
+      virtualizerCb,
+      rawCb,
+    )
+    expect(syncReads).toBe(0)
+    expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 240, height: 600 })
+    roCb?.([{ contentRect: { width: 0, height: 0 } } as unknown as ResizeObserverEntry])
+    expect(rawCb).toHaveBeenLastCalledWith({ width: 0, height: 0 })
+    expect(virtualizerCb).toHaveBeenCalledTimes(1)
+    roCb?.([{ contentRect: { width: 280.4, height: 720.2 } } as unknown as ResizeObserverEntry])
+    expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 280, height: 720 })
+    expect(syncReads).toBe(0)
+    roCb?.([])
+    expect(syncReads).toBe(2)
+    expect(virtualizerCb).toHaveBeenCalledTimes(2)
+    unsub?.()
+    const fallbackCb = vi.fn()
+    observeCommunityVirtualizerRectFromResizeObserver(
+      { scrollElement: scrollEl, targetWindow: { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 1 }, cancelAnimationFrame: () => {} }, options: { initialRect: { width: 240, height: 600 } } } as unknown as Virtualizer<HTMLDivElement, HTMLElement>,
+      fallbackCb,
+    )?.()
+    expect(fallbackCb).toHaveBeenCalledWith({ width: 280, height: 720 })
   })
 })

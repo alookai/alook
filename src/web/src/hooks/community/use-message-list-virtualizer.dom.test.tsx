@@ -2374,4 +2374,34 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(parsePx(conclusionNode.style.top)).toBe(88 + 66 + 74 + 184)
     view.unmount()
   })
+
+  it("marks first ResizeObserver measurement of an estimated row as initial estimate resolution and clears it on subsequent resizes", () => {
+    const scopeKey = "scope-initial-estimate-resolution"
+    recordObservedScrollRect(scopeKey, 390, 736)
+    const items = Array.from({ length: 12 }, (_, idx) => makeMessageItem(`est-${idx}`, idx + 1))
+    const calls: Array<{ key: string | number; isInitial?: boolean }> = []
+    const control = createMockScrollBridgeControl()
+    control.getMode = vi.fn(() => "detached" as const)
+    control.shouldAdjustScrollPositionOnItemSizeChange = vi.fn((item, _d, _o, isInitial) => {
+      calls.push({ key: item.key, isInitial })
+      return Boolean(isInitial)
+    })
+    let virt: VirtualizerInstance | null = null
+    const view = render(
+      <VirtualListHarness
+        items={items} scopeKey={scopeKey} scrollBridgeControl={control}
+        deferWarmScrollAttach={false} deferInitialRowRead
+        scrollerStyle={{ overflow: "auto", height: 736, width: 390 }}
+        onVirtualizer={(instance) => { virt = instance }}
+      />,
+    )
+    const row = view.container.querySelector<HTMLElement>('[data-row-key="msg:est-0"]')!
+    const entry = (blockSize: number) => ({ borderBoxSize: [{ inlineSize: 390, blockSize }] }) as unknown as ResizeObserverEntry
+    act(() => {
+      virt!.resizeItem(0, virt!.options.measureElement!(row, entry(190), virt!))
+      virt!.resizeItem(0, virt!.options.measureElement!(row, entry(240), virt!))
+    })
+    expect(calls).toEqual([{ key: "msg:est-0", isInitial: true }, { key: "msg:est-0", isInitial: false }])
+    view.unmount()
+  })
 })

@@ -795,5 +795,20 @@ describe("ScrollArea", () => {
       await vi.advanceTimersByTimeAsync(20)
     })
     expect(readsA).toBe(1)
+
+    // (d) A nextFrame task on A never flushes early on B's already-armed 1-frame scroll flush, and unmount cancels pending nextFrame rAF cleanly.
+    readsA = 0; readsB = 0; hA = 2000
+    await act(async () => {
+      vpB.scrollTop = 80; fireEvent.scroll(vpB)
+      obsA.callback([{ contentRect: { width: 200, height: hA } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      await vi.advanceTimersByTimeAsync(18)
+    })
+    expect([readsB, readsA]).toEqual([1, 0])
+    await act(async () => { await vi.advanceTimersByTimeAsync(20) })
+    expect(readsA).toBe(1)
+    await act(async () => {
+      obsA.callback([{ contentRect: { width: 200, height: 2200 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+      view.unmount()
+    })
   })
 })

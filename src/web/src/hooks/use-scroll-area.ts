@@ -95,7 +95,9 @@ type ScrollAreaGeometrySnapshot = {
 type ScrollAreaSyncTask = { read: () => ScrollAreaGeometrySnapshot | null; write: (snapshot: ScrollAreaGeometrySnapshot) => void }
 
 const pendingScrollAreaRafTasks = new Set<ScrollAreaSyncTask>()
+const pendingScrollAreaNextFrameTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaRafId: number | null = null
+let scrollAreaNextFrameRafId: number | null = null
 let cancelScrollAreaPostFrame: (() => void) | null = null
 
 const idleTaskDeadlines = new Map<ScrollAreaSyncTask, number>()
@@ -139,7 +141,7 @@ function flushDueIdleTasks() {
 }
 
 function scheduleScrollAreaIdleTask(task: ScrollAreaSyncTask) {
-  if (pendingScrollAreaRafTasks.has(task)) return
+  if (pendingScrollAreaRafTasks.has(task) || pendingScrollAreaNextFrameTasks.has(task)) return
   idleTaskDeadlines.set(task, Date.now() + IDLE_RESIZE_COALESCE_MS)
   armIdleTimer()
 }
@@ -158,6 +160,7 @@ function flushPendingScrollAreaRafTasks() {
 
 function scheduleScrollAreaPostFrameTask(task: ScrollAreaSyncTask) {
   deleteIdleTask(task)
+  pendingScrollAreaNextFrameTasks.delete(task)
   pendingScrollAreaRafTasks.add(task)
   if (cancelScrollAreaPostFrame === null) {
     if (scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
@@ -168,29 +171,42 @@ function scheduleScrollAreaPostFrameTask(task: ScrollAreaSyncTask) {
   }
 }
 
+function armScrollAreaFrameFlush() {
+  if (scrollAreaRafId !== null || cancelScrollAreaPostFrame !== null || pendingScrollAreaRafTasks.size === 0) return
+  scrollAreaRafId = requestAnimationFrame(() => {
+    scrollAreaRafId = null
+    if (pendingScrollAreaRafTasks.size === 0) return
+    cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
+  })
+}
+
 function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask, nextFrame = false) {
   deleteIdleTask(task)
-  pendingScrollAreaRafTasks.add(task)
   if (typeof requestAnimationFrame !== "function") {
-    if (cancelScrollAreaPostFrame === null) {
-      cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
+    pendingScrollAreaRafTasks.add(task)
+    if (cancelScrollAreaPostFrame === null) cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
+    return
+  }
+  if (nextFrame && !pendingScrollAreaRafTasks.has(task)) {
+    pendingScrollAreaNextFrameTasks.add(task)
+    if (scrollAreaNextFrameRafId === null) {
+      scrollAreaNextFrameRafId = requestAnimationFrame(() => {
+        scrollAreaNextFrameRafId = null
+        for (const deferred of pendingScrollAreaNextFrameTasks) pendingScrollAreaRafTasks.add(deferred)
+        pendingScrollAreaNextFrameTasks.clear()
+        armScrollAreaFrameFlush()
+      })
     }
     return
   }
-  if (scrollAreaRafId === null && cancelScrollAreaPostFrame === null) {
-    const armPostFrame = () => {
-      scrollAreaRafId = null
-      if (pendingScrollAreaRafTasks.size === 0) return
-      cancelScrollAreaPostFrame = schedulePostFrame(flushPendingScrollAreaRafTasks)
-    }
-    scrollAreaRafId = requestAnimationFrame(
-      nextFrame ? () => { scrollAreaRafId = requestAnimationFrame(armPostFrame) } : armPostFrame,
-    )
-  }
+  pendingScrollAreaNextFrameTasks.delete(task)
+  pendingScrollAreaRafTasks.add(task)
+  armScrollAreaFrameFlush()
 }
 
 function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
   pendingScrollAreaRafTasks.delete(task)
+  pendingScrollAreaNextFrameTasks.delete(task)
   if (pendingScrollAreaRafTasks.size === 0) {
     if (scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(scrollAreaRafId)
@@ -198,6 +214,10 @@ function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
     }
     cancelScrollAreaPostFrame?.()
     cancelScrollAreaPostFrame = null
+  }
+  if (pendingScrollAreaNextFrameTasks.size === 0 && scrollAreaNextFrameRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(scrollAreaNextFrameRafId)
+    scrollAreaNextFrameRafId = null
   }
   deleteIdleTask(task)
 }

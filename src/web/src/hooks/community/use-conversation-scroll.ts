@@ -611,7 +611,7 @@ function createScrollEngine(
       else snapshotGeometry(root, geo)
       recordSyncedLayout(root, prevFirstKey, prevTailKey)
     },
-    shouldAdjustScrollPositionOnItemSizeChange(item, delta, scrollOffset) {
+    shouldAdjustScrollPositionOnItemSizeChange(item, delta, scrollOffset, isInitialEstimateResolution) {
       const root = getRoot()
       if (!root) return false
       const change = takePreviewResize(root, item.index, delta)
@@ -621,7 +621,7 @@ function createScrollEngine(
       const currentFirstKey = firstMessageKeyOf(props.items)
       if (prevFirstKey !== null && currentFirstKey !== null && prevFirstKey !== currentFirstKey && !isLeadingFirstKeyFoldTransition(props.items, prevFirstKey, currentFirstKey)) return false
       const anchorCutoff = currentScrollTop - cutoffOffset
-      if (item.end <= anchorCutoff + 0.5) return true
+      if (item.end <= anchorCutoff + 0.5 || (isInitialEstimateResolution && item.start < anchorCutoff - 0.5)) return true
       if (!change || !state.anchor || manualOriginEpoch !== epoch || !readReady || !props.active || props.entryChanged) return false
       if (props.dataState !== "ready" || props.presentPending || props.isFetchingOlder || props.isFetchingNewer) return false
       if (activeTouch || activePointers.size || scrollBookkeepingNeedsAnchor || performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS) return false

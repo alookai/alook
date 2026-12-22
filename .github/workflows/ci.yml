@@ -2313,10 +2313,15 @@ jobs:
           retention-days: 14
 
   storybook-audit:
-    name: Storybook Browser Audit
+    name: Storybook Browser Audit (${{ matrix.shard }}/${{ matrix.total }})
     needs: scope
     if: needs.scope.outputs.run_storybook_audit == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+        total: [2]
     defaults:
       run:
         shell: bash
@@ -2353,12 +2358,12 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @alook/storybook exec playwright install chromium
       - name: Run Storybook Chromium 5-dimension audit
-        run: pnpm --filter @alook/storybook test
+        run: pnpm --filter @alook/storybook test --shard="${{ matrix.shard }}/${{ matrix.total }}"
       - name: Upload Storybook audit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: storybook-audit-report-${{ github.run_id }}-${{ github.run_attempt }}
+          name: storybook-audit-report-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}
           path: src/storybook/.audit-report/
           if-no-files-found: warn
           retention-days: 14
