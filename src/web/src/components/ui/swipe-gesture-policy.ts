@@ -1,6 +1,6 @@
 export type SwipeDirection = "left" | "right" | "up" | "down"
 
-function resolveElementTarget(target: EventTarget | null): Element | null {
+export function resolveElementTarget(target: EventTarget | null): Element | null {
   if (target instanceof Element) return target
   if (target instanceof Node) return target.parentElement
   return null

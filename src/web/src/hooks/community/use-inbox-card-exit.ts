@@ -19,7 +19,7 @@ const STRIP_ATTRS = [
   "tabindex",
 ] as const
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
@@ -38,12 +38,14 @@ export function useInboxCardExit<T>({
   getKey,
   activeKey,
   suppressExitRef,
+  suppressExitKeyRef,
 }: {
   hostRef: RefObject<HTMLElement | null>
   items: readonly T[]
   getKey: (item: T) => string
   activeKey: string | null
   suppressExitRef?: RefObject<boolean>
+  suppressExitKeyRef?: RefObject<string | null>
 }) {
   const activeNodeRef = useRef<HTMLElement | null>(null)
   const cachedBoxRef = useRef<CachedCardBox | null>(null)
@@ -102,11 +104,20 @@ export function useInboxCardExit<T>({
     const currentKeys = new Set(items.map(getKey))
     const prev = prevRef.current
 
-    if (
-      !suppressExitRef?.current
-      && prev.activeKey !== null
+    const activeRemoved = prev.activeKey !== null
       && prev.keys.has(prev.activeKey)
       && !currentKeys.has(prev.activeKey)
+    const activeChanged = prev.activeKey !== null && activeKey !== prev.activeKey
+    const suppressedByKey = prev.activeKey !== null
+      && suppressExitKeyRef?.current === prev.activeKey
+    if (suppressedByKey && suppressExitKeyRef && (activeRemoved || activeChanged)) {
+      suppressExitKeyRef.current = null
+    }
+
+    if (
+      !suppressExitRef?.current
+      && !suppressedByKey
+      && activeRemoved
       && prev.node
       && prev.box
       && hostRef.current
@@ -171,7 +182,7 @@ export function useInboxCardExit<T>({
       box: cachedBoxRef.current,
     }
     if (activeNodeRef.current) scheduleMeasure()
-  }, [activeKey, getKey, hostRef, items, scheduleMeasure, suppressExitRef])
+  }, [activeKey, getKey, hostRef, items, scheduleMeasure, suppressExitKeyRef, suppressExitRef])
 
   useEffect(() => {
     const ghosts = activeGhostsRef.current

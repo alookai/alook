@@ -28,6 +28,8 @@ import {
   InboxIdentityBadge,
   InboxServerCardIdentity,
   resolveInboxChannelLocation,
+  useInboxCardDirectory,
+  type InboxCardDirectory,
 } from "./inbox-unread-indicator"
 import { InboxUnreadsSkeleton, LazyInboxWorkThreadCard } from "./inbox-deck-placeholders"
 import {
@@ -35,7 +37,9 @@ import {
   buildInboxUnreadEntries,
   collectInboxChannelIds,
   collectInboxProfileIds,
+  groupInboxMentionsByChannel,
   groupInboxTodos,
+  resolveMarkableUnreadTarget,
   unreadEntryChannelId,
   type UnreadDeckEntry,
   type UnreadRowEntry,
@@ -75,13 +79,14 @@ import type { InboxChannelReadAction } from "@/hooks/community/use-inbox-channel
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
 import { tid } from "@/lib/community/testids"
 import type { CommunityProfile } from "@/lib/community/models/people"
-import { useCanonicalCategoriesById, useCanonicalIdentitiesByUserId, useCanonicalServersById, useChannelsByIds, useDmProjection, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useCanonicalIdentitiesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { cn } from "@/lib/utils"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
+import { useIsMobile } from "@/hooks/use-mobile"
 import styles from "./community-inbox-popover.module.css"
 import {
   memo,
@@ -119,30 +124,6 @@ function InboxIconAction({ children, className, compact, ...props }:
     </IconButton>
   )
 }
-
-function useInboxCardDirectory(channelIds: readonly string[]) {
-  const directChannels = useChannelsByIds(channelIds, channelIds.length > 0)
-  const parentIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const channel of directChannels.values()) {
-      if (channel.parentChannelId && !directChannels.has(channel.parentChannelId)) ids.add(channel.parentChannelId)
-    }
-    return [...ids]
-  }, [directChannels])
-  const parentChannels = useChannelsByIds(parentIds, parentIds.length > 0)
-  const channels = useMemo(() => {
-    if (parentChannels.size === 0) return directChannels
-    const merged = new Map(directChannels)
-    for (const [id, row] of parentChannels) merged.set(id, row)
-    return merged
-  }, [directChannels, parentChannels])
-  const categories = useCanonicalCategoriesById()
-  const servers = useCanonicalServersById()
-  const dms = useDmProjection({ includePresence: false })
-  return useMemo(() => ({ channels, categories, servers, dms }), [categories, channels, dms, servers])
-}
-
-type InboxCardDirectory = ReturnType<typeof useInboxCardDirectory>
 
 function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
   const content = selectedText ?? message.content ?? ""
@@ -474,19 +455,7 @@ function UnreadsTab({
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
   const copyMessageHandler = onCopyMessage ?? copyInboxMessageText
-  const mentionsByChannel = useMemo(() => {
-    const map = new Map<string, Mention[]>()
-    for (const mention of mentions) {
-      if (!mention.channelId) continue
-      let bucket = map.get(mention.channelId)
-      if (!bucket) {
-        bucket = []
-        map.set(mention.channelId, bucket)
-      }
-      bucket.push(mention)
-    }
-    return map
-  }, [mentions])
+  const mentionsByChannel = useMemo(() => groupInboxMentionsByChannel(mentions), [mentions])
   const renderMessages = renderUnreadMessages ?? (liveUnreadMessages
     ? (input: InboxUnreadMessagesInput) => <InboxUnreadMessages {...input} />
     : (input: InboxUnreadMessagesInput) => {
@@ -674,8 +643,10 @@ function UnreadsTab({
   }, [latchActiveSelection, onRespondWorkInput])
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
+  const isMobile = useIsMobile()
   const unreadsHostRef = useRef<HTMLDivElement>(null)
   const suppressExitRef = useRef(false)
+  const suppressExitKeyRef = useRef<string | null>(null)
   const registry = useOptionalCommunityDbRegistry()
   const getUnreadEntryKey = useCallback((entry: UnreadDeckEntry) => entry.key, [])
   const bindActiveUnreadSlot = useInboxCardExit({
@@ -684,7 +655,29 @@ function UnreadsTab({
     getKey: getUnreadEntryKey,
     activeKey: activeEntry?.key ?? null,
     suppressExitRef,
+    suppressExitKeyRef,
   })
+
+  const activeSwipeUpAction = useMemo(() => {
+    if (!isMobile || !onMarkChannelRead) return null
+    const target = resolveMarkableUnreadTarget(activeEntry)
+    if (
+      !target
+      || target.throughSeq <= 0
+      || channelReadActions?.get(target.channelId)?.status === "pending"
+    ) {
+      return null
+    }
+    const activeKey = activeEntry!.key
+    return () => {
+      suppressExitKeyRef.current = activeKey
+      void handleMarkChannelRead(target.channelId, target.throughSeq).catch(() => {
+        if (suppressExitKeyRef.current === activeKey) {
+          suppressExitKeyRef.current = null
+        }
+      })
+    }
+  }, [activeEntry, channelReadActions, handleMarkChannelRead, isMobile, onMarkChannelRead])
 
   const renderCardMessages = (
     input: InboxUnreadMessagesInput,
@@ -1164,6 +1157,7 @@ function UnreadsTab({
           promotedKey={promotedKey}
           leadingCardOffset={leadingCardOffset}
           activeSlotRef={bindActiveUnreadSlot}
+          onSwipeUpAction={activeSwipeUpAction}
           renderCard={(entry, meta) => renderUnreadEntry(entry, {
             isActive: meta.isActive,
             isPreviewOnly: meta.isPreviewOnly,

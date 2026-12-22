@@ -1,12 +1,18 @@
 "use client"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useLayoutEffect, type ComponentProps, type ReactNode, type Ref } from "react"
+import { useLayoutEffect, useMemo, type ComponentProps, type ReactNode, type Ref } from "react"
 
 
 import { ArrowUpRight, Inbox } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { NumberTicker } from "@/components/ui/number-ticker"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import {
+  useCanonicalCategoriesById,
+  useCanonicalServersById,
+  useChannelsByIds,
+  useDmProjection,
+} from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import type { UnreadServer } from "@/lib/community/models/inbox"
 import type { EntityKind } from "@/lib/community/models/navigation"
@@ -202,6 +208,30 @@ export function InboxDeckCountPill({ count }: { count: number }) {
     </span>
   )
 }
+
+export function useInboxCardDirectory(channelIds: readonly string[]) {
+  const directChannels = useChannelsByIds(channelIds, channelIds.length > 0)
+  const parentIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const channel of directChannels.values()) {
+      if (channel.parentChannelId && !directChannels.has(channel.parentChannelId)) ids.add(channel.parentChannelId)
+    }
+    return [...ids]
+  }, [directChannels])
+  const parentChannels = useChannelsByIds(parentIds, parentIds.length > 0)
+  const channels = useMemo(() => {
+    if (parentChannels.size === 0) return directChannels
+    const merged = new Map(directChannels)
+    for (const [id, row] of parentChannels) merged.set(id, row)
+    return merged
+  }, [directChannels, parentChannels])
+  const categories = useCanonicalCategoriesById()
+  const servers = useCanonicalServersById()
+  const dms = useDmProjection({ includePresence: false })
+  return useMemo(() => ({ channels, categories, servers, dms }), [categories, channels, dms, servers])
+}
+
+export type InboxCardDirectory = ReturnType<typeof useInboxCardDirectory>
 
 export function InboxUnreadIndicator({ count, fallbackCount = 0, partial = false, open, descriptionId, description, showOverflowCount = false }: {
   count: number

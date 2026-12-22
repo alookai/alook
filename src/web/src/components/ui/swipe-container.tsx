@@ -46,6 +46,7 @@ const SwipeContext = React.createContext({
   kind: "overlay" as SwipeKind,
   swipeDirection: "right" as SwipeDirection,
   cancelledRef: { current: false },
+  cancelActiveSwipeRef: { current: null as (() => void) | null },
 })
 
 export type SwipeRootProps = Drawer.Root.Props & {
@@ -64,8 +65,9 @@ export function SwipeRoot({
   const active = kind === "page" || conversationActive
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(props.defaultOpen ?? false)
   const cancelledRef = React.useRef(false)
+  const cancelActiveSwipeRef = React.useRef<(() => void) | null>(null)
   const back = useNativeBackRoot(onOpenChangeComplete)
-  const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active && !passthrough, active, passthrough, kind, swipeDirection, cancelledRef }}>
+  const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active && !passthrough, active, passthrough, kind, swipeDirection, cancelledRef, cancelActiveSwipeRef }}>
     <Drawer.Root {...props} swipeDirection={swipeDirection}
       open={!passthrough && active && (props.open ?? uncontrolledOpen)}
       onOpenChange={(next, details) => {
@@ -104,13 +106,14 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
   onPointerDown, onPointerMove, onPointerUp, onPointerCancel,
   onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, onClick, onContextMenu, ...props
 }, ref) {
-  const { enabled, kind, passthrough, swipeDirection, cancelledRef } = React.useContext(SwipeContext)
+  const { enabled, kind, passthrough, swipeDirection, cancelledRef, cancelActiveSwipeRef } = React.useContext(SwipeContext)
   const sequence = React.useRef({ started: false, owned: false, touch: false, retired: false })
   const overlayUnsubRef = React.useRef<(() => void) | null>(null)
   const detachOverlayWatch = React.useCallback(() => {
     overlayUnsubRef.current?.()
     overlayUnsubRef.current = null
-  }, [])
+    cancelActiveSwipeRef.current = null
+  }, [cancelActiveSwipeRef])
   const mergedRef = React.useCallback((node: HTMLDivElement | null) => {
     if (!node) detachOverlayWatch()
     if (typeof ref === "function") ref(node)
@@ -120,6 +123,17 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
     detachOverlayWatch()
     sequence.current = { started: true, owned: admitted, touch, retired: false }
     cancelledRef.current = !admitted
+    if (admitted && touch) {
+      const activeCancel = onTouchCancel
+      cancelActiveSwipeRef.current = () => {
+        if (!sequence.current.owned) return
+        cancelTouch({
+          touches: [],
+          nativeEvent: new Event("touchcancel"),
+          timeStamp: performance.now(),
+        } as unknown as React.TouchEvent<HTMLDivElement>, activeCancel)
+      }
+    }
   }
   const finish = () => {
     detachOverlayWatch()
@@ -227,6 +241,13 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
     onClick={(event) => { onClick?.(event); if (kind === "overlay") event.stopPropagation() }}
     onContextMenu={(event) => { onContextMenu?.(event); if (kind === "overlay") event.stopPropagation() }} />
 })
+
+export function useCancelActiveSwipe() {
+  const { cancelActiveSwipeRef } = React.useContext(SwipeContext)
+  return React.useCallback(() => {
+    cancelActiveSwipeRef.current?.()
+  }, [cancelActiveSwipeRef])
+}
 
 export function usePageSwipeStart() {
   const { enabled, kind, swipeDirection } = React.useContext(SwipeContext)

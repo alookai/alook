@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, mockElementGeometry, render, screen, waitFor } from "@/test/react-dom-harness"
-import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeTitle } from "./swipe-container"
+import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeTitle, useCancelActiveSwipe } from "./swipe-container"
 import { canStartSwipe, hasHorizontalScrollableAncestor, isSystemSwipeStart } from "./swipe-gesture-policy"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./context-menu"
 import { Dialog, DialogContent, DialogTitle } from "./dialog"
@@ -657,6 +657,59 @@ describe("shared Drawer interaction", () => {
       expect(pageChanged.mock.calls[0][0]).toBe(false)
     } finally {
       vi.useRealTimers()
+      restore()
+    }
+  })
+
+  it("cancels an active downward touch swipe when a nested gesture calls useCancelActiveSwipe", () => {
+    const onOpenChange = vi.fn()
+    let cancelFn: (() => void) | null = null
+    function NestedCancelProbe() {
+      const cancelActiveSwipe = useCancelActiveSwipe()
+      return (
+        <button
+          type="button"
+          data-testid="nested-swipe-up-target"
+          onPointerMove={() => {
+            cancelFn = cancelActiveSwipe
+            cancelActiveSwipe()
+          }}
+        >
+          Card header
+        </button>
+      )
+    }
+    const view = render(
+      <SwipeRoot open swipeDirection="down" modal={false} disablePointerDismissal onOpenChange={onOpenChange}>
+        <SwipePortal inline>
+          <SwipeViewport>
+            <SwipePopup data-testid="down-cancel-popup">
+              <div data-swipe-dismiss-surface="">
+                <NestedCancelProbe />
+              </div>
+            </SwipePopup>
+          </SwipeViewport>
+        </SwipePortal>
+      </SwipeRoot>,
+    )
+    const popup = view.getByTestId("down-cancel-popup")
+    const target = view.getByTestId("nested-swipe-up-target")
+    const restore = mockElementGeometry(popup, { width: 390, height: 500, offsetWidth: 390, offsetHeight: 500, clientWidth: 390, clientHeight: 500 })
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target })
+    try {
+      // Calling cancelActiveSwipe after a touch sequence starts suppresses outer drawer swiping and dismissal.
+      touch(target, "touchStart", 180, 200, 100)
+      fireEvent.pointerMove(target, { pointerType: "touch", clientX: 180, clientY: 170 })
+      expect(cancelFn).not.toBeNull()
+      touch(target, "touchMove", 180, 170, 116)
+      expect(popup).not.toHaveAttribute("data-swiping")
+      touch(target, "touchMove", 180, 460, 132)
+      touch(target, "touchEnd", 180, 460, 148)
+      expect(onOpenChange).not.toHaveBeenCalled()
+
+      // Calling cancelActiveSwipe while idle is a safe no-op.
+      expect(() => cancelFn?.()).not.toThrow()
+    } finally {
       restore()
     }
   })
