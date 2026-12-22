@@ -122,11 +122,19 @@ export function isLeadingFirstKeyFoldTransition(
   const firstMsgIdx = items.findIndex((item) => item.kind === "message")
   if (firstMsgIdx < 0) return false
   const firstMsg = items[firstMsgIdx]!
+  let sawDividerAfterFirstMsg = false
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]!
+    if (i > firstMsgIdx && item.kind === "divider") {
+      sawDividerAfterFirstMsg = true
+      continue
+    }
     if (item.kind !== "message_chain_fold" && item.kind !== "bot_error_fold") continue
     if (!item.expanded) {
-      if (item.hiddenMessageIds.some((id) => `msg:id:${id}` === prevFirstKey)) return true
+      const firstHiddenId = item.hiddenMessageIds[0]
+      if (!firstHiddenId || `msg:id:${firstHiddenId}` !== prevFirstKey) continue
+      if (i < firstMsgIdx) return true
+      if (!sawDividerAfterFirstMsg && item.kind === "message_chain_fold" && Boolean(item.replyTo)) return true
       continue
     }
     if (i < firstMsgIdx && firstMsg.kind === "message" && firstMsg.key === currentFirstKey && item.hiddenMessageIds.includes(firstMsg.m.id)) {

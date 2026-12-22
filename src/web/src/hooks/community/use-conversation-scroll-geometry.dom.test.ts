@@ -531,13 +531,36 @@ describe("use-conversation-scroll-geometry", () => {
       hiddenMessageIds: ["old0", "b1", "b2"],
     }
 
+    const foldCollapsedWithReply: FlatItem = {
+      ...foldCollapsed,
+      replyTo: { id: "root-0", authorName: "Human", content: "root prompt" },
+    }
+    const foldMergedPrepend: FlatItem = {
+      ...foldCollapsedWithReply,
+      groupId: "b0",
+      memberIds: ["b0", "b1"],
+      hiddenMessageIds: ["b0", "b1"],
+    }
+    const dayDivider: FlatItem = {
+      kind: "divider",
+      key: "date:b1",
+      messageId: "b1",
+      dateLabel: "Jan 2",
+    }
+
     // Leading fold collapse (msg:id:b1 -> msg:id:b3) & expand (msg:id:b3 -> msg:id:b1) are NOT prepends.
     const leading: FlatItem = { kind: "leading", key: "rail:leading", leadingState: "hero" }
     expect(isLeadingFirstKeyFoldTransition([], "msg:id:b1", "msg:id:b3")).toBe(false)
     expect(isLeadingFirstKeyFoldTransition([leading, foldCollapsed, b3], "msg:id:b1", "msg:id:b3")).toBe(true)
     expect(isLeadingFirstKeyFoldTransition([leading, foldExpanded, b1, b2, b3], "msg:id:b3", "msg:id:b1")).toBe(true)
-    // PR #2518 interleaved leading chain: [b1, h1, b2, b3] -> [h1, fold(b1, b2), b3] (firstMsgIdx === 0) IS a fold transition!
-    expect(isLeadingFirstKeyFoldTransition([h1, foldCollapsed, b3], "msg:id:b1", "msg:id:h1")).toBe(true)
+    // PR #2518 same-day interleaved leading chain: [b1, h1, b2, b3] -> [h1, fold(b1, b2, replyTo), b3] (b1 at hiddenMessageIds[0], no divider) IS a fold transition!
+    expect(isLeadingFirstKeyFoldTransition([h1, foldCollapsedWithReply, b3], "msg:id:b1", "msg:id:h1")).toBe(true)
+    // Cross-day divider between firstMsgIdx and fold, OR non-replyTo fold after firstMsgIdx, is NOT a leading fold transition.
+    expect(isLeadingFirstKeyFoldTransition([h1, dayDivider, foldCollapsedWithReply, b3], "msg:id:b1", "msg:id:h1")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([h1, foldCollapsed, b3], "msg:id:b1", "msg:id:h1")).toBe(false)
+    // Real older-page prepend [old0, b0] merging with initial top [b1, b2] into fold(b0, b1) (prevFirstKey=b1 at hiddenMessageIds[1]) MUST return false!
+    expect(isLeadingFirstKeyFoldTransition([older, foldMergedPrepend, b2], "msg:id:b1", "msg:id:old0")).toBe(false)
+    expect(isLeadingFirstKeyFoldTransition([leading, foldMergedPrepend, b2], "msg:id:b1", "msg:id:b2")).toBe(false)
     // Real pagination prepend (old0 prepended before b3, before expanded fold, OR joining an already-expanded leading fold) is NOT a fold transition!
     expect(isLeadingFirstKeyFoldTransition([older, foldCollapsed, b3], "msg:id:b3", "msg:id:old0")).toBe(false)
     expect(isLeadingFirstKeyFoldTransition([older, foldExpanded, b1, b2, b3], "msg:id:b1", "msg:id:old0")).toBe(false)
