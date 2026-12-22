@@ -96,6 +96,7 @@ type ComposerBaseProps = {
   placeholder?: string
   enableMemes?: boolean
   hideAttach?: boolean
+  preserveFocusOnSend?: boolean
   onDirty?: (hasContent: boolean) => void
   onDraftChange?: () => void
   draftKey?: string

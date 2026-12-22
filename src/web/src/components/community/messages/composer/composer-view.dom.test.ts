@@ -256,7 +256,131 @@ describe("ComposerView", () => {
     expect(onUploadFile).not.toHaveBeenCalled()
   })
 
-  it("leaves Send and outside controls free to take focus", async () => {
+  it.each([
+    { pointer: "mouse", key: "MouseLeft" },
+    { pointer: "touch", key: "TouchA" },
+  ])("preserves the focused editor and caret through a primary $pointer Send press and disabled transition", async ({ key }) => {
+    const user = setupUser()
+    const onSend = vi.fn()
+    const onBlur = vi.fn()
+    const renderView = (sendDisabled: boolean) => createElement(ComposerView, baseProps({
+      editor: { isFocused: true } as Editor,
+      editorContent: createElement("div", {
+        contentEditable: true,
+        role: "textbox",
+        "aria-label": "Draft",
+        suppressContentEditableWarning: true,
+        onBlur,
+      }, sendDisabled ? "" : "Send this draft"),
+      showSend: true,
+      sendDisabled,
+      onSend,
+    }))
+    const view = render(renderView(false))
+    const editable = view.getByRole("textbox", { name: "Draft" })
+    editable.focus()
+    const send = view.getByRole("button", { name: "Send message" })
+    await user.pointer({ keys: `[${key}>]`, target: send })
+    expect(editable).toHaveFocus()
+    expect(onSend).not.toHaveBeenCalled()
+    await user.pointer({ keys: `[/${key}]`, target: send })
+    expect(editable).toHaveFocus()
+    expect(onSend).toHaveBeenCalledOnce()
+    // Disabling Send during/after submit must not drop editor focus.
+    view.rerender(renderView(true))
+    expect(send).toBeDisabled()
+    expect(editable).toHaveFocus()
+    expect(onBlur).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { input: "standalone mouse", touch: false },
+    { input: "touch compatibility mouse", touch: true },
+  ])("cancels $input focus transfer on Send while retaining click activation", ({ touch }) => {
+    const onSend = vi.fn()
+    const onBlur = vi.fn()
+    const view = render(createElement(ComposerView, baseProps({
+      editor: { isFocused: true } as Editor,
+      editorContent: createElement("div", {
+        contentEditable: true,
+        role: "textbox",
+        "aria-label": "Draft",
+        suppressContentEditableWarning: true,
+        onBlur,
+      }, "Quick reply"),
+      showSend: true,
+      sendDisabled: false,
+      onSend,
+    })))
+    const editable = view.getByRole("textbox", { name: "Draft" })
+    editable.focus()
+    const send = view.getByRole("button", { name: "Send message" })
+    if (touch) {
+      const press = new PointerEvent("pointerdown", { pointerType: "touch", isPrimary: true, button: 0, bubbles: true, cancelable: true })
+      expect(fireEvent(send, press)).toBe(false)
+      expect(press.defaultPrevented).toBe(true)
+      fireEvent.pointerUp(send, { pointerType: "touch", isPrimary: true, button: 0 })
+      expect(editable).toHaveFocus()
+    }
+    const mouseDown = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true })
+    expect(fireEvent(send, mouseDown)).toBe(false)
+    expect(mouseDown.defaultPrevented).toBe(true)
+    expect(editable).toHaveFocus()
+    expect(onSend).not.toHaveBeenCalled()
+    fireEvent.mouseUp(send, { button: 0 })
+    fireEvent.click(send)
+    expect(onSend).toHaveBeenCalledOnce()
+    expect(editable).toHaveFocus()
+    expect(onBlur).not.toHaveBeenCalled()
+  })
+
+  it.each([false, null])("does not focus an unfocused editor when tapping Send with focus state %s", async (focused) => {
+    const user = setupUser()
+    const onSend = vi.fn()
+    const view = render(createElement(ComposerView, baseProps({
+      editor: focused === null ? null : { isFocused: focused } as Editor,
+      editorContent: createElement("div", { contentEditable: true, role: "textbox", "aria-label": "Draft", suppressContentEditableWarning: true }, "Unfocused draft"),
+      showSend: true,
+      sendDisabled: false,
+      onSend,
+    })))
+    const send = view.getByRole("button", { name: "Send message" })
+    const mouseDown = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true })
+    expect(fireEvent(send, mouseDown)).toBe(true)
+    expect(mouseDown.defaultPrevented).toBe(false)
+    await user.click(send)
+    expect(send).toHaveFocus()
+    expect(view.getByRole("textbox", { name: "Draft" })).not.toHaveFocus()
+    expect(onSend).toHaveBeenCalledOnce()
+  })
+
+  it("retains Tab, Enter and Space activation of Send and leaves non-primary Send presses unchanged", async () => {
+    const user = setupUser()
+    const onSend = vi.fn()
+    const view = render(createElement(ComposerView, baseProps({
+      editor: { isFocused: true } as Editor,
+      editorContent: createElement("div", { contentEditable: true, role: "textbox", "aria-label": "Draft", suppressContentEditableWarning: true }, "Keyboard draft"),
+      hideAttach: true,
+      showSend: true,
+      sendDisabled: false,
+      onSend,
+    })))
+    const send = view.getByRole("button", { name: "Send message" })
+    expect(fireEvent.pointerDown(send, { isPrimary: false, button: 0, pointerType: "touch", bubbles: true, cancelable: true })).toBe(true)
+    expect(fireEvent.pointerDown(send, { isPrimary: true, button: 2, pointerType: "mouse", bubbles: true, cancelable: true })).toBe(true)
+    expect(fireEvent(send, new MouseEvent("mousedown", { button: 2, bubbles: true, cancelable: true }))).toBe(true)
+    expect(onSend).not.toHaveBeenCalled()
+
+    view.getByRole("textbox", { name: "Draft" }).focus()
+    await user.tab()
+    expect(send).toHaveFocus()
+    await user.keyboard("{Enter}")
+    expect(onSend).toHaveBeenCalledTimes(1)
+    await user.keyboard(" ")
+    expect(onSend).toHaveBeenCalledTimes(2)
+  })
+
+  it("leaves Send with preserveFocusOnSend=false and outside controls free to take focus", async () => {
     const user = setupUser()
     const onSend = vi.fn()
     const onUploadFile = vi.fn()
@@ -264,7 +388,11 @@ describe("ComposerView", () => {
       createElement(ComposerView, baseProps({
         editor: { isFocused: true } as Editor,
         editorContent: createElement("div", { contentEditable: true, role: "textbox", "aria-label": "Draft", suppressContentEditableWarning: true }, "Send this draft"),
-        showSend: true, sendDisabled: false, onSend, onUploadFile,
+        showSend: true,
+        preserveFocusOnSend: false,
+        sendDisabled: false,
+        onSend,
+        onUploadFile,
       })),
       createElement("button", null, "Outside"),
     ))

@@ -90,6 +90,7 @@ export function useComposerController(
     placeholder,
     enableMemes = false,
     hideAttach = false,
+    preserveFocusOnSend = true,
     onDirty,
     onDraftChange,
     draftKey: requestedDraftKey,
@@ -767,6 +768,7 @@ export function useComposerController(
     showPlaceholder: docState.bareEmpty && !isComposing,
     hideAttach,
     showSend: !isForumThreadBody,
+    preserveFocusOnSend,
     sending: sendInFlight,
     sendDisabled:
       !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || (!docState.sendable && pendingFiles.length === 0),
