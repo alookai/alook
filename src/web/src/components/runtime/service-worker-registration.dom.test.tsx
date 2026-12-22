@@ -389,40 +389,45 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
-  it("forces container.register(/sw.js) directly on upgrade-marker reload even when hidden or a prior registration lingers", async () => {
+  it("forces container.register(/sw.js) and registration.update() directly on upgrade-marker reload even when hidden or a prior registration lingers", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.useFakeTimers()
     const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
     let visibility: DocumentVisibilityState = "hidden"
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
-    const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3A${WEB_BUILD_ID}`
-    stubLocation(upgradeUrl)
-    const update = vi.fn(async () => undefined)
-    const existing = { scope: "https://alook.test/", update }
-    const getRegistration = vi.fn(async () => existing)
-    const register = vi.fn(async () => existing)
-    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
-    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
-
-    const hiddenView = render(<ServiceWorkerRegistration />)
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-      expect(register).toHaveBeenCalledTimes(1)
-      expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
-      expect(update).not.toHaveBeenCalled()
-    } finally {
-      hiddenView.unmount()
-    }
+      const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3A${WEB_BUILD_ID}`
+      stubLocation(upgradeUrl)
+      const update = vi.fn(async () => undefined)
+      const existing = { scope: "https://alook.test/", update }
+      const getRegistration = vi.fn(async () => existing)
+      const register = vi.fn(async () => existing)
+      vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
+      vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
 
-    visibility = "visible"
-    stubLocation(`https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3A${WEB_BUILD_ID}`)
-    const visibleView = render(<ServiceWorkerRegistration />)
-    try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-      expect(register).toHaveBeenCalledTimes(2)
-      expect(update).not.toHaveBeenCalled()
+      const hiddenView = render(<ServiceWorkerRegistration />)
+      try {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(getRegistration).not.toHaveBeenCalled()
+        expect(register).toHaveBeenCalledTimes(1)
+        expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+        expect(update).toHaveBeenCalledTimes(1)
+      } finally {
+        hiddenView.unmount()
+      }
+
+      visibility = "visible"
+      stubLocation(`https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3A${WEB_BUILD_ID}`)
+      const visibleView = render(<ServiceWorkerRegistration />)
+      try {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(getRegistration).not.toHaveBeenCalled()
+        expect(register).toHaveBeenCalledTimes(2)
+        expect(update).toHaveBeenCalledTimes(2)
+      } finally {
+        visibleView.unmount()
+      }
     } finally {
-      visibleView.unmount()
       if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     }
@@ -1006,6 +1011,96 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       vi.resetModules()
       if (originalReadyState) Object.defineProperty(document, "readyState", originalReadyState)
       else delete (document as { readyState?: DocumentReadyState }).readyState
+    }
+  })
+
+  it("forces registration.update() after force-register only when resurrected registration has no installing/waiting worker, and handles rejection", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    const marker = `${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`
+    const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(marker)}`
+    const fetchMock = vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const mountWithRegistration = async (
+      url: string,
+      reg: { installing?: object | null; waiting?: object | null; active?: object | null; update: ReturnType<typeof vi.fn> },
+    ) => {
+      resetBusinessSchemaLifecycleForTests()
+      sessionStorage.clear()
+      stubLocation(url)
+      const getRegistration = vi.fn(async () => undefined)
+      const register = vi.fn(async () => reg)
+      vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration, register } })
+      const view = render(<ServiceWorkerRegistration />)
+      try {
+        await waitFor(() => expect(register).toHaveBeenCalledTimes(1))
+        await act(async () => { await Promise.resolve() })
+      } finally {
+        view.unmount()
+      }
+      return { getRegistration, register }
+    }
+
+    // (a) shouldForceRegister + already-active registration (installing=null, waiting=null) -> calls registration.update()
+    const activeUpdate = vi.fn(async () => undefined)
+    const activeCall = await mountWithRegistration(upgradeUrl, {
+      installing: null,
+      waiting: null,
+      active: { state: "activated" },
+      update: activeUpdate,
+    })
+    expect(activeCall.getRegistration).not.toHaveBeenCalled()
+    expect(activeUpdate).toHaveBeenCalledTimes(1)
+
+    // (b) shouldForceRegister + installing or waiting worker already present -> does NOT redundantly call update()
+    const installingUpdate = vi.fn(async () => undefined)
+    await mountWithRegistration(upgradeUrl, {
+      installing: { state: "installing" },
+      waiting: null,
+      active: { state: "activated" },
+      update: installingUpdate,
+    })
+    expect(installingUpdate).not.toHaveBeenCalled()
+
+    const waitingUpdate = vi.fn(async () => undefined)
+    await mountWithRegistration(upgradeUrl, {
+      installing: null,
+      waiting: { state: "installed" },
+      active: { state: "activated" },
+      update: waitingUpdate,
+    })
+    expect(waitingUpdate).not.toHaveBeenCalled()
+
+    // (c) Normal registration (shouldForceRegister === false) -> does NOT redundantly call registration.update()
+    const normalUpdate = vi.fn(async () => undefined)
+    const normalCall = await mountWithRegistration("https://alook.test/c/me", {
+      installing: null,
+      waiting: null,
+      active: { state: "activated" },
+      update: normalUpdate,
+    })
+    expect(normalCall.getRegistration).toHaveBeenCalledWith("/")
+    expect(normalUpdate).not.toHaveBeenCalled()
+
+    // (d) Rejecting registration.update() is swallowed cleanly without unhandled rejection or unavailable warning
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      const failingUpdate = vi.fn(async () => { throw new Error("update transient failure") })
+      await mountWithRegistration(upgradeUrl, {
+        installing: null,
+        waiting: null,
+        active: { state: "activated" },
+        update: failingUpdate,
+      })
+      expect(failingUpdate).toHaveBeenCalledTimes(1)
+      expect(unhandled).toEqual([])
+      expect(warn).not.toHaveBeenCalledWith("Public asset service worker registration unavailable")
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+      warn.mockRestore()
     }
   })
 })
