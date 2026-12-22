@@ -10,7 +10,10 @@ import { useNeighborhoodPageTrigger } from "@/hooks/community/use-neighborhood-p
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
 import { hashKey, QueryClientContext } from "@tanstack/react-query"
+import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
+import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
+import { useScopedBotAuthorIds } from "@/hooks/community/use-scoped-bot-author-ids"
 import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
 import { queryMessageBodyById } from "@/lib/community/navigation/conversation-dom-contract"
 import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
@@ -25,6 +28,7 @@ import { useConversationFooterSlot } from "../composer/conversation-footer-shell
 const MAX_REMEMBERED_FOLD_GROUPS = 500
 const rememberedPrivateEventGroups = new Set<string>()
 const rememberedBotErrorGroups = new Set<string>()
+const rememberedMessageChainGroups = new Set<string>()
 
 function readRememberedGroups(store: ReadonlySet<string>, scopeKey: string): ReadonlySet<string> {
   const prefix = `${scopeKey}:`
@@ -50,10 +54,18 @@ function setRememberedGroup(store: Set<string>, scopeKey: string, groupId: strin
   }
 }
 
+function clearRememberedScope(store: Set<string>, scopeKey: string): void {
+  const prefix = `${scopeKey}:`
+  for (const entry of [...store]) {
+    if (entry.startsWith(prefix)) store.delete(entry)
+  }
+}
+
 function useRememberedFoldGroups(
   store: Set<string>,
   scopeKey: string,
   autoExpandGroupKey: string | null,
+  singleOpen = false,
 ) {
   const [state, setState] = useState<{
     scopeKey: string
@@ -67,7 +79,8 @@ function useRememberedFoldGroups(
   const autoKey = autoExpandGroupKey ? `${scopeKey}:${autoExpandGroupKey}` : null
   let groups = baseGroups
   if (autoKey && autoExpandGroupKey && state.autoExpandedKey !== autoKey) {
-    const next = new Set(baseGroups)
+    const next = singleOpen ? new Set<string>() : new Set(baseGroups)
+    if (singleOpen) clearRememberedScope(store, scopeKey)
     next.add(autoExpandGroupKey)
     setRememberedGroup(store, scopeKey, autoExpandGroupKey, true)
     groups = next
@@ -84,22 +97,29 @@ function useRememberedFoldGroups(
           setRememberedGroup(store, scopeKey, id, false)
         }
       } else {
+        if (singleOpen) {
+          next.clear()
+          clearRememberedScope(store, scopeKey)
+        }
         next.add(groupId)
         setRememberedGroup(store, scopeKey, groupId, true)
       }
       return { scopeKey, groups: next, autoExpandedKey: prev.scopeKey === scopeKey ? prev.autoExpandedKey : null }
     })
-  }, [scopeKey, store])
+  }, [scopeKey, singleOpen, store])
   const expandGroup = useCallback((groupKey: string) => {
     setState((prev) => {
       const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(store, scopeKey)
-      if (base.has(groupKey)) return prev.scopeKey === scopeKey ? prev : { scopeKey, groups: base, autoExpandedKey: null }
-      const next = new Set(base)
+      if (base.has(groupKey) && (!singleOpen || base.size === 1)) {
+        return prev.scopeKey === scopeKey ? prev : { scopeKey, groups: base, autoExpandedKey: null }
+      }
+      const next = singleOpen ? new Set<string>() : new Set(base)
+      if (singleOpen) clearRememberedScope(store, scopeKey)
       next.add(groupKey)
       setRememberedGroup(store, scopeKey, groupKey, true)
       return { scopeKey, groups: next, autoExpandedKey: prev.scopeKey === scopeKey ? prev.autoExpandedKey : null }
     })
-  }, [scopeKey, store])
+  }, [scopeKey, singleOpen, store])
   return { groups, toggleGroup, expandGroup }
 }
 
@@ -153,6 +173,8 @@ export function useMessageListController({
   onScrollTargetConsumed,
   onUserTakeover,
   onDelete,
+  foldMessageChains: foldMessageChainsProp,
+  botAuthorIds: botAuthorIdsProp,
 }: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
   const [jumpRevision, setJumpRevision] = useAtom(useCreateAtom(0))
   const [jumped, setJumped] = useAtom(useCreateAtom<string | null>(null))
@@ -218,6 +240,59 @@ export function useMessageListController({
     scopeKey,
     targetRevealMatchesBotError ? targetRevealId : null,
   )
+  const { enabled: storedFoldMessageChains } = useMessageChainFoldPreference(resolvedViewerId)
+  const effectiveFoldMessageChains = foldMessageChainsProp ?? storedFoldMessageChains
+  const messageAuthorIds = useMemo(() => {
+    if (botAuthorIdsProp) return []
+    const ids = new Set<string>()
+    for (const message of messages) {
+      if (message.type === "chat" && message.authorId) ids.add(message.authorId)
+    }
+    return [...ids]
+  }, [botAuthorIdsProp, messages])
+  const authorProfiles = useCanonicalIdentitiesByUserId(
+    messageAuthorIds,
+    !botAuthorIdsProp && messageAuthorIds.length > 0,
+  )
+  const effectiveBotAuthorIds = useScopedBotAuthorIds({
+    channelId,
+    authorProfiles,
+    viewerUserId: resolvedViewerId,
+    overrideBotAuthorIds: botAuthorIdsProp,
+  })
+  const targetRevealMatchesBotChat = Boolean(
+    targetRevealId
+    && effectiveBotAuthorIds?.size
+    && messages.some(
+      (message) => message.id === targetRevealId
+        && message.type === "chat"
+        && Boolean(message.authorId && effectiveBotAuthorIds.has(message.authorId))
+        && !message.botError
+        && !message.botMemoryUpdate,
+    ),
+  )
+  const {
+    groups: expandedMessageChainGroups,
+    toggleGroup: toggleMessageChainGroup,
+    expandGroup: expandMessageChainGroup,
+  } = useRememberedFoldGroups(
+    rememberedMessageChainGroups,
+    scopeKey,
+    targetRevealMatchesBotChat ? targetRevealId : null,
+    true,
+  )
+  const messageChainFoldConfig = useMemo(
+    () => (
+      effectiveFoldMessageChains && effectiveBotAuthorIds && effectiveBotAuthorIds.size > 0
+        ? {
+            enabled: true,
+            botAuthorIds: effectiveBotAuthorIds,
+            expandedGroups: expandedMessageChainGroups,
+          }
+        : undefined
+    ),
+    [effectiveBotAuthorIds, effectiveFoldMessageChains, expandedMessageChainGroups],
+  )
 
   const boundaryScrollRef = useRef<HTMLDivElement | null>(null)
   const showOlderLoadingIndicator = useBoundaryLoadingVisible(boundaryScrollRef, !!isFetchingOlder && !historyStartKnown, "older")
@@ -238,6 +313,8 @@ export function useMessageListController({
       !!hasMoreNewer,
       effectiveExpandedBotErrorGroups,
       pinnedIds,
+      false,
+      messageChainFoldConfig,
     ),
     [
       messages,
@@ -253,6 +330,7 @@ export function useMessageListController({
       privateEvents,
       effectiveExpandedBotErrorGroups,
       pinnedIds,
+      messageChainFoldConfig,
     ],
   )
   const [firstGroupingState, setFirstGroupingState] = useState<{
@@ -390,11 +468,13 @@ export function useMessageListController({
       expandBotErrorGroup(id)
     } else if (messagesRef.current.some((message) => message.id === id && Boolean(message.botMemoryUpdate || message.type === "system"))) {
       expandPrivateEventGroup(id)
+    } else if (itemsRef.current.some((item) => item.kind === "message_chain_fold" && !item.expanded && item.hiddenMessageIds.includes(id))) {
+      expandMessageChainGroup(id)
     }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     onScrollTargetConsumed?.(id)
-  }, [expandBotErrorGroup, expandPrivateEventGroup, messagesRef, onScrollTargetConsumed, setJumpRevision, setJumped])
+  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onScrollTargetConsumed, setJumpRevision, setJumped])
   const scrollResult = useConversationScroll({
     items,
     messageRows: messages,
@@ -515,17 +595,19 @@ export function useMessageListController({
       return
     }
     const containingFold = itemsRef.current.find(
-      (item) => item.kind === "bot_error_fold" && !item.expanded && item.hiddenMessageIds.includes(id),
+      (item) => (item.kind === "bot_error_fold" || item.kind === "message_chain_fold") && !item.expanded && item.hiddenMessageIds.includes(id),
     )
     if (containingFold?.kind === "bot_error_fold") {
       expandBotErrorGroup(containingFold.groupId)
+    } else if (containingFold?.kind === "message_chain_fold") {
+      expandMessageChainGroup(containingFold.groupId)
     } else if (messagesRef.current.some((message) => message.id === id && Boolean(message.botMemoryUpdate || message.type === "system"))) {
       expandPrivateEventGroup(id)
     }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     jumpToIndex(id, behavior)
-  }, [expandBotErrorGroup, expandPrivateEventGroup, itemsRef, messagesRef, onOpenContextId, onOpenContextSeq, jumpToIndex, setJumped, setJumpRevision])
+  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onOpenContextId, onOpenContextSeq, jumpToIndex, setJumped, setJumpRevision])
   useEffect(() => {
     if (!jumped) return
     const id = jumped
@@ -680,6 +762,7 @@ export function useMessageListController({
     onToggleSelectId,
     togglePrivateEventGroup,
     toggleBotErrorGroup,
+    toggleMessageChainGroup,
     scrollRef,
     scrollIndicatorStore,
     scrollBridgeControl,

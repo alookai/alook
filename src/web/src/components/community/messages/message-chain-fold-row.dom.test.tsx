@@ -1,0 +1,327 @@
+import React from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, renderHook, screen } from "@/test/react-dom-harness"
+import { tid } from "@/lib/community/testids"
+import {
+  setMessageChainFoldEnabled,
+  syncMessageChainFoldFromStorage,
+} from "@/lib/community/messages/message-chain-fold-preference"
+import type { Msg } from "@/lib/community/models/message"
+import { MessageChainFoldRow } from "./message-chain-fold-row"
+import { renderMessageListRow } from "./list/message-list-row"
+import { useMessageListController, type MessageListController } from "./list/message-list-controller"
+import type { ResolvedMessageListProps } from "./list/message-list-types"
+
+const projectionMocks = vi.hoisted(() => ({
+  identitiesOverride: null as ReadonlyMap<string, { id: string; name: string; kind: "human" | "bot" }> | null,
+}))
+
+vi.mock("@/lib/community-db/projections", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community-db/projections")>()
+  return {
+    ...actual,
+    useCanonicalIdentitiesByUserId: (userIds?: readonly string[], enabled = true) =>
+      projectionMocks.identitiesOverride ?? actual.useCanonicalIdentitiesByUserId(userIds, enabled),
+  }
+})
+
+const BOTS = new Set(["bot-alli", "bot-claudette", "bot-maya"])
+
+function atSec(sec: number): string {
+  return new Date(Date.UTC(2026, 11, 22, 10, 0, 0) + sec * 1000).toISOString()
+}
+
+function makeInterleavedMessages(): Msg[] {
+  return [
+    { id: "a1", type: "chat", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Fix export overflow", createdAt: atSec(0) },
+    { id: "b1", type: "chat", seq: 2, authorId: "human-tracy", authorName: "Tracy", content: "Refresh release screenshots", createdAt: atSec(5) },
+    { id: "a2", type: "chat", seq: 3, authorId: "bot-alli", authorName: "Alli", replyTo: { id: "a1", authorId: "human-gus", authorName: "Gus", text: "Fix export overflow" }, content: "Checked export-sheet", createdAt: atSec(15) },
+    { id: "a3", type: "chat", seq: 4, authorId: "bot-claudette", authorName: "Claudette", replyTo: { id: "a2", authorId: "bot-alli", authorName: "Alli", text: "Checked export-sheet" }, content: "Switched footer layout", createdAt: atSec(25) },
+    { id: "a4", type: "chat", seq: 5, authorId: "bot-claudette", authorName: "Claudette", replyTo: { id: "a3", authorId: "bot-claudette", authorName: "Claudette", text: "Switched footer layout" }, content: "Verified dark mode contrast", createdAt: atSec(35) },
+    { id: "a5", type: "chat", seq: 6, authorId: "bot-alli", authorName: "Alli", replyTo: { id: "a4", authorId: "bot-claudette", authorName: "Claudette", text: "Verified dark mode contrast" }, content: "Export overflow fixed", createdAt: atSec(45) },
+    { id: "b2", type: "chat", seq: 7, authorId: "bot-maya", authorName: "Maya", replyTo: { id: "b1", authorId: "human-tracy", authorName: "Tracy", text: "Refresh release screenshots" }, content: "Audited release draft", createdAt: atSec(50) },
+    { id: "b3", type: "chat", seq: 8, authorId: "bot-maya", authorName: "Maya", replyTo: { id: "b2", authorId: "bot-maya", authorName: "Maya", text: "Audited release draft" }, content: "Captured fresh 390px previews", createdAt: atSec(55) },
+    { id: "b4", type: "chat", seq: 9, authorId: "bot-maya", authorName: "Maya", replyTo: { id: "b3", authorId: "bot-maya", authorName: "Maya", text: "Captured fresh 390px previews" }, content: "Release notes ready", createdAt: atSec(60) },
+  ]
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  syncMessageChainFoldFromStorage(null, null)
+})
+
+afterEach(() => {
+  window.localStorage.clear()
+  syncMessageChainFoldFromStorage(null, null)
+})
+
+describe("MessageChainFoldRow", () => {
+  it("renders a single unbroken connector with 18px 20px radius for replyTo chains, overlapping avatars, and zero duration text", () => {
+    const onToggleGroup = vi.fn()
+    const onJumpTo = vi.fn()
+    const { container, rerender } = render(
+      <MessageChainFoldRow
+        count={3}
+        expanded={false}
+        participants={[
+          { id: "bot-alli", name: "Alli" },
+          { id: "bot-claudette", name: "Claudette" },
+        ]}
+        replyTo={{ id: "a1", authorId: "human-gus", authorName: "Gus", text: "Fix export overflow" }}
+        groupId="a2"
+        memberIds={["a2", "a3", "a4"]}
+        onToggleGroup={onToggleGroup}
+        onJumpTo={onJumpTo}
+      />,
+    )
+
+    const connectors = container.querySelectorAll('[data-slot="message-chain-fold-connector"]')
+    expect(connectors).toHaveLength(1)
+    expect((connectors[0] as HTMLElement).style.left).toBe("19px")
+    expect((connectors[0] as HTMLElement).style.borderTopLeftRadius).toBe("18px 20px")
+    expect(container.querySelectorAll('[data-slot="message-chain-participant-avatar"]')).toHaveLength(2)
+
+    const toggle = screen.getByTestId(tid.messageChainFold)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(toggle.textContent).toBe("3 hidden messages")
+    fireEvent.click(toggle)
+    expect(onToggleGroup).toHaveBeenCalledWith("a2", ["a2", "a3", "a4"])
+
+    const quote = container.querySelector('[data-slot="message-chain-reply-quote"]') as HTMLButtonElement
+    expect(quote.tagName).toBe("BUTTON")
+    fireEvent.click(quote)
+    expect(onJumpTo).toHaveBeenCalledWith("a1")
+
+    rerender(
+      <MessageChainFoldRow
+        count={3}
+        expanded={true}
+        participants={[{ id: "bot-alli", name: "Alli" }]}
+        replyTo={{ id: "a1", authorName: "Gus", text: "Original message was deleted", deleted: true }}
+        groupId="a2"
+        memberIds={["a2", "a3", "a4"]}
+        onToggleGroup={onToggleGroup}
+        onJumpTo={onJumpTo}
+      />,
+    )
+    expect(screen.getByTestId(tid.messageChainFold)).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTestId(tid.messageChainFold).textContent).toBe("Hide 3 messages")
+    expect(container.querySelector('[data-slot="message-chain-reply-quote"]')?.tagName).toBe("DIV")
+  })
+
+  it("renders a 14px connector without replyTo and handles singular labels and avatarSize=0", () => {
+    const onToggleGroup = vi.fn()
+    const { container, rerender } = render(
+      <MessageChainFoldRow
+        count={1}
+        expanded={false}
+        participants={[{ id: "bot-maya", name: "Maya" }]}
+        avatarSize={32}
+        groupId="m1"
+        memberIds={["m1"]}
+        onToggleGroup={onToggleGroup}
+      />,
+    )
+    const conn = container.querySelector('[data-slot="message-chain-fold-connector"]') as HTMLElement
+    expect(conn.style.left).toBe("15px")
+    expect(conn.style.borderTopLeftRadius).toBe("14px 14px")
+    expect(screen.getByTestId(tid.messageChainFold).textContent).toBe("1 hidden message")
+
+    rerender(
+      <MessageChainFoldRow
+        count={1}
+        expanded={true}
+        participants={[]}
+        avatarSize={0}
+        groupId="m1"
+        memberIds={["m1"]}
+        onToggleGroup={onToggleGroup}
+      />,
+    )
+    expect(container.querySelector('[data-slot="message-chain-fold-connector"]')).toBeNull()
+    expect(screen.getByTestId(tid.messageChainFold).textContent).toBe("Hide 1 message")
+  })
+
+  it("renders message_chain_fold and expanded message-chain-rail slots via renderMessageListRow", () => {
+    const controller = {
+      toggleMessageChainGroup: vi.fn(),
+      jumpTo: vi.fn(),
+      jumped: null,
+      selectMode: false,
+      selectedIds: new Set<string>(),
+      onToggleSelectId: vi.fn(),
+      onEnterSelectId: vi.fn(),
+    } as unknown as MessageListController
+    const listProps = {
+      channel: "design-review",
+      messages: [],
+      variant: "channel",
+      initialScrollReady: true,
+      hoverCapable: true,
+      onOpenThread: vi.fn(),
+    } as unknown as ResolvedMessageListProps
+
+    const { container } = render(
+      <>
+        {renderMessageListRow(
+          {
+            kind: "message_chain_fold",
+            key: "message-chain-fold:a2",
+            groupId: "a2",
+            count: 2,
+            expanded: true,
+            memberIds: ["a2", "a3"],
+            hiddenMessageIds: ["a2", "a3"],
+            participants: [{ id: "bot-alli", name: "Alli" }],
+            paddingTop: 8,
+            paddingBottom: 4,
+          },
+          listProps,
+          controller,
+        )}
+        {renderMessageListRow(
+          {
+            kind: "message",
+            key: "msg:id:a2",
+            chainRole: "step-first",
+            m: { id: "a2", type: "chat", authorId: "bot-alli", authorName: "Alli", content: "step 1", grouped: false },
+          },
+          listProps,
+          controller,
+        )}
+        {renderMessageListRow(
+          {
+            kind: "message",
+            key: "msg:id:a3",
+            chainRole: "step-last",
+            m: { id: "a3", type: "chat", authorId: "bot-alli", authorName: "Alli", content: "step 2", grouped: true },
+          },
+          listProps,
+          controller,
+        )}
+      </>,
+    )
+
+    expect(container.querySelectorAll('[data-slot="message-chain-rail"]')).toHaveLength(2)
+    fireEvent.click(screen.getByTestId(tid.messageChainFold))
+    expect(controller.toggleMessageChainGroup).toHaveBeenCalledWith("a2", ["a2", "a3"])
+  })
+})
+
+describe("useMessageListController message-chain integration", () => {
+  it("auto-expands ONLY the targeted hidden chain on jumpTo and collapses cleanly via memberIds, and honors Collapse bot updates toggle", () => {
+    const messages = makeInterleavedMessages()
+    const baseProps: ResolvedMessageListProps = {
+      channelId: "ch-chain-test",
+      channel: "design-review",
+      messages,
+      viewerUserId: "human-gus",
+      botAuthorIds: BOTS,
+      variant: "channel",
+      initialScrollReady: true,
+      hoverCapable: true,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }
+
+    const { result } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
+      initialProps: baseProps,
+    })
+
+    // Both Topic A and Topic B start collapsed
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", false],
+      ["b2", false],
+    ])
+
+    // Jumping to a hidden intermediate message in Topic A ("a3") auto-expands ONLY Topic A
+    act(() => {
+      result.current.jumpTo("a3")
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", true],
+      ["b2", false],
+    ])
+    expect(result.current.items.some((i) => i.kind === "message" && i.m.id === "a3")).toBe(true)
+
+    // Strict single-open accordion: opening Topic B automatically collapses Topic A
+    act(() => {
+      result.current.toggleMessageChainGroup("b2", ["b2", "b3"])
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", false],
+      ["b2", true],
+    ])
+
+    // Jumping back to Topic A ("a3") automatically collapses Topic B and opens ONLY Topic A
+    act(() => {
+      result.current.jumpTo("a3")
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", true],
+      ["b2", false],
+    ])
+
+    // Re-collapsing via toggleMessageChainGroup with full memberIds clears the remembered expansion cleanly
+    act(() => {
+      result.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", false],
+      ["b2", false],
+    ])
+
+    // Disabling the local Appearance toggle unfolds every chain immediately with zero fold rows
+    act(() => {
+      setMessageChainFoldEnabled(false, "human-gus")
+    })
+    expect(result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
+    expect(result.current.items.filter((i) => i.kind === "message")).toHaveLength(9)
+
+    // Cross-tab storage event re-enables folding immediately
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "community:messageChainFold:human-gus", newValue: null }))
+    })
+    expect(result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(2)
+
+    // scrollToMessageId targeting a hidden intermediate Bot message auto-expands ONLY that chain
+    const { result: deepLink } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
+      initialProps: { ...baseProps, channelId: "ch-chain-deeplink", scrollToMessageId: "b3" },
+    })
+    expect(deepLink.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", false],
+      ["b2", true],
+    ])
+  })
+
+  it("derives botAuthorIds automatically from canonical identities when botAuthorIds prop is omitted", () => {
+    projectionMocks.identitiesOverride = new Map([
+      ["human-gus", { id: "human-gus", name: "Gus", kind: "human" }],
+      ["human-tracy", { id: "human-tracy", name: "Tracy", kind: "human" }],
+      ["bot-alli", { id: "bot-alli", name: "Alli", kind: "bot" }],
+      ["bot-claudette", { id: "bot-claudette", name: "Claudette", kind: "bot" }],
+      ["bot-maya", { id: "bot-maya", name: "Maya", kind: "bot" }],
+    ])
+    try {
+      const { result } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
+        initialProps: {
+          channelId: "ch-chain-canonical-bots",
+          channel: "design-review",
+          messages: makeInterleavedMessages(),
+          viewerUserId: "human-gus",
+          variant: "channel",
+          initialScrollReady: true,
+          hoverCapable: true,
+          historyStartKnown: true,
+          onOpenThread: vi.fn(),
+        },
+      })
+      expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.count])).toEqual([
+        ["a2", 3],
+        ["b2", 2],
+      ])
+    } finally {
+      projectionMocks.identitiesOverride = null
+    }
+  })
+})

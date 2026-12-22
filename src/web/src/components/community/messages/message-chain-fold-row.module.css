@@ -1,0 +1,65 @@
+.surface {
+  border-color: color-mix(in oklab, var(--border) 95%, transparent);
+  background-color: color-mix(in oklab, var(--muted) 90%, transparent);
+}
+
+.trigger:focus-visible .surface {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.surfaceExpanded {
+  border-color: color-mix(in oklab, var(--primary) 35%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 8%, transparent);
+}
+
+:global(.dark) .surface,
+:global([data-theme-mode="dark"]) .surface {
+  border-color: rgb(255 255 255 / 0.18);
+  background-color: rgb(255 255 255 / 0.09);
+}
+
+:global(.dark) .surfaceExpanded,
+:global([data-theme-mode="dark"]) .surfaceExpanded {
+  border-color: color-mix(in oklab, var(--primary) 40%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 14%, transparent);
+}
+
+.chevron {
+  color: color-mix(in oklab, var(--foreground) 65%, transparent);
+}
+
+.chevronExpanded {
+  color: var(--primary);
+}
+
+@media (hover: hover) {
+  .trigger:hover .surface {
+    border-color: color-mix(in oklab, var(--foreground) 25%, transparent);
+    background-color: color-mix(in oklab, var(--secondary) 75%, transparent);
+  }
+
+  .trigger:hover .surfaceExpanded {
+    border-color: color-mix(in oklab, var(--primary) 50%, transparent);
+    background-color: color-mix(in oklab, var(--primary) 13%, transparent);
+  }
+
+  :global(.dark) .trigger:hover .surface,
+  :global([data-theme-mode="dark"]) .trigger:hover .surface {
+    border-color: rgb(255 255 255 / 0.28);
+    background-color: rgb(255 255 255 / 0.15);
+  }
+
+  :global(.dark) .trigger:hover .surfaceExpanded,
+  :global([data-theme-mode="dark"]) .trigger:hover .surfaceExpanded {
+    border-color: color-mix(in oklab, var(--primary) 55%, transparent);
+    background-color: color-mix(in oklab, var(--primary) 20%, transparent);
+  }
+
+  .trigger:hover .chevron {
+    color: var(--foreground);
+  }
+
+  .trigger:hover .chevronExpanded {
+    color: var(--primary);
+  }
+}

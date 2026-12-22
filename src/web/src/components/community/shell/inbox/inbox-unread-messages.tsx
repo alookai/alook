@@ -1,13 +1,19 @@
 "use client"
 
-import { useCallback, useMemo, useRef } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { FORUM_ARCHIVE_TAG, isHiddenWorkTurn, messagePreviewText } from "@alook/shared"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
+import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
+import { useScopedBotAuthorIds } from "@/hooks/community/use-scoped-bot-author-ids"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/channels/forum-feed-window"
 import type { InboxUnreadMessagesInput } from "@/lib/community/models/inbox"
-import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
+import {
+  flattenMessageItems,
+  MESSAGE_ROW_VERTICAL_PADDING_PX,
+  type FlatItem,
+} from "@/lib/community/messages/message-list-items"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -16,11 +22,14 @@ import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ForumPostItem } from "../../channels/forum/forum-post-item"
 import { ForumPostListItem } from "../../channels/forum/forum-post-list"
 import { ForumPostSkeleton } from "../../channels/forum/forum-view-skeleton"
+import { MessageChainFoldRow } from "../../messages/message-chain-fold-row"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-preview"
 import styles from "./community-inbox-popover.module.css"
 
 const noopOpenForumPost = () => {}
+const MAX_REMEMBERED_INBOX_CHAIN_GROUPS = 200
+const rememberedInboxChainGroups = new Set<string>()
 
 export function InboxUnreadMessages({
   channelId,
@@ -98,13 +107,81 @@ export function InboxUnreadMessages({
   }), [channels, isForumChannel, messages, openForumPosts])
   const previewMessages = useCanonicalMessagesById(previewIds)
   const lastMessageId = messages.at(-1)?.id
+  const { enabled: foldMessageChains } = useMessageChainFoldPreference(viewerUserId)
+  const [foldRevision, setFoldRevision] = useState(0)
+  const expandedChainGroups = useMemo(() => {
+    void foldRevision
+    const prefix = `${channelId}:`
+    const ids = new Set<string>()
+    for (const entry of rememberedInboxChainGroups) {
+      if (entry.startsWith(prefix)) ids.add(entry.slice(prefix.length))
+    }
+    return ids
+  }, [channelId, foldRevision])
+  const toggleMessageChainGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
+    const prefix = `${channelId}:`
+    const keys = (memberIds && memberIds.length > 0 ? memberIds : [groupId]).map((id) => `${prefix}${id}`)
+    const isExpanded = keys.some((key) => rememberedInboxChainGroups.has(key))
+    if (isExpanded) {
+      for (const key of keys) rememberedInboxChainGroups.delete(key)
+    } else {
+      for (const entry of [...rememberedInboxChainGroups]) {
+        if (entry.startsWith(prefix)) rememberedInboxChainGroups.delete(entry)
+      }
+      rememberedInboxChainGroups.add(`${prefix}${groupId}`)
+      if (rememberedInboxChainGroups.size > MAX_REMEMBERED_INBOX_CHAIN_GROUPS) {
+        rememberedInboxChainGroups.delete(rememberedInboxChainGroups.values().next().value!)
+      }
+    }
+    setFoldRevision((v) => v + 1)
+  }, [channelId])
+  const resolvedServerId = channels.get(channelId)?.serverId ?? null
+  const botAuthorIds = useScopedBotAuthorIds({
+    channelId,
+    serverId: resolvedServerId,
+    authorProfiles: profiles,
+    viewerUserId,
+  })
+  const unfoldableMessageIds = useMemo(
+    () => (mentionById.size > 0 ? new Set(mentionById.keys()) : undefined),
+    [mentionById],
+  )
+  const messageChainFoldConfig = useMemo(
+    () => (
+      foldMessageChains && !isForumChannel && !mentionsOnly && botAuthorIds && botAuthorIds.size > 0
+        ? {
+            enabled: true,
+            botAuthorIds,
+            expandedGroups: expandedChainGroups,
+          }
+        : undefined
+    ),
+    [botAuthorIds, expandedChainGroups, foldMessageChains, isForumChannel, mentionsOnly],
+  )
   const flattened = useMemo(
     () => messages.length > 0
-      ? flattenMessageItems(messages, undefined, false, false, false, undefined, undefined, undefined, false, undefined, undefined, true)
-        .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
+      ? flattenMessageItems(
+          messages,
+          undefined,
+          false,
+          false,
+          false,
+          viewerUserId ?? undefined,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          unfoldableMessageIds,
+          true,
+          messageChainFoldConfig,
+        ).filter(
+          (item): item is Extract<FlatItem, { kind: "message" | "message_chain_fold" }> =>
+            item.kind === "message" || item.kind === "message_chain_fold",
+        )
       : [],
-    [messages],
+    [messageChainFoldConfig, messages, unfoldableMessageIds, viewerUserId],
   )
+  const effectiveAvatarSize = continuation ? 0 : 32
   const messageKeys = useMemo(() => flattened.map(item => item.key), [flattened])
   const messagesContainerRef = useRef<HTMLDivElement | null>(null)
   useInboxArrivalMotion(channelId, messageKeys, messagesContainerRef)
@@ -190,6 +267,32 @@ export function InboxUnreadMessages({
         <MessageOverlayHostProvider>
           <div ref={messagesContainerRef} data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
             {flattened.map((item, index) => {
+              if (item.kind === "message_chain_fold") {
+                return (
+                  <div
+                    key={item.key}
+                    data-inbox-message-key={item.key}
+                    data-message-controls=""
+                    className="flow-root min-w-0"
+                    style={{
+                      paddingBlock: `${index === 0 ? 8 : (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX)}px 0px`,
+                    }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <MessageChainFoldRow
+                      count={item.count}
+                      expanded={item.expanded}
+                      participants={item.participants}
+                      replyTo={item.replyTo}
+                      avatarSize={effectiveAvatarSize}
+                      groupId={item.groupId}
+                      memberIds={item.memberIds}
+                      onToggleGroup={toggleMessageChainGroup}
+                      onJumpTo={onOpenReplyTarget}
+                    />
+                  </div>
+                )
+              }
               const mention = mentionById.get(item.m.id)
               const openForumPost = openForumPosts?.get(item.m.id)
               const rawThread = item.m.thread
@@ -290,6 +393,7 @@ export function InboxUnreadMessages({
                 onOpenPage={onOpenPage}
                 resolveUserName={resolveUserName}
                 defaultExpandMemoryUpdate={defaultExpandMemoryUpdate}
+                chainRole={item.chainRole}
                 paddingTop={item.paddingTop}
                 paddingBottom={item.paddingBottom} />
             })}

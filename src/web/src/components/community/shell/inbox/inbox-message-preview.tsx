@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Message } from "../../messages/message"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/messages/message-list-items"
+import type { MessageChainRole } from "@/lib/community/messages/message-chain-fold"
 import type { InboxTodo } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
@@ -40,6 +41,7 @@ export function InboxMessagePreview({
   onOpenPage,
   resolveUserName,
   defaultExpandMemoryUpdate,
+  chainRole,
   paddingTop = MESSAGE_ROW_VERTICAL_PADDING_PX,
   paddingBottom = MESSAGE_ROW_VERTICAL_PADDING_PX,
 }: {
@@ -66,6 +68,7 @@ export function InboxMessagePreview({
   onOpenPage?: (page: AlookPageOpenTarget) => void
   resolveUserName?: (userId: string) => string
   defaultExpandMemoryUpdate?: boolean
+  chainRole?: MessageChainRole
   paddingTop?: number
   paddingBottom?: number
 }) {
@@ -79,36 +82,50 @@ export function InboxMessagePreview({
     <div
       data-inbox-message-key={rowKey}
       data-testid={testId}
-      className="flow-root min-w-0"
+      data-chain-role={chainRole}
+      className="relative flow-root min-w-0"
       style={{ paddingBlock: `${first ? 8 : paddingTop}px ${paddingBottom}px` }}
       onClick={openMessage}
     >
+      {chainRole && !continuation ? (
+        <span
+          aria-hidden="true"
+          data-slot="message-chain-rail"
+          className={
+            chainRole === "step-first"
+              ? "pointer-events-none absolute top-10 -bottom-1 left-3.75 w-0.5 bg-chain-rail"
+              : "pointer-events-none absolute top-0 -bottom-1 left-3.75 w-0.5 bg-chain-rail"
+          }
+        />
+      ) : null}
       {onOpen && <button type="button" className="sr-only focus:not-sr-only focus:underline" onClick={onOpen}>Open message</button>}
-      <Message
-        m={message}
-        onOpenThread={onOpenThread}
-        onJumpReply={onJumpReply}
-        viewerUserId={viewerUserId ?? undefined}
-        onSubmitDecisionCard={onSubmitDecisionCard}
-        allowDecisionCardSubmit={Boolean(onSubmitDecisionCard)}
-        onToggleReaction={onToggleReaction}
-        onReact={onReact}
-        onCopy={onCopy}
-        onReply={onReply}
-        onPreviewImage={onPreviewImage}
-        onPreviewAttachment={onPreviewAttachment}
-        onOpenPage={onOpenPage}
-        resolveUserName={resolveUserName}
-        hoverCapable={hoverCapable}
-        readOnly={!hasQuickActions}
-        disableSwipeReply={hasQuickActions}
-        insetToolbar={Boolean(first && hasQuickActions)}
-        showQuickCopy={hasQuickActions}
-        avatarSize={32}
-        hideAvatar={continuation}
-        hideAuthorName={continuation}
-        defaultExpandMemoryUpdate={defaultExpandMemoryUpdate}
-      />
+      <div className="relative z-1 flow-root">
+        <Message
+          m={message}
+          onOpenThread={onOpenThread}
+          onJumpReply={onJumpReply}
+          viewerUserId={viewerUserId ?? undefined}
+          onSubmitDecisionCard={onSubmitDecisionCard}
+          allowDecisionCardSubmit={Boolean(onSubmitDecisionCard)}
+          onToggleReaction={onToggleReaction}
+          onReact={onReact}
+          onCopy={onCopy}
+          onReply={onReply}
+          onPreviewImage={onPreviewImage}
+          onPreviewAttachment={onPreviewAttachment}
+          onOpenPage={onOpenPage}
+          resolveUserName={resolveUserName}
+          hoverCapable={hoverCapable}
+          readOnly={!hasQuickActions}
+          disableSwipeReply={hasQuickActions}
+          insetToolbar={Boolean(first && hasQuickActions)}
+          showQuickCopy={hasQuickActions}
+          avatarSize={32}
+          hideAvatar={continuation}
+          hideAuthorName={continuation}
+          defaultExpandMemoryUpdate={defaultExpandMemoryUpdate}
+        />
+      </div>
     </div>
   )
 }

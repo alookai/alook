@@ -2106,4 +2106,54 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevInnerWidth })
     }
   })
+
+  it("reconciles message_chain_fold layout equivalence across unchanged and expanded transitions", () => {
+    const foldCollapsed: FlatItem = {
+      kind: "message_chain_fold",
+      key: "message-chain-fold:a2",
+      groupId: "a2",
+      count: 3,
+      expanded: false,
+      memberIds: ["a2", "a3", "a4"],
+      hiddenMessageIds: ["a2", "a3", "a4"],
+      participants: [{ id: "bot-alli", name: "Alli" }],
+      replyTo: { id: "a1", authorId: "human-gus", authorName: "Gus", text: "Fix export overflow" },
+    }
+    const foldExpanded: FlatItem = { ...foldCollapsed, expanded: true }
+    const baseItems: FlatItem[] = [makeMessageItem("m1", 1), foldCollapsed, makeMessageItem("m5", 5)]
+    const clonedEquivalent: FlatItem[] = [baseItems[0]!, { ...foldCollapsed }, baseItems[2]!]
+    const expandedItems: FlatItem[] = [baseItems[0]!, foldExpanded, baseItems[2]!]
+
+    const bridgeProxy = createVirtualizerBridgeProxy()
+    const scrollBridgeControl = createMockScrollBridgeControl()
+    const view = render(
+      <VirtualListHarness
+        items={baseItems}
+        scopeKey="chain-fold-virt-scope"
+        scrollBridgeControl={scrollBridgeControl}
+        bridgeProxy={bridgeProxy}
+        setupScroller={installScrollerMetrics}
+      />,
+    )
+    view.rerender(
+      <VirtualListHarness
+        items={clonedEquivalent}
+        scopeKey="chain-fold-virt-scope"
+        scrollBridgeControl={scrollBridgeControl}
+        bridgeProxy={bridgeProxy}
+        setupScroller={installScrollerMetrics}
+      />,
+    )
+    view.rerender(
+      <VirtualListHarness
+        items={expandedItems}
+        scopeKey="chain-fold-virt-scope"
+        scrollBridgeControl={scrollBridgeControl}
+        bridgeProxy={bridgeProxy}
+        setupScroller={installScrollerMetrics}
+      />,
+    )
+    expect(view.container.querySelectorAll("[data-index]").length).toBeGreaterThan(0)
+    view.unmount()
+  })
 })

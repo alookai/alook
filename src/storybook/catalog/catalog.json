@@ -5196,6 +5196,31 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/message-chain-fold-row.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChainParticipantAvatar",
+        "ChainRootReplyHeader",
+        "MessageChainFoldRow"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-message-chain-fold--desktop-light-comparison",
+          "region": "Collapsed and expanded message-chain fold pills with stacked participant avatars and single-spine root reply header in light mode"
+        },
+        {
+          "story": "web-business-message-chain-fold--desktop-dark-with-preference",
+          "region": "Dark mode message-chain fold pills paired with the Appearance Collapse bot updates switch"
+        },
+        {
+          "story": "web-business-message-chain-fold--mobile-light-channel",
+          "region": "Mobile 390px message-chain fold row with 44px touch target"
+        }
+      ],
+      "reason": "The authored story directly mounts MessageChainFoldRow inside real MessageList channel surfaces across desktop light/dark and mobile viewports."
+    },
+    {
       "source": "src/web/src/components/community/messages/message-context-sheet-lazy.tsx",
       "application": "Web",
       "candidates": [
@@ -13589,6 +13614,48 @@
       "title": "Web/Business/Embedded message blocks",
       "name": "All Blocks",
       "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--desktop-light-comparison",
+      "title": "Web/Business/Message chain fold",
+      "name": "Desktop Light Comparison",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--desktop-dark-with-preference",
+      "title": "Web/Business/Message chain fold",
+      "name": "Desktop Dark With Preference",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--mobile-light-channel",
+      "title": "Web/Business/Message chain fold",
+      "name": "Mobile Light Channel",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--mobile-dark-channel",
+      "title": "Web/Business/Message chain fold",
+      "name": "Mobile Dark Channel",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--inbox-card-comparison",
+      "title": "Web/Business/Message chain fold",
+      "name": "Inbox Card Comparison",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--appearance-preference",
+      "title": "Web/Business/Message chain fold",
+      "name": "Appearance Preference",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--mid-thread-human-split",
+      "title": "Web/Business/Message chain fold",
+      "name": "Mid Thread Human Split",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
     },
     {
       "id": "web-business-message-tools--context",

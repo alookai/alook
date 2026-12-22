@@ -97,6 +97,8 @@ export type MessageListProps = {
   compactOverscan?: boolean
   deferColdSwitchMount?: boolean
   workAgentRuntime?: string | null
+  foldMessageChains?: boolean
+  botAuthorIds?: ReadonlySet<string>
 }
 
 export type ResolvedMessageListProps = MessageListProps & {

@@ -94,6 +94,7 @@
   --warning: oklch(0.51 0.12 72);
   --approval-pass: oklch(0.45 0.12 155);
   --border: oklch(0.86 0.01 80);
+  --chain-rail: oklch(0.86 0.01 80);
   --input: oklch(0.86 0.01 80);
   --control-outline-bg: var(--background);
   --control-outline-hover: var(--muted);
@@ -183,6 +184,7 @@
   --warning: oklch(0.76 0.1 75);
   --approval-pass: oklch(0.8 0.14 155);
   --border: oklch(1 0.005 80 / 10%);
+  --chain-rail: oklch(0.37 0.008 60);
   --input: oklch(1 0.005 80 / 15%);
   --control-outline-bg: color-mix(in oklab, var(--input) 30%, transparent);
   --control-outline-hover: color-mix(in oklab, var(--input) 50%, transparent);

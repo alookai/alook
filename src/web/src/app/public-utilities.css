@@ -63,6 +63,7 @@
 @source "../components/community/messages/forwarded-message-card.tsx";
 @source "../components/community/messages/message.tsx";
 @source "../components/community/messages/message-author-line.tsx";
+@source "../components/community/messages/message-chain-fold-row.tsx";
 @source "../components/community/messages/message-embed-list.tsx";
 @source "../components/community/messages/message-reactions.tsx";
 @source "../components/community/messages/message-reply-preview.tsx";
