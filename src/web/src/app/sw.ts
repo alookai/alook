@@ -131,6 +131,10 @@ self.addEventListener("activate", event => event.waitUntil((async () => {
 })()))
 
 self.addEventListener("message", event => {
+  if (event.data?.type === "SKIP_WAITING") {
+    event.waitUntil(self.skipWaiting())
+    return
+  }
   if (event.data?.type === WORKER_VERSION_PROBE) {
     event.ports[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
     return

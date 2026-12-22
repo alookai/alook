@@ -51,6 +51,7 @@ function BusinessSchemaUpdateProgress({
   const { progress, showTimeoutFallback } = useBusinessSchemaUpdateProgress({
     ready,
     edgeReady,
+    budgetExhausted,
     paused,
     initialElapsedMs,
   })

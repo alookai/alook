@@ -670,4 +670,35 @@ describe("community shell navigation strategy", () => {
     } finally { vi.useRealTimers() }
     expect(cachePut).not.toHaveBeenCalled()
   })
+
+  it("handles explicit SKIP_WAITING message via event.waitUntil(self.skipWaiting())", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    stubWorkerEventGlobals()
+    const location = new URL("https://example.test/sw.js")
+    const skipWaiting = vi.fn(async () => undefined)
+    const handlers: WorkerListener[] = []
+    vi.stubGlobal("location", location)
+    vi.stubGlobal("self", {
+      location,
+      skipWaiting,
+      registration: { scope: "https://example.test/" },
+      clients: { matchAll: vi.fn(async () => []), claim: vi.fn() },
+      __SW_MANIFEST: [{ url: shellUrl, revision: null }],
+      addEventListener: (type: string, handler: WorkerListener) => {
+        if (type === "message") handlers.push(handler)
+      },
+    })
+    await import("./sw")
+    skipWaiting.mockClear()
+
+    const pending: Promise<unknown>[] = []
+    handlers.at(-1)!({
+      data: { type: "SKIP_WAITING" },
+      ports: [],
+      waitUntil: promise => { pending.push(promise) },
+    } as never)
+    expect(skipWaiting).toHaveBeenCalledTimes(1)
+    expect(pending).toHaveLength(1)
+    await Promise.all(pending)
+  })
 })
