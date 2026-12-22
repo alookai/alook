@@ -2,6 +2,7 @@ import type { ReactRenderer } from "@storybook/nextjs-vite"
 import type { StoryContext } from "storybook/internal/types"
 import { afterEach as vitestAfterEach } from "vitest"
 import { page, userEvent } from "vitest/browser"
+import { clearMessageListHeightCache } from "@/components/community/messages/list/message-list-height-cache"
 import {
   createPerformanceMetricsCollector,
   createRuntimeHygieneCollector,
@@ -138,6 +139,7 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
   }
 }).__alookStoryAuditHooks = {
   beforeEach(context) {
+    clearMessageListHeightCache()
     activeAudit?.runtime.dispose()
     activeAudit?.perf.dispose()
     const isFullscreen = context?.parameters?.layout === "fullscreen"

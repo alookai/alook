@@ -865,7 +865,9 @@ describe("CI workflow graph", () => {
     const storybookAudit = ciJob("storybook-audit")
     expect(storybookAudit).toContain("if: needs.scope.outputs.run_storybook_audit == 'true'")
     expect(storybookAudit).toContain("runs-on: ubuntu-latest")
-    expect(storybookAudit).toContain("pnpm --filter @alook/storybook test")
+    expect(storybookAudit).toContain("shard: [1, 2]")
+    expect(storybookAudit).toContain('pnpm --filter @alook/storybook test --shard="${{ matrix.shard }}/${{ matrix.total }}"')
+    expect(storybookAudit).toContain("storybook-audit-report-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}")
     for (const [job, output] of [
       ["test-windows-agent-driver", "run_windows_agent_driver"],
       ["test-windows-daemon", "run_windows_daemon"],

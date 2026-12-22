@@ -92,6 +92,37 @@ export function observeCommunityVirtualizerRect<TScrollElement extends Element, 
   })
 }
 
+export function observeCommunityVirtualizerRectFromResizeObserver<TScrollElement extends Element, TItemElement extends Element>(
+  instance: Virtualizer<TScrollElement, TItemElement>,
+  cb: (rect: Rect) => void,
+  onRawRect?: (rect: Rect) => void,
+) {
+  const element = instance.scrollElement
+  const targetWindow = instance.targetWindow
+  const fallback = instance.options.initialRect
+  if (!element || !targetWindow?.ResizeObserver || !fallback || fallback.height <= 0) {
+    return observeCommunityVirtualizerRect(instance, cb, onRawRect)
+  }
+  let last = fallback
+  cb(fallback)
+  const observer = new targetWindow.ResizeObserver((entries) => {
+    const box = entries[0]?.contentRect
+    const rawRect = box
+      ? { width: Math.round(box.width), height: Math.round(box.height) }
+      : { width: Math.round(element.clientWidth), height: Math.round(element.clientHeight) }
+    onRawRect?.(rawRect)
+    const effective = rawRect.height <= 0
+      ? { width: rawRect.width > 0 ? rawRect.width : fallback.width, height: fallback.height }
+      : rawRect
+    if (effective.width !== last.width || effective.height !== last.height) {
+      last = effective
+      cb(effective)
+    }
+  })
+  observer.observe(element)
+  return () => observer.disconnect()
+}
+
 /**
  * Defers returning a virtualizer scroll element by one animation frame so
  * `@tanstack/virtual-core`'s `_willUpdate` skips its unconditional synchronous

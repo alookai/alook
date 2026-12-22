@@ -752,12 +752,14 @@ export async function runWorkThreadsProbe({
           : { scrollWidth: 390, innerWidth: 390 }
 
         const sidebarLoc = page.locator('[data-testid="work-threads-sidebar"]:visible').first()
+        const mobileAnyRow = page.locator('[data-testid="work-threads-sidebar"]:visible [data-slot="work-thread-row"]').first()
         const targetMobileRow = page.locator(`[data-testid="work-thread-row-${wt2Id}"]:visible`).first()
         const returnMobileRow = page.locator(`[data-testid="work-pinned-row-${wt1Id}"]:visible`).first()
 
         // Warm mobile back navigation before tracing
         await backBtn.click()
         await sidebarLoc.waitFor({ state: 'visible', timeout: 15000 })
+        await mobileAnyRow.waitFor({ state: 'visible', timeout: 15000 })
         await settleFramesFn(page, 2)
         await scrollVirtualSidebarTop(page, settleFramesFn)
         await scrollVirtualSidebarTo(page, returnMobileRow, { label: `mobile work-pinned-row-${wt1Id}`, settleFramesFn })
@@ -772,6 +774,7 @@ export async function runWorkThreadsProbe({
           async () => {
             await backBtn.click()
             await sidebarLoc.waitFor({ state: 'visible', timeout: 15000 })
+            await mobileAnyRow.waitFor({ state: 'visible', timeout: 15000 })
             await settleFramesFn(page, 2)
             await scrollVirtualSidebarTo(page, targetMobileRow, { label: `mobile work-thread-row-${wt2Id}`, settleFramesFn })
             await targetMobileRow.click()

@@ -691,6 +691,10 @@ test('runWorkThreadsProbe exercises virtualized scrolling, heavy 2-tier expand, 
 
   assert.ok(events.includes('viewport:390x844'))
   assert.ok(events.includes('goto:http://localhost:3000/c/me/threads/wt-1'))
+  assert.equal(
+    events.filter(e => e === 'waitFor:[data-testid="work-threads-sidebar"]:visible [data-slot="work-thread-row"]:visible').length,
+    2,
+  )
   assert.equal(events.at(-1), 'viewport:1440x900')
 })
 

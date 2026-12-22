@@ -950,7 +950,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               replyTo={replyTo}
               onCancelReply={handleCancelReply}
               autoFocus={bp === "desktop"}
-              deferEditorMount={isMobile}
+              deferEditorMount={bp !== "unknown"}
               onAcceptSend={handleAcceptSend}
             />
           </>

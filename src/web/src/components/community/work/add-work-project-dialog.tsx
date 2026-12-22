@@ -228,7 +228,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="overflow-visible sm:max-w-md">
+      <DialogContent initialFocus={cwdInputRef} className="overflow-visible sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><FolderPlus className="size-4 text-primary" /><span>Add folder</span></DialogTitle>
           <DialogDescription>Group native coding threads under a directory on one of your machines.</DialogDescription>
@@ -292,7 +292,6 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
                   placeholder="~/work/my-repo"
                   maxLength={WORK_CWD_MAX_LENGTH}
                   className="min-w-0 flex-1 font-mono text-sm"
-                  autoFocus
                 />
                 {showBrowseButton && (
                   <Button

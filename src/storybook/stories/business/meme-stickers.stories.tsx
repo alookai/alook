@@ -370,11 +370,13 @@ export const ComposerOptionALight: Story = {
 
     // First open loads memes once and applies GPU-only open/close motion
     await userEvent.click(trigger!)
+    let popup: HTMLElement | null = null
     await waitFor(async () => {
       await expect(document.querySelector(`[data-testid="${tid.memeTile("sb-meme-cooking")}"]`)).not.toBeNull()
+      popup = document.querySelector<HTMLElement>('[data-slot="popover-content"][data-alook-memes-popover]')
+      await expect(popup).not.toBeNull()
+      await expect(popup!.hasAttribute("data-starting-style")).toBe(false)
     })
-    const popup = document.querySelector<HTMLElement>('[data-slot="popover-content"][data-alook-memes-popover]')
-    await expect(popup).not.toBeNull()
     const popupStyle = getComputedStyle(popup!)
     await expect(popupStyle.transitionProperty).toContain("opacity")
     await expect(popupStyle.transitionProperty).toContain("transform")

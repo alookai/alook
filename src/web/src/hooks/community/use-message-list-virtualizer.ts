@@ -233,6 +233,8 @@ export function useMessageListVirtualizer({
   const isCommittingRowsRef = useRef(true)
   const renderGenerationRef = useRef(0)
   const pendingMountNodesRef = useRef<HTMLElement[]>([])
+  const pendingEstimatedKeysRef = useRef<Set<string | number>>(new Set())
+  const resolvingEstimatedKeyRef = useRef<string | number | null>(null)
   const measuredScopeKeyRef = useRef<string | null>(null)
   const hadPreviousScopeRef = useRef(false)
   const premeasuredBatchRef = useRef<{
@@ -347,8 +349,16 @@ export function useMessageListVirtualizer({
 
   const shouldAdjustItemSizeChange = useCallback(
     (item: VirtualItem, delta: number, instance?: Virtualizer<HTMLDivElement, HTMLElement>) => {
+      const resolvingKey = resolvingEstimatedKeyRef.current
+      resolvingEstimatedKeyRef.current = null
       if (isRemeasuringRef.current) return false
-      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(item, delta, instance?.scrollOffset) ?? false
+      const isInitialEstimateResolution = resolvingKey !== null && resolvingKey === item.key
+      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(
+        item,
+        delta,
+        instance?.scrollOffset,
+        isInitialEstimateResolution,
+      ) ?? false
     },
     [],
   )
@@ -359,6 +369,7 @@ export function useMessageListVirtualizer({
       entry: ResizeObserverEntry | undefined,
       instance: Virtualizer<HTMLDivElement, HTMLElement>,
     ) => {
+      resolvingEstimatedKeyRef.current = null
       if (instance.shouldAdjustScrollPositionOnItemSizeChange !== shouldAdjustItemSizeChange) {
         instance.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
       }
@@ -384,6 +395,9 @@ export function useMessageListVirtualizer({
         ;({ size, measured } = measureCommunityVirtualizerElementWithStatus(element, entry, instance))
       }
       if (measured) {
+        if (item && pendingEstimatedKeysRef.current.delete(item.key)) {
+          resolvingEstimatedKeyRef.current = item.key
+        }
         const rectWidth = instance.scrollRect?.width
         const rectHeight = instance.scrollRect?.height
         const scrollVisible = batch
@@ -681,6 +695,8 @@ export function useMessageListVirtualizer({
       if (isFirstRowBatchForScope) {
         if (switchedScope) hadPreviousScopeRef.current = true
         measuredScopeKeyRef.current = scopeKey
+        pendingEstimatedKeysRef.current.clear()
+        resolvingEstimatedKeyRef.current = null
       }
       const { width: rootWidth, observed: observedRect, hasObservedRect, visible: scrollVisible } = readScrollViewportRect(virtualizer)
       const widthBucket = viewportWidthBucketRef.current
@@ -732,6 +748,7 @@ export function useMessageListVirtualizer({
                   ? existingMeasured
                   : heightCacheRef.current.resolveItemSize(scopeKeyRef.current, item, widthBucket)
                 estimatedNodes.add(node)
+                pendingEstimatedKeysRef.current.add(item.key)
               }
             }
           }

@@ -1463,13 +1463,16 @@ describe("MessageList virtualized scroll integration", () => {
       ]),
     ).toBeNull()
 
-    // 6. Detach on a visible message that gets removed during an older-page prepend -> falls back to estimatePrependPrefixDelta cleanly,
-    // and switching channelId resets entry state cleanly.
+    // 6. Initial-estimate resolution on a fold-straddling item adjusts scrollTop, whereas already-measured fold-straddling resizes do not.
     act(() => {
       root.scrollTop = Math.max(0, root.scrollTop - 40)
       root.dispatchEvent(new Event("scroll"))
     })
     runFrames()
+    const straddling = { index: 1, key: "msg:id:straddle", start: root.scrollTop - 120, end: root.scrollTop + 60, size: 180, lane: 0 }
+    expect(scrollState.current!.scrollBridgeControl.shouldAdjustScrollPositionOnItemSizeChange(straddling, -66, root.scrollTop, false)).toBe(false)
+    expect(scrollState.current!.scrollBridgeControl.shouldAdjustScrollPositionOnItemSizeChange(straddling, -66, root.scrollTop, true)).toBe(true)
+
     const anchorToDrop = firstVisibleMessageId(root)
     const beforeDropTop = root.scrollTop
     const prependedWithDrop: Msg[] = [

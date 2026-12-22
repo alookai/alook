@@ -9,7 +9,7 @@ import type { useMachines } from "@/hooks/community/use-machines"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElementFromResizeObserver,
-  observeCommunityVirtualizerRect,
+  observeCommunityVirtualizerRectFromResizeObserver,
   useDeferredVirtualizerScrollElement,
   useVirtualizerOrderMeasure,
 } from "@/hooks/community/virtualizer-react-options"
@@ -187,7 +187,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
     overscan: isMobile ? 2 : 6,
     initialRect: { width: 240, height: 600 },
     measureElement: measureCommunityVirtualizerElementFromResizeObserver,
-    observeElementRect: observeCommunityVirtualizerRect,
+    observeElementRect: observeCommunityVirtualizerRectFromResizeObserver,
   })
   useVirtualizerOrderMeasure(virtualizer, orderKey)
   const virtualItems = virtualizer.getVirtualItems()
