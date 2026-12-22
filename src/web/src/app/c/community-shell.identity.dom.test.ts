@@ -467,3 +467,47 @@ it("hydrates cross-device first_human_message activation from /me/profile on fre
     localStorage.clear()
   }
 })
+
+it("gates /me/profile on onlineAccount so pending boot emits zero app.boot aborts and never retries AbortError", async () => {
+  const { flushAnalyticsEvents, resetAnalyticsFoundationForTests } = await import("@/lib/analytics-foundation")
+  resetAnalyticsFoundationForTests()
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+  fixtures.pending = true
+  const view = render(tree())
+  try {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)) })
+    flushAnalyticsEvents()
+    expect(selfProfileCalls()).toHaveLength(0)
+    expect(sendBeacon).not.toHaveBeenCalled()
+
+    fixtures.pending = false
+    view.rerender(tree())
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    await waitFor(() => expect(view.getByText("content")).toBeDefined())
+    flushAnalyticsEvents()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+    expect(payload.events).toContainEqual(expect.objectContaining({ kind: "operation", name: "app.boot", surface: "community", outcome: "ok" }))
+  } finally {
+    view.unmount()
+    resetAnalyticsFoundationForTests()
+  }
+
+  fixtures.pending = false
+  fixtures.fetch.mockReset().mockImplementation((path: string) => {
+    if (path === "/api/community/users/me/profile") return Promise.reject(new DOMException("Cancelled", "AbortError"))
+    if (path === "/api/community/users/me/read-state") return Promise.resolve({ revision: 0, readStates: [] })
+    throw new Error(`Unexpected bootstrap endpoint: ${path}`)
+  })
+  const abortedView = render(tree())
+  try {
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+    expect(selfProfileCalls()).toHaveLength(1)
+  } finally {
+    abortedView.unmount()
+    resetAnalyticsFoundationForTests()
+  }
+})

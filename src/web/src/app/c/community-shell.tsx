@@ -5,6 +5,7 @@ import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@
 import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
 import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
 import { apiFetch } from "@/lib/api/client"
+import { isAbortError } from "@/lib/errors"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
@@ -162,9 +163,9 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         signal.removeEventListener("abort", onSignalAbort)
       }
     },
-    enabled: registry?.accountId === viewerId,
+    enabled: onlineAccount && registry?.accountId === viewerId,
     networkMode: "always",
-    retry: (failureCount, error) => failureCount < 1 && !(error instanceof DOMException && error.name === "TimeoutError"),
+    retry: (failureCount, error) => failureCount < 1 && !isAbortError(error) && !(error instanceof DOMException && error.name === "TimeoutError"),
     staleTime: hasCanonicalSelf ? 5 * 60_000 : 0,
   })
   const stalled = useBootGateTimeout(!selfReady && !projection.isError && !isError, SELF_PROFILE_BOOT_STALL_TIMEOUT_MS, stallRetry)

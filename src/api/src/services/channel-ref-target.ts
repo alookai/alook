@@ -515,18 +515,52 @@ async function resolveChannelRefTargetsBatch(
   })
 }
 
-export function resolveMessagePageRefs(
-  db: Database,
-  viewerId: string,
-  messages: readonly { content?: string | null }[],
-): Promise<CommunityMessageRefs> {
+function extractRawChannelRefs(messages: readonly { content?: string | null }[]): string[] {
   const rawRefs: string[] = []
   for (const message of messages) {
     if (typeof message.content === "string" && message.content.includes("/")) {
       rawRefs.push(...extractChannelRefsFromText(message.content))
     }
   }
-  return resolveChannelRefTargetsBatch(db, viewerId, rawRefs)
+  return rawRefs
+}
+
+export function resolveMessagePageRefs(
+  db: Database,
+  viewerId: string,
+  messages: readonly { content?: string | null }[],
+): Promise<CommunityMessageRefs> {
+  return resolveChannelRefTargetsBatch(db, viewerId, extractRawChannelRefs(messages))
+}
+
+export async function mergeIncrementalMessagePageRefs(
+  db: Database,
+  viewerId: string,
+  base: CommunityMessageRefs,
+  extraMessages: readonly { content?: string | null }[],
+): Promise<CommunityMessageRefs> {
+  const remaining = MAX_BATCH_CHANNEL_REFS - base.resolvedRefs.length
+  if (remaining <= 0 || extraMessages.length === 0) return base
+  const seen = new Set(base.resolvedRefs.map((entry) => entry.ref))
+  const extraRawRefs: string[] = []
+  for (const rawRef of extractRawChannelRefs(extraMessages)) {
+    const dest = parseChannelRefDestination(rawRef)
+    if (!dest || seen.has(dest.ref)) continue
+    seen.add(dest.ref)
+    extraRawRefs.push(rawRef)
+    if (extraRawRefs.length >= remaining) break
+  }
+  if (extraRawRefs.length === 0) return base
+  const added = await resolveChannelRefTargetsBatch(db, viewerId, extraRawRefs)
+  const servers = new Map(base.servers.map((server) => [server.id, server]))
+  for (const server of added.servers) servers.set(server.id, server)
+  const channels = new Map(base.channels.map((channel) => [channel.id, channel]))
+  for (const channel of added.channels) channels.set(channel.id, channel)
+  return CommunityMessageRefsSchema.parse({
+    servers: [...servers.values()],
+    channels: [...channels.values()],
+    resolvedRefs: [...base.resolvedRefs, ...added.resolvedRefs],
+  })
 }
 
 export async function resolveChannelRefTarget(

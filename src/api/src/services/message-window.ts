@@ -1,6 +1,6 @@
 import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, FORUM_ARCHIVE_TAG, MAX_MESSAGE_PAGE_SIZE, scopeForChannel, type CommunityContract, type CommunityMessagePosition, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import { resolveMessagePageRefs } from "./channel-ref-target"
+import { mergeIncrementalMessagePageRefs, resolveMessagePageRefs } from "./channel-ref-target"
 import {
   loadApiMessageContext,
   mapMessageForApi,
@@ -718,17 +718,18 @@ export async function readCommunityMessageWindow(
     pageMeta: Omit<ApiMessagePage, "messages" | "relatedMessages" | "profiles" | "refs" | "latestSeq" | "surfaceReceipt">,
     resolvedAnchorId?: string,
   ) => {
+    const [enrichedResult, baseRefs] = await Promise.all([
+      enrichMessages(db, viewerId, scope, items, input.readProfiles, input.entryBatch),
+      includeRefs ? resolveMessagePageRefs(db, viewerId, items) : Promise.resolve(undefined),
+    ])
     const {
       openerReplyRows,
       newBoundaryTarget,
       hasBatchedNewBoundaryTarget,
       ...enriched
-    } = await enrichMessages(db, viewerId, scope, items, input.readProfiles, input.entryBatch)
-    const refs = includeRefs
-      ? await resolveMessagePageRefs(db, viewerId, [
-          ...enriched.messages,
-          ...(enriched.relatedMessages ?? []),
-        ])
+    } = enrichedResult
+    const refs = baseRefs
+      ? await mergeIncrementalMessagePageRefs(db, viewerId, baseRefs, enriched.relatedMessages ?? [])
       : undefined
     return {
       ok: true as const,

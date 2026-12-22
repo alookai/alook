@@ -497,4 +497,44 @@ describe("analytics-foundation client SDK", () => {
       ["thread.open", "create", "ok"],
     ])
   })
+
+  it("clears pending timers and afterPaint rAFs when the tab becomes hidden and classifies custom *TimeoutError names as timeout", async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+
+    trackAnalyticsEvent({ kind: "operation", name: "app.boot", outcome: "ok" })
+    flushAnalyticsEvents()
+    sendBeaconMock.mockClear()
+
+    startAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_bg" })
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+
+    expect(cancelRafSpy).toHaveBeenCalledTimes(1)
+    expect(finishAnalyticsTimer("nav", { matchId: "ch_bg" })).toBe(false)
+    for (const cb of [...rafCallbacks.values()]) cb(0)
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    const customTimeout = Object.assign(new Error("Conversation read timed out"), { name: "ConversationReadTimeoutError" })
+    await expect(measureAnalyticsOperation("conversation.load", () => Promise.reject(customTimeout), { surface: "older" })).rejects.toBe(customTimeout)
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events).toEqual([
+      expect.objectContaining({ name: "conversation.load", surface: "older", outcome: "timeout", errorCode: "timeout" }),
+    ])
+  })
 })

@@ -351,6 +351,36 @@ describe("ConversationSurface", () => {
       )
       expect(finishAnalyticsTimer("nav", { matchId: "ch_sec" })).toBe(true)
       secView.unmount()
+
+      flushAnalyticsEvents()
+      sendBeacon.mockClear()
+      const sameView = render(
+        <ConversationSurface
+          channelId="ch_same"
+          subtype="text"
+          navSeqKey={10}
+          header={<header>Same</header>}
+          messageListProps={{ channel: "general", messages: [], loading: false, onOpenThread: vi.fn() }}
+          footer={null}
+        />,
+      )
+      startAnalyticsTimer("nav", "inbox.jump", { surface: "inbox", matchId: "ch_same" })
+      sameView.rerender(
+        <ConversationSurface
+          channelId="ch_same"
+          subtype="text"
+          navSeqKey={42}
+          header={<header>Same</header>}
+          messageListProps={{ channel: "general", messages: [], loading: false, onOpenThread: vi.fn() }}
+          footer={null}
+        />,
+      )
+      flushAnalyticsEvents()
+      expect(sendBeacon).toHaveBeenCalledTimes(1)
+      const samePayload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
+      expect(samePayload.events).toEqual([expect.objectContaining({ kind: "operation", name: "inbox.jump", surface: "inbox", outcome: "ok" })])
+      expect(finishAnalyticsTimer("nav", { matchId: "ch_same" })).toBe(false)
+      sameView.unmount()
     } finally {
       rafSpy.mockRestore()
       resetAnalyticsFoundationForTests()

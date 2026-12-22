@@ -35,9 +35,12 @@ import {
 } from "./reaction";
 import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
+  buildGetProfileQuery,
   buildResourceProfilesQuery,
   resolveAndParseResourceProfiles,
 } from "./user-profile";
+import { buildGetUserSelfQuery, type PublicUser } from "../user";
+import { buildGetPendingFirstHumanMessageQuery } from "../product-analytics";
 import { buildUserServerSummariesByIdsQuery } from "./server";
 import {
   buildServerRailSnapshotStatements,
@@ -906,4 +909,24 @@ export async function batchBotSendPreflight(
   const replyRows = res.get(replySlot);
   const replyTarget = replyRows !== undefined ? (replyRows[0] ?? null) : undefined;
   return { replayRow, latestSeq, readState, replyTarget };
+}
+
+export async function batchReadSelfProfile(
+  db: Database,
+  userId: string,
+  options: { includePendingFirstHumanMessage: boolean },
+) {
+  const plan = createBatchPlan();
+  const profileSlot = plan.add(buildGetProfileQuery(db, userId));
+  const viewerSlot = plan.add(buildGetUserSelfQuery(db, userId));
+  const pendingSlot = plan.addIf(
+    options.includePendingFirstHumanMessage,
+    () => buildGetPendingFirstHumanMessageQuery(db, userId),
+  );
+  const res = await plan.execute(db);
+  return {
+    profile: res.get(profileSlot)?.[0] ?? null,
+    viewer: (res.get(viewerSlot)?.[0] as PublicUser | undefined) ?? null,
+    pendingFirstHumanMessage: res.get(pendingSlot)?.[0] ?? null,
+  };
 }

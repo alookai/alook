@@ -763,6 +763,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       embedded={embedded}
       loadingPending={dmLoadingPending}
       loadingPendingLabel="Loading direct message"
+      navSeqKey={anchorSeq}
       header={isGroupDm ? (
         <GroupDmHeader
           group={group}

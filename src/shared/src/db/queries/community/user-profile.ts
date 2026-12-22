@@ -536,11 +536,16 @@ export async function getProfilesByUserIds(db: Database, userIds: string[]) {
   );
 }
 
-export async function getProfile(db: Database, userId: string) {
-  const [row] = await db
+export function buildGetProfileQuery(db: Database, userId: string) {
+  return db
     .select()
     .from(communityUserProfile)
-    .where(eq(communityUserProfile.userId, userId));
+    .where(eq(communityUserProfile.userId, userId))
+    .limit(1);
+}
+
+export async function getProfile(db: Database, userId: string) {
+  const [row] = await buildGetProfileQuery(db, userId);
   return row ?? null;
 }
 

@@ -98,8 +98,8 @@ function makeEnv(): ApiEnv {
     COMMUNITY_MEDIA: {
       delete: mocks.r2Delete,
       head: vi.fn().mockResolvedValue(null),
-      put: vi.fn(async (_key: string, value: File, opts?: { sha256?: string }) => ({
-        size: value.size,
+      put: vi.fn(async (_key: string, value: File | Uint8Array | ArrayBuffer, opts?: { sha256?: string }) => ({
+        size: value instanceof Blob ? value.size : value.byteLength,
         checksums: {
           sha256: opts?.sha256 ? Buffer.from(opts.sha256, "hex") : undefined,
         },

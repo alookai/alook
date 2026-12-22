@@ -194,14 +194,19 @@ export async function getUserPublic(
   return (rows[0] as PublicUser | undefined) ?? null;
 }
 
+export function buildGetUserSelfQuery(db: Database, id: string) {
+  return db
+    .select(publicUserColumns)
+    .from(user)
+    .where(eq(user.id, id))
+    .limit(1);
+}
+
 export async function getUserSelf(
   db: Database,
   id: string
 ): Promise<PublicUser | null> {
-  const rows = await db
-    .select(publicUserColumns)
-    .from(user)
-    .where(eq(user.id, id));
+  const rows = await buildGetUserSelfQuery(db, id);
   return (rows[0] as PublicUser | undefined) ?? null;
 }
 

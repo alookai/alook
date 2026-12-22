@@ -77,6 +77,12 @@ const q = vi.hoisted(() => ({
     readServerRailSnapshot: vi.fn(),
     applyServerRailProjection: vi.fn(),
   },
+  communityBatchReads: {
+    batchReadSelfProfile: vi.fn(),
+  },
+  productAnalytics: {
+    getPendingFirstHumanMessage: vi.fn(async () => null),
+  },
 }))
 
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
@@ -208,6 +214,70 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     expect(botPatch.status).toBe(200)
     expect(q.communityUserProfile.updateBotProfileAboutMe).toHaveBeenCalledWith(expect.anything(), "b_1", "Bot bio")
     expect(wsFetch).toHaveBeenCalledWith(expect.stringContaining("/community-machine/by-id/m_1/push"), expect.anything())
+  })
+
+  it("batches GET /users/me/profile in one D1 wave when db.batch is available and filters pendingFirstHumanMessage by 30d window", async () => {
+    const dbServices = await import("../../services/db")
+    const batchDb = { batch: vi.fn() }
+    vi.mocked(dbServices.getDb)
+      .mockReturnValueOnce(batchDb as never)
+      .mockReturnValueOnce(batchDb as never)
+      .mockReturnValueOnce(batchDb as never)
+      .mockReturnValueOnce(batchDb as never)
+      .mockReturnValueOnce(batchDb as never)
+    const env = makeEnv()
+
+    const recentCreatedAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
+    q.communityBatchReads.batchReadSelfProfile.mockResolvedValueOnce({
+      profile: { aboutMe: "Batched bio", bannerColor: "#112233", statusEmoji: null, statusText: null },
+      viewer: { id: "u_alice", name: "Alice", image: null, avatarVersion: 1, discriminator: "1234", createdAt: recentCreatedAt },
+      pendingFirstHumanMessage: { entrySource: "web_landing" },
+    })
+    const recentRes = await req.human("GET", "/api/community/users/me/profile", { env })
+    expect(recentRes.status).toBe(200)
+    await expect(recentRes.json()).resolves.toMatchObject({
+      id: "u_alice",
+      aboutMe: "Batched bio",
+      pendingFirstHumanMessage: "web_landing",
+    })
+    expect(q.communityBatchReads.batchReadSelfProfile).toHaveBeenLastCalledWith(batchDb, "u_alice", { includePendingFirstHumanMessage: true })
+    expect(q.communityUserProfile.getProfile).not.toHaveBeenCalled()
+    expect(q.user.getUserSelf).not.toHaveBeenCalled()
+
+    const oldCreatedAt = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString()
+    q.communityBatchReads.batchReadSelfProfile.mockResolvedValueOnce({
+      profile: null,
+      viewer: { id: "u_alice", name: "Alice", image: null, avatarVersion: 1, discriminator: "1234", createdAt: oldCreatedAt },
+      pendingFirstHumanMessage: { entrySource: "web_landing" },
+    })
+    const oldRes = await req.human("GET", "/api/community/users/me/profile", { env })
+    expect(oldRes.status).toBe(200)
+    const oldBody = (await oldRes.json()) as Record<string, unknown>
+    expect(oldBody.pendingFirstHumanMessage).toBeUndefined()
+
+    q.communityBatchReads.batchReadSelfProfile.mockResolvedValueOnce({
+      profile: null,
+      viewer: { id: "b_1", name: "Helper", image: null, avatarVersion: 0, discriminator: "9999", createdAt: recentCreatedAt },
+      pendingFirstHumanMessage: null,
+    })
+    const botRes = await req.bot("GET", "/api/community/users/me/profile", { bearer: "crk_valid", env })
+    expect(botRes.status).toBe(200)
+    expect(q.communityBatchReads.batchReadSelfProfile).toHaveBeenLastCalledWith(batchDb, "b_1", { includePendingFirstHumanMessage: false })
+
+    q.communityBatchReads.batchReadSelfProfile.mockResolvedValueOnce({
+      profile: null,
+      viewer: null,
+      pendingFirstHumanMessage: null,
+    })
+    const missingRes = await req.human("GET", "/api/community/users/me/profile", { env })
+    expect(missingRes.status).toBe(404)
+
+    // Retryable D1 transient errors must rethrow directly without triggering the rollout-skew 2-query fallback
+    q.communityBatchReads.batchReadSelfProfile.mockClear()
+    q.communityBatchReads.batchReadSelfProfile.mockRejectedValueOnce(new Error("D1_ERROR: database is locked"))
+    const transientRes = await req.human("GET", "/api/community/users/me/profile", { env })
+    expect(transientRes.status).toBe(500)
+    expect(q.communityBatchReads.batchReadSelfProfile).toHaveBeenCalledTimes(1)
   })
 
   it("handles POST /users/me/avatar for human and bot plus GET /users/:userId/avatar 307 redirect", async () => {

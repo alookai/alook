@@ -174,38 +174,21 @@ async function putAttachmentContent(
   contentType?: string,
   knownDigest?: string,
 ): Promise<string> {
-  let digest = knownDigest
-  if (!digest) {
-    if (data instanceof Uint8Array) {
-      digest = sha256Hex(data)
-    } else {
-      const hash = createHash("sha256")
-      const reader = data.stream().getReader()
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          hash.update(value)
-        }
-      } finally {
-        reader.releaseLock()
-      }
-      digest = hash.digest("hex")
-    }
-  }
-  const size = data instanceof Uint8Array ? data.byteLength : data.size
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer())
+  const digest = knownDigest ?? sha256Hex(bytes)
+  const size = bytes.byteLength
   const key = `${prefix}/sha256/${digest}`
   const stored =
     (await withR2Retry(
       () =>
-        bucket.put(key, data, {
+        bucket.put(key, bytes, {
           onlyIf: { etagDoesNotMatch: "*" },
           sha256: digest,
           ...(contentType ? { httpMetadata: { contentType } } : {}),
         }),
-      { op: "put" },
+      { op: "put", retryNetworkLoss: true },
     ))
-    ?? (await withR2Retry(() => bucket.head(key), { op: "head" }))
+    ?? (await withR2Retry(() => bucket.head(key), { op: "head", retryNetworkLoss: true }))
   if (
     !stored
     || stored.size !== size
@@ -257,6 +240,7 @@ export async function handleAttachmentUpload(
   }
 
   let contentType = file.type || "application/octet-stream"
+  let mainData: File | Uint8Array = file
   if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) {
     const fileBytes = await readBoundedFile(file, MAX_MEME_SIZE_BYTES)
     if (!fileBytes) return { ok: false, status: 413, error: "file too large (max 2MB)" }
@@ -264,6 +248,7 @@ export async function handleAttachmentUpload(
     if (!sniffed) {
       return { ok: false, status: 400, error: "sticker must be a valid webp, gif, png, or jpeg image" }
     }
+    mainData = fileBytes
     contentType = sniffed.contentType
     width = sniffed.width
     height = sniffed.height
@@ -281,6 +266,7 @@ export async function handleAttachmentUpload(
   }
 
   let thumbnailContentType: string | undefined
+  let thumbnailData: File | Uint8Array | undefined = thumbnail
   if (thumbnail) {
     if (!isInlineAttachmentContentType(contentType)) {
       return { ok: false, status: 400, error: "thumbnail requires a supported raster image" }
@@ -288,6 +274,7 @@ export async function handleAttachmentUpload(
     if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) {
       const validated = await validateStickerThumbnailFile(thumbnail)
       if (!validated.ok) return validated
+      thumbnailData = validated.payload.bytes
       thumbnailContentType = validated.payload.contentType
     } else {
       if (thumbnail.size > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
@@ -296,19 +283,21 @@ export async function handleAttachmentUpload(
       if (thumbnail.type !== "image/jpeg") {
         return { ok: false, status: 400, error: "thumbnail must be image/jpeg" }
       }
-      const dimensions = parseJpegDimensions(new Uint8Array(await thumbnail.arrayBuffer()))
+      const thumbBytes = new Uint8Array(await thumbnail.arrayBuffer())
+      const dimensions = parseJpegDimensions(thumbBytes)
       if (!dimensions) return { ok: false, status: 400, error: "invalid jpeg thumbnail" }
       if (Math.max(dimensions.width, dimensions.height) > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX) {
         return { ok: false, status: 400, error: "thumbnail dimensions too large" }
       }
+      thumbnailData = thumbBytes
       thumbnailContentType = "image/jpeg"
     }
   }
 
   const { r2Key, thumbnailR2Key } = await putAttachmentPair(
     bucket,
-    { data: file, contentType },
-    thumbnail ? { data: thumbnail, contentType: thumbnailContentType } : undefined,
+    { data: mainData, contentType },
+    thumbnailData ? { data: thumbnailData, contentType: thumbnailContentType } : undefined,
   )
 
   return {

@@ -1,5 +1,5 @@
 import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
-import { queries, withD1Retry } from "@alook/shared/db"
+import { isRetryableD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
@@ -85,21 +85,51 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const userId = actor.userId
-    const [profile, viewer] = await Promise.all([
-      withD1Retry(() => queries.communityUserProfile.getProfile(db, userId), {
-        route: "community/profile:self-profile",
-      }),
-      withD1Retry(() => queries.user.getUserSelf(db, userId), {
-        route: "community/profile:self-user",
-      }),
-    ])
+    const isHuman = actor.kind === "human"
+    const canBatch =
+      typeof db.batch === "function"
+      && typeof queries.communityBatchReads?.batchReadSelfProfile === "function"
+    let profile: Awaited<ReturnType<typeof queries.communityUserProfile.getProfile>>
+    let viewer: Awaited<ReturnType<typeof queries.user.getUserSelf>>
+    let batchedPending: Awaited<ReturnType<typeof queries.productAnalytics.getPendingFirstHumanMessage>> = null
+    if (canBatch) {
+      let batched: Awaited<ReturnType<typeof queries.communityBatchReads.batchReadSelfProfile>>
+      try {
+        batched = await withD1Retry(
+          () => queries.communityBatchReads.batchReadSelfProfile(db, userId, { includePendingFirstHumanMessage: isHuman }),
+          { route: "community/profile:self-batch" },
+        )
+      } catch (err) {
+        if (!isHuman || isRetryableD1Error(err)) throw err
+        batched = await withD1Retry(
+          () => queries.communityBatchReads.batchReadSelfProfile(db, userId, { includePendingFirstHumanMessage: false }),
+          { route: "community/profile:self-batch-fallback" },
+        )
+      }
+      profile = batched.profile
+      viewer = batched.viewer
+      batchedPending = batched.pendingFirstHumanMessage
+    } else {
+      ;[profile, viewer] = await Promise.all([
+        withD1Retry(() => queries.communityUserProfile.getProfile(db, userId), {
+          route: "community/profile:self-profile",
+        }),
+        withD1Retry(() => queries.user.getUserSelf(db, userId), {
+          route: "community/profile:self-user",
+        }),
+      ])
+    }
     if (!viewer) return c.json({ error: "profile not found" }, 404)
     const createdMs = Date.parse(viewer.createdAt)
     let pendingFirstHumanMessage: Awaited<ReturnType<typeof queries.productAnalytics.getPendingFirstHumanMessage>> = null
-    if (actor.kind === "human" && Number.isFinite(createdMs) && Date.now() - createdMs <= 30 * 24 * 60 * 60 * 1000) {
-      try {
-        pendingFirstHumanMessage = await queries.productAnalytics.getPendingFirstHumanMessage(db, userId)
-      } catch {}
+    if (isHuman && Number.isFinite(createdMs) && Date.now() - createdMs <= 30 * 24 * 60 * 60 * 1000) {
+      if (canBatch) {
+        pendingFirstHumanMessage = batchedPending
+      } else {
+        try {
+          pendingFirstHumanMessage = await queries.productAnalytics.getPendingFirstHumanMessage(db, userId)
+        } catch {}
+      }
     }
     if (actor.kind === "human") {
       try {

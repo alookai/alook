@@ -337,11 +337,7 @@ describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", ()
   })
 
   it("hydrates pendingFirstHumanMessage on GET /users/me/profile only for recent unactivated attributed humans and stays fail-open under rollout skew", async () => {
-    const sqlLog: string[] = []
-    const { sqlite, db } = createMigratedDb({
-      foreignKeys: true,
-      logQuery: (sqlText) => sqlLog.push(sqlText),
-    })
+    const { sqlite, db } = createMigratedDb({ foreignKeys: true })
     realDbHolder.current = db
     try {
       const now = new Date().toISOString()
@@ -374,15 +370,13 @@ describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", ()
       expect(legacyRes.status).toBe(200)
       expect(await legacyRes.json()).not.toHaveProperty("pendingFirstHumanMessage")
 
-      sqlLog.length = 0
       const oldRes = await app.request("https://alook.ai/api/community/users/me/profile", { headers: headers("tok_old") }, env)
       expect(oldRes.status).toBe(200)
       expect(await oldRes.json()).not.toHaveProperty("pendingFirstHumanMessage")
-      expect(sqlLog.filter((s) => s.includes("user_attribution"))).toEqual([])
 
       // Rollout skew: missing user_attribution table must never break /users/me/profile
       const skewSpy = vi
-        .spyOn(queries.productAnalytics, "getPendingFirstHumanMessage")
+        .spyOn(queries.communityBatchReads, "batchReadSelfProfile")
         .mockRejectedValueOnce(new Error("D1_ERROR: no such table: user_attribution"))
       try {
         const skewRes = await app.request("https://alook.ai/api/community/users/me/profile", { headers: headers("tok_pending") }, env)

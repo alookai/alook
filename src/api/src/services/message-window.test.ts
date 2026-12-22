@@ -1,9 +1,11 @@
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION, FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { mergeIncrementalMessagePageRefs } from "./channel-ref-target"
 import { readCommunityMessageWindow } from "./message-window"
 
 const queryMocks = vi.hoisted(() => ({
   listMessages: vi.fn(),
+  getMessagesByIdsInScope: vi.fn(),
   listChildChannelsByParentMessageIds: vi.fn(),
   getLatestMessageSeq: vi.fn(),
   listTagsForMessages: vi.fn(),
@@ -12,6 +14,8 @@ const queryMocks = vi.hoisted(() => ({
   listByMessageIds: vi.fn(),
   summarizeReactionsByMessageIds: vi.fn(),
   getResourceProfiles: vi.fn(),
+  listUserServers: vi.fn(),
+  resolveTopLevelChannelsForRefBatch: vi.fn(),
 }))
 
 vi.mock("@alook/shared/db", () => ({
@@ -19,11 +23,16 @@ vi.mock("@alook/shared/db", () => ({
   queries: {
     communityMessage: {
       listMessages: queryMocks.listMessages,
+      getMessagesByIdsInScope: queryMocks.getMessagesByIdsInScope,
       getLatestMessageSeq: queryMocks.getLatestMessageSeq,
       getFirstMessageResourcesByChannelIds: queryMocks.getFirstMessageResourcesByChannelIds,
     },
     communityChannel: {
       listChildChannelsByParentMessageIds: queryMocks.listChildChannelsByParentMessageIds,
+      resolveTopLevelChannelsForRefBatch: queryMocks.resolveTopLevelChannelsForRefBatch,
+    },
+    communityServer: {
+      listUserServers: queryMocks.listUserServers,
     },
     communityMessageTag: {
       listTagsForMessages: queryMocks.listTagsForMessages,
@@ -235,5 +244,125 @@ describe("readCommunityMessageWindow — forum thread archived metadata", () => 
       createdAt: "2026-10-01T00:05:00.000Z",
       archived: false,
     })
+  })
+
+  it("resolves page channel refs in parallel with enrichMessages and only queries incremental refs introduced by relatedMessages", async () => {
+    const makeChannelRow = (name: string) => ({
+      channel: {
+        id: name === "general" ? "ch_general" : "ch_design",
+        serverId: "srv_1",
+        name,
+        type: "text",
+        topic: "",
+        position: 0,
+        categoryId: null,
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: "usr_alice",
+        createdAt: "2026-10-01T00:00:00.000Z",
+        lastMessageAt: "2026-10-01T00:00:00.000Z",
+        messageCount: 0,
+        archived: 0,
+      },
+      canAccess: true,
+    })
+    const makeMsg = (id: string, seq: number, content: string, replyToId: string | null) => ({
+      id,
+      channelId: "ch_text",
+      authorId: "usr_alice",
+      authorName: "Alice",
+      authorImage: null,
+      authorAvatarVersion: 1,
+      content,
+      type: "default",
+      mentionType: null,
+      replyToId,
+      embeds: null,
+      seq,
+      createdAt: `2026-10-01T00:0${seq}:00.000Z`,
+    })
+    const studioServer = {
+      id: "srv_1",
+      name: "Studio",
+      discriminator: "1234",
+      description: "",
+      ownerId: "usr_alice",
+      icon: null,
+      official: false,
+      role: "owner",
+    }
+    const readWindow = () =>
+      readCommunityMessageWindow({} as never, {
+        viewerId: "usr_viewer",
+        target: { isDm: false, target: { channelId: "ch_text", kind: "channel" } } as never,
+        window: { anchorId: undefined, anchorSeq: undefined, since: undefined, cursor: undefined, pageSize: 30 },
+        contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+        includeRefs: true,
+      })
+
+    let releaseEnrich!: () => void
+    const enrichGate = new Promise<void>((resolve) => { releaseEnrich = resolve })
+    let refsStartedBeforeEnrichSettled = false
+    let enrichSettled = false
+
+    queryMocks.listMessages.mockResolvedValue([makeMsg("msg_1", 2, "See /Studio#1234/general for details", "msg_reply")])
+    queryMocks.listChildChannelsByParentMessageIds.mockImplementation(async () => {
+      await enrichGate
+      enrichSettled = true
+      return []
+    })
+    queryMocks.getMessagesByIdsInScope.mockResolvedValue([makeMsg("msg_reply", 1, "Also check /Studio#1234/general and /Studio#1234/design", null)])
+    queryMocks.listUserServers.mockImplementation(async () => {
+      if (!enrichSettled) refsStartedBeforeEnrichSettled = true
+      return [studioServer]
+    })
+    queryMocks.resolveTopLevelChannelsForRefBatch.mockImplementation(
+      async (_db: unknown, _serverId: string, _viewerId: string, names: string[]) => names.map(makeChannelRow),
+    )
+
+    const pending = readWindow()
+    await vi.waitFor(() => expect(refsStartedBeforeEnrichSettled).toBe(true))
+    releaseEnrich()
+    const result = await pending
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.page.refs?.servers.map((s) => s.id)).toEqual(["srv_1"])
+    expect(result.page.refs?.channels.map((c) => c.id).sort()).toEqual(["ch_design", "ch_general"])
+    expect(result.page.refs?.resolvedRefs.map((r) => r.ref)).toEqual(["/studio#1234/general", "/studio#1234/design"])
+    expect(queryMocks.resolveTopLevelChannelsForRefBatch).toHaveBeenNthCalledWith(1, expect.anything(), "srv_1", "usr_viewer", ["general"])
+    expect(queryMocks.resolveTopLevelChannelsForRefBatch).toHaveBeenNthCalledWith(2, expect.anything(), "srv_1", "usr_viewer", ["design"])
+
+    // Duplicate-only ref in relatedMessages must incur zero extra ref queries
+    queryMocks.listUserServers.mockClear()
+    queryMocks.resolveTopLevelChannelsForRefBatch.mockClear()
+    queryMocks.listChildChannelsByParentMessageIds.mockResolvedValue([])
+    queryMocks.listMessages.mockResolvedValue([makeMsg("msg_1", 2, "See /Studio#1234/general", "msg_reply")])
+    queryMocks.getMessagesByIdsInScope.mockResolvedValue([makeMsg("msg_reply", 1, "Duplicate /Studio#1234/general only", null)])
+    const dedupResult = await readWindow()
+    expect(dedupResult.ok).toBe(true)
+    expect(queryMocks.listUserServers).toHaveBeenCalledTimes(1)
+    expect(queryMocks.resolveTopLevelChannelsForRefBatch).toHaveBeenCalledTimes(1)
+
+    // Budget cap & non-channel ref early-return branches in mergeIncrementalMessagePageRefs
+    queryMocks.listUserServers.mockClear()
+    queryMocks.resolveTopLevelChannelsForRefBatch.mockClear()
+    const fullBase = {
+      servers: [],
+      channels: [],
+      resolvedRefs: Array.from({ length: 100 }, (_, i) => ({ ref: `/studio#1234/c${i}`, status: "missing" as const })),
+    }
+    expect(await mergeIncrementalMessagePageRefs({} as never, "usr_viewer", fullBase, [{ content: "See /Studio#1234/extra" }])).toBe(fullBase)
+    expect(queryMocks.listUserServers).not.toHaveBeenCalled()
+
+    const nearFullBase = {
+      servers: [],
+      channels: [],
+      resolvedRefs: Array.from({ length: 99 }, (_, i) => ({ ref: `/studio#1234/c${i}`, status: "missing" as const })),
+    }
+    const capped = await mergeIncrementalMessagePageRefs({} as never, "usr_viewer", nearFullBase, [
+      { content: "Skip /.dm/alice#0001 keep /Studio#1234/general drop /Studio#1234/design" },
+    ])
+    expect(capped.resolvedRefs).toHaveLength(100)
+    expect(queryMocks.resolveTopLevelChannelsForRefBatch).toHaveBeenCalledWith(expect.anything(), "srv_1", "usr_viewer", ["general"])
   })
 })
