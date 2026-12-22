@@ -107,7 +107,7 @@ function normalizeEmailAllowedSenders(
   for (const raw of senders) {
     const normalized = normalizeStrictEmailAddress(raw)
     if (!normalized) {
-      return { ok: false, error: "Allowed senders for email triggers must be valid RFC 5322 email addresses" }
+      return { ok: false, error: "Allowed senders must be valid email addresses." }
     }
     if (!out.includes(normalized)) out.push(normalized)
   }
@@ -609,6 +609,14 @@ export async function executeUpdateBotWebhook(
     if (body.rotateCredentials === true) {
       newToken = newBotWebhookToken()
       newTokenHash = await hashBotWebhookToken(newToken)
+    }
+  } else if (existing.category === "email") {
+    if (body.signingSecret !== undefined || body.rotateCredentials === true) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Email triggers do not support signing secrets or credential rotation here.",
+      }
     }
   } else if (existing.provider !== "wechat") {
     if (body.signingSecret !== undefined) {

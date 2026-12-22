@@ -680,12 +680,12 @@ export async function createEmailSendApprovalDmCard(
   ownerUserId: string,
   botUserId: string,
   embed: EmailSendApprovalEmbed,
-): Promise<{ messageId: string; channelId: string }> {
+): Promise<{ messageId: string; channelId: string; seq: number }> {
   const dm = await createOrGetDM(db, { userId1: ownerUserId, userId2: botUserId })
   const messageId = nanoid()
   const recipients = embed.summary.to.slice(0, 3).join(", ")
   const content = `Approve email to ${recipients || "recipient"}: ${embed.summary.subject || "(no subject)"}`.slice(0, 240)
-  await createMessage(db, {
+  const inserted = await createMessage(db, {
     id: messageId,
     authorId: botUserId,
     channelId: dm.id,
@@ -694,7 +694,7 @@ export async function createEmailSendApprovalDmCard(
     clientNonce: `email-approval:${embed.approvalId}`,
     embeds: JSON.stringify([embed]),
   })
-  return { messageId, channelId: dm.id }
+  return { messageId, channelId: dm.id, seq: inserted.seq }
 }
 
 export async function updateEmailSendApprovalDmCardStatus(

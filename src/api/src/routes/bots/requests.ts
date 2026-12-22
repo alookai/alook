@@ -8,11 +8,13 @@ import {
   completeBotCreation,
   notifyBotTriggerDecision,
 } from "../../services/bot-lifecycle"
+import { toBotWebhookSummary } from "../../services/bot-webhook-crypto"
 import {
   executeAllowBotImSender,
   executeCreateBotWebhook,
   executeDeleteBotWebhook,
   executeUpdateBotWebhook,
+  getBotMachineContext,
 } from "../../services/bot-webhook-mutations"
 import { getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
@@ -393,39 +395,61 @@ export const botsRequestRoutes = new Hono<AppEnv>()
             await release()
             return c.json({ error: "Invalid trigger update payload" }, 400)
           }
-          const { updateCredentials: _ignored, ...restUpdate } = updateSpec
-          const merged = BotWebhookUpdateSchema.safeParse({
-            ...restUpdate,
-            ...pickTriggerCredentials(body),
-          })
-          if (!merged.success) {
-            await release()
-            return c.json(
-              {
-                error:
-                  merged.error.issues[0]?.message
-                  ?? "Provide updated fields or credentials to approve",
-              },
-              400,
+          const { updateCredentials, ...restUpdate } = updateSpec
+          const providedCredentials = pickTriggerCredentials(body)
+          const isEmailCredentialsOnly =
+            row.spec.category === "email"
+            && updateCredentials === true
+            && Object.keys(restUpdate).length === 0
+            && Object.keys(providedCredentials).length === 0
+          if (isEmailCredentialsOnly) {
+            const existing = await queries.communityBotWebhook.getBotWebhookById(
+              db,
+              actor.userId,
+              ownedBot.id,
+              targetId,
             )
+            if (!existing || existing.category !== "email") {
+              await release()
+              return c.json({ error: "trigger not found" }, 404)
+            }
+            const machineContext = await getBotMachineContext(db, actor.userId, ownedBot.machineId)
+            webhook = toBotWebhookSummary(existing, null, machineContext)
+            storedResult = toStoredTriggerResult(webhook)
+          } else {
+            const merged = BotWebhookUpdateSchema.safeParse({
+              ...restUpdate,
+              ...providedCredentials,
+            })
+            if (!merged.success) {
+              await release()
+              return c.json(
+                {
+                  error:
+                    merged.error.issues[0]?.message
+                    ?? "Provide updated fields or credentials to approve",
+                },
+                400,
+              )
+            }
+            const updated = await executeUpdateBotWebhook(
+              c.env,
+              db,
+              c.req.raw,
+              actor.userId,
+              ownedBot,
+              targetId,
+              merged.data,
+            )
+            if (!updated.ok) {
+              await release()
+              return c.json({ error: updated.error }, updated.status)
+            }
+            webhook = updated.webhook
+            webhookUrl = updated.webhookUrl
+            signingSecret = updated.signingSecret
+            storedResult = toStoredTriggerResult(updated.webhook)
           }
-          const updated = await executeUpdateBotWebhook(
-            c.env,
-            db,
-            c.req.raw,
-            actor.userId,
-            ownedBot,
-            targetId,
-            merged.data,
-          )
-          if (!updated.ok) {
-            await release()
-            return c.json({ error: updated.error }, updated.status)
-          }
-          webhook = updated.webhook
-          webhookUrl = updated.webhookUrl
-          signingSecret = updated.signingSecret
-          storedResult = toStoredTriggerResult(updated.webhook)
         } else if (row.spec.action === "delete") {
           const targetId = row.spec.targetTriggerId
           if (!targetId) {
@@ -583,10 +607,13 @@ export const botsRequestRoutes = new Hono<AppEnv>()
     )
     await dispatchCommittedMessage(makeDispatchDeps(c, db), created.messageId)
     const owner = await queries.user.getUserPublic(db, gate.bot.ownerUserId)
+    const dmRef = owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null
+    const approvalRef = dmRef && created.seq !== undefined ? `${dmRef}#${created.seq}` : null
     return c.json(
       {
         cardMessageId: created.messageId,
-        dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
+        dmRef,
+        approvalRef,
       },
       201,
     )

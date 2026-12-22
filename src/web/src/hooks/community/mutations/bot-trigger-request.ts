@@ -21,6 +21,7 @@ import {
   type EmailSendApprovalEmbed,
 } from "@alook/shared"
 import { completeCommunityPublication, publishCommunityMessageFields } from "@/lib/community-db/sync"
+import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
@@ -285,14 +286,43 @@ export function useEmailSendApprovalDecision(botId: string) {
         digest: embed.digest,
         messageId,
       })
-      const raw = await origin.request<unknown>(
-        original,
-        `/api/community/bots/${encodeURIComponent(botId)}/email-approvals/${encodeURIComponent(embed.approvalId)}/decide`,
-        {
-          method: "POST",
-          body: JSON.stringify(payload),
-        },
-      )
+      let raw: unknown
+      try {
+        raw = await origin.request<unknown>(
+          original,
+          `/api/community/bots/${encodeURIComponent(botId)}/email-approvals/${encodeURIComponent(embed.approvalId)}/decide`,
+          {
+            method: "POST",
+            body: JSON.stringify(payload),
+          },
+        )
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 410) {
+          try {
+            origin.assert(original)
+            await completeCommunityPublication(client, () =>
+              publishCommunityMessageFields(
+                client,
+                messageId,
+                { embeds: [{ ...embed, status: "expired" }] },
+                { token: original },
+              ),
+            )
+          } catch {
+            // Origin invalidated; skip local write.
+          }
+        } else if (err instanceof ApiError && err.status === 409) {
+          void client
+            .invalidateQueries({
+              predicate: (q) =>
+                q.queryKey[0] === communityKeys.all[0] &&
+                q.queryKey[1] === "channel" &&
+                q.queryKey[3] === "messages",
+            })
+            .catch(() => undefined)
+        }
+        throw err
+      }
       const parsed = EmailSendApprovalDecideResponseSchema.parse(raw)
       origin.assert(original)
       await completeCommunityPublication(client, () =>

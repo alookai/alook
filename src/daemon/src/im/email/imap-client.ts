@@ -1,5 +1,6 @@
 import type { Duplex } from "node:stream";
 import {
+  BoundedSocketReader,
   GMAIL_DRAFTS_MAILBOX,
   GMAIL_IMAP_ENDPOINT,
   assertNoImapSmtpControlChars,
@@ -9,6 +10,7 @@ import {
 } from "./email-protocol.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
+const IMAP_MAX_CONTINUATION_LINES = 64;
 export const IMAP_MAX_LINE_BYTES = 64 * 1024;
 export const IMAP_MAX_LITERAL_BYTES = 10 * 1024 * 1024;
 export const IMAP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -17,108 +19,6 @@ export interface ImapTransportOverride { connect: () => Promise<Duplex>; }
 export interface ImapSelectInfo { mailbox: string; uidValidity: number; uidNext: number; exists: number; }
 export interface ImapFetchedHeader { uid: number; flags: string[]; size: number; threadId?: string; rawHeaders: string; }
 export interface ImapFetchedMessage { uid: number; flags: string[]; size: number; threadId?: string; raw: string; }
-
-class BoundedSocketReader {
-  private readonly chunks: Buffer[] = [];
-  private buffered = 0;
-  private closed = false;
-  private err: Error | null = null;
-  private waiters: Array<() => void> = [];
-
-  constructor(socket: Duplex, maxBytes = IMAP_MAX_RESPONSE_BYTES) {
-    socket.on("data", (chunk: Buffer | string) => {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
-      if (this.buffered + buf.length > maxBytes) {
-        this.err = new Error("IMAP response exceeded maximum buffer size");
-        socket.destroy(this.err);
-        this.wake();
-        return;
-      }
-      this.chunks.push(buf);
-      this.buffered += buf.length;
-      this.wake();
-    });
-    socket.on("error", (e) => {
-      this.err = e;
-      this.wake();
-    });
-    socket.on("close", () => {
-      this.closed = true;
-      this.wake();
-    });
-    socket.on("end", () => {
-      this.closed = true;
-      this.wake();
-    });
-  }
-
-  private wake(): void {
-    for (const fn of this.waiters.splice(0)) fn();
-  }
-
-  private wait(timeoutMs: number): Promise<void> {
-    if (this.err) return Promise.reject(this.err);
-    if (this.closed) return Promise.reject(new Error("IMAP connection closed unexpectedly"));
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("IMAP read timeout")), timeoutMs);
-      this.waiters.push(() => {
-        clearTimeout(timer);
-        if (this.err) reject(this.err);
-        else resolve();
-      });
-    });
-  }
-
-  private consume(n: number): Buffer {
-    if (n === 0) return Buffer.alloc(0);
-    const out = Buffer.allocUnsafe(n);
-    let off = 0;
-    while (off < n) {
-      const head = this.chunks[0]!;
-      const take = Math.min(head.length, n - off);
-      head.copy(out, off, 0, take);
-      off += take;
-      this.buffered -= take;
-      if (take === head.length) this.chunks.shift();
-      else this.chunks[0] = head.subarray(take);
-    }
-    return out;
-  }
-
-  private findCrlf(): number {
-    let seen = 0;
-    let prevCr = false;
-    for (const c of this.chunks) {
-      for (let i = 0; i < c.length; i += 1) {
-        if (prevCr && c[i] === 0x0a) return seen + i - 1;
-        prevCr = c[i] === 0x0d;
-      }
-      seen += c.length;
-      if (seen > IMAP_MAX_LINE_BYTES) throw new Error(`IMAP line exceeded ${IMAP_MAX_LINE_BYTES} bytes`);
-    }
-    return -1;
-  }
-
-  async readLine(timeoutMs: number): Promise<string> {
-    while (true) {
-      const idx = this.findCrlf();
-      if (idx !== -1) {
-        if (idx > IMAP_MAX_LINE_BYTES) throw new Error(`IMAP line exceeded ${IMAP_MAX_LINE_BYTES} bytes`);
-        const line = this.consume(idx).toString("utf8");
-        this.consume(2);
-        return line;
-      }
-      if (this.buffered > IMAP_MAX_LINE_BYTES) throw new Error(`IMAP line exceeded ${IMAP_MAX_LINE_BYTES} bytes`);
-      await this.wait(timeoutMs);
-    }
-  }
-
-  async readExact(len: number, timeoutMs: number): Promise<Buffer> {
-    if (len > IMAP_MAX_LITERAL_BYTES) throw new Error(`IMAP literal ${len} exceeds ${IMAP_MAX_LITERAL_BYTES} bytes`);
-    while (this.buffered < len) await this.wait(timeoutMs);
-    return this.consume(len);
-  }
-}
 
 function parseFetchMeta(line: string, fallbackUid: number) {
   const uid = Number.parseInt(line.match(/\bUID\s+(\d+)/i)?.[1] ?? "", 10) || fallbackUid;
@@ -143,7 +43,12 @@ export class GmailImapClient {
     this.socket = this.options?.testTransport
       ? await this.options.testTransport.connect()
       : await connectHardcodedTls(GMAIL_IMAP_ENDPOINT, this.timeoutMs);
-    this.reader = new BoundedSocketReader(this.socket);
+    this.reader = new BoundedSocketReader(this.socket, {
+      label: "IMAP",
+      maxBufferBytes: IMAP_MAX_RESPONSE_BYTES,
+      maxLineBytes: IMAP_MAX_LINE_BYTES,
+      maxLiteralBytes: IMAP_MAX_LITERAL_BYTES,
+    });
     const greeting = await this.reader.readLine(this.timeoutMs);
     if (!greeting.startsWith("* OK")) {
       this.close();
@@ -152,11 +57,15 @@ export class GmailImapClient {
   }
 
   private async readContinuation(): Promise<void> {
-    while (true) {
+    let totalBytes = 0;
+    for (let i = 0; i < IMAP_MAX_CONTINUATION_LINES; i += 1) {
       const line = await this.reader!.readLine(this.timeoutMs);
+      totalBytes += Buffer.byteLength(line, "utf8");
+      if (totalBytes > IMAP_MAX_RESPONSE_BYTES) throw new Error(`IMAP continuation exceeded ${IMAP_MAX_RESPONSE_BYTES} bytes`);
       if (line.startsWith("+")) return;
       if (/^A\d+\s+(?:NO|BAD)\b/i.test(line)) throw new Error(`IMAP rejected command: ${line}`);
     }
+    throw new Error("IMAP continuation exceeded line limit");
   }
 
   private async readTaggedResponse(tag: string): Promise<{ status: "OK" | "NO" | "BAD"; statusLine: string; lines: Array<{ text: string; literals: Buffer[] }> }> {

@@ -52,7 +52,7 @@ export interface EmailTriggerPayloadFields {
 export const parseAllowedSendersInput = (raw: string): string[] =>
   [...new Set(raw.split(/[\n,]+/).map((entry) => entry.trim()).filter(Boolean))]
 
-export const normalizeAppPasswordInput = (raw: string): string | null =>
+const normalizeAppPasswordInput = (raw: string): string | null =>
   normalizeGmailAppPassword(raw.replace(/\s+/g, ""))
 
 export const formatEmailFolderLabel = (raw: string | null | undefined): string => {
@@ -132,16 +132,31 @@ export function validateEmailTriggerDraft(
   }
 }
 
+export function validateEmailCredentials(
+  accountEmail: string,
+  appPassword: string,
+): { ok: true; credentials: EmailConnectRequest } | { ok: false; error: string } {
+  const normalizedEmail = normalizeStrictEmailAddress(accountEmail)
+  if (!normalizedEmail) {
+    return { ok: false, error: "Enter a valid Gmail address (for example, you@gmail.com)." }
+  }
+  const normalizedPassword = normalizeAppPasswordInput(appPassword)
+  if (!normalizedPassword) {
+    return { ok: false, error: "Google App Password must be 16 letters (spaces are fine)." }
+  }
+  return { ok: true, credentials: { accountEmail: normalizedEmail, appPassword: normalizedPassword } }
+}
+
 export async function runEmailConnectSafely(
   connectFn: (triggerId: string, input: EmailConnectRequest) => Promise<EmailConnectResult>,
   triggerId: string,
   input: EmailConnectRequest,
   fallbackError: string,
-): Promise<{ ok: true } | { ok: false; aborted?: boolean; error?: string }> {
+): Promise<{ ok: true; accountEmail: string } | { ok: false; aborted?: boolean; error?: string }> {
   try {
     const res = await connectFn(triggerId, input)
     return res.ok
-      ? { ok: true }
+      ? { ok: true, accountEmail: res.accountEmail }
       : { ok: false, error: res.error || "Could not verify your Google App Password. Try again." }
   } catch (cause) {
     return isAbortError(cause)
@@ -254,7 +269,7 @@ export function EmailAccountCredentialInputs({
             type="button" variant="ghost" size="icon-sm" disabled={disabled}
             tooltip={showPassword ? "Hide password" : "Show password"}
             aria-label={showPassword ? "Hide password" : "Show password"}
-            className="absolute right-1 size-8 text-muted-foreground hover:text-foreground sm:size-6"
+            className="absolute right-1 size-9 text-muted-foreground hover:text-foreground sm:size-7"
             onClick={() => setShowPassword((visible) => !visible)}
           >
             {showPassword ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}

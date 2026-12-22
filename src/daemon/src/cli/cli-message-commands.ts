@@ -322,7 +322,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
       [
         "",
         "Notes:",
-        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>`, `mail draft -a <id>`, or `mail send -a <id>` (email: max 10 attachments, 18 MiB cumulative raw bytes; 1:1 DM attachments cannot be forwarded outward by reference — run `message attachment download --id <id>` then `message attachment upload --file <path>`).",
+        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>`, `mail draft -a <id>`, or `mail send -a <id>` (email: max 10 attachments, 18 MiB cumulative raw bytes; email attachments must be uploaded first by this bot via `message attachment upload`; 1:1 DM attachments cannot be forwarded outward by reference — run `message attachment download --id <id>` then `message attachment upload --file <path>`).",
         "  - To share a file with a remote machine's clone group, pass `--target /.local/<machineId>` so the remote machine is authorized to download it.",
         "  - For inline HTML previews, upload a self-contained UTF-8 .html file (<= 2 MiB) and see @alook-rich-format.md.",
         "",

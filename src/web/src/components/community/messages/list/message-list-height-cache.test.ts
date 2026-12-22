@@ -744,4 +744,52 @@ describe("message-list-height-cache", () => {
     expect(estimateFlatItemSize(codeBlock, 1066, 1)).toBeGreaterThanOrEqual(185)
     expect(estimateFlatItemSize(blockquote, 1066, 1)).toBeGreaterThanOrEqual(105)
   })
+
+  it("estimates structured card height for emailSendApproval messages (P1-4)", () => {
+    const emailCard = makeChatItem("em-card-1", {
+      content: "Approve email",
+      emailSendApproval: {
+        kind: "email_send_approval",
+        botId: "bot-1",
+        approvalId: "emap_1",
+        triggerId: "wh-gm-1",
+        accountEmail: "owner@gmail.com",
+        digest: "a".repeat(64),
+        expiresAt: "2026-12-22T12:00:00.000Z",
+        status: "pending",
+        summary: {
+          to: ["alice@example.com"],
+          cc: [],
+          bcc: [],
+          subject: "Launch update",
+          attachmentCount: 0,
+          attachments: [],
+          snippet: "Ready to ship.",
+          bodyTruncated: false,
+          bodyCharLength: 14,
+        },
+      },
+    })
+    const botTriggerCard = makeChatItem("bt-card-1", {
+      content: "Trigger request",
+      botTrigger: {
+        requestId: "req-1",
+        status: "pending",
+        requesterId: "bot-1",
+        ownerUserId: "owner-1",
+        createdAt: "2026-12-22T10:00:00.000Z",
+        resolvedAt: null,
+        action: "create",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        targetTriggerId: null,
+        targetName: "Work Gmail",
+        reason: "Need Gmail access",
+        result: null,
+      },
+    })
+    expect(estimateFlatItemSize(emailCard, 640, 1)).toBe(estimateFlatItemSize(botTriggerCard, 640, 1))
+    expect(estimateFlatItemSize(emailCard, 640, 1)).toBeGreaterThanOrEqual(180)
+  })
 })

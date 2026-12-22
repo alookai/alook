@@ -32,6 +32,7 @@ import {
 import {
   handleLocalMailExternalSend,
   handleLocalMailRoute,
+  writeOutboundFailure,
   type EmailOutboundRateLimiter,
   type SendOwnerApprovalCardFn,
 } from "./proxy-local-mail.js";
@@ -347,17 +348,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
           },
         );
         if (!mailResult.ok) {
-          if (mailResult.piiError) {
-            writePiiError(res, mailResult.piiError);
-            return true;
-          }
-          writeJson(res, mailResult.status, {
-            error: mailResult.error,
-            code: mailResult.code,
-            ...(mailResult.retryAfterMs !== undefined
-              ? { retryAfterMs: mailResult.retryAfterMs }
-              : {}),
-          });
+          writeOutboundFailure(res, mailResult);
           return true;
         }
         writeJson(res, 200, {

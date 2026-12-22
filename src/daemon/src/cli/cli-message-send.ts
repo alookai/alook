@@ -128,8 +128,12 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       maxBytes: maxBodyBytes,
     });
     const text = stripMalformedAlookHeredocTail(literalText ?? "").trim();
-    if (!text && attachmentIds.length === 0) {
-      throw new CliError("message send --external-ref: --stdin must contain text unless --attachment <id> is present");
+    if (!text && (isEmailRef || attachmentIds.length === 0)) {
+      throw new CliError(
+        isEmailRef
+          ? "message send --external-ref: --stdin must contain non-empty email reply text"
+          : "message send --external-ref: --stdin must contain text unless --attachment <id> is present",
+      );
     }
     const sendPayload = {
       externalRef,

@@ -3,12 +3,13 @@ import {
   EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
   EMAIL_BODY_MAX_LENGTH,
   EMAIL_MAX_ATTACHMENTS,
+  EMAIL_REFERENCES_MAX_LENGTH,
   EMAIL_SNIPPET_MAX_LENGTH,
   EMAIL_SUBJECT_MAX_LENGTH,
   type EmailAttachmentMetadata,
   type EmailParticipant,
 } from "@alook/shared";
-import { parseMailboxHeader } from "./email-protocol.js";
+import { isValidEmailMessageId, parseMailboxHeader } from "./email-protocol.js";
 import { sanitizeHtmlToPlainText, stripInvisibleAndBidi } from "./html-sanitizer.js";
 
 const MAX_MIME_DEPTH = 8;
@@ -184,8 +185,19 @@ export function parseEmailHeaderBlock(rawHeaderBlock: string): ParsedEmailHeader
   const subject = sanitizeHeaderField(decodeRfc2047(first("subject") ?? ""), EMAIL_SUBJECT_MAX_LENGTH);
   const dateMs = Date.parse(first("date") ?? "");
   const refsRaw = h.get("references")?.join(" ") ?? "";
-  const msgId = first("message-id");
-  const inReplyTo = first("in-reply-to");
+  const rawMsgId = first("message-id");
+  const rawInReplyTo = first("in-reply-to");
+  const msgId = rawMsgId && isValidEmailMessageId(rawMsgId) ? rawMsgId : undefined;
+  const inReplyTo = rawInReplyTo && isValidEmailMessageId(rawInReplyTo) ? rawInReplyTo : undefined;
+  const validRefs = refsRaw ? refsRaw.split(/\s+/).filter((r) => isValidEmailMessageId(r)) : [];
+  const references: string[] = [];
+  let refsLen = 0;
+  for (const ref of validRefs) {
+    const nextLen = refsLen + (references.length ? 1 : 0) + ref.length;
+    if (nextLen > EMAIL_REFERENCES_MAX_LENGTH) break;
+    references.push(ref);
+    refsLen = nextLen;
+  }
   const autoSubmitted = first("auto-submitted");
   const precedence = first("precedence");
   const xAutoreply = first("x-autoreply");
@@ -200,7 +212,7 @@ export function parseEmailHeaderBlock(rawHeaderBlock: string): ParsedEmailHeader
     dateIso: Number.isFinite(dateMs) ? new Date(dateMs).toISOString() : new Date().toISOString(),
     ...(msgId ? { messageIdHeader: msgId } : {}),
     ...(inReplyTo ? { inReplyTo } : {}),
-    references: refsRaw ? refsRaw.split(/\s+/).filter((r) => r.startsWith("<") && r.endsWith(">")) : [],
+    references,
     ...(autoSubmitted ? { autoSubmitted } : {}),
     ...(precedence ? { precedence } : {}),
     ...(xAutoreply ? { xAutoreply } : {}),

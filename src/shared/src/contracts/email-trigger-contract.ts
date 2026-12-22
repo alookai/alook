@@ -52,7 +52,7 @@ export type EmailConnectErrorCode = z.infer<typeof EmailConnectErrorCodeSchema>;
 
 export const EmailApproveSendErrorCodeSchema = z.enum([
   "not_found", "expired", "already_consumed", "digest_mismatch", "pii_blocked",
-  "machine_offline", "unsupported", "timeout", "send_failed", "invalid_request",
+  "trigger_paused", "machine_offline", "unsupported", "timeout", "send_failed", "invalid_request",
 ]);
 export type EmailApproveSendErrorCode = z.infer<typeof EmailApproveSendErrorCodeSchema>;
 
@@ -114,7 +114,7 @@ const safeTrimmedHeader = (min: number, max: number) =>
   SafeEmailHeaderStringSchema.transform((v) => v.trim()).pipe(z.string().min(min).max(max));
 export const StrictEmailAddressSchema = z
   .string()
-  .refine((v) => normalizeStrictEmailAddress(v) !== null, { error: "Invalid RFC 5322 email address" })
+  .refine((v) => normalizeStrictEmailAddress(v) !== null, { error: "Enter a valid email address." })
   .transform((v) => normalizeStrictEmailAddress(v)!);
 export const EmailReplyRefSchema = z
   .string()

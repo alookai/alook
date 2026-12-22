@@ -52,9 +52,11 @@ function KeyValueRow({ label, value, mono }: { label: string; value: string; mon
 export function BotTriggerProposalDetails({
   request,
   showFeishuAppIdRow,
+  showEmailAccountRow = false,
 }: {
   request: BotTriggerRequestPayload
   showFeishuAppIdRow: boolean
+  showEmailAccountRow?: boolean
 }) {
   const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
 
@@ -79,6 +81,7 @@ export function BotTriggerProposalDetails({
     const hasDetails =
       badges.length > 0 ||
       (showFeishuAppIdRow && Boolean(spec.feishuAppId)) ||
+      (showEmailAccountRow && Boolean(spec.accountEmail)) ||
       Boolean(spec.allowedSenders?.length) ||
       Boolean(spec.eventFilter?.length) ||
       Boolean(spec.payloadFilter?.rules.length) ||
@@ -100,6 +103,10 @@ export function BotTriggerProposalDetails({
 
         {showFeishuAppIdRow && spec.feishuAppId ? (
           <dl><KeyValueRow label="App ID" value={spec.feishuAppId} mono /></dl>
+        ) : null}
+
+        {showEmailAccountRow && spec.accountEmail ? (
+          <dl><KeyValueRow label="Account" value={spec.accountEmail} mono /></dl>
         ) : null}
 
         {spec.allowedSenders && spec.allowedSenders.length > 0 ? (

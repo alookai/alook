@@ -116,6 +116,23 @@ function isSelfMachine(ctx: LocalityPredicateContext): boolean {
   return Boolean(ctx.hasLocalMachineService && ctx.machineId && ctx.params.id === ctx.machineId);
 }
 
+function localMailRoute(
+  id: string,
+  method: "GET" | "POST",
+  suffix: string,
+  extra?: Partial<Pick<ProxyRouteSpec, "params" | "auditOperation">>,
+): ProxyRouteSpec {
+  return {
+    id,
+    methods: [method],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}${suffix}$`),
+    capability: method === "GET" ? "read" : "send",
+    auditOperation: extra?.auditOperation ?? null,
+    ...(extra?.params ? { params: extra.params } : {}),
+    locality: { kind: "local_only", handler: "mailLocal" },
+  };
+}
+
 export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   // ── Local-only daemon routes (`/__alook/local/*`) ──────────────────────
   {
@@ -203,47 +220,11 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: null,
     locality: { kind: "local_only", handler: "clonesManage" },
   },
-  {
-    id: "local.mail.accounts",
-    methods: ["GET"],
-    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/accounts$`),
-    capability: "read",
-    auditOperation: null,
-    locality: { kind: "local_only", handler: "mailLocal" },
-  },
-  {
-    id: "local.mail.messages",
-    methods: ["GET"],
-    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/messages$`),
-    capability: "read",
-    auditOperation: null,
-    locality: { kind: "local_only", handler: "mailLocal" },
-  },
-  {
-    id: "local.mail.message",
-    methods: ["GET"],
-    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/messages/([^/]+)$`),
-    params: (match) => ({ mailRef: decodeSegment(match[1]!) }),
-    capability: "read",
-    auditOperation: null,
-    locality: { kind: "local_only", handler: "mailLocal" },
-  },
-  {
-    id: "local.mail.drafts",
-    methods: ["POST"],
-    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/drafts$`),
-    capability: "send",
-    auditOperation: "send",
-    locality: { kind: "local_only", handler: "mailLocal" },
-  },
-  {
-    id: "local.mail.send",
-    methods: ["POST"],
-    pattern: new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}/send$`),
-    capability: "send",
-    auditOperation: "send",
-    locality: { kind: "local_only", handler: "mailLocal" },
-  },
+  localMailRoute("local.mail.accounts", "GET", "/accounts"),
+  localMailRoute("local.mail.messages", "GET", "/messages"),
+  localMailRoute("local.mail.message", "GET", "/messages/([^/]+)", { params: (m) => ({ mailRef: decodeSegment(m[1]!) }) }),
+  localMailRoute("local.mail.drafts", "POST", "/drafts", { auditOperation: "send" }),
+  localMailRoute("local.mail.send", "POST", "/send", { auditOperation: "send" }),
   {
     id: "local.deniedFallback",
     methods: "*",

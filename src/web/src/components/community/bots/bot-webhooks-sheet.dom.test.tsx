@@ -1103,4 +1103,28 @@ describe("BotWebhooksSheet", () => {
     )
     expect(view.queryByRole("alert")).toBeNull()
   })
+
+  it("shows Reconnect primary action when a Gmail trigger is in error connectionStatus (P1-6)", () => {
+    mocks.webhooks = [
+      webhookItem({
+        id: "em_err_1",
+        name: "Work Gmail",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        connectionStatus: "error",
+        accountEmail: "owner@gmail.com",
+        daemonLastError: "Gmail rejected the App Password.",
+      }),
+    ]
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
+    const reconnectBtn = view.getByRole("button", { name: "Reconnect" })
+    expect(reconnectBtn).toBeInTheDocument()
+    fireEvent.click(reconnectBtn)
+    expect(view.getByTestId(tid.botEmailAddressInput)).toHaveValue("owner@gmail.com")
+  })
 })

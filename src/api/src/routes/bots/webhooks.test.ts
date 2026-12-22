@@ -631,5 +631,15 @@ describe("community bots webhook and IM trigger routes", () => {
         config: expect.objectContaining({ readScope: "allowed_senders", accessPolicy: "allowlist" }),
       }),
     )
+
+    // P2: reject signingSecret / rotateCredentials on email triggers
+    const badRotate = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh_gm_scope", {
+      body: { rotateCredentials: true },
+    })
+    expect(badRotate.status).toBe(400)
+    const badSecret = await req.human("PATCH", "/api/community/bots/bot-1/webhooks/wh_gm_scope", {
+      body: { signingSecret: "whsec_1234567890" },
+    })
+    expect(badSecret.status).toBe(400)
   })
 })

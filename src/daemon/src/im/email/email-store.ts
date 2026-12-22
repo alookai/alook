@@ -65,7 +65,10 @@ export interface ResolvedApprovalAttachment {
   data: Buffer;
 }
 
-const safeSegment = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96) || "default";
+const safeSegment = (value: string): string => {
+  const s = value.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96);
+  return !s || s === "." || s === ".." ? "default" : s;
+};
 
 function ensurePrivateChain(baseDir: string, segments: readonly string[]): string {
   let cur = baseDir;
@@ -346,6 +349,15 @@ export class EmailStore {
       attachments.push({ filename: att.filename, contentType: att.contentType, sha256: att.sha256, data });
     }
     return { ok: true, approval: entry, attachments };
+  }
+
+  deleteApproval(approvalId: string): void {
+    const map = this.approvals();
+    const entry = map.get(approvalId);
+    if (!entry) return;
+    this.removeBlobs(entry);
+    map.delete(approvalId);
+    this.flushApprovals(map);
   }
 
   markApprovalConsumed(approvalId: string, rejected = false): void {

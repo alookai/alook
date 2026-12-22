@@ -287,11 +287,15 @@ export class ImConnectorManager {
   async listEmailMessages(botId: string, query: MailMessagesQuery): Promise<MailMessagesResponse> {
     const c = this.resolveGmailConnector(botId, { account: query.account });
     if (!c) throw new Error("No connected Gmail trigger found for this bot");
+    if (!c.triggerConfig.enabled) throw Object.assign(new Error("This email trigger is paused."), { code: "trigger_paused" });
     return c.listMessages(query);
   }
 
   async getEmailMessageDetail(botId: string, mailRef: string): Promise<EmailMessageDetail | null> {
-    return this.resolveGmailConnector(botId, { mailRef })?.getMessageDetail(mailRef) ?? null;
+    const c = this.resolveGmailConnector(botId, { mailRef });
+    if (!c) return null;
+    if (!c.triggerConfig.enabled) throw Object.assign(new Error("This email trigger is paused."), { code: "trigger_paused" });
+    return c.getMessageDetail(mailRef);
   }
 
   reportEmailOutboundDelivery(input: { botId: string; triggerId: string; ok: boolean; summary: string; lastError?: string | null }): void {

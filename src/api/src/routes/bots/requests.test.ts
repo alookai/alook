@@ -41,6 +41,7 @@ const q = vi.hoisted(() => ({
   },
   communityBotWebhook: {
     createBotWebhook: vi.fn(),
+    createEmailSendApprovalDmCard: vi.fn(),
     getBotWebhookById: vi.fn(),
     updateBotWebhook: vi.fn(),
     getLatestDeliveryForWebhook: vi.fn(),
@@ -375,6 +376,96 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     expect(updateApproved.status).toBe(200)
     await expect(updateApproved.json()).resolves.toMatchObject({
       webhook: { id: "wh-pf-new", payloadFilter: null, coalesce: null },
+    })
+  })
+
+  it("approves email updateCredentials-only requests (P0-1) and returns real Alook msg_ref in approvalRef (P1-9)", async () => {
+    const gmailWebhook = makeStoredWebhook({
+      id: "wh-gm-1",
+      name: "Work Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      config: {
+        accessPolicy: "allowlist",
+        allowedSenders: ["owner@gmail.com"],
+        requireMentionInGroups: false,
+        accountEmail: "owner@gmail.com",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required",
+        readScope: "allowed_senders",
+      },
+    })
+
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-gm-upd",
+      row: {
+        id: "tr-gm-upd",
+        requesterId: "bot-1",
+        channelId: "dm-1",
+        messageId: "msg-tr-gm-upd",
+        spec: {
+          action: "update",
+          provider: "gmail",
+          category: "email",
+          targetTriggerId: "wh-gm-1",
+          targetName: "Work Gmail",
+          update: { updateCredentials: true },
+        },
+      },
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(gmailWebhook)
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+      changed: true,
+      row: { id: "tr-gm-upd", requesterId: "bot-1", channelId: "dm-1", messageId: "msg-tr-gm-upd", spec: { action: "update", provider: "gmail", category: "email", targetName: "Work Gmail" } },
+    })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({ id: "tr-gm-upd", status: "approved" })
+
+    const approved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-gm-upd", {
+      body: { decision: "approve" },
+    })
+    expect(approved.status).toBe(200)
+    await expect(approved.json()).resolves.toMatchObject({
+      webhook: { id: "wh-gm-1", provider: "gmail", category: "email" },
+    })
+
+    // P1-9: POST /api/community/bots/email-approvals returns real Alook msg_ref in approvalRef
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(gmailWebhook)
+    q.communityBotWebhook.createEmailSendApprovalDmCard.mockResolvedValueOnce({
+      messageId: "msg_card_99",
+      channelId: "dm-1",
+      seq: 92,
+    })
+    q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "gus", discriminator: "1813" })
+
+    const cardRes = await req.bot("POST", "/api/community/bots/email-approvals", {
+      body: {
+        approvalId: "emap_99",
+        triggerId: "wh-gm-1",
+        accountEmail: "owner@gmail.com",
+        digest: "a".repeat(64),
+        expiresAt: "2026-12-22T12:00:00.000Z",
+        summary: {
+          to: ["bob@example.com"],
+          cc: [],
+          bcc: [],
+          subject: "Hello",
+          attachmentCount: 0,
+          attachments: [],
+          snippet: "Body preview",
+          bodyTruncated: false,
+          bodyCharLength: 12,
+        },
+      },
+    })
+    expect(cardRes.status).toBe(201)
+    await expect(cardRes.json()).resolves.toMatchObject({
+      cardMessageId: "msg_card_99",
+      dmRef: "/.dm/gus#1813",
+      approvalRef: "/.dm/gus#1813#92",
     })
   })
 })

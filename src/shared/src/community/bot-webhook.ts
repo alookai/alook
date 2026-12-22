@@ -253,7 +253,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
       "Open your Google Account (myaccount.google.com) → Security, and turn on 2-Step Verification if it isn't on yet.",
       'In the Google Account search bar at the top, search "App passwords" (or go directly to myaccount.google.com/apppasswords).',
       'Type "Alook" as the app name, click Create, and copy the 16-letter code Google shows.',
-      "Paste the 16-letter code below (spaces are fine). Your computer must be online — Alook saves the code only on your machine.",
+      "Paste the 16-letter code below (spaces are fine). Your computer must be online — Alook saves the code only on your computer.",
     ],
   },
   github: {
@@ -726,6 +726,12 @@ export const BotWebhookSummarySchema = z.strictObject({
 export type BotWebhookSummary = z.infer<typeof BotWebhookSummarySchema>
 
 const ImSecretFieldSchema = z.string().trim().min(1).max(512)
+const EMAIL_TRIGGER_OPTIONAL_FIELDS = {
+  accountEmail: StrictEmailAddressSchema.optional(),
+  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
+  outboundPolicy: EmailOutboundPolicySchema.optional(),
+  readScope: EmailReadScopeSchema.optional(),
+}
 
 export const BotWebhookCreateSchema = z.strictObject({
   name: z.string().trim().min(1, "Name is required").max(BOT_WEBHOOK_NAME_MAX_LENGTH),
@@ -745,10 +751,7 @@ export const BotWebhookCreateSchema = z.strictObject({
   accessPolicy: BotImAccessPolicySchema.optional(),
   allowedSenders: BotImAllowedSendersSchema.optional(),
   requireMentionInGroups: z.boolean().optional(),
-  accountEmail: StrictEmailAddressSchema.optional(),
-  folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
-  outboundPolicy: EmailOutboundPolicySchema.optional(),
-  readScope: EmailReadScopeSchema.optional(),
+  ...EMAIL_TRIGGER_OPTIONAL_FIELDS,
 })
 export type BotWebhookCreateInput = z.infer<typeof BotWebhookCreateSchema>
 
@@ -773,36 +776,13 @@ export const BotWebhookUpdateSchema = z
     allowedSenders: BotImAllowedSendersSchema.optional(),
     requireMentionInGroups: z.boolean().optional(),
     regeneratePairingCode: z.boolean().optional(),
-    accountEmail: StrictEmailAddressSchema.optional(),
-    folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
-    outboundPolicy: EmailOutboundPolicySchema.optional(),
-    readScope: EmailReadScopeSchema.optional(),
+    ...EMAIL_TRIGGER_OPTIONAL_FIELDS,
   })
   .refine(
     (v) =>
-      v.name !== undefined ||
-      v.enabled !== undefined ||
-      v.eventFilter !== undefined ||
-      v.payloadFilter !== undefined ||
-      v.coalesce !== undefined ||
-      v.instruction !== undefined ||
-      v.requireSecret !== undefined ||
-      v.signingSecret !== undefined ||
-      v.rotateCredentials === true ||
-      v.botToken !== undefined ||
-      v.feishuRegion !== undefined ||
-      v.feishuAppId !== undefined ||
-      v.feishuAppSecret !== undefined ||
-      v.feishuVerificationToken !== undefined ||
-      v.feishuEncryptKey !== undefined ||
-      v.accessPolicy !== undefined ||
-      v.allowedSenders !== undefined ||
-      v.requireMentionInGroups !== undefined ||
-      v.regeneratePairingCode === true ||
-      v.accountEmail !== undefined ||
-      v.folderOrLabel !== undefined ||
-      v.outboundPolicy !== undefined ||
-      v.readScope !== undefined,
+      Object.entries(v).some(([k, val]) =>
+        k === "rotateCredentials" || k === "regeneratePairingCode" ? val === true : val !== undefined,
+      ),
     { error: "At least one field must be provided" },
   )
 export type BotWebhookUpdateInput = z.infer<typeof BotWebhookUpdateSchema>

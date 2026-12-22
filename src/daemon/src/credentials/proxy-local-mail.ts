@@ -18,7 +18,7 @@ import {
   type MailSendApprovalSummary,
   type MailSendResponse,
 } from "@alook/shared";
-import { sanitizeEmailTransportError } from "../im/email/email-protocol.js";
+import { sanitizeEmailTransportError, validateEmailHeaders } from "../im/email/email-protocol.js";
 import type { ResolvedApprovalAttachment } from "../im/email/email-store.js";
 import type { GmailConnector, ResolvedOutboundTarget } from "../im/email/gmail-connector.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
@@ -103,7 +103,7 @@ export interface LocalMailRouteContext {
 type MailOutboundDeps = Omit<LocalMailRouteContext, "req" | "res" | "method" | "requestUrl" | "matched">;
 type OutboundFailure = { ok: false; status: number; code: string; error: string; piiError?: unknown; retryAfterMs?: number };
 
-function writeOutboundFailure(res: ServerResponse, fail: OutboundFailure): void {
+export function writeOutboundFailure(res: ServerResponse, fail: OutboundFailure): void {
   if (fail.piiError) {
     writePiiError(res, fail.piiError);
     return;
@@ -115,22 +115,35 @@ function writeOutboundFailure(res: ServerResponse, fail: OutboundFailure): void 
   });
 }
 
-async function postOwnerApprovalCard(broker: CredentialBroker, reg: InternalRegistration, input: SendOwnerApprovalCardInput): Promise<{ approvalRef?: string }> {
-  const res = await fetch(`${stripTrailingSlashes(broker.upstreamBaseUrl)}/api/community/bots/email-approvals`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${reg.runnerKey}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      approvalId: input.approvalId,
-      triggerId: input.triggerId,
-      accountEmail: input.accountEmail,
-      digest: input.digest,
-      summary: input.summary,
-      expiresAt: input.expiresAt,
-    }),
-    signal: AbortSignal.timeout(5_000),
-  }).catch(() => null);
-  const body = res?.ok ? ((await res.json().catch(() => null)) as { cardMessageId?: string } | null) : null;
-  return body?.cardMessageId ? { approvalRef: body.cardMessageId } : {};
+async function postOwnerApprovalCard(
+  broker: CredentialBroker,
+  reg: InternalRegistration,
+  input: SendOwnerApprovalCardInput,
+): Promise<{ ok: true; approvalRef?: string } | { ok: false; error: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`${stripTrailingSlashes(broker.upstreamBaseUrl)}/api/community/bots/email-approvals`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.runnerKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        approvalId: input.approvalId,
+        triggerId: input.triggerId,
+        accountEmail: input.accountEmail,
+        digest: input.digest,
+        summary: input.summary,
+        expiresAt: input.expiresAt,
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Approval card delivery failed" };
+  }
+  if (!res.ok) {
+    return { ok: false, error: `Approval card delivery failed (HTTP ${res.status})` };
+  }
+  const body = (await res.json().catch(() => null)) as { approvalRef?: string | null; cardMessageId?: string | null } | null;
+  const ref = body?.approvalRef || body?.cardMessageId || undefined;
+  return ref ? { ok: true, approvalRef: ref } : { ok: true };
 }
 
 async function enforceEmailPii(
@@ -214,6 +227,7 @@ async function prepareEmailOutbound(
   if (!ctx.imConnectorManager) return { ok: false, status: 503, code: "email_unavailable", error: "Email connector is unavailable" };
   const connector = ctx.imConnectorManager.resolveGmailConnector(ctx.reg.agentId, { account: input.account, mailRef: input.replyRef });
   if (!connector) return { ok: false, status: 404, code: "account_not_found", error: "No connected Gmail account found" };
+  if (!connector.triggerConfig.enabled) return { ok: false, status: 409, code: "trigger_paused", error: "This email trigger is paused." };
   const accountEmail = connector.getAccountEmail();
   if (!accountEmail) return { ok: false, status: 409, code: "account_not_connected", error: "Gmail account is not connected yet" };
 
@@ -225,6 +239,19 @@ async function prepareEmailOutbound(
 
   const owned = resolveOwnedAttachments(ctx.selfUploads, ctx.reg.agentId, input.attachmentIds);
   if (!owned.ok) return owned;
+
+  const headerCheck = validateEmailHeaders({
+    to: targetRes.target.to,
+    cc: targetRes.target.cc,
+    bcc: targetRes.target.bcc,
+    subject: targetRes.target.subject,
+    inReplyTo: targetRes.target.inReplyTo,
+    references: targetRes.target.references,
+    attachmentFilenames: owned.attachments.map((a) => a.filename),
+  });
+  if (!headerCheck.ok) {
+    return { ok: false, status: 400, code: "invalid_headers", error: headerCheck.error };
+  }
 
   const pii = await enforceEmailPii(ctx.piiProxy, ctx.reg.agentId, { ...targetRes.target, text: input.text, attachments: owned.attachments }, ctx);
   if (!pii.ok) return { ok: false, status: 422, code: "pii_blocked", error: "Blocked by local PII filter", piiError: pii.error };
@@ -311,15 +338,39 @@ async function executeEmailSend(
     expiresAt,
     summary,
   };
-  const card = ctx.sendOwnerApprovalCard
-    ? await ctx.sendOwnerApprovalCard(cardInput)
-    : await postOwnerApprovalCard(ctx.broker, ctx.reg, cardInput);
+  let approvalRef: string | undefined;
+  try {
+    if (ctx.sendOwnerApprovalCard) {
+      const card = await ctx.sendOwnerApprovalCard(cardInput);
+      approvalRef = card.approvalRef;
+    } else {
+      const card = await postOwnerApprovalCard(ctx.broker, ctx.reg, cardInput);
+      if (!card.ok) {
+        connector.store.deleteApproval(approvalId);
+        return {
+          ok: false,
+          status: 502,
+          code: "approval_card_delivery_failed",
+          error: "Could not deliver the approval confirmation card to the owner's DM. Please try again.",
+        };
+      }
+      approvalRef = card.approvalRef;
+    }
+  } catch {
+    connector.store.deleteApproval(approvalId);
+    return {
+      ok: false,
+      status: 502,
+      code: "approval_card_delivery_failed",
+      error: "Could not deliver the approval confirmation card to the owner's DM. Please try again.",
+    };
+  }
   return {
     ok: true,
     response: {
       state: "approval_pending",
       approvalId,
-      ...(card.approvalRef ? { approvalRef: card.approvalRef } : {}),
+      ...(approvalRef ? { approvalRef } : {}),
       expiresAt,
       digest,
       summary,
@@ -351,13 +402,16 @@ export async function executeEmailApproveSendCommand(
         not_found: "Pending email approval not found.",
         already_consumed: "This email approval has already been decided.",
         expired: "This email approval card has expired.",
-        digest_mismatch: "Email approval digest verification failed.",
+        digest_mismatch: "This approval no longer matches the email draft. Ask your bot to resend it.",
       } as const;
       return fail(verified.code, msgs[verified.code]);
     }
     if (command.decision === "reject") {
       connector.store.markApprovalConsumed(command.approvalId, true);
       return { ...base, ok: true, status: "rejected" };
+    }
+    if (!connector.triggerConfig.enabled) {
+      return fail("trigger_paused", "This email trigger is paused.");
     }
 
     const { payload } = verified.approval;
@@ -431,15 +485,23 @@ export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<
     if (method === "GET" && pathname === `${LOCAL_MAIL_PATH}/messages`) {
       const parsed = parseMailMessagesSearchParams(requestUrl.searchParams);
       if (!parsed.ok) { writeJson(res, 400, { error: parsed.error, code: "invalid_request" }); return; }
-      writeJson(res, 200, await imConnectorManager.listEmailMessages(reg.agentId, parsed.query));
+      const connector = imConnectorManager.resolveGmailConnector(reg.agentId, { account: parsed.query.account });
+      if (!connector) { writeJson(res, 404, { error: "No connected Gmail account found", code: "account_not_found" }); return; }
+      if (!connector.triggerConfig.enabled) { writeJson(res, 409, { error: "This email trigger is paused.", code: "trigger_paused" }); return; }
+      writeJson(res, 200, await connector.listMessages(parsed.query));
       return;
     }
-    const msgMatch = pathname.match(new RegExp(`^${LOCAL_MAIL_PATH}/messages/([^/]+)$`));
-    if (method === "GET" && msgMatch) {
-      let mailRef: string;
-      try { mailRef = decodeURIComponent(msgMatch[1]!); }
-      catch { writeJson(res, 400, { error: "Invalid mailRef encoding", code: "invalid_request" }); return; }
-      const detail = await imConnectorManager.getEmailMessageDetail(reg.agentId, mailRef);
+    const rawMailRef = ctx.matched?.params?.mailRef ?? pathname.match(new RegExp(`^${LOCAL_MAIL_PATH}/messages/([^/]+)$`))?.[1];
+    if (method === "GET" && rawMailRef !== undefined) {
+      let mailRef = rawMailRef;
+      if (!ctx.matched?.params?.mailRef) {
+        try { mailRef = decodeURIComponent(rawMailRef); }
+        catch { writeJson(res, 400, { error: "Invalid mailRef encoding", code: "invalid_request" }); return; }
+      }
+      const connector = imConnectorManager.resolveGmailConnector(reg.agentId, { mailRef });
+      if (!connector) { writeJson(res, 404, { error: "Email message not found", code: "not_found" }); return; }
+      if (!connector.triggerConfig.enabled) { writeJson(res, 409, { error: "This email trigger is paused.", code: "trigger_paused" }); return; }
+      const detail = await connector.getMessageDetail(mailRef);
       if (!detail) { writeJson(res, 404, { error: "Email message not found", code: "not_found" }); return; }
       writeJson(res, 200, detail);
       return;

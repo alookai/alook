@@ -20,6 +20,109 @@ const MIME_TYPE_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 const MSG_ID_RE = /^<[^\s<>@]+@[^\s<>@]+>$/;
 
 export const isValidMimeContentType = (value: string): boolean => MIME_TYPE_RE.test(value.trim());
+export const isValidEmailMessageId = (value: string): boolean => MSG_ID_RE.test(value.trim());
+
+export class BoundedSocketReader {
+  private readonly chunks: Buffer[] = [];
+  private buffered = 0;
+  private closed = false;
+  private err: Error | null = null;
+  private waiters: Array<() => void> = [];
+  private readonly label: string;
+  private readonly maxLineBytes: number;
+  private readonly maxLiteralBytes: number;
+
+  constructor(
+    socket: Duplex,
+    opts: { label: string; maxBufferBytes: number; maxLineBytes: number; maxLiteralBytes?: number },
+  ) {
+    this.label = opts.label;
+    this.maxLineBytes = opts.maxLineBytes;
+    this.maxLiteralBytes = opts.maxLiteralBytes ?? opts.maxBufferBytes;
+    socket.on("data", (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+      if (this.buffered + buf.length > opts.maxBufferBytes) {
+        this.err = new Error(`${this.label} response exceeded maximum buffer size`);
+        socket.destroy(this.err);
+        this.wake();
+        return;
+      }
+      this.chunks.push(buf);
+      this.buffered += buf.length;
+      this.wake();
+    });
+    socket.on("error", (e) => { this.err = e; this.wake(); });
+    socket.on("close", () => { this.closed = true; this.wake(); });
+    socket.on("end", () => { this.closed = true; this.wake(); });
+  }
+
+  private wake(): void {
+    for (const fn of this.waiters.splice(0)) fn();
+  }
+
+  private wait(timeoutMs: number): Promise<void> {
+    if (this.err) return Promise.reject(this.err);
+    if (this.closed) return Promise.reject(new Error(`${this.label} connection closed unexpectedly`));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${this.label} read timeout`)), timeoutMs);
+      this.waiters.push(() => {
+        clearTimeout(timer);
+        if (this.err) reject(this.err);
+        else resolve();
+      });
+    });
+  }
+
+  private consume(n: number): Buffer {
+    if (n === 0) return Buffer.alloc(0);
+    const out = Buffer.allocUnsafe(n);
+    let off = 0;
+    while (off < n) {
+      const head = this.chunks[0]!;
+      const take = Math.min(head.length, n - off);
+      head.copy(out, off, 0, take);
+      off += take;
+      this.buffered -= take;
+      if (take === head.length) this.chunks.shift();
+      else this.chunks[0] = head.subarray(take);
+    }
+    return out;
+  }
+
+  private findCrlf(): number {
+    let seen = 0;
+    let prevCr = false;
+    for (const c of this.chunks) {
+      for (let i = 0; i < c.length; i += 1) {
+        if (prevCr && c[i] === 0x0a) return seen + i - 1;
+        prevCr = c[i] === 0x0d;
+      }
+      seen += c.length;
+      if (seen > this.maxLineBytes) throw new Error(`${this.label} line exceeded ${this.maxLineBytes} bytes`);
+    }
+    return -1;
+  }
+
+  async readLine(timeoutMs: number): Promise<string> {
+    while (true) {
+      const idx = this.findCrlf();
+      if (idx !== -1) {
+        if (idx > this.maxLineBytes) throw new Error(`${this.label} line exceeded ${this.maxLineBytes} bytes`);
+        const line = this.consume(idx).toString("utf8");
+        this.consume(2);
+        return line;
+      }
+      if (this.buffered > this.maxLineBytes) throw new Error(`${this.label} line exceeded ${this.maxLineBytes} bytes`);
+      await this.wait(timeoutMs);
+    }
+  }
+
+  async readExact(len: number, timeoutMs: number): Promise<Buffer> {
+    if (len > this.maxLiteralBytes) throw new Error(`${this.label} literal ${len} exceeds ${this.maxLiteralBytes} bytes`);
+    while (this.buffered < len) await this.wait(timeoutMs);
+    return this.consume(len);
+  }
+}
 
 export function connectHardcodedTls(endpoint: { host: string; port: number; rejectUnauthorized: boolean }, timeoutMs: number): Promise<Duplex> {
   return new Promise((resolve, reject) => {

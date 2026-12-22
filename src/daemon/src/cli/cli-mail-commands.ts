@@ -210,16 +210,16 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
 
   silentCommand(mail, "list", `list or search recent emails newest-first (default limit ${EMAIL_MESSAGE_LIST_DEFAULT_LIMIT}, max ${EMAIL_MESSAGE_LIST_MAX_LIMIT})`)
     .option("--account <id>", "account email or triggerId (optional with one account)")
-    .option("--query <q>", "plain case-insensitive substring filter on sender, subject, and snippet (not Gmail search operators)")
+    .option("--query <q>", "plain case-insensitive substring filter on sender, recipients, and subject (header-only; not Gmail search operators)")
     .option("--unread", "return only unread emails")
     .option("--limit <n>", `max emails (1-${EMAIL_MESSAGE_LIST_MAX_LIMIT}, default ${EMAIL_MESSAGE_LIST_DEFAULT_LIMIT})`)
     .option("--cursor <token>", "pagination cursor from previous `nextCursor`")
     .addHelpText(
       "after",
       [
-        '\nBehavior: newest-first within `folderOrLabel` & `readScope` (under `"allowed_senders"`, non-allowlisted senders are hidden; ask owner, then run `alook platform trigger --allow-sender <email> --id <triggerId> --reason "..."`).',
-        'Returns: {"messages":[{"mailRef":"ext_gm_...","triggerId":"...","threadId":"...","from":{"address":"...","name?":"..."},"to":[{"address":"...","name?":"..."}],"subject":"...","snippet":"...","time":"<ISO>","unread":true,"hasAttachments":false}],"nextCursor?":"..."}',
-        "Next: pass `mailRef` to `alook mail read <mailRef>`.",
+        '\nBehavior: header-only scan newest-first within `folderOrLabel` & `readScope` (`snippet` is `""` and `hasAttachments` is `false` until `alook mail read <mailRef>` fetches body and attachment metadata; under `"allowed_senders"`, non-allowlisted senders are hidden — ask owner, then run `alook platform trigger --allow-sender <email> --id <triggerId> --reason "..."`).',
+        'Returns: {"messages":[{"mailRef":"ext_gm_...","triggerId":"...","threadId":"...","from":{"address":"...","name?":"..."},"to":[{"address":"...","name?":"..."}],"subject":"...","snippet":"","time":"<ISO>","unread":true,"hasAttachments":false}],"nextCursor?":"..."}',
+        "Next: pass `mailRef` to `alook mail read <mailRef>` for body text, snippet, and attachment metadata.",
       ].join("\n"),
     )
     .action(jsonAction(cmdMailList));
@@ -229,7 +229,7 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
     .addHelpText(
       "after",
       [
-        `\nBehavior: non-mutating (leaves unread in owner's mailbox); converts HTML to sanitized plain text truncated at ${EMAIL_BODY_MAX_LENGTH} chars (64 KiB, no truncation flag); \`mailRef\` === \`externalRef\`; \`attachments\` are metadata-only (inbound attachment download is not supported in this prototype).`,
+        `\nBehavior: non-mutating (leaves unread in owner's mailbox); converts HTML to sanitized plain text truncated at ${EMAIL_BODY_MAX_LENGTH} chars (64 KiB, no truncation flag); \`mailRef\` === \`externalRef\`; \`attachments\` are metadata-only (inbound attachment download is not supported).`,
         'Returns: {"mailRef":"ext_gm_...","externalRef":"ext_gm_...","triggerId":"...","provider":"gmail","threadId":"...","messageIdHeader?":"...","from":{"address":"...","name?":"..."},"to":[{"address":"...","name?":"..."}],"cc":[{"address":"...","name?":"..."}],"subject":"...","snippet":"...","text":"...","attachments":[{"id":"...","filename":"...","contentType":"...","size":0,"sha256?":"..."}],"time":"<ISO>","unread":true,"hasAttachments":false}',
         "Reply: `alook message send --external-ref <externalRef> --stdin` | `alook mail send --reply-ref <mailRef> --stdin` | `alook mail draft --reply-ref <mailRef> --stdin`",
       ].join("\n"),

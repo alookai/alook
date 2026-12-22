@@ -179,80 +179,52 @@ export async function pushImConfigSyncToMachine(
   }
 }
 
-export async function startImQrLoginOnMachine(
+type MachineImWaitResult<TFrame> =
+  | { ok: true; frame: TFrame }
+  | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
+
+async function waitForMachineImCommand<TFrame>(
+  env: ApiWsDoEnv,
+  machineId: string,
+  command: ImQrStartCommand | EmailConnectCommand | EmailApproveSendCommand,
+  label: string,
+  includeErrorDetail = false,
+): Promise<MachineImWaitResult<TFrame>> {
+  try {
+    const res = await wsDoImPost(env, machineId, "?wait=1", command)
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean
+      code?: "machine_offline" | "unsupported" | "timeout"
+      frame?: TFrame
+    } | null
+    if (res.ok && data?.ok && data.frame) return { ok: true, frame: data.frame }
+    return { ok: false, code: data?.code ?? "unavailable" }
+  } catch (err) {
+    log.warn(`${label} push failed`, includeErrorDetail ? { machineId, err: String(err) } : { machineId })
+    return { ok: false, code: "unavailable" }
+  }
+}
+
+export const startImQrLoginOnMachine = (
   env: ApiWsDoEnv,
   machineId: string,
   command: ImQrStartCommand,
-): Promise<
-  | { ok: true; frame: ImStatusFrame }
-  | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
-> {
-  try {
-    const res = await wsDoImPost(env, machineId, "?wait=1", command)
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean
-      code?: "machine_offline" | "unsupported" | "timeout"
-      frame?: ImStatusFrame
-    } | null
-    if (res.ok && data?.ok && data.frame) {
-      return { ok: true, frame: data.frame }
-    }
-    return { ok: false, code: data?.code ?? "unavailable" }
-  } catch (err) {
-    log.warn("im:qr_start push failed", { machineId, err: String(err) })
-    return { ok: false, code: "unavailable" }
-  }
-}
+): Promise<MachineImWaitResult<ImStatusFrame>> =>
+  waitForMachineImCommand<ImStatusFrame>(env, machineId, command, "im:qr_start", true)
 
-export async function connectEmailOnMachine(
+export const connectEmailOnMachine = (
   env: ApiWsDoEnv,
   machineId: string,
   command: EmailConnectCommand,
-): Promise<
-  | { ok: true; frame: EmailConnectResultFrame }
-  | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
-> {
-  try {
-    const res = await wsDoImPost(env, machineId, "?wait=1", command)
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean
-      code?: "machine_offline" | "unsupported" | "timeout"
-      frame?: EmailConnectResultFrame
-    } | null
-    if (res.ok && data?.ok && data.frame) {
-      return { ok: true, frame: data.frame }
-    }
-    return { ok: false, code: data?.code ?? "unavailable" }
-  } catch {
-    log.warn("email:connect push failed", { machineId })
-    return { ok: false, code: "unavailable" }
-  }
-}
+): Promise<MachineImWaitResult<EmailConnectResultFrame>> =>
+  waitForMachineImCommand<EmailConnectResultFrame>(env, machineId, command, "email:connect")
 
-export async function approveEmailSendOnMachine(
+export const approveEmailSendOnMachine = (
   env: ApiWsDoEnv,
   machineId: string,
   command: EmailApproveSendCommand,
-): Promise<
-  | { ok: true; frame: EmailApproveSendResultFrame }
-  | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
-> {
-  try {
-    const res = await wsDoImPost(env, machineId, "?wait=1", command)
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean
-      code?: "machine_offline" | "unsupported" | "timeout"
-      frame?: EmailApproveSendResultFrame
-    } | null
-    if (res.ok && data?.ok && data.frame) {
-      return { ok: true, frame: data.frame }
-    }
-    return { ok: false, code: data?.code ?? "unavailable" }
-  } catch {
-    log.warn("email:approve_send push failed", { machineId })
-    return { ok: false, code: "unavailable" }
-  }
-}
+): Promise<MachineImWaitResult<EmailApproveSendResultFrame>> =>
+  waitForMachineImCommand<EmailApproveSendResultFrame>(env, machineId, command, "email:approve_send")
 
 export async function fetchImQrStatusFromMachine(
   env: ApiWsDoEnv,

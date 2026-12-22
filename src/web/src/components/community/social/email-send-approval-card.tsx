@@ -9,14 +9,9 @@ import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { useEmailSendApprovalDecision } from "@/hooks/community/mutations/bot-trigger-request"
 import { formatRelativeTime } from "@/lib/community/format-time"
+import { formatAttachmentSize } from "@/lib/community/media/attachment-presentation"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
-
-function formatAttachmentSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 function EnvelopeRecipientRow({ label, addresses }: { label: string; addresses?: readonly string[] }) {
   if (!addresses?.length) return null

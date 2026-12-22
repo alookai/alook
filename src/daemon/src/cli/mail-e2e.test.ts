@@ -1,11 +1,10 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Readable } from "node:stream";
-import * as tls from "node:tls";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { Command, CommanderError } from "commander";
@@ -20,6 +19,14 @@ import { CredentialBroker } from "../credentials/credential-broker.js";
 import { startCredentialProxy } from "../credentials/credential-proxy.js";
 import { executeEmailApproveSendCommand, type SendOwnerApprovalCardInput } from "../credentials/proxy-local-mail.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
+import {
+  createMockTlsConnect,
+  getCachedLocalTlsCert,
+  startMockImapsServer,
+  startMockSmtpsServer,
+  type MockImapMessage,
+  type TestCertPair,
+} from "../im/email/__test-helpers__/mock-gmail-tls.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import { registerMailCommands } from "./cli-mail-commands.js";
@@ -28,20 +35,6 @@ import { CliError, printEnvelope, setApiForTesting, type CliInputStream } from "
 import { proxyServerApiFromEnv } from "./proxy-server-api.js";
 
 const execFileAsync = promisify(execFile);
-
-function generateLocalTlsCert(dir: string): { key: string; cert: string } {
-  const keyPath = path.join(dir, "key.pem");
-  const certPath = path.join(dir, "cert.pem");
-  execFileSync(
-    "openssl",
-    [
-      "req", "-x509", "-newkey", "rsa:2048", "-keyout", keyPath, "-out", certPath,
-      "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-    ],
-    { stdio: "ignore" },
-  );
-  return { key: fs.readFileSync(keyPath, "utf8"), cert: fs.readFileSync(certPath, "utf8") };
-}
 
 function makeStdin(text: string): CliInputStream {
   const stream = Readable.from([Buffer.from(text, "utf8")]) as CliInputStream;
@@ -85,22 +78,20 @@ async function runRealCliCommand(argv: string[], stdinText = ""): Promise<CliEnv
 
 describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAPS/SMTPS", () => {
   let tmpDir: string;
-  let certPair: { key: string; cert: string };
+  let certPair: TestCertPair;
   let upstream: http.Server;
   let upstreamUrl: string;
-  let imaps: tls.Server;
-  let imapsPort: number;
-  let smtps: tls.Server;
-  let smtpsPort: number;
+  let imaps: { port: number; close: () => Promise<void> };
+  let smtps: { port: number; close: () => Promise<void> };
 
   const sentEmails: string[] = [];
   const appendedDrafts: Array<{ mailbox: string; raw: string }> = [];
-  const imapMessages = new Map<number, { flags: string[]; raw: Buffer }>();
+  const imapMessages = new Map<number, MockImapMessage>();
   const upstreamRequests: string[] = [];
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-mail-cli-e2e-"));
-    certPair = generateLocalTlsCert(tmpDir);
+    certPair = getCachedLocalTlsCert();
 
     upstream = http.createServer((req, res) => {
       upstreamRequests.push(`${req.method} ${req.url}`);
@@ -111,157 +102,18 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
     const upAddr = upstream.address();
     upstreamUrl = `http://127.0.0.1:${typeof upAddr === "object" && upAddr ? upAddr.port : 0}`;
 
-    imaps = tls.createServer({ key: certPair.key, cert: certPair.cert }, (socket) => {
-      socket.write("* OK Mock IMAPS ready\r\n");
-      let buf: Buffer = Buffer.alloc(0);
-      let pendingLit: { bytes: number; cb: (b: Buffer) => void } | null = null;
-      let loginState: { tag: string; email?: string } | null = null;
-      let appendTag: string | null = null;
-
-      const pump = () => {
-        for (;;) {
-          if (pendingLit) {
-            if (buf.byteLength < pendingLit.bytes) return;
-            const lit = Buffer.from(buf.subarray(0, pendingLit.bytes));
-            buf = buf.subarray(pendingLit.bytes);
-            const cb = pendingLit.cb;
-            pendingLit = null;
-            cb(lit);
-            continue;
-          }
-          const idx = buf.indexOf("\r\n");
-          if (idx === -1) return;
-          const line = buf.subarray(0, idx).toString("utf8");
-          buf = buf.subarray(idx + 2);
-
-          if (loginState && loginState.email !== undefined) {
-            const m = /\{(\d+)\}$/.exec(line);
-            if (m) {
-              socket.write("+ pw\r\n");
-              pendingLit = {
-                bytes: Number.parseInt(m[1]!, 10),
-                cb: (lit) => {
-                  const pw = lit.toString("utf8");
-                  const { tag, email } = loginState!;
-                  loginState = null;
-                  socket.write(
-                    email === "owner@example.test" && pw === "abcdefghijklmnop"
-                      ? `${tag} OK LOGIN\r\n`
-                      : `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n`,
-                  );
-                },
-              };
-            }
-            continue;
-          }
-          if (appendTag) {
-            const tag = appendTag;
-            appendTag = null;
-            socket.write(`${tag} OK APPEND\r\n`);
-            continue;
-          }
-
-          const lm = /^(\S+)\s+LOGIN\s+\{(\d+)\}$/i.exec(line);
-          if (lm) {
-            const tag = lm[1]!;
-            socket.write("+ user\r\n");
-            pendingLit = { bytes: Number.parseInt(lm[2]!, 10), cb: (lit) => { loginState = { tag, email: lit.toString("utf8") }; } };
-            continue;
-          }
-          const sm = /^(\S+)\s+SELECT\s+"([^"]+)"$/i.exec(line);
-          if (sm) {
-            socket.write(`* ${imapMessages.size} EXISTS\r\n* OK [UIDVALIDITY 777] ok\r\n* OK [UIDNEXT ${imapMessages.size + 1}] ok\r\n${sm[1]} OK SELECT\r\n`);
-            continue;
-          }
-          const srm = /^(\S+)\s+UID\s+SEARCH\s+(.+)$/i.exec(line);
-          if (srm) {
-            let uids = [...imapMessages.keys()].sort((a, b) => a - b);
-            const criteria = srm[2]!.trim();
-            if (/\bUNSEEN\b/i.test(criteria)) uids = uids.filter((u) => !(imapMessages.get(u)?.flags ?? []).includes("\\Seen"));
-            const rangeMatch = /^UID\s+(\d+):\*$/i.exec(criteria);
-            if (rangeMatch) {
-              const minUid = Number.parseInt(rangeMatch[1]!, 10);
-              uids = uids.filter((u) => u >= minUid);
-            }
-            socket.write(`* SEARCH${uids.length > 0 ? ` ${uids.join(" ")}` : ""}\r\n${srm[1]} OK SEARCH\r\n`);
-            continue;
-          }
-          const fm = /^(\S+)\s+UID\s+FETCH\s+([0-9,]+)\s+(.+)$/i.exec(line);
-          if (fm) {
-            const isHdr = /HEADER\.FIELDS/i.test(fm[3]!);
-            for (const uid of fm[2]!.split(",").map((u) => Number.parseInt(u, 10))) {
-              const msg = imapMessages.get(uid);
-              if (!msg) continue;
-              const rawStr = msg.raw.toString("utf8");
-              const split = rawStr.indexOf("\r\n\r\n");
-              const payload = isHdr ? Buffer.from(split === -1 ? rawStr : `${rawStr.slice(0, split)}\r\n\r\n`, "utf8") : msg.raw;
-              socket.write(`* ${uid} FETCH (UID ${uid} FLAGS (${msg.flags.join(" ")}) RFC822.SIZE ${msg.raw.byteLength} X-GM-THRID 88001 BODY[${isHdr ? "HEADER.FIELDS (...)" : ""}] {${payload.byteLength}}\r\n`);
-              socket.write(payload);
-              socket.write(")\r\n");
-            }
-            socket.write(`${fm[1]} OK FETCH\r\n`);
-            continue;
-          }
-          const am = /^(\S+)\s+APPEND\s+"([^"]+)"\s+\(\\Draft\)\s+\{(\d+)\}$/i.exec(line);
-          if (am) {
-            const tag = am[1]!;
-            const mailbox = am[2]!;
-            socket.write("+ draft\r\n");
-            pendingLit = { bytes: Number.parseInt(am[3]!, 10), cb: (lit) => { appendedDrafts.push({ mailbox, raw: lit.toString("utf8") }); appendTag = tag; } };
-            continue;
-          }
-          const lo = /^(\S+)\s+LOGOUT$/i.exec(line);
-          if (lo) {
-            socket.write(`* BYE\r\n${lo[1]} OK LOGOUT\r\n`);
-            socket.end();
-          }
-        }
-      };
-      socket.on("data", (chunk: Buffer) => { buf = Buffer.concat([buf, chunk]); pump(); });
+    imaps = await startMockImapsServer(certPair, {
+      uidValidity: 777,
+      messages: imapMessages,
+      appendedDrafts,
     });
-    await new Promise<void>((r) => imaps.listen(0, "127.0.0.1", () => r()));
-    const iAddr = imaps.address();
-    imapsPort = typeof iAddr === "object" && iAddr ? iAddr.port : 0;
-
-    smtps = tls.createServer({ key: certPair.key, cert: certPair.cert }, (socket) => {
-      socket.write("220 mock smtps\r\n");
-      let buf = "";
-      let inData = false;
-      socket.on("data", (chunk: Buffer) => {
-        buf += chunk.toString("utf8");
-        for (;;) {
-          if (inData) {
-            const end = buf.indexOf("\r\n.\r\n");
-            if (end === -1) return;
-            sentEmails.push(buf.slice(0, end));
-            buf = buf.slice(end + 5);
-            inData = false;
-            socket.write("250 OK\r\n");
-            continue;
-          }
-          const idx = buf.indexOf("\r\n");
-          if (idx === -1) return;
-          const line = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          if (line.startsWith("EHLO")) socket.write("250 AUTH PLAIN\r\n");
-          else if (line.startsWith("AUTH PLAIN")) {
-            const decoded = Buffer.from(line.slice("AUTH PLAIN ".length).trim(), "base64").toString("utf8");
-            socket.write(decoded === "\0owner@example.test\0abcdefghijklmnop" ? "235 OK\r\n" : "535 5.7.8 Authentication failed\r\n");
-          } else if (line.startsWith("MAIL FROM:") || line.startsWith("RCPT TO:")) socket.write("250 OK\r\n");
-          else if (line === "DATA") { inData = true; socket.write("354 Start\r\n"); }
-          else if (line === "QUIT") { socket.write("221 Bye\r\n"); socket.end(); }
-        }
-      });
-    });
-    await new Promise<void>((r) => smtps.listen(0, "127.0.0.1", () => r()));
-    const sAddr = smtps.address();
-    smtpsPort = typeof sAddr === "object" && sAddr ? sAddr.port : 0;
+    smtps = await startMockSmtpsServer(certPair, { rawWireData: sentEmails });
   });
 
   afterAll(async () => {
     setApiForTesting(null);
-    await new Promise<void>((r) => imaps.close(() => r()));
-    await new Promise<void>((r) => smtps.close(() => r()));
+    await imaps.close();
+    await smtps.close();
     await new Promise<void>((r) => upstream.close(() => r()));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -279,11 +131,6 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
       const connectResults: EmailConnectResultFrame[] = [];
       const deliveredWakeups: EmailWakeupPayload[] = [];
       const deliveryReports: Array<{ status: string; senderId?: string | null }> = [];
-      const connectTls = (port: number) => () =>
-        new Promise<tls.TLSSocket>((resolve, reject) => {
-          const s = tls.connect({ host: "127.0.0.1", port, ca: certPair.cert, rejectUnauthorized: true }, () => resolve(s));
-          s.once("error", reject);
-        });
 
       const manager = new ImConnectorManager({
         stateRootDir,
@@ -292,8 +139,8 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
         onDeliverImEvent: async (_botId, line) => { deliveredWakeups.push(JSON.parse(line) as EmailWakeupPayload); },
         onReportDelivery: async (report) => { deliveryReports.push({ status: report.status, senderId: report.senderId }); },
         disableEmailBackgroundLoop: true,
-        gmailImapTestTransport: { connect: connectTls(imapsPort) },
-        gmailSmtpTestTransport: { connect: connectTls(smtpsPort) },
+        gmailImapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+        gmailSmtpTestTransport: { connect: createMockTlsConnect(certPair, smtps.port) },
       });
 
       manager.syncTriggers([{

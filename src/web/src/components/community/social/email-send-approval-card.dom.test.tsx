@@ -1,8 +1,34 @@
-import { describe, expect, it, vi } from "vitest"
+import { QueryClient } from "@tanstack/react-query"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { EmailSendApprovalEmbed } from "@alook/shared"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
-import { EmailSendApprovalCard } from "./email-send-approval-card"
+import { ApiError } from "@/lib/errors"
+
+const mocks = vi.hoisted(() => ({
+  request: vi.fn(),
+  publishFields: vi.fn(),
+}))
+
+vi.mock("@/lib/api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/client")>()
+  return {
+    ...actual,
+    apiFetch: mocks.request,
+  }
+})
+
+vi.mock("@/lib/community-db/sync", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community-db/sync")>()
+  return {
+    ...actual,
+    completeCommunityPublication: async (_client: unknown, fn: () => unknown) => await fn(),
+    publishCommunityMessageFields: mocks.publishFields,
+  }
+})
+
+import { EmailSendApprovalCard, LiveEmailSendApprovalCard } from "./email-send-approval-card"
 
 function makeEmbed(overrides?: Partial<EmailSendApprovalEmbed>): EmailSendApprovalEmbed {
   return {
@@ -34,13 +60,18 @@ function makeEmbed(overrides?: Partial<EmailSendApprovalEmbed>): EmailSendApprov
 }
 
 describe("EmailSendApprovalCard", () => {
+  beforeEach(() => {
+    mocks.request.mockReset()
+    mocks.publishFields.mockReset()
+  })
+
   it("renders truncation warning with total char count and real attachment filenames/sizes when bodyTruncated is true", () => {
     const view = render(<EmailSendApprovalCard embed={makeEmbed()} botName="Maia" canDecide />)
     expect(view.getByText(/Preview truncated — 2,450 chars total/)).toBeInTheDocument()
     expect(view.getByText("q2-launch-checklist.pdf")).toBeInTheDocument()
-    expect(view.getByText("142 KB")).toBeInTheDocument()
+    expect(view.getByText("142.0 KB")).toBeInTheDocument()
     expect(view.getByText("rollout-timeline.csv")).toBeInTheDocument()
-    expect(view.getByText("18 KB")).toBeInTheDocument()
+    expect(view.getByText("18.0 KB")).toBeInTheDocument()
     expect(view.getByTestId(tid.emailSendApprove)).toBeInTheDocument()
     expect(view.getByTestId(tid.emailSendDecline)).toBeInTheDocument()
   })
@@ -73,5 +104,32 @@ describe("EmailSendApprovalCard", () => {
     expect(view.queryByTestId(tid.emailSendApprove)).toBeNull()
     expect(view.queryByTestId(tid.emailSendDecline)).toBeNull()
     expect(view.getByText(/Waiting for your owner's decision/)).toBeInTheDocument()
+  })
+
+  it("syncs local embed to expired on 410 and invalidates channel messages on 409 (P1-5)", async () => {
+    const embed = makeEmbed()
+    const invalidateSpy = vi.spyOn(QueryClient.prototype, "invalidateQueries")
+    try {
+      mocks.request.mockRejectedValueOnce(new ApiError("This email approval card has expired.", 410))
+      const view = renderCommunity(
+        <LiveEmailSendApprovalCard embed={embed} messageId="msg-exp-1" botName="Maia" canDecide />,
+      )
+
+      fireEvent.click(view.getByTestId(tid.emailSendApprove))
+      await waitFor(() =>
+        expect(mocks.publishFields).toHaveBeenCalledWith(
+          expect.anything(),
+          "msg-exp-1",
+          { embeds: [{ ...embed, status: "expired" }] },
+          expect.anything(),
+        ),
+      )
+
+      mocks.request.mockRejectedValueOnce(new ApiError("Already decided.", 409))
+      fireEvent.click(view.getByTestId(tid.emailSendDecline))
+      await waitFor(() => expect(invalidateSpy).toHaveBeenCalled())
+    } finally {
+      invalidateSpy.mockRestore()
+    }
   })
 })

@@ -442,8 +442,19 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                 ? { icon: Smartphone, label: webhook.connectionStatus === "scan_required" ? "Scan QR" : "Re-scan QR", testId: tid.botImRescan(webhook.id), onClick: () => actions?.onOpenQr?.(webhook) }
                 : isIm && !isWeChat && webhook.connectionStatus === "pairing_required"
                   ? { icon: KeyRound, label: "Pair account", testId: tid.botImPairOpen(webhook.id), onClick: () => actions?.onOpenPair?.(webhook) }
-                  : isEmail && (webhook.connectionStatus === "setup_required" || webhook.connectionStatus === "session_expired")
-                    ? { icon: KeyRound, label: webhook.connectionStatus === "session_expired" ? "Reconnect" : `Connect ${BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)].label}`, testId: undefined, onClick: () => actions?.onEdit?.(webhook) }
+                  : isEmail &&
+                    (webhook.connectionStatus === "setup_required" ||
+                      webhook.connectionStatus === "session_expired" ||
+                      webhook.connectionStatus === "error")
+                    ? {
+                        icon: KeyRound,
+                        label:
+                          webhook.connectionStatus === "setup_required"
+                            ? `Connect ${BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)].label}`
+                            : "Reconnect",
+                        testId: undefined,
+                        onClick: () => actions?.onEdit?.(webhook),
+                      }
                     : webhook.connectionStatus === "setup_required"
                       ? { icon: KeyRound, label: isIm ? "Finish setup" : "Add key", testId: undefined, onClick: () => actions?.onEdit?.(webhook) }
                       : null

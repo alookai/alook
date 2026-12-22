@@ -864,4 +864,102 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByText('data.issue.level eq "fatal"')).toBeInTheDocument()
     expect(screen.getByText("120s cooldown · per event type")).toBeInTheDocument()
   })
+
+  it("approves Gmail updateCredentials-only requests (P0-1), narrows post-approval states (P1-3), and shows accountEmail on non-owner/declined create (P2)", async () => {
+    const emailUpdateCredsReq = requestFixture({
+      requestId: "req-gm-reauth",
+      action: "update",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      targetTriggerId: "wh-gm-1",
+      targetName: "Work Gmail",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+
+    mocks.request
+      .mockResolvedValueOnce({
+        botTrigger: {
+          ...emailUpdateCredsReq,
+          status: "approved",
+          resolvedAt: "2026-12-22T10:00:00.000Z",
+          result: { triggerId: "wh-gm-1", name: "Work Gmail", provider: "gmail", category: "email", transport: "daemon_poll" },
+        },
+        webhook: webhookFixture({ id: "wh-gm-1", provider: "gmail", category: "email", transport: "daemon_poll", name: "Work Gmail" }),
+      })
+      .mockResolvedValueOnce({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
+
+    const { rerender } = render(
+      <BotTriggerRequestCard request={emailUpdateCredsReq} messageId="msg-gm-reauth" viewerUserId="owner-1" />,
+    )
+    fireEvent.change(screen.getByTestId(tid.botTriggerEmailAddressInput), { target: { value: "owner@gmail.com" } })
+    fireEvent.change(screen.getByTestId(tid.botTriggerEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(2))
+    expect(mocks.request).toHaveBeenNthCalledWith(
+      1,
+      "/api/community/bots/trigger-requests/req-gm-reauth",
+      expect.objectContaining({ method: "PATCH" }),
+    )
+    expect(mocks.request).toHaveBeenNthCalledWith(
+      2,
+      "/api/community/bots/bot-1/triggers/wh-gm-1/email/connect",
+      expect.objectContaining({ method: "POST" }),
+    )
+    await waitFor(() => expect(screen.getByText("Gmail connected")).toBeInTheDocument())
+
+    // P1-3: Approved Gmail allow_sender & non-credential update NEVER show "Gmail connected" or App Password inputs
+    const emailAllowApproved = requestFixture({
+      requestId: "req-gm-allow",
+      status: "approved",
+      action: "allow_sender",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      targetTriggerId: "wh-gm-1",
+      targetName: "Work Gmail",
+      create: undefined,
+      allowSender: { senderId: "alice@example.com" },
+      result: { triggerId: "wh-gm-1", name: "Work Gmail", provider: "gmail", category: "email", transport: "daemon_poll", added: true, senderId: "alice@example.com" },
+    })
+    rerender(<BotTriggerRequestCard request={emailAllowApproved} messageId="msg-gm-allow" viewerUserId="owner-1" />)
+    expect(screen.getByText("Sender added to allowlist.")).toBeInTheDocument()
+    expect(screen.queryByText("Gmail connected")).toBeNull()
+    expect(screen.queryByTestId(tid.botTriggerEmailAppPasswordInput)).toBeNull()
+
+    const emailPauseApproved = requestFixture({
+      requestId: "req-gm-pause",
+      status: "approved",
+      action: "update",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      targetTriggerId: "wh-gm-1",
+      targetName: "Work Gmail",
+      create: undefined,
+      update: { enabled: false },
+      result: { triggerId: "wh-gm-1", name: "Work Gmail", provider: "gmail", category: "email", transport: "daemon_poll" },
+    })
+    rerender(<BotTriggerRequestCard request={emailPauseApproved} messageId="msg-gm-pause" viewerUserId="owner-1" />)
+    expect(screen.getByText("Changes applied.")).toBeInTheDocument()
+    expect(screen.queryByText("Gmail connected")).toBeNull()
+    expect(screen.queryByTestId(tid.botTriggerEmailAppPasswordInput)).toBeNull()
+
+    // P2: Declined / non-owner Gmail create card shows Account email row in BotTriggerProposalDetails
+    const emailDeclinedCreate = requestFixture({
+      requestId: "req-gm-declined",
+      status: "declined",
+      action: "create",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      targetName: "Work Gmail",
+      create: { name: "Work Gmail", instruction: "", accountEmail: "owner@gmail.com", outboundPolicy: "approval_required", readScope: "allowed_senders" },
+    })
+    rerender(<BotTriggerRequestCard request={emailDeclinedCreate} messageId="msg-gm-declined" viewerUserId="other-user" />)
+    expect(screen.getByText("Account")).toBeInTheDocument()
+    expect(screen.getByText("owner@gmail.com")).toBeInTheDocument()
+  })
 })

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { Duplex } from "node:stream";
 import { normalizeStrictEmailAddress } from "@alook/shared";
 import {
+  BoundedSocketReader,
   GMAIL_SMTP_ENDPOINT,
   assertNoImapSmtpControlChars,
   connectHardcodedTls,
@@ -132,44 +133,15 @@ export function buildRfc5322Message(input: SmtpSendInput): { raw: string; messag
 
 export class GmailSmtpClient {
   private socket: Duplex | null = null;
-  private buffer = "";
-  private closed = false;
-  private err: Error | null = null;
-  private waiters: Array<() => void> = [];
+  private reader: BoundedSocketReader | null = null;
 
   constructor(private readonly options?: { testTransport?: SmtpTransportOverride; timeoutMs?: number }) {}
   private get timeoutMs(): number { return this.options?.timeoutMs ?? DEFAULT_TIMEOUT_MS; }
 
-  private wake(): void {
-    for (const fn of this.waiters.splice(0)) fn();
-  }
-
-  private wait(): Promise<void> {
-    if (this.err) return Promise.reject(this.err);
-    if (this.closed) return Promise.reject(new Error("SMTP connection closed unexpectedly"));
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("SMTP read timeout")), this.timeoutMs);
-      this.waiters.push(() => {
-        clearTimeout(timer);
-        if (this.err) reject(this.err);
-        else resolve();
-      });
-    });
-  }
-
   private async readResponse(): Promise<{ code: number; lines: string[] }> {
     const lines: string[] = [];
     while (true) {
-      let idx = this.buffer.indexOf("\r\n");
-      while (idx === -1) {
-        if (Buffer.byteLength(this.buffer, "utf8") > SMTP_MAX_BUFFER_BYTES) {
-          throw new Error("SMTP response exceeded maximum buffer size");
-        }
-        await this.wait();
-        idx = this.buffer.indexOf("\r\n");
-      }
-      const line = this.buffer.slice(0, idx);
-      this.buffer = this.buffer.slice(idx + 2);
+      const line = await this.reader!.readLine(this.timeoutMs);
       lines.push(line);
       if (lines.length > 100) throw new Error("SMTP response exceeded line limit");
       const m = line.match(/^(\d{3})([ -])/);
@@ -197,28 +169,10 @@ export class GmailSmtpClient {
       ? await this.options.testTransport.connect()
       : await connectHardcodedTls(GMAIL_SMTP_ENDPOINT, this.timeoutMs);
     this.socket = socket;
-    socket.on("data", (chunk: Buffer | string) => {
-      const str = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      if (Buffer.byteLength(this.buffer, "utf8") + Buffer.byteLength(str, "utf8") > SMTP_MAX_BUFFER_BYTES) {
-        this.err = new Error("SMTP response exceeded maximum buffer size");
-        socket.destroy(this.err);
-        this.wake();
-        return;
-      }
-      this.buffer += str;
-      this.wake();
-    });
-    socket.on("error", (e) => {
-      this.err = e;
-      this.wake();
-    });
-    socket.on("close", () => {
-      this.closed = true;
-      this.wake();
-    });
-    socket.on("end", () => {
-      this.closed = true;
-      this.wake();
+    this.reader = new BoundedSocketReader(socket, {
+      label: "SMTP",
+      maxBufferBytes: SMTP_MAX_BUFFER_BYTES,
+      maxLineBytes: SMTP_MAX_BUFFER_BYTES,
     });
     const greeting = await this.readResponse();
     if (greeting.code !== 220) throw new Error(`Unexpected SMTP greeting (${greeting.code})`);
@@ -261,6 +215,7 @@ export class GmailSmtpClient {
     finally {
       try { this.socket.destroy(); } catch { /* ignore */ }
       this.socket = null;
+      this.reader = null;
     }
   }
 }

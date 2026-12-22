@@ -1,7 +1,7 @@
 import { EMAIL_BODY_MAX_LENGTH } from "@alook/shared";
 
 const INVISIBLE_RE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F]|\uDB40[\uDD00-\uDDEF]/g;
-const STRIP_BLOCKS = new Set(["script", "style", "noscript", "template", "iframe", "object", "svg"]);
+const STRIP_BLOCKS = new Set(["script", "style", "noscript", "template", "iframe", "object", "svg", "head", "title", "canvas", "audio", "video"]);
 const NEWLINE_TAGS = new Set(["br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "hr"]);
 const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "..." };
@@ -20,12 +20,24 @@ export function decodeHtmlEntities(text: string): string {
 
 function isCssHidden(raw: string): boolean {
   const css = decodeHtmlEntities(raw).replace(/\/\*[\s\S]*?\*\//g, "").toLowerCase();
-  return (
-    /\bdisplay\s*:\s*none\b|\bvisibility\s*:\s*hidden\b|\b(?:left|top|text-indent)\s*:\s*-\d{3,}px\b|\bclip\s*:\s*rect\s*\(\s*0|\btransform\s*:\s*scale\s*\(\s*0(?:\.0+)?\s*\)|\bclip-path\s*:\s*inset\s*\(\s*100%/.test(css)
-    || /\b(?:opacity|font-size)\s*:\s*0(?:\.0+)?(?:px|pt|em|rem|%)?(?:\s*!important)?(?:\s*;|\s*$)/.test(css)
-    || /\bcolor\s*:\s*(?:transparent|white|#fff(?:fff)?|rgba\s*\([^)]*,\s*0(?:\.0+)?\s*\))(?:\s*!important)?(?:\s*;|\s*$)/.test(css)
-    || (/\bwidth\s*:\s*0/.test(css) && /\bheight\s*:\s*0/.test(css) && /\boverflow\s*:\s*hidden/.test(css))
-  );
+  if (
+    /\bdisplay\s*:\s*none\b|\bvisibility\s*:\s*(?:hidden|collapse)\b|\b(?:left|top|text-indent)\s*:\s*-\d{3,}px\b|\bclip\s*:\s*rect\s*\(\s*0|\btransform\s*:\s*scale\s*\(\s*0(?:\.0+)?\s*\)|\bclip-path\s*:\s*inset\s*\(\s*100%/.test(css)
+    || /\bcolor\s*:\s*(?:transparent|white|#fff(?:fff(?:ff)?)?|#[0-9a-f]{3}0\b|#[0-9a-f]{6}00\b|rgb\s*\(\s*255\s*,\s*255\s*,\s*255\s*\)|rgba\s*\(\s*255\s*,\s*255\s*,\s*255\s*,[^)]*\)|(?:rgba|hsla)\s*\([^)]*,\s*0(?:\.0+)?\s*\))(?:\s*!important)?(?:\s*;|\s*$)/.test(css)
+    || (/\b(?:max-)?(?:width|height)\s*:\s*0(?:\.0+)?(?:px|pt|em|rem|%)?(?:\s*!important)?(?:\s*;|\s*$)/.test(css) && /\boverflow(?:-[xy])?\s*:\s*hidden\b/.test(css))
+  ) {
+    return true;
+  }
+  const opacity = css.match(/\bopacity\s*:\s*([0-9]*\.?[0-9]+)(?:\s*!important)?(?:\s*;|\s*$)/);
+  if (opacity && Number.parseFloat(opacity[1]!) <= 0.05) return true;
+  const fontSize = css.match(/\bfont-size\s*:\s*([0-9]*\.?[0-9]+)(px|pt|em|rem|%)?(?:\s*!important)?(?:\s*;|\s*$)/);
+  if (fontSize) {
+    const val = Number.parseFloat(fontSize[1]!);
+    const unit = fontSize[2] ?? "px";
+    if (val === 0 || ((unit === "px" || unit === "pt") && val < 1) || (unit === "%" && val < 5) || ((unit === "em" || unit === "rem") && val < 0.08)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function extractHiddenSelectors(html: string): { classes: Set<string>; ids: Set<string> } {

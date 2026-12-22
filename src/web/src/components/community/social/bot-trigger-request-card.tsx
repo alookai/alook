@@ -7,7 +7,6 @@ import {
   BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotTriggerDecisionSchema,
   isFeishuFamilyProvider,
-  normalizeStrictEmailAddress,
   type BotTriggerRequestPayload,
   type BotWebhookProvider,
 } from "@alook/shared"
@@ -18,7 +17,8 @@ import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
 import {
   EmailAccountCredentialInputs,
   formatEmailOutboundPolicyLabel,
-  normalizeAppPasswordInput,
+  runEmailConnectSafely,
+  validateEmailCredentials,
 } from "@/components/community/bots/bot-email-trigger-fields"
 import {
   CopyableWellField,
@@ -282,17 +282,12 @@ export function BotTriggerRequestCard({
 
     let validatedEmailConnect: { accountEmail: string; appPassword: string } | null = null
     if (isEmail && showSecretInputs) {
-      const normalizedEmail = normalizeStrictEmailAddress(emailAddress)
-      if (!normalizedEmail) {
-        setValidationError("Enter a valid Gmail address (for example, you@gmail.com).")
+      const checked = validateEmailCredentials(emailAddress, emailAppPassword)
+      if (!checked.ok) {
+        setValidationError(checked.error)
         return
       }
-      const normalizedPassword = normalizeAppPasswordInput(emailAppPassword)
-      if (!normalizedPassword) {
-        setValidationError("Google App Password must be 16 letters (spaces are fine).")
-        return
-      }
-      validatedEmailConnect = { accountEmail: normalizedEmail, appPassword: normalizedPassword }
+      validatedEmailConnect = checked.credentials
     }
 
     if (effectiveRequest.action === "create") {
@@ -344,7 +339,8 @@ export function BotTriggerRequestCard({
         return
       }
       const anyCredentialProvided = Boolean(
-        trimmedBotToken ||
+        validatedEmailConnect ||
+          trimmedBotToken ||
           trimmedSigningSecret ||
           trimmedFeishuAppId ||
           trimmedFeishuAppSecret ||
@@ -389,30 +385,19 @@ export function BotTriggerRequestCard({
       }
       const createdTriggerId = res.webhook?.id ?? res.botTrigger.result?.triggerId ?? null
       if (validatedEmailConnect && res.botTrigger.status === "approved" && createdTriggerId) {
-        try {
-          const connected = await connectEmail.mutateAsync({
-            triggerId: createdTriggerId,
-            ...validatedEmailConnect,
-          })
-          if (!connected.ok) {
-            setPostEmailConnectError(
-              connected.error || "Could not verify your Google App Password. Fix it below and retry.",
-            )
-            return
-          }
-          setEmailAppPassword("")
-          setPostEmailConnectError(null)
-          setConnectedEmailAddress(connected.accountEmail)
-        } catch (cause) {
-          if (!isAbortError(cause)) {
-            setPostEmailConnectError(
-              getErrorMessage(
-                cause,
-                "Approved, but could not verify your Google App Password. Retry below.",
-              ),
-            )
-          }
+        const outcome = await runEmailConnectSafely(
+          (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
+          createdTriggerId,
+          validatedEmailConnect,
+          "Approved, but could not verify your Google App Password. Retry below.",
+        )
+        if (!outcome.ok) {
+          if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
+          return
         }
+        setEmailAppPassword("")
+        setPostEmailConnectError(null)
+        setConnectedEmailAddress(outcome.accountEmail)
       }
       if (
         res.botTrigger.status === "approved" &&
@@ -450,37 +435,23 @@ export function BotTriggerRequestCard({
   const handlePostEmailConnect = async () => {
     if (!triggerId || connectEmail.isPending) return
     setPostEmailConnectError(null)
-    const normalizedEmail = normalizeStrictEmailAddress(emailAddress)
-    if (!normalizedEmail) {
-      setPostEmailConnectError("Enter a valid Gmail address (for example, you@gmail.com).")
+    const checked = validateEmailCredentials(emailAddress, emailAppPassword)
+    if (!checked.ok) {
+      setPostEmailConnectError(checked.error)
       return
     }
-    const normalizedPassword = normalizeAppPasswordInput(emailAppPassword)
-    if (!normalizedPassword) {
-      setPostEmailConnectError("Google App Password must be 16 letters (spaces are fine).")
+    const outcome = await runEmailConnectSafely(
+      (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
+      triggerId,
+      checked.credentials,
+      "Could not connect Gmail. Make sure your computer is online and try again.",
+    )
+    if (!outcome.ok) {
+      if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
       return
     }
-    try {
-      const connected = await connectEmail.mutateAsync({
-        triggerId,
-        accountEmail: normalizedEmail,
-        appPassword: normalizedPassword,
-      })
-      if (!connected.ok) {
-        setPostEmailConnectError(
-          connected.error || "Could not verify your Google App Password. Try again.",
-        )
-        return
-      }
-      setEmailAppPassword("")
-      setConnectedEmailAddress(connected.accountEmail)
-    } catch (cause) {
-      if (!isAbortError(cause)) {
-        setPostEmailConnectError(
-          getErrorMessage(cause, "Could not connect Gmail. Make sure your computer is online and try again."),
-        )
-      }
-    }
+    setEmailAppPassword("")
+    setConnectedEmailAddress(outcome.accountEmail)
   }
 
   const isEmailConnected = Boolean(
@@ -546,6 +517,7 @@ export function BotTriggerRequestCard({
       <BotTriggerProposalDetails
         request={effectiveRequest}
         showFeishuAppIdRow={!showSecretInputs || !isFeishuFamilyProvider(effectiveRequest.provider)}
+        showEmailAccountRow={!showSecretInputs}
       />
 
       {showSecretInputs ? (
@@ -762,7 +734,9 @@ export function BotTriggerRequestCard({
       !showCredentialsPanel &&
       !showPairingPanel &&
       !isWeChatApproved ? (
-        isEmail && effectiveRequest.action !== "delete" ? (
+        isEmail &&
+        (effectiveRequest.action === "create" ||
+          (effectiveRequest.action === "update" && Boolean(effectiveRequest.update?.updateCredentials))) ? (
           isEmailConnected ? (
             <div className="flex items-start gap-2 border-t border-border/60 pt-2.5 text-xs">
               <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-status-online" />

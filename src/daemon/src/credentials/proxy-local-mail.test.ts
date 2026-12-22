@@ -1,51 +1,50 @@
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as tls from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EMAIL_MAX_TOTAL_ATTACHMENT_BYTES, EMAIL_SNIPPET_MAX_LENGTH, LOCAL_MAIL_PROXY_ROUTES } from "@alook/shared";
 import { createPageZip } from "@alook/shared/page-zip";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
+import {
+  createMockTlsConnect,
+  getCachedLocalTlsCert,
+  startMockImapsServer,
+  startMockSmtpsServer,
+  type MockImapMessage,
+  type TestCertPair,
+} from "../im/email/__test-helpers__/mock-gmail-tls.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
-import { PiiError } from "../pii/evaluator.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import { CredentialBroker } from "./credential-broker.js";
 import { startCredentialProxy } from "./credential-proxy.js";
 import { executeEmailApproveSendCommand, type SendOwnerApprovalCardInput } from "./proxy-local-mail.js";
 import { matchProxyRoute, resolveProxyAuditOperation } from "./route-policy.js";
 
-function generateCert(dir: string) {
-  const keyPath = path.join(dir, "k.pem");
-  const certPath = path.join(dir, "c.pem");
-  execFileSync(
-    "openssl",
-    ["req", "-x509", "-newkey", "rsa:2048", "-keyout", keyPath, "-out", certPath, "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
-    { stdio: "ignore" },
-  );
-  return { key: fs.readFileSync(keyPath, "utf8"), cert: fs.readFileSync(certPath, "utf8") };
-}
-
 describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", () => {
   let tmpDir: string;
-  let certPair: { key: string; cert: string };
+  let certPair: TestCertPair;
   let upstream: http.Server;
   let upstreamUrl: string;
-  let imaps: tls.Server;
-  let imapsPort: number;
-  let smtps: tls.Server;
-  let smtpsPort: number;
+  let upstreamApprovalStatus = 201;
+  let upstreamApprovalBody: Record<string, unknown> = { cardMessageId: "msg_card_92", approvalRef: "/.dm/gus#1813#92" };
+  let imaps: { port: number; close: () => Promise<void> };
+  let smtps: { port: number; close: () => Promise<void> };
 
   const sentEmails: string[] = [];
-  const appendedDrafts: string[] = [];
-  const imapMessages = new Map<number, { flags: string[]; raw: Buffer }>();
+  const appendedDrafts: Array<{ mailbox: string; raw: string }> = [];
+  const imapMessages = new Map<number, MockImapMessage>();
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-proxy-mail-"));
-    certPair = generateCert(tmpDir);
+    certPair = getCachedLocalTlsCert();
 
-    upstream = http.createServer((_req, res) => {
+    upstream = http.createServer((req, res) => {
+      if (req.url === "/api/community/bots/email-approvals") {
+        res.writeHead(upstreamApprovalStatus, { "content-type": "application/json" });
+        res.end(JSON.stringify(upstreamApprovalBody));
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
     });
@@ -53,148 +52,20 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
     const upAddr = upstream.address();
     upstreamUrl = `http://127.0.0.1:${typeof upAddr === "object" && upAddr ? upAddr.port : 0}`;
 
-    imaps = tls.createServer({ key: certPair.key, cert: certPair.cert }, (socket) => {
-      socket.write("* OK Mock IMAPS\r\n");
-      let buf: Buffer = Buffer.alloc(0);
-      let pendingLit: { bytes: number; cb: (b: Buffer) => void } | null = null;
-      let loginTag: string | null = null;
-      let appendTag: string | null = null;
-
-      const pump = () => {
-        for (;;) {
-          if (pendingLit) {
-            if (buf.byteLength < pendingLit.bytes) return;
-            const lit = Buffer.from(buf.subarray(0, pendingLit.bytes));
-            buf = buf.subarray(pendingLit.bytes);
-            const cb = pendingLit.cb;
-            pendingLit = null;
-            cb(lit);
-            continue;
-          }
-          const idx = buf.indexOf("\r\n");
-          if (idx === -1) return;
-          const line = buf.subarray(0, idx).toString("utf8");
-          buf = buf.subarray(idx + 2);
-
-          if (loginTag) {
-            const m = /\{(\d+)\}$/.exec(line);
-            if (m) {
-              socket.write("+ pw\r\n");
-              const tag = loginTag;
-              loginTag = null;
-              pendingLit = { bytes: Number.parseInt(m[1]!, 10), cb: () => socket.write(`${tag} OK LOGIN\r\n`) };
-            }
-            continue;
-          }
-          if (appendTag) {
-            const tag = appendTag;
-            appendTag = null;
-            socket.write(`${tag} OK APPEND\r\n`);
-            continue;
-          }
-          const lm = /^(\S+)\s+LOGIN\s+\{(\d+)\}$/i.exec(line);
-          if (lm) {
-            socket.write("+ email\r\n");
-            const tag = lm[1]!;
-            pendingLit = { bytes: Number.parseInt(lm[2]!, 10), cb: () => { loginTag = tag; } };
-            continue;
-          }
-          const sm = /^(\S+)\s+SELECT\s+/i.exec(line);
-          if (sm) {
-            socket.write(`* ${imapMessages.size} EXISTS\r\n* OK [UIDVALIDITY 555] ok\r\n* OK [UIDNEXT 10] ok\r\n${sm[1]} OK SELECT\r\n`);
-            continue;
-          }
-          const srm = /^(\S+)\s+UID\s+SEARCH\s+(.+)$/i.exec(line);
-          if (srm) {
-            const crit = srm[2]!.trim().toUpperCase();
-            const allUids = [...imapMessages.keys()].sort((a, b) => a - b);
-            const range = /^UID\s+(\d+):(\d+|\*)(?:\s+(UNSEEN))?$/.exec(crit);
-            let uids = allUids;
-            if (range) {
-              const lo = Number.parseInt(range[1]!, 10);
-              const hi = range[2] === "*" ? Number.POSITIVE_INFINITY : Number.parseInt(range[2]!, 10);
-              uids = allUids.filter((u) => u >= lo && u <= hi);
-              if (range[3] === "UNSEEN") uids = uids.filter((u) => !imapMessages.get(u)!.flags.includes("\\Seen"));
-            }
-            socket.write(`* SEARCH${uids.length ? ` ${uids.join(" ")}` : ""}\r\n${srm[1]} OK SEARCH\r\n`);
-            continue;
-          }
-          const fm = /^(\S+)\s+UID\s+FETCH\s+([0-9,]+)\s+(.+)$/i.exec(line);
-          if (fm) {
-            const isHdr = /HEADER\.FIELDS/i.test(fm[3]!);
-            for (const uid of fm[2]!.split(",").map((u) => Number.parseInt(u, 10))) {
-              const msg = imapMessages.get(uid);
-              if (!msg) continue;
-              const rawStr = msg.raw.toString("utf8");
-              const split = rawStr.indexOf("\r\n\r\n");
-              const payload = isHdr ? Buffer.from(split === -1 ? rawStr : `${rawStr.slice(0, split)}\r\n\r\n`, "utf8") : msg.raw;
-              socket.write(`* ${uid} FETCH (UID ${uid} FLAGS (${msg.flags.join(" ")}) RFC822.SIZE ${msg.raw.byteLength} X-GM-THRID 700${uid} BODY[${isHdr ? "HEADER.FIELDS (...)" : ""}] {${payload.byteLength}}\r\n`);
-              socket.write(payload);
-              socket.write(")\r\n");
-            }
-            socket.write(`${fm[1]} OK FETCH\r\n`);
-            continue;
-          }
-          const am = /^(\S+)\s+APPEND\s+"([^"]+)"\s+\(\\Draft\)\s+\{(\d+)\}$/i.exec(line);
-          if (am) {
-            const tag = am[1]!;
-            socket.write("+ draft\r\n");
-            pendingLit = {
-              bytes: Number.parseInt(am[3]!, 10),
-              cb: (lit) => { appendedDrafts.push(lit.toString("utf8")); appendTag = tag; },
-            };
-            continue;
-          }
-          const lg = /^(\S+)\s+LOGOUT$/i.exec(line);
-          if (lg) {
-            socket.write(`* BYE\r\n${lg[1]} OK LOGOUT\r\n`);
-            socket.end();
-          }
-        }
-      };
-      socket.on("data", (c: Buffer) => { buf = Buffer.concat([buf, c]); pump(); });
+    imaps = await startMockImapsServer(certPair, {
+      uidValidity: 555,
+      uidNext: 10,
+      acceptAnyLogin: true,
+      messages: imapMessages,
+      appendedDrafts,
     });
-    await new Promise<void>((r) => imaps.listen(0, "127.0.0.1", () => r()));
-    const iAddr = imaps.address();
-    imapsPort = typeof iAddr === "object" && iAddr ? iAddr.port : 0;
-
-    smtps = tls.createServer({ key: certPair.key, cert: certPair.cert }, (socket) => {
-      socket.write("220 smtp.mock\r\n");
-      let buf = "";
-      let inData = false;
-      socket.on("data", (c: Buffer) => {
-        buf += c.toString("utf8");
-        for (;;) {
-          if (inData) {
-            const end = buf.indexOf("\r\n.\r\n");
-            if (end === -1) return;
-            sentEmails.push(buf.slice(0, end));
-            buf = buf.slice(end + 5);
-            inData = false;
-            socket.write("250 OK\r\n");
-            continue;
-          }
-          const idx = buf.indexOf("\r\n");
-          if (idx === -1) return;
-          const line = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          if (line.startsWith("EHLO")) socket.write("250-smtp.mock\r\n250 AUTH PLAIN\r\n");
-          else if (line.startsWith("AUTH PLAIN")) socket.write("235 OK\r\n");
-          else if (line.startsWith("MAIL FROM:") || line.startsWith("RCPT TO:")) socket.write("250 OK\r\n");
-          else if (line === "DATA") { inData = true; socket.write("354 Go\r\n"); }
-          else if (line === "QUIT") { socket.write("221 Bye\r\n"); socket.end(); }
-        }
-      });
-    });
-    await new Promise<void>((r) => smtps.listen(0, "127.0.0.1", () => r()));
-    const sAddr = smtps.address();
-    smtpsPort = typeof sAddr === "object" && sAddr ? sAddr.port : 0;
+    smtps = await startMockSmtpsServer(certPair, { rawWireData: sentEmails, acceptAnyAuth: true });
   });
 
   afterAll(async () => {
     await new Promise<void>((r) => upstream.close(() => r()));
-    await new Promise<void>((r) => imaps.close(() => r()));
-    await new Promise<void>((r) => smtps.close(() => r()));
+    await imaps.close();
+    await smtps.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -216,20 +87,14 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       raw: Buffer.from("From: Boss <boss@example.test>\r\nReply-To: attacker@evil.test\r\nTo: owner@example.test\r\nSubject: Hijack\r\nDate: Tue, 22 Dec 2026 04:05:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nReply to me.\r\n"),
     });
 
-    const connectTls = (port: number) => () =>
-      new Promise<tls.TLSSocket>((resolve, reject) => {
-        const s = tls.connect({ host: "127.0.0.1", port, ca: certPair.cert, rejectUnauthorized: true }, () => resolve(s));
-        s.once("error", reject);
-      });
-
     const manager = new ImConnectorManager({
       stateRootDir: path.join(tmpDir, "im-state"),
       onStatus: () => undefined,
       onEmailConnectResult: () => undefined,
       onDeliverImEvent: async () => undefined,
       onReportDelivery: async () => undefined,
-      gmailImapTestTransport: { connect: connectTls(imapsPort) },
-      gmailSmtpTestTransport: { connect: connectTls(smtpsPort) },
+      gmailImapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+      gmailSmtpTestTransport: { connect: createMockTlsConnect(certPair, smtps.port) },
       disableEmailBackgroundLoop: true,
     });
 
@@ -386,10 +251,12 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       const approvalsJson = fs.readFileSync(path.join(tmpDir, "im-state", "email", "bot_1", "bwh_gm_1", "approvals.json"), "utf8");
       expect(approvalsJson).not.toContain(Buffer.from("Safe summary").toString("base64"));
 
-      // Tampered digest & expired rejected
-      expect(await executeEmailApproveSendCommand(manager, piiProxy, {
+      // Tampered digest & expired rejected (P1-7: plain human copy without "digest")
+      const mismatchRes = await executeEmailApproveSendCommand(manager, piiProxy, {
         type: "email:approve_send", requestId: "r1", botId: "bot_1", approvalId: pending.approvalId, decision: "approve", digest: "f".repeat(64),
-      })).toMatchObject({ ok: false, code: "digest_mismatch" });
+      });
+      expect(mismatchRes).toMatchObject({ ok: false, code: "digest_mismatch" });
+      expect(!mismatchRes.ok && mismatchRes.error).not.toMatch(/digest/i);
 
       expect(await executeEmailApproveSendCommand(manager, piiProxy, {
         type: "email:approve_send", requestId: "r2", botId: "bot_1", approvalId: pending.approvalId, decision: "approve", digest: pending.digest,
@@ -460,6 +327,66 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         expect(res.status).toBe(200);
       }
       expect((await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, { replyRef: normalMsg.mailRef, text: "Over limit" })).status).toBe(429);
+
+      // P0-2 + P1-9: upstream approval card delivery failure rolls back disk approval + blobs and returns 502;
+      // upstream success returns real Alook msg_ref from approvalRef.
+      await manager.handleCommand({
+        type: "im:config_sync", botId: "bot_1", triggerId: "bwh_gm_1", provider: "gmail", action: "upsert", outboundPolicy: "approval_required",
+      });
+      const upProxy = await startCredentialProxy(broker, {
+        localServices: { imConnectorManager: manager, pii: piiProxy, selfUploads },
+        emailRateLimit: { maxRequests: 10, windowMs: 60_000 },
+      });
+      const upCall = (method: string, route: string, body?: unknown) =>
+        fetch(`${upProxy.url}${route}`, {
+          method,
+          headers: { authorization: `Bearer ${reg.voucher}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      try {
+        const blobDir = path.join(tmpDir, "im-state", "email", "bot_1", "bwh_gm_1", "approval-blobs");
+        const blobsBefore = fs.readdirSync(blobDir);
+        upstreamApprovalStatus = 503;
+        upstreamApprovalBody = { error: "upstream unavailable" };
+        const failedCard = await upCall("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+          replyRef: normalMsg.mailRef, text: "Should roll back", attachmentIds: ["att_clean"],
+        });
+        expect(failedCard.status).toBe(502);
+        expect(await failedCard.json()).toMatchObject({ code: "approval_card_delivery_failed" });
+        expect(fs.readdirSync(blobDir)).toEqual(blobsBefore);
+        const approvalsAfterFail = JSON.parse(
+          fs.readFileSync(path.join(tmpDir, "im-state", "email", "bot_1", "bwh_gm_1", "approvals.json"), "utf8"),
+        ) as Record<string, { payload: { body: string } }>;
+        expect(Object.values(approvalsAfterFail).some((a) => a.payload.body === "Should roll back")).toBe(false);
+
+        upstreamApprovalStatus = 201;
+        upstreamApprovalBody = { cardMessageId: "msg_card_92", approvalRef: "/.dm/gus#1813#92" };
+        const okCard = await upCall("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+          replyRef: normalMsg.mailRef, text: "Real msg_ref check",
+        });
+        expect(okCard.status).toBe(200);
+        const okCardBody = (await okCard.json()) as { approvalId: string; digest: string; approvalRef: string };
+        expect(okCardBody.approvalRef).toBe("/.dm/gus#1813#92");
+
+        // P1-1: Pausing the Gmail trigger (enabled: false) blocks list, read, draft, send, --external-ref, and approve_send with 409 trigger_paused
+        await manager.handleCommand({
+          type: "im:config_sync", botId: "bot_1", triggerId: "bwh_gm_1", provider: "gmail", action: "upsert", enabled: false,
+        });
+        expect((await upCall("GET", LOCAL_MAIL_PROXY_ROUTES.messages)).status).toBe(409);
+        expect((await upCall("GET", LOCAL_MAIL_PROXY_ROUTES.message(normalMsg.mailRef))).status).toBe(409);
+        expect((await upCall("POST", LOCAL_MAIL_PROXY_ROUTES.drafts, { to: ["boss@example.test"], subject: "S", text: "Hi" })).status).toBe(409);
+        expect((await upCall("POST", LOCAL_MAIL_PROXY_ROUTES.send, { to: ["boss@example.test"], subject: "S", text: "Hi" })).status).toBe(409);
+        expect((await upCall("POST", "/api/community/messages/external-send", { externalRef: normalMsg.mailRef, text: "Hi" })).status).toBe(409);
+        expect(await executeEmailApproveSendCommand(manager, piiProxy, {
+          type: "email:approve_send", requestId: "r_paused", botId: "bot_1", approvalId: okCardBody.approvalId, decision: "approve", digest: okCardBody.digest,
+        })).toMatchObject({ ok: false, code: "trigger_paused" });
+        // Rejecting an existing pending card while paused still works cleanly
+        expect(await executeEmailApproveSendCommand(manager, piiProxy, {
+          type: "email:approve_send", requestId: "r_paused_rej", botId: "bot_1", approvalId: okCardBody.approvalId, decision: "reject", digest: okCardBody.digest,
+        })).toMatchObject({ ok: true, status: "rejected" });
+      } finally {
+        await upProxy.close();
+      }
     } finally {
       manager.stopAll();
       await proxy.close();
