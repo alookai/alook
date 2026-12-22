@@ -209,4 +209,64 @@ describe("POST /api/client-errors workerd runtime", () => {
     )
     expect(badAssetRes.status).toBe(400)
   })
+
+  it("supports controlled native ingestion in real workerd while blocking browser CSRF and ambient cookies", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const nativeHeaders = {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Alook-Client": "native",
+      "User-Agent": "AlookNative/0.1.113 (Windows)",
+    }
+
+    const csrfRes = await worker.fetch(
+      new Request("https://alook.ai/api/client-errors", {
+        method: "POST",
+        headers: { ...nativeHeaders, Origin: "https://evil.example" },
+        body: JSON.stringify({ events: [{ platform: "desktop_windows", kind: "rust_panic", appVersion: "0.1.113" }] }),
+      }),
+    )
+    expect(csrfRes.status).toBe(403)
+
+    const cookieRes = await worker.fetch(
+      new Request("https://alook.ai/api/client-errors", {
+        method: "POST",
+        headers: { ...nativeHeaders, Cookie: "session=forbidden" },
+        body: JSON.stringify({ events: [{ platform: "desktop_windows", kind: "rust_panic", appVersion: "0.1.113" }] }),
+      }),
+    )
+    expect(cookieRes.status).toBe(403)
+
+    const okRes = await worker.fetch(
+      new Request("https://alook.ai/api/client-errors", {
+        method: "POST",
+        headers: nativeHeaders,
+        body: JSON.stringify({
+          events: [
+            {
+              platform: "desktop_windows",
+              kind: "updater_failed",
+              appVersion: "0.1.113",
+              surface: "/other",
+              boundary: "updater",
+              name: "UpdaterError",
+              code: "updater_install_failed",
+              message: "Install failed in C:\\Users\\alice\\AppData\\Local\\Temp\\update.msi",
+            },
+          ],
+        }),
+      }),
+    )
+    expect(okRes.status).toBe(204)
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    const logged = String(warnSpy.mock.calls[0]?.[0])
+    expect(logged).not.toContain("alice")
+    expect(JSON.parse(logged)).toMatchObject({
+      platform: "desktop_windows",
+      kind: "updater_failed",
+      browser: "native_shell",
+      os: "windows",
+      boundary: "updater",
+      code: "updater_install_failed",
+    })
+  })
 })

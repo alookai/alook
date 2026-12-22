@@ -18,6 +18,8 @@ export type ClientErrorKind =
   | "webview_terminated"
   | "rust_panic"
   | "native_exception"
+  | "native_boot_failed"
+  | "updater_failed"
 
 export const CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024
 export const CLIENT_ERROR_MAX_STACK_FRAMES = 8

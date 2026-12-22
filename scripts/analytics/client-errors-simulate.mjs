@@ -64,6 +64,23 @@ async function postClientErrors(fetchImpl, origin, bodyString, extraHeaders = {}
   };
 }
 
+async function postRawClientErrors(fetchImpl, origin, bodyString, headers) {
+  const res = await fetchImpl(`${origin}/api/client-errors`, {
+    method: "POST",
+    headers,
+    body: bodyString,
+    signal: AbortSignal.timeout(15_000),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    cacheControl: res.headers.get("cache-control") ?? "",
+    retryAfter: res.headers.get("retry-after") ?? null,
+    bodyLength: text.length,
+    bodyText: text,
+  };
+}
+
 export async function runClientErrorSimulation(
   { baseUrl = DEFAULT_BASE_URL, burst = 35 } = {},
   fetchImpl = fetch,
@@ -313,6 +330,88 @@ export async function runClientErrorSimulation(
     diagStatus: diagRes.status,
     spoofBrowserStatus: spoofBrowserRes.status,
     badAssetPathStatus: badAssetPathRes.status,
+  };
+
+  // (g) Phase 2A controlled native ingestion + CSRF/cookie/platform rejection
+  const nativeHeaders = {
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Alook-Client": "native",
+    "User-Agent": "AlookNative/0.1.113 (macOS 15)",
+  };
+  const nativeOkRes = await postRawClientErrors(
+    fetchImpl,
+    origin,
+    JSON.stringify({
+      events: [
+        {
+          platform: "desktop_macos",
+          kind: "rust_panic",
+          appVersion: "0.1.113",
+          surface: "/other",
+          boundary: "rust_panic",
+          name: "RustPanic",
+          code: "panic_hook",
+          message: "Simulated panic at src/desktop/src-tauri/src/lib.rs:42",
+          stack: ["alook_desktop_lib::run (src/desktop/src-tauri/src/lib.rs:42)"],
+        },
+        {
+          platform: "desktop_macos",
+          kind: "native_boot_failed",
+          appVersion: "0.1.113",
+          surface: "/other",
+          boundary: "cache_reset",
+          name: "NativeBootError",
+          code: "cache_reset_timeout",
+          message: "Simulated cache reset timeout",
+        },
+        {
+          platform: "desktop_macos",
+          kind: "updater_failed",
+          appVersion: "0.1.113",
+          surface: "/other",
+          boundary: "updater",
+          name: "UpdaterError",
+          code: "updater_install_failed",
+          message: "Simulated updater install failed",
+        },
+      ],
+    }),
+    nativeHeaders,
+  );
+  const nativeCsrfRes = await postRawClientErrors(
+    fetchImpl,
+    origin,
+    JSON.stringify({
+      events: [{ platform: "desktop_macos", kind: "rust_panic", appVersion: "0.1.113" }],
+    }),
+    { ...nativeHeaders, Origin: "https://evil.example" },
+  );
+  const nativeCookieRes = await postRawClientErrors(
+    fetchImpl,
+    origin,
+    JSON.stringify({
+      events: [{ platform: "desktop_macos", kind: "rust_panic", appVersion: "0.1.113" }],
+    }),
+    { ...nativeHeaders, Cookie: "session=forbidden" },
+  );
+  const nativeWebPlatformRes = await postRawClientErrors(
+    fetchImpl,
+    origin,
+    JSON.stringify({
+      events: [{ platform: "web", kind: "rust_panic", appVersion: "0.1.113" }],
+    }),
+    nativeHeaders,
+  );
+  scenarios.nativePhase2A = {
+    passed: nativeOkRes.status === 204
+      && nativeOkRes.bodyLength === 0
+      && nativeCsrfRes.status === 403
+      && nativeCookieRes.status === 403
+      && nativeWebPlatformRes.status === 400,
+    nativeOkStatus: nativeOkRes.status,
+    nativeCsrfStatus: nativeCsrfRes.status,
+    nativeCookieStatus: nativeCookieRes.status,
+    nativeWebPlatformStatus: nativeWebPlatformRes.status,
   };
 
   // (d) Burst rate-limit + fail-open 204 verification

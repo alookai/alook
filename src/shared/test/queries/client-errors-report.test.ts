@@ -44,6 +44,20 @@ describe("client-errors-report.mjs CLI & WAE SQL builder", () => {
     expect(queries.byBrowserOs).toContain("blob12 AS browser, blob13 AS os")
     expect(queries.dailyTrend).toContain("INTERVAL '1' DAY, 'Asia/Shanghai'")
     expect(queries.versionCompare).toContain("blob2 IN ('0.1.109', '0.1.110')")
+
+    for (const nativeKind of ["rust_panic", "webview_terminated", "native_exception", "native_boot_failed", "updater_failed"]) {
+      const nativeQueries = buildClientErrorsReportQueries({
+        since: "2026-12-01T00:00:00.000Z",
+        until: "2026-12-08T00:00:00.000Z",
+        platform: "desktop_macos",
+        kind: nativeKind,
+        browser: "native_shell",
+        os: "macos/15",
+      })
+      expect(nativeQueries.topErrors).toContain(`blob6 = '${nativeKind}'`)
+      expect(nativeQueries.topErrors).toContain("blob12 = 'native_shell'")
+      expect(nativeQueries.topErrors).toContain("blob13 = 'macos/15'")
+    }
   })
 
   it("rejects SQL injection, invalid filters, >90-day windows, and unknown flags", () => {

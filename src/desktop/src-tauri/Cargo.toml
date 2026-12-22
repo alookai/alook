@@ -39,6 +39,8 @@ tauri-plugin-notification = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["macros", "time", "net", "io-util", "sync", "rt"] }
 command-group = "5.0.1"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

@@ -12,6 +12,9 @@ import {
   CLIENT_ERROR_MAX_MESSAGE_LENGTH,
   CLIENT_ERROR_MAX_STACK_FRAMES,
   CLIENT_ERROR_PLATFORMS,
+  CLIENT_ERROR_SEMVER_RE,
+  NATIVE_CLIENT_ERROR_KINDS,
+  NATIVE_CLIENT_ERROR_PLATFORMS,
   normalizeClientErrorEvent,
   sanitizeClientErrorAssetPath,
   sanitizeClientErrorEndpoint,
@@ -71,6 +74,59 @@ const clientErrorBatchSchema = z.strictObject({
   events: z.array(clientErrorEventSchema).min(1).max(CLIENT_ERROR_MAX_BATCH_EVENTS),
 })
 
+const nativeClientErrorEventSchema = clientErrorEventSchema.extend({
+  platform: z.enum(NATIVE_CLIENT_ERROR_PLATFORMS),
+  kind: z.enum(NATIVE_CLIENT_ERROR_KINDS),
+  appVersion: z.string().max(32).regex(CLIENT_ERROR_SEMVER_RE),
+})
+
+const nativeClientErrorBatchSchema = z.strictObject({
+  events: z.array(nativeClientErrorEventSchema).min(1).max(CLIENT_ERROR_MAX_BATCH_EVENTS),
+})
+
+const NATIVE_PLATFORM_SET = new Set<string>(NATIVE_CLIENT_ERROR_PLATFORMS)
+const NATIVE_UA_RE = /^AlookNative\/\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,24})?\s*\(([^()]{1,48})\)/
+const NATIVE_OS_MACOS_RE = /^macOS(?:\s+(\d{1,2}))?(?:$|[.\s;])/i
+const NATIVE_OS_WINDOWS_RE = /^Windows(?:$|[.\s;])/i
+const NATIVE_OS_LINUX_RE = /^Linux(?:$|[.\s;])/i
+const NATIVE_OS_IOS_RE = /^iOS(?:\s+(\d{1,2}))?(?:$|[.\s;])/i
+const NATIVE_OS_ANDROID_RE = /^Android(?:\s+(\d{1,2}))?(?:$|[.\s;])/i
+
+export interface ParseApiClientErrorOptions {
+  nativeOnly?: boolean
+}
+
+function fallbackOsForNativePlatform(platform: ClientErrorPlatform | undefined): string {
+  switch (platform) {
+    case "desktop_macos":
+      return "macos"
+    case "desktop_windows":
+      return "windows"
+    case "desktop_linux":
+      return "linux"
+    case "ios":
+      return "ios"
+    case "android":
+      return "android"
+    default:
+      return "other"
+  }
+}
+
+function parseNativeOsToken(rawToken: string): string {
+  const token = rawToken.split(";", 1)[0]?.trim() ?? ""
+  if (!token) return ""
+  const macos = NATIVE_OS_MACOS_RE.exec(token)
+  if (macos) return withMajor("macos", macos[1])
+  if (NATIVE_OS_WINDOWS_RE.test(token)) return "windows"
+  if (NATIVE_OS_LINUX_RE.test(token)) return "linux"
+  const ios = NATIVE_OS_IOS_RE.exec(token)
+  if (ios) return withMajor("ios", ios[1])
+  const android = NATIVE_OS_ANDROID_RE.exec(token)
+  if (android) return withMajor("android", android[1])
+  return ""
+}
+
 export interface ApiClientUserAgentInfo {
   browser: string
   os: string
@@ -120,9 +176,30 @@ function parseChUaBrand(chUa: string): string {
 export function parseApiClientUserAgent(
   headers: Headers | undefined,
   platform?: ClientErrorPlatform,
+  options?: ParseApiClientErrorOptions,
 ): ApiClientUserAgentInfo {
+  const nativeOnly = options?.nativeOnly === true
+  const isNativePlatform = platform !== undefined && NATIVE_PLATFORM_SET.has(platform)
+  const ua = (headers?.get("user-agent") ?? "").slice(0, 512)
+
+  if (nativeOnly || isNativePlatform) {
+    const nativeMatch = NATIVE_UA_RE.exec(ua)
+    if (nativeMatch) {
+      const parsedOs = parseNativeOsToken(nativeMatch[1] ?? "")
+      return {
+        browser: "native_shell",
+        os: parsedOs || fallbackOsForNativePlatform(platform),
+      }
+    }
+    if (nativeOnly) {
+      return {
+        browser: "native_shell",
+        os: fallbackOsForNativePlatform(platform),
+      }
+    }
+  }
+
   if (!headers) return { browser: "other", os: "other" }
-  const ua = (headers.get("user-agent") ?? "").slice(0, 512)
   const chUa = (headers.get("sec-ch-ua") ?? "").slice(0, 256)
   const chPlatRaw = (headers.get("sec-ch-ua-platform") ?? "").slice(0, 64).replaceAll('"', "").trim().toLowerCase()
 
@@ -188,13 +265,18 @@ export function parseApiClientUserAgent(
   return { browser, os }
 }
 
-export function parseApiClientErrorBatch(raw: unknown, headers?: Headers): ApiClientErrorParseResult {
-  const parsed = clientErrorBatchSchema.safeParse(raw)
+export function parseApiClientErrorBatch(
+  raw: unknown,
+  headers?: Headers,
+  options?: ParseApiClientErrorOptions,
+): ApiClientErrorParseResult {
+  const schema = options?.nativeOnly ? nativeClientErrorBatchSchema : clientErrorBatchSchema
+  const parsed = schema.safeParse(raw)
   if (!parsed.success) return { ok: false }
   return {
     ok: true,
     events: parsed.data.events.map((item) =>
-      normalizeClientErrorEvent(item, parseApiClientUserAgent(headers, item.platform)),
+      normalizeClientErrorEvent(item, parseApiClientUserAgent(headers, item.platform, options)),
     ),
   }
 }
