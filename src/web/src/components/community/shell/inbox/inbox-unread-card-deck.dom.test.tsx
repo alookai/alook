@@ -933,7 +933,10 @@ describe("Inbox Unreads live reply stability", () => {
 
     dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 245, pointerId: 1 })
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 245, pointerId: 1 })
+    // Pulling back below startY while locked in vertical-up clamps frontY cleanly at 0px.
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 320, pointerId: 1 })
+    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 320, pointerId: 1 })
     expect(onTrigger).not.toHaveBeenCalled()
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
@@ -1195,11 +1198,18 @@ describe("Inbox Unreads live reply stability", () => {
       dialog.remove()
     }
 
-    // 7) Downward drag on header yields (leaves phase idle for outer drawer dismiss).
+    // 7) Downward drag on header yields (leaves phase idle for outer drawer dismiss),
+    //    and horizontal edge swipe on first card rubber-bands without advancing.
     dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 7 })
     dispatchPointer(header, "pointermove", { clientX: 180, clientY: 340, pointerId: 7 })
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
     dispatchPointer(header, "pointerup", { clientX: 180, clientY: 340, pointerId: 7 })
+
+    dispatchPointer(header, "pointerdown", { clientX: 120, clientY: 200, pointerId: 8 })
+    dispatchPointer(header, "pointermove", { clientX: 220, clientY: 202, pointerId: 8 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "dragging")
+    expect(Number.parseFloat(viewport.style.getPropertyValue("--deck-front-x"))).toBeGreaterThan(0)
+    dispatchPointer(header, "pointerup", { clientX: 220, clientY: 202, pointerId: 8 })
 
     // 8) Native touchmove calls preventDefault on vertical-up from header, never inside preview or on downward drag.
     const fireNativeTouch = (
@@ -1242,7 +1252,7 @@ describe("Inbox Unreads live reply stability", () => {
       dispatchEvent: vi.fn(),
     }) as unknown as MediaQueryList)
 
-    const onMarkChannelRead = vi.fn(async () => undefined)
+    const onMarkChannelRead = vi.fn(async (_channelId: string, _throughSeq: number) => undefined)
     const serverFixture = {
       serverId: "s1",
       serverName: "Alook",
