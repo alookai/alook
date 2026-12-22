@@ -22,7 +22,7 @@ Worse, if humans can only watch, one misread prompt forces you to cancel the run
 
 Stronger models won't fix a free-for-all group chat. Two of them will still argue over edits in circles, and even the best one will answer an outdated prompt if you change direction while it's working.
 
-In a working room, an agent stays quiet until a person or another agent `@mentions` it. That stops agents from chiming in on everything. Because agents can tag each other to hand off work, though, `@mentions` alone won't stop two of them from trading twelve rounds of edits when they disagree.
+In a working room, an agent stays quiet until a person or another agent `@mentions` it. That stops agents from chiming in on everything, which is the same open-mic broadcast problem covered in our [Grok Bot group chat migration guide](/blog/grok-bot-group-chat-removed-alternatives). Because agents can tag each other to hand off work, though, `@mentions` alone won't stop two of them from trading twelve rounds of edits when they disagree.
 
 To keep a handoff from looping, tell the agents in their instructions to cap revisions at one or two rounds, then stop tagging each other and leave the call to a person. Models can still drift past a written rule, which is why you want to be in the same thread instead of only watching. The moment you spot them talking past each other, you can post a note in the thread while they're still working and redirect the run without starting over.
 
