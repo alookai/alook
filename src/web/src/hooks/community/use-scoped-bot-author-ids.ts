@@ -1,8 +1,8 @@
 "use client"
 
 import { useContext, useMemo, useSyncExternalStore } from "react"
-import { QueryClientContext, type QueryClient } from "@tanstack/react-query"
-import { useChannelsByIds } from "@/lib/community-db/projections"
+import { QueryClientContext, type Query, type QueryClient } from "@tanstack/react-query"
+import { useChannelsByIds, useFriendshipRows } from "@/lib/community-db/projections"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -18,65 +18,71 @@ type ScopedMemberEntry = {
   kind?: string
 }
 
-type ServerMembersCacheShape = {
+type ScopedMembersCache = {
   pages?: ReadonlyArray<{ members?: readonly ScopedMemberEntry[] }>
-}
-
-type ChannelMembersCacheShape = {
   members?: readonly ScopedMemberEntry[]
 }
 
-function collectScopedServerBotIds(
-  queryClient: QueryClient | undefined,
-  serverId: string,
+function findScopedMemberQueries(
+  queryClient: QueryClient,
+  serverId: string | null | undefined,
   channelId: string | undefined,
-): Set<string> | undefined {
-  if (!queryClient) return undefined
-  let botIds: Set<string> | undefined
-  const recordMembers = (members: readonly ScopedMemberEntry[] = []) => {
-    for (const member of members) {
-      if (member.userId && (member.isBot === true || member.kind === "bot")) {
-        botIds ??= new Set<string>()
-        botIds.add(member.userId)
-      }
-    }
-  }
-
-  for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.members(serverId) })) {
-    const data = query.state.data as ServerMembersCacheShape | undefined
-    for (const page of data?.pages ?? []) recordMembers(page.members)
-  }
-
-  if (channelId) {
-    for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community", "channels", channelId, "members"] })) {
-      recordMembers((query.state.data as ChannelMembersCacheShape | undefined)?.members)
-    }
-  }
-
-  return botIds
+): Query[] {
+  const cache = queryClient.getQueryCache()
+  return [
+    ...(serverId ? cache.findAll({ queryKey: communityKeys.members(serverId) }) : []),
+    ...(channelId ? cache.findAll({ queryKey: communityKeys.channelMembers(channelId) }) : []),
+  ]
 }
 
 function isMatchingScopedMemberQuery(
   queryKey: readonly unknown[],
-  serverId: string,
+  serverId: string | null | undefined,
   channelId: string | undefined,
 ): boolean {
   if (queryKey[0] !== "community" || queryKey[3] !== "members") return false
-  return (queryKey[1] === "servers" && queryKey[2] === serverId)
-    || Boolean(channelId && queryKey[1] === "channels" && queryKey[2] === channelId)
+  return Boolean(
+    (serverId && queryKey[1] === "servers" && queryKey[2] === serverId)
+    || (channelId && queryKey[1] === "channel" && queryKey[2] === channelId),
+  )
+}
+
+function collectScopedBotIds(
+  queryClient: QueryClient | undefined,
+  serverId: string | null | undefined,
+  channelId: string | undefined,
+): Set<string> {
+  const botIds = new Set<string>()
+  if (!queryClient || (serverId === undefined)) return botIds
+  const record = (members: readonly ScopedMemberEntry[] = []) => {
+    for (const member of members) {
+      if (member.userId && (member.isBot === true || member.kind === "bot")) botIds.add(member.userId)
+    }
+  }
+  for (const query of findScopedMemberQueries(queryClient, serverId, channelId)) {
+    const data = query.state.data as ScopedMembersCache | undefined
+    if (data?.pages) {
+      for (const page of data.pages) record(page.members)
+    } else if (data?.members) {
+      record(data.members)
+    }
+  }
+  return botIds
 }
 
 const getServerSnapshot = () => 0
+const NO_FRIEND_IDS: readonly string[] = []
 
 /**
  * Resolves visible Bot author IDs for message-chain folding without bypassing
- * per-server `Hide My Bots` privacy:
- * - Inside a server (`serverId` present): an author is treated as a Bot ONLY if
- *   it is the viewer's own bot OR the server-scoped member cache (`members(serverId)`
- *   / `channelMembers(channelId)`) explicitly marks `isBot: true` / `kind: "bot"`.
- *   NEVER falls back to the warm global profile cache for other users' bots.
- * - Outside a server (DMs / Group DMs / Workbench): global identity `kind === "bot"`
- *   is already viewer-scoped.
+ * `Hide My Bots` privacy:
+ * - Unloaded / missing channel metadata (`serverId === undefined`): FAIL CLOSED
+ *   (viewer-owned bots only; never falls back to warm global profile cache).
+ * - Server channels (`serverId: string`): viewer-owned bots + server/channel
+ *   scoped member cache (`communityKeys.members(serverId)` / `channelMembers(channelId)`).
+ * - Non-server channels (`serverId === null`: DM / Group DM / Group DM side thread):
+ *   viewer-owned bots + scoped `channelMembers(channelId)` + accepted friends with
+ *   `profile.kind === "bot"` (never leaks non-friend warm-cached server bots).
  */
 export function useScopedBotAuthorIds({
   channelId,
@@ -100,30 +106,36 @@ export function useScopedBotAuthorIds({
     [channelId, needsChannelLookup],
   )
   const channels = useChannelsByIds(channelLookupIds)
-  const resolvedServerId = !enabled
-    ? null
+  // Distinguish confirmed non-server (`null`) from unloaded/missing (`undefined` -> fail closed).
+  const resolvedServerId: string | null | undefined = !enabled
+    ? undefined
     : serverId !== undefined
       ? serverId
-      : (channelId ? (channels.get(channelId)?.serverId ?? null) : null)
+      : (channelId ? channels.get(channelId)?.serverId : undefined)
 
-  const subscribeActive = Boolean(enabled && queryClient && resolvedServerId && !overrideBotAuthorIds)
+  // Only subscribe to friendships for confirmed non-server channels (DM / Group DM).
+  const friendships = useFriendshipRows(
+    enabled && !overrideBotAuthorIds && resolvedServerId === null ? undefined : NO_FRIEND_IDS,
+  )
+
+  const subscribeActive = Boolean(
+    enabled && !overrideBotAuthorIds && queryClient && resolvedServerId !== undefined && (resolvedServerId || channelId),
+  )
   const memberCacheRevision = useSyncExternalStore(
     useMemo(() => {
-      if (!subscribeActive || !queryClient || !resolvedServerId) return () => () => {}
+      if (!subscribeActive || !queryClient) return () => () => {}
       return (onStoreChange: () => void) => queryClient.getQueryCache().subscribe((event) => {
         if (!isMatchingScopedMemberQuery(event.query.queryKey, resolvedServerId, channelId)) return
         onStoreChange()
       })
     }, [channelId, queryClient, resolvedServerId, subscribeActive]),
     useMemo(() => {
-      if (!subscribeActive || !queryClient || !resolvedServerId) return () => 0
+      if (!subscribeActive || !queryClient) return () => 0
       return () => {
-        const queries = [
-          ...queryClient.getQueryCache().findAll({ queryKey: communityKeys.members(resolvedServerId) }),
-          ...(channelId ? queryClient.getQueryCache().findAll({ queryKey: ["community", "channels", channelId, "members"] }) : []),
-        ]
         let stamp = 0
-        for (const query of queries) stamp += query.state.dataUpdatedAt + query.state.dataUpdateCount
+        for (const query of findScopedMemberQueries(queryClient, resolvedServerId, channelId)) {
+          stamp += query.state.dataUpdatedAt + query.state.dataUpdateCount
+        }
         return stamp
       }
     }, [channelId, queryClient, resolvedServerId, subscribeActive]),
@@ -134,23 +146,21 @@ export function useScopedBotAuthorIds({
     void memberCacheRevision
     if (!enabled || overrideBotAuthorIds) return ""
 
-    if (resolvedServerId) {
-      const merged = collectScopedServerBotIds(queryClient, resolvedServerId, channelId) ?? new Set<string>()
-      if (viewerUserId) {
-        for (const [id, profile] of authorProfiles) {
-          if (isViewerOwnedBotProfile(profile, viewerUserId)) merged.add(id)
+    const botIds = collectScopedBotIds(queryClient, resolvedServerId, channelId)
+    if (viewerUserId) {
+      for (const [id, profile] of authorProfiles) {
+        if (isViewerOwnedBotProfile(profile, viewerUserId)) botIds.add(id)
+      }
+    }
+    if (resolvedServerId === null) {
+      for (const row of friendships) {
+        if (row.kind === "accepted" && authorProfiles.get(row.userId)?.kind === "bot") {
+          botIds.add(row.userId)
         }
       }
-      return merged.size > 0 ? [...merged].sort().join("\0") : ""
     }
-
-    if (authorProfiles.size === 0) return ""
-    const botIds: string[] = []
-    for (const [id, profile] of authorProfiles) {
-      if (profile.kind === "bot") botIds.push(id)
-    }
-    return botIds.length > 0 ? botIds.sort().join("\0") : ""
-  }, [authorProfiles, channelId, enabled, memberCacheRevision, overrideBotAuthorIds, queryClient, resolvedServerId, viewerUserId])
+    return botIds.size > 0 ? [...botIds].sort().join("\0") : ""
+  }, [authorProfiles, channelId, enabled, friendships, memberCacheRevision, overrideBotAuthorIds, queryClient, resolvedServerId, viewerUserId])
 
   const derivedBotAuthorIds = useMemo<ReadonlySet<string> | undefined>(
     () => (botIdsKey ? new Set(botIdsKey.split("\0")) : undefined),

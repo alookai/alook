@@ -1,10 +1,13 @@
 import React from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import {
   setMessageChainFoldEnabled,
   syncMessageChainFoldFromStorage,
 } from "@/lib/community/messages/message-chain-fold-preference"
+import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
 import type { Msg } from "@/lib/community/models/message"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
@@ -12,6 +15,7 @@ import { InboxUnreadMessages } from "./inbox-unread-messages"
 const mocks = vi.hoisted(() => ({
   messages: [] as Msg[],
   profiles: new Map<string, { id: string; name: string; kind: "human" | "bot" }>(),
+  channels: new Map<string, { id: string; serverId: string | null; type: "text" | "dm" }>(),
 }))
 
 vi.mock("@/hooks/community/use-inbox-channel-messages", () => ({
@@ -32,8 +36,9 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => {
     ...actual,
     useCanonicalIdentitiesByUserId: () => mocks.profiles,
     useCanonicalCommunityIdentity: (userId?: string) => (userId ? mocks.profiles.get(userId) : undefined),
-    useChannelsByIds: () => new Map(),
+    useChannelsByIds: () => mocks.channels,
     useCanonicalMessagesById: () => new Map(),
+    useFriendshipRows: () => [],
   }
 })
 
@@ -41,7 +46,7 @@ function atSec(sec: number): string {
   return new Date(Date.UTC(2026, 11, 22, 10, 0, 0) + sec * 1000).toISOString()
 }
 
-function makeInterleavedInboxMessages(): Msg[] {
+function makeInboxTopicBursts(): Msg[] {
   return [
     { id: "ia1", type: "chat", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Fix export overflow", createdAt: atSec(0) },
     { id: "ib1", type: "chat", seq: 2, authorId: "human-tracy", authorName: "Tracy", content: "Refresh release screenshots", createdAt: atSec(5) },
@@ -55,10 +60,26 @@ function makeInterleavedInboxMessages(): Msg[] {
   ]
 }
 
+function makeQueryClientWithVisibleBots(): QueryClient {
+  const qc = new QueryClient()
+  qc.setQueryData(communityKeys.members("srv-1"), {
+    pages: [{
+      members: [
+        { id: "m-alli", userId: "bot-alli", isBot: true },
+        { id: "m-claudette", userId: "bot-claudette", isBot: true },
+        { id: "m-maya", userId: "bot-maya", isBot: true },
+      ],
+    }],
+    pageParams: [undefined],
+  })
+  return qc
+}
+
 beforeEach(() => {
   window.localStorage.clear()
+  clearAccountLocalStorage()
   syncMessageChainFoldFromStorage(null, null)
-  mocks.messages = makeInterleavedInboxMessages()
+  mocks.messages = makeInboxTopicBursts()
   mocks.profiles = new Map([
     ["human-gus", { id: "human-gus", name: "Gus", kind: "human" }],
     ["human-tracy", { id: "human-tracy", name: "Tracy", kind: "human" }],
@@ -66,138 +87,126 @@ beforeEach(() => {
     ["bot-claudette", { id: "bot-claudette", name: "Claudette", kind: "bot" }],
     ["bot-maya", { id: "bot-maya", name: "Maya", kind: "bot" }],
   ])
+  mocks.channels = new Map([
+    ["ch-inbox-chain-1", { id: "ch-inbox-chain-1", serverId: "srv-1", type: "text" }],
+    ["ch-inbox-chain-cont", { id: "ch-inbox-chain-cont", serverId: "srv-1", type: "text" }],
+    ["ch-inbox-chain-mention", { id: "ch-inbox-chain-mention", serverId: "srv-1", type: "text" }],
+  ])
 })
 
 afterEach(() => {
   window.localStorage.clear()
+  clearAccountLocalStorage()
   syncMessageChainFoldFromStorage(null, null)
 })
 
 describe("InboxUnreadMessages message-chain folding", () => {
-  it("folds concurrent bot chains with 32px avatar alignment, isolates card clicks, remembers state per channel, and honors the Appearance toggle", () => {
+  it("folds concurrent bot bursts with 32px avatar alignment, single-open accordion, click isolation, account-switch reset, and Appearance toggle", () => {
+    const qc = makeQueryClientWithVisibleBots()
     const onCardClick = vi.fn()
     const onOpenReplyTarget = vi.fn()
     const { container, unmount } = render(
-      <div onClick={onCardClick}>
-        <InboxUnreadMessages
-          channelId="ch-inbox-chain-1"
-          channelType="text"
-          throughSeq={9}
-          mentions={[]}
-          viewerUserId="human-gus"
-          onOpenReplyTarget={onOpenReplyTarget}
-        />
-      </div>,
+      <QueryClientProvider client={qc}>
+        <div onClick={onCardClick}>
+          <InboxUnreadMessages
+            channelId="ch-inbox-chain-1"
+            channelType="text"
+            throughSeq={9}
+            mentions={[]}
+            viewerUserId="human-gus"
+            onOpenReplyTarget={onOpenReplyTarget}
+          />
+        </div>
+      </QueryClientProvider>,
     )
 
-    // Both concurrent interleaved chains start collapsed with 32px avatar connector geometry (left: 15px).
     const foldButtons = screen.getAllByTestId(tid.messageChainFold)
-    expect(foldButtons).toHaveLength(2)
-    expect(foldButtons.map((button) => button.textContent)).toEqual([
-      "3 hidden messages",
-      "2 hidden messages",
-    ])
+    expect(foldButtons.map((b) => b.textContent)).toEqual(["3 hidden messages", "2 hidden messages"])
     const connectors = container.querySelectorAll<HTMLElement>('[data-slot="message-chain-fold-connector"]')
-    expect(connectors).toHaveLength(2)
     expect(connectors[0]?.style.left).toBe("15px")
     expect(connectors[0]?.style.borderTopLeftRadius).toBe("18px 20px")
 
-    // Clicking the fold pill expands ONLY Topic A and stops propagation so the outer card click never fires.
+    // Clicking Topic A expands ONLY Topic A without triggering outer card click.
     fireEvent.click(foldButtons[0]!)
     expect(onCardClick).not.toHaveBeenCalled()
-    expect(screen.getAllByTestId(tid.messageChainFold).map((button) => button.textContent)).toEqual([
-      "Hide 3 messages",
-      "2 hidden messages",
-    ])
+    expect(screen.getAllByTestId(tid.messageChainFold).map((b) => b.textContent)).toEqual(["Hide 3 messages", "2 hidden messages"])
     expect(container.querySelectorAll('[data-slot="message-chain-rail"]')).toHaveLength(3)
     expect(container.querySelector('[data-inbox-message-key="msg:id:ia2"]')).not.toBeNull()
     expect(container.querySelector('[data-inbox-message-key="msg:id:ib2"]')).toBeNull()
 
-    // Clicking the root reply quote header jumps to the root message without triggering the outer card click.
-    const quotes = container.querySelectorAll<HTMLButtonElement>('[data-slot="message-chain-reply-quote"]')
-    fireEvent.click(quotes[0]!)
+    // Clicking root quote header jumps to root without triggering outer card click.
+    fireEvent.click(container.querySelectorAll<HTMLButtonElement>('[data-slot="message-chain-reply-quote"]')[0]!)
     expect(onOpenReplyTarget).toHaveBeenCalledWith("ia1")
     expect(onCardClick).not.toHaveBeenCalled()
 
-    // Unmounting and remounting the same channel remembers Topic A's expanded state.
+    // Remounting same channel remembers Topic A's expanded state.
     unmount()
     const remounted = render(
-      <InboxUnreadMessages
-        channelId="ch-inbox-chain-1"
-        channelType="text"
-        throughSeq={9}
-        mentions={[]}
-        viewerUserId="human-gus"
-      />,
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages channelId="ch-inbox-chain-1" channelType="text" throughSeq={9} mentions={[]} viewerUserId="human-gus" />
+      </QueryClientProvider>,
     )
-    expect(screen.getAllByTestId(tid.messageChainFold).map((button) => button.textContent)).toEqual([
-      "Hide 3 messages",
-      "2 hidden messages",
-    ])
+    expect(screen.getAllByTestId(tid.messageChainFold).map((b) => b.textContent)).toEqual(["Hide 3 messages", "2 hidden messages"])
 
-    // Strict single-open accordion inside Inbox card: opening Topic B automatically collapses Topic A.
+    // Strict single-open accordion: opening Topic B collapses Topic A.
     fireEvent.click(screen.getAllByTestId(tid.messageChainFold)[1]!)
-    expect(screen.getAllByTestId(tid.messageChainFold).map((button) => button.textContent)).toEqual([
-      "3 hidden messages",
-      "Hide 2 messages",
-    ])
+    expect(screen.getAllByTestId(tid.messageChainFold).map((b) => b.textContent)).toEqual(["3 hidden messages", "Hide 2 messages"])
     expect(remounted.container.querySelector('[data-inbox-message-key="msg:id:ia2"]')).toBeNull()
     expect(remounted.container.querySelector('[data-inbox-message-key="msg:id:ib2"]')).not.toBeNull()
 
-    // Re-collapsing Topic B clears remembered state cleanly.
-    fireEvent.click(screen.getAllByTestId(tid.messageChainFold)[1]!)
-    expect(screen.getAllByTestId(tid.messageChainFold).map((button) => button.textContent)).toEqual([
-      "3 hidden messages",
-      "2 hidden messages",
-    ])
-
-    // Disabling Collapse bot updates unfolds every chain immediately with zero fold rows.
+    // P2-2: Account switch clears remembered fold state so a different account starts collapsed.
+    remounted.unmount()
     act(() => {
-      setMessageChainFoldEnabled(false, "human-gus")
+      clearAccountLocalStorage()
+    })
+    const switchedAccount = render(
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages channelId="ch-inbox-chain-1" channelType="text" throughSeq={9} mentions={[]} viewerUserId="human-other" />
+      </QueryClientProvider>,
+    )
+    expect(screen.getAllByTestId(tid.messageChainFold).map((b) => b.textContent)).toEqual(["3 hidden messages", "2 hidden messages"])
+
+    // Disabling Hide intermediate bot messages unfolds every chain immediately.
+    act(() => {
+      setMessageChainFoldEnabled(false, "human-other")
     })
     expect(screen.queryAllByTestId(tid.messageChainFold)).toHaveLength(0)
-    expect(remounted.container.querySelector('[data-inbox-message-key="msg:id:ia2"]')).not.toBeNull()
-    expect(remounted.container.querySelector('[data-inbox-message-key="msg:id:ib2"]')).not.toBeNull()
-    remounted.unmount()
+    expect(switchedAccount.container.querySelector('[data-inbox-message-key="msg:id:ia2"]')).not.toBeNull()
+    switchedAccount.unmount()
   })
 
-  it("omits avatar gutter connectors in continuation cards and never folds direct mentions", () => {
+  it("omits avatar gutter connectors in continuation cards, protects direct mentions, and fails closed when channel metadata is unloaded", () => {
+    const qc = makeQueryClientWithVisibleBots()
     const { container, rerender } = render(
-      <InboxUnreadMessages
-        channelId="ch-inbox-chain-cont"
-        channelType="dm"
-        throughSeq={9}
-        continuation
-        mentions={[]}
-        viewerUserId="human-gus"
-      />,
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages channelId="ch-inbox-chain-cont" channelType="text" throughSeq={9} continuation mentions={[]} viewerUserId="human-gus" />
+      </QueryClientProvider>,
     )
-
     expect(screen.getAllByTestId(tid.messageChainFold)).toHaveLength(2)
     expect(container.querySelectorAll('[data-slot="message-chain-fold-connector"]')).toHaveLength(0)
 
-    // Protect a middle Bot step when it directly mentions the viewer.
-    const mentionedStep = mocks.messages.find((message) => message.id === "ib2")!
+    const mentionedStep = mocks.messages.find((m) => m.id === "ib2")!
     rerender(
-      <InboxUnreadMessages
-        channelId="ch-inbox-chain-mention"
-        channelType="text"
-        throughSeq={9}
-        mentions={[
-          {
-            id: "mention-ib2",
-            channelId: "ch-inbox-chain-mention",
-            channel: "design-review",
-            serverId: "srv-1",
-            server: "Studio",
-            m: mentionedStep,
-          },
-        ]}
-        viewerUserId="human-gus"
-      />,
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages
+          channelId="ch-inbox-chain-mention"
+          channelType="text"
+          throughSeq={9}
+          mentions={[{ id: "mention-ib2", channelId: "ch-inbox-chain-mention", channel: "design-review", serverId: "srv-1", server: "Studio", m: mentionedStep }]}
+          viewerUserId="human-gus"
+        />
+      </QueryClientProvider>,
     )
-    // Topic B had only 2 middle steps (ib2, ib3); protecting ib2 leaves < 2 foldable steps so ib2 stays visible.
     expect(container.querySelector('[data-inbox-message-key="msg:id:ib2"]')).not.toBeNull()
     expect(screen.getAllByTestId(tid.messageChainFold)).toHaveLength(1)
+
+    // P0-1 fail-closed: when channels map lacks the channel row, non-owned bots MUST NOT fold.
+    mocks.channels = new Map()
+    rerender(
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages channelId="ch-inbox-unloaded" channelType="text" throughSeq={9} mentions={[]} viewerUserId="human-gus" />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryAllByTestId(tid.messageChainFold)).toHaveLength(0)
   })
 })

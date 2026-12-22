@@ -5211,7 +5211,7 @@
         },
         {
           "story": "web-business-message-chain-fold--desktop-dark-with-preference",
-          "region": "Dark mode message-chain fold pills paired with the Appearance Collapse bot updates switch"
+          "region": "Dark mode message-chain fold pills paired with the Appearance Hide intermediate bot messages switch"
         },
         {
           "story": "web-business-message-chain-fold--mobile-light-channel",
@@ -13634,21 +13634,9 @@
       "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
     },
     {
-      "id": "web-business-message-chain-fold--mobile-dark-channel",
-      "title": "Web/Business/Message chain fold",
-      "name": "Mobile Dark Channel",
-      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
-    },
-    {
       "id": "web-business-message-chain-fold--inbox-card-comparison",
       "title": "Web/Business/Message chain fold",
       "name": "Inbox Card Comparison",
-      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
-    },
-    {
-      "id": "web-business-message-chain-fold--appearance-preference",
-      "title": "Web/Business/Message chain fold",
-      "name": "Appearance Preference",
       "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
     },
     {

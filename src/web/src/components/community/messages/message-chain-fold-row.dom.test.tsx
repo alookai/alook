@@ -13,7 +13,7 @@ import { useMessageListController, type MessageListController } from "./list/mes
 import type { ResolvedMessageListProps } from "./list/message-list-types"
 
 const projectionMocks = vi.hoisted(() => ({
-  identitiesOverride: null as ReadonlyMap<string, { id: string; name: string; kind: "human" | "bot" }> | null,
+  identitiesOverride: null as ReadonlyMap<string, { id: string; name: string; kind: "human" | "bot"; ownerUserId?: string | null; ownedByViewer?: boolean }> | null,
 }))
 
 vi.mock("@/lib/community-db/projections", async (importOriginal) => {
@@ -284,6 +284,32 @@ describe("useMessageListController message-chain integration", () => {
     })
     expect(result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(2)
 
+    // Pagination prepend preserves currently expanded chain cleanly without resetting fold state.
+    const olderPrepended: Msg[] = Array.from({ length: 15 }, (_, idx) => ({
+      id: `older-${idx}`,
+      type: "chat",
+      seq: idx + 1,
+      authorId: "human-gus",
+      authorName: "Gus",
+      content: `older ${idx}`,
+      createdAt: atSec(-300 + idx * 5),
+    }))
+    act(() => {
+      result.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
+    })
+    const { result: prepended, rerender: rerenderPrepended } = renderHook(
+      (props: ResolvedMessageListProps) => useMessageListController(props),
+      { initialProps: { ...baseProps, channelId: "ch-chain-prepend" } },
+    )
+    act(() => {
+      prepended.current.toggleMessageChainGroup("a2", ["a2", "a3", "a4"])
+    })
+    rerenderPrepended({ ...baseProps, channelId: "ch-chain-prepend", messages: [...olderPrepended, ...messages] })
+    expect(prepended.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
+      ["a2", true],
+      ["b2", false],
+    ])
+
     // scrollToMessageId targeting a hidden intermediate Bot message auto-expands ONLY that chain
     const { result: deepLink } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
       initialProps: { ...baseProps, channelId: "ch-chain-deeplink", scrollToMessageId: "b3" },
@@ -294,13 +320,14 @@ describe("useMessageListController message-chain integration", () => {
     ])
   })
 
-  it("derives botAuthorIds automatically from canonical identities when botAuthorIds prop is omitted", () => {
+  it("derives viewer-owned botAuthorIds fail-closed when channel metadata is unloaded and botAuthorIds prop is omitted", () => {
     projectionMocks.identitiesOverride = new Map([
       ["human-gus", { id: "human-gus", name: "Gus", kind: "human" }],
       ["human-tracy", { id: "human-tracy", name: "Tracy", kind: "human" }],
-      ["bot-alli", { id: "bot-alli", name: "Alli", kind: "bot" }],
-      ["bot-claudette", { id: "bot-claudette", name: "Claudette", kind: "bot" }],
-      ["bot-maya", { id: "bot-maya", name: "Maya", kind: "bot" }],
+      ["bot-alli", { id: "bot-alli", name: "Alli", kind: "bot", ownerUserId: "human-gus", ownedByViewer: true }],
+      ["bot-claudette", { id: "bot-claudette", name: "Claudette", kind: "bot", ownerUserId: "human-gus", ownedByViewer: true }],
+      // Non-owned bot-maya MUST NOT fold when channel metadata is unloaded (fail-closed P0-1).
+      ["bot-maya", { id: "bot-maya", name: "Maya", kind: "bot", ownerUserId: "human-tracy", ownedByViewer: false }],
     ])
     try {
       const { result } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
@@ -316,9 +343,9 @@ describe("useMessageListController message-chain integration", () => {
           onOpenThread: vi.fn(),
         },
       })
+      // Only Topic A (owned bots) folds; Topic B (non-owned bot-maya) stays unfolded fail-closed.
       expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.count])).toEqual([
         ["a2", 3],
-        ["b2", 2],
       ])
     } finally {
       projectionMocks.identitiesOverride = null

@@ -1,10 +1,11 @@
 "use client"
 
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef } from "react"
 import { FORUM_ARCHIVE_TAG, isHiddenWorkTurn, messagePreviewText } from "@alook/shared"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
+import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
 import { useScopedBotAuthorIds } from "@/hooks/community/use-scoped-bot-author-ids"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/channels/forum-feed-window"
@@ -28,8 +29,7 @@ import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-prev
 import styles from "./community-inbox-popover.module.css"
 
 const noopOpenForumPost = () => {}
-const MAX_REMEMBERED_INBOX_CHAIN_GROUPS = 200
-const rememberedInboxChainGroups = new Set<string>()
+const rememberedInboxChainGroups = createRememberedFoldStore()
 
 export function InboxUnreadMessages({
   channelId,
@@ -108,34 +108,14 @@ export function InboxUnreadMessages({
   const previewMessages = useCanonicalMessagesById(previewIds)
   const lastMessageId = messages.at(-1)?.id
   const { enabled: foldMessageChains } = useMessageChainFoldPreference(viewerUserId)
-  const [foldRevision, setFoldRevision] = useState(0)
-  const expandedChainGroups = useMemo(() => {
-    void foldRevision
-    const prefix = `${channelId}:`
-    const ids = new Set<string>()
-    for (const entry of rememberedInboxChainGroups) {
-      if (entry.startsWith(prefix)) ids.add(entry.slice(prefix.length))
-    }
-    return ids
-  }, [channelId, foldRevision])
-  const toggleMessageChainGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
-    const prefix = `${channelId}:`
-    const keys = (memberIds && memberIds.length > 0 ? memberIds : [groupId]).map((id) => `${prefix}${id}`)
-    const isExpanded = keys.some((key) => rememberedInboxChainGroups.has(key))
-    if (isExpanded) {
-      for (const key of keys) rememberedInboxChainGroups.delete(key)
-    } else {
-      for (const entry of [...rememberedInboxChainGroups]) {
-        if (entry.startsWith(prefix)) rememberedInboxChainGroups.delete(entry)
-      }
-      rememberedInboxChainGroups.add(`${prefix}${groupId}`)
-      if (rememberedInboxChainGroups.size > MAX_REMEMBERED_INBOX_CHAIN_GROUPS) {
-        rememberedInboxChainGroups.delete(rememberedInboxChainGroups.values().next().value!)
-      }
-    }
-    setFoldRevision((v) => v + 1)
-  }, [channelId])
-  const resolvedServerId = channels.get(channelId)?.serverId ?? null
+  const foldScopeKey = `${viewerUserId ?? ""}:${channelId}`
+  const {
+    groups: expandedChainGroups,
+    toggleGroup: toggleMessageChainGroup,
+  } = useRememberedFoldGroups(rememberedInboxChainGroups, foldScopeKey, null, true)
+  const channelRow = channels.get(channelId)
+  // Pass `undefined` (fail closed) while channel metadata is unloaded — never coalesce to `null`.
+  const resolvedServerId = channelRow ? channelRow.serverId : undefined
   const botAuthorIds = useScopedBotAuthorIds({
     channelId,
     serverId: resolvedServerId,

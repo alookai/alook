@@ -2107,7 +2107,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("reconciles message_chain_fold layout equivalence across unchanged and expanded transitions", () => {
+  it("skips remeasure and preserves DOM identity on equivalent message_chain_fold clone, then invalidates cleanly on expand", () => {
     const foldCollapsed: FlatItem = {
       kind: "message_chain_fold",
       key: "message-chain-fold:a2",
@@ -2124,6 +2124,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const clonedEquivalent: FlatItem[] = [baseItems[0]!, { ...foldCollapsed }, baseItems[2]!]
     const expandedItems: FlatItem[] = [baseItems[0]!, foldExpanded, baseItems[2]!]
 
+    let virtInstance: VirtualizerInstance | null = null
     const bridgeProxy = createVirtualizerBridgeProxy()
     const scrollBridgeControl = createMockScrollBridgeControl()
     const view = render(
@@ -2133,8 +2134,14 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         scrollBridgeControl={scrollBridgeControl}
         bridgeProxy={bridgeProxy}
         setupScroller={installScrollerMetrics}
+        onVirtualizer={(instance) => { virtInstance = instance }}
       />,
     )
+    const rowBefore = view.container.querySelector('[data-index="1"]')
+    expect(rowBefore).not.toBeNull()
+    const measureSpy = vi.spyOn(virtInstance!, "measure")
+
+    // Equivalent clone must NOT invalidate virtualizer measurement or unmount/remount the row.
     view.rerender(
       <VirtualListHarness
         items={clonedEquivalent}
@@ -2142,8 +2149,13 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         scrollBridgeControl={scrollBridgeControl}
         bridgeProxy={bridgeProxy}
         setupScroller={installScrollerMetrics}
+        onVirtualizer={(instance) => { virtInstance = instance }}
       />,
     )
+    expect(measureSpy).not.toHaveBeenCalled()
+    expect(view.container.querySelector('[data-index="1"]')).toBe(rowBefore)
+
+    // Toggling expanded changes layout equivalence and updates row measurement without remounting the wrapper.
     view.rerender(
       <VirtualListHarness
         items={expandedItems}
@@ -2151,9 +2163,11 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         scrollBridgeControl={scrollBridgeControl}
         bridgeProxy={bridgeProxy}
         setupScroller={installScrollerMetrics}
+        onVirtualizer={(instance) => { virtInstance = instance }}
       />,
     )
-    expect(view.container.querySelectorAll("[data-index]").length).toBeGreaterThan(0)
+    expect(view.container.querySelector('[data-index="1"]')).toBe(rowBefore)
+    measureSpy.mockRestore()
     view.unmount()
   })
 })

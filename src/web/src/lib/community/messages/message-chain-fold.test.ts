@@ -234,7 +234,7 @@ describe("message chain folding", () => {
       ["b-run-3", "step-last"],
     ])
 
-    // Rich anchor inside a single-bot streak splits the run and preserves grouped conclusion after trailing steps.
+    // Rich anchor inside a single-bot streak splits the run; collapsed conclusion always renders with avatar (`grouped: false`).
     const splitByRichAnchor: Msg[] = [
       msg({ id: "ra-0", seq: 1, authorId: "bot-alli", attachments: [{ kind: "file", name: "spec.pdf", url: "/spec.pdf", size: "4 KB" }], createdAt: atSec(0) }),
       msg({ id: "ra-1", seq: 2, authorId: "bot-alli", createdAt: atSec(10) }),
@@ -246,7 +246,7 @@ describe("message chain folding", () => {
       botAuthorIds: BOTS,
     })
     const trailingAnchor = splitCollapsed.find((i) => i.kind === "message" && i.m.id === "ra-3")
-    expect(trailingAnchor?.kind === "message" && trailingAnchor.m.grouped).toBe(true)
+    expect(trailingAnchor?.kind === "message" && trailingAnchor.m.grouped).toBe(false)
 
     // ReplyTo chain interrupted by a human reply folds BOTH upper (anchored on the bot message
     // replied to by the human) AND lower (anchored on the final bot reply) independently.
@@ -309,14 +309,25 @@ describe("message chain folding", () => {
     })
     expect(botInitiatedFolded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual(["br-1", "br-4"])
     const botRootFold = botInitiatedFolded.find((i) => i.kind === "message_chain_fold")
-    expect(botRootFold?.kind === "message_chain_fold" && {
-      groupId: botRootFold.groupId,
-      hidden: botRootFold.hiddenMessageIds,
-      replyToId: botRootFold.replyTo?.id,
-    }).toEqual({
-      groupId: "br-2",
-      hidden: ["br-2", "br-3"],
-      replyToId: "br-1",
+    // P1-2: Channels with > 400 loaded messages keep old replyTo chains folded (no 400-message cliff).
+    const longHistory: Msg[] = [
+      msg({ id: "old-root", seq: 1, authorId: "human-gus", authorName: "Gus", content: "Old root", createdAt: atSec(0) }),
+      msg({ id: "old-b1", seq: 2, authorId: "bot-alli", replyTo: { id: "old-root", authorId: "human-gus", authorName: "Gus", text: "Old root" }, createdAt: atSec(10) }),
+      msg({ id: "old-b2", seq: 3, authorId: "bot-claudette", replyTo: { id: "old-b1", authorId: "bot-alli", authorName: "Alli", text: "old-b1" }, createdAt: atSec(20) }),
+      msg({ id: "old-b3", seq: 4, authorId: "bot-alli", replyTo: { id: "old-b2", authorId: "bot-claudette", authorName: "Claudette", text: "old-b2" }, createdAt: atSec(30) }),
+      ...Array.from({ length: 420 }, (_, idx) =>
+        msg({ id: `tail-${idx}`, seq: idx + 5, authorId: "human-gus", authorName: "Gus", content: `tail ${idx}`, createdAt: atSec(60 + idx * 5) }),
+      ),
+    ]
+    const longFolded = flattenMessageItems(longHistory, undefined, false, false, false, "human-gus", undefined, undefined, false, undefined, undefined, false, {
+      enabled: true,
+      botAuthorIds: BOTS,
+    })
+    assertMonotonicOrder(longHistory, longFolded)
+    const oldFold = longFolded.find((i) => i.kind === "message_chain_fold")
+    expect(oldFold?.kind === "message_chain_fold" && { groupId: oldFold.groupId, hidden: oldFold.hiddenMessageIds }).toEqual({
+      groupId: "old-b1",
+      hidden: ["old-b1", "old-b2"],
     })
   })
 

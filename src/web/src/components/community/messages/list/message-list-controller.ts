@@ -13,6 +13,7 @@ import { hashKey, QueryClientContext } from "@tanstack/react-query"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
 import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
+import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
 import { useScopedBotAuthorIds } from "@/hooks/community/use-scoped-bot-author-ids"
 import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
 import { queryMessageBodyById } from "@/lib/community/navigation/conversation-dom-contract"
@@ -25,103 +26,9 @@ import { formatSelectedMessagesForCopy } from "@/lib/community/messages/format-s
 import { isEventInDesktopSidePane } from "@/contexts/community/desktop-pane-context"
 import { useConversationFooterSlot } from "../composer/conversation-footer-shell"
 
-const MAX_REMEMBERED_FOLD_GROUPS = 500
-const rememberedPrivateEventGroups = new Set<string>()
-const rememberedBotErrorGroups = new Set<string>()
-const rememberedMessageChainGroups = new Set<string>()
-
-function readRememberedGroups(store: ReadonlySet<string>, scopeKey: string): ReadonlySet<string> {
-  const prefix = `${scopeKey}:`
-  const matched = new Set<string>()
-  for (const entry of store) {
-    if (entry.startsWith(prefix)) matched.add(entry.slice(prefix.length))
-  }
-  return matched
-}
-
-function setRememberedGroup(store: Set<string>, scopeKey: string, groupId: string, expanded: boolean): void {
-  const key = `${scopeKey}:${groupId}`
-  if (!expanded) {
-    store.delete(key)
-    return
-  }
-  store.delete(key)
-  store.add(key)
-  while (store.size > MAX_REMEMBERED_FOLD_GROUPS) {
-    const oldest = store.values().next().value
-    if (oldest === undefined) break
-    store.delete(oldest)
-  }
-}
-
-function clearRememberedScope(store: Set<string>, scopeKey: string): void {
-  const prefix = `${scopeKey}:`
-  for (const entry of [...store]) {
-    if (entry.startsWith(prefix)) store.delete(entry)
-  }
-}
-
-function useRememberedFoldGroups(
-  store: Set<string>,
-  scopeKey: string,
-  autoExpandGroupKey: string | null,
-  singleOpen = false,
-) {
-  const [state, setState] = useState<{
-    scopeKey: string
-    groups: ReadonlySet<string>
-    autoExpandedKey: string | null
-  }>(() => ({ scopeKey, groups: readRememberedGroups(store, scopeKey), autoExpandedKey: null }))
-  const baseGroups = useMemo(
-    () => (state.scopeKey === scopeKey ? state.groups : readRememberedGroups(store, scopeKey)),
-    [scopeKey, state, store],
-  )
-  const autoKey = autoExpandGroupKey ? `${scopeKey}:${autoExpandGroupKey}` : null
-  let groups = baseGroups
-  if (autoKey && autoExpandGroupKey && state.autoExpandedKey !== autoKey) {
-    const next = singleOpen ? new Set<string>() : new Set(baseGroups)
-    if (singleOpen) clearRememberedScope(store, scopeKey)
-    next.add(autoExpandGroupKey)
-    setRememberedGroup(store, scopeKey, autoExpandGroupKey, true)
-    groups = next
-    setState({ scopeKey, groups: next, autoExpandedKey: autoKey })
-  }
-  const toggleGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
-    setState((prev) => {
-      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(store, scopeKey)
-      const next = new Set(base)
-      const ids = memberIds && memberIds.length > 0 ? memberIds : [groupId]
-      if (ids.some((id) => next.has(id))) {
-        for (const id of ids) {
-          next.delete(id)
-          setRememberedGroup(store, scopeKey, id, false)
-        }
-      } else {
-        if (singleOpen) {
-          next.clear()
-          clearRememberedScope(store, scopeKey)
-        }
-        next.add(groupId)
-        setRememberedGroup(store, scopeKey, groupId, true)
-      }
-      return { scopeKey, groups: next, autoExpandedKey: prev.scopeKey === scopeKey ? prev.autoExpandedKey : null }
-    })
-  }, [scopeKey, singleOpen, store])
-  const expandGroup = useCallback((groupKey: string) => {
-    setState((prev) => {
-      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(store, scopeKey)
-      if (base.has(groupKey) && (!singleOpen || base.size === 1)) {
-        return prev.scopeKey === scopeKey ? prev : { scopeKey, groups: base, autoExpandedKey: null }
-      }
-      const next = singleOpen ? new Set<string>() : new Set(base)
-      if (singleOpen) clearRememberedScope(store, scopeKey)
-      next.add(groupKey)
-      setRememberedGroup(store, scopeKey, groupKey, true)
-      return { scopeKey, groups: next, autoExpandedKey: prev.scopeKey === scopeKey ? prev.autoExpandedKey : null }
-    })
-  }, [scopeKey, singleOpen, store])
-  return { groups, toggleGroup, expandGroup }
-}
+const rememberedPrivateEventGroups = createRememberedFoldStore()
+const rememberedBotErrorGroups = createRememberedFoldStore()
+const rememberedMessageChainGroups = createRememberedFoldStore()
 
 export function useMessageListController({
   channelId,
@@ -260,33 +167,27 @@ export function useMessageListController({
     messageAuthorIds.length > 0,
   )
   const effectiveBotAuthorIds = useScopedBotAuthorIds({
-    channelId,
+    channelId: resolvedChannelId ?? undefined,
     authorProfiles,
     viewerUserId: resolvedViewerId,
     overrideBotAuthorIds: botAuthorIdsProp,
     enabled: effectiveFoldMessageChains && (Boolean(botAuthorIdsProp?.size) || messageAuthorIds.length > 0),
   })
-  const targetRevealMatchesBotChat = Boolean(
-    targetRevealId
-    && effectiveBotAuthorIds?.size
-    && messages.some(
-      (message) => message.id === targetRevealId
-        && message.type === "chat"
-        && Boolean(message.authorId && effectiveBotAuthorIds.has(message.authorId))
-        && !message.botError
-        && !message.botMemoryUpdate,
-    ),
-  )
+  const [revealedChainTarget, setRevealedChainTarget] = useState<{
+    scopeKey: string
+    messageId: string | null
+  }>(() => ({ scopeKey, messageId: null }))
+  const activeRevealTargetId = targetRevealId
+    ?? (revealedChainTarget.scopeKey === scopeKey ? revealedChainTarget.messageId : null)
   const {
     groups: expandedMessageChainGroups,
-    toggleGroup: toggleMessageChainGroup,
+    toggleGroup: toggleMessageChainGroupRaw,
     expandGroup: expandMessageChainGroup,
-  } = useRememberedFoldGroups(
-    rememberedMessageChainGroups,
-    scopeKey,
-    targetRevealMatchesBotChat ? targetRevealId : null,
-    true,
-  )
+  } = useRememberedFoldGroups(rememberedMessageChainGroups, scopeKey, null, true)
+  const toggleMessageChainGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
+    setRevealedChainTarget((prev) => (prev.messageId === null && prev.scopeKey === scopeKey ? prev : { scopeKey, messageId: null }))
+    toggleMessageChainGroupRaw(groupId, memberIds)
+  }, [scopeKey, toggleMessageChainGroupRaw])
   const messageChainFoldConfig = useMemo(
     () => (
       effectiveFoldMessageChains && effectiveBotAuthorIds && effectiveBotAuthorIds.size > 0
@@ -294,10 +195,11 @@ export function useMessageListController({
             enabled: true,
             botAuthorIds: effectiveBotAuthorIds,
             expandedGroups: expandedMessageChainGroups,
+            revealMessageId: activeRevealTargetId,
           }
         : undefined
     ),
-    [effectiveBotAuthorIds, effectiveFoldMessageChains, expandedMessageChainGroups],
+    [activeRevealTargetId, effectiveBotAuthorIds, effectiveFoldMessageChains, expandedMessageChainGroups],
   )
 
   const boundaryScrollRef = useRef<HTMLDivElement | null>(null)
@@ -388,6 +290,16 @@ export function useMessageListController({
     })
   }
 
+  useEffect(() => {
+    if (!activeRevealTargetId) return
+    const revealedFold = items.find(
+      (item) => item.kind === "message_chain_fold" && item.hiddenMessageIds.includes(activeRevealTargetId),
+    )
+    if (revealedFold?.kind === "message_chain_fold") {
+      expandMessageChainGroup(revealedFold.groupId)
+    }
+  }, [activeRevealTargetId, expandMessageChainGroup, items])
+
   const footerSlot = useConversationFooterSlot()
   const localSelection = useCreateAtom(false)
   const [selectMode, setSelectMode] = useAtom(footerSlot?.selection ?? localSelection)
@@ -474,13 +386,19 @@ export function useMessageListController({
       expandBotErrorGroup(id)
     } else if (messagesRef.current.some((message) => message.id === id && Boolean(message.botMemoryUpdate || message.type === "system"))) {
       expandPrivateEventGroup(id)
-    } else if (itemsRef.current.some((item) => item.kind === "message_chain_fold" && !item.expanded && item.hiddenMessageIds.includes(id))) {
-      expandMessageChainGroup(id)
+    } else {
+      const containingFold = itemsRef.current.find(
+        (item) => item.kind === "message_chain_fold" && item.hiddenMessageIds.includes(id),
+      )
+      if (containingFold?.kind === "message_chain_fold") {
+        expandMessageChainGroup(containingFold.groupId)
+      }
+      setRevealedChainTarget({ scopeKey, messageId: id })
     }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     onScrollTargetConsumed?.(id)
-  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onScrollTargetConsumed, setJumpRevision, setJumped])
+  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onScrollTargetConsumed, scopeKey, setJumpRevision, setJumped])
   const scrollResult = useConversationScroll({
     items,
     messageRows: messages,
@@ -607,13 +525,16 @@ export function useMessageListController({
       expandBotErrorGroup(containingFold.groupId)
     } else if (containingFold?.kind === "message_chain_fold") {
       expandMessageChainGroup(containingFold.groupId)
+      setRevealedChainTarget({ scopeKey, messageId: id })
     } else if (messagesRef.current.some((message) => message.id === id && Boolean(message.botMemoryUpdate || message.type === "system"))) {
       expandPrivateEventGroup(id)
+    } else {
+      setRevealedChainTarget({ scopeKey, messageId: id })
     }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     jumpToIndex(id, behavior)
-  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onOpenContextId, onOpenContextSeq, jumpToIndex, setJumped, setJumpRevision])
+  }, [expandBotErrorGroup, expandMessageChainGroup, expandPrivateEventGroup, itemsRef, messagesRef, onOpenContextId, onOpenContextSeq, jumpToIndex, scopeKey, setJumped, setJumpRevision])
   useEffect(() => {
     if (!jumped) return
     const id = jumped
