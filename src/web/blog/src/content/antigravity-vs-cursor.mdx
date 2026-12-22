@@ -1,0 +1,175 @@
+export const metadata = {
+  slug: "antigravity-vs-cursor",
+  title: "Antigravity vs Cursor (Now Grok Build): Stay, Switch, or Run Both",
+  seoTitle: "Antigravity vs Cursor (Now Grok Build): Stay, Switch, or Run Both",
+  date: "2026-12-22",
+  author: "Alook Team",
+  excerpt:
+    "Compare Google Antigravity and Cursor (now Grok Build) by coding workflow: editor control, browser-verified agents, models, and running both together.",
+  readingTime: "9 min read",
+  image: "/blog/antigravity-vs-cursor/hero.png",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Is Antigravity better than Cursor (now Grok Build)?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Neither wins every task. Grok Build is stronger for hands-on editor flow with predictive Tab completions and for switching across Grok, Claude, GPT-6, and Gemini in one workspace. Antigravity is stronger for delegating multi-step work verified in a built-in browser and for adding agents to your existing IDE or standalone App without changing editors.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Is Cursor now Grok Build?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. On November 30, 2026, SpaceX Super Intelligence renamed the Cursor desktop app to Grok Build and merged Cursor CLI into the grok CLI. The core VS Code-compatible editor, agent sessions, and third-party model access remained in place alongside a rebuilt Agents Window.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Is Google Antigravity based on Cursor or VS Code?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Antigravity isn't based on Cursor. Its standalone Antigravity IDE is a VS Code-based editor for personal Google accounts, while Antigravity's main surfaces are the standalone Antigravity App, Antigravity Web, the agy CLI, and official extensions for VS Code, JetBrains, Xcode, Android Studio, and other major editors.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can I use Antigravity and Cursor (now Grok Build) together?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. You can install the official Antigravity VS Code extension directly in Grok Build's editor, import .cursor/mcp.json and .cursor/rules/*.mdc reversibly with /migrate-agent-settings, or run agy and grok side by side in separate Git worktrees on the same repository.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Which free tier is more usable, Antigravity or Grok Build?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Google Antigravity's free plan gives you more upfront: it includes unlimited Tab completions, the App, CLI, IDE extensions, and a weekly baseline quota on Gemini 4 Hydrogen. Grok Build's Free tier includes limited first-party agent, chat, and Tab requests without Cloud Agents or third-party models. Neither vendor publishes exact free prompt counts.",
+        },
+      },
+    ],
+  },
+];
+
+![Google Antigravity and Cursor now Grok Build side-by-side comparison hero graphic with official logos and a VS badge](/blog/antigravity-vs-cursor/hero.png)
+
+Cursor became the [Grok Build desktop app](https://grok.com/news/cursor-is-now-grok-build) on November 30, 2026. The name and the agent workspace changed, though the editor and your sessions didn't.
+
+That rename sharpened a question developers were already debating. Should you stay in Grok Build, switch to Google Antigravity, or run both?
+
+Neither tool wins every job. Both run autonomous agents and edit across files. Grok Build fits best when you work close to the code and want to swap models in one workspace. Google Antigravity pulls ahead when you hand off multi-step work that needs live browser checks, or when you'd rather keep your current IDE.
+
+## Antigravity vs Cursor (Now Grok Build) at a Glance
+
+Which tool fits first depends on the task in front of you. People who keep both installed usually divide work by what each job needs.
+
+| Task | Start With | Why It Fits |
+| --- | --- | --- |
+| Hands-on coding and inline edits | Cursor (Grok Build) | Fast predictive Tab completions and tight editor diffs keep you moving. |
+| Bug fixes needing live UI checks | Google Antigravity | A built-in browser agent checks layouts, clicks flows, and reads console errors directly. |
+| Visual UI iteration and prototypes | Google Antigravity | Fast Gemini 4 Neon runs paired with live browser previews speed up layout tweaks. |
+| Keeping JetBrains, Xcode, or VS Code | Google Antigravity | Official IDE extensions and a standalone App work beside the editor you already know. |
+| Swapping GPT-6, Claude, Gemini, and Grok | Cursor (Grok Build) | Widest third-party model picker in one desktop workspace, with OpenAI GPT-6 back in December. |
+| Running both solo or on a split team | Both | Install Antigravity's extension in Grok Build locally, or pair both CLIs in one shared room. |
+
+Still comparing a wider list that includes Claude Code, Codex, or OpenCode? Our [seven-agent workflow breakdown](/blog/claude-code-codex-cursor-grok-which-to-choose) covers that full shortlist.
+
+![Three-card vertical decision guide comparing when to stay with Cursor Grok Build, switch to Google Antigravity, or run both side by side](/blog/antigravity-vs-cursor/task-split.png)
+
+## Stay With Cursor (Now Grok Build) When You Work in the Editor
+
+Grok Build still leads on editor feel. If you write code by hand and treat agents as fast collaborators, staying makes sense.
+
+Most of that hands-on work happens in Grok Build's classic VS Code-compatible editor view. Tab completions predict multi-line edits and jump you to the next matching spot, so quick manual fixes don't pull you into a separate chat pane.
+
+The rebuilt Agents Window runs outside VS Code internals so parallel sessions don't bog down across repos. Grok Build also ships a native iOS app for steering agents from a phone, and one Hacker News developer who writes half his code on an iPhone flagged Antigravity's missing iOS app as a reason to hesitate before switching. Our guide to [Grok Build parallel agents and Projects](/blog/cursor-agent-teams) covers its CLI and Projects in full.
+
+Then there's model choice. From one picker, you switch between Grok, Composer, Claude 5.5, Gemini 4, and OpenAI's GPT-6 lineup, back in December after a new SpaceX and OpenAI deal. When one model stalls, a second opinion is two clicks away.
+
+One public test favored Cursor on a fresh build. Workflow Verdict ran two Kanban comparisons in mid-September 2026, before Gemini 4 and the Grok Build rename, without naming the models used. In episode one, building an app from scratch in 45 minutes, Cursor won at 94 points to Antigravity's 91, shipping cleaner micro-interactions, 18 TypeScript modules, and zero lint warnings.
+
+One rough patch remains. The rewritten Agents Window is in open beta, and longtime Cursor users on Hacker News report quirks in the newer panels compared with the mature editor view.
+
+## Switch to Google Antigravity When You Delegate and Verify End to End
+
+Google spread Antigravity across several tools instead of folding everything into one editor fork.
+
+Built-in browser verification is its biggest draw. Ask Antigravity to fix a frontend bug or wire up a flow, and its browser subagent opens a live session, resizes viewports, clicks through the UI, and reads console errors inside the loop. You review plans, diffs, and recordings beside the thread instead of hunting layout regressions yourself.
+
+That browser check paid off in [Workflow Verdict's second Kanban test](https://www.youtube.com/watch?v=IpGljaIBRHc), where four agents had 45 minutes to fix 12 bugs in a broken 28-file app against 18 hidden tests. Cursor finished fastest at 28 minutes and scored 90, yet its debounce patch missed burst-typing cancellation. Antigravity won at 93 points and passed 17 of 18 hidden tests with zero regressions because its headless browser resized to 375px and caught mobile overflow and keyboard bugs directly.
+
+You also don't have to give up your current editor. Antigravity runs as a standalone App or the `agy` CLI, with official extensions for VS Code, JetBrains, Xcode, and Android Studio. The standalone Antigravity IDE is for personal Google accounts only, so work teams use the App, CLI, and extensions.
+
+For longer tasks, Orchestrator mode pairs a heavy planner with a faster executor in one turn, handing control back when tests fail. Gemini 4 Neon's mid-November release pulled skeptical developers back in. One YouTube reviewer walked back an earlier negative take, and an HN engineer wrote that Neon was clearing his backlog on existing repos.
+
+Two trade-offs hold it back. Google doesn't publish exact prompt or token caps for Antigravity's weekly and five-hour quotas, and community reports show weekly allowances fluctuate under load. There's no standalone iOS app either, so mobile check-ins rely on browser Remote Control.
+
+## Models, Quotas, and Pricing: Antigravity vs Grok Build
+
+Both tools start free and top out at $200/month, yet their paid tiers bundle completely different models.
+
+| Plan Tier | Google Antigravity | Grok Build (The X Subscription) |
+| --- | --- | --- |
+| Free ($0/mo) | Weekly quota on Gemini 4 Hydrogen, unlimited Tab, App, CLI, and IDE extensions | Limited Agent, Chat, and Tab on first-party models only |
+| Entry Paid | Google AI Pro ($19.99/mo): 5-hour refresh with weekly cap, includes Gemini 4 Neon, Carbon, Hydrogen, Orchestrator, and Claude Sonnet/Opus 5.5 (paid non-trial) | Plus ($8/mo): fixed Grok and Composer only. Premium ($30/mo): 4x Plus pool plus Cloud Agents, Projects, and third-party models billed separately at API rates |
+| Heavy Use | Google AI Ultra ($99.99/mo at 5x Pro, or $199.99/mo at 20x Pro) | Super ($100/mo at 15x Plus) or Ultra ($200/mo at 50x Plus) |
+
+New Grok Build plans pool weekly usage across first-party Grok and Composer models only. Calling Claude, GPT-6, or Gemini on Premium and up draws prepaid credit at API rates from request one. Antigravity's paid personal Pro and Ultra plans include Gemini 4 and Claude 5.5, and App or CLI users can add a personal Gemini API key for local Gemini chats.
+
+Hold a grandfathered $20 Cursor Pro or $60 Pro+ plan? Legacy plans keep their monthly third-party pool only if you leave them untouched. Switching to The X Subscription is permanent and can't be undone.
+
+For teams, Gemini Team starts at $20/seat/month billed annually, and Grok Build Teams starts at $30/seat/month. Both bill third-party models separately on business tiers. Engineers weighing Anthropic's terminal agent against Cursor instead can check our [Cursor vs Claude Code comparison](/blog/cursor-vs-claude-code).
+
+## Using Antigravity and Grok Build Together
+
+You don't have to pick one camp. Engineers on X and Hacker News often keep both installed, swapping when a weekly quota tightens or splitting jobs by strength.
+
+Here are three ways developers run both side by side.
+
+1. **Add Antigravity to Grok Build's editor.** Grok Build's classic view runs VS Code extensions, so you can install the official Antigravity extension right in it. You keep Grok Build Tab while calling Antigravity agents, sharing local rules, skills, and MCP servers with the App and CLI.
+2. **Import Cursor config reversibly.** Antigravity App's built-in `/migrate-agent-settings` command in Google's [Cursor migration guide](https://antigravity.google/docs/migration/cursor) imports `.cursor/mcp.json` and `.cursor/rules/*.mdc` into one toggleable plugin without touching `.cursor/`. UI-only user rules and rule files over 24 KB need manual copying or splitting.
+3. **Share Markdown rules across Git worktrees.** Putting project instructions in `AGENTS.md` keeps both tools aligned. When running `agy` and `grok` on one repo at once, separate Git worktrees [keep parallel agent edits from colliding](/blog/multiple-ai-agents-edit-same-repository).
+
+Google's current Antigravity Terms explicitly permit running the unmodified harness over ACP, the Agent Client Protocol, or calling it as a subagent. Violations suspend only Antigravity without touching your broader Google Account.
+
+## When Your Team Splits Across Antigravity and Grok Build
+
+Split teams hit friction fast. One engineer uses Grok Build for Tab and multi-model refactors, another relies on Antigravity for Neon and browser checks, and a designer or PM wants progress updates without installing two coding apps.
+
+Native collaboration stops at each vendor's boundary. Grok Build's Multiplayer Projects requires everyone on the same paid team account in Grok's cloud, and Antigravity doesn't offer a shared multi-human chat room.
+
+Alook is an open-source team chat app that works free for humans before anyone connects an agent, and it bridges that split. One engineer connects local [Antigravity](/agents/antigravity) from their computer through the official `agy` CLI over ACP. Repositories, logins, and subscriptions stay on each owner's machine with zero token markup. The local CLI still calls its own model provider, and room members see only what gets posted in chat. Another engineer brings local [Grok Build](/agents/grok) or legacy Cursor CLI into the same channel. Designers, PMs, and clients join free in any browser or phone app without installing an agent, then review diffs, steer runs, and pass tasks between both tools.
+
+Desktop perks like Grok Build Tab and Antigravity's built-in browser pane belong to each local app. Alook handles the shared room and handoffs for [multi agent collaboration with teammates](/blog/multiplayer-ai).
+
+![Diagram showing Engineer A on local Google Antigravity and Engineer B on local Cursor Grok Build connecting into one shared Alook channel for teammates, PMs, and clients to review](/blog/antigravity-vs-cursor/workflow.png)
+
+## Frequently Asked Questions
+
+### Is Antigravity better than Cursor (now Grok Build)?
+
+Neither wins every task. Grok Build is stronger for hands-on editor flow with predictive Tab completions and for switching across Grok, Claude, GPT-6, and Gemini in one workspace. Antigravity is stronger for delegating multi-step work verified in a built-in browser and for adding agents to your existing IDE or standalone App without changing editors.
+
+### Is Cursor now Grok Build?
+
+Yes. On November 30, 2026, SpaceX Super Intelligence renamed the Cursor desktop app to Grok Build and merged Cursor CLI into the grok CLI. The core VS Code-compatible editor, agent sessions, and third-party model access remained in place alongside a rebuilt Agents Window.
+
+### Is Google Antigravity based on Cursor or VS Code?
+
+Antigravity isn't based on Cursor. Its standalone Antigravity IDE is a VS Code-based editor for personal Google accounts, while Antigravity's main surfaces are the standalone Antigravity App, Antigravity Web, the agy CLI, and official extensions for VS Code, JetBrains, Xcode, Android Studio, and other major editors.
+
+### Can I use Antigravity and Cursor (now Grok Build) together?
+
+Yes. You can install the official Antigravity VS Code extension directly in Grok Build's editor, import .cursor/mcp.json and .cursor/rules/*.mdc reversibly with /migrate-agent-settings, or run agy and grok side by side in separate Git worktrees on the same repository.
+
+### Which free tier is more usable, Antigravity or Grok Build?
+
+Google Antigravity's free plan gives you more upfront: it includes unlimited Tab completions, the App, CLI, IDE extensions, and a weekly baseline quota on Gemini 4 Hydrogen. Grok Build's Free tier includes limited first-party agent, chat, and Tab requests without Cloud Agents or third-party models. Neither vendor publishes exact free prompt counts.
