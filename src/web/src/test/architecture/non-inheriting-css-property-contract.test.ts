@@ -18,7 +18,7 @@ const SCAN_ROOTS = [path.join(WEB_ROOT, "src"), path.join(WEB_ROOT, "blog/src")]
 const THEME_SYNC_PATH = path.join(WEB_ROOT, "src/components/theme/theme-color-sync.tsx")
 const FULLSCREEN_MODAL_PATH = path.join(WEB_ROOT, "src/components/community/messages/markdown/message-block-fullscreen-modal.tsx")
 
-const SKIP_DIR_RE = /(?:^|\/)(?:test|__tests__|tests|node_modules|\.next|\.open-next)(?:\/|$)/
+const SKIP_DIR_RE = /(?:^|\/)(?:test|__tests__|tests|node_modules|\.next|out)(?:\/|$)/
 const SKIP_FILE_RE = /\.(?:test|spec|stories)\.[cm]?[jt]sx?$|\.d\.ts$/
 const VAR_READ_RE = /\bvar\(\s*(--[a-zA-Z0-9_-]+)(?=\s*[,)])/g
 const TW_VAR_READ_RE = /(?:^|[\s"'`:/!])[a-zA-Z0-9_-]+-\((?:[a-z-]+:)?(--[a-zA-Z0-9_-]+)(?=\s*[,)])/g

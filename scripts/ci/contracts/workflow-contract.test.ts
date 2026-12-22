@@ -301,14 +301,14 @@ describe("E2E UI workflow", () => {
     return next === -1 ? dependabotConfig.slice(start) : dependabotConfig.slice(start, start + marker.length + next)
   }
 
-  it("isolates Next.js/OpenNext and Tauri JS npm groups with sufficient PR limit headroom", () => {
+  it("isolates Next.js and Tauri JS npm groups with sufficient PR limit headroom", () => {
     const npmBlock = dependabotUpdateBlock("npm")
     const limitMatch = npmBlock.match(/^[ ]{4}open-pull-requests-limit: (\d+)$/m)
     expect(limitMatch).not.toBeNull()
     expect(Number(limitMatch![1])).toBeGreaterThanOrEqual(6)
 
     expect(npmBlock).toMatch(
-      /^[ ]{6}nextjs-opennext:\n[ ]{8}patterns:\n[ ]{10}- "next"\n[ ]{10}- "@next\/\*"\n[ ]{10}- "eslint-config-next"\n[ ]{10}- "@opennextjs\/\*"$/m,
+      /^[ ]{6}nextjs:\n[ ]{8}patterns:\n[ ]{10}- "next"\n[ ]{10}- "@next\/\*"\n[ ]{10}- "eslint-config-next"$/m,
     )
     expect(npmBlock).toMatch(/^[ ]{6}tauri-js:\n[ ]{8}patterns:\n[ ]{10}- "@tauri-apps\/\*"$/m)
 
@@ -317,9 +317,10 @@ describe("E2E UI workflow", () => {
     )
     expect(excludeMatch).not.toBeNull()
     const excludedPatterns = [...excludeMatch![1].matchAll(/^[ ]{10}- "([^"]+)"$/gm)].map(match => match[1])
-    for (const pattern of ["next", "@next/*", "eslint-config-next", "@opennextjs/*", "@tauri-apps/*"]) {
+    for (const pattern of ["next", "@next/*", "eslint-config-next", "@tauri-apps/*"]) {
       expect(excludedPatterns).toContain(pattern)
     }
+    expect(excludedPatterns).not.toContain("@opennextjs/*")
 
     expect(npmBlock).toContain('dependency-name: "*"')
     expect(npmBlock).toContain('update-types: ["version-update:semver-major"]')
@@ -467,7 +468,7 @@ describe("E2E UI workflow", () => {
     expect(ciJob("ui-e2e-build")).not.toContain("ms-playwright")
   })
 
-  it("builds one exact-head OpenNext artifact, pre-seeds E2E auth once, and makes every shard verify it without fallback", () => {
+  it("builds one exact-head static export artifact, pre-seeds E2E auth once, and makes every shard verify it without fallback", () => {
     const producer = ciJob("ui-e2e-build")
     const shard = ciJob("e2e-ui")
     const gate = ciJob("ui-e2e-gate")
@@ -822,7 +823,7 @@ describe("CI workflow graph", () => {
     expect(gate).toContain('"name":"db-query-check","expected":${{ needs.scope.outputs.run_db_query_check != \'false\' }},"result":"${{ needs.db-query-check.result }}"')
   })
 
-  it("gates the fail-closed exact-tarball app artifact check and reuses verified Web OpenNext builds", () => {
+  it("gates the fail-closed exact-tarball app artifact check and reuses verified Web static export builds", () => {
     const scope = ciJob("scope")
     const artifact = ciJob("app-packed-artifact")
     const gate = ciJob("ci-gate")

@@ -60,7 +60,7 @@ From the repository root, run:
 pnpm --filter @alook/web build:blog
 ```
 
-This includes source validation, image preparation, Next compilation, and rendered article validation before Worker packaging. The final packaging step stages the prerendered cache into Workers Static Assets, so the read-only cache works with raw Wrangler deployment as well. `build:blog:next` is the internal Next/standalone preparation step used by that command. `validate:blog` alone checks source files; it is not the full publishing gate.
+This includes source validation, image preparation, Next static export (`output: "export"` into `blog/out`), rendered HTML and pregenerated OG PNG validation, and staging of prefixed static assets, Markdown mirrors, redirects, and Worker build metadata for Cloudflare Workers Static Assets. `validate:blog` alone checks source files; it is not the full publishing gate.
 
 Build errors include missing/invalid required metadata, invalid optional SEO title, duplicate H1 in Markdown, invalid/missing/oversized source images; then, in rendered articles: missing body/title/description, a missing or extra H1, incorrect canonical, noindex, duplicate heading IDs, conflicting/unparseable BlogPosting JSON-LD, missing local article/fragment/image resources, and inconsistent image or OG dimensions. Generated responsive resources must exist. Drafts must not become prerendered public articles. The full published article set must match topics and the discovery manifest (which supplies the main site sitemap). The main index and RSS must list the full published article set. Separate step guides live in `/tutorials`.
 

@@ -301,7 +301,7 @@ export function assertPublicStaticWriteSeparation(manifest, mutablePaths) {
       const file = canonicalPhasePath(containedPath(root, input.path))
       if (writes.some(write => isWithin(write, file) || isWithin(file, write))) throw new Error("Bound release input intersects a mutable/reset area")
     }
-    for (const output of ["src/web/out", "src/web/.next", "src/web/public", "src/web/blog/.open-next", "src/web/blog/.next", "src/web/blog/public"]) {
+    for (const output of ["src/web/out", "src/web/.next", "src/web/public", "src/web/blog/out", "src/web/blog/.next", "src/web/blog/public"]) {
       const sealed = canonicalPhasePath(resolve(root, output))
       if (writes.some(write => isWithin(sealed, write) || isWithin(write, sealed))) throw new Error("Mutable area intersects sealed release output")
     }
@@ -337,7 +337,7 @@ export function validatePublicStaticManifest(value, ownedRoot) {
       requireString(input.sha256, "input digest", /^[0-9a-f]{64}$/)
       if (!Number.isSafeInteger(input.bytes) || input.bytes < 0) throw new Error("Invalid release input byte count")
     }
-    for (const path of ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/custom-worker.ts", "src/web/blog/.open-next/worker.js", "src/web/out/index.html", "src/web/out/sw.js"]) {
+    for (const path of ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/custom-worker.ts", "src/web/blog/out/blog.html", "src/web/out/index.html", "src/web/out/sw.js"]) {
       if (!paths.has(path)) throw new Error(`Missing required release input: ${path}`)
     }
     if (release.inputs.find(input => input.path === "src/web/out/sw.js").sha256 !== release.swSha256) {

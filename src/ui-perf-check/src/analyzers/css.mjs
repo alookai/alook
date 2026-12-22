@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
 export function isProductionCssFile(relPath) {
-  return !/(?:^|\/)(?:node_modules|dist|\.next|\.open-next|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|stories)\.css$/i.test(relPath)
+  return !/(?:^|\/)(?:node_modules|dist|\.next|out|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|stories)\.css$/i.test(relPath)
 }
 
 export function discoverCssFiles(root, roots = []) {

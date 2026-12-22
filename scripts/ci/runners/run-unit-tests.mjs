@@ -10,6 +10,7 @@ const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
 export const WORKERD_RUNTIME_PROJECTS = new Set([
   "web-runtime",
   "web-db-runtime",
+  "blog-runtime",
   "ws-do-runtime",
   "queue-worker-runtime",
   "email-worker-runtime",
@@ -48,6 +49,7 @@ export function isNoCoverageCiContractSpec(spec, root = ROOT) {
 const PROJECT_FILE_WEIGHTS = {
   "web-runtime": 7.5,
   "web-db-runtime": 7.5,
+  "blog-runtime": 5.0,
   "ws-do-runtime": 5.0,
   "queue-worker-runtime": 10.0,
   "email-worker-runtime": 10.0,
@@ -73,7 +75,6 @@ const HEAVY_FILE_WEIGHTS = {
   "src/web/blog/src/components/guides/scenes/scenes.dom.test.tsx": 28,
   "src/web/src/test/e2e-history-profile.test.ts": 22,
   "src/web/src/hooks/community/use-conversation-entry.position.dom.test.tsx": 26,
-  "scripts/ci/contracts/open-next-composable-cache.test.ts": 18,
   "src/web/src/lib/query-persister.directory-owners.dom.test.tsx": 24,
   "scripts/ci/runners/e2e-shards.test.ts": 18,
   "src/web/src/hooks/community/conversation-cache-reveal.dom.test.tsx": 24,
@@ -195,7 +196,7 @@ export function unitProjects(plan, manifest = loadScopeManifest()) {
 
 function moduleInput(path) {
   return /\.[cm]?[jt]sx?$/.test(path)
-    && !/(?:^|\/)(?:vitest[^/]*|tsconfig[^/]*|eslint[^/]*|next\.config|open-next\.config|.*setup[^/]*|.*env[^/]*)\.[^/]+$/.test(path)
+    && !/(?:^|\/)(?:vitest[^/]*|tsconfig[^/]*|eslint[^/]*|next\.config|.*setup[^/]*|.*env[^/]*)\.[^/]+$/.test(path)
 }
 
 export function projectFullReason(plan) {

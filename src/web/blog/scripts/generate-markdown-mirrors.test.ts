@@ -158,7 +158,7 @@ export const metadata = {
     const blogDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const outDir = mkdtempSync(resolve(tmpdir(), "alook-blog-md-"));
     try {
-      const targetDir = resolve(outDir, "assets/blog");
+      const targetDir = resolve(outDir, "blog");
       const nestedDir = resolve(targetDir, "claude-code-memory");
       mkdirSync(nestedDir, { recursive: true });
       writeFileSync(resolve(targetDir, "obsolete-post.md"), "# stale\n", "utf-8");

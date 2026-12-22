@@ -24,8 +24,9 @@ export async function blogTestConfig() {
       alias: {
         "@": path.resolve(import.meta.dirname, "../src"),
         "@blog": path.resolve(import.meta.dirname, "src"),
-        "#blog-open-next-worker": path.resolve(import.meta.dirname, "../src/test-runtime/open-next-node-stub.ts"),
         "#blog-build-id": path.resolve(import.meta.dirname, "../src/test-runtime/blog-build-id-stub.ts"),
+        "#blog-discovery-manifest": path.resolve(import.meta.dirname, "../src/test-runtime/blog-discovery-manifest-stub.ts"),
+        "#blog-og-routes": path.resolve(import.meta.dirname, "../src/test-runtime/blog-og-routes-stub.ts"),
       },
     },
     plugins: [{

@@ -21,13 +21,13 @@ function fixtureRepo() {
   const root = mkdtempSync(resolve(tmpdir(), "update-qa-releases-"))
   roots.push(root)
   const write = (path: string, body = path) => { mkdirSync(dirname(resolve(root, "repo", path)), { recursive: true }); writeFileSync(resolve(root, "repo", path), body) }
-  for (const path of ["src/web/wrangler.toml", "src/web/custom-worker.ts", "src/web/out/index.html", "src/web/blog/wrangler.toml", "src/web/blog/custom-worker.ts", "src/web/blog/.open-next/worker.js", "src/web/blog/.open-next/assets/favicon.ico", "src/web/src/lib/shared.ts", ".git/HEAD", "node_modules/pkg/index.js"]) write(path)
+  for (const path of ["src/web/wrangler.toml", "src/web/custom-worker.ts", "src/web/out/index.html", "src/web/blog/wrangler.toml", "src/web/blog/custom-worker.ts", "src/web/blog/out/blog.html", "src/web/blog/out/favicon.ico", "src/web/src/lib/shared.ts", ".git/HEAD", "node_modules/pkg/index.js"]) write(path)
   write("src/web/out/version.json", JSON.stringify({ buildId: "main-build", schemaVersion: 26 }))
   write("src/web/out/sw.js", 'new Serwist({ precacheEntries: [{ url: "/_next/static/main-build/_buildManifest.js", revision: null }] })')
-  write("src/web/blog/.open-next/assets/BUILD_ID", "blog-build\n")
+  write("src/web/blog/out/BUILD_ID", "blog-build\n")
   for (const helper of ["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"]) {
     write(`src/web/out/_next/static/main-build/${helper}`)
-    write(`src/web/blog/.open-next/assets/blog-static/_next/static/blog-build/${helper}`)
+    write(`src/web/blog/out/blog-static/_next/static/blog-build/${helper}`)
   }
   return { root, repo: resolve(root, "repo") }
 }
@@ -37,7 +37,7 @@ describe("dual-build update QA release materialization", () => {
     const { root, repo } = fixtureRepo()
     const release = resolve(root, "N")
     overlayRelease(repo, release)
-    for (const sealed of ["src/web/out/sw.js", "src/web/wrangler.toml", "src/web/blog/.open-next/worker.js"]) expect(lstatSync(resolve(release, sealed)).isSymbolicLink(), sealed).toBe(false)
+    for (const sealed of ["src/web/out/sw.js", "src/web/wrangler.toml", "src/web/blog/out/blog.html"]) expect(lstatSync(resolve(release, sealed)).isSymbolicLink(), sealed).toBe(false)
     for (const shared of ["src/web/src", "node_modules"]) expect(lstatSync(resolve(release, shared)).isSymbolicLink(), shared).toBe(true)
     expect(lstatSync(resolve(release, ".git"), { throwIfNoEntry: false })).toBeUndefined()
 
@@ -80,7 +80,7 @@ describe("dual-build update QA release materialization", () => {
     expect(resolvePrevReleaseTag(repo, "v0.1.107")).toBe("v0.1.107")
   })
 
-  it("describes portable web-only static bundles without blog OpenNext artifacts", () => {
+  it("describes portable web-only static bundles without blog static export artifacts", () => {
     const { repo } = fixtureRepo()
     const git = { head: "c".repeat(40), tree: "d".repeat(40) }
     const entry = describeWebOnlyRelease(resolve(repo, "src/web/out"), "PrevRelease/out", git, { tag: "v0.1.108" })

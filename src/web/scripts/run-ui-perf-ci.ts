@@ -2,7 +2,7 @@
 /**
  * CI entry point for the Alook UI Performance Structural & Engine Check.
  *
- * Boots the exact prebuilt production OpenNext stack via the shared E2E service
+ * Boots the exact prebuilt production Worker stack via the shared E2E service
  * lifecycle (`ALOOK_E2E_PREBUILT=1`), runs `scripts/ui-perf-check/run.mjs --runtime`,
  * appends `.ci/ui-perf-check/report.md` to `GITHUB_STEP_SUMMARY`, and guarantees
  * clean teardown.

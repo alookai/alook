@@ -1,5 +1,4 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { headers } from "next/headers";
+import { readFile } from "node:fs/promises";
 import { ImageResponse } from "next/og";
 import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import {
@@ -12,15 +11,47 @@ import {
 export const OG_IMAGE_SIZE = { width: 1200, height: 630 } as const;
 export const OG_IMAGE_CONTENT_TYPE = "image/png";
 
-const OG_LOGO_ASSET_URL = "https://assets.local/icon-192.png";
-const OG_FONT_ASSET_URL = "https://assets.local/fonts/dm-sans-600.ttf";
+const DEFAULT_OG_LOGO_PATH = new URL("../../../public/icon-192.png", import.meta.url);
+const DEFAULT_OG_FONT_PATH = new URL("../../../public/fonts/dm-sans-600.ttf", import.meta.url);
 
-async function fetchOgAsset(assets: Fetcher, url: string): Promise<ArrayBuffer> {
-  const response = await assets.fetch(url);
-  if (!response.ok) {
-    throw new Error(`OG asset ${new URL(url).pathname} returned ${response.status}`);
+let cachedDefaultAssets: Promise<{ logoDataUri: string; fontData: ArrayBuffer }> | null = null;
+
+async function readOgAsset(path: string | URL, label: string): Promise<Buffer> {
+  try {
+    return await readFile(path);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`OG asset ${label} could not be read: ${detail}`, { cause: error });
   }
-  return response.arrayBuffer();
+}
+
+async function loadOgAssets(options?: {
+  logoPath?: string | URL;
+  fontPath?: string | URL;
+}): Promise<{ logoDataUri: string; fontData: ArrayBuffer }> {
+  const useDefault = !options?.logoPath && !options?.fontPath;
+  if (useDefault && cachedDefaultAssets) {
+    return cachedDefaultAssets;
+  }
+  const load = async (): Promise<{ logoDataUri: string; fontData: ArrayBuffer }> => {
+    const [logoBuffer, fontBuffer] = await Promise.all([
+      readOgAsset(options?.logoPath ?? DEFAULT_OG_LOGO_PATH, "/icon-192.png"),
+      readOgAsset(options?.fontPath ?? DEFAULT_OG_FONT_PATH, "/fonts/dm-sans-600.ttf"),
+    ]);
+    return {
+      logoDataUri: `data:image/png;base64,${logoBuffer.toString("base64")}`,
+      fontData: Uint8Array.from(fontBuffer).buffer,
+    };
+  };
+  if (useDefault) {
+    const pending = load().catch((error) => {
+      cachedDefaultAssets = null;
+      throw error;
+    });
+    cachedDefaultAssets = pending;
+    return pending;
+  }
+  return load();
 }
 
 function TypewriterIllustration() {
@@ -113,17 +144,12 @@ function TypewriterIllustration() {
   );
 }
 
-export async function renderOgImage(rawTitle: string): Promise<ImageResponse> {
+export async function renderOgImage(
+  rawTitle: string,
+  options?: { logoPath?: string | URL; fontPath?: string | URL },
+): Promise<ImageResponse> {
   const title = normalizeOgTitle(rawTitle) || BRAND_SLOGAN;
-  await headers();
-  const { env } = await getCloudflareContext({ async: true });
-  if (!env.ASSETS) throw new Error("Cloudflare ASSETS binding is unavailable");
-
-  const [logoData, fontData] = await Promise.all([
-    fetchOgAsset(env.ASSETS, OG_LOGO_ASSET_URL),
-    fetchOgAsset(env.ASSETS, OG_FONT_ASSET_URL),
-  ]);
-  const logoDataUri = `data:image/png;base64,${Buffer.from(logoData).toString("base64")}`;
+  const { logoDataUri, fontData } = await loadOgAssets(options);
 
   return new ImageResponse(
     (

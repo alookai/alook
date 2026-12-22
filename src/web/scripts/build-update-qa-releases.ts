@@ -7,9 +7,9 @@ import { builtPrecacheEntries } from "./dev-zone-processes.mjs"
 import { publicRuntimeAssetKind } from "../src/lib/service-worker/public-cache"
 
 const LAZY_CHUNK_SOURCE = "src/web/src/components/community/shell/shell-overlays-bundle.ts"
-const SEALED = ["src/web/out", "src/web/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/wrangler.toml", "src/web/blog/custom-worker.ts", "src/web/blog/.open-next"]
+const SEALED = ["src/web/out", "src/web/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/wrangler.toml", "src/web/blog/custom-worker.ts", "src/web/blog/out"]
 const UNSHARED = new Set([".git", ".wrangler", ".next", ".turbo", "e2e-service-logs", "test-results"])
-const REQUIRED_INPUTS = ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/custom-worker.ts", "src/web/blog/.open-next/worker.js", "src/web/out/index.html", "src/web/out/sw.js"]
+const REQUIRED_INPUTS = ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/custom-worker.ts", "src/web/blog/out/blog.html", "src/web/out/index.html", "src/web/out/sw.js"]
 
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex")
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true, recursive: true }).filter(entry => entry.isFile()).map(entry => resolve(entry.parentPath, entry.name))
@@ -36,7 +36,7 @@ export function describeRelease(root: string, git: { head: string; tree: string 
     return [{ url, path: relative(root, file).replaceAll("\\", "/"), zone, bytes: bytes.length, sha256: sha256(bytes),
       ...(kind && kind !== "assets" ? { kind } : {}), ...(precache.has(url) ? { precache: true, revision: precache.get(url) } : {}) }]
   })
-  const assets = [...catalogue("main", resolve(web, "out"), () => true), ...catalogue("blog", resolve(web, "blog/.open-next/assets"), url => /^\/blog(?:-static)?\//.test(url))]
+  const assets = [...catalogue("main", resolve(web, "out"), () => true), ...catalogue("blog", resolve(web, "blog/out"), url => /^\/blog(?:-static)?\//.test(url))]
   const inputs = [...new Set([...REQUIRED_INPUTS, ...assets.map(asset => asset.path)])].map(path => {
     const bytes = readFileSync(resolve(root, path))
     return { path, bytes: bytes.length, sha256: sha256(bytes) }
@@ -45,7 +45,7 @@ export function describeRelease(root: string, git: { head: string; tree: string 
   return { root, ...git, ...(meta.tag ? { tag: meta.tag } : {}), swSha256: sha256(sw), inputs, assets,
     mainBuildId: versionInfo.buildId,
     ...(typeof versionInfo.schemaVersion === "number" ? { schemaVersion: versionInfo.schemaVersion } : {}),
-    blogBuildId: readFileSync(resolve(web, "blog/.open-next/assets/BUILD_ID"), "utf8").trim() }
+    blogBuildId: readFileSync(resolve(web, "blog/out/BUILD_ID"), "utf8").trim() }
 }
 
 const PREV_IDENTITY_FILE = ".prev-identity.json"
@@ -225,14 +225,14 @@ function main() {
   mkdirSync(out, { recursive: true })
 
   if (fromBundlesArg) {
-    if (!existsSync(resolve(repo, "src/web/blog/.open-next/worker.js"))) build("build:blog")
+    if (!existsSync(resolve(repo, "src/web/blog/out/blog.html"))) build("build:blog")
     materializeFromWebBundles(repo, resolve(fromBundlesArg), out, identity)
     console.log(resolve(out, "manifest.json"))
     return
   }
 
   if (git("status", "--porcelain", "--", LAZY_CHUNK_SOURCE)) throw new Error(`${LAZY_CHUNK_SOURCE} must be clean`)
-  if (!webOnly && !existsSync(resolve(repo, "src/web/blog/.open-next/worker.js"))) build("build:blog")
+  if (!webOnly && !existsSync(resolve(repo, "src/web/blog/out/blog.html"))) build("build:blog")
 
   const prevTag = resolvePrevReleaseTag(repo, explicitPrevTag)
   const prevIdentity = { head: git("rev-parse", `${prevTag}^{commit}`), tree: git("rev-parse", `${prevTag}^{tree}`) }

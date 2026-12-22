@@ -125,7 +125,7 @@ export interface ServiceDefinition {
 
 export const E2E_PREBUILT_ENTRYPOINTS = [
   "src/web/out/index.html",
-  "src/web/blog/.open-next/worker.js",
+  "src/web/blog/out/blog.html",
 ] as const
 
 export function resolveE2EWranglerRuntime(): {
@@ -343,7 +343,7 @@ export function serviceBuildCommands(
     for (const entrypoint of E2E_PREBUILT_ENTRYPOINTS.filter(path => !path.includes("/blog/") || zones.includes("blog"))) {
       const path = resolve(root, entrypoint)
       if (!existsSync(path) || !statSync(path).isFile()) {
-        throw new Error(`prebuilt OpenNext worker entrypoint is missing: ${path}`)
+        throw new Error(`prebuilt static export entrypoint is missing: ${path}`)
       }
     }
     return []

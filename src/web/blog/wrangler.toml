@@ -20,7 +20,7 @@ head_sampling_rate = 0
 enabled = true
 
 [assets]
-directory = ".open-next/assets"
+directory = "out"
 binding = "ASSETS"
 html_handling = "none"
 not_found_handling = "none"

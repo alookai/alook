@@ -900,33 +900,6 @@
       ]
     },
     {
-      "file": "scripts/ci/contracts/open-next-composable-cache.test.ts",
-      "prefixes": [
-        "src/web/package.json",
-        "src/web/blog/open-next.config.ts",
-        "src/web/next.config.ts",
-        "src/web/blog/next.config.ts"
-      ]
-    },
-    {
-      "file": "scripts/ci/contracts/open-next-preview-props.test.ts",
-      "prefixes": [
-        "src/web/package.json",
-        "src/web/blog/open-next.config.ts",
-        "src/web/next.config.ts",
-        "src/web/blog/next.config.ts"
-      ]
-    },
-    {
-      "file": "scripts/ci/contracts/open-next-query-encoding.test.ts",
-      "prefixes": [
-        "src/web/package.json",
-        "src/web/blog/open-next.config.ts",
-        "src/web/next.config.ts",
-        "src/web/blog/next.config.ts"
-      ]
-    },
-    {
       "file": "scripts/ci/contracts/oxlint-tsc-config.test.ts",
       "prefixes": [
         "src/",
@@ -1164,6 +1137,12 @@
         "blog-node",
         "blog-dom"
       ]
+    },
+    "@alook/web#test:blog:runtime": {
+      "projects": [
+        "blog-runtime"
+      ],
+      "selection": "project"
     },
     "@alook/web#test:auth": {
       "projects": [

@@ -2,14 +2,26 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { parseBlogDiscoveryManifest, type BlogDiscoveryManifestV1 } from "@/lib/blog-discovery-manifest";
 
 import { getBlogBuildId } from "#blog-build-id";
-import openNextHandler from "#blog-open-next-worker";
+import { getBlogDiscoveryManifestJson } from "#blog-discovery-manifest";
+import { getBlogIndexOgRoutes } from "#blog-og-routes";
 import gonePaths from "./src/lib/blog/gone.json";
+import redirectRules from "./src/lib/blog/redirects.json";
 
-const retiredArticlePaths = new Set(gonePaths);
+const retiredArticlePaths = new Set<string>(gonePaths);
+const permanentRedirects = new Map<string, string>();
+for (const rule of redirectRules) {
+	permanentRedirects.set(rule.source, rule.destination);
+	if (rule.source.startsWith("/blog/") && rule.destination.startsWith("/blog/")) {
+		permanentRedirects.set(`${rule.source}.md`, `${rule.destination}.md`);
+	}
+}
 
-const MANIFEST_PATH = "/internal/blog-discovery";
 const IMMUTABLE_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const PUBLIC_HTML_CACHE_CONTROL = "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400";
+const OG_IMAGE_CACHE_CONTROL = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800";
+const RSS_FEED_CACHE_CONTROL = "public, max-age=300, s-maxage=3600";
+const REDIRECT_CACHE_CONTROL = "public, max-age=3600";
+const STATIC_PUBLIC_CACHE_CONTROL = "public, max-age=300, must-revalidate";
 const EDGE_CACHE_HEADER = "X-Blog-Edge-Cache";
 
 const BLOG_SECURITY_HEADERS: readonly [string, string][] = [
@@ -60,7 +72,10 @@ const SAFE_OR_BYPASSED_VARY_TOKENS = new Set([
 	"next-url",
 ]);
 
-const PUBLIC_HTML_DOCUMENT_PATH = /^\/(?:blog|tutorials|usecases)(?:\/[^/.]+)?\/?$/;
+const PUBLIC_HTML_DOCUMENT_PATH = /^\/(?:blog|tutorials|usecases)(?:\/[^/.]+)?$/;
+const OG_BLOG_SLUG_PATH = /^\/og\/blog\/[^/]+$/;
+const TOP_LEVEL_BLOG_MARKDOWN_PATH = /^\/blog\/([^/]+)\.md$/;
+const STATIC_FILE_EXTENSION = /\/[^/]+\.[a-z0-9]{1,8}$/i;
 
 function applySecurityHeaders(headers: Headers): Headers {
 	for (const [name, value] of BLOG_SECURITY_HEADERS) {
@@ -69,29 +84,48 @@ function applySecurityHeaders(headers: Headers): Headers {
 	return headers;
 }
 
-function withSecurityHeaders(response: Response, extraHeaders?: Record<string, string>): Response {
+function cancelBody(response: Response): void {
+	void response.body?.cancel?.().catch(() => undefined);
+}
+
+function finalizeResponse(
+	request: Request,
+	response: Response,
+	extraHeaders?: Record<string, string>,
+	statusOverride?: number,
+): Response {
 	const headers = applySecurityHeaders(new Headers(response.headers));
 	if (extraHeaders) {
 		for (const [name, value] of Object.entries(extraHeaders)) {
 			headers.set(name, value);
 		}
 	}
-	return new Response(response.body, {
-		status: response.status,
-		statusText: response.statusText,
-		headers,
-	});
+	const status = statusOverride ?? response.status;
+	if (request.method === "HEAD") {
+		cancelBody(response);
+		return new Response(null, { status, statusText: response.statusText, headers });
+	}
+	return new Response(response.body, { status, statusText: response.statusText, headers });
 }
 
-function isPublicHtmlDocumentPath(pathname: string): boolean {
-	if (!PUBLIC_HTML_DOCUMENT_PATH.test(pathname)) return false;
-	const normalized = pathname.replace(/\/$/, "");
-	return !/\/(?:opengraph-image|twitter-image)(?:-[^/]+)?$/.test(normalized);
+function plainTextResponse(
+	request: Request,
+	status: number,
+	body: string | null,
+	extraHeaders?: Record<string, string>,
+): Response {
+	const headers = applySecurityHeaders(new Headers(extraHeaders));
+	return new Response(request.method === "HEAD" ? null : body, { status, headers });
 }
 
-function isCacheableRequest(request: Request, url: URL): boolean {
+function isPublicHtmlDocumentPath(normalizedPath: string): boolean {
+	if (!PUBLIC_HTML_DOCUMENT_PATH.test(normalizedPath)) return false;
+	return !/\/(?:opengraph-image|twitter-image)(?:-[^/]+)?$/.test(normalizedPath);
+}
+
+function isCacheableRequest(request: Request, url: URL, normalizedPath: string): boolean {
 	if (request.method !== "GET" && request.method !== "HEAD") return false;
-	if (!isPublicHtmlDocumentPath(url.pathname)) return false;
+	if (!isPublicHtmlDocumentPath(normalizedPath)) return false;
 	if (BYPASS_REQUEST_HEADERS.some((header) => request.headers.has(header))) return false;
 	if (BYPASS_QUERY_PARAMS.some((param) => url.searchParams.has(param))) return false;
 	const accept = request.headers.get("Accept")?.toLowerCase() ?? "";
@@ -192,136 +226,242 @@ function scheduleCachePut(
 	cacheKey: Request,
 	response: Response,
 ): void {
-	const cancelBody = () => {
-		void response.body?.cancel?.().catch(() => undefined);
-	};
 	try {
 		const write = Promise.resolve(cache.put(cacheKey, response)).catch(() => {
-			cancelBody();
+			cancelBody(response);
 		});
 		if (typeof ctx?.waitUntil === "function") {
 			ctx.waitUntil(write);
 		}
 	} catch {
-		cancelBody();
+		cancelBody(response);
 	}
 }
 
-async function fetchOpenNext(
-	request: Request,
-	env: BlogCloudflareEnv,
-	ctx: ExecutionContext,
-): Promise<Response> {
-	if (!openNextHandler.fetch) throw new Error("OpenNext Blog fetch handler is unavailable");
-	return openNextHandler.fetch(request, env, ctx);
+function buildAssetSubrequest(request: Request, pathname: string): Request {
+	const assetUrl = new URL(request.url);
+	assetUrl.pathname = pathname;
+	assetUrl.search = "";
+	const headers = new Headers();
+	const acceptEncoding = request.headers.get("Accept-Encoding");
+	if (acceptEncoding) headers.set("Accept-Encoding", acceptEncoding);
+	return new Request(assetUrl.toString(), { method: request.method, headers });
+}
+
+function resolveOgAssetPath(pathname: string): string | null {
+	const { openGraphPath, twitterPath } = getBlogIndexOgRoutes();
+	if (pathname === openGraphPath || pathname === "/blog/opengraph-image") return openGraphPath;
+	if (pathname === twitterPath || pathname === "/blog/twitter-image") return twitterPath;
+	if (OG_BLOG_SLUG_PATH.test(pathname)) return pathname;
+	return null;
+}
+
+async function serveNotFoundHtml(request: Request, assets: Fetcher): Promise<Response> {
+	const fallbackHeaders = {
+		"Cache-Control": "no-store",
+		"X-Robots-Tag": "noindex",
+		[EDGE_CACHE_HEADER]: "BYPASS",
+	};
+	const response = await assets.fetch(buildAssetSubrequest(request, "/404.html"));
+	if (response.status === 200) {
+		return finalizeResponse(
+			request,
+			response,
+			{ "Content-Type": "text/html; charset=utf-8", ...fallbackHeaders },
+			404,
+		);
+	}
+	cancelBody(response);
+	return plainTextResponse(request, 404, "Not Found\n", {
+		"Content-Type": "text/plain; charset=utf-8",
+		...fallbackHeaders,
+	});
 }
 
 export default class BlogWorker extends WorkerEntrypoint<BlogCloudflareEnv> {
 	override async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 		const pathname = url.pathname;
-		if (retiredArticlePaths.has(pathname.replace(/\/$/, ""))) {
-			const headers = applySecurityHeaders(new Headers({
+		const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+
+		if (retiredArticlePaths.has(normalizedPath)) {
+			return plainTextResponse(
+				request,
+				410,
+				"This article has been removed. Find current articles at https://alook.ai/blog.\n",
+				{
+					"Content-Type": "text/plain; charset=utf-8",
+					"Cache-Control": "public, max-age=0, must-revalidate",
+					"X-Robots-Tag": "noindex",
+				},
+			);
+		}
+
+		if (normalizedPath === "/internal" || normalizedPath.startsWith("/internal/")) {
+			return plainTextResponse(request, 404, "Not Found", {
 				"Content-Type": "text/plain; charset=utf-8",
-				"Cache-Control": "public, max-age=0, must-revalidate",
+				"Cache-Control": "no-store",
 				"X-Robots-Tag": "noindex",
-			}));
-			return new Response(request.method === "HEAD" ? null : "This article has been removed. Find current articles at https://alook.ai/blog.\n", {
-				status: 410,
-				headers,
-			});
-		}
-		if (pathname === MANIFEST_PATH) {
-			return new Response(request.method === "HEAD" ? null : "Not Found", {
-				status: 404,
-				headers: applySecurityHeaders(new Headers()),
 			});
 		}
 
-		if (!isCacheableRequest(request, url)) {
-			const response = await fetchOpenNext(request, this.env, this.ctx);
-			if (
-				response.status === 200
-				&& (request.method === "GET" || request.method === "HEAD")
-				&& (pathname.startsWith("/blog-static/_next/static/") || pathname.startsWith("/_next/static/"))
-				&& !response.headers.has("Cache-Control")
-			) {
-				return withSecurityHeaders(response, {
-					"Cache-Control": IMMUTABLE_STATIC_CACHE_CONTROL,
-					[EDGE_CACHE_HEADER]: "BYPASS",
-				});
+		const redirectDestination = permanentRedirects.get(normalizedPath);
+		if (redirectDestination) {
+			return plainTextResponse(request, 301, null, {
+				Location: `${redirectDestination}${url.search}`,
+				"Cache-Control": REDIRECT_CACHE_CONTROL,
+				[EDGE_CACHE_HEADER]: "BYPASS",
+			});
+		}
+
+		if (request.method !== "GET" && request.method !== "HEAD") {
+			return plainTextResponse(request, 405, null, {
+				Allow: "GET, HEAD",
+				"Cache-Control": "no-store",
+				[EDGE_CACHE_HEADER]: "BYPASS",
+			});
+		}
+
+		if (pathname.length > 1 && pathname.endsWith("/") && isPublicHtmlDocumentPath(normalizedPath)) {
+			return plainTextResponse(request, 308, null, {
+				Location: `${normalizedPath}${url.search}`,
+				"Cache-Control": REDIRECT_CACHE_CONTROL,
+				[EDGE_CACHE_HEADER]: "BYPASS",
+			});
+		}
+
+		if (isPublicHtmlDocumentPath(normalizedPath)) {
+			const htmlAssetPath = `${normalizedPath}.html`;
+			const buildId = isCacheableRequest(request, url, normalizedPath) ? resolveActiveBuildId() : null;
+			if (!buildId) {
+				const response = await this.env.ASSETS.fetch(buildAssetSubrequest(request, htmlAssetPath));
+				if (response.status === 404) {
+					cancelBody(response);
+					return serveNotFoundHtml(request, this.env.ASSETS);
+				}
+				return finalizeResponse(request, response, { [EDGE_CACHE_HEADER]: "BYPASS" });
 			}
-			return withSecurityHeaders(response, { [EDGE_CACHE_HEADER]: "BYPASS" });
-		}
 
-		const buildId = resolveActiveBuildId();
-		if (!buildId) {
-			const response = await fetchOpenNext(request, this.env, this.ctx);
-			return withSecurityHeaders(response, { [EDGE_CACHE_HEADER]: "BYPASS" });
-		}
+			const cache = getDefaultEdgeCache();
+			const cacheKey = buildEdgeCacheKey(url, buildId);
+			const cached = await tryMatchEdgeCache(cache, cacheKey);
+			if (cached) {
+				return finalizeResponse(request, cached, { [EDGE_CACHE_HEADER]: "HIT" });
+			}
 
-		const cache = getDefaultEdgeCache();
-		const cacheKey = buildEdgeCacheKey(url, buildId);
-		const cached = await tryMatchEdgeCache(cache, cacheKey);
-		if (cached) {
-			const headers = applySecurityHeaders(new Headers(cached.headers));
-			headers.set(EDGE_CACHE_HEADER, "HIT");
+			const response = await this.env.ASSETS.fetch(buildAssetSubrequest(request, htmlAssetPath));
+			if (response.status === 404) {
+				cancelBody(response);
+				return serveNotFoundHtml(request, this.env.ASSETS);
+			}
+			if (!isCacheableHtmlResponse(response)) {
+				return finalizeResponse(request, response, { [EDGE_CACHE_HEADER]: "BYPASS" });
+			}
+
+			const storeHeaders = applySecurityHeaders(new Headers(response.headers));
+			storeHeaders.set("Content-Type", "text/html; charset=utf-8");
+			storeHeaders.set("Cache-Control", PUBLIC_HTML_CACHE_CONTROL);
+			storeHeaders.set("Vary", "Accept-Encoding");
+			storeHeaders.delete("CDN-Cache-Control");
+			storeHeaders.delete("Cloudflare-CDN-Cache-Control");
+			storeHeaders.delete(EDGE_CACHE_HEADER);
+
+			const clientHeaders = new Headers(storeHeaders);
+			clientHeaders.set(EDGE_CACHE_HEADER, "MISS");
+
 			if (request.method === "HEAD") {
-				void cached.body?.cancel?.().catch(() => undefined);
-				return new Response(null, { status: cached.status, statusText: cached.statusText, headers });
+				cancelBody(response);
+				return new Response(null, { status: response.status, statusText: response.statusText, headers: clientHeaders });
 			}
-			return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers });
-		}
 
-		const response = await fetchOpenNext(request, this.env, this.ctx);
-		if (!isCacheableHtmlResponse(response)) {
-			return withSecurityHeaders(response, { [EDGE_CACHE_HEADER]: "BYPASS" });
-		}
-
-		const storeHeaders = applySecurityHeaders(new Headers(response.headers));
-		storeHeaders.set("Cache-Control", PUBLIC_HTML_CACHE_CONTROL);
-		storeHeaders.set("Vary", "Accept-Encoding");
-		storeHeaders.delete("CDN-Cache-Control");
-		storeHeaders.delete("Cloudflare-CDN-Cache-Control");
-		storeHeaders.delete(EDGE_CACHE_HEADER);
-
-		const clientHeaders = new Headers(storeHeaders);
-		clientHeaders.set(EDGE_CACHE_HEADER, "MISS");
-
-		if (request.method === "HEAD") {
-			void response.body?.cancel?.().catch(() => undefined);
-			return new Response(null, {
+			const storable = new Response(response.body, {
 				status: response.status,
 				statusText: response.statusText,
+				headers: storeHeaders,
+			});
+			if (cache) {
+				scheduleCachePut(this.ctx, cache, cacheKey, storable.clone());
+			}
+			return new Response(storable.body, {
+				status: storable.status,
+				statusText: storable.statusText,
 				headers: clientHeaders,
 			});
 		}
 
-		const storable = new Response(response.body, {
-			status: response.status,
-			statusText: response.statusText,
-			headers: storeHeaders,
-		});
-		if (cache) {
-			scheduleCachePut(this.ctx, cache, cacheKey, storable.clone());
+		const ogAssetPath = resolveOgAssetPath(pathname);
+		if (ogAssetPath) {
+			const response = await this.env.ASSETS.fetch(buildAssetSubrequest(request, ogAssetPath));
+			if (response.status === 200) {
+				return finalizeResponse(request, response, {
+					"Content-Type": "image/png",
+					"Cache-Control": OG_IMAGE_CACHE_CONTROL,
+					[EDGE_CACHE_HEADER]: "BYPASS",
+				});
+			}
+			cancelBody(response);
+			return plainTextResponse(request, 404, "Not Found", {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+				"X-Robots-Tag": "noindex",
+				[EDGE_CACHE_HEADER]: "BYPASS",
+			});
 		}
-		return new Response(storable.body, {
-			status: storable.status,
-			statusText: storable.statusText,
-			headers: clientHeaders,
-		});
+
+		if (pathname === "/blog/feed.xml") {
+			const response = await this.env.ASSETS.fetch(buildAssetSubrequest(request, "/blog/feed.xml"));
+			if (response.status === 200) {
+				return finalizeResponse(request, response, {
+					"Content-Type": "application/rss+xml",
+					"Cache-Control": RSS_FEED_CACHE_CONTROL,
+					[EDGE_CACHE_HEADER]: "BYPASS",
+				});
+			}
+			cancelBody(response);
+			return plainTextResponse(request, 404, "Not Found", {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+				[EDGE_CACHE_HEADER]: "BYPASS",
+			});
+		}
+
+		const assetResponse = await this.env.ASSETS.fetch(buildAssetSubrequest(request, pathname));
+		if (assetResponse.status !== 404) {
+			const extraHeaders: Record<string, string> = { [EDGE_CACHE_HEADER]: "BYPASS" };
+			if (assetResponse.status === 200) {
+				if (pathname.startsWith("/blog-static/_next/static/") || pathname.startsWith("/_next/static/")) {
+					extraHeaders["Cache-Control"] = IMMUTABLE_STATIC_CACHE_CONTROL;
+				} else {
+					const topLevelMarkdownMatch = TOP_LEVEL_BLOG_MARKDOWN_PATH.exec(pathname);
+					if (topLevelMarkdownMatch) {
+						const slug = topLevelMarkdownMatch[1];
+						extraHeaders["Content-Type"] = "text/markdown; charset=utf-8";
+						extraHeaders["X-Robots-Tag"] = "noindex";
+						extraHeaders.Link = `<https://alook.ai/blog/${slug}>; rel="canonical"`;
+						extraHeaders["Cache-Control"] = STATIC_PUBLIC_CACHE_CONTROL;
+					} else if (pathname.endsWith(".md")) {
+						extraHeaders["Content-Type"] = "text/markdown; charset=utf-8";
+						extraHeaders["Cache-Control"] = STATIC_PUBLIC_CACHE_CONTROL;
+					}
+				}
+			}
+			return finalizeResponse(request, assetResponse, extraHeaders);
+		}
+		cancelBody(assetResponse);
+
+		if (STATIC_FILE_EXTENSION.test(pathname)) {
+			return plainTextResponse(request, 404, "Not Found", {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+				[EDGE_CACHE_HEADER]: "BYPASS",
+			});
+		}
+
+		return serveNotFoundHtml(request, this.env.ASSETS);
 	}
 
 	async getDiscoveryManifest(): Promise<BlogDiscoveryManifestV1> {
-		const response = await fetchOpenNext(
-			new Request(`https://blog-internal.invalid${MANIFEST_PATH}`),
-			this.env,
-			this.ctx,
-		);
-		if (!response.ok) {
-			throw new Error(`Blog discovery route returned ${response.status}`);
-		}
-		const serialized = await response.text();
+		const serialized = getBlogDiscoveryManifestJson();
 		return parseBlogDiscoveryManifest(JSON.parse(serialized), serialized);
 	}
 }

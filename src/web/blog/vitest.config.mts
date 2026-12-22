@@ -5,6 +5,6 @@ export default defineConfig(async () => mergeConfig(await blogTestConfig(), defi
   test: {
     name: "blog-node",
     include: ["**/*.test.ts"],
-    exclude: ["**/*.dom.test.{ts,tsx}", "node_modules/**", ".next/**", ".open-next/**"],
+    exclude: ["**/*.dom.test.{ts,tsx}", "test-runtime/**", "node_modules/**", ".next/**", "out/**"],
   },
 })))

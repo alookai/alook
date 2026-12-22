@@ -109,10 +109,9 @@ const COVERAGE_EXCLUDES = [
   // Project/workspace configs execute before coverage instrumentation and are
   // excluded by Vitest itself; their behavior is enforced by contract tests.
   /(?:^|\/)vitest(?:\.[^/]+)?\.config\.[cm]?[jt]sx?$/,
-  /^src\/web\/open-next\.config\.ts$/,
   /^src\/web\/public\/(?:sw\.js(?:\.map)?$|community-shell\/)/,
   /(?:^|\/)node_modules\//,
-  /(?:^|\/)(?:\.next|\.open-next|out|\.wrangler|dist|bundled|__mocks__)\//,
+  /(?:^|\/)(?:\.next|out|\.wrangler|dist|bundled|__mocks__)\//,
   /(?:^|\/)test-runtime\//,
   /(?:^|\/)test-harness\.ts$/,
   /(?:^|\/)react-dom-(?:harness|setup)\.ts$/,
@@ -235,7 +234,7 @@ export function loadScopeManifest(path = MANIFEST_URL) {
 const CHECK_TASKS = [
   "typecheck", "typecheck:blog", "typecheck:auth",
   "lint", "lint:blog", "lint:auth", "knip",
-  "test", "test:contracts", "test:tooling", "test:blog", "test:auth", "test:runtime", "test:auth:runtime",
+  "test", "test:contracts", "test:tooling", "test:blog", "test:blog:runtime", "test:auth", "test:runtime", "test:auth:runtime",
   "build", "build:blog", "build:auth",
 ]
 
@@ -721,7 +720,7 @@ export function hashProjectionValue(value) {
 
 function moduleUnitInput(path) {
   return /\.[cm]?[jt]sx?$/.test(path)
-    && !/(?:^|\/)(?:vitest[^/]*|tsconfig[^/]*|eslint[^/]*|next\.config|open-next\.config|.*setup[^/]*|.*env[^/]*)\.[^/]+$/.test(path)
+    && !/(?:^|\/)(?:vitest[^/]*|tsconfig[^/]*|eslint[^/]*|next\.config|.*setup[^/]*|.*env[^/]*)\.[^/]+$/.test(path)
 }
 
 export function unitShardCount(plan) {

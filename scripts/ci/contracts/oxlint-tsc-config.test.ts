@@ -9,7 +9,7 @@ const repositoryRoot = resolve(import.meta.dirname, "../../..")
 const EXCLUDED_DIRS = new Set([
   "node_modules",
   ".next",
-  ".open-next",
+  "out",
   "dist",
   ".git",
   ".turbo",

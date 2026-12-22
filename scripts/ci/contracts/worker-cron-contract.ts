@@ -38,7 +38,7 @@ interface RawWranglerConfig {
 const WRANGLER_CONFIG_NAMES = new Set(["wrangler.toml", "wrangler.jsonc", "wrangler.json"])
 
 const SKIPPED_DIRS = new Set([
-  "node_modules", "dist", "bundled", ".cache", ".next", ".open-next", ".turbo",
+  "node_modules", "dist", "bundled", ".cache", ".next", "out", ".turbo",
   ".wrangler", ".render-deps", "storybook-static", "coverage", ".git", "gen",
   "target", "__fixtures__", "test-fixtures",
 ])

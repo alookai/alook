@@ -28,7 +28,7 @@ pnpm --filter @alook/ui-perf-check lint
 # Full static + live Chrome CDP Trace + scaling + leak probe against a local production build
 pnpm check:ui-perf --runtime --web-url http://localhost:3160
 
-# CI entry point (boots prebuilt production OpenNext stack via ALOOK_E2E_PREBUILT=1)
+# CI entry point (boots prebuilt production Worker stack via ALOOK_E2E_PREBUILT=1)
 pnpm --filter @alook/web perf:ui:ci
 ```
 
