@@ -42,6 +42,8 @@ export function publishCacheInvalidation() {
   } catch {}
 }
 
+export const COLD_IDENTITY_HANDOFF_TTL_MS = 30_000
+
 type ColdIdentityHandoff = {
   key: string
   userId: string
@@ -53,18 +55,36 @@ type ColdIdentityHandoff = {
 }
 
 let coldIdentityHandoff: ColdIdentityHandoff | undefined
+let coldIdentityHandoffGeneration = 0
+let coldIdentityHandoffTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearColdIdentityHandoffTimer(): void {
+  if (coldIdentityHandoffTimer !== undefined) {
+    clearTimeout(coldIdentityHandoffTimer)
+    coldIdentityHandoffTimer = undefined
+  }
+}
 
 export function invalidateColdIdentityHandoff(): void {
+  coldIdentityHandoffGeneration += 1
   coldIdentityHandoff = undefined
+  clearColdIdentityHandoffTimer()
+}
+
+export function beginColdIdentityHandoff(): number {
+  invalidateColdIdentityHandoff()
+  return coldIdentityHandoffGeneration
 }
 
 export function rememberColdIdentityHandoff(
+  token: number,
   key: string,
   userId: string,
   epochs: { device: string; account: string; scope: string },
   raw: string,
   decoded: DecodedDiskSnapshot,
 ): void {
+  if (token !== coldIdentityHandoffGeneration) return
   coldIdentityHandoff = {
     key,
     userId,
@@ -74,6 +94,12 @@ export function rememberColdIdentityHandoff(
     raw,
     decoded,
   }
+  const timer = setTimeout(() => {
+    coldIdentityHandoffTimer = undefined
+    coldIdentityHandoff = undefined
+  }, COLD_IDENTITY_HANDOFF_TTL_MS)
+  ;(timer as { unref?: () => void }).unref?.()
+  coldIdentityHandoffTimer = timer
 }
 
 registerAccountStorageResetListener(invalidateColdIdentityHandoff)
@@ -190,11 +216,11 @@ function consumeColdIdentityHandoff(
   const handoff = coldIdentityHandoff
   if (!handoff) return undefined
   if (handoff.userId !== userId) {
-    coldIdentityHandoff = undefined
+    invalidateColdIdentityHandoff()
     return undefined
   }
   if (handoff.key !== key) return undefined
-  coldIdentityHandoff = undefined
+  invalidateColdIdentityHandoff()
   if (
     current.device !== handoff.device
     || current.account !== handoff.account
@@ -443,6 +469,7 @@ export function createAccountIdbPersisterCore(options: {
       await writeSnapshot(pending.client, pending.version)
     },
     retireAccount: async () => {
+      invalidateColdIdentityHandoff()
       discardInitialSnapshot()
       invalidateQueuedPersist()
       const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => {

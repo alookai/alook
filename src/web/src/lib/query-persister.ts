@@ -31,6 +31,7 @@ import {
   type AccountIdentityRecord, type PersistedAccountIdentity,
 } from "./persisted-account-identity"
 import {
+  beginColdIdentityHandoff,
   CACHE_INVALIDATION_STORAGE_KEY,
   cacheInvalidation,
   changedChannelFences,
@@ -569,7 +570,7 @@ export function formatBytes(bytes: number): string {
 const strippedSelfProfileReadSchema = CommunitySelfProfileReadSchema.strip()
 
 export async function readPersistedAccountIdentity(): Promise<PersistedAccountIdentity | undefined> {
-  invalidateColdIdentityHandoff()
+  const token = beginColdIdentityHandoff()
   return withIdbTimeout(cacheTransaction("readonly", async store => {
     const identity = await readPersistedAccountClaim(store)
     if (!identity) return undefined
@@ -581,15 +582,17 @@ export async function readPersistedAccountIdentity(): Promise<PersistedAccountId
     if (typeof raw !== "string") return undefined
     const decoded = decodeDiskSnapshot(raw)
     if (!decoded || decoded.ownerEpochs.device !== identity.device || decoded.ownerEpochs.account !== identity.account) return undefined
+    const queries = decoded.snapshot.clientState?.queries
+    if (!Array.isArray(queries)) return undefined
     let profiles: CommunityCollectionRows["profiles"][] | undefined
-    for (const query of decoded.snapshot.clientState.queries) {
+    for (const query of queries) {
       if (!isCommunityDbCollectionKey(query.queryKey) || query.queryKey[2] !== identity.id || query.queryKey[3] !== "profiles") continue
       const parsed = parsePersistedCommunityCollection("profiles", query.state.data)
       if (parsed) profiles = parsed as CommunityCollectionRows["profiles"][]
     }
     const self = strippedSelfProfileReadSchema.safeParse(profiles?.find(profile => profile.id === identity.id))
     if (!self.success || self.data.id !== identity.id) return undefined
-    rememberColdIdentityHandoff(key, identity.id, identity, raw, decoded)
+    rememberColdIdentityHandoff(token, key, identity.id, identity, raw, decoded)
     return { id: identity.id, email: identity.email }
   }), IDB_RESTORE_TIMEOUT_MS, undefined, invalidateColdIdentityHandoff)
 }

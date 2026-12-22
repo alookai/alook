@@ -5,6 +5,7 @@ import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query"
 import { channelResourceFixture, messageResourceFixture, profileResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { canonicalChannelRow } from "@/lib/community-db/schema"
+import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
 import {
   captureCommunityLiveSnapshotToken,
   publishCommunityMessages,
@@ -253,9 +254,29 @@ describe("pure-ID channel ref pointers persistence, merge, and retirement", () =
       target: { server: { id: "s2", name: "Studio" }, channel: { id: "c-studio", name: "general", parentChannelId: null } },
     })
 
+    // writeCommunityCollectionChanges invalidates the cached WeakMap array reference cleanly.
+    await writeCommunityCollectionChanges(registry, "channels", [
+      canonicalChannelRow({ ...studioText, name: "announcements" }),
+    ])
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/studio#5620/general")!)).toEqual({ status: "miss" })
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/studio#5620/announcements")!)).toEqual({
+      status: "ready",
+      target: { server: { id: "s2", name: "Studio" }, channel: { id: "c-studio", name: "announcements", parentChannelId: null } },
+    })
+
+    // Duplicate handle or top-level channel names preserve first-match `.find()` semantics.
+    const dupServer = serverResourceFixture({ id: "s1-dup", name: "alook", discriminator: "5620" })
+    const dupForum = channelResourceFixture({ id: "c-forum-dup", serverId: "s1", type: "text", name: "fix", parentChannelId: null })
+    client.setQueryData(communityKeys.communityDbCollection(user, "servers"), [s1, dupServer, s2])
+    client.setQueryData(communityKeys.communityDbCollection(user, "channels"), [dmCh, threadCh, pendingCh, forum, dupForum])
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/ALOOK#5620/fix")!)).toEqual({
+      status: "ready",
+      target: { server: { id: "s1", name: "Alook" }, channel: { id: "c-forum", name: "fix", parentChannelId: null } },
+    })
+
     // Revoked server returns revoked status.
     registry.runtime.ws.actions.revokeServerAccess("s2")
-    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/studio#5620/general")!)).toEqual({ status: "revoked" })
+    expect(resolveChannelRefFromCommunityDb(registry, parseChannelRefDestination("/studio#5620/announcements")!)).toEqual({ status: "revoked" })
 
     await registry.cleanup()
     client.clear()

@@ -4,6 +4,8 @@ import { dehydrate, QueryClient } from "@tanstack/react-query"
 import { del, get, set } from "idb-keyval"
 import { notifyAccountStorageReset } from "./account-storage-reset"
 import { capturePersistedAccountIdentity } from "./persisted-account-identity"
+import { COLD_IDENTITY_HANDOFF_TTL_MS } from "./persisted-account-store"
+import { IDB_RESTORE_TIMEOUT_MS } from "./query-cache-store"
 import { canonicalChannelRow, profileSchema } from "./community-db/schema"
 import { channelResourceFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { communityKeys } from "./query-keys"
@@ -20,7 +22,7 @@ async function populate(factory = createIdbPersister) {
   client.clear()
   return owner
 }
-afterEach(async () => { vi.restoreAllMocks(); await clearAllPersistedCaches() })
+afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await clearAllPersistedCaches() })
 
 describe("established account recovery", () => {
   it("recovers only an online-established identity with its qualified cached self profile", async () => {
@@ -143,17 +145,31 @@ describe("established account recovery", () => {
     expect(afterSwitchSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
     afterSwitchSpy.mockRestore()
 
-    // persistClient invalidates handoff so fresh writes win.
+    // persistClient on an already-qualified persister invalidates a live handoff so qualification rereads IDB.
+    const updater = createIdbPersister(user.id)
+    expect(await updater.isCurrent()).toBe(true)
     expect(await readPersistedAccountIdentity()).toEqual(user)
     const updatedClient = new QueryClient()
     updatedClient.setQueryData(communityKeys.communityDbCollection(user.id, "profiles"), [
       profileSchema.parse({ id: user.id, name: "Updated A", discriminator: "0042", avatar: "A", avatarVersion: 2, aboutMe: "Updated self", bannerColor: null, statusEmoji: null, statusText: "" }),
     ])
-    const updater = createIdbPersister(user.id)
     await updater.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(updatedClient) })
     updatedClient.clear()
-    const afterWrite = await createIdbPersister(user.id).restoreClient()
+    const afterPersistSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    const afterPersistReader = createIdbPersister(user.id)
+    expect(await afterPersistReader.isCurrent()).toBe(true)
+    expect(afterPersistSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+    afterPersistSpy.mockRestore()
+    const afterWrite = await afterPersistReader.restoreClient()
     expect(afterWrite?.clientState.queries[0]?.state.data).toEqual([expect.objectContaining({ name: "Updated A" })])
+
+    // retireAccount on an already-qualified persister invalidates a live handoff synchronously.
+    const retirable = createIdbPersister(user.id)
+    expect(await retirable.isCurrent()).toBe(true)
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    await retirable.retireAccount()
+    expect(await createIdbPersister(user.id).restoreClient()).toBeUndefined()
+    await populate()
 
     // Cross-tab disk write after cold identity read (same epochs) is detected on restoreClient.
     expect(await readPersistedAccountIdentity()).toEqual(user)
@@ -200,6 +216,96 @@ describe("established account recovery", () => {
     disk.clientState.queries[0].state.data.push({ id: "corrupt-profile" })
     await set(blob, JSON.stringify(disk))
     expect(await readPersistedAccountIdentity()).toBeUndefined()
+
+    // Non-array clientState.queries rejects cleanly without throwing.
+    await set(blob, JSON.stringify({ ...disk, clientState: { queries: "not-an-array", mutations: [] } }))
+    expect(await readPersistedAccountIdentity()).toBeUndefined()
+  })
+
+  it("does not resurrect a cold handoff when an in-flight identity read completes after reset or timeout", async () => {
+    await populate()
+    const originalGet = IDBObjectStore.prototype.get
+    let releaseRead: (() => void) | undefined
+    let holdNextBlobRead = true
+    vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (this: IDBObjectStore, query) {
+      const request = originalGet.call(this, query)
+      if (query === blob && holdNextBlobRead) {
+        holdNextBlobRead = false
+        const intercept = (event: Event) => {
+          request.removeEventListener("success", intercept)
+          event.stopImmediatePropagation()
+          const NativeEvent = event.constructor as new (type: string) => Event
+          releaseRead = () => { request.dispatchEvent(new NativeEvent("success")) }
+        }
+        request.addEventListener("success", intercept, { once: true })
+      }
+      return request
+    })
+
+    // Case 1: notifyAccountStorageReset fires while identity read is in flight.
+    const inFlightAfterReset = readPersistedAccountIdentity()
+    await vi.waitFor(() => expect(releaseRead).toBeDefined())
+    notifyAccountStorageReset()
+    releaseRead!()
+    expect(await inFlightAfterReset).toEqual(user)
+
+    vi.restoreAllMocks()
+    const afterResetSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    const readerAfterReset = createIdbPersister(user.id)
+    expect(await readerAfterReset.isCurrent()).toBe(true)
+    expect(afterResetSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+    afterResetSpy.mockRestore()
+
+    // Case 2: withIdbTimeout fires while identity read is in flight, then the read settles late.
+    releaseRead = undefined
+    holdNextBlobRead = true
+    let resolveHeld!: () => void
+    const readHeld = new Promise<void>(resolve => { resolveHeld = resolve })
+    vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (this: IDBObjectStore, query) {
+      const request = originalGet.call(this, query)
+      if (query === blob && holdNextBlobRead) {
+        holdNextBlobRead = false
+        const intercept = (event: Event) => {
+          request.removeEventListener("success", intercept)
+          event.stopImmediatePropagation()
+          const NativeEvent = event.constructor as new (type: string) => Event
+          releaseRead = () => { request.dispatchEvent(new NativeEvent("success")) }
+          resolveHeld()
+        }
+        request.addEventListener("success", intercept, { once: true })
+      }
+      return request
+    })
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const inFlightTimeout = readPersistedAccountIdentity()
+    await readHeld
+    await vi.advanceTimersByTimeAsync(IDB_RESTORE_TIMEOUT_MS)
+    expect(await inFlightTimeout).toBeUndefined()
+    vi.useRealTimers()
+    releaseRead!()
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    vi.restoreAllMocks()
+    const afterTimeoutSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    const readerAfterTimeout = createIdbPersister(user.id)
+    expect(await readerAfterTimeout.isCurrent()).toBe(true)
+    expect(afterTimeoutSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
+  })
+
+  it("evicts an unconsumed cold handoff after the bounded TTL and leaves zero dangling timers", async () => {
+    await populate()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    expect(await readPersistedAccountIdentity()).toEqual(user)
+    expect(vi.getTimerCount()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(COLD_IDENTITY_HANDOFF_TTL_MS)
+    expect(vi.getTimerCount()).toBe(0)
+
+    const getSpy = vi.spyOn(IDBObjectStore.prototype, "get")
+    const reader = createIdbPersister(user.id)
+    expect(await reader.isCurrent()).toBe(true)
+    expect(getSpy.mock.calls.filter(([query]) => query === blob)).toHaveLength(1)
   })
 })
 
