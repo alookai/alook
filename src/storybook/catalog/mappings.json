@@ -7272,6 +7272,78 @@
     ],
     "reason": "The authored story mounts WorkThreadRuntimeBar directly inside AccountFixtures."
   },
+  "src/web/src/components/community/tasks/bot-tasks-overview.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-task-board--desktop-combo-tasks-to-pane-light",
+        "region": "Active Sessions Combo Tasks card with 3-state Option B groups and on-demand filter popover"
+      }
+    ],
+    "reason": "Mounted inside ActiveSessionsRailCounterView Combo deck and single-card idle Tasks popover in authored task-board stories."
+  },
+  "src/web/src/components/community/tasks/lazy-task-detail-sheet.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-task-board--desktop-side-panel-tab-light",
+        "region": "DesktopChatPane right side-panel tab hosting TaskDetailView"
+      },
+      {
+        "story": "web-business-task-board--mobile-task-sheet-light",
+        "region": "Mobile CommunitySheet hosting TaskDetailView"
+      }
+    ],
+    "reason": "Lazy overlay wrapper exported via shell-overlays-bundle that mounts TaskDetailSheet into DesktopChatPane on wide viewports and CommunitySheet on narrow viewports."
+  },
+  "src/web/src/components/community/tasks/message-task-pill.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-task-board--desktop-side-panel-tab-light",
+        "region": "In-channel non-Thread message task status chip rendered below marked messages"
+      }
+    ],
+    "reason": "Rendered inline inside MessageList for marked messages across desktop and mobile task-board stories."
+  },
+  "src/web/src/components/community/tasks/task-detail-sheet.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-task-board--mobile-task-sheet-light",
+        "region": "CommunitySheet wrapper displaying TaskDetailView on mobile viewports"
+      },
+      {
+        "story": "web-business-task-board--mobile-task-sheet-dark",
+        "region": "Dark mode CommunitySheet displaying TaskDetailView"
+      }
+    ],
+    "reason": "Sheet/pane adapter wrapping TaskDetailView inside CommunitySheet with query hydration and jump/reply wiring."
+  },
+  "src/web/src/components/community/tasks/task-detail-view.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-task-board--desktop-side-panel-tab-light",
+        "region": "Native Alook TaskDetailView with status badge, ChannelPill jump, Message stream, progress rows, and Composer"
+      },
+      {
+        "story": "web-business-task-board--desktop-side-panel-tab-dark",
+        "region": "Dark mode TaskDetailView inside DesktopChatPane"
+      }
+    ],
+    "reason": "Authored task-board stories mount TaskDetailView directly in desktop side-panel tabs and mobile CommunitySheet across light and dark modes."
+  },
+  "src/web/src/components/community/tasks/task-status-indicator.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-task-board--desktop-side-panel-tab-light",
+        "region": "TaskStatusBadge, TaskStatusGlyph, and BotAvatarStack in TaskDetailView and MessageTaskPill"
+      }
+    ],
+    "reason": "Shared 3-state status badge, glyph, and stacked bot avatar primitives rendered across BotTasksOverview, MessageTaskPill, and TaskDetailView."
+  },
   "src/web/src/components/community/work/add-work-project-dialog.tsx": {
     "kind": "direct",
     "examples": [

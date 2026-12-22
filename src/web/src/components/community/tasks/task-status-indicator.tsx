@@ -6,11 +6,12 @@ import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spin
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { cn } from "@/lib/utils"
 import type { BotTaskParticipant, BotTaskStatus } from "./task-types"
+import styles from "./tasks.module.css"
 
-export const TASK_STATUS_META: Record<BotTaskStatus, { label: string; toneClass: string; badgeClass: string }> = {
-  blocked: { label: "Blocked", toneClass: "text-(--warning)", badgeClass: "border-(--warning)/40 bg-(--warning)/12 text-(--warning)" },
-  running: { label: "Running", toneClass: "text-(--status-online)", badgeClass: "border-(--status-online)/35 bg-(--status-online)/12 text-(--approval-pass)" },
-  done: { label: "Done", toneClass: "text-(--approval-pass)", badgeClass: "border-(--approval-pass)/35 bg-(--approval-pass)/12 text-(--approval-pass)" },
+export const TASK_STATUS_META: Record<BotTaskStatus, { label: string; toneClass: string }> = {
+  blocked: { label: "Blocked", toneClass: "text-(--warning)" },
+  running: { label: "Running", toneClass: "text-(--status-online)" },
+  done: { label: "Done", toneClass: "text-(--approval-pass)" },
 }
 
 export function TaskStatusGlyph({ status, size = "sm", className }: { status: BotTaskStatus; size?: "sm" | "md"; className?: string }) {
@@ -30,7 +31,7 @@ export function TaskStatusGlyph({ status, size = "sm", className }: { status: Bo
 export function TaskStatusBadge({ status, className }: { status: BotTaskStatus; className?: string }) {
   const meta = TASK_STATUS_META[status]
   return (
-    <span data-slot="task-status-badge" data-task-status={status} className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold leading-4.5", meta.badgeClass, className)}>
+    <span data-slot="task-status-badge" data-task-status={status} className={cn(styles.taskStatusBadge, className)}>
       <TaskStatusGlyph status={status} size="sm" />
       <span>{meta.label}</span>
     </span>

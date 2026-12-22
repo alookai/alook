@@ -16,7 +16,7 @@ function MessageTaskPill({ task, active = false, onOpen, className }: {
     <button
       type="button" data-slot="message-task-pill" data-testid={`message-task-pill-${task.id}`} data-task-id={task.id} data-task-status={task.status} data-active={active ? "true" : undefined}
       onClick={() => onOpen?.(task)} aria-label={`${botLabel} task: ${meta.label}. ${summary}`}
-      className={cn(styles.taskChip, "group/chip focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] sm:before:hidden", active && "border-primary/50 bg-accent/70", className)}
+      className={cn(styles.taskChip, "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", active && "border-primary/50 bg-accent/70", className)}
     >
       <span aria-hidden="true" className={styles.taskChipAccent} />
       <BotAvatarStack participants={task.participants} size={16} />
@@ -25,7 +25,7 @@ function MessageTaskPill({ task, active = false, onOpen, className }: {
       <span className={cn("shrink-0 whitespace-nowrap font-medium", meta.toneClass)}>{meta.label}</span>
       <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
       <span className="min-w-0 truncate text-muted-foreground" title={summary}>{summary}</span>
-      <ArrowUpRight isAnimated={false} aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover/chip:translate-x-0.5 group-hover/chip:-translate-y-0.5 group-hover/chip:text-foreground" />
+      <ArrowUpRight isAnimated={false} aria-hidden="true" className={styles.taskChipArrow} />
     </button>
   )
 }

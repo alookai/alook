@@ -104,16 +104,25 @@
 :global(.alook-tn[data-tn-mode="dark"]) .comboDeckBackScrim,
 :global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .comboDeckBackScrim { background: rgb(0 0 0 / 0.28); }
 
+/* ── Task Status Badge (module-scoped so public-utilities.css stays lean) ── */
+.taskStatusBadge { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; border-radius: 9999px; border: 1px solid color-mix(in oklab, var(--status-online) 35%, transparent); background: color-mix(in oklab, var(--status-online) 12%, transparent); padding: 0.125rem 0.625rem; font-size: 0.75rem; font-weight: 600; line-height: 1.125rem; color: var(--approval-pass); }
+.taskStatusBadge[data-task-status="blocked"] { border-color: color-mix(in oklab, var(--warning) 40%, transparent); background: color-mix(in oklab, var(--warning) 12%, transparent); color: var(--warning); }
+.taskStatusBadge[data-task-status="done"] { border-color: color-mix(in oklab, var(--approval-pass) 35%, transparent); background: color-mix(in oklab, var(--approval-pass) 12%, transparent); color: var(--approval-pass); }
+
 /* ── In-chat non-Thread Task Chip ── */
 .taskChip { position: relative; display: inline-flex; align-items: center; gap: 0.375rem; min-width: 0; max-width: 100%; overflow: hidden; border-radius: 0.5rem; border: 1px solid color-mix(in oklab, var(--border) 78%, transparent); background: var(--card); padding: 0.25rem 0.5625rem 0.25rem 0.625rem; text-align: left; font-size: 0.75rem; line-height: 1.125rem; color: var(--foreground); cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 90ms ease-out; }
+.taskChip::before { content: ""; position: absolute; inset: -0.375rem 0; }
+@media (min-width: 640px) { .taskChip::before { display: none; } }
 .taskChipAccent { position: absolute; inset-block: 0; left: 0; width: 3px; pointer-events: none; background: var(--status-online); }
 .taskChip[data-task-status="blocked"] .taskChipAccent { background: var(--warning); }
 .taskChip[data-task-status="done"] .taskChipAccent { background: var(--approval-pass); }
+.taskChipArrow { width: 0.75rem; height: 0.75rem; flex-shrink: 0; color: color-mix(in oklab, var(--muted-foreground) 60%, transparent); transition: transform 150ms ease-out, color 150ms ease-out; }
 .taskChip:active { transform: translate3d(0, 1px, 0); }
 @media (hover: hover) and (pointer: fine) {
   .taskChip:hover { border-color: color-mix(in oklab, var(--foreground) 24%, var(--border)); background: color-mix(in oklab, var(--muted) 42%, var(--card)); }
+  .taskChip:hover .taskChipArrow { transform: translate3d(2px, -2px, 0); color: var(--foreground); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .comboDeckSlot, .comboDeckBackScrim, .taskChip { animation: none !important; transition: none !important; }
+  .comboDeckSlot, .comboDeckBackScrim, .taskChip, .taskChipArrow { animation: none !important; transition: none !important; }
   .taskChip:active { transform: none; }
 }

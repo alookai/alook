@@ -7141,9 +7141,11 @@
       "source": "src/web/src/components/community/shell/rail/active-sessions-popover-content.tsx",
       "application": "Web",
       "candidates": [
+        "ActiveSessionsLiveList",
         "ActiveSessionsLivePopoverBody",
         "ActiveSessionsPopoverBody",
         "ActiveSessionsPopoverBodyView",
+        "DeckCardSlot",
         "InlineModelIcon",
         "SectionHeading"
       ],
@@ -7950,6 +7952,116 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/tasks/bot-tasks-overview.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotTasksOverview",
+        "CollapsibleDoneSection",
+        "FilterMenuItem",
+        "FlatTaskRow",
+        "TaskRowsList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-combo-tasks-to-pane-light",
+          "region": "Active Sessions Combo Tasks card with 3-state Option B groups and on-demand filter popover"
+        }
+      ],
+      "reason": "Mounted inside ActiveSessionsRailCounterView Combo deck and single-card idle Tasks popover in authored task-board stories."
+    },
+    {
+      "source": "src/web/src/components/community/tasks/lazy-task-detail-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyTaskDetailSheet",
+        "TaskDetailPaneBody"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-side-panel-tab-light",
+          "region": "DesktopChatPane right side-panel tab hosting TaskDetailView"
+        },
+        {
+          "story": "web-business-task-board--mobile-task-sheet-light",
+          "region": "Mobile CommunitySheet hosting TaskDetailView"
+        }
+      ],
+      "reason": "Lazy overlay wrapper exported via shell-overlays-bundle that mounts TaskDetailSheet into DesktopChatPane on wide viewports and CommunitySheet on narrow viewports."
+    },
+    {
+      "source": "src/web/src/components/community/tasks/message-task-pill.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageTaskPill",
+        "MessageTaskPillStack"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-side-panel-tab-light",
+          "region": "In-channel non-Thread message task status chip rendered below marked messages"
+        }
+      ],
+      "reason": "Rendered inline inside MessageList for marked messages across desktop and mobile task-board stories."
+    },
+    {
+      "source": "src/web/src/components/community/tasks/task-detail-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "TaskDetailSheet"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--mobile-task-sheet-light",
+          "region": "CommunitySheet wrapper displaying TaskDetailView on mobile viewports"
+        },
+        {
+          "story": "web-business-task-board--mobile-task-sheet-dark",
+          "region": "Dark mode CommunitySheet displaying TaskDetailView"
+        }
+      ],
+      "reason": "Sheet/pane adapter wrapping TaskDetailView inside CommunitySheet with query hydration and jump/reply wiring."
+    },
+    {
+      "source": "src/web/src/components/community/tasks/task-detail-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "TaskDetailView"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-side-panel-tab-light",
+          "region": "Native Alook TaskDetailView with status badge, ChannelPill jump, Message stream, progress rows, and Composer"
+        },
+        {
+          "story": "web-business-task-board--desktop-side-panel-tab-dark",
+          "region": "Dark mode TaskDetailView inside DesktopChatPane"
+        }
+      ],
+      "reason": "Authored task-board stories mount TaskDetailView directly in desktop side-panel tabs and mobile CommunitySheet across light and dark modes."
+    },
+    {
+      "source": "src/web/src/components/community/tasks/task-status-indicator.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotAvatarStack",
+        "TaskStatusBadge",
+        "TaskStatusGlyph"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-task-board--desktop-side-panel-tab-light",
+          "region": "TaskStatusBadge, TaskStatusGlyph, and BotAvatarStack in TaskDetailView and MessageTaskPill"
+        }
+      ],
+      "reason": "Shared 3-state status badge, glyph, and stacked bot avatar primitives rendered across BotTasksOverview, MessageTaskPill, and TaskDetailView."
     },
     {
       "source": "src/web/src/components/community/work/add-work-project-dialog.tsx",
@@ -14441,6 +14553,48 @@
       "title": "Web/Business/SidebarNarrowPolish",
       "name": "Inbox Dock Trigger Badge States Dark",
       "source": "src/storybook/stories/business/sidebar-narrow-polish.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--desktop-live-card-clean-light",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Live Card Clean Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--desktop-side-panel-tab-light",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Side Panel Tab Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--desktop-side-panel-tab-dark",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Side Panel Tab Dark",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--desktop-combo-tasks-to-pane-light",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Combo Tasks To Pane Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--mobile-task-sheet-light",
+      "title": "Web/Business/Task board",
+      "name": "Mobile Task Sheet Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--mobile-task-sheet-dark",
+      "title": "Web/Business/Task board",
+      "name": "Mobile Task Sheet Dark",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
+      "id": "web-business-task-board--mobile-combo-to-sheet-light",
+      "title": "Web/Business/Task board",
+      "name": "Mobile Combo To Sheet Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
       "id": "web-business-threads-and-panels--members",

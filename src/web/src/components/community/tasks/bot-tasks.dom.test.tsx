@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
@@ -374,7 +375,7 @@ describe("Bot Tasks 3-state Option B UI, Hooks, Sheet/Pane & GPU CSS contract", 
   })
 
   it("keeps Combo deck animations strictly GPU-composited (transform + opacity only)", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/components/community/tasks/tasks.module.css"), "utf8")
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "tasks.module.css"), "utf8")
     const keyframes = css.match(/@keyframes[\s\S]*?\n\}/g) ?? []
     expect(keyframes.length).toBeGreaterThanOrEqual(4)
     for (const block of keyframes) {
