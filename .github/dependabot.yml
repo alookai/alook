@@ -52,6 +52,19 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Transitive prosemirror-view@1.44.4 drops Safari/IME post-composition Enter; 3.35.4+ opens automatically
+      - dependency-name: "@tiptap/*"
+        versions: ["3.35.3"]
+      # @tanstack/virtual-core@3.22.2 sync _elementMaxScrollOffset causes forced-layout regression; 3.16+ opens automatically
+      - dependency-name: "@tanstack/react-virtual"
+        versions: ["3.15.x"]
+      # microsoft/playwright#44101 unconditional focus emulation breaks real tab occlusion; 1.67+ opens automatically
+      - dependency-name: "@playwright/*"
+        versions: ["1.66.x"]
+      - dependency-name: "playwright"
+        versions: ["1.66.x"]
+      - dependency-name: "playwright-core"
+        versions: ["1.66.x"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -109,3 +122,6 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Requires compileSdk >= 37; repo pins alook.compileSdk=36
+      - dependency-name: "androidx.core:core-ktx"
+        versions: [">=1.19.0"]

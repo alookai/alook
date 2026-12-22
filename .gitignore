@@ -39,6 +39,7 @@ src/web/blog/public/blog/_generated/
 *storybook.log
 storybook-static
 
+src/storybook/.storybook/storybook.lock
 src/storybook/public/preview/attachment.html
 src/storybook/public/preview/attachment-tall.html
 src/storybook/public/favicon.ico
