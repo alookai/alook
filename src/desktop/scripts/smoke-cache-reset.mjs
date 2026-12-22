@@ -633,23 +633,66 @@ async function main() {
     );
 
     // Case 3: Manual Reset Cache & Reload escape hatch from 200-OK trapped SW shell at /c/me/bots?trap=1#room-42 -> real Build N+1.
-    await waitForCondition(
-      run1Dir, bus, activeProcess, "Case 3 pre-trap Build N+1 SW settled",
-      (probe) => !probe.swProbeTimedOut && probe.installingState === null && probe.waitingState === null, 10_000,
-    );
+    const case3PreTrapSettled = (probe) =>
+      !probe.swProbeTimedOut &&
+      probe.regCount >= 1 &&
+      probe.activeState === "activated" &&
+      probe.installingState === null &&
+      probe.waitingState === null;
     let lastArmAck = null;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      const reportId = `action:arm-trap-${attempt}`;
-      const ackWait = bus.waitReport(reportId, 10_000);
-      await sendEval(run1Dir, buildArmTrapFragmentScript(reportId));
-      const ack = await Promise.race([
-        ackWait.then((report) => ({ kind: "report", report })),
-        activeProcess.exitPromise.then((exit) => ({ kind: "exit", exit })),
-      ]).catch(() => ({ kind: "timeout" }));
+      let ack = null;
+      try {
+        await waitForCondition(
+          run1Dir,
+          bus,
+          activeProcess,
+          attempt === 1
+            ? "Case 3 pre-trap Build N+1 SW settled"
+            : `Case 3 retry ${attempt} Build N+1 SW settled`,
+          (probe) =>
+            (attempt === 1 || probe.buildId === releases.Nplus1.mainBuildId) &&
+            case3PreTrapSettled(probe),
+          attempt === 1 ? 10_000 : LAUNCH_TIMEOUT_MS,
+        );
+        const reportId = `action:arm-trap-${attempt}`;
+        const ackWait = bus.waitReport(reportId, 12_000);
+        await sendEval(run1Dir, buildArmTrapFragmentScript(reportId));
+        ack = await Promise.race([
+          ackWait.then((report) => ({ kind: "report", report })),
+          activeProcess.exitPromise.then((exit) => ({ kind: "exit", exit })),
+        ]).catch(() => ({ kind: "timeout" }));
+      } catch (error) {
+        if (String(error?.message).includes("exited unexpectedly")) {
+          throw error;
+        }
+        ack = { kind: "pre-trap-unsettled", message: String(error?.message || error) };
+      }
       lastArmAck = ack;
       if (ack.kind === "exit") throw new Error(`Desktop exited while arming Case 3 trap (${JSON.stringify(ack.exit)})`);
       if (ack.kind === "report" && ack.report.event === "probe") break;
-      log(`Case 3 arm-trap attempt ${attempt} did not confirm (${JSON.stringify(ack)}); retrying`);
+      log(
+        `Case 3 arm-trap attempt ${attempt} did not confirm (${JSON.stringify(ack)}); ${attempt < 3 ? "relaunching desktop on same profile before retry" : "exhausted retries"}`,
+      );
+      if (attempt < 3) {
+        const procToStop = activeProcess;
+        activeProcess = null;
+        try {
+          await procToStop.stopGracefully();
+        } catch {
+          procToStop.child.kill("SIGKILL");
+          await procToStop.exitPromise.catch(() => {});
+          await waitForWindowsWebViewLockRelease(run1Dir, `suite1-launch3-case3-retry${attempt}`);
+        }
+        controller.setRelease("Nplus1", { seedCookies: false });
+        activeProcess = launchDesktop(
+          binaryPath,
+          run1Dir,
+          run1Id,
+          server.port,
+          `suite1-launch3-case3-retry${attempt + 1}`,
+        );
+      }
     }
     if (lastArmAck?.kind !== "report" || lastArmAck.report.event !== "probe") {
       throw new Error(`Case 3 arm-trap did not confirm after 3 attempts: ${JSON.stringify(lastArmAck)}`);

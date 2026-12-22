@@ -197,33 +197,99 @@ export function buildClickAppUpdateReloadScript() {
 });`;
 }
 
-export function buildArmTrapFragmentScript(reportId) {
+export function buildArmTrapFragmentScript(reportId, stepTimeoutMs = 4_000) {
   const encodedId = JSON.stringify(reportId);
+  const timeoutMs = Number(stepTimeoutMs) > 0 ? Number(stepTimeoutMs) : 4_000;
   return `(async () => {
-  if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
-  await navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" });
-  await navigator.serviceWorker.ready;
-  for (let i = 0; i < 100; i += 1) {
-    const ctrl = navigator.serviceWorker.controller;
-    if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
-    await new Promise((r) => setTimeout(r, 50));
+  let stage = "init";
+  const stepTimeout = (promise, ms = ${timeoutMs}) => new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("timed out at stage=" + stage + " after " + ms + "ms"));
+    }, ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        if (typeof clearTimeout === "function") clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        if (typeof clearTimeout === "function") clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+  const waitWorkerActivated = (reg, ms = ${timeoutMs}) => new Promise((resolve, reject) => {
+    if (!reg) { resolve(); return; }
+    const pending = reg.installing || reg.waiting;
+    if (!pending) {
+      if (!reg.active || reg.active.state === "activated") { resolve(); return; }
+      if (reg.active.state === "redundant") { reject(new Error("trap worker became redundant")); return; }
+    }
+    const target = pending || reg.active;
+    if (!target || target.state === "activated") { resolve(); return; }
+    if (target.state === "redundant") { reject(new Error("trap worker became redundant")); return; }
+    let settled = false;
+    const cleanup = () => {
+      if (typeof clearTimeout === "function") clearTimeout(timer);
+      if (typeof target.removeEventListener === "function") target.removeEventListener("statechange", onStateChange);
+    };
+    const onStateChange = () => {
+      if (settled) return;
+      if (target.state === "activated") {
+        settled = true; cleanup(); resolve();
+      } else if (target.state === "redundant") {
+        settled = true; cleanup(); reject(new Error("trap worker became redundant"));
+      }
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true; cleanup();
+      reject(new Error("timed out at stage=" + stage + " after " + ms + "ms"));
+    }, ms);
+    if (typeof target.addEventListener === "function") {
+      target.addEventListener("statechange", onStateChange);
+      onStateChange();
+    } else {
+      settled = true; cleanup(); resolve();
+    }
+  });
+  try {
+    if (!("serviceWorker" in navigator)) throw new Error("serviceWorker unavailable");
+    stage = "register";
+    const reg = await stepTimeout(navigator.serviceWorker.register("/trap-sw.js", { scope: "/", updateViaCache: "none" }));
+    stage = "activate";
+    await waitWorkerActivated(reg);
+    for (let i = 0; i < 60; i += 1) {
+      const ctrl = navigator.serviceWorker.controller;
+      if (ctrl && ctrl.scriptURL && ctrl.scriptURL.endsWith("/trap-sw.js")) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    stage = "cache-open";
+    const cache = await stepTimeout(caches.open(${JSON.stringify(TRAP_CACHE)}));
+    stage = "cache-put";
+    await stepTimeout(cache.put("/c/me/bots", new Response(${JSON.stringify(TRAPPED_SHELL_HTML)}, {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    })));
+    stage = "report";
+    await stepTimeout(fetch("/__smoke/report", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ event: "probe", probeId: ${encodedId} }),
+    })).catch(() => {});
+    location.assign("/c/me/bots?trap=1${FRAGMENT}");
+  } catch (err) {
+    fetch("/__smoke/report", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ event: "probe-error", probeId: ${encodedId}, stage, message: String(err) }),
+    }).catch(() => {});
   }
-  const cache = await caches.open(${JSON.stringify(TRAP_CACHE)});
-  await cache.put("/c/me/bots", new Response(${JSON.stringify(TRAPPED_SHELL_HTML)}, {
-    status: 200,
-    headers: { "content-type": "text/html; charset=utf-8" },
-  }));
-  await fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "probe", probeId: ${encodedId} }),
-  }).catch(() => {});
-  location.assign("/c/me/bots?trap=1${FRAGMENT}");
-})().catch((err) => {
-  fetch("/__smoke/report", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ event: "probe-error", probeId: ${encodedId}, message: String(err) }),
-  }).catch(() => {});
-});`;
+})();`;
 }

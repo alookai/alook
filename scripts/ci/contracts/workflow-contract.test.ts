@@ -2942,18 +2942,36 @@ describe("Release upgrade gate contract", () => {
     const cachedPaths: string[] = []
     let registeredSw = ""
     let assignedUrl = ""
-    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-unit"), {
+    const installingWorker = {
+      state: "installing",
+      listeners: new Set<() => void>(),
+      addEventListener(_event: string, listener: () => void) {
+        this.listeners.add(listener)
+      },
+      removeEventListener(_event: string, listener: () => void) {
+        this.listeners.delete(listener)
+      },
+    }
+    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-unit", 500), {
       Error,
       JSON,
       Promise,
       Response,
       String,
       setTimeout,
+      clearTimeout,
       navigator: {
         serviceWorker: {
           controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
-          ready: Promise.resolve(),
-          register: async (scriptUrl: string) => { registeredSw = scriptUrl },
+          ready: new Promise(() => {}),
+          register: async (scriptUrl: string) => {
+            registeredSw = scriptUrl
+            setTimeout(() => {
+              installingWorker.state = "activated"
+              for (const listener of installingWorker.listeners) listener()
+            }, 5)
+            return { installing: installingWorker, waiting: null, active: { state: "activated" } }
+          },
         },
       },
       caches: { open: async () => ({ put: async (url: string) => { cachedPaths.push(url) } }) },
@@ -2964,9 +2982,40 @@ describe("Release upgrade gate contract", () => {
       },
     })
     expect(registeredSw).toBe("/trap-sw.js")
+    expect(installingWorker.listeners.size).toBe(0)
     expect(cachedPaths).toEqual(["/c/me/bots"])
     expect(assignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
     expect(armReports).toEqual([{ event: "probe", probeId: "arm-unit" }])
+
+    const stalledArmReports: Array<Record<string, unknown>> = []
+    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-timeout", 25), {
+      Error,
+      JSON,
+      Promise,
+      Response,
+      String,
+      setTimeout,
+      clearTimeout,
+      navigator: {
+        serviceWorker: {
+          controller: null,
+          register: () => new Promise(() => {}),
+        },
+      },
+      caches: { open: async () => ({ put: async () => {} }) },
+      location: { assign: () => {} },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        stalledArmReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(stalledArmReports).toHaveLength(1)
+    expect(stalledArmReports[0]).toMatchObject({
+      event: "probe-error",
+      probeId: "arm-timeout",
+      stage: "register",
+    })
+    expect(String(stalledArmReports[0]?.message)).toContain("stage=register")
 
     const dispatched: string[] = []
     class FakeEvent {
@@ -3020,10 +3069,20 @@ describe("Release upgrade gate contract", () => {
 
     let trapSwSource = ""
     const controller = serverMod.createReleaseServerController({}, { push: () => {} })
-    await controller.handleRequest(
-      { method: "GET", url: "/trap-sw.js" },
-      { writeHead: () => {}, end: (body: string) => { trapSwSource = body } },
-    )
+    const trapSwLogs: string[] = []
+    const originalConsoleLog = console.log
+    console.log = (...args: unknown[]) => {
+      trapSwLogs.push(args.map(String).join(" "))
+    }
+    try {
+      await controller.handleRequest(
+        { method: "GET", url: "/trap-sw.js" },
+        { writeHead: () => {}, end: (body: string) => { trapSwSource = body } },
+      )
+    } finally {
+      console.log = originalConsoleLog
+    }
+    expect(trapSwLogs.some((line) => line.includes("HTTP GET /trap-sw.js"))).toBe(true)
     expect(() => new vm.Script(trapSwSource)).not.toThrow()
     const swListeners = new Map<string, (event: Record<string, unknown>) => void>()
     let skipped = false
