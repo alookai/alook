@@ -852,7 +852,9 @@ test("@update-gate @update-webkit real previous published release upgrades clean
         if (!(await onTargetBuild())) throw error
       })
       if (!(await onTargetBuild())) {
-        await page.getByTestId(tid.serverRailDaemonUpdatePopover).getByRole("button", { name: "Reload", exact: true }).click()
+        await page.getByTestId(tid.serverRailDaemonUpdatePopover).getByRole("button", { name: "Reload", exact: true }).click({ timeout: 10_000 }).catch(async error => {
+          if (!(await onTargetBuild())) throw error
+        })
       }
     }
   } else {
