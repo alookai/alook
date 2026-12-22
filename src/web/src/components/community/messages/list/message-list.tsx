@@ -139,11 +139,7 @@ function VirtualizedMessageRows({
     || resolvedProps.scrollToMessageId
     || resolvedProps.hasMoreNewer,
   )
-  const hasInitialPositionTarget = Boolean(
-    hasExplicitJumpTarget
-    || resolvedProps.newBoundary?.target
-    || resolvedProps.newDividerBefore,
-  )
+  const hasInitialPositionTarget = hasExplicitJumpTarget
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
   // Keep item height cache scope stable across primary/secondary transitions
   // (item heights are already bucketed by viewport width), while keeping

@@ -473,6 +473,7 @@ export function useMessageListController({
     jumpTo: jumpToIndex,
     pinFoldRowAnchor,
     readPositionReady,
+    followingTail,
     paginationEnabled,
     underfillEnabled,
     paginationRequestPending,
@@ -728,6 +729,7 @@ export function useMessageListController({
     scrollBridgeControl,
     tailPaddingEnd,
     readPositionReady,
+    followingTail,
     paginationEnabled: paginationEnabled && !paginationRequestPending,
     jumpTo,
     get pillCount() {

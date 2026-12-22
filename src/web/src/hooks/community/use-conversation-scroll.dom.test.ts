@@ -127,6 +127,7 @@ function capturePageRequest(captureFn: () => false | PageAnchorReceive) {
 function countScrollHeightReads(root: HTMLElement) {
   let count = 0
   const desc = Object.getOwnPropertyDescriptor(root, "scrollHeight")
+    ?? Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight")
   Object.defineProperty(root, "scrollHeight", {
     configurable: true,
     get() {
@@ -1854,5 +1855,117 @@ describe("useConversationScroll", () => {
     h.root.scrollTop = 0
     h.update({ active: true })
     expect(Math.abs(h.root.scrollTop - detachedTop)).toBeLessThanOrEqual(1)
+  })
+
+  it.each([
+    { name: "small shrink-then-grow (-20 -> +80)", shrinkPx: 20, growPx: 80 },
+    { name: "large shrink-then-grow (-1000 -> +2400)", shrinkPx: 1000, growPx: 2400 },
+  ])("preserves followingTail with 0 sync scrollHeight reads during same-frame $name while scrollbar drag still detaches", ({ shrinkPx, growPx }) => {
+    const onTakeover = vi.fn()
+    const items = makeSizedMessages(24, "m", 200)
+    const h = mount({ items, onUserTakeover: onTakeover })
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expectAtBottom(h.root)
+    const beforeTop = h.root.scrollTop
+    const beforeHeight = h.root.scrollHeight
+
+    // Shrink first (browser clamps scrollTop down by shrinkPx), then grow in the same frame before rAF snapshots lastGeometry.
+    const getReads = countScrollHeightReads(h.root)
+    const shrunkHeight = beforeHeight - shrinkPx
+    scrollFixture.bodyHeights.set("m1", Math.max(20, 200 - Math.min(180, shrinkPx)))
+    if (shrinkPx > 180) {
+      let remaining = shrinkPx - 180
+      for (let i = 2; i <= 10 && remaining > 0; i += 1) {
+        const cut = Math.min(180, remaining)
+        scrollFixture.bodyHeights.set(`m${i}`, 200 - cut)
+        remaining -= cut
+      }
+    }
+    h.root.scrollTop = Math.max(0, beforeTop - shrinkPx)
+    act(() => {
+      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({
+        defer: true,
+        totalSize: shrunkHeight,
+      })
+    })
+    expect(getReads()).toBe(0)
+
+    scrollFixture.bodyHeights.set("m24", 200 + growPx)
+    act(() => {
+      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({
+        defer: true,
+        totalSize: shrunkHeight + growPx,
+      })
+    })
+    expect(getReads()).toBe(0)
+
+    runFrames()
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(onTakeover).not.toHaveBeenCalled()
+    expectAtBottom(h.root)
+
+    // Dragging scrollbar upward beyond clamp envelope still detaches immediately.
+    setScrollAndDispatch(h.root, 0)
+    expect(scrollFixture.latest.followingTail).toBe(false)
+    expect(onTakeover).toHaveBeenCalledTimes(1)
+  })
+
+  it("stays pinned at bottom on fenced isOwn scroll with height growth and -0.25px subpixel dip", () => {
+    const onTakeover = vi.fn()
+    const items = makeMessages(18)
+    const h = mount({ items, onUserTakeover: onTakeover })
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expectAtBottom(h.root)
+
+    // Trigger a programmatic scroll write (sets writeFence) without clearing fenceClearRaf yet.
+    h.stage({ items: [...items, message("m18")] })
+    const fencedTop = h.root.scrollTop
+    // Grow height + simulate -0.25px subpixel dip while writeFence is active, then dispatch scroll.
+    scrollFixture.bodyHeights.set("m18", 280)
+    setScrollAndDispatch(h.root, fencedTop - 0.25)
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(onTakeover).not.toHaveBeenCalled()
+    expectAtBottom(h.root)
+
+    // After fence clears, a -0.25px subpixel dip without upward intent must not detach.
+    runFrames()
+    const settledTop = h.root.scrollTop
+    scrollFixture.bodyHeights.set("m18", 380)
+    setScrollAndDispatch(h.root, settledTop - 0.25)
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(onTakeover).not.toHaveBeenCalled()
+    expectAtBottom(h.root)
+  })
+
+  it("resumes following tail and re-attaches ResizeObserver when hidden before readReady settles", () => {
+    const onTakeover = vi.fn()
+    // initialFrames=0 leaves pendingReadReady=true (readReady === false) right after resolveInitialTailEntry.
+    const h = mount({ onUserTakeover: onTakeover }, false, undefined, undefined, 0)
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(scrollFixture.latest.readPositionReady).toBe(false)
+    expectAtBottom(h.root)
+
+    // Hide before readReady settles, simulate display:none resetting scrollTop=0 and replacing [data-message-rows].
+    h.stage({ active: false })
+    h.root.scrollTop = 0
+    const oldRows = h.root.querySelector<HTMLElement>("[data-message-rows]")!
+    const content = oldRows.parentElement!
+    const nextRows = document.createElement("div")
+    nextRows.setAttribute("data-message-rows", "")
+    while (oldRows.firstChild) nextRows.appendChild(oldRows.firstChild)
+    content.replaceChild(nextRows, oldRows)
+
+    // Becoming visible again must restore tail without detaching AND observe the newly replaced rows container.
+    h.update({ active: true })
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(scrollFixture.latest.readPositionReady).toBe(true)
+    expect(onTakeover).not.toHaveBeenCalled()
+    expectAtBottom(h.root)
+
+    // Growing a message inside the newly replaced rows container triggers ResizeObserver and stays pinned.
+    scrollFixture.bodyHeights.set("m13", 320)
+    resize()
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expectAtBottom(h.root)
   })
 })

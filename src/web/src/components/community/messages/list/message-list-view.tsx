@@ -171,6 +171,7 @@ export function renderMessageListView(
                 data-message-list-content
                 data-initial-position-phase={controller.initialPosition.phase}
                 data-read-position-ready={controller.readPositionReady ? "true" : "false"}
+                data-following-tail={controller.followingTail ? "true" : "false"}
                 aria-hidden="false"
                 className={
                   showError

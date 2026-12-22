@@ -24,9 +24,9 @@ import {
   assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationEntry, getQualifiedConversationScope,
   type ConversationEntryResource, type ConversationEntryTarget, type ConversationWindowScope,
 } from "@/lib/community/navigation/conversation-entry"
-import { messageWindowIdentity, type MessageWindowData } from "@/lib/community/messages/message-window"
+import { messageWindowIdentity, pageHasEvictedNewer, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
-import { reconcileWindow } from "@/lib/community/messages/message-reconcile"
+import { markMessageWindowRetained, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 import { isConversationAccessError, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
 
 type EntryWindow = NonNullable<ReturnType<typeof findConversationEntryWindow>>
@@ -383,8 +383,11 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     if (client.getQueryData(options.queryKey) !== query.data) return
     const pointer = currentConversationReadState(client, channelId)
     const received = client.getQueryData<MessageWindowData>(query.data.windowKey)
-    const anchor = input.anchorMessageId ?? (input.anchorSeq != null ? query.data.selection.anchorMessageId : pointer?.lastReadMessageId)
-    if (received?.pages?.some(page => Array.isArray(page.messages) && (anchor ? page.messages.some(message => message.id === anchor) : page.hasMoreNewer === false))) return
+    const anchor = input.anchorMessageId ?? (input.anchorSeq != null ? query.data.selection.anchorMessageId : (input.preferTail !== false ? null : pointer?.lastReadMessageId))
+    const receivedHasTarget = anchor
+      ? received?.pages?.some(page => Array.isArray(page.messages) && page.messages.some(message => message.id === anchor))
+      : Boolean(received?.pages?.[0] && received.pages[0].hasMoreNewer === false && !pageHasEvictedNewer(received.pages[0], received.pageParams?.[0]))
+    if (receivedHasTarget) return
     if (pointer && !findConversationEntryWindow(client, input, query.data, pointer)) void client.query({ ...options, select: undefined }).catch(() => undefined)
   }, [client, channelId, intent, input, options, query.data, query.isFetching, query.isError, revoked, target, presented, restoring])
   const currentPointer = read.readState ?? (read.hasSnapshot ? currentConversationReadState(client, channelId) : undefined)
@@ -736,8 +739,15 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   }, [window, snapshot, targetCovered, frozenBoundary, provisionalNewTarget, entry, selected])
   const retainWindow = useCallback(() => {
     if (!canRead || !window) return
+    markMessageWindowRetained(client, window.key, true, entry)
     entry.state.setState(current => current.retained ? current : { ...current, window, retained: true })
-  }, [canRead, entry, window])
+  }, [canRead, client, entry, window])
+  useEffect(() => {
+    if (!selected.retained || !selected.window) return
+    const key = selected.window.key
+    markMessageWindowRetained(client, key, true, entry)
+    return () => markMessageWindowRetained(client, key, false, entry)
+  }, [client, entry, selected.retained, selected.window])
   useEffect(() => {
     if (!presented || query.isFetching || !canRead || !selected.covered || !window || !resource || hashKey(window.key) === hashKey(resource.windowKey)) return
     if (client.getQueryData(entryOptions.queryKey) !== resource) return

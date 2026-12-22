@@ -17,6 +17,7 @@ import {
 } from "@/lib/community/navigation/desktop-tabs-store"
 import { normalizeTabRouteKey, type TabRouteHints } from "@/lib/community/navigation/tab-route-key"
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
+import { FOLLOWING_TAIL_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, READ_POSITION_READY_ATTR } from "@/lib/community/navigation/conversation-dom-contract"
 import { getNativeDesktopPlatform } from "@/lib/desktop-chrome/tauri-chrome-adapter"
 import type { DesktopWindowChromeAdapter } from "@/lib/desktop-chrome/types"
 import { openQuickSwitcherForNewTab } from "./use-quick-switcher-shortcut"
@@ -54,6 +55,9 @@ function captureActiveConversationAnchor(
     '[data-alook="message-stream"] [data-slot="scroll-area-viewport"]',
   ) ?? []).find(el => !el.closest("[data-desktop-side-pane]") && !el.closest("[hidden]")) ?? null
   if (!viewport || !viewport.clientHeight || viewport.getAttribute("aria-busy") === "true") return undefined
+  const content = viewport.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
+  if (content?.getAttribute(READ_POSITION_READY_ATTR) === "false") return undefined
+  if (content?.getAttribute(FOLLOWING_TAIL_ATTR) === "true") return null
   if (viewport.scrollHeight <= viewport.clientHeight + 1) return null
   const capsule = Number(viewport.dataset.composerOcclusion ?? "0")
   const safeCapsule = Number.isFinite(capsule) && capsule > 0 ? capsule : 0

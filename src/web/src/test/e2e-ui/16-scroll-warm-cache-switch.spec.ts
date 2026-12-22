@@ -19,6 +19,7 @@ import {
   tracedAsUser,
 } from "./_fixtures/message-scroll-characterization"
 import { tid } from "./_fixtures/testids"
+import { proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 import {
   expectSkeletonContinuity,
   finishSkeletonContinuityObserver,
@@ -156,4 +157,139 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
   await endScrollTraceAnalysis(alice.page, "warm-cache-reuse")
   await finishAndAttach(alice.page, testInfo)
   await warmRequest.dispose()
+})
+
+test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrink-then-grow stays pinned at latest without regressing ?seq= or upward scroll", async ({ caseActors }) => {
+  test.setTimeout(120_000)
+  const actors = await caseActors(["alice", "bob", "carol"])
+  const asUser = tracedAsUser(actors)
+  const { serverId, coldChannelId: warmChannelId, upwardChannelId: otherChannelId } = await seedScrollCase(actors, { loadingCount: 25 })
+  const initialProfile = await seedProfile(actors, warmChannelId, 25)
+  const staleTailId = initialProfile.ids.at(-1)!
+
+  const alice = await asUser("alice")
+  await alice.page.setViewportSize(VIEWPORT)
+  let dropWarmChannelWs = false
+  await proxyCommunityWebSockets(alice.page.context(), {
+    decide: (frame) => (
+      dropWarmChannelWs
+      && (frame.channelId === warmChannelId || frame.events?.some((ev) => ev.channelId === warmChannelId))
+        ? "drop"
+        : "forward"
+    ),
+  })
+  await alice.page.goto(`/c/channels/${serverId}/${warmChannelId}`, { waitUntil: "commit" })
+  const scroller = alice.page.getByTestId(tid.messageScroller)
+  await expect(alice.page.getByTestId(tid.message(staleTailId))).toBeVisible({ timeout: 30_000 })
+  await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true", { timeout: 20_000 })
+
+  // Switch away so warmChannelId stays warm in React Query + height cache, then drop WS frames to keep its cache stale.
+  await alice.page.getByTestId(tid.channelRow(otherChannelId)).click()
+  await alice.page.waitForURL(new RegExp(otherChannelId), { waitUntil: "commit" })
+  await expect(scroller).toBeVisible({ timeout: 20_000 })
+  dropWarmChannelWs = true
+
+  // Seed 40 new messages while Alice's cached warmChannelId stays stale at seq 25.
+  const newerProfile = await seedProfile(actors, warmChannelId, 40)
+  const latestId = newerProfile.ids.at(-1)!
+
+  // Hold ?entry=1 so the stale warm cache paints & settles first, then deliver +40 with a tail cursor inversion.
+  let releaseEntry!: () => void
+  const entryGate = new Promise<void>((resolve) => { releaseEntry = resolve })
+  let entryMatched!: () => void
+  const matchedEntry = new Promise<void>((resolve) => { entryMatched = resolve })
+  let intercepted = false
+  const routePattern = `**/api/community/channels/${warmChannelId}/messages**`
+  const routeHandler = async (route: import("@playwright/test").Route) => {
+    const url = new URL(route.request().url())
+    if (!intercepted && url.searchParams.get("entry") === "1") {
+      intercepted = true
+      entryMatched()
+      await entryGate
+      if (alice.page.isClosed()) return
+      const response = await route.fetch()
+      if (alice.page.isClosed()) return
+      const json = await response.json() as { messages?: Array<{ id: string; createdAt: string }> }
+      if (Array.isArray(json.messages) && json.messages.length >= 2) {
+        const prev = json.messages[json.messages.length - 2]!
+        const last = json.messages[json.messages.length - 1]!
+        if (prev.id > last.id) {
+          prev.createdAt = last.createdAt
+        } else {
+          prev.createdAt = new Date(Date.parse(last.createdAt) + 1).toISOString()
+        }
+      }
+      await route.fulfill({ response, json })
+      return
+    }
+    await route.continue()
+  }
+  await alice.page.route(routePattern, routeHandler)
+  actors.onCleanup(async () => {
+    releaseEntry()
+    if (!alice.page.isClosed()) await alice.page.unroute(routePattern, routeHandler)
+  })
+
+  await alice.page.getByTestId(tid.channelRow(warmChannelId)).click()
+  await alice.page.waitForURL(new RegExp(warmChannelId), { waitUntil: "commit" })
+  await matchedEntry
+  await expect(alice.page.getByTestId(tid.message(staleTailId))).toBeVisible({ timeout: 20_000 })
+
+  // Trigger a real DOM shrink on a rendered message row right before ?entry=1 grows by +40 messages.
+  await scroller.evaluate((element) => {
+    const rows = element.querySelectorAll<HTMLElement>("[data-msg-id]")
+    const target = rows[Math.max(0, rows.length - 2)]
+    if (target) {
+      target.style.height = "20px"
+      target.style.overflow = "hidden"
+    }
+  })
+  dropWarmChannelWs = false
+  releaseEntry()
+
+  await expect(alice.page.getByTestId(tid.message(latestId))).toBeVisible({ timeout: 30_000 })
+  await expect.poll(
+    () => scroller.evaluate((element) => {
+      const root = element as HTMLElement
+      const rootRect = root.getBoundingClientRect()
+      const occlusion = Number(root.dataset.composerOcclusion ?? 0)
+      const bottomLimit = rootRect.bottom - occlusion - 1
+      let lastVisibleId: string | null = null
+      for (const row of root.querySelectorAll<HTMLElement>("[data-msg-id]")) {
+        const rect = row.getBoundingClientRect()
+        if (rect.bottom > rootRect.top + 1 && rect.top < bottomLimit) {
+          lastVisibleId = row.dataset.msgId ?? null
+        }
+      }
+      const content = root.querySelector<HTMLElement>("[data-message-list-content]")
+      return {
+        distanceToEnd: Math.max(0, root.scrollHeight - root.clientHeight - root.scrollTop),
+        lastVisibleId,
+        followingTail: content?.getAttribute("data-following-tail"),
+        readReady: content?.getAttribute("data-read-position-ready"),
+      }
+    }),
+    { timeout: 20_000 },
+  ).toMatchObject({
+    lastVisibleId: latestId,
+    followingTail: "true",
+    readReady: "true",
+  })
+  const tailDistance = await scroller.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop))
+  expect(tailDistance).toBeLessThanOrEqual(40)
+
+  // Regression guard 1: intentional upward scroll must detach and stay away from bottom.
+  const box = (await scroller.boundingBox())!
+  await alice.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await alice.page.mouse.wheel(0, -1200)
+  await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-following-tail", "false", { timeout: 10_000 })
+  const detachedDistance = await scroller.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop))
+  expect(detachedDistance).toBeGreaterThan(200)
+
+  // Regression guard 2: explicit ?seq=10 deep-link jump must land on seq 10 and stay away from tail.
+  const seq10Id = initialProfile.ids[9]!
+  await alice.page.goto(`/c/channels/${serverId}/${warmChannelId}?seq=10`, { waitUntil: "commit" })
+  await expect(alice.page.getByTestId(tid.message(seq10Id))).toBeVisible({ timeout: 30_000 })
+  const seqDistance = await scroller.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop))
+  expect(seqDistance).toBeGreaterThan(200)
 })

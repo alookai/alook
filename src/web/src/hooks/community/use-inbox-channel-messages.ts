@@ -11,7 +11,7 @@ import { useCommunityWsStore } from "@/stores/community/ws"
 import { apiFetch } from "@/lib/api/client"
 import { isConversationAccessError, isConversationAnchorMissingError, shouldRefetchCommunityQueryOnReconnect, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { isAbortError } from "@/lib/errors"
-import { messageWindowNewestSeq, messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
+import { messageWindowNewestSeq, messageWindowOptions, normalizeLeadingNewestTailParam, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { getReadCoordinator } from "./read-coordinator"
@@ -106,7 +106,17 @@ export function useInboxChannelMessages(
       const result = hasPreviousPage
         ? await fetchPreviousPage({ cancelRefetch: false })
         : await refetch({ cancelRefetch: false })
-      const head = result.data?.pages[0]
+      let data = result.data
+      if (!result.isError && hasPreviousPage && data) {
+        const normalized = normalizeLeadingNewestTailParam(data, "newest")
+        if (normalized !== data) {
+          client.setQueryData<MessageWindowData>(communityKeys.channelMessagesWindow(channelId, { mode: "newest" }), (current) => (
+            current === data ? normalized : current
+          ))
+          data = normalized
+        }
+      }
+      const head = data?.pages[0]
       // A fresh terminal page can cover the tail even when a captured row was deleted.
       if (!result.isError && head && !head.hasMoreNewer && (!hasPreviousPage || head !== first)) {
         return { head, fetchedOlder: false }
@@ -119,7 +129,7 @@ export function useInboxChannelMessages(
     }
     await refetch({ cancelRefetch: false })
     return { head: null, fetchedOlder: false }
-  }, [fetchNextPage, fetchPreviousPage, first, hasPreviousPage, needsNewer, needsOlder, refetch])
+  }, [channelId, client, fetchNextPage, fetchPreviousPage, first, hasPreviousPage, needsNewer, needsOlder, refetch])
   useEffect(() => {
     if (!enabled || isFetching) return
     let active = true

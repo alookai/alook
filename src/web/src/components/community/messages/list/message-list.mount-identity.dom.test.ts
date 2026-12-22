@@ -10,6 +10,9 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { captureChannelMetadataToken } from "@/lib/community/navigation/conversation-qualification"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { tid } from "@/lib/community/testids"
+import { clearMessageListHeightCache, recordMeasuredItemSize, recordObservedScrollRect, resolveItemCacheKey } from "./message-list-height-cache"
+import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
+import { hashKey } from "@tanstack/react-query"
 import type { MessageRequestResult } from "@/lib/community/messages/message-position"
 
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
@@ -395,6 +398,39 @@ describe("peer arrival after upward takeover", () => {
     expect(scroller.querySelector('[data-msg-id="b39"]')).not.toBeNull()
     expect(Math.abs(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)).toBeLessThanOrEqual(1)
     expect(scroller.querySelector('[data-message-list-content]')).toHaveAttribute("data-read-position-ready", "true")
+    view.unmount()
+  })
+
+  it("mounts warm unread channel at tail and exposes data-following-tail even when newBoundary and newDividerBefore are present", () => {
+    clearMessageListHeightCache()
+    const msgs = makeSwitchMessages("u", "u1", "Alice", 1_700_000_000_000, 40)
+    const scopeKey = hashKey(["viewer", "ch-unread", null])
+    recordObservedScrollRect(scopeKey, 320, 500)
+    const flatTail = flattenMessageItems(msgs, "u30", false, false, "hidden", "viewer").findLast((item) => item.kind === "message")!
+    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(flatTail)!, 100, 320)
+
+    const view = render(React.createElement(MessageList, {
+      channelId: "ch-unread",
+      channel: "Unread",
+      viewerUserId: "viewer",
+      messages: msgs,
+      newDividerBefore: "u30",
+      newBoundary: { afterSeq: 29, target: { id: "u30", channelId: "ch-unread", seq: 30, authorId: "u1" } },
+      positionEntry: {},
+      positionDataState: "ready",
+      onOpenThread: () => {},
+    }))
+    const scroller = view.getByTestId(tid.messageScroller)
+    // Even on frame 0 before resize/rAF, mountAtTail must render the tail message instead of starting at scrollTop=0 row 0.
+    expect(scroller.querySelector('[data-msg-id="u39"]')).not.toBeNull()
+    expect(scroller.querySelector('[data-msg-id="u0"]')).toBeNull()
+
+    resize()
+    runFrames()
+    const content = scroller.querySelector("[data-message-list-content]")
+    expect(content).toHaveAttribute("data-read-position-ready", "true")
+    expect(content).toHaveAttribute("data-following-tail", "true")
+    expect(Math.abs(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)).toBeLessThanOrEqual(1)
     view.unmount()
   })
 })

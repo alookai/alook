@@ -891,4 +891,37 @@ describe("local New boundary derivation and cross-window lookup", () => {
     })
     expect(conversationEntryOptions(client, { ...target, anchorSeq: 999 }).initialData).toBeUndefined()
   })
+
+  it("rejects evicted-newer windows across findConversationEntryWindow, deriveLocalConversationNewBoundary, and contiguousWindowLatestSeq", async () => {
+    const { client, registry } = await createCommunityQueryOwner()
+    const value = entry()
+    const msg50 = { ...value.messages[0], id: "m50", seq: 50, createdAt: "2026-10-01T00:00:50.000Z" }
+    value.messages = [msg50]
+    value.readState = { channelId: "c1", lastReadMessageId: "m50", lastReadAt: msg50.createdAt, lastReadSeq: 40 }
+    value.page = { ...value.page, latestSeq: 100, hasMoreOlder: false, hasMoreNewer: false }
+    const resource = await publishConversationEntry(client, target, value, {
+      token: captureCommunityLiveSnapshotToken(client, "c1"),
+    })
+    const evictedWindow: MessageWindowData = {
+      pages: [{
+        messages: [{ id: "m50", seq: 50 }],
+        hasMoreOlder: false,
+        hasMoreNewer: false,
+        newestCursor: `${msg50.createdAt}|m50`,
+        latestSeq: 100,
+      }],
+      pageParams: [{ mode: "older", cursor: "2026-10-01T00:00:51.000Z|m51" }],
+    }
+    client.setQueryData(resource.windowKey, evictedWindow)
+    // Add live seq 101 to stream to prove contiguousWindowLatestSeq does not extend an evicted window.
+    const msg101 = { ...msg50, id: "m101", seq: 101, createdAt: "2026-10-01T00:01:41.000Z" }
+    const canonical101 = { ...msg101, channelId: "c1", embeds: [], reactions: [], attachments: [] }
+    await writeCommunityCollectionRows(registry, "messages", [{ ...msg50, channelId: "c1", embeds: [], reactions: [], attachments: [] }, canonical101], m => m.id)
+    registry.runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message: canonical101 })
+
+    const scope = getQualifiedConversationScope(client, target)!
+    expect(findConversationEntryWindow(client, target, scope, value.readState)).toBeUndefined()
+    expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 40)).toBeUndefined()
+    expect(contiguousWindowLatestSeq(client, target, evictedWindow)).toEqual({ latestSeq: 100, liveGap: false })
+  })
 })

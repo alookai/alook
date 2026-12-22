@@ -413,4 +413,88 @@ describe("useDesktopTabs", () => {
     })
     expect(result.current.bridge.peekSilentRestoreAnchorSeq("/c/me/dm-b")).toBeNull()
   })
+
+  it("ignores unsettled frame-1 viewports, clears stale anchors when following tail, and still captures detached channel and DM anchors", () => {
+    projections.registry.mockReturnValue({
+      ...makeRegistry("reader-tabs"),
+      collections: {
+        channels: new Map(),
+        messages: new Map([
+          ["m1", { channelId: "c1", seq: 1 }],
+          ["m25", { channelId: "c1", seq: 25 }],
+          ["dm1", { channelId: "dm-a", seq: 1 }],
+          ["dm30", { channelId: "dm-a", seq: 30 }],
+        ]),
+      },
+    })
+    const main = document.createElement("div")
+    main.id = "community-main-content"
+    const mountStream = (msgId: string, attrs: { readReady: string; followingTail: string }, scrollTop = 0) => {
+      const primary = document.createElement("div")
+      primary.dataset.desktopPrimary = ""
+      const stream = document.createElement("div")
+      stream.dataset.alook = "message-stream"
+      const viewport = document.createElement("div")
+      viewport.dataset.slot = "scroll-area-viewport"
+      Object.defineProperties(viewport, {
+        clientHeight: { value: 400, configurable: true },
+        scrollHeight: { value: 2000, configurable: true },
+        scrollTop: { value: scrollTop, writable: true, configurable: true },
+      })
+      const content = document.createElement("div")
+      content.setAttribute("data-message-list-content", "")
+      content.setAttribute("data-read-position-ready", attrs.readReady)
+      content.setAttribute("data-following-tail", attrs.followingTail)
+      const row = document.createElement("div")
+      row.dataset.msgId = msgId
+      row.getBoundingClientRect = () => new DOMRect(0, 12, 300, 60)
+      content.append(row)
+      viewport.append(content)
+      stream.append(viewport)
+      primary.append(stream)
+      main.replaceChildren(primary)
+    }
+    document.body.append(main)
+    try {
+      let seed = createInitialDesktopTabsState("reader-tabs", "/c/channels/s1/c1", 10)
+      seed = reduceDesktopTabsState(seed, { type: "open-tab", pathname: "/c/me/dm-a", activate: false, now: 20 }).state
+      const dmTabId = seed.tabs[0]!.id
+      seed = reduceDesktopTabsState(seed, { type: "record-anchor-seq", tabId: "home", anchorSeq: 77 }).state
+      seed = reduceDesktopTabsState(seed, { type: "record-anchor-seq", tabId: dmTabId, anchorSeq: 88 }).state
+      persistDesktopTabsState(seed)
+
+      const { result } = renderHook(() => useDesktopTabs({
+        accountId: "reader-tabs", frameHref: "/c/channels/s1/c1", enabled: true, adapter: TEST_ADAPTER, onNavigate: vi.fn(),
+      }))
+
+      // 1. Frame-1 unsettled (data-read-position-ready="false", scrollTop=0) must return undefined (keep prior anchor, never capture row 1).
+      mountStream("m1", { readReady: "false", followingTail: "true" }, 0)
+      act(() => { result.current.selectTab(dmTabId) })
+      expect(result.current.state.home.anchorSeq).toBe(77)
+
+      // 2. Following tail (data-following-tail="true") even if scrollTop=0 clears stale DM anchorSeq to null.
+      mountStream("dm1", { readReady: "true", followingTail: "true" }, 0)
+      act(() => { result.current.selectHome() })
+      expect(result.current.state.tabs[0]?.anchorSeq).toBeNull()
+
+      // 3. Genuinely detached channel tab captures anchorSeq 25.
+      mountStream("m25", { readReady: "true", followingTail: "false" }, 200)
+      act(() => { result.current.selectTab(dmTabId) })
+      expect(result.current.state.home.anchorSeq).toBe(25)
+
+      // 4. Genuinely detached DM tab captures anchorSeq 30 and restores it via silentRestore.
+      mountStream("dm30", { readReady: "true", followingTail: "false" }, 200)
+      act(() => { result.current.selectHome() })
+      expect(result.current.state.tabs[0]?.anchorSeq).toBe(30)
+      expect(result.current.bridge.peekSilentRestoreAnchorSeq("/c/channels/s1/c1")).toBe(25)
+
+      // 5. Following tail on channel clears anchorSeq 25 back to null.
+      mountStream("m25", { readReady: "true", followingTail: "true" }, 200)
+      act(() => { result.current.selectTab(dmTabId) })
+      expect(result.current.state.home.anchorSeq).toBeNull()
+      expect(result.current.bridge.peekSilentRestoreAnchorSeq("/c/me/dm-a")).toBe(30)
+    } finally {
+      main.remove()
+    }
+  })
 })
