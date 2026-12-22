@@ -273,11 +273,28 @@ export const PowerUserDarkMenuAndLowQuota: Story = {
 }
 
 export const MobileLightManageAccountsSheet: Story = {
+  globals: { viewport: { value: "mobile2" } },
   render: () => <MachinesAccountsSurface mobile preset="multi" />,
   play: async ({ canvasElement }) => {
     await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
     await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
-    await waitFor(async () => { await expect(document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)).not.toBeNull() })
+    const sheet = await waitFor(async () => {
+      const node = document.querySelector<HTMLElement>(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+      await expect(node).not.toBeNull()
+      return node!
+    })
+    // Verify real Chromium mobile (< 640px) touch-target heights: SelectTrigger >= 44px and TabsList does not clip 44px TabsTrigger.
+    await expect(window.innerWidth).toBeLessThan(640)
+    const selectTrigger = sheet.querySelector<HTMLElement>('[role="combobox"]')
+    const tabList = sheet.querySelector<HTMLElement>('[role="tablist"]')
+    const firstTab = sheet.querySelector<HTMLElement>('[role="tab"]')
+    await expect(selectTrigger).not.toBeNull()
+    await expect(tabList).not.toBeNull()
+    await expect(firstTab).not.toBeNull()
+    await expect(selectTrigger!.getBoundingClientRect().height).toBeGreaterThanOrEqual(44)
+    const tabHeight = firstTab!.getBoundingClientRect().height
+    await expect(tabHeight).toBeGreaterThanOrEqual(44)
+    await expect(tabList!.getBoundingClientRect().height).toBeGreaterThanOrEqual(tabHeight)
   },
 }
 
@@ -318,6 +335,59 @@ export const MobileDarkSignInSheet: Story = {
         document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
         ?? document.querySelector(`[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`)
       await expect(overlay?.textContent).toContain("Waiting for sign-in")
+    })
+  },
+}
+
+export const MobileDarkSingleAccountCleanSheet: Story = {
+  globals: { theme: "dark" },
+  render: () => <MachinesAccountsSurface mobile preset="single" />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => { await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark") })
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)).not.toBeNull()
+    })
+  },
+}
+
+export const DesktopMultiAccountSignInDialog: Story = {
+  render: () => <MachinesAccountsSurface preset="multi-signin" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
+    await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
+    await waitFor(async () => {
+      const dialog = document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
+      await expect(dialog?.textContent).toContain("Waiting for sign-in")
+    })
+  },
+}
+
+export const DesktopMultiAccountPopoverClean: Story = {
+  render: () => <MachinesAccountsSurface preset="multi" />,
+  play: async ({ canvasElement }) => {
+    await clickTestId(canvasElement, tid.machineRuntimeChip(WORK_MACBOOK.id, "claude"))
+    const popoverSelector = `[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`
+    await waitFor(async () => {
+      const popover = document.querySelector(popoverSelector)
+      await expect(popover?.textContent).toContain("Auto-switch")
+    })
+    const trigger = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Auto-switch threshold: Below 5%"]')
+    await expect(trigger).not.toBeNull()
+    await userEvent.click(trigger!)
+    const option10 = await waitFor(async () => {
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((el) => el.textContent?.includes("Below 10%"))
+      await expect(option).toBeDefined()
+      return option!
+    })
+    // Verify SelectContent (z-70) paints above PopoverContent (z-60) via real hit-testing.
+    const rect = option10.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    await expect(hit && option10.contains(hit)).toBe(true)
+    await userEvent.click(option10)
+    await waitFor(async () => {
+      await expect(document.querySelector(popoverSelector)).not.toBeNull()
     })
   },
 }
