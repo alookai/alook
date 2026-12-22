@@ -12,8 +12,47 @@ import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lif
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
-import { recordChannelScopedProfileBots, revokeScopedBotVisibility } from "./scoped-bot-visibility"
+import {
+  clearServerScopedBotVisibility,
+  recordServerScopedProfileBots,
+  revokeScopedBotVisibility,
+} from "./scoped-bot-visibility"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
+
+function maskCachedMemberQueriesForBot(
+  registry: CommunityDbRegistry,
+  queryClient: QueryClient,
+  userId: string,
+  maskToHuman: boolean,
+  serverId?: string,
+) {
+  type MemberEntry = { userId: string; isBot?: boolean; statusEmoji?: string | null; statusText?: string | null }
+  const maskList = (list?: MemberEntry[]) =>
+    list?.map((m) => (m.userId === userId ? { ...m, isBot: false, statusEmoji: undefined, statusText: undefined } : m))
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
+    const [, scope, scopeId, leaf] = query.queryKey
+    if (scope === "servers" && leaf === "members") {
+      if (serverId !== undefined && scopeId !== serverId) continue
+      const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
+      if (!data?.pages?.some((p) => p.members?.some((m) => m.userId === userId))) continue
+      if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, pages: data.pages.map((p) => ({ ...p, members: maskList(p.members) })) })
+    } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
+      if (serverId !== undefined) {
+        const chServerId = typeof scopeId === "string"
+          ? (registry.collections.channels.get(scopeId)?.serverId
+            ?? registry.runtime.ws.get().channelAccessScopes.get(scopeId)?.serverId)
+          : undefined
+        if (chServerId !== serverId) continue
+      }
+      const data = query.state.data as { members?: MemberEntry[] } | undefined
+      if (!data?.members?.some((m) => m.userId === userId)) continue
+      if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, members: maskList(data.members) })
+    } else {
+      continue
+    }
+    void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+  }
+}
 
 function projectProfilePatch(
   registry: CommunityDbRegistry,
@@ -174,9 +213,14 @@ export function projectCommunityWsEventToDb(
     case "community:message.create": {
       const projected = projectCommunityMessageCreate(event.message, event.channelId, contract)
       const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
+      const serverId = event.serverId
+        ?? registry.collections.channels.get(event.channelId)?.serverId
+        ?? registry.runtime.ws.get().channelAccessScopes.get(event.channelId)?.serverId
       notifyManager.batch(() => {
         void writeCanonicalProfilePatches(registry, graph.profiles.map(profile => communityUserProfilePatch(profile.id, profile)), true)
-        recordChannelScopedProfileBots(queryClient, event.channelId, graph.profiles)
+        if (typeof serverId === "string") {
+          recordServerScopedProfileBots(registry.runtime.serverBotVisibility, serverId, graph.profiles)
+        }
         ingestMessages(registry, event.channelId, graph.messages, graph.profiles, { alreadyValidated: true })
         if (event.message.createdAt && event.message.type !== "system") {
           patchRows(
@@ -387,6 +431,7 @@ export function projectCommunityWsEventToDb(
       })], registry, { event: true })
       return
     case "community:member.leave": {
+      clearServerScopedBotVisibility(registry.runtime.serverBotVisibility, event.serverId)
       void retireBotDirectoryScopes(registry, [{ kind: "bot-server", botId: event.userId, id: event.serverId }]).catch(error => console.error("Bot directory retirement failed", error))
       if (event.userId !== registry.accountId) {
         const channels = collectionRows(registry, "channels").filter((row) => row.serverId === event.serverId)
@@ -411,7 +456,13 @@ export function projectCommunityWsEventToDb(
       }
       return
     }
-    case "community:member.update":
+    case "community:member.update": {
+      const changeKeys = Object.keys(event.changes)
+      if (changeKeys.length === 0 && event.userId) {
+        revokeScopedBotVisibility(registry.runtime.serverBotVisibility, event.userId, event.serverId)
+        maskCachedMemberQueriesForBot(registry, queryClient, event.userId, true, event.serverId)
+        return
+      }
       patchRows(
         registry,
         "serverMemberships",
@@ -419,9 +470,10 @@ export function projectCommunityWsEventToDb(
         (row) => row.serverId === event.serverId
           && (row.memberId === event.memberId || Boolean(event.userId && row.userId === event.userId)),
         event.userId ? [serverMembershipKey(event.serverId, event.userId)] : undefined,
-        Object.keys(event.changes),
+        changeKeys,
       )
       return
+    }
     case "community:status.update":
       if (
         event.isBot === true
@@ -467,27 +519,9 @@ export function projectCommunityWsEventToDb(
           },
         })
       }
-      if (event.kind !== "bot") revokeScopedBotVisibility(queryClient, event.userId)
+      if (event.kind !== "bot") revokeScopedBotVisibility(registry.runtime.serverBotVisibility, event.userId)
       if (preserveOwnGlobalBot || (prevKind !== undefined && prevKind !== event.kind)) {
-        const maskToHuman = event.kind !== "bot"
-        type MemberEntry = { userId: string; isBot?: boolean; statusEmoji?: string | null; statusText?: string | null }
-        const maskList = (list?: MemberEntry[]) =>
-          list?.map((m) => (m.userId === event.userId ? { ...m, isBot: false, statusEmoji: undefined, statusText: undefined } : m))
-        for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
-          const [, scope, , leaf] = query.queryKey
-          if (scope === "servers" && leaf === "members") {
-            const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
-            if (!data?.pages?.some((p) => p.members?.some((m) => m.userId === event.userId))) continue
-            if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, pages: data.pages.map((p) => ({ ...p, members: maskList(p.members) })) })
-          } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
-            const data = query.state.data as { members?: MemberEntry[] } | undefined
-            if (!data?.members?.some((m) => m.userId === event.userId)) continue
-            if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, members: maskList(data.members) })
-          } else {
-            continue
-          }
-          void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
-        }
+        maskCachedMemberQueriesForBot(registry, queryClient, event.userId, event.kind !== "bot")
         void queryClient.invalidateQueries({ queryKey: ["community", "profile", event.userId] }, { cancelRefetch: false })
       }
       return

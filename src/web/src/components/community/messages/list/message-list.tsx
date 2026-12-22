@@ -341,6 +341,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   const prependPinKey = controller.scrollBridgeControl?.getPrependPinKey(
     resolvedProps.positioningActive !== false,
     firstMessageKeyOf(controller.items),
+    controller.items,
   ) ?? null
   return (
     <MessageOverlayHostProvider scrollRef={controller.scrollRef}>

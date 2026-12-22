@@ -13,10 +13,10 @@ import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
-  canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureRowKeyAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
-  computeTargetScrollTop, computeTrackedMessageVisibility, distanceFromEnd, findMessageIndex,
+  buildSyncedLayoutSnapshot, canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureRowKeyAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
+  computeTargetScrollTop, computeTrackedMessageVisibility, distanceFromEnd, estimatePrependPrefixDelta, findMessageIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
-  isInteractiveScrollTarget, isLeadingFirstKeyFoldTransition, leadingStateOf, measureMessageRow, resolveAnchorBounds, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
+  isInteractiveScrollTarget, isLeadingFirstKeyFoldTransition, isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry, resolveAnchorBounds, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type ConversationScrollInput, type PositionOutcome, type ReadingAnchor, type ReconcileTrigger,
   type ResolvedConversationScrollProps, type ScrollBridgeControl,
   type ScrollGeometrySnapshot, type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
@@ -92,7 +92,7 @@ function createScrollEngine(
   let fenceClearRaf: number | null = null
   let smoothSnapTimer: ReturnType<typeof setTimeout> | null = null
   let previewAnchor: ReadingAnchor | null = null
-  let reattachFoldIfAtTail = false
+  let reattachFoldRowKey: string | null = null
   let lastScrollInput = -Infinity
   let activeTouch: ActiveDrag | null = null
   const activePointers = new Map<number, ActiveDrag>()
@@ -106,28 +106,7 @@ function createScrollEngine(
   let jumpPassCount = 0
   let lastSyncedLayout: SyncedLayoutSnapshot | null = null
   const recordSyncedLayout = (root: HTMLDivElement, firstKey: string | null, tailKey: string | undefined) => {
-    if (!props.virtualizerBridge || !entryResolved || (state.mode !== "following" && state.mode !== "detached")) {
-      lastSyncedLayout = null
-      return
-    }
-    const totalSize = props.virtualizerBridge.getTotalSize()
-    if (totalSize < 0) {
-      lastSyncedLayout = null
-      return
-    }
-    lastSyncedLayout = {
-      root,
-      mode: state.mode,
-      itemsLength: props.items.length,
-      firstKey,
-      tailKey,
-      totalSize,
-      tailPaddingEnd: props.tailPaddingEnd,
-      viewportInsetEnd: props.viewportInsetEnd,
-      dataState: props.dataState,
-      hasMoreNewer: props.hasMoreNewer,
-      trackedMessageId: props.trackedMessageId,
-    }
+    lastSyncedLayout = buildSyncedLayoutSnapshot({ root, mode: state.mode, entryResolved, firstKey, tailKey, props })
   }
 
   const cancelScrollBookkeeping = () => {
@@ -243,7 +222,7 @@ function createScrollEngine(
     writeFence = null
     hiddenResumeFollowing = null
     lastSyncedLayout = null
-    reattachFoldIfAtTail = false
+    reattachFoldRowKey = null
     epoch += 1
     scrollBookkeepingNeedsAnchor = false
     state = { mode: "detached", reason, anchor: captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd, props.virtualizerBridge) }
@@ -321,13 +300,7 @@ function createScrollEngine(
     })
   }
 
-  const readGeometry = (root: HTMLDivElement): GeometrySnapshot => ({
-    clientHeight: root.clientHeight,
-    clientWidth: root.clientWidth,
-    scrollHeight: root.scrollHeight,
-    scrollTop: root.scrollTop,
-    tailPaddingEnd: props.tailPaddingEnd,
-  })
+  const readGeometry = (root: HTMLDivElement): GeometrySnapshot => readScrollGeometry(root, props.tailPaddingEnd)
 
   const snapshotGeometry = (root: HTMLDivElement, knownGeo?: GeometrySnapshot) => {
     lastGeometry = knownGeo ?? readGeometry(root)
@@ -337,15 +310,7 @@ function createScrollEngine(
     if (!initialSettled || hiddenResumeFollowing !== null || !prevGeo) return false
     const geo = knownGeo ?? readGeometry(root)
     if (writeFence && (writeFence.smooth || Math.abs(geo.scrollTop - writeFence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX)) return false
-    const dist = Math.max(0, geo.scrollHeight - geo.clientHeight - geo.scrollTop)
-    return (
-      prevGeo.clientHeight === geo.clientHeight
-      && prevGeo.clientWidth === geo.clientWidth
-      && prevGeo.tailPaddingEnd === props.tailPaddingEnd
-      && geo.scrollHeight > geo.clientHeight + 1
-      && geo.scrollTop < prevGeo.scrollTop - 0.5
-      && dist > CONVERSATION_TAIL_SPACE_PX
-    )
+    return isUpwardScrollAwayFromTailGeometry(prevGeo, geo, props.tailPaddingEnd)
   }
 
   const writeScrollTopToRoot = (root: HTMLDivElement, top: number, smooth: boolean, syncVirtualizer: boolean, knownGeo?: GeometrySnapshot) => {
@@ -546,15 +511,11 @@ function createScrollEngine(
           writeScrollTop(desired, false)
           if (Math.abs(root.scrollTop - desired) > 0.5) state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
         } else snapshotGeometry(root)
-      } else if (prepended && props.virtualizerBridge && state.anchor.firstMessageKey) {
-        const previousFirstKey = state.anchor.firstMessageKey
-        const movedFirstIdx = props.items.findIndex((item) => item.key === previousFirstKey)
-        if (movedFirstIdx > 0) {
-          const prefixDelta = props.virtualizerBridge.estimatePrefixHeight(props.items, movedFirstIdx)
-          if (prefixDelta > 0.5) {
-            writeScrollTop(root.scrollTop + prefixDelta, false)
-            state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
-          }
+      } else if (prepended) {
+        const prefixDelta = estimatePrependPrefixDelta(props.items, state.anchor.firstMessageKey, props.virtualizerBridge)
+        if (prefixDelta > 0) {
+          writeScrollTop(root.scrollTop + prefixDelta, false)
+          state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
         }
       }
       if (previewAnchor && trigger === "content-resize") {
@@ -564,10 +525,10 @@ function createScrollEngine(
       if ((prepended || leadingFoldTransition) && state.anchor) state.anchor.firstMessageKey = currentFirstKey
     } else snapshotGeometry(root)
     if (prepended || trigger === "layout-prepend") props.virtualizerBridge?.setTransientPinKeys([])
-    if (reattachFoldIfAtTail && trigger === "content-resize" && !props.hasMoreNewer) {
+    if (reattachFoldRowKey !== null && trigger === "content-resize" && !props.hasMoreNewer) {
       const dist = distanceFromEnd(root)
       if (dist <= CONVERSATION_TAIL_SPACE_PX) {
-        reattachFoldIfAtTail = false
+        reattachFoldRowKey = null
         state = { mode: "following", tailOffsetPx: Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX)) }
         syncIndicators(true)
         return true
@@ -584,6 +545,7 @@ function createScrollEngine(
     if (activeTouch?.draggedUp || Array.from(activePointers.values()).some((pt) => pt.draggedUp)) return
     const dist = distanceFromEnd(root)
     if ((explicitDownward || fromRelease) && dist <= CONVERSATION_TAIL_SPACE_PX) {
+      reattachFoldRowKey = null
       state = { mode: "following", tailOffsetPx: Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX)) }
       syncIndicators(true)
     }
@@ -593,6 +555,7 @@ function createScrollEngine(
     if (!props.visible || (request && !request.accepted)) return
     clearSmoothSnapTimer()
     jumpPassCount = 0
+    reattachFoldRowKey = null
     epoch += 1
     const opEpoch = epoch
     hiddenResumeFollowing = null
@@ -673,9 +636,10 @@ function createScrollEngine(
       previewAnchor = anchor
       return true
     },
-    getPrependPinKey(visible, currentFirstKey) {
+    getPrependPinKey(visible, currentFirstKey, nextItems) {
       if (!visible || state.mode !== "detached" || !state.anchor) return null
       if (prevFirstKey === null || currentFirstKey === null || prevFirstKey === currentFirstKey) return null
+      if (isLeadingFirstKeyFoldTransition(nextItems ?? props.items, prevFirstKey, currentFirstKey)) return null
       return state.anchor.anchorKey ?? state.anchor.anchorId
     },
     isInitialTailPending() { return !entryResolved && pendingInitialResizeSync && !props.initialPositionMessageId && !props.scrollToMessageId },
@@ -698,7 +662,8 @@ function createScrollEngine(
       jumpPassCount = 0
       presentOp = null; hiddenResumeFollowing = null; manualOriginEpoch = null
       targetIntent = null; positionedTarget = null; lastReportedReading = null; lastReportedReadingRange = null
-      automaticReadingEpoch = null; writeFence = null; lastSyncedLayout = null; lastGeometry = null; previewAnchor = null; reattachFoldIfAtTail = false; lastScrollInput = -Infinity
+      automaticReadingEpoch = null; writeFence = null; lastSyncedLayout = null; lastGeometry = null; previewAnchor = null; lastScrollInput = -Infinity
+      reattachFoldRowKey = null
       props.virtualizerBridge?.setTransientPinKeys([])
       consumedPresentVersion = props.presentVersion ?? 0
       consumedLocalSubmitVersion = props.localSubmitVersion ?? 0
@@ -1078,6 +1043,7 @@ function createScrollEngine(
           if (geo.scrollHeight > geo.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && geo.scrollTop < prevTop) detach(true, "user")
           else if (dist <= CONVERSATION_TAIL_SPACE_PX) state.tailOffsetPx = Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX))
         } else if (state.mode === "detached") {
+          if (delta < -0.5) reattachFoldRowKey = null
           if (delta > 0) tryReattach(true, false)
           const cur = getState()
           if (cur.mode === "detached") {
@@ -1111,9 +1077,13 @@ function createScrollEngine(
       const canUpwardTakeover = () => root.scrollHeight > root.clientHeight + 1 || props.hasMoreNewer || state.mode === "jumping"
       const onUpward = (captureWhenDetached = true) => {
         if (!props.visible || root.clientHeight <= 0 || !canUpwardTakeover()) return
-        lastScrollInput = performance.now(); reattachFoldIfAtTail = false
+        lastScrollInput = performance.now()
+        reattachFoldRowKey = null
         if (state.mode !== "detached") detach(true, "user")
-        else { manualOriginEpoch = epoch; if (captureWhenDetached) state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge) }
+        else {
+          manualOriginEpoch = epoch
+          if (captureWhenDetached) state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+        }
       }
       const onDownward = () => {
         if (!props.visible || root.clientHeight <= 0 || state.mode === "following") return
@@ -1277,14 +1247,16 @@ function createScrollEngine(
     },
     scrollToBottom() {
       if (!props.visible) return
-      clearSmoothSnapTimer(); jumpPassCount = 0; reattachFoldIfAtTail = false
+      clearSmoothSnapTimer(); jumpPassCount = 0
+      reattachFoldRowKey = null
       epoch += 1; initialSettled = true; entryResolved = true; pendingInitialResizeSync = false
       state = { mode: "jumping", kind: "present", targetId: null, align: "end", behavior: messageScrollBehavior(), notifyTarget: false }
       reconcileScroll("jump", { allowNotify: true }); syncIndicators(true)
     },
     jumpTo(messageId: string, behavior: ScrollBehavior = messageScrollBehavior()) {
       if (!props.visible || findMessageIndex(props.items, messageId) === null) return
-      clearSmoothSnapTimer(); jumpPassCount = 0; reattachFoldIfAtTail = false
+      clearSmoothSnapTimer(); jumpPassCount = 0
+      reattachFoldRowKey = null
       epoch += 1; initialSettled = true; entryResolved = true; pendingInitialResizeSync = false
       state = { mode: "jumping", kind: "message", targetId: messageId, align: "center", behavior: messageScrollBehavior(behavior), notifyTarget: false }
       reconcileScroll("jump", { allowNotify: true }); syncIndicators(true)
@@ -1293,9 +1265,16 @@ function createScrollEngine(
       if (!props.visible || state.mode === "jumping") return
       const anchor = captureRowKeyAnchor(getRoot(), props.items, rowKey, props.virtualizerBridge)
       if (!anchor) return
-      lastSyncedLayout = null; scrollBookkeepingNeedsAnchor = false
-      if (state.mode === "following") { reattachFoldIfAtTail = true; state = { mode: "detached", reason: "user", anchor }; syncIndicators(true) }
-      else state.anchor = anchor
+      lastSyncedLayout = null
+      scrollBookkeepingNeedsAnchor = false
+      if (state.mode === "following") {
+        reattachFoldRowKey = rowKey
+        state = { mode: "detached", reason: "user", anchor }
+        syncIndicators(true)
+      } else {
+        if (reattachFoldRowKey !== rowKey) reattachFoldRowKey = null
+        state.anchor = anchor
+      }
     },
     capturePageAnchor(direction: "older" | "newer", fillingViewport?: boolean) {
       if (paginationByDirection[direction] || state.mode === "jumping") return false as const
@@ -1421,7 +1400,15 @@ export function useConversationScroll(input: ConversationScrollInput) {
   const jumpTo = useCallback((messageId: string, behavior?: ScrollBehavior) => engine.jumpTo(messageId, behavior), [engine])
   const pinFoldRowAnchor = useCallback((rowKey: string) => engine.pinFoldRowAnchor(rowKey), [engine])
   const olderFillRetired = ui.olderFillRetired
-  const captureOlderPageAnchor = useCallback((fillingViewport?: boolean) => (!fillingViewport && olderFillRetired && (!scrollRef.current || scrollRef.current.clientHeight <= 0 || scrollRef.current.scrollHeight > scrollRef.current.clientHeight + 1) ? false as const : engine.capturePageAnchor("older", fillingViewport)), [engine, olderFillRetired])
+  const captureOlderPageAnchor = useCallback(
+    (fillingViewport?: boolean) => (
+      !fillingViewport && olderFillRetired
+        && (!scrollRef.current || scrollRef.current.clientHeight <= 0 || scrollRef.current.scrollHeight > scrollRef.current.clientHeight + 1)
+        ? false as const
+        : engine.capturePageAnchor("older", fillingViewport)
+    ),
+    [engine, olderFillRetired],
+  )
   const captureNewerPageAnchor = useCallback(() => engine.capturePageAnchor("newer"), [engine])
 
   const awaitingTarget = !!scrollToMessageId && ui.positionedTarget !== scrollToMessageId

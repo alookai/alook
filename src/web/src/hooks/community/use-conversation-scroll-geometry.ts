@@ -122,15 +122,92 @@ export function isLeadingFirstKeyFoldTransition(
   const firstMsgIdx = items.findIndex((item) => item.kind === "message")
   if (firstMsgIdx < 0) return false
   const firstMsg = items[firstMsgIdx]!
-  for (let i = 0; i < firstMsgIdx; i += 1) {
+  for (let i = 0; i < items.length; i += 1) {
     const item = items[i]!
     if (item.kind !== "message_chain_fold" && item.kind !== "bot_error_fold") continue
-    if (!item.expanded && item.hiddenMessageIds.some((id) => `msg:id:${id}` === prevFirstKey)) return true
-    if (item.expanded && firstMsg.kind === "message" && firstMsg.key === currentFirstKey && item.hiddenMessageIds.includes(firstMsg.m.id)) {
-      return true
+    if (!item.expanded) {
+      if (item.hiddenMessageIds.some((id) => `msg:id:${id}` === prevFirstKey)) return true
+      continue
+    }
+    if (i < firstMsgIdx && firstMsg.kind === "message" && firstMsg.key === currentFirstKey && item.hiddenMessageIds.includes(firstMsg.m.id)) {
+      const hidden = new Set(item.hiddenMessageIds)
+      for (let j = firstMsgIdx + 1; j < items.length; j += 1) {
+        const next = items[j]!
+        if (next.kind !== "message" || hidden.has(next.m.id)) continue
+        return next.key === prevFirstKey
+      }
     }
   }
   return false
+}
+
+export function readScrollGeometry(root: HTMLDivElement, tailPaddingEnd: number): ScrollGeometrySnapshot {
+  return {
+    clientHeight: root.clientHeight,
+    clientWidth: root.clientWidth,
+    scrollHeight: root.scrollHeight,
+    scrollTop: root.scrollTop,
+    tailPaddingEnd,
+  }
+}
+
+export function estimatePrependPrefixDelta(
+  items: readonly FlatItem[],
+  previousFirstKey: string | null | undefined,
+  bridge: VirtualizerScrollBridge | undefined,
+): number {
+  if (!bridge || !previousFirstKey) return 0
+  const movedFirstIdx = items.findIndex((item) => item.key === previousFirstKey)
+  if (movedFirstIdx <= 0) return 0
+  const prefixDelta = bridge.estimatePrefixHeight(items, movedFirstIdx)
+  return prefixDelta > 0.5 ? prefixDelta : 0
+}
+
+export function buildSyncedLayoutSnapshot(params: {
+  root: HTMLDivElement
+  mode: ScrollState["mode"]
+  entryResolved: boolean
+  firstKey: string | null
+  tailKey: string | undefined
+  props: Pick<
+    ResolvedConversationScrollProps,
+    "items" | "virtualizerBridge" | "tailPaddingEnd" | "viewportInsetEnd" | "dataState" | "hasMoreNewer" | "trackedMessageId"
+  >
+}): SyncedLayoutSnapshot | null {
+  const { root, mode, entryResolved, firstKey, tailKey, props } = params
+  if (!props.virtualizerBridge || !entryResolved || (mode !== "following" && mode !== "detached")) return null
+  const totalSize = props.virtualizerBridge.getTotalSize()
+  if (totalSize < 0) return null
+  return {
+    root,
+    mode,
+    itemsLength: props.items.length,
+    firstKey,
+    tailKey,
+    totalSize,
+    tailPaddingEnd: props.tailPaddingEnd,
+    viewportInsetEnd: props.viewportInsetEnd,
+    dataState: props.dataState,
+    hasMoreNewer: props.hasMoreNewer,
+    trackedMessageId: props.trackedMessageId,
+  }
+}
+
+export function isUpwardScrollAwayFromTailGeometry(
+  prevGeo: ScrollGeometrySnapshot | null,
+  geo: ScrollGeometrySnapshot,
+  tailPaddingEnd: number,
+): boolean {
+  if (!prevGeo) return false
+  const dist = Math.max(0, geo.scrollHeight - geo.clientHeight - geo.scrollTop)
+  return (
+    prevGeo.clientHeight === geo.clientHeight
+    && prevGeo.clientWidth === geo.clientWidth
+    && prevGeo.tailPaddingEnd === tailPaddingEnd
+    && geo.scrollHeight > geo.clientHeight + 1
+    && geo.scrollTop < prevGeo.scrollTop - 0.5
+    && dist > CONVERSATION_TAIL_SPACE_PX
+  )
 }
 
 export function clampScrollTop(root: HTMLElement, value: number): number {
@@ -236,32 +313,10 @@ export function captureRowKeyAnchor(
   bridge?: VirtualizerScrollBridge,
 ): ReadingAnchor | null {
   if (!root || root.clientHeight <= 0 || !rowKey) return null
-  const firstMessageKey = firstMessageKeyOf(items)
-  const el = queryRowByKey(root, rowKey)
-  const bounds = messageContentBounds(el)
-  if (bounds) {
-    return {
-      anchorId: "",
-      anchorKey: rowKey,
-      viewportOffset: bounds.top - root.getBoundingClientRect().top,
-      firstMessageKey,
-    }
-  }
-  if (bridge) {
-    const idx = items.findIndex((item) => item.key === rowKey)
-    if (idx >= 0) {
-      const itemBounds = bridge.getItemBounds(idx)
-      if (itemBounds && itemBounds.size > 0) {
-        return {
-          anchorId: "",
-          anchorKey: rowKey,
-          viewportOffset: (bridge.getListTopOffset() + itemBounds.start) - root.scrollTop,
-          firstMessageKey,
-        }
-      }
-    }
-  }
-  return null
+  const probe: ReadingAnchor = { anchorId: "", anchorKey: rowKey, viewportOffset: 0, firstMessageKey: firstMessageKeyOf(items) }
+  const bounds = resolveAnchorBounds(root, { items, virtualizerBridge: bridge }, probe)
+  if (!bounds) return null
+  return { ...probe, viewportOffset: bounds.top - root.getBoundingClientRect().top }
 }
 
 export function captureBridgeAnchor(
@@ -628,12 +683,8 @@ export function computeDragAnchorAdjustment(
     return prefixChanged ? { kind: "update-first-key", firstKey: currentFirstKey } : { kind: "none" }
   }
   if (prefixChanged && props.virtualizerBridge && anchor.firstMessageKey) {
-    const previousFirstKey = anchor.firstMessageKey
-    const movedFirstIdx = props.items.findIndex((item) => item.key === previousFirstKey)
-    if (movedFirstIdx > 0) {
-      const prefixDelta = props.virtualizerBridge.estimatePrefixHeight(props.items, movedFirstIdx)
-      if (prefixDelta > 0.5) return { kind: "compensate", delta: prefixDelta }
-    }
+    const prefixDelta = estimatePrependPrefixDelta(props.items, anchor.firstMessageKey, props.virtualizerBridge)
+    if (prefixDelta > 0) return { kind: "compensate", delta: prefixDelta }
     return { kind: "update-first-key", firstKey: currentFirstKey }
   }
   return { kind: "none" }
@@ -726,7 +777,7 @@ export type ScrollBridgeControl = {
   getJumpTargetKey: () => string | null
   notifyTotalSizeChanged: (options?: { defer?: boolean }) => void
   shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number, scrollOffset?: number | null) => boolean
-  getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
+  getPrependPinKey: (visible: boolean, currentFirstKey: string | null, nextItems?: readonly FlatItem[]) => string | null
   isInitialTailPending?: () => boolean
   onBeforeVirtualizerScroll?: () => void
 }
