@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import rawSelect from "./select.tsx?raw"
+import rawTooltip from "./tooltip.tsx?raw"
 import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
 import {
   Select,
@@ -43,6 +45,7 @@ describe("Select scroll buttons", () => {
       const up = host.querySelector('[data-slot="select-scroll-up-button"]')
       const down = host.querySelector('[data-slot="select-scroll-down-button"]')
       expect(popup).toHaveAttribute("data-alook-popup-motion", "")
+      expect(popup?.parentElement).toHaveClass("isolate", "z-70")
       expect(popup).not.toHaveClass("p-1", "p-2")
       expect(itemsRoot).not.toBeNull()
       expect(itemsRoot).toHaveClass("p-1")
@@ -97,5 +100,11 @@ describe("Select scroll buttons", () => {
     } finally {
       host.remove()
     }
+  })
+
+  it("layers the select positioner at z-70 (above z-60 popovers and below z-80 tooltips)", () => {
+    expect(rawSelect).toContain('className="isolate z-70"')
+    expect(rawSelect).not.toContain('className="isolate z-50"')
+    expect(rawTooltip).toContain('className="pointer-events-none isolate z-80"')
   })
 })

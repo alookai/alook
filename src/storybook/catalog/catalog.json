@@ -3996,6 +3996,7 @@
         "AccountStatusLine",
         "InlineSignInCard",
         "MachineAccountsDialog",
+        "MachineAccountsDialogBody",
         "MachineRuntimeAccountsSection"
       ],
       "kind": "composition",
@@ -13692,9 +13693,9 @@
       "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
     },
     {
-      "id": "web-business-machines-multi-account--mobile-single-account-clean-sheet",
+      "id": "web-business-machines-multi-account--mobile-dark-single-account-clean-sheet",
       "title": "Web/Business/Machines Multi-Account",
-      "name": "Mobile Single Account Clean Sheet",
+      "name": "Mobile Dark Single Account Clean Sheet",
       "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
     },
     {

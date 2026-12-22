@@ -322,10 +322,11 @@ export const MobileDarkSignInSheet: Story = {
   },
 }
 
-export const MobileSingleAccountCleanSheet: Story = {
+export const MobileDarkSingleAccountCleanSheet: Story = {
   globals: { theme: "dark" },
   render: () => <MachinesAccountsSurface mobile preset="single" />,
   play: async ({ canvasElement }) => {
+    await waitFor(async () => { await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark") })
     await clickTestId(canvasElement, tid.machineActions(WORK_MACBOOK.id))
     await clickTestId(document, tid.machineManageAccounts(WORK_MACBOOK.id))
     await waitFor(async () => {
@@ -350,9 +351,26 @@ export const DesktopMultiAccountPopoverClean: Story = {
   render: () => <MachinesAccountsSurface preset="multi" />,
   play: async ({ canvasElement }) => {
     await clickTestId(canvasElement, tid.machineRuntimeChip(WORK_MACBOOK.id, "claude"))
+    const popoverSelector = `[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`
     await waitFor(async () => {
-      const popover = document.querySelector(`[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`)
+      const popover = document.querySelector(popoverSelector)
       await expect(popover?.textContent).toContain("Auto-switch")
+    })
+    const trigger = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Auto-switch threshold: Below 5%"]')
+    await expect(trigger).not.toBeNull()
+    await userEvent.click(trigger!)
+    const option10 = await waitFor(async () => {
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((el) => el.textContent?.includes("Below 10%"))
+      await expect(option).toBeDefined()
+      return option!
+    })
+    // Verify SelectContent (z-70) paints above PopoverContent (z-60) via real hit-testing.
+    const rect = option10.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    await expect(hit && option10.contains(hit)).toBe(true)
+    await userEvent.click(option10)
+    await waitFor(async () => {
+      await expect(document.querySelector(popoverSelector)).not.toBeNull()
     })
   },
 }

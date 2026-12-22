@@ -326,6 +326,8 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     await user.click(screen.getByRole("combobox", { name: "Auto-switch threshold: Below 5%" }))
     await user.click(await screen.findByRole("option", { name: "Below 10%" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: true, switchThresholdPercent: 10, expectedRevision: 4 }))
+    // Selecting an option from the Select popup must keep the outer runtime Popover open.
+    expect(view.getByTestId(tid.machineRuntimePopover("m1", "claude"))).toBeInTheDocument()
   })
 
   it("shows conditional paste-code input ONLY on awaiting_code, keeps Cancel enabled during busy, intercepts external links, and strips raw flow errors", async () => {
@@ -445,7 +447,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     expect(screen.getByRole("button", { name: "Refresh quotas" })).toBeDisabled()
     failedView.unmount()
 
-    // All 5 pools (Claude, Codex, Antigravity, Devin, OpenCode) render wrapped TabsList without clipping,
+    // All 5 pools (Claude, Codex, Antigravity, Devin, OpenCode) render single-row scrollable TabsList without wrapping,
     // reactive pools show "Ready" / "Rate limited", OpenCode awaiting_code prompts for API key,
     // and legacy accounts-v1-only daemon shows DAEMON_UPDATE_REQUIRED on reactive tabs without wedging.
     const allFiveMachine: MachineWithOptionalCapabilities = {
@@ -528,5 +530,49 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     expect(legacyDialog).toHaveTextContent("Update Alook on this machine to manage accounts.")
     expect(legacyReactiveView.getByTestId(tid.machineRuntimeAddAccount("m1", "devin"))).toBeDisabled()
     legacyReactiveView.unmount()
+
+    // Opening mobile Manage accounts directly on an off-screen 5th provider (OpenCode) attaches
+    // useHorizontalOverflowRail inside the Portal, reveals the active tab, and translates vertical wheel scroll.
+    mocks.isMobile = true
+    const originalGetRect = HTMLElement.prototype.getBoundingClientRect
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("role") === "tablist") return DOMRect.fromRect({ x: 16, y: 80, width: 358, height: 48 })
+      if (this.getAttribute("role") === "tab" && this.textContent?.includes("OpenCode")) {
+        return DOMRect.fromRect({ x: 460, y: 83, width: 112, height: 44 })
+      }
+      return originalGetRect.call(this)
+    })
+    try {
+      const mobilePortalSnapshot: MachineAccountsSnapshot = {
+        revision: 9,
+        pools: [
+          ...allFiveSnapshot.pools.filter((p) => p.poolId !== "opencode"),
+          {
+            poolId: "opencode",
+            activeAccountId: null,
+            autoSwitchEnabled: false,
+            switchThresholdPercent: 5,
+            accounts: [
+              { id: "default", label: "Default", isDefault: true, order: 0, status: "ready" },
+              { id: "oc-work", label: "Work", isDefault: false, order: 1, status: "ready" },
+            ],
+          },
+        ],
+      }
+      const portalView = renderWithClient(allFiveMachine, { snapshot: mobilePortalSnapshot })
+      wireAutoAck(portalView.client, mobilePortalSnapshot)
+      fireEvent.click(portalView.getByTestId(tid.machineRuntimeChip("m1", "opencode")))
+      await portalView.findByTestId(tid.machineManageAccountsDialog("m1"))
+      const portalTabList = screen.getByRole("tablist")
+      Object.defineProperty(portalTabList, "scrollWidth", { value: 580, configurable: true })
+      Object.defineProperty(portalTabList, "clientWidth", { value: 358, configurable: true })
+      expect(portalTabList.scrollLeft).toBeGreaterThan(0)
+      const beforeWheel = portalTabList.scrollLeft
+      portalTabList.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, cancelable: true }))
+      expect(portalTabList.scrollLeft).toBe(beforeWheel + 20)
+      portalView.unmount()
+    } finally {
+      rectSpy.mockRestore()
+    }
   })
 })
