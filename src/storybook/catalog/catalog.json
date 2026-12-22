@@ -8078,7 +8078,8 @@
         "BlockerAvatarStack",
         "BotAvatarStack",
         "TaskStatusBadge",
-        "TaskStatusGlyph"
+        "TaskStatusGlyph",
+        "TaskWaitingOn"
       ],
       "kind": "composition",
       "examples": [

@@ -2,14 +2,26 @@
 
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
-import { formatTaskBlockerLabel, formatTaskBotLabel, formatTaskPlainText, formatTaskPreviewText, formatTaskTitle, type BotTask } from "@/lib/community/models/bot-task"
+import {
+  formatTaskBlockerLabel,
+  formatTaskBlockerTooltip,
+  formatTaskBotLabel,
+  formatTaskPlainText,
+  formatTaskPreviewText,
+  formatTaskTitle,
+  type BotTask,
+} from "@/lib/community/models/bot-task"
 import { cn } from "@/lib/utils"
 import { BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph } from "./task-status-indicator"
 import styles from "./message-task-pill.module.css"
 
-export function MessageTaskPill({ task, onOpen, className }: {
-  task: BotTask; onOpen?: (task: BotTask) => void; className?: string
-}) {
+type MessageTaskPillProps = {
+  task: BotTask
+  onOpen?: (task: BotTask) => void
+  className?: string
+}
+
+export function MessageTaskPill({ task, onOpen, className }: MessageTaskPillProps) {
   const meta = TASK_STATUS_META[task.status]
   const rawNote = task.latestNote?.trim()
   const summary = rawNote ? formatTaskPreviewText(rawNote) : formatTaskTitle(task)
@@ -18,19 +30,33 @@ export function MessageTaskPill({ task, onOpen, className }: {
     : formatTaskPlainText(task.title, task.participants.map((p) => p.botName))
   const botLabel = formatTaskBotLabel(task.participants) || "Bot"
   const blockerLabel = task.status === "blocked" ? formatTaskBlockerLabel(task.blockedBy) : ""
+  const blockerTooltip = task.status === "blocked" ? formatTaskBlockerTooltip(task.blockedBy) : undefined
+  const ariaLabel = `${botLabel} task: ${meta.label}${blockerLabel ? `, waiting on ${blockerLabel}` : ""}. ${plainSummary}`
+
   return (
     <div data-slot="message-task-pill-wrap" className={cn("-mt-0.5 flex w-full min-w-0 items-start", className)}>
       <button
-        type="button" data-slot="message-task-pill" data-testid={`message-task-pill-${task.id}`} data-task-id={task.id} data-task-status={task.status}
-        onClick={() => onOpen?.(task)} aria-label={`${botLabel} task: ${meta.label}${blockerLabel ? `, waiting on ${blockerLabel}` : ""}. ${plainSummary}`}
+        type="button"
+        data-slot="message-task-pill"
+        data-testid={`message-task-pill-${task.id}`}
+        data-task-id={task.id}
+        data-task-status={task.status}
+        onClick={() => onOpen?.(task)}
+        aria-label={ariaLabel}
         className={cn(styles.taskChip, "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}
       >
         <BotAvatarStack participants={task.participants} size={16} />
         <span className="shrink-0 whitespace-nowrap font-medium text-foreground">{botLabel}</span>
         {task.status === "blocked" ? (
-          <span className={styles.taskChipBlockedPill}>
+          <span
+            data-slot="message-task-blocked-pill"
+            title={blockerTooltip}
+            className={styles.taskChipBlockedPill}
+          >
             <TaskStatusGlyph status="blocked" size="sm" />
-            <span>{blockerLabel ? `${meta.label} · ${blockerLabel}` : meta.label}</span>
+            <span className="min-w-0 truncate">
+              {blockerLabel ? `${meta.label} · ${blockerLabel}` : meta.label}
+            </span>
           </span>
         ) : (
           <>
@@ -39,7 +65,9 @@ export function MessageTaskPill({ task, onOpen, className }: {
           </>
         )}
         <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
-        <span className="min-w-0 truncate text-muted-foreground" title={plainSummary}><InlineMarkdown text={summary} /></span>
+        <span className="min-w-0 truncate text-muted-foreground" title={plainSummary}>
+          <InlineMarkdown text={summary} />
+        </span>
         <ArrowUpRight isAnimated={false} aria-hidden="true" className={styles.taskChipArrow} />
       </button>
     </div>

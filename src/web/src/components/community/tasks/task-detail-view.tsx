@@ -32,7 +32,6 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import {
   buildTaskDetailTimeline,
-  formatTaskBlockerLabel,
   formatTaskPreviewText,
   formatTaskTitle,
   taskChannelPillMeta,
@@ -45,7 +44,7 @@ import type { FileAttachment, ImagePreview } from "@/lib/community/models/messag
 import type { Member } from "@/lib/community/models/people"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
-import { BlockerAvatarStack, TaskStatusBadge, TaskStatusGlyph } from "./task-status-indicator"
+import { TaskStatusBadge, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
 const EMPTY_MEMBERS: Member[] = []
 const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
@@ -224,7 +223,6 @@ export function TaskDetailView({
   )
   const pill = taskChannelPillMeta(task, serverName)
   const cleanTitle = useMemo(() => formatTaskTitle(task), [task])
-  const headerBlockerLabel = task.status === "blocked" ? formatTaskBlockerLabel(task.blockedBy) : ""
   const composerRef = useRef<ComposerHandle>(null)
   const [replyState, setReplyState] = useState<{ taskId: string; target: TaskSelectedReply | null }>(
     () => ({ taskId: task.messageId, target: initialReplyTarget }),
@@ -394,12 +392,14 @@ export function TaskDetailView({
         <div className="flex min-w-0 items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <TaskStatusBadge status={task.status} />
-            {task.status === "blocked" && headerBlockerLabel && task.blockedBy && (
-              <span data-slot="task-detail-waiting-on" className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <span className="shrink-0">Waiting on</span>
-                <BlockerAvatarStack blockers={task.blockedBy} size={16} max={2} />
-                <span className="truncate font-medium text-foreground">{headerBlockerLabel}</span>
-              </span>
+            {task.status === "blocked" && (
+              <TaskWaitingOn
+                blockers={task.blockedBy}
+                dataSlot="task-detail-waiting-on"
+                avatarSize={16}
+                className="text-xs text-muted-foreground"
+                nameClassName="text-foreground"
+              />
             )}
             <ChannelPill
               state="ready"
@@ -502,8 +502,8 @@ export function TaskDetailView({
                 const cleanEventNote = item.event.note?.trim()
                   ? formatTaskPreviewText(item.event.note)
                   : null
-                const eventBlockerLabel =
-                  item.event.kind === "blocked" ? formatTaskBlockerLabel(item.event.blockedBy) : ""
+                const hasEventBlockers =
+                  item.event.kind === "blocked" && Boolean(item.event.blockedBy?.length)
                 return (
                   <div
                     key={item.id}
@@ -526,17 +526,17 @@ export function TaskDetailView({
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
                         <span className="font-medium text-foreground/85">{item.event.botName}</span>
                         <span>{item.actionLabel}</span>
-                        {eventBlockerLabel && item.event.blockedBy && (
+                        {hasEventBlockers && (
                           <>
                             <span aria-hidden="true" className="text-muted-foreground/50">·</span>
-                            <span
-                              data-slot="task-event-waiting-on"
-                              className="inline-flex min-w-0 items-center gap-1"
-                            >
-                              <span>waiting on</span>
-                              <BlockerAvatarStack blockers={item.event.blockedBy} size={14} max={2} />
-                              <span className="font-medium text-foreground/85">{eventBlockerLabel}</span>
-                            </span>
+                            <TaskWaitingOn
+                              blockers={item.event.blockedBy}
+                              dataSlot="task-event-waiting-on"
+                              prefix="waiting on"
+                              avatarSize={14}
+                              className="gap-1"
+                              nameClassName="text-foreground/85"
+                            />
                           </>
                         )}
                         <span aria-hidden="true" className="text-muted-foreground/50">·</span>

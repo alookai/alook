@@ -4,7 +4,7 @@ import { CircleAlert, CircleCheck } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import type { BotTaskBlocker, BotTaskParticipant, BotTaskStatus } from "@/lib/community/models/bot-task"
+import { formatTaskBlockerLabel, formatTaskBlockerTooltip, type BotTaskBlocker, type BotTaskParticipant, type BotTaskStatus } from "@/lib/community/models/bot-task"
 import { cn } from "@/lib/utils"
 import styles from "./message-task-pill.module.css"
 
@@ -55,7 +55,13 @@ export function BotAvatarStack({ participants, size = 14, max = 3 }: { participa
   )
 }
 
-export function BlockerAvatarStack({ blockers, size = 14, max = 2 }: { blockers: readonly BotTaskBlocker[]; size?: number; max?: number }) {
+type BlockerAvatarStackProps = {
+  blockers: readonly BotTaskBlocker[]
+  size?: number
+  max?: number
+}
+
+function BlockerAvatarStack({ blockers, size = 14, max = 2 }: BlockerAvatarStackProps) {
   const visible = blockers.slice(0, max)
   return (
     <span aria-hidden="true" className="inline-flex shrink-0 items-center -space-x-1">
@@ -64,6 +70,39 @@ export function BlockerAvatarStack({ blockers, size = 14, max = 2 }: { blockers:
           <Avatar label={b.avatar || avatarInitial(b.name)} seed={b.id} size={size} />
         </span>
       ))}
+    </span>
+  )
+}
+
+type TaskWaitingOnProps = {
+  blockers: readonly BotTaskBlocker[] | undefined
+  dataSlot: string
+  prefix?: string
+  avatarSize?: number
+  className?: string
+  nameClassName?: string
+}
+
+export function TaskWaitingOn({
+  blockers,
+  dataSlot,
+  prefix = "Waiting on",
+  avatarSize = 14,
+  className,
+  nameClassName,
+}: TaskWaitingOnProps) {
+  const label = formatTaskBlockerLabel(blockers)
+  if (!label || !blockers || blockers.length === 0) return null
+  const tooltip = formatTaskBlockerTooltip(blockers)
+  return (
+    <span
+      data-slot={dataSlot}
+      title={tooltip}
+      className={cn("inline-flex min-w-0 items-center gap-1.5", className)}
+    >
+      <span className="shrink-0">{prefix}</span>
+      <BlockerAvatarStack blockers={blockers} size={avatarSize} max={2} />
+      <span className={cn("min-w-0 truncate font-medium", nameClassName)}>{label}</span>
     </span>
   )
 }

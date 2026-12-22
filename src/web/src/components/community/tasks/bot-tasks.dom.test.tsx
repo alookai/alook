@@ -1652,4 +1652,69 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(view.queryByRole("button", { name: "Reply" })).not.toBeNull()
     view.unmount()
   })
+
+  it("truncates long MessageTaskPill blocker labels with full tooltip (P1-3, P2-6), keeps TaskWaitingOn tooltip/truncate on header & events (P2-4), and isolates multi-bot blockers in groupTasksByBot (P2-5)", () => {
+    const blockers = [
+      { id: "u_1", name: "Alexandria Montgomery-Smythe" },
+      { id: "u_2", name: "Jordan" },
+      { id: "u_3", name: "Maya" },
+    ]
+    const longTask = makeTask({
+      id: "m_long_block",
+      status: "blocked",
+      blockedBy: blockers,
+      latestNote: "Waiting on design approval",
+      participants: [
+        { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Waiting on design approval", blockedBy: blockers, updatedAt: "2026-12-22T01:05:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
+      ],
+    })
+    const pill = render(<MessageTaskPill task={longTask} />)
+    const blockedChip = pill.container.querySelector('[data-slot="message-task-blocked-pill"]') as HTMLElement
+    expect(blockedChip).not.toBeNull()
+    expect(blockedChip.getAttribute("title")).toBe("Waiting on Alexandria Montgomery-Smythe, Jordan, Maya")
+    const truncatedLabel = blockedChip.querySelector("span.truncate") as HTMLElement
+    expect(truncatedLabel).not.toBeNull()
+    expect(truncatedLabel.textContent).toBe("Blocked · Alexandria Montgomery-Smythe +2")
+    pill.unmount()
+
+    const detail = render(
+      <TaskDetailView
+        task={longTask}
+        sourceMessage={{ id: "m_long_block", channelId: "ch1", type: "chat", seq: 5, authorId: "u_1", authorName: "Alex", content: "Review", createdAt: "2026-12-22T01:00:00.000Z" }}
+        events={[{ id: "ev_b", botId: "b1", botName: "Alli", kind: "blocked", note: "Need decision", blockedBy: blockers, createdAt: "2026-12-22T01:05:00.000Z" }]}
+      />,
+    )
+    const headerWaiting = detail.container.querySelector('[data-slot="task-detail-waiting-on"]') as HTMLElement
+    const eventWaiting = detail.container.querySelector('[data-slot="task-event-waiting-on"]') as HTMLElement
+    expect(headerWaiting.getAttribute("title")).toBe("Waiting on Alexandria Montgomery-Smythe, Jordan, Maya")
+    expect(eventWaiting.getAttribute("title")).toBe("Waiting on Alexandria Montgomery-Smythe, Jordan, Maya")
+    expect(eventWaiting.querySelector("span.truncate")?.textContent).toBe("Alexandria Montgomery-Smythe +2")
+    detail.unmount()
+
+    // P2-5: multi-bot task never misattributes Bot B's aggregate task.blockedBy onto Bot A when Bot A has no own blockedBy
+    const multiBotTask = makeTask({
+      id: "m_multi_block",
+      status: "blocked",
+      blockedBy: [{ id: "u_2", name: "Jordan" }],
+      participants: [
+        { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Legacy block without blockedBy", updatedAt: "2026-12-22T01:04:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
+        { botId: "b2", botName: "Sam", status: "blocked", latestNote: "Waiting on Jordan", blockedBy: [{ id: "u_2", name: "Jordan" }], updatedAt: "2026-12-22T01:05:00.000Z", createdAt: "2026-12-22T01:01:00.000Z" },
+      ],
+    })
+    const groupedMulti = groupTasksByBot([multiBotTask])
+    expect(groupedMulti.find((g) => g.botId === "b1")?.activeTasks[0]?.blockedBy).toBeUndefined()
+    expect(groupedMulti.find((g) => g.botId === "b2")?.activeTasks[0]?.blockedBy).toEqual([{ id: "u_2", name: "Jordan" }])
+
+    // Single-bot legacy task still falls back to aggregate task.blockedBy
+    const singleBotLegacy = makeTask({
+      id: "m_single_legacy",
+      status: "blocked",
+      blockedBy: [{ id: "u_2", name: "Jordan" }],
+      participants: [
+        { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Waiting", updatedAt: "2026-12-22T01:05:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
+      ],
+    })
+    const groupedSingle = groupTasksByBot([singleBotLegacy])
+    expect(groupedSingle[0]?.activeTasks[0]?.blockedBy).toEqual([{ id: "u_2", name: "Jordan" }])
+  })
 })

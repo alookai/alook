@@ -12,7 +12,14 @@ import {
 } from "../../src/db/queries/community/bot-task"
 import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel"
 import { cleanupDroppedPermissionState } from "../../src/db/queries/community/channel-permission-cleanup"
-import { getMessageMark, listOtherBotMarks, markMessage, unmarkMessage } from "../../src/db/queries/community/mark"
+import {
+  getMessageMark,
+  getMessageMarkWithBlockedByHandles,
+  listOtherBotMarks,
+  markMessage,
+  unmarkMessage,
+} from "../../src/db/queries/community/mark"
+import { getUsersByHandlesInternal } from "../../src/db/queries/user"
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete"
 import { createMigratedDb } from "../helpers/migrated-db"
 
@@ -197,6 +204,37 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(blockerLookupEqp.some((r) => r.detail.includes("SEARCH user USING INDEX sqlite_autoindex_user_1"))).toBe(true)
     expect(blockerLookupEqp.some((r) => /\bSCAN user\b/.test(r.detail))).toBe(false)
     expect(blockerLookupEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    // P1-1 EQP + behavior: getUsersByHandlesInternal seeks partial unique index idx_user_name_discriminator (0 SCAN, 0 TEMP B-TREE)
+    const handleLookupEqp = sqlite.prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT id, name, discriminator, ownerUserId FROM user
+      WHERE name = 'owner' COLLATE NOCASE AND discriminator = '0001' AND deletedAt IS NULL
+      LIMIT 1
+    `).all() as Array<{ detail: string }>
+    expect(handleLookupEqp.some((r) => r.detail.includes("idx_user_name_discriminator"))).toBe(true)
+    expect(handleLookupEqp.some((r) => /\bSCAN user\b/.test(r.detail))).toBe(false)
+    expect(handleLookupEqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    const resolvedHandles = await getUsersByHandlesInternal(db, [
+      { name: "OWNER", discriminator: "0001" },
+      { name: "Alli", discriminator: "6011" },
+      { name: "ghost", discriminator: "9999" },
+    ])
+    expect(resolvedHandles).toEqual([
+      { id: "u_owner", name: "Owner", discriminator: "0001", ownerUserId: null },
+      { id: "b_alli", name: "Alli", discriminator: "6011", ownerUserId: "u_owner" },
+      null,
+    ])
+
+    // P1-2: getMessageMarkWithBlockedByHandles hydrates active blockedBy handles in 1 single query (skipping deleted users)
+    const markWithHandles = await getMessageMarkWithBlockedByHandles(db, "b_alli", "m_pub")
+    expect(markWithHandles).toMatchObject({
+      blocked: true,
+      blockedBy: ["u_owner"],
+      blockedByHandles: ["@Owner#0001"],
+    })
+    expect(await getMessageMarkWithBlockedByHandles(db, "b_alli", "m_nonexistent")).toBeNull()
 
     // P1-1: Reply cycle m_pub -> m_cyc_b -> m_cyc_c -> m_pub terminates cleanly via INSTR path guard without exhausting 500-row cap
     sqlite.prepare("INSERT INTO community_message (id, author_id, content, type, reply_to_id, created_at, channel_id, seq) VALUES (?, ?, ?, 'default', ?, ?, ?, ?)")

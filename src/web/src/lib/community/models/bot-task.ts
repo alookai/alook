@@ -112,7 +112,10 @@ export function groupTasksByBot(tasks: readonly BotTask[]) {
         ...task,
         status: p.status,
         latestNote: p.latestNote ?? task.latestNote,
-        blockedBy: p.status === "blocked" ? (p.blockedBy ?? task.blockedBy) : undefined,
+        blockedBy:
+          p.status === "blocked"
+            ? (p.blockedBy ?? (task.participants.length === 1 ? task.blockedBy : undefined))
+            : undefined,
         updatedAt: p.updatedAt,
         participants: [p],
       }
@@ -196,6 +199,13 @@ export function formatTaskBlockerLabel(blockers: readonly Pick<BotTaskBlocker, "
   if (!blockers || blockers.length === 0) return ""
   const first = blockers[0]!.name
   return blockers.length === 1 ? first : `${first} +${blockers.length - 1}`
+}
+
+export function formatTaskBlockerTooltip(
+  blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined,
+): string | undefined {
+  if (!blockers || blockers.length === 0) return undefined
+  return `Waiting on ${blockers.map((b) => b.name).join(", ")}`
 }
 
 export function formatTaskLocationLabel(

@@ -139,6 +139,55 @@ export async function getMessageMark(db: Database, userId: string, messageId: st
     : null;
 }
 
+/**
+ * Single-query mark read that also hydrates active `blockedBy` `@name#NNNN` handles
+ * in the same D1 round-trip via `json_each` + `user` PK seek (`sqlite_autoindex_user_1`).
+ */
+export async function getMessageMarkWithBlockedByHandles(
+  db: Database,
+  userId: string,
+  messageId: string,
+) {
+  const [mark] = await db
+    .select({
+      id: communityMessageMark.id,
+      note: communityMessageMark.note,
+      following: communityMessageMark.following,
+      blocked: communityMessageMark.blocked,
+      blockedBy: communityMessageMark.blockedBy,
+      updatedAt: communityMessageMark.updatedAt,
+      blockedByHandlesJson: sql<string | null>`(
+        SELECT json_group_array('@' || u.name || '#' || u.discriminator)
+        FROM json_each(
+          CASE
+            WHEN ${communityMessageMark.blocked} != 0 AND ${communityMessageMark.blockedBy} IS NOT NULL
+            THEN ${communityMessageMark.blockedBy}
+            ELSE '[]'
+          END
+        ) AS je
+        INNER JOIN ${user} AS u
+          ON u.id = CAST(je.value AS TEXT)
+          AND u.deletedAt IS NULL
+          AND u.discriminator IS NOT NULL
+          AND u.discriminator != ''
+      )`.as("blocked_by_handles_json"),
+    })
+    .from(communityMessageMark)
+    .where(and(eq(communityMessageMark.userId, userId), eq(communityMessageMark.messageId, messageId)))
+    .limit(1);
+  if (!mark) return null;
+  const blocked = mark.blocked !== 0;
+  return {
+    id: mark.id,
+    note: mark.note,
+    following: mark.following !== 0,
+    blocked,
+    blockedBy: parseBlockedByIds(mark.blockedBy),
+    blockedByHandles: blocked ? parseBlockedByIds(mark.blockedByHandlesJson) : [],
+    updatedAt: mark.updatedAt,
+  };
+}
+
 export interface FollowingMarkRow {
   messageId: string;
   channelId: string;
@@ -531,7 +580,9 @@ export async function listOtherBotMarks(
       }
       const blocked = row.blocked !== 0;
       const blockedByIds = blocked ? parseBlockedByIds(row.blockedBy) : [];
-      for (const id of blockedByIds) allBlockerIds.add(id);
+      for (const id of blockedByIds) {
+        allBlockerIds.add(id);
+      }
       pendingEntries.push({
         messageId: row.messageId,
         handle: `@${formatHandle(row.name, row.discriminator)}`,
