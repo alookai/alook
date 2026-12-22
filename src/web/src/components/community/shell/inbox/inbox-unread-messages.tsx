@@ -141,6 +141,7 @@ export function InboxUnreadMessages({
     serverId: resolvedServerId,
     authorProfiles: profiles,
     viewerUserId,
+    enabled: foldMessageChains && !isForumChannel && !mentionsOnly && messages.length >= 3,
   })
   const unfoldableMessageIds = useMemo(
     () => (mentionById.size > 0 ? new Set(mentionById.keys()) : undefined),

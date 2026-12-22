@@ -1,7 +1,6 @@
 import { dateKey } from "../format-time"
 import { isApprovalCardMessage, type Msg, type RenderMsg } from "../models/message"
 import { buildMessageTimeline } from "./message-timeline"
-import type { FlatItem } from "./message-list-items"
 
 export type MessageChainRole = "step-first" | "step-middle" | "step-last"
 
@@ -26,11 +25,34 @@ export type MessageChainFoldOptions = {
   expandedGroups?: ReadonlySet<string>
 }
 
+type MessageFlatItem = {
+  kind: "message"
+  m: RenderMsg
+  key: string
+  chainRole?: MessageChainRole
+  paddingTop?: number
+  paddingBottom?: number
+}
+
+type MessageChainFoldFlatItem = {
+  kind: "message_chain_fold"
+  key: string
+  groupId: string
+  count: number
+  expanded: boolean
+  memberIds: string[]
+  hiddenMessageIds: string[]
+  participants: MessageChainParticipant[]
+  replyTo?: MessageChainReplyTarget
+  paddingTop?: number
+  paddingBottom?: number
+}
+
 const MESSAGE_CHAIN_MIN_FOLDED_STEPS = 2
 const MESSAGE_CHAIN_FOLD_BOTTOM_PADDING_PX = 4
 const MESSAGE_CHAIN_MAX_PARTICIPANTS = 3
 
-type MessageFlatItem = Extract<FlatItem, { kind: "message" }>
+type ChainOutputItem = MessageFlatItem | MessageChainFoldFlatItem
 
 type FoldBuildContext = {
   groupWindowMs: number
@@ -60,16 +82,17 @@ function collectChainParticipants(steps: readonly MessageFlatItem[]): MessageCha
   return participants
 }
 
-function isBotMessageItem(item: FlatItem, botAuthorIds: ReadonlySet<string>): item is MessageFlatItem {
-  return item.kind === "message"
-    && item.m.type === "chat"
-    && Boolean(item.m.authorId && botAuthorIds.has(item.m.authorId))
-    && !item.m.deletedAt
-    && !item.m.failed
-    && !item.m.botMemoryUpdate
-    && !item.m.botError
-    && !item.m.workTurn
-    && !isApprovalCardMessage(item.m)
+function isBotMessageItem(item: { kind: string }, botAuthorIds: ReadonlySet<string>): item is MessageFlatItem {
+  if (item.kind !== "message") return false
+  const m = (item as MessageFlatItem).m
+  return m.type === "chat"
+    && Boolean(m.authorId && botAuthorIds.has(m.authorId))
+    && !m.deletedAt
+    && !m.failed
+    && !m.botMemoryUpdate
+    && !m.botError
+    && !m.workTurn
+    && !isApprovalCardMessage(m)
 }
 
 function withinWindow(prev: MessageFlatItem, next: MessageFlatItem, windowMs: number): boolean {
@@ -135,8 +158,8 @@ function buildChainReplyTarget(
   }
 }
 
-function pushChainFoldRow(
-  output: FlatItem[],
+function pushChainFoldRow<TItem extends ChainOutputItem>(
+  output: TItem[],
   foldedSteps: readonly MessageFlatItem[],
   expanded: boolean,
   paddingTop: number | undefined,
@@ -156,11 +179,11 @@ function pushChainFoldRow(
     ...(replyTo ? { replyTo } : {}),
     paddingTop,
     paddingBottom: MESSAGE_CHAIN_FOLD_BOTTOM_PADDING_PX,
-  })
+  } as TItem)
 }
 
-function emitReplySegment(
-  output: FlatItem[],
+function emitReplySegment<TItem extends ChainOutputItem>(
+  output: TItem[],
   foldedSteps: readonly MessageFlatItem[],
   anchor: MessageFlatItem,
   replyTo: MessageChainReplyTarget | undefined,
@@ -175,7 +198,7 @@ function emitReplySegment(
       ...anchor,
       m: ctx.toRenderMsg(anchor.m, false, true),
       paddingTop: ctx.groupedRowPaddingPx,
-    })
+    } as TItem)
     return
   }
 
@@ -194,7 +217,7 @@ function emitReplySegment(
       chainRole,
       paddingTop: isFirst || grouped ? ctx.groupedRowPaddingPx : ctx.rowVerticalPaddingPx,
       paddingBottom: ctx.groupedRowPaddingPx,
-    })
+    } as TItem)
     prevStep = step
   }
   const anchorGrouped = prevStep !== null
@@ -204,11 +227,11 @@ function emitReplySegment(
     ...anchor,
     m: ctx.toRenderMsg(anchor.m, anchorGrouped, true),
     paddingTop: ctx.groupedRowPaddingPx,
-  })
+  } as TItem)
 }
 
-function emitStreakRun(
-  output: FlatItem[],
+function emitStreakRun<TItem extends ChainOutputItem>(
+  output: TItem[],
   run: readonly MessageFlatItem[],
   expandedGroups: ReadonlySet<string> | undefined,
   unfoldableMessageIds: ReadonlySet<string> | undefined,
@@ -216,13 +239,13 @@ function emitStreakRun(
   ctx: FoldBuildContext,
 ): void {
   if (run.length <= MESSAGE_CHAIN_MIN_FOLDED_STEPS) {
-    output.push(...run)
+    for (const item of run) output.push(item as TItem)
     return
   }
   let cursor = 0
   while (cursor < run.length) {
     if (!isFoldableChainStepMessage(run[cursor]!.m, unfoldableMessageIds, newDividerBefore)) {
-      output.push(run[cursor]!)
+      output.push(run[cursor]! as TItem)
       cursor += 1
       continue
     }
@@ -232,7 +255,7 @@ function emitStreakRun(
     }
     const anchorIndex = end < run.length ? end : end - 1
     if (anchorIndex - cursor < MESSAGE_CHAIN_MIN_FOLDED_STEPS) {
-      for (let i = cursor; i <= anchorIndex; i += 1) output.push(run[i]!)
+      for (let i = cursor; i <= anchorIndex; i += 1) output.push(run[i]! as TItem)
       cursor = anchorIndex + 1
       continue
     }
@@ -257,29 +280,29 @@ function emitStreakRun(
           chainRole,
           paddingTop: isFirst ? ctx.groupedRowPaddingPx : step.paddingTop,
           paddingBottom: isLast ? ctx.groupedRowPaddingPx : step.paddingBottom,
-        })
+        } as TItem)
       }
-      output.push({ ...anchor, paddingTop: ctx.groupedRowPaddingPx })
+      output.push({ ...anchor, paddingTop: ctx.groupedRowPaddingPx } as TItem)
     } else {
       const preserveGrouped = firstStep.m.grouped && firstStep.m.authorId === anchor.m.authorId
       output.push({
         ...anchor,
         m: preserveGrouped ? anchor.m : ctx.toRenderMsg(anchor.m, false),
         paddingTop: ctx.groupedRowPaddingPx,
-      })
+      } as TItem)
     }
     cursor = anchorIndex + 1
   }
 }
 
-export function foldMergeableMessageChains(
+export function foldMergeableMessageChains<TItem extends { kind: string }>(
   messages: readonly Msg[],
-  items: FlatItem[],
+  items: TItem[],
   options: MessageChainFoldOptions | undefined,
   unfoldableMessageIds: ReadonlySet<string> | undefined,
   newDividerBefore: string | undefined,
   ctx: FoldBuildContext,
-): FlatItem[] {
+): TItem[] {
   const botAuthorIds = options?.enabled ? options.botAuthorIds : undefined
   if (!botAuthorIds || botAuthorIds.size === 0) return items
 
@@ -297,7 +320,7 @@ export function foldMergeableMessageChains(
   }
 
   const expandedGroups = options?.expandedGroups
-  const output: FlatItem[] = []
+  const output: TItem[] = []
   let i = 0
 
   // Strictly single-pass chronological scan: EVERY fold group is a contiguous slice
@@ -325,9 +348,9 @@ export function foldMergeableMessageChains(
           const anchor = run[run.length - 1]!
           const firstReply = foldedSteps[0]!.m.replyTo
           const targetMessage = (firstReply?.id ? messageById.get(firstReply.id) : undefined) ?? rootMessage
-          emitReplySegment(output, foldedSteps, anchor, buildChainReplyTarget(targetMessage, firstReply), expandedGroups, ctx)
+          emitReplySegment(output as unknown as ChainOutputItem[], foldedSteps, anchor, buildChainReplyTarget(targetMessage, firstReply), expandedGroups, ctx)
         } else {
-          output.push(...run)
+          for (const step of run) output.push(step as unknown as TItem)
         }
         run = []
       }
@@ -347,9 +370,10 @@ export function foldMergeableMessageChains(
           if (run.length >= MESSAGE_CHAIN_MIN_FOLDED_STEPS) {
             const firstReply = run[0]!.m.replyTo
             const targetMessage = (firstReply?.id ? messageById.get(firstReply.id) : undefined) ?? rootMessage
-            emitReplySegment(output, run, current, buildChainReplyTarget(targetMessage, firstReply), expandedGroups, ctx)
+            emitReplySegment(output as unknown as ChainOutputItem[], run, current, buildChainReplyTarget(targetMessage, firstReply), expandedGroups, ctx)
           } else {
-            output.push(...run, current)
+            for (const step of run) output.push(step as unknown as TItem)
+            output.push(current as unknown as TItem)
           }
           run = []
           i += 1
@@ -377,12 +401,12 @@ export function foldMergeableMessageChains(
         streak.push(next)
         i += 1
       }
-      emitStreakRun(output, streak, expandedGroups, unfoldableMessageIds, newDividerBefore, ctx)
+      emitStreakRun(output as unknown as ChainOutputItem[], streak, expandedGroups, unfoldableMessageIds, newDividerBefore, ctx)
       continue
     }
 
     // Bot-initiated replyTo root opener (`item.m.id === rootId`) or standalone item: stays visible in place.
-    output.push(item)
+    output.push(item as unknown as TItem)
     i += 1
   }
 

@@ -84,34 +84,39 @@ export function useScopedBotAuthorIds({
   authorProfiles,
   viewerUserId,
   overrideBotAuthorIds,
+  enabled = true,
 }: {
   channelId?: string
   serverId?: string | null
   authorProfiles: ReadonlyMap<string, AuthorIdentityProfile>
   viewerUserId?: string | null
   overrideBotAuthorIds?: ReadonlySet<string>
+  enabled?: boolean
 }): ReadonlySet<string> | undefined {
   const queryClient = useContext(QueryClientContext)
-  const needsChannelLookup = Boolean(!overrideBotAuthorIds && serverId === undefined && channelId)
+  const needsChannelLookup = Boolean(enabled && !overrideBotAuthorIds && serverId === undefined && channelId)
   const channelLookupIds = useMemo(
     () => (needsChannelLookup && channelId ? [channelId] : []),
     [channelId, needsChannelLookup],
   )
   const channels = useChannelsByIds(channelLookupIds)
-  const resolvedServerId = serverId !== undefined
-    ? serverId
-    : (channelId ? (channels.get(channelId)?.serverId ?? null) : null)
+  const resolvedServerId = !enabled
+    ? null
+    : serverId !== undefined
+      ? serverId
+      : (channelId ? (channels.get(channelId)?.serverId ?? null) : null)
 
+  const subscribeActive = Boolean(enabled && queryClient && resolvedServerId && !overrideBotAuthorIds)
   const memberCacheRevision = useSyncExternalStore(
     useMemo(() => {
-      if (!queryClient || !resolvedServerId || overrideBotAuthorIds) return () => () => {}
+      if (!subscribeActive || !queryClient || !resolvedServerId) return () => () => {}
       return (onStoreChange: () => void) => queryClient.getQueryCache().subscribe((event) => {
         if (!isMatchingScopedMemberQuery(event.query.queryKey, resolvedServerId, channelId)) return
         onStoreChange()
       })
-    }, [channelId, overrideBotAuthorIds, queryClient, resolvedServerId]),
+    }, [channelId, queryClient, resolvedServerId, subscribeActive]),
     useMemo(() => {
-      if (!queryClient || !resolvedServerId || overrideBotAuthorIds) return () => 0
+      if (!subscribeActive || !queryClient || !resolvedServerId) return () => 0
       return () => {
         const queries = [
           ...queryClient.getQueryCache().findAll({ queryKey: communityKeys.members(resolvedServerId) }),
@@ -121,36 +126,35 @@ export function useScopedBotAuthorIds({
         for (const query of queries) stamp += query.state.dataUpdatedAt + query.state.dataUpdateCount
         return stamp
       }
-    }, [channelId, overrideBotAuthorIds, queryClient, resolvedServerId]),
+    }, [channelId, queryClient, resolvedServerId, subscribeActive]),
     getServerSnapshot,
   )
 
-  return useMemo<ReadonlySet<string> | undefined>(() => {
+  const botIdsKey = useMemo(() => {
     void memberCacheRevision
-    if (overrideBotAuthorIds) return overrideBotAuthorIds
+    if (!enabled || overrideBotAuthorIds) return ""
 
     if (resolvedServerId) {
-      const botIds = collectScopedServerBotIds(queryClient, resolvedServerId, channelId)
-      let merged = botIds
+      const merged = collectScopedServerBotIds(queryClient, resolvedServerId, channelId) ?? new Set<string>()
       if (viewerUserId) {
         for (const [id, profile] of authorProfiles) {
-          if (isViewerOwnedBotProfile(profile, viewerUserId)) {
-            merged ??= new Set<string>()
-            merged.add(id)
-          }
+          if (isViewerOwnedBotProfile(profile, viewerUserId)) merged.add(id)
         }
       }
-      return merged
+      return merged.size > 0 ? [...merged].sort().join("\0") : ""
     }
 
-    if (authorProfiles.size === 0) return undefined
-    let botIds: Set<string> | undefined
+    if (authorProfiles.size === 0) return ""
+    const botIds: string[] = []
     for (const [id, profile] of authorProfiles) {
-      if (profile.kind === "bot") {
-        botIds ??= new Set<string>()
-        botIds.add(id)
-      }
+      if (profile.kind === "bot") botIds.push(id)
     }
-    return botIds
-  }, [authorProfiles, channelId, memberCacheRevision, overrideBotAuthorIds, queryClient, resolvedServerId, viewerUserId])
+    return botIds.length > 0 ? botIds.sort().join("\0") : ""
+  }, [authorProfiles, channelId, enabled, memberCacheRevision, overrideBotAuthorIds, queryClient, resolvedServerId, viewerUserId])
+
+  const derivedBotAuthorIds = useMemo<ReadonlySet<string> | undefined>(
+    () => (botIdsKey ? new Set(botIdsKey.split("\0")) : undefined),
+    [botIdsKey],
+  )
+  return enabled ? (overrideBotAuthorIds ?? derivedBotAuthorIds) : undefined
 }

@@ -173,6 +173,7 @@ export function useMessageListController({
   onScrollTargetConsumed,
   onUserTakeover,
   onDelete,
+  workAgentRuntime,
   foldMessageChains: foldMessageChainsProp,
   botAuthorIds: botAuthorIdsProp,
 }: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
@@ -241,24 +242,29 @@ export function useMessageListController({
     targetRevealMatchesBotError ? targetRevealId : null,
   )
   const { enabled: storedFoldMessageChains } = useMessageChainFoldPreference(resolvedViewerId)
-  const effectiveFoldMessageChains = foldMessageChainsProp ?? storedFoldMessageChains
+  const effectiveFoldMessageChains = !workAgentRuntime && (foldMessageChainsProp ?? storedFoldMessageChains)
   const messageAuthorIds = useMemo(() => {
-    if (botAuthorIdsProp) return []
+    if (!effectiveFoldMessageChains || botAuthorIdsProp) return []
+    let eligibleChatCount = 0
     const ids = new Set<string>()
     for (const message of messages) {
-      if (message.type === "chat" && message.authorId) ids.add(message.authorId)
+      if (message.type === "chat" && message.authorId && !message.workTurn && !message.botError && !message.botMemoryUpdate) {
+        eligibleChatCount += 1
+        ids.add(message.authorId)
+      }
     }
-    return [...ids]
-  }, [botAuthorIdsProp, messages])
+    return eligibleChatCount >= 3 ? [...ids] : []
+  }, [botAuthorIdsProp, effectiveFoldMessageChains, messages])
   const authorProfiles = useCanonicalIdentitiesByUserId(
     messageAuthorIds,
-    !botAuthorIdsProp && messageAuthorIds.length > 0,
+    messageAuthorIds.length > 0,
   )
   const effectiveBotAuthorIds = useScopedBotAuthorIds({
     channelId,
     authorProfiles,
     viewerUserId: resolvedViewerId,
     overrideBotAuthorIds: botAuthorIdsProp,
+    enabled: effectiveFoldMessageChains && (Boolean(botAuthorIdsProp?.size) || messageAuthorIds.length > 0),
   })
   const targetRevealMatchesBotChat = Boolean(
     targetRevealId
