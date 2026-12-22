@@ -121,4 +121,58 @@ describe("handleBotImStatus", () => {
       daemonLastError: "Session expired (-14)",
     })
   })
+
+  it("cancels an in-flight GET /im-qr fetch so a delayed idle response cannot clobber a WS QR push", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const qrKey = communityKeys.botImQrStatus("bot_1", "im_wx_1")
+    let resolveStaleGet!: (value: BotImQrStatusResponse) => void
+    let fetchSignal: AbortSignal | undefined
+
+    const staleFetch = queryClient.query({
+      queryKey: qrKey,
+      queryFn: ({ signal }) => {
+        fetchSignal = signal
+        return new Promise<BotImQrStatusResponse>((resolve) => {
+          resolveStaleGet = resolve
+        })
+      },
+    }).catch(() => undefined)
+
+    expect(fetchSignal?.aborted).toBe(false)
+
+    handleBotImStatus(
+      {
+        type: "community:bot.im_status",
+        machineId: "m_1",
+        botId: "bot_1",
+        triggerId: "im_wx_1",
+        provider: "wechat",
+        status: "pending",
+        sessionId: "sess_ws",
+        qrUrl: "https://liteapp.weixin.qq.com/qr/sess_ws",
+        expiresAt: "2026-11-28T08:05:00.000Z",
+      },
+      { queryClient } as never,
+    )
+
+    expect(fetchSignal?.aborted).toBe(true)
+
+    resolveStaleGet({
+      triggerId: "im_wx_1",
+      connectionStatus: "scan_required",
+      qrStatus: "idle",
+      sessionId: null,
+      qrUrl: null,
+      expiresAt: null,
+      botAccountLabel: null,
+      error: null,
+    })
+    await staleFetch
+
+    expect(queryClient.getQueryData<BotImQrStatusResponse>(qrKey)).toMatchObject({
+      qrStatus: "pending",
+      sessionId: "sess_ws",
+      qrUrl: "https://liteapp.weixin.qq.com/qr/sess_ws",
+    })
+  })
 })

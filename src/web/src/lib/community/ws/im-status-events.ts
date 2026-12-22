@@ -54,6 +54,7 @@ export function handleBotImStatus(
   const webhooksKey = communityKeys.botWebhooks(event.botId)
   const qrStatus = mapStatusToQrStatus(event.status)
 
+  void queryClient.cancelQueries({ queryKey: qrKey, exact: true })
   queryClient.setQueryData<BotImQrStatusResponse>(qrKey, (current) => {
     const connectionStatus = mapStatusToConnectionStatus(
       event.status,

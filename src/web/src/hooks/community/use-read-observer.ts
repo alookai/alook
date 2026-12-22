@@ -54,9 +54,16 @@ function isIntersectionEntryReadVisible(
   return referenceHeight > 0 && intersectionRect.height >= referenceHeight * READ_VISIBILITY_THRESHOLD
 }
 
-function readPresentationReadable(scrollRootEl: HTMLElement) {
+function isParentLayerPaused(scrollRootEl: HTMLElement) {
   const parentLayer = scrollRootEl.closest(THREAD_PARENT_SELECTOR)
-  if (parentLayer?.hasAttribute("inert") || parentLayer?.hasAttribute(READ_OBSERVATION_PAUSED_ATTR)) return false
+  return Boolean(
+    parentLayer?.hasAttribute("inert")
+    || parentLayer?.hasAttribute(READ_OBSERVATION_PAUSED_ATTR),
+  )
+}
+
+function readPresentationReadable(scrollRootEl: HTMLElement) {
+  if (isParentLayerPaused(scrollRootEl)) return false
   if (scrollRootEl.closest("[inert], [aria-hidden='true']")) return false
   const content = scrollRootEl.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
   if (!content) return true
@@ -416,12 +423,14 @@ export function useTimelineReadObserver({
       return false
     }
     const syncBindings = () => {
-      if (!observerActive) return
+      if (!observerActive || isParentLayerPaused(scrollRootEl)) return
       if (checkBoundIdentityChanges(true)) return
       scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
     }
     syncBindingsRef.current = syncBindings
-    scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
+    if (!isParentLayerPaused(scrollRootEl)) {
+      scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
+    }
 
     const observedContainers = new WeakSet<Element>()
     let observedContentEl: HTMLElement | null = null
@@ -466,6 +475,7 @@ export function useTimelineReadObserver({
           if (checkBoundIdentityChanges(false)) return
           if (removedElements.length === 0 && addedElements.length === 0) return
           for (const element of removedElements) unbind(element)
+          if (isParentLayerPaused(scrollRootEl)) return
           for (const element of addedElements) bind(element)
           if (observerActive) {
             scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)

@@ -649,4 +649,68 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       owner.client.clear()
     }
   })
+
+  it("does not emit a duplicate PUT /read when warm-cached forum posts render before entry=1 confirms lastReadSeq", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const posts = [
+      { threadId: "thread-2", openerId: "opener-2", seq: 2, authorId: "peer", title: "Second post" },
+      { threadId: "thread-1", openerId: "opener-1", seq: 1, authorId: "peer", title: "First post" },
+    ]
+    const stalePacket = makeForumEntryWithPosts(posts, 0, null)
+    stalePacket.readStateRevision = 0
+    await seedConversationEntry(owner.client, stalePacket, { channelId: "forum-1", serverId: "s1", tag: null })
+    // Simulate persisted warm reload where conversationEntry query is absent and must refetch.
+    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("forum-1") })
+
+    const freshPacket = makeForumEntryWithPosts(posts, 2, "opener-2")
+    freshPacket.readStateRevision = 1
+    let resolveEntry!: (value: typeof freshPacket) => void
+    const readCalls: Array<{ url: string; body: unknown }> = []
+    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
+      if (url.includes("/messages?entry=1")) {
+        return new Promise((resolve) => { resolveEntry = resolve })
+      }
+      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
+        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
+        return Promise.resolve({ changed: false, revision: 1, targetSeq: 2 })
+      }
+      return Promise.resolve(freshPacket.forumFeed)
+    })
+
+    const view = render(
+      <CommunityTestProvider {...owner}>
+        <ForumSurface serverId="s1" forumChannelId="forum-1" routeTag="" members={[]} onOpenPost={() => {}} />
+      </CommunityTestProvider>,
+    )
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      resize()
+      await act(async () => { await Promise.resolve() })
+
+      const root = view.getByTestId("community-forum-post-list")
+      const card = root.querySelector<HTMLElement>('[data-msg-id="opener-2"]')
+      expect(card).not.toBeNull()
+
+      // Even if entry=1 takes longer than READ_COORDINATOR_DEBOUNCE_MS, stale warm read-state must not emit PUT /read.
+      await act(async () => {
+        intersect(card!)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
+      })
+      expect(readCalls).toEqual([])
+
+      // Once entry=1 resolves with lastReadSeq=2, projecting its readState keeps PUT /read suppressed.
+      await act(async () => {
+        resolveEntry(freshPacket)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
+      })
+      await act(async () => {
+        intersect(card!)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
+      })
+      expect(readCalls).toEqual([])
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
 })

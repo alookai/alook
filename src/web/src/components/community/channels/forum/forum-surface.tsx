@@ -109,7 +109,7 @@ function ForumSurfaceContent({
     scrollRootEl,
     snapshotStatus: isConversationAccessError(readState.error)
       ? "error"
-      : !readState.snapshot
+      : !readState.snapshot || (readState.isFetching && !readState.resource)
       ? "pending"
       : "ready",
     feedStatus: feed.isPending
@@ -118,7 +118,10 @@ function ForumSurfaceContent({
         ? "error"
         : "ready",
     tailAttached: true,
-    confirmedSeq: readState.snapshot?.lastReadSeq ?? 0,
+    confirmedSeq: Math.max(
+      readState.snapshot?.lastReadSeq ?? 0,
+      readState.resource?.readStateAtEntry.lastReadSeq ?? 0,
+    ),
     catchUp,
   })
   if (initialLoadError) {

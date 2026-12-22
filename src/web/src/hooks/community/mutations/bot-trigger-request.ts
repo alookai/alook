@@ -214,8 +214,15 @@ export function useBotTriggerStartImQr(botId: string) {
       origin.assert(original)
       return started
     },
-    onSuccess: (started, { triggerId }) => {
+    onMutate: ({ triggerId }) => {
+      void client.cancelQueries({
+        queryKey: communityKeys.botImQrStatus(botId, triggerId),
+        exact: true,
+      })
+    },
+    onSuccess: async (started, { triggerId }) => {
       const qrKey = communityKeys.botImQrStatus(botId, triggerId)
+      await client.cancelQueries({ queryKey: qrKey, exact: true })
       client.setQueryData<BotImQrStatusResponse>(qrKey, (current) => ({
         triggerId,
         connectionStatus: current?.connectionStatus ?? "scan_required",

@@ -3,8 +3,10 @@ import { createElement, type PropsWithChildren } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { useBotWebhookDeliveries, useBotWebhooks } from "./use-bot-webhooks"
-import type { BotWebhookDelivery, BotWebhookSummary } from "@alook/shared"
+import { useBotImQrStatus, useBotWebhookDeliveries, useBotWebhooks } from "./use-bot-webhooks"
+import { useBotTriggerStartImQr } from "./mutations/bot-trigger-request"
+import { communityKeys } from "@/lib/query-keys"
+import type { BotImQrStatusResponse, BotWebhookDelivery, BotWebhookSummary } from "@alook/shared"
 
 const apiFetch = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
@@ -182,6 +184,126 @@ describe("useBotWebhooks", () => {
       expect.objectContaining({ method: "POST", body: JSON.stringify(payload) }),
     )
     await waitFor(() => expect(listFetches).toBe(2))
+  })
+
+  it("cancels an in-flight GET /im-qr when startImQr runs so stale idle state cannot clobber the live QR", async () => {
+    let resolveStaleGet!: (value: BotImQrStatusResponse) => void
+    let staleGetSignal: AbortSignal | undefined
+    apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
+      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+        return Promise.resolve({ webhooks: [] })
+      }
+      if (path === "/api/community/bots/bot_1/webhooks/im_wx_1/im-qr" && !options.method) {
+        staleGetSignal = options.signal ?? undefined
+        return new Promise<BotImQrStatusResponse>((resolve) => {
+          resolveStaleGet = resolve
+        })
+      }
+      if (path === "/api/community/bots/bot_1/webhooks/im_wx_1/im-qr" && options.method === "POST") {
+        return Promise.resolve({
+          sessionId: "qr_sess_live",
+          qrUrl: "https://liteapp.weixin.qq.com/qr/qr_sess_live",
+          expiresAt: "2026-11-28T08:10:00.000Z",
+          status: "pending",
+        })
+      }
+      return Promise.reject(new Error(`Unexpected request: ${options.method ?? "GET"} ${path}`))
+    })
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } })
+    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client }, children)
+    const hook = renderHook(
+      () => ({
+        webhooks: useBotWebhooks("bot_1", true),
+        qr: useBotImQrStatus("bot_1", "im_wx_1", true),
+      }),
+      { wrapper },
+    )
+
+    await waitFor(() => expect(staleGetSignal).toBeDefined())
+    expect(staleGetSignal?.aborted).toBe(false)
+
+    await act(() => hook.result.current.webhooks.startImQr("im_wx_1"))
+    expect(staleGetSignal?.aborted).toBe(true)
+
+    // Even if the stale GET resolves late with idle/null, the cached live QR must remain intact.
+    await act(async () => {
+      resolveStaleGet({
+        triggerId: "im_wx_1",
+        connectionStatus: "scan_required",
+        qrStatus: "idle",
+        sessionId: null,
+        qrUrl: null,
+        expiresAt: null,
+        botAccountLabel: null,
+        error: null,
+      })
+      await Promise.resolve()
+    })
+
+    expect(client.getQueryData<BotImQrStatusResponse>(communityKeys.botImQrStatus("bot_1", "im_wx_1"))).toMatchObject({
+      qrStatus: "pending",
+      sessionId: "qr_sess_live",
+      qrUrl: "https://liteapp.weixin.qq.com/qr/qr_sess_live",
+    })
+  })
+
+  it("cancels an in-flight GET /im-qr when useBotTriggerStartImQr runs so stale idle state cannot clobber the live QR", async () => {
+    let resolveStaleGet!: (value: BotImQrStatusResponse) => void
+    let staleGetSignal: AbortSignal | undefined
+    apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
+      if (path === "/api/community/bots/bot_1/webhooks/im_wx_2/im-qr" && !options.method) {
+        staleGetSignal = options.signal ?? undefined
+        return new Promise<BotImQrStatusResponse>((resolve) => {
+          resolveStaleGet = resolve
+        })
+      }
+      if (path === "/api/community/bots/bot_1/webhooks/im_wx_2/im-qr" && options.method === "POST") {
+        return Promise.resolve({
+          sessionId: "qr_sess_trigger",
+          qrUrl: "https://liteapp.weixin.qq.com/qr/qr_sess_trigger",
+          expiresAt: "2026-11-28T08:12:00.000Z",
+          status: "pending",
+        })
+      }
+      return Promise.reject(new Error(`Unexpected request: ${options.method ?? "GET"} ${path}`))
+    })
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } })
+    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client }, children)
+    const hook = renderHook(
+      () => ({
+        startImQr: useBotTriggerStartImQr("bot_1"),
+        qr: useBotImQrStatus("bot_1", "im_wx_2", true),
+      }),
+      { wrapper },
+    )
+
+    await waitFor(() => expect(staleGetSignal).toBeDefined())
+    expect(staleGetSignal?.aborted).toBe(false)
+
+    await act(() => hook.result.current.startImQr.mutateAsync({ triggerId: "im_wx_2" }))
+    expect(staleGetSignal?.aborted).toBe(true)
+
+    await act(async () => {
+      resolveStaleGet({
+        triggerId: "im_wx_2",
+        connectionStatus: "scan_required",
+        qrStatus: "idle",
+        sessionId: null,
+        qrUrl: null,
+        expiresAt: null,
+        botAccountLabel: null,
+        error: null,
+      })
+      await Promise.resolve()
+    })
+
+    expect(client.getQueryData<BotImQrStatusResponse>(communityKeys.botImQrStatus("bot_1", "im_wx_2"))).toMatchObject({
+      qrStatus: "pending",
+      sessionId: "qr_sess_trigger",
+      qrUrl: "https://liteapp.weixin.qq.com/qr/qr_sess_trigger",
+    })
   })
 })
 
