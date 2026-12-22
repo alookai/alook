@@ -1,5 +1,6 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 import { BusinessSchemaMismatch, discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
+import { reportClientError } from "@/lib/client-errors"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { communityReadTarget } from "@/lib/community/read-response-target"
 import { createStore } from "@tanstack/store";
@@ -159,7 +160,14 @@ export function assertCommunityContractHeader(response: Response): void {
   if (Number.isSafeInteger(version) && version > COMMUNITY_CONTRACT_VERSION) throw requestBusinessSchemaUpdate(version);
   if (Number.isSafeInteger(version) && version > 0 && version < COMMUNITY_CONTRACT_VERSION) {
     triggerServiceWorkerUpdateBestEffort();
-    throw new CommunityResourceError(new Error(`Community server contract v${version} is behind client v${COMMUNITY_CONTRACT_VERSION}`), response.status);
+    const err = new Error(`Community server contract v${version} is behind client v${COMMUNITY_CONTRACT_VERSION}`);
+    reportClientError(err, {
+      kind: "sw_update_failed",
+      boundary: "community_contract_header",
+      code: "server_behind_client",
+      state: { expectedSchemaVersion: version },
+    });
+    throw new CommunityResourceError(err, response.status);
   }
   throw new CommunityResourceError(new Error("Community response protocol confirmation missing"), response.status);
 }

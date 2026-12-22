@@ -17,6 +17,11 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useBootGateTimeout } from "@/hooks/use-boot-gate-timeout"
+import {
+  reportOnlineRetryAction,
+  useOnlineErrorSurfaceTelemetry,
+} from "@/hooks/use-client-error-telemetry"
+import { useCommunityBootStageSignal } from "@/hooks/use-community-boot-stall"
 
 import { QueryProvider } from "./query-provider"
 import {
@@ -163,6 +168,13 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     staleTime: hasCanonicalSelf ? 5 * 60_000 : 0,
   })
   const stalled = useBootGateTimeout(!selfReady && !projection.isError && !isError, SELF_PROFILE_BOOT_STALL_TIMEOUT_MS, stallRetry)
+  const bootstrapFailed = projection.isError || isError || fetchStatus === "paused" || stalled
+  useCommunityBootStageSignal("profile_bootstrap", bootstrapFailed, selfReady)
+  useOnlineErrorSurfaceTelemetry(
+    !selfReady && bootstrapFailed,
+    "community_shell_bootstrap",
+    stalled ? "profile_stall" : projection.isError ? "projection_error" : "profile_load_failed",
+  )
 
   useEffect(() => {
     if (projection.isReady && !projection.isError && !hasCanonicalSelf && isSuccess && !isFetching) {
@@ -171,19 +183,28 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   }, [projection.isReady, projection.isError, hasCanonicalSelf, isSuccess, isFetching, refetch])
 
   if (!selfReady) {
-    const failed = projection.isError || isError || fetchStatus === "paused" || stalled
+    const failed = bootstrapFailed
+    const handleReload = () => {
+      reportOnlineRetryAction("community_shell_bootstrap", "reload")
+      window.location.reload()
+    }
+    const handleRetry = () => {
+      reportOnlineRetryAction("community_shell_bootstrap", "try_again")
+      setStallRetry(value => value + 1)
+      void refetch()
+    }
     return (
       <CommunitySessionPendingFrame pathname={pathname}>
         {failed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
           <p>Could not load your profile.</p>
           {projection.isError
-            ? <Button size="lg" onClick={() => window.location.reload()}>Reload</Button>
+            ? <Button size="lg" onClick={handleReload}>Reload</Button>
             : stalled && !isError
               ? <div className="flex items-center gap-2">
-                  <Button size="lg" onClick={() => { setStallRetry(value => value + 1); void refetch() }}>Try again</Button>
-                  <Button size="lg" variant="outline" onClick={() => window.location.reload()}>Reload</Button>
+                  <Button size="lg" onClick={handleRetry}>Try again</Button>
+                  <Button size="lg" variant="outline" onClick={handleReload}>Reload</Button>
                 </div>
-              : <Button size="lg" disabled={isFetching} onClick={() => { setStallRetry(value => value + 1); void refetch() }}>Try again</Button>}
+              : <Button size="lg" disabled={isFetching} onClick={handleRetry}>Try again</Button>}
         </div> : undefined}
       </CommunitySessionPendingFrame>
     )

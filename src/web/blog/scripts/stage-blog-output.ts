@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseBlogDiscoveryManifest } from "../../src/lib/blog-discovery-manifest";
 import { stageBlogMarkdownMirrors } from "./generate-markdown-mirrors";
@@ -140,6 +140,22 @@ export function stageBlogAssetsIgnore(outputDir: string): void {
 	writeFileSync(resolve(outputDir, ".assetsignore"), "_internal/\nBUILD_ID\n", "utf8");
 }
 
+export function assertNoBlogSourceMaps(outputDir: string): void {
+	if (!existsSync(outputDir)) return;
+	const found: string[] = [];
+	const walk = (dir: string): void => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const full = resolve(dir, entry.name);
+			if (entry.isDirectory()) walk(full);
+			else if (entry.name.endsWith(".map")) found.push(relative(outputDir, full));
+		}
+	};
+	walk(outputDir);
+	if (found.length > 0) {
+		throw new Error(`Blog static export must not contain source maps: ${found.join(", ")}`);
+	}
+}
+
 export function stageBlogStaticOutput(blogDir: string, outputDir = resolve(blogDir, "out")): {
 	buildId: string;
 	postCount: number;
@@ -154,6 +170,7 @@ export function stageBlogStaticOutput(blogDir: string, outputDir = resolve(blogD
 	const mirrorCount = stageBlogMarkdownMirrors(blogDir, outputDir);
 	const redirectCount = stageBlogStaticRedirects(blogDir, outputDir);
 	stageBlogAssetsIgnore(outputDir);
+	assertNoBlogSourceMaps(outputDir);
 	return { buildId, postCount, mirrorCount, redirectCount, ogRoutes };
 }
 

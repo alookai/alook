@@ -298,6 +298,7 @@ export const previewNetworkHandlers = [
     })
   }),
   http.post("*/api/analytics/events", () => new HttpResponse(null, { status: 204 })),
+  http.post("*/api/client-errors", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/community/memes", () => communityJson({ memes: [] })),
   http.get("*/api/community/memes/builtin/:slug", () =>
     new HttpResponse('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"/>', {

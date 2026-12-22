@@ -3,6 +3,10 @@
 import { AlertCircle } from "@/components/icons/lucide";
 import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
+import {
+  reportOnlineRetryAction,
+  useOnlineErrorSurfaceTelemetry,
+} from "@/hooks/use-client-error-telemetry"
 
 export function ConversationResolutionErrorFrame({
   retrying,
@@ -15,6 +19,11 @@ export function ConversationResolutionErrorFrame({
   as?: "main" | "div"
   title?: string
 }) {
+  useOnlineErrorSurfaceTelemetry(true, "conversation_resolution_error", "load_failed", title)
+  const handleRetry = () => {
+    reportOnlineRetryAction("conversation_resolution_error", "retry", title)
+    onRetry()
+  }
   return (
     <Element data-testid={tid.conversationLoadError} data-slot="conversation-load-error" className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-4 p-4 text-center">
       <div role="alert" className="flex w-full max-w-sm flex-col items-center gap-2">
@@ -22,7 +31,7 @@ export function ConversationResolutionErrorFrame({
         <p className="text-sm leading-snug font-medium">{title}</p>
         <p className="text-xs leading-relaxed text-muted-foreground">Check your connection and try again.</p>
       </div>
-      <Button data-testid={tid.conversationLoadRetry} variant="outline" size="lg" className="min-w-24 px-4" onClick={onRetry} disabled={retrying}>
+      <Button data-testid={tid.conversationLoadRetry} variant="outline" size="lg" className="min-w-24 px-4" onClick={handleRetry} disabled={retrying}>
         {retrying ? "Retrying…" : "Retry"}
       </Button>
     </Element>

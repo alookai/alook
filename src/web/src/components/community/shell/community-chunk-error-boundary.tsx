@@ -6,6 +6,7 @@ import {
   discoverDocumentUpdate,
   isChunkLoadError,
 } from "@/lib/business-schema-lifecycle"
+import { reportClientError } from "@/lib/client-errors"
 
 type CommunityChunkErrorBoundaryProps = {
   resetKey: string
@@ -46,12 +47,22 @@ export class CommunityChunkErrorBoundary extends Component<
 
   override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     this.props.onError?.(error, errorInfo)
+    reportClientError(error, {
+      kind: isChunkLoadError(error) ? "chunk_load" : "react_boundary",
+      boundary: "community_chunk_boundary",
+    })
     if (isChunkLoadError(error)) {
       void discoverDocumentUpdate({ reloadIfClean: true })
     }
   }
 
   private handleRetry = () => {
+    reportClientError(new Error("Community chunk boundary retry"), {
+      kind: this.state.chunk ? "chunk_load" : "react_boundary",
+      boundary: "community_chunk_boundary",
+      code: "try_again",
+      force: true,
+    })
     this.props.onRetry?.()
     this.setState({ hasError: false })
   }

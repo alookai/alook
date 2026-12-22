@@ -4,6 +4,7 @@ import { AlertCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import { reloadForLatestDocument } from "./business-schema-lifecycle"
+import { reportClientError } from "./client-errors"
 
 export function ViewRecovery({ compact, chunk, retry }: { compact?: boolean; chunk?: boolean; retry: () => void }) {
   const Element = compact ? "div" : "main"
@@ -36,7 +37,18 @@ export function ViewRecovery({ compact, chunk, retry }: { compact?: boolean; chu
             Try again
           </Button>
         )}
-        <Button size={compact ? "sm" : "lg"} onClick={() => { void reloadForLatestDocument() }}>
+        <Button
+          size={compact ? "sm" : "lg"}
+          onClick={() => {
+            reportClientError(new Error("View recovery reload"), {
+              kind: chunk ? "chunk_load" : "react_boundary",
+              boundary: "view_recovery",
+              code: "reload",
+              force: true,
+            })
+            void reloadForLatestDocument()
+          }}
+        >
           Reload
         </Button>
       </div>

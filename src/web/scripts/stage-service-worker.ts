@@ -1,7 +1,7 @@
 import { createSerwistRoute } from "@serwist/turbopack"
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { isValidReleaseVersion } from "../src/lib/service-worker/business-upgrade"
@@ -45,7 +45,24 @@ function readDaemonPackageVersion(webRoot: string): string {
   return pkg.version
 }
 
+export function assertNoPublicSourceMaps(rootDir: string): void {
+  if (!existsSync(rootDir)) return
+  const found: string[] = []
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = resolve(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith(".map")) found.push(relative(rootDir, full))
+    }
+  }
+  walk(rootDir)
+  if (found.length > 0) {
+    throw new Error(`Public static export must not contain source maps: ${found.join(", ")}`)
+  }
+}
+
 export async function stageServiceWorker(webRoot: string): Promise<void> {
+  assertNoPublicSourceMaps(resolve(webRoot, "out"))
   const latestDaemonVersion = readDaemonPackageVersion(webRoot)
   const shellUrl = stageCommunityShell(webRoot)
   const buildId = readFileSync(resolve(webRoot, ".next/BUILD_ID"), "utf8").trim()

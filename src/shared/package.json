@@ -6,6 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./analytics": "./src/analytics/events.ts",
+    "./client-errors": "./src/client-errors/events.ts",
+    "./client-errors/collector": "./src/client-errors/collector.ts",
     "./crypto": "./src/lib/crypto.ts",
     "./business-schema-version": "./src/business-schema-version.ts",
     "./automation": "./src/automation/automation.ts",

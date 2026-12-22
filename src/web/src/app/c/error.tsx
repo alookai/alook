@@ -10,5 +10,5 @@ export default function CommunityError({
 	error: Error & { digest?: string };
 	reset: () => void;
 }) {
-	return <ErrorContent error={error} reset={reset} homeHref={NATIVE_APP_HOME_PATH} />;
+	return <ErrorContent error={error} reset={reset} homeHref={NATIVE_APP_HOME_PATH} boundary="community_error" />;
 }

@@ -216,4 +216,9 @@ describe("complete build shell and worker staging", () => {
     await expect(stageServiceWorker(root)).rejects.toThrow("Compiled community authenticated entry Wave 2 asset list is missing or empty")
     expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
   })
+  it("fails closed when any .map source map exists in public out/", async () => {
+    const root = fixture()
+    writeFileSync(resolve(root, "out/leaked.js.map"), "{}")
+    await expect(stageServiceWorker(root)).rejects.toThrow("source maps")
+  })
 })

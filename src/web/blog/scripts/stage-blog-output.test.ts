@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	assertNoBlogSourceMaps,
 	assertValidOgPng,
 	stageBlogAssetsIgnore,
 	stageBlogBuildId,
@@ -156,5 +157,13 @@ describe("Blog static output staging", () => {
 		);
 		stageBlogAssetsIgnore(outDir);
 		expect(readFileSync(join(outDir, ".assetsignore"), "utf8")).toBe("_internal/\nBUILD_ID\n");
+	});
+
+	it("rejects any .map source map file in Blog out/", () => {
+		const outDir = fixture();
+		mkdirSync(join(outDir, "_next/static/chunks"), { recursive: true });
+		expect(() => assertNoBlogSourceMaps(outDir)).not.toThrow();
+		writeFileSync(join(outDir, "_next/static/chunks/app.js.map"), "{}");
+		expect(() => assertNoBlogSourceMaps(outDir)).toThrow("source maps");
 	});
 });

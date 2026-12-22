@@ -7,8 +7,10 @@ import technostalgia from "@/components/brand/technostalgia";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { useChunkErrorDiscovery, useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker";
+import { useReportClientError } from "@/hooks/use-client-error-telemetry";
 import { useHydratedClient } from "@/hooks/use-hydrated-client";
 import { isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle";
+import { reportClientError } from "@/lib/client-errors";
 import { resolveErrorHomeHref } from "@/lib/native-app-routes";
 
 export function ErrorContent({
@@ -16,11 +18,13 @@ export function ErrorContent({
 	reset,
 	hardHomeNavigation = false,
 	homeHref,
+	boundary = "error_content",
 }: {
 	error?: Error & { digest?: string };
 	reset: () => void;
 	hardHomeNavigation?: boolean;
 	homeHref?: string;
+	boundary?: string;
 }) {
 	const pathname = usePathname();
 	const hydrated = useHydratedClient();
@@ -28,6 +32,7 @@ export function ErrorContent({
 	const hasDocumentUpdate = useHasDocumentUpdate();
 	const shouldReload = isChunk || hasDocumentUpdate;
 	useChunkErrorDiscovery(isChunk);
+	useReportClientError(error, boundary, { kind: isChunk ? "chunk_load" : "react_boundary" });
 	const resolvedHomeHref = resolveErrorHomeHref(homeHref, pathname, hydrated && isTauri());
 	const homeClassName = buttonVariants({ variant: "secondary", size: "lg", className: "h-11 px-5" });
 
@@ -74,11 +79,35 @@ export function ErrorContent({
 			</div>
 			<div className="mt-8 flex items-center gap-4">
 				{shouldReload ? (
-					<Button onClick={() => { void reloadForLatestDocument(); }} size="lg" className="h-11 px-5">
+					<Button
+						onClick={() => {
+							reportClientError(error ?? new Error("Error fallback reload"), {
+								kind: isChunk ? "chunk_load" : "react_boundary",
+								boundary,
+								code: "reload",
+								force: true,
+							});
+							void reloadForLatestDocument();
+						}}
+						size="lg"
+						className="h-11 px-5"
+					>
 						Reload
 					</Button>
 				) : (
-					<Button onClick={reset} size="lg" className="h-11 px-5">
+					<Button
+						onClick={() => {
+							reportClientError(error ?? new Error("Error fallback retry"), {
+								kind: isChunk ? "chunk_load" : "react_boundary",
+								boundary,
+								code: "try_again",
+								force: true,
+							});
+							reset();
+						}}
+						size="lg"
+						className="h-11 px-5"
+					>
 						Try again
 					</Button>
 				)}

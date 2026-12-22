@@ -3,7 +3,9 @@
 import { Component, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
+import { useReportLazyFeedbackFailure } from "@/hooks/use-client-error-telemetry"
 import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "./business-schema-lifecycle"
+import { reportClientError } from "./client-errors"
 import type { ViewRecovery } from "./view-recovery"
 
 export type LoadControl = {
@@ -31,6 +33,7 @@ type FeedbackProps = {
 export function LazyFeedback({ control, phase, retry, view: Recovery, compact, label = "this view" }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
   const hasDocumentUpdate = useHasDocumentUpdate()
+  useReportLazyFeedbackFailure(phase, label)
   if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={retry} />
   const updateAvailable = phase === "failed" && hasDocumentUpdate
   const message = phase === "render"
@@ -38,16 +41,31 @@ export function LazyFeedback({ control, phase, retry, view: Recovery, compact, l
     : updateAvailable
       ? "A newer version is available."
       : `Couldn't load ${label}.`
+  const handleRetry = () => {
+    reportClientError(new Error(`Lazy fallback retry: ${label}`), {
+      kind: phase === "failed" ? "chunk_load" : "react_boundary",
+      boundary: "lazy_feedback",
+      code: "try_again",
+      force: true,
+    })
+    retry()
+  }
   const handleReload = () => {
+    reportClientError(new Error(`Lazy fallback reload: ${label}`), {
+      kind: phase === "failed" ? "chunk_load" : "react_boundary",
+      boundary: "lazy_feedback",
+      code: "reload",
+      force: true,
+    })
     if (updateAvailable || !control.reload) void reloadForLatestDocument()
     else control.reload()
   }
   if (control.reload) {
     const entry = (
-      <div role="alert" className="pointer-events-auto flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+      <div role="alert" data-slot="lazy-feedback-error" className="pointer-events-auto flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
         <p>{message}</p>
         <div className="flex flex-wrap justify-center gap-2">
-          {!updateAvailable && <Button type="button" variant="outline" onClick={retry}>Try again</Button>}
+          {!updateAvailable && <Button type="button" variant="outline" onClick={handleRetry}>Try again</Button>}
           <Button type="button" variant={updateAvailable ? "default" : "outline"} onClick={handleReload}>Reload</Button>
         </div>
       </div>
@@ -60,7 +78,7 @@ export function LazyFeedback({ control, phase, retry, view: Recovery, compact, l
       <div className="flex flex-wrap justify-center gap-2">
         {updateAvailable
           ? <Button type="button" size="sm" onClick={handleReload}>Reload</Button>
-          : <Button type="button" size="sm" variant="outline" onClick={retry}>Try again</Button>}
+          : <Button type="button" size="sm" variant="outline" onClick={handleRetry}>Try again</Button>}
         {dismiss && <Button type="button" size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>}
       </div>
     </div>
@@ -96,6 +114,10 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
   }
 
   override componentDidCatch(error: Error) {
+    reportClientError(error, {
+      kind: isChunkLoadError(error) ? "chunk_load" : "react_boundary",
+      boundary: "lazy_render_boundary",
+    })
     if (isChunkLoadError(error)) {
       void discoverDocumentUpdate({ reloadIfClean: true })
     }
