@@ -18,6 +18,7 @@ const systemClock: DaemonSelfSleepClock = {
 export class DaemonSelfSleepScheduler {
   private readonly clock: DaemonSelfSleepClock;
   private readonly workingAgents = new Set<string>();
+  private hasActiveSchedules = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
   private started = false;
@@ -45,22 +46,47 @@ export class DaemonSelfSleepScheduler {
       if (this.started) this.cancel();
       return;
     }
-    if (this.workingAgents.delete(agentId) && this.started && this.workingAgents.size === 0) this.arm();
+    if (this.workingAgents.delete(agentId) && this.started && !this.isSuspended()) this.arm();
+  }
+
+  observeCloneActivity(cloneKey: string, active: boolean): void {
+    this.observeAgentActivity(`clone:${cloneKey}`, active);
+  }
+
+  observeWorkThreadActivity(channelId: string, active: boolean): void {
+    this.observeAgentActivity(`work:${channelId}`, active);
+  }
+
+  setHasActiveSchedules(active: boolean): void {
+    if (this.stopped) return;
+    if (this.hasActiveSchedules === active) return;
+    this.hasActiveSchedules = active;
+    if (!this.started) return;
+    if (active) {
+      this.cancel();
+    } else if (!this.isSuspended()) {
+      this.arm();
+    }
   }
 
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
     this.workingAgents.clear();
+    this.hasActiveSchedules = false;
     this.cancel();
+  }
+
+  private isSuspended(): boolean {
+    return this.workingAgents.size > 0 || this.hasActiveSchedules;
   }
 
   private arm(): void {
     this.cancel();
-    if (this.workingAgents.size > 0) return;
+    if (this.isSuspended()) return;
     const generation = this.generation;
     this.timer = this.clock.setTimer(() => {
-      if (this.stopped || this.generation !== generation || this.workingAgents.size > 0) return;
+      if (this.stopped || this.generation !== generation || this.isSuspended()) return;
       this.timer = null;
       this.generation += 1;
       this.opts.onSleep();

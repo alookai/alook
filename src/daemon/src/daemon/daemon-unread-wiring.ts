@@ -37,6 +37,7 @@ import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
+import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
@@ -49,6 +50,7 @@ export interface DaemonLocalServicesDeps {
   machineApiKey?: string;
   hostFingerprint?: string;
   ownerUserId?: string;
+  installSource?: DaemonInstallSource;
   localMachineService: LocalMachineService;
   localClones?: LocalCloneRuntime;
   localPiiStore: PiiStore;
@@ -86,6 +88,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.machineApiKey ? { machineApiKey: deps.machineApiKey } : {}),
     ...(deps.hostFingerprint ? { hostFingerprint: deps.hostFingerprint } : {}),
     ...(deps.ownerUserId ? { ownerUserId: deps.ownerUserId } : {}),
+    ...(deps.installSource ? { installSource: deps.installSource } : {}),
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
     pii,

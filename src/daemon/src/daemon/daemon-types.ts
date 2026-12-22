@@ -22,6 +22,7 @@ import { isActivelyWorking, type AgentState } from "../manager/manager-policy.js
 import { toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
 import type { RotatingFileSink } from "../util/rotating-file-sink.js";
 import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
+import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import type { ChannelFollowWatchdogOptions } from "./channel-follow-watchdog.js";
 import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
@@ -164,6 +165,7 @@ export interface CreateDaemonOptions {
   osRelease?: string;
   daemonVersion?: string;
   deviceFingerprint?: string;
+  installSource?: DaemonInstallSource;
   /** Physical-host fingerprint for blocking same-host remote clones (tests may override). */
   hostFingerprint?: string;
   /**
@@ -228,6 +230,13 @@ export interface RunningDaemon {
   onOpen(hook: () => void): void;
   reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): boolean;
   proxyUrl: string;
+  installSource: DaemonInstallSource;
+  localBridge?: {
+    endpoint: string;
+    protocolVersion: 1 | 2;
+    ownerUserId: string | null;
+    installSource: DaemonInstallSource;
+  } | null;
   stop(): Promise<void>;
 }
 

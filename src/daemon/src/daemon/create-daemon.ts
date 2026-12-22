@@ -17,7 +17,8 @@ import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { readHostFingerprint } from "../util/device-fingerprint.js";
-import { resolveLocalBridgePath } from "../credentials/local-paths.js";
+import { resolveDaemonInstallSource } from "../cli/daemon-install-source.js";
+import { resolveLocalBridgePath, resolvePerMachineLocalBridgePaths } from "../credentials/local-paths.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
 import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../manager/index.js";
@@ -348,6 +349,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getChannel: () => channelRef,
     invalidateAgentUnreadBoundary,
+    onSchedulesStatus: (active) => {
+      selfSleepScheduler?.setHasActiveSchedules(active);
+    },
     removeManagedBotDirectory: (botId) => {
       removeManagedBotDirectory(workingDirectoryBase, botId, log);
     },
@@ -410,7 +414,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     piiProxy: localPiiStore,
     getManager: () => managerRef,
     onCloneActivityChange: (clone, working) => {
-      selfSleepScheduler?.observeAgentActivity(clone.cloneKey, working);
+      selfSleepScheduler?.observeCloneActivity(clone.cloneKey, working);
       if (!botSync.hasBot(clone.agentId)) return;
       void telemetry.activeRuntimeTracker.observeActivity(
         clone.agentId,
@@ -482,11 +486,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
   });
 
+  const installSource = resolveDaemonInstallSource({ explicit: opts.installSource });
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
     machineApiKey: opts.machineKey,
     hostFingerprint,
     ownerUserId: opts.ownerUserId,
+    installSource,
     localMachineService,
     localClones: localClones.runtime,
     localPiiStore,
@@ -528,16 +534,30 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   );
   localClones.setProxyUrl(proxy.url);
 
-  const bridgePath = opts.machineId
-    ? resolveLocalBridgePath({
-      explicitPath: opts.localBridgePath,
-      daemonDataDir: opts.daemonDataDir,
-    })
+  const usePerMachineBridge =
+    installSource === "managed-slot" && !opts.localBridgePath && Boolean(opts.daemonDir);
+  const perMachineBridgePaths = usePerMachineBridge && opts.daemonDir
+    ? resolvePerMachineLocalBridgePaths({ daemonDir: opts.daemonDir })
     : null;
+  const bridgePath = perMachineBridgePaths
+    ? perMachineBridgePaths.socketPath
+    : opts.machineId
+      ? resolveLocalBridgePath({
+        explicitPath: opts.localBridgePath,
+        daemonDataDir: opts.daemonDataDir,
+      })
+      : null;
   const localBridge: RunningLocalBridge | null = bridgePath
     ? await startLocalBridgeServer({
       socketPath: bridgePath,
       daemonDataDir: opts.daemonDataDir,
+      ...(perMachineBridgePaths
+        ? {
+          authTokenPath: perMachineBridgePaths.tokenPath,
+          descriptorPath: perMachineBridgePaths.descriptorPath,
+        }
+        : {}),
+      installSource,
       localServices,
       logger: log.child("local-bridge"),
     })
@@ -671,7 +691,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
     openSession: opts.workThreadOpenSession,
     onActivityChange: (channelId, active, attribution) => {
-      selfSleepScheduler?.observeAgentActivity(`work:${channelId}`, active);
+      selfSleepScheduler?.observeWorkThreadActivity(channelId, active);
       telemetry.observeWorkThreadActivity(channelId, active, attribution);
     },
     onTokenUsage: telemetry.recordWorkThreadTokenUsage,
@@ -754,6 +774,15 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     reportMachineUpdateStatus: (frame) => channel.reportMachineUpdateStatus(frame),
     proxyUrl: proxy.url,
+    installSource,
+    localBridge: localBridge
+      ? {
+        endpoint: localBridge.socketPath,
+        protocolVersion: localBridge.protocolVersion,
+        ownerUserId: opts.ownerUserId ?? null,
+        installSource: localBridge.installSource,
+      }
+      : null,
     stop: () => {
       if (stopPromise) return stopPromise;
       stopping = true;

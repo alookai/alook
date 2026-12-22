@@ -9,7 +9,8 @@ import {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
 } from "@alook/shared";
-import { ensurePrivateDir } from "../cli/private-json-file.js";
+import { ensurePrivateDir, writePrivateJsonAtomic } from "../cli/private-json-file.js";
+import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import type { Logger } from "../logger.js";
 import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
@@ -20,17 +21,32 @@ import {
 } from "./local-bridge-work.js";
 
 export const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
+export const LOCAL_BRIDGE_V2_PROTOCOL_VERSION = 2;
+export const LOCAL_BRIDGE_EXPECTED_OWNER_HEADER = "x-alook-expected-owner";
 const DEFAULT_SOCKET_TIMEOUT_MS = 1_000;
 const STALE_PROBE_TIMEOUT_MS = 150;
+
+export interface LocalBridgeDescriptor {
+  protocolVersion: 1 | 2;
+  endpoint: string;
+  tokenPath: string | null;
+  ownerUserId: string | null;
+  machineId: string | null;
+  installSource: DaemonInstallSource;
+  pid: number;
+}
 
 export interface LocalBridgeServerOptions {
   socketPath: string;
   daemonDataDir?: string;
   authToken?: string;
   authTokenPath?: string | null;
+  descriptorPath?: string | null;
+  installSource?: DaemonInstallSource;
+  protocolVersion?: 1 | 2;
   localServices: Pick<
     DaemonLocalServices,
-    "machineId" | "ownerUserId" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError" | "getWorkThreads"
+    "machineId" | "ownerUserId" | "installSource" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError" | "getWorkThreads"
   >;
   logger?: Pick<Logger, "info" | "warn" | "debug">;
   socketTimeoutMs?: number;
@@ -43,6 +59,9 @@ export interface RunningLocalBridge {
   socketPath: string;
   authToken: string;
   authTokenPath: string | null;
+  descriptorPath: string | null;
+  protocolVersion: 1 | 2;
+  installSource: DaemonInstallSource;
   close(): Promise<void>;
 }
 
@@ -233,15 +252,62 @@ function isRemoteCallerDisallowed(req: http.IncomingMessage): boolean {
   return remote !== "127.0.0.1" && remote !== "::1" && remote !== "::ffff:127.0.0.1";
 }
 
+function constantTimeEqualUtf8(a: string, b: string): boolean {
+  const aBuf = Buffer.from(a, "utf8");
+  const bBuf = Buffer.from(b, "utf8");
+  if (aBuf.byteLength !== bBuf.byteLength) return false;
+  return crypto.timingSafeEqual(aBuf, bBuf);
+}
+
 function isAuthorizedBearer(req: http.IncomingMessage, expectedToken: string): boolean {
   const raw = req.headers.authorization;
   if (typeof raw !== "string" || !raw.startsWith("Bearer ")) return false;
   const candidate = raw.slice(7);
   if (!candidate) return false;
-  const candidateBuf = Buffer.from(candidate, "utf8");
-  const expectedBuf = Buffer.from(expectedToken, "utf8");
-  if (candidateBuf.byteLength !== expectedBuf.byteLength) return false;
-  return crypto.timingSafeEqual(candidateBuf, expectedBuf);
+  return constantTimeEqualUtf8(candidate, expectedToken);
+}
+
+type OwnerHeaderCheckResult =
+  | { ok: true }
+  | { ok: false; code: "owner_header_required" | "owner_unknown" | "owner_mismatch" };
+
+function checkExpectedOwnerHeader(
+  req: http.IncomingMessage,
+  actualOwnerUserId: string | undefined,
+  requireHeader: boolean,
+): OwnerHeaderCheckResult {
+  const raw = req.headers[LOCAL_BRIDGE_EXPECTED_OWNER_HEADER];
+  if (raw === undefined) {
+    return requireHeader
+      ? { ok: false, code: "owner_header_required" }
+      : { ok: true };
+  }
+  if (Array.isArray(raw)) {
+    return { ok: false, code: "owner_mismatch" };
+  }
+  const actual = actualOwnerUserId?.trim() ?? "";
+  if (!actual) {
+    return { ok: false, code: "owner_unknown" };
+  }
+  const candidate = raw.trim();
+  if (!candidate || !constantTimeEqualUtf8(candidate, actual)) {
+    return { ok: false, code: "owner_mismatch" };
+  }
+  return { ok: true };
+}
+
+function removeOwnedBridgeDescriptorFile(
+  descriptorPath: string,
+  expectedEndpoint: string,
+  expectedPid: number,
+): void {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(descriptorPath, "utf8")) as Partial<LocalBridgeDescriptor>;
+    if (parsed.endpoint !== expectedEndpoint || parsed.pid !== expectedPid) return;
+    fs.unlinkSync(descriptorPath);
+  } catch {
+    // Best-effort cleanup on shutdown.
+  }
 }
 
 function writeBridgeAuthTokenFile(tokenPath: string, token: string): void {
@@ -277,6 +343,13 @@ export async function startLocalBridgeServer(
   options: LocalBridgeServerOptions,
 ): Promise<RunningLocalBridge | null> {
   const { socketPath, localServices, logger } = options;
+  const installSource: DaemonInstallSource = options.installSource ?? localServices.installSource ?? "npm";
+  const descriptorPath = options.descriptorPath?.trim() || null;
+  const protocolVersion: 1 | 2 = options.protocolVersion
+    ?? (installSource === "managed-slot" || descriptorPath !== null
+      ? LOCAL_BRIDGE_V2_PROTOCOL_VERSION
+      : LOCAL_BRIDGE_PROTOCOL_VERSION);
+  const requireOwnerHeader = installSource === "managed-slot" || protocolVersion >= LOCAL_BRIDGE_V2_PROTOCOL_VERSION;
   const socketTimeoutMs = options.socketTimeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS;
   const maxBodyBytes = options.maxBodyBytes ?? MAX_LOCAL_BRIDGE_BODY_BYTES;
   const isPipe = isWindowsNamedPipe(socketPath);
@@ -329,13 +402,22 @@ export async function startLocalBridgeServer(
         return;
       }
 
+      const ownerCheck = checkExpectedOwnerHeader(req, localServices.ownerUserId, requireOwnerHeader);
+      if (!ownerCheck.ok) {
+        if (!isWorkRoute) localServices.recordLocalWakeError?.();
+        writeJson(res, 403, { error: ownerCheck.code, code: ownerCheck.code });
+        req.resume();
+        return;
+      }
+
       if (method === "GET" && pathname === "/v1/health") {
         req.resume();
         writeJson(res, 200, {
           ok: true,
-          protocolVersion: LOCAL_BRIDGE_PROTOCOL_VERSION,
+          protocolVersion,
           machineId: localServices.machineId ?? null,
           ownerUserId: localServices.ownerUserId ?? null,
+          installSource,
           counters: readCounters(localServices),
         });
         return;
@@ -480,7 +562,22 @@ export async function startLocalBridgeServer(
     if (authTokenPath) {
       writeBridgeAuthTokenFile(authTokenPath, authToken);
     }
+    if (descriptorPath) {
+      const descriptor: LocalBridgeDescriptor = {
+        protocolVersion,
+        endpoint: socketPath,
+        tokenPath: authTokenPath,
+        ownerUserId: localServices.ownerUserId ?? null,
+        machineId: localServices.machineId ?? null,
+        installSource,
+        pid: process.pid,
+      };
+      writePrivateJsonAtomic(descriptorPath, descriptor);
+    }
   } catch (err) {
+    if (descriptorPath) {
+      removeOwnedBridgeDescriptorFile(descriptorPath, socketPath, process.pid);
+    }
     if (authTokenPath) {
       removeOwnedBridgeAuthTokenFile(authTokenPath, authToken);
     }
@@ -507,6 +604,9 @@ export async function startLocalBridgeServer(
     socketPath,
     authToken,
     authTokenPath,
+    descriptorPath,
+    protocolVersion,
+    installSource,
     close: async () => {
       if (closed) return;
       closed = true;
@@ -515,6 +615,9 @@ export async function startLocalBridgeServer(
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
+      if (descriptorPath) {
+        removeOwnedBridgeDescriptorFile(descriptorPath, socketPath, process.pid);
+      }
       if (authTokenPath) {
         removeOwnedBridgeAuthTokenFile(authTokenPath, authToken);
       }

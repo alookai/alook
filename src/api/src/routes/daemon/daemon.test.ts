@@ -48,6 +48,9 @@ const q = vi.hoisted(() => {
       getBotBinding: vi.fn(),
       getBotOwnedBy: vi.fn(),
     },
+    communitySchedule: {
+      getEarliestNextRunMs: vi.fn(async (): Promise<number | null> => null),
+    },
     communityWorkThread: { getWorkThreadByChannelId: vi.fn() },
     user: { getUserInternal: vi.fn() },
     communityBotFollow: {
@@ -255,25 +258,37 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     await expect(idRes.json()).resolves.toEqual({ machineId: "m_1", ownerUserId: "u_owner" })
 
     q.communityBot.listBotsForMachine.mockResolvedValue([{ id: "bot_1", name: "Helper" }])
+    q.communitySchedule.getEarliestNextRunMs.mockResolvedValueOnce(null)
     const normalBots = await app.request(
       "https://alook.ai/api/community/daemon/bots",
       { headers: authHeaders },
       env,
     )
     expect(normalBots.status).toBe(200)
-    await expect(normalBots.json()).resolves.toMatchObject({ allowedRemoteBotIds: ["bot_remote_1"] })
+    await expect(normalBots.json()).resolves.toMatchObject({
+      allowedRemoteBotIds: ["bot_remote_1"],
+      hasActiveSchedules: false,
+    })
     expect(q.communityBot.listBotsForMachine).toHaveBeenLastCalledWith(
       { kind: "read-db" },
       "m_1",
       { includeInactive: false },
     )
+    expect(q.communitySchedule.getEarliestNextRunMs).toHaveBeenLastCalledWith(
+      { kind: "read-db" },
+      "u_owner",
+    )
 
+    q.communitySchedule.getEarliestNextRunMs.mockResolvedValueOnce(Date.now() + 86_400_000 * 14)
     const inactiveBots = await app.request(
       "https://alook.ai/api/community/daemon/bots?includeInactive=true",
       { headers: authHeaders },
       env,
     )
     expect(inactiveBots.status).toBe(200)
+    await expect(inactiveBots.json()).resolves.toMatchObject({
+      hasActiveSchedules: true,
+    })
     expect(q.communityBot.listBotsForMachine).toHaveBeenLastCalledWith(
       { kind: "primary-db" },
       "m_1",

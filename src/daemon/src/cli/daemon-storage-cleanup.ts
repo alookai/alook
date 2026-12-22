@@ -127,6 +127,47 @@ export function cleanupStaleDaemonLogs(opts: {
   return removed;
 }
 
+const ROTATED_BACKUP_LOG_FILES = ["fsm-trace.jsonl.1", "daemon.log.1"] as const;
+
+/**
+ * Startup-safe log retention scoped strictly to the current machine's own
+ * directory. Never enumerates or touches sibling machine directories.
+ */
+export function cleanupOwnStaleDaemonLogs(opts: {
+  baseDir: string;
+  machineId: string;
+  now?: number;
+  retentionDays?: number;
+}): string[] {
+  let validatedId: string;
+  try {
+    validatedId = validateMachineId(opts.machineId);
+  } catch {
+    return [];
+  }
+  const machineDir = daemonDirById(opts.baseDir, validatedId);
+  if (!isRealDirectory(machineDir)) return [];
+
+  const days = opts.retentionDays !== undefined && Number.isFinite(opts.retentionDays) && opts.retentionDays >= 1
+    ? Math.floor(opts.retentionDays)
+    : DEFAULT_STALE_DAEMON_LOG_TTL_DAYS;
+  const cutoffMs = (opts.now ?? Date.now()) - days * MS_PER_DAY;
+  const removed: string[] = [];
+
+  for (const fileName of ROTATED_BACKUP_LOG_FILES) {
+    const filePath = path.join(machineDir, fileName);
+    const stat = lstatOrNull(filePath);
+    if (!stat?.isFile() || stat.mtimeMs >= cutoffMs) continue;
+    try {
+      fs.unlinkSync(filePath);
+      removed.push(filePath);
+    } catch {
+      /* ignore ENOENT/EPERM/EBUSY */
+    }
+  }
+  return removed;
+}
+
 function isSafeManagedBotId(botId: string): boolean {
   if (!SAFE_BOT_ID_PATTERN.test(botId) || WINDOWS_RESERVED_DEVICE_PATTERN.test(botId)) return false;
   return !RESERVED_MANAGED_BOT_DIRS.has(botId.toLowerCase());

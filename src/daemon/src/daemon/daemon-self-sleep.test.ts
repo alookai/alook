@@ -108,4 +108,50 @@ describe("DaemonSelfSleepScheduler", () => {
     expect(timers).toHaveLength(1);
     expect(onSleep).not.toHaveBeenCalled();
   });
+
+  it("suspends self-sleep while active schedules exist and re-arms once schedules clear", () => {
+    const { clock, timers } = manualClock();
+    const onSleep = vi.fn();
+    const scheduler = new DaemonSelfSleepScheduler({ clock, onSleep });
+
+    scheduler.start();
+    expect(timers).toHaveLength(1);
+    expect(timers[0]?.cancelled).toBe(false);
+
+    // Active schedule (e.g. monthly > 7d) cancels idle sleep timer and prevents re-arming.
+    scheduler.setHasActiveSchedules(true);
+    expect(timers[0]?.cancelled).toBe(true);
+    scheduler.observeMessage();
+    expect(timers).toHaveLength(1);
+
+    // Stale callback cannot trigger sleep.
+    timers[0]?.callback();
+    expect(onSleep).not.toHaveBeenCalled();
+
+    // Clearing active schedules re-arms the 7-day idle timer.
+    scheduler.setHasActiveSchedules(false);
+    expect(timers).toHaveLength(2);
+    expect(timers[1]?.delayMs).toBe(DAEMON_SELF_SLEEP_TIMEOUT_MS);
+    timers[1]?.callback();
+    expect(onSleep).toHaveBeenCalledOnce();
+  });
+
+  it("keeps daemon awake during active local clone or work-thread sessions", () => {
+    const { clock, timers } = manualClock();
+    const onSleep = vi.fn();
+    const scheduler = new DaemonSelfSleepScheduler({ clock, onSleep });
+
+    scheduler.start();
+    scheduler.observeCloneActivity("clone_1", true);
+    expect(timers[0]?.cancelled).toBe(true);
+
+    scheduler.observeWorkThreadActivity("ch_work_1", true);
+    scheduler.observeCloneActivity("clone_1", false);
+    expect(timers).toHaveLength(1);
+
+    scheduler.observeWorkThreadActivity("ch_work_1", false);
+    expect(timers).toHaveLength(2);
+    timers[1]?.callback();
+    expect(onSleep).toHaveBeenCalledOnce();
+  });
 });

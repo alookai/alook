@@ -10,6 +10,7 @@ vi.mock("node:child_process", async (original) => ({ ...await original<typeof im
 vi.mock("../discovery.js", async (original) => ({ ...await original<typeof import("../discovery.js")>(),
   detectRuntimes: vi.fn(async () => []), resolveAlookCliPathWithFallback: vi.fn(() => undefined) }));
 import { daemonResume, daemonStart } from "./daemon-start";
+import { writePathSnapshot } from "./path-snapshot-cache";
 import { detectRuntimes } from "../discovery.js";
 import { readDaemonVersion } from "../version";
 import { readPathEnv } from "@alook/shared/child-env";
@@ -309,4 +310,81 @@ it("fails open on Windows PATH refresh error and skips shell refresh on non-win3
   });
   expect(posixRead).not.toHaveBeenCalled();
   expect(boundary.spawn).toHaveBeenCalledTimes(2);
+});
+
+it("exchanges auto-pair bootstrap token, passes windowsHide/installSource/startupReceiptPath, and uses cached PATH snapshot on warm start", async () => {
+  const machineId = "cm_autopair_spawn_1";
+  const receiptPath = join(baseDir, "daemons", machineId, "startup-receipt.json");
+  writePathSnapshot(baseDir, ["C:\\Users\\alice\\AppData\\Local\\tool\\bin"], { platform: "win32" });
+
+  let preparedInstallSource: string | undefined;
+  let preparedReceiptPath: string | undefined;
+  const child = new EventEmitter() as ChildProcess;
+  Object.assign(child, {
+    pid: 424260,
+    exitCode: null,
+    signalCode: null,
+    unref: vi.fn(),
+    kill: vi.fn(),
+    send: vi.fn((message, callback) => {
+      preparedInstallSource = message.prepared.installSource;
+      preparedReceiptPath = message.prepared.startupReceiptPath;
+      callback();
+      queueMicrotask(() => child.emit("message", {
+        pid: child.pid,
+        machineId,
+        startedAt: message.prepared.startedAt,
+        logPath: "fixture.log",
+      }));
+    }),
+  });
+  boundary.spawn.mockReturnValue(child);
+
+  const readEnvironment = vi.fn(async () => ({ PATH: "C:\\Unused" }));
+  const fetchImpl = vi.fn(async () =>
+    new Response(
+      JSON.stringify({
+        machineId,
+        ownerUserId: "u_alice",
+        machineKey: "cmk_exchanged_live_1",
+        credential: "cmk_exchanged_live_1",
+        expiresAt: null,
+        sessionOutcome: "committed",
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+
+  await daemonStart({
+    autoPairBootstrap: {
+      machineId,
+      bootstrapToken: "cmbp_bootstrap_spawn_1",
+      deviceFingerprint: "a".repeat(64),
+    },
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    baseDir,
+    platform: "win32",
+    installSource: "managed-slot",
+    startupReceiptPath: receiptPath,
+    readEnvironment,
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+  });
+
+  // Warm cached PATH snapshot avoids synchronous shell/registry spawn.
+  expect(readEnvironment).not.toHaveBeenCalled();
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(preparedInstallSource).toBe("managed-slot");
+  expect(preparedReceiptPath).toBe(receiptPath);
+  expect(boundary.spawn).toHaveBeenCalledWith(
+    process.execPath,
+    expect.any(Array),
+    expect.objectContaining({ detached: true, windowsHide: true }),
+  );
+  const savedCred = JSON.parse(readFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), "utf8"));
+  expect(savedCred).toMatchObject({
+    machineId,
+    ownerUserId: "u_alice",
+    credential: "cmk_exchanged_live_1",
+  });
 });

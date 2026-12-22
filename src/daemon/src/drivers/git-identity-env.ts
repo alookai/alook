@@ -137,6 +137,7 @@ export function readHostGitIdentity(): HostGitUser | null {
         env: sanitizeChildEnv(process.env),
         timeout: HOST_GIT_READ_TIMEOUT_MS,
         stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
       }).trim();
       return out.length > 0 ? out : undefined;
     } catch (err) {

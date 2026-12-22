@@ -3,12 +3,22 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  cleanupOwnStaleDaemonLogs,
   cleanupStaleDaemonLogs,
   DEFAULT_STALE_DAEMON_LOG_TTL_DAYS,
   purgeDeletedMachineStorage,
   removeManagedBotDirectory,
 } from "./daemon-storage-cleanup.js";
-import { isProcessAlive, stopExactDaemonPid, stopExactPid } from "./daemon-state.js";
+import {
+  acquireDaemonReplacementLock,
+  acquireLaunchLock,
+  credentialFilePathByMachineId,
+  isProcessAlive,
+  readCredentialFile,
+  stopExactDaemonPid,
+  stopExactPid,
+  writeCredentialFile,
+} from "./daemon-state.js";
 
 const dirs: string[] = [];
 
@@ -202,5 +212,75 @@ describe("removeManagedBotDirectory", () => {
       expect(fs.existsSync(path.join(baseDir, reserved, "sentinel.txt")), reserved).toBe(true);
     }
     expect(fs.existsSync(path.join(externalCustomDir, "important.txt"))).toBe(true);
+  });
+});
+
+describe("read-only discovery and current-machine-scoped log cleanup", () => {
+  it("readCredentialFile and readReplacementLock never mutate file permissions on read", () => {
+    const baseDir = mkTmp("daemon-readonly-");
+    const machineId = "cm_readonly_check_1";
+    const credPath = credentialFilePathByMachineId(baseDir, machineId);
+    writeCredentialFile(credPath, {
+      schemaVersion: 1,
+      credential: "cmk_readonly_secret",
+      machineId,
+      ownerUserId: "u_alice",
+      serverUrl: "https://alook.ai",
+      wsUrl: "wss://alook.ai/api/ws/community-daemon",
+      daemonVersion: "0.1.113",
+    });
+    const replacement = acquireDaemonReplacementLock({
+      baseDir,
+      machineId,
+      requestId: "readonly_req_1234567890",
+    });
+
+    if (process.platform !== "win32") {
+      fs.chmodSync(credPath, 0o644);
+      fs.chmodSync(replacement.path, 0o644);
+    }
+    const cred = readCredentialFile(credPath);
+    expect(cred?.machineId).toBe(machineId);
+    // Probing an active replacement lock via acquireLaunchLock reads it without mutating permissions.
+    expect(() => acquireLaunchLock(baseDir, machineId, "other_owner_tok", "different_req_id_12345")).toThrow();
+    if (process.platform !== "win32") {
+      expect(fs.lstatSync(credPath).mode & 0o777).toBe(0o644);
+      expect(fs.lstatSync(replacement.path).mode & 0o777).toBe(0o644);
+    }
+  });
+
+  it("cleanupOwnStaleDaemonLogs only removes aged rotated logs inside the current machine directory", () => {
+    const baseDir = mkTmp("daemon-own-gc-");
+    const daemonsRoot = path.join(baseDir, "daemons");
+    const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+    const staleMs = now - 31 * 86_400_000;
+    const freshMs = now - 2 * 86_400_000;
+
+    const currentId = "cm_current_machine_a";
+    const siblingId = "cm_sibling_machine_b";
+    const currentDir = path.join(daemonsRoot, currentId);
+    const siblingDir = path.join(daemonsRoot, siblingId);
+
+    writeAged(path.join(currentDir, "daemon.log"), "active\n", staleMs);
+    writeAged(path.join(currentDir, "daemon.log.1"), "old rotated\n", staleMs);
+    writeAged(path.join(currentDir, "fsm-trace.jsonl"), "active\n", staleMs);
+    writeAged(path.join(currentDir, "fsm-trace.jsonl.1"), "fresh rotated\n", freshMs);
+
+    // Sibling machine has aged rotated logs that MUST NEVER be touched by current machine startup.
+    writeAged(path.join(siblingDir, "daemon.log.1"), "sibling log\n", staleMs);
+    writeAged(path.join(siblingDir, "fsm-trace.jsonl.1"), "sibling trace\n", staleMs);
+
+    const removed = cleanupOwnStaleDaemonLogs({
+      baseDir,
+      machineId: currentId,
+      now,
+    });
+
+    expect(removed).toEqual([path.join(currentDir, "daemon.log.1")]);
+    expect(fs.existsSync(path.join(currentDir, "daemon.log.1"))).toBe(false);
+    expect(fs.existsSync(path.join(currentDir, "daemon.log"))).toBe(true);
+    expect(fs.existsSync(path.join(currentDir, "fsm-trace.jsonl.1"))).toBe(true);
+    expect(fs.existsSync(path.join(siblingDir, "daemon.log.1"))).toBe(true);
+    expect(fs.existsSync(path.join(siblingDir, "fsm-trace.jsonl.1"))).toBe(true);
   });
 });

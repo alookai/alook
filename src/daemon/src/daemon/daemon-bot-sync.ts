@@ -25,6 +25,7 @@ export interface DaemonBotSyncDeps {
   getChannel: () => WsControlChannel | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   removeManagedBotDirectory?: (botId: string) => void;
+  onSchedulesStatus?: (hasActiveSchedules: boolean) => void;
 }
 
 export interface DaemonBotSyncController {
@@ -62,7 +63,12 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
 
   async function fetchMyBotsPayload(
     includeInactive = false,
-  ): Promise<{ bots: DaemonBot[]; allowedRemoteBotIds?: string[]; serverTimeMs?: number }> {
+  ): Promise<{
+    bots: DaemonBot[];
+    allowedRemoteBotIds?: string[];
+    serverTimeMs?: number;
+    hasActiveSchedules?: boolean;
+  }> {
     const query = includeInactive ? "?includeInactive=true" : "";
     const res = await fetch(`${deps.serverUrl}/api/community/daemon/bots${query}`, {
       method: "GET",
@@ -74,6 +80,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       bots?: DaemonBot[];
       allowedRemoteBotIds?: unknown;
       serverTimeMs?: unknown;
+      hasActiveSchedules?: unknown;
     };
     const allowedRemoteBotIds = Array.isArray(json.allowedRemoteBotIds)
       ? json.allowedRemoteBotIds.filter((id): id is string => typeof id === "string")
@@ -82,10 +89,13 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       typeof json.serverTimeMs === "number" && Number.isFinite(json.serverTimeMs)
         ? json.serverTimeMs
         : undefined;
+    const hasActiveSchedules =
+      typeof json.hasActiveSchedules === "boolean" ? json.hasActiveSchedules : undefined;
     return {
       bots: json.bots ?? [],
       ...(allowedRemoteBotIds !== undefined ? { allowedRemoteBotIds } : {}),
       ...(serverTimeMs !== undefined ? { serverTimeMs } : {}),
+      ...(hasActiveSchedules !== undefined ? { hasActiveSchedules } : {}),
     };
   }
 
@@ -133,10 +143,13 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     while (!deps.isStopping() && Date.now() - start < WARMUP_CEILING_MS) {
       try {
         const warmupStartedAt = Date.now();
-        const { bots, allowedRemoteBotIds, serverTimeMs } = await fetchMyBotsPayload();
+        const { bots, allowedRemoteBotIds, serverTimeMs, hasActiveSchedules } = await fetchMyBotsPayload();
         if (deps.isStopping()) return false;
 
         replaceBotCache(bots);
+        if (hasActiveSchedules !== undefined) {
+          deps.onSchedulesStatus?.(hasActiveSchedules);
+        }
         const lc = deps.getLocalClones?.();
         if (lc && Array.isArray(allowedRemoteBotIds)) {
           const allowed = new Set(allowedRemoteBotIds);
