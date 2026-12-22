@@ -89,8 +89,9 @@ export function recordClientErrorBreadcrumb(entry: string): void {
 export function reportClientError(error: unknown, options?: ReportClientErrorOptions): boolean {
   try {
     const { window: win, navigator: nav, document: doc } = globalThis as CollectorGlobal
-    const host = win?.location?.hostname ?? ""
-    if (!host || !HOST_RE.test(host.replace(/\.+$/, "")) || sent >= 20) return false
+    let host = win?.location?.hostname ?? ""
+    while (host.endsWith(".")) host = host.slice(0, -1)
+    if (!host || !HOST_RE.test(host) || sent >= 20) return false
     let swState = "unsupported"
     if (nav) {
       try { if ("serviceWorker" in nav) swState = nav.serviceWorker?.controller?.state ?? "none" }

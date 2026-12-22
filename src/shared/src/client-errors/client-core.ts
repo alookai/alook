@@ -77,7 +77,7 @@ const C_SUB_RE = /^(?:me|invite|preview|channel|dm|work|server)$/
 const TOP_STATIC_RE = /^(?:pricing|download|privacy|security|contact|tools|auth)$/
 const TOP_SLUG_RE = /^(?:blog|tutorials|usecases)$/
 const PATH_TOK_RE = /(\/(?:c\/(?:invite|preview|channels?|dms?|work|servers?)|p))\/[^\s)"'<>]+/gi
-const SENSITIVE_RE = /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}\b|\bBearer\s+[\w.~+/=-]{6,}|\b(?:alook|cmk|cmt|crk|sk|anon)_[\w-]{4,}|\b(?:(?:access|refresh|id)_)?token=[^\s&"'<>)]+|\btarget=[^\s&"'<>)]+|[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s):"'<>]+|\/(?:var\/mobile\/Containers|data\/user\/\d+)\/[^\s):"'<>]+/gi
+const SENSITIVE_RE = /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}\b|\bBearer\s+[\w.~+/=-]{6,}|\b(?:alook|cmk|cmt|crk|sk|anon)_[\w-]{4,}|\b(?:(?:access|refresh|id)_)?token=[^\s&"'<>)]+|\btarget=[^\s&"'<>)]+|\b[\w.%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,6}[A-Za-z]{2,24}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s):"'<>]+|\/(?:var\/mobile\/Containers|data\/user\/\d+)\/[^\s):"'<>]+/gi
 const ORIGIN_RE = /(?:https?|file|webpack-internal|capacitor|tauri):\/\/[^/\s):"'<>]+/gi
 const CHUNK_RE = /ChunkLoadError|Loading chunk|dynamically imported|module script|CSS chunk/i
 export const CLIENT_ERROR_NAME_RE = /^[\w.-]{1,48}$/
@@ -102,7 +102,7 @@ export function resolveClientErrorPlatform(
 export function sanitizeClientErrorRoute(raw: string | undefined | null): string {
   if (!raw || typeof raw !== "string") return "/other"
   let p = raw.trim()
-  if (/^[a-z][\w+.-]*:\/\//i.test(p)) try { p = new URL(p).pathname } catch { return "/other" }
+  if (/^[a-z][\w+.-]{0,24}:\/\//i.test(p)) try { p = new URL(p).pathname } catch { return "/other" }
   const [a, b] = p.split(/[?#]/, 1)[0]!.split("/").filter(Boolean)
   if (!a) return "/"
   if (a === "c") {
@@ -147,7 +147,12 @@ export function sanitizeClientErrorBreadcrumb(raw: string | undefined | null): s
 
 export function sanitizeClientErrorSlug(raw: string | undefined): string {
   if (!raw || typeof raw !== "string") return ""
-  const clean = raw.trim().toLowerCase().replace(/[^a-z0-9_.:/-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48)
+  const normalized = raw.trim().toLowerCase().replace(/[^a-z0-9_.:/-]+/g, "_")
+  let start = 0
+  let end = normalized.length
+  while (start < end && normalized.charCodeAt(start) === 95) start += 1
+  while (end > start && normalized.charCodeAt(end - 1) === 95) end -= 1
+  const clean = normalized.slice(start, Math.min(end, start + 48))
   return SLUG_RE.test(clean) ? clean : ""
 }
 

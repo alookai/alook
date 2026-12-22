@@ -195,4 +195,20 @@ describe("@alook/shared/client-errors", () => {
     expect(resolveClientErrorPlatform(true, true, "iPhone")).toBe("ios")
     expect(resolveClientErrorPlatform(true, false, "Win64")).toBe("desktop_windows")
   })
+
+  it("sanitizes long underscore-padded slugs and non-matching email-like runs in linear time", () => {
+    const start = performance.now()
+    const onlyUnderscores = extractSafeErrorFields({ message: "m", code: "_".repeat(5_000) })
+    const paddedValid = extractSafeErrorFields({
+      message: "m",
+      code: `${"_".repeat(5_000)}E_Test-Code.1${"_".repeat(5_000)}`,
+    })
+    const longNonEmail = redactClientErrorText(`${"a".repeat(20_000)}!`, 256)
+    const elapsedMs = performance.now() - start
+
+    expect(onlyUnderscores.code).toBe("")
+    expect(paddedValid.code).toBe("e_test-code.1")
+    expect(longNonEmail).toBe("a".repeat(256))
+    expect(elapsedMs).toBeLessThan(200)
+  })
 })
