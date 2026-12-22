@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { reportClientError } from "@alook/shared/client-errors/collector"
 
-export const BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS = 30_000
+export const BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS = 25_000
 export const BUSINESS_SCHEMA_PROGRESS_INITIAL = 6
 export const BUSINESS_SCHEMA_PROGRESS_CAP = 90
 export const BUSINESS_SCHEMA_PROGRESS_EDGE_READY_FLOOR = 86
@@ -26,19 +27,24 @@ export function computeBusinessSchemaUpdateProgress(
 export function useBusinessSchemaUpdateProgress({
   ready = false,
   edgeReady = false,
+  budgetExhausted = false,
   paused = false,
   initialElapsedMs = 0,
 }: {
   ready?: boolean
   edgeReady?: boolean
+  budgetExhausted?: boolean
   paused?: boolean
   initialElapsedMs?: number
 }): {
   elapsedMs: number
   progress: number
-  showRolloutHint: boolean
+  showTimeoutFallback: boolean
 } {
   const [liveElapsedMs, setLiveElapsedMs] = useState(0)
+  const liveElapsedRef = useRef(0)
+  const timeoutReportedRef = useRef(false)
+  const baseElapsedMs = Math.max(0, initialElapsedMs)
 
   useEffect(() => {
     if (paused || ready) return
@@ -53,7 +59,24 @@ export function useBusinessSchemaUpdateProgress({
       const now = Date.now()
       const delta = lastTickAt === null ? 0 : Math.max(0, now - lastTickAt)
       lastTickAt = now
-      if (delta > 0) setLiveElapsedMs((current) => current + delta)
+      if (delta > 0) {
+        liveElapsedRef.current += delta
+        setLiveElapsedMs(liveElapsedRef.current)
+        if (
+          !timeoutReportedRef.current
+          && !budgetExhausted
+          && baseElapsedMs + liveElapsedRef.current >= BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS
+        ) {
+          timeoutReportedRef.current = true
+          reportClientError("Business schema update updating_timeout", {
+            kind: "sw_update_failed",
+            boundary: "business_schema_update_overlay",
+            code: "updating_timeout",
+            noStack: true,
+            force: true,
+          })
+        }
+      }
     }
 
     const start = () => {
@@ -86,11 +109,11 @@ export function useBusinessSchemaUpdateProgress({
       document.removeEventListener("visibilitychange", onVisibilityChange)
       stop()
     }
-  }, [paused, ready])
+  }, [baseElapsedMs, budgetExhausted, paused, ready])
 
-  const elapsedMs = Math.max(0, initialElapsedMs) + liveElapsedMs
+  const elapsedMs = baseElapsedMs + liveElapsedMs
   const progress = computeBusinessSchemaUpdateProgress(elapsedMs, ready, edgeReady)
-  const showRolloutHint = !ready && elapsedMs >= BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS
+  const showTimeoutFallback = !ready && elapsedMs >= BUSINESS_SCHEMA_TIMEOUT_FALLBACK_MS
 
-  return { elapsedMs, progress, showRolloutHint }
+  return { elapsedMs, progress, showTimeoutFallback }
 }

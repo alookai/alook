@@ -1721,7 +1721,7 @@ describe("ShellFrameView", () => {
     const updateActiveExtension = { ...extensionProps.userBarExtension, active: "update" as const }
     const renderForSurface = (
       surface: CommunitySurface,
-      options: { daemonUpdate?: typeof activeUpdate; hasDocumentUpdate?: boolean } = {},
+      options: { daemonUpdate?: typeof activeUpdate } = {},
     ) => {
       mocks.railProps.mockClear()
       const view = render(createElement(
@@ -1729,7 +1729,6 @@ describe("ShellFrameView", () => {
         {
           ...extensionProps,
           daemonUpdate: options.daemonUpdate ?? activeUpdate,
-          hasDocumentUpdate: options.hasDocumentUpdate,
           userBarExtension: updateActiveExtension,
           breakpoint: "mobile" as const,
           routeCommitted: true,
@@ -1749,8 +1748,7 @@ describe("ShellFrameView", () => {
 
     expect(renderForSurface("detail")).toBe(false)
     expect(renderForSurface("list")).toBe(true)
-    expect(renderForSurface("detail", { daemonUpdate: extensionProps.daemonUpdate, hasDocumentUpdate: true })).toBe(false)
-    expect(renderForSurface("list", { daemonUpdate: extensionProps.daemonUpdate, hasDocumentUpdate: true })).toBe(true)
+    expect(renderForSurface("list", { daemonUpdate: extensionProps.daemonUpdate })).toBeUndefined()
   })
 
   it("unmounts and clears an open Home Side Panel immediately when switching accounts", async () => {

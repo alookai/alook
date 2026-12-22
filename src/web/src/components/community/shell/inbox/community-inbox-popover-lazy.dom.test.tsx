@@ -152,26 +152,27 @@ describe("community-inbox-popover-lazy", () => {
       try {
         const view = renderInbox()
 
-        const reloadButton = await screen.findByRole("button", { name: "Reload" })
+        const retryButton = await screen.findByRole("button", { name: "Try again" })
         const statusCard = view.container.querySelector('[data-slot="inbox-load-status"]')
         expect(statusCard).not.toBeNull()
         expect(statusCard?.className).toContain("pointer-events-auto")
-        expect(screen.getByRole("alert")).toHaveTextContent("A newer version is available.")
+        expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load Inbox.")
+        expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
 
-        fireEvent.pointerDown(reloadButton)
-        fireEvent.click(reloadButton)
+        fireEvent.pointerDown(retryButton)
+        fireEvent.click(retryButton)
         expect(onDismiss).not.toHaveBeenCalled()
-        await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+        expect(replace).not.toHaveBeenCalled()
         view.unmount()
 
-        // Same-build transient error still renders clickable framed Try again
+        // Same-build transient error also renders clickable framed Try again
         businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
         version = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
         const view2 = renderInbox()
-        const retryButton = await screen.findByRole("button", { name: "Try again" })
+        const retryButton2 = await screen.findByRole("button", { name: "Try again" })
         expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load Inbox.")
-        fireEvent.pointerDown(retryButton)
-        fireEvent.click(retryButton)
+        fireEvent.pointerDown(retryButton2)
+        fireEvent.click(retryButton2)
         expect(onDismiss).not.toHaveBeenCalled()
         view2.unmount()
       } finally {

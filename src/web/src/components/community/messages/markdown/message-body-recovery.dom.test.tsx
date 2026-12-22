@@ -22,12 +22,12 @@ it("keeps the channel readable and retries failed Markdown formatting in place",
     expect(view.container.textContent).toContain("$$x^2$$")
     expect(view.container.querySelector('[data-share-pending="true"]')).toBeNull()
 
-    // Stale-build availableBuildId swaps dead Try again for Reload
+    // Never renders scattered document-update Reload buttons inside message bubbles even when availableBuildId is set
     await act(async () => {
       businessSchemaLifecycle.setState(s => ({ ...s, availableBuildId: "build-formatting-next" }))
     })
-    await waitFor(() => expect(view.getByRole("button", { name: "Reload" })).toBeVisible())
-    expect(view.queryByRole("button", { name: "Retry formatting" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Reload" })).toBeNull()
+    expect(view.getByRole("button", { name: "Retry formatting" })).toBeVisible()
     await act(async () => {
       businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
     })

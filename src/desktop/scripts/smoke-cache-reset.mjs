@@ -503,9 +503,9 @@ async function main() {
         5_000,
       );
     } catch {
-      // On headless Windows Server DWM, window.hide()/minimize() leaves visibilityState="visible",
-      // so v0.1.108 intentionally keeps 0ms Cache-First and renders the real in-app Update badge.
-      // Click the real daemon-update-badge -> AppUpdatePanel "Reload" button (reloadForLatestDocument).
+      // On headless Windows Server DWM, window.hide()/minimize() leaves visibilityState="visible".
+      // Support both legacy PrevRelease (<= v0.1.113: daemon-update-badge -> AppUpdatePanel "Reload")
+      // and Phase 2 PrevRelease (zero-click resume/reopen via pageshow + online when AppUpdatePanel is absent).
       const checkProbe = await probeOnce(run1Dir, bus, activeProcess);
       if (checkProbe.visibilityState === "visible") {
         await sendAction(run1Dir, "show-window");
@@ -516,10 +516,10 @@ async function main() {
         assert.equal(
           clickReport.event,
           "probe",
-          `Case 1b visible-window update button click failed: ${JSON.stringify(clickReport)}`,
+          `Case 1b visible-window update trigger failed: ${JSON.stringify(clickReport)}`,
         );
         log(
-          `Case 1b: visibilityState remained visible after hide-window; clicked real in-app update UI (badge=${JSON.stringify(clickReport.badgeLabel)}, button=${JSON.stringify(clickReport.reloadText)})`,
+          `Case 1b: visibilityState remained visible after hide-window; triggered visible-window upgrade (mode=${JSON.stringify(clickReport.mode)}, badge=${JSON.stringify(clickReport.badgeLabel)}, button=${JSON.stringify(clickReport.reloadText)})`,
         );
       }
       case1b = await waitForCondition(

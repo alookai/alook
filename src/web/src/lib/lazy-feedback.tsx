@@ -2,9 +2,8 @@
 
 import { Component, type ErrorInfo, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
-import { useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
 import { useReportLazyFeedbackFailure } from "@/hooks/use-client-error-telemetry"
-import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "./business-schema-lifecycle"
+import { discoverDocumentUpdate, isChunkLoadError } from "./business-schema-lifecycle"
 import { reportClientError } from "./client-errors"
 import type { ViewRecovery } from "./view-recovery"
 
@@ -33,15 +32,11 @@ type FeedbackProps = {
 
 export function LazyFeedback({ control, phase, retry, error, view: Recovery, compact, label = "this view" }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
-  const hasDocumentUpdate = useHasDocumentUpdate()
   useReportLazyFeedbackFailure(phase, label, error)
   if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={retry} />
-  const updateAvailable = phase === "failed" && hasDocumentUpdate
   const message = phase === "render"
     ? "Couldn’t display this content."
-    : updateAvailable
-      ? "A newer version is available."
-      : `Couldn't load ${label}.`
+    : `Couldn't load ${label}.`
   const hasError = error !== undefined && error !== null
   const handleRetry = () => {
     reportClientError(hasError ? error : `Lazy fallback retry: ${label}`, {
@@ -53,24 +48,23 @@ export function LazyFeedback({ control, phase, retry, error, view: Recovery, com
     })
     retry()
   }
-  const handleReload = () => {
-    reportClientError(hasError ? error : `Lazy fallback reload: ${label}`, {
-      kind: "ui_retry",
-      boundary: "lazy_feedback",
-      code: "reload",
-      noStack: !hasError,
-      force: true,
-    })
-    if (updateAvailable || !control.reload) void reloadForLatestDocument()
-    else control.reload()
-  }
   if (control.reload) {
+    const handleReload = () => {
+      reportClientError(hasError ? error : `Lazy fallback reload: ${label}`, {
+        kind: "ui_retry",
+        boundary: "lazy_feedback",
+        code: "reload",
+        noStack: !hasError,
+        force: true,
+      })
+      control.reload?.()
+    }
     const entry = (
       <div role="alert" data-slot="lazy-feedback-error" className="pointer-events-auto flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
         <p>{message}</p>
         <div className="flex flex-wrap justify-center gap-2">
-          {!updateAvailable && <Button type="button" variant="outline" onClick={handleRetry}>Try again</Button>}
-          <Button type="button" variant={updateAvailable ? "default" : "outline"} onClick={handleReload}>Reload</Button>
+          <Button type="button" variant="outline" onClick={handleRetry}>Try again</Button>
+          <Button type="button" variant="outline" onClick={handleReload}>Reload</Button>
         </div>
       </div>
     )
@@ -80,9 +74,7 @@ export function LazyFeedback({ control, phase, retry, error, view: Recovery, com
     <div className="pointer-events-auto flex flex-col items-center justify-center gap-2 p-3 text-center text-xs text-muted-foreground">
       <span role="alert" data-slot="community-chunk-load-error">{message}</span>
       <div className="flex flex-wrap justify-center gap-2">
-        {updateAvailable
-          ? <Button type="button" size="sm" onClick={handleReload}>Reload</Button>
-          : <Button type="button" size="sm" variant="outline" onClick={handleRetry}>Try again</Button>}
+        <Button type="button" size="sm" variant="outline" onClick={handleRetry}>Try again</Button>
         {dismiss && <Button type="button" size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>}
       </div>
     </div>

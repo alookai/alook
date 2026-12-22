@@ -20,6 +20,7 @@ export type BusinessSchemaUpdateOverlayProps = {
   paused?: boolean
   ready?: boolean
   edgeReady?: boolean
+  budgetExhausted?: boolean
   initialElapsedMs?: number
 }
 
@@ -35,29 +36,32 @@ function OverlayActionButton({ label, onClick }: { label: string; onClick: () =>
 function BusinessSchemaUpdateProgress({
   ready,
   edgeReady,
+  budgetExhausted,
   paused,
   initialElapsedMs,
   onReload,
 }: {
   ready: boolean
   edgeReady: boolean
+  budgetExhausted: boolean
   paused: boolean
   initialElapsedMs: number
   onReload?: () => void
 }) {
-  const { progress, showRolloutHint } = useBusinessSchemaUpdateProgress({
+  const { progress, showTimeoutFallback } = useBusinessSchemaUpdateProgress({
     ready,
     edgeReady,
+    budgetExhausted,
     paused,
     initialElapsedMs,
   })
-  const showReloadAction = !ready && (edgeReady || showRolloutHint) && Boolean(onReload)
+  const showReloadAction = !ready && (showTimeoutFallback || budgetExhausted) && Boolean(onReload)
   const statusCopy = ready
     ? "Refreshing…"
-    : edgeReady
-      ? "The new version is ready — refresh now or wait a moment."
-      : showRolloutHint
-        ? "A new version is rolling out — this page will refresh automatically."
+    : budgetExhausted
+      ? "Automatic retries paused to prevent a loop. Reload to try again."
+      : showTimeoutFallback
+        ? "This is taking longer than expected — you can reload now."
         : ""
 
   return (
@@ -128,6 +132,7 @@ export function BusinessSchemaUpdateOverlayContent({
   paused = phase === "failed",
   ready = false,
   edgeReady = false,
+  budgetExhausted = false,
   initialElapsedMs = 0,
 }: Omit<BusinessSchemaUpdateOverlayProps, "overlayRef">) {
   return (
@@ -147,6 +152,7 @@ export function BusinessSchemaUpdateOverlayContent({
         <BusinessSchemaUpdateProgress
           ready={ready}
           edgeReady={edgeReady}
+          budgetExhausted={budgetExhausted}
           paused={paused}
           initialElapsedMs={initialElapsedMs}
           onReload={onReload}
@@ -155,7 +161,9 @@ export function BusinessSchemaUpdateOverlayContent({
         <>
           <p className={TITLE_CLASS}>Couldn&apos;t finish updating</p>
           <p className={REASSURANCE_CLASS}>
-            We&apos;ll keep checking in the background, or you can try again.
+            {budgetExhausted
+              ? "Automatic retries paused to prevent a loop. Try again when ready."
+              : "We’ll keep checking in the background, or you can try again."}
           </p>
           <div className="flex h-12 w-full items-center justify-center">
             <OverlayActionButton label="Try again" onClick={onRetry} />
@@ -174,6 +182,7 @@ export function BusinessSchemaUpdateOverlay({
   paused = phase === "failed",
   ready = false,
   edgeReady = false,
+  budgetExhausted = false,
   initialElapsedMs = 0,
 }: BusinessSchemaUpdateOverlayProps) {
   return (
@@ -191,6 +200,7 @@ export function BusinessSchemaUpdateOverlay({
         paused={paused}
         ready={ready}
         edgeReady={edgeReady}
+        budgetExhausted={budgetExhausted}
         initialElapsedMs={initialElapsedMs}
       />
     </div>

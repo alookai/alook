@@ -162,7 +162,7 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     const v9 = render(
       <ErrorContent error={Object.assign(new Error("Loading chunk 9 failed"), { name: "ChunkLoadError", digest: "NEXT_DIGEST_CHUNK" })} reset={reset} boundary="root_error" />,
     )
-    fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     v9.unmount()
 
     consoleErr.mockRestore()
@@ -175,10 +175,10 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     expect(boundaries.has("community_chunk_boundary")).toBe(true)
     expect(boundaries.has("lazy_render_boundary")).toBe(true)
     expect(boundaries.has("lazy_feedback")).toBe(true)
-    // Distinct digest preserved even when Try again / Reload sets action code
+    // Distinct digest preserved even when Try again sets action code
     expect(events.some((e) => e.boundary === "root_error" && e.kind === "ui_retry" && e.code === "try_again" && (e.state as { digest?: string })?.digest === "NEXT_DIGEST_ROOT")).toBe(true)
     expect(events.some((e) => e.boundary === "global_error" && e.kind === "ui_retry" && e.code === "try_again" && (e.state as { digest?: string })?.digest === "NEXT_DIGEST_GLOBAL")).toBe(true)
-    expect(events.some((e) => e.boundary === "root_error" && e.kind === "ui_retry" && e.code === "reload" && (e.state as { digest?: string })?.digest === "NEXT_DIGEST_CHUNK")).toBe(true)
+    expect(events.some((e) => e.boundary === "root_error" && e.kind === "ui_retry" && e.code === "try_again" && (e.state as { digest?: string })?.digest === "NEXT_DIGEST_CHUNK")).toBe(true)
     // Class boundaries capture React componentStack
     const chunkBoundaryCrash = events.find((e) => e.boundary === "community_chunk_boundary" && e.kind === "react_boundary")
     expect(Array.isArray(chunkBoundaryCrash?.componentStack)).toBe(true)

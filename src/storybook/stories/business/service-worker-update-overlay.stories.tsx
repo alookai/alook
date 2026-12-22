@@ -40,20 +40,20 @@ export const Updating: Story = {
   },
 }
 
-export const UpdatingRollout: Story = {
+export const UpdatingTimeoutFallback: Story = {
   args: {
     phase: "updating",
     paused: true,
-    initialElapsedMs: 45_000,
+    initialElapsedMs: 30_000,
   },
 }
 
-export const UpdatingEdgeReady: Story = {
+export const UpdatingBudgetExhausted: Story = {
   args: {
     phase: "updating",
     paused: true,
-    edgeReady: true,
-    initialElapsedMs: 45_000,
+    budgetExhausted: true,
+    initialElapsedMs: 12_000,
   },
 }
 

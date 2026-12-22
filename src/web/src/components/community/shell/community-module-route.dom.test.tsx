@@ -247,15 +247,16 @@ describe("shared module delivery and committed route memory", () => {
     }
   })
 
-  it("triggers SW stale-build recovery only on chunk load errors and routes Reload through SW-aware build reload", () => {
+  it("triggers SW stale-build recovery only on chunk load errors and keeps ViewRecovery centered on Try again without scattered Reload prompts", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       const onError = vi.fn()
+      const onRetry = vi.fn()
       function ThrowChunk(): never {
         throw new Error("ChunkLoadError: Failed to load chunk /_next/static/chunks/1qm0vhunugxtv.js from module 533567")
       }
       const chunkView = render(
-        <CommunityChunkErrorBoundary resetKey="chunk" onError={onError}>
+        <CommunityChunkErrorBoundary resetKey="chunk" onError={onError} onRetry={onRetry}>
           <ThrowChunk />
         </CommunityChunkErrorBoundary>,
       )
@@ -263,26 +264,31 @@ describe("shared module delivery and committed route memory", () => {
       expect(onError).toHaveBeenCalledOnce()
       expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error)
       expect(mocks.recoverChunkLoad).toHaveBeenCalledOnce()
+      expect(chunkView.queryByRole("button", { name: "Reload" })).toBeNull()
 
-      fireEvent.click(chunkView.getByRole("button", { name: "Reload" }))
-      expect(mocks.reloadLatestBuild).toHaveBeenCalledOnce()
+      fireEvent.click(chunkView.getByRole("button", { name: "Try again" }))
+      expect(onRetry).toHaveBeenCalledOnce()
+      expect(mocks.reloadLatestBuild).not.toHaveBeenCalled()
       chunkView.unmount()
 
       mocks.recoverChunkLoad.mockClear()
       mocks.reloadLatestBuild.mockClear()
+      onRetry.mockClear()
 
       function ThrowRuntime(): never {
         throw new TypeError("Cannot read properties of undefined (reading 'days')")
       }
       const runtimeView = render(
-        <CommunityChunkErrorBoundary resetKey="runtime">
+        <CommunityChunkErrorBoundary resetKey="runtime" onRetry={onRetry}>
           <ThrowRuntime />
         </CommunityChunkErrorBoundary>,
       )
       expect(runtimeView.getByRole("alert")).toHaveTextContent("Couldn't display this view")
       expect(mocks.recoverChunkLoad).not.toHaveBeenCalled()
-      fireEvent.click(runtimeView.getByRole("button", { name: "Reload" }))
-      expect(mocks.reloadLatestBuild).toHaveBeenCalledOnce()
+      expect(runtimeView.queryByRole("button", { name: "Reload" })).toBeNull()
+      fireEvent.click(runtimeView.getByRole("button", { name: "Try again" }))
+      expect(onRetry).toHaveBeenCalledOnce()
+      expect(mocks.reloadLatestBuild).not.toHaveBeenCalled()
       runtimeView.unmount()
     } finally {
       consoleError.mockRestore()

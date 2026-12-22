@@ -73,7 +73,7 @@ async function mount() {
 }
 
 describe("BusinessSchemaUpdateOverlay UI & ARIA", () => {
-  it("renders all states (updating, rollout >=30s, edgeReady, ready, failed) with a single role=status on updating and none on failed", async () => {
+  it("renders unified button-free Updating… for <25s (including edgeReady), reveals single converged fallback at >=25s or budgetExhausted, and hides it on ready/failed", async () => {
     vi.useFakeTimers()
     const onRetry = vi.fn()
     const onReload = vi.fn()
@@ -88,18 +88,23 @@ describe("BusinessSchemaUpdateOverlay UI & ARIA", () => {
       expect(Number(progressbar.getAttribute("aria-valuenow"))).toBe(6)
       expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
 
-      // >=30s rollout wait: shows calm rollout copy and Reload now escape hatch
-      await act(async () => { await vi.advanceTimersByTimeAsync(35_000) })
-      expect(screen.getByText(/A new version is rolling out/i)).toBeVisible()
-      expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
-
-      // edgeReady: progress lifts to >=86 and Reload now button appears
+      // edgeReady before 25s lifts progress bar but MUST NOT prematurely reveal Reload now
       view.rerender(<BusinessSchemaUpdateOverlay phase="updating" edgeReady onRetry={onRetry} onReload={onReload} />)
-      expect(screen.getAllByRole("status")).toHaveLength(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(24_000) })
       expect(Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(86)
-      expect(screen.getByText(/The new version is ready/i)).toBeVisible()
+      expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+
+      // >=25s timeout fallback: reveals single converged Reload now button
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_500) })
+      expect(screen.getByText(/taking longer than expected/i)).toBeVisible()
+      expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
       fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
       expect(onReload).toHaveBeenCalledOnce()
+
+      // budgetExhausted immediately reveals single converged Reload now fallback
+      view.rerender(<BusinessSchemaUpdateOverlay phase="updating" budgetExhausted onRetry={onRetry} onReload={onReload} />)
+      expect(screen.getByText(/Automatic retries paused/i)).toBeVisible()
+      expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
 
       // ready: fills to 100%, shows Refreshing…, hides Reload now
       view.rerender(<BusinessSchemaUpdateOverlay phase="updating" edgeReady ready onRetry={onRetry} onReload={onReload} />)
@@ -177,10 +182,12 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       expect(hasNativeBackOwner(document)).toBe(true)
       expect(requestNativeBack(document)).toBe("blocked")
 
-      // Flip /version.json -> edgeReady shows Reload now while owner retirement is pending
+      // Flip /version.json -> edgeReady lifts progress while staying button-free for <25s; >=25s reveals Reload now
       liveSchema = BUSINESS_SCHEMA_VERSION + 1
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
       expect(screen.getAllByRole("status")).toHaveLength(1)
+      expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(21_000) })
       expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
 
       // Release owner -> progresses to ready=true & replaces location
@@ -220,6 +227,9 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       try {
         await act(async () => isolatedLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
         await waitFor(() => expect(screen.getByText("Updating…")).toBeVisible())
+        expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
+
+        await act(async () => isolatedLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, budgetExhausted: true })))
         expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible()
         fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
         await waitFor(() => expect(replace).toHaveBeenCalledOnce())
@@ -1068,6 +1078,274 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled)
       warn.mockRestore()
+    }
+  })
+
+  it("pokes SKIP_WAITING on waiting and installing->installed workers, emits sw_waiting_stuck once after 15s, and cleans up on activation, controllerchange, or unmount", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+    sessionStorage.clear()
+
+    const reportClientErrorSpy = vi.fn()
+    vi.resetModules()
+    vi.doMock("@alook/shared/client-errors/collector", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@alook/shared/client-errors/collector")>()),
+      reportClientError: (...args: unknown[]) => reportClientErrorSpy(...args),
+    }))
+
+    const makeWorker = (initialState: ServiceWorkerState) => {
+      const target = new EventTarget()
+      return Object.assign(target, {
+        state: initialState,
+        postMessage: vi.fn(),
+      })
+    }
+
+    const makeRegistration = (opts: { installing?: ReturnType<typeof makeWorker> | null; waiting?: ReturnType<typeof makeWorker> | null }) => {
+      const target = new EventTarget()
+      return Object.assign(target, {
+        installing: opts.installing ?? null,
+        waiting: opts.waiting ?? null,
+        active: { state: "activated" as ServiceWorkerState },
+        update: vi.fn(async () => undefined),
+      })
+    }
+
+    try {
+      const { ServiceWorkerRegistration: IsolatedRegistration } = await import("./service-worker-registration")
+
+      // 1. Waiting worker present on existing registration -> pokes SKIP_WAITING immediately; clears timer on activation (0 telemetry)
+      stubLocation("https://alook.test/c/me")
+      const swEvents1 = new EventTarget()
+      const waiting1 = makeWorker("installed")
+      const reg1 = makeRegistration({ waiting: waiting1 })
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: Object.assign(swEvents1, {
+          getRegistration: vi.fn(async () => reg1),
+          register: vi.fn(async () => reg1),
+        }),
+      })
+      const view1 = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(waiting1.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+      waiting1.state = "activated"
+      waiting1.dispatchEvent(new Event("statechange"))
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(reportClientErrorSpy).not.toHaveBeenCalled()
+      view1.unmount()
+
+      // 2. Installing worker transitions via updatefound + statechange -> pokes SKIP_WAITING; controllerchange cancels timer (0 telemetry)
+      const swEvents2 = new EventTarget()
+      const reg2 = makeRegistration({})
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: Object.assign(swEvents2, {
+          getRegistration: vi.fn(async () => reg2),
+          register: vi.fn(async () => reg2),
+        }),
+      })
+      const view2 = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      const installing2 = makeWorker("installing")
+      reg2.installing = installing2
+      reg2.dispatchEvent(new Event("updatefound"))
+      expect(installing2.postMessage).not.toHaveBeenCalled()
+      installing2.state = "installed"
+      reg2.waiting = installing2
+      reg2.installing = null
+      installing2.dispatchEvent(new Event("statechange"))
+      expect(installing2.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+      swEvents2.dispatchEvent(new Event("controllerchange"))
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(reportClientErrorSpy).not.toHaveBeenCalled()
+      view2.unmount()
+
+      // 3. Unmount before 15s cleans up timer (0 telemetry)
+      const swEvents3 = new EventTarget()
+      const waiting3 = makeWorker("installed")
+      const reg3 = makeRegistration({ waiting: waiting3 })
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: Object.assign(swEvents3, {
+          getRegistration: vi.fn(async () => reg3),
+          register: vi.fn(async () => reg3),
+        }),
+      })
+      const view3 = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(waiting3.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+      view3.unmount()
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+      // 4. Waiting worker stays "installed" for >=15s on force-register -> emits sw_waiting_stuck ONCE per session
+      const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`)}`
+      stubLocation(upgradeUrl)
+      const swEvents4 = new EventTarget()
+      const waiting4 = makeWorker("installed")
+      const reg4 = makeRegistration({ waiting: waiting4 })
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: Object.assign(swEvents4, {
+          getRegistration: vi.fn(async () => reg4),
+          register: vi.fn(async () => reg4),
+        }),
+      })
+      const view4 = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(waiting4.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+      await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
+      expect(reportClientErrorSpy).not.toHaveBeenCalled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+      expect(reportClientErrorSpy).toHaveBeenCalledWith(
+        "Service worker waiting activation timed out",
+        expect.objectContaining({
+          kind: "sw_update_failed",
+          boundary: "service_worker_registration",
+          code: "sw_waiting_stuck",
+          noStack: true,
+          force: true,
+        }),
+      )
+      view4.unmount()
+
+      // Second stuck worker in the same session MUST NOT emit a duplicate sw_waiting_stuck report
+      const waiting5 = makeWorker("installed")
+      const reg5 = makeRegistration({ waiting: waiting5 })
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: Object.assign(new EventTarget(), {
+          getRegistration: vi.fn(async () => reg5),
+          register: vi.fn(async () => reg5),
+        }),
+      })
+      const view5 = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(waiting5.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
+      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+      view5.unmount()
+    } finally {
+      vi.doUnmock("@alook/shared/client-errors/collector")
+      vi.resetModules()
+    }
+  })
+
+  it("emits sw_register_failed once per session on non-SecurityError register rejections and skips expected SecurityError", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+    sessionStorage.clear()
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const reportClientErrorSpy = vi.fn()
+    vi.resetModules()
+    vi.doMock("@alook/shared/client-errors/collector", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@alook/shared/client-errors/collector")>()),
+      reportClientError: (...args: unknown[]) => reportClientErrorSpy(...args),
+    }))
+    try {
+      const { ServiceWorkerRegistration: IsolatedRegistration } = await import("./service-worker-registration")
+      stubLocation("https://alook.test/c/me")
+
+      // 1. Expected SecurityError (private mode / restricted storage) is skipped
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: {
+          getRegistration: vi.fn(async () => undefined),
+          register: vi.fn(async () => { throw new DOMException("Storage blocked", "SecurityError") }),
+        },
+      })
+      const viewSec = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(reportClientErrorSpy).not.toHaveBeenCalled()
+      viewSec.unmount()
+
+      // 2. Real TypeError / network failure emits sw_register_failed once per session
+      const registerErr = new TypeError("Failed to register a ServiceWorker: script evaluation failed")
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        serviceWorker: {
+          getRegistration: vi.fn(async () => undefined),
+          register: vi.fn(async () => { throw registerErr }),
+        },
+      })
+      const viewFail1 = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+      expect(reportClientErrorSpy).toHaveBeenCalledWith(
+        registerErr,
+        expect.objectContaining({
+          kind: "sw_update_failed",
+          boundary: "service_worker_registration",
+          code: "sw_register_failed",
+          force: true,
+        }),
+      )
+      viewFail1.unmount()
+
+      // 3. Subsequent register failure in same session is deduplicated
+      const viewFail2 = render(<IsolatedRegistration />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+      viewFail2.unmount()
+    } finally {
+      warn.mockRestore()
+      vi.doUnmock("@alook/shared/client-errors/collector")
+      vi.resetModules()
+    }
+  })
+
+  it("emits updating_timeout once at 25s on BusinessSchemaUpdateOverlay, skips when budgetExhausted, and resets on a new attempt", async () => {
+    vi.useFakeTimers()
+    const reportClientErrorSpy = vi.fn()
+    vi.resetModules()
+    vi.doMock("@alook/shared/client-errors/collector", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@alook/shared/client-errors/collector")>()),
+      reportClientError: (...args: unknown[]) => reportClientErrorSpy(...args),
+    }))
+    try {
+      const { BusinessSchemaUpdateOverlay: IsolatedOverlay } = await import("./business-schema-update-overlay")
+      const onRetry = vi.fn()
+      const onReload = vi.fn()
+
+      // 1. budgetExhausted skips updating_timeout (already reported via budget_exhausted)
+      const exhaustedView = render(
+        <IsolatedOverlay phase="updating" budgetExhausted onRetry={onRetry} onReload={onReload} />,
+      )
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      expect(reportClientErrorSpy).not.toHaveBeenCalled()
+      exhaustedView.unmount()
+
+      // 2. Normal updating emits updating_timeout strictly once at 25s
+      const view = render(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(24_500) })
+      expect(reportClientErrorSpy).not.toHaveBeenCalled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+      expect(reportClientErrorSpy).toHaveBeenCalledWith(
+        "Business schema update updating_timeout",
+        expect.objectContaining({
+          kind: "sw_update_failed",
+          boundary: "business_schema_update_overlay",
+          code: "updating_timeout",
+          noStack: true,
+          force: true,
+        }),
+      )
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+
+      // 3. New attempt (failed -> updating) resets and can report once again
+      view.rerender(<IsolatedOverlay phase="failed" onRetry={onRetry} onReload={onReload} />)
+      view.rerender(<IsolatedOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(25_500) })
+      expect(reportClientErrorSpy).toHaveBeenCalledTimes(2)
+      view.unmount()
+    } finally {
+      vi.doUnmock("@alook/shared/client-errors/collector")
+      vi.resetModules()
     }
   })
 })

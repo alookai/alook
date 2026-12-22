@@ -85,13 +85,11 @@ type Snapshot = { state: UserBarExtensionState; controller: Controller }
 function Capture({
   initialState,
   version,
-  hasDocumentUpdate,
   requestUpdate,
   onResult,
 }: {
   initialState: UserBarExtensionState
   version?: string
-  hasDocumentUpdate?: boolean
   requestUpdate?: (machineId: string) => Promise<unknown>
   onResult: (snapshot: Snapshot) => void
 }) {
@@ -101,7 +99,6 @@ function Capture({
     extensionState: state,
     dispatch,
     latestDaemonVersion: version,
-    hasDocumentUpdate,
     requestUpdate,
   })
   onResult({ state, controller })
@@ -111,12 +108,10 @@ function Capture({
 async function renderController({
   initialState = initialUserBarExtensionState,
   version = latestVersion,
-  hasDocumentUpdate = false,
   requestUpdate = vi.fn(async () => {}),
 }: {
   initialState?: UserBarExtensionState
   version?: string
-  hasDocumentUpdate?: boolean
   requestUpdate?: (machineId: string) => Promise<unknown>
 } = {}) {
   let current!: Snapshot
@@ -124,7 +119,6 @@ async function renderController({
   const element = () => createElement(Capture, {
     initialState,
     version,
-    hasDocumentUpdate,
     requestUpdate,
     onResult: (snapshot) => { current = snapshot },
   })
@@ -133,9 +127,8 @@ async function renderController({
   })
   return {
     get current() { return current },
-    rerender: async (nextVersion?: string, nextHasDocumentUpdate?: boolean) => {
+    rerender: async (nextVersion?: string) => {
       if (nextVersion !== undefined) version = nextVersion
-      if (nextHasDocumentUpdate !== undefined) hasDocumentUpdate = nextHasDocumentUpdate
       await act(async () => renderer.rerender(element()))
     },
     unmount: () => renderer.unmount(),
@@ -746,22 +739,6 @@ describe("useShellDaemonUpdateController", () => {
       targetMachineIds: ["machine-1"],
     }))
     renderer.unmount()
-  })
-
-  it("opens, collapses, and preserves active update popover across machine eligibility clearing when hasDocumentUpdate is true", async () => {
-    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
-    const hook = await renderController({ hasDocumentUpdate: true })
-    expect(hook.current.state).toEqual({ active: "update", updateTargetMachineIds: ["machine-1"] })
-
-    mocks.machines = { machines: [machine("machine-1", latestVersion)], isSuccess: true }
-    await hook.rerender(latestVersion, true)
-    expect(hook.current.state).toEqual({ active: "update", updateTargetMachineIds: [] })
-
-    await act(async () => hook.current.controller.collapse())
-    expect(hook.current.state).toEqual({ active: "none", updateTargetMachineIds: [] })
-    await act(async () => hook.current.controller.open())
-    expect(hook.current.state).toEqual({ active: "update", updateTargetMachineIds: [] })
-    hook.unmount()
   })
 
   it("preserves an offline machine in retry with its failure reason after 180s timeout instead of clearing", async () => {

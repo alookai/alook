@@ -155,33 +155,47 @@ export function buildClickAppUpdateReloadScript() {
   let badgeLabel = null;
   if (!reloadBtn) {
     let badge = document.querySelector('[data-testid="daemon-update-badge"]');
-    for (let i = 0; i < 60 && !badge; i += 1) {
+    for (let i = 0; i < 20 && !badge; i += 1) {
       await new Promise((r) => setTimeout(r, 50));
       badge = document.querySelector('[data-testid="daemon-update-badge"]');
     }
-    if (!badge) {
-      throw new Error("Missing daemon-update-badge in visible PrevRelease UI (href=" + location.href + ")");
-    }
-    badgeLabel = badge.getAttribute("aria-label") || (badge.textContent || "").trim();
-    badge.click();
-    for (let i = 0; i < 40 && !reloadBtn; i += 1) {
-      await new Promise((r) => setTimeout(r, 50));
-      reloadBtn = findReload();
+    if (badge) {
+      badgeLabel = badge.getAttribute("aria-label") || (badge.textContent || "").trim();
+      badge.click();
+      for (let i = 0; i < 20 && !reloadBtn; i += 1) {
+        await new Promise((r) => setTimeout(r, 50));
+        reloadBtn = findReload();
+      }
     }
   }
-  if (!reloadBtn) {
-    throw new Error("AppUpdatePanel Reload button did not appear after clicking daemon-update-badge");
+  if (reloadBtn) {
+    const reloadText = (reloadBtn.textContent || "").trim();
+    reloadBtn.click();
+    await fetch("/__smoke/report", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        event: "probe",
+        probeId: "action:click-app-update-reload",
+        mode: "legacy-app-update-panel",
+        badgeLabel,
+        reloadText,
+      }),
+    });
+    return;
   }
-  const reloadText = (reloadBtn.textContent || "").trim();
-  reloadBtn.click();
+  // Phase 2 PrevRelease removed AppUpdatePanel; trigger the real zero-click resume/reopen path.
+  window.dispatchEvent(new Event("pageshow"));
+  window.dispatchEvent(new Event("online"));
   await fetch("/__smoke/report", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       event: "probe",
       probeId: "action:click-app-update-reload",
+      mode: "phase2-resume-reopen",
       badgeLabel,
-      reloadText,
+      reloadText: null,
     }),
   });
 })().catch((err) => {

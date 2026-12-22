@@ -26,6 +26,9 @@ import { tid } from "@/lib/community/testids"
 
 const VISIBLE_UPDATE_CHECK_INTERVAL_MS = 600_000
 const SW_UPDATE_COOLDOWN_MS = 60_000
+const SW_WAITING_STUCK_TIMEOUT_MS = 15_000
+let waitingStuckReported = false
+let registerFailedReported = false
 
 const LazyBusinessSchemaUpdateOverlayContent = lazy(() =>
   import("./business-schema-update-overlay").then((module) => ({
@@ -95,9 +98,105 @@ export function ServiceWorkerRegistration() {
     let disposed = false
     let registrationPromise: Promise<void> | null = null
     let periodicTimer: ReturnType<typeof setInterval> | undefined
+    let trackedRegistration: ServiceWorkerRegistration | null = null
+    let trackedInstalling: ServiceWorker | null = null
+    let trackedWaiting: ServiceWorker | null = null
+    let waitingStuckTimer: ReturnType<typeof setTimeout> | undefined
 
     if (isBusinessRoute && isTauri()) {
       armPushActivationLock()
+    }
+
+    const onWaitingStateChange = () => {
+      if (!trackedWaiting || trackedWaiting.state !== "installed") clearWaitingStuck()
+    }
+
+    const clearWaitingStuck = () => {
+      if (waitingStuckTimer !== undefined) {
+        clearTimeout(waitingStuckTimer)
+        waitingStuckTimer = undefined
+      }
+      if (trackedWaiting) {
+        trackedWaiting.removeEventListener?.("statechange", onWaitingStateChange)
+        trackedWaiting = null
+      }
+    }
+
+    const clearInstallingListener = () => {
+      if (trackedInstalling) {
+        trackedInstalling.removeEventListener?.("statechange", onInstallingStateChange)
+        trackedInstalling = null
+      }
+    }
+
+    const clearRegistrationListener = () => {
+      if (trackedRegistration) {
+        trackedRegistration.removeEventListener?.("updatefound", onUpdateFound)
+        trackedRegistration = null
+      }
+    }
+
+    const watchWaitingWorker = (registration: ServiceWorkerRegistration, worker: ServiceWorker) => {
+      if (disposed) return
+      try { worker.postMessage?.({ type: "SKIP_WAITING" }) } catch {}
+      if (trackedWaiting === worker && waitingStuckTimer !== undefined) return
+      clearWaitingStuck()
+      trackedWaiting = worker
+      worker.addEventListener?.("statechange", onWaitingStateChange)
+      waitingStuckTimer = setTimeout(() => {
+        waitingStuckTimer = undefined
+        const stillStuck = !disposed && registration.waiting === worker && worker.state === "installed"
+        clearWaitingStuck()
+        if (stillStuck && !waitingStuckReported) {
+          waitingStuckReported = true
+          reportClientError("Service worker waiting activation timed out", {
+            kind: "sw_update_failed",
+            boundary: "service_worker_registration",
+            code: "sw_waiting_stuck",
+            noStack: true,
+            force: true,
+          })
+        }
+      }, SW_WAITING_STUCK_TIMEOUT_MS)
+    }
+
+    const onInstallingStateChange = () => {
+      if (disposed || !trackedRegistration || !trackedInstalling) return
+      const worker = trackedInstalling
+      if (worker.state === "installed") {
+        clearInstallingListener()
+        const waiting = trackedRegistration.waiting ?? worker
+        if (waiting) watchWaitingWorker(trackedRegistration, waiting)
+      } else if (worker.state === "redundant" || worker.state === "activated") {
+        clearInstallingListener()
+      }
+    }
+
+    const onUpdateFound = () => {
+      if (disposed || !trackedRegistration) return
+      pokeWaitingWorker(trackedRegistration)
+    }
+
+    const pokeWaitingWorker = (registration: ServiceWorkerRegistration | undefined | null) => {
+      if (disposed || !registration) return
+      if (trackedRegistration !== registration) {
+        clearRegistrationListener()
+        clearInstallingListener()
+        clearWaitingStuck()
+        trackedRegistration = registration
+        registration.addEventListener?.("updatefound", onUpdateFound)
+      }
+      if (registration.waiting) {
+        clearInstallingListener()
+        watchWaitingWorker(registration, registration.waiting)
+        return
+      }
+      if (registration.installing && trackedInstalling !== registration.installing) {
+        clearInstallingListener()
+        trackedInstalling = registration.installing
+        trackedInstalling.addEventListener?.("statechange", onInstallingStateChange)
+        if (trackedInstalling.state === "installed") onInstallingStateChange()
+      }
     }
 
     const getSwContainer = (): ServiceWorkerContainer | undefined => {
@@ -118,12 +217,14 @@ export function ServiceWorkerRegistration() {
           const existing = await Promise.resolve(container.getRegistration("/")).catch(() => undefined)
           if (disposed) return
           if (existing) {
+            pokeWaitingWorker(existing)
             const now = Date.now()
             if (document.visibilityState !== "hidden" && typeof existing.update === "function"
               && (now < lastSwUpdateAtRef.current || now - lastSwUpdateAtRef.current >= SW_UPDATE_COOLDOWN_MS)) {
               lastSwUpdateAtRef.current = now
               try {
                 await Promise.resolve(existing.update())
+                pokeWaitingWorker(existing)
                 return
               } catch {
                 // An uninstalling registration still resolves from getRegistration("/") while
@@ -138,6 +239,7 @@ export function ServiceWorkerRegistration() {
         pendingForceRegisterRef.current = false
         lastSwUpdateAtRef.current = Date.now()
         const registration = await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
+        pokeWaitingWorker(registration)
         if (
           shouldForceRegister
           && !disposed
@@ -149,9 +251,24 @@ export function ServiceWorkerRegistration() {
           // Per W3C SW Register Step 6, re-registering an identical scope/scriptURL can resurrect
           // an uninstalling registration without triggering Update; run an explicit update check.
           await Promise.resolve(registration.update()).catch(() => {})
+          pokeWaitingWorker(registration)
         }
       })()
-        .catch(() => { console.warn("Public asset service worker registration unavailable") })
+        .catch((err: unknown) => {
+          console.warn("Public asset service worker registration unavailable")
+          const isSecurityError =
+            (err instanceof Error && err.name === "SecurityError")
+            || (typeof err === "object" && err !== null && (err as { name?: unknown }).name === "SecurityError")
+          if (!isSecurityError && !registerFailedReported) {
+            registerFailedReported = true
+            reportClientError(err, {
+              kind: "sw_update_failed",
+              boundary: "service_worker_registration",
+              code: "sw_register_failed",
+              force: true,
+            })
+          }
+        })
         .finally(() => { if (registrationPromise === pending) registrationPromise = null })
       registrationPromise = pending
     }
@@ -169,6 +286,7 @@ export function ServiceWorkerRegistration() {
     const signals = isBusinessRoute ? attachDocumentUpdateSignals(onCheck) : null
 
     const onControllerChange = () => {
+      clearWaitingStuck()
       if (disposed || !isCurrentBusinessDocument()) return
       void discoverDocumentUpdate({ force: true })
     }
@@ -253,6 +371,9 @@ export function ServiceWorkerRegistration() {
 
     return () => {
       disposed = true
+      clearWaitingStuck()
+      clearInstallingListener()
+      clearRegistrationListener()
       releasePushActivationLock()
       if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
       clearPeriodicCheck()
@@ -278,12 +399,13 @@ export function ServiceWorkerRegistration() {
       role={phase === "failed" ? "alert" : "status"}
       aria-busy={phase === "updating"}
     >
-      <UpdateOverlayErrorBoundary fallback={renderOverlayFallback(phase, !update.ready)}>
+      <UpdateOverlayErrorBoundary fallback={renderOverlayFallback(phase, Boolean(update.budgetExhausted))}>
         <Suspense fallback={renderOverlayFallback(phase, false)}>
           <LazyBusinessSchemaUpdateOverlayContent
             phase={phase}
             ready={Boolean(update.ready)}
             edgeReady={Boolean(update.edgeReady)}
+            budgetExhausted={Boolean(update.budgetExhausted)}
             onRetry={retryBusinessSchemaUpdate}
             onReload={reloadBusinessSchemaUpdate}
           />

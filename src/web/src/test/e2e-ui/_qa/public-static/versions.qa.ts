@@ -582,18 +582,14 @@ test("@update-gate explicit reload lands on Nplus1 in one navigation", async ({ 
   await gate.phase.close()
 })
 
-test("@update-gate a deleted N lazy chunk recovers onto Nplus1 without a Try again dead-end", async ({ caseActors, caseResources }, testInfo) => {
+test("@update-gate a deleted N lazy chunk recovers onto Nplus1 automatically with zero clicks and no Try again dead-end", async ({ caseActors, caseResources }, testInfo) => {
   const gate = await updateGateCase(caseActors, caseResources, testInfo)
   const { page, context } = await gate.open(false)
   await gate.phase.switchTo("Nplus1")
   const missingChunks: string[] = []
   context.on("response", response => { if (response.status() === 404 && new URL(response.url()).pathname.startsWith("/_next/static/chunks/")) missingChunks.push(response.url()) })
   await page.getByTestId(tid.userSettingsOpen).click()
-  const reload = page.getByRole("button", { name: "Reload", exact: true })
-  await expect.poll(async () => {
-    if (await reload.isVisible()) await reload.click()
-    return webBuild(page).getAttribute("content").catch(() => null)
-  }, { timeout: 20_000 }).toBe(gate.to.mainBuildId)
+  await expect(webBuild(page)).toHaveAttribute("content", gate.to.mainBuildId, { timeout: 20_000 })
   await page.getByTestId(tid.userSettingsOpen).click()
   await expect(page.getByTestId(tid.settingsTab("advanced"))).toBeVisible()
   expect(missingChunks.length).toBeGreaterThan(0)
@@ -602,27 +598,44 @@ test("@update-gate a deleted N lazy chunk recovers onto Nplus1 without a Try aga
   await gate.phase.close()
 })
 
-test("@update-gate offline Reload in the app update panel navigates instead of silently resetting", async ({ caseActors, caseResources }, testInfo) => {
+test("@update-gate offline update and chunk attempt preserves usable page and draft without reload loops and recovers once back online", async ({ caseActors, caseResources }, testInfo) => {
   const gate = await updateGateCase(caseActors, caseResources, testInfo)
   const { page, context } = await gate.open(false)
+  const draftText = "draft keeps the page from auto-updating"
   await composerEditable(page).click()
-  await page.keyboard.type("draft keeps the page from auto-updating")
+  await page.keyboard.type(draftText)
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), gate.draftKey)).toContain(draftText)
+  const persistedDraft = await page.evaluate(key => localStorage.getItem(key), gate.draftKey)
+
   await gate.phase.switchTo("Nplus1")
-  const badge = page.getByTestId(tid.daemonUpdateBadge)
-  await expect.poll(async () => {
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-    return badge.isVisible()
-  }, { timeout: 30_000 }).toBe(true)
-  await badge.click()
   await context.setOffline(true)
-  const navigated = page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame(), timeout: 10_000 })
-  await page.getByTestId(tid.serverRailDaemonUpdatePopover).getByRole("button", { name: "Reload", exact: true }).click()
-  await navigated
-  const retry = page.getByRole("button", { name: "Retry", exact: true })
-  await expect(retry.or(composerEditable(page))).toBeVisible()
+  let offlineNavigations = 0
+  const onNav = (frame: unknown) => { if (frame === page.mainFrame()) offlineNavigations += 1 }
+  page.on("framenavigated", onNav)
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"))
+    window.dispatchEvent(new Event("pageshow"))
+  })
+  await page.waitForTimeout(1_500)
+  page.off("framenavigated", onNav)
+
+  expect(offlineNavigations).toBe(0)
+  await expect(page.getByTestId(tid.daemonUpdateBadge)).toHaveCount(0)
+  await expect(webBuild(page)).toHaveAttribute("content", gate.from.mainBuildId)
+  await expect(composerEditable(page)).toContainText(draftText)
+
+  // Back online: switching to another channel makes the document clean and recovers smoothly onto Nplus1 with draft preserved
   await context.setOffline(false)
-  if (await retry.isVisible()) await retry.click()
-  await expect(composerEditable(page)).toContainText("draft keeps the page from auto-updating")
+  await page.goto(gate.channelUrl(1))
+  await expect(composerEditable(page)).toBeVisible({ timeout: 15_000 })
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pageshow"))
+    window.dispatchEvent(new Event("online"))
+  })
+  await expect(webBuild(page)).toHaveAttribute("content", gate.to.mainBuildId, { timeout: 20_000 })
+  await page.goto(gate.channelUrl(0))
+  await expect(composerEditable(page)).toContainText(draftText, { timeout: 15_000 })
+  expect(await page.evaluate(key => localStorage.getItem(key), gate.draftKey)).toBe(persistedDraft)
   await gate.expectNoTryAgain(page)
   await gate.phase.close()
 })
@@ -842,12 +855,20 @@ test("@update-gate @update-webkit real previous published release upgrades clean
     }
     const onTargetBuild = () => webBuild(page).getAttribute("content").catch(() => null).then(id => id === gate.to.mainBuildId)
     const badge = page.getByTestId(tid.daemonUpdateBadge)
-    await expect.poll(async () => {
-      if (await onTargetBuild()) return true
+    // Dual-era PrevRelease handling: legacy <= v0.1.113 shows AppUpdatePanel via daemonUpdateBadge;
+    // Phase 2 PrevRelease removed AppUpdatePanel and auto-switches cleanly on reopen/reload while preserving persisted drafts.
+    let sawLegacyBadge = false
+    const deadline = Date.now() + 8_000
+    while (Date.now() < deadline) {
+      if (await onTargetBuild()) break
       await page.evaluate(() => window.dispatchEvent(new Event("focus"))).catch(() => {})
-      return badge.isVisible()
-    }, { timeout: 30_000 }).toBe(true)
-    if (!(await onTargetBuild())) {
+      if (await badge.isVisible().catch(() => false)) {
+        sawLegacyBadge = true
+        break
+      }
+      await page.waitForTimeout(250)
+    }
+    if (sawLegacyBadge && !(await onTargetBuild())) {
       await badge.click({ timeout: 10_000 }).catch(async error => {
         if (!(await onTargetBuild())) throw error
       })
@@ -856,6 +877,12 @@ test("@update-gate @update-webkit real previous published release upgrades clean
           if (!(await onTargetBuild())) throw error
         })
       }
+    } else if (!(await onTargetBuild())) {
+      await page.goto(gate.channelUrl(1))
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("pageshow"))
+        window.dispatchEvent(new Event("online"))
+      }).catch(() => {})
     }
   } else {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))

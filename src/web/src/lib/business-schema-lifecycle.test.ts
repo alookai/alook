@@ -151,15 +151,15 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       expect(h.replace).not.toHaveBeenCalled()
       expect(retired).not.toHaveBeenCalled()
 
-      // Edge flips to V+1 -> Attempt 1 fast-path skips SW unregister, retires owners with invalidatePersisted=true, then replaces URL
+      // Edge flips to V+1 -> Attempt 1 of applyLiveUpdate runs fast-bounded SW unregister, retires owners with invalidatePersisted=true, then replaces URL
       const callOrder: string[] = []
       h.unregister.mockImplementationOnce(async () => { callOrder.push("unregister"); return true })
       retired.mockImplementationOnce(async () => { callOrder.push("retire") })
       h.setVersion({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-v2" })
       await vi.advanceTimersByTimeAsync(15_000)
-      expect(callOrder).toEqual(["retire"])
+      expect(callOrder).toEqual(["unregister", "retire"])
       expect(retired).toHaveBeenCalledExactlyOnceWith(true)
-      expect(h.unregister).not.toHaveBeenCalled()
+      expect(h.unregister).toHaveBeenCalledTimes(1)
       expect(h.replace).toHaveBeenCalledOnce()
       expect(new URL(h.replace.mock.calls[0]![0] as string).searchParams.get("__alook_schema_update"))
         .toBe(`${BUSINESS_SCHEMA_VERSION + 1}:build-v2`)
@@ -189,9 +189,10 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
 
       releaseOwner()
       await vi.advanceTimersByTimeAsync(0)
-      // Must NOT reload into V+1; Attempt 1 skipped SW unregister so no redundant register call needed
+      // Must NOT reload into V+1; restores SW unregistered during V+1 attempt
       expect(h.replace).not.toHaveBeenCalled()
-      expect(h.unregister).not.toHaveBeenCalled()
+      expect(h.unregister).toHaveBeenCalledTimes(1)
+      expect(h.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
       expect(businessSchemaLifecycle.get().phase).toBe("updating")
       expect(businessSchemaLifecycle.get().edgeReady).toBeUndefined()
 
@@ -340,7 +341,7 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       }))
       await vi.advanceTimersByTimeAsync(0)
       expect(retired).toHaveBeenCalledExactlyOnceWith(true)
-      expect(h.unregister).not.toHaveBeenCalled()
+      expect(h.unregister).toHaveBeenCalledTimes(1)
       expect(h.replace).toHaveBeenCalledOnce()
 
       // Navigation stall past 15s without beforeunload/pagehide transitions to failed
@@ -1617,12 +1618,26 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     expect(businessSchemaLifecycle.get().availableBuildId).toBe("build-online-fresh")
   })
 
-  it("avoids duplicate /version.json fetch when discoverDocumentUpdate escalates a schema bump", async () => {
+  it("avoids duplicate /version.json fetch when discoverDocumentUpdate escalates a schema bump and uses fast 1.5s SW unregister on Attempt 1", async () => {
     const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-single-probe" } })
     await discoverDocumentUpdate({ force: true })
     await vi.advanceTimersByTimeAsync(0)
     expect(h.fetchMock).toHaveBeenCalledTimes(1)
-    expect(h.unregister).not.toHaveBeenCalled()
+    expect(h.unregister).toHaveBeenCalledTimes(1)
+    expect(h.replace).toHaveBeenCalledOnce()
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+
+    // Hung SW unregister on Attempt 1 of applyLiveUpdate proceeds after fast 1.5s bound (without waiting 4s)
+    resetBusinessSchemaLifecycleForTests()
+    h.storage.clear()
+    h.replace.mockClear()
+    h.unregister.mockClear()
+    h.unregister.mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(1_400)
+    expect(h.unregister).toHaveBeenCalledTimes(1)
+    expect(h.replace).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
     expect(h.replace).toHaveBeenCalledOnce()
     h.windowEvents.dispatchEvent(new Event("pagehide"))
   })
@@ -1695,6 +1710,37 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(h.replace).toHaveBeenCalledOnce()
       h.windowEvents.dispatchEvent(new Event("pagehide"))
+    } finally {
+      removeProbe()
+    }
+  })
+
+  it("enters unified Updating… surface during foreground chunk-recovery navigation and restores current phase on bfcache or stall", async () => {
+    const h = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-fg-unified" } })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      await discoverDocumentUpdate({ reloadIfClean: true, force: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.replace).toHaveBeenCalledOnce()
+      expect(businessSchemaLifecycle.get()).toMatchObject({
+        phase: "updating",
+        ready: true,
+        availableBuildId: "build-fg-unified",
+      })
+
+      // bfcache persisted pagehide restores phase cleanly
+      const persistedPagehide = new Event("pagehide")
+      Object.defineProperty(persistedPagehide, "persisted", { value: true })
+      h.windowEvents.dispatchEvent(persistedPagehide)
+      expect(businessSchemaLifecycle.get().phase).toBe("current")
+
+      // Navigation stall also restores phase cleanly
+      h.replace.mockClear()
+      await discoverDocumentUpdate({ reloadIfClean: true, force: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(businessSchemaLifecycle.get().phase).toBe("updating")
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(businessSchemaLifecycle.get().phase).toBe("current")
     } finally {
       removeProbe()
     }

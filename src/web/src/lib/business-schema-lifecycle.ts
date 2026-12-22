@@ -26,7 +26,7 @@ import { WEB_BUILD_ID } from "./web-build"
 
 const UPDATING_POLL_SCHEDULE_MS = [250, 500, 1_000, 2_000, 5_000] as const
 const FAILED_POLL_INTERVAL_MS = 15_000, WORKER_READY_DEADLINE_MS = 300_000, VERSION_FETCH_TIMEOUT_MS = 5_000, VERSION_DISCOVERY_COOLDOWN_MS = 15_000
-const OWNER_RETIRE_TIMEOUT_MS = 30_000, EXPLICIT_RELOAD_RETIRE_CAP_MS = 2_000, SW_UNREGISTER_TIMEOUT_MS = 4_000, NAVIGATION_WATCHDOG_MS = 15_000
+const OWNER_RETIRE_TIMEOUT_MS = 30_000, EXPLICIT_RELOAD_RETIRE_CAP_MS = 2_000, SW_SCHEMA_UNREGISTER_FAST_TIMEOUT_MS = 1_500, SW_UNREGISTER_TIMEOUT_MS = 4_000, NAVIGATION_WATCHDOG_MS = 15_000
 const RESUME_AUTO_UPDATE_WINDOW_MS = 5_000
 const INTERACTION_EVENTS = ["pointerdown", "keydown", "wheel", "compositionstart", "input", "beforeinput", "paste", "dragenter", "drop", "touchstart"] as const
 const UPDATE_BROADCAST_CHANNEL = "alook:web-update"
@@ -412,16 +412,14 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
     if (!applying || !isCurrentBusinessDocument()) restoreSchemaServiceWorker()
     return true
   }
-  const needSwUnregisterFallback = nextAttempt >= 2
+  const swUnregisterTimeoutMs = nextAttempt >= 2 ? SW_UNREGISTER_TIMEOUT_MS : SW_SCHEMA_UNREGISTER_FAST_TIMEOUT_MS
   let swUnregisterFailed = false
   try {
-    if (needSwUnregisterFallback) {
-      const swStatus = await unregisterServiceWorker(SW_UNREGISTER_TIMEOUT_MS)
-      if (swStatus === "unregistered") schemaSwUnregistered = true
-      if (swStatus === "failed") swUnregisterFailed = true
-      if (abortIfSuperseded()) return
-      if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
-    }
+    const swStatus = await unregisterServiceWorker(swUnregisterTimeoutMs)
+    if (swStatus === "unregistered") schemaSwUnregistered = true
+    if (swStatus === "failed") swUnregisterFailed = true
+    if (abortIfSuperseded()) return
+    if (live.schemaVersion < businessSchemaLifecycle.get().expectedVersion) { restoreSchemaServiceWorker(); resumePollingForEscalation(); return }
     if (escapeHungRetire) await withDeadline(retireOwners(currentAttempt, true), EXPLICIT_RELOAD_RETIRE_CAP_MS).catch(() => undefined)
     else await withDeadline(retireOwners(currentAttempt, true), OWNER_RETIRE_TIMEOUT_MS)
     if (abortIfSuperseded()) return
@@ -437,7 +435,7 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
       fromBuild: WEB_BUILD_ID,
       toBuild: live.buildId,
       attempt: nextAttempt,
-      usedSwUnregister: needSwUnregisterFallback,
+      usedSwUnregister: true,
     })
     window.location.replace(nextHref)
     cancelSchemaWatchdog = createNavigationWatchdog(
@@ -726,6 +724,12 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
         if (unregistered) reregisterServiceWorker(); return
       }
       const saved = writeAttemptMarker(marker, budget.nextTotal)
+      const enteredUpdating = mode === "foreground"
+      const restoreForegroundPhase = () => {
+        if (!enteredUpdating) return
+        businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => (rest.phase === "updating" && rest.expectedVersion === BUSINESS_SCHEMA_VERSION ? { ...rest, phase: "current" } : rest))
+      }
+      if (enteredUpdating) businessSchemaLifecycle.setState(curr => ({ ...curr, phase: "updating", ready: true, availableBuildId: buildId }))
       writeUpdateTimingHandoff({
         startedAt,
         readyAt: startedAt,
@@ -744,6 +748,7 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
           recoveryAttempt: budget.nextAttempt,
           error: err,
         })
+        restoreForegroundPhase()
         restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return
       }
       armed = true
@@ -754,10 +759,12 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
             availableBuildId: buildId,
             recoveryAttempt: budget.nextAttempt,
           })
+          restoreForegroundPhase()
           restoreAttemptMarker(saved); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker()
         },
         (event) => {
           autoUpdateInFlight = false
+          restoreForegroundPhase()
           if ((event as PageTransitionEvent).persisted) {
             restoreAttemptMarker(saved)
             if (unregistered) reregisterServiceWorker()

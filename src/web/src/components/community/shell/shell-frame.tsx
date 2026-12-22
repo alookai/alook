@@ -7,8 +7,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import { discoverAndToastDocumentUpdate, useHasDocumentUpdate } from "@/hooks/use-auto-reload-blocker"
-import { toast } from "sonner"
+import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import {
@@ -219,12 +218,10 @@ export function ShellFrame(props: ShellFrameProps) {
     onPreviewAttachment: profile.previewAttachment,
     onOpenPage: profile.openPage,
   })
-  const hasDocumentUpdate = useHasDocumentUpdate()
   const daemonUpdate = useShellDaemonUpdateController({
     userId: currentUser.id,
     extensionState: userBarExtension,
     dispatch: dispatchUserBarExtension,
-    hasDocumentUpdate,
   })
   const inboxOnOpenChange = inbox.onOpenChange
   const closeProfile = profile.closeProfile
@@ -491,7 +488,7 @@ export function ShellFrame(props: ShellFrameProps) {
           loadControl={{
             onFailure: () => {
               setDesktopTabBridge(null)
-              discoverAndToastDocumentUpdate(toast, "alook-desktop-tabs-update")
+              void discoverDocumentUpdate({ reloadIfClean: true, force: true })
             },
           }}
           accountId={currentUser.id}
@@ -516,7 +513,6 @@ export function ShellFrame(props: ShellFrameProps) {
       inboxOpening={inboxOpenRequest !== null}
       userBarExtension={userBarExtension}
       daemonUpdate={daemonUpdate}
-      hasDocumentUpdate={hasDocumentUpdate}
       onUserBarInboxOpenChange={onUserBarInboxOpenChange}
       onUserBarOpenProfile={onUserBarOpenProfile}
       onUserBarOpenUpdate={onUserBarOpenUpdate}

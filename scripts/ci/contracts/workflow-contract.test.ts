@@ -3447,8 +3447,46 @@ describe("Release upgrade gate contract", () => {
     expect(clickReports).toEqual([{
       event: "probe",
       probeId: "action:click-app-update-reload",
+      mode: "legacy-app-update-panel",
       badgeLabel: "App update available",
       reloadText: "Reload",
+    }])
+
+    // Phase 2 PrevRelease era: when AppUpdatePanel is absent, triggers zero-click resume/reopen (pageshow + online)
+    const phase2Reports: Array<Record<string, unknown>> = []
+    const dispatchedEvents: string[] = []
+    await vm.runInNewContext(probes.buildClickAppUpdateReloadScript(), {
+      Array,
+      Error,
+      Event: class FakeEvent {
+        constructor(public type: string) {}
+      },
+      JSON,
+      Promise,
+      String,
+      setTimeout: (fn: () => void) => { fn() },
+      location: { href: "http://127.0.0.1/c" },
+      window: {
+        dispatchEvent: (event: { type: string }) => {
+          dispatchedEvents.push(event.type)
+          return true
+        },
+      },
+      document: {
+        querySelector: () => null,
+      },
+      fetch: async (_url: string, init?: { body?: string }) => {
+        phase2Reports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+        return { ok: true }
+      },
+    })
+    expect(dispatchedEvents).toEqual(["pageshow", "online"])
+    expect(phase2Reports).toEqual([{
+      event: "probe",
+      probeId: "action:click-app-update-reload",
+      mode: "phase2-resume-reopen",
+      badgeLabel: null,
+      reloadText: null,
     }])
 
     let trapSwSource = ""
