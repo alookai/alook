@@ -296,4 +296,35 @@ describe("current scoped denial facts",()=>{
     expect(nativeStore.get().channelAccessScopes.get("parent")).toMatchObject({revoked:false})
     expect(nativeStore.get().channelAccessScopes.get("parent")).not.toHaveProperty("denialCode")
   })
+  it("consumes one-shot self-create grant echo within TTL, and expires on TTL, disconnect, or revocation",()=>{
+    vi.useFakeTimers()
+    try {
+      activate()
+      nativeStore.actions.observeChannelScope(null,"grp-1")
+      nativeStore.actions.rememberChannelAccess(null,"grp-1",null,{expectGrantEcho:true})
+      nativeStore.actions.rememberChannelAccess(null,"grp-1",null)
+      expect(nativeStore.actions.beginChannelMembershipChange(null,"grp-1")).toBe(0)
+      expect(nativeStore.get().channelAccessScopes.get("grp-1")).toMatchObject({generation:0,revoked:false})
+      expect(nativeStore.actions.beginChannelMembershipChange(null,"grp-1")).toBe(1)
+
+      nativeStore.actions.rememberChannelAccess(null,"grp-ttl",null,{expectGrantEcho:true})
+      vi.advanceTimersByTime(30_001)
+      expect(nativeStore.actions.beginChannelMembershipChange(null,"grp-ttl")).toBe(1)
+
+      nativeStore.actions.markAccessConnected()
+      nativeStore.actions.rememberChannelAccess(null,"grp-plain",null)
+      nativeStore.actions.rememberChannelAccess(null,"grp-disc",null,{expectGrantEcho:true})
+      nativeStore.actions.markAccessDisconnected()
+      expect(nativeStore.get().channelAccessScopes.get("grp-plain")).toMatchObject({generation:0,revoked:false})
+      expect(nativeStore.actions.beginChannelMembershipChange(null,"grp-disc")).toBe(1)
+
+      nativeStore.actions.rememberChannelAccess(null,"grp-2",null,{expectGrantEcho:true})
+      nativeStore.actions.revokeChannelAccess(null,"grp-2")
+      expect(nativeStore.get().channelAccessScopes.get("grp-2")).toMatchObject({generation:1,revoked:true})
+      expect(nativeStore.actions.beginChannelMembershipChange(null,"grp-2")).toBe(2)
+      expect(nativeStore.get().channelAccessScopes.get("grp-2")).toMatchObject({generation:2,revoked:false})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

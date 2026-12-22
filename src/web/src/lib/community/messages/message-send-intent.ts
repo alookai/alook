@@ -1,4 +1,5 @@
 import { isBuiltinMemeUrl } from "@alook/shared"
+import { isAbortError } from "@/lib/errors"
 import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import { toastApiError } from "@/lib/api/client"
@@ -8,7 +9,10 @@ import type { SendAttachment } from "../models/message"
 import { toOptimisticReplyPreview } from "./reply-preview"
 
 export function messageSendError(error: unknown): Error {
-  return error instanceof Error ? error : new Error("Failed to send message")
+  if (error instanceof Error) return error
+  return isAbortError(error)
+    ? Object.assign(new Error("Aborted"), { name: "AbortError" })
+    : new Error("Failed to send message")
 }
 
 export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStreamScope,

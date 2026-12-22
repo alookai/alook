@@ -220,11 +220,20 @@ export function publishCommunityGroupDmCreated(
 ) {
   const registry = getCommunityDbRegistry(queryClient)
   const viewerId = registry?.accountId
-  if (!registry || !viewerId) return "no-registry" as const
+  if (
+    !registry
+    || !viewerId
+    || !registry.runtime.lifecycle.get().active
+    || registry.runtime.ws.get().profileViewerId !== viewerId
+  ) return "no-registry" as const
   const channel = CommunityChannelResourceSchema.parse(conversation.channel)
   const previews = conversation.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
     notifyManager.batch(() => {
+      const existingScope = registry.runtime.ws.get().channelAccessScopes.get(conversation.id)
+      if (!existingScope || (existingScope.generation === 0 && !existingScope.revoked)) {
+        registry.runtime.ws.actions.rememberChannelAccess(null, conversation.id, null, { expectGrantEcho: true })
+      }
       upsertRows(registry, "channels", [canonicalChannelRow({
         ...channel,
         preview: conversation.preview,

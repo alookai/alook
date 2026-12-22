@@ -9,7 +9,8 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { getMessageStreamState } from "@/test/community-query-owner"
 import { materializeMessageStream } from "@/lib/community/messages/message-stream"
 import { ingestMessages } from "@/lib/community-db/sync"
-import { ApiError } from "@/lib/errors"
+import { ApiError, isAbortError } from "@/lib/errors"
+import { messageSendError } from "@/lib/community/messages/message-send-intent"
 import { MESSAGE_PREVIEW_LENGTH } from "@alook/shared"
 import { useDmMessageSender, type AcceptDmMessageArgs, type DmSendReceipt } from "./use-dm-message-sender"
 
@@ -241,5 +242,13 @@ describe("confirmed native DM receipt", () => {
     const retryResult = await owner.retry("fresh_nonce")
     expect(retryResult).toMatchObject({ ok: true, message: { id: "server_everyone", seq: 18 } })
     expect(mocks.post).toHaveBeenNthCalledWith(2, { content: "@everyone heads up", mentionType: "everyone", nonce: "fresh_nonce" })
+  })
+  it("normalizes Error, AbortError-like, and unknown send failures", () => {
+    const err = new Error("boom")
+    expect(messageSendError(err)).toBe(err)
+    const abort = messageSendError({ name: "AbortError" })
+    expect(abort).toBeInstanceOf(Error)
+    expect(isAbortError(abort)).toBe(true)
+    expect(messageSendError("unknown").message).toBe("Failed to send message")
   })
 })
