@@ -10,7 +10,7 @@ import {
 } from "./_fixtures/message-scroll-characterization"
 
 test.describe("composer and viewport scroll anchors — mobile keyboard", () => {
-  test("mobile 390x844 virtual keyboard dismissal on Send keeps post-submit scroll pinned to bottom without pill flash", async ({ caseActors }) => {
+  test("mobile 390x844 Send keeps virtual keyboard open for consecutive sends, and dismissal keeps post-submit scroll pinned to bottom without pill flash", async ({ caseActors }) => {
     test.setTimeout(120_000)
     const actors = await caseActors(["alice", "bob", "carol"])
     const { serverId, composerChannelId } = await seedScrollCase(actors)
@@ -121,11 +121,12 @@ test.describe("composer and viewport scroll anchors — mobile keyboard", () => 
         height: DEFAULT_KEYBOARD_OPEN_HEIGHT,
       })
       await waitForStableTail(scroller, "mobile-kb-open-at-bottom")
+      const openTransitions = keyboard.getState().transitions
 
       const bottomContent = [
         `mobile bottom submit ${Date.now()}`,
         "line two ensures message height exceeds CONVERSATION_TAIL_SPACE_PX",
-        "line three verifies keyboard dismiss resize never locks above the new message",
+        "line three verifies post-submit resize never locks above the new message",
         "line four confirms full bottom visibility",
       ].join("\n")
       await editable.fill(bottomContent)
@@ -142,9 +143,37 @@ test.describe("composer and viewport scroll anchors — mobile keyboard", () => 
       const bottomResponse = await bottomPost
       expect(bottomResponse.status()).toBe(201)
       const bottomResult = await bottomResponse.json() as { message: PostedMessageIdentity }
+      expect(keyboard.getState().state).toBe("open")
+      expect(keyboard.getState().transitions).toBe(openTransitions)
+      await expect(editable).toBeFocused()
+      expect(alice.page.viewportSize()).toEqual({
+        width: DEFAULT_MOBILE_VIEWPORT.width,
+        height: DEFAULT_KEYBOARD_OPEN_HEIGHT,
+      })
+      await expectMessageVisibleAtTail(bottomResult.message.id, "mobile-kb-bottom-while-open")
+
+      // Type and send a second consecutive message without re-tapping the composer.
+      const followUpContent = `mobile consecutive submit ${Date.now()}`
+      await alice.page.keyboard.type(followUpContent)
+      await expect(sendButton).toBeEnabled()
+      const followUpPost = alice.page.waitForResponse((response) => (
+        response.request().method() === "POST"
+        && new URL(response.url()).pathname === `/api/community/channels/${composerChannelId}/messages`
+      ))
+      await sendButton.click()
+      const followUpResponse = await followUpPost
+      expect(followUpResponse.status()).toBe(201)
+      const followUpResult = await followUpResponse.json() as { message: PostedMessageIdentity }
+      expect(keyboard.getState().state).toBe("open")
+      expect(keyboard.getState().transitions).toBe(openTransitions)
+      await expect(editable).toBeFocused()
+      await expectMessageVisibleAtTail(followUpResult.message.id, "mobile-kb-consecutive-while-open")
+
+      // Explicit dismissal restores full viewport height while keeping tail pinned without pill flash.
+      await editable.evaluate((el) => (el as HTMLElement).blur())
       await keyboard.waitForState("closed")
       expect(alice.page.viewportSize()).toEqual(DEFAULT_MOBILE_VIEWPORT)
-      await expectMessageVisibleAtTail(bottomResult.message.id, "mobile-kb-bottom-after-close")
+      await expectMessageVisibleAtTail(followUpResult.message.id, "mobile-kb-bottom-after-close")
       const bottomPill = await stopPillWatch()
       expect(bottomPill.visibleCount).toBe(0)
       await expect(alice.page.getByTestId(tid.scrollToPresent)).toBeHidden()
@@ -154,10 +183,11 @@ test.describe("composer and viewport scroll anchors — mobile keyboard", () => 
       await editable.click()
       await keyboard.waitForState("open")
       await expect(alice.page.getByTestId(tid.scrollToPresent)).toBeVisible()
+      const historyOpenTransitions = keyboard.getState().transitions
 
       const historyContent = [
         `mobile history submit ${Date.now()}`,
-        "line two verifies jumping-to-target/present survives concurrent keyboard dismissal",
+        "line two verifies jumping-to-target/present survives open keyboard and dismissal",
         "line three ensures new message lands fully at bottom without pill re-flash",
       ].join("\n")
       await editable.fill(historyContent)
@@ -172,6 +202,12 @@ test.describe("composer and viewport scroll anchors — mobile keyboard", () => 
       const historyResponse = await historyPost
       expect(historyResponse.status()).toBe(201)
       const historyResult = await historyResponse.json() as { message: PostedMessageIdentity }
+      expect(keyboard.getState().state).toBe("open")
+      expect(keyboard.getState().transitions).toBe(historyOpenTransitions)
+      await expect(editable).toBeFocused()
+      await expectMessageVisibleAtTail(historyResult.message.id, "mobile-kb-history-while-open")
+
+      await editable.evaluate((el) => (el as HTMLElement).blur())
       await keyboard.waitForState("closed")
       expect(alice.page.viewportSize()).toEqual(DEFAULT_MOBILE_VIEWPORT)
       await expectMessageVisibleAtTail(historyResult.message.id, "mobile-kb-history-after-close")
@@ -184,7 +220,7 @@ test.describe("composer and viewport scroll anchors — mobile keyboard", () => 
     }
   })
 
-  test("mobile keyboard inset mode drives alook:keyboard-change CSS variables across focus and Send", async ({ caseActors }) => {
+  test("mobile keyboard inset mode keeps alook:keyboard-change CSS variables open across Send and clears them on dismiss", async ({ caseActors }) => {
     test.setTimeout(90_000)
     const actors = await caseActors(["alice", "bob", "carol"])
     const { serverId, composerChannelId } = await seedScrollCase(actors)
@@ -211,6 +247,7 @@ test.describe("composer and viewport scroll anchors — mobile keyboard", () => 
 
       await editable.click()
       await keyboard.waitForState("open")
+      const openTransitions = keyboard.getState().transitions
       const openVars = await alice.page.evaluate(() => ({
         bottom: document.documentElement.style.getPropertyValue("--alook-keyboard-bottom"),
         progress: document.documentElement.style.getPropertyValue("--alook-keyboard-progress"),
@@ -229,6 +266,17 @@ test.describe("composer and viewport scroll anchors — mobile keyboard", () => 
       const response = await post
       expect(response.status()).toBe(201)
       const result = await response.json() as { message: PostedMessageIdentity }
+      expect(keyboard.getState().state).toBe("open")
+      expect(keyboard.getState().transitions).toBe(openTransitions)
+      await expect(editable).toBeFocused()
+      const stillOpenVars = await alice.page.evaluate(() => ({
+        bottom: document.documentElement.style.getPropertyValue("--alook-keyboard-bottom"),
+        progress: document.documentElement.style.getPropertyValue("--alook-keyboard-progress"),
+      }))
+      expect(stillOpenVars.bottom).toBe(openVars.bottom)
+      expect(stillOpenVars.progress).toBe(openVars.progress)
+
+      await editable.evaluate((el) => (el as HTMLElement).blur())
       await keyboard.waitForState("closed")
       const closedVars = await alice.page.evaluate(() => ({
         bottom: document.documentElement.style.getPropertyValue("--alook-keyboard-bottom"),

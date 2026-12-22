@@ -8,6 +8,7 @@ import {
   type ComponentProps,
   type DragEventHandler,
   type MouseEventHandler,
+  type PointerEventHandler,
   type RefObject,
   type ReactNode,
 } from "react"
@@ -233,6 +234,7 @@ export type ComposerViewProps = {
   showPlaceholder?: boolean
   hideAttach: boolean
   showSend: boolean
+  preserveFocusOnSend?: boolean
   sending?: boolean
   sendDisabled: boolean
   memesTriggerVisible?: boolean
@@ -273,6 +275,7 @@ export function ComposerView({
   showPlaceholder = false,
   hideAttach,
   showSend,
+  preserveFocusOnSend = true,
   sending = false,
   sendDisabled,
   memesTriggerVisible = false,
@@ -332,6 +335,9 @@ export function ComposerView({
       <Sticker className="size-5" />
     </Button>
   )
+  const preserveEditorFocusOnPointerDown: PointerEventHandler<HTMLElement> = (event) => {
+    if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
+  }
   const preserveEditorFocusOnMouseDown: MouseEventHandler<HTMLElement> = (event) => {
     if (event.button === 0 && editor?.isFocused) event.preventDefault()
   }
@@ -573,12 +579,8 @@ export function ComposerView({
               data-testid={attachTestId ?? tid.composerAttach}
               className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
               tooltip="Add file"
-              onPointerDown={(event) => {
-                if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
-              }}
-              onMouseDown={(event) => {
-                if (event.button === 0 && editor?.isFocused) event.preventDefault()
-              }}
+              onPointerDown={preserveEditorFocusOnPointerDown}
+              onMouseDown={preserveEditorFocusOnMouseDown}
               onClick={onUploadFile}
             >
               <PlusCircle className="size-5" />
@@ -616,6 +618,8 @@ export function ComposerView({
             testId={sendTestId ?? tid.composerSend}
             disabled={sendDisabled}
             sending={sending}
+            onPointerDown={preserveFocusOnSend ? preserveEditorFocusOnPointerDown : undefined}
+            onMouseDown={preserveFocusOnSend ? preserveEditorFocusOnMouseDown : undefined}
             onClick={onSend}
           />
         )}

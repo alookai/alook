@@ -101,6 +101,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
     expect(mocks.serverMembers).toHaveBeenCalledWith("s1")
     expect(mocks.channelMembers).toHaveBeenCalledWith("ch_pub", false, "s1", "access")
     expect(mocks.composerProps?.members).toEqual([sampleServerMembers[1]])
+    expect(mocks.composerProps?.preserveFocusOnSend).toBe(false)
     expect(mocks.composerProps?.mentionCandidates).toEqual(expect.objectContaining({
       loading: false,
       hasMore: true,

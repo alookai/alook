@@ -11,8 +11,10 @@ import { readComposerDraft, writeComposerDraft } from "@/lib/community/messages/
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import type { Member } from "@/lib/community/models/people"
 import { CommunityMentionList, ChannelRefList } from "./composer-suggestion-popups"
+import { ComposerView } from "./composer-view"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
 import { useComposerController } from "./use-composer-controller"
+import { tid } from "@/lib/community/testids"
 import { TextChannelSurface } from "../../channels/text-channel-surface"
 import { ThreadChannelSurface } from "../../channels/thread-channel-surface"
 import { NATIVE_MOBILE_BACK_EVENT, useNativeMobileBack } from "@/hooks/community/use-native-mobile-back"
@@ -1155,6 +1157,83 @@ describe("composer suggestion focus with installed TipTap", () => {
     await act(async () => { probeRef.current!.onSend(); await Promise.resolve() })
     expect(accept).not.toHaveBeenCalled()
 
+    view.unmount()
+  })
+
+  it("keeps TipTap editor focused across consecutive touch/pointerdown Send taps without blurring", async () => {
+    const probeRef: Probe = { current: null }
+    const sent: string[] = []
+    const accept = vi.fn((markdown: string) => {
+      sent.push(markdown)
+      return true
+    })
+    function FullViewHarness(options: ComposerProps) {
+      const viewProps = useComposerController(options, null)
+      useLayoutEffect(() => { probeRef.current = viewProps }, [viewProps])
+      return <ComposerView {...viewProps} />
+    }
+    const view = render(<FullViewHarness {...props} onAcceptSend={accept} />)
+    const editor = await editorOf(probeRef)
+    const sendButton = view.getByTestId(tid.composerSend) as HTMLButtonElement
+    const onBlur = vi.fn()
+    editor.view.dom.addEventListener("blur", onBlur)
+
+    const tapSend = async () => {
+      const pointerDown = new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        isPrimary: true,
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      })
+      const mouseDown = new MouseEvent("mousedown", {
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      })
+      await act(async () => {
+        expect(fireEvent(sendButton, pointerDown)).toBe(false)
+        expect(pointerDown.defaultPrevented).toBe(true)
+        fireEvent.pointerUp(sendButton, { pointerType: "touch", isPrimary: true, button: 0 })
+        expect(fireEvent(sendButton, mouseDown)).toBe(false)
+        expect(mouseDown.defaultPrevented).toBe(true)
+        fireEvent.mouseUp(sendButton, { button: 0 })
+        fireEvent.click(sendButton)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    await type(editor, "First consecutive message")
+    expect(document.activeElement).toBe(editor.view.dom)
+    expect(editor.isFocused).toBe(true)
+    expect(sendButton.disabled).toBe(false)
+
+    await tapSend()
+
+    expect(sent).toEqual(["First consecutive message"])
+    expect(editor.getText()).toBe("")
+    expect(sendButton.disabled).toBe(true)
+    expect(document.activeElement).toBe(editor.view.dom)
+    expect(editor.isFocused).toBe(true)
+    expect(onBlur).not.toHaveBeenCalled()
+
+    // Immediately insert the next message without re-focusing the editor.
+    await act(async () => {
+      editor.commands.insertContent("Second consecutive message")
+    })
+    expect(sendButton.disabled).toBe(false)
+
+    await tapSend()
+
+    expect(sent).toEqual(["First consecutive message", "Second consecutive message"])
+    expect(editor.getText()).toBe("")
+    expect(sendButton.disabled).toBe(true)
+    expect(document.activeElement).toBe(editor.view.dom)
+    expect(editor.isFocused).toBe(true)
+    expect(onBlur).not.toHaveBeenCalled()
+
+    editor.view.dom.removeEventListener("blur", onBlur)
     view.unmount()
   })
 })

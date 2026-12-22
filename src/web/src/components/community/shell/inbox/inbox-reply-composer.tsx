@@ -266,6 +266,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
             onCancelReply={replyingTo ? handleCancelReply : undefined}
             onDraftChange={handleDraftChange}
             onAcceptSend={handleAcceptSend}
+            preserveFocusOnSend={false}
             deferEditorMount={deferEditorMount}
             inputTestId={inputTestId}
             sendTestId={sendTestId}
