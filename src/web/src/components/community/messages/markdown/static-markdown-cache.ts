@@ -6,7 +6,7 @@ import type { Element as HastElement, Root as HastRoot } from "hast"
 import { toJsxRuntime, type Components as JsxComponents } from "hast-util-to-jsx-runtime"
 import { toHast, type Options as MdastToHastOptions } from "mdast-util-to-hast"
 import remarkParse from "remark-parse"
-import { Block, StreamdownContext, type BlockProps } from "streamdown"
+import { Block, StreamdownContext, type BlockProps } from "streamdown/core"
 import { unified, type PluggableList } from "unified"
 import { registerAccountCacheResetHook } from "@/lib/community/account-cache-lifecycle"
 

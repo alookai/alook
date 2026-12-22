@@ -24,7 +24,7 @@ import {
   type DiagramPlugin,
   type ExtraProps,
   type StreamdownProps,
-} from "streamdown"
+} from "streamdown/core"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { Check, Copy, Maximize2, MinusIcon, PlusIcon, RotateCcwIcon } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"

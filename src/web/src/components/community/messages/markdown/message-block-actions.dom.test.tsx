@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
-import type { DiagramPlugin } from "streamdown"
+import type { DiagramPlugin } from "streamdown/core"
 import { act, createMatchMediaMock, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { Dialog, DialogContent } from "@/components/ui/dialog"

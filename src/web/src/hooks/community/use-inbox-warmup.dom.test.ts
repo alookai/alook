@@ -49,6 +49,9 @@ describe("useInboxWarmup", () => {
       { initialProps: { targets: [{ channelId: "ch-1", throughSeq: 5, serverId: "srv-1" }] }, wrapper: Wrapper },
     )
     try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_500) })
+      expect(preloadChunk).not.toHaveBeenCalled()
+
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
       expect(preloadChunk).toHaveBeenCalledTimes(1)
       expect(apiFetchMock).not.toHaveBeenCalled()
@@ -64,6 +67,59 @@ describe("useInboxWarmup", () => {
       expect(owner.registry.collections.messages.get("m-5")?.content).toBe("warmed body")
     } finally {
       hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
+
+  it("does not trigger idle chunk preload during cold boot even when requestIdleCallback runs immediately, cancels on unmount, and still preloads immediately on hover/focus intent", async () => {
+    const owner = await createCommunityQueryOwner("u_me")
+    const idleCallbacks = new Map<number, () => void>()
+    let nextIdleHandle = 1
+    const requestIdleCallbackSpy = vi.fn((callback: () => void) => {
+      const handle = nextIdleHandle++
+      idleCallbacks.set(handle, callback)
+      return handle
+    })
+    const cancelIdleCallbackSpy = vi.fn((handle: number) => {
+      idleCallbacks.delete(handle)
+    })
+    vi.stubGlobal("requestIdleCallback", requestIdleCallbackSpy)
+    vi.stubGlobal("cancelIdleCallback", cancelIdleCallbackSpy)
+
+    const preloadChunk = vi.fn()
+    const Wrapper = ({ children }: PropsWithChildren) =>
+      createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+
+    const earlyHook = renderHook(() => useInboxWarmup(owner.client, [], preloadChunk), { wrapper: Wrapper })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(requestIdleCallbackSpy).not.toHaveBeenCalled()
+    expect(preloadChunk).not.toHaveBeenCalled()
+    earlyHook.unmount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(requestIdleCallbackSpy).not.toHaveBeenCalled()
+    expect(preloadChunk).not.toHaveBeenCalled()
+
+    const midHook = renderHook(() => useInboxWarmup(owner.client, [], preloadChunk), { wrapper: Wrapper })
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+    expect(requestIdleCallbackSpy).toHaveBeenCalledTimes(1)
+    expect(preloadChunk).not.toHaveBeenCalled()
+    midHook.unmount()
+    expect(cancelIdleCallbackSpy).toHaveBeenCalledTimes(1)
+    expect(idleCallbacks.size).toBe(0)
+
+    const liveHook = renderHook(() => useInboxWarmup(owner.client, [], preloadChunk), { wrapper: Wrapper })
+    try {
+      await act(async () => { liveHook.result.current() })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+      expect(requestIdleCallbackSpy).toHaveBeenCalledTimes(2)
+      for (const cb of [...idleCallbacks.values()]) cb()
+      expect(preloadChunk).toHaveBeenCalledTimes(2)
+    } finally {
+      liveHook.unmount()
       await owner.client.cancelQueries()
       await owner.registry.cleanup()
       owner.client.clear()

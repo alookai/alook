@@ -11,7 +11,7 @@ import {
   type RefObject,
   type WheelEvent as ReactWheelEvent,
 } from "react"
-import type { DiagramPlugin } from "streamdown"
+import type { DiagramPlugin } from "streamdown/core"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { sanitizeMermaidSvg } from "@/lib/mermaid-svg-sanitizer"
 import {
