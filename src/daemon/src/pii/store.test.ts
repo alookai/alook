@@ -673,11 +673,14 @@ describe("work_threads local-machine custom PII inheritance", () => {
     const scoped = new PiiStore(path, { getActiveBotIds: () => activeIds });
     stores.push(scoped);
 
+    const revWithBot = scoped.policyRevision("work_threads");
+    expect(scoped.policyRevision("bot_active")).toBe("1");
     expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
     expect(await scoped.filter("work_threads", "DELETED_SECRET")).toBe(false);
     writeFileSync(fileFor(path, "bot_deleted"), "corrupt-stale-dir");
     expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(true);
     activeIds = [];
+    expect(scoped.policyRevision("work_threads")).not.toBe(revWithBot);
     expect(await scoped.filter("work_threads", "ACTIVE_SECRET")).toBe(false);
   });
 });

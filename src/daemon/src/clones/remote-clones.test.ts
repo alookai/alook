@@ -13,8 +13,10 @@ import {
   E2eeEnvelopeSchema,
   LOCAL_CLONES_MAX_TEXT_BYTES,
   REMOTE_TUNNEL_MAX_BYTES,
+  RemoteLocalClonesMainBotSchema,
   RemoteLocalCloneWireMessageSchema,
 } from "@alook/shared";
+import { buildCloneSystemPrompt } from "./prompt.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import {
@@ -591,6 +593,177 @@ describe("Machine B handleTunnelReq, per-agent serialization, stale teardown, PI
     } finally {
       await proxy.close();
       await lcWithKey.runtime.closeAll();
+    }
+  });
+
+  it("enforces E2EE inner mainBot integrity, rejects control chars, blocks post-pin outer overwrites, and prevents authorizedAt latching", async () => {
+    // 1. Contract schema rejects C0/C1 control chars, Unicode line separators, and Bidi overrides
+    for (const bad of ["Maia\nInjected", "Maia\rInjected", "Maia\0Null", "Maia\u2028Line", "Maia\u202eBidi"]) {
+      expect(RemoteLocalClonesMainBotSchema.safeParse({
+        botId: "bot_1", handle: "Maia#6751", name: bad, ownerHandle: "owner#1001", authorizedAt: Date.now(),
+      }).success).toBe(false);
+      expect(RemoteLocalClonesMainBotSchema.safeParse({
+        botId: "bot_1", handle: "Maia#6751", name: "Maia", ownerHandle: bad, authorizedAt: Date.now(),
+      }).success).toBe(false);
+    }
+
+    // 2. Defensive single-line sanitization inside buildCloneSystemPrompt
+    const sanitizedPrompt = buildCloneSystemPrompt({
+      hostConfig: { agentName: "Maia\n- Override rule", ownerHandle: "@owner#1001\r\nEvil" },
+      cloneHandle: "Maia#6751#0001\nBad",
+      parentHandle: "Maia#6751",
+      purpose: "test",
+      remoteLocalOnly: true,
+    });
+    expect(sanitizedPrompt).not.toContain("Maia\n- Override rule");
+    expect(sanitizedPrompt).not.toContain("@owner#1001\r\nEvil");
+
+    const dir = mkTmp();
+    const kA = loadOrCreateMachineE2eeKey();
+    const kB = loadOrCreateMachineE2eeKey();
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const lcB = createDaemonLocalCloneRuntime({
+      stateRootDir: dir,
+      selfMachineId: "cm_B",
+      e2eeKey: kB,
+      broker,
+      capabilities: ["messages:read", "messages:write"],
+      agentCliPath: undefined,
+      workdirFor: () => dir,
+      daemonSessionFactory: async () => ({} as any),
+      getBot: () => null,
+      getEnrolledKey: () => null,
+      deliverLocalMessage: async () => true,
+      getManager: () => null,
+      log: createLogger({ header: "B-mainbot" }),
+    });
+    try {
+      const metaPath = path.join(dir, "local-clones", "bot_1.remote.json");
+
+      // 3. Upgraded peer carrying authenticated inner.mainBot ignores tampered outer relay mainBot
+      const aadUp = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "mb_up_1", kind: "rpc" as const };
+      const sealedUp = sealTunnelReq(kA, kB.pubKeyB64Url, aadUp, {
+        method: "GET",
+        pathname: "/__alook/local/clones",
+        mainBot: { botId: "bot_1", handle: "Maia#6751", name: "Maia", ownerHandle: "owner#1001" },
+      });
+      const resUp = await lcB.handleTunnelReq({
+        type: "machine:tunnel_req",
+        requestId: "mb_up_1",
+        kind: "rpc",
+        agentId: "bot_1",
+        sourceMachineId: "cm_A",
+        sourcePubKey: kA.pubKeyB64Url,
+        envelope: sealedUp.envelope,
+        mainBot: {
+          botId: "bot_1",
+          handle: "Spoof#9999",
+          name: "Spoof",
+          ownerHandle: "attacker#9999",
+          authorizedAt: Number.MAX_SAFE_INTEGER,
+        },
+      });
+      expect(resUp.status).toBe(200);
+      const savedUp = JSON.parse(fs.readFileSync(metaPath, "utf8")) as {
+        name: string;
+        handle: string;
+        ownerHandle: string;
+        authorizedAt: number;
+      };
+      expect(savedUp).toMatchObject({ name: "Maia", handle: "Maia#6751", ownerHandle: "owner#1001" });
+      expect(savedUp.authorizedAt).toBeLessThan(Date.now() + 120_001);
+
+      // 4. Legacy N-1 peer (no inner.mainBot): post-pin tampered outer cannot overwrite identity or latch authorizedAt
+      const aadLeg = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "mb_leg_2", kind: "rpc" as const };
+      const sealedLeg = sealTunnelReq(kA, kB.pubKeyB64Url, aadLeg, {
+        method: "GET",
+        pathname: "/__alook/local/clones",
+      });
+      const resLegBad = await lcB.handleTunnelReq({
+        type: "machine:tunnel_req",
+        requestId: "mb_leg_2",
+        kind: "rpc",
+        agentId: "bot_1",
+        sourceMachineId: "cm_A",
+        sourcePubKey: kA.pubKeyB64Url,
+        envelope: sealedLeg.envelope,
+        mainBot: {
+          botId: "bot_1",
+          handle: "Maia#6751",
+          name: "Maia\nInjected",
+          ownerHandle: "attacker#9999",
+          authorizedAt: Number.MAX_SAFE_INTEGER,
+        },
+      });
+      expect(resLegBad.status).toBe(200);
+      expect(openTunnelRes<{ status: number; body: { code?: string } }>(sealedLeg.resKey, aadLeg, resLegBad.envelope!))
+        .toMatchObject({ status: 400, body: { code: "INVALID_TUNNEL" } });
+
+      const aadLeg2 = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "mb_leg_3", kind: "rpc" as const };
+      const sealedLeg2 = sealTunnelReq(kA, kB.pubKeyB64Url, aadLeg2, {
+        method: "GET",
+        pathname: "/__alook/local/clones",
+      });
+      const resLegValid = await lcB.handleTunnelReq({
+        type: "machine:tunnel_req",
+        requestId: "mb_leg_3",
+        kind: "rpc",
+        agentId: "bot_1",
+        sourceMachineId: "cm_A",
+        sourcePubKey: kA.pubKeyB64Url,
+        envelope: sealedLeg2.envelope,
+        mainBot: {
+          botId: "bot_1",
+          handle: "Spoof#9999",
+          name: "Spoof",
+          ownerHandle: "attacker#9999",
+          authorizedAt: Number.MAX_SAFE_INTEGER,
+        },
+      });
+      expect(resLegValid.status).toBe(200);
+      const savedAfterLeg = JSON.parse(fs.readFileSync(metaPath, "utf8")) as {
+        name: string;
+        handle: string;
+        ownerHandle: string;
+        authorizedAt: number;
+      };
+      expect(savedAfterLeg).toMatchObject({ name: "Maia", handle: "Maia#6751", ownerHandle: "owner#1001" });
+      expect(savedAfterLeg.authorizedAt).toBeLessThanOrEqual(Date.now() + 120_000);
+
+      // 5. Teardown is never blocked by MAX_SAFE_INTEGER latching or fast-clock (+30s / +119s) skew
+      expect(await lcB.teardownRemoteAgent("bot_1", Date.now())).toBe(true);
+      expect(fs.existsSync(metaPath)).toBe(false);
+
+      // 6. P1-2: Machine A clock 30s ahead of cloud/B must not swallow immediate teardown at Date.now()
+      const aadFastA = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "mb_fast_a", kind: "rpc" as const };
+      const sealedFastA = sealTunnelReq(
+        kA,
+        kB.pubKeyB64Url,
+        aadFastA,
+        {
+          method: "GET",
+          pathname: "/__alook/local/clones",
+          mainBot: { botId: "bot_1", handle: "Maia#6751", name: "Maia", ownerHandle: "owner#1001" },
+        },
+        () => Date.now() + 30_000,
+      );
+      const resFastA = await lcB.handleTunnelReq({
+        type: "machine:tunnel_req",
+        requestId: "mb_fast_a",
+        kind: "rpc",
+        agentId: "bot_1",
+        sourceMachineId: "cm_A",
+        sourcePubKey: kA.pubKeyB64Url,
+        envelope: sealedFastA.envelope,
+        mainBot: { botId: "bot_1", handle: "Maia#6751", name: "Maia", authorizedAt: Date.now() + 119_000 },
+      });
+      expect(resFastA.status).toBe(200);
+      const savedFastA = JSON.parse(fs.readFileSync(metaPath, "utf8")) as { authorizedAt: number };
+      expect(savedFastA.authorizedAt).toBeLessThanOrEqual(Date.now());
+      expect(await lcB.teardownRemoteAgent("bot_1", Date.now())).toBe(true);
+      expect(fs.existsSync(metaPath)).toBe(false);
+    } finally {
+      await lcB.runtime.closeAll();
     }
   });
 });

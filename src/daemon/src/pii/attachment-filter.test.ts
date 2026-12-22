@@ -384,11 +384,20 @@ describe("credential proxy attachment PII filtering", () => {
     expect(seen[0]!.headers[PII_ATTACHMENT_FILTERS_HEADER]).toBeUndefined();
     expect(seen[0]!.headers[PII_ATTACHMENT_FILTERED_HEADER]).toBeUndefined();
 
+    const pdfImageBytes = Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+      deterministicPseudoRandomBytes(64 * 1024 - 4, 0x6003),
+    ]);
+    const validCleanPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /XObject /Subtype /Image /Filter /DCTDecode /Length ${pdfImageBytes.byteLength} >>\nstream\n`, "latin1"),
+      pdfImageBytes,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
     const binaries: Array<[string, Buffer, string, string]> = [
       ["minimal PNG", MINIMAL_1X1_PNG, "pixel.png", "image/png"],
       ["JPEG header + binary", Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]), deterministicPseudoRandomBytes(64 * 1024, 0x6001)]), "photo.jpg", "image/jpeg"],
       ["WebP header + binary", Buffer.concat([Buffer.from("RIFF\x00\x00\x00\x00WEBP", "latin1"), deterministicPseudoRandomBytes(64 * 1024, 0x6002)]), "pic.webp", "image/webp"],
-      ["PDF header + binary", Buffer.concat([Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1"), deterministicPseudoRandomBytes(64 * 1024, 0x6003)]), "doc.pdf", "application/pdf"],
+      ["valid clean PDF", validCleanPdf, "doc.pdf", "application/pdf"],
       ["valid clean ZIP", Buffer.from(createPageZip([{ path: "data.bin", data: deterministicPseudoRandomBytes(64 * 1024, 0x6004) }], "archive")), "archive.zip", "application/zip"],
       ["5 MiB random binary", deterministicPseudoRandomBytes(5 * 1024 * 1024, 0x6005), "large-5m.bin", "application/octet-stream"],
     ];

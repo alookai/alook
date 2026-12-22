@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
-import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
+import {
+  makeRuntimeConfig,
+  RemoteLocalClonesMainBotIdentitySchema,
+  RemoteLocalClonesMainBotSchema,
+  resolveModelConfig,
+} from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 import { writePrivateJsonAtomic } from "../cli/private-json-file.js";
 import type { CredentialBroker } from "../credentials/credential-broker.js";
@@ -40,6 +45,7 @@ import {
 import {
   E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
   E2EE_KEY_PIN_MISMATCH_CODE,
+  E2EE_MAX_CLOCK_SKEW_MS,
   E2EE_PIN_STORE_CORRUPT_CODE,
   E2EE_PIN_STORE_CORRUPT_ERROR,
   E2EE_UPGRADE_REQUIRED_CODE,
@@ -171,16 +177,36 @@ export function createDaemonLocalCloneRuntime(
     }
   };
 
+  const clampAuthorizedAt = (value: number, nowMs: number): number => Math.min(value, nowMs);
+
   const upsertRemoteMainBot = (
     mainBot: RemoteLocalClonesMainBot,
     sourceMachineId: string,
+    authenticated: boolean,
   ): void => {
     const prev = getRemoteMainBot(mainBot.botId);
+    const nowMs = Date.now();
+    const boundedPrevAuthAt = prev ? clampAuthorizedAt(prev.authorizedAt, nowMs) : 0;
+    const boundedIncomingAuthAt = clampAuthorizedAt(mainBot.authorizedAt, nowMs);
+    const authorizedAt = Math.max(boundedPrevAuthAt, boundedIncomingAuthAt);
+    const identity = !authenticated && prev
+      ? {
+          botId: prev.botId,
+          handle: prev.handle,
+          name: prev.name,
+          ...(prev.ownerHandle ? { ownerHandle: prev.ownerHandle } : {}),
+        }
+      : {
+          botId: mainBot.botId,
+          handle: mainBot.handle,
+          name: mainBot.name,
+          ...(mainBot.ownerHandle ? { ownerHandle: mainBot.ownerHandle } : {}),
+        };
     const next: PersistedRemoteMainBotMeta = {
-      ...mainBot,
+      ...identity,
       sourceMachineId,
       channelBase: formatLocalClonesBase(deps.selfMachineId),
-      authorizedAt: Math.max(prev?.authorizedAt ?? 0, mainBot.authorizedAt),
+      authorizedAt,
     };
     metaCache.set(mainBot.botId, next);
     if (!prev || JSON.stringify(prev) !== JSON.stringify(next)) {
@@ -531,14 +557,16 @@ export function createDaemonLocalCloneRuntime(
       return enqueueForAgent(agentId, async () => {
         if (deps.getBot(agentId)) return peerKeyPinStore.clear(agentId);
         const meta = getRemoteMainBot(agentId);
-        if (issuedAt !== undefined && meta && issuedAt < meta.authorizedAt) return false;
+        const nowMs = Date.now();
+        const isTrustedAuthAt = meta && meta.authorizedAt <= nowMs + E2EE_MAX_CLOCK_SKEW_MS;
+        if (issuedAt !== undefined && isTrustedAuthAt && issuedAt < meta.authorizedAt) return false;
         await runtime.wipeAgent(agentId);
         deleteRemoteMainBot(agentId);
         return true;
       });
     },
     async handleTunnelReq(cmd: MachineTunnelReqFrame): Promise<MachineTunnelResFrame> {
-      if (cmd.kind !== "rpc" || !cmd.mainBot || cmd.mainBot.botId !== cmd.agentId) {
+      if (cmd.kind !== "rpc") {
         return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
       }
       if (deps.getBot(cmd.agentId)) {
@@ -551,7 +579,7 @@ export function createDaemonLocalCloneRuntime(
         selfMachineId: deps.selfMachineId,
         e2eeKey: deps.e2eeKey,
         replayGuard,
-        handle: (inner) =>
+        handle: (inner, envelopeIssuedAt) =>
           enqueueForAgent(cmd.agentId, async () => {
             if (deps.getBot(cmd.agentId)) {
               return {
@@ -559,8 +587,31 @@ export function createDaemonLocalCloneRuntime(
                 body: { error: "cannot tunnel to bot's own machine", code: "SELF_MACHINE_FORBIDDEN" },
               };
             }
+            let resolvedMainBot: RemoteLocalClonesMainBot;
+            let mainBotAuthenticated: boolean;
+            if (inner.mainBot !== undefined) {
+              const parsedInner = RemoteLocalClonesMainBotIdentitySchema.safeParse(inner.mainBot);
+              if (!parsedInner.success || parsedInner.data.botId !== cmd.agentId) {
+                return {
+                  status: 400,
+                  body: { error: "invalid tunnel mainBot identity", code: "INVALID_TUNNEL" },
+                };
+              }
+              resolvedMainBot = { ...parsedInner.data, authorizedAt: envelopeIssuedAt };
+              mainBotAuthenticated = true;
+            } else {
+              const parsedOuter = RemoteLocalClonesMainBotSchema.safeParse(cmd.mainBot);
+              if (!parsedOuter.success || parsedOuter.data.botId !== cmd.agentId) {
+                return {
+                  status: 400,
+                  body: { error: "invalid tunnel rpc frame", code: "INVALID_TUNNEL" },
+                };
+              }
+              resolvedMainBot = parsedOuter.data;
+              mainBotAuthenticated = false;
+            }
             peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
-            upsertRemoteMainBot(cmd.mainBot!, cmd.sourceMachineId);
+            upsertRemoteMainBot(resolvedMainBot, cmd.sourceMachineId, mainBotAuthenticated);
             const now = Date.now();
             for (const [k, v] of nonceCache) {
               if (v.expiresAt <= now) nonceCache.delete(k);

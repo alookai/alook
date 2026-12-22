@@ -25,6 +25,7 @@ export type {
   RuntimeConfig,
 } from "@alook/shared/runtime-config";
 
+import { stripUntrustedRuntimeConfigOverrides } from "@alook/shared";
 import type { RuntimeConfig } from "@alook/shared/runtime-config";
 import {
   toBuiltinBackendSelection,
@@ -34,15 +35,7 @@ import {
 export type AgentBackendSelection = BuiltinBackendSelection;
 
 export function sanitizeRemoteRuntimeConfig(config: RuntimeConfig): RuntimeConfig {
-  if (
-    config.command === undefined
-    && config.envVars === undefined
-    && config.disallowedTools === undefined
-  ) {
-    return config;
-  }
-  const { command: _cmd, envVars: _env, disallowedTools: _tools, ...rest } = config;
-  return rest;
+  return stripUntrustedRuntimeConfigOverrides(config) as RuntimeConfig;
 }
 
 export function toAgentBackendSelection(config: RuntimeConfig): AgentBackendSelection {

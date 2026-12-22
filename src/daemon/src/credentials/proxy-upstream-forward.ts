@@ -60,6 +60,7 @@ export interface ForwardProxyRequestParams {
   sentAckChannelIdByRef: Map<string, string | null>;
   selfMachineId: string | undefined;
   selfUploads: DaemonLocalServices["selfUploads"] | undefined;
+  piiPolicyRevision?: string | undefined;
   ackBeacons: InboxAckBeaconStore | undefined;
   applyFollowMutation: ((input: ChannelFollowMutation) => void) | undefined;
   wakeIngress: DaemonLocalServices["wakeIngress"] | undefined;
@@ -112,6 +113,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     sentAckChannelIdByRef,
     selfMachineId,
     selfUploads,
+    piiPolicyRevision,
     ackBeacons,
     applyFollowMutation,
     wakeIngress,
@@ -195,7 +197,12 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     });
   }
 
-  const uploadCapture = createSelfUploadCapture(req, reg.workThread ? undefined : observer, selfUploads);
+  const uploadCapture = createSelfUploadCapture(
+    req,
+    reg.workThread ? undefined : observer,
+    selfUploads,
+    piiPolicyRevision,
+  );
   if (filteredBody) {
     uploadCapture.setBufferedBody(filteredBody, filteredContentType);
   }

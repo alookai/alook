@@ -93,11 +93,18 @@ export const E2eeEnvelopeSchema = z.object({
 });
 export type E2eeEnvelope = z.infer<typeof E2eeEnvelopeSchema>;
 
-export const RemoteLocalClonesMainBotSchema = z.object({
-  botId: z.string().min(1).max(128),
-  handle: z.string().min(1).max(128),
-  name: z.string().min(1).max(128),
-  ownerHandle: z.string().min(1).max(128).optional(),
+const NO_CONTROL_CHARS_RE = /^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$/;
+const safeSingleLineField = () => z.string().min(1).max(128).regex(NO_CONTROL_CHARS_RE);
+
+export const RemoteLocalClonesMainBotIdentitySchema = z.object({
+  botId: safeSingleLineField(),
+  handle: safeSingleLineField(),
+  name: safeSingleLineField(),
+  ownerHandle: safeSingleLineField().optional(),
+});
+export type RemoteLocalClonesMainBotIdentity = z.infer<typeof RemoteLocalClonesMainBotIdentitySchema>;
+
+export const RemoteLocalClonesMainBotSchema = RemoteLocalClonesMainBotIdentitySchema.extend({
   authorizedAt: z.number().int().nonnegative(),
 });
 export type RemoteLocalClonesMainBot = z.infer<typeof RemoteLocalClonesMainBotSchema>;

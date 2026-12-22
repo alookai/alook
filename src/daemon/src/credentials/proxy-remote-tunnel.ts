@@ -17,6 +17,7 @@ import {
   parseLocalClonesTarget,
   sameHostForbiddenBody,
   type MachineTunnelResFrame,
+  type RemoteLocalClonesMainBotIdentity,
 } from "../server/contract.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
@@ -26,6 +27,7 @@ export interface LocalClonesInnerRequest {
   pathname: string;
   query?: Record<string, string>;
   body?: Record<string, unknown>;
+  mainBot?: RemoteLocalClonesMainBotIdentity;
 }
 
 export interface RemoteTunnelClient {
@@ -81,6 +83,7 @@ export function createRemoteTunnelClient(deps: {
   selfHostFingerprint?: string;
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
+  resolveMainBot?: (agentId: string) => RemoteLocalClonesMainBotIdentity | undefined;
   timeoutMs?: number;
 }): RemoteTunnelClient {
   const peerCache = new Map<string, CachedPeerInfo>();
@@ -189,7 +192,9 @@ export function createRemoteTunnelClient(deps: {
           requestId,
           kind: "rpc" as const,
         };
-        const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, inner);
+        const mainBot = inner.mainBot ?? deps.resolveMainBot?.(reg.agentId);
+        const payloadToSeal: LocalClonesInnerRequest = mainBot ? { ...inner, mainBot } : inner;
+        const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, payloadToSeal);
         const up = await deps.fetchUpstream(
           `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`,
           {
