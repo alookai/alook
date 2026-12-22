@@ -42,6 +42,7 @@ describe("analytics-foundation client SDK", () => {
     clearCookies()
     window.sessionStorage.clear()
     window.localStorage.clear()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
     resetAnalyticsFoundationForTests()
 
     sendBeaconMock = vi.fn(() => true)
@@ -58,6 +59,7 @@ describe("analytics-foundation client SDK", () => {
   afterEach(() => {
     resetAnalyticsFoundationForTests()
     clearCookies()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
     Reflect.deleteProperty(window, "__TAURI__")
     Reflect.deleteProperty(window, "__ALOOK_NATIVE_RUNTIME__")
     Reflect.deleteProperty(window, "requestIdleCallback")
@@ -495,6 +497,46 @@ describe("analytics-foundation client SDK", () => {
     expect(events.map((e) => [e.name, e.surface, e.outcome])).toEqual([
       ["inbox.jump", "inbox", "ok"],
       ["thread.open", "create", "ok"],
+    ])
+  })
+
+  it("binds lifecycle on startAnalyticsTimer, skips arming while hidden, clears timers/rAFs on hide, and classifies *TimeoutError as timeout", async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+
+    // startAnalyticsTimer alone binds visibilitychange (no prior trackAnalyticsEvent needed)
+    startAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_bg" })
+    startAnalyticsTimer("page.open", "page.open", { surface: "page" })
+    expect(finishAnalyticsTimer("page.open", { afterPaint: true })).toBe(true)
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    // Arming a new timer while hidden returns 0 and leaves no pending timer
+    expect(startAnalyticsTimer("nav", "channel.switch", { surface: "channel", matchId: "ch_hidden" })).toBe(0)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+
+    expect(cancelRafSpy).toHaveBeenCalledTimes(1)
+    expect(finishAnalyticsTimer("nav", { matchId: "ch_bg" })).toBe(false)
+    expect(finishAnalyticsTimer("nav", { matchId: "ch_hidden" })).toBe(false)
+    for (const cb of [...rafCallbacks.values()]) cb(0)
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).not.toHaveBeenCalled()
+
+    const customTimeout = Object.assign(new Error("Conversation read timed out"), { name: "ConversationReadTimeoutError" })
+    await expect(measureAnalyticsOperation("conversation.load", () => Promise.reject(customTimeout), { surface: "older" })).rejects.toBe(customTimeout)
+    flushAnalyticsEvents()
+    expect(sendBeaconMock).toHaveBeenCalledTimes(1)
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+    expect(payload.events).toEqual([
+      expect.objectContaining({ name: "conversation.load", surface: "older", outcome: "timeout", errorCode: "timeout" }),
     ])
   })
 })

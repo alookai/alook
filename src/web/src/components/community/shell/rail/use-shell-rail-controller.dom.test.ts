@@ -577,6 +577,16 @@ describe("useShellRailController", () => {
         mobileHook.current.railProps.onServerNavigate("s2")
       })
       expect(finishAnalyticsTimer("nav")).toBe(false)
+
+      // Cold server-root destination (no leaf channel -> matchId is undefined) must not arm a stealable timer
+      await act(async () => {
+        hook.current.railProps.onServerNavigate("s2")
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(false)
+      await act(async () => {
+        hook.current.navigate("s2")
+      })
+      expect(finishAnalyticsTimer("nav")).toBe(false)
     } finally {
       resetAnalyticsFoundationForTests()
     }

@@ -228,6 +228,7 @@ export function ChannelMessageSurfaceShell({
               {...(isThread ? {} : { secondary })}
               loadingPending={activeFeed.isLoading}
               loadingPendingLabel={isThread ? "Loading thread" : "Loading conversation"}
+              navSeqKey={anchorSeq}
               header={header}
               messageListProps={{
                 ...buildMessageListProps(activeFeed),

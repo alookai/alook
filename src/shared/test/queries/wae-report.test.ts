@@ -27,7 +27,7 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     const uniq = "(COUNT(DISTINCT blob3) - MAX(if(blob3 = '', 1, 0)))";
     const uniqReg = "(COUNT(DISTINCT if(blob3 != '' AND blob3 NOT LIKE 'anon_%', blob3, '')) - MAX(if(blob3 = '' OR blob3 LIKE 'anon_%', 1, 0)))";
     const uniqAnon = "(COUNT(DISTINCT if(blob3 LIKE 'anon_%', blob3, '')) - MAX(if(blob3 NOT LIKE 'anon_%', 1, 0)))";
-    const uniqFail = "(COUNT(DISTINCT if(blob9 != 'ok' AND blob3 != '', blob3, '')) - MAX(if(blob9 = 'ok' OR blob3 = '', 1, 0)))";
+    const uniqFail = "(COUNT(DISTINCT if(blob9 IN ('error', 'timeout') AND blob3 != '', blob3, '')) - MAX(if(blob9 NOT IN ('error', 'timeout') OR blob3 = '', 1, 0)))";
 
     for (const sql of Object.values(queries) as string[]) {
       expect(sql).toContain("FORMAT JSON");
@@ -52,7 +52,9 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.operations).toContain("quantileExactWeighted(0.5)(double1, _sample_interval)");
     expect(queries.operations).toContain("quantileExactWeighted(0.95)(double1, _sample_interval)");
     expect(queries.operations).toContain("quantileExactWeighted(0.99)(double1, _sample_interval)");
-    expect(queries.operations).toContain("SUM(if(blob9 != 'ok', _sample_interval, 0))");
+    expect(queries.operations).toContain("SUM(if(blob9 IN ('error', 'timeout'), _sample_interval, 0)) AS failures");
+    expect(queries.operations).toContain("SUM(if(blob9 = 'cancelled', _sample_interval, 0)) AS cancelled");
+    expect(queries.topOperationErrors).toContain("blob9 IN ('error', 'timeout')");
     expect(queries.topOperationErrors).toContain(`${uniq} AS affected_actors`);
     expect(queries.topOperationErrors).toContain(`${uniqReg} AS affected_registered_users`);
     expect(queries.upgradeRecovery).toContain("blob1 = 'lifecycle' AND blob2 = 'upgrade.recovery'");
@@ -63,6 +65,8 @@ describe("wae-report.mjs CLI & SQL builder", () => {
     expect(queries.featureAdoption).toContain("blob1 = 'feature' AND blob2 = 'feature.use'");
     expect(queries.featureAdoption).toContain(`${uniq} AS unique_actors`);
     expect(queries.versionCompare).toContain("blob6 IN ('0.1.108', '0.1.109')");
+    expect(queries.versionCompare).toContain("SUM(if(blob1 = 'operation' AND blob9 IN ('error', 'timeout'), _sample_interval, 0)) AS failures");
+    expect(queries.versionCompare).toContain("SUM(if(blob1 = 'operation' AND blob9 = 'cancelled', _sample_interval, 0)) AS cancelled");
     expect(queries.versionCompare).toContain(`${uniq} AS unique_actors`);
 
     for (const opName of ["page.open", "channel.switch", "thread.open", "inbox.jump", "bot.create", "machine.enroll", "auth.sign_in"]) {

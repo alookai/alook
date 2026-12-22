@@ -98,15 +98,19 @@ export async function enrichUserAttribution(
   return { updated: rows.length === 1 };
 }
 
-export async function getPendingFirstHumanMessage(
-  db: Database,
-  userId: string,
-): Promise<{ entrySource: UserAttributionEntrySource } | null> {
-  const rows = await db
+export function buildGetPendingFirstHumanMessageQuery(db: Database, userId: string) {
+  return db
     .select({ entrySource: userAttribution.entrySource })
     .from(userAttribution)
     .where(and(eq(userAttribution.userId, userId), isNull(userAttribution.firstHumanMessageAt)))
     .limit(1);
+}
+
+export async function getPendingFirstHumanMessage(
+  db: Database,
+  userId: string,
+): Promise<{ entrySource: UserAttributionEntrySource } | null> {
+  const rows = await buildGetPendingFirstHumanMessageQuery(db, userId);
   return rows[0] ?? null;
 }
 

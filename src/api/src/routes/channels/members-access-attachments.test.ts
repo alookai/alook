@@ -592,4 +592,58 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       })).status,
     ).toBe(403)
   })
+
+  it("retries transient R2 network loss on File put (via fresh Blob slice) and dedup head with intact bytes", async () => {
+    const seenBodies: string[] = []
+    let putAttempts = 0
+    const r2Put = vi.fn(async (_key: string, value: Blob | Uint8Array, opts?: { sha256?: string }) => {
+      putAttempts += 1
+      expect(value).toBeInstanceOf(Blob)
+      const buf = new Uint8Array(await (value as Blob).arrayBuffer())
+      seenBodies.push(Buffer.from(buf).toString("utf8"))
+      if (putAttempts === 1) throw new Error("Network connection lost")
+      return {
+        httpEtag: '"etag-retry"',
+        size: buf.byteLength,
+        checksums: { sha256: opts?.sha256 ? Buffer.from(opts.sha256, "hex") : undefined },
+      }
+    })
+    const env = makeEnv(r2Put)
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(
+      makeChannelSurfaceContext({
+        channel: { id: "ch_1", serverId: "srv_1", type: "text" },
+        hasAnchorAccess: true,
+        serverMemberRole: "member",
+      }),
+    )
+    q.communityAttachment.createAttachment.mockResolvedValue({
+      id: "att_retry",
+      filename: "retry.txt",
+    })
+
+    const res = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: makeFileForm("hello-retry-bytes", "retry.txt", "text/plain"),
+      env,
+    })
+    expect(res.status).toBe(200)
+    expect(r2Put).toHaveBeenCalledTimes(2)
+    expect(seenBodies).toEqual(["hello-retry-bytes", "hello-retry-bytes"])
+
+    // Dedup hit (put returns null) retries head on transient network loss
+    let headAttempts = 0
+    const dedupEnv = makeEnv(vi.fn(async () => null))
+    const expectedSize = Buffer.byteLength("dedup-bytes")
+    const expectedSha = (await import("node:crypto")).createHash("sha256").update("dedup-bytes").digest()
+    dedupEnv.COMMUNITY_MEDIA.head = vi.fn(async () => {
+      headAttempts += 1
+      if (headAttempts === 1) throw new Error("Network connection lost")
+      return { size: expectedSize, httpEtag: '"etag-dedup"', checksums: { sha256: expectedSha } }
+    }) as unknown as R2Bucket["head"]
+    const dedupRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {
+      rawBody: makeFileForm("dedup-bytes", "dedup.txt", "text/plain"),
+      env: dedupEnv,
+    })
+    expect(dedupRes.status).toBe(200)
+    expect(headAttempts).toBe(2)
+  })
 })

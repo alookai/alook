@@ -27,6 +27,7 @@ export function ConversationSurface({
   secondary = false,
   loadingPending = false,
   loadingPendingLabel,
+  navSeqKey,
   header,
   bodyOverride,
   messageListProps,
@@ -42,6 +43,7 @@ export function ConversationSurface({
   secondary?: boolean
   loadingPending?: boolean
   loadingPendingLabel?: string
+  navSeqKey?: number | string | null
   header: ReactNode
   bodyOverride?: ReactNode
   messageListProps?: Omit<ComponentProps<typeof MessageList>, "channelId">
@@ -56,7 +58,12 @@ export function ConversationSurface({
   const suppressSkeleton = useSuppressHydratedSkeleton()
   const keyboard = useNativeKeyboard()
   const presented = useConversationPresentation()
-  useFinishAnalyticsTimerOnPaint("nav", presented && !secondary && !loadingPending, `${channelId}:${messageListProps?.scrollToMessageId ?? ""}`, { matchId: channelId })
+  useFinishAnalyticsTimerOnPaint(
+    "nav",
+    presented && !secondary && !loadingPending,
+    `${channelId}:${navSeqKey ?? ""}:${messageListProps?.scrollToMessageId ?? ""}`,
+    { matchId: channelId },
+  )
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
   const themeScope = useThemeScope()
   const ConversationBackdrop = useThemePackDecorations(themeScope.packId)?.conversationBackdrop

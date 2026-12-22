@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FORUM_ARCHIVE_TAG } from "../../src/constants/community";
 import type { Database } from "../../src/db";
 import { runBatch } from "../../src/db/batch";
+import { batchReadSelfProfile } from "../../src/db/queries/community/batch-reads";
+import { recordFirstHumanMessage, recordSignupBaseline } from "../../src/db/queries/product-analytics";
+import { updateProfile } from "../../src/db/queries/community/user-profile";
 import { user } from "../../src/db/schema";
 import { communityMachine } from "../../src/db/community-machine-schema";
 import {
@@ -524,5 +527,39 @@ describe("Wave 2 batched queries & deterministic SQL-wave parity", () => {
     await expect(runBatch(db, [unionDuplicate, harmlessQuery])).rejects.toThrow(
       /Duplicate SQL output column "id" in batched SELECT/,
     );
+  });
+
+  it("batchReadSelfProfile reads profile, viewer, and optional pendingFirstHumanMessage in one batch with unique columns", async () => {
+    sqlite.prepare("INSERT INTO user (id, name, email, isBot, createdAt, discriminator) VALUES (?, ?, ?, 0, ?, ?)").run(
+      "u-self",
+      "Self User",
+      "self@test.local",
+      "2026-12-20T00:00:00.000Z",
+      "4242",
+    );
+    await updateProfile(db, "u-self", { aboutMe: "Hello world", bannerColor: "#112233", statusEmoji: null, statusText: "busy" });
+    await recordSignupBaseline(db, {
+      userId: "u-self",
+      signupMethod: "google",
+      entrySource: "invite",
+      appVersion: "0.1.111",
+      now: "2026-12-20T00:00:00.000Z",
+    });
+
+    const pending = await batchReadSelfProfile(db, "u-self", { includePendingFirstHumanMessage: true });
+    expect(pending.viewer).toMatchObject({ id: "u-self", name: "Self User", discriminator: "4242" });
+    expect(pending.profile).toMatchObject({ userId: "u-self", aboutMe: "Hello world", bannerColor: "#112233" });
+    expect(pending.pendingFirstHumanMessage).toEqual({ entrySource: "invite" });
+
+    const skipped = await batchReadSelfProfile(db, "u-self", { includePendingFirstHumanMessage: false });
+    expect(skipped.viewer?.id).toBe("u-self");
+    expect(skipped.pendingFirstHumanMessage).toBeNull();
+
+    await recordFirstHumanMessage(db, { userId: "u-self", conversationType: "dm", appVersion: "0.1.111" });
+    const activated = await batchReadSelfProfile(db, "u-self", { includePendingFirstHumanMessage: true });
+    expect(activated.pendingFirstHumanMessage).toBeNull();
+
+    const missing = await batchReadSelfProfile(db, "u-missing", { includePendingFirstHumanMessage: true });
+    expect(missing).toEqual({ profile: null, viewer: null, pendingFirstHumanMessage: null });
   });
 });

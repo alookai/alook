@@ -123,7 +123,7 @@ export function useShellRailController({
     const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
     const plan = resolveCommunityModulePlan(dest)
     const matchId = plan.main.kind === "server-conversation" ? plan.main.leafId : undefined
-    if (breakpoint === "desktop" && (active ? active.split("?")[0] !== dest.split("?")[0] : id !== projectedActiveServerId)) {
+    if (matchId && breakpoint === "desktop" && (active ? active.split("?")[0] !== dest.split("?")[0] : id !== projectedActiveServerId)) {
       startAnalyticsTimer("nav", "channel.switch", { surface: "server", matchId })
     }
     nav.push(dest)
@@ -242,7 +242,7 @@ export function useShellRailController({
     const active = (nav.navigationPending ? nav.pendingHref : undefined) ?? nav.publishedHref
     const plan = resolveCommunityModulePlan(dest)
     const matchId = channelId ?? (plan.main.kind === "server-conversation" ? plan.main.leafId : undefined)
-    if ((channelId || breakpoint === "desktop") && (!active || active !== dest)) {
+    if (matchId && (channelId || breakpoint === "desktop") && (!active || active !== dest)) {
       startAnalyticsTimer("nav", "channel.switch", { surface: channelId ? "channel" : "server", matchId })
     }
     nav.push(dest)

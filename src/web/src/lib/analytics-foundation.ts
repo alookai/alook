@@ -118,10 +118,17 @@ function clearFlushTimer(): void {
   }
 }
 
+function clearPendingTimers(): void {
+  pendingTimers.clear()
+  for (const key of [...pendingRafs.keys()]) cancelPendingRaf(key)
+}
+
 function handleVisibilityChange(): void {
   if (typeof document === "undefined") return
-  if (document.visibilityState === "hidden") flushAnalyticsEvents()
-  else if (document.visibilityState === "visible" && lastDauAccountId) trackDailyActivePing(lastDauAccountId)
+  if (document.visibilityState === "hidden") {
+    clearPendingTimers()
+    flushAnalyticsEvents()
+  } else if (document.visibilityState === "visible" && lastDauAccountId) trackDailyActivePing(lastDauAccountId)
 }
 
 function ensureLifecycle(schedule = false): void {
@@ -233,6 +240,8 @@ function cancelPendingRaf(key: string): void {
 export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsTimerMeta): number {
   try {
     if (typeof window === "undefined" || !key || !name) return 0
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return 0
+    ensureLifecycle()
     const now = nowMs()
     for (const [k, e] of pendingTimers) if (now - e.startedAt > PENDING_TIMER_TTL_MS) pendingTimers.delete(k)
     const cur = pendingTimers.get(key)
@@ -280,7 +289,7 @@ export function finishAnalyticsTimer(
   } catch { return false }
 }
 
-export function clearAnalyticsAccountState(): void { lastDauAccountId = null; pendingTimers.clear(); for (const key of [...pendingRafs.keys()]) cancelPendingRaf(key) }
+export function clearAnalyticsAccountState(): void { lastDauAccountId = null; clearPendingTimers() }
 
 function classifyOperationError(
   error: unknown,
@@ -292,7 +301,7 @@ function classifyOperationError(
   const outcome: Exclude<AnalyticsEventOutcome, "ok"> =
     errName === "AbortError"
       ? "cancelled"
-      : errName === "TimeoutError"
+      : typeof errName === "string" && errName.endsWith("TimeoutError")
         ? "timeout"
         : "error"
   try {
