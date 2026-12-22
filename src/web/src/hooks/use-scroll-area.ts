@@ -43,6 +43,7 @@ type ScrollAreaContextValue = {
   onThumbPointerDown: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
   onThumbPointerMove: (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => void
   onThumbPointerUp: (event: React.PointerEvent<HTMLDivElement>) => void
+  onThumbLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => void
 }
 
 export const ScrollAreaContext = React.createContext<ScrollAreaContextValue | null>(null)
@@ -567,6 +568,14 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     [clearScrollTimer, setScrolling],
   )
 
+  const onThumbLostPointerCapture = React.useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) return
+      onThumbPointerUp(event)
+    },
+    [onThumbPointerUp],
+  )
+
   const onTrackPointerDown = React.useCallback(
     (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || event.target !== event.currentTarget) return
@@ -621,6 +630,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       onThumbPointerDown,
       onThumbPointerMove,
       onThumbPointerUp,
+      onThumbLostPointerCapture,
     }),
     [
       bindRootRef,
@@ -632,6 +642,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       hovering,
       onContentResize,
       onScrollbarResize,
+      onThumbLostPointerCapture,
       onThumbPointerDown,
       onThumbPointerMove,
       onThumbPointerUp,

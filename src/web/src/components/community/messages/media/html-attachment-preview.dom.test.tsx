@@ -449,6 +449,32 @@ describe("HTML attachment frame", () => {
     fireEvent.pointerDown(scrollbar, { button: 0, clientY: 150, pointerId: 1 })
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "alook-html-scroll-to" }), "*")
     fireEvent(window, new Event("pointerup"))
+
+    // Direct lostpointercapture ends scrollbar drag while bubbled child lostpointercapture is ignored.
+    post.mockClear()
+    const thumb = preview.querySelector<HTMLElement>('[data-slot="html-preview-scrollbar-thumb"]')!
+    fireEvent.pointerDown(scrollbar, { button: 0, clientY: 100, pointerId: 4 })
+    expect(post).toHaveBeenCalledTimes(1)
+    post.mockClear()
+
+    const bubbledLost = new Event("lostpointercapture", { bubbles: true })
+    Object.defineProperty(bubbledLost, "pointerId", { value: 4 })
+    fireEvent(thumb, bubbledLost)
+    const moveDuringDrag = new Event("pointermove")
+    Object.defineProperty(moveDuringDrag, "pointerId", { value: 4 })
+    Object.defineProperty(moveDuringDrag, "clientY", { value: 140 })
+    fireEvent(window, moveDuringDrag)
+    expect(post).toHaveBeenCalledTimes(1)
+    post.mockClear()
+
+    const directLost = new Event("lostpointercapture", { bubbles: true })
+    Object.defineProperty(directLost, "pointerId", { value: 4 })
+    fireEvent(scrollbar, directLost)
+    const moveAfterLost = new Event("pointermove")
+    Object.defineProperty(moveAfterLost, "pointerId", { value: 4 })
+    Object.defineProperty(moveAfterLost, "clientY", { value: 180 })
+    fireEvent(window, moveAfterLost)
+    expect(post).not.toHaveBeenCalled()
   })
   it("prioritizes scroll-area-viewport over message-list-content parentElement when nested inside ScrollAreaContent", () => {
     const view = setup(

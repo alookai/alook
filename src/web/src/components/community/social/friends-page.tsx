@@ -478,7 +478,7 @@ export function FriendsPage({
           {onBack && (
             <Button variant="ghost" size="icon-sm" onClick={onBack} className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden" aria-label="Back"><ChevronLeft className="size-5" /></Button>
           )}
-          <TabsList variant="line" className="h-9 group-data-horizontal/tabs:h-9">
+          <TabsList variant="line" className="group-data-horizontal/tabs:h-9">
             <TabsTrigger value="all" className="h-full px-3.5">All</TabsTrigger>
             <TabsTrigger value="new" className="h-full px-3.5">
               <span className="inline-flex items-center gap-1.5">

@@ -407,11 +407,11 @@ function ContextMenuContent({
       {!isSubmenu && (
         <ContextMenuPrimitive.Backdrop
           data-slot="context-menu-backdrop"
-          className="fixed inset-0 z-50"
+          className="fixed inset-0 z-70"
         />
       )}
       <ContextMenuSafeAreaPositioner
-        className="isolate z-50 outline-none"
+        className="isolate z-70 outline-none"
         align={align}
         alignOffset={alignOffset}
         side={side}

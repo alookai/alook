@@ -99,7 +99,7 @@ export function OpenCodeConfigBuilderWorkbench() {
                           <div key={field} className="flex items-center gap-1">
                             <span className="font-mono text-xs text-muted-foreground">{field}</span>
                             <Select value={a[field]} onValueChange={(v) => { if (v) setPerm(a.id, field, v as OpenCodePerm) }}>
-                              <SelectTrigger size="sm" aria-label={`${a.label} ${field} permission`} className="h-7 w-20 font-mono text-xs"><SelectValue /></SelectTrigger>
+                              <SelectTrigger size="sm" aria-label={`${a.label} ${field} permission`} className="w-20 font-mono text-xs"><SelectValue /></SelectTrigger>
                               <SelectContent>{PERMS.map((perm) => <SelectItem key={perm} value={perm} className="font-mono text-xs">{perm}</SelectItem>)}</SelectContent>
                             </Select>
                           </div>
@@ -127,7 +127,7 @@ export function OpenCodeConfigBuilderWorkbench() {
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-12">
                   <Input value={newMcp.id} onChange={(e) => setNewMcp((m) => ({ ...m, id: e.target.value }))} placeholder="server-id" aria-label="New MCP server ID" className="h-8 font-mono text-xs sm:col-span-3" />
                   <Select value={newMcp.type} onValueChange={(v) => { if (v === "local" || v === "remote") setNewMcp((m) => ({ ...m, type: v })) }}>
-                    <SelectTrigger size="sm" aria-label="New MCP server type" className="h-8 w-full font-mono text-xs sm:col-span-3"><SelectValue /></SelectTrigger>
+                    <SelectTrigger size="sm" aria-label="New MCP server type" className="w-full font-mono text-xs data-[size=sm]:h-8 sm:col-span-3"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectItem value="local" className="font-mono text-xs">local</SelectItem><SelectItem value="remote" className="font-mono text-xs">remote</SelectItem></SelectContent>
                   </Select>
                   <Input value={newMcp.target} onChange={(e) => setNewMcp((m) => ({ ...m, target: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addMcp() } }} placeholder={newMcp.type === "local" ? "npx -y @pkg/mcp" : "https://mcp.host/mcp"} aria-label="MCP command or URL" className="h-8 font-mono text-xs sm:col-span-4" />

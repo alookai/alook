@@ -273,6 +273,59 @@ describe("ScrollArea", () => {
     expect(scrollbar).not.toHaveAttribute("data-scrolling")
   })
 
+  it("clears thumb drag on direct lostpointercapture while ignoring bubbled child events", async () => {
+    const view = render(
+      <ScrollArea className="h-50 w-40" viewportProps={{ "data-testid": "lost-capture-viewport" }}>
+        <div className="h-240">Draggable content</div>
+      </ScrollArea>,
+    )
+
+    const viewport = view.getByTestId("lost-capture-viewport")
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1000 })
+    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
+    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
+    const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+    const child = document.createElement("span")
+    thumb.appendChild(child)
+    Object.defineProperty(scrollbar, "offsetHeight", { configurable: true, value: 200 })
+    Object.defineProperty(thumb, "offsetHeight", { configurable: true, value: 40 })
+    thumb.setPointerCapture = vi.fn()
+    thumb.releasePointerCapture = vi.fn()
+    thumb.hasPointerCapture = vi.fn(() => false)
+
+    await act(async () => {
+      fireEvent.pointerDown(thumb, { button: 0, pointerId: 7, clientY: 10 })
+      fireEvent.pointerMove(thumb, { pointerId: 7, buttons: 1, clientY: 50 })
+    })
+    expect(viewport.scrollTop).toBe(200)
+    expect(scrollbar).toHaveAttribute("data-scrolling")
+
+    // Bubbled lostpointercapture from a child must NOT cancel the thumb drag.
+    await act(async () => {
+      fireEvent(child, new Event("lostpointercapture", { bubbles: true }))
+      fireEvent.pointerMove(thumb, { pointerId: 7, buttons: 1, clientY: 90 })
+    })
+    expect(viewport.scrollTop).toBe(400)
+    expect(scrollbar).toHaveAttribute("data-scrolling")
+
+    // Direct lostpointercapture on the thumb cleans up drag state.
+    await act(async () => {
+      const lost = new Event("lostpointercapture", { bubbles: true })
+      Object.defineProperty(lost, "pointerId", { value: 7 })
+      fireEvent(thumb, lost)
+      fireEvent.pointerMove(thumb, { pointerId: 7, buttons: 1, clientY: 130 })
+    })
+    expect(scrollbar).not.toHaveAttribute("data-scrolling")
+    expect(viewport.scrollTop).toBe(400)
+  })
+
   it("omits runtime scrollbar style elements under CSPProvider while globals.css covers .base-ui-disable-scrollbar", async () => {
     const view = render(
       <CSPProvider disableStyleElements>

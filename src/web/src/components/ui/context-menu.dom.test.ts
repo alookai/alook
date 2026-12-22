@@ -32,16 +32,23 @@ vi.mock("@base-ui/react/context-menu", async () => {
       },
       Portal: ({ children }: { children?: ReactNode }) =>
         ReactModule.createElement("mock-portal", null, children),
-      Positioner: ({ children }: { children?: ReactNode }) =>
-        ReactModule.createElement("mock-positioner", null, children),
+      Backdrop: ({ children, ...props }: { children?: ReactNode; className?: string; "data-slot"?: string }) =>
+        ReactModule.createElement("div", props, children),
+      Positioner: ({ children, className }: { children?: ReactNode; className?: string }) =>
+        ReactModule.createElement("div", { "data-mock-positioner": "", className }, children),
       Popup: ({ children }: { children?: ReactNode }) =>
         ReactModule.createElement("mock-popup", null, children),
+      SubmenuRoot: ({ children }: { children?: ReactNode }) =>
+        ReactModule.createElement("div", { "data-context-sub": "" }, children),
     },
   }
 })
 
 import {
   ContextMenu,
+  ContextMenuContent,
+  ContextMenuSub,
+  ContextMenuSubContent,
   ContextMenuTrigger,
   isKeyboardContextMenu,
   isSecondaryContextPointer,
@@ -487,5 +494,36 @@ describe("ContextMenu native gesture bypass", () => {
     expect(dragEnd.preventDefault).not.toHaveBeenCalled()
 
     renderer.unmount()
+  })
+
+  it("layers root backdrop and positioner at z-70 above Popover and omits backdrop on submenus", () => {
+    const view = render(
+      createElement(
+        ContextMenu,
+        null,
+        createElement(
+          ContextMenuContent,
+          null,
+          createElement(
+            ContextMenuSub,
+            null,
+            createElement(ContextMenuSubContent, null, "Sub item"),
+          ),
+        ),
+      ),
+    )
+
+    const backdrops = view.container.querySelectorAll<HTMLElement>('[data-slot="context-menu-backdrop"]')
+    expect(backdrops).toHaveLength(1)
+    expect(backdrops[0]).toHaveClass("fixed", "inset-0", "z-70")
+    expect(backdrops[0]).not.toHaveClass("z-50")
+
+    const positioners = view.container.querySelectorAll<HTMLElement>("[data-mock-positioner]")
+    expect(positioners).toHaveLength(2)
+    for (const positioner of positioners) {
+      expect(positioner).toHaveClass("isolate", "z-70")
+      expect(positioner).not.toHaveClass("z-50")
+    }
+    view.unmount()
   })
 })

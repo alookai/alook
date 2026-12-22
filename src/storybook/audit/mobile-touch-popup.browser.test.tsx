@@ -389,7 +389,7 @@ describe("Mobile coarse-pointer touch popups (real Chromium)", () => {
     await touchLongPress(row, 650)
     await waitForSelector('[data-slot="context-menu-content"]')
     const backdrop = await waitForSelector('[data-slot="context-menu-backdrop"]')
-    expect(getComputedStyle(backdrop).zIndex).toBe("50")
+    expect(getComputedStyle(backdrop).zIndex).toBe("70")
     expect(onRowClick).not.toHaveBeenCalled()
 
     // Wait past Base UI's 500ms post-open outside-press grace period for touch-opened ContextMenus.

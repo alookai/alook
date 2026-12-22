@@ -157,7 +157,7 @@ export function renderBotListView(
             }}
             className="flex-1 gap-6"
           >
-            <TabsList aria-label="My Bots sections" className="h-auto w-fit shrink-0 scrollbar-none">
+            <TabsList aria-label="My Bots sections" className="w-fit shrink-0 scrollbar-none group-data-horizontal/tabs:h-auto">
               <TabsTrigger value="manage" data-testid={tid.myBotsTab("manage")} className="min-h-11 px-4 sm:min-h-9">
                 <Bot aria-hidden="true" className="size-4" />
                 Manage

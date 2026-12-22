@@ -497,10 +497,12 @@ export function ScheduleWeekView({
     if (swipeState.phase === "dragging") {
       settledRef.current = false
       setSwipeState({ phase: "settling", targetStep: 0 })
-      scheduleSettleTimer(() => {
-        finishSettle(0)
-      }, SWIPE_SETTLE_FALLBACK_MS)
+      scheduleSettleTimer(() => finishSettle(0), SWIPE_SETTLE_FALLBACK_MS)
     }
+  }
+
+  const handleSwipeLostPointerCapture = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) handleSwipePointerCancel(event)
   }
 
   const handleSwipeClickCapture = (event: MouseEvent<HTMLDivElement>) => {
@@ -624,6 +626,7 @@ export function ScheduleWeekView({
           onPointerMove={handleSwipePointerMove}
           onPointerUp={handleSwipePointerUp}
           onPointerCancel={handleSwipePointerCancel}
+          onLostPointerCapture={handleSwipeLostPointerCapture}
           onClickCapture={handleSwipeClickCapture}
           className="relative flex min-h-0 flex-1 flex-col overflow-hidden touch-pan-y"
         >

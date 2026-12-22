@@ -770,4 +770,40 @@ describe("ScheduleWorkspace", () => {
     expect(loadingBotsAgenda.queryByRole("button", { name: "Create a bot" })).toBeNull()
     loadingBotsAgenda.unmount()
   })
+
+  it("cancels active week day swipe on direct lostpointercapture while ignoring bubbled child events", () => {
+    const view = render(<Harness initialView="week" />)
+    const surface = view.container.querySelector<HTMLElement>('[data-schedule-swipe-surface="true"]')!
+    expect(surface).not.toBeNull()
+    const restoreGeometry = mockElementGeometry(surface, { width: 390, height: 600, clientWidth: 390, clientHeight: 600 })
+    try {
+      surface.setPointerCapture = vi.fn()
+      surface.releasePointerCapture = vi.fn()
+      surface.hasPointerCapture = vi.fn(() => false)
+
+      const track = surface.firstElementChild as HTMLElement
+      const child = track.firstElementChild as HTMLElement
+
+      fireEvent.pointerDown(surface, { pointerType: "touch", isPrimary: true, pointerId: 3, clientX: 220, clientY: 100 })
+      fireEvent.pointerMove(surface, { pointerType: "touch", isPrimary: true, pointerId: 3, clientX: 140, clientY: 100 })
+      expect(surface.setPointerCapture).toHaveBeenCalledWith(3)
+      expect(track.style.transform).toContain("translate3d(-80px, 0, 0)")
+
+      // Bubbled lostpointercapture from a descendant must NOT cancel the swipe.
+      const bubbled = new Event("lostpointercapture", { bubbles: true })
+      Object.defineProperty(bubbled, "pointerId", { value: 3 })
+      fireEvent(child, bubbled)
+      fireEvent.pointerMove(surface, { pointerType: "touch", isPrimary: true, pointerId: 3, clientX: 120, clientY: 100 })
+      expect(track.style.transform).toContain("translate3d(-100px, 0, 0)")
+
+      // Direct lostpointercapture cancels and settles the swipe back to 0px.
+      const direct = new Event("lostpointercapture", { bubbles: true })
+      Object.defineProperty(direct, "pointerId", { value: 3 })
+      fireEvent(surface, direct)
+      expect(track.style.transform).toBe("translate3d(0px, 0, 0)")
+    } finally {
+      restoreGeometry()
+      view.unmount()
+    }
+  })
 })

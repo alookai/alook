@@ -200,12 +200,25 @@ export function ingestDms(
  * the destination before the route mounts.
  */
 
+function activeCommunityRegistry(queryClient: QueryClient) {
+  const registry = getCommunityDbRegistry(queryClient)
+  const viewerId = registry?.accountId
+  if (
+    !registry
+    || !viewerId
+    || !registry.runtime.lifecycle.get().active
+    || registry.runtime.ws.get().profileViewerId !== viewerId
+  ) return null
+  return { registry, viewerId }
+}
+
 export function publishCommunityDmSummary(
   queryClient: QueryClient,
   dm: DM,
 ) {
-  const registry = getCommunityDbRegistry(queryClient)
-  if (!registry) return "no-registry" as const
+  const active = activeCommunityRegistry(queryClient)
+  if (!active) return "no-registry" as const
+  const { registry } = active
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
     const previous = registry.collections.channels.get(dm.id)
     if (!previous || (previous.type !== "dm" && previous.type !== "group_dm")) return "missing-resource" as const
@@ -218,14 +231,9 @@ export function publishCommunityGroupDmCreated(
   queryClient: QueryClient,
   conversation: import("@alook/shared").CommunityGroupDmReadItem,
 ) {
-  const registry = getCommunityDbRegistry(queryClient)
-  const viewerId = registry?.accountId
-  if (
-    !registry
-    || !viewerId
-    || !registry.runtime.lifecycle.get().active
-    || registry.runtime.ws.get().profileViewerId !== viewerId
-  ) return "no-registry" as const
+  const active = activeCommunityRegistry(queryClient)
+  if (!active) return "no-registry" as const
+  const { registry, viewerId } = active
   const channel = CommunityChannelResourceSchema.parse(conversation.channel)
   const previews = conversation.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {

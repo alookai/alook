@@ -9,7 +9,7 @@ export function MockNetworkPill() {
   const [position, setPosition] = useAtom(useCreateAtom<{ x: number; y: number } | null>(null));
   const [mounted, setMounted] = useAtom(useCreateAtom(false));
 
-  const dragging = useRef(false);
+  const draggingPointerId = useRef<number | null>(null);
   const offset = useRef({ x: 0, y: 0 });
   const pillRef = useRef<HTMLDivElement>(null);
 
@@ -19,24 +19,33 @@ export function MockNetworkPill() {
   }, [setMounted, setPosition]);
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
-    dragging.current = true;
+    draggingPointerId.current = e.pointerId;
     offset.current = {
       x: e.clientX - (position?.x ?? 0),
       y: e.clientY - (position?.y ?? 0),
     };
-    pillRef.current?.setPointerCapture(e.pointerId);
+    pillRef.current?.setPointerCapture?.(e.pointerId);
   }, [position]);
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
-    if (!dragging.current) return;
+    if (draggingPointerId.current !== e.pointerId) return;
     const newX = Math.max(0, Math.min(e.clientX - offset.current.x, window.innerWidth - 40));
     const newY = Math.max(0, Math.min(e.clientY - offset.current.y, window.innerHeight - 40));
     setPosition({ x: newX, y: newY });
   }, [setPosition]);
 
-  const onPointerUp = useCallback(() => {
-    dragging.current = false;
+  const endDrag = useCallback((e: React.PointerEvent) => {
+    if (draggingPointerId.current !== e.pointerId) return;
+    draggingPointerId.current = null;
+    if (pillRef.current?.hasPointerCapture?.(e.pointerId)) {
+      pillRef.current.releasePointerCapture?.(e.pointerId);
+    }
   }, []);
+
+  const onLostPointerCapture = useCallback((e: React.PointerEvent) => {
+    if (e.target !== e.currentTarget) return;
+    endDrag(e);
+  }, [endDrag]);
 
   if (!mounted) return null;
 
@@ -45,7 +54,9 @@ export function MockNetworkPill() {
       ref={pillRef}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={onLostPointerCapture}
       style={{
         position: "fixed",
         left: position?.x ?? 0,

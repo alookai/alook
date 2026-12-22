@@ -369,7 +369,7 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                 }}
                 className="flex w-full flex-1 flex-col gap-6"
               >
-                <TabsList aria-label="Advanced sections" className="h-auto w-fit shrink-0 scrollbar-none">
+                <TabsList aria-label="Advanced sections" className="w-fit shrink-0 scrollbar-none group-data-horizontal/tabs:h-auto">
                   <TabsTrigger value="storage" className="min-h-11 px-4 sm:min-h-9">
                     <Database aria-hidden="true" className="size-4" />
                     Storage

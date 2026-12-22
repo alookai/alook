@@ -589,6 +589,11 @@ export function useDiagramZoom() {
     }
   }, [])
 
+  const onLostPointerCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
+    endDrag(event)
+  }, [endDrag])
+
   const consumeDragSuppression = useCallback(() => {
     if (!suppressClickRef.current) return false
     suppressClickRef.current = false
@@ -629,6 +634,7 @@ export function useDiagramZoom() {
       onPointerMove,
       onPointerUp: endDrag,
       onPointerCancel: endDrag,
+      onLostPointerCapture,
       onKeyDown,
     },
   }

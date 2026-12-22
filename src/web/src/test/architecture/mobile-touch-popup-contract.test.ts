@@ -355,7 +355,7 @@ describe("Mobile touch popup & hover-first architecture contracts", () => {
     expect(violations).toEqual([])
   })
 
-  it("mounts a root-only z-50 ContextMenu Backdrop and whitelists it in Inbox outside-dismiss", () => {
+  it("mounts a root-only z-70 ContextMenu Backdrop and whitelists it in Inbox outside-dismiss", () => {
     const contextSource = parseSource(CONTEXT_MENU_PATH)
     let foundGatedBackdrop = false
 
@@ -393,7 +393,7 @@ describe("Mobile touch popup & hover-first architecture contracts", () => {
           slotText === "context-menu-backdrop"
           && classTokens.has("fixed")
           && classTokens.has("inset-0")
-          && classTokens.has("z-50")
+          && classTokens.has("z-70")
           && gatedByNotSubmenu
         ) {
           foundGatedBackdrop = true

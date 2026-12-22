@@ -201,6 +201,7 @@ function ScrollBar({
         onPointerMove={(event) => ctx?.onThumbPointerMove(orientation, event)}
         onPointerUp={(event) => ctx?.onThumbPointerUp(event)}
         onPointerCancel={(event) => ctx?.onThumbPointerUp(event)}
+        onLostPointerCapture={(event) => ctx?.onThumbLostPointerCapture(event)}
       />
     </div>
   )
