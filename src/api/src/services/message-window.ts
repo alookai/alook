@@ -305,7 +305,7 @@ async function enrichMessages(
             userId,
           )
         : Promise.resolve(new Map()),
-      isDm && botTriggerMessageIds.length > 0
+      hydrateApprovalCards && botTriggerMessageIds.length > 0
         ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(
             db,
             botTriggerMessageIds,
@@ -429,7 +429,7 @@ async function enrichMessages(
             userId,
           )
         : Promise.resolve(new Map()),
-      isDm && botTriggerMessageIds.length > 0
+      hydrateApprovalCards && botTriggerMessageIds.length > 0
         ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(
             db,
             botTriggerMessageIds,

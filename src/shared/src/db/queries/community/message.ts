@@ -108,6 +108,7 @@ export async function createMessage(
 export const messageProjection = {
   id: communityMessage.id,
   authorId: communityMessage.authorId,
+  authorRole: communityMessage.authorRole,
   content: communityMessage.content,
   type: communityMessage.type,
   mentionType: communityMessage.mentionType,
@@ -429,7 +430,7 @@ export async function getFirstPeerMessageAfterSeq(
     .where(and(
       eq(communityMessage.channelId, target.channelId),
       isNull(communityMessage.deletedAt),
-      sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+      sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
       ne(communityMessage.authorId, target.viewerId),
       gt(communityMessage.seq, target.afterSeq),
       lte(communityMessage.seq, target.throughSeq),

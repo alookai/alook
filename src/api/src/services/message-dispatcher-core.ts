@@ -1,4 +1,4 @@
-import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
+import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, isWorkThreadApprovalCardType, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
 import { groupAttachments } from "./member-dto"
@@ -305,10 +305,7 @@ export async function loadCommittedMessageCore(
   }
 
   const isWorkThreadApprovalCard =
-    channel.type === "work_thread"
-    && (message.type === "bot_creation_request"
-      || message.type === "server_setup_request"
-      || message.type === "bot_trigger_request")
+    channel.type === "work_thread" && isWorkThreadApprovalCardType(message.type)
   const notificationCandidates = participantCandidates ?? (isLargePublic ? contentUserIds : contentCandidates)
   const candidateNotificationUserIds = uniqueIds(notificationCandidates).filter(
     (id) => isWorkThreadApprovalCard || id !== message.authorId,
@@ -548,7 +545,7 @@ export async function hydrateBrowserMessage(
           .then((map) => map.get(message.id))
       : Promise.resolve(undefined)
   const botTriggerRequestPromise =
-    channel.type === "dm" && message.type === "bot_trigger_request"
+    canHaveApprovalCards && message.type === "bot_trigger_request"
       ? queries.communityBotTriggerRequest
           .hydrateBotTriggerRequestsForDmMessages(db, [message.id], message.authorId)
           .then((map) => map.get(message.id))

@@ -429,7 +429,7 @@ export async function batchEnrichEntryMessages(
         and(
           eq(communityMessage.channelId, input.channelId),
           isNull(communityMessage.deletedAt),
-          sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+          sql`COALESCE(${communityMessage.type}, 'default') NOT IN ('system', 'thread_created')`,
           ne(communityMessage.authorId, input.viewerId),
           gt(communityMessage.seq, input.newBoundary!.afterSeq),
         ),

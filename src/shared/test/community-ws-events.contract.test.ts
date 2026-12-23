@@ -339,11 +339,11 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // including additive reactive-only pool enum members devin/opencode gated behind accounts-v1-reactive)
 // require WS-DO to deploy before daemon so 5-pool validation and capability gating are live first;
 // pre-reload v25/v26 browser tabs harmlessly drop 5-pool events until reload, and purely additive
-// optional fields inside non-strict z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived})
-// are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
+// optional fields inside non-strict z.object sub-schemas (e.g. m.thread.{creatorId, createdAt, archived},
+// m.authorRole) are cleanly stripped by N-1 v26 browsers without forcing a fleet-wide HTTP 426 hard reload.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "7ca64fdaf15d522e7259562af57587b942f14395ca09bf55b31db1b2b8382a03",
+  fingerprint: "d526ef43c075cd73f3e3f48eb42864c12a618a7e66225c275cf7d92c95648f33",
 } as const
 
 function assertCommunityWsContractLock(
@@ -583,4 +583,29 @@ it("keeps m.thread optional enrichment fields N-1 rolling-compatible under v26",
     })
     expect("futureAdditiveField" in (enrichedRes.event.message.thread ?? {})).toBe(false)
   }
+})
+
+it("keeps m.authorRole optional and N-1 rolling-compatible under v26", () => {
+  const baseMsgEvent = clone(communityWsEventFixtures[WS_EVENTS.MESSAGE_CREATE]) as CommunityMessageCreate
+  const withoutAuthorRole = validateCommunityWsEvent(baseMsgEvent)
+  expect(withoutAuthorRole.ok).toBe(true)
+  if (withoutAuthorRole.ok && withoutAuthorRole.event.type === WS_EVENTS.MESSAGE_CREATE) {
+    expect(withoutAuthorRole.event.message.authorRole).toBeUndefined()
+  }
+
+  const workAgentEvent = validateCommunityWsEvent({
+    ...baseMsgEvent,
+    message: { ...baseMsgEvent.message, authorRole: "work_agent", futureAdditiveField: "strip" },
+  })
+  expect(workAgentEvent.ok).toBe(true)
+  if (workAgentEvent.ok && workAgentEvent.event.type === WS_EVENTS.MESSAGE_CREATE) {
+    expect(workAgentEvent.event.message.authorRole).toBe("work_agent")
+    expect("futureAdditiveField" in workAgentEvent.event.message).toBe(false)
+  }
+
+  const invalidRole = validateCommunityWsEvent({
+    ...baseMsgEvent,
+    message: { ...baseMsgEvent.message, authorRole: "unknown_role" },
+  })
+  expect(invalidRole.ok).toBe(false)
 })

@@ -24,7 +24,7 @@ import * as dmQueries from "../../src/db/queries/community/dm";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import * as notifEligibility from "../../src/db/queries/community/notification-eligibility";
-import { advanceCursor, resolveAndAuthorize } from "../../src/community/kernel";
+import { advanceCursor, markManyKernelCursorsBuilder, resolveAndAuthorize } from "../../src/community/kernel";
 import { communityChannelMember } from "../../src/db/community-schema";
 
 describe("work_thread unreads, attention isolation, and read receipts", () => {
@@ -971,5 +971,163 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
       { channelId: runScratch.channelId, title: "Running scratch", projectId: null, projectName: null, updatedAt: "2026-12-18T02:00:00.000Z", lastMessageAt: null },
       { channelId: runProj.channelId, title: "Running project thread", projectId: "proj-1", projectName: "alook", updatedAt: "2026-12-18T01:00:00.000Z", lastMessageAt: null },
     ]);
+  });
+
+  it("aligns kernel advanceCursor hasUnread SQL with work-thread-attention on legacy approval cards, NO_REPLY, and attachments", async () => {
+    const { db, sqlite } = database;
+    const thread = await createOwnerThread("Kernel cursor parity");
+
+    const prompt = await messageQueries.createMessage(db, {
+      id: "wt-kp-1",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "Prompt",
+    });
+
+    // Legacy approval card with author_role='member' (pre-author_role migration row)
+    await db.insert(communityMessage).values({
+      id: "wt-kp-legacy-approval",
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorRole: "member",
+      type: "bot_trigger_request",
+      content: "",
+      seq: 2,
+      createdAt: "2026-12-18T00:00:02.000Z",
+    }).run();
+    // Trailing silent NO_REPLY work_agent rows after seq 2
+    await db.insert(communityMessage).values([
+      {
+        id: "wt-kp-silent",
+        channelId: thread.channelId,
+        authorId: "owner",
+        authorRole: "work_agent",
+        type: "default",
+        content: " `NO_REPLY`\n",
+        seq: 3,
+        createdAt: "2026-12-18T00:00:03.000Z",
+      },
+      {
+        id: "wt-kp-silent-plain",
+        channelId: thread.channelId,
+        authorId: "owner",
+        authorRole: "work_agent",
+        type: "default",
+        content: "NO_REPLY\r\n",
+        seq: 4,
+        createdAt: "2026-12-18T00:00:04.000Z",
+      },
+    ]).run();
+    sqlite
+      .prepare("UPDATE community_channel SET last_seq = 4, last_visible_seq = 4, message_count = 4 WHERE id = ?")
+      .run(thread.channelId);
+    sqlite
+      .prepare("UPDATE account_channel_cursor SET read_seq = 0, read_message_id = NULL, has_unread = 1 WHERE account_id = 'owner' AND channel_id = ?")
+      .run(thread.channelId);
+
+    // Advancing to prompt (seq 1): legacy approval card at seq 2 keeps hasUnread = true!
+    const atPrompt = await advanceCursor(db, "owner", thread.channelId, prompt.seq, { actorKind: "human" });
+    expect(atPrompt.hasUnread).toBe(true);
+
+    // Advancing to legacy approval card (seq 2): only silent NO_REPLY rows (seq 3, 4) remain -> hasUnread = false!
+    const atApproval = await advanceCursor(db, "owner", thread.channelId, 2, { actorKind: "human" });
+    expect(atApproval.hasUnread).toBe(false);
+
+    // Adding an attachment-only work_agent message (seq 5) keeps hasUnread = true when advancing to seq 3
+    await db.insert(communityMessage).values({
+      id: "wt-kp-att-msg",
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorRole: "work_agent",
+      type: "default",
+      content: "",
+      seq: 5,
+      createdAt: "2026-12-18T00:00:05.000Z",
+    }).run();
+    await db.insert(communityAttachment).values({
+      id: "att-kp-1",
+      uploaderId: "owner",
+      r2Key: "attachments/sha256/kp1",
+      filename: "out.png",
+      contentType: "image/png",
+      size: 16,
+    }).run();
+    await db.insert(communityMessageAttachment).values({
+      messageId: "wt-kp-att-msg",
+      attachmentId: "att-kp-1",
+      position: 0,
+    }).run();
+    sqlite
+      .prepare("UPDATE community_channel SET last_seq = 5, last_visible_seq = 5, message_count = 5 WHERE id = ?")
+      .run(thread.channelId);
+    sqlite
+      .prepare("UPDATE account_channel_cursor SET has_unread = 1 WHERE account_id = 'owner' AND channel_id = ?")
+      .run(thread.channelId);
+
+    const atSilent = await advanceCursor(db, "owner", thread.channelId, 3, { actorKind: "human" });
+    expect(atSilent.hasUnread).toBe(true);
+
+    // NO_REPLY + attachment (seq 6) followed by attachment-free NO_REPLY (seq 7):
+    // matches append.ts / work-thread-attention.ts / work-threads.ts attachment exception
+    await db.insert(communityMessage).values([
+      {
+        id: "wt-kp-noreply-att",
+        channelId: thread.channelId,
+        authorId: "owner",
+        authorRole: "work_agent",
+        type: "default",
+        content: " `NO_REPLY`\n",
+        seq: 6,
+        createdAt: "2026-12-18T00:00:06.000Z",
+      },
+      {
+        id: "wt-kp-noreply-trailing",
+        channelId: thread.channelId,
+        authorId: "owner",
+        authorRole: "work_agent",
+        type: "default",
+        content: "NO_REPLY",
+        seq: 7,
+        createdAt: "2026-12-18T00:00:07.000Z",
+      },
+    ]).run();
+    await db.insert(communityAttachment).values({
+      id: "att-kp-2",
+      uploaderId: "owner",
+      r2Key: "attachments/sha256/kp2",
+      filename: "report.pdf",
+      contentType: "application/pdf",
+      size: 32,
+    }).run();
+    await db.insert(communityMessageAttachment).values({
+      messageId: "wt-kp-noreply-att",
+      attachmentId: "att-kp-2",
+      position: 0,
+    }).run();
+    sqlite
+      .prepare("UPDATE community_channel SET last_seq = 7, last_visible_seq = 7, message_count = 7 WHERE id = ?")
+      .run(thread.channelId);
+    sqlite
+      .prepare("UPDATE account_channel_cursor SET has_unread = 1 WHERE account_id = 'owner' AND channel_id = ?")
+      .run(thread.channelId);
+
+    // Advancing to seq 4 via advanceCursor (conflict update) keeps hasUnread = true because seq 6 has an attachment
+    const beforeNoReplyAtt = await advanceCursor(db, "owner", thread.channelId, 4, { actorKind: "human" });
+    expect(beforeNoReplyAtt.hasUnread).toBe(true);
+
+    // Bulk markManyKernelCursorsBuilder advancing to seq 5 also keeps hasUnread = true for seq 6 (NO_REPLY + attachment)
+    await markManyKernelCursorsBuilder(db, "owner", [
+      { id: "wt-kp-att-msg", channelId: thread.channelId, createdAt: "2026-12-18T00:00:05.000Z", seq: 5 },
+    ]).run();
+    expect((await getOwnerReadState(thread.channelId))?.hasUnread).toBe(1);
+
+    // Advancing to seq 6 leaves only attachment-free NO_REPLY (seq 7) -> clears hasUnread = false
+    const atNoReplyAtt = await advanceCursor(db, "owner", thread.channelId, 6, { actorKind: "human" });
+    expect(atNoReplyAtt.hasUnread).toBe(false);
+
+    // Fresh cursor insert path (deleted cursor row) also preserves hasUnread = true when NO_REPLY + attachment remains
+    sqlite.prepare("DELETE FROM account_channel_cursor WHERE account_id = 'owner' AND channel_id = ?").run(thread.channelId);
+    const freshInsert = await advanceCursor(db, "owner", thread.channelId, 5, { actorKind: "human" });
+    expect(freshInsert.hasUnread).toBe(true);
   });
 });

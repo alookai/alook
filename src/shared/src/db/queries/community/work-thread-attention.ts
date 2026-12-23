@@ -8,18 +8,21 @@ import {
 } from "../../community-schema";
 import { workProject, workThreadMeta } from "../../work-threads-schema";
 import type { ActiveWorkThreadSnapshot } from "../../../community/ws-events";
-import type { WorkThreadStatus } from "../../../community/work-threads";
+import { WORK_THREAD_APPROVAL_CARD_TYPES, type WorkThreadStatus } from "../../../community/work-threads";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import type { AttentionIncludedWorkThread } from "../../../community/attention";
 import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
 
 export const MAX_ATTENTION_WORK_THREADS_LIMIT = 100;
 
+const [BOT_CREATION_CARD_TYPE, SERVER_SETUP_CARD_TYPE, BOT_TRIGGER_CARD_TYPE] =
+  WORK_THREAD_APPROVAL_CARD_TYPES;
+
 function isApprovalCardType() {
   return or(
-    eq(communityMessage.type, "bot_creation_request"),
-    eq(communityMessage.type, "server_setup_request"),
-    eq(communityMessage.type, "bot_trigger_request"),
+    eq(communityMessage.type, BOT_CREATION_CARD_TYPE),
+    eq(communityMessage.type, SERVER_SETUP_CARD_TYPE),
+    eq(communityMessage.type, BOT_TRIGGER_CARD_TYPE),
   );
 }
 

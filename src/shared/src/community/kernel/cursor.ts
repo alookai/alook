@@ -18,6 +18,7 @@ import {
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import { DECISION_CARD_MESSAGE_TYPE } from "../decision-card";
+import { WORK_THREAD_APPROVAL_CARD_TYPES } from "../work-threads";
 import type { Database } from "../../db";
 import { runAtomicBatch } from "../../db/batch";
 import {
@@ -52,6 +53,9 @@ const participatingWithNotifySql = (notifyIdCol: SQLWrapper) => sql<number>`
 const userRevSql = (accountId: string) =>
   sql<number>`COALESCE((SELECT r.revision FROM community_read_state_revision r WHERE r.user_id = ${accountId}), 0)`;
 
+const [BOT_CREATION_CARD_TYPE, SERVER_SETUP_CARD_TYPE, BOT_TRIGGER_CARD_TYPE] =
+  WORK_THREAD_APPROVAL_CARD_TYPES;
+
 const hasUnreadAfterSeqInChannelSql = (
   accountId: string,
   channelIdRef: SQLWrapper,
@@ -60,17 +64,28 @@ const hasUnreadAfterSeqInChannelSql = (
 ) => sql<boolean>`EXISTS (
   SELECT 1
   FROM community_message k_rem
+  LEFT JOIN community_message_attachment k_rem_att
+    ON k_rem_att.message_id = k_rem.id
+    AND k_rem_att.position = 0
   WHERE k_rem.channel_id = ${channelIdRef}
     AND k_rem.seq > ${watermarkSeqExpr}
     AND k_rem.deleted_at IS NULL
     AND COALESCE(k_rem.type, 'default') != 'system'
     AND (
       k_rem.author_id != ${accountId}
-      OR (${channelTypeRef} = 'work_thread' AND k_rem.author_role = 'work_agent')
+      OR (
+        ${channelTypeRef} = 'work_thread'
+        AND (
+          k_rem.author_role = 'work_agent'
+          OR k_rem.type IN (${BOT_CREATION_CARD_TYPE}, ${SERVER_SETUP_CARD_TYPE}, ${BOT_TRIGGER_CARD_TYPE})
+        )
+      )
     )
     AND NOT (
       ${channelTypeRef} = 'work_thread'
       AND k_rem.author_role = 'work_agent'
+      AND COALESCE(k_rem.type, 'default') NOT IN (${BOT_CREATION_CARD_TYPE}, ${SERVER_SETUP_CARD_TYPE}, ${BOT_TRIGGER_CARD_TYPE}, ${DECISION_CARD_MESSAGE_TYPE})
+      AND k_rem_att.message_id IS NULL
       AND trim(COALESCE(k_rem.content, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
     )
 )`;

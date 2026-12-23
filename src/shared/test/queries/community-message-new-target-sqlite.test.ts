@@ -24,3 +24,19 @@ it("returns the first peer ID in the exact scoped sequence interval, with gaps a
   store.sqlite.prepare("DELETE FROM community_message WHERE id=?").run("first-peer")
   await expect(getFirstPeerMessageAfterSeq(store.db, target)).resolves.toEqual({ id: "later-peer", channelId: "channel", seq: 15, authorId: "peer" })
 })
+
+it("skips system and legacy thread_created peer messages when resolving newBoundary target", async () => {
+  const store = communityWriteDb(); stores.push(store)
+  const insert = store.sqlite.prepare("INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES (?,?,'body',?,'channel',?,'same-time')")
+  insert.run("own-1", "author", "default", 1)
+  insert.run("peer-system", "peer", "system", 2)
+  insert.run("peer-legacy-thread", "peer", "thread_created", 3)
+  insert.run("peer-chat", "peer", "default", 4)
+
+  await expect(
+    getFirstPeerMessageAfterSeq(store.db, { channelId: "channel", viewerId: "author", afterSeq: 1, throughSeq: 3 }),
+  ).resolves.toBeNull()
+  await expect(
+    getFirstPeerMessageAfterSeq(store.db, { channelId: "channel", viewerId: "author", afterSeq: 1, throughSeq: 4 }),
+  ).resolves.toEqual({ id: "peer-chat", channelId: "channel", seq: 4, authorId: "peer" })
+})

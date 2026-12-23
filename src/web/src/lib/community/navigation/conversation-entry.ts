@@ -3,14 +3,14 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { isFailedMessageRepair, isMessageWindowRetained, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, isWorkThreadUnreadTarget, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
 import { isChannelMetadataTokenCurrent, verifiedArchivedForumEntry, type ConversationEntryProof } from "./conversation-qualification"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { withCommunityCollectionWrites, afterCommunityCollectionWrites } from "@/lib/community-db/write"
-import { channelMembershipKey, type ReadStateRow } from "@/lib/community-db/schema"
+import { channelMembershipKey, type MessageRow, type ReadStateRow } from "@/lib/community-db/schema"
 import { ApiError, CommunityApiError } from "@/lib/errors"
 import {
   assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken,
@@ -387,7 +387,37 @@ export type LocalConversationNewBoundary = {
   tailComplete: boolean
 }
 
-type ContiguousTailRow = { id: string; seq: number; authorId: string; embeds?: readonly unknown[] }
+type ContiguousTailRow = {
+  id: string
+  seq: number
+  authorId: string
+  type?: string | null
+  authorRole?: string | null
+  content?: string | null
+  deletedAt?: string | null
+  attachments?: readonly unknown[]
+  embeds?: readonly unknown[]
+  botCreation?: unknown
+  serverSetup?: unknown
+  botTrigger?: unknown
+}
+
+function toContiguousTailRow(row: MessageRow): ContiguousTailRow {
+  return {
+    id: row.id,
+    seq: row.seq,
+    authorId: row.authorId,
+    type: row.type,
+    authorRole: row.authorRole,
+    content: row.content,
+    deletedAt: row.deletedAt,
+    attachments: row.attachments,
+    embeds: row.embeds,
+    botCreation: row.botCreation,
+    serverSetup: row.serverSetup,
+    botTrigger: row.botTrigger,
+  }
+}
 
 function computeContiguousWindowTail(
   registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
@@ -407,7 +437,7 @@ function computeContiguousWindowTail(
     if (knownIds?.has(id)) return []
     const row = messages.get(id)
     return row && row.channelId === target.channelId && Number.isSafeInteger(row.seq) && row.seq > windowMaxSeq
-      ? [{ id: row.id, seq: row.seq, authorId: row.authorId, embeds: row.embeds }]
+      ? [toContiguousTailRow(row)]
       : []
   }).sort((left, right) => left.seq - right.seq)
   let contiguousSeq = windowMaxSeq
@@ -457,7 +487,7 @@ export function deriveLocalConversationNewBoundary(
       const row = messages.get(ref.id)
       if (!row || row.channelId !== target.channelId || !Number.isSafeInteger(row.seq) || row.seq < 0
         || (ref.seq !== undefined && row.seq !== ref.seq)) return
-      byId.set(row.id, { id: row.id, seq: row.seq, authorId: row.authorId, embeds: row.embeds })
+      byId.set(row.id, toContiguousTailRow(row))
     }
   }
   const windowRows = [...byId.values()].sort((left, right) => left.seq - right.seq)
@@ -470,8 +500,8 @@ export function deriveLocalConversationNewBoundary(
   const contiguousRows = tail.contiguousLiveRows.length > 0 ? [...windowRows, ...tail.contiguousLiveRows] : windowRows
   if (afterSeq > contiguousSeq) return
   const firstPeer = channel.type === "work_thread"
-    ? contiguousRows.find(row => row.seq > afterSeq && hasWorkTurnEmbed(row.embeds))
-    : contiguousRows.find(row => row.seq > afterSeq && row.authorId && row.authorId !== viewerId)
+    ? contiguousRows.find(row => row.seq > afterSeq && isWorkThreadUnreadTarget(row, viewerId))
+    : contiguousRows.find(row => row.seq > afterSeq && !row.deletedAt && row.type !== "system" && row.authorId && row.authorId !== viewerId)
   const repairTarget = client.getQueryData<number>([...windowKey, "reconcile-target"]) ?? 0
   const tailComplete = !tail.liveGap
     && repairTarget <= contiguousSeq
