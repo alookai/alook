@@ -101,12 +101,26 @@ export function linkClaudeUserExtras(hostHomeDir: string, targetDir: string, pla
 }
 
 export function mirrorCodexConfigToml(hostHomeDir: string, targetCodexHome: string, platform = process.platform): void {
-  mkdirSync(targetCodexHome, { recursive: true, mode: 0o700 });
   const src = join(hostHomeDir, ".codex", "config.toml");
   const raw = isRegularFile(src) ? readFileSync(src, "utf8") : "";
   const cleaned = raw.replace(/^\s*cli_auth_credentials_store\s*=.*(?:\r?\n|$)/gm, "");
   const body = `cli_auth_credentials_store = "file"\n${cleaned}`;
-  try { writePrivateFileAtomic(join(targetCodexHome, "config.toml"), body, platform); } catch {}
+  const target = join(targetCodexHome, "config.toml");
+  const targetStat = lstatIfExists(target);
+  const canReuseTarget = Boolean(
+    targetStat
+    && !targetStat.isSymbolicLink()
+    && targetStat.isFile()
+    && (platform === "win32" || (Number(targetStat.mode) & 0o777) === 0o600),
+  );
+  if (canReuseTarget) {
+    try {
+      if (readFileSync(target, "utf8") === body) return;
+    } catch {}
+  } else if (!targetStat) {
+    mkdirSync(targetCodexHome, { recursive: true, mode: 0o700 });
+  }
+  try { writePrivateFileAtomic(target, body, platform); } catch {}
 }
 
 function scrubSettings(value: unknown): unknown {

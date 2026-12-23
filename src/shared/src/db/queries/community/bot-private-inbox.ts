@@ -299,12 +299,12 @@ export async function listPrivateInboxEventsForSource(
   return rows.map(mapInboxRow)
 }
 
-export async function getLatestPrivateInboxEventForSource(
+function buildLatestPrivateInboxEventQuery(
   db: Database,
   sourceKind: BotPrivateInboxSourceKind,
   sourceId: string,
-): Promise<StoredBotPrivateInboxSummary | null> {
-  const rows = await db
+) {
+  return db
     .select({
       id: communityBotPrivateInbox.id,
       sourceId: communityBotPrivateInbox.sourceId,
@@ -327,8 +327,11 @@ export async function getLatestPrivateInboxEventForSource(
     )
     .orderBy(desc(communityBotPrivateInbox.createdAtMs), desc(communityBotPrivateInbox.id))
     .limit(1)
-  const row = rows[0]
-  if (!row) return null
+}
+
+type LatestInboxSummaryRow = Awaited<ReturnType<typeof buildLatestPrivateInboxEventQuery>>[number]
+
+function mapLatestInboxSummary(row: LatestInboxSummaryRow): StoredBotPrivateInboxSummary {
   return {
     id: row.id,
     sourceId: row.sourceId,
@@ -344,6 +347,16 @@ export async function getLatestPrivateInboxEventForSource(
   }
 }
 
+export async function getLatestPrivateInboxEventForSource(
+  db: Database,
+  sourceKind: BotPrivateInboxSourceKind,
+  sourceId: string,
+): Promise<StoredBotPrivateInboxSummary | null> {
+  const rows = await buildLatestPrivateInboxEventQuery(db, sourceKind, sourceId)
+  const row = rows[0]
+  return row ? mapLatestInboxSummary(row) : null
+}
+
 export async function getLatestPrivateInboxEventsBySources(
   db: Database,
   sourceKind: BotPrivateInboxSourceKind,
@@ -354,12 +367,14 @@ export async function getLatestPrivateInboxEventsBySources(
   if (uniqueIds.length === 0) return result
 
   // Bounded per-source LIMIT 1 lookup served by idx_community_bot_private_inbox_source_created.
-  const latest = await Promise.all(
-    uniqueIds.map((sourceId) => getLatestPrivateInboxEventForSource(db, sourceKind, sourceId)),
+  const statements: BatchItem<"sqlite">[] = uniqueIds.map((sourceId) =>
+    buildLatestPrivateInboxEventQuery(db, sourceKind, sourceId),
   )
-  for (const row of latest) {
+  const results = await runBatchDynamic(db, statements)
+  for (const rows of results) {
+    const row = (rows as LatestInboxSummaryRow[])[0]
     if (row) {
-      result[row.sourceId] = row
+      result[row.sourceId] = mapLatestInboxSummary(row)
     }
   }
   return result

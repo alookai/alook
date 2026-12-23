@@ -4,7 +4,11 @@ import {
   isValidCommunityUserTarget,
 } from "@alook/shared"
 import type { RouterContext } from "../router-context"
-import { createInternalCommunityUserBroadcastRequest } from "../internal-user-broadcast"
+import {
+  chunkEncodedCommunityBodies,
+  createInternalCommunityUserBatchRequest,
+  createInternalCommunityUserBroadcastRequest,
+} from "../internal-user-broadcast"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { fetchStubWithTimeout, StubFetchTimeoutError } from "../stub-fetch"
 
@@ -21,6 +25,7 @@ const AUDIT_KINDS = [
 
 const MAX_AUDIT_BROADCAST_BATCH = 100
 const AUDIT_BROADCAST_CONCURRENCY = 6
+const AUDIT_BATCH_MAX_FRAMES = 128
 
 interface ValidatedAuditBroadcast {
   botId: string
@@ -104,6 +109,14 @@ async function deliverAuditBroadcast(
       ),
     )
     void response?.body?.cancel()?.catch(() => {})
+    if (!response?.ok) {
+      log.warn("internal_broadcast_bot_audit_event_failed", {
+        status: response?.status,
+        ownerUserId: item.ownerUserId,
+        botId: item.botId,
+      })
+      return false
+    }
     return true
   } catch (err) {
     log.warn("internal_broadcast_bot_audit_event_failed", {
@@ -114,6 +127,67 @@ async function deliverAuditBroadcast(
     })
     return false
   }
+}
+
+async function deliverAuditBroadcastGroup(
+  stub: DurableObjectStub,
+  ownerUserId: string,
+  items: readonly ValidatedAuditBroadcast[],
+  log: RouterContext["log"],
+): Promise<boolean> {
+  if (items.length === 1) return deliverAuditBroadcast(stub, items[0]!, log)
+  const chunks = chunkEncodedCommunityBodies(
+    items.map((item) => item.encodedBody),
+    AUDIT_BATCH_MAX_FRAMES,
+  )
+  let itemOffset = 0
+  let allOk = true
+  for (const bodies of chunks) {
+    const chunkItems = items.slice(itemOffset, itemOffset + bodies.length)
+    itemOffset += bodies.length
+    if (chunkItems.length === 1) {
+      if (!(await deliverAuditBroadcast(stub, chunkItems[0]!, log))) allOk = false
+      continue
+    }
+    try {
+      const response = await fetchStubWithTimeout(
+        stub,
+        (signal) => createInternalCommunityUserBatchRequest(
+          ownerUserId,
+          bodies,
+          undefined,
+          signal,
+        ),
+      )
+      if (response?.status === 426) {
+        void response.body?.cancel()?.catch(() => {})
+        for (const item of chunkItems) {
+          if (!(await deliverAuditBroadcast(stub, item, log))) allOk = false
+        }
+      } else {
+        void response?.body?.cancel()?.catch(() => {})
+        if (!response?.ok) {
+          log.warn("internal_broadcast_bot_audit_event_failed", {
+            status: response?.status,
+            ownerUserId,
+            botId: chunkItems[0]!.botId,
+            batchSize: chunkItems.length,
+          })
+          allOk = false
+        }
+      }
+    } catch (err) {
+      log.warn("internal_broadcast_bot_audit_event_failed", {
+        err: String(err),
+        timedOut: err instanceof StubFetchTimeoutError,
+        ownerUserId,
+        botId: chunkItems[0]!.botId,
+        batchSize: chunkItems.length,
+      })
+      allOk = false
+    }
+  }
+  return allOk
 }
 
 export async function handleAuditBroadcast({ request, env, url, log }: RouterContext): Promise<Response | null> {
@@ -148,15 +222,18 @@ export async function handleAuditBroadcast({ request, env, url, log }: RouterCon
     validated.push(parsed.value)
   }
 
-  const stubByOwner = new Map<string, DurableObjectStub>()
-  const tasks = validated.map((item) => {
-    let stub = stubByOwner.get(item.ownerUserId)
-    if (!stub) {
-      stub = env.WS_DO.get(env.WS_DO.idFromName("user:" + item.ownerUserId))
-      stubByOwner.set(item.ownerUserId, stub)
-    }
-    return { stub, item }
-  })
+  const itemsByOwner = new Map<string, ValidatedAuditBroadcast[]>()
+  for (const item of validated) {
+    const existing = itemsByOwner.get(item.ownerUserId)
+    if (existing) existing.push(item)
+    else itemsByOwner.set(item.ownerUserId, [item])
+  }
+
+  const tasks = [...itemsByOwner.entries()].map(([ownerUserId, items]) => ({
+    stub: env.WS_DO.get(env.WS_DO.idFromName("user:" + ownerUserId)),
+    ownerUserId,
+    items,
+  }))
 
   let failed = false
   let next = 0
@@ -164,7 +241,7 @@ export async function handleAuditBroadcast({ request, env, url, log }: RouterCon
     Array.from({ length: Math.min(AUDIT_BROADCAST_CONCURRENCY, tasks.length) }, async () => {
       while (next < tasks.length) {
         const current = tasks[next++]!
-        const ok = await deliverAuditBroadcast(current.stub, current.item, log)
+        const ok = await deliverAuditBroadcastGroup(current.stub, current.ownerUserId, current.items, log)
         if (!ok) failed = true
       }
     }),

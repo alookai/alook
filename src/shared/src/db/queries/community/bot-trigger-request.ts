@@ -195,7 +195,7 @@ export async function submitBotTriggerRequest(
   if (input.action === "create") {
     const meta = BOT_WEBHOOK_PROVIDER_META[input.provider]
     assertTriggerProposalCompatible(meta, input)
-    const { webhooks } = await listBotWebhooks(db, ownerId, requesterId)
+    const { webhooks } = await listBotWebhooks(db, ownerId, requesterId, { includeLastDelivery: false })
     if (webhooks.length >= BOT_WEBHOOK_MAX_PER_BOT) {
       throw new BotTriggerRequestError(
         "TRIGGER_LIMIT_REACHED",

@@ -1,9 +1,17 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claudeKeychainServiceName } from "@alook/agent-driver/host";
 import { AccountStore, AccountStoreError, backendToAccountPool, poolToBackends } from "./account-store.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    readFileSync: vi.fn(actual.readFileSync),
+  };
+});
 
 const tmpDirs: string[] = [];
 function makeTmp(): string {
@@ -209,5 +217,48 @@ describe("AccountStore", () => {
     expect(() => nativeOverlap.addOrUpdateAccount("devin", { id: "acc_bad", label: "Bad" })).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
     const winOverlap = new AccountStore({ accountsDir: join(root, "AppData", "Roaming", "opencode"), hostHomeDir: root });
     expect(() => winOverlap.addOrUpdateAccount("opencode", { id: "acc_bad2", label: "Bad2" })).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
+  });
+
+  it("caches warm state/home reads while immediately detecting external edits and mid-flight symlink swaps", () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const { account, homeDir } = store.addOrUpdateAccount("codex", { id: "acc_cached", label: "Initial" });
+    store.switchAccount("codex", account.id);
+
+    const first = store.getState("codex");
+    const second = store.getState("codex");
+    expect(second).toEqual(first);
+    expect(second).not.toBe(first);
+    expect(store.getActiveAccount("codex")).toEqual({ accountId: "acc_cached", homeDir });
+
+    const statePath = join(root, ".alook", "accounts", "codex", "state.json");
+    const mutated = { ...first, revision: first.revision + 5, switchThresholdPercent: 25 };
+    writeFileSync(statePath, JSON.stringify(mutated, null, 2) + "\n", { mode: 0o600 });
+    expect(store.getState("codex").switchThresholdPercent).toBe(25);
+    expect(store.getState("codex").revision).toBe(first.revision + 5);
+
+    if (process.platform !== "win32") {
+      rmSync(statePath, { force: true });
+      symlinkSync(join(root, "outside.json"), statePath);
+      expect(() => store.getState("codex")).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
+
+      rmSync(homeDir, { recursive: true, force: true });
+      symlinkSync(root, homeDir, "dir");
+      expect(() => store.accountHomeDir("codex", "acc_cached")).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
+    }
+  });
+
+  it("does not poison stateCache when reading an existing state.json fails transiently", () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const { account } = store.addOrUpdateAccount("codex", { id: "acc_transient", label: "Transient" });
+    store.switchAccount("codex", account.id);
+
+    const freshStore = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    vi.mocked(readFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    });
+    expect(freshStore.getState("codex").activeAccountId).toBeNull();
+    expect(freshStore.getState("codex").activeAccountId).toBe("acc_transient");
   });
 });

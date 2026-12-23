@@ -52,9 +52,9 @@ export function createInternalCommunityUserBroadcastRequest(
   })
 }
 
-export function createInternalCommunityUserBatchRequest(
+export function createPreparedInternalCommunityUserBatchRequest(
   targetUserId: string,
-  preEncodedEventBodies: readonly string[],
+  serializedBatchBody: string,
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
   signal?: AbortSignal,
 ): Request {
@@ -65,9 +65,23 @@ export function createInternalCommunityUserBatchRequest(
       [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
       [COMMUNITY_CONTRACT_HEADER]: String(contract),
     }),
-    body: `{"events":[${preEncodedEventBodies.join(",")}]}`,
+    body: serializedBatchBody,
     ...(signal ? { signal } : {}),
   })
+}
+
+export function createInternalCommunityUserBatchRequest(
+  targetUserId: string,
+  preEncodedEventBodies: readonly string[],
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  signal?: AbortSignal,
+): Request {
+  return createPreparedInternalCommunityUserBatchRequest(
+    targetUserId,
+    `{"events":[${preEncodedEventBodies.join(",")}]}`,
+    contract,
+    signal,
+  )
 }
 
 export function chunkEncodedCommunityBodies(

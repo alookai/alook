@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -158,6 +158,26 @@ describe("account-env & dual launch injection", () => {
     expect(mirroredToml).not.toContain('"keyring"');
     expect(mirroredToml).toContain("approval_policy");
     expect(existsSync(join(codexHome, "auth.json"))).toBe(false);
+
+    // Unchanged source skips rewriting config.toml (preserves inode); loosened mode or modified source rewrites it
+    const tomlPath = join(codexHome, "config.toml");
+    const beforeIno = statSync(tomlPath).ino;
+    resolveAccountEnvPatch(store, "codex-cli", { hostHomeDir: root });
+    expect(statSync(tomlPath).ino).toBe(beforeIno);
+    if (process.platform !== "win32") {
+      chmodSync(tomlPath, 0o644);
+      expect(statSync(tomlPath).mode & 0o777).toBe(0o644);
+      resolveAccountEnvPatch(store, "codex-cli", { hostHomeDir: root });
+      expect(statSync(tomlPath).mode & 0o777).toBe(0o600);
+
+      chmodSync(tomlPath, 0o400);
+      expect(statSync(tomlPath).mode & 0o777).toBe(0o400);
+      resolveAccountEnvPatch(store, "codex-cli", { hostHomeDir: root });
+      expect(statSync(tomlPath).mode & 0o777).toBe(0o600);
+    }
+    writeFileSync(join(root, ".codex", "config.toml"), 'approval_policy = "on-request"\n');
+    resolveAccountEnvPatch(store, "codex-cli", { hostHomeDir: root });
+    expect(readFileSync(tomlPath, "utf8")).toContain('approval_policy = "on-request"');
     if (process.platform !== "win32") {
       expect(statSync(join(codexHome, "config.toml")).mode & 0o777).toBe(0o600);
     }
