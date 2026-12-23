@@ -5,7 +5,6 @@ export {
   requireChannelAccess,
   requireChannelMember,
   requireDMAccess,
-  requireDMCommunicationAccess,
   requireMessageSurfaceAccess,
   requireMessageSurfaceCommunicationAccess,
   requireNotBlocked,

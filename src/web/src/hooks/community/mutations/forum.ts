@@ -30,6 +30,7 @@ import {
   type ForumPostUnitIdentity,
 } from "@/lib/community/ws/channel-scope-projection"
 import { collectChannelScopeIds, beginCommunityCommandRevision, publishCommunityCreatedChannel, publishCommunityForumTags, publishCommunityMessages } from "@/lib/community-db/sync"
+import { seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
@@ -68,11 +69,21 @@ export function useCreateForumThread() {
       const attachmentIds = attachments?.map((a) => a.id)
       const structure = await measureAnalyticsOperation(
         "message.send",
-        () => origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages">>(token,
+        () => origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "thread" | "initialReply">>(token,
           `/api/community/channels/${channelId}/messages`,
           {
             method: "POST", signal: assertActive?.signal, assertActive,
-            body: JSON.stringify({ content: name, attachments: attachmentIds, mentionType, nonce: `${nonce}:opener` }),
+            body: JSON.stringify({
+              content: name,
+              attachments: attachmentIds,
+              mentionType,
+              nonce: `${nonce}:opener`,
+              initialReply: {
+                content,
+                ...(attachmentIds ? { attachments: attachmentIds } : {}),
+                nonce: `${nonce}:reply`,
+              },
+            }),
           },
         ),
         { surface: "forum" },
@@ -81,20 +92,40 @@ export function useCreateForumThread() {
       captureFirstHumanMessage(token.viewerId, "thread", () => origin.assert(token))
       const parent = origin.registry!.collections.channels.get(channelId)
       if (parent?.serverId) refreshForumPostCounts(queryClient, parent.serverId)
+      const proof = { token, signal: assertActive?.signal }
+      let publishedChild: CommunityChannelResource | undefined
       if (parent && structure.message) {
-        await publishCommunityMessages(queryClient, { channelId, profiles: structure.profiles, relatedMessages: structure.relatedMessages, messages: [projectPostedMessage(structure.message, `${nonce}:opener`, channelId)], proof: { token, signal: assertActive?.signal } })
-        const child = await origin.request<CommunityChannelResource>(token, `/api/community/channels/${structure.threadId}`, { method: "GET", signal: assertActive?.signal, assertActive })
+        await publishCommunityMessages(queryClient, { channelId, profiles: structure.profiles, relatedMessages: structure.relatedMessages, messages: [projectPostedMessage(structure.message, `${nonce}:opener`, channelId)], proof })
+        const child = structure.thread
+          ?? await origin.request<CommunityChannelResource>(token, `/api/community/channels/${structure.threadId}`, { method: "GET", signal: assertActive?.signal, assertActive })
         assert()
         if (child.parentChannelId !== channelId || child.parentMessageId !== structure.message.id || child.serverId !== parent.serverId) throw new Error("Created forum child scope mismatch")
-        await completeCommunityPublication(queryClient, () => publishCommunityCreatedChannel(queryClient, child, { token, signal: assertActive?.signal }))
+        await completeCommunityPublication(queryClient, () => publishCommunityCreatedChannel(queryClient, child, proof))
+        publishedChild = child
       }
       assert()
-      const reply = await origin.request<Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages">>(token, `/api/community/channels/${structure.threadId}/messages`, {
-        method: "POST", signal: assertActive?.signal, assertActive,
-        body: JSON.stringify({ content, attachments: attachmentIds, nonce: `${nonce}:reply` }),
-      })
+      const reply = structure.initialReply
+        ?? await origin.request<Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages">>(token, `/api/community/channels/${structure.threadId}/messages`, {
+          method: "POST", signal: assertActive?.signal, assertActive,
+          body: JSON.stringify({ content, attachments: attachmentIds, nonce: `${nonce}:reply` }),
+        })
       assert()
-      if (reply.message) await publishCommunityMessages(queryClient, { channelId: structure.threadId, profiles: reply.profiles, relatedMessages: reply.relatedMessages, messages: [projectPostedMessage(reply.message, `${nonce}:reply`, structure.threadId)], proof: { token, signal: assertActive?.signal } })
+      if (reply.message) {
+        const projectedReply = projectPostedMessage(reply.message, `${nonce}:reply`, structure.threadId)
+        await publishCommunityMessages(queryClient, { channelId: structure.threadId, profiles: reply.profiles, relatedMessages: reply.relatedMessages, messages: [projectedReply], proof })
+        if (publishedChild && structure.message) {
+          const seededChild: CommunityChannelResource = {
+            ...publishedChild,
+            messageCount: Math.max(publishedChild.messageCount, 1),
+            lastMessageAt: reply.message.createdAt,
+          }
+          await seedCreatedThreadEntry(queryClient, seededChild, structure.message.id, proof, {
+            message: reply.message,
+            profiles: reply.profiles,
+            relatedMessages: reply.relatedMessages,
+          })
+        }
+      }
       for (const query of resources) if (queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true }) === query) void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false }).catch(() => undefined)
       return structure
     },

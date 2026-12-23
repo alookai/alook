@@ -3,7 +3,7 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { isFailedMessageRepair, isMessageWindowRetained, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityReadStateResource, type CommunityMessageResources } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource, type CommunityResourceProfile } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
@@ -196,22 +196,36 @@ function publishConversationEntryResult(
   }, () => assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal))
 }
 
-export async function seedEmptyCreatedThreadEntry(
+export async function seedCreatedThreadEntry(
   client: QueryClient,
   channel: CommunityChannelResource,
   openerMessageId: string,
   proof: CommunityFreshQueryProof,
+  initialMessage?: {
+    message: CommunityMessageResource
+    profiles: CommunityResourceProfile[]
+    relatedMessages?: CommunityMessageResource[]
+  },
 ): Promise<void> {
-  if (channel.type !== "thread" || channel.messageCount !== 0 || channel.lastMessageAt != null) return
+  if (channel.type !== "thread") return
+  if (!initialMessage && (channel.messageCount !== 0 || channel.lastMessageAt != null)) return
   assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal)
   const registry = proof.token.registry
   if (!registry?.accountId) return
-  const readState: CommunityReadStateResource = {
-    channelId: channel.id,
-    lastReadMessageId: null,
-    lastReadAt: null,
-    lastReadSeq: 0,
-  }
+  const initialSeq = initialMessage ? Math.max(0, initialMessage.message.seq) : 0
+  const readState: CommunityReadStateResource = initialMessage
+    ? {
+        channelId: channel.id,
+        lastReadMessageId: initialMessage.message.id,
+        lastReadAt: initialMessage.message.createdAt,
+        lastReadSeq: initialSeq,
+      }
+    : {
+        channelId: channel.id,
+        lastReadMessageId: null,
+        lastReadAt: null,
+        lastReadSeq: 0,
+      }
   const clockRevision = Math.max(0, registry.collections.readStateClock.get("account")?.revision ?? 0)
   await completeCommunityPublication(client, () => (
     publishCommunityConversationReadState(client, readState, clockRevision, proof)
@@ -225,13 +239,14 @@ export async function seedEmptyCreatedThreadEntry(
   const qualifiedProof = { ...freshToken, channelLineage: { parentChannelId: channel.parentChannelId ?? null } }
   const initialWindow: InitialMessageWindow = { mode: "newest" }
   const windowKey = communityKeys.channelMessagesWindow(channel.id, initialWindow, null)
-  const emptyPage = messageWindowPage({
-    messages: [],
-    profiles: [],
+  const seededPage = messageWindowPage({
+    messages: initialMessage ? [initialMessage.message] : [],
+    relatedMessages: initialMessage?.relatedMessages,
+    profiles: initialMessage ? initialMessage.profiles : [],
     hasMore: false,
     hasMoreOlder: false,
     hasMoreNewer: false,
-    latestSeq: 0,
+    latestSeq: initialSeq,
   })
   const entryResource: ConversationEntryResource = {
     channelId: channel.id,
@@ -240,8 +255,8 @@ export async function seedEmptyCreatedThreadEntry(
     windowKey,
     readStateAtEntry: readState,
     readStateRevision: clockRevision,
-    latestSeqAtEntry: 0,
-    newBoundaryAtEntry: { afterSeq: 0, target: null },
+    latestSeqAtEntry: initialSeq,
+    newBoundaryAtEntry: { afterSeq: initialSeq, target: null },
     selection: { reason: "tail", anchorMessageId: null },
     access: {
       channelId: channel.id,
@@ -264,15 +279,15 @@ export async function seedEmptyCreatedThreadEntry(
     tag: null,
     preferTail: true,
   }
-  const entryKey = communityKeys.conversationEntry(channel.id, { ...entryIntentBase, newAfterSeq: 0 }, qualification)
+  const entryKey = communityKeys.conversationEntry(channel.id, { ...entryIntentBase, newAfterSeq: initialSeq }, qualification)
   const navEntryKey = communityKeys.conversationEntry(channel.id, { ...entryIntentBase, newAfterSeq: null }, qualification)
   notifyManager.batch(() => {
     if (client.getQueryData<MessageWindowData>(windowKey) !== undefined) return
-    if (knownConversationLatestSeq(client, channel.id) > 0) return
+    if (knownConversationLatestSeq(client, channel.id) > initialSeq) return
     for (const msg of registry.collections.messages.values()) {
-      if (msg.channelId === channel.id) return
+      if (msg.channelId === channel.id && msg.id !== initialMessage?.message.id) return
     }
-    client.setQueryData<MessageWindowData>(windowKey, { pages: [emptyPage], pageParams: [initialWindow as MessagesPageParam] })
+    client.setQueryData<MessageWindowData>(windowKey, { pages: [seededPage], pageParams: [initialWindow as MessagesPageParam] })
     client.setQueryData<ConversationEntryResource>(entryKey, entryResource)
     client.setQueryData<ConversationEntryResource>(navEntryKey, entryResource)
     client.setQueryData(communityKeys.pins(channel.id), { pins: [], observed: true })
@@ -280,6 +295,15 @@ export async function seedEmptyCreatedThreadEntry(
       client.setQueryData(communityKeys.message(openerMessageId), openerMessageId)
     }
   })
+}
+
+export function seedEmptyCreatedThreadEntry(
+  client: QueryClient,
+  channel: CommunityChannelResource,
+  openerMessageId: string,
+  proof: CommunityFreshQueryProof,
+): Promise<void> {
+  return seedCreatedThreadEntry(client, channel, openerMessageId, proof)
 }
 
 export function getQualifiedConversationEntry(client: QueryClient, channelId: string) {

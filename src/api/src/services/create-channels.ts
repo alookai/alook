@@ -444,7 +444,9 @@ export type ApiCreateMessageWithThreadResult =
       message: CreateMessageSuccess["row"]
       attachments: CreateMessageSuccess["attachments"]
       authorResourceProfile?: CreateMessageSuccess["authorResourceProfile"]
-      thread: Awaited<ReturnType<typeof queries.communityChannel.createChannel>>
+      attentionIds?: CreateMessageSuccess["attentionIds"]
+      broadcast?: CreateMessageSuccess["broadcast"]
+      thread: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
       deduped?: boolean
     }
   | { ok: false; status: number; error: string; code?: string; hint?: string }
@@ -463,6 +465,9 @@ export async function createMessageWithThread(
     skipNoncePrecheck?: boolean
     expectedSeq?: number
     initialSeq?: number
+    deferBroadcast?: boolean
+    resolvedChannel?: Parameters<typeof createCommunityMessage>[1]["resolvedChannel"]
+    resolvedChannelIsPrivate?: boolean
     source?: "cli" | "daemon-http" | "web"
     extraStatementsForMessage?: (messageId: string) => unknown[]
     extraStatementsForThread?: (threadId: string) => unknown[]
@@ -497,6 +502,11 @@ export async function createMessageWithThread(
     ...(params.skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
     expectedSeq: params.expectedSeq,
     ...(params.initialSeq !== undefined ? { initialSeq: params.initialSeq } : {}),
+    ...(params.deferBroadcast ? { deferBroadcast: true } : {}),
+    ...(params.resolvedChannel ? { resolvedChannel: params.resolvedChannel } : {}),
+    ...(params.resolvedChannelIsPrivate !== undefined
+      ? { resolvedChannelIsPrivate: params.resolvedChannelIsPrivate }
+      : {}),
     extraStatementsForMessage,
     embeds: params.embeds,
     ...(params.skipAuthorWatermark ? { skipAuthorWatermark: true } : {}),
@@ -515,11 +525,14 @@ export async function createMessageWithThread(
       ...(created.hint ? { hint: created.hint } : {}),
     }
   }
-  const childChannel = await queries.communityChannel.getThreadChannelByParentMessage(
-    db,
-    parentChannelId,
-    created.row.id,
-  )
+  const childChannel =
+    !created.deduped && created.createdThread
+      ? created.createdThread
+      : await queries.communityChannel.getThreadChannelByParentMessage(
+          db,
+          parentChannelId,
+          created.row.id,
+        )
   if (!childChannel) throw new Error("committed forum opener is missing its thread")
 
   return {
@@ -529,6 +542,8 @@ export async function createMessageWithThread(
     ...(created.authorResourceProfile
       ? { authorResourceProfile: created.authorResourceProfile }
       : {}),
+    ...(created.attentionIds ? { attentionIds: created.attentionIds } : {}),
+    ...(created.broadcast ? { broadcast: created.broadcast } : {}),
     thread: childChannel,
     ...(created.deduped ? { deduped: true } : {}),
   }

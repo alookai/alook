@@ -42,12 +42,20 @@ export function decodeCommunityReadResponse(path: string, method: string | undef
   if (target.resource === "posted") {
     const data = CommunityMessagePostedSchema.parse(value)
     assertScope(data.channelId); assertScope(data.message.channelId)
+    if (data.thread && (data.thread.id !== data.threadId || data.thread.parentChannelId !== data.channelId || data.thread.parentMessageId !== data.message.id)) {
+      throw new Error("Community posted thread scope mismatch")
+    }
+    if (data.initialReply && (!data.threadId || data.initialReply.message.channelId !== data.threadId)) {
+      throw new Error("Community posted initial reply scope mismatch")
+    }
     return {
       profiles: data.profiles,
       ...(data.relatedMessages ? { relatedMessages: data.relatedMessages } : {}),
       message: data.message,
       deduped: data.deduped,
       ...(data.threadId ? { threadId: data.threadId } : {}),
+      ...(data.thread ? { thread: data.thread } : {}),
+      ...(data.initialReply ? { initialReply: data.initialReply } : {}),
       ...(data.localWakes?.length ? { localWakes: data.localWakes } : {}),
     }
   }
