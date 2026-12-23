@@ -90,6 +90,7 @@ describe("removeMemberAndOwnerBots", () => {
     channelMembershipStatement.where = vi.fn(() => channelMembershipStatement);
     const messageMarkStatement: any = {};
     messageMarkStatement.where = vi.fn(() => messageMarkStatement);
+    messageMarkStatement.returning = vi.fn(() => messageMarkStatement);
     const channelPinStatement: any = {};
     channelPinStatement.where = vi.fn(() => channelPinStatement);
     const accountCursorStatement: any = {};
@@ -127,7 +128,7 @@ describe("removeMemberAndOwnerBots", () => {
         { rowsAffected: 1 },
         [],
         { rowsAffected: 4 },
-        { rowsAffected: 5 },
+        [],
         [{ id: "mem_1" }],
         { rowsAffected: 2 },
         { rowsAffected: 0 },
@@ -141,7 +142,7 @@ describe("removeMemberAndOwnerBots", () => {
       "srv_1",
       "user_1",
       ["bot_1", "bot_2"],
-    )).resolves.toEqual({ id: "mem_1", removedBotFollows: [] });
+    )).resolves.toEqual({ id: "mem_1", removedBotFollows: [], removedMarks: [] });
 
     expect(db.batch).toHaveBeenCalledWith([
       handoffStatement,

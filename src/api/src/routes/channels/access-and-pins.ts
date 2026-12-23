@@ -10,7 +10,7 @@ import {
 import { requirePinnableSurface } from "../../services/channel-write-guard"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
-  fanOutBotFollowUnfollowed,
+  fanOutDroppedBotState,
   fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
@@ -209,8 +209,13 @@ async function handleDeletePermissionOrPoster(
     events,
   )
 
-  if (cleared.removedFollows.length > 0) {
-    void fanOutBotFollowUnfollowed(fanoutDeps, cleared.removedFollows, new Date().toISOString())
+  const clearedMarks = effectiveIsBot ? (cleared.removedMarks ?? []) : []
+  if (cleared.removedFollows.length > 0 || clearedMarks.length > 0) {
+    void fanOutDroppedBotState(
+      fanoutDeps,
+      { removedFollows: cleared.removedFollows, removedMarks: clearedMarks },
+      new Date().toISOString(),
+    )
   }
 
   return c.json({
@@ -312,8 +317,13 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
       events,
     )
 
-    if (result.removedFollows.length > 0) {
-      void fanOutBotFollowUnfollowed(fanoutDeps, result.removedFollows, new Date().toISOString())
+    const setMarks = target.targetIsBot ? (result.removedMarks ?? []) : []
+    if (result.removedFollows.length > 0 || setMarks.length > 0) {
+      void fanOutDroppedBotState(
+        fanoutDeps,
+        { removedFollows: result.removedFollows, removedMarks: setMarks },
+        new Date().toISOString(),
+      )
     }
 
     return c.json({

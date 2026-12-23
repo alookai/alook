@@ -1,23 +1,20 @@
-import { aliasedTable, and, asc, eq, exists, getTableColumns, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, getTableColumns, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityAttachment,
-  communityCategory,
   communityChannel,
   communityChannelMember,
   communityFriendship,
   communityMessage,
   communityMessageAttachment,
-  communityServerMember,
   type AttachmentUploadScope,
 } from "../../community-schema";
-import { communityBotBinding } from "../../community-machine-schema";
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
-import { buildDirectChannelReadableWhereSql, buildServerAnchorReadableWhereSql } from "./channel-readable-sql";
+import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
 
 export function buildInsertAttachmentStatement(
   db: Database,
@@ -75,46 +72,19 @@ export function attachmentReadableSql(
       : options.excludeDmExceptChannelId === null
         ? [nonPrivateChannel]
         : [or(nonPrivateChannel, eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
-  const anchorCh = aliasedTable(communityChannel, "att_read_anchor");
-  const anchorCat = alias(communityCategory, "att_read_cat");
-  const viewerU = alias(user, "att_read_u");
-  const viewerBot = alias(communityBotBinding, "att_read_bot");
-  const selfSm = alias(communityServerMember, "att_read_sm");
-  const botOwnerSm = alias(communityServerMember, "att_read_owner_sm");
-  const selfAccess = alias(communityChannelMember, "att_read_access");
-  const botOwnerAccess = alias(communityChannelMember, "att_read_owner_access");
-  const permNone = alias(communityChannelMember, "att_read_pnone");
-  const permPoster = alias(communityChannelMember, "att_read_pposter");
-  const permRead = alias(communityChannelMember, "att_read_pread");
   const dmPeer = alias(communityChannelMember, "att_read_dm_peer");
   const blockFwd = alias(communityFriendship, "att_read_bfwd");
   const blockRev = alias(communityFriendship, "att_read_brev");
-  const anchorIdExpr = sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`;
-  const effectiveServerExpr = sql<string | null>`COALESCE(${communityChannel.serverId}, ${anchorCh.serverId})`;
-
-  const readableMessage = db
-    .select({ id: communityMessage.id })
-    .from(communityMessageAttachment)
-    .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
-    .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .leftJoin(anchorCh, eq(anchorCh.id, anchorIdExpr))
-    .leftJoin(anchorCat, eq(anchorCat.id, anchorCh.categoryId))
-    .leftJoin(viewerU, eq(viewerU.id, userId))
-    .leftJoin(viewerBot, eq(viewerBot.userId, viewerU.id))
-    .leftJoin(selfSm, and(eq(selfSm.serverId, effectiveServerExpr), eq(selfSm.userId, userId)))
-    .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorCh.id), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
-    .leftJoin(permNone, and(eq(permNone.channelId, anchorCh.id), eq(permNone.userId, viewerU.id), eq(permNone.relation, "perm_none")))
-    .leftJoin(permPoster, and(eq(permPoster.channelId, anchorCh.id), eq(permPoster.userId, viewerU.id), eq(permPoster.relation, "poster")))
-    .leftJoin(permRead, and(eq(permRead.channelId, anchorCh.id), eq(permRead.userId, viewerU.id), eq(permRead.relation, "perm_read")))
-    .leftJoin(botOwnerSm, and(eq(botOwnerSm.serverId, anchorCh.serverId), eq(botOwnerSm.userId, viewerU.ownerUserId)))
-    .leftJoin(
-      botOwnerAccess,
-      and(
-        eq(botOwnerAccess.channelId, anchorCh.id),
-        eq(botOwnerAccess.userId, viewerU.ownerUserId),
-        eq(botOwnerAccess.relation, "access"),
-      ),
-    )
+  const channelRead = applyFlatChannelReadableFilter(
+    db
+      .select({ id: communityMessage.id })
+      .from(communityMessageAttachment)
+      .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
+      .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId)),
+    "att_read",
+    userId,
+  );
+  const readableMessage = channelRead.query
     .leftJoin(
       dmPeer,
       and(
@@ -146,48 +116,8 @@ export function attachmentReadableSql(
       eq(communityMessageAttachment.attachmentId, communityAttachment.id),
       ...(channelId ? [sql`+${communityMessage.channelId} = ${channelId}`] : []),
       ...dmScopeFilter,
-      sql`(
-        CASE
-          WHEN ${communityChannel.type} IN ('dm', 'group_dm', 'work_thread') THEN (
-            ${buildDirectChannelReadableWhereSql({
-              channelType: communityChannel.type,
-              channelCreatorId: communityChannel.creatorId,
-              viewerId: viewerU.id,
-              viewerIsBot: viewerU.isBot,
-              viewerOwnerUserId: viewerU.ownerUserId,
-              viewerDeletedAt: viewerU.deletedAt,
-              selfAccessChannelId: selfAccess.channelId,
-              viewerBotIsActive: viewerBot.isActive,
-            })}
-            AND (
-              ${communityChannel.type} <> 'dm'
-              OR (${dmPeer.id} IS NOT NULL AND ${blockFwd.id} IS NULL AND ${blockRev.id} IS NULL)
-            )
-          )
-          ELSE ${buildServerAnchorReadableWhereSql({
-            channelServerId: communityChannel.serverId,
-            anchorId: anchorCh.id,
-            anchorType: anchorCh.type,
-            anchorServerId: anchorCh.serverId,
-            anchorCreatorId: anchorCh.creatorId,
-            anchorBotDefaultPermission: anchorCh.botDefaultPermission,
-            anchorCategoryPrivate: anchorCat.private,
-            userId,
-            viewerId: viewerU.id,
-            viewerIsBot: viewerU.isBot,
-            viewerOwnerUserId: viewerU.ownerUserId,
-            selfMemberId: selfSm.id,
-            selfMemberRole: selfSm.role,
-            selfAccessId: selfAccess.id,
-            permNoneId: permNone.id,
-            permPosterId: permPoster.id,
-            permReadId: permRead.id,
-            botOwnerHideMyBots: botOwnerSm.hideMyBots,
-            botOwnerAllowInPrivate: botOwnerSm.allowBotInPrivateWithoutOwner,
-            botOwnerAccessId: botOwnerAccess.id,
-          })}
-        END
-      )`,
+      channelRead.where,
+      sql`(${communityChannel.type} <> 'dm' OR (${dmPeer.id} IS NOT NULL AND ${blockFwd.id} IS NULL AND ${blockRev.id} IS NULL))`,
     ));
   const activeActor = db.select({ id: user.id }).from(user)
     .where(and(

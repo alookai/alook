@@ -12,7 +12,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
   broadcastToUserSafe,
-  fanOutBotFollowUnfollowed,
+  fanOutDroppedBotState,
   fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
@@ -300,6 +300,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     let preservedAdminBotIds: string[] = []
     let revokedReadBotIds: string[] = []
     let removedFollows: Array<{ botId: string; channelId: string; serverId: string | null }> = []
+    let removedMarks: Array<{ userId: string; channelId: string; messageId: string }> = []
     try {
       if (shouldTransitionBotDefault && changes.botDefaultPermission) {
         const otherChanges = { ...changes }
@@ -320,6 +321,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
         preservedAdminBotIds = transition?.preservedAdminBotIds ?? []
         revokedReadBotIds = transition?.revokedReadBotIds ?? []
         removedFollows = transition?.removedFollows ?? []
+        removedMarks = transition?.removedMarks ?? []
       } else {
         updated = await queries.communityChannel.updateChannel(db, channelId, changes)
       }
@@ -431,8 +433,12 @@ export const channelItemRoutes = new Hono<AppEnv>()
         }),
       )
     }
-    if (removedFollows.length > 0) {
-      void fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, new Date().toISOString())
+    if (removedFollows.length > 0 || removedMarks.length > 0) {
+      void fanOutDroppedBotState(
+        fanoutDeps,
+        { removedFollows, removedMarks },
+        new Date().toISOString(),
+      )
     }
 
     return c.json(updated)

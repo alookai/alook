@@ -1,5 +1,5 @@
 import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
-import { buildSelectProjectedSideThreadsForBotsInChannel, cleanupDroppedPermissionState, filterAndMergeRemovedBotFollows, type ProjectedRemovedBotFollowRow, type RemovedBotFollowRow } from "./channel-permission-cleanup";
+import { buildSelectProjectedSideThreadsForBotsInChannel, cleanupDroppedNonePermissionState, emptyDroppedPermissionResult, filterAndMergeRemovedBotFollows, type ProjectedRemovedBotFollowRow, type RemovedBotFollowRow, type RemovedMessageMarkRow } from "./channel-permission-cleanup";
 import { buildDeleteBotTaskEventsForUsersInChannelTree } from "./bot-task";
 import {
   buildDeleteChannelPinForUserStatement,
@@ -627,6 +627,7 @@ export async function deleteChannelMemberAndChildParticipants(
       status: "removed";
       removed: typeof communityChannelMember.$inferSelect | { id: string; creatorId: string | null };
       removedFollows: Array<{ botId: string; channelId: string; serverId: string | null }>;
+      removedMarks: RemovedMessageMarkRow[];
       removedBotUserIds?: string[];
     }
   | { status: "last-human" }
@@ -771,7 +772,12 @@ export async function deleteChannelMemberAndChildParticipants(
         channelOrChild(communityMessageMark.channelId),
         ...cascadeGuards,
       ),
-    );
+    )
+    .returning({
+      userId: communityMessageMark.userId,
+      channelId: communityMessageMark.channelId,
+      messageId: communityMessageMark.messageId,
+    });
   const removeChannelBotFollows = db
     .delete(communityBotChannelFollow)
     .where(
@@ -863,6 +869,7 @@ export async function deleteChannelMemberAndChildParticipants(
     ? [selectProjectedBotFollows, ...cleanup, removeBotAccess, handoffCreators, removeUserAccess, ...tail]
     : [selectProjectedBotFollows, handoffCreators, removeUserAccess, ...cleanup, ...tail];
   const results = (await db.batch(batch as any)) as any[];
+  const marksIdx = removeBotAccess ? 2 : 4;
   const followsIdx = removeBotAccess ? 4 : 6;
   const botAccessIdx = removeBotAccess ? 6 : -1;
   const handoffIdx = removeBotAccess ? 7 : 1;
@@ -875,6 +882,7 @@ export async function deleteChannelMemberAndChildParticipants(
     ?? null;
   if (removed) {
     const removedFollows = await filterAndMergeRemovedBotFollows(db, channelId, (results[followsIdx] as RemovedBotFollowRow[]) ?? [], (results[0] as ProjectedRemovedBotFollowRow[]) ?? [], extraBotUserIds.length > 0 ? [userId] : undefined);
+    const removedMarks = (results[marksIdx] as RemovedMessageMarkRow[]) ?? [];
     const removedBotUserIds = botAccessIdx >= 0
       ? ((results[botAccessIdx] as Array<{ userId: string }>) ?? []).map((row) => row.userId)
       : [];
@@ -882,6 +890,7 @@ export async function deleteChannelMemberAndChildParticipants(
       status: "removed",
       removed,
       removedFollows,
+      removedMarks,
       ...(extraBotUserIds.length > 0 ? { removedBotUserIds } : {}),
     };
   }
@@ -1372,20 +1381,6 @@ function loadPrivateAudienceSet(
     : Promise.resolve<Set<string> | null>(null);
 }
 
-function cleanupDroppedNonePermissionState(
-  db: Database,
-  channelId: string,
-  userIds: string[],
-  clearFollows: boolean,
-) {
-  return cleanupDroppedPermissionState(db, channelId, userIds, {
-    clearFollows,
-    clearMarks: true,
-    clearChildNotify: true,
-    clearThreadPins: true,
-  });
-}
-
 function insertExplicitPermissionOverrideRows(
   db: Database,
   channelId: string,
@@ -1520,11 +1515,11 @@ export async function setChannelPermissionOverride(
   );
   await db.batch([removeOther, insertNext] as any);
 
-  const removedFollows = data.permission === "none"
+  const dropped = data.permission === "none"
     ? await cleanupDroppedNonePermissionState(db, data.channelId, [data.userId], data.targetIsBot)
-    : [];
+    : emptyDroppedPermissionResult();
 
-  return { previousPermission, permission: data.permission, removedFollows };
+  return { previousPermission, permission: data.permission, ...dropped };
 }
 
 export async function clearChannelPermissionOverride(
@@ -1555,14 +1550,14 @@ export async function clearChannelPermissionOverride(
     ? overrideRelationToPermission(deleted[0].relation)
     : null;
   if (deleted.length === 0) {
-    return { removed: false, previousPermission: null as ChannelPermission | null, removedFollows: [] as Array<{ botId: string; channelId: string; serverId: string | null }> };
+    return { removed: false, previousPermission: null as ChannelPermission | null, ...emptyDroppedPermissionResult() };
   }
 
-  const removedFollows = data.resultingPermission === "none"
+  const dropped = data.resultingPermission === "none"
     ? await cleanupDroppedNonePermissionState(db, data.channelId, [data.userId], data.targetIsBot)
-    : [];
+    : emptyDroppedPermissionResult();
 
-  return { removed: true, previousPermission, removedFollows };
+  return { removed: true, previousPermission, ...dropped };
 }
 
 export async function transitionChannelBotDefaultPermission(
@@ -1589,7 +1584,7 @@ export async function transitionChannelBotDefaultPermission(
       channel: updated,
       preservedAdminBotIds: [] as string[],
       revokedReadBotIds: [] as string[],
-      removedFollows: [] as Array<{ botId: string; channelId: string; serverId: string | null }>,
+      ...emptyDroppedPermissionResult(),
     };
   }
 
@@ -1634,9 +1629,9 @@ export async function transitionChannelBotDefaultPermission(
   }
 
   const revokedReadBotIds = params.nextPermission === "none" ? [...droppedBotIds] : [];
-  const removedFollows = params.nextPermission === "none" && droppedBotIds.length > 0
+  const dropped = params.nextPermission === "none" && droppedBotIds.length > 0
     ? await cleanupDroppedNonePermissionState(db, params.channelId, droppedBotIds, true)
-    : [];
+    : emptyDroppedPermissionResult();
 
-  return { channel: updated, preservedAdminBotIds, revokedReadBotIds, removedFollows };
+  return { channel: updated, preservedAdminBotIds, revokedReadBotIds, ...dropped };
 }

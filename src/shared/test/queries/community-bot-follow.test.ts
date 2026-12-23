@@ -624,7 +624,7 @@ describe("communityBotFollow queries (real migrations)", () => {
       // 3. Teardown (b): dropping channel permission to none returns both parent and projected thread.
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_root", following: true })
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", serverId: "srv_1", now })
-      const droppedPermFollows = await cleanupDroppedPermissionState(db, "ch_pub", ["bot_1"], {
+      const { removedFollows: droppedPermFollows } = await cleanupDroppedPermissionState(db, "ch_pub", ["bot_1"], {
         clearFollows: true,
         clearMarks: true,
         clearChildNotify: true,
@@ -678,13 +678,13 @@ describe("communityBotFollow queries (real migrations)", () => {
       // Negative teardown ACL + archived checks for cleanupDroppedPermissionState and deleteChannelMemberAndChildParticipants:
       // owner_1 lacks access to ch_priv_no_owner (allow_bot_in_private_without_owner = 1), and ch_priv_arch is archived,
       // so neither projected thread (thr_pno / thr_pa) may leak into removedFollows.
-      const droppedNoOwner = await cleanupDroppedPermissionState(db, "ch_priv_no_owner", ["bot_1"], {
+      const { removedFollows: droppedNoOwner } = await cleanupDroppedPermissionState(db, "ch_priv_no_owner", ["bot_1"], {
         clearFollows: true,
         clearMarks: true,
         clearChildNotify: true,
       })
       expect(droppedNoOwner.some((f) => f.channelId === "thr_pno")).toBe(false)
-      const droppedArchivedParent = await cleanupDroppedPermissionState(db, "ch_priv_arch", ["bot_1"], {
+      const { removedFollows: droppedArchivedParent } = await cleanupDroppedPermissionState(db, "ch_priv_arch", ["bot_1"], {
         clearFollows: true,
         clearMarks: true,
         clearChildNotify: true,

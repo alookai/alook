@@ -153,11 +153,18 @@ export async function banUserFromServer(
       channelId: string;
       serverId: string | null;
     }>) ?? [];
+  const removedMarks =
+    (results[7] as Array<{
+      userId: string;
+      channelId: string;
+      messageId: string;
+    }>) ?? [];
 
   return {
     ban,
     wasMember: removedMember !== null,
     removedBotFollows,
+    removedMarks,
   };
 }
 

@@ -12,6 +12,7 @@ import {
 } from "../../src/db/queries/community/bot-task"
 import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel"
 import { cleanupDroppedPermissionState } from "../../src/db/queries/community/channel-permission-cleanup"
+import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member"
 import {
   getMessageMark,
   getMessageMarkWithBlockedByHandles,
@@ -30,8 +31,8 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     for (const h of handles.splice(0)) h.sqlite.close()
   })
 
-  function seedFixture() {
-    const store = createMigratedDb()
+  function seedFixture(options?: Parameters<typeof createMigratedDb>[0]) {
+    const store = createMigratedDb(options)
     handles.push(store)
     const { sqlite, db } = store
     const t0 = "2026-12-20T00:00:00.000Z"
@@ -448,7 +449,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(countEvents("ch_pub", "b_alli")).toBe(1)
     expect(countEvents("th_pub", "b_alli")).toBe(1)
     await cleanupDroppedPermissionState(db, "ch_pub", ["u_owner", "b_alli"], {
-      clearMarks: true, clearBotFollows: false, clearChildNotify: false, clearThreadPins: false,
+      clearMarks: true, clearFollows: false, clearChildNotify: false, clearThreadPins: false,
     })
     expect(countEvents("ch_pub", "b_alli")).toBe(0)
     expect(countEvents("th_pub", "b_alli")).toBe(0)
@@ -463,5 +464,360 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     })
     expect(countEvents("ch_pub", "b_alli")).toBe(0)
     expect(countEvents("ch_pub", "b_sam")).toBe(0)
+  })
+
+  it("filters historical orphan marks/done events for departed or revoked bots across hasOwnerBotTasks, listOwnerBotTaskData, and getOwnerBotTaskDetailData", async () => {
+    const { sqlite, db } = seedFixture()
+    const t0 = "2026-12-20T00:00:00.000Z"
+
+    // Peer bot owned by u_other, plus a second server srv_2 where b_alli is NOT a member (historical orphan)
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
+        ('b_peer_gone', 'peergone@bot.dev', 'PeerGone', '6099', 1, 'u_other');
+      INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator) VALUES
+        ('srv_2', 'BugReport', '', 'u_owner', '${t0}', '0734');
+      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at, hide_my_bots) VALUES
+        ('sm_owner_s2', 'srv_2', 'u_owner', 'owner', '${t0}', 0);
+      UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id = 'u_owner';
+      INSERT INTO community_category (id, server_id, name, position, private) VALUES
+        ('cat_priv_s1', 'srv_1', 'Private', 1, 1);
+      INSERT INTO community_channel (id, server_id, category_id, name, type, bot_default_permission, created_at) VALUES
+        ('ch_s2_all', 'srv_2', NULL, 'all', 'text', 'write', '${t0}'),
+        ('ch_s1_priv_real', 'srv_1', 'cat_priv_s1', 'priv-room', 'text', 'write', '${t0}'),
+        ('ch_s1_nobot', 'srv_1', NULL, 'no-bots', 'text', 'none', '${t0}'),
+        ('ch_s1_pnone', 'srv_1', NULL, 'perm-none', 'text', 'write', '${t0}'),
+        ('ch_gdm', NULL, NULL, 'Group Chat', 'group_dm', 'write', '${t0}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_owner_priv_real', 'ch_s1_priv_real', 'u_owner', 'access', '${t0}'),
+        ('cm_owner_gdm', 'ch_gdm', 'u_owner', 'access', '${t0}'),
+        ('cm_alli_pnone', 'ch_s1_pnone', 'b_alli', 'perm_none', '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m_s2', 'u_owner', 'Orphan server task', 'default', '${t0}', 'ch_s2_all', 1),
+        ('m_priv_real', 'u_owner', 'Orphan private task', 'default', '${t0}', 'ch_s1_priv_real', 1),
+        ('m_nobot', 'u_owner', 'Orphan bot_default=none task', 'default', '${t0}', 'ch_s1_nobot', 1),
+        ('m_pnone', 'u_owner', 'Orphan perm_none task', 'default', '${t0}', 'ch_s1_pnone', 1),
+        ('m_gdm', 'u_owner', 'Orphan group_dm task', 'default', '${t0}', 'ch_gdm', 1);
+      INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, created_at) VALUES
+        ('th_s2_all', 'srv_2', 'ch_s2_all', 'm_s2', 'Bug thread', 'thread', '${t0}'),
+        ('th_gdm', NULL, 'ch_gdm', 'm_gdm', 'GDM thread', 'thread', '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m_s2_th', 'u_owner', 'Orphan server thread task', 'default', '${t0}', 'th_s2_all', 1),
+        ('m_gdm_th', 'u_owner', 'Orphan group_dm thread task', 'default', '${t0}', 'th_gdm', 1);
+    `)
+
+    // Seed pre-PR #1747 orphan marks & done events for b_alli (no longer in srv_2, priv, nobot, pnone, gdm)
+    for (const [chId, msgId] of [
+      ["ch_s2_all", "m_s2"],
+      ["th_s2_all", "m_s2_th"],
+      ["ch_s1_priv_real", "m_priv_real"],
+      ["ch_s1_nobot", "m_nobot"],
+      ["ch_s1_pnone", "m_pnone"],
+      ["ch_gdm", "m_gdm"],
+      ["th_gdm", "m_gdm_th"],
+    ] as const) {
+      await markMessage(db, { userId: "b_alli", channelId: chId, messageId: msgId, note: "Ghost running" })
+      await appendBotTaskEvent(db, {
+        ownerUserId: "u_owner",
+        botId: "b_alli",
+        channelId: chId,
+        messageId: msgId,
+        kind: "done",
+        note: "Ghost done",
+        createdAt: "2026-12-20T02:00:00.000Z",
+      })
+    }
+
+    // Only orphan marks exist for u_owner's bots -> hasOwnerBotTasks MUST be false!
+    expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli", "b_sam"], "2026-12-15T00:00:00.000Z")).toBe(false)
+
+    // Owner CAN see all these channels, so visibleAnchorChannelIds includes all of them,
+    // yet listOwnerBotTaskData MUST return empty because b_alli has no access to any of them!
+    const allOwnerAnchors = ["ch_pub", "ch_s2_all", "ch_s1_priv_real", "ch_s1_nobot", "ch_s1_pnone", "ch_gdm"]
+    const orphanList = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam"],
+      visibleAnchorChannelIds: allOwnerAnchors,
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(orphanList.activeMarks).toEqual([])
+    expect(orphanList.recentDoneEvents).toEqual([])
+
+    // getOwnerBotTaskDetailData MUST NOT return orphan activeMarks, doneEvents, or ownerDoneHit=true
+    const orphanDetail = await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam"],
+      messageId: "m_s2",
+      channelId: "ch_s2_all",
+    })
+    expect(orphanDetail.activeMarks).toEqual([])
+    expect(orphanDetail.doneEvents).toEqual([])
+    expect(orphanDetail.ownerDoneHit).toBe(false)
+
+    // Now seed one LEGITIMATE mark by b_alli on ch_pub/m_pub alongside an ORPHAN peer mark/done by b_peer_gone (not in srv_1)
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Legit active" })
+    await markMessage(db, { userId: "b_peer_gone", channelId: "ch_pub", messageId: "m_pub", note: "Departed peer ghost" })
+    await appendBotTaskEvent(db, {
+      ownerUserId: "u_other",
+      botId: "b_peer_gone",
+      channelId: "ch_pub",
+      messageId: "m_pub",
+      kind: "done",
+      note: "Departed peer done",
+      createdAt: "2026-12-20T02:05:00.000Z",
+    })
+
+    expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli", "b_sam"], "2026-12-15T00:00:00.000Z")).toBe(true)
+
+    const mixedList = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam"],
+      visibleAnchorChannelIds: allOwnerAnchors,
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(mixedList.activeMarks.map((r) => [r.botId, r.messageId])).toEqual([["b_alli", "m_pub"]])
+    expect(mixedList.activePeerMarks.map((r) => r.botId)).toEqual(["b_alli"])
+    expect(mixedList.activeDoneParticipants).toEqual([])
+
+    const mixedDetail = await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam"],
+      messageId: "m_pub",
+      channelId: "ch_pub",
+    })
+    expect(mixedDetail.activeMarks.map((r) => r.botId)).toEqual(["b_alli"])
+    expect(mixedDetail.doneEvents).toEqual([])
+  })
+
+  it("returns removedMarks via RETURNING on server leave/kick, ban, private channel removal, and dropped permissions", async () => {
+    const { sqlite, db } = seedFixture()
+    const t0 = "2026-12-20T00:00:00.000Z"
+    sqlite.exec(`
+      INSERT INTO community_category (id, server_id, name, position, private) VALUES
+        ('cat_priv', 'srv_1', 'Private', 1, 1);
+      UPDATE community_channel SET category_id = 'cat_priv' WHERE id = 'ch_priv';
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_own_p', 'ch_priv', 'u_owner', 'access', '${t0}'),
+        ('cm_oth_p', 'ch_priv', 'u_other', 'access', '${t0}'),
+        ('cm_alli_p', 'ch_priv', 'b_alli', 'access', '${t0}');
+    `)
+
+    // 1. deleteChannelMemberAndChildParticipants returns removedMarks
+    await markMessage(db, { userId: "b_alli", channelId: "ch_priv", messageId: "m_priv", note: "Priv task" })
+    const privRemoved = await deleteChannelMemberAndChildParticipants(db, "ch_priv", "b_alli")
+    expect(privRemoved.status).toBe("removed")
+    if (privRemoved.status === "removed") {
+      expect(privRemoved.removedMarks).toEqual([{ userId: "b_alli", channelId: "ch_priv", messageId: "m_priv" }])
+    }
+
+    // 2. cleanupDroppedPermissionState returns removedMarks for channel + child thread
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Pub task" })
+    await markMessage(db, { userId: "b_alli", channelId: "th_pub", messageId: "m_thread_msg", note: "Thread task" })
+    const permDropped = await cleanupDroppedPermissionState(db, "ch_pub", ["b_alli"], {
+      clearFollows: true,
+      clearMarks: true,
+      clearChildNotify: true,
+      clearThreadPins: true,
+    })
+    expect(permDropped.removedMarks.map((m) => `${m.userId}:${m.channelId}:${m.messageId}`).sort()).toEqual([
+      "b_alli:ch_pub:m_pub",
+      "b_alli:th_pub:m_thread_msg",
+    ])
+
+    // 3. removeMemberAndOwnerBots returns removedMarks for kicked/left bot
+    await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId: "m_pub", note: "Before kick" })
+    const kicked = await removeMemberAndOwnerBots(db, "sm_b_alli", "srv_1", "b_alli", [])
+    expect(kicked?.removedMarks).toEqual([{ userId: "b_alli", channelId: "ch_pub", messageId: "m_pub" }])
+
+    // 4. banUserFromServer returns removedMarks for banned bot (including child thread)
+    await markMessage(db, { userId: "b_sam", channelId: "th_pub", messageId: "m_thread_msg", note: "Before ban" })
+    const banned = await banUserFromServer(db, {
+      serverId: "srv_1",
+      targetUserId: "b_sam",
+      bannedBy: "u_owner",
+      reason: "Test",
+      botUserIds: [],
+    })
+    expect(banned.removedMarks).toEqual([{ userId: "b_sam", channelId: "th_pub", messageId: "m_thread_msg" }])
+  })
+
+  it("enforces bot readability boundaries across dm, work_thread, private unattended, hide_my_bots + overrides, and soft-deleted bots, and keeps EQP optimal (P1-1 / P2-2)", async () => {
+    const captured: Array<{ sql: string; params: unknown[] }> = []
+    const { sqlite, db } = seedFixture({
+      logQuery: (sql, params) => {
+        captured.push({ sql, params })
+      },
+    })
+    const t0 = "2026-12-20T00:00:00.000Z"
+
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId, deletedAt) VALUES
+        ('b_deleted', 'del@bot.dev', 'DeletedBot', '6098', 1, 'u_owner', '${t0}'),
+        ('b_other', 'otherbot@bot.dev', 'OtherBot', '6097', 1, 'u_other', NULL);
+      INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at) VALUES
+        ('mach_owner', 'u_owner', 'OwnerMac', 'online', '${t0}', '${t0}'),
+        ('mach_other', 'u_other', 'OtherMac', 'online', '${t0}', '${t0}');
+      INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at) VALUES
+        ('b_alli', 'mach_owner', 'claude', 1, '${t0}'),
+        ('b_sam', 'mach_owner', 'claude', 0, '${t0}'),
+        ('b_other', 'mach_other', 'claude', 1, '${t0}');
+      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at, hide_my_bots, allow_bot_in_private_without_owner) VALUES
+        ('sm_u_other', 'srv_1', 'u_other', 'member', '${t0}', 0, 0),
+        ('sm_b_deleted', 'srv_1', 'b_deleted', 'member', '${t0}', 1, 0),
+        ('sm_b_other', 'srv_1', 'b_other', 'member', '${t0}', 1, 0);
+      INSERT INTO community_category (id, server_id, name, position, private) VALUES
+        ('cat_priv_bound', 'srv_1', 'Private', 2, 1);
+      INSERT INTO community_channel (id, server_id, category_id, name, type, bot_default_permission, creator_id, created_at) VALUES
+        ('ch_dm_ok', NULL, NULL, 'dm', 'dm', 'write', 'u_owner', '${t0}'),
+        ('ch_dm_no_bot', NULL, NULL, 'dm2', 'dm', 'write', 'u_owner', '${t0}'),
+        ('ch_wt', NULL, NULL, 'Work', 'work_thread', 'write', 'u_owner', '${t0}'),
+        ('ch_priv_unatt', 'srv_1', 'cat_priv_bound', 'unattended', 'text', 'write', 'u_other', '${t0}'),
+        ('ch_nobot_hide', 'srv_1', NULL, 'nobot-hide', 'text', 'none', 'u_owner', '${t0}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_dm_ok_o', 'ch_dm_ok', 'u_owner', 'access', '${t0}'),
+        ('cm_dm_ok_b', 'ch_dm_ok', 'b_alli', 'access', '${t0}'),
+        ('cm_dm_no_o', 'ch_dm_no_bot', 'u_owner', 'access', '${t0}'),
+        ('cm_wt_alli', 'ch_wt', 'b_alli', 'access', '${t0}'),
+        ('cm_wt_sam', 'ch_wt', 'b_sam', 'access', '${t0}'),
+        ('cm_wt_other', 'ch_wt', 'b_other', 'access', '${t0}'),
+        ('cm_unatt_other', 'ch_priv_unatt', 'u_other', 'access', '${t0}'),
+        ('cm_unatt_alli', 'ch_priv_unatt', 'b_alli', 'access', '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m_dm_ok', 'u_owner', 'DM ok', 'default', '${t0}', 'ch_dm_ok', 1),
+        ('m_dm_no_bot', 'u_owner', 'DM no bot', 'default', '${t0}', 'ch_dm_no_bot', 1),
+        ('m_wt', 'u_owner', 'Work task', 'default', '${t0}', 'ch_wt', 1),
+        ('m_unatt', 'u_other', 'Unattended priv', 'default', '${t0}', 'ch_priv_unatt', 1),
+        ('m_nobot_hide', 'u_owner', 'No bot default', 'default', '${t0}', 'ch_nobot_hide', 1);
+    `)
+
+    // 1. DM: legit access vs missing access
+    await markMessage(db, { userId: "b_alli", channelId: "ch_dm_ok", messageId: "m_dm_ok", note: "DM active" })
+    await markMessage(db, { userId: "b_alli", channelId: "ch_dm_no_bot", messageId: "m_dm_no_bot", note: "DM orphan" })
+
+    // 2. work_thread: active owned bot (b_alli) visible; inactive bot (b_sam) & foreign-owner bot (b_other) excluded
+    await markMessage(db, { userId: "b_alli", channelId: "ch_wt", messageId: "m_wt", note: "WT active" })
+    await markMessage(db, { userId: "b_sam", channelId: "ch_wt", messageId: "m_wt", note: "WT inactive" })
+    await markMessage(db, { userId: "b_other", channelId: "ch_wt", messageId: "m_wt", note: "WT wrong owner" })
+
+    // 3. Soft-deleted bot with uncleaned mark & done event excluded everywhere
+    await markMessage(db, { userId: "b_deleted", channelId: "ch_pub", messageId: "m_pub", note: "Deleted bot mark" })
+    await appendBotTaskEvent(db, {
+      ownerUserId: "u_owner",
+      botId: "b_deleted",
+      channelId: "ch_pub",
+      messageId: "m_pub",
+      kind: "done",
+      note: "Deleted bot done",
+      createdAt: "2026-12-20T02:00:00.000Z",
+    })
+
+    // 4. Private channel unattended check: owner NOT in ch_priv_unatt & allow_bot_in_private_without_owner = 0 -> excluded
+    await markMessage(db, { userId: "b_alli", channelId: "ch_priv_unatt", messageId: "m_unatt", note: "Unattended" })
+
+    // 5. hide_my_bots = 1 (default) on bot_default_permission = 'none' -> b_alli readable; hide_my_bots = 0 -> excluded unless perm_read/poster
+    await markMessage(db, { userId: "b_alli", channelId: "ch_nobot_hide", messageId: "m_nobot_hide", note: "NoBot" })
+    await markMessage(db, { userId: "b_sam", channelId: "ch_nobot_hide", messageId: "m_nobot_hide", note: "NoBot Sam" })
+
+    const anchors = ["ch_pub", "ch_dm_ok", "ch_dm_no_bot", "ch_wt", "ch_priv_unatt", "ch_nobot_hide"]
+    const list1 = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam", "b_deleted"],
+      visibleAnchorChannelIds: anchors,
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(list1.activeMarks.map((r) => `${r.botId}:${r.messageId}`).sort()).toEqual([
+      "b_alli:m_dm_ok",
+      "b_alli:m_nobot_hide",
+      "b_alli:m_wt",
+      "b_sam:m_nobot_hide",
+    ])
+    expect(list1.activePeerMarks.some((r) => r.botId === "b_other" || r.botId === "b_deleted")).toBe(false)
+    expect(list1.recentDoneEvents.some((r) => r.botId === "b_deleted")).toBe(false)
+
+    // Flip allow_bot_in_private_without_owner = 1 -> unattended private mark now readable
+    sqlite.prepare("UPDATE community_server_member SET allow_bot_in_private_without_owner = 1 WHERE server_id = 'srv_1' AND user_id = 'u_owner'").run()
+    const listUnattAllowed = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      visibleAnchorChannelIds: ["ch_priv_unatt"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(listUnattAllowed.activeMarks.map((r) => r.messageId)).toEqual(["m_unatt"])
+
+    // Flip allow_bot_in_private_without_owner back to 0 and add owner to ch_priv_unatt -> readable because owner present
+    sqlite.prepare("UPDATE community_server_member SET allow_bot_in_private_without_owner = 0 WHERE server_id = 'srv_1' AND user_id = 'u_owner'").run()
+    sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('cm_unatt_o', 'ch_priv_unatt', 'u_owner', 'access', ?)").run(t0)
+    const listOwnerPresent = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      visibleAnchorChannelIds: ["ch_priv_unatt"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(listOwnerPresent.activeMarks.map((r) => r.messageId)).toEqual(["m_unatt"])
+
+    // Flip hide_my_bots = 0 on srv_1 -> both bots excluded on ch_nobot_hide until perm_read (b_alli) / poster (b_sam) granted
+    sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id = 'u_owner'").run()
+    const listVisibleNoBot = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam"],
+      visibleAnchorChannelIds: ["ch_nobot_hide"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(listVisibleNoBot.activeMarks).toEqual([])
+
+    sqlite.exec(`
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_nb_read', 'ch_nobot_hide', 'b_alli', 'perm_read', '${t0}'),
+        ('cm_nb_post', 'ch_nobot_hide', 'b_sam', 'poster', '${t0}');
+    `)
+    const listWithOverrides = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli", "b_sam"],
+      visibleAnchorChannelIds: ["ch_nobot_hide"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(listWithOverrides.activeMarks.map((r) => r.botId).sort()).toEqual(["b_alli", "b_sam"])
+
+    // P1-1 + P2-2 real-compiled-SQL EXPLAIN QUERY PLAN assertions (no hand-copied SQL)
+    await appendBotTaskEvent(db, {
+      ownerUserId: "u_owner",
+      botId: "b_alli",
+      channelId: "ch_pub",
+      messageId: "m_pub",
+      kind: "done",
+      note: "EQP done",
+      createdAt: "2026-12-20T02:10:00.000Z",
+    })
+    captured.length = 0
+    await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      visibleAnchorChannelIds: ["ch_pub"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    await getOwnerBotTaskDetailData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      messageId: "m_pub",
+      channelId: "ch_pub",
+    })
+
+    const explainFor = (marker: string) => {
+      const entry = captured.find((q) => q.sql.includes(marker))
+      expect(entry, `expected captured SQL containing ${marker}`).toBeDefined()
+      return sqlite.prepare(`EXPLAIN QUERY PLAN ${entry!.sql}`).all(...entry!.params) as Array<{ detail: string }>
+    }
+
+    // P1-1: ownerDoneRead (dbt_od_anchor) drives from idx_bot_task_event_message_created with 0 TEMP B-TREE
+    const ownerDonePlan = explainFor("dbt_od_anchor")
+    expect(ownerDonePlan.some((r) => r.detail.includes("idx_bot_task_event_message_created"))).toBe(true)
+    expect(ownerDonePlan.some((r) => r.detail.includes("idx_bot_task_event_owner_kind_created"))).toBe(false)
+    expect(ownerDonePlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
+
+    // P2-2: peerMarksRead, detailMarksRead, detailDoneRead have at most 1 SEARCH on user (no duplicate user join)
+    for (const marker of ["lbt_peer_anchor", "dbt_mk_anchor", "dbt_dn_anchor"]) {
+      const plan = explainFor(marker)
+      const userSearches = plan.filter((r) => /\bSEARCH\s+(?:user|"user"|\S+_u)\b/.test(r.detail))
+      expect(userSearches.length, `${marker} plan should not search user twice`).toBe(1)
+    }
   })
 })

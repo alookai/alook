@@ -457,37 +457,58 @@ export async function fanOutProfileUpdate(
   }
 }
 
-export async function fanOutBotFollowUnfollowed(
+export type DroppedBotFollow = {
+  channelId: string
+  serverId: string | null
+  botId: string
+  ownerUserId?: string | null
+}
+
+export type DroppedMessageMark = {
+  userId: string
+  channelId: string
+  messageId: string
+}
+
+export async function fanOutDroppedBotState(
   deps: ApiFanoutDeps,
-  follows: readonly {
-    channelId: string
-    serverId: string | null
-    botId: string
-    ownerUserId?: string | null
-  }[],
+  opts: {
+    removedFollows?: readonly DroppedBotFollow[]
+    removedMarks?: readonly DroppedMessageMark[]
+    excludeOwnerUserIds?: readonly string[]
+  },
   updatedAt: string,
 ): Promise<void> {
-  if (follows.length === 0) return
+  const follows = opts.removedFollows ?? []
+  const marks = opts.removedMarks ?? []
+  if (follows.length === 0 && marks.length === 0) return
   try {
-    const ownerByBotId = new Map<string, string>()
-    const missingBotIds: string[] = []
+    const excludedOwners = new Set(opts.excludeOwnerUserIds ?? [])
+    const followOwnerByBotId = new Map<string, string>()
+    const markOwnerByBotId = new Map<string, string>()
+    const lookupIds = new Set<string>()
     for (const follow of follows) {
       if (follow.ownerUserId) {
-        ownerByBotId.set(follow.botId, follow.ownerUserId)
-      } else if (!ownerByBotId.has(follow.botId)) {
-        missingBotIds.push(follow.botId)
+        followOwnerByBotId.set(follow.botId, follow.ownerUserId)
+        markOwnerByBotId.set(follow.botId, follow.ownerUserId)
+      } else {
+        lookupIds.add(follow.botId)
       }
     }
-    if (missingBotIds.length > 0) {
-      const uniqueMissing = [...new Set(missingBotIds)]
-      const users = await queries.user.getUsersByIdsInternal(deps.db, uniqueMissing)
+    for (const mark of marks) {
+      if (!markOwnerByBotId.has(mark.userId)) lookupIds.add(mark.userId)
+    }
+    if (lookupIds.size > 0) {
+      const users = await queries.user.getUsersByIdsInternal(deps.db, [...lookupIds])
       for (const u of users) {
-        if (u.ownerUserId) ownerByBotId.set(u.id, u.ownerUserId)
+        if (!u.ownerUserId) continue
+        followOwnerByBotId.set(u.id, u.ownerUserId)
+        if (u.isBot) markOwnerByBotId.set(u.id, u.ownerUserId)
       }
     }
     const deliveries: ApiCommunityUserDelivery[] = []
     for (const follow of follows) {
-      const ownerId = ownerByBotId.get(follow.botId)
+      const ownerId = followOwnerByBotId.get(follow.botId)
       if (!ownerId) continue
       deliveries.push({
         userId: ownerId,
@@ -501,11 +522,34 @@ export async function fanOutBotFollowUnfollowed(
         },
       })
     }
+    const seenTaskKeys = new Set<string>()
+    for (const mark of marks) {
+      const ownerId = markOwnerByBotId.get(mark.userId)
+      if (!ownerId || excludedOwners.has(ownerId)) continue
+      const key = `${ownerId}:${mark.userId}:${mark.messageId}`
+      if (seenTaskKeys.has(key)) continue
+      seenTaskKeys.add(key)
+      deliveries.push({
+        userId: ownerId,
+        event: {
+          type: WS_EVENTS.BOT_TASK_UPDATE,
+          botId: mark.userId,
+          channelId: mark.channelId,
+          messageId: mark.messageId,
+          state: "done",
+          updatedAt,
+        },
+      })
+    }
     if (deliveries.length > 0) {
       await broadcastDeliveriesSafe(deps, deliveries)
     }
   } catch (err) {
-    log.warn("fanout_bot_follow_unfollowed_failed", { count: follows.length, err: String(err) })
+    log.warn("fanout_dropped_bot_state_failed", {
+      follows: follows.length,
+      marks: marks.length,
+      err: String(err),
+    })
   }
 }
 
@@ -537,15 +581,14 @@ export async function fanoutServerMemberRemoval(
     serverId: string
     removedUserIds: string[]
     railChangedUserId?: string
-    removedBotFollows: readonly {
-      channelId: string
-      serverId: string | null
-      botId: string
-      ownerUserId?: string | null
-    }[]
+    removedBotFollows: readonly DroppedBotFollow[]
+    removedMarks?: readonly DroppedMessageMark[]
+    excludeOwnerUserIds?: readonly string[]
   },
 ): Promise<void> {
   const updatedAt = new Date().toISOString()
+  const removedMarks = opts.removedMarks ?? []
+  const hasDroppedBotState = opts.removedBotFollows.length > 0 || removedMarks.length > 0
   await runBoundedTasks([
     ...(opts.removedUserIds.length > 0
       ? [() => publishServerMemberLeaves(deps, opts.serverId, opts.removedUserIds)]
@@ -558,8 +601,19 @@ export async function fanoutServerMemberRemoval(
             }),
         ]
       : []),
-    ...(opts.removedBotFollows.length > 0
-      ? [() => fanOutBotFollowUnfollowed(deps, opts.removedBotFollows, updatedAt)]
+    ...(hasDroppedBotState
+      ? [
+          () =>
+            fanOutDroppedBotState(
+              deps,
+              {
+                removedFollows: opts.removedBotFollows,
+                removedMarks,
+                excludeOwnerUserIds: opts.excludeOwnerUserIds,
+              },
+              updatedAt,
+            ),
+        ]
       : []),
   ])
 }
