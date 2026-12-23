@@ -38,7 +38,13 @@ describe("packed daemon agent-driver boundary", () => {
     try {
       execPackageManagerSync(
         ["pack", "--pack-destination", root],
-        { cwd: packageRoot, maxBuffer: 20 * 1024 * 1024 },
+        {
+          cwd: packageRoot,
+          // Bypass Turbo cache read/write so prepack picks up the gitignored
+          // synthetic macOS helper without polluting the shared build cache.
+          env: { ...process.env, TURBO_CACHE: "local:,remote:" },
+          maxBuffer: 20 * 1024 * 1024,
+        },
       );
       if (existsSync(prebuiltMacosDist)) {
         builtMacosHelperMode = statSync(prebuiltMacosDist).mode;
