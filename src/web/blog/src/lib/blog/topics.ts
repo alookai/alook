@@ -55,6 +55,7 @@ export const blogTopics = [
       { slug: "claude-agent-teams", userJob: "Find stalled Claude teammates and review a team’s work" },
       { slug: "vercel-board", userJob: "Understand how teams use Vercel Board for agent tasks and conversations" },
       { slug: "multiplayer-ai", userJob: "Choose how coding teammates share AI work through projects, channels, or existing agents" },
+      { slug: "multiplayer-claude-code", userJob: "Compare 5 live multiplayer Claude Code setups across Claude Tag, terminal sharing, MCP hubs, Delta, and shared team IM rooms" },
       { slug: "connect-claude-code-and-codex-to-slack", userJob: "Connect local Claude Code and Codex CLI to Slack or zero-seat shared rooms with Slack bot integration and scheduled offline runs" },
       { slug: "vibe-coding-technical-debt", userJob: "Cut vibe coding technical debt with stability-phase AGENTS.md rules and engineering guardrails" },
       { slug: "cursor-agent-teams", userJob: "Choose Cursor subagents, independent agents, or Projects for a task" },
