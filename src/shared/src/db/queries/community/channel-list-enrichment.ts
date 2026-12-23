@@ -1,5 +1,6 @@
-import { and, eq, gt, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   accountChannelCursor,
   communityChannel,
@@ -7,9 +8,19 @@ import {
   communityMessage,
   communityServerMember,
 } from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
+import { workThreadMeta } from "../../work-threads-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch, runBatchDynamic } from "../../batch";
+import { createBatchPlan, runBatch, runBatchDynamic } from "../../batch";
+import {
+  buildAccountBlockedPeerIdsQuery,
+  buildAccountHomeChannelsWithCursorQuery,
+  buildAccountTopLevelChannelsWithMetaQuery,
+  foldAccountDiscovery,
+} from "../../../community/kernel/discovery";
+import { buildUserChannelAccessAndOverridesQuery } from "./channel";
+import { buildUnreadMentionsBatchQuery, listUnreadMentions } from "./mention";
 import { jsonTextSet } from "../json-set";
 import { formatCanonicalMessageRef, type ChannelListLastMessage } from "../../../community/cli-contract";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
@@ -39,6 +50,7 @@ export interface ParticipatingActiveThreadRow {
   serverId: string | null;
   parentChannelId: string;
   parentMessageId: string | null;
+  parentMessageSeq?: number | null;
   lastMessageAt: string | null;
   createdAt: string;
 }
@@ -332,13 +344,166 @@ export async function enrichChannelListMetadata(
   return out;
 }
 
-export async function listParticipatingActiveThreadsForUser(db: Database, userId: string): Promise<ParticipatingActiveThreadRow[]> {
-  const rows = await db
-    .select(ACTIVE_THREAD_SELECT)
+export function buildParticipatingActiveThreadsQuery(db: Database, userId: string) {
+  const openerMsg = alias(communityMessage, "cl_part_thread_opener");
+  return db
+    .select({
+      ...ACTIVE_THREAD_SELECT,
+      parentMessageSeq: sql<number | null>`${openerMsg.seq}`.as("cl_part_parent_seq"),
+    })
     .from(communityChannelMember)
     .innerJoin(communityChannel, activeThreadJoinCond(communityChannelMember.channelId))
+    .leftJoin(openerMsg, eq(openerMsg.id, communityChannel.parentMessageId))
     .where(and(eq(communityChannelMember.userId, userId), sql`${communityChannelMember.relation} = 'notify'`));
-  return rows.filter((r): r is ParticipatingActiveThreadRow => r.parentChannelId !== null);
+}
+
+export async function listParticipatingActiveThreadsForUser(db: Database, userId: string): Promise<ParticipatingActiveThreadRow[]> {
+  const rows = await buildParticipatingActiveThreadsQuery(db, userId);
+  return rows.flatMap((r) => (r.parentChannelId !== null ? [{ ...r, parentChannelId: r.parentChannelId }] : []));
+}
+
+/**
+ * Single Wave-2 D1 batch discovery for `GET /api/community/servers/channels?view=recent`:
+ * collapses servers, visible top-level channels + category privacy, home DMs/group DMs,
+ * owned work threads, participating active threads (with opener seq), and unread mentions
+ * into one batched round-trip (eliminating serial server/category/mention/opener waves).
+ */
+export async function batchDiscoverGlobalRecentChannels(
+  db: Database,
+  userId: string,
+  limit: number,
+) {
+  const plan = createBatchPlan();
+  const topSlot = plan.add(buildAccountTopLevelChannelsWithMetaQuery(db, userId));
+  const memSlot = plan.add(buildUserChannelAccessAndOverridesQuery(db, userId));
+  const homeSlot = plan.add(buildAccountHomeChannelsWithCursorQuery(db, userId, { includeWorkThreads: true }));
+  const blockedSlot = plan.add(buildAccountBlockedPeerIdsQuery(db, userId));
+  const partThreadSlot = plan.add(buildParticipatingActiveThreadsQuery(db, userId));
+  const actorSlot = plan.add(
+    db
+      .select({
+        isBot: user.isBot,
+        deletedAt: user.deletedAt,
+        ownerUserId: user.ownerUserId,
+        botActive: communityBotBinding.isActive,
+      })
+      .from(user)
+      .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
+      .where(eq(user.id, userId))
+      .limit(1),
+  );
+  const ownerWtSlot = plan.add(
+    db
+      .select({
+        channelId: communityChannel.id,
+        title: communityChannel.name,
+        updatedAt: workThreadMeta.updatedAt,
+      })
+      .from(workThreadMeta)
+      .innerJoin(
+        communityChannel,
+        and(
+          eq(communityChannel.id, workThreadMeta.channelId),
+          eq(communityChannel.type, "work_thread"),
+          eq(communityChannel.creatorId, userId),
+        ),
+      )
+      .where(and(eq(workThreadMeta.ownerUserId, userId), isNull(workThreadMeta.archivedAt)))
+      .orderBy(desc(workThreadMeta.updatedAt)),
+  );
+  const botWtSlot = plan.add(
+    db
+      .select({
+        channelId: communityChannel.id,
+        title: communityChannel.name,
+        creatorId: communityChannel.creatorId,
+        updatedAt: workThreadMeta.updatedAt,
+      })
+      .from(communityChannelMember)
+      .innerJoin(
+        communityChannel,
+        and(
+          eq(communityChannel.id, communityChannelMember.channelId),
+          eq(communityChannel.type, "work_thread"),
+        ),
+      )
+      .innerJoin(workThreadMeta, eq(workThreadMeta.channelId, communityChannel.id))
+      .where(
+        and(
+          eq(communityChannelMember.userId, userId),
+          eq(communityChannelMember.relation, "access"),
+          isNull(workThreadMeta.archivedAt),
+        ),
+      ),
+  );
+  const mentionSlot = plan.add(buildUnreadMentionsBatchQuery(db, userId, limit + 1));
+
+  const res = await plan.execute(db);
+  const discovery = foldAccountDiscovery(
+    userId,
+    res.get(topSlot),
+    res.get(memSlot),
+    res.get(homeSlot),
+    [],
+    [],
+    res.get(blockedSlot),
+  );
+  const participatingThreads: ParticipatingActiveThreadRow[] = res
+    .get(partThreadSlot)
+    .flatMap((r) => (r.parentChannelId !== null ? [{ ...r, parentChannelId: r.parentChannelId }] : []));
+  const actor = res.get(actorSlot)[0];
+  const allowedCreatorId =
+    !actor || actor.deletedAt !== null
+      ? null
+      : actor.isBot
+        ? actor.botActive && actor.ownerUserId
+          ? actor.ownerUserId
+          : null
+        : userId;
+  const workThreads =
+    !allowedCreatorId
+      ? []
+      : allowedCreatorId === userId
+        ? res.get(ownerWtSlot).map((r) => ({
+            channelId: r.channelId,
+            title: r.title ?? "",
+            updatedAt: r.updatedAt,
+          }))
+        : res
+            .get(botWtSlot)
+            .filter((r) => r.creatorId === allowedCreatorId)
+            .map((r) => ({
+              channelId: r.channelId,
+              title: r.title ?? "",
+              updatedAt: r.updatedAt,
+            }))
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const visibleAnchorIds = [
+    ...discovery.visibleTopLevelChannels.filter((ch) => !ch.archived).map((ch) => ch.id),
+    ...discovery.groupDmChannelIds,
+    ...discovery.dmChannelIds,
+    ...workThreads.map((wt) => wt.channelId),
+  ];
+  const visibleAnchorSet = new Set(visibleAnchorIds);
+  const rawMentions = res.get(mentionSlot);
+  const filteredMentions = rawMentions.filter((r) =>
+    visibleAnchorSet.has(r.channelParentChannelId ?? r.msgChannelId),
+  );
+  const unreadMentionChannelIds =
+    rawMentions.length > limit && filteredMentions.length < limit && visibleAnchorIds.length > 0
+      ? new Set(
+          (await listUnreadMentions(db, userId, { limit, visibleAnchorChannelIds: visibleAnchorIds })).map(
+            (r) => r.message.channelId,
+          ),
+        )
+      : new Set(filteredMentions.slice(0, limit).map((r) => r.msgChannelId));
+
+  return {
+    discovery,
+    participatingThreads,
+    workThreads,
+    unreadMentionChannelIds,
+  };
 }
 
 export async function listMessageSeqsByIds(db: Database, messageIds: readonly string[]): Promise<Map<string, number>> {

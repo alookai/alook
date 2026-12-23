@@ -722,30 +722,22 @@ function toWakeBotFields<TName extends string | null>(botUserId: string, r: {
   };
 }
 
-export function buildWakeCandidatesQuery(
-  db: Database, uniqueRecipients: readonly string[],
-  channelId: string,
-) {
+export function buildWakeCandidatesQuery(db: Database, uniqueRecipients: readonly string[], channelId: string) {
+  const idSet = jsonTextSet(db, uniqueRecipients).as("wake_recipient_ids");
   return db
     .select({
-      botUserId: user.id,
-      ...BOT_WAKE_COLUMNS,
+      botUserId: user.id, ...BOT_WAKE_COLUMNS,
       allowRemoteMachines: communityBotBinding.allowRemoteMachines,
       instruction: communityUserProfile.aboutMe,
       lastReadSeq: accountChannelCursor.readSeq,
       floorSeq: accountChannelCursor.floorSeq,
     })
-    .from(communityBotBinding)
-    .innerJoin(user, eq(user.id, communityBotBinding.userId))
+    .from(idSet)
+    .crossJoin(communityBotBinding)
+    .crossJoin(user)
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
-    .leftJoin(accountChannelCursor, and(
-      eq(accountChannelCursor.accountId, communityBotBinding.userId),
-      eq(accountChannelCursor.channelId, channelId),
-    ))
-    .where(and(
-      inArray(communityBotBinding.userId, jsonTextSet(db, uniqueRecipients)),
-      eq(communityBotBinding.isActive, true),
-    ));
+    .leftJoin(accountChannelCursor, and(eq(accountChannelCursor.accountId, communityBotBinding.userId), eq(accountChannelCursor.channelId, channelId)))
+    .where(and(eq(communityBotBinding.userId, idSet.value), eq(communityBotBinding.isActive, true), eq(user.id, communityBotBinding.userId)));
 }
 
 export function mapWakeCandidateRows(

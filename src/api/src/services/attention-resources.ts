@@ -29,6 +29,12 @@ export async function hydrateAttentionResources(
   opts?: {
     prefetchedMessages?: readonly ApiPrefetchedBundleMessage[]
     preloadedViewerServerIds?: readonly string[]
+    preloadedAccessMemberships?: ReadonlyArray<{
+      channelId: string
+      userId: string
+      relation: "access"
+      source: string
+    }>
     readState?: CommunityReadStateSnapshot
   },
 ): Promise<AccountAttentionSnapshot> {
@@ -48,6 +54,12 @@ export async function hydrateAttentionResources(
     ...(opts?.prefetchedMessages ? { prefetchedMessages: opts.prefetchedMessages } : {}),
     ...(opts?.preloadedViewerServerIds
       ? { preloadedViewerServerIds: opts.preloadedViewerServerIds }
+      : {}),
+    ...(opts?.preloadedAccessMemberships
+      ? {
+          preloadedAccessMemberships: opts.preloadedAccessMemberships,
+          skipNotifyMemberships: true,
+        }
       : {}),
   })
   return AccountAttentionSnapshotSchema.parse({
@@ -73,6 +85,13 @@ export async function readCommunityResourceBundle(
     prefetchedChannels?: readonly ApiPrefetchedBundleChannel[]
     prefetchedMessages?: readonly ApiPrefetchedBundleMessage[]
     preloadedViewerServerIds?: readonly string[]
+    preloadedAccessMemberships?: ReadonlyArray<{
+      channelId: string
+      userId: string
+      relation: "access"
+      source: string
+    }>
+    skipNotifyMemberships?: boolean
     sidebarHydration?: {
       serverId: string
       threadIds: readonly string[]
@@ -217,6 +236,8 @@ export async function readCommunityResourceBundle(
       reactionsByMessage: batched.contextReactionsByMessage,
     }
   } else if (canBatch) {
+    const usePreloadedMemberships =
+      Boolean(input.preloadedAccessMemberships) && input.skipNotifyMemberships === true
     const batchRootMedia =
       requestedMessageIds.length > 0 && (allMessagesPrefetched || !input.allowMissingMessages)
     const batched = await queries.communityBatchReads.batchReadResourceBundle(db, {
@@ -230,6 +251,7 @@ export async function readCommunityResourceBundle(
       profileServerId,
       alwaysHideNonFriendBots: effectiveAlwaysHideNonFriends,
       profileScope,
+      ...(usePreloadedMemberships ? { skipMemberships: true } : {}),
       ...(batchRootMedia ? { contextMessageIds: requestedMessageIds } : {}),
       ...(allMessagesPrefetched
         ? {
@@ -247,7 +269,9 @@ export async function readCommunityResourceBundle(
           return row ? [row] : []
         })
     serverRows = batched.serverRows
-    membershipRows = batched.membershipRows
+    membershipRows = usePreloadedMemberships
+      ? input.preloadedAccessMemberships!.filter((row) => allowedIdSet.has(row.channelId))
+      : batched.membershipRows
     categories = batched.categories
     dmPeerRows = batched.dmPeerRows
     initialProfiles = batched.initialProfiles

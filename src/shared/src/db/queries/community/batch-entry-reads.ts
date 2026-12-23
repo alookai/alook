@@ -25,6 +25,7 @@ import {
   buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
   extractAuthorProfileRows,
   listedMessageProjection,
+  messageCursorCondition,
   parseEmbeds,
   type ListedMessageRow,
   type RawBatchedMessageWithProfileRow,
@@ -51,11 +52,18 @@ export type EntryCoreMode =
   | { kind: "tail"; limit: number; tag?: string }
   | { kind: "anchor_id"; anchorId: string }
   | { kind: "anchor_seq"; anchorSeq: number }
-  | { kind: "read_pointer" };
+  | { kind: "read_pointer"; pageSize?: number; tag?: string };
 
 export type EntryAnchorPointer = {
   id: string;
   createdAt: string;
+};
+
+export type EntryPrefetchedAround = {
+  older: ListedMessageRow[];
+  newer: ListedMessageRow[];
+  hasMoreOlder: boolean;
+  hasMoreNewer: boolean;
 };
 
 /**
@@ -108,6 +116,7 @@ export async function batchReadEntryCore(
   revision: number;
   readState: AccountReadState | null;
   readPointerAnchor?: EntryAnchorPointer | null;
+  readPointerAround?: EntryPrefetchedAround;
   tailRows?: ListedMessageRow[];
   anchorRow?: EntryAnchorPointer | null;
   openerRow?: BatchedMessageRow | null;
@@ -150,21 +159,71 @@ export async function batchReadEntryCore(
       .limit(1),
   );
 
-  const tailSlot = plan.addIf(input.mode.kind === "tail", () => {
-    const mode = input.mode as Extract<EntryCoreMode, { kind: "tail" }>;
-    const base = db
+  const rpPageSize =
+    input.mode.kind === "read_pointer" && typeof input.mode.pageSize === "number" && input.mode.pageSize > 0
+      ? input.mode.pageSize
+      : undefined;
+  const rpOlderHalf = rpPageSize !== undefined ? Math.ceil(rpPageSize / 2) : 0;
+  const rpNewerHalf = rpPageSize !== undefined ? Math.floor(rpPageSize / 2) : 0;
+  const rpTag = input.mode.kind === "read_pointer" ? input.mode.tag : undefined;
+  const entryRpAnchor = db.$with("entry_rp_anchor").as(
+    db
+      .select({
+        anchorId: sql<string>`${communityMessage.id}`.as("anchor_id"),
+        anchorCreatedAt: sql<string>`${communityMessage.createdAt}`.as("anchor_created_at"),
+      })
+      .from(accountChannelCursor)
+      .innerJoin(
+        communityMessage,
+        and(
+          eq(communityMessage.id, accountChannelCursor.readMessageId),
+          eq(communityMessage.channelId, input.channelId),
+        ),
+      )
+      .innerJoin(user, eq(user.id, communityMessage.authorId))
+      .where(
+        and(
+          eq(accountChannelCursor.accountId, input.viewerId),
+          eq(accountChannelCursor.channelId, input.channelId),
+          isNotNull(accountChannelCursor.readMessageId),
+        ),
+      )
+      .limit(1),
+  );
+  const rpAnchorCreatedAt = sql<string>`(SELECT anchor_created_at FROM entry_rp_anchor)`;
+  const rpAnchorId = sql<string>`(SELECT anchor_id FROM entry_rp_anchor)`;
+  const selectListedForEntry = (tag?: string, withRpCte = false) => {
+    const base = (withRpCte ? db.with(entryRpAnchor) : db)
       .select(listedMessageProjection)
       .from(communityMessage)
       .innerJoin(user, eq(communityMessage.authorId, user.id));
-    return (mode.tag
+    return tag
       ? base.innerJoin(
           communityMessageTag,
           and(
             eq(communityMessageTag.messageId, communityMessage.id),
-            eq(communityMessageTag.tag, mode.tag),
+            eq(communityMessageTag.tag, tag),
           ),
         )
-      : base)
+      : base;
+  };
+  const rpCursor = { createdAt: rpAnchorCreatedAt, id: rpAnchorId };
+  const readPointerOlderSlot = plan.addIf(rpPageSize !== undefined, () =>
+    selectListedForEntry(rpTag, true)
+      .where(and(eq(communityMessage.channelId, input.channelId), messageCursorCondition(rpCursor, "lt")))
+      .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
+      .limit(rpOlderHalf + 1),
+  );
+  const readPointerNewerSlot = plan.addIf(rpPageSize !== undefined, () =>
+    selectListedForEntry(rpTag, true)
+      .where(and(eq(communityMessage.channelId, input.channelId), messageCursorCondition(rpCursor, "gte")))
+      .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
+      .limit(rpNewerHalf + 2),
+  );
+
+  const tailSlot = plan.addIf(input.mode.kind === "tail", () => {
+    const mode = input.mode as Extract<EntryCoreMode, { kind: "tail" }>;
+    return selectListedForEntry(mode.tag)
       .where(eq(communityMessage.channelId, input.channelId))
       .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
       .limit(mode.limit);
@@ -259,11 +318,25 @@ export async function batchReadEntryCore(
         ? { id: readPointerRow.anchorId, createdAt: readPointerRow.anchorCreatedAt }
         : null
       : undefined;
+  const rawRpOlder = res.get(readPointerOlderSlot);
+  const rawRpNewer = res.get(readPointerNewerSlot);
+  const readPointerAround: EntryPrefetchedAround | undefined =
+    readPointerAnchor && rpPageSize !== undefined && rawRpOlder !== undefined && rawRpNewer !== undefined
+      ? (() => {
+          const hasMoreOlder = rawRpOlder.length > rpOlderHalf;
+          const older = (hasMoreOlder ? rawRpOlder.slice(0, rpOlderHalf) : rawRpOlder).map(parseEmbeds);
+          const newerBudget = rpNewerHalf + 1;
+          const hasMoreNewer = rawRpNewer.length > newerBudget;
+          const newer = (hasMoreNewer ? rawRpNewer.slice(0, newerBudget) : rawRpNewer).map(parseEmbeds);
+          return { older, newer, hasMoreOlder, hasMoreNewer };
+        })()
+      : undefined;
 
   return {
     revision: res.get(revSlot)[0]?.revision ?? 0,
     readState,
     ...(readPointerAnchor !== undefined ? { readPointerAnchor } : {}),
+    ...(readPointerAround !== undefined ? { readPointerAround } : {}),
     ...(rawTail !== undefined ? { tailRows: rawTail.map(parseEmbeds) } : {}),
     ...(rawAnchor !== undefined ? { anchorRow: rawAnchor[0] ?? null } : {}),
     ...(rawOpener !== undefined ? { openerRow: mapParsedMessages(rawOpener)[0] ?? null } : {}),
@@ -293,6 +366,7 @@ export async function batchEnrichEntryMessages(
     serverId?: string | null;
     channelType?: string | null;
     profileScope?: ActorVisibilityScope;
+    prefetchedLatestSeq?: number;
     openerReplyTo?: { parentChannelId: string; replyToId: string };
     newBoundary?: { afterSeq: number; isWorkThread: boolean };
   },

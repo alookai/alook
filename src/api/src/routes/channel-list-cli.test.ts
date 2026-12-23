@@ -130,6 +130,14 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
     const serialized = JSON.stringify(body)
     expect(serialized).not.toContain("isBot")
     expect(serialized).not.toContain("ownerUserId")
+
+    // Bot caller: covers bot-accessible work_thread_meta join + participating thread opener seq parity
+    const botRecentRes = await req("/servers/channels?view=recent&limit=10", BOT_HDRS)
+    expect(botRecentRes.status).toBe(200)
+    const botRecentBody = (await botRecentRes.json()) as { channels: ChannelListItem[] }
+    expect(botRecentBody.channels.map((c) => c.ref)).toEqual([
+      "/Alook#5620/issues/#397", "/.work/wt_1", "/.group/grp_1", "/Alook#5620/general", "/Alook#5620/issues",
+    ])
   })
 
   it("serves --server .dm with Direct Messages category excluding blocked/deleted peers, and enriched --server <handle> for Bot", async () => {

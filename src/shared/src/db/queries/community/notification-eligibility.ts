@@ -1,7 +1,9 @@
-import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { aliasedTable, and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   accountChannelCursor,
+  communityCategory,
   communityMention,
   communityMessage,
   communityChannel,
@@ -22,7 +24,7 @@ import {
   resolveEffectiveNotificationLevelWithSource,
 } from "../../../community/notification-level";
 import { jsonTextSet } from "../json-set";
-import { channelReadableSql } from "./channel";
+import { createFlatChannelReadablePlan } from "./channel-readable-sql";
 import { dmPeerReadableSql } from "./dm";
 
 type SqlValue = string | number | SQLWrapper;
@@ -321,19 +323,53 @@ export function buildNotificationEligibilityQuery(
   uniqueIds: readonly string[],
   messageId: string,
 ) {
-  const channelSql = {
-    id: communityChannel.id,
-    serverId: communityChannel.serverId,
-    parentChannelId: communityChannel.parentChannelId,
-    defaultNotificationLevel: communityChannel.defaultNotificationLevel,
-    type: communityChannel.type,
-  };
-  const attention = hasAttentionSql(user.id, communityMessage.id);
-  return db
+  const anchorCh = aliasedTable(communityChannel, "ne_anchor");
+  const anchorCat = alias(communityCategory, "ne_cat");
+  const notifSrvRow = alias(communityServer, "ne_srv");
+  const notifCh = alias(communityNotificationSetting, "ne_notif_ch");
+  const notifParent = alias(communityNotificationSetting, "ne_notif_parent");
+  const notifSrv = alias(communityNotificationSetting, "ne_notif_srv");
+  const targetUserIds = jsonTextSet(db, uniqueIds).as("ne_user_ids");
+  const anchorIdExpr = sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`;
+  const effectiveServerExpr = sql<string | null>`COALESCE(${communityChannel.serverId}, ${anchorCh.serverId})`;
+  const channelDefaultSql = effectiveChannelDefaultSql(
+    communityChannel.defaultNotificationLevel,
+    communityChannel.type,
+  );
+  const parentDefaultSql = sql<NotificationLevelValue | null>`case
+    when ${communityChannel.parentChannelId} is not null then ${effectiveChannelDefaultSql(anchorCh.defaultNotificationLevel, anchorCh.type)}
+  end`;
+  const flatLevelSql = sql<NotificationLevelValue>`coalesce(
+    ${notifCh.level},
+    ${notifParent.level},
+    ${notifSrv.level},
+    ${channelDefaultSql},
+    ${parentDefaultSql},
+    ${notifSrvRow.defaultNotificationLevel},
+    'all'
+  )`;
+  const attention = sql<boolean>`exists(
+    select 1 from ${communityMention}
+    where ${communityMention.messageId} = ${communityMessage.id}
+      and +${communityMention.userId} = ${user.id}
+  )`;
+  const readablePlan = createFlatChannelReadablePlan("ne", user.id, {
+    viewerUser: {
+      id: user.id,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+      deletedAt: user.deletedAt,
+    },
+    prefetchedAnchor: {
+      channel: anchorCh,
+      category: anchorCat,
+    },
+  });
+  const baseQuery = db
     .select({
       userId: user.id,
       isBot: user.isBot,
-      currentLevel: currentEffectiveLevelSql(user.id, channelSql).as("current_level"),
+      currentLevel: flatLevelSql.as("current_level"),
       hasAttention: sql<boolean>`(${attention})`.as("has_attention"),
       isUnread: sql<boolean>`
         ${communityMessage.deletedAt} IS NULL
@@ -341,22 +377,20 @@ export function buildNotificationEligibilityQuery(
         AND ${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))
       `.as("is_unread"),
       isReadable: sql<boolean>`(${and(
-        channelReadableSql(user.id, {
-          id: communityChannel.id,
-          type: communityChannel.type,
-          serverId: communityChannel.serverId,
-          parentChannelId: communityChannel.parentChannelId,
-          creatorId: communityChannel.creatorId,
-        }),
+        readablePlan.where,
         or(
           ne(communityChannel.type, "dm"),
           dmPeerReadableSql(db, user.id, communityChannel.id),
         ),
       )!})`.as("is_readable"),
     })
-    .from(user)
-    .innerJoin(communityMessage, eq(communityMessage.id, messageId))
+    .from(communityMessage)
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+    .leftJoin(anchorCh, eq(anchorCh.id, anchorIdExpr))
+    .leftJoin(anchorCat, eq(anchorCat.id, anchorCh.categoryId))
+    .leftJoin(notifSrvRow, eq(notifSrvRow.id, effectiveServerExpr))
+    .crossJoin(targetUserIds)
+    .innerJoin(user, eq(user.id, targetUserIds.value))
     .leftJoin(
       accountChannelCursor,
       and(
@@ -364,7 +398,32 @@ export function buildNotificationEligibilityQuery(
         eq(accountChannelCursor.channelId, communityMessage.channelId),
       ),
     )
-    .where(and(inArray(user.id, jsonTextSet(db, uniqueIds)), isNull(user.deletedAt)));
+    .leftJoin(
+      notifCh,
+      and(
+        eq(notifCh.userId, user.id),
+        eq(notifCh.channelId, communityChannel.id),
+        isNotNull(notifCh.channelId),
+      ),
+    )
+    .leftJoin(
+      notifParent,
+      and(
+        eq(notifParent.userId, user.id),
+        eq(notifParent.channelId, communityChannel.parentChannelId),
+        isNotNull(notifParent.channelId),
+      ),
+    )
+    .leftJoin(
+      notifSrv,
+      and(
+        eq(notifSrv.userId, user.id),
+        eq(notifSrv.serverId, effectiveServerExpr),
+        isNotNull(notifSrv.serverId),
+        isNull(notifSrv.channelId),
+      ),
+    );
+  return readablePlan.apply(baseQuery).where(and(eq(communityMessage.id, messageId), isNull(user.deletedAt)));
 }
 
 export function mapNotificationEligibilityRows(

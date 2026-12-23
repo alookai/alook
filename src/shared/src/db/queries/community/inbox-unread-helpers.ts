@@ -234,7 +234,7 @@ export function buildServerUnreadQuery(
   userId: string,
   ids: string[],
   mode: UnreadQueryMode,
-  opts?: { skipAttentionStats?: boolean },
+  opts?: { skipAttentionStats?: boolean; skipServerName?: boolean },
 ) {
   const idSet = jsonTextSet(db, ids).as(`srv_${mode}_ids`);
   const isPassive = mode === "passive";
@@ -256,23 +256,26 @@ export function buildServerUnreadQuery(
           unreadOnly: true,
           attentionOnly: true,
         }).as("attention_stats");
-  return db
-    .select({
-      channelId: sql<string>`${communityChannel.id}`.as("channel_id"),
-      channelName: sql<string>`${communityChannel.name}`.as("channel_name"),
-      serverId: communityChannel.serverId,
-      serverName: sql<string>`${communityServer.name}`.as("server_name"),
-      type: communityChannel.type,
-      parentChannelId: communityChannel.parentChannelId,
-      fallbackAt: sql<string>`COALESCE(${communityChannel.lastMessageAt}, ${communityChannel.createdAt})`.as(
-        "fallback_at",
-      ),
-      unreadStats,
-      attentionStats,
-    })
-    .from(idSet)
-    .crossJoin(communityChannel)
-    .innerJoin(communityServer, eq(communityServer.id, communityChannel.serverId))
+  const selectCols = {
+    channelId: sql<string>`${communityChannel.id}`.as("channel_id"),
+    channelName: sql<string>`${communityChannel.name}`.as("channel_name"),
+    serverId: communityChannel.serverId,
+    serverName: opts?.skipServerName
+      ? sql<string>`''`.as("server_name")
+      : sql<string>`${communityServer.name}`.as("server_name"),
+    type: communityChannel.type,
+    parentChannelId: communityChannel.parentChannelId,
+    fallbackAt: sql<string>`COALESCE(${communityChannel.lastMessageAt}, ${communityChannel.createdAt})`.as(
+      "fallback_at",
+    ),
+    unreadStats,
+    attentionStats,
+  };
+  const baseFrom = db.select(selectCols).from(idSet).crossJoin(communityChannel);
+  const withServer = opts?.skipServerName
+    ? baseFrom
+    : baseFrom.innerJoin(communityServer, eq(communityServer.id, communityChannel.serverId));
+  return withServer
     .innerJoin(
       communityServerMember,
       and(

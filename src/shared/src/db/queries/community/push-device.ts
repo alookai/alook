@@ -267,6 +267,7 @@ export interface ActivePushTarget {
 }
 
 export function buildActivePushTargetsQuery(db: Database, uniqueIds: readonly string[]) {
+  const idSet = jsonTextSet(db, uniqueIds).as("push_target_ids");
   return db
     .select({
       id: communityPushDevice.id,
@@ -276,9 +277,16 @@ export function buildActivePushTargetsQuery(db: Database, uniqueIds: readonly st
       isBot: user.isBot,
       deletedAt: user.deletedAt,
     })
-    .from(communityPushDevice)
-    .innerJoin(user, eq(user.id, communityPushDevice.userId))
-    .where(and(inArray(communityPushDevice.userId, jsonTextSet(db, uniqueIds)), isNull(communityPushDevice.disabledAt)));
+    .from(idSet)
+    .crossJoin(communityPushDevice)
+    .crossJoin(user)
+    .where(
+      and(
+        eq(communityPushDevice.userId, idSet.value),
+        isNull(communityPushDevice.disabledAt),
+        eq(user.id, communityPushDevice.userId),
+      ),
+    );
 }
 
 export function mapActivePushTargetRows(

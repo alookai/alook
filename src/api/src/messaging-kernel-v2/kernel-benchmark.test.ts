@@ -27,8 +27,25 @@ describe("Messaging Kernel V2 quantitative benchmark & scaling harness", () => {
         console.log("\n" + markdown)
       }
 
-      const expectedRows = preset === "bench" ? 16 : 15
+      const expectedRows = preset === "bench" ? 23 : 22
       expect(report.rows).toHaveLength(expectedRows)
+      expect(report.realD1Meta.hasStatTables).toBe(false)
+      expect(report.realD1Meta.migrationCount).toBeGreaterThanOrEqual(170)
+      expect(report.realD1Meta.triggerCount).toBeGreaterThan(0)
+
+      const realD1Rows = report.rows.filter((r) => r.category === "real-d1-http")
+      expect(realD1Rows).toHaveLength(7)
+      for (const row of realD1Rows) {
+        expect(row.syncRowsRead).toBeGreaterThan(0)
+        expect(row.totalRowsRead).toBeGreaterThan(0)
+        expect(row.payloadBytes).toBeGreaterThan(0)
+        expect(row.syncD1Waves).toBeGreaterThan(0)
+      }
+      const send30 = realD1Rows.find((r) => r.id === "real_d1_post_messages_30m")
+      const send80 = realD1Rows.find((r) => r.id === "real_d1_post_messages_80m")
+      expect(send30?.bgRowsRead ?? 0).toBeGreaterThan(0)
+      expect(send80?.bgRowsRead ?? 0).toBeGreaterThan(send30?.bgRowsRead ?? 0)
+
       for (const row of report.rows) {
         expect(row.syncSqlCount).toBeGreaterThan(0)
         expect(row.syncD1Waves).toBeGreaterThan(0)
@@ -39,6 +56,6 @@ describe("Messaging Kernel V2 quantitative benchmark & scaling harness", () => {
       expect(contention).toBeDefined()
       expect(typeof contention?.extra?.casRetries).toBe("number")
     },
-    180_000,
+    300_000,
   )
 })

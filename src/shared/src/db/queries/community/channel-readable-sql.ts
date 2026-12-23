@@ -214,17 +214,22 @@ type FlatViewerUserRef = {
 };
 
 /**
- * Flat-join channel readability filter (0 correlated EXISTS, 10-11 PK/UNIQUE LEFT JOINs)
+ * Flat-join channel readability plan (0 correlated EXISTS, 10-11 PK/UNIQUE LEFT JOINs)
  * reusing `buildDirectChannelReadableWhereSql` and `buildServerAnchorReadableWhereSql`.
  */
-export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...args: any[]) => any }>(
-  query: TQuery,
+export function createFlatChannelReadablePlan(
   prefix: string,
   userId: string | SQLWrapper,
-  opts?: { viewerUser?: FlatViewerUserRef },
-): { query: TQuery; where: SQL<boolean>; viewerUser: FlatViewerUserRef } {
-  const anchorCh = aliasedTable(communityChannel, `${prefix}_anchor`);
-  const anchorCat = alias(communityCategory, `${prefix}_cat`);
+  opts?: {
+    viewerUser?: FlatViewerUserRef;
+    prefetchedAnchor?: {
+      channel: ReturnType<typeof aliasedTable<typeof communityChannel>>;
+      category: ReturnType<typeof alias<typeof communityCategory, string>>;
+    };
+  },
+) {
+  const anchorCh = opts?.prefetchedAnchor?.channel ?? aliasedTable(communityChannel, `${prefix}_anchor`);
+  const anchorCat = opts?.prefetchedAnchor?.category ?? alias(communityCategory, `${prefix}_cat`);
   const viewerU = opts?.viewerUser ?? alias(user, `${prefix}_u`);
   const viewerBot = alias(communityBotBinding, `${prefix}_bot`);
   const selfSm = alias(communityServerMember, `${prefix}_sm`);
@@ -237,28 +242,34 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
   const anchorIdExpr = sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`;
   const effectiveServerExpr = sql<string | null>`COALESCE(${communityChannel.serverId}, ${anchorCh.serverId})`;
 
-  let joined = query
-    .leftJoin(anchorCh, eq(anchorCh.id, anchorIdExpr))
-    .leftJoin(anchorCat, eq(anchorCat.id, anchorCh.categoryId));
-  if (!opts?.viewerUser) {
-    joined = joined.leftJoin(viewerU, and(eq(viewerU.id, userId), isNull(viewerU.deletedAt)));
-  }
-  joined = joined
-    .leftJoin(viewerBot, eq(viewerBot.userId, viewerU.id))
-    .leftJoin(selfSm, and(eq(selfSm.serverId, effectiveServerExpr), eq(selfSm.userId, userId)))
-    .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorCh.id), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
-    .leftJoin(permNone, and(eq(permNone.channelId, anchorCh.id), eq(permNone.userId, viewerU.id), eq(permNone.relation, "perm_none")))
-    .leftJoin(permPoster, and(eq(permPoster.channelId, anchorCh.id), eq(permPoster.userId, viewerU.id), eq(permPoster.relation, "poster")))
-    .leftJoin(permRead, and(eq(permRead.channelId, anchorCh.id), eq(permRead.userId, viewerU.id), eq(permRead.relation, "perm_read")))
-    .leftJoin(botOwnerSm, and(eq(botOwnerSm.serverId, anchorCh.serverId), eq(botOwnerSm.userId, viewerU.ownerUserId)))
-    .leftJoin(
-      botOwnerAccess,
-      and(
-        eq(botOwnerAccess.channelId, anchorCh.id),
-        eq(botOwnerAccess.userId, viewerU.ownerUserId),
-        eq(botOwnerAccess.relation, "access"),
-      ),
-    ) as TQuery;
+  const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery => {
+    let joined = opts?.prefetchedAnchor
+      ? query
+      : query
+          .leftJoin(anchorCh, eq(anchorCh.id, anchorIdExpr))
+          .leftJoin(anchorCat, eq(anchorCat.id, anchorCh.categoryId));
+    if (!opts?.viewerUser) {
+      joined = joined.leftJoin(viewerU, and(eq(viewerU.id, userId), isNull(viewerU.deletedAt)));
+    }
+    return joined
+      .leftJoin(viewerBot, and(sql`+${viewerU.isBot} = 1`, eq(viewerBot.userId, viewerU.id)))
+      .leftJoin(selfSm, and(eq(selfSm.serverId, effectiveServerExpr), eq(selfSm.userId, userId)))
+      .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorCh.id), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
+      .leftJoin(permNone, and(eq(permNone.channelId, anchorCh.id), eq(permNone.userId, viewerU.id), eq(permNone.relation, "perm_none")))
+      .leftJoin(permPoster, and(sql`+${viewerU.isBot} = 1`, eq(permPoster.channelId, anchorCh.id), eq(permPoster.userId, viewerU.id), eq(permPoster.relation, "poster")))
+      .leftJoin(permRead, and(sql`+${viewerU.isBot} = 1`, eq(permRead.channelId, anchorCh.id), eq(permRead.userId, viewerU.id), eq(permRead.relation, "perm_read")))
+      .leftJoin(botOwnerSm, and(sql`+${viewerU.isBot} = 1`, eq(botOwnerSm.serverId, anchorCh.serverId), eq(botOwnerSm.userId, viewerU.ownerUserId)))
+      .leftJoin(
+        botOwnerAccess,
+        and(
+          sql`+${viewerU.isBot} = 1`,
+          eq(anchorCat.private, 1),
+          eq(botOwnerAccess.channelId, anchorCh.id),
+          eq(botOwnerAccess.userId, viewerU.ownerUserId),
+          eq(botOwnerAccess.relation, "access"),
+        ),
+      ) as TQuery;
+  };
 
   const activeUserGuard = opts?.viewerUser ? sql`AND +${viewerU.deletedAt} IS NULL` : sql``;
   const where = sql<boolean>`(
@@ -305,5 +316,21 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
     END
   )`;
 
-  return { query: joined, where, viewerUser: viewerU };
+  return { apply, where, viewerUser: viewerU };
+}
+
+export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...args: any[]) => any }>(
+  query: TQuery,
+  prefix: string,
+  userId: string | SQLWrapper,
+  opts?: {
+    viewerUser?: FlatViewerUserRef;
+    prefetchedAnchor?: {
+      channel: ReturnType<typeof aliasedTable<typeof communityChannel>>;
+      category: ReturnType<typeof alias<typeof communityCategory, string>>;
+    };
+  },
+): { query: TQuery; where: SQL<boolean>; viewerUser: FlatViewerUserRef } {
+  const plan = createFlatChannelReadablePlan(prefix, userId, opts);
+  return { query: plan.apply(query), where: plan.where, viewerUser: plan.viewerUser };
 }

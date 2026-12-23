@@ -262,6 +262,9 @@ async function enrichMessages(
                 initialProfileIds,
                 serverId: scope.serverId ?? null,
                 channelType: scope.channelType ?? null,
+                ...(scope.prefetchedLatestSeq !== undefined
+                  ? { prefetchedLatestSeq: scope.prefetchedLatestSeq }
+                  : {}),
                 ...(entryOptions?.openerReplyTo ? { openerReplyTo: entryOptions.openerReplyTo } : {}),
                 ...(entryOptions?.newBoundary ? { newBoundary: entryOptions.newBoundary } : {}),
               }),
@@ -594,6 +597,7 @@ export async function readCommunityMessageWindow(
     includeRefs?: boolean
     readProfiles?: ApiResourceProfileReader
     prefetchedTailRows?: Awaited<ReturnType<typeof queries.communityMessage.listMessages>>
+    prefetchedAround?: Awaited<ReturnType<typeof queries.communityMessage.listMessagesAround>>
     prefetchedAnchor?: { id: string; createdAt: string } | null
     hasPrefetchedAnchor?: boolean
     entryBatch?: ApiEnrichEntryOptions
@@ -671,12 +675,14 @@ export async function readCommunityMessageWindow(
         details: [COMMUNITY_CONVERSATION_ANCHOR_MISSING],
       }
     }
-    const around = await queries.communityMessage.listMessagesAround(db, {
-      channelId,
-      anchor: { createdAt: anchor.createdAt, id: anchor.id },
-      limit: pageSize,
-      tag,
-    })
+    const around =
+      input.prefetchedAround
+      ?? (await queries.communityMessage.listMessagesAround(db, {
+        channelId,
+        anchor: { createdAt: anchor.createdAt, id: anchor.id },
+        limit: pageSize,
+        tag,
+      }))
     const { items, ...page } = buildAnchorResponse(around.older, around.newer, {
       hasMoreOlder: around.hasMoreOlder,
       hasMoreNewer: around.hasMoreNewer,

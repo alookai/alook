@@ -59,7 +59,7 @@ function compareByLastAtDesc(
   return aKey !== bKey ? bKey.localeCompare(aKey) : a.ref.localeCompare(b.ref)
 }
 
-function toDmItem(row: DmRow): ChannelListItem<"dm"> {
+function toDmItem(row: Pick<DmRow, "otherUserName" | "otherUserDiscriminator">): ChannelListItem<"dm"> {
   const peerHandle = formatHandle(row.otherUserName, row.otherUserDiscriminator)
   return { ref: formatCanonicalRef({ type: "dm", peerSegment: peerHandle })!, name: peerHandle, type: "dm", visibility: "private" }
 }
@@ -286,52 +286,29 @@ export async function listGlobalRecentChannelsForCli(
   userId: string,
   limit = DEFAULT_LIMIT,
 ): Promise<{ channels: ChannelListItem[] }> {
-  const [dmRows, readableDmIds, groupDms, workThreads, servers, participatingThreads] = await Promise.all([
-    retry(() => queries.communityDm.listDMs(db, userId)),
-    retry(() => queries.communityInbox.listReadableDmChannelIds(db, userId)),
-    retry(() => queries.communityGroupDm.listGroupDMs(db, userId)),
-    retry(() => queries.communityWorkThread.listAccessibleWorkThreadsForUser(db, userId)),
-    retry(() => queries.communityServer.listUserServers(db, userId)),
-    retry(() => queries.communityChannelList.listParticipatingActiveThreadsForUser(db, userId)),
-  ])
-
-  const serverById = new Map(servers.map((s) => [s.id, s]))
-  const serverIds = servers.map((s) => s.id)
-  const [channelsByServer, categoriesByServer] = serverIds.length > 0
-    ? await Promise.all([
-        retry(() => queries.communityChannel.listServerChannelsForViewerBatch(db, serverIds, userId)),
-        retry(() => queries.communityCategory.listCategoriesByServers(db, serverIds)),
-      ])
-    : [new Map(), new Map()]
-
-  const visibleTopLevelById = new Map<string, { id: string; name: string; type: string; serverId: string; isPrivate: boolean; lastMessageAt: string | null; createdAt: string }>()
-  for (const server of servers) {
-    const privateCatIds = new Set((categoriesByServer.get(server.id) ?? []).filter((c: { private: number | null }) => (c.private ?? 0) === 1).map((c: { id: string }) => c.id))
-    for (const ch of channelsByServer.get(server.id) ?? []) {
-      if (!ch.archived) {
-        visibleTopLevelById.set(ch.id, {
-          id: ch.id, name: ch.name ?? ch.id, type: ch.type, serverId: server.id,
-          isPrivate: Boolean(ch.categoryId && privateCatIds.has(ch.categoryId)),
-          lastMessageAt: ch.lastMessageAt ?? null, createdAt: ch.createdAt,
-        })
-      }
-    }
+  const discovered = await retry(() =>
+    queries.communityChannelList.batchDiscoverGlobalRecentChannels(db, userId, limit),
+  )
+  const { discovery, workThreads, participatingThreads, unreadMentionChannelIds: unreadMentionIds } = discovered
+  const serverById = discovery.serverSummaryById
+  const visibleTopLevelById = new Map<string, {
+    id: string; name: string; type: string; serverId: string; isPrivate: boolean; lastMessageAt: string | null; createdAt: string
+  }>()
+  for (const ch of discovery.visibleTopLevelChannels) {
+    if (ch.archived || !ch.serverId) continue
+    const full = discovery.channelById.get(ch.id)
+    visibleTopLevelById.set(ch.id, {
+      id: ch.id, name: ch.name ?? ch.id, type: ch.type ?? "text", serverId: ch.serverId,
+      isPrivate: discovery.privateTopLevelChannelIds.has(ch.id),
+      lastMessageAt: full?.lastMessageAt ?? null, createdAt: full?.createdAt ?? "",
+    })
   }
-
-  const readableDmSet = new Set(readableDmIds)
+  const readableDmSet = new Set(discovery.dmChannelIds)
+  const groupDms = discovery.groupDmChannelIds.length > 0
+    ? await retry(() => queries.communityGroupDm.listGroupDmSummariesByChannelIds(db, discovery.groupDmChannelIds))
+    : []
   const groupDmById = new Map(groupDms.map((g) => [g.id, g]))
   const workThreadIdSet = new Set(workThreads.map((wt) => wt.channelId))
-  const visibleAnchorIds = [
-    ...visibleTopLevelById.keys(),
-    ...groupDmById.keys(),
-    ...readableDmSet,
-    ...workThreadIdSet,
-  ]
-  const unreadMentions = visibleAnchorIds.length > 0
-    ? await retry(() => queries.communityMention.listUnreadMentions(db, userId, { limit, visibleAnchorChannelIds: visibleAnchorIds }))
-    : []
-  const unreadMentionIds = new Set(unreadMentions.map((r) => r.message.channelId))
-
   const participatingById = new Map(participatingThreads.map((t) => [t.id, t]))
   const missingMentionThreadIds = [...unreadMentionIds].filter(
     (id) => !participatingById.has(id) && !visibleTopLevelById.has(id) && !groupDmById.has(id) && !readableDmSet.has(id) && !workThreadIdSet.has(id),
@@ -346,16 +323,29 @@ export async function listGlobalRecentChannelsForCli(
   const sortedThreads = [...activeThreads]
     .sort((a, b) => Number(unreadMentionIds.has(b.id)) - Number(unreadMentionIds.has(a.id)) || (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt))
     .slice(0, preCap)
-  const threadOpenerIds = sortedThreads.map((t) => t.parentMessageId).filter((id): id is string => Boolean(id))
-  const openerSeqByMsgId = threadOpenerIds.length > 0
-    ? await retry(() => queries.communityChannelList.listMessageSeqsByIds(db, threadOpenerIds))
-    : new Map<string, number>()
+  const openerSeqByMsgId = new Map<string, number>()
+  const missingOpenerIds: string[] = []
+  for (const t of sortedThreads) {
+    if (!t.parentMessageId) continue
+    if (typeof t.parentMessageSeq === "number" && t.parentMessageSeq > 0) openerSeqByMsgId.set(t.parentMessageId, t.parentMessageSeq)
+    else missingOpenerIds.push(t.parentMessageId)
+  }
+  if (missingOpenerIds.length > 0) {
+    for (const [id, seq] of await retry(() => queries.communityChannelList.listMessageSeqsByIds(db, missingOpenerIds))) {
+      openerSeqByMsgId.set(id, seq)
+    }
+  }
 
   const candidates: GlobalCandidate[] = []
   const push = (id: string, activityAt: string, item: ChannelListItem, serverId?: string | null) =>
     candidates.push({ id, serverId, activityAt, hasUnreadMention: unreadMentionIds.has(id), item })
 
-  for (const dm of dmRows) if (readableDmSet.has(dm.id)) push(dm.id, dm.lastMessageAt ?? dm.createdAt, toDmItem(dm))
+  for (const id of discovery.dmChannelIds) {
+    const peer = discovery.dmPeerByChannelId.get(id)
+    if (!peer) continue
+    const full = discovery.channelById.get(id)
+    push(id, full?.lastMessageAt ?? full?.createdAt ?? peer.lastMessageAt, toDmItem(peer))
+  }
   for (const g of groupDms) push(g.id, g.lastMessageAt ?? g.createdAt, toGroupDmItem(g))
   for (const wt of workThreads) push(wt.channelId, wt.updatedAt, toWorkThreadItem(wt))
   for (const ch of visibleTopLevelById.values()) {
