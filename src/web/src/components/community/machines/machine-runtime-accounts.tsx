@@ -119,9 +119,14 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
 }) {
   const [copiedKey, setCopiedKey] = useState<"code" | "link" | null>(null)
   const [codeDraft, setCodeDraft] = useState("")
+  const [submittingRequest, setSubmittingRequest] = useState(false)
+  const [submittedAgyFlowKey, setSubmittedAgyFlowKey] = useState<string | null>(null)
   const needsCodeInput = flow.status === "awaiting_code"
   const safeError = formatLoginFlowError(flow.error)
   const prompt = codeInputPrompt(poolId)
+  const flowSubmitKey = `${flow.flowId}:${flow.status}:${flow.error ?? ""}`
+  const submittingCode = submittingRequest || (poolId === "agy" && submittedAgyFlowKey === flowSubmitKey)
+
   const copyValue = async (kind: "code" | "link", text: string | undefined, message: string) => {
     if (!text) return
     try {
@@ -132,12 +137,27 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
       toast.error("Copy failed")
     }
   }
+  const codeSubmitBusy = Boolean(disabled) || submittingCode
+  const handleCodeSubmit = async () => {
+    const trimmed = codeDraft.trim()
+    if (!trimmed || codeSubmitBusy) return
+    setSubmittingRequest(true)
+    if (poolId === "agy") setSubmittedAgyFlowKey(flowSubmitKey)
+    try {
+      const ok = await onSubmitCode?.(flow.flowId, trimmed)
+      if (ok === false && poolId === "agy") setSubmittedAgyFlowKey(null)
+    } catch {
+      if (poolId === "agy") setSubmittedAgyFlowKey(null)
+    } finally {
+      setSubmittingRequest(false)
+    }
+  }
   return (
     <Card size="sm" data-slot="runtime-account-login-panel" className="gap-2.5 p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
           <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
-          <span className="truncate">Waiting for sign-in…</span>
+          <span className="truncate">{submittingCode ? "Verifying sign-in…" : "Waiting for sign-in…"}</span>
         </span>
         <Button type="button" variant="ghost" size="sm" disabled={cancelDisabled} className="-my-1.5 -mr-1.5 h-11 shrink-0 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:my-0 sm:mr-0 sm:h-7 sm:px-2" onClick={() => void onCancel?.(flow.flowId)}>
           Cancel
@@ -174,17 +194,23 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
           className="flex items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault()
-            const trimmed = codeDraft.trim()
-            if (trimmed) void onSubmitCode?.(flow.flowId, trimmed)
+            void handleCodeSubmit()
           }}
         >
-          <Input value={codeDraft} maxLength={512} disabled={disabled} placeholder={prompt.placeholder} aria-label={prompt.placeholder} className="h-11 min-w-0 flex-1 font-mono text-xs sm:h-8" onChange={(event) => setCodeDraft(event.target.value)} />
-          <Button type="submit" variant={flow.verificationUrl ? "secondary" : "default"} size="sm" disabled={disabled || !codeDraft.trim()} className="min-h-11 shrink-0 px-3.5 sm:min-h-8">Submit</Button>
+          <Input value={codeDraft} maxLength={4096} disabled={codeSubmitBusy} placeholder={prompt.placeholder} aria-label={prompt.placeholder} className="h-11 min-w-0 flex-1 font-mono text-xs sm:h-8" onChange={(event) => setCodeDraft(event.target.value)} />
+          <Button type="submit" variant={flow.verificationUrl ? "secondary" : "default"} size="sm" disabled={codeSubmitBusy || !codeDraft.trim()} className="min-h-11 shrink-0 gap-1.5 px-3.5 sm:min-h-8">
+            {submittingCode ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
+            {submittingCode ? "Verifying…" : "Submit"}
+          </Button>
         </form>
       ) : null}
       {safeError ? <p className="text-xs text-destructive">{safeError}</p> : null}
       <p className="text-xs leading-relaxed text-muted-foreground">
-        {needsCodeInput ? prompt.hint : "Finish signing in your browser — this list updates automatically."}
+        {submittingCode
+          ? "Completing sign-in on this machine — this usually takes a few seconds."
+          : needsCodeInput
+            ? prompt.hint
+            : "Finish signing in your browser — this list updates automatically."}
       </p>
     </Card>
   )

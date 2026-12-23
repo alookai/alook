@@ -488,5 +488,20 @@ process.exit(${exitCode});
       env: { PATH: process.env.PATH, GEMINI_HOME: join(root, "a3"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
     });
     expect(overflow).toMatchObject({ status: "error", code: "invalid_response", retryable: true });
+
+    // Managed GEMINI_HOME passes --gemini_dir and --app_data_dir before usage --json
+    const capturedCalls: string[][] = [];
+    const spawnSpy = vi.fn((_cmd: string, args: string[]) => {
+      capturedCalls.push(args);
+      throw new Error("stop-after-capture");
+    });
+    await readAgyQuota({
+      command: "/usr/local/bin/agy",
+      home: root,
+      accountKey: "agy:acc_flags",
+      env: { GEMINI_HOME: join(root, "a4"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+      spawn: spawnSpy as never,
+    });
+    expect(capturedCalls[0]).toEqual(["--gemini_dir", join(root, "a4"), "--app_data_dir", "antigravity-cli", "usage", "--json"]);
   });
 });

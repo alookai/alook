@@ -215,6 +215,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCompleted: (pool, accountId) => {
       if (!stopping) void accountCoordinator.notifyLoginCompleted(pool, accountId).catch(() => {});
     },
+    onLog: (level, message, fields) => {
+      if (level === "warn") log.warn(message, fields);
+      else log.info(message, fields);
+    },
   });
   accountLoginManagerRef = accountLoginManager;
   const accountsService = new MachineAccountsService({

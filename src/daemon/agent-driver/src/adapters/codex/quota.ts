@@ -11,7 +11,7 @@ import { resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../intern
 import { quotaSource, type QuotaReadOptions } from "../../internal/quota-reader.js";
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 import { resolveCodexCommand, type CodexBackendId } from "./command.js";
-import { resolveCodexHomeRootFromEnv } from "./home.js";
+import { codexAppServerArgs, resolveCodexHomeRootFromEnv } from "./home.js";
 import { codexAccountFingerprint, getCodexQuotaScopeGeneration } from "./normalizer.js";
 import { mapCodexQuotaSnapshots } from "./telemetry.js";
 
@@ -65,7 +65,7 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
   }
   const command = resolveCodexCommand(options.command, { ...options.probeDeps, homeDir: home }, platform, options.backend ?? "codex-cli");
   if (!command) return null;
-  const spec = resolveSpawnSpec("codex", ["app-server", "--listen", "stdio://"], command, { ...options.probeDeps, homeDir: home }, platform);
+  const spec = resolveSpawnSpec("codex", codexAppServerArgs(env), command, { ...options.probeDeps, homeDir: home }, platform);
   let identity = auth.kind === "oauth" ? `${auth.identity}\0${scopeGen()}` : `none\0${scopeGen()}`;
 
   let proc;

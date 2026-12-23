@@ -294,11 +294,16 @@ describe("readCodexQuota", () => {
     });
     expect(reordered).toMatchObject({ status: "available" });
 
+    const spawnCalls: string[][] = [];
     const spawnThrow = await readCodexQuota({
       command: "/usr/local/bin/codex",
       env: { CODEX_HOME: oauthHome },
-      spawn: vi.fn(() => { throw new Error("spawn fail"); }) as never,
+      spawn: vi.fn((_cmd: string, args: string[]) => {
+        spawnCalls.push(args);
+        throw new Error("spawn fail");
+      }) as never,
     });
     expect(spawnThrow).toBeNull();
+    expect(spawnCalls[0]).toEqual(["-c", "cli_auth_credentials_store=file", "app-server", "--listen", "stdio://"]);
   });
 });

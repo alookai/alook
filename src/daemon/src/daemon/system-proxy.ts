@@ -8,6 +8,9 @@ const WINDOWS_INET_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\In
 const ALLOWED_PROXY_KEYS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]);
 const SOCKS_SCHEMES = ["socks", "socks5", "socks5h", "socks4"] as const;
 const CTRL_OR_WS_RE = /[\s\x00-\x1f\x7f]/;
+const SYSTEM_PROXY_CACHE_TTL_MS = 10_000;
+const proxyCache = new Map<NodeJS.Platform, { value: Record<string, string>; expiresAt: number }>();
+const inFlightDetects = new Map<NodeJS.Platform, Promise<Record<string, string>>>();
 
 type ExecCommandFn = (file: string, args: readonly string[], options: {
   encoding: "utf8"; timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv; windowsHide?: boolean; signal?: AbortSignal;
@@ -45,6 +48,10 @@ function buildNoProxy(rawEntries: readonly string[]): string {
     out.push(entry);
   }
   return out.join(",");
+}
+
+export function mergeNoProxyEnv(...rawLists: readonly (string | undefined)[]): string {
+  return buildNoProxy(rawLists.flatMap((raw) => (raw ? raw.split(",") : [])));
 }
 
 export function parseMacScutilProxy(output: string): Record<string, string> {
@@ -116,9 +123,17 @@ export function parseWindowsRegProxy(output: string): Record<string, string> {
 
 export async function detectSystemProxy(
   platform: NodeJS.Platform = process.platform,
-  options: { signal?: AbortSignal; execCommand?: ExecCommandFn } = {},
+  options: { signal?: AbortSignal; execCommand?: ExecCommandFn; useCache?: boolean; now?: () => number } = {},
 ): Promise<Record<string, string>> {
   if (options.signal?.aborted || (platform !== "darwin" && platform !== "win32")) return {};
+  const cacheable = !options.signal && (options.useCache ?? !options.execCommand);
+  const now = options.now ?? (() => Date.now());
+  if (cacheable) {
+    const cached = proxyCache.get(platform);
+    if (cached && cached.expiresAt > now()) return { ...cached.value };
+    const inFlight = inFlightDetects.get(platform);
+    if (inFlight) return { ...(await inFlight) };
+  }
   const [file, args, parse] = platform === "darwin"
     ? (["/usr/sbin/scutil", ["--proxy"], parseMacScutilProxy] as const)
     : (["reg", ["query", WINDOWS_INET_KEY], parseWindowsRegProxy] as const);
@@ -128,28 +143,87 @@ export async function detectSystemProxy(
     ...(options.signal ? { signal: options.signal } : {}),
     env: sanitizeChildEnv(process.env),
   };
+  const run = (async (): Promise<Record<string, string>> => {
+    try {
+      const { stdout } = await (options.execCommand ? options.execCommand(file, args, opts) : execFileAsync(file, args, opts));
+      return parse(stdout);
+    } catch { return {}; }
+  })();
+  if (!cacheable) return run;
+  inFlightDetects.set(platform, run);
   try {
-    const { stdout } = await (options.execCommand ? options.execCommand(file, args, opts) : execFileAsync(file, args, opts));
-    return parse(stdout);
-  } catch { return {}; }
+    const value = await run;
+    proxyCache.set(platform, { value, expiresAt: now() + SYSTEM_PROXY_CACHE_TTL_MS });
+    return { ...value };
+  } finally {
+    if (inFlightDetects.get(platform) === run) inFlightDetects.delete(platform);
+  }
 }
 
-const hasEnv = (env: NodeJS.ProcessEnv, upper: string) =>
-  Object.entries(env).some(([k, v]) => k.toUpperCase() === upper && Boolean(v?.trim()));
+const readEnv = (env: NodeJS.ProcessEnv, upper: string): string | undefined => {
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === upper && v?.trim()) return v.trim();
+  }
+  return undefined;
+};
+const hasEnv = (env: NodeJS.ProcessEnv, upper: string) => Boolean(readEnv(env, upper));
 
 export const hasExplicitProxyEnv = (env: NodeJS.ProcessEnv): boolean =>
   ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].some((k) => hasEnv(env, k));
 
-export function applySystemProxyEnv(env: NodeJS.ProcessEnv, proxyEnv: Record<string, string>, platform: NodeJS.Platform = process.platform): string[] {
+function setProxyVar(env: NodeJS.ProcessEnv, upper: string, value: string, platform: NodeJS.Platform): void {
+  for (const k of Object.keys(env)) if (k.toUpperCase() === upper) delete env[k];
+  env[upper] = value;
+  if (platform !== "win32") env[upper.toLowerCase()] = value;
+}
+
+function mirrorSocksFallback(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, injected: string[]): void {
+  if (hasEnv(env, "HTTP_PROXY") || hasEnv(env, "HTTPS_PROXY")) return;
+  const allProxy = readEnv(env, "ALL_PROXY");
+  if (!allProxy) return;
+  for (const upper of ["HTTP_PROXY", "HTTPS_PROXY"] as const) {
+    setProxyVar(env, upper, allProxy, platform);
+    injected.push(upper);
+  }
+}
+
+export function applySystemProxyEnv(
+  env: NodeJS.ProcessEnv,
+  proxyEnv: Record<string, string>,
+  platform: NodeJS.Platform = process.platform,
+  options: { mirrorSocksToHttp?: boolean } = {},
+): string[] {
   const injected: string[] = [];
   for (const [key, raw] of Object.entries(proxyEnv)) {
     const upper = key.toUpperCase();
     const value = raw.trim();
     if (!ALLOWED_PROXY_KEYS.has(upper) || !value || hasEnv(env, upper)) continue;
-    for (const k of Object.keys(env)) if (k.toUpperCase() === upper) delete env[k];
-    env[upper] = value;
-    if (platform !== "win32") env[upper.toLowerCase()] = value;
+    setProxyVar(env, upper, value, platform);
     injected.push(upper);
   }
+  if (options.mirrorSocksToHttp) mirrorSocksFallback(env, platform, injected);
   return injected;
+}
+
+export async function injectSystemProxyEnv(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  options: { signal?: AbortSignal; detect?: () => Promise<Record<string, string>>; mirrorSocksToHttp?: boolean } = {},
+): Promise<string[]> {
+  if (hasExplicitProxyEnv(env)) {
+    const injected: string[] = [];
+    if (options.mirrorSocksToHttp) mirrorSocksFallback(env, platform, injected);
+    return injected;
+  }
+  const canProbeHost = options.detect !== undefined
+    || (process.env.NODE_ENV !== "test" && (platform === "darwin" || platform === "win32"));
+  if (!canProbeHost) return [];
+  try {
+    const proxyEnv = options.detect
+      ? await options.detect()
+      : await detectSystemProxy(platform, { signal: options.signal });
+    return applySystemProxyEnv(env, proxyEnv, platform, { mirrorSocksToHttp: options.mirrorSocksToHttp });
+  } catch {
+    return [];
+  }
 }

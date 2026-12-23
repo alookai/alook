@@ -6,8 +6,11 @@ import type { QuotaReadOptions } from "./internal/quota-reader.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { connect as tlsConnect } from "node:tls";
 import { promisify } from "node:util";
 import type { BuiltinBackendId, ProviderQuotaObservation, QuotaLimit } from "./contract.js";
 
@@ -31,13 +34,186 @@ export function claudeKeychainServiceName(configDir?: string): string {
   return `Claude Code-credentials-${suffix}`;
 }
 
+export function decodeMacKeychainSecret(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith("{") || trimmed.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  const decoded = Buffer.from(trimmed, "hex").toString("utf8").trimStart();
+  return decoded.startsWith("{") ? decoded : trimmed;
+}
+
 function parseCredentials(value: string): ClaudeCredentials | null {
   try {
-    const parsed = JSON.parse(value) as unknown;
+    const parsed = JSON.parse(decodeMacKeychainSecret(value)) as unknown;
     return parsed && typeof parsed === "object" ? parsed as ClaudeCredentials : null;
   } catch {
     return null;
   }
+}
+
+function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  const target = key.toUpperCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === target && v?.trim()) return v.trim();
+  }
+  return undefined;
+}
+
+function hostMatchesNoProxy(hostname: string, noProxy: string | undefined): boolean {
+  if (!noProxy) return false;
+  const host = hostname.toLowerCase();
+  for (const raw of noProxy.split(",")) {
+    const entry = raw.trim().toLowerCase().replace(/:\d+$/, "");
+    if (!entry) continue;
+    if (entry === "*") return true;
+    const normalized = entry.startsWith("*.") ? entry.slice(2) : entry.startsWith(".") ? entry.slice(1) : entry;
+    if (!normalized) continue;
+    if (host === normalized || host.endsWith(`.${normalized}`)) return true;
+  }
+  return false;
+}
+
+function safeDecodeUriComponent(value: string): string {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
+const stripIpv6Brackets = (host: string): string => host.replace(/^\[|\]$/g, "");
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+const MAX_PROXY_RESPONSE_BYTES = 256 * 1024;
+
+function resolveHttpProxyForUrl(targetUrl: string, env: NodeJS.ProcessEnv): URL | null {
+  let target: URL;
+  try { target = new URL(targetUrl); } catch { return null; }
+  if (hostMatchesNoProxy(target.hostname, readEnvCaseInsensitive(env, "NO_PROXY"))) return null;
+  const raw = readEnvCaseInsensitive(env, "HTTPS_PROXY") ?? readEnvCaseInsensitive(env, "HTTP_PROXY");
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchHttpsJsonViaProxy(
+  targetUrl: string,
+  headers: Record<string, string>,
+  proxyUrl: URL,
+  timeoutMs: number,
+  openTls: (opts: { socket: import("node:net").Socket; servername: string }) => import("node:net").Socket = tlsConnect,
+): Promise<Response> {
+  const target = new URL(targetUrl);
+  const targetHost = stripIpv6Brackets(target.hostname);
+  const targetPort = target.port ? Number(target.port) : 443;
+  const authority = `${target.hostname}:${targetPort}`;
+  const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : (proxyUrl.protocol === "https:" ? 443 : 80);
+  const auth = proxyUrl.username || proxyUrl.password
+    ? `Basic ${Buffer.from(`${safeDecodeUriComponent(proxyUrl.username)}:${safeDecodeUriComponent(proxyUrl.password)}`).toString("base64")}`
+    : undefined;
+  const connectFn = proxyUrl.protocol === "https:" ? httpsRequest : httpRequest;
+
+  return new Promise<Response>((resolveRes, rejectRes) => {
+    let settled = false;
+    let tunnelSocket: import("node:net").Socket | undefined;
+    let tlsSocket: import("node:net").Socket | undefined;
+    let innerReq: import("node:http").ClientRequest | undefined;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      connectReq.destroy();
+      innerReq?.destroy();
+      tlsSocket?.destroy();
+      tunnelSocket?.destroy();
+    };
+    const settleResolve = (res: Response) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolveRes(res);
+    };
+    const settleReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      rejectRes(err instanceof Error ? err : new Error(String(err)));
+    };
+    const timer = setTimeout(() => settleReject(new Error("Proxy request timed out")), timeoutMs);
+    timer.unref?.();
+
+    const connectReq = connectFn({
+      hostname: stripIpv6Brackets(proxyUrl.hostname),
+      port: proxyPort,
+      method: "CONNECT",
+      path: authority,
+      agent: false,
+      headers: {
+        Host: authority,
+        ...(auth ? { "Proxy-Authorization": auth } : {}),
+      },
+    });
+    connectReq.once("error", settleReject);
+    connectReq.once("connect", (proxyRes, socket, head) => {
+      if (settled) {
+        socket.destroy();
+        return;
+      }
+      tunnelSocket = socket;
+      socket.once("error", settleReject);
+      if (proxyRes.statusCode !== 200) {
+        return settleReject(new Error(`Proxy CONNECT failed (${proxyRes.statusCode ?? 0})`));
+      }
+      if (head && head.length > 0) socket.unshift(head);
+      try {
+        const req = httpsRequest({
+          hostname: targetHost,
+          port: targetPort,
+          path: `${target.pathname}${target.search}`,
+          method: "GET",
+          headers: { host: target.host, ...headers, connection: "close" },
+          createConnection: () => {
+            tlsSocket = openTls({ socket, servername: targetHost });
+            return tlsSocket;
+          },
+        }, (res) => {
+          const chunks: Buffer[] = [];
+          let total = 0;
+          res.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            total += chunk.length;
+            if (total > MAX_PROXY_RESPONSE_BYTES) {
+              res.destroy();
+              settleReject(new Error("Proxy response exceeded size limit"));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.once("error", settleReject);
+          res.once("close", () => {
+            if (!settled && !res.complete) settleReject(new Error("Proxy response closed prematurely"));
+          });
+          res.once("end", () => {
+            try {
+              const status = res.statusCode ?? 502;
+              if (status < 200 || status > 599) {
+                return settleReject(new Error(`Invalid proxy response status (${status})`));
+              }
+              const body = NULL_BODY_STATUSES.has(status) ? null : Buffer.concat(chunks).toString("utf8");
+              settleResolve(new Response(body, { status }));
+            } catch (err) {
+              settleReject(err);
+            }
+          });
+        });
+        innerReq = req;
+        req.once("error", settleReject);
+        req.end();
+      } catch (err) {
+        settleReject(err);
+      }
+    });
+    connectReq.end();
+  });
 }
 
 async function claudeCredentials(options: QuotaReaderOptions): Promise<ClaudeCredentials | null> {
@@ -137,14 +313,19 @@ function createClaudeQuotaReader(): (options: QuotaReaderOptions) => Promise<Pro
     const sourceEpoch = source.epoch;
 
     let response: Response;
+    const usageUrl = "https://api.anthropic.com/api/oauth/usage";
+    const usageHeaders = {
+      authorization: `Bearer ${token}`,
+      "anthropic-beta": "oauth-2025-04-20",
+    };
     try {
-      response = await (options.fetchUsage ?? fetch)("https://api.anthropic.com/api/oauth/usage", {
-        headers: {
-          authorization: `Bearer ${token}`,
-          "anthropic-beta": "oauth-2025-04-20",
-        },
-        signal: AbortSignal.timeout(5_000),
-      });
+      const proxyUrl = options.fetchUsage ? null : resolveHttpProxyForUrl(usageUrl, env);
+      response = proxyUrl
+        ? await fetchHttpsJsonViaProxy(usageUrl, usageHeaders, proxyUrl, options.proxyTimeoutMs ?? 5_000, options.proxyTlsConnect)
+        : await (options.fetchUsage ?? fetch)(usageUrl, {
+            headers: usageHeaders,
+            signal: AbortSignal.timeout(5_000),
+          });
     } catch {
       return { status: "error", sourceEpoch, code: "network", retryable: true };
     }

@@ -1,9 +1,11 @@
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderQuotaObservation } from "./contract.js";
 import {
   claudeKeychainServiceName,
   createBuiltinProviderQuotaReader,
+  decodeMacKeychainSecret,
   readBuiltinProviderQuota,
   supportsBuiltinQuotaPolling,
   UNAUTHORIZED_QUOTA_BACKOFF_MS,
@@ -445,5 +447,181 @@ describe("readBuiltinProviderQuota", () => {
     });
     if (expected === null) expect(res).toBeNull();
     else expect(res).toMatchObject(expected);
+  });
+
+  it("decodes hex-encoded macOS Keychain JSON secrets (including BOM) and hardens HTTPS_PROXY CONNECT tunneling", async () => {
+    const rawJson = JSON.stringify({ claudeAiOauth: { accessToken: "hex-tok", subscriptionType: "max", org: "Café\nOrg" } });
+    const hexSecret = Buffer.from(rawJson, "utf8").toString("hex");
+    const hexBomSecret = Buffer.from(`\uFEFF${rawJson}`, "utf8").toString("hex");
+    expect(decodeMacKeychainSecret(hexSecret)).toBe(rawJson);
+    expect(decodeMacKeychainSecret(hexBomSecret)).toBe(rawJson);
+    expect(decodeMacKeychainSecret(rawJson)).toBe(rawJson);
+    expect(decodeMacKeychainSecret("deadbeef")).toBe("deadbeef");
+
+    const fetchUsage = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer hex-tok");
+      return Response.json({ five_hour: { utilization: 25, resets_at: "2026-08-29T05:00:00Z" } });
+    });
+    const hexRes = await createBuiltinProviderQuotaReader()("claude", {
+      platform: "darwin",
+      env: { CLAUDE_CONFIG_DIR: "/tmp/hex-claude" },
+      readKeychain: async () => hexBomSecret,
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(hexRes).toMatchObject({ status: "available", planName: "Max" });
+
+    // Local CONNECT proxy testing 200 OK + Basic auth + coalesced head + 204/304 + >256KiB + premature close + CRLF token + timeout + NO_PROXY
+    let mode: "ok" | "head" | "502" | "204" | "304" | "oversized" | "premature" | "hang" | "badstatus" = "502";
+    let sawConnectTarget = "";
+    let sawProxyAuth: string | undefined;
+    let connectCount = 0;
+    const proxyServer = createServer();
+    const proxySockets = new Set<import("node:stream").Duplex>();
+    const okPayload = JSON.stringify({ five_hour: { utilization: 30, resets_at: "2026-08-29T05:00:00Z" } });
+    proxyServer.on("connect", (req, clientSocket) => {
+      proxySockets.add(clientSocket);
+      clientSocket.once("close", () => proxySockets.delete(clientSocket));
+      clientSocket.on("error", () => {});
+      connectCount += 1;
+      sawConnectTarget = req.url ?? "";
+      sawProxyAuth = req.headers["proxy-authorization"];
+      if (mode === "502") {
+        clientSocket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+        clientSocket.destroy();
+        return;
+      }
+      if (mode === "hang") return;
+      if (mode === "head") {
+        const httpResp = `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(okPayload)}\r\nConnection: close\r\n\r\n${okPayload}`;
+        clientSocket.write(`HTTP/1.1 200 Connection Established\r\n\r\n${httpResp}`);
+        clientSocket.resume();
+        return;
+      }
+      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      clientSocket.once("data", () => {
+        if (mode === "ok") {
+          clientSocket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(okPayload)}\r\nConnection: close\r\n\r\n${okPayload}`);
+        } else if (mode === "204") {
+          clientSocket.end("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+        } else if (mode === "304") {
+          clientSocket.end("HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n");
+        } else if (mode === "badstatus") {
+          clientSocket.end("HTTP/1.1 650 Weird\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        } else if (mode === "oversized") {
+          const big = "x".repeat(270 * 1024);
+          clientSocket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${big.length}\r\nConnection: close\r\n\r\n${big}`);
+        } else if (mode === "premature") {
+          clientSocket.write("HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\npartial");
+          clientSocket.destroy();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => proxyServer.listen(0, "127.0.0.1", () => resolve()));
+    const plainTunnel = ({ socket }: { socket: import("node:net").Socket }) => socket;
+    try {
+      const addr = proxyServer.address();
+      if (!addr || typeof addr === "string") throw new Error("missing proxy addr");
+      const runProxied = (env: NodeJS.ProcessEnv, token = "proxy-tok", proxyTimeoutMs?: number) =>
+        createBuiltinProviderQuotaReader()("claude", {
+          platform: "linux",
+          env,
+          proxyTlsConnect: plainTunnel,
+          ...(proxyTimeoutMs ? { proxyTimeoutMs } : {}),
+          readCredentialsFile: async () => JSON.stringify({ claudeAiOauth: { accessToken: token, subscriptionType: "pro" } }),
+        });
+
+      // 502 CONNECT failure
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "error", code: "network", retryable: true });
+      expect(sawConnectTarget).toBe("api.anthropic.com:443");
+
+      // 200 OK + Basic auth with raw % literal (no URIError)
+      mode = "ok";
+      expect(await runProxied({ HTTPS_PROXY: `http://u%ZZ:p%40ss@127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "available", planName: "Pro" });
+      expect(sawProxyAuth).toBe(`Basic ${Buffer.from("u%ZZ:p@ss").toString("base64")}`);
+
+      // Coalesced head bytes unshifted cleanly
+      mode = "head";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "available", planName: "Pro" });
+
+      // 204 & 304 never throw uncaught TypeError in new Response
+      mode = "204";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "error", code: "invalid_response" });
+      mode = "304";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "error", code: "provider_error" });
+
+      // Out-of-range status, oversized >256KiB, premature close, CRLF header char, and timeout all settle cleanly as network errors
+      mode = "badstatus";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "error", code: "network", retryable: true });
+      mode = "oversized";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "error", code: "network", retryable: true });
+      mode = "premature";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }))
+        .toMatchObject({ status: "error", code: "network", retryable: true });
+      mode = "ok";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }, "bad\r\ntoken"))
+        .toMatchObject({ status: "error", code: "network", retryable: true });
+      mode = "hang";
+      expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}` }, "proxy-tok", 50))
+        .toMatchObject({ status: "error", code: "network", retryable: true });
+
+      // NO_PROXY with leading *. or . bypasses proxy completely (does not dial proxyServer)
+      const countBeforeBypass = connectCount;
+      const stubFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+        five_hour: { utilization: 10, resets_at: "2026-08-29T05:00:00Z" },
+      }));
+      try {
+        expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}`, NO_PROXY: "*.anthropic.com" }))
+          .toMatchObject({ status: "available" });
+        expect(await runProxied({ HTTPS_PROXY: `http://127.0.0.1:${addr.port}`, NO_PROXY: ".anthropic.com" }))
+          .toMatchObject({ status: "available" });
+        expect(await runProxied({ HTTPS_PROXY: "socks5h://127.0.0.1:1080" }))
+          .toMatchObject({ status: "available" });
+        expect(connectCount).toBe(countBeforeBypass);
+      } finally {
+        stubFetch.mockRestore();
+      }
+    } finally {
+      for (const s of proxySockets) s.destroy();
+      proxyServer.closeAllConnections?.();
+      await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
+    }
+
+    // IPv6 bracketed proxy URL strips brackets before httpRequest
+    const ipv6Proxy = createServer();
+    let ipv6Connected = false;
+    ipv6Proxy.on("connect", (_req, sock) => {
+      ipv6Connected = true;
+      sock.on("error", () => {});
+      sock.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+      sock.destroy();
+    });
+    const ipv6Started = await new Promise<boolean>((resolve) => {
+      ipv6Proxy.once("error", () => resolve(false));
+      ipv6Proxy.listen(0, "::1", () => resolve(true));
+    });
+    if (ipv6Started) {
+      try {
+        const addr6 = ipv6Proxy.address();
+        if (addr6 && typeof addr6 !== "string") {
+          const res6 = await createBuiltinProviderQuotaReader()("claude", {
+            platform: "linux",
+            env: { HTTPS_PROXY: `http://[::1]:${addr6.port}` },
+            proxyTlsConnect: plainTunnel,
+            readCredentialsFile: async () => JSON.stringify({ claudeAiOauth: { accessToken: "v6-tok" } }),
+          });
+          expect(ipv6Connected).toBe(true);
+          expect(res6).toMatchObject({ status: "error", code: "network" });
+        }
+      } finally {
+        await new Promise<void>((resolve) => ipv6Proxy.close(() => resolve()));
+      }
+    }
   });
 });

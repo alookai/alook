@@ -11,6 +11,7 @@ export const MACHINE_ACCOUNTS_ERROR_CODES = [
   "ACCOUNT_LIMIT_REACHED", "INVALID_LABEL", "INVALID_REORDER", "AGY_VERSION_UNSUPPORTED",
   "LOGIN_IN_PROGRESS", "LOGIN_NOT_FOUND", "LOGIN_CANCELLED", "LOGIN_TIMEOUT",
   "LOGIN_CODE_INVALID", "LOGIN_START_FAILED", "LOGIN_CODE_FAILED", "LOGIN_CANCEL_FAILED",
+  "LOGIN_NETWORK_ERROR", "LOGIN_NO_CREDENTIALS",
   "MACHINE_OFFLINE", "DAEMON_UPDATE_REQUIRED", "RATE_LIMITED", "INVALID_REQUEST",
 ] as const;
 export const MachineAccountsErrorCodeSchema = z.enum(MACHINE_ACCOUNTS_ERROR_CODES);
@@ -83,7 +84,7 @@ export const MachineAccountsOperationSchema = z.discriminatedUnion("type", [
   accountOp.extend({ type: z.literal("rename"), label: trimmedLabelSchema }),
   accountOp.extend({ type: z.literal("remove") }),
   poolOp.extend({ type: z.literal("login_start"), accountId: accountIdSchema.optional(), label: trimmedLabelSchema.optional() }),
-  poolOp.extend({ type: z.literal("login_submit_code"), flowId: flowIdSchema, code: z.string().trim().min(1).max(512) }),
+  poolOp.extend({ type: z.literal("login_submit_code"), flowId: flowIdSchema, code: z.string().trim().min(1).max(4096) }),
   poolOp.extend({ type: z.literal("login_cancel"), flowId: flowIdSchema }),
 ]);
 export const MachineAccountsRequestSchema = z.strictObject({

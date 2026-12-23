@@ -25,3 +25,9 @@ export function resolveCodexHomeRootFromEnv(
   if (raw) return path.resolve(opts.cwd ?? process.cwd(), raw);
   return path.join(opts.defaultHomeDir ?? os.homedir(), ".codex");
 }
+
+export function codexAppServerArgs(env: NodeJS.ProcessEnv): string[] {
+  return readConfiguredCodexHome(env)
+    ? ["-c", "cli_auth_credentials_store=file", "app-server", "--listen", "stdio://"]
+    : ["app-server", "--listen", "stdio://"];
+}

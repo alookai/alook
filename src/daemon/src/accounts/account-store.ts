@@ -41,8 +41,11 @@ export interface PersistedPoolState {
 }
 export type ManagedAccountView = Omit<PersistedAccountEntry, "createdAt"> & { isDefault: boolean; active: boolean; createdAt?: string };
 export interface AccountEnvPatch {
-  readonly pool: AccountPool | null; readonly accountId: string | null;
-  readonly env: Readonly<Record<string, string>>; readonly stripKeys: readonly string[];
+  readonly pool: AccountPool | null;
+  readonly accountId: string | null;
+  readonly env: Readonly<Record<string, string>>;
+  readonly stripKeys: readonly string[];
+  readonly stripPrefixes?: readonly string[];
 }
 export type ResolveAccountEnvFn = (backend: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => AccountEnvPatch;
 export type AccountSwitchReason = "manual" | "auto_threshold" | "auto_rate_limit";
@@ -153,7 +156,13 @@ export class AccountStore {
     this.platform = opts.platform ?? process.platform;
     this.now = opts.now ?? (() => Date.now());
     this.deleteKeychain = opts.deleteClaudeKeychainItem ?? (async (service) => {
-      try { await execFileAsync("security", ["delete-generic-password", "-s", service], { timeout: 3_000, env: scrubbedProbeEnv() }); } catch {}
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          await execFileAsync("security", ["delete-generic-password", "-s", service], { timeout: 3_000, env: scrubbedProbeEnv() });
+        } catch {
+          break;
+        }
+      }
     });
   }
 

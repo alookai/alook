@@ -1,0 +1,232 @@
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { classifyLoginExitError, sanitizeLoginDiagnostic, validateAgyCreds } from "./account-credentials.js";
+import { AccountLoginManager, type LoginChildProcess } from "./account-login.js";
+import { AccountStore } from "./account-store.js";
+
+const tmpDirs: string[] = [];
+function makeTmp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "account-creds-test-"));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function fakeChild(): LoginChildProcess {
+  const proc = new EventEmitter() as LoginChildProcess;
+  proc.stdout = new EventEmitter();
+  proc.stderr = new EventEmitter();
+  proc.stdin = { destroyed: false, writable: true, writableEnded: false, write: () => true, end: vi.fn() };
+  proc.kill = vi.fn(() => true);
+  return proc;
+}
+
+describe("validateAgyCreds hardening", () => {
+  it("rejects corrupt antigravity-oauth-token*, non-empty *-session markers, and empty JSON token objects", () => {
+    const cases: Array<{ name: string; setup: (dir: string) => void }> = [
+      {
+        name: "corrupt extensionless antigravity-oauth-token-unified",
+        setup: (dir) => {
+          mkdirSync(join(dir, "antigravity-cli"), { recursive: true });
+          writeFileSync(join(dir, "antigravity-cli", "antigravity-oauth-token-unified"), "{truncated");
+        },
+      },
+      {
+        name: "corrupt extensionless antigravity-oauth-token",
+        setup: (dir) => {
+          mkdirSync(join(dir, "antigravity-cli"), { recursive: true });
+          writeFileSync(join(dir, "antigravity-cli", "antigravity-oauth-token"), "not-json-at-all");
+        },
+      },
+      {
+        name: "non-empty unified-session marker without token file",
+        setup: (dir) => {
+          mkdirSync(join(dir, "antigravity-cli"), { recursive: true });
+          writeFileSync(join(dir, "antigravity-cli", "antigravity-oauth-token-unified-session"), "1\n");
+        },
+      },
+      {
+        name: "empty nested token object { token: {} }",
+        setup: (dir) => {
+          mkdirSync(join(dir, "antigravity-cli"), { recursive: true });
+          writeFileSync(join(dir, "antigravity-cli", "antigravity-oauth-token-unified"), JSON.stringify({ token: {} }));
+        },
+      },
+      {
+        name: "blank access_token string",
+        setup: (dir) => {
+          writeFileSync(join(dir, "oauth_creds.json"), JSON.stringify({ access_token: "   " }));
+        },
+      },
+    ];
+    for (const c of cases) {
+      const dir = makeTmp();
+      c.setup(dir);
+      expect(validateAgyCreds(dir), c.name).toMatchObject({ ok: false });
+    }
+  });
+});
+
+describe("sanitizeLoginDiagnostic & classifyLoginExitError", () => {
+  it("redacts non-HTTP proxy URIs, Bearer tokens, JWTs, query/kv secrets, and emails while preserving error classification", () => {
+    const raw = [
+      "\u001b[31mPost \"socks5h://alice:s3cr3t@proxy.corp:1080/x\":",
+      "proxyconnect tcp dial tcp: EOF",
+      "Authorization: Bearer ya29.a0AfH6SM_secret.part2",
+      "jwt=eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6ImFAYi5jIn0.sig1234567890",
+      "code=4/0AbcDef token=short123 secret=mysec",
+      "bob:hunter2@internal.corp alice@example.com\u001b[0m",
+    ].join(" ");
+    const cleaned = sanitizeLoginDiagnostic(raw);
+    for (const leaked of ["alice", "s3cr3t", "proxy.corp", "ya29.a0AfH6SM", "eyJhbGciOiJIUzI1NiJ9", "4/0AbcDef", "short123", "mysec", "hunter2", "example.com"]) {
+      expect(cleaned).not.toContain(leaked);
+    }
+    expect(classifyLoginExitError(raw, true)).toBe("LOGIN_NETWORK_ERROR");
+    expect(classifyLoginExitError("oauth2: invalid_grant", true)).toBe("LOGIN_CODE_INVALID");
+    expect(classifyLoginExitError("unexpected failure", true)).toBe("LOGIN_CODE_FAILED");
+    expect(classifyLoginExitError("unexpected failure", false)).toBe("LOGIN_START_FAILED");
+  });
+});
+
+describe("AccountLoginManager R2 concurrency & env hardening", () => {
+  it("guards against duplicate handleClose when exitDrainTimer fires during pending async probe and late close arrives", async () => {
+    vi.useFakeTimers();
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const child = fakeChild();
+    let resolveEmail!: (email: string | undefined) => void;
+    let emailCalls = 0;
+    let stagingDir = "";
+    const onCompleted = vi.fn();
+
+    const mgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      resolveCommand: () => "/usr/local/bin/agy",
+      probeAgyVersion: async () => "1.6.1",
+      readAgyLoginEmail: (dir, _env) => {
+        emailCalls += 1;
+        expect(dir).toBe(stagingDir);
+        return new Promise<string | undefined>((r) => { resolveEmail = r; });
+      },
+      spawn: (_cmd, _args, opts) => {
+        stagingDir = opts.env.GEMINI_HOME!;
+        return child;
+      },
+      terminateProcess: vi.fn(),
+      onCompleted,
+    });
+
+    const started = await mgr.startLogin("agy");
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    mkdirSync(join(stagingDir, "antigravity-cli"), { recursive: true });
+    writeFileSync(join(stagingDir, "antigravity-cli", "antigravity-oauth-token-unified"), JSON.stringify({ token: { access_token: "ya29.ok" } }));
+
+    const done = mgr.awaitLogin("agy")!;
+    child.emit("exit", 0, null);
+    await vi.advanceTimersByTimeAsync(1_050);
+    expect(emailCalls).toBe(1);
+
+    // Late close arrives while readAgyLoginEmail is still pending — must NOT launch a second handleClose
+    child.emit("close", 0, null);
+    resolveEmail("race@example.test");
+    expect(await done).toMatchObject({ status: "completed" });
+    expect(emailCalls).toBe(1);
+    expect(onCompleted).toHaveBeenCalledTimes(1);
+    expect(store.list("agy").accounts.find((a) => a.id === started.accountId)?.email).toBe("race@example.test");
+  });
+
+  it("does not persist a ghost account if cancelLogin settles while handleClose awaits async validation/email probe", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const child = fakeChild();
+    let resolveKeychain!: (val: string | null) => void;
+    const onCompleted = vi.fn();
+
+    const mgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      platform: "darwin",
+      resolveCommand: () => "/usr/local/bin/claude",
+      readClaudeKeychain: () => new Promise<string | null>((r) => { resolveKeychain = r; }),
+      spawn: () => child,
+      terminateProcess: vi.fn(),
+      onCompleted,
+    });
+
+    const started = await mgr.startLogin("claude");
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const done = mgr.awaitLogin("claude")!;
+    child.emit("close", 0, null);
+
+    // Cancel while validateClaudeAuth is awaiting Keychain read
+    expect(await mgr.cancelLogin("claude", started.flow.flowId)).toEqual({ ok: true });
+    resolveKeychain(JSON.stringify({ claudeAiOauth: { accessToken: "late-token" } }));
+    expect(await done).toMatchObject({ status: "cancelled" });
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(store.getState("claude").accounts).toHaveLength(0);
+    expect(existsSync(store.accountDir("claude", started.accountId))).toBe(false);
+  });
+
+  it("strips agy gateway/dir/GCLOUD vars, mirrors SOCKS only for agy, and strips lowercase browser on claude POSIX while skipping win32", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const detectSocks = async () => ({ ALL_PROXY: "socks5h://127.0.0.1:1080", NO_PROXY: "127.0.0.1,localhost,::1" });
+    vi.stubEnv("HTTP_PROXY", "");
+    vi.stubEnv("HTTPS_PROXY", "");
+    vi.stubEnv("ALL_PROXY", "");
+    vi.stubEnv("AGY_ACP_ENABLE_GATEWAY_AUTH", "1");
+    vi.stubEnv("AGY_LLM_GATEWAY_URL", "https://gw.internal");
+    vi.stubEnv("AGY_APP_DATA_DIR", "/host/app");
+    vi.stubEnv("AGY_GEMINI_DIR", "/host/gemini");
+    vi.stubEnv("GOOGLE_CLOUD_EXTRA", "proj");
+    vi.stubEnv("GCLOUD_CONFIG", "/host/gcloud");
+    vi.stubEnv("browser", "/usr/bin/open");
+
+    let agyEnv: NodeJS.ProcessEnv = {};
+    const agyMgr = new AccountLoginManager({
+      store, hostHomeDir: root, platform: "darwin", detectSystemProxy: detectSocks,
+      resolveCommand: () => "/usr/local/bin/agy", probeAgyVersion: async () => "1.6.1",
+      spawn: (_c, _a, o) => { agyEnv = o.env; return fakeChild(); }, terminateProcess: vi.fn(),
+    });
+    expect((await agyMgr.startLogin("agy")).ok).toBe(true);
+    expect(agyEnv.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+    for (const k of ["AGY_ACP_ENABLE_GATEWAY_AUTH", "AGY_LLM_GATEWAY_URL", "AGY_APP_DATA_DIR", "AGY_GEMINI_DIR", "GOOGLE_CLOUD_EXTRA", "GCLOUD_CONFIG"]) {
+      expect(agyEnv[k]).toBeUndefined();
+    }
+    await agyMgr.cancelAll();
+
+    let claudePosixEnv: NodeJS.ProcessEnv = {};
+    const claudePosixMgr = new AccountLoginManager({
+      store, hostHomeDir: root, platform: "darwin", detectSystemProxy: detectSocks,
+      resolveCommand: () => "/usr/local/bin/claude",
+      spawn: (_c, _a, o) => { claudePosixEnv = o.env; return fakeChild(); }, terminateProcess: vi.fn(),
+    });
+    expect((await claudePosixMgr.startLogin("claude")).ok).toBe(true);
+    expect(claudePosixEnv.ALL_PROXY).toBe("socks5h://127.0.0.1:1080");
+    expect(claudePosixEnv.HTTPS_PROXY || undefined).toBeUndefined();
+    expect(claudePosixEnv.browser).toBeUndefined();
+    expect(claudePosixEnv.BROWSER).toMatch(/\/true$/);
+    await claudePosixMgr.cancelAll();
+
+    let claudeWinEnv: NodeJS.ProcessEnv = {};
+    const claudeWinMgr = new AccountLoginManager({
+      store, hostHomeDir: root, platform: "win32", detectSystemProxy: detectSocks,
+      resolveCommand: () => "C:\\claude\\claude.exe",
+      spawn: (_c, _a, o) => { claudeWinEnv = o.env; return fakeChild(); }, terminateProcess: vi.fn(),
+    });
+    expect((await claudeWinMgr.startLogin("claude")).ok).toBe(true);
+    expect(claudeWinEnv.BROWSER).toBeUndefined();
+    await claudeWinMgr.cancelAll();
+  });
+});

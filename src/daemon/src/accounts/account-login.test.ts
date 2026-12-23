@@ -96,8 +96,9 @@ describe("AccountLoginManager", () => {
     expect(MachineAccountLoginFlowSchema.safeParse(started.flow).success).toBe(true);
     expect(await manager.startLogin("claude")).toMatchObject({ ok: false, code: "LOGIN_IN_PROGRESS" });
 
-    expect(capturedArgs).toEqual(["auth", "login"]);
+    expect(capturedArgs).toEqual(["auth", "login", "--claudeai"]);
     expect(capturedEnv.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(capturedEnv.BROWSER).toMatch(/\/true$/);
     expect(capturedEnv.CLAUDE_CONFIG_DIR).toBe(store.accountHomeDir("claude", started.accountId));
     expect(lstatSync(join(capturedEnv.CLAUDE_CONFIG_DIR!, "skills")).isSymbolicLink()).toBe(true);
 
@@ -267,10 +268,12 @@ describe("AccountLoginManager", () => {
     const started = await manager.startLogin("codex");
     expect(started.ok).toBe(true);
     if (!started.ok) return;
-    expect(capturedArgs).toEqual(["login", "--device-auth"]);
+    expect(capturedArgs).toEqual(["login", "-c", "cli_auth_credentials_store=file", "--device-auth"]);
+    // config.toml with cli_auth_credentials_store="file" is mirrored BEFORE login runs
+    expect(readFileSync(join(stagingDir, "config.toml"), "utf8")).toContain('cli_auth_credentials_store = "file"');
 
-    // Date-like tokens (2026-1222) are ignored; real device code captured without forcing awaiting_code
-    child.emitStdout("Date 2026-1222: Visit https://auth.openai.com/codex/device and use code WXYZ-7890\n");
+    // Date-like tokens (2026-1222) and "Enter this one-time code" prompt do NOT force awaiting_code on Codex device-auth
+    child.emitStdout("Date 2026-1222: Visit https://auth.openai.com/codex/device\n2. Enter this one-time code\n   WXYZ-7890\n");
     expect(MachineAccountLoginFlowSchema.parse(manager.getLoginFlow("codex"))).toMatchObject({
       status: "pending",
       verificationUrl: "https://auth.openai.com/codex/device",
@@ -356,9 +359,9 @@ describe("AccountLoginManager", () => {
     const started = await newManager.startLogin("agy");
     expect(started.ok).toBe(true);
     if (!started.ok) return;
-    expect(agyArgs).toEqual(["login", "--no-browser"]);
     expect(agyEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
     const stagingDir = agyEnv.GEMINI_HOME!;
+    expect(agyArgs).toEqual(["--gemini_dir", stagingDir, "--app_data_dir", "antigravity-cli", "login", "--no-browser"]);
     expect(JSON.parse(readFileSync(join(stagingDir, "settings.json"), "utf8"))).toEqual({
       theme: "dark",
       nested: { fontSize: 14 },
@@ -462,7 +465,7 @@ describe("AccountLoginManager", () => {
     expect(mgr.submitLoginCode("codex", "CODE-1", started.flow.flowId)).toMatchObject({ ok: false, code: "LOGIN_CODE_FAILED" });
     const donePromise = mgr.awaitLogin("codex")!;
     child.closeWith(1);
-    expect((await donePromise)).toMatchObject({ status: "failed", error: expect.stringContaining("exited with code 1") });
+    expect((await donePromise)).toMatchObject({ status: "failed", error: "LOGIN_START_FAILED" });
 
     // Child emits error event
     const errChild = fakeChild();
@@ -808,5 +811,156 @@ setInterval(() => {}, 1000);
       expect(validateOpenCodeAuthJson(symParentStage, process.platform)).toBe(false);
       expect(() => writePrivateAtomic(symParentStage, join(symParentStage, "data", "opencode", "auth.json"), "{}", process.platform)).toThrow("Unsafe staging path");
     }
+  });
+
+  it("injects system proxy into login subprocesses, classifies network/invalid-code/missing-creds errors with redacted logs, parses extensionless agy token JSON & hex Claude keychain, and drains exit without close", async () => {
+    const root = makeTmp();
+    mkdirSync(join(root, ".gemini", "antigravity-cli"), { recursive: true });
+    writeFileSync(join(root, ".gemini", "antigravity-cli", "installation_id"), "inst-123\n");
+    writeFileSync(join(root, ".gemini", "antigravity-cli", "settings.json"), JSON.stringify({
+      theme: "dark",
+      gateway: { enabled: true },
+      selectedAuthType: "oauth",
+    }));
+
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const logs: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+    const detectSystemProxy = vi.fn(async () => ({
+      HTTP_PROXY: "http://127.0.0.1:7897",
+      HTTPS_PROXY: "http://127.0.0.1:7897",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    }));
+
+    // 1. Network EOF on agy submit -> injects system proxy, classifies LOGIN_NETWORK_ERROR, latches double-submit, closes stdin, and redacts log
+    const netChild = fakeChild();
+    const endSpy = vi.fn();
+    netChild.stdin!.end = endSpy;
+    let netEnv: NodeJS.ProcessEnv = {};
+    vi.stubEnv("HTTP_PROXY", "");
+    vi.stubEnv("HTTPS_PROXY", "");
+    vi.stubEnv("ALL_PROXY", "");
+    vi.stubEnv("AGY_ENABLE_SHARED_SERVER", "1");
+    vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", "/host/agy");
+    const netMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      platform: "darwin",
+      resolveCommand: () => "/usr/local/bin/agy",
+      probeAgyVersion: async () => "1.6.1",
+      detectSystemProxy,
+      spawn: (_cmd, _args, opts) => {
+        netEnv = opts.env;
+        return netChild;
+      },
+      terminateProcess: vi.fn(),
+      onLog: (level, message, fields) => logs.push({ level, message, fields }),
+    });
+    const netStart = await netMgr.startLogin("agy");
+    expect(netStart.ok).toBe(true);
+    if (!netStart.ok) return;
+    expect(detectSystemProxy).toHaveBeenCalledTimes(1);
+    expect(netEnv.HTTPS_PROXY).toBe("http://127.0.0.1:7897");
+    expect(netEnv.AGY_ENABLE_SHARED_SERVER).toBeUndefined();
+    expect(netEnv.ANTIGRAVITY_APP_DATA_DIR).toBeUndefined();
+    const seededCliSettings = JSON.parse(readFileSync(join(netEnv.GEMINI_HOME!, "antigravity-cli", "settings.json"), "utf8"));
+    expect(seededCliSettings).toEqual({ theme: "dark" });
+    expect(readFileSync(join(netEnv.GEMINI_HOME!, "antigravity-cli", "installation_id"), "utf8")).toBe("inst-123\n");
+
+    expect(netMgr.submitLoginCode("agy", "4/0AfrCode", netStart.flow.flowId)).toEqual({ ok: true });
+    expect(endSpy).toHaveBeenCalledTimes(1);
+    expect(netMgr.submitLoginCode("agy", "4/0AfrCode2", netStart.flow.flowId)).toMatchObject({ ok: false, code: "LOGIN_IN_PROGRESS" });
+
+    netChild.emitStderr('Post "https://oauth2.googleapis.com/token?secret=abc": EOF for user@example.com\n');
+    const netDone = netMgr.awaitLogin("agy")!;
+    netChild.closeWith(1);
+    expect(await netDone).toMatchObject({ status: "failed", error: "LOGIN_NETWORK_ERROR" });
+    expect(logs.at(-1)?.fields).toMatchObject({ pool: "agy", exitCode: 1, errorCode: "LOGIN_NETWORK_ERROR" });
+    expect(String(logs.at(-1)?.fields?.detail ?? "")).not.toContain("oauth2.googleapis.com");
+    expect(String(logs.at(-1)?.fields?.detail ?? "")).not.toContain("user@example.com");
+
+    // 2. Invalid auth code classifies LOGIN_CODE_INVALID
+    const badCodeChild = fakeChild();
+    const badCodeMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      resolveCommand: () => "/usr/local/bin/agy",
+      probeAgyVersion: async () => "1.6.1",
+      spawn: () => badCodeChild,
+      terminateProcess: vi.fn(),
+    });
+    const badCodeStart = await badCodeMgr.startLogin("agy");
+    expect(badCodeStart.ok).toBe(true);
+    badCodeChild.emitStderr('Error: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."\n');
+    const badCodeDone = badCodeMgr.awaitLogin("agy")!;
+    badCodeChild.closeWith(1);
+    expect(await badCodeDone).toMatchObject({ status: "failed", error: "LOGIN_CODE_INVALID" });
+
+    // 3. Extensionless antigravity-oauth-token-unified + unified-session parses JSON & extracts email, and exit without close drains cleanly
+    const agyOkChild = fakeChild();
+    let agyStaging = "";
+    const agyOkMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      resolveCommand: () => "/usr/local/bin/agy",
+      probeAgyVersion: async () => "1.6.1",
+      spawn: (_cmd, _args, opts) => {
+        agyStaging = opts.env.GEMINI_HOME!;
+        return agyOkChild;
+      },
+      terminateProcess: vi.fn(),
+    });
+    const agyOkStart = await agyOkMgr.startLogin("agy");
+    expect(agyOkStart.ok).toBe(true);
+    if (!agyOkStart.ok) return;
+    mkdirSync(join(agyStaging, "antigravity-cli"), { recursive: true });
+    writeFileSync(join(agyStaging, "antigravity-cli", "antigravity-oauth-token-unified-session"), "");
+    writeFileSync(
+      join(agyStaging, "antigravity-cli", "antigravity-oauth-token-unified"),
+      JSON.stringify({ token: { access_token: "ya29.real", id_token: makeFakeJwt({ email: "unified@example.test" }) } }),
+    );
+    const agyOkDone = agyOkMgr.awaitLogin("agy")!;
+    vi.useFakeTimers();
+    try {
+      agyOkChild.emit("exit", 0, null);
+      await vi.advanceTimersByTimeAsync(1_050);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await agyOkDone).toMatchObject({ status: "completed" });
+    expect(store.list("agy").accounts.find((a) => a.id === agyOkStart.accountId)?.email).toBe("unified@example.test");
+
+    // 4. Claude hex-encoded macOS Keychain secret + .claude.json email + Bedrock env strip
+    const claudeChild = fakeChild();
+    let claudeHome = "";
+    let claudeEnv: NodeJS.ProcessEnv = {};
+    vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "1");
+    vi.stubEnv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "/host/keychain");
+    const hexKeychainPayload = Buffer.from(
+      JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-hex", orgName: "Café\nTeam" } }),
+      "utf8",
+    ).toString("hex");
+    const claudeMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      platform: "darwin",
+      resolveCommand: () => "/usr/local/bin/claude",
+      readClaudeKeychain: () => hexKeychainPayload,
+      spawn: (_cmd, _args, opts) => {
+        claudeEnv = opts.env;
+        claudeHome = opts.env.CLAUDE_CONFIG_DIR!;
+        return claudeChild;
+      },
+      terminateProcess: vi.fn(),
+    });
+    const claudeStart = await claudeMgr.startLogin("claude");
+    expect(claudeStart.ok).toBe(true);
+    if (!claudeStart.ok) return;
+    expect(claudeEnv.CLAUDE_CODE_USE_BEDROCK).toBeUndefined();
+    expect(claudeEnv.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBeUndefined();
+    writeFileSync(join(claudeHome, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "claude-hex@example.test" } }));
+    const claudeDone = claudeMgr.awaitLogin("claude")!;
+    claudeChild.closeWith(0);
+    expect(await claudeDone).toMatchObject({ status: "completed" });
+    expect(store.list("claude").accounts.find((a) => a.id === claudeStart.accountId)?.email).toBe("claude-hex@example.test");
   });
 });
