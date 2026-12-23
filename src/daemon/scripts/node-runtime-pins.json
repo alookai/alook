@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "version": "22.24.0",
+  "releaseDate": "2026-12-07",
+  "targets": {
+    "darwin-arm64": {
+      "file": "node-v22.24.0-darwin-arm64.tar.gz",
+      "sha256": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+      "sizeBytes": 50034294
+    },
+    "darwin-x64": {
+      "file": "node-v22.24.0-darwin-x64.tar.gz",
+      "sha256": "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+      "sizeBytes": 51311203
+    },
+    "linux-x64": {
+      "file": "node-v22.24.0-linux-x64.tar.gz",
+      "sha256": "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+      "sizeBytes": 56917695
+    },
+    "linux-arm64": {
+      "file": "node-v22.24.0-linux-arm64.tar.gz",
+      "sha256": "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
+      "sizeBytes": 56725471
+    },
+    "win32-x64": {
+      "file": "node-v22.24.0-win-x64.zip",
+      "sha256": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+      "sizeBytes": 35732120
+    }
+  }
+}

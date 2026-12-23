@@ -5,6 +5,7 @@ import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
 import { type readShellEnvironment } from "./shell-environment.js";
 import { exchangeAutoPairBootstrap } from "./daemon-bootstrap-exchange.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
+import { applyManagedResumeEnv, resolveManagedLaunchFields } from "./managed-slot-update.js";
 import { writeDaemonStartupReceipt } from "./daemon-startup-receipt.js";
 import { applyCachedPathSnapshot, refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 /**
@@ -586,6 +587,12 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         }
       }
     }
+    const managedFields = resolveManagedLaunchFields({
+      installSource,
+      persisted,
+      env: runnerEnv ?? process.env,
+      daemonVersion,
+    });
     launchLockPath ??= acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
     writeCredentialFile(credentialFilePathByMachineId(baseDir, machineId), {
       schemaVersion: 1,
@@ -595,6 +602,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       serverUrl,
       wsUrl,
       daemonVersion,
+      ...(installSource === "managed-slot" ? { installSource, ...managedFields } : {}),
     });
     if (
       process.env.NODE_ENV === "test" &&
@@ -626,6 +634,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         osRelease: os.release(),
         daemonVersion,
         installSource,
+        ...managedFields,
         ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
         ...(deviceFingerprint ? { deviceFingerprint } : {}),
         ownerToken,
@@ -659,7 +668,8 @@ export async function daemonResume(opts: {
     wsUrl: record.wsUrl,
     baseDir,
     resumeRequestId: opts.requestId,
-    runnerEnv: stripSelfUpdateInheritedEnv(process.env),
+    ...(record.installSource ? { installSource: record.installSource } : {}),
+    runnerEnv: applyManagedResumeEnv(stripSelfUpdateInheritedEnv(process.env), record),
   });
 }
 
@@ -680,7 +690,7 @@ export async function daemonStartById(opts: {
     baseDir,
     foreground: opts.foreground,
     ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
-    ...(opts.installSource ? { installSource: opts.installSource } : {}),
+    ...(opts.installSource ?? record.installSource ? { installSource: opts.installSource ?? record.installSource } : {}),
   });
 }
 

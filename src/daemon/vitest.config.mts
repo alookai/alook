@@ -7,6 +7,7 @@ export const DAEMON_PACKED_TESTS = [
   "src/version.packed.test.ts",
   "src/agent-driver-bundle.packed.test.ts",
   "src/cli/daemon-self-update.real.test.ts",
+  "src/managed-slot.packed.test.ts",
 ] as const;
 
 export default defineConfig({

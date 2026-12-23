@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
 import { resolveNativeBuiltin, transpilePiiSource, type NativeBuiltinFn } from "./native-builtins.js";
@@ -444,12 +446,35 @@ export class PiiRunner {
       let worker = this.worker;
       if (!worker) {
         try {
-          const req = createRequire(import.meta.url);
+          const stagedCoreCandidates = [
+            new URL("../assets/quickjs/core/index.js", import.meta.url),
+            new URL("./assets/quickjs/core/index.js", import.meta.url),
+          ];
+          const stagedVariantCandidates = [
+            new URL("../assets/quickjs/variant/index.js", import.meta.url),
+            new URL("./assets/quickjs/variant/index.js", import.meta.url),
+          ];
+          let corePath: string | undefined;
+          let variantPath: string | undefined;
+          for (let i = 0; i < stagedCoreCandidates.length; i += 1) {
+            const candidateCore = fileURLToPath(stagedCoreCandidates[i]!);
+            const candidateVariant = fileURLToPath(stagedVariantCandidates[i]!);
+            if (existsSync(candidateCore) && existsSync(candidateVariant)) {
+              corePath = candidateCore;
+              variantPath = candidateVariant;
+              break;
+            }
+          }
+          if (!corePath || !variantPath) {
+            const req = createRequire(import.meta.url);
+            corePath = req.resolve("quickjs-emscripten-core");
+            variantPath = req.resolve("@jitl/quickjs-wasmfile-release-sync");
+          }
           worker = new Worker(workerSource, {
             eval: true,
             workerData: {
-              corePath: req.resolve("quickjs-emscripten-core"),
-              variantPath: req.resolve("@jitl/quickjs-wasmfile-release-sync"),
+              corePath,
+              variantPath,
             },
             resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 2 },
           });

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths: [src/daemon/package.json]
+  workflow_dispatch:
 
 concurrency:
   group: publish-daemon
@@ -11,38 +12,94 @@ concurrency:
 
 jobs:
   check:
-    name: Check @alook/daemon npm version
+    name: Check @alook/daemon npm & release state
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      skip: ${{ steps.check.outputs.skip }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      channel: ${{ steps.version.outputs.channel }}
+      manifest_filename: ${{ steps.version.outputs.manifest_filename }}
+      skip_npm: ${{ steps.check.outputs.skip_npm }}
+      skip_release: ${{ steps.check.outputs.skip_release }}
+      needs_build: ${{ steps.check.outputs.needs_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Detect version
+      - name: Detect version and release channel
         id: version
         run: |
           VERSION=$(node -p "require('./src/daemon/package.json').version")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Check if version already published
-        id: check
-        run: |
-          if npm view "@alook/daemon@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::@alook/daemon@${{ steps.version.outputs.version }} already on npm — skipping"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+            CHANNEL="prerelease"
+            MANIFEST_FILE="manifest-prerelease.json"
           else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            PRERELEASE="false"
+            CHANNEL="stable"
+            MANIFEST_FILE="manifest.json"
           fi
+          {
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+            echo "channel=$CHANNEL"
+            echo "manifest_filename=$MANIFEST_FILE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check npm and GitHub Release publication state
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          MANIFEST_FILE: ${{ steps.version.outputs.manifest_filename }}
+        run: |
+          if npm view "@alook/daemon@${VERSION}" version >/dev/null 2>&1; then
+            SKIP_NPM="true"
+            echo "::notice::@alook/daemon@${VERSION} already on npm — skipping npm publish"
+          else
+            SKIP_NPM="false"
+          fi
+
+          TAG="daemon-v${VERSION}"
+          REQUIRED_ASSETS=(
+            "alook-daemon-${VERSION}.tar.gz"
+            "alook-daemon-${VERSION}.tar.gz.minisig"
+            "${MANIFEST_FILE}"
+            "${MANIFEST_FILE}.minisig"
+          )
+          SKIP_RELEASE="false"
+          if ASSETS_JSON=$(gh release view "$TAG" --json assets --jq '[.assets[].name]' 2>/dev/null); then
+            ALL_PRESENT="true"
+            for asset in "${REQUIRED_ASSETS[@]}"; do
+              if ! printf '%s\n' "$ASSETS_JSON" | grep -Fq "\"${asset}\""; then
+                ALL_PRESENT="false"
+                break
+              fi
+            done
+            if [ "$ALL_PRESENT" = "true" ]; then
+              SKIP_RELEASE="true"
+              echo "::notice::GitHub Release ${TAG} already has all required signed daemon assets — skipping managed release"
+            fi
+          fi
+
+          if [ "$SKIP_NPM" = "true" ] && [ "$SKIP_RELEASE" = "true" ]; then
+            NEEDS_BUILD="false"
+          else
+            NEEDS_BUILD="true"
+          fi
+          {
+            echo "skip_npm=$SKIP_NPM"
+            echo "skip_release=$SKIP_RELEASE"
+            echo "needs_build=$NEEDS_BUILD"
+          } >> "$GITHUB_OUTPUT"
 
   build-macos-helper:
     name: Build universal macOS computer-driver helper
     runs-on: macos-latest
     needs: [check]
-    if: needs.check.outputs.skip == 'false'
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.needs_build == 'true'
     timeout-minutes: 10
     permissions:
       contents: read
@@ -76,7 +133,7 @@ jobs:
     name: Publish @alook/daemon to npm
     runs-on: ubuntu-latest
     needs: [check, build-macos-helper]
-    if: needs.check.outputs.skip == 'false'
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.skip_npm == 'false'
     timeout-minutes: 45
     permissions:
       contents: read
@@ -126,4 +183,172 @@ jobs:
 
       - name: Publish to npm (OIDC)
         working-directory: src/daemon
-        run: npm publish --access public
+        env:
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            npm publish --access public --tag next
+          else
+            npm publish --access public
+          fi
+
+  publish-managed-release:
+    name: Build, sign & publish managed daemon slot to GitHub Releases
+    runs-on: ubuntu-latest
+    environment: daemon-release
+    needs: [check, build-macos-helper]
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.skip_release == 'false'
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.11
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Verify release upgrade gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Download prebuilt macOS helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: computer-driver-macos-helper
+          path: src/daemon/computer-driver/assets/macos
+
+      - name: Mark prebuilt macOS helper executable
+        run: chmod +x src/daemon/computer-driver/assets/macos/alook-computer-macos
+
+      - name: Build daemon and its native prerequisites
+        run: node scripts/ci/runners/run-turbo.mjs run @alook/daemon#build --force
+
+      - name: Build managed ESM slot tarball
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/managed-release"
+          node src/daemon/scripts/build-managed-slot.mjs \
+            --version "$VERSION" \
+            --out "$RUNNER_TEMP/managed-release/alook-daemon-${VERSION}.tar.gz"
+
+      - name: Run isolated zero-node_modules smoke test
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          node src/daemon/scripts/smoke-managed-slot.mjs \
+            --tarball "$RUNNER_TEMP/managed-release/alook-daemon-${VERSION}.tar.gz" \
+            --expected-version "$VERSION" \
+            --require-macos-helper
+
+      - name: Install pinned SHA-256 verified Minisign
+        run: |
+          set -euo pipefail
+          MINISIGN_URL="https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz"
+          MINISIGN_SHA256="9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73"
+          ARCHIVE="$RUNNER_TEMP/minisign-0.12-linux.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 "$MINISIGN_URL" -o "$ARCHIVE"
+          echo "${MINISIGN_SHA256}  ${ARCHIVE}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/minisign"
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/minisign" minisign-linux/x86_64/minisign
+          chmod +x "$RUNNER_TEMP/minisign/minisign-linux/x86_64/minisign"
+          rm -f "$ARCHIVE"
+
+      - name: Generate manifest, sign tarball + manifest, and verify signatures
+        env:
+          DAEMON_MINISIGN_PRIVATE_KEY: ${{ secrets.DAEMON_MINISIGN_PRIVATE_KEY }}
+          VERSION: ${{ needs.check.outputs.version }}
+          CHANNEL: ${{ needs.check.outputs.channel }}
+          MANIFEST_FILE: ${{ needs.check.outputs.manifest_filename }}
+          DAEMON_PUBKEY: RWT8m33rlQbJLuXevzbPAf4wXnykOLORd9WOMEhyIQz6fVq7ebHx/a9W
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/daemon-minisign.key"
+          node -e '
+            const fs = require("node:fs");
+            const raw = (process.env.DAEMON_MINISIGN_PRIVATE_KEY || "").trim();
+            if (!raw) throw new Error("DAEMON_MINISIGN_PRIVATE_KEY secret is empty");
+            let content = raw;
+            if (!raw.startsWith("untrusted comment: ")) {
+              const decoded = Buffer.from(raw, "base64").toString("utf8").trim();
+              if (!decoded.startsWith("untrusted comment: ")) {
+                throw new Error("DAEMON_MINISIGN_PRIVATE_KEY is neither raw nor base64-encoded Minisign key text");
+              }
+              content = decoded;
+            }
+            fs.writeFileSync(process.argv[1], content + "\n", { mode: 0o600 });
+          ' "$KEY_FILE"
+
+          MINISIGN="$RUNNER_TEMP/minisign/minisign-linux/x86_64/minisign"
+          TARBALL="$RUNNER_TEMP/managed-release/alook-daemon-${VERSION}.tar.gz"
+          MANIFEST="$RUNNER_TEMP/managed-release/${MANIFEST_FILE}"
+
+          node src/daemon/scripts/generate-daemon-manifest.mjs \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --tarball "$TARBALL" \
+            --out "$MANIFEST"
+
+          MIN_SEC=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).daemon.minSecurityVersion)' "$MANIFEST")
+          TS=$(date +%s)
+          "$MINISIGN" -S -H -s "$KEY_FILE" -m "$TARBALL" -x "${TARBALL}.minisig" \
+            -t "$(printf 'timestamp:%s\tfile:alook-daemon-%s.tar.gz\tversion:%s' "$TS" "$VERSION" "$VERSION")" \
+            </dev/null
+
+          "$MINISIGN" -S -H -s "$KEY_FILE" -m "$MANIFEST" -x "${MANIFEST}.minisig" \
+            -t "$(printf 'timestamp:%s\tfile:%s\tversion:%s\tmin_security_version:%s' "$TS" "$MANIFEST_FILE" "$VERSION" "$MIN_SEC")" \
+            </dev/null
+
+          node src/daemon/scripts/generate-daemon-manifest.mjs \
+            --tarball "$TARBALL" \
+            --verify-tarball-sig "${TARBALL}.minisig" \
+            --verify-manifest "$MANIFEST" \
+            --verify-manifest-sig "${MANIFEST}.minisig" \
+            --pubkey "$DAEMON_PUBKEY"
+
+      - name: Clean up Minisign private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/daemon-minisign.key"
+
+      - name: Publish signed managed daemon assets to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+          MANIFEST_FILE: ${{ needs.check.outputs.manifest_filename }}
+        run: |
+          set -euo pipefail
+          TAG="daemon-v${VERSION}"
+          ASSETS=(
+            "$RUNNER_TEMP/managed-release/alook-daemon-${VERSION}.tar.gz"
+            "$RUNNER_TEMP/managed-release/alook-daemon-${VERSION}.tar.gz.minisig"
+            "$RUNNER_TEMP/managed-release/${MANIFEST_FILE}"
+            "$RUNNER_TEMP/managed-release/${MANIFEST_FILE}.minisig"
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${ASSETS[@]}"
+          else
+            CREATE_ARGS=(
+              "$TAG"
+              --title "Daemon v${VERSION}"
+              --notes "Managed daemon slot release v${VERSION}."
+              --latest=false
+            )
+            if [ "$PRERELEASE" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "${CREATE_ARGS[@]}" "${ASSETS[@]}"
+          fi

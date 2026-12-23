@@ -698,6 +698,7 @@ describe("Local package test isolation", () => {
       "src/version.packed.test.ts",
       "src/agent-driver-bundle.packed.test.ts",
       "src/cli/daemon-self-update.real.test.ts",
+      "src/managed-slot.packed.test.ts",
     ]
     expect(daemonPackage.scripts.test).toBe("pnpm test:unit && pnpm test:packed")
     expect(daemonPackage.scripts["test:unit"]).not.toContain("--no-file-parallelism")
@@ -3189,6 +3190,38 @@ describe("Release upgrade gate contract", () => {
       expect(gateIdx, name).toBeGreaterThan(-1)
       expect(gateIdx, name).toBeLessThan(npmIdx)
     }
+
+    const parsedPublishDaemon = yaml.parse(publishDaemonWorkflow) as {
+      jobs: Record<string, {
+        environment?: string
+        if?: string
+        permissions?: Record<string, string>
+        "timeout-minutes"?: number
+        steps?: Array<{ name?: string; run?: string; env?: Record<string, string>; if?: string }>
+      }>
+    }
+    const npmJob = parsedPublishDaemon.jobs.publish
+    const managedJob = parsedPublishDaemon.jobs["publish-managed-release"]
+    expect(npmJob.environment).toBeUndefined()
+    expect(npmJob.permissions?.contents).toBe("read")
+    expect(npmJob.permissions?.["id-token"]).toBe("write")
+    expect(managedJob.environment).toBe("daemon-release")
+    expect(managedJob.if).toContain("github.ref == 'refs/heads/main'")
+    expect(managedJob.permissions?.contents).toBe("write")
+    expect(managedJob.permissions?.checks).toBe("read")
+    expect(managedJob.permissions?.["id-token"]).toBeUndefined()
+    expect(managedJob["timeout-minutes"]).toBeGreaterThanOrEqual(45)
+
+    const managedSteps = managedJob.steps ?? []
+    const managedGateIdx = managedSteps.findIndex((step) => step.run?.includes(gateCmd))
+    const managedSignIdx = managedSteps.findIndex((step) => step.env?.DAEMON_MINISIGN_PRIVATE_KEY !== undefined)
+    const managedReleaseIdx = managedSteps.findIndex((step) => step.run?.includes("gh release create"))
+    expect(managedGateIdx).toBeGreaterThan(-1)
+    expect(managedGateIdx).toBeLessThan(managedSignIdx)
+    expect(managedSignIdx).toBeLessThan(managedReleaseIdx)
+    expect(managedSteps.some((step) => step.run?.includes("--latest=false"))).toBe(true)
+    expect(managedSteps.some((step) => step.run?.includes("sha256sum -c -"))).toBe(true)
+    expect(managedSteps.some((step) => step.if === "always()" && step.run?.includes("daemon-minisign.key"))).toBe(true)
   })
 
   it("guards mobile release signing/upload jobs to main, pins exact npm in publish workflows, and forbids static <<EOF into GITHUB_OUTPUT", () => {
