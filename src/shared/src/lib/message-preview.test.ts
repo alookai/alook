@@ -40,6 +40,10 @@ describe("semantic message previews", () => {
       expect(messagePreviewText({ content, attachments: [html] })).toContain("alook-html-preview")
     }
     expect(messagePreviewText({ content: "[alook-html-preview](html1)", attachments: [{ ...html, sizeBytes: 2 * 1024 * 1024 + 1 }] })).toContain("alook-html-preview")
+    const ui = { id: "ui1", name: "plan.jsx", contentType: "text/jsx", sizeBytes: 250 }
+    expect(messagePreviewText({ content: "[alook-ui](ui1)", attachments: [ui] })).toBe("Interactive card")
+    expect(messagePreviewText({ content: "Pick one:\n\n[alook-ui](ui1)\n\n[alook-ui](ui1)", attachments: [ui] })).toBe("Pick one: Interactive card")
+    expect(messagePreviewText({ content: "[alook-ui](missing)", attachments: [ui] })).toContain("alook-ui")
     expect(messagePreviewText({ attachments: [{ name: "photo_one.png", contentType: "image/png" }, { name: "clip.mp4", contentType: "video/mp4" }, { name: "voice.wav", contentType: "audio/wav" }, { name: "file_name.zip" }] }))
       .toBe("Photo: photo_one.png Video: clip.mp4 Audio: voice.wav Attachment: file_name.zip")
   })

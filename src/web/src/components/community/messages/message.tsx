@@ -66,6 +66,7 @@ import {
 } from "./message-interaction-helpers"
 import { messagePreviewText } from "@alook/shared"
 import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
+import { selectGenUiPreviews } from "@/lib/community/media/genui-preview-markdown"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -355,13 +356,14 @@ function useMessageRowView({
       ? (workTurnVisibleFinalText || visibleContent)
       : visibleContent
   const htmlPreviews = selectHtmlPreviews(htmlPreviewSource, m.attachments)
+  const genUiPreviews = selectGenUiPreviews(htmlPreviewSource, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
   const forwardedAttachmentIds = m.forwarded
     ? new Set(m.forwarded.items.flatMap((item) => (item.attachments ?? []).map((att) => att.id)))
     : null
   const visibleAttachments = m.attachments?.map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => !attachment.id || (!htmlPreviews.has(attachment.id) && !forwardedAttachmentIds?.has(attachment.id))) ?? []
+    .filter(({ attachment }) => !attachment.id || (!htmlPreviews.has(attachment.id) && !genUiPreviews.has(attachment.id) && !forwardedAttachmentIds?.has(attachment.id))) ?? []
 
   const avatarMention = useMobileAvatarMention({
     onMention: onMentionAuthor,
@@ -654,9 +656,12 @@ function useMessageRowView({
                     key={bodyKey ?? m.id}
                     messageId={m.id}
                     authorId={m.authorId}
+                    viewerUserId={viewerUserId}
                     text={visibleContent}
                     attachments={m.attachments}
+                    readOnly={readOnly}
                     onOpenProfile={onOpenProfile}
+                    onSubmitReply={readOnly && !allowDecisionCardSubmit ? undefined : onSubmitDecisionCard}
                     perspective={
                       viewerUserId
                         ? m.authorId === viewerUserId ? "sender" : "recipient"

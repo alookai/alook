@@ -1,0 +1,132 @@
+"use client"
+
+import { LayoutGrid } from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
+import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
+import { useIsShareImage } from "@/components/remote-image/share-image-context"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import type { FileAttachment } from "@/lib/community/models/message"
+import type { DecisionCardSubmitHandler } from "../decision-card"
+
+function GenUiLoadingFallback({ filename }: { filename?: string }) {
+  return (
+    <div role="status" aria-label="Loading interactive card" className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
+      {filename ? <div className="truncate text-xs text-muted-foreground">{filename}</div> : <Skeleton className="h-4 w-40" />}
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-8 w-28" />
+    </div>
+  )
+}
+
+const lazyGenUiRenderer = createPreloadableLazy(
+  () => import("./genui-surface-renderer").then((mod) => mod.GenUiSurfaceRenderer),
+  () => <GenUiLoadingFallback />,
+  { compact: true, label: "interactive card" },
+)
+const LazyGenUiSurfaceRenderer = lazyGenUiRenderer.Component
+
+async function fetchGenUiSource(url: string, signal?: AbortSignal): Promise<string> {
+  const res = await fetch(url, { credentials: "include", signal })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const text = await res.text()
+  const bytes = new TextEncoder().encode(text).byteLength
+  if (bytes > MAX_GENUI_BYTES) {
+    throw new Error(`Source exceeds ${Math.round(MAX_GENUI_BYTES / 1024)} KiB limit`)
+  }
+  return text
+}
+
+export function GenUiAttachmentPreview({
+  attachment,
+  messageId,
+  viewerUserId,
+  readOnly,
+  onSubmitReply,
+  inlineSource,
+}: {
+  attachment: FileAttachment & { id: string }
+  messageId?: string
+  viewerUserId?: string
+  readOnly?: boolean
+  onSubmitReply?: DecisionCardSubmitHandler
+  inlineSource?: string
+}) {
+  const owner = useApplicationOwner()
+  const shareMode = useIsShareImage()
+
+  const query = useQuery({
+    queryKey: applicationKey(owner, "genui-source", attachment.id, attachment.url),
+    enabled: !shareMode && inlineSource === undefined && Boolean(attachment.url),
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      // Preload the lazy acorn/renderer chunk in parallel with source fetch (zero sequential waterfall).
+      void lazyGenUiRenderer.preload()
+      const token = captureApplicationOwner(owner)
+      assertApplicationOwner(token, signal)
+      const text = await fetchGenUiSource(attachment.url, signal)
+      assertApplicationOwner(token, signal)
+      return text
+    },
+  }, owner.queryClient)
+
+  if (shareMode) {
+    return (
+      <div
+        data-share-genui-preview=""
+        className="my-1 flex items-center gap-2.5 rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs text-foreground"
+      >
+        <LayoutGrid className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{attachment.name}</div>
+          <div className="text-xs text-muted-foreground">Interactive card</div>
+        </div>
+      </div>
+    )
+  }
+
+  const source = inlineSource ?? query.data
+  const surfaceKey = `${messageId ?? "msg"}:${attachment.id}`
+
+  if (inlineSource === undefined && query.isPending) {
+    return <GenUiLoadingFallback filename={attachment.name} />
+  }
+
+  if (inlineSource === undefined && query.isError) {
+    return (
+      <div
+        role="alert"
+        data-genui-error=""
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
+      >
+        <span>Couldn&apos;t load {attachment.name} ({query.error instanceof Error ? query.error.message : "network error"}).</span>
+        <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
+          Retry
+        </Button>
+      </div>
+    )
+  }
+
+  if (!source) return null
+
+  return (
+    <div
+      data-genui-preview=""
+      data-genui-attachment-id={attachment.id}
+      className="my-1 block w-full min-w-0 max-w-full"
+    >
+      <LazyGenUiSurfaceRenderer
+        surfaceKey={surfaceKey}
+        source={source}
+        messageId={messageId}
+        viewerUserId={viewerUserId}
+        readOnly={readOnly}
+        onSubmitReply={onSubmitReply}
+        loadControl={{ fallback: <GenUiLoadingFallback filename={attachment.name} /> }}
+      />
+    </div>
+  )
+}

@@ -4523,6 +4523,62 @@
       "reason": "The authored story mounts ForwardedMessagesSheet alongside ForwardedMessageCard so clicking a card opens the full conversation sheet."
     },
     {
+      "source": "src/web/src/components/community/messages/genui/genui-attachment-preview.tsx",
+      "application": "Web",
+      "candidates": [
+        "GenUiAttachmentPreview",
+        "GenUiLoadingFallback",
+        "LazyGenUiSurfaceRenderer"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-genui-interactive-surface--estimator-in-message",
+          "region": "Message renders inline [alook-ui] attachment through GenUiAttachmentPreview"
+        },
+        {
+          "story": "web-business-genui-interactive-surface--mobile-estimator",
+          "region": "Mobile 390px layout of GenUiAttachmentPreview inside Message"
+        }
+      ],
+      "reason": "Mounted via MessageBodyView when a message references a GenUI attachment via [alook-ui](id)."
+    },
+    {
+      "source": "src/web/src/components/community/messages/genui/genui-catalog.tsx",
+      "application": "Web",
+      "candidates": [
+        "ProgressBar"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-genui-interactive-surface--estimator-in-message",
+          "region": "Native Alook GenUI component catalog primitives (Card, Grid, Stat, Slider, BarChart, Table, SVG, Controls)"
+        }
+      ],
+      "reason": "Renders validated GenUI element trees using native Alook UI primitives."
+    },
+    {
+      "source": "src/web/src/components/community/messages/genui/genui-surface-renderer.tsx",
+      "application": "Web",
+      "candidates": [
+        "GenUiErrorCard",
+        "GenUiSurfaceRenderer"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-genui-interactive-surface--estimator-in-message",
+          "region": "Interactive GenUI estimator surface rendered inside Message"
+        },
+        {
+          "story": "web-business-genui-interactive-surface--error-and-budget-diagnostics",
+          "region": "GenUiErrorCard diagnostics for OOM, loop, and syntax errors"
+        }
+      ],
+      "reason": "Lazy-loaded by GenUiAttachmentPreview to evaluate and render validated GenUI surfaces and error diagnostics."
+    },
+    {
       "source": "src/web/src/components/community/messages/list/message-channel-controller.tsx",
       "application": "Web",
       "candidates": [
@@ -4744,6 +4800,8 @@
       "source": "src/web/src/components/community/messages/markdown/message-body-view.tsx",
       "application": "Web",
       "candidates": [
+        "GenUiPreviewContext",
+        "GenUiPreviewMarkdown",
         "HtmlPreviewAttachments",
         "HtmlPreviewMarkdown",
         "MessageBodyView"
@@ -13320,6 +13378,24 @@
       "title": "Web/Business/Forward Message",
       "name": "Status Rows",
       "source": "src/storybook/stories/business/forward-message.stories.tsx"
+    },
+    {
+      "id": "web-business-genui-interactive-surface--estimator-in-message",
+      "title": "Web/Business/GenUI interactive surface",
+      "name": "Estimator In Message",
+      "source": "src/storybook/stories/business/genui-surface.stories.tsx"
+    },
+    {
+      "id": "web-business-genui-interactive-surface--mobile-estimator",
+      "title": "Web/Business/GenUI interactive surface",
+      "name": "Mobile Estimator",
+      "source": "src/storybook/stories/business/genui-surface.stories.tsx"
+    },
+    {
+      "id": "web-business-genui-interactive-surface--error-and-budget-diagnostics",
+      "title": "Web/Business/GenUI interactive surface",
+      "name": "Error And Budget Diagnostics",
+      "source": "src/storybook/stories/business/genui-surface.stories.tsx"
     },
     {
       "id": "web-business-group-dm--collage-avatars",

@@ -1,0 +1,233 @@
+import { describe, expect, it, vi } from "vitest"
+import { parseGenUiSource } from "@alook/shared/genui-parser"
+import {
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_STEPS,
+  evaluateGenUiProgram,
+  GenUiRuntimeError,
+  isGenUiElement,
+  MAX_ARRAY_OUTPUT,
+  MAX_SET_SIZE,
+  MAX_STRING_OUTPUT,
+  type GenUiElementNode,
+  type GenUiHostCapabilities,
+} from "./evaluator"
+import {
+  acquireSurfaceState,
+  peekOrCreateSurfaceState,
+  releaseSurfaceState,
+  SurfaceState,
+} from "./state"
+
+function makeCaps() {
+  return {
+    sendReply: vi.fn(),
+    copy: vi.fn(),
+    toast: vi.fn(),
+  } satisfies GenUiHostCapabilities
+}
+
+function runProgram(
+  source: string,
+  state = new SurfaceState(),
+  caps = makeCaps(),
+  options?: Parameters<typeof evaluateGenUiProgram>[3],
+) {
+  const program = parseGenUiSource(source)
+  return evaluateGenUiProgram(program, state, caps, options)
+}
+
+describe("genui evaluator & state", () => {
+  it("evaluates expressions, destructuring, closures, local sub-components, safe built-ins, and bounded Set", () => {
+    const state = new SurfaceState()
+    const tree = runProgram(`
+      const [count, setCount] = useState(() => 3);
+      const [first, , ...rest] = [10, 20, 30, 40];
+      const { a = 5, b, ...extra } = { b: 7, c: 9 };
+      const nums = [3, 1, 2];
+      const sorted = nums.sort((x, y) => x - y);
+      const reversed = nums.reverse();
+      const s = new Set(["x", "y", "x"]);
+      const spreadSet = [...s];
+      const fromSet = Array.from(s, (v) => v.toUpperCase());
+      const fromLike = Array.from({ length: 3 }, (_, i) => i + 1);
+      const formatted = new Intl.NumberFormat("en-US").format(1234);
+      const parsed = JSON.parse('{"ok":true,"__proto__":{"polluted":1}}');
+      const obj = Object.fromEntries([["k", "v"]]);
+      const maybe = null?.foo ?? "fallback";
+      const safeIn = "k" in obj;
+      const sum = (x, ...ys) => ys.reduce((acc, n) => acc + n, x);
+      function BadgeItem({ label, children }) {
+        return <Badge tone="primary">{label}:{children}</Badge>;
+      }
+      <Card title={\`\${formatted}-\${maybe}-\${safeIn}\`}>
+        <BadgeItem label="calc">{sum(count, first, a, b, rest.length, extra.c)}</BadgeItem>
+        <Text>{sorted.join(",")}|{nums.join(",")}|{reversed.join(",")}</Text>
+        <Text>{s.size}:{s.has("x")}:{spreadSet.join("")}:{fromSet.join("")}:{fromLike.join("")}</Text>
+        <Text>{Object.keys(parsed).join(",")}:{Object.values(obj).join(",")}:{Object.entries(obj).length}</Text>
+        <Text>{Math.round(Math.sin(0) + Math.cos(0))}:{Number.isFinite(1)}:{Boolean(1)}:{String(5)}:{encodeURIComponent("a b")}:{decodeURIComponent("a%20b")}</Text>
+        <Button onClick={() => setCount((v) => v + 2)}>Inc</Button>
+      </Card>
+    `, state) as GenUiElementNode
+
+    expect(isGenUiElement(tree)).toBe(true)
+    expect(tree.tag).toBe("Card")
+    expect(tree.props.title).toBe("1,234-fallback-true")
+    const kids = tree.children as GenUiElementNode[]
+    expect(kids[0]!.tag).toBe("Badge")
+    expect(kids[0]!.children).toEqual(["calc", ":", 36])
+    // Original array is never mutated by sort()/reverse()
+    expect(kids[1]!.children).toEqual(["1,2,3", "|", "3,1,2", "|", "2,1,3"])
+    expect(kids[2]!.children).toEqual([2, ":", true, ":", "xy", ":", "XY", ":", "123"])
+    expect(kids[3]!.children).toEqual(["ok", ":", "v", ":", 1])
+    expect(kids[4]!.children).toEqual([1, ":", true, ":", true, ":", "5", ":", "a%20b", ":", "a b"])
+
+    const btn = kids[5]!
+    ;(btn.props.onClick as () => void)()
+    expect(state.get("count")).toBe(5)
+  })
+
+  it("blocks globals, prototype pollution, unsafe new, and render-time capability/setter calls", () => {
+    const caps = makeCaps()
+    const globalsTree = runProgram(`
+      <Text>{typeof window}|{typeof document}|{typeof globalThis}|{typeof fetch}|{typeof eval}|{typeof Function}</Text>
+    `, new SurfaceState(), caps) as GenUiElementNode
+    expect(globalsTree.children).toEqual(["undefined", "|", "undefined", "|", "undefined", "|", "undefined", "|", "undefined", "|", "undefined"])
+
+    expect(() => runProgram(`const x = ({}).__proto__; <Text>{x}</Text>`)).toThrow(/forbidden property "__proto__"/i)
+    expect(() => runProgram(`const x = ([]).constructor; <Text>{x}</Text>`)).toThrow(/forbidden property "constructor"/i)
+    expect(() => runProgram(`const x = ("").prototype; <Text>{x}</Text>`)).toThrow(/forbidden property "prototype"/i)
+    expect(() => runProgram(`const x = new Object(); <Text>{x}</Text>`)).toThrow(/only permitted for Set and Intl\.NumberFormat/i)
+    expect(() => runProgram(`const x = alook.sendReply("sneaky"); <Text>{x}</Text>`)).toThrow(/only be called from user event handlers/i)
+    expect(() => runProgram(`const [n, setN] = useState(0); const x = setN(1); <Text>{n}{x}</Text>`)).toThrow(/only be called from user event handlers/i)
+    expect(caps.sendReply).not.toHaveBeenCalled()
+  })
+
+  it("enforces step budget, recursion depth, string OOM limits, array/flat caps, and Set cap", () => {
+    expect(() => runProgram(
+      `const big = "x".repeat(100000); <Text>{big}</Text>`,
+    )).toThrow(new RegExp(`exceeds ${MAX_STRING_OUTPUT.toLocaleString()}`))
+
+    expect(() => runProgram(
+      `const big = "x".padStart(70000, "a"); <Text>{big}</Text>`,
+    )).toThrow(/padStart length exceeds/i)
+
+    expect(() => runProgram(
+      `const big = "x".padEnd(70000, "a"); <Text>{big}</Text>`,
+    )).toThrow(/padEnd length exceeds/i)
+
+    expect(() => runProgram(
+      `const chunk = "a".repeat(40000); const joined = [chunk, chunk].join(""); <Text>{joined}</Text>`,
+    )).toThrow(/String output exceeds/i)
+
+    expect(() => runProgram(
+      `const chunk = "a".repeat(40000); const added = chunk + chunk; <Text>{added}</Text>`,
+    )).toThrow(/String output exceeds/i)
+
+    expect(() => runProgram(
+      `const chunk = "a".repeat(40000); const tpl = \`\${chunk}\${chunk}\`; <Text>{tpl}</Text>`,
+    )).toThrow(/String output exceeds/i)
+
+    expect(() => runProgram(
+      `const arr = Array(${MAX_ARRAY_OUTPUT + 1}); <Text>{arr.length}</Text>`,
+    )).toThrow(/Array length must be/i)
+
+    expect(() => runProgram(
+      `const arr = Array.from({ length: ${MAX_ARRAY_OUTPUT + 1} }); <Text>{arr.length}</Text>`,
+    )).toThrow(/Array\.from length exceeds/i)
+
+    expect(() => runProgram(
+      `const s = new Set(Array.from({ length: ${MAX_SET_SIZE + 1} }, (_, i) => i)); <Text>{s.size}</Text>`,
+    )).toThrow(/Set size exceeds/i)
+
+    expect(() => runProgram(
+      `function recurse(n) { return n <= 0 ? 0 : recurse(n - 1); } <Text>{recurse(50)}</Text>`,
+    )).toThrow(new RegExp(`Maximum call depth exceeded \\(${DEFAULT_MAX_DEPTH}\\)`))
+
+    expect(() => runProgram(
+      `const items = Array.from({ length: 200 }, (_, i) => i); const total = items.map((x) => items.map((y) => x + y)).flat(2); <Text>{total.length}</Text>`,
+      new SurfaceState(),
+      makeCaps(),
+      { maxSteps: 500 },
+    )).toThrow(/Execution step limit exceeded \(500 steps\)/)
+
+    expect(DEFAULT_MAX_STEPS).toBe(50_000)
+  })
+
+  it("gates event handlers, forwards capabilities, and routes runtime event errors to onEventError", () => {
+    const caps = makeCaps()
+    const onEventError = vi.fn()
+    const tree = runProgram(`
+      <Row>
+        <Button onClick={() => { alook.sendReply("ok"); alook.copy("clip"); alook.toast("hi", "success"); }}>Act</Button>
+        <Button onClick={() => { const x = null; return x.boom; }}>Fail</Button>
+      </Row>
+    `, new SurfaceState(), caps, { onEventError }) as GenUiElementNode
+
+    const [actBtn, failBtn] = tree.children as GenUiElementNode[]
+    ;(actBtn!.props.onClick as () => void)()
+    expect(caps.sendReply).toHaveBeenCalledWith("ok")
+    expect(caps.copy).toHaveBeenCalledWith("clip")
+    expect(caps.toast).toHaveBeenCalledWith("hi", "success")
+
+    ;(failBtn!.props.onClick as () => void)()
+    expect(onEventError).toHaveBeenCalledTimes(1)
+    expect(onEventError.mock.calls[0]![0]).toBeInstanceOf(GenUiRuntimeError)
+  })
+
+  it("covers unary/binary/logical/conditional operators, statements, fragments, JSX spread, and edge error guards", () => {
+    const tree = runProgram(`
+      function classify(n) {
+        if (n < 0) {
+          const abs = -n;
+          return abs;
+        } else if (n === 0) {
+          return 0;
+        }
+        return n * 2;
+      }
+      const extraProps = { tone: "warning", size: "sm" };
+      const nested = [[1, 2], [3]].flat(1).concat([4]);
+      const calc = (10 - 3) * 2 / 7 + (9 % 4) + (2 ** 3) + (+ "1") + (~0);
+      const flags = [1 == "1", 1 != 2, 1 < 2, 2 <= 2, 3 > 2, 3 >= 3, !false, void 0, true && "yes", false || "or"];
+      const jsonOut = JSON.stringify({ a: 1 });
+      const arrCtor = Array(2);
+      const arrItems = Array(1, 2);
+      const indexed = nested[0];
+      const strChar = "abc"[1];
+      const numFmt = (3.14159).toFixed(2);
+      <>
+        <Text {...extraProps}>{classify(-4)}|{classify(0)}|{classify(5)}|{calc}|{flags.join(",")}</Text>
+        <Text>{nested.join("-")}|{jsonOut}|{arrCtor.length}|{arrItems.length}|{indexed}|{strChar}|{numFmt}</Text>
+        <Text>{Object.keys(null).length}|{Object.values(null).length}|{Object.entries(null).length}</Text>
+      </>
+    `) as GenUiElementNode
+
+    expect(tree.tag).toBe("Fragment")
+    const [t1, t2, t3] = tree.children as GenUiElementNode[]
+    expect(t1!.props.tone).toBe("warning")
+    expect(t1!.children).toEqual([4, "|", 0, "|", 10, "|", 11, "|", "true,true,true,true,true,true,true,,yes,or"])
+    expect(t2!.children).toEqual(["1-2-3-4", "|", '{"a":1}', "|", 2, "|", 2, "|", 1, "|", "b", "|", "3.14"])
+    expect(t3!.children).toEqual([0, "|", 0, "|", 0])
+
+    expect(() => runProgram(`const x = null; <Text>{x.foo}</Text>`)).toThrow(/Cannot read property "foo" of null/)
+    expect(() => runProgram(`const f = 123; <Text>{f()}</Text>`)).toThrow(/Attempted to call a non-function value/)
+  })
+
+  it("maintains ref-counted LRU surface state store and evicts oldest unpinned entries beyond 128", () => {
+    const pinned = acquireSurfaceState("lru-pinned-key")
+    pinned.set("v", 99)
+
+    for (let i = 0; i < 140; i += 1) {
+      const s = peekOrCreateSurfaceState(`lru-ephemeral-${i}`)
+      s.set("i", i)
+    }
+
+    // Pinned entry survives eviction while earliest unpinned entry is evicted
+    expect(peekOrCreateSurfaceState("lru-pinned-key").get("v")).toBe(99)
+    expect(peekOrCreateSurfaceState("lru-ephemeral-0").get("i")).toBeUndefined()
+    expect(peekOrCreateSurfaceState("lru-ephemeral-139").get("i")).toBe(139)
+
+    releaseSurfaceState("lru-pinned-key")
+  })
+})

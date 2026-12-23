@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
-import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
+import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import { readBoundedRegularFileUtf8 } from "../util/security.js";
 
 const MANAGED_GUIDE_MAX_BYTES = 128 * 1024;
@@ -18,22 +18,25 @@ export const LEGACY_ALOOK_PAGE_GUIDE_FILENAME = "alook-page.md";
 export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "# Alook Rich Format Guide",
   "",
-  "Use this guide whenever you embed inline HTML previews, send decision cards, or create, read, edit, share, or delete an Alook Doc (Markdown), Alook Slides deck, or static HTML Alook Page.",
+  "Use this guide whenever you embed interactive UI cards (`[alook-ui]`), inline HTML previews (`[alook-html-preview]`), send decision cards (`--ask`), or create, read, edit, share, or delete an Alook Page (Doc, Slides, or static HTML).",
   "",
   "## Choosing the right surface",
   "",
-  "Proactively prefer **Inline HTML** whenever a one-off visual or interactive snippet scans faster than prose — it costs fewer tokens than an Alook Page and renders inline in chat with zero extra click. Reserve **Alook Page** (Doc, Slides, or static HTML) strictly for three needs: **(1)** living dashboards/boards updated in place over time (e.g. a PR or release ledger), **(2)** full-screen artifacts, Slides decks, or standalone shareable URLs, and **(3)** collaborative Markdown Docs that humans edit online.",
+  "**Quick rule**: interactive card / comparison / KPI / chart / visual decision → `--ui <file.jsx>`; custom SVG / `<canvas>` / bespoke layout → Inline HTML (`@layer alook-base`); quick text-only choices → `--ask`; living doc / Slides / shareable URL → Alook Page.",
   "",
   "| Surface | Reach for it when | Hosting / lifecycle |",
   "|---|---|---|",
   "| Plain text / `.md` attachment | Default for status updates, decisions, plans, reviews, long reports, logs, and code diffs | Inline prose or downloadable `.md` attachment |",
-  "| **Inline HTML** (`[alook-html-preview](id)`) | One-off visual or interactive snippets in chat: compact status/metrics cards, before/after or option comparisons, mini charts/sparklines, architecture/flow mini-diagrams, or lightweight interactive calculators/toggles | Single-file inline preview (`80–2000px`), zero extra click, no cloud state |",
+  "| **Interactive UI** (`--ui <file.jsx>` / `[alook-ui](id)`) | **Default** for interactive cards, calculators, side-by-side comparisons, KPI grids, tables, bar charts, and visual decision panels with direct `alook.sendReply(...)` buttons | 1-step CLI preflight + upload (`<= 256 KiB`), native React surface, zero iframe, zero cloud state |",
+  "| **Inline HTML** (`[alook-html-preview](id)`) | **Escape hatch** for `<canvas>`, custom SVG/architecture diagrams, animations, or custom layouts outside the component catalog (pre-styled via `@layer alook-base`) | Sandboxed single-file HTML (`80–2000px`), zero extra click, no cloud state |",
+  "| **Decision Card** (`--ask`) | Quick text-only option prompt when no visual data or comparison is needed | Native question card in chat + Inbox -> Questions |",
   "| **Alook Page — Doc** (`--file <doc.md>`) | Collaborative Markdown Docs that humans edit online (living specs, RFCs, meeting notes) | Editorial Markdown reader + lazy Tiptap editor, ETag-locked writes, optional public `/p/<token>` link |",
   "| **Alook Page — Slides** (`--slides <slides.md>` or `<dir>`) | Interactive 16:9 presentation decks authored in Markdown (`---`-separated slides) with optional `theme.css` & `./assets/*` images | Live 16:9 stage + in-place editor, ETag-locked writes, optional public `/p/<token>` link |",
   "| **Alook Page — Static HTML** (`--dir <dir>`) | Living dashboards/boards updated in place (`page upload --id <id>`), or full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL | Hosted static site card, reusable across channels, optional public `alook.page` link |",
   "",
   "## Message formatting",
   "",
+  "- **Interactive UI** — Pass `--ui <path.jsx>` to `message send` (auto-validates, uploads, and embeds `[alook-ui](id)`), or embed `[alook-ui](attachment-id)` in its own paragraph when reusing an existing ID.",
   "- **Inline HTML** — Write `[alook-html-preview](attachment-id)` in its own paragraph at the intended position, with a blank line before and after. Do not put the marker in a code block. Use the ID of the HTML attachment included with the message.",
   "",
   "```bash",
@@ -42,6 +45,10 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "@alice#0001 Please review /demo#1234/general#42",
   "ALOOK_MESSAGE_7F3C",
   "```",
+  "",
+  "## Interactive UI (GenUI, `[alook-ui]`)",
+  "",
+  GENUI_PREVIEW_RULES,
   "",
   "## Inline HTML",
   "",

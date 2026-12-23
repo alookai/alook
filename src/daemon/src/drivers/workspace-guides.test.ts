@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
-import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
+import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
@@ -173,26 +173,26 @@ describe("syncWorkspaceGuides", () => {
     }
   });
 
-  it("places the 3-surface Choosing the right surface decision guide up front in alook-rich-format.md without duplication", () => {
+  it("places the 4-surface Choosing the right surface decision guide up front in alook-rich-format.md without duplication", () => {
     const surfaceIdx = ALOOK_RICH_FORMAT_GUIDE_CONTENT.indexOf("## Choosing the right surface");
+    const genuiIdx = ALOOK_RICH_FORMAT_GUIDE_CONTENT.indexOf("## Interactive UI");
     const inlineIdx = ALOOK_RICH_FORMAT_GUIDE_CONTENT.indexOf("## Inline HTML");
     const askIdx = ALOOK_RICH_FORMAT_GUIDE_CONTENT.indexOf("## Ask for a decision");
     const pageIdx = ALOOK_RICH_FORMAT_GUIDE_CONTENT.indexOf("## Alook Page");
     expect(surfaceIdx).toBeGreaterThan(-1);
-    expect(inlineIdx).toBeGreaterThan(surfaceIdx);
+    expect(genuiIdx).toBeGreaterThan(surfaceIdx);
+    expect(inlineIdx).toBeGreaterThan(genuiIdx);
     expect(askIdx).toBeGreaterThan(inlineIdx);
     expect(pageIdx).toBeGreaterThan(askIdx);
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("### Choosing the right surface");
 
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Proactively prefer **Inline HTML**");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("compact status/metrics cards");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("before/after or option comparisons");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("mini charts/sparklines");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("architecture/flow mini-diagrams");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("lightweight interactive calculators/toggles");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("living dashboards/boards updated in place");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("full-screen artifacts, Slides decks, or standalone shareable URLs");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("collaborative Markdown Docs that humans edit online");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(GENUI_PREVIEW_RULES);
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("--ui <file.jsx>");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("alook.sendReply");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("@layer alook-base");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Living dashboards/boards updated in place");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Collaborative Markdown Docs that humans edit online");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page upload --id <page_id> --dir <dir>");
   });
 

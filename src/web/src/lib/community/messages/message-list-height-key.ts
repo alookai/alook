@@ -6,6 +6,10 @@ const CACHE_KEY_SEPARATOR = "\0"
 const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
 const HTML_PREVIEW_MARKER = "[alook-html-preview]"
 const HTML_FILE_EXT_PATTERN = /\.html?$/i
+const MAX_GENUI_BYTES = 256 * 1024
+const GENUI_PREVIEW_MARKER = "[alook-ui]"
+const GENUI_FILE_EXT_PATTERN = /\.(?:jsx|ui|genui)$/i
+const GENUI_MIMES = new Set(["", "text/plain", "text/jsx", "text/javascript", "application/javascript", "application/octet-stream", "binary/octet-stream"])
 
 export type MessageAttachmentSummary = {
   imageCount: number
@@ -13,6 +17,7 @@ export type MessageAttachmentSummary = {
   firstImageHeight: number | undefined
   fileCount: number
   htmlPreviewCount: number
+  genUiPreviewCount: number
 }
 
 export function resolveLeadingItemState(item: Extract<FlatItem, { kind: "leading" }>): LeadingItemState {
@@ -42,6 +47,11 @@ function isHtmlPreviewCandidate(name: string, contentType?: string | null): bool
   return false
 }
 
+function isGenUiPreviewCandidate(name: string, contentType?: string | null): boolean {
+  const mime = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  return GENUI_FILE_EXT_PATTERN.test(name) && GENUI_MIMES.has(mime)
+}
+
 export function summarizeMessageAttachments(message: RenderMsg): MessageAttachmentSummary {
   const attachments = message.attachments
   if (!attachments?.length) {
@@ -51,6 +61,7 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
       firstImageHeight: undefined,
       fileCount: 0,
       htmlPreviewCount: 0,
+      genUiPreviewCount: 0,
     }
   }
 
@@ -60,12 +71,15 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
       ? ""
       : (message.content ?? "")
   const checkHtmlPreviews = content.includes(HTML_PREVIEW_MARKER)
+  const checkGenUiPreviews = content.includes(GENUI_PREVIEW_MARKER)
   let seenHtmlIds: Set<string> | undefined
+  let seenGenUiIds: Set<string> | undefined
   let imageCount = 0
   let firstImageWidth: number | undefined
   let firstImageHeight: number | undefined
   let fileCount = 0
   let htmlPreviewCount = 0
+  let genUiPreviewCount = 0
 
   for (let i = 0; i < attachments.length; i += 1) {
     const attachment = attachments[i]!
@@ -93,6 +107,21 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
       continue
     }
 
+    if (
+      checkGenUiPreviews
+      && attachment.id
+      && isGenUiPreviewCandidate(attachment.name, attachment.contentType)
+      && (attachment.sizeBytes == null || attachment.sizeBytes <= MAX_GENUI_BYTES)
+      && content.includes(`${GENUI_PREVIEW_MARKER}(${attachment.id})`)
+    ) {
+      if (!seenGenUiIds) seenGenUiIds = new Set()
+      if (!seenGenUiIds.has(attachment.id)) {
+        seenGenUiIds.add(attachment.id)
+        genUiPreviewCount += 1
+      }
+      continue
+    }
+
     fileCount += 1
   }
 
@@ -102,6 +131,7 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
     firstImageHeight,
     fileCount,
     htmlPreviewCount,
+    genUiPreviewCount,
   }
 }
 
@@ -298,8 +328,8 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
   const bodySig = cardSig ? `c=${cardSig}` : `t=${contentSignature(m.content ?? "")};fw=${forwardedSignature(m)}`
   const att = summarizeMessageAttachments(m)
   const singleImgDims = att.imageCount === 1 ? `${att.firstImageWidth ?? 0}x${att.firstImageHeight ?? 0}` : ""
-  const attSig = att.imageCount || att.fileCount || att.htmlPreviewCount
-    ? `${att.imageCount}:${singleImgDims}:${att.fileCount}:${att.htmlPreviewCount}`
+  const attSig = att.imageCount || att.fileCount || att.htmlPreviewCount || att.genUiPreviewCount
+    ? `${att.imageCount}:${singleImgDims}:${att.fileCount}:${att.htmlPreviewCount}:${att.genUiPreviewCount}`
     : "0"
   const embSig = embedsSignature(m)
   const pageCount = m.pages?.length ?? 0

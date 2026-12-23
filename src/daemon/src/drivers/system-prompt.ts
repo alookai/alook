@@ -5,7 +5,7 @@ const CLI = "$ALOOK_CLI";
 export const MESSAGE_SEND_STDIN_POLICY = [
   "Write so someone with ADHD gets the point in one pass; match the sender's language with concise phrasing (ASD-STE100 / Simplified Technical English).",
   "- Lead with the result, decision, correction, or one concrete ask; keep one topic per message. Do not go dark for long stretches — send brief updates at key intermediate milestones (e.g. resuming after a blocker clears or starting a long build/test/review).",
-  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long text (plans, reviews, logs) in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Inline HTML** for one-off visuals/widgets in chat (cards, comparisons, mini charts/diagrams, toggles); reserve **Alook Page** for in-place living boards, full-screen/Slides/shareable URLs, or human-edited Docs (`@alook-rich-format.md`).",
+  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long text (plans, reviews, logs) in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Interactive UI (`--ui`)** for interactive cards, comparisons, KPIs, or charts (and **Inline HTML** for custom SVG/canvas); reserve **Alook Page** for living boards, full-screen/Slides/shareable URLs, or collaborative Docs (`@alook-rich-format.md`).",
 ].join("\n");
 
 function identitySection(config: HostLaunchConfig): string {
@@ -180,7 +180,7 @@ function guidesAndCapabilitiesSection(): string {
     "",
     "| When / Capability | Read first / Command |",
     "|---|---|",
-    "| Inline HTML snippet, decision card (`--ask`), living/shareable Page, Slides, or collaborative Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
+    "| Interactive UI (`--ui`), Inline HTML, decision card (`--ask`), Page, Slides, or Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
     "| Refs, visibility, `/c/invite/...`, UI/feedback, alerts, IM, or email (Gmail) | `@alook-doc.md` + `platform trigger -h` / `mail -h` |",
     "| Parallel background work under one bot or owner-requested backend/model switch | `@alook-local-clones.md` + `clone -h` / `platform machine -h` |",
     "| Hands-off Workbench thread supervision (act as owner proxy until done) | Suggest `@mention` in `/.work/<id>` (`setting notification -h`) |",

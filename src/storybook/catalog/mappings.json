@@ -7654,5 +7654,43 @@
       }
     ],
     "reason": "Shared numbered/check step indicator primitive mounted by ComputerUsePermissions and PairMachineSheet."
+  },
+  "src/web/src/components/community/messages/genui/genui-attachment-preview.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-genui-interactive-surface--estimator-in-message",
+        "region": "Message renders inline [alook-ui] attachment through GenUiAttachmentPreview"
+      },
+      {
+        "story": "web-business-genui-interactive-surface--mobile-estimator",
+        "region": "Mobile 390px layout of GenUiAttachmentPreview inside Message"
+      }
+    ],
+    "reason": "Mounted via MessageBodyView when a message references a GenUI attachment via [alook-ui](id)."
+  },
+  "src/web/src/components/community/messages/genui/genui-surface-renderer.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-genui-interactive-surface--estimator-in-message",
+        "region": "Interactive GenUI estimator surface rendered inside Message"
+      },
+      {
+        "story": "web-business-genui-interactive-surface--error-and-budget-diagnostics",
+        "region": "GenUiErrorCard diagnostics for OOM, loop, and syntax errors"
+      }
+    ],
+    "reason": "Lazy-loaded by GenUiAttachmentPreview to evaluate and render validated GenUI surfaces and error diagnostics."
+  },
+  "src/web/src/components/community/messages/genui/genui-catalog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-genui-interactive-surface--estimator-in-message",
+        "region": "Native Alook GenUI component catalog primitives (Card, Grid, Stat, Slider, BarChart, Table, SVG, Controls)"
+      }
+    ],
+    "reason": "Renders validated GenUI element trees using native Alook UI primitives."
   }
 }
