@@ -6,10 +6,8 @@ import { communityMessageProfileIds } from "@alook/shared/community-resources"
 import { forumSidebarWindowComplete, isForumSidebarWindowKey, readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { clearLegacyChatCaches, getLegacyChatCacheSizeBytes } from "@/lib/legacy-chat-persistence"
 import { clearPublicWorkerCaches, getPublicWorkerCacheSizeBytes } from "@/lib/service-worker/public-cache-storage"
-import type {
-  PersistedClient,
-  Persister,
-} from "@tanstack/react-query-persist-client"
+import type { PersistedClient, Persister } from "@tanstack/react-query-persist-client"
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
 import { promisifyRequest } from "idb-keyval"
 import { isCommunityListResourceKey, persistentCommunityListResource } from "@/lib/community/list-persistence"
 import { isPageListQueryKey, pageListMessageIds, pageListWindowComplete, readPageListWindow } from "@/lib/community/page-list-persistence"
@@ -755,7 +753,10 @@ export async function getPersistedCacheSizeBytes(signal?: AbortSignal): Promise<
     let total = 0
     const encoder = new TextEncoder()
     const request = store.openCursor()
-    request.onerror = () => reject(request.error)
+    request.onerror = () => {
+      recordClientErrorBreadcrumb("idb:err")
+      reject(request.error ?? new DOMException("IndexedDB cache size cursor failed", "UnknownError"))
+    }
     request.onsuccess = () => {
       const cursor = request.result
       if (!cursor) { resolve(total); return }
@@ -785,7 +786,10 @@ export async function clearAllPersistedCaches(): Promise<void> {
     store.delete(LAST_ACCOUNT_KEY)
     store.put(crypto.randomUUID(), DEVICE_EPOCH_KEY)
     const request = store.openCursor()
-    request.onerror = () => reject(request.error)
+    request.onerror = () => {
+      recordClientErrorBreadcrumb("idb:err")
+      reject(request.error ?? new DOMException("IndexedDB clear all caches cursor failed", "UnknownError"))
+    }
     request.onsuccess = () => {
       const cursor = request.result
       if (!cursor) { resolve(); return }

@@ -84,12 +84,6 @@ export function reportClientError(error: unknown, options?: ReportClientErrorOpt
     let swState = "unsupported"
     try { swState = nav && "serviceWorker" in nav ? (nav.serviceWorker?.controller?.state ?? "none") : swState }
     catch { swState = "unavailable" }
-    const state: ClientErrorState = {
-      swState,
-      online: nav?.onLine,
-      visibilityState: doc?.visibilityState,
-      ...options?.state,
-    }
     const ev = buildClientErrorEvent(error, {
       ...options,
       platform: resolveClientErrorPlatform(isTauri(), isMobile(), nav?.userAgent ?? "", win?.__ALOOK_NATIVE_RUNTIME__?.platform),
@@ -98,7 +92,12 @@ export function reportClientError(error: unknown, options?: ReportClientErrorOpt
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       pathname: win?.location?.pathname,
       breadcrumbs: cs[0],
-      state,
+      state: {
+        swState,
+        online: nav?.onLine,
+        visibilityState: doc?.visibilityState,
+        ...options?.state,
+      },
     })
     if (!ev || (!options?.force && cs[1].has(ev.fingerprint!))) return false
     const body = serializeBoundedClientErrorBatch(ev)
@@ -127,17 +126,20 @@ export function installGlobalClientErrorListeners(): () => void {
         return
       }
       const msg = trimStr(ev.message)
-      if (ev.error || msg) {
-        const fn = redactClientErrorText(ev.filename as string)
-        const ln = +(ev.lineno as number) || 0
-        reportClientError(ev.error ?? msg, {
+      const fn = redactClientErrorText(ev.filename as string)
+      const ln = +(ev.lineno as number) || 0
+      const e = ev.error
+      if (e != null || msg || fn || ln) {
+        reportClientError(e ?? msg, {
           boundary: "window_error",
-          code: !ev.error && !fn && !ln && /^Script error\.?$/i.test(msg) ? "cross_origin_script_error" : undefined,
+          code: e == null
+            ? (!fn && !ln && /^Script error\.?$/i.test(msg) ? "cross_origin_script_error" : "window_error_no_error_obj")
+            : undefined,
           fallbackFrame: fn ? `at ${fn}:${ln}:${+(ev.colno as number) || 0}` : undefined,
         })
       }
     }
-    const onRej: CollectorListener = (ev) => reportClientError(ev.reason ?? "Unhandled rejection", { defaultKind: "unhandled_rejection", boundary: "unhandled_rejection" })
+    const onRej: CollectorListener = (ev) => reportClientError(ev.reason, { defaultKind: "unhandled_rejection", boundary: "unhandled_rejection" })
     const onVis: CollectorListener = () => recordClientErrorBreadcrumb(`vis:${doc?.visibilityState ?? ""}`)
     const bind = (m: "addEventListener" | "removeEventListener") => {
       win[m]("error", onErr, true)

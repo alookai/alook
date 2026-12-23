@@ -1,5 +1,7 @@
 import React from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { resetClientErrorTelemetryForTests } from "@alook/shared/client-errors"
+import * as clientErrors from "@/lib/client-errors"
 import { act, render } from "@/test/react-dom-harness"
 import { usePersistedAccountLifecycle } from "./use-persisted-account-lifecycle"
 
@@ -18,6 +20,7 @@ describe("usePersistedAccountLifecycle WebKit background IDB rejection guard", (
   const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
 
   afterEach(() => {
+    resetClientErrorTelemetryForTests()
     if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
     else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     vi.restoreAllMocks()
@@ -43,6 +46,7 @@ describe("usePersistedAccountLifecycle WebKit background IDB rejection guard", (
     const flushPendingPersist = vi.fn(() => Promise.reject(idbError))
     const getRetirementStatus = vi.fn(async () => "current" as const)
     const onRetired = vi.fn()
+    const breadcrumbSpy = vi.spyOn(clientErrors, "recordClientErrorBreadcrumb")
 
     try {
       const mounted = render(
@@ -66,6 +70,14 @@ describe("usePersistedAccountLifecycle WebKit background IDB rejection guard", (
       expect(flushPendingPersist).toHaveBeenCalledTimes(2)
       expect(onRetired).not.toHaveBeenCalled()
       expect(unhandled).toEqual([])
+      expect(breadcrumbSpy).toHaveBeenCalledWith("idb:flush")
+
+      visibility = "visible"
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+      expect(breadcrumbSpy).toHaveBeenCalledWith("idb:resume")
       mounted.unmount()
     } finally {
       process.off("unhandledRejection", onUnhandled)

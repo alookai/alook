@@ -3,8 +3,7 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { withCommunityCollectionWrites } from "@/lib/community-db/write"
 import { bindCommunityTransport, useCommunityRuntime, type CommunityRuntime } from "@/stores/community/runtime"
-
-
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { cancelMessageRepairs } from "@/lib/community/messages/message-reconcile"
@@ -480,6 +479,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     if (typeof document === "undefined" || typeof window === "undefined") return
     const reconcileVisible = () => {
       if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active || document.visibilityState !== "visible") return
+      recordClientErrorBreadcrumb("ws:reconcile")
       void reconcileAccountReadState(queryClient).catch(() => undefined)
     }
     document.addEventListener("visibilitychange", reconcileVisible)

@@ -2,6 +2,7 @@ import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persi
 import { createStore as createNativeStore } from "@tanstack/store"
 import type { PersistedClient, Persister } from "@tanstack/react-query-persist-client"
 import { get, promisifyRequest } from "idb-keyval"
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
 import { registerAccountStorageResetListener } from "./account-storage-reset"
 import {
   PERSIST_VERSION,
@@ -184,7 +185,10 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
   }
   await new Promise<void>((resolve, reject) => {
     const request = store.openKeyCursor()
-    request.onerror = () => reject(request.error)
+    request.onerror = () => {
+      recordClientErrorBreadcrumb("idb:err")
+      reject(request.error ?? new DOMException("IndexedDB clear account rows cursor failed", "UnknownError"))
+    }
     request.onsuccess = () => {
       const cursor = request.result
       if (!cursor) { resolve(); return }

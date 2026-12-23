@@ -178,6 +178,7 @@ describe("Web client error collector", () => {
       expect((await readSentPayload(sendBeaconMock, 2)).json.events[0]).toMatchObject({
         kind: "js_error",
         boundary: "window_error",
+        code: "window_error_no_error_obj",
         stack: ["at /_next/static/chunks/page.js:42:9"],
       })
 
@@ -190,17 +191,32 @@ describe("Web client error collector", () => {
         stack: [],
       })
 
+      // window.onerror with null ev.error and empty message still reports when filename/lineno exist
+      window.dispatchEvent(new ErrorEvent("error", {
+        message: "",
+        filename: "https://alook.ai/_next/static/chunks/empty.js",
+        lineno: 17,
+        colno: 3,
+      }))
+      expect(sendBeaconMock).toHaveBeenCalledTimes(5)
+      expect((await readSentPayload(sendBeaconMock, 4)).json.events[0]).toMatchObject({
+        kind: "js_error",
+        boundary: "window_error",
+        code: "window_error_no_error_obj",
+        stack: ["at /_next/static/chunks/empty.js:17:3"],
+      })
+
       // AbortError unhandledrejection is dropped; Response rejection captures httpStatus & endpoint
       const abortRej = Object.assign(new Event("unhandledrejection"), { reason: new DOMException("cancelled", "AbortError") })
       window.dispatchEvent(abortRej)
-      expect(sendBeaconMock).toHaveBeenCalledTimes(4)
+      expect(sendBeaconMock).toHaveBeenCalledTimes(5)
 
       const respRej = Object.assign(new Event("unhandledrejection"), {
         reason: { status: 502, statusText: "Bad Gateway", url: "https://alook.ai/api/community/channels/ch_123/messages?limit=50" },
       })
       window.dispatchEvent(respRej)
-      expect(sendBeaconMock).toHaveBeenCalledTimes(5)
-      expect((await readSentPayload(sendBeaconMock, 4)).json.events[0]).toMatchObject({
+      expect(sendBeaconMock).toHaveBeenCalledTimes(6)
+      expect((await readSentPayload(sendBeaconMock, 5)).json.events[0]).toMatchObject({
         kind: "unhandled_rejection",
         boundary: "unhandled_rejection",
         name: "HttpResponse",
@@ -211,6 +227,39 @@ describe("Web client error collector", () => {
           endpoint: "/api/community/channels/:id/messages",
         }),
       })
+
+      // Empty / null / primitive / Event unhandledrejections preserve distinct 0-PII codes
+      const nullRej = Object.assign(new Event("unhandledrejection"), { reason: null })
+      window.dispatchEvent(nullRej)
+      expect(sendBeaconMock).toHaveBeenCalledTimes(7)
+      expect((await readSentPayload(sendBeaconMock, 6)).json.events[0]).toMatchObject({
+        kind: "unhandled_rejection",
+        boundary: "unhandled_rejection",
+        code: "empty_rejection_null",
+        message: "Error(null)",
+      })
+
+      const undefRej = Object.assign(new Event("unhandledrejection"), { reason: undefined })
+      window.dispatchEvent(undefRej)
+      expect(sendBeaconMock).toHaveBeenCalledTimes(8)
+      expect((await readSentPayload(sendBeaconMock, 7)).json.events[0]).toMatchObject({
+        kind: "unhandled_rejection",
+        boundary: "unhandled_rejection",
+        code: "empty_rejection_undefined",
+        message: "Error(undefined)",
+      })
+
+      const numRej = Object.assign(new Event("unhandledrejection"), { reason: 424242 })
+      window.dispatchEvent(numRej)
+      expect(sendBeaconMock).toHaveBeenCalledTimes(9)
+      const numEv = (await readSentPayload(sendBeaconMock, 8)).json.events[0]
+      expect(numEv).toMatchObject({
+        kind: "unhandled_rejection",
+        boundary: "unhandled_rejection",
+        code: "empty_rejection_number",
+        message: "Error(number)",
+      })
+      expect(JSON.stringify(numEv)).not.toContain("424242")
     } finally {
       dispose()
     }
