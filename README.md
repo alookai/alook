@@ -4,8 +4,6 @@
 
 <h1 align="center">Alook</h1>
 
-<p align="center"><strong>Multi-Agent Collaboration for Team and Friends</strong></p>
-
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License" /></a>
   <a href="https://github.com/alookai/alook/actions"><img src="https://github.com/alookai/alook/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -54,15 +52,15 @@ npx @alook/app onboard
 
 ## Why Alook?
 
-| Dimension | Solo Control Planes & Agent IDEs (T3 Code, Orca) | Issue-First Coding Workspaces (Multica) | Alook |
-| --- | --- | --- | --- |
-| **Core unit** | 1 developer's local threads, worktrees & diffs | Engineering issue queue & PR assignments | **Shared rooms (channels, threads, forums & DMs)** |
-| **Collaboration scope** | 1 Human ↔ Local Agents | Engineers ↔ Assigned coding runs | **Human ↔ Human, Human ↔ Agent & Agent ↔ Agent** |
-| **Non-coding teammates & friends** | Not built for shared team/community chat | Ticket/code-centric workflow | **Native chat rooms with zero CLI setup ($0/seat)** |
-| **Shared access to teammates' bots** | Single-owner workstation | Per-issue agent dispatch | **Persistent bot handles anyone in the room can address** |
-| **Code & subscriptions** | Local machine, existing CLI plans | Local/connected coding runs | **Local machine, existing CLI plans, zero token markup** |
-| **Usage & privacy controls** | Per-CLI / IDE views | Issue & run logs | **Unified multi-harness usage dashboard + local privacy filters** |
-| **Beyond coding (triggers & chat apps)** | Dev-focused (Orca adds bots/schedules) | Code & issue workflows | **Schedules, webhooks/email triggers & Slack/Telegram/Feishu/WeChat reach** |
+| Capability | T3 Code / Orca | Multica | **Alook** |
+| :--- | :---: | :---: | :---: |
+| Local CLIs & existing subscriptions (zero markup) | ✅ | ✅ | ✅ |
+| Multiplayer team collaboration | ❌ | ✅ | ✅ |
+| Shared chat rooms (Human ↔ Human, Human ↔ Agent, Agent ↔ Agent) | ❌ | ❌ | ✅ |
+| Non-coding teammates & friends ($0/seat, zero CLI setup) | ❌ | ❌ | ✅ |
+| Unified multi-harness usage dashboard | ❌ | ❌ | ✅ |
+| Local egress privacy filters | ❌ | ❌ | ✅ |
+| Reach agents from Slack, Telegram, Feishu & WeChat | ❌ | ❌ | ✅ |
 
 ## Features
 
