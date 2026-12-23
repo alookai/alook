@@ -1,7 +1,7 @@
 use crate::current_listener::CurrentListener;
 use crate::daemon_commands::{
     daemon_failure_message, resolve_environment, spawn_detached_managed_process,
-    DaemonRuntimeCapability,
+    spawn_detached_managed_process_detailed, DaemonRuntimeCapability,
 };
 use crate::daemon_local_machines::{
     discover_local_daemons_in, is_process_alive, LocalDaemonDiscoveryOutcome,
@@ -14,6 +14,10 @@ use crate::daemon_manifest::{
 };
 use crate::daemon_pair_guard::{
     evaluate_pair_confirmation, paired_discovery_from_outcome, PairConfirmationPolicy,
+};
+use crate::external_daemon::{
+    resolve_external_daemon_outcome_in, resolve_verified_external_daemon_in,
+    DaemonRuntimeResolution, ExternalDaemonProbeOutcome, VerifiedExternalLaunch,
 };
 use crate::local_bridge::{
     active_account_user_id, ensure_active_account_unchanged, resolve_daemon_data_dir,
@@ -30,7 +34,7 @@ use crate::managed_runtime::{
     read_managed_current_pointer_classified, resolve_default_managed_root,
     resolve_short_path_if_available, rollback_managed_current_pointer_to_previous,
     sanitize_managed_daemon_env, with_managed_current_lock, write_managed_current_pointer,
-    ManagedCurrentPointer, ManagedCurrentPointerRead, VerifiedDownloadSpec,
+    write_managed_current_pointer_floor_only, ManagedCurrentPointer, ManagedCurrentPointerRead, VerifiedDownloadSpec,
     ALOOK_DAEMON_SLOT_ID_ENV, ALOOK_MANAGED_ROOT_ENV, ALOOK_RELEASE_BASE_URL_ENV,
     ALOOK_RELEASE_CHANNEL_ENV, NODE_MAX_COMPRESSED_BYTES, SLOT_MAX_COMPRESSED_BYTES,
 };
@@ -58,7 +62,6 @@ const RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Shares `DAEMON_PAIR_TIMEOUT` (60s) as single source of truth, aligned below Web's 75s ceiling.
 const DAEMON_START_TIMEOUT: Duration = crate::daemon_commands::DAEMON_PAIR_TIMEOUT;
 const SLOT_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_MANAGED_NODE_VERSION_LABEL: &str = "v22.24.0";
 
 const MACOS_HELPER_ENV: &str = "ALOOK_COMPUTER_MACOS_HELPER";
 const HELPER_DISABLED_ENV: &str = "ALOOK_COMPUTER_HELPER_DISABLED";
@@ -198,6 +201,11 @@ pub struct DesktopRuntimeBootSnapshot {
     pub current_asset: Option<DesktopRuntimeBootAsset>,
     pub error_message: Option<String>,
     pub retryable: bool,
+}
+
+impl DesktopRuntimeBootSnapshot {
+    fn ready() -> Self { Self { phase: DesktopRuntimeBootPhase::Ready, ..Self::default() } }
+    fn error(message: impl Into<String>) -> Self { Self { phase: DesktopRuntimeBootPhase::Error, error_message: Some(message.into()), retryable: true, ..Self::default() } }
 }
 
 impl Default for DesktopRuntimeBootSnapshot {
@@ -559,14 +567,7 @@ pub(crate) fn format_daemon_lifecycle_event_message(
     join_telemetry_tokens(parts)
 }
 
-#[derive(Default)]
-struct CoordinatorRuntimeInner {
-    phase: String,
-    last_error: Option<String>,
-}
-
 pub struct DaemonCoordinatorState {
-    inner: Mutex<CoordinatorRuntimeInner>,
     boot: Mutex<BootStreamCore<Channel<DesktopRuntimeBootSnapshot>>>,
     provision_lock: Arc<tokio::sync::Mutex<()>>,
     boot_attempt: AtomicU32,
@@ -576,10 +577,6 @@ pub struct DaemonCoordinatorState {
 impl Default for DaemonCoordinatorState {
     fn default() -> Self {
         Self {
-            inner: Mutex::new(CoordinatorRuntimeInner {
-                phase: "idle".to_string(),
-                last_error: None,
-            }),
             boot: Mutex::new(BootStreamCore::default()),
             provision_lock: Arc::new(tokio::sync::Mutex::new(())),
             boot_attempt: AtomicU32::new(1),
@@ -606,13 +603,6 @@ impl DaemonCoordinatorState {
             guard.1.clear();
         }
         guard.1.insert((stage.to_string(), reason.to_string())).then_some(current)
-    }
-
-    pub(crate) fn set_phase(&self, phase: &str, last_error: Option<String>) {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.phase = phase.to_string();
-            guard.last_error = last_error;
-        }
     }
 
     pub(crate) fn provision_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
@@ -692,39 +682,24 @@ pub fn spawn_startup_prewarm(app: AppHandle) {
     }
 
     tauri::async_runtime::spawn(async move {
-        let Some(state) = app.try_state::<DaemonCoordinatorState>() else {
-            return;
-        };
-        let Some(managed_root) = resolve_default_managed_root() else {
-            BootTelemetryContext::new("startup_prewarm", "foreground", NativeBootFailureStage::ManifestFetch, 0)
-                .report(Some(&state), "managed_root_unavailable");
-            state.publish_boot(DesktopRuntimeBootSnapshot {
-                phase: DesktopRuntimeBootPhase::Error,
-                downloaded_bytes: 0,
-                total_bytes: None,
-                current_asset: None,
-                error_message: Some(
-                    "Couldn't finish setup. Check your connection and try again.".to_string(),
-                ),
-                retryable: true,
-            });
-            return;
-        };
-
-        if resolve_existing_managed_launch(&managed_root).is_some() {
-            state.publish_boot(DesktopRuntimeBootSnapshot {
-                phase: DesktopRuntimeBootPhase::Ready,
-                downloaded_bytes: 0,
-                total_bytes: None,
-                current_asset: None,
-                error_message: None,
-                retryable: false,
-            });
-            spawn_background_slot_upgrade_check(managed_root, state.provision_lock());
-            return;
+        let Some(state) = app.try_state::<DaemonCoordinatorState>() else { return };
+        let managed_root = resolve_default_managed_root();
+        let env = resolve_environment().await.unwrap_or_else(|_| std::env::vars().collect());
+        match resolve_daemon_runtime_in(managed_root.as_deref(), &env) {
+            DaemonRuntimeResolution::VerifiedExternal(_) => state.publish_boot(DesktopRuntimeBootSnapshot::ready()),
+            DaemonRuntimeResolution::VerifiedManaged(_) => {
+                state.publish_boot(DesktopRuntimeBootSnapshot::ready());
+                if let Some(root) = managed_root { spawn_background_slot_upgrade_check(root, state.provision_lock()); }
+            }
+            DaemonRuntimeResolution::NeedsInstall => {
+                if let Some(root) = managed_root { let _ = ensure_managed_runtime_ready(&root, Some(&state)).await; }
+            }
+            DaemonRuntimeResolution::Unavailable { .. } => {
+                BootTelemetryContext::new("startup_prewarm", "foreground", NativeBootFailureStage::ManifestFetch, 0)
+                    .report(Some(&state), "managed_root_unavailable");
+                state.publish_boot(DesktopRuntimeBootSnapshot::error("Couldn't finish setup. Check your connection and try again."));
+            }
         }
-
-        let _ = ensure_managed_runtime_ready(&managed_root, Some(&state)).await;
     });
 }
 
@@ -942,39 +917,6 @@ fn ensure_cli_wrapper_path(managed_root: &Path) -> Result<PathBuf, String> {
     }
 }
 
-pub(crate) fn should_apply_slot_upgrade(
-    current: &ManagedCurrentPointer,
-    manifest: &SignedDaemonManifest,
-) -> bool {
-    if !slot_meets_security_floor(&current.current_slot, &manifest.daemon.min_security_version) {
-        return true;
-    }
-    if matches!(
-        compare_managed_semver(&manifest.daemon.version, &current.current_slot),
-        Ok(CmpOrdering::Greater)
-    ) {
-        return true;
-    }
-    if let Some(node_rt) = manifest.node_runtime.as_ref() {
-        let candidate_node = node_rt.version.trim().trim_start_matches('v');
-        let current_node = current
-            .node_version
-            .as_deref()
-            .map(|v| v.trim().trim_start_matches('v'));
-        if current_node != Some(candidate_node)
-            && current_node.is_none_or(|cur| {
-                matches!(
-                    compare_managed_semver(candidate_node, cur),
-                    Ok(CmpOrdering::Greater)
-                )
-            })
-        {
-            return true;
-        }
-    }
-    false
-}
-
 fn should_persist_manifest_metadata(
     current: &ManagedCurrentPointer,
     manifest: &SignedDaemonManifest,
@@ -1041,7 +983,7 @@ pub(crate) fn persist_manifest_security_floor(
             highest_manifest_timestamp: next_ts,
             updated_at: published_at.to_string(),
         };
-        write_managed_current_pointer(managed_root, &updated)?;
+        write_managed_current_pointer_floor_only(managed_root, &updated)?;
         Ok(Some(updated))
     })
 }
@@ -1220,7 +1162,6 @@ async fn provision_or_upgrade_managed_runtime(
 ) -> Result<Option<ManagedLaunchPaths>, BootProvisionFailure> {
     if !background_upgrade_only {
         if let Some(c) = coordinator {
-            c.set_phase("provisioning", None);
             c.publish_boot(DesktopRuntimeBootSnapshot {
                 phase: DesktopRuntimeBootPhase::Checking,
                 downloaded_bytes: 0,
@@ -1289,27 +1230,12 @@ async fn provision_or_upgrade_managed_runtime(
     })?;
 
     if background_upgrade_only {
-        let Some(current) = prev_ptr.as_ref() else {
-            return Ok(None);
-        };
-        if !should_apply_slot_upgrade(current, &verified.manifest) {
-            if should_persist_manifest_metadata(
-                current,
-                &verified.manifest,
-                verified.trusted.timestamp,
-            ) {
-                let _ = persist_manifest_security_floor(
-                    managed_root,
-                    &verified.manifest.daemon.min_security_version,
-                    verified.trusted.timestamp,
-                    &verified.manifest.published_at,
-                )
-                .map_err(|err| {
-                    BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err)
-                })?;
-            }
-            return Ok(None);
+        if let Some(current) = prev_ptr.as_ref().filter(|c| should_persist_manifest_metadata(c, &verified.manifest, verified.trusted.timestamp)) {
+            let _ = persist_manifest_security_floor(managed_root, &verified.manifest.daemon.min_security_version, verified.trusted.timestamp, &verified.manifest.published_at)
+                .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::CurrentPointer, None, err))?;
+            let _ = current;
         }
+        return Ok(None);
     }
 
     let node_rt = verified.manifest.node_runtime.as_ref().ok_or_else(|| {
@@ -1374,23 +1300,11 @@ async fn provision_or_upgrade_managed_runtime(
         let mut last_emit_at: Option<Instant> = None;
         let mut last_emit_bytes: u64 = 0;
         let mut active_total = combined_total_bytes;
-        if !background_upgrade_only {
-            if let Some(c) = coordinator {
-                c.publish_boot(DesktopRuntimeBootSnapshot {
-                    phase: DesktopRuntimeBootPhase::Downloading,
-                    downloaded_bytes: 0,
-                    total_bytes: active_total,
-                    current_asset: Some(DesktopRuntimeBootAsset::Runtime),
-                    error_message: None,
-                    retryable: false,
-                });
-                last_emit_at = Some(Instant::now());
-            }
+        if let Some(c) = coordinator {
+            c.publish_boot(DesktopRuntimeBootSnapshot { phase: DesktopRuntimeBootPhase::Downloading, total_bytes: active_total, current_asset: Some(DesktopRuntimeBootAsset::Runtime), ..Default::default() });
+            last_emit_at = Some(Instant::now());
         }
         let mut on_node_progress = |written: u64, content_len: Option<u64>| {
-            if background_upgrade_only {
-                return;
-            }
             if active_total.is_none() {
                 if let Some(len) = content_len {
                     let slot_part = need_slot.then_some(daemon.size_bytes).filter(|v| *v > 0);
@@ -1460,17 +1374,9 @@ async fn provision_or_upgrade_managed_runtime(
 
         // Enter Verifying (90%) only on final verification; during dual Node+slot downloads stay
         // in Downloading so progress stays strictly monotonic into the slot download.
-        if !background_upgrade_only && !need_slot {
+        if !need_slot {
             if let Some(c) = coordinator {
-                c.publish_boot(DesktopRuntimeBootSnapshot {
-                    phase: DesktopRuntimeBootPhase::Verifying,
-                    downloaded_bytes: active_total
-                        .map_or(completed_bytes, |t| completed_bytes.min(t)),
-                    total_bytes: active_total,
-                    current_asset: Some(DesktopRuntimeBootAsset::Runtime),
-                    error_message: None,
-                    retryable: false,
-                });
+                c.publish_boot(DesktopRuntimeBootSnapshot { phase: DesktopRuntimeBootPhase::Verifying, downloaded_bytes: active_total.map_or(completed_bytes, |t| completed_bytes.min(t)), total_bytes: active_total, current_asset: Some(DesktopRuntimeBootAsset::Runtime), ..Default::default() });
             }
         }
         let staged_node_dir = if is_win_node_archive {
@@ -1558,24 +1464,11 @@ async fn provision_or_upgrade_managed_runtime(
         let mut last_emit_at: Option<Instant> = None;
         let mut last_emit_bytes: u64 = completed_bytes;
         let mut active_total = combined_total_bytes;
-        if !background_upgrade_only {
-            if let Some(c) = coordinator {
-                c.publish_boot(DesktopRuntimeBootSnapshot {
-                    phase: DesktopRuntimeBootPhase::Downloading,
-                    downloaded_bytes: active_total
-                        .map_or(completed_bytes, |t| completed_bytes.min(t)),
-                    total_bytes: active_total,
-                    current_asset: Some(DesktopRuntimeBootAsset::Connector),
-                    error_message: None,
-                    retryable: false,
-                });
-                last_emit_at = Some(Instant::now());
-            }
+        if let Some(c) = coordinator {
+            c.publish_boot(DesktopRuntimeBootSnapshot { phase: DesktopRuntimeBootPhase::Downloading, downloaded_bytes: active_total.map_or(completed_bytes, |t| completed_bytes.min(t)), total_bytes: active_total, current_asset: Some(DesktopRuntimeBootAsset::Connector), ..Default::default() });
+            last_emit_at = Some(Instant::now());
         }
         let mut on_slot_progress = |written: u64, content_len: Option<u64>| {
-            if background_upgrade_only {
-                return;
-            }
             if active_total.is_none() {
                 if let Some(len) = content_len {
                     active_total = completed_bytes.checked_add(len);
@@ -1638,18 +1531,8 @@ async fn provision_or_upgrade_managed_runtime(
             .unwrap_or(daemon.size_bytes);
         completed_bytes = completed_bytes.saturating_add(actual_slot_size);
 
-        if !background_upgrade_only {
-            if let Some(c) = coordinator {
-                c.publish_boot(DesktopRuntimeBootSnapshot {
-                    phase: DesktopRuntimeBootPhase::Verifying,
-                    downloaded_bytes: active_total
-                        .map_or(completed_bytes, |t| completed_bytes.min(t)),
-                    total_bytes: active_total,
-                    current_asset: Some(DesktopRuntimeBootAsset::Connector),
-                    error_message: None,
-                    retryable: false,
-                });
-            }
+        if let Some(c) = coordinator {
+            c.publish_boot(DesktopRuntimeBootSnapshot { phase: DesktopRuntimeBootPhase::Verifying, downloaded_bytes: active_total.map_or(completed_bytes, |t| completed_bytes.min(t)), total_bytes: active_total, current_asset: Some(DesktopRuntimeBootAsset::Connector), ..Default::default() });
         }
         let staged_slot_dir =
             extract_managed_slot_targz_to_staging(tarball_file.path(), managed_root, &daemon.version)
@@ -1699,22 +1582,11 @@ async fn provision_or_upgrade_managed_runtime(
     })?;
 
     let alook_cli = ensure_cli_wrapper_or_report(
-        managed_root, coordinator, if background_upgrade_only { "background" } else { "foreground" },
+        managed_root, coordinator, "foreground",
         (prev_ptr.as_ref().map(|p| p.current_slot.as_str()), Some(&daemon.version), Some(&daemon.version)), 0,
     );
-    if !background_upgrade_only {
-        if let Some(c) = coordinator {
-            c.set_phase("ready", None);
-            c.publish_boot(DesktopRuntimeBootSnapshot {
-                phase: DesktopRuntimeBootPhase::Ready,
-                downloaded_bytes: combined_total_bytes
-                    .map_or(completed_bytes, |t| completed_bytes.min(t)),
-                total_bytes: combined_total_bytes,
-                current_asset: None,
-                error_message: None,
-                retryable: false,
-            });
-        }
+    if let Some(c) = coordinator {
+        c.publish_boot(DesktopRuntimeBootSnapshot { phase: DesktopRuntimeBootPhase::Ready, downloaded_bytes: combined_total_bytes.map_or(completed_bytes, |t| completed_bytes.min(t)), total_bytes: combined_total_bytes, ..Default::default() });
     }
     Ok(Some(ManagedLaunchPaths {
         managed_root: managed_root.to_path_buf(),
@@ -1799,7 +1671,6 @@ pub(crate) async fn ensure_managed_runtime_ready_with_options(
         Err(failure) => {
             failure.report(coordinator, "provision", "foreground", prior_version.as_deref(), started);
             if let Some(c) = coordinator {
-                c.set_phase("error", Some(sanitize_boot_error_message(&failure.raw_error)));
                 let prev = c.boot_snapshot();
                 c.publish_boot(DesktopRuntimeBootSnapshot {
                     phase: DesktopRuntimeBootPhase::Error,
@@ -1822,26 +1693,23 @@ pub(crate) async fn ensure_managed_runtime_ready(
     ensure_managed_runtime_ready_with_options(managed_root, coordinator, false).await
 }
 
-pub(crate) fn managed_runtime_capability_snapshot() -> DaemonRuntimeCapability {
-    if let Some(managed_root) = resolve_default_managed_root() {
-        if let Some(existing) = resolve_existing_managed_launch(&managed_root) {
-            return DaemonRuntimeCapability {
-                available: true,
-                reason: None,
-                node_version: Some(format!("v{}", existing.node_version)),
-            };
-        }
-        return DaemonRuntimeCapability {
-            available: true,
-            reason: None,
-            node_version: Some(DEFAULT_MANAGED_NODE_VERSION_LABEL.to_string()),
-        };
+pub(crate) fn resolve_daemon_runtime_in(
+    managed_root: Option<&Path>, env: &[(String, String)],
+) -> DaemonRuntimeResolution {
+    if let Some(ext) = resolve_verified_external_daemon_in(managed_root, env) {
+        return DaemonRuntimeResolution::VerifiedExternal(ext);
     }
-    DaemonRuntimeCapability {
-        available: false,
-        reason: Some("Alook managed runtime folder is unavailable.".to_string()),
-        node_version: None,
-    }
+    let Some(root) = managed_root else {
+        return DaemonRuntimeResolution::Unavailable { reason: "Alook managed runtime folder is unavailable.".into() };
+    };
+    resolve_existing_managed_launch(root)
+        .map_or(DaemonRuntimeResolution::NeedsInstall, DaemonRuntimeResolution::VerifiedManaged)
+}
+
+pub(crate) async fn resolve_daemon_runtime_capability() -> DaemonRuntimeCapability {
+    let (managed_root, env) = (resolve_default_managed_root(), resolve_environment().await.unwrap_or_else(|_| std::env::vars().collect()));
+    tauri::async_runtime::spawn_blocking(move || resolve_daemon_runtime_in(managed_root.as_deref(), &env).to_capability()).await
+        .unwrap_or(DaemonRuntimeCapability { available: false, reason: Some("Could not check Alook local runtime.".into()), node_version: None })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1963,7 +1831,39 @@ pub(crate) fn managed_daemon_command_args(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DaemonLaunchFailureStage {
+    Provision, PreLaunchSlot, PreLaunchExternal, RuntimeLaunch, StartupReceipt, AccountChanged,
+}
+impl DaemonLaunchFailureStage {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Provision => "provision", Self::PreLaunchSlot => "pre_launch_slot",
+            Self::PreLaunchExternal => "pre_launch_external", Self::RuntimeLaunch => "runtime_launch",
+            Self::StartupReceipt => "startup_receipt", Self::AccountChanged => "account_changed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DaemonLaunchFailure {
+    pub(crate) message: String,
+    pub(crate) stage: DaemonLaunchFailureStage,
+    pub(crate) credential_delivered: bool,
+}
+impl DaemonLaunchFailure {
+    fn new(stage: DaemonLaunchFailureStage, credential_delivered: bool, message: impl Into<String>) -> Self {
+        Self { message: message.into(), stage, credential_delivered }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ManagedLaunchFailureKind { NonRetryable, PreLaunchBrokenSlot, PostLaunchRuntime }
+
+pub(crate) fn should_mutate_slot_pointer_and_retry(
+    from_cache: bool, kind: ManagedLaunchFailureKind, one_time_token: bool, credential_delivered: bool,
+) -> bool {
+    from_cache && kind == ManagedLaunchFailureKind::PreLaunchBrokenSlot && !credential_delivered && can_retry_managed_launch(kind, one_time_token)
+}
 
 pub(crate) fn is_one_time_token_command(extra_args: &[String], stdin_payload: Option<&str>) -> bool {
     stdin_payload.is_some()
@@ -1979,12 +1879,6 @@ pub(crate) fn may_have_consumed_one_time_token(kind: ManagedLaunchFailureKind) -
 
 pub(crate) fn can_retry_managed_launch(kind: ManagedLaunchFailureKind, one_time_token: bool) -> bool {
     kind != ManagedLaunchFailureKind::NonRetryable && !(one_time_token && may_have_consumed_one_time_token(kind))
-}
-
-pub(crate) fn can_retry_after_rollback_failure(
-    second_kind: ManagedLaunchFailureKind, one_time_token: bool, token_may_be_consumed: bool,
-) -> bool {
-    can_retry_managed_launch(second_kind, one_time_token) && !(one_time_token && token_may_be_consumed)
 }
 
 pub(crate) fn looks_like_broken_slot_entrypoint(stderr: &str) -> bool {
@@ -2170,85 +2064,144 @@ async fn run_managed_daemon_command_once(
     })
 }
 
-pub(crate) async fn run_managed_daemon_command(
-    extra_args: &[String],
-    stdin_payload: Option<String>,
-    data_dir: &Path,
-    expected_machine_id: Option<&str>,
-    expected_owner: Option<&str>,
-    expected_auth_generation: Option<u64>,
-    coordinator: Option<&DaemonCoordinatorState>,
-) -> Result<DaemonStartupReceipt, String> {
-    let started = Instant::now();
-    ensure_private_daemon_data_dirs(data_dir)?;
-    let managed_root = resolve_default_managed_root()
-        .ok_or_else(|| "Alook managed runtime folder is unavailable.".to_string())?;
-    let launch = ensure_managed_runtime_ready(&managed_root, coordinator).await?;
+async fn run_external_daemon_command_once(
+    ext: &VerifiedExternalLaunch, raw_env: &[(String, String)], extra_args: &[String],
+    stdin_payload: Option<String>, data_dir: &Path, expected_machine_id: Option<&str>,
+    expected_owner: Option<&str>, expected_auth_generation: Option<u64>, coordinator: Option<&DaemonCoordinatorState>,
+) -> Result<DaemonStartupReceipt, DaemonLaunchFailure> {
+    use DaemonLaunchFailureStage as Stage;
+    if let (Some(o), Some(g)) = (expected_owner, expected_auth_generation) {
+        ensure_active_account_unchanged(o, g).map_err(|e| DaemonLaunchFailure::new(Stage::AccountChanged, false, e))?;
+    }
+    let receipt_path = prepare_receipt_path(data_dir).map_err(|e| DaemonLaunchFailure::new(Stage::PreLaunchExternal, false, e))?;
+    let mut node_args = vec![ext.cli_entry.as_os_str().to_os_string()];
+    node_args.extend(extra_args.iter().map(OsString::from));
+    node_args.extend(["--install-source".into(), "npm".into(), "--startup-receipt".into(), receipt_path.as_os_str().to_os_string()]);
+    let mut env_entries = sanitize_managed_daemon_env(raw_env.iter().cloned());
+    env_entries.retain(|(k, _)| !matches!(k.to_ascii_uppercase().as_str(), ALOOK_MANAGED_ROOT_ENV | ALOOK_DAEMON_SLOT_ID_ENV));
+    env_entries.push(("ALOOK_INSTALL_SOURCE".into(), "npm".into()));
+    let has_stdin = stdin_payload.is_some();
+    let (node_bin, owner_owned) = (ext.node_bin.clone(), expected_owner.map(str::to_string));
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        if let (Some(o), Some(g)) = (owner_owned.as_deref(), expected_auth_generation) {
+            ensure_active_account_unchanged(o, g).map_err(|e| DaemonLaunchFailure::new(Stage::AccountChanged, false, e))?;
+        }
+        spawn_detached_managed_process_detailed(
+            &node_bin, &node_args, &env_entries, stdin_payload, DAEMON_START_TIMEOUT,
+            "Couldn't connect this computer within 60 seconds. Check your network and try again.".into(),
+        ).map_err(|err| DaemonLaunchFailure::new(if err.spawned { Stage::RuntimeLaunch } else { Stage::PreLaunchExternal }, err.credential_delivered, err.message))
+    }).await.map_err(|e| DaemonLaunchFailure::new(Stage::RuntimeLaunch, has_stdin, e.to_string())).and_then(|r| r);
+    let output = match output {
+        Ok(out) => out,
+        Err(f) => { let _ = fs::remove_file(&receipt_path); return Err(f); }
+    };
+    if !output.success {
+        let _ = fs::remove_file(&receipt_path);
+        return Err(DaemonLaunchFailure::new(Stage::RuntimeLaunch, has_stdin, daemon_failure_message(&output.stdout, &output.stderr)));
+    }
+    if let Some(cli_err) = extract_cli_stdout_error(&output.stdout) {
+        let _ = fs::remove_file(&receipt_path);
+        return Err(DaemonLaunchFailure::new(Stage::RuntimeLaunch, has_stdin, daemon_failure_message(&cli_err, "")));
+    }
+    let receipt = wait_for_startup_receipt(&receipt_path, expected_machine_id, expected_owner, &ext.daemon_version, coordinator).await;
+    let _ = fs::remove_file(&receipt_path);
+    receipt.map_err(|e| DaemonLaunchFailure::new(Stage::StartupReceipt, has_stdin, e))
+}
 
-    let result = match run_managed_daemon_command_once(
-        &launch, extra_args, stdin_payload.clone(), data_dir,
-        expected_machine_id, expected_owner, expected_auth_generation, coordinator,
-    ).await {
+pub(crate) async fn run_daemon_command_external_first(
+    extra_args: &[String], stdin_payload: Option<String>, data_dir: &Path,
+    expected_machine_id: Option<&str>, expected_owner: Option<&str>, expected_auth_generation: Option<u64>,
+    preferred_install_source: Option<&str>, coordinator: Option<&DaemonCoordinatorState>,
+) -> Result<DaemonStartupReceipt, DaemonLaunchFailure> {
+    if preferred_install_source != Some("managed") {
+        let managed_root = resolve_default_managed_root();
+        let raw_env = match resolve_environment().await {
+            Ok(env) => env,
+            Err(err) if preferred_install_source == Some("external") => return Err(DaemonLaunchFailure::new(DaemonLaunchFailureStage::PreLaunchExternal, false, format!("Could not resolve shell PATH for external CLI: {err}"))),
+            Err(_) => return run_managed_daemon_command(extra_args, stdin_payload, data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await,
+        };
+        let (root_c, env_c) = (managed_root.clone(), raw_env.clone());
+        match tauri::async_runtime::spawn_blocking(move || resolve_external_daemon_outcome_in(root_c.as_deref(), &env_c)).await
+            .unwrap_or_else(|e| ExternalDaemonProbeOutcome::Unavailable { reason: e.to_string() })
+        {
+            ExternalDaemonProbeOutcome::Verified(ext) => {
+                match run_external_daemon_command_once(&ext, &raw_env, extra_args, stdin_payload.clone(), data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await {
+                    Ok(receipt) => return Ok(receipt),
+                    Err(f) if preferred_install_source == Some("external") || f.credential_delivered || f.stage != DaemonLaunchFailureStage::PreLaunchExternal => return Err(f),
+                    Err(_) => {}
+                }
+            }
+            ExternalDaemonProbeOutcome::Unavailable { reason } if preferred_install_source == Some("external") => {
+                return Err(DaemonLaunchFailure::new(DaemonLaunchFailureStage::PreLaunchExternal, false, reason));
+            }
+            ExternalDaemonProbeOutcome::Absent | ExternalDaemonProbeOutcome::Unavailable { .. } => {}
+        }
+    }
+    run_managed_daemon_command(extra_args, stdin_payload, data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await
+}
+
+pub(crate) async fn run_managed_daemon_command(
+    extra_args: &[String], stdin_payload: Option<String>, data_dir: &Path,
+    expected_machine_id: Option<&str>, expected_owner: Option<&str>, expected_auth_generation: Option<u64>,
+    coordinator: Option<&DaemonCoordinatorState>,
+) -> Result<DaemonStartupReceipt, DaemonLaunchFailure> {
+    use DaemonLaunchFailureStage as Stage;
+    let started = Instant::now();
+    ensure_private_daemon_data_dirs(data_dir).map_err(|e| DaemonLaunchFailure::new(Stage::Provision, false, e))?;
+    let managed_root = resolve_default_managed_root().ok_or_else(|| DaemonLaunchFailure::new(Stage::Provision, false, "Alook managed runtime folder is unavailable."))?;
+    let launch = ensure_managed_runtime_ready(&managed_root, coordinator).await.map_err(|e| DaemonLaunchFailure::new(Stage::Provision, false, e))?;
+    let (one_time, has_stdin) = (is_one_time_token_command(extra_args, stdin_payload.as_deref()), stdin_payload.is_some());
+    let result = match run_managed_daemon_command_once(&launch, extra_args, stdin_payload.clone(), data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await {
         Ok(receipt) => Ok(receipt),
-        Err((first_err, kind)) if launch.from_cache && kind != ManagedLaunchFailureKind::NonRetryable => {
-            let one_time_token = is_one_time_token_command(extra_args, stdin_payload.as_deref());
+        Err((first_err, kind)) if !should_mutate_slot_pointer_and_retry(launch.from_cache, kind, one_time, one_time && (has_stdin || may_have_consumed_one_time_token(kind))) => {
+            let delivered = one_time && (has_stdin || may_have_consumed_one_time_token(kind));
+            let stage = if kind == ManagedLaunchFailureKind::PreLaunchBrokenSlot { Stage::PreLaunchSlot }
+                else if first_err.to_ascii_lowercase().contains("active desktop account") { Stage::AccountChanged }
+                else { Stage::RuntimeLaunch };
+            Err(DaemonLaunchFailure::new(stage, delivered, first_err))
+        }
+        Err((_, _)) => {
             let rolled_back = match rollback_managed_current_pointer_to_previous(&managed_root, &launch.slot_id) {
                 Ok(Some(rolled)) => {
-                    let msg = format_daemon_lifecycle_event_message(
-                        "slot_rolled_back", "managed", Some(&launch.slot_id), Some(&rolled.current_slot),
-                        Some(started.elapsed().as_millis() as u64),
-                    );
+                    let msg = format_daemon_lifecycle_event_message("slot_rolled_back", "managed", Some(&launch.slot_id), Some(&rolled.current_slot), Some(started.elapsed().as_millis() as u64));
                     crate::native_telemetry::report_daemon_lifecycle_event("slot_rolled_back", &msg);
                     true
                 }
                 Ok(None) => false,
                 Err(rollback_err) => {
                     BootTelemetryContext::new("slot_rollback", "foreground", NativeBootFailureStage::CurrentPointer, started.elapsed().as_millis() as u64)
-                        .versions(Some(&launch.slot_id), None, Some(&launch.slot_id))
-                        .report(coordinator, &rollback_err);
+                        .versions(Some(&launch.slot_id), None, Some(&launch.slot_id)).report(coordinator, &rollback_err);
                     false
                 }
             };
-            let mut token_may_be_consumed = one_time_token && (stdin_payload.is_some() || may_have_consumed_one_time_token(kind));
-            if token_may_be_consumed || !can_retry_managed_launch(kind, one_time_token) {
-                Err(first_err)
-            } else {
-                let mut settled: Option<Result<DaemonStartupReceipt, String>> = None;
-                if rolled_back {
-                    if let Some(rolled_launch) = resolve_existing_managed_launch(&managed_root) {
-                        match run_managed_daemon_command_once(
-                            &rolled_launch, extra_args, stdin_payload.clone(), data_dir,
-                            expected_machine_id, expected_owner, expected_auth_generation, coordinator,
-                        ).await {
-                            Ok(receipt) => settled = Some(Ok(receipt)),
-                            Err((second_err, second_kind)) => {
-                                token_may_be_consumed |= one_time_token && may_have_consumed_one_time_token(second_kind);
-                                if !can_retry_after_rollback_failure(second_kind, one_time_token, token_may_be_consumed) {
-                                    settled = Some(Err(second_err));
-                                }
+            let mut token_may_be_consumed = false;
+            let mut settled: Option<Result<DaemonStartupReceipt, DaemonLaunchFailure>> = None;
+            if rolled_back {
+                if let Some(rolled_launch) = resolve_existing_managed_launch(&managed_root) {
+                    match run_managed_daemon_command_once(&rolled_launch, extra_args, stdin_payload.clone(), data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await {
+                        Ok(receipt) => settled = Some(Ok(receipt)),
+                        Err((second_err, second_kind)) => {
+                            token_may_be_consumed |= one_time && may_have_consumed_one_time_token(second_kind);
+                            if !should_mutate_slot_pointer_and_retry(true, second_kind, one_time, token_may_be_consumed) {
+                                settled = Some(Err(DaemonLaunchFailure::new(Stage::RuntimeLaunch, token_may_be_consumed, second_err)));
                             }
                         }
                     }
                 }
-                match settled {
-                    Some(res) => res,
-                    None => {
-                        let fresh = ensure_managed_runtime_ready_with_options(&managed_root, coordinator, true).await?;
-                        run_managed_daemon_command_once(
-                            &fresh, extra_args, stdin_payload, data_dir,
-                            expected_machine_id, expected_owner, expected_auth_generation, coordinator,
-                        ).await.map_err(|(err, _)| err)
-                    }
+            }
+            match settled {
+                Some(res) => res,
+                None => {
+                    let fresh = ensure_managed_runtime_ready_with_options(&managed_root, coordinator, true).await.map_err(|e| DaemonLaunchFailure::new(Stage::Provision, token_may_be_consumed, e))?;
+                    run_managed_daemon_command_once(&fresh, extra_args, stdin_payload, data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await.map_err(|(e, _)| DaemonLaunchFailure::new(Stage::RuntimeLaunch, one_time, e))
                 }
             }
         }
-        Err((err, _)) => Err(err),
     };
-
-    if let Err(err) = &result {
+    if let Err(failure) = &result {
         BootTelemetryContext::new("daemon_start", "foreground", NativeBootFailureStage::DaemonStart, started.elapsed().as_millis() as u64)
             .versions(None, None, Some(&launch.slot_id))
-            .report(coordinator, err);
+            .report(coordinator, &failure.message);
     }
     result
 }
@@ -2258,14 +2211,12 @@ pub async fn desktop_set_active_account(
     window: WebviewWindow,
     app: AppHandle,
     user_id: Option<String>,
-    coordinator: State<'_, DaemonCoordinatorState>,
 ) -> Result<u64, String> {
     crate::native_command_guard::guard(&window)?;
     let generation = set_active_account_user_id(user_id);
     if let Some(work_state) = app.try_state::<LocalBridgeWorkState>() {
         work_state.on_auth_session_changed();
     }
-    coordinator.set_phase("idle", None);
     Ok(generation)
 }
 
@@ -2300,81 +2251,42 @@ pub fn desktop_runtime_boot_status(
 
 #[tauri::command]
 pub async fn desktop_runtime_boot_retry(
-    window: WebviewWindow,
-    app: AppHandle,
-    bypass_cached_slot: Option<bool>,
-    coordinator: State<'_, DaemonCoordinatorState>,
+    window: WebviewWindow, app: AppHandle, coordinator: State<'_, DaemonCoordinatorState>,
 ) -> Result<DesktopRuntimeBootSnapshot, String> {
     crate::native_command_guard::guard(&window)?;
-    let force_in_dev = std::env::var(FORCE_STARTUP_PREWARM_ENV)
-        .ok()
-        .is_some_and(|raw| raw.trim() == "1");
+    let force_in_dev = std::env::var(FORCE_STARTUP_PREWARM_ENV).ok().is_some_and(|raw| raw.trim() == "1");
     if crate::app_origin::is_dev_mode() && !force_in_dev {
-        let ready = DesktopRuntimeBootSnapshot {
-            phase: DesktopRuntimeBootPhase::Ready,
-            downloaded_bytes: 0,
-            total_bytes: None,
-            current_asset: None,
-            error_message: None,
-            retryable: false,
-        };
+        let ready = DesktopRuntimeBootSnapshot::ready();
         coordinator.publish_boot(ready.clone());
         return Ok(ready);
     }
-
-    let Some(managed_root) = resolve_default_managed_root() else {
-        let failed = DesktopRuntimeBootSnapshot {
-            phase: DesktopRuntimeBootPhase::Error,
-            downloaded_bytes: 0,
-            total_bytes: None,
-            current_asset: None,
-            error_message: Some(
-                "Couldn't finish setup. Check your connection and try again.".to_string(),
-            ),
-            retryable: true,
-        };
-        coordinator.publish_boot(failed.clone());
-        return Ok(failed);
-    };
-
-    let force_reprovision = bypass_cached_slot.unwrap_or(true);
-    if !force_reprovision && resolve_existing_managed_launch(&managed_root).is_some() {
-        let ready = DesktopRuntimeBootSnapshot {
-            phase: DesktopRuntimeBootPhase::Ready,
-            downloaded_bytes: 0,
-            total_bytes: None,
-            current_asset: None,
-            error_message: None,
-            retryable: false,
-        };
-        coordinator.publish_boot(ready.clone());
-        return Ok(ready);
+    let managed_root = resolve_default_managed_root();
+    let env = resolve_environment().await.unwrap_or_else(|_| std::env::vars().collect());
+    match resolve_daemon_runtime_in(managed_root.as_deref(), &env) {
+        DaemonRuntimeResolution::VerifiedExternal(_) | DaemonRuntimeResolution::VerifiedManaged(_) => {
+            let ready = DesktopRuntimeBootSnapshot::ready();
+            coordinator.publish_boot(ready.clone());
+            return Ok(ready);
+        }
+        DaemonRuntimeResolution::Unavailable { .. } => {
+            let failed = DesktopRuntimeBootSnapshot::error("Couldn't finish setup. Check your connection and try again.");
+            coordinator.publish_boot(failed.clone());
+            return Ok(failed);
+        }
+        DaemonRuntimeResolution::NeedsInstall => {}
     }
-
+    let Some(managed_root) = managed_root else { return Err("Alook managed runtime folder is unavailable.".into()) };
     let current = coordinator.boot_snapshot();
-    if matches!(
-        current.phase,
-        DesktopRuntimeBootPhase::Downloading | DesktopRuntimeBootPhase::Verifying
-    ) {
+    if matches!(current.phase, DesktopRuntimeBootPhase::Downloading | DesktopRuntimeBootPhase::Verifying) {
         return Ok(current);
     }
-
     let _attempt = coordinator.begin_next_boot_attempt();
-    let checking = DesktopRuntimeBootSnapshot {
-        phase: DesktopRuntimeBootPhase::Checking,
-        downloaded_bytes: 0,
-        total_bytes: None,
-        current_asset: None,
-        error_message: None,
-        retryable: false,
-    };
+    let checking = DesktopRuntimeBootSnapshot::default();
     coordinator.publish_boot(checking.clone());
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Some(state) = app_clone.try_state::<DaemonCoordinatorState>() {
-            let _ =
-                ensure_managed_runtime_ready_with_options(&managed_root, Some(&state), force_reprovision)
-                    .await;
+            let _ = ensure_managed_runtime_ready_with_options(&managed_root, Some(&state), false).await;
         }
     });
     Ok(checking)
@@ -2700,21 +2612,54 @@ mod tests {
             }),
         };
 
-        assert!(!should_apply_slot_upgrade(
+        // Background pre-warm NEVER auto-switches currentSlot for regular daemon/Node updates;
+        // it only persists stricter minSecurityVersion / timestamp metadata.
+        assert!(!should_persist_manifest_metadata(
             &base_ptr,
-            &make_manifest("0.1.120", "0.1.115", "22.24.0")
+            &make_manifest("0.1.121", "0.1.115", "22.25.0"),
+            1_798_000_100
         ));
-        assert!(should_apply_slot_upgrade(
+        assert!(should_persist_manifest_metadata(
             &base_ptr,
-            &make_manifest("0.1.121", "0.1.115", "22.24.0")
+            &make_manifest("0.1.120", "0.1.121", "22.24.0"),
+            1_798_000_100
         ));
-        assert!(should_apply_slot_upgrade(
-            &base_ptr,
-            &make_manifest("0.1.120", "0.1.115", "22.25.0")
+
+        // Convergence #5 & #7 invariants: 4-state resolver + proven-slot-only retry without premature mutation.
+        let empty_managed = make_temp_dir("resolver-empty");
+        assert!(matches!(
+            resolve_daemon_runtime_in(Some(&empty_managed), &[]),
+            DaemonRuntimeResolution::NeedsInstall
         ));
-        assert!(should_apply_slot_upgrade(
-            &base_ptr,
-            &make_manifest("0.1.120", "0.1.121", "22.24.0")
+        assert!(matches!(
+            resolve_daemon_runtime_in(None, &[]),
+            DaemonRuntimeResolution::Unavailable { .. }
+        ));
+        let _ = fs::remove_dir_all(&empty_managed);
+
+        assert!(should_mutate_slot_pointer_and_retry(
+            true,
+            ManagedLaunchFailureKind::PreLaunchBrokenSlot,
+            false,
+            false
+        ));
+        assert!(!should_mutate_slot_pointer_and_retry(
+            true,
+            ManagedLaunchFailureKind::PostLaunchRuntime,
+            false,
+            false
+        ));
+        assert!(!should_mutate_slot_pointer_and_retry(
+            true,
+            ManagedLaunchFailureKind::PreLaunchBrokenSlot,
+            true,
+            true
+        ));
+        assert!(!should_mutate_slot_pointer_and_retry(
+            false,
+            ManagedLaunchFailureKind::PreLaunchBrokenSlot,
+            false,
+            false
         ));
 
         let err = commit_managed_slot_pointer_with_health(
@@ -2775,7 +2720,6 @@ mod tests {
         };
         write_managed_current_pointer(&managed, &with_prev).unwrap();
         let same_ver_stricter_floor = make_manifest("0.1.122", "0.1.121", "22.24.0");
-        assert!(!should_apply_slot_upgrade(&with_prev, &same_ver_stricter_floor));
         assert!(should_persist_manifest_metadata(
             &with_prev,
             &same_ver_stricter_floor,
@@ -2797,6 +2741,28 @@ mod tests {
             read_managed_current_pointer(&managed).unwrap().unwrap(),
             persisted
         );
+
+        // Background floor persistence above currentSlot keeps currentSlot unchanged on disk
+        // (never swaps under a live daemon) while foreground cache lookup rejects the non-compliant slot.
+        let node_dir = managed_node_dir(&managed, "22.24.0").unwrap();
+        let node_bin = if cfg!(windows) { node_dir.join("node.exe") } else { node_dir.join("bin").join("node") };
+        let slot_entry = managed_slot_dir(&managed, "0.1.122").unwrap().join("dist").join("cli").join("index.js");
+        fs::create_dir_all(node_bin.parent().unwrap()).unwrap();
+        fs::create_dir_all(slot_entry.parent().unwrap()).unwrap();
+        fs::write(&node_bin, "fake-node").unwrap();
+        fs::write(&slot_entry, "// slot").unwrap();
+        assert!(resolve_existing_managed_launch_checked(&managed, false).is_some());
+        let raised = persist_manifest_security_floor(
+            &managed,
+            "0.1.125",
+            1_798_000_500,
+            "2026-12-23T04:00:00Z",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(raised.current_slot, "0.1.122");
+        assert_eq!(raised.min_security_version, "0.1.125");
+        assert!(resolve_existing_managed_launch_checked(&managed, false).is_none());
 
         let _ = fs::remove_dir_all(&managed);
     }
@@ -3447,9 +3413,9 @@ mod tests {
         assert!(!can_retry_managed_launch(ManagedLaunchFailureKind::PostLaunchRuntime, true));
         assert!(can_retry_managed_launch(ManagedLaunchFailureKind::PostLaunchRuntime, false));
         assert!(!can_retry_managed_launch(ManagedLaunchFailureKind::NonRetryable, false));
-        assert!(!can_retry_after_rollback_failure(ManagedLaunchFailureKind::PostLaunchRuntime, true, false));
-        assert!(!can_retry_after_rollback_failure(ManagedLaunchFailureKind::PreLaunchBrokenSlot, true, true));
-        assert!(can_retry_after_rollback_failure(ManagedLaunchFailureKind::PreLaunchBrokenSlot, true, false));
+        assert!(!should_mutate_slot_pointer_and_retry(true, ManagedLaunchFailureKind::PostLaunchRuntime, true, false));
+        assert!(!should_mutate_slot_pointer_and_retry(true, ManagedLaunchFailureKind::PreLaunchBrokenSlot, true, true));
+        assert!(should_mutate_slot_pointer_and_retry(true, ManagedLaunchFailureKind::PreLaunchBrokenSlot, true, false));
 
         // Strict broken-slot detection: bare ENOENT is NOT treated as pre-launch broken slot!
         assert!(looks_like_broken_slot_entrypoint("Error [ERR_MODULE_NOT_FOUND]: Cannot find module"));

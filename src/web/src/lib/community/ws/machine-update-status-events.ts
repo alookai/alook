@@ -8,6 +8,7 @@ import {
   type CommunityMachineUpdateStatus,
   type DaemonUpdateStatusCode,
 } from "@alook/shared"
+import { reportClientError } from "@alook/shared/client-errors/collector"
 import { getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import type { PresenceMachineEventContext } from "./handler-context"
@@ -88,6 +89,24 @@ export function isMachineUpdateActive(entry: MachineUpdateEntry | undefined): bo
 
 interface InternalEntry extends MachineUpdateEntry {
   readonly deadlineMs?: number
+  readonly startedAtMs?: number
+}
+
+function reportDaemonUpdateOutcome(
+  updateOutcome: "updated" | "failed" | "rolled_back" | "timed_out",
+  code: string,
+  fromVersion?: string | null,
+  toVersion?: string | null,
+  startedAtMs?: number,
+): void {
+  const from = fromVersion && parseReleaseVersion(fromVersion) ? fromVersion : undefined
+  const to = toVersion && parseReleaseVersion(toVersion) ? toVersion : undefined
+  const rawMs = startedAtMs !== undefined ? Math.round(Math.max(0, nowMonotonic() - startedAtMs)) : undefined
+  const durationMs = rawMs !== undefined && Number.isFinite(rawMs) ? Math.min(86_400_000, rawMs) : undefined
+  reportClientError("Daemon update outcome", {
+    kind: "daemon_update_outcome", boundary: "machine_update", code, noStack: true, breadcrumbs: [], force: true,
+    state: { updateOutcome, ...(from ? { fromVersion: from } : {}), ...(to ? { toVersion: to } : {}), ...(durationMs !== undefined ? { durationMs } : {}) },
+  })
 }
 
 type FailureListener = (machineId: string, reason: string, wasActive: boolean) => void
@@ -141,21 +160,25 @@ function notifyFailureListeners(store: MachineUpdateStore, machineId: string, re
 
 function flushExpiredEntries(store: MachineUpdateStore): void {
   const now = nowMonotonic()
-  const timedOut: string[] = []
+  const timedOut: Array<{ id: string; baselineVersion: string | null; startedAtMs?: number }> = []
   for (const [id, entry] of store.entries) {
     if (entry.phase === "accepted" && entry.deadlineMs !== undefined && entry.deadlineMs <= now) {
       store.entries.set(id, {
         phase: "failed",
         requestId: entry.requestId,
         baselineVersion: entry.baselineVersion,
+        startedAtMs: entry.startedAtMs,
         reason: UPDATE_TIMEOUT_REASON,
       })
-      timedOut.push(id)
+      timedOut.push({ id, baselineVersion: entry.baselineVersion, startedAtMs: entry.startedAtMs })
     }
   }
   if (timedOut.length === 0) return
   commitStore(store)
-  for (const id of timedOut) notifyFailureListeners(store, id, UPDATE_TIMEOUT_REASON, true)
+  for (const item of timedOut) {
+    reportDaemonUpdateOutcome("timed_out", "helper_timeout", item.baselineVersion, null, item.startedAtMs)
+    notifyFailureListeners(store, item.id, UPDATE_TIMEOUT_REASON, true)
+  }
 }
 
 function scheduleStoreTimer(store: MachineUpdateStore): void {
@@ -186,8 +209,9 @@ export function beginMachineUpdates(
   const requestId = nextRequestId()
   if (targets.length === 0) return requestId
   const store = getStore(queryClient, true)
+  const startedAtMs = nowMonotonic()
   for (const target of targets) {
-    store.entries.set(target.id, { phase: "pending", requestId, baselineVersion: target.daemonVersion ?? null })
+    store.entries.set(target.id, { phase: "pending", requestId, baselineVersion: target.daemonVersion ?? null, startedAtMs })
   }
   commitStore(store)
   return requestId
@@ -209,7 +233,7 @@ export function settleMachineUpdates(
     const current = store.entries.get(id)
     // Never overwrite a machine whose active requestId already failed via WS.
     if (!current || current.requestId !== requestId || current.phase !== "pending") continue
-    store.entries.set(id, { phase: "accepted", requestId, baselineVersion: current.baselineVersion, deadlineMs })
+    store.entries.set(id, { phase: "accepted", requestId, baselineVersion: current.baselineVersion, startedAtMs: current.startedAtMs, deadlineMs })
     changed = true
   }
   for (const id of failedIds) {
@@ -278,6 +302,7 @@ function reconcileMachineUpdates(
     if (reachedLatest || advancedPastBaseline) {
       store.entries.delete(id)
       changed = true
+      reportDaemonUpdateOutcome("updated", "updated", entry.baselineVersion, currentVersion, entry.startedAtMs)
     }
   }
   if (changed) commitStore(store)
@@ -296,9 +321,11 @@ export function handleMachineUpdateStatus(
     phase: "failed",
     requestId: current?.requestId ?? nextRequestId(),
     baselineVersion: current?.baselineVersion ?? null,
+    startedAtMs: current?.startedAtMs,
     reason,
   })
   commitStore(store)
+  reportDaemonUpdateOutcome(event.phase === "rolled_back" ? "rolled_back" : "failed", event.code, current?.baselineVersion ?? null, null, current?.startedAtMs)
   notifyFailureListeners(store, event.machineId, reason, wasActive)
 }
 

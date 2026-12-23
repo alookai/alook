@@ -79,6 +79,13 @@ pub(crate) fn parse_semver(raw: &str) -> Option<Semver> {
 }
 
 #[cfg(desktop)]
+impl Semver {
+    pub(crate) fn meets_floor(self, floor: (u64, u64, u64)) -> bool {
+        version_meets_floor(self, floor)
+    }
+}
+
+#[cfg(desktop)]
 fn version_meets_floor(version: Semver, floor: (u64, u64, u64)) -> bool {
     let tuple = (version.major, version.minor, version.patch);
     tuple > floor || (tuple == floor && !version.is_prerelease)
@@ -112,12 +119,29 @@ impl Drop for DaemonPairGuard<'_> {
 #[cfg(desktop)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
+    pub status: String,
     pub success: bool,
+    pub busy: bool,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_stage: Option<String>,
+    #[serde(default)]
+    pub credential_delivered: bool,
+}
+
+#[cfg(desktop)]
+impl CommandResult {
+    fn new(status: &str, success: bool, busy: bool, message: impl Into<String>, machine_id: Option<String>, boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>, failure_stage: Option<String>, credential_delivered: bool) -> Self {
+        Self { status: status.into(), success, busy, message: message.into(), machine_id, boot_timing, failure_stage, credential_delivered }
+    }
+    fn started(msg: impl Into<String>, id: Option<String>, bt: Option<crate::daemon_coordinator::DaemonStartupBootTiming>) -> Self { Self::new("started", true, false, msg, id, bt, None, false) }
+    fn busy(msg: impl Into<String>) -> Self { Self::new("busy", false, true, msg, None, None, Some("busy".into()), false) }
+    fn cancelled(msg: impl Into<String>) -> Self { Self::new("cancelled", false, false, msg, None, None, Some("cancelled".into()), false) }
+    fn failed(msg: impl Into<String>, stage: Option<String>, delivered: bool) -> Self { Self::new("failed", false, false, msg, None, None, stage, delivered) }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -671,15 +695,23 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
 /// if an outer enterprise Job denies breakaway), optional `--credential-stdin` piping, and
 /// immediate secret buffer zeroization.
 #[cfg(desktop)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ManagedProcessSpawnError {
+    pub(crate) message: String,
+    pub(crate) spawned: bool,
+    pub(crate) credential_delivered: bool,
+}
+
+#[cfg(desktop)]
 #[allow(dead_code, clippy::disallowed_methods)]
-pub(crate) fn spawn_detached_managed_process(
+pub(crate) fn spawn_detached_managed_process_detailed(
     program: &std::path::Path,
     args: &[std::ffi::OsString],
     env_entries: &[(String, String)],
     stdin_payload: Option<String>,
     timeout: Duration,
     timeout_message: String,
-) -> Result<DaemonOutput, String> {
+) -> Result<DaemonOutput, ManagedProcessSpawnError> {
     use std::io::Write;
     use zeroize::Zeroize;
 
@@ -731,9 +763,12 @@ pub(crate) fn spawn_detached_managed_process(
             if let Some(ref mut secret) = payload {
                 secret.zeroize();
             }
-            return Err(err.to_string());
+            return Err(ManagedProcessSpawnError { message: err.to_string(), spawned: false, credential_delivered: false });
         }
     };
+
+    let credential_delivered = payload.is_some();
+    let post_err = |msg: String| ManagedProcessSpawnError { message: msg, spawned: true, credential_delivered };
 
     if let Some(mut secret) = payload {
         let write_res = if let Some(mut stdin) = child.stdin.take() {
@@ -749,7 +784,7 @@ pub(crate) fn spawn_detached_managed_process(
         if let Err(err) = write_res {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("failed piping stdin credentials: {err}"));
+            return Err(post_err(format!("failed piping stdin credentials: {err}")));
         }
     }
 
@@ -757,18 +792,18 @@ pub(crate) fn spawn_detached_managed_process(
         .stdout
         .take()
         .map(read_process_pipe)
-        .ok_or("failed to capture process stdout")?;
+        .ok_or_else(|| post_err("failed to capture process stdout".into()))?;
     let stderr = child
         .stderr
         .take()
         .map(read_process_pipe)
-        .ok_or("failed to capture process stderr")?;
+        .ok_or_else(|| post_err("failed to capture process stderr".into()))?;
     let deadline = Instant::now() + timeout;
 
     let mut status = None;
     loop {
         if status.is_none() {
-            status = child.try_wait().map_err(|error| error.to_string())?;
+            status = child.try_wait().map_err(|error| post_err(error.to_string()))?;
         }
         if status.is_some() && stdout.is_finished() && stderr.is_finished() {
             break;
@@ -778,18 +813,27 @@ pub(crate) fn spawn_detached_managed_process(
             let _ = child.wait();
             let _ = stdout.join();
             let _ = stderr.join();
-            return Err(timeout_message);
+            return Err(post_err(timeout_message));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    let stdout = stdout.join().map_err(|_| "stdout reader failed")?;
-    let stderr = stderr.join().map_err(|_| "stderr reader failed")?;
+    let stdout = stdout.join().map_err(|_| post_err("stdout reader failed".into()))?;
+    let stderr = stderr.join().map_err(|_| post_err("stderr reader failed".into()))?;
     Ok(DaemonOutput {
         success: status.is_some_and(|s| s.success()),
         stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
         stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
     })
+}
+
+#[cfg(desktop)]
+#[allow(dead_code)]
+pub(crate) fn spawn_detached_managed_process(
+    program: &std::path::Path, args: &[std::ffi::OsString], env_entries: &[(String, String)],
+    stdin_payload: Option<String>, timeout: Duration, timeout_message: String,
+) -> Result<DaemonOutput, String> {
+    spawn_detached_managed_process_detailed(program, args, env_entries, stdin_payload, timeout, timeout_message).map_err(|err| err.message)
 }
 
 #[cfg(desktop)]
@@ -1226,27 +1270,13 @@ pub(crate) fn daemon_pair_stdin_args(
 }
 
 #[cfg(desktop)]
-fn resolve_runtime_capability_for_mode(
-    is_dev: bool,
-    managed_snapshot: DaemonRuntimeCapability,
-) -> Option<DaemonRuntimeCapability> {
-    if !is_dev {
-        return Some(managed_snapshot);
-    }
-    None
-}
-
-#[cfg(desktop)]
 #[tauri::command]
 pub async fn daemon_runtime_capability(
     window: tauri::WebviewWindow,
 ) -> Result<DaemonRuntimeCapability, String> {
     crate::native_command_guard::guard(&window)?;
-    if let Some(managed) = resolve_runtime_capability_for_mode(
-        crate::app_origin::is_dev_mode(),
-        crate::daemon_coordinator::managed_runtime_capability_snapshot(),
-    ) {
-        return Ok(managed);
+    if !crate::app_origin::is_dev_mode() {
+        return Ok(crate::daemon_coordinator::resolve_daemon_runtime_capability().await);
     }
     let environment = match resolve_environment().await {
         Ok(environment) => environment,
@@ -1287,8 +1317,11 @@ pub async fn daemon_pair(
         expected_owner_user_id.as_deref(),
         auth_generation,
     )?;
-    let _pair_guard = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT)
-        .ok_or_else(|| "A connection request is already in progress.".to_string())?;
+    let Some(_pair_guard) = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT) else {
+        return Ok(CommandResult::busy(
+            "A connection request is already in progress.",
+        ));
+    };
     let machine_key = Zeroizing::new(machine_key);
     let (stdin_args, stdin_json) = daemon_pair_stdin_args(
         &machine_key,
@@ -1298,6 +1331,7 @@ pub async fn daemon_pair(
     let stdin_json = Zeroizing::new(stdin_json);
 
     let data_dir = crate::local_bridge::resolve_daemon_data_dir();
+    let mut preferred_install_source: Option<String> = None;
     if let Some(target_id) = machine_id.as_deref() {
         let Some(dir) = data_dir.as_deref() else {
             drop(machine_key);
@@ -1305,7 +1339,7 @@ pub async fn daemon_pair(
             return Err("Alook local data folder is unavailable.".to_string());
         };
         let (server_url, ws_url) = daemon_endpoints_for(crate::app_origin::is_dev_mode());
-        crate::daemon_local_machines::inspect_reconnect_local_ownership(
+        preferred_install_source = crate::daemon_local_machines::inspect_reconnect_local_ownership(
             dir, target_id, server_url, ws_url, &owner,
         )?;
     }
@@ -1318,12 +1352,7 @@ pub async fn daemon_pair(
         if !crate::daemon_pair_guard::confirm_additional_daemon_pairing(&window, existing_count)
             .await
         {
-            return Ok(CommandResult {
-                success: false,
-                message: "Connection cancelled.".to_string(),
-                machine_id: None,
-                boot_timing: None,
-            });
+            return Ok(CommandResult::cancelled("Connection cancelled."));
         }
     }
 
@@ -1337,22 +1366,22 @@ pub async fn daemon_pair(
         drop(machine_key);
         let Some(dir) = data_dir.as_deref() else {
             drop(stdin_json);
-            return Ok(CommandResult {
-                success: false,
-                message: "Alook local data folder is unavailable.".to_string(),
-                machine_id: None,
-                boot_timing: None,
-            });
+            return Ok(CommandResult::failed(
+                "Alook local data folder is unavailable.",
+                Some("data_dir_unavailable".to_string()),
+                false,
+            ));
         };
         let mut full_args = stdin_args;
         full_args.extend(["--base-dir".to_string(), dir.to_string_lossy().into_owned()]);
-        let res = crate::daemon_coordinator::run_managed_daemon_command(
+        let res = crate::daemon_coordinator::run_daemon_command_external_first(
             &full_args,
             Some(stdin_json.to_string()),
             dir,
             machine_id.as_deref(),
             Some(&owner),
             Some(auth_gen),
+            preferred_install_source.as_deref(),
             Some(&coordinator),
         )
         .await;
@@ -1360,23 +1389,17 @@ pub async fn daemon_pair(
         return match res {
             Ok(receipt) => {
                 crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
-                coordinator.set_phase("running", None);
-                Ok(CommandResult {
-                    success: true,
-                    message: "This computer is connected.".to_string(),
-                    machine_id: Some(receipt.machine_id),
-                    boot_timing: receipt.boot_timing,
-                })
+                Ok(CommandResult::started(
+                    "This computer is connected.",
+                    Some(receipt.machine_id),
+                    receipt.boot_timing,
+                ))
             }
-            Err(message) => {
-                coordinator.set_phase("error", Some(message.clone()));
-                Ok(CommandResult {
-                    success: false,
-                    message,
-                    machine_id: None,
-                    boot_timing: None,
-                })
-            }
+            Err(failure) => Ok(CommandResult::failed(
+                failure.message,
+                Some(failure.stage.as_str().to_string()),
+                failure.credential_delivered,
+            )),
         };
     }
 
@@ -1390,19 +1413,17 @@ pub async fn daemon_pair(
     let output = output_result?;
     crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
     if output.success {
-        Ok(CommandResult {
-            success: true,
-            message: "This computer is connected.".to_string(),
+        Ok(CommandResult::started(
+            "This computer is connected.",
             machine_id,
-            boot_timing: None,
-        })
+            None,
+        ))
     } else {
-        Ok(CommandResult {
-            success: false,
-            message: daemon_failure_message(&output.stdout, &output.stderr),
-            machine_id: None,
-            boot_timing: None,
-        })
+        Ok(CommandResult::failed(
+            daemon_failure_message(&output.stdout, &output.stderr),
+            Some("runtime_launch".to_string()),
+            true,
+        ))
     }
 }
 
@@ -1997,11 +2018,10 @@ mod tests {
 
     #[test]
     fn command_result_serializes_receipt_machine_id_and_reconnect_validates_owner() {
-        let with_id = serde_json::to_value(CommandResult {
-            success: true,
-            message: "This computer is connected.".to_string(),
-            machine_id: Some("cm_receipt01".to_string()),
-            boot_timing: Some(crate::daemon_coordinator::DaemonStartupBootTiming {
+        let with_id = serde_json::to_value(CommandResult::started(
+            "This computer is connected.",
+            Some("cm_receipt01".to_string()),
+            Some(crate::daemon_coordinator::DaemonStartupBootTiming {
                 path_refresh_ms: 38,
                 path_source: crate::daemon_coordinator::DaemonStartupBootPathSource::Reg,
                 discovery_total_ms: 520,
@@ -2009,14 +2029,17 @@ mod tests {
                 slowest_probe_id: crate::daemon_coordinator::DaemonStartupBootProbeId::Claude,
                 slowest_probe_ms: 490,
             }),
-        })
+        ))
         .unwrap();
         assert_eq!(
             with_id,
             serde_json::json!({
+                "status": "started",
                 "success": true,
+                "busy": false,
                 "message": "This computer is connected.",
                 "machineId": "cm_receipt01",
+                "credentialDelivered": false,
                 "bootTiming": {
                     "pathRefreshMs": 38,
                     "pathSource": "reg",
@@ -2028,29 +2051,55 @@ mod tests {
             })
         );
 
-        let without_id = serde_json::to_value(CommandResult {
-            success: false,
-            message: "failed".to_string(),
-            machine_id: None,
-            boot_timing: None,
-        })
+        let busy = serde_json::to_value(CommandResult::busy(
+            "A connection request is already in progress.",
+        ))
         .unwrap();
-        assert!(without_id.get("machineId").is_none());
-        assert!(without_id.get("bootTiming").is_none());
+        assert_eq!(busy["status"], "busy");
+        assert_eq!(busy["busy"], true);
+        assert_eq!(busy["success"], false);
 
-        // Production runtime capability ALWAYS returns managed snapshot directly (never probes host Node/npm).
-        let unavailable_managed = DaemonRuntimeCapability {
-            available: false,
-            reason: Some("Alook managed runtime folder is unavailable.".to_string()),
-            node_version: None,
-        };
-        assert_eq!(
-            resolve_runtime_capability_for_mode(false, unavailable_managed.clone()),
-            Some(unavailable_managed.clone())
-        );
-        assert_eq!(
-            resolve_runtime_capability_for_mode(true, unavailable_managed),
-            None
-        );
+        let failed = serde_json::to_value(CommandResult::failed(
+            "failed",
+            Some("runtime_launch".to_string()),
+            true,
+        ))
+        .unwrap();
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["failureStage"], "runtime_launch");
+        assert_eq!(failed["credentialDelivered"], true);
+
+        // Strict no-replay invariant: spawn failure has spawned=false & credential_delivered=false,
+        // while post-spawn timeout/failure has spawned=true & credential_delivered=true when stdin payload existed.
+        let missing_err = spawn_detached_managed_process_detailed(
+            std::path::Path::new("/nonexistent/alook-test-binary-missing"),
+            &[],
+            &[],
+            Some("{\"machineKey\":\"cmt_test\"}".to_string()),
+            Duration::from_millis(200),
+            "timed out".to_string(),
+        )
+        .unwrap_err();
+        assert!(!missing_err.spawned);
+        assert!(!missing_err.credential_delivered);
+
+        #[cfg(unix)]
+        {
+            let timeout_err = spawn_detached_managed_process_detailed(
+                std::path::Path::new("/bin/sh"),
+                &["-c".into(), "sleep 5".into()],
+                &[],
+                Some("{\"machineKey\":\"cmt_test\"}".to_string()),
+                Duration::from_millis(80),
+                "timed out".to_string(),
+            )
+            .unwrap_err();
+            assert!(timeout_err.spawned);
+            assert!(timeout_err.credential_delivered);
+        }
+        assert!(failed.get("machineId").is_none());
+        assert!(failed.get("bootTiming").is_none());
+        assert_eq!(failed["failureStage"], "runtime_launch");
+        assert_eq!(failed["credentialDelivered"], true);
     }
 }

@@ -16,6 +16,8 @@ import {
   CLIENT_ERROR_MAX_STACK_FRAMES,
   CLIENT_ERROR_PLATFORMS,
   CLIENT_ERROR_SEMVER_RE,
+  DAEMON_INSTALL_SOURCES,
+  DAEMON_UPDATE_OUTCOMES,
   NATIVE_CLIENT_ERROR_KINDS,
   NATIVE_CLIENT_ERROR_PLATFORMS,
   isLowSeverityClientErrorKind,
@@ -62,6 +64,11 @@ const clientErrorStateSchema = z.strictObject({
   slowestProbeId: z.enum(BOOT_PROBE_IDS).optional(),
   slowestProbeMs: z.number().int().min(0).max(86_400_000).optional(),
   bootTotalMs: z.number().int().min(0).max(86_400_000).optional(),
+  updateOutcome: z.enum(DAEMON_UPDATE_OUTCOMES).optional(),
+  installSource: z.enum(DAEMON_INSTALL_SOURCES).optional(),
+  fromVersion: z.string().max(32).regex(CLIENT_ERROR_SEMVER_RE).optional(),
+  toVersion: z.string().max(32).regex(CLIENT_ERROR_SEMVER_RE).optional(),
+  durationMs: z.number().int().min(0).max(86_400_000).optional(),
 })
 
 const clientErrorEventSchema = z.strictObject({

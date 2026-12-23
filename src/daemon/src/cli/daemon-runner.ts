@@ -479,6 +479,7 @@ export async function runPreparedDaemon(
       startedAt: prepared.startedAt,
       ownerToken: prepared.ownerToken,
       installSource,
+      daemonVersion: prepared.daemonVersion,
     }, {
       logger: log,
       stopSignal: shutdownAbort.signal,

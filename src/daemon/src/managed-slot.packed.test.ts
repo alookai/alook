@@ -157,7 +157,7 @@ describe("managed ESM slot tarball & zero-npm no-replace guard", () => {
     expect(smoke.probe.webpBytes).toBeGreaterThan(0);
   });
 
-  it("starts packed managed-slot daemon with npm stripped from PATH and refuses daemon replace", { timeout: 120_000 }, async () => {
+  it("starts packed managed-slot daemon with npm stripped from PATH and handles same-version daemon replace cleanly without npm", { timeout: 120_000 }, async () => {
     const workRoot = makeTempDir("alook-managed-guard-test-");
     const slotDir = path.join(workRoot, "slot");
     const baseDir = path.join(workRoot, "daemon-data");
@@ -224,8 +224,10 @@ describe("managed ESM slot tarball & zero-npm no-replace guard", () => {
       ["daemon", "replace", "--id", machineId, "--base-dir", baseDir, "--request-id", req1],
       zeroNpmEnv,
     );
-    expect(replaceRes.code).not.toBe(0);
-    expect(replaceRes.output).toContain("managed-slot");
+    expect(replaceRes.code, replaceRes.output).toBe(0);
+    const updateLog = fs.readFileSync(path.join(daemonDirById(baseDir, machineId), "update.log"), "utf8");
+    expect(updateLog).toContain('"event":"replacement_not_newer"');
+    expect(fs.existsSync(path.join(daemonDirById(baseDir, machineId), "update-intent.json"))).toBe(false);
     expect(isTestPidAlive(pid1!.pid)).toBe(true);
     expect(readDaemonLaunchRecord(baseDir, machineId).installSource).toBe("managed-slot");
   });

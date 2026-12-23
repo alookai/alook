@@ -170,13 +170,16 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     .requiredOption("--id <machineId>")
     .requiredOption("--base-dir <path>")
     .requiredOption("--request-id <id>")
+    .option("--startup-receipt <path>", "write versioned private startup milestone receipt JSON to path")
     .action(async function (this: Command) {
       const localOpts = this.opts();
+      const startupReceiptPath = localOpts.startupReceipt as string | undefined;
       const { daemonResume } = await import("./daemon-start.js");
       await daemonResume({
         id: localOpts.id as string,
         baseDir: localOpts.baseDir as string,
         requestId: localOpts.requestId as string,
+        ...(startupReceiptPath ? { startupReceiptPath } : {}),
       });
     });
 

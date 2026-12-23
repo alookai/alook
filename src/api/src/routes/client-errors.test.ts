@@ -777,4 +777,123 @@ describe("POST /api/client-errors", () => {
       expect(badRes.status, JSON.stringify(badState)).toBe(400)
     }
   })
+
+  it("ingests Web-only low-severity daemon_update_outcome and external_bridge_reused with WAE tail-append and strict zero-PII validation", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {})
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    // Strictly Web/client-only: native-only header path MUST reject both kinds with 400.
+    for (const kind of ["daemon_update_outcome", "external_bridge_reused"]) {
+      const nativeRes = await req.raw("POST", "/api/client-errors", {
+        headers: {
+          "X-Alook-Client": "native",
+          "Content-Type": "application/json",
+          "User-Agent": "AlookNative/0.1.114 (macOS 15)",
+        },
+        rawBody: JSON.stringify({
+          events: [{ platform: "desktop_macos", kind, appVersion: "0.1.114" }],
+        }),
+      })
+      expect(nativeRes.status, kind).toBe(400)
+    }
+
+    const res = await req.raw("POST", "/api/client-errors", {
+      headers: SAME_ORIGIN,
+      body: {
+        events: [
+          {
+            platform: "desktop_macos",
+            kind: "external_bridge_reused",
+            appVersion: "0.1.114",
+            webBuildId: "build-1",
+            schemaVersion: 4,
+            surface: "/c",
+            boundary: "desktop_runtime_boot",
+            code: "external_bridge_reused",
+            message: "Desktop reused running external daemon bridge",
+            stack: [],
+            breadcrumbs: [],
+            state: {
+              installSource: "external",
+              durationMs: 42,
+            },
+          },
+          {
+            platform: "web",
+            kind: "daemon_update_outcome",
+            appVersion: "0.1.114",
+            webBuildId: "build-1",
+            schemaVersion: 4,
+            surface: "/c",
+            boundary: "machine_update",
+            code: "updated",
+            message: "Daemon update outcome",
+            stack: [],
+            breadcrumbs: [],
+            state: {
+              updateOutcome: "updated",
+              installSource: "managed",
+              fromVersion: "0.1.114",
+              toVersion: "0.1.115",
+              durationMs: 4200,
+            },
+          },
+        ],
+      },
+    })
+    expect(res.status).toBe(204)
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(infoSpy).toHaveBeenCalledTimes(2)
+    expect(writeDataPoint).toHaveBeenCalledTimes(2)
+
+    // Verify WAE tail-append ONLY: indices 0..12 and doubles 0..1 remain unshifted!
+    const bridgeWae = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(bridgeWae.blobs).toHaveLength(15)
+    expect(bridgeWae.blobs[5]).toBe("external_bridge_reused")
+    expect(bridgeWae.blobs[6]).toBe("desktop_runtime_boot")
+    expect(bridgeWae.blobs[13]).toBe("")
+    expect(bridgeWae.blobs[14]).toBe("external")
+    expect(bridgeWae.doubles).toEqual([1, 0, 42])
+
+    const updateWae = writeDataPoint.mock.calls[1]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(updateWae.blobs).toHaveLength(15)
+    expect(updateWae.blobs[5]).toBe("daemon_update_outcome")
+    expect(updateWae.blobs[6]).toBe("machine_update")
+    expect(updateWae.blobs[13]).toBe("updated")
+    expect(updateWae.blobs[14]).toBe("managed")
+    expect(updateWae.doubles).toEqual([1, 0, 4200])
+
+    const log0 = JSON.parse(String(infoSpy.mock.calls[0]?.[0])) as Record<string, unknown>
+    expect(log0.event).toBe("client_error_info")
+    expect(log0.kind).toBe("external_bridge_reused")
+    const log1 = JSON.parse(String(infoSpy.mock.calls[1]?.[0])) as Record<string, unknown>
+    expect(log1.event).toBe("client_error_info")
+    expect(log1.kind).toBe("daemon_update_outcome")
+    expect(log1.state).toEqual({
+      updateOutcome: "updated",
+      installSource: "managed",
+      fromVersion: "0.1.114",
+      toVersion: "0.1.115",
+      durationMs: 4200,
+    })
+
+    // Reject non-allowlisted enums, raw paths, machine IDs, non-semver, or float/negative durationMs.
+    for (const badState of [
+      { updateOutcome: "cm_machine123" },
+      { installSource: "/home/alice/.alook" },
+      { fromVersion: "v0.1.114" },
+      { toVersion: "not-semver" },
+      { durationMs: -5 },
+      { durationMs: 12.5 },
+      { machineId: "cm_leak0001" },
+    ]) {
+      const badRes = await req.raw("POST", "/api/client-errors", {
+        headers: SAME_ORIGIN,
+        body: { events: [{ platform: "web", kind: "daemon_update_outcome", state: badState }] },
+      })
+      expect(badRes.status, JSON.stringify(badState)).toBe(400)
+    }
+  })
 })

@@ -595,23 +595,19 @@ pub(crate) fn rollback_managed_current_pointer_to_previous(
     })
 }
 
-pub(crate) fn write_managed_current_pointer(
-    managed_root: &Path,
-    pointer: &ManagedCurrentPointer,
-) -> Result<(), String> {
-    if pointer.schema_version != 1 {
-        return Err("current.json schemaVersion must be 1".to_string());
-    }
-    if parse_managed_semver(&pointer.current_slot).is_none()
-        || parse_managed_semver(&pointer.min_security_version).is_none()
-    {
-        return Err("invalid semver in current.json".to_string());
-    }
-    if !managed_semver_gte(&pointer.current_slot, &pointer.min_security_version)? {
-        return Err("currentSlot cannot be below minSecurityVersion".to_string());
-    }
-    let mut bytes = serde_json::to_vec_pretty(pointer)
-        .map_err(|err| format!("failed serializing current.json: {err}"))?;
+pub(crate) fn write_managed_current_pointer_floor_only(managed_root: &Path, pointer: &ManagedCurrentPointer) -> Result<(), String> {
+    write_managed_current_pointer_with_floor(managed_root, pointer, false)
+}
+
+pub(crate) fn write_managed_current_pointer(managed_root: &Path, pointer: &ManagedCurrentPointer) -> Result<(), String> {
+    write_managed_current_pointer_with_floor(managed_root, pointer, true)
+}
+
+fn write_managed_current_pointer_with_floor(managed_root: &Path, pointer: &ManagedCurrentPointer, enforce_floor: bool) -> Result<(), String> {
+    if pointer.schema_version != 1 { return Err("current.json schemaVersion must be 1".to_string()); }
+    if parse_managed_semver(&pointer.current_slot).is_none() || parse_managed_semver(&pointer.min_security_version).is_none() { return Err("invalid semver in current.json".to_string()); }
+    if enforce_floor && !managed_semver_gte(&pointer.current_slot, &pointer.min_security_version)? { return Err("currentSlot cannot be below minSecurityVersion".to_string()); }
+    let mut bytes = serde_json::to_vec_pretty(pointer).map_err(|err| format!("failed serializing current.json: {err}"))?;
     bytes.push(b'\n');
     write_private_bytes_atomic(&managed_current_json_path(managed_root), &bytes)
 }

@@ -111,11 +111,12 @@ describe("daemon self-update lifecycle", () => {
     return owner;
   }
 
-  function writeIntent(owner: ReturnType<typeof writePid>, requestId: string) {
+  function writeIntent(owner: ReturnType<typeof writePid>, requestId: string, extra: Record<string, unknown> = {}) {
     fs.writeFileSync(path.join(daemonDir, "update-intent.json"), JSON.stringify({
       schemaVersion: 1,
       requestId,
       ...owner,
+      ...extra,
     }), { mode: 0o600 });
   }
 
@@ -1076,7 +1077,7 @@ describe("daemon self-update lifecycle", () => {
     expect(logContent).toContain("[redacted-token]");
   });
 
-  it("refuses npm self-update and daemonReplace when installSource is managed-slot", async () => {
+  it("never falls back to npm for managed-slot updates and rolls back live version N when daemonReplace resume fails", async () => {
     const owner = writePid();
     const statuses: DaemonUpdateStatusEvent[] = [];
     const spawnProcess = vi.fn(() => fakeChild());
@@ -1088,46 +1089,261 @@ describe("daemon self-update lifecycle", () => {
       startedAt: owner.startedAt,
       ownerToken: owner.ownerToken,
       installSource: "managed-slot",
+      daemonVersion: "0.1.114",
     }, {
       spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
-      npmLaunchEnv: { PATH: "" },
+      npmLaunchEnv: { PATH: "", ALOOK_MANAGED_ROOT: "" },
       npmLaunchFileProbe: { isFile: () => false, isExecutable: () => false },
+      managedSlotFetch: vi.fn(async () => new Response("offline", { status: 503 })) as unknown as typeof fetch,
       onStatus: (status) => statuses.push(status),
       logger: { info: vi.fn(), warn },
     });
 
     handle();
-
+    await vi.waitFor(() => expect(statuses).toHaveLength(1));
     expect(spawnProcess).not.toHaveBeenCalled();
-    expect(statuses).toEqual([{ phase: "failed", code: "update_failed" }]);
-    expect(warn).toHaveBeenCalledWith(
-      "daemon self-update skipped: managed-slot updates are owned by desktop runtime",
-      expect.objectContaining({ machineId, installSource: "managed-slot" }),
-    );
+    expect(statuses[0]!.phase).toBe("failed");
     expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
 
-    fs.writeFileSync(
-      path.join(baseDir, "daemons", `${machineId}.credential.json`),
-      JSON.stringify({
-        schemaVersion: 1,
-        credential: "cmk_UNIT_TEST_SECRET",
-        machineId,
-        serverUrl: "http://server",
-        wsUrl: "ws://server",
-        daemonVersion: "0.0.1",
-        installSource: "managed-slot",
-      }),
-      { mode: 0o600 },
-    );
-    const requestId = "request_managed_slot_guard";
-    writeIntent(owner, requestId);
+    // Managed-slot daemonReplace runs stop N -> resume N+1 directly without npm, and rolls back current.json + resumes live N on failure.
+    const managedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "alook-replace-managed-"));
+    const prevEnvRoot = process.env.ALOOK_MANAGED_ROOT;
+    process.env.ALOOK_MANAGED_ROOT = managedRoot;
+    try {
+      const priorEntry = path.join(managedRoot, "slots", "0.0.1", "dist", "cli", "index.js");
+      fs.mkdirSync(path.dirname(priorEntry), { recursive: true });
+      fs.writeFileSync(priorEntry, "// prior slot\n");
+      const currentVer = readDaemonVersion();
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: "0.0.1",
+          minSecurityVersion: "0.0.1",
+          highestManifestTimestamp: 1766000000,
+          updatedAt: "2026-12-24T00:00:00Z",
+        }),
+      );
+      fs.writeFileSync(
+        path.join(baseDir, "daemons", `${machineId}.credential.json`),
+        JSON.stringify({
+          schemaVersion: 1,
+          credential: "cmk_UNIT_TEST_SECRET",
+          machineId,
+          serverUrl: "http://server",
+          wsUrl: "ws://server",
+          daemonVersion: "0.0.1",
+          installSource: "managed-slot",
+        }),
+        { mode: 0o600 },
+      );
+      const requestId = "request_managed_slot_rollback";
+      writeIntent(owner, requestId, {
+        priorVersion: "0.0.1",
+        targetVersion: currentVer,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000050,
+        publishedAt: "2026-12-24T01:00:00Z",
+      });
+      let lockHeldDuringStop = false;
+      let lockHeldDuringResume = false;
+      let lockHeldDuringRollback = false;
+      lifecycleMocks.stopExactDaemonPid.mockImplementationOnce(async () => {
+        lockHeldDuringStop = fs.existsSync(path.join(managedRoot, "current.lock"));
+      });
+      lifecycleMocks.daemonResume.mockImplementationOnce(async () => {
+        lockHeldDuringResume = fs.existsSync(path.join(managedRoot, "current.lock"));
+        throw new Error("new slot crashed on resume");
+      });
+      lifecycleMocks.spawn.mockImplementationOnce(() => {
+        lockHeldDuringRollback = fs.existsSync(path.join(managedRoot, "current.lock"));
+        const child = fakeChild();
+        queueMicrotask(() => child.emit("exit", 0, null));
+        return child;
+      });
 
-    await expect(daemonReplace({ id: machineId, baseDir, requestId })).rejects.toThrow(
-      "daemon replace is not supported for managed-slot daemons",
-    );
-    expect(lifecycleMocks.stopExactDaemonPid).not.toHaveBeenCalled();
-    expect(lifecycleMocks.daemonResume).not.toHaveBeenCalled();
-    expect(lifecycleMocks.spawn).not.toHaveBeenCalled();
-    expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+      await daemonReplace({ id: machineId, baseDir, requestId });
+
+      expect(lockHeldDuringStop).toBe(true);
+      expect(lockHeldDuringResume).toBe(true);
+      expect(lockHeldDuringRollback).toBe(true);
+      expect(fs.existsSync(path.join(managedRoot, "current.lock"))).toBe(false);
+      expect(lifecycleMocks.stopExactDaemonPid).toHaveBeenCalledWith(owner.pid);
+      expect(lifecycleMocks.daemonResume).toHaveBeenCalledWith({ id: machineId, baseDir, requestId });
+      expect(lifecycleMocks.spawn).toHaveBeenCalledTimes(1);
+      const [spawnFile, spawnArgs] = lifecycleMocks.spawn.mock.calls[0] as [string, string[]];
+      expect(spawnFile).toBe(process.execPath);
+      expect(spawnArgs).toContain(priorEntry);
+      expect(spawnArgs.join(" ")).not.toContain("npm");
+      const rolledPointer = JSON.parse(fs.readFileSync(path.join(managedRoot, "current.json"), "utf8")) as {
+        currentSlot: string;
+        highestManifestTimestamp: number;
+      };
+      expect(rolledPointer.currentSlot).toBe("0.0.1");
+      expect(rolledPointer.highestManifestTimestamp).toBe(1766000050);
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+      // Multi-daemon catch-up: Daemon B on 0.0.1 catching up to already-committed currentSlot == currentVer
+      // MUST succeed and if Daemon B fails resume, MUST NOT roll back Daemon A's current.json pointer!
+      const targetSlotDir = path.join(managedRoot, "slots", currentVer);
+      fs.mkdirSync(path.join(targetSlotDir, "dist", "cli"), { recursive: true });
+      fs.mkdirSync(path.join(targetSlotDir, "dist", "assets", "quickjs"), { recursive: true });
+      fs.writeFileSync(path.join(targetSlotDir, "package.json"), JSON.stringify({ name: "@alook/daemon", version: currentVer }));
+      fs.writeFileSync(path.join(targetSlotDir, "dist", "cli", "index.js"), "// target\n");
+      fs.writeFileSync(path.join(targetSlotDir, "dist", "assets", "quickjs", "package.json"), "{}");
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: currentVer,
+          previousSlot: "0.0.1",
+          minSecurityVersion: "0.0.1",
+          highestManifestTimestamp: 1766000060,
+          updatedAt: "2026-12-24T01:30:00Z",
+        }),
+      );
+      const ownerCatchup = writePid();
+      const catchupReqId = "request_managed_slot_catchup";
+      writeIntent(ownerCatchup, catchupReqId, {
+        priorVersion: "0.0.1",
+        targetVersion: currentVer,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000060,
+        publishedAt: "2026-12-24T01:30:00Z",
+      });
+      lifecycleMocks.daemonResume.mockRejectedValueOnce(new Error("catchup daemon B failed resume"));
+      lifecycleMocks.spawn.mockImplementationOnce(() => {
+        const child = fakeChild();
+        queueMicrotask(() => child.emit("exit", 0, null));
+        return child;
+      });
+      await daemonReplace({ id: machineId, baseDir, requestId: catchupReqId });
+      // Daemon A's current.json pointer MUST remain untouched at currentVer!
+      const preservedPointer = JSON.parse(fs.readFileSync(path.join(managedRoot, "current.json"), "utf8")) as { currentSlot: string };
+      expect(preservedPointer.currentSlot).toBe(currentVer);
+
+      // Cross-daemon race: if another daemon already advanced currentSlot past targetVersion, daemonReplace refuses BEFORE stopping live N.
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: "9.9.9",
+          minSecurityVersion: "0.0.1",
+          highestManifestTimestamp: 1766000100,
+          updatedAt: "2026-12-24T02:00:00Z",
+        }),
+      );
+      const owner2 = writePid();
+      const staleReqId = "request_managed_slot_stale";
+      writeIntent(owner2, staleReqId, {
+        priorVersion: "0.0.1",
+        targetVersion: currentVer,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000101,
+        publishedAt: "2026-12-24T02:01:00Z",
+      });
+      lifecycleMocks.stopExactDaemonPid.mockClear();
+      await expect(daemonReplace({ id: machineId, baseDir, requestId: staleReqId })).rejects.toThrow(/not newer than currentSlot/);
+      expect(lifecycleMocks.stopExactDaemonPid).not.toHaveBeenCalled();
+
+      // Busy current.lock fails cleanly BEFORE stopping live N and never touches the foreign lock.
+      fs.writeFileSync(
+        path.join(managedRoot, "current.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          nodeVersion: "22.24.0",
+          currentSlot: "0.0.1",
+          minSecurityVersion: "0.0.1",
+          highestManifestTimestamp: 1766000000,
+          updatedAt: "2026-12-24T00:00:00Z",
+        }),
+      );
+      const lockPath = path.join(managedRoot, "current.lock");
+      const foreignLock = JSON.stringify({ pid: 999_999_999, ownerToken: "sibling-owner", acquiredAt: "1766000000" });
+      fs.writeFileSync(lockPath, foreignLock, { mode: 0o600 });
+      const ownerBusy = writePid();
+      const busyReqId = "request_managed_slot_busy";
+      writeIntent(ownerBusy, busyReqId, {
+        priorVersion: "0.0.1",
+        targetVersion: currentVer,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000050,
+        publishedAt: "2026-12-24T01:00:00Z",
+      });
+      lifecycleMocks.stopExactDaemonPid.mockClear();
+      await expect(
+        daemonReplace({ id: machineId, baseDir, requestId: busyReqId, lockTimeoutMs: 60 }),
+      ).rejects.toThrow(/busy/);
+      expect(lifecycleMocks.stopExactDaemonPid).not.toHaveBeenCalled();
+      expect(fs.readFileSync(lockPath, "utf8")).toBe(foreignLock);
+      fs.unlinkSync(lockPath);
+
+      // Hanging rollback child is deterministically killed at rollbackTimeoutMs and releases current.lock cleanly at fallback cap even if exit never fires.
+      const ownerHang = writePid();
+      const hangReqId = "request_managed_slot_hang_rb";
+      writeIntent(ownerHang, hangReqId, {
+        priorVersion: "0.0.1",
+        targetVersion: currentVer,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000055,
+        publishedAt: "2026-12-24T01:05:00Z",
+      });
+      const hungChild = fakeChild(555_123);
+      lifecycleMocks.stopExactDaemonPid.mockResolvedValueOnce(undefined);
+      lifecycleMocks.daemonResume.mockRejectedValueOnce(new Error("new slot failed on resume"));
+      lifecycleMocks.spawn.mockReturnValueOnce(hungChild);
+      await expect(
+        daemonReplace({ id: machineId, baseDir, requestId: hangReqId, rollbackTimeoutMs: 80 }),
+      ).rejects.toThrow(/timed out/);
+      expect(hungChild.killCalls).toContain(process.platform === "win32" ? "SIGKILL" : "SIGTERM");
+      expect(hungChild.killCalls).toContain("SIGKILL");
+      expect(fs.existsSync(lockPath)).toBe(false);
+      expect(fs.existsSync(lastUpdateStatusPath(baseDir, machineId))).toBe(false);
+
+      // Delayed exit after SIGKILL: current.lock stays held after SIGKILL until exit fires, then releases cleanly.
+      const ownerDelayed = writePid();
+      const delayedReqId = "request_managed_slot_delayed_rb";
+      writeIntent(ownerDelayed, delayedReqId, {
+        priorVersion: "0.0.1",
+        targetVersion: currentVer,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000056,
+        publishedAt: "2026-12-24T01:06:00Z",
+      });
+      const delayedChild = fakeChild(555_124);
+      let lockStillHeldAfterSigkill = false;
+      let settledBeforeExit = false;
+      const origKill = delayedChild.kill.bind(delayedChild);
+      delayedChild.kill = vi.fn((signal?: NodeJS.Signals | number) => {
+        const res = origKill(signal);
+        if (signal === "SIGKILL") {
+          setTimeout(() => {
+            lockStillHeldAfterSigkill = fs.existsSync(lockPath);
+            delayedChild.emit("exit", null, "SIGKILL");
+          }, 30);
+        }
+        return res;
+      }) as typeof delayedChild.kill;
+      lifecycleMocks.stopExactDaemonPid.mockResolvedValueOnce(undefined);
+      lifecycleMocks.daemonResume.mockRejectedValueOnce(new Error("new slot failed on resume"));
+      lifecycleMocks.spawn.mockReturnValueOnce(delayedChild);
+      const delayedPromise = daemonReplace({ id: machineId, baseDir, requestId: delayedReqId, rollbackTimeoutMs: 120 });
+      delayedPromise.then(
+        () => { settledBeforeExit = !lockStillHeldAfterSigkill; },
+        () => { settledBeforeExit = !lockStillHeldAfterSigkill; },
+      );
+      await expect(delayedPromise).rejects.toThrow(/timed out/);
+      expect(lockStillHeldAfterSigkill).toBe(true);
+      expect(settledBeforeExit).toBe(false);
+      expect(fs.existsSync(lockPath)).toBe(false);
+      expect(fs.existsSync(lastUpdateStatusPath(baseDir, machineId))).toBe(false);
+    } finally {
+      if (prevEnvRoot === undefined) delete process.env.ALOOK_MANAGED_ROOT;
+      else process.env.ALOOK_MANAGED_ROOT = prevEnvRoot;
+      fs.rmSync(managedRoot, { recursive: true, force: true });
+    }
   });
 });

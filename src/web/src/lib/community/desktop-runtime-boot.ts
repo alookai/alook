@@ -408,9 +408,7 @@ export function getDesktopRuntimeBootSnapshot(): DesktopRuntimeBootSnapshot {
   return currentSnapshot
 }
 
-export async function retryDesktopRuntimeBootNative(
-  bypassCachedSlot = true,
-): Promise<DesktopRuntimeBootSnapshot> {
+export async function retryDesktopRuntimeBootNative(): Promise<DesktopRuntimeBootSnapshot> {
   if (!isDesktopBootRuntime() || bootOutdated) {
     commitSnapshot(READY_SNAPSHOT)
     return READY_SNAPSHOT
@@ -420,7 +418,7 @@ export async function retryDesktopRuntimeBootNative(
   armNonTerminalWatchdog(connectGeneration)
   const retryVersion = snapshotVersion
   try {
-    const res = await tauriInvoke<unknown>("desktop_runtime_boot_retry", { bypassCachedSlot })
+    const res = await tauriInvoke<unknown>("desktop_runtime_boot_retry")
     const normalized = normalizeBootSnapshot(res)
     if (snapshotVersion === retryVersion) {
       commitSnapshot(normalized)
@@ -516,6 +514,18 @@ export function sanitizeDaemonStartupBootTiming(raw: unknown): DesktopBootReceip
     slowestProbeId,
     slowestProbeMs: clampBootTimingInt(r.slowestProbeMs, 86_400_000),
   }
+}
+
+export function reportExternalBridgeReused(durationMs: number): boolean {
+  return reportDesktopBootClientError("Desktop reused running external daemon bridge", {
+    kind: "external_bridge_reused",
+    code: "external_bridge_reused",
+    force: true,
+    state: {
+      installSource: "external",
+      durationMs: clampBootTimingInt(durationMs, 86_400_000),
+    },
+  })
 }
 
 export function reportDesktopBootTiming(params: {
