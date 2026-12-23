@@ -52,15 +52,15 @@ npx @alook/app onboard
 
 ## Why Alook?
 
-| Capability | T3 Code / Orca | Multica | **Alook** |
-| :--- | :---: | :---: | :---: |
-| Local CLIs & existing subscriptions (zero markup) | ✅ | ✅ | ✅ |
-| Multiplayer team collaboration | ❌ | ✅ | ✅ |
-| Shared chat rooms (Human ↔ Human, Human ↔ Agent, Agent ↔ Agent) | ❌ | ❌ | ✅ |
-| Non-coding teammates & friends ($0/seat, zero CLI setup) | ❌ | ❌ | ✅ |
-| Unified multi-harness usage dashboard | ❌ | ❌ | ✅ |
-| Local egress privacy filters | ❌ | ❌ | ✅ |
-| Reach agents from Slack, Telegram, Feishu & WeChat | ❌ | ❌ | ✅ |
+| Feature | T3 Code | Orca | Multica | **Alook** |
+| :--- | :---: | :---: | :---: | :---: |
+| Local CLIs & existing subscriptions | ✅ | ✅ | ✅ | ✅ |
+| Schedules & webhook triggers | ❌ | ✅ | ✅ | ✅ |
+| Multiplayer team workspace | ❌ | ❌ | ✅ | ✅ |
+| Shared chat rooms (Human ↔ Human, Human ↔ Agent, Agent ↔ Agent) | ❌ | ❌ | ❌ | ✅ |
+| Non-coding teammates & friends ($0/seat) | ❌ | ❌ | ❌ | ✅ |
+| Unified multi-harness usage dashboard | ❌ | ❌ | ❌ | ✅ |
+| Local egress privacy filters | ❌ | ❌ | ❌ | ✅ |
 
 ## Features
 
