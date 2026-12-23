@@ -164,6 +164,13 @@ describe("schedule CLI & proxy route policy", () => {
 
     const deleted = await runCli(["schedule", "delete", "sch_test_1"]);
     expect(deleted.success).toEqual({ deleted: true, id: "sch_test_1" });
+
+    const updatedByFlag = await runCli(["schedule", "update", "--id", "sch_test_1", "--title", "Flag title"]);
+    expect((updatedByFlag.success.event as { title: string }).title).toBe("Flag title");
+    const deletedByFlag = await runCli(["schedule", "delete", "--id", "sch_test_1"]);
+    expect(deletedByFlag.success).toEqual({ deleted: true, id: "sch_test_1" });
+    await expect(runCli(["schedule", "delete"])).rejects.toThrow(/--id is required/i);
+    await expect(runCli(["schedule", "delete", "sch_a", "--id", "sch_b"])).rejects.toThrow(/conflicting/i);
   });
 
   it("executes schedule list/create/update/delete end-to-end through a real startCredentialProxy HTTP server", async () => {

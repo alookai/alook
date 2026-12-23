@@ -20,6 +20,7 @@ import {
   createJsonAction,
   getApi,
   readLiteralInput,
+  resolveTargetArg,
   stripMalformedAlookHeredocTail,
 } from "./cli-runtime.js";
 
@@ -219,13 +220,14 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
       [
         '\nBehavior: header-only scan newest-first within `folderOrLabel` & `readScope` (`snippet` is `""` and `hasAttachments` is `false` until `alook mail read <mailRef>` fetches body and attachment metadata; under `"allowed_senders"`, non-allowlisted senders are hidden — ask owner, then run `alook platform trigger --allow-sender <email> --id <triggerId> --reason "..."`).',
         'Returns: {"messages":[{"mailRef":"ext_gm_...","triggerId":"...","threadId":"...","from":{"address":"...","name?":"..."},"to":[{"address":"...","name?":"..."}],"subject":"...","snippet":"","time":"<ISO>","unread":true,"hasAttachments":false}],"nextCursor?":"..."}',
-        "Next: pass `mailRef` to `alook mail read <mailRef>` for body text, snippet, and attachment metadata.",
+        "Next: pass `mailRef` to `alook mail read --id <mailRef>` for body text, snippet, and attachment metadata.",
       ].join("\n"),
     )
     .action(jsonAction(cmdMailList));
 
   silentCommand(mail, "read", "read one email by mailRef (`ext_gm_*`) without marking it read, returning sanitized plain text and attachment metadata")
-    .argument("<mail_ref>", "email ref from `alook mail list` or inbound wakeup (`mailRef` === `externalRef`)")
+    .argument("[mail_ref]", "email ref from `alook mail list` or inbound wakeup (or pass --id <mail_ref>)")
+    .option("--id <mail_ref>", "email ref (`ext_gm_*`, same as `mailRef` / `externalRef`)")
     .addHelpText(
       "after",
       [
@@ -234,7 +236,9 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
         "Reply: `alook message send --external-ref <externalRef> --stdin` | `alook mail send --reply-ref <mailRef> --stdin` | `alook mail draft --reply-ref <mailRef> --stdin`",
       ].join("\n"),
     )
-    .action(async function (this: Command, mailRef: string) {
+    .action(async function (this: Command, positionalRef?: string) {
+      const opts = this.opts() as { id?: string };
+      const mailRef = resolveTargetArg(positionalRef, opts.id, "--id", "mail read");
       await jsonAction(() => cmdMailRead(mailRef)).call(this);
     });
 

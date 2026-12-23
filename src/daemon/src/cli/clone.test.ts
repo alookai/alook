@@ -338,14 +338,19 @@ describe("alook clone CLI commands (black-box)", () => {
     await program.parseAsync(["node", "alook", "clone", "list", "--deleted"]);
     await program.parseAsync(["node", "alook", "clone", "recover", "@Alex Rivera#6524#4829"]);
     await program.parseAsync(["node", "alook", "clone", "recover", "@Alex", "Rivera#6524#4829"]);
+    await program.parseAsync(["node", "alook", "clone", "recover", "--handle", "@Alex Rivera#6524#4829"]);
     expect(outputs[0]).toEqual({ success: { clones: [deletedClone] } });
     expect(outputs[1]).toMatchObject({ success: { recovered: deletedClone.handle, status: "idle" } });
     expect(outputs[2]).toMatchObject({ success: { recovered: deletedClone.handle, status: "idle" } });
+    expect(outputs[3]).toMatchObject({ success: { recovered: deletedClone.handle, status: "idle" } });
     expect(requests).toEqual([
       { method: "GET", url: `${LOCAL_CLONES_PATH}/deleted` },
       { method: "POST", url: recoverUrl },
       { method: "POST", url: recoverUrl },
+      { method: "POST", url: recoverUrl },
     ]);
+    await expect(program.parseAsync(["node", "alook", "clone", "recover"])).rejects.toThrow(/--handle is required/i);
+    await expect(program.parseAsync(["node", "alook", "clone", "delete", "A#1#2", "--handle", "B#1#2"])).rejects.toThrow(/conflicting/i);
 
     for (const [args, expected] of [
       [["clone", "-h"], "72h"],

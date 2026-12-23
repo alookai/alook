@@ -268,6 +268,11 @@ describe("alook mail CLI commands", () => {
     expect(mailRead).toHaveBeenCalledWith({ mailRef: "ext_gm_msg001" });
     expect(ok).toEqual({ success: SAMPLE_DETAIL });
 
+    const okByFlag = await runCli(["mail", "read", "--id", "ext_gm_msg001"], { mailRead });
+    expect(okByFlag).toEqual({ success: SAMPLE_DETAIL });
+    expect((await runCli(["mail", "read"], { mailRead })).error).toContain("--id is required");
+    expect((await runCli(["mail", "read", "ext_gm_a", "--id", "ext_gm_b"], { mailRead })).error).toContain("conflicting");
+
     const bad = await runCli(["mail", "read", "ext_tg_not_email"], { mailRead });
     expect(bad.error).toContain("ext_gm_");
     expect(bad.hint).toContain("alook mail list");

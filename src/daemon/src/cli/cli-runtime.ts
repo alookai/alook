@@ -172,6 +172,24 @@ export function parseAckBeaconOption(raw: unknown, commandName: string): string 
   return normalized;
 }
 
+export function resolveTargetArg(
+  positional: string | undefined,
+  flagValue: string | undefined,
+  flagName: string,
+  commandName: string,
+): string {
+  const pos = positional?.trim() || "";
+  const opt = flagValue?.trim() || "";
+  if (pos && opt && pos !== opt) {
+    throw new CliError(`${commandName}: conflicting positional argument and ${flagName}`);
+  }
+  const resolved = opt || pos;
+  if (!resolved) {
+    throw new CliError(`${commandName}: ${flagName} is required`);
+  }
+  return resolved;
+}
+
 export function createJsonAction(program: Command) {
   return (handler: (opts: Record<string, unknown>) => Promise<unknown>) =>
     async function (this: Command) {
