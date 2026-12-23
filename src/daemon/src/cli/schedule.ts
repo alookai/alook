@@ -6,6 +6,7 @@ import type {
 } from "@alook/shared";
 import type { ServerApi } from "../server/contract.js";
 import { toLocalISO } from "../util/local-time.js";
+import { resolveTargetArg } from "./cli-runtime.js";
 import { silentCommand } from "./command-helpers.js";
 
 const WEEKDAY_TOKENS: Record<string, number> = {
@@ -244,7 +245,8 @@ export function registerScheduleCommands(
     });
 
   silentCommand(schedule, "update", "update a shared schedule event")
-    .argument("<id>", "schedule event id (sch_...)")
+    .argument("[id]", "schedule event id (sch_...; or pass --id <id>)")
+    .option("--id <id>", "schedule event id (sch_...)")
     .option("--title <text>", "new title")
     .option("--description <text>", "new instructions/context")
     .option("--at <iso>", "new start time (ISO-8601)")
@@ -261,11 +263,12 @@ export function registerScheduleCommands(
       [
         "",
         "Example:",
-        '  alook schedule update sch_123 --ack "All CI checks green; posted summary in /demo#1234/dev#58"',
+        '  alook schedule update --id sch_123 --ack "All CI checks green; posted summary in /demo#1234/dev#58"',
       ].join("\n"),
     )
-    .action(async function (this: Command, id: string) {
+    .action(async function (this: Command, positionalId?: string) {
       const opts = this.opts() as {
+        id?: string;
         title?: string;
         description?: string;
         at?: string;
@@ -278,6 +281,7 @@ export function registerScheduleCommands(
         message?: string;
         ack?: string;
       };
+      const id = resolveTargetArg(positionalId, opts.id, "--id", "schedule update");
       const api = getApi();
       if (!api.scheduleUpdate) throw new Error("Schedule commands are unavailable");
       const { isValidIanaTimeZone, SCHEDULE_ACK_RESULT_MAX_BYTES, ScheduleUpdateRequestSchema, utf8ByteLength } = await import("@alook/shared");
@@ -312,8 +316,11 @@ export function registerScheduleCommands(
     });
 
   silentCommand(schedule, "delete", "delete a shared schedule event")
-    .argument("<id>", "schedule event id (sch_...)")
-    .action(async (id: string) => {
+    .argument("[id]", "schedule event id (sch_...; or pass --id <id>)")
+    .option("--id <id>", "schedule event id (sch_...)")
+    .action(async function (this: Command, positionalId?: string) {
+      const opts = this.opts() as { id?: string };
+      const id = resolveTargetArg(positionalId, opts.id, "--id", "schedule delete");
       const api = getApi();
       if (!api.scheduleDelete) throw new Error("Schedule commands are unavailable");
       await api.scheduleDelete({ id });
