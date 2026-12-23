@@ -31,6 +31,10 @@ import {
   completeDesktopOnboardingSetupReply,
 } from "@/lib/community/desktop-onboarding"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import {
+  clearReportedWorkRuntimeErrors,
+  reportWorkAgentRuntimeError,
+} from "@/lib/community/work/work-runtime-error-telemetry"
 import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -623,6 +627,14 @@ export function handleWorkThreadUpdated(
   }
 
   const completedTurnId = prevThread?.activeTurnId ?? liveTurn?.turnId
+  if (merged.status === "failed" && merged.lastError?.trim() && (prevThread?.status !== "failed" || prevThread?.lastError !== merged.lastError)) {
+    reportWorkAgentRuntimeError({
+      runtime: merged.runtime,
+      error: merged.lastError,
+      channelId: merged.channelId,
+      turnId: completedTurnId,
+    })
+  }
   if (merged.status === "failed" && completedTurnId) {
     completeDesktopOnboardingSetupReply({
       channelId: thread.channelId,
@@ -701,9 +713,9 @@ export function handleWorkStream(
 function extractPersistedWorkTurn(
   clientNonce: string | null | undefined,
   embeds: readonly unknown[] | null | undefined,
-): { turnId: string; status: WorkTurnTerminalStatus } | undefined {
+): { turnId: string; status: WorkTurnTerminalStatus; runtime?: string; error?: string | null } | undefined {
   const embed = embeds?.find(
-    (entry): entry is { kind: "work_turn"; turnId: string; status?: unknown } =>
+    (entry): entry is { kind: "work_turn"; turnId: string; status?: unknown; runtime?: unknown; error?: unknown } =>
       Boolean(
         entry
         && typeof entry === "object"
@@ -714,10 +726,12 @@ function extractPersistedWorkTurn(
   const rawStatus = embed?.status
   const status: WorkTurnTerminalStatus =
     rawStatus === "failed" || rawStatus === "interrupted" ? rawStatus : "completed"
+  const runtime = typeof embed?.runtime === "string" ? embed.runtime : undefined
+  const error = typeof embed?.error === "string" ? embed.error : null
   if (clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) {
-    return { turnId: clientNonce.slice(WORK_TURN_NONCE_PREFIX.length), status }
+    return { turnId: clientNonce.slice(WORK_TURN_NONCE_PREFIX.length), status, runtime, error }
   }
-  return embed ? { turnId: embed.turnId, status } : undefined
+  return embed ? { turnId: embed.turnId, status, runtime, error } : undefined
 }
 
 export function ensureWorkLifecycleHooksRegistered(): void {
@@ -725,6 +739,7 @@ export function ensureWorkLifecycleHooksRegistered(): void {
     onResetAccount: (queryClient) => {
       clearWorkUndoAction()
       clearDesktopOnboardingSetupTurns()
+      clearReportedWorkRuntimeErrors()
       if (queryClient) clearWorkEventClientState(queryClient)
       resetWorkStreamStore()
     },
@@ -732,6 +747,14 @@ export function ensureWorkLifecycleHooksRegistered(): void {
     onMessagePersisted: (queryClient, payload) => {
       const workTurn = extractPersistedWorkTurn(payload.clientNonce, payload.embeds)
       if (workTurn) {
+        if (workTurn.status === "failed" && workTurn.error?.trim()) {
+          reportWorkAgentRuntimeError({
+            runtime: workTurn.runtime,
+            error: workTurn.error,
+            channelId: payload.channelId,
+            turnId: workTurn.turnId,
+          })
+        }
         completeDesktopOnboardingSetupReply({
           channelId: payload.channelId,
           turnId: workTurn.turnId,

@@ -1164,4 +1164,150 @@ describe("work WS events (Route B)", () => {
       mocks.useRealRegistry = false
     }
   })
+
+  it("reports low-severity agent_runtime_error once per failed turn with backend slug and scrubbed displayed error copy only", async () => {
+    const { resetClientErrorTelemetryForTests } = await import("@alook/shared/client-errors")
+    resetClientErrorTelemetryForTests()
+    const sentEvents: Array<Record<string, unknown>> = []
+    const sendBeacon = vi.fn((_url: string, data?: BodyInit | null) => {
+      if (data instanceof Blob) {
+        void data.text().then((raw) => {
+          const parsed = JSON.parse(raw) as { events: Array<Record<string, unknown>> }
+          sentEvents.push(...parsed.events)
+        })
+      }
+      return true
+    })
+    vi.stubGlobal("window", { location: { origin: "https://alook.ai", hostname: "alook.ai", pathname: "/c/work/ch_wt_err" } })
+    vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
+    vi.stubGlobal("document", { visibilityState: "visible" })
+
+    try {
+      const queryClient = createWorkClient([
+        makeThread({ channelId: "ch_wt_err", runtime: "claude", status: "running", activeTurnId: "turn_err_1" }),
+      ])
+
+      const displayedError = "Not logged in · Please run /login (alice@example.com /Users/alice/app.ts)"
+      // 1. Local bridge delivers failed turn with blocks containing user/assistant chat text — telemetry must ONLY carry displayedError
+      handleLocalWorkFrame(
+        {
+          type: "work:turn_done",
+          channelId: "ch_wt_err",
+          turnId: "turn_err_1",
+          status: "failed",
+          blocks: [{ kind: "text", text: "PRIVATE_CHAT_TEXT_MUST_NOT_LEAK" }],
+          finalText: "PRIVATE_FINAL_TEXT_MUST_NOT_LEAK",
+          error: displayedError,
+        },
+        { queryClient },
+      )
+      // 2. Subsequent cloud WS work_thread.updated and persisted work_turn message for the SAME turn must deduplicate (0 extra reports)
+      handleWorkThreadUpdated(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_wt_err",
+          thread: makeThread({
+            channelId: "ch_wt_err",
+            runtime: "claude",
+            status: "failed",
+            activeTurnId: null,
+            lastError: displayedError,
+            updatedAt: "2026-12-12T08:01:00.000Z",
+          }),
+        },
+        { queryClient },
+      )
+      runWorkMessagePersistedHooks(queryClient, {
+        channelId: "ch_wt_err",
+        clientNonce: "work-turn:turn_err_1",
+        embeds: [{ kind: "work_turn", turnId: "turn_err_1", runtime: "claude", status: "failed", error: displayedError, blocks: [] }],
+        createdAt: "2026-12-12T08:01:01.000Z",
+      })
+      // Non-error metadata update on an already-failed thread must NOT re-emit
+      handleWorkThreadUpdated(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_wt_err",
+          thread: makeThread({
+            channelId: "ch_wt_err",
+            runtime: "claude",
+            status: "failed",
+            activeTurnId: null,
+            lastError: displayedError,
+            pinnedAt: "2026-12-12T08:02:00.000Z",
+            updatedAt: "2026-12-12T08:02:00.000Z",
+          }),
+        },
+        { queryClient },
+      )
+
+      await new Promise((r) => setTimeout(r, 10))
+      expect(sentEvents).toHaveLength(1)
+      expect(sentEvents[0]).toMatchObject({
+        kind: "agent_runtime_error",
+        boundary: "work_thread_runtime",
+        code: "claude",
+        surface: "/c/work",
+        stack: [],
+      })
+      const reportedMsg = String(sentEvents[0]!.message)
+      expect(reportedMsg).toContain("Not logged in")
+      expect(reportedMsg).not.toContain("alice@example.com")
+      expect(reportedMsg).not.toContain("/Users/alice")
+      expect(reportedMsg).not.toContain("PRIVATE_CHAT_TEXT_MUST_NOT_LEAK")
+      expect(reportedMsg).not.toContain("PRIVATE_FINAL_TEXT_MUST_NOT_LEAK")
+
+      // 3. Cloud-only failure on a second backend (codex-app) emits once with backend slug "codex-app"
+      setWorkThreads(queryClient, [
+        makeThread({ channelId: "ch_wt_err_2", runtime: "codex-app", status: "running", activeTurnId: "turn_err_2" }),
+      ])
+      handleWorkThreadUpdated(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_wt_err_2",
+          thread: makeThread({
+            channelId: "ch_wt_err_2",
+            runtime: "codex-app",
+            status: "failed",
+            activeTurnId: null,
+            lastError: "Codex app-server failed to start",
+            updatedAt: "2026-12-12T08:03:00.000Z",
+          }),
+        },
+        { queryClient },
+      )
+      // Completed turn on another thread emits zero error telemetry
+      setWorkThreads(queryClient, [
+        makeThread({ channelId: "ch_wt_ok", runtime: "grok", status: "running", activeTurnId: "turn_ok_1" }),
+      ])
+      handleWorkThreadUpdated(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_wt_ok",
+          thread: makeThread({
+            channelId: "ch_wt_ok",
+            runtime: "grok",
+            status: "idle",
+            activeTurnId: null,
+            lastError: null,
+            updatedAt: "2026-12-12T08:04:00.000Z",
+          }),
+        },
+        { queryClient },
+      )
+
+      await new Promise((r) => setTimeout(r, 10))
+      expect(sentEvents).toHaveLength(2)
+      expect(sentEvents[1]).toMatchObject({
+        kind: "agent_runtime_error",
+        boundary: "work_thread_runtime",
+        code: "codex-app",
+        message: "Codex app-server failed to start",
+        stack: [],
+      })
+    } finally {
+      vi.unstubAllGlobals()
+      resetClientErrorTelemetryForTests()
+    }
+  })
 })

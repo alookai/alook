@@ -3000,4 +3000,69 @@ describe("useUserWs", () => {
       onlineManager.setOnline(true)
     }
   })
+
+  it("emits sync_online_reconciled telemetry only on genuine stuck-offline onlineManager self-heal while navigator.onLine is true", async () => {
+    const { onlineManager } = await import("@tanstack/react-query")
+    const { resetClientErrorTelemetryForTests } = await import("@alook/shared/client-errors")
+    const { reconcileOnlineManager } = await import("./use-user-ws-helpers")
+    const sentBeacons: Array<{ url: string; body: string }> = []
+    const prevLocation = mockWindow.location
+    const prevSendBeacon = (mockNavigator as { sendBeacon?: unknown }).sendBeacon
+    resetClientErrorTelemetryForTests()
+    mockWindow.location = { origin: "https://alook.ai", hostname: "alook.ai", pathname: "/c/channels/s1/c1" } as unknown as typeof mockWindow.location
+    ;(mockNavigator as { sendBeacon?: (url: string, data?: Blob) => boolean }).sendBeacon = (url: string, data?: Blob) => {
+      if (data) {
+        void data.text().then((body) => sentBeacons.push({ url, body }))
+      }
+      return true
+    }
+    try {
+      // Normal online traffic: onlineManager already online -> zero telemetry
+      mockNavigator.onLine = true
+      onlineManager.setOnline(true)
+      reconcileOnlineManager()
+      await flushPromises()
+      expect(sentBeacons).toHaveLength(0)
+
+      // Actually offline: navigator.onLine === false -> zero telemetry and stays offline
+      mockNavigator.onLine = false
+      onlineManager.setOnline(false)
+      reconcileOnlineManager()
+      await flushPromises()
+      expect(onlineManager.isOnline()).toBe(false)
+      expect(sentBeacons).toHaveLength(0)
+
+      // Genuine self-heal while navigator.onLine === true -> flips online and emits sync_online_reconciled once
+      mockNavigator.onLine = true
+      reconcileOnlineManager()
+      await flushPromises()
+      expect(onlineManager.isOnline()).toBe(true)
+      expect(sentBeacons).toHaveLength(1)
+      expect(sentBeacons[0]?.url).toBe("/api/client-errors")
+      const payload = JSON.parse(sentBeacons[0]!.body) as { events: Array<Record<string, unknown>> }
+      expect(payload.events).toHaveLength(1)
+      expect(payload.events[0]).toMatchObject({
+        kind: "sync_online_reconciled",
+        boundary: "use_user_ws",
+        code: "online_manager_reconciled",
+        message: "Reconciled stuck offline QueryClient onlineManager",
+        stack: [],
+      })
+
+      // Repeated calls while healthy online emit zero additional events
+      reconcileOnlineManager()
+      await flushPromises()
+      expect(sentBeacons).toHaveLength(1)
+    } finally {
+      mockWindow.location = prevLocation
+      if (prevSendBeacon === undefined) {
+        delete (mockNavigator as { sendBeacon?: unknown }).sendBeacon
+      } else {
+        ;(mockNavigator as { sendBeacon?: unknown }).sendBeacon = prevSendBeacon
+      }
+      onlineManager.setOnline(true)
+      mockNavigator.onLine = true
+      resetClientErrorTelemetryForTests()
+    }
+  })
 })

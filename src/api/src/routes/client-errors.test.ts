@@ -551,4 +551,95 @@ describe("POST /api/client-errors", () => {
     expect(rlRes.status).toBe(429)
     expect(rlRes.headers.get("Retry-After")).toBe("19")
   })
+
+  it("isolates low-severity telemetry kinds (agent_runtime_error, sync_online_reconciled) to WAE + console.info(client_error_info) and NEVER logs console.warn(client_error)", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {})
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const longDetail = `Not logged in for alice@example.com Bearer sk_live_secret1234 at /Users/alice/project/file.ts ${"x".repeat(400)}`
+    const res = await req.raw("POST", "/api/client-errors", {
+      headers: SAME_ORIGIN,
+      body: {
+        events: [
+          {
+            platform: "web",
+            kind: "agent_runtime_error",
+            appVersion: "0.1.114",
+            webBuildId: "build-718",
+            schemaVersion: 4,
+            surface: "/c/work/wt_secret",
+            boundary: "work_thread_runtime",
+            code: "claude",
+            message: longDetail,
+            stack: [],
+            breadcrumbs: [],
+          },
+          {
+            platform: "web",
+            kind: "sync_online_reconciled",
+            appVersion: "0.1.114",
+            webBuildId: "build-718",
+            schemaVersion: 4,
+            surface: "/c/channels/srv_1/ch_1",
+            boundary: "use_user_ws",
+            code: "online_manager_reconciled",
+            message: "Reconciled stuck offline QueryClient onlineManager",
+            stack: [],
+            breadcrumbs: [],
+          },
+        ],
+      },
+    })
+
+    expect(res.status).toBe(204)
+    expect(strictDb.prepare).not.toHaveBeenCalled()
+    expect(strictBugReports.put).not.toHaveBeenCalled()
+    expect(writeDataPoint).toHaveBeenCalledTimes(2)
+    expect((writeDataPoint.mock.calls[0]?.[0] as { indexes: string[]; blobs: string[] }).indexes[0]).toBe("web:0.1.114:agent_runtime_error")
+    expect((writeDataPoint.mock.calls[0]?.[0] as { blobs: string[] }).blobs[9]).toBe("claude")
+    expect((writeDataPoint.mock.calls[1]?.[0] as { indexes: string[]; blobs: string[] }).indexes[0]).toBe("web:0.1.114:sync_online_reconciled")
+    expect((writeDataPoint.mock.calls[1]?.[0] as { blobs: string[] }).blobs[9]).toBe("online_manager_reconciled")
+
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(infoSpy).toHaveBeenCalledTimes(2)
+
+    const agentLog = JSON.parse(String(infoSpy.mock.calls[0]?.[0])) as Record<string, unknown>
+    expect(agentLog.event).toBe("client_error_info")
+    expect(agentLog.kind).toBe("agent_runtime_error")
+    expect(agentLog.code).toBe("claude")
+    expect(agentLog.surface).toBe("/c/work")
+    expect(String(agentLog.message).length).toBeLessThanOrEqual(256)
+    expect(String(agentLog.message)).not.toContain("alice@example.com")
+    expect(String(agentLog.message)).not.toContain("sk_live_secret1234")
+    expect(String(agentLog.message)).not.toContain("/Users/alice")
+
+    const syncLog = JSON.parse(String(infoSpy.mock.calls[1]?.[0])) as Record<string, unknown>
+    expect(syncLog.event).toBe("client_error_info")
+    expect(syncLog.kind).toBe("sync_online_reconciled")
+    expect(syncLog.code).toBe("online_manager_reconciled")
+    expect(syncLog.surface).toBe("/c/channel")
+
+    // Existing error kinds continue using console.warn + event: "client_error" unchanged
+    const normalRes = await req.raw("POST", "/api/client-errors", {
+      headers: SAME_ORIGIN,
+      body: {
+        events: [{ platform: "web", kind: "js_error", message: "regular boom" }],
+      },
+    })
+    expect(normalRes.status).toBe(204)
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect((JSON.parse(String(warnSpy.mock.calls[0]?.[0])) as Record<string, unknown>).event).toBe("client_error")
+    expect(infoSpy).toHaveBeenCalledTimes(2)
+
+    // Native-only path still rejects browser-only low-severity kinds
+    const nativeReject = await req.raw("POST", "/api/client-errors", {
+      headers: { "X-Alook-Client": "native", "Content-Type": "application/json" },
+      rawBody: JSON.stringify({
+        events: [{ platform: "desktop_macos", kind: "agent_runtime_error", appVersion: "0.1.114" }],
+      }),
+    })
+    expect(nativeReject.status).toBe(400)
+  })
 })

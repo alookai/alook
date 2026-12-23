@@ -184,13 +184,20 @@ export async function probeGrokAcpCatalog(
         if (capabilities?.loadSession !== true) {
           return finish({ status: "unhealthy", lastError: "grok_acp_load_session_unsupported" });
         }
-        if (!methodIds.includes(AUTH_METHOD_ID)) {
-          if (methodIds.some((id) => INTERACTIVE_AUTH_METHOD_IDS.has(id))) {
+        const hasCachedAuth = methodIds.includes(AUTH_METHOD_ID);
+        const hasInteractiveAuth = methodIds.some((id) => INTERACTIVE_AUTH_METHOD_IDS.has(id));
+        if (options.includeModels === false) {
+          if (hasCachedAuth || hasInteractiveAuth) {
+            return finish({ status: "compatible" });
+          }
+          return finish({ status: "unhealthy", lastError: "grok_acp_cached_auth_unsupported" });
+        }
+        if (!hasCachedAuth) {
+          if (hasInteractiveAuth) {
             return finish({ status: "unhealthy", lastError: "grok_acp_authentication_failed" });
           }
           return finish({ status: "unhealthy", lastError: "grok_acp_cached_auth_unsupported" });
         }
-        if (options.includeModels === false) return finish({ status: "compatible" });
         catalog = catalogFromInitialize(result) ?? catalog;
         session.request("authenticate", { methodId: AUTH_METHOD_ID });
         return;

@@ -96,6 +96,47 @@ describe("Grok ACP model catalog", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  it("reports unauthenticated grok as compatible during includeModels=false discovery without authenticating, while preserving includeModels=true auth errors and rejecting unsupported auth shapes", async () => {
+    const methods: string[] = [];
+    const cleanup = vi.fn(async () => {});
+    const unauthProcess = fakeProcess((proc, message) => {
+      methods.push(message.method as string);
+      respond(proc, message, {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        authMethods: [{ id: "grok.com" }],
+      });
+    });
+    expect(await probeGrokAcpCatalog(undefined, { includeModels: false, spawn: () => unauthProcess, cleanup }))
+      .toEqual({ status: "compatible" });
+    expect(methods).toEqual(["initialize"]);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+
+    const unsupportedCleanup = vi.fn(async () => {});
+    const unsupportedProcess = fakeProcess((proc, message) => {
+      respond(proc, message, {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        authMethods: [{ id: "unknown" }],
+      });
+    });
+    expect(await probeGrokAcpCatalog(undefined, { includeModels: false, spawn: () => unsupportedProcess, cleanup: unsupportedCleanup }))
+      .toEqual({ status: "unhealthy", lastError: "grok_acp_cached_auth_unsupported" });
+    expect(unsupportedCleanup).toHaveBeenCalledTimes(1);
+
+    const modelProbeCleanup = vi.fn(async () => {});
+    const modelProbeUnauth = fakeProcess((proc, message) => {
+      respond(proc, message, {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        authMethods: [{ id: "grok.com" }],
+      });
+    });
+    expect(await probeGrokAcpCatalog(undefined, { includeModels: true, spawn: () => modelProbeUnauth, cleanup: modelProbeCleanup }))
+      .toEqual({ status: "unhealthy", lastError: "grok_acp_authentication_failed" });
+    expect(modelProbeCleanup).toHaveBeenCalledTimes(1);
+  });
+
   it("uses only initialize/authenticate, never creates a session, and cleans exactly once", async () => {
     const messages: Record<string, unknown>[] = [];
     const cleanup = vi.fn(async () => {});

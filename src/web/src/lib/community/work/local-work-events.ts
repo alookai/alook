@@ -7,6 +7,7 @@ import {
   patchCachedWorkThread,
   type WorkThreadsListData,
 } from "@/lib/community/ws/work-events"
+import { reportWorkAgentRuntimeError } from "@/lib/community/work/work-runtime-error-telemetry"
 import { communityKeys } from "@/lib/query-keys"
 import {
   applyLocalWorkTurnDone,
@@ -125,6 +126,14 @@ export function handleLocalWorkFrame(
     return
   }
   applyLocalWorkTurnDone(frame.channelId, frame)
+  if (frame.status === "failed") {
+    reportWorkAgentRuntimeError({
+      runtime: thread?.runtime,
+      error: frame.error ?? "Reply failed",
+      channelId: frame.channelId,
+      turnId: frame.turnId,
+    })
+  }
   patchCachedWorkThread(queryClient, frame.channelId, (existing) => {
     if (fromSnapshot && existing.activeTurnId !== frame.turnId) return existing
     return {
