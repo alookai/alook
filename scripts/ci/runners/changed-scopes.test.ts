@@ -212,6 +212,58 @@ function runFixtureCli(args: string[], root = nativeRepository().root) {
   })
 }
 
+const BASE_CI_CONTRACTS = [
+  "exported-type-uniqueness-contract",
+  "file-line-limit-contract",
+  "filename-convention-contract",
+  "oxlint-tsc-config",
+  "process-kill-safety-contract",
+  "runtime-perf-antipattern-contract",
+  "vitest-mock-import-order-contract",
+  "worker-cron-contract",
+]
+
+function ciContracts(...extra: string[]): string[] {
+  return [...BASE_CI_CONTRACTS, ...extra]
+    .map((name) => `scripts/ci/contracts/${name}.test.ts`)
+    .sort()
+}
+
+function allManifestUiSpecs(manifest: ReturnType<typeof loadScopeManifest>): string[] {
+  return [
+    ...Object.values(manifest.ui.contracts).flat() as string[],
+    ...manifest.ui.groups.flatMap((group: { specs: string[] }) => group.specs),
+  ]
+}
+
+function turboDryTasks(root: string, ...tasks: string[]) {
+  return JSON.parse(
+    execFileSync(
+      process.execPath,
+      [realpathSync(join(root, "scripts/ci/runners/run-turbo.mjs")), "run", ...tasks, "--dry=json"],
+      { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" },
+    ),
+  ).tasks as Array<{ taskId: string; hash: string; dependencies: string[]; outputs: string[] }>
+}
+
+function turboDryTask(root: string, task: string) {
+  return turboDryTasks(root, task).find((entry) => entry.taskId === task)!
+}
+
+function withScopeCliOutputs(fn: (paths: { directory: string; output: string; planFile: string; summary: string }) => void) {
+  const directory = mkdtempSync(join(tmpdir(), "alook-ci-scope-"))
+  try {
+    fn({
+      directory,
+      output: join(directory, "output"),
+      planFile: join(directory, "plan.json"),
+      summary: join(directory, "summary.md"),
+    })
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
 function gitDiffFixture(changedPath = "src/app/src/commands/inbox.ts") {
   const baseline = nativeRepository()
   let root: string
@@ -1215,116 +1267,59 @@ describe("scope manifest", () => {
 
   it("rejects invalid versions, registries, packages, paths, targets, and specs", () => {
     const manifest = loadScopeManifest()
+    const mutateAndValidate = (mutate: (draft: ReturnType<typeof loadScopeManifest>) => void) => {
+      const draft = structuredClone(manifest)
+      mutate(draft)
+      return () => validateScopeManifest(draft)
+    }
 
     expect(() => validateScopeManifest({ ...manifest, schema_version: manifest.schema_version + 1 }))
       .toThrow("schema/policy")
     expect(() => validateScopeManifest({ ...manifest, packages: [] }))
       .toThrow("packages are required")
-
-    const duplicateName = structuredClone(manifest)
-    duplicateName.packages[1].name = duplicateName.packages[0].name
-    expect(() => validateScopeManifest(duplicateName)).toThrow("names must be unique")
-
-    const brokenSuite = structuredClone(manifest)
-    brokenSuite.packages[0].windows_suites = ["future"]
-    expect(() => validateScopeManifest(brokenSuite)).toThrow("windows suite")
-
-    const duplicateSuite = structuredClone(manifest)
-    duplicateSuite.suites.windows.push(duplicateSuite.suites.windows[0])
-    expect(() => validateScopeManifest(duplicateSuite)).toThrow("IDs must be unique")
-
-    const registryDrift = structuredClone(manifest)
-    registryDrift.suites.windows.push("future")
-    expect(() => validateScopeManifest(registryDrift)).toThrow("registry")
-
-    const duplicateRoot = structuredClone(manifest)
-    duplicateRoot.packages[1].root = duplicateRoot.packages[0].root
-    expect(() => validateScopeManifest(duplicateRoot)).toThrow("root")
-
-    const duplicatePathRoot = structuredClone(manifest)
-    duplicatePathRoot.path_suites.push(structuredClone(duplicatePathRoot.path_suites[0]))
-    expect(() => validateScopeManifest(duplicatePathRoot)).toThrow("path suite roots")
-
-    const unknownPathSuite = structuredClone(manifest)
-    unknownPathSuite.path_suites[0].integration_suites = ["future"]
-    expect(() => validateScopeManifest(unknownPathSuite)).toThrow("path integration suite")
-
-    const missingPackage = structuredClone(manifest)
-    missingPackage.packages.pop()
-    expect(() => validateScopeManifest(missingPackage)).toThrow("pnpm-workspace")
-
-    const packageMismatch = structuredClone(manifest)
-    packageMismatch.packages[0].name = "@alook/future"
-    expect(() => validateScopeManifest(packageMismatch)).toThrow("package manifest mismatch")
-
-    const unknownCodecov = structuredClone(manifest)
-    const targetPackage = unknownCodecov.packages.find((entry) => entry.codecov_target)
-    expect(targetPackage).toBeDefined()
-    targetPackage!.codecov_target = "future"
-    expect(() => validateScopeManifest(unknownCodecov)).toThrow("unknown Codecov target")
-
-    const codecovDrift = structuredClone(manifest)
-    codecovDrift.codecov_targets.shared.path = "src/other-shared"
-    expect(() => validateScopeManifest(codecovDrift)).toThrow("Codecov target")
-
+    expect(mutateAndValidate((d) => { d.packages[1].name = d.packages[0].name })).toThrow("names must be unique")
+    expect(mutateAndValidate((d) => { d.packages[0].windows_suites = ["future"] })).toThrow("windows suite")
+    expect(mutateAndValidate((d) => { d.suites.windows.push(d.suites.windows[0]) })).toThrow("IDs must be unique")
+    expect(mutateAndValidate((d) => { d.suites.windows.push("future") })).toThrow("registry")
+    expect(mutateAndValidate((d) => { d.packages[1].root = d.packages[0].root })).toThrow("root")
+    expect(mutateAndValidate((d) => { d.path_suites.push(structuredClone(d.path_suites[0])) })).toThrow("path suite roots")
+    expect(mutateAndValidate((d) => { d.path_suites[0].integration_suites = ["future"] })).toThrow("path integration suite")
+    expect(mutateAndValidate((d) => { d.packages.pop() })).toThrow("pnpm-workspace")
+    expect(mutateAndValidate((d) => { d.packages[0].name = "@alook/future" })).toThrow("package manifest mismatch")
+    expect(mutateAndValidate((d) => {
+      const targetPackage = d.packages.find((entry) => entry.codecov_target)
+      expect(targetPackage).toBeDefined()
+      targetPackage!.codecov_target = "future"
+    })).toThrow("unknown Codecov target")
+    expect(mutateAndValidate((d) => { d.codecov_targets.shared.path = "src/other-shared" })).toThrow("Codecov target")
     expect(() => validateScopeManifest(manifest, { specs: [] })).toThrow("unknown UI spec")
-
-    const emptyContracts = structuredClone(manifest)
-    emptyContracts.ci_contract_tests = []
-    expect(() => validateScopeManifest(emptyContracts)).toThrow("CI contract tests")
-
-    const duplicateContracts = structuredClone(manifest)
-    duplicateContracts.ci_contract_tests.push(structuredClone(duplicateContracts.ci_contract_tests[0]))
-    expect(() => validateScopeManifest(duplicateContracts)).toThrow("CI contract test files must be unique")
-
-    const invalidContractPath = structuredClone(manifest)
-    invalidContractPath.ci_contract_tests[0].file = "src/web/bad.test.ts"
-    expect(() => validateScopeManifest(invalidContractPath)).toThrow("invalid CI contract test path")
-
-    const missingContractFile = structuredClone(manifest)
-    missingContractFile.ci_contract_tests[0].file = "scripts/ci/nonexistent-contract.test.ts"
-    expect(() => validateScopeManifest(missingContractFile)).toThrow("missing CI contract test")
-
-    const invalidContractPrefix = structuredClone(manifest)
-    invalidContractPrefix.ci_contract_tests[0].prefixes = ["../outside"]
-    expect(() => validateScopeManifest(invalidContractPrefix)).toThrow("invalid CI contract prefixes")
-
-    const nonSourceContractPrefix = structuredClone(manifest)
-    nonSourceContractPrefix.ci_contract_tests[0].prefixes = ["docs/"]
-    expect(() => validateScopeManifest(nonSourceContractPrefix)).toThrow("invalid CI contract prefixes")
-
-    const testsContractPrefix = structuredClone(manifest)
-    testsContractPrefix.ci_contract_tests[0].prefixes = ["tests/utils/"]
-    expect(() => validateScopeManifest(testsContractPrefix)).not.toThrow()
-
-    const nonArrayFullOnly = structuredClone(manifest)
-    nonArrayFullOnly.full_only_ci_contract_tests = "scripts/ci/contracts/queue-migration.test.ts"
-    expect(() => validateScopeManifest(nonArrayFullOnly)).toThrow("full-only CI contract tests must be an array")
-
-    const invalidFullOnlyPath = structuredClone(manifest)
-    invalidFullOnlyPath.full_only_ci_contract_tests = ["scripts/ci/runners/not-contract.test.ts"]
-    expect(() => validateScopeManifest(invalidFullOnlyPath)).toThrow("invalid full-only CI contract test path")
-
-    const duplicateFullOnly = structuredClone(manifest)
-    duplicateFullOnly.full_only_ci_contract_tests = [
-      "scripts/ci/contracts/queue-migration.test.ts",
-      "scripts/ci/contracts/queue-migration.test.ts",
-    ]
-    expect(() => validateScopeManifest(duplicateFullOnly)).toThrow("full-only CI contract test files must be unique")
-
-    const missingFullOnlyFile = structuredClone(manifest)
-    missingFullOnlyFile.full_only_ci_contract_tests = [
-      ...manifest.full_only_ci_contract_tests,
-      "scripts/ci/contracts/missing-full-only.test.ts",
-    ]
-    expect(() => validateScopeManifest(missingFullOnlyFile)).toThrow("missing full-only CI contract test")
-
-    const overlappingContract = structuredClone(manifest)
-    overlappingContract.full_only_ci_contract_tests = [
-      ...manifest.full_only_ci_contract_tests,
-      "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-    ]
-    expect(() => validateScopeManifest(overlappingContract)).toThrow("both ci_contract_tests and full_only_ci_contract_tests")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests = [] })).toThrow("CI contract tests")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests.push(structuredClone(d.ci_contract_tests[0])) })).toThrow("CI contract test files must be unique")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].file = "src/web/bad.test.ts" })).toThrow("invalid CI contract test path")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].file = "scripts/ci/nonexistent-contract.test.ts" })).toThrow("missing CI contract test")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["../outside"] })).toThrow("invalid CI contract prefixes")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["docs/"] })).toThrow("invalid CI contract prefixes")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["tests/utils/"] })).not.toThrow()
+    expect(mutateAndValidate((d) => { d.full_only_ci_contract_tests = "scripts/ci/contracts/queue-migration.test.ts" })).toThrow("full-only CI contract tests must be an array")
+    expect(mutateAndValidate((d) => { d.full_only_ci_contract_tests = ["scripts/ci/runners/not-contract.test.ts"] })).toThrow("invalid full-only CI contract test path")
+    expect(mutateAndValidate((d) => {
+      d.full_only_ci_contract_tests = [
+        "scripts/ci/contracts/queue-migration.test.ts",
+        "scripts/ci/contracts/queue-migration.test.ts",
+      ]
+    })).toThrow("full-only CI contract test files must be unique")
+    expect(mutateAndValidate((d) => {
+      d.full_only_ci_contract_tests = [
+        ...d.full_only_ci_contract_tests,
+        "scripts/ci/contracts/missing-full-only.test.ts",
+      ]
+    })).toThrow("missing full-only CI contract test")
+    expect(mutateAndValidate((d) => {
+      d.full_only_ci_contract_tests = [
+        ...d.full_only_ci_contract_tests,
+        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
+      ]
+    })).toThrow("both ci_contract_tests and full_only_ci_contract_tests")
   })
 
   it("rejects unregistered scripts/ci/contracts test files on disk (.test.ts, .test.mts, .test.mjs)", () => {
@@ -1336,10 +1331,7 @@ describe("scope manifest", () => {
       const { manifest, root } = workspaceFixture()
       try {
         writeFileSync(join(root, orphanFile), "")
-        expect(() => validateScopeManifest(manifest, {
-          root,
-          specs: [...Object.values(manifest.ui.contracts).flat(), ...manifest.ui.groups.flatMap((group) => group.specs)],
-        })).toThrow(orphanFile)
+        expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).toThrow(orphanFile)
       } finally {
         rmSync(root, { recursive: true, force: true })
       }
@@ -1351,10 +1343,7 @@ describe("scope manifest", () => {
       codecov: (source) => source.replaceAll(/\r?\n/g, "\r\n"),
     })
     try {
-      expect(() => validateScopeManifest(manifest, {
-        root,
-        specs: [...Object.values(manifest.ui.contracts).flat(), ...manifest.ui.groups.flatMap((group) => group.specs)],
-      })).not.toThrow()
+      expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).not.toThrow()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -1368,10 +1357,7 @@ describe("scope manifest", () => {
     ]) {
       const { manifest, root } = workspaceFixture({ codecov })
       try {
-        expect(() => validateScopeManifest(manifest, {
-          root,
-          specs: [...Object.values(manifest.ui.contracts).flat(), ...manifest.ui.groups.flatMap((group) => group.specs)],
-        })).toThrow("codecov.yml")
+        expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).toThrow("codecov.yml")
       } finally {
         rmSync(root, { recursive: true, force: true })
       }
@@ -1385,10 +1371,7 @@ describe("scope manifest", () => {
       const packageManifest = JSON.parse(readFileSync(packagePath, "utf8"))
       delete packageManifest.scripts.test
       writeFileSync(packagePath, JSON.stringify(packageManifest))
-      expect(() => validateScopeManifest(manifest, {
-        root,
-        specs: [...Object.values(manifest.ui.contracts).flat(), ...manifest.ui.groups.flatMap((group) => group.specs)],
-      })).toThrow("declares test scope")
+      expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).toThrow("declares test scope")
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -1399,19 +1382,19 @@ describe("compatibility and CLI fail-closed behavior", () => {
   it("keeps Web Knip independent of Blog builds while mapping worker declarations", () => {
     const fixture = gitDiffFixture()
     const previous = process.env.WORKERS_CI_COMMIT_SHA
-    const dry = (task: string) => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", task, "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
+    const dry = (task: string) => turboDryTasks(fixture.root, task)
     try {
       process.env.WORKERS_CI_COMMIT_SHA = "a".repeat(40)
       const web = dry("@alook/web#knip")
       const unrelated = dry("@alook/agent-driver#knip")
-      const knip = web.find(task => task.taskId === "@alook/web#knip")
+      const knip = web.find(task => task.taskId === "@alook/web#knip")!
       expect(web.map(task => task.taskId)).not.toContain("@alook/web#build:blog")
       expect(knip.dependencies).not.toContain("@alook/web#build:blog")
       expect(unrelated.map(task => task.taskId)).not.toContain("@alook/web#build:blog")
       expect(unrelated.map(task => task.taskId)).not.toContain("@alook/web#knip")
       process.env.WORKERS_CI_COMMIT_SHA = "b".repeat(40)
-      expect(dry("@alook/web#knip").find(task => task.taskId === "@alook/web#knip").hash).toBe(knip.hash)
-      expect(dry("@alook/agent-driver#knip").find(task => task.taskId === "@alook/agent-driver#knip").hash).toBe(unrelated.find(task => task.taskId === "@alook/agent-driver#knip").hash)
+      expect(dry("@alook/web#knip").find(task => task.taskId === "@alook/web#knip")!.hash).toBe(knip.hash)
+      expect(dry("@alook/agent-driver#knip").find(task => task.taskId === "@alook/agent-driver#knip")!.hash).toBe(unrelated.find(task => task.taskId === "@alook/agent-driver#knip")!.hash)
     } finally {
       if (previous === undefined) delete process.env.WORKERS_CI_COMMIT_SHA
       else process.env.WORKERS_CI_COMMIT_SHA = previous
@@ -1421,7 +1404,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("ignores generated Web outputs through the capture public alias and hashes real public and capture inputs", () => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", "@alook/web#build", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/web#build")
+    const dry = () => turboDryTask(fixture.root, "@alook/web#build")
     try {
       const web = join(fixture.root, "src/web")
       const alias = join(web, "readme-capture/public")
@@ -1442,7 +1425,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("ignores untracked generated Blog images and hashes tracked manifests and canonical image inputs", () => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", "@alook/web#build:blog", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/web#build:blog")
+    const dry = () => turboDryTask(fixture.root, "@alook/web#build:blog")
     try {
       const before = dry()
       const generated = join(fixture.root, "src/web/blog/public/blog/_generated")
@@ -1465,7 +1448,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     "src/web/package.json",
   ])("selects and invalidates the App filesystem contract for %s", path => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", "@alook/app#test", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/app#test")
+    const dry = () => turboDryTask(fixture.root, "@alook/app#test")
     try {
       const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
       const before = dry()
@@ -1482,7 +1465,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("keeps an unrelated Web component outside the App filesystem task and cache", () => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", "@alook/app#test", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/app#test")
+    const dry = () => turboDryTask(fixture.root, "@alook/app#test")
     try {
       const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
       const before = dry()
@@ -1497,14 +1480,14 @@ describe("compatibility and CLI fail-closed behavior", () => {
   it("hashes the real Worker-CI telemetry release input in both builds", () => {
     const fixture = gitDiffFixture("src/web/src/lib/worker-source-input-fixture.ts")
     const previous = process.env.WORKERS_CI_COMMIT_SHA
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", "@alook/web#build", "@alook/web#build:blog", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
+    const dry = () => turboDryTasks(fixture.root, "@alook/web#build", "@alook/web#build:blog")
     try {
       process.env.WORKERS_CI_COMMIT_SHA = "a".repeat(40)
       const before = dry()
       process.env.WORKERS_CI_COMMIT_SHA = "b".repeat(40)
       const after = dry()
       for (const id of ["@alook/web#build", "@alook/web#build:blog"]) {
-        expect(after.find(task => task.taskId === id).hash).not.toBe(before.find(task => task.taskId === id).hash)
+        expect(after.find(task => task.taskId === id)!.hash).not.toBe(before.find(task => task.taskId === id)!.hash)
       }
     } finally {
       if (previous === undefined) delete process.env.WORKERS_CI_COMMIT_SHA
@@ -1516,19 +1499,19 @@ describe("compatibility and CLI fail-closed behavior", () => {
   it("invalidates builds when their shared repository Git policy changes", () => {
     const fixture = gitDiffFixture("src/app/src/policy-input-fixture.ts")
     const tasks = ["@alook/agent-driver#build", "@alook/web#build"]
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", ...tasks, "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
+    const dry = () => turboDryTasks(fixture.root, ...tasks)
     try {
       const before = dry()
       const path = join(fixture.root, "scripts/ci/runners/repository-git.mjs")
       writeFileSync(path, readFileSync(path, "utf8") + "\n")
       const after = dry()
-      for (const id of tasks) expect(after.find(task => task.taskId === id).hash).not.toBe(before.find(task => task.taskId === id).hash)
+      for (const id of tasks) expect(after.find(task => task.taskId === id)!.hash).not.toBe(before.find(task => task.taskId === id)!.hash)
     } finally { fixture.cleanup() }
   })
 
   it("invalidates the driver build for root LICENSE and declares its ignored license output", () => {
     const fixture = gitDiffFixture("src/daemon/agent-driver/src/license-input-fixture.ts")
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", "@alook/agent-driver#build", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/agent-driver#build")
+    const dry = () => turboDryTask(fixture.root, "@alook/agent-driver#build")
     try {
       const before = dry()
       writeFileSync(join(fixture.root, "LICENSE"), "changed root license input")
@@ -1642,19 +1625,11 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const result = classifyPaths(["src/desktop/src-tauri/src/lib.rs"])
     expect(result.jobs.rust).toBe(true)
     expect(result.jobs.test_linux).toBe(true)
-    expect(result.suites.ci_contracts).toEqual([
-      "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-      "scripts/ci/contracts/file-line-limit-contract.test.ts",
-      "scripts/ci/contracts/filename-convention-contract.test.ts",
-      "scripts/ci/contracts/native-oauth-desktop.test.ts",
-      "scripts/ci/contracts/native-oauth-mobile.test.ts",
-      "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-      "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-      "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-      "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-      "scripts/ci/contracts/worker-cron-contract.test.ts",
-      "scripts/ci/contracts/workflow-contract.test.ts",
-    ])
+    expect(result.suites.ci_contracts).toEqual(ciContracts(
+      "native-oauth-desktop",
+      "native-oauth-mobile",
+      "workflow-contract",
+    ))
     expect(result.ui.specs).toEqual([])
   })
 
@@ -1672,19 +1647,11 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(cargoUpdate.jobs.ui_e2e).toBe(false)
     expect(cargoUpdate.jobs.auth_build).toBe(false)
     expect(cargoUpdate.jobs.blog_build).toBe(false)
-    expect(cargoUpdate.suites.ci_contracts).toEqual([
-      "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-      "scripts/ci/contracts/file-line-limit-contract.test.ts",
-      "scripts/ci/contracts/filename-convention-contract.test.ts",
-      "scripts/ci/contracts/native-oauth-desktop.test.ts",
-      "scripts/ci/contracts/native-oauth-mobile.test.ts",
-      "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-      "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-      "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-      "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-      "scripts/ci/contracts/worker-cron-contract.test.ts",
-      "scripts/ci/contracts/workflow-contract.test.ts",
-    ])
+    expect(cargoUpdate.suites.ci_contracts).toEqual(ciContracts(
+      "native-oauth-desktop",
+      "native-oauth-mobile",
+      "workflow-contract",
+    ))
 
     const nonDesktop = plan(["src/daemon/src/config.ts"])
     expect(nonDesktop.full).toBe(false)
@@ -1694,228 +1661,112 @@ describe("compatibility and CLI fail-closed behavior", () => {
   it.each([
     [
       "src/web/src/components/community/messages/example.tsx",
-      [
-        "scripts/ci/contracts/canonical-ref-contract.test.ts",
-        "scripts/ci/contracts/community-architecture-contract.test.ts",
-        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
-        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-        "scripts/ci/contracts/web-view-effect-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "canonical-ref-contract",
+        "community-architecture-contract",
+        "css-testid-prefix-collision-contract",
+        "d1-deprecated-column-contract",
+        "native-webview-external-link-contract",
+        "web-api-import-boundary-contract",
+        "web-icon-button-tooltip-contract",
+        "web-view-effect-contract",
+      ),
     ],
     [
       "src/web/blog/src/app/page.tsx",
-      [
-        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
-        "scripts/ci/contracts/web-view-effect-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "css-testid-prefix-collision-contract",
+        "web-api-import-boundary-contract",
+        "web-view-effect-contract",
+      ),
     ],
     [
       "src/shared/src/db/queries/messages.ts",
-      [
-        "scripts/ci/contracts/canonical-ref-contract.test.ts",
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
-        "scripts/ci/contracts/soft-delete-message-fk-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "canonical-ref-contract",
+        "d1-deprecated-column-contract",
+        "d1-dynamic-bind-contract",
+        "shared-extensionless-import-contract",
+        "soft-delete-message-fk-contract",
+      ),
     ],
     [
       "src/web/src/app/api/community/channels/route.ts",
-      [
-        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
-        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-        "scripts/ci/contracts/web-view-effect-contract.test.ts",
-        "scripts/ci/contracts/webview-route-policy-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "css-testid-prefix-collision-contract",
+        "d1-deprecated-column-contract",
+        "d1-mutation-primary-session-contract",
+        "web-api-import-boundary-contract",
+        "web-icon-button-tooltip-contract",
+        "web-view-effect-contract",
+        "webview-route-policy-contract",
+      ),
     ],
     [
       "src/web/src/lib/community/server/create-server.server.ts",
-      [
-        "scripts/ci/contracts/canonical-ref-contract.test.ts",
-        "scripts/ci/contracts/community-architecture-contract.test.ts",
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
-        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "canonical-ref-contract",
+        "community-architecture-contract",
+        "d1-deprecated-column-contract",
+        "d1-mutation-primary-session-contract",
+        "native-webview-external-link-contract",
+        "web-api-import-boundary-contract",
+        "web-icon-button-tooltip-contract",
+      ),
     ],
     [
       "src/web/eslint.config.mjs",
-      [
-        "scripts/ci/contracts/canonical-ref-contract.test.ts",
-        "scripts/ci/contracts/eslint-deprecation.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "canonical-ref-contract",
+        "eslint-deprecation",
+        "web-icon-button-tooltip-contract",
+      ),
     ],
     [
       "src/daemon/src/config.ts",
-      [
-        "scripts/ci/contracts/cli-cold-start-contract.test.ts",
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/subprocess-env-hygiene-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "cli-cold-start-contract",
+        "d1-deprecated-column-contract",
+        "subprocess-env-hygiene-contract",
+      ),
     ],
-    [
-      "src/page-host/wrangler.jsonc",
-      [
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
-    ],
-    [
-      "src/email-worker/wrangler.toml",
-      [
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-        "scripts/ci/contracts/workflow-contract.test.ts",
-      ],
-    ],
+    ["src/page-host/wrangler.jsonc", ciContracts()],
+    ["src/email-worker/wrangler.toml", ciContracts("workflow-contract")],
     [
       "src/web/src/components/brand/technostalgia-community.css",
-      [
-        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/theme-pack-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
-        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-        "scripts/ci/contracts/web-view-effect-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "css-testid-prefix-collision-contract",
+        "d1-deprecated-column-contract",
+        "theme-pack-contract",
+        "web-api-import-boundary-contract",
+        "web-icon-button-tooltip-contract",
+        "web-view-effect-contract",
+      ),
     ],
     [
       "src/web/src/lib/theme/registry.ts",
-      [
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/theme-pack-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
-        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "d1-deprecated-column-contract",
+        "theme-pack-contract",
+        "web-api-import-boundary-contract",
+        "web-icon-button-tooltip-contract",
+      ),
     ],
     [
       "src/api/src/routes/health.ts",
-      [
-        "scripts/ci/contracts/actor-egress-contract.test.ts",
-        "scripts/ci/contracts/canonical-ref-contract.test.ts",
-        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
-        "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/rate-limit-policy-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
-        "scripts/ci/contracts/work-thread-machine-route-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-      ],
+      ciContracts(
+        "actor-egress-contract",
+        "canonical-ref-contract",
+        "d1-deprecated-column-contract",
+        "d1-mutation-primary-session-contract",
+        "rate-limit-policy-contract",
+        "web-api-import-boundary-contract",
+        "work-thread-machine-route-contract",
+      ),
     ],
     [
       "src/api/wrangler.toml",
-      [
-        "scripts/ci/contracts/canonical-ref-contract.test.ts",
-        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
-        "scripts/ci/contracts/file-line-limit-contract.test.ts",
-        "scripts/ci/contracts/filename-convention-contract.test.ts",
-        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
-        "scripts/ci/contracts/process-kill-safety-contract.test.ts",
-        "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
-        "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
-        "scripts/ci/contracts/worker-cron-contract.test.ts",
-        "scripts/ci/contracts/workflow-contract.test.ts",
-      ],
+      ciContracts("canonical-ref-contract", "workflow-contract"),
     ],
     ["README.md", []],
   ])("matches source-scanning CI contract tests incrementally for %s", (path, expectedContracts) => {
@@ -2033,11 +1884,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
   })
 
   it("writes a full plan when the diff cannot be resolved", () => {
-    const directory = mkdtempSync(join(tmpdir(), "alook-ci-scope-"))
-    const output = join(directory, "output")
-    const planFile = join(directory, "plan.json")
-    const summary = join(directory, "summary.md")
-    try {
+    withScopeCliOutputs(({ output, planFile, summary }) => {
       runFixtureCli(["--ui-shards", "1",
         "--base", "missing-base",
         "--head", "missing-head",
@@ -2055,17 +1902,11 @@ describe("compatibility and CLI fail-closed behavior", () => {
       expect(writtenPlan.suites.unit_build_tasks).toContain("@alook/agent-driver#build")
       expect(writtenPlan.compatibility.resizable_panels).toBe(true)
       expect(readFileSync(summary, "utf8")).toContain("Fail-closed reason:")
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+    })
   })
 
   it("writes every canonical artifact for an explicit diagnostic full run", () => {
-    const directory = mkdtempSync(join(tmpdir(), "alook-ci-scope-"))
-    const output = join(directory, "output")
-    const planFile = join(directory, "plan.json")
-    const summary = join(directory, "summary.md")
-    try {
+    withScopeCliOutputs(({ output, planFile, summary }) => {
       runFixtureCli(["--ui-shards", "1",
         "--force-full",
         "--diagnostic-only",
@@ -2084,9 +1925,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       expect(readFileSync(output, "utf8")).toContain(`plan_hash=${writtenPlan.plan_hash}`)
       expect(readFileSync(summary, "utf8")).toContain("- none")
       expect(readFileSync(summary, "utf8")).not.toContain("Fail-closed reason:")
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+    })
   })
 
   it("reads a real Git diff and prints its canonical plan when no output file is requested", () => {
@@ -2147,18 +1986,13 @@ describe("compatibility and CLI fail-closed behavior", () => {
   })
 
   it("fails closed when the CLI SHA boundary is omitted", () => {
-    const directory = mkdtempSync(join(tmpdir(), "alook-ci-scope-"))
-    const output = join(directory, "output")
-    const planFile = join(directory, "plan.json")
-    try {
+    withScopeCliOutputs(({ output, planFile }) => {
       runFixtureCli(["--ui-shards", "1", "--output", output, "--plan-file", planFile])
       expect(JSON.parse(readFileSync(planFile, "utf8"))).toMatchObject({
         full: true,
         full_reason: "classifier_error",
       })
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+    })
   })
 
   it("scales unit_matrix dynamically across narrow web, high-fanout web core, large PR, and full runs", () => {

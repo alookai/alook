@@ -33,7 +33,7 @@ export function getOtpSubject(type: OtpType): string {
   return subjectByType[type]
 }
 
-export function renderOtpEmail(otp: string, type: OtpType): string {
+export function renderOtpEmail(otp: string, type: OtpType, expiresMinutes = 10): string {
   const heading = headingByType[type]
   const description = descriptionByType[type]
 
@@ -55,7 +55,7 @@ export function renderOtpEmail(otp: string, type: OtpType): string {
   <div style="background-color:#faf8f6;border:1px solid #ebe7e2;border-radius:6px;padding:20px;text-align:center;margin:0 0 28px;">
     <span style="font-size:32px;font-weight:700;letter-spacing:0.2em;color:#2c2825;font-family:'SF Mono',SFMono-Regular,Consolas,'Liberation Mono',Menlo,Courier,monospace;">${otp}</span>
   </div>
-  <p style="margin:0;font-size:13px;color:#9b9189;line-height:1.5;">This code expires in 10 minutes. If you didn't request this, you can safely ignore this email.</p>
+  <p style="margin:0;font-size:13px;color:#9b9189;line-height:1.5;">This code expires in ${expiresMinutes} minutes. If you didn't request this, you can safely ignore this email.</p>
 </td></tr>
 </table>
 </td></tr>

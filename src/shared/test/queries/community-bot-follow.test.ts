@@ -1,7 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
-import Sqlite from "better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
@@ -12,20 +9,7 @@ import * as channelQueries from "../../src/db/queries/community/channel"
 import { cleanupDroppedPermissionState } from "../../src/db/queries/community/channel-permission-cleanup"
 import * as markQueries from "../../src/db/queries/community/mark"
 
-const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../web/migrations")
-
-function openMigratedSqlite() {
-  const sqlite = new Sqlite(":memory:")
-  sqlite.pragma("foreign_keys = ON")
-  const files = readdirSync(MIGRATIONS_DIR)
-    .filter((name) => name.endsWith(".sql"))
-    .sort((a, b) => a.localeCompare(b))
-  for (const file of files) {
-    sqlite.exec(readFileSync(join(MIGRATIONS_DIR, file), "utf8"))
-  }
-  const db = drizzle(sqlite) as unknown as Database
-  return { sqlite, db }
-}
+const openMigratedSqlite = () => createMigratedDb()
 
 function seedFixture(sqlite: Sqlite.Database) {
   const now = "2026-12-04T06:00:00.000Z"

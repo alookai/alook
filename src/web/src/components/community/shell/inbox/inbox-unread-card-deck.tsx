@@ -20,6 +20,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
 import {
+  attachDeckBlurGuard,
   attachDeckTouchLockListeners,
   computeDotWindow,
   computeHorizontalDragState,
@@ -40,6 +41,7 @@ import {
   SWIPE_UP_SETTLE_DURATION_MS,
   SWIPE_UP_THRESHOLD_PX,
   swipeUpTranslateY,
+  watchDeckTransformTransition,
   type DeckSlotOffset,
   type DeckSwipeAxis,
 } from "./inbox-deck-gesture"
@@ -164,16 +166,7 @@ export function InboxUnreadCardDeck<T>({
     onComplete: () => void,
     timeoutMs: number,
   ) => {
-    if (slotEl) {
-      const onTransitionEnd = (event: TransitionEvent) => {
-        if (event.target !== slotEl || event.propertyName !== "transform") return
-        onComplete()
-      }
-      slotEl.addEventListener("transitionend", onTransitionEnd)
-      settleCleanupRef.current = () => {
-        slotEl.removeEventListener("transitionend", onTransitionEnd)
-      }
-    }
+    settleCleanupRef.current = watchDeckTransformTransition(slotEl, onComplete)
     settleTimerRef.current = window.setTimeout(onComplete, timeoutMs)
   }, [])
 
@@ -199,8 +192,7 @@ export function InboxUnreadCardDeck<T>({
 
   const attachInteractionBlurGuard = useCallback(() => {
     if (interactionBlurCleanupRef.current) return
-    if (typeof window === "undefined" || typeof document === "undefined") return
-    const abortInFlightInteraction = () => {
+    interactionBlurCleanupRef.current = attachDeckBlurGuard(() => {
       detachInteractionBlurGuard()
       if (gestureRef.current) {
         gestureRef.current = null
@@ -210,16 +202,7 @@ export function InboxUnreadCardDeck<T>({
         scrubRef.current = null
         dotsPillRef.current?.removeAttribute("data-scrubbing")
       }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") abortInFlightInteraction()
-    }
-    window.addEventListener("blur", abortInFlightInteraction)
-    document.addEventListener("visibilitychange", onVisibilityChange)
-    interactionBlurCleanupRef.current = () => {
-      window.removeEventListener("blur", abortInFlightInteraction)
-      document.removeEventListener("visibilitychange", onVisibilityChange)
-    }
+    })
   }, [detachInteractionBlurGuard, resetDeckImmediate])
 
   const syncInteractionBlurGuard = useCallback(() => {

@@ -129,6 +129,43 @@ afterEach(() => {
   restoreMessageScrollFixture()
 })
 
+function mockForumReadApi(
+  packet: ReturnType<typeof makeForumEntryWithPosts>,
+  options: { deferEntry?: boolean; changed?: boolean; revision: number; targetSeq: number },
+) {
+  let resolveEntry!: (value: typeof packet) => void
+  const readCalls: Array<{ url: string; body: unknown }> = []
+  apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
+    if (url.includes("/messages?entry=1")) {
+      return options.deferEntry
+        ? new Promise((resolve) => { resolveEntry = resolve })
+        : Promise.resolve(packet)
+    }
+    if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
+      readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
+      return Promise.resolve({
+        changed: options.changed ?? true,
+        revision: options.revision,
+        targetSeq: options.targetSeq,
+      })
+    }
+    return Promise.resolve(packet.forumFeed)
+  })
+  return { readCalls, resolveEntry: (value: typeof packet) => resolveEntry(value) }
+}
+
+async function flushResize() {
+  resize()
+  await act(async () => { await Promise.resolve() })
+}
+
+async function intersectAndFlushRead(card: HTMLElement, extraMs = 50) {
+  await act(async () => {
+    intersect(card)
+    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + extraMs)
+  })
+}
+
 describe("ForumSurface real read observer and Inbox sync", () => {
   it("observes posts after transitioning from loading state, sends PUT /read, and clears Inbox forum_post", async () => {
     const owner = await createCommunityQueryOwner("viewer")
@@ -141,18 +178,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       1,
       "opener-1",
     )
-    let resolveEntry!: (value: typeof packet) => void
-    const readCalls: Array<{ url: string; body: unknown }> = []
-    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
-      if (url.includes("/messages?entry=1")) {
-        return new Promise((resolve) => { resolveEntry = resolve })
-      }
-      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
-        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
-        return Promise.resolve({ changed: true, revision: 11, targetSeq: 2 })
-      }
-      return Promise.resolve(packet.forumFeed)
-    })
+    const { readCalls, resolveEntry } = mockForumReadApi(packet, { deferEntry: true, revision: 11, targetSeq: 2 })
 
     const view = render(
       <CommunityTestProvider {...owner}>
@@ -168,8 +194,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
         resolveEntry(packet)
         await vi.advanceTimersByTimeAsync(0)
       })
-      resize()
-      await act(async () => { await Promise.resolve() })
+      await flushResize()
 
       expect(root.firstElementChild).toHaveAttribute("data-read-position-ready", "true")
       expect(root.querySelector("[data-message-rows]")).not.toBeNull()
@@ -177,10 +202,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       expect(card).not.toBeNull()
       expect(activeObserversFor(card!).length).toBeGreaterThan(0)
 
-      await act(async () => {
-        intersect(card!)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(card!)
 
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-2" } },
@@ -211,18 +233,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       1,
       "opener-1",
     )
-    let resolveFresh!: (value: typeof freshPacket) => void
-    const readCalls: Array<{ url: string; body: unknown }> = []
-    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
-      if (url.includes("/messages?entry=1")) {
-        return new Promise((resolve) => { resolveFresh = resolve })
-      }
-      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
-        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
-        return Promise.resolve({ changed: true, revision: 12, targetSeq: 2 })
-      }
-      return Promise.resolve(freshPacket.forumFeed)
-    })
+    const { readCalls, resolveEntry: resolveFresh } = mockForumReadApi(freshPacket, { deferEntry: true, revision: 12, targetSeq: 2 })
 
     const view = render(
       <CommunityTestProvider {...owner}>
@@ -239,17 +250,13 @@ describe("ForumSurface real read observer and Inbox sync", () => {
         resolveFresh(freshPacket)
         await vi.advanceTimersByTimeAsync(0)
       })
-      resize()
-      await act(async () => { await Promise.resolve() })
+      await flushResize()
 
       const freshCard = root.querySelector<HTMLElement>('[data-msg-id="opener-2"]')
       expect(freshCard).not.toBeNull()
       expect(activeObserversFor(freshCard!).length).toBeGreaterThan(0)
 
-      await act(async () => {
-        intersect(freshCard!)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(freshCard!)
 
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-2" } },
@@ -272,15 +279,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       1,
       "opener-1",
     )
-    const readCalls: Array<{ url: string; body: unknown }> = []
-    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
-      if (url.includes("/messages?entry=1")) return Promise.resolve(packet)
-      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
-        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
-        return Promise.resolve({ changed: true, revision: 13, targetSeq: 3 })
-      }
-      return Promise.resolve(packet.forumFeed)
-    })
+    const { readCalls } = mockForumReadApi(packet, { revision: 13, targetSeq: 3 })
 
     // Wrap in a paused parent layer (same real attribute used when a thread overlays the forum).
     const view = render(
@@ -324,17 +323,11 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       expect(root.firstElementChild).toHaveAttribute("data-read-position-ready", "true")
 
       // Intersecting own-authored post must NOT send PUT /read.
-      await act(async () => {
-        intersect(ownCard!)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(ownCard!)
       expect(readCalls).toEqual([])
 
       // Intersecting the foreign post after reveal sends PUT /read.
-      await act(async () => {
-        intersect(foreignCard!)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(foreignCard!)
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-foreign" } },
       ])
@@ -356,15 +349,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       "opener-1",
     )
     await seedConversationEntry(owner.client, packet, { channelId: "forum-1", serverId: "s1", tag: null })
-    const readCalls: Array<{ url: string; body: unknown }> = []
-    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
-      if (url.includes("/messages?entry=1")) return Promise.resolve(packet)
-      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
-        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
-        return Promise.resolve({ changed: true, revision: 14, targetSeq: 2 })
-      }
-      return Promise.resolve(packet.forumFeed)
-    })
+    const { readCalls } = mockForumReadApi(packet, { revision: 14, targetSeq: 2 })
 
     const renderWithActivity = (active: boolean) => (
       <CommunityTestProvider {...owner}>
@@ -400,10 +385,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       expect(root.firstElementChild).toHaveAttribute("data-read-position-ready", "true")
       expect(activeObserversFor(card!).length).toBeGreaterThan(0)
 
-      await act(async () => {
-        intersect(card!)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(card!)
 
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-2" } },
@@ -436,18 +418,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       1,
       "opener-1",
     )
-    let resolveFresh!: (value: typeof confirmedPacket) => void
-    const readCalls: Array<{ url: string; body: unknown }> = []
-    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
-      if (url.includes("/messages?entry=1")) {
-        return new Promise((resolve) => { resolveFresh = resolve })
-      }
-      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
-        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
-        return Promise.resolve({ changed: true, revision: 15, targetSeq: 2 })
-      }
-      return Promise.resolve(confirmedPacket.forumFeed)
-    })
+    const { readCalls, resolveEntry: resolveFresh } = mockForumReadApi(confirmedPacket, { deferEntry: true, revision: 15, targetSeq: 2 })
 
     const view = render(
       <CommunityTestProvider {...owner}>
@@ -459,25 +430,20 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       const root = view.getByTestId("community-forum-post-list")
       const cardBeforeHydration = view.getByTestId(tid.forumThreadCard("thread-2"))
       expect(cardBeforeHydration.dataset.msgId).toBe("msg:client:opener-2")
-      const observerBeforeHydration = activeObserversFor(cardBeforeHydration)[0]!
-      expect(observerBeforeHydration).toBeDefined()
+      expect(activeObserversFor(cardBeforeHydration)[0]).toBeDefined()
 
       await act(async () => {
         resolveFresh(confirmedPacket)
         await vi.advanceTimersByTimeAsync(0)
       })
-      resize()
-      await act(async () => { await Promise.resolve() })
+      await flushResize()
 
       const cardAfterHydration = view.getByTestId(tid.forumThreadCard("thread-2"))
       expect(cardAfterHydration.dataset.msgId).toBe("opener-2")
       expect(root.firstElementChild).toHaveAttribute("data-read-position-ready", "true")
       expect(activeObserversFor(cardAfterHydration).length).toBeGreaterThan(0)
 
-      await act(async () => {
-        intersect(cardAfterHydration)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(cardAfterHydration)
 
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-2" } },
@@ -493,30 +459,9 @@ describe("ForumSurface real read observer and Inbox sync", () => {
     const owner = await createCommunityQueryOwner("viewer")
     await act(async () => {
       ingestMessages(owner.registry, "forum-1", messageSeedFixture("forum-1", [
-        {
-          id: "opener-1",
-          seq: 1,
-          authorId: "peer",
-          type: "chat",
-          content: "Already read opener",
-          createdAt: "2026-10-01T00:00:01.000Z",
-        },
-        {
-          id: "opener-2",
-          seq: 2,
-          authorId: "peer",
-          type: "chat",
-          content: "Delayed opener",
-          createdAt: "2026-10-01T00:00:02.000Z",
-        },
-        {
-          id: "opener-3",
-          seq: 3,
-          authorId: "peer",
-          type: "chat",
-          content: "Replaced opener",
-          createdAt: "2026-10-01T00:00:03.000Z",
-        },
+        { id: "opener-1", seq: 1, authorId: "peer", type: "chat", content: "Already read opener", createdAt: "2026-10-01T00:00:01.000Z" },
+        { id: "opener-2", seq: 2, authorId: "peer", type: "chat", content: "Delayed opener", createdAt: "2026-10-01T00:00:02.000Z" },
+        { id: "opener-3", seq: 3, authorId: "peer", type: "chat", content: "Replaced opener", createdAt: "2026-10-01T00:00:03.000Z" },
       ]))
     })
 
@@ -592,8 +537,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
     )
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-      resize()
-      await act(async () => { await Promise.resolve() })
+      await flushResize()
       const root = view.getByTestId("community-forum-post-list")
       expect(root.firstElementChild).toHaveAttribute("data-read-position-ready", "true")
       const cardBefore = view.getByTestId(tid.forumThreadCard("thread-2"))
@@ -614,10 +558,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       const hydratedObserver = activeObserversFor(cardAfter)[0]!
       expect(hydratedObserver).toBeDefined()
 
-      await act(async () => {
-        intersect(cardAfter)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(cardAfter)
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-2" } },
       ])
@@ -636,10 +577,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       expect(hydratedObserver.disconnected).toBe(true)
       expect(activeObserversFor(cardReplaced).length).toBeGreaterThan(0)
 
-      await act(async () => {
-        intersect(cardReplaced)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
-      })
+      await intersectAndFlushRead(cardReplaced)
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-2" } },
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-3" } },
@@ -664,18 +602,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
 
     const freshPacket = makeForumEntryWithPosts(posts, 2, "opener-2")
     freshPacket.readStateRevision = 1
-    let resolveEntry!: (value: typeof freshPacket) => void
-    const readCalls: Array<{ url: string; body: unknown }> = []
-    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
-      if (url.includes("/messages?entry=1")) {
-        return new Promise((resolve) => { resolveEntry = resolve })
-      }
-      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
-        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
-        return Promise.resolve({ changed: false, revision: 1, targetSeq: 2 })
-      }
-      return Promise.resolve(freshPacket.forumFeed)
-    })
+    const { readCalls, resolveEntry } = mockForumReadApi(freshPacket, { deferEntry: true, changed: false, revision: 1, targetSeq: 2 })
 
     const view = render(
       <CommunityTestProvider {...owner}>
@@ -684,18 +611,14 @@ describe("ForumSurface real read observer and Inbox sync", () => {
     )
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-      resize()
-      await act(async () => { await Promise.resolve() })
+      await flushResize()
 
       const root = view.getByTestId("community-forum-post-list")
       const card = root.querySelector<HTMLElement>('[data-msg-id="opener-2"]')
       expect(card).not.toBeNull()
 
       // Even if entry=1 takes longer than READ_COORDINATOR_DEBOUNCE_MS, stale warm read-state must not emit PUT /read.
-      await act(async () => {
-        intersect(card!)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
-      })
+      await intersectAndFlushRead(card!, 100)
       expect(readCalls).toEqual([])
 
       // Once entry=1 resolves with lastReadSeq=2, projecting its readState keeps PUT /read suppressed.
@@ -703,10 +626,7 @@ describe("ForumSurface real read observer and Inbox sync", () => {
         resolveEntry(freshPacket)
         await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
       })
-      await act(async () => {
-        intersect(card!)
-        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
-      })
+      await intersectAndFlushRead(card!, 100)
       expect(readCalls).toEqual([])
     } finally {
       view.unmount()

@@ -1,6 +1,7 @@
-import { and, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import type { Database } from "../../index";
 import { communityChannel, communityChannelMember, communityChannelPin } from "../../community-schema";
+import { buildDeleteChannelPinForUserStatement, upsertChannelPin } from "./thread-pin";
 
 export async function listPinnedDmChannels(db: Database, userId: string) {
   return db
@@ -48,13 +49,7 @@ export async function pinDmConversation(
     return { pinned: false, pinnedAt: null };
   }
 
-  await db
-    .insert(communityChannelPin)
-    .values({ userId, channelId, pinnedAt })
-    .onConflictDoUpdate({
-      target: [communityChannelPin.userId, communityChannelPin.channelId],
-      set: { pinnedAt: sql`excluded.pinned_at` },
-    });
+  await upsertChannelPin(db, userId, channelId, pinnedAt);
 
   return { pinned: true, pinnedAt };
 }
@@ -64,12 +59,5 @@ export async function unpinDmConversation(
   userId: string,
   channelId: string,
 ): Promise<void> {
-  await db
-    .delete(communityChannelPin)
-    .where(
-      and(
-        eq(communityChannelPin.userId, userId),
-        eq(communityChannelPin.channelId, channelId),
-      ),
-    );
+  await buildDeleteChannelPinForUserStatement(db, userId, channelId);
 }

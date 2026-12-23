@@ -247,9 +247,38 @@ const extensionProps = {
 
 let animateDescriptor: PropertyDescriptor | undefined
 
+const defaultSidebar = () => createElement("sidebar-content")
+
+function shellProps(overrides: Record<string, unknown> = {}) {
+  return {
+    ...extensionProps,
+    breakpoint: "desktop" as const,
+    checkpoint: committedCheckpoint("/c/me", "list"),
+    sidebar: defaultSidebar,
+    rail,
+    profile,
+    inbox,
+    ...overrides,
+  }
+}
+
+function renderShell(overrides: Record<string, unknown> = {}, child: ReactNode = createElement("main-content")) {
+  return render(createElement(ShellFrameView, shellProps(overrides), child))
+}
+
+function stubElementAnimate() {
+  const animate = vi.fn(() => ({
+    cancel: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate })
+  return animate
+}
+
 describe("ShellFrameView", () => {
   it("keeps neutral root presentation under the same host before a target consumer takes over", () => {
-    const common = { ...extensionProps, breakpoint: "unknown" as const, sidebar: () => null, rail, profile, inbox }
+    const common = shellProps({ breakpoint: "unknown" as const, sidebar: () => null })
     const root: CommunityCheckpointPlan = { ...committedCheckpoint("/c", "list"), main: { kind: "module-route", href: "/c", module: "route-resolution" } }
     const target: CommunityCheckpointPlan = { ...committedCheckpoint("/c/me/friends", "list"), main: { kind: "module-route", href: "/c/me/friends", module: "friends" } }
     const view = render(createElement(ShellFrameView, { ...common, checkpoint: root }))
@@ -351,15 +380,10 @@ describe("ShellFrameView", () => {
   })
 
   it("keeps responsive detail shell zones while the breakpoint is unknown", async () => {
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
+    const renderer = renderShell({
       breakpoint: "unknown",
       checkpoint: committedCheckpoint("/c/me/dm_1", "detail"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    })
     expect(renderer.container.querySelectorAll("[data-channel-loading-frame]")).toHaveLength(0)
     const initialRailWrapper = renderer.container.querySelector('[class*="invisible sm:visible sm:contents"]')!
     expect(initialRailWrapper).toHaveAttribute("inert")
@@ -387,15 +411,7 @@ describe("ShellFrameView", () => {
 
   it("projects the shared live running-bot count into the User Bar", () => {
     mocks.runningBots = [{ id: "bot_1" }, { id: "bot_2" }]
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "desktop",
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    const renderer = renderShell()
 
     expect(latestProps(mocks.userBarProps).user).toMatchObject({
       id: "u1",
@@ -405,15 +421,7 @@ describe("ShellFrameView", () => {
   })
 
   it("keeps rail, sidebar, and UserBar in the unknown list shell", async () => {
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "unknown",
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    const renderer = renderShell({ breakpoint: "unknown" })
     expect(renderer.container.querySelectorAll("[data-server-rail]")).toHaveLength(1)
     expect(renderer.container.querySelector("[data-community-rail]")).not.toHaveAttribute("inert")
     expect(renderer.container.querySelector("[data-community-rail]")).not.toHaveAttribute("aria-hidden")
@@ -429,17 +437,12 @@ describe("ShellFrameView", () => {
   })
 
   it("keeps the desktop panel geometry, order, and seeded overlay call", async () => {
-    const sidebar = vi.fn(() => createElement("sidebar-content"))
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "desktop",
+    const sidebar = vi.fn(defaultSidebar)
+    const renderer = renderShell({
       checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail"),
       sidebar,
-      rail,
-      profile,
-      inbox,
       extraDialogs: createElement("extra-dialog"),
-    }, createElement("main-content")))
+    })
 
     const shell = renderer.container.querySelector("[data-shell-root]")!
     expect(shell.querySelector("[data-community-rail]")).not.toHaveAttribute("inert")
@@ -531,15 +534,7 @@ describe("ShellFrameView", () => {
 
   it("seeds the User bar from the persisted panel percentage before pixel sizing", () => {
     mocks.defaultLayout.current = { sidebar: 18.75, main: 81.25 }
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "desktop",
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    const renderer = renderShell()
 
     const group = latestProps(mocks.groupProps, "community-shell")
     expect(group.defaultLayout).toEqual({ sidebar: 18.75, main: 81.25 })
@@ -552,30 +547,14 @@ describe("ShellFrameView", () => {
 
   it("applies persisted layout after hydration without replacing the sidebar tree", async () => {
     mocks.hydratedClient.current = false
-    const common = {
-      ...extensionProps,
-      breakpoint: "desktop" as const,
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }
-    const renderer = render(createElement(
-      ShellFrameView,
-      common,
-      createElement("main-content"),
-    ))
+    const common = shellProps()
+    const renderer = render(createElement(ShellFrameView, common, createElement("main-content")))
     const sidebarBeforeHydration = renderer.container.querySelector("sidebar-content")
 
     mocks.defaultLayout.current = { sidebar: 18.75, main: 81.25 }
     mocks.hydratedClient.current = true
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        common,
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
 
     expect(renderer.container.querySelector("sidebar-content")).toBe(sidebarBeforeHydration)
@@ -591,15 +570,7 @@ describe("ShellFrameView", () => {
   it("persists the library double-click reset as a user interaction", async () => {
     const resetLayout = { sidebar: 26, main: 74 }
     mocks.panelGroupHandle.getLayout.mockReturnValue(resetLayout)
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "desktop",
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    const renderer = renderShell()
 
     await act(async () => {
       renderer.container.querySelector<HTMLElement>("[data-panel-handle]")!
@@ -689,16 +660,8 @@ describe("ShellFrameView", () => {
   )
 
   it("composes the server-root list surface with desktop rail, sidebar, and landing content", async () => {
-    const sidebar = vi.fn(() => createElement("sidebar-content"))
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "desktop",
-      checkpoint: committedCheckpoint("/c/channels/s1", "list"),
-      sidebar,
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    const sidebar = vi.fn(defaultSidebar)
+    const renderer = renderShell({ checkpoint: committedCheckpoint("/c/channels/s1", "list"), sidebar })
 
     expect(renderer.container.querySelectorAll("[data-server-rail]")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("[data-community-rail].flex.min-h-0")).toHaveLength(1)
@@ -710,16 +673,8 @@ describe("ShellFrameView", () => {
   })
 
   it("keeps one responsive skeleton while mobile nav and detail geometry stay distinct", async () => {
-    const sidebar = vi.fn(() => createElement("sidebar-content"))
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "mobile",
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar,
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    const sidebar = vi.fn(defaultSidebar)
+    const renderer = renderShell({ breakpoint: "mobile", sidebar })
     expect(renderer.container.querySelectorAll("[data-server-rail]")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("[data-user-bar]")).toHaveLength(1)
     const mobileSidebarPanel = latestProps(mocks.panelProps, "sidebar")
@@ -755,15 +710,11 @@ describe("ShellFrameView", () => {
     expect("profileStatusSeeds" in latestProps(mocks.overlayProps)).toBe(false)
     expect(sidebar).toHaveBeenCalledWith({ noHeader: false })
 
-    renderer.rerender(createElement(ShellFrameView, {
-      ...extensionProps,
-      breakpoint: "mobile",
-      checkpoint: committedCheckpoint("/c/me/dm_1", "detail"),
-      sidebar,
-      rail,
-      profile,
-      inbox,
-    }, createElement("main-content")))
+    renderer.rerender(createElement(
+      ShellFrameView,
+      shellProps({ breakpoint: "mobile", checkpoint: committedCheckpoint("/c/me/dm_1", "detail"), sidebar }),
+      createElement("main-content"),
+    ))
     expect(renderer.container.querySelectorAll("[data-server-rail]")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("[data-user-bar]")).toHaveLength(1)
     expect(renderer.container.querySelectorAll('[data-slot="community-user-bar-overlay"]')).toHaveLength(1)
@@ -945,61 +896,26 @@ describe("ShellFrameView", () => {
       const [identity] = useState(() => ++mounts)
       return createElement("div", { "data-stateful-main": "", "data-identity": identity })
     }
-    const common = {
-      ...extensionProps,
-      checkpoint: committedCheckpoint("/c/me/dm_1", "detail"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }
-    const renderer = render(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement(StatefulMain),
-    ))
-    expect(renderer.container.querySelector("[data-stateful-main]")
-      ?.getAttribute("data-identity")).toBe("1")
+    const common = shellProps({ checkpoint: committedCheckpoint("/c/me/dm_1", "detail") })
+    const renderer = render(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement(StatefulMain)))
+    expect(renderer.container.querySelector("[data-stateful-main]")?.getAttribute("data-identity")).toBe("1")
 
-    renderer.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop" },
-      createElement(StatefulMain),
-    ))
-    expect(renderer.container.querySelector("[data-stateful-main]")
-      ?.getAttribute("data-identity")).toBe("1")
+    renderer.rerender(createElement(ShellFrameView, { ...common, breakpoint: "desktop" }, createElement(StatefulMain)))
+    expect(renderer.container.querySelector("[data-stateful-main]")?.getAttribute("data-identity")).toBe("1")
     expect(mounts).toBe(1)
   })
 
   it("keeps one panel-owned resize callback across breakpoint changes", async () => {
-    const sidebar = vi.fn(() => createElement("sidebar-content"))
-    const common = {
-      ...extensionProps,
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar,
-      rail,
-      profile,
-      inbox,
-    }
-    const renderer = render(
-      createElement(ShellFrameView, { ...common, breakpoint: "desktop" }, createElement("main-content")),
-    )
+    const common = shellProps({ sidebar: vi.fn(defaultSidebar) })
+    const renderer = render(createElement(ShellFrameView, common, createElement("main-content")))
     const onResize = latestProps(mocks.panelProps, "sidebar").onResize
     expect(onResize).toBeTypeOf("function")
 
-    renderer.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement("main-content"),
-    ))
+    renderer.rerender(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
     expect(latestProps(mocks.panelProps, "sidebar").onResize).toBe(onResize)
 
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        { ...common, breakpoint: "desktop" },
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
     expect(latestProps(mocks.panelProps, "sidebar").onResize).toBe(onResize)
 
@@ -1007,15 +923,7 @@ describe("ShellFrameView", () => {
   })
 
   it("restores fresh mobile-first desktop entry before accepting resize callbacks", async () => {
-    const sidebar = vi.fn(() => createElement("sidebar-content"))
-    const common = {
-      ...extensionProps,
-      checkpoint: committedCheckpoint("/c/me/dm_1", "detail"),
-      sidebar,
-      rail,
-      profile,
-      inbox,
-    }
+    const common = shellProps({ checkpoint: committedCheckpoint("/c/me/dm_1", "detail"), sidebar: vi.fn(defaultSidebar) })
     mocks.sidebarPanelHandle.getSize
       .mockReturnValueOnce({ asPercentage: 25, inPixels: 316.75 })
       .mockReturnValueOnce({ asPercentage: 25, inPixels: 316.5 })
@@ -1026,40 +934,24 @@ describe("ShellFrameView", () => {
       onResize({ asPercentage: 24.5, inPixels: 300 })
     })
 
-    const renderer = render(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement("main-content"),
-    ))
+    const renderer = render(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
     expect(mocks.sidebarPanelHandle.resize).not.toHaveBeenCalled()
 
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        { ...common, breakpoint: "desktop" },
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
     expect(mocks.sidebarPanelHandle.resize).toHaveBeenLastCalledWith(317)
     expect(renderer.container.querySelector<HTMLElement>(
       '[data-slot="community-user-bar-overlay"]',
     )?.style.getPropertyValue("--community-desktop-user-bar-width")).toBe("374.75px")
 
-    renderer.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement("main-content"),
-    ))
+    renderer.rerender(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
     const mobileOnResize = latestProps(mocks.panelProps, "sidebar").onResize as (
       size: { asPercentage: number; inPixels: number },
     ) => void
     mobileOnResize({ asPercentage: 24.5, inPixels: 300 })
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        { ...common, breakpoint: "desktop" },
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
     expect(mocks.sidebarPanelHandle.resize).toHaveBeenLastCalledWith(316.75)
     expect(renderer.container.querySelector<HTMLElement>(
@@ -1102,60 +994,28 @@ describe("ShellFrameView", () => {
         toJSON: () => ({}),
       }
     })
-    mocks.sidebarPanelHandle.getSize.mockReturnValue({
-      asPercentage: 25,
-      inPixels: 305.5,
-    })
+    mocks.sidebarPanelHandle.getSize.mockReturnValue({ asPercentage: 25, inPixels: 305.5 })
     const storageWrite = vi.spyOn(Storage.prototype, "setItem")
-    const common = {
-      ...extensionProps,
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }
-    const renderer = render(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement("main-content"),
-    ))
+    const common = shellProps()
+    const renderer = render(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
 
     desktopGeometry = true
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        { ...common, breakpoint: "desktop" },
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
-    expect(mocks.panelGroupHandle.setLayout).toHaveBeenCalledWith({
-      main: 75,
-      sidebar: 25,
-    })
+    expect(mocks.panelGroupHandle.setLayout).toHaveBeenCalledWith({ main: 75, sidebar: 25 })
     expect(mocks.sidebarPanelHandle.resize).not.toHaveBeenCalled()
     expect(renderer.container.querySelector<HTMLElement>(
       '[data-slot="community-user-bar-overlay"]',
     )?.style.getPropertyValue("--community-desktop-user-bar-width")).toBe("363.5px")
 
     desktopGeometry = false
-    renderer.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement("main-content"),
-    ))
+    renderer.rerender(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
     desktopGeometry = true
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        { ...common, breakpoint: "desktop" },
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
-    expect(mocks.panelGroupHandle.setLayout).toHaveBeenLastCalledWith({
-      main: 75,
-      sidebar: 25,
-    })
+    expect(mocks.panelGroupHandle.setLayout).toHaveBeenLastCalledWith({ main: 75, sidebar: 25 })
     expect(storageWrite).not.toHaveBeenCalled()
 
     renderer.unmount()
@@ -1165,42 +1025,19 @@ describe("ShellFrameView", () => {
     mocks.defaultLayout.current = { sidebar: 25, main: 75 }
     mocks.panelGroupHandle.getLayout.mockReturnValue({ sidebar: 91.817, main: 8.183 })
     mocks.panelGroupHandle.setLayout.mockReturnValue({ sidebar: 91.817, main: 8.183 })
-    const common = {
-      ...extensionProps,
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }
-    const renderer = render(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement("main-content"),
-    ))
+    const common = shellProps()
+    const renderer = render(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
 
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        { ...common, breakpoint: "desktop" },
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
     expect(document.documentElement).toHaveAttribute(COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE)
 
-    renderer.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "mobile" },
-      createElement("main-content"),
-    ))
+    renderer.rerender(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
     expect(document.documentElement).not.toHaveAttribute(COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE)
 
     await act(async () => {
-      renderer.rerender(createElement(
-        ShellFrameView,
-        { ...common, breakpoint: "desktop" },
-        createElement("main-content"),
-      ))
+      renderer.rerender(createElement(ShellFrameView, common, createElement("main-content")))
     })
     expect(document.documentElement).toHaveAttribute(COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE)
     renderer.unmount()
@@ -1208,37 +1045,15 @@ describe("ShellFrameView", () => {
   })
 
   it("keeps committed content mounted while same-scope navigation is pending", async () => {
-    const sidebar = vi.fn(() => createElement("sidebar-content"))
-    const common = {
-      ...extensionProps,
-      sidebar,
-      rail,
-      profile,
-      inbox,
-    }
-    const renderer = render(createElement(
-      ShellFrameView,
-      {
-        ...common,
-        breakpoint: "desktop",
-        checkpoint: sameScopePendingCheckpoint("/c/me", "list", "/c/me/friends"),
-      },
-      createElement("main-content"),
-    ))
+    const pendingCheckpoint = sameScopePendingCheckpoint("/c/me", "list", "/c/me/friends")
+    const common = shellProps({ sidebar: vi.fn(defaultSidebar), checkpoint: pendingCheckpoint })
+    const renderer = render(createElement(ShellFrameView, common, createElement("main-content")))
     expect(renderer.container.querySelectorAll("[data-channel-loading-frame]")).toHaveLength(0)
     expect(renderer.container.querySelectorAll("main-content")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("[data-server-rail]")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("[data-user-bar]")).toHaveLength(1)
 
-    renderer.rerender(createElement(
-      ShellFrameView,
-      {
-        ...common,
-        breakpoint: "mobile",
-        checkpoint: sameScopePendingCheckpoint("/c/me", "list", "/c/me/friends"),
-      },
-      createElement("main-content"),
-    ))
+    renderer.rerender(createElement(ShellFrameView, { ...common, breakpoint: "mobile" }, createElement("main-content")))
     expect(renderer.container.querySelectorAll("[data-channel-loading-frame]")).toHaveLength(0)
     expect(renderer.container.querySelectorAll("[data-server-rail]")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("sidebar-content")).toHaveLength(1)
@@ -1301,19 +1116,7 @@ describe("ShellFrameView", () => {
       sidebar: { kind: "me-skeleton" },
       main: { kind: "target-skeleton", href: "/c/me" },
     }
-    const renderer = render(createElement(
-      ShellFrameView,
-      {
-        ...extensionProps,
-        breakpoint: "desktop",
-        checkpoint,
-        sidebar,
-        rail,
-        profile,
-        inbox,
-      },
-      createElement("old-main"),
-    ))
+    const renderer = renderShell({ checkpoint, sidebar }, createElement("old-main"))
 
     expect(sidebar).toHaveBeenCalled()
     expect(renderer.container.querySelectorAll("old-sidebar")).toHaveLength(1)
@@ -1325,77 +1128,35 @@ describe("ShellFrameView", () => {
   })
 
   it("animates desktop server and channel panel switches across both warm switches and cold skeleton checkpoints", () => {
-    const animate = vi.fn(() => ({
-      cancel: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }))
-    Object.defineProperty(HTMLElement.prototype, "animate", {
-      configurable: true,
-      value: animate,
-    })
-    const orderedRail = {
-      railProps: {
-        activeServerId: "s1",
-        servers: [{ id: "s1" }, { id: "s2" }],
-      },
-    } as never
-    const common = {
-      ...extensionProps,
-      sidebar: () => createElement("sidebar-content"),
-      rail: orderedRail,
-      profile,
-      inbox,
-    }
+    const animate = stubElementAnimate()
+    const common = shellProps({ rail: { railProps: { activeServerId: "s1", servers: [{ id: "s1" }, { id: "s2" }] } } as never })
+    const renderAt = (breakpoint: "unknown" | "desktop", checkpoint: CommunityCheckpointPlan) =>
+      createElement(ShellFrameView, { ...common, breakpoint, checkpoint }, createElement("main-content"))
 
-    const view = render(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "unknown", checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail") },
-      createElement("main-content"),
-    ))
+    const view = render(renderAt("unknown", committedCheckpoint("/c/channels/s1/c1", "detail")))
     expect(animate).not.toHaveBeenCalled()
 
-    view.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail") },
-      createElement("main-content"),
-    ))
+    view.rerender(renderAt("desktop", committedCheckpoint("/c/channels/s1/c1", "detail")))
     expect(animate).not.toHaveBeenCalled()
 
-    view.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s1/c2", "detail") },
-      createElement("main-content"),
-    ))
+    view.rerender(renderAt("desktop", committedCheckpoint("/c/channels/s1/c2", "detail")))
     expect(animate).toHaveBeenCalledTimes(1)
     expect(animate.mock.calls[0]?.[0]).toEqual([
       { opacity: 0.4, transform: "translate3d(0, 10px, 0)" },
       { opacity: 1, transform: "translate3d(0, 0, 0)" },
     ])
 
-    view.rerender(createElement(
-      ShellFrameView,
-      {
-        ...common,
-        breakpoint: "desktop",
-        checkpoint: {
-          mode: "cold-scope",
-          surface: "detail",
-          targetHref: "/c/channels/s2/c9",
-          rail: { kind: "target", view: "server", activeServerId: "s2" },
-          sidebar: { kind: "server-skeleton", serverId: "s2" },
-          main: { kind: "target-skeleton", href: "/c/channels/s2/c9" },
-        },
-      },
-      createElement("main-content"),
-    ))
+    view.rerender(renderAt("desktop", {
+      mode: "cold-scope",
+      surface: "detail",
+      targetHref: "/c/channels/s2/c9",
+      rail: { kind: "target", view: "server", activeServerId: "s2" },
+      sidebar: { kind: "server-skeleton", serverId: "s2" },
+      main: { kind: "target-skeleton", href: "/c/channels/s2/c9" },
+    }))
     expect(animate).toHaveBeenCalledTimes(1)
 
-    view.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s2/c9", "detail") },
-      createElement("main-content"),
-    ))
+    view.rerender(renderAt("desktop", committedCheckpoint("/c/channels/s2/c9", "detail")))
     expect(animate).toHaveBeenCalledTimes(3)
     expect(animate.mock.calls[1]?.[0]).toEqual([
       { opacity: 0.35, transform: "translate3d(0, 12px, 0)" },
@@ -1406,11 +1167,7 @@ describe("ShellFrameView", () => {
       { opacity: 1, transform: "translate3d(0, 0, 0)" },
     ])
 
-    view.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail") },
-      createElement("main-content"),
-    ))
+    view.rerender(renderAt("desktop", committedCheckpoint("/c/channels/s1/c1", "detail")))
     expect(animate).toHaveBeenCalledTimes(5)
     expect(animate.mock.calls[3]?.[0]).toEqual([
       { opacity: 0.35, transform: "translate3d(0, -12px, 0)" },
@@ -1420,33 +1177,15 @@ describe("ShellFrameView", () => {
   })
 
   it("slides desktop main surface upward when moving up the Home nav order and downward when moving down", () => {
-    const animate = vi.fn(() => ({
-      cancel: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }))
-    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate })
-    const common = {
-      ...extensionProps,
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile,
-      inbox,
-    }
+    const animate = stubElementAnimate()
+    const renderAt = (href: string) =>
+      createElement(ShellFrameView, shellProps({ checkpoint: committedCheckpoint(href, "detail") }), createElement("main-content"))
 
-    const view = render(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/me/friends", "detail") },
-      createElement("main-content"),
-    ))
+    const view = render(renderAt("/c/me/friends"))
     expect(animate).not.toHaveBeenCalled()
 
     // Downward in DmSidebar order: friends (0) -> schedule (3) => +10px
-    view.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/me/schedule", "detail") },
-      createElement("main-content"),
-    ))
+    view.rerender(renderAt("/c/me/schedule"))
     expect(animate).toHaveBeenCalledTimes(1)
     expect(animate.mock.calls[0]?.[0]).toEqual([
       { opacity: 0.4, transform: "translate3d(0, 10px, 0)" },
@@ -1454,11 +1193,7 @@ describe("ShellFrameView", () => {
     ])
 
     // Upward in DmSidebar order: schedule (3) -> friends (0) => -10px
-    view.rerender(createElement(
-      ShellFrameView,
-      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/me/friends", "detail") },
-      createElement("main-content"),
-    ))
+    view.rerender(renderAt("/c/me/friends"))
     expect(animate).toHaveBeenCalledTimes(2)
     expect(animate.mock.calls[1]?.[0]).toEqual([
       { opacity: 0.4, transform: "translate3d(0, -10px, 0)" },
@@ -1468,12 +1203,7 @@ describe("ShellFrameView", () => {
   })
 
   it("suppresses desktop main-surface vertical continuity motion when opening or returning from a child thread", () => {
-    const animate = vi.fn(() => ({
-      cancel: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }))
-    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate })
+    const animate = stubElementAnimate()
     const queryClient = new QueryClient()
     const registry = createCommunityDbRegistry(queryClient, "u1")
     const makeChannel = (id: string, name: string, type: "text" | "thread", position: number, parentChannelId: string | null = null, parentMessageId: string | null = null) => ({
@@ -1640,23 +1370,13 @@ describe("ShellFrameView", () => {
   it("renders a pre-loaded DmRoute synchronously without a Suspense pending frame flash", () => {
     registerLoadedDmRoute(DmRoute)
     mocks.pendingProps.mockClear()
-    const view = render(createElement(
-      ShellFrameView,
-      {
-        ...extensionProps,
-        breakpoint: "desktop" as const,
-        routeCommitted: false,
-        rail,
-        profile,
-        inbox,
-        sidebar: () => createElement("sidebar-content"),
-        checkpoint: {
-          ...committedCheckpoint("/c/me/dm-sync", "detail"),
-          main: { kind: "dm-route" as const, dmId: "dm-sync", href: "/c/me/dm-sync" },
-        },
+    const view = renderShell({
+      routeCommitted: false,
+      checkpoint: {
+        ...committedCheckpoint("/c/me/dm-sync", "detail"),
+        main: { kind: "dm-route" as const, dmId: "dm-sync", href: "/c/me/dm-sync" },
       },
-      createElement("old-next-page"),
-    ))
+    }, createElement("old-next-page"))
     try {
       expect(view.container.querySelector('[data-dm-target="dm-sync"]')).toHaveAttribute("data-committed", "false")
       expect(view.container.querySelector('[data-slot="community-main-motion"]')).not.toBeNull()
@@ -1669,30 +1389,19 @@ describe("ShellFrameView", () => {
 
   it("stacks sporadic OfflineMachineRailAlert, DaemonUpdateRailAlert, and GentleRemindersRailAlert above ActiveSessionsRailCounter in railFooter", () => {
     mocks.railProps.mockClear()
-    const view = render(createElement(
-      ShellFrameView,
-      {
-        ...extensionProps,
-        daemonUpdate: {
-          ...extensionProps.daemonUpdate,
-          update: {
-            phase: "available",
-            targetMachineIds: ["m1"],
-            pendingMachineIds: [],
-            acceptedMachineIds: [],
-            failedMachineIds: [],
-          },
+    const view = renderShell({
+      daemonUpdate: {
+        ...extensionProps.daemonUpdate,
+        update: {
+          phase: "available",
+          targetMachineIds: ["m1"],
+          pendingMachineIds: [],
+          acceptedMachineIds: [],
+          failedMachineIds: [],
         },
-        breakpoint: "desktop" as const,
-        routeCommitted: true,
-        rail,
-        profile,
-        inbox,
-        sidebar: () => createElement("sidebar-content"),
-        checkpoint: committedCheckpoint("/c/me", "list"),
       },
-      createElement("main-content"),
-    ))
+      routeCommitted: true,
+    })
     try {
       const footer = latestProps(mocks.railProps).footer as { props: { children: Array<{ type: { name?: string } } | null> } }
       const names = footer.props.children.filter(Boolean).map((child) => child!.type.name)
@@ -1724,22 +1433,13 @@ describe("ShellFrameView", () => {
       options: { daemonUpdate?: typeof activeUpdate } = {},
     ) => {
       mocks.railProps.mockClear()
-      const view = render(createElement(
-        ShellFrameView,
-        {
-          ...extensionProps,
-          daemonUpdate: options.daemonUpdate ?? activeUpdate,
-          userBarExtension: updateActiveExtension,
-          breakpoint: "mobile" as const,
-          routeCommitted: true,
-          rail,
-          profile,
-          inbox,
-          sidebar: () => createElement("sidebar-content"),
-          checkpoint: committedCheckpoint(surface === "detail" ? "/c/channels/s1/c1" : "/c/me", surface),
-        },
-        createElement("main-content"),
-      ))
+      const view = renderShell({
+        daemonUpdate: options.daemonUpdate ?? activeUpdate,
+        userBarExtension: updateActiveExtension,
+        breakpoint: "mobile" as const,
+        routeCommitted: true,
+        checkpoint: committedCheckpoint(surface === "detail" ? "/c/channels/s1/c1" : "/c/me", surface),
+      })
       const footer = latestProps(mocks.railProps).footer as { props: { children: Array<{ type: { name?: string }; props?: { open?: boolean } } | null> } }
       const alert = footer.props.children.find((child) => child?.type.name === "DaemonUpdateRailAlert")
       view.unmount()

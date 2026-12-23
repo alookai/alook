@@ -38,10 +38,10 @@ import {
 } from "./disposable-email-mx"
 import { getOtpSubject, renderOtpEmail, type OtpType as ApiOtpType } from "@alook/shared/email-templates"
 import {
-  API_LAST_LOGIN_METHOD_COOKIE,
-  API_LAST_LOGIN_METHOD_MAX_AGE,
+  LAST_LOGIN_METHOD_COOKIE,
+  LAST_LOGIN_METHOD_MAX_AGE,
   resolveAuthPathLoginMethod,
-} from "./last-login-method"
+} from "@alook/shared/attribution-validation"
 import { allowedExternalAvatarUrl } from "./misc-domain"
 import { sha256Hex } from "./native-oauth"
 import { sendEmailWorkerOtp } from "./email-worker-client"
@@ -419,8 +419,8 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
   const sharedPlugins = [
     ...applePlugins,
     lastLoginMethodImpl({
-      cookieName: API_LAST_LOGIN_METHOD_COOKIE,
-      maxAge: API_LAST_LOGIN_METHOD_MAX_AGE,
+      cookieName: LAST_LOGIN_METHOD_COOKIE,
+      maxAge: LAST_LOGIN_METHOD_MAX_AGE,
       customResolveMethod: (ctx) => resolveAuthPathLoginMethod(ctx.path),
     }),
     oneTimeTokenImpl({

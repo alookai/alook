@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { prefersReducedMotion } from "@/lib/reduced-motion"
 
 export type StackThrowPhase = "throw" | "settle"
 
@@ -11,11 +12,6 @@ interface StackThrownCard {
 }
 
 const THROW_OUT_MS = 150
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-}
 
 export function useMessageImageStackThrow() {
   const [thrownCard, setThrownCard] = useState<StackThrownCard | null>(null)

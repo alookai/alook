@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import ts from "typescript"
+import { compareCodePoint, scriptKindFor } from "./ast-scan-helpers"
 
 export const SHARED_SOURCE_ROOT = "src/shared/src"
 
@@ -31,15 +32,6 @@ const SKIPPED_DIRS = new Set([
 
 const SCANNED_EXT_RE = /\.(?:ts|tsx|mts|cts)$/
 const FORBIDDEN_RELATIVE_JS_SPECIFIER_RE = /^\.\.?\/.*\.(?:js|jsx|mjs|cjs)$/i
-
-function compareCodePoint(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0
-}
-
-function scriptKindFor(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX
-  return ts.ScriptKind.TS
-}
 
 function stripSpecifierQueryAndHash(specifier: string): string {
   const queryIdx = specifier.indexOf("?")

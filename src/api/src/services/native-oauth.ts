@@ -8,8 +8,8 @@ import {
   type NativeOauthPlatform,
   type NativeOauthProvider,
 } from "@alook/shared"
+import { formatLastLoginMethodSetCookie } from "@alook/shared/attribution-validation"
 import { AUTH_STATUS_PAGE_CSP, renderAuthStatusPage } from "@alook/shared/auth-status-page"
-import { formatLastLoginMethodSetCookie } from "./last-login-method"
 
 export {
   nativeOauthExchangeSchema,

@@ -1,9 +1,9 @@
 import {
-  ATTACHMENT_DISPLAY_MODE_STICKER,
-  resolveAttachmentMediaUrls,
+  groupAttachmentsWithUrls,
   type CommunityMessageAttachment,
   type CommunityMessageResource,
-} from "@alook/shared"
+  type GroupableAttachmentRow,
+} from "@alook/shared/community-resources"
 
 const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -110,39 +110,9 @@ export function projectMessageWireType(type: string | null | undefined): ApiMess
 }
 
 export function groupAttachments(
-  attachments: Array<{
-    id: string
-    messageId: string | null
-    targetId: string
-    filename: string
-    r2Key: string
-    thumbnailR2Key?: string | null
-    contentType: string | null
-    size: number | null
-    width?: number | null
-    height?: number | null
-    displayMode?: string | null
-    uploaderId?: string | null
-  }>,
+  attachments: GroupableAttachmentRow[],
 ): Record<string, CommunityMessageAttachment[]> {
-  const map: Record<string, CommunityMessageAttachment[]> = {}
-  for (const a of attachments) {
-    if (!a.messageId) continue
-    const { url, thumbnailUrl, isSticker } = resolveAttachmentMediaUrls(a, attachmentUrl, attachmentThumbnailUrl)
-    const entry: CommunityMessageAttachment = {
-      id: a.id,
-      name: a.filename,
-      url,
-      thumbnailUrl,
-      contentType: a.contentType,
-      sizeBytes: a.size,
-      width: a.width ?? null,
-      height: a.height ?? null,
-      ...(isSticker ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER } : {}),
-    }
-    ;(map[a.messageId] ??= []).push(entry)
-  }
-  return map
+  return groupAttachmentsWithUrls(attachments, attachmentUrl, attachmentThumbnailUrl)
 }
 
 export function groupReactions(

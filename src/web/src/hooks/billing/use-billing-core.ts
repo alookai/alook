@@ -9,7 +9,7 @@ import { readTauriOpenUrl } from "@/lib/external-link"
 import { isAbortError } from "@/lib/errors"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
-import { stripeAmountToMajorUnit } from "@/lib/billing/currency"
+import { stripeAmountToMajorUnit } from "@alook/shared/analytics"
 import type { DisplayReadProof } from "@/lib/community/navigation/display-window-persistence"
 
 import { readBillingReturn, type BillingReturn } from "@/lib/billing/billing-return"

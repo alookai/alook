@@ -1,8 +1,10 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { getTableName } from "drizzle-orm"
 import { drizzle as drizzleSqlite } from "drizzle-orm/better-sqlite3"
+import { getTableConfig, type AnySQLiteTable } from "drizzle-orm/sqlite-core"
 import Sqlite from "better-sqlite3"
-import { vi } from "vitest"
+import { expect, vi } from "vitest"
 import type { Database } from "../../src/db"
 
 type NativeStatement = {
@@ -31,17 +33,30 @@ function getMigratedSnapshot(throughMigration?: string): Buffer {
   }
 }
 
+export function createMigratedSqlite(options?: {
+  foreignKeys?: boolean
+  throughMigration?: string
+}): Sqlite.Database {
+  const sqlite = new Sqlite(getMigratedSnapshot(options?.throughMigration))
+  sqlite.pragma(`foreign_keys = ${options?.foreignKeys === false ? "OFF" : "ON"}`)
+  return sqlite
+}
+
 export function createMigratedDb(options?: {
   logQuery?(sql: string, params: unknown[]): void
   foreignKeys?: boolean
   throughMigration?: string
+  schema?: Record<string, unknown>
 }) {
-  const sqlite = new Sqlite(getMigratedSnapshot(options?.throughMigration))
+  const sqlite = createMigratedSqlite(options)
   try {
-    sqlite.pragma(`foreign_keys = ${options?.foreignKeys === false ? "OFF" : "ON"}`)
     const errors: unknown[] = []
-    const orm = options?.logQuery
-      ? drizzleSqlite(sqlite, { logger: { logQuery: options.logQuery } })
+    const drizzleOpts = {
+      ...(options?.schema ? { schema: options.schema } : {}),
+      ...(options?.logQuery ? { logger: { logQuery: options.logQuery } } : {}),
+    }
+    const orm = Object.keys(drizzleOpts).length > 0
+      ? drizzleSqlite(sqlite, drizzleOpts)
       : drizzleSqlite(sqlite)
     const batch = vi.fn(async (statements: NativeStatement[]) => {
       try {
@@ -59,5 +74,43 @@ export function createMigratedDb(options?: {
   } catch (error) {
     sqlite.close()
     throw error
+  }
+}
+
+export function assertMigratedTableConstraints(
+  sqlite: Sqlite.Database,
+  table: AnySQLiteTable,
+  options: {
+    expectedForeignKeyCount: number
+    expectedIndexes: string[]
+    verifyIndexColumns?: boolean
+  },
+) {
+  const config = getTableConfig(table)
+  const declared = config.foreignKeys
+    .map((key) => {
+      const reference = key.reference()
+      return {
+        from: reference.columns[0]!.name,
+        table: getTableName(reference.foreignTable),
+        to: reference.foreignColumns[0]!.name,
+        on_delete: key.onDelete!.toUpperCase(),
+      }
+    })
+    .sort((a, b) => a.from.localeCompare(b.from))
+  const migrated = (sqlite.pragma(`foreign_key_list(${getTableName(table)})`) as typeof declared)
+    .map(({ from, table: targetTable, to, on_delete }) => ({ from, table: targetTable, to, on_delete }))
+    .sort((a, b) => a.from.localeCompare(b.from))
+
+  expect(declared).toHaveLength(options.expectedForeignKeyCount)
+  expect(migrated).toEqual(declared)
+  expect(config.indexes.map((index) => index.config.name).sort()).toEqual([...options.expectedIndexes].sort())
+  if (options.verifyIndexColumns) {
+    for (const index of config.indexes) {
+      const columns = index.config.columns.map((column) => ("name" in column ? column.name : undefined))
+      expect(sqlite.pragma(`index_info(${index.config.name})`)).toEqual(
+        columns.map((name, seqno) => expect.objectContaining({ name, seqno })),
+      )
+    }
   }
 }

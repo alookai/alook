@@ -1,11 +1,9 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
-import Sqlite from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { deleteChannelWithMedia, deleteServerWithMedia } from "../../src/db/queries/community/delete-media";
 import { deleteForumPost } from "../../src/db/queries/community/forum-post-delete";
+import { createMigratedDb } from "../helpers/migrated-db";
 
 describe("community file deletion with migrated SQLite", () => {
   let sqlite: Sqlite.Database;
@@ -15,18 +13,7 @@ describe("community file deletion with migrated SQLite", () => {
   const rows = (table: string) => sqlite.prepare("SELECT * FROM " + table).all();
 
   beforeEach(() => {
-    sqlite = new Sqlite(":memory:");
-    const migrationRoot = resolve(import.meta.dirname, "../../../web/migrations");
-    for (const filename of readdirSync(migrationRoot).filter(name => name.endsWith(".sql")).sort()) {
-      sqlite.exec(readFileSync(resolve(migrationRoot, filename), "utf8"));
-    }
-    sqlite.pragma("foreign_keys = ON");
-    const orm = drizzle(sqlite);
-    Object.assign(orm, {
-      batch: async (statements: Array<{ config: { returning?: unknown }; all: () => unknown[]; run: () => unknown }>) =>
-        sqlite.transaction(() => statements.map(statement => statement.config.returning ? statement.all() : statement.run()))(),
-    });
-    db = orm as unknown as Database;
+    ({ sqlite, db } = createMigratedDb());
     run("INSERT INTO user (id,email,name,discriminator) VALUES ('owner','owner@test.example','Owner','8101'),('reader','reader@test.example','Reader','8102')");
     sqlite.prepare("INSERT INTO community_server (id,name,discriminator,owner_id,icon,created_at) VALUES ('source','Source','8201','owner','servers/source/icon',?),('destination','Destination','8202','owner',NULL,?)").run(now, now);
     sqlite.prepare("INSERT INTO community_channel (id,server_id,name,type,created_at) VALUES ('source-channel','source','Source','text',?),('destination-channel','destination','Destination','text',?)").run(now, now);

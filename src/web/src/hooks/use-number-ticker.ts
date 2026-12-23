@@ -1,6 +1,7 @@
 "use client"
 
 import { useLayoutEffect, useMemo, useRef } from "react"
+import { prefersReducedMotion } from "@/lib/reduced-motion"
 
 const DEFAULT_DURATION_MS = 260
 const MAX_OPACITY_DURATION_MS = 160
@@ -95,14 +96,6 @@ function formatTickerSnapshot(value: number, compact: boolean, decimals: number)
     tokens,
     tokensByKey,
   }
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  )
 }
 
 function createExitingGhost(char: string): HTMLSpanElement {

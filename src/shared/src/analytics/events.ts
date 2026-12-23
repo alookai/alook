@@ -214,3 +214,31 @@ export function toAnalyticsEngineDataPoint(e: NormalizedAnalyticsEvent): Analyti
     doubles: [e.durationMs, e.value],
   }
 }
+
+const stripeZeroDecimalChargeCurrencies = new Set([
+  "bif",
+  "clp",
+  "djf",
+  "gnf",
+  "jpy",
+  "kmf",
+  "krw",
+  "mga",
+  "pyg",
+  "rwf",
+  "vnd",
+  "vuv",
+  "xaf",
+  "xof",
+  "xpf",
+])
+
+let iso4217Currencies: ReadonlySet<string> | undefined
+
+export function stripeAmountToMajorUnit(amount: number, currency: string): number | null {
+  if (!Number.isSafeInteger(amount) || amount < 0) return null
+  const normalizedCurrency = currency.toUpperCase()
+  iso4217Currencies ??= new Set(Intl.supportedValuesOf("currency"))
+  if (!iso4217Currencies.has(normalizedCurrency)) return null
+  return amount / (stripeZeroDecimalChargeCurrencies.has(normalizedCurrency.toLowerCase()) ? 1 : 100)
+}

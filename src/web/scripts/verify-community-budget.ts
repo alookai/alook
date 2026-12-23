@@ -1,8 +1,12 @@
 import { existsSync, readFileSync } from "node:fs"
-import { basename, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { runInNewContext } from "node:vm"
-import { gzipSync } from "node:zlib"
+import {
+  extractClientReferenceManifestAssets,
+  extractNextHtmlAssets,
+  formatKiB,
+  measureNextStaticAssets,
+} from "./budget-measure-helpers"
 import { extractCommunityAuthenticatedEntryAssets } from "./community-entry-assets"
 
 export type CommunityBuildBudget = {
@@ -109,91 +113,11 @@ const COMMUNITY_CLIENT_MANIFESTS: readonly string[] = [
   "server/app/c/page_client-reference-manifest.js",
 ]
 
-function readAttr(tag: string, name: string): string | null {
-  const match = new RegExp(`\\b${name}="([^"]+)"`, "i").exec(tag)
-  return match ? match[1] : null
-}
-
-function formatKiB(bytes: number): string {
-  return `${(bytes / 1024).toFixed(1)} KiB`
-}
-
-function measureStaticChunks(
+const measureStaticChunks = (
   nextDir: string,
   urls: readonly string[],
   forbiddenSubstrings: readonly string[] = [],
-): {
-  rawBytes: number
-  gzipBytes: number
-  maxSingleName: string | null
-  maxSingleRawBytes: number
-  forbiddenHits: { chunk: string; marker: string }[]
-} {
-  let rawBytes = 0
-  let gzipBytes = 0
-  let maxSingleName: string | null = null
-  let maxSingleRawBytes = 0
-  const forbiddenHits: { chunk: string; marker: string }[] = []
-
-  for (const url of urls) {
-    const rel = url.replace(/^\/_next\//, "")
-    const assetPath = join(nextDir, rel)
-    if (!existsSync(assetPath)) {
-      throw new Error(`Community (/c) budget check failed: referenced static asset missing on disk: ${assetPath}`)
-    }
-    const content = readFileSync(assetPath)
-    rawBytes += content.length
-    gzipBytes += gzipSync(content, { level: 9 }).length
-    if (content.length > maxSingleRawBytes) {
-      maxSingleRawBytes = content.length
-      maxSingleName = basename(assetPath)
-    }
-    if (forbiddenSubstrings.length > 0) {
-      const text = content.toString("utf8")
-      for (const marker of forbiddenSubstrings) {
-        if (text.includes(marker)) {
-          forbiddenHits.push({ chunk: basename(assetPath), marker })
-        }
-      }
-    }
-  }
-
-  return { rawBytes, gzipBytes, maxSingleName, maxSingleRawBytes, forbiddenHits }
-}
-
-function extractClientReferenceManifestJsChunks(
-  nextDir: string,
-  manifestPath: string,
-  text: string,
-): string[] {
-  const sandbox: { globalThis: Record<string, unknown> } = { globalThis: {} }
-  runInNewContext(text, sandbox, { timeout: 1_000 })
-  const manifest = sandbox.globalThis.__RSC_MANIFEST
-  const chunks = new Set<string>()
-  const seen = new WeakSet<object>()
-  const visit = (value: unknown): void => {
-    if (typeof value === "string") {
-      const normalized = value.replace(/^\/_next\//, "")
-      if (normalized.startsWith("static/chunks/") && normalized.endsWith(".js") && existsSync(join(nextDir, normalized))) {
-        chunks.add(normalized)
-      }
-      return
-    }
-    if (!value || typeof value !== "object") return
-    if (seen.has(value)) return
-    seen.add(value)
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item)
-      return
-    }
-    for (const item of Object.values(value)) visit(item)
-  }
-  visit(manifest)
-  if (chunks.size === 0) {
-    throw new Error(`Community (/c) budget check failed: client-reference manifest yielded 0 JS chunks: ${manifestPath}`)
-  }
-  return [...chunks]
-}
+) => measureNextStaticAssets(nextDir, urls, forbiddenSubstrings, "Community (/c)")
 
 export function measureCommunityBuildOutput(
   nextDir: string,
@@ -207,15 +131,8 @@ export function measureCommunityBuildOutput(
       throw new Error(`Community (/c) budget check failed: prerendered HTML missing on disk: ${htmlPath}`)
     }
     const html = readFileSync(htmlPath, "utf8")
-    const scriptUrls = [...new Set(
-      [...html.matchAll(/<script\b[^>]*\bsrc="(\/_next\/static\/[^"]+\.js)"[^>]*>/gi)].map((m) => m[1]),
-    )]
+    const { scriptUrls, styleUrls } = extractNextHtmlAssets(html)
     if (entry.route === "/c") primaryScriptUrls = scriptUrls
-    const styleUrls = [...new Set(
-      [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/gi)]
-        .map((m) => readAttr(m[0], "href"))
-        .filter((href): href is string => Boolean(href && href.startsWith("/_next/static/"))),
-    )]
 
     const js = measureStaticChunks(nextDir, scriptUrls, budget.forbiddenInitialJsSubstrings)
     const css = measureStaticChunks(nextDir, styleUrls)
@@ -240,7 +157,7 @@ export function measureCommunityBuildOutput(
     const manifestPath = join(nextDir, manifestRel)
     if (!existsSync(manifestPath)) continue
     const text = readFileSync(manifestPath, "utf8")
-    const chunks = extractClientReferenceManifestJsChunks(nextDir, manifestPath, text)
+    const { scriptUrls: chunks } = extractClientReferenceManifestAssets(nextDir, manifestPath, text, "Community (/c)")
     const js = measureStaticChunks(nextDir, chunks)
     clientManifests.push({
       manifestPath: manifestRel,

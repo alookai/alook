@@ -1,8 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { pathToFileURL } from "node:url"
 
-import { parseArgs } from "./cli-args.mjs"
+import { parseArgs, runMainIfEntry } from "./cli-args.mjs"
 import { androidProperties as properties, readAndroidToolchain } from "./android-toolchain.mjs"
 
 function read(project, name) {
@@ -90,14 +89,7 @@ export function main(argv = process.argv.slice(2), runtime = process) {
 }
 
 export function runIfMain(metaUrl, argvPath = process.argv[1], argv = process.argv.slice(2), runtime = process) {
-  if (!argvPath || metaUrl !== pathToFileURL(argvPath).href) return false
-  try {
-    main(argv, runtime)
-  } catch (error) {
-    runtime.stderr.write(`${error.message}\n`)
-    runtime.exitCode = 1
-  }
-  return true
+  return runMainIfEntry(main, metaUrl, argvPath, argv, runtime)
 }
 
 runIfMain(import.meta.url)

@@ -10,6 +10,7 @@ import {
   type FocusEvent,
   type RefObject,
 } from "react"
+import { prefersReducedMotion } from "@/lib/reduced-motion"
 import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual"
 import type { RailEntity, RailState } from "@/lib/community/navigation/server-rail-model"
 import {
@@ -49,12 +50,6 @@ export type RailPinnedEntities = {
   activeServerId: string | null
   focusedEntity: RailEntity | null
   pinnedOverlayServerIds: readonly string[]
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
 
 function canAnimateFolderCollapse(): boolean {

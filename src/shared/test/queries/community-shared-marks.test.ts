@@ -1,11 +1,11 @@
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
-import { readFileSync, readdirSync } from "node:fs"
+import type Sqlite from "better-sqlite3"
+import type { drizzle } from "drizzle-orm/better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Database } from "../../src/db"
 import { user } from "../../src/db/schema"
 import { communityChannel, communityChannelMember, communityCategory, communityMessage, communityServer, communityServerMember, communityFriendship } from "../../src/db/community-schema"
 import { listOtherBotMarks, markMessage, unmarkMessage } from "../../src/db/queries/community/mark"
+import { createMigratedDb } from "../helpers/migrated-db"
 
 const createdAt = "2026-01-01T00:00:00.000Z"
 describe("shared bot progress with real SQLite permissions", () => {
@@ -16,13 +16,9 @@ describe("shared bot progress with real SQLite permissions", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date(createdAt))
-    sqlite = new Sqlite(":memory:")
-    sqlite.pragma("foreign_keys = ON")
-    const migrations = new URL("../../../web/migrations/", import.meta.url)
-    for (const f of readdirSync(migrations).filter(f => f.endsWith(".sql")).sort()) sqlite.exec(readFileSync(new URL(f, migrations), "utf8"))
     queryParams = []
-    seed = drizzle(sqlite, { logger: { logQuery: (_query, params) => queryParams.push(params) } })
-    db = seed as unknown as Database
+    ;({ sqlite, db } = createMigratedDb({ logQuery: (_query, params) => queryParams.push(params) }))
+    seed = db as unknown as ReturnType<typeof drizzle>
     for (const id of ["human", "human2", "a", "b", "gone"]) {
       seed.insert(user).values({ id, name: id, email: `${id}@mark.test`, discriminator: "0001", isBot: !id.startsWith("human"), ownerUserId: id === "a" ? "human" : id === "b" ? "human2" : null, deletedAt: id === "gone" ? createdAt : null, createdAt, updatedAt: createdAt }).run()
     }

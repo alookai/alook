@@ -16,7 +16,3 @@ export function resolveDaemonInstallSource(options?: {
   const fromEnv = parseDaemonInstallSource((options?.env ?? process.env)[ALOOK_INSTALL_SOURCE_ENV]?.trim());
   return fromEnv ?? "npm";
 }
-
-export function isManagedSlotInstall(source?: DaemonInstallSource): boolean {
-  return source === "managed-slot";
-}

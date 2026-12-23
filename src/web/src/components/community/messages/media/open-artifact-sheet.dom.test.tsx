@@ -29,6 +29,60 @@ const samplePage = {
   title: "Q4 Product Brief",
 }
 
+function viewerTokenFixture(
+  sig: string,
+  options: {
+    origin?: string
+    version?: string
+    staticDirect?: boolean
+    canManageShare?: boolean
+    expiresAt?: string
+    allowedOrigins?: string[]
+  } = {},
+) {
+  const origin = options.origin ?? "https://art-launch.alook.page"
+  const version = options.version ?? "v1"
+  const url = `${origin}/_p/${version}/${sig}/index.html`
+  return {
+    embedUrl: url,
+    directUrl: url,
+    ...(options.staticDirect ? { staticDirect: true, contentVersion: version, contentOrigin: origin } : {}),
+    allowedOrigins: options.allowedOrigins ?? [origin],
+    expiresAt: options.expiresAt ?? "2026-11-27T13:00:00Z",
+    ...(options.canManageShare !== undefined ? { canManageShare: options.canManageShare } : {}),
+  }
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
+function renderCardAndSheet(page: typeof samplePage & { excerpt?: string }, open: boolean) {
+  return (
+    <>
+      <MessageOpenArtifactCard page={page} />
+      <OpenArtifactSheet page={page} open={open} onOpenChange={vi.fn()} />
+    </>
+  )
+}
+
+function stubSendBeacon() {
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+  return sendBeacon
+}
+
+async function readBeaconEvents(sendBeacon: ReturnType<typeof stubSendBeacon>, callIndex?: number) {
+  const calls = callIndex === undefined ? sendBeacon.mock.calls : [sendBeacon.mock.calls[callIndex]!]
+  const batches = await Promise.all(
+    calls.map((c) => (c[1] as Blob).text().then((t) => JSON.parse(t) as { events: Array<Record<string, unknown>> })),
+  )
+  return batches.flatMap((b) => b.events)
+}
+
 describe("OpenArtifactSheet", () => {
   beforeEach(() => {
     themeState.resolvedTheme = "light"
@@ -50,20 +104,10 @@ describe("OpenArtifactSheet", () => {
   })
 
   it("validates allowedOrigins, mounts direct static iframe, reveals on load, and toggles fullscreen without remounting", async () => {
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://art-launch.alook.page/_p/v1/sig1/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/sig1/index.html",
-      staticDirect: true,
-      contentVersion: "v1",
-      contentOrigin: "https://art-launch.alook.page",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValue(viewerTokenFixture("sig1", { staticDirect: true }))
 
     const onOpenChange = vi.fn()
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />,
-    )
+    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />)
 
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
     expect(frame.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/sig1/index.html?theme=light")
@@ -97,16 +141,14 @@ describe("OpenArtifactSheet", () => {
   })
 
   it("blocks untrusted origins without mounting an iframe", async () => {
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://untrusted.example/_p/v1/sig/index.html",
-      directUrl: "https://untrusted.example/_p/v1/sig/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValue(
+      viewerTokenFixture("sig", {
+        origin: "https://untrusted.example",
+        allowedOrigins: ["https://art-launch.alook.page"],
+      }),
     )
+
+    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
 
     const blocked = await waitFor(() => {
       const el = screen.getByTestId(tid.openArtifactStatus)
@@ -120,9 +162,7 @@ describe("OpenArtifactSheet", () => {
   it("renders dedicated revoked UI on 404 without mounting an iframe", async () => {
     vi.spyOn(apiClient, "apiFetch").mockRejectedValue(new ApiError("Page not found", 404))
 
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
+    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
 
     const revoked = await waitFor(() => screen.getByTestId(tid.openArtifactRevoked))
     expect(revoked.textContent).toContain("Access unavailable")
@@ -133,16 +173,9 @@ describe("OpenArtifactSheet", () => {
   it("shows retryable host error on 503 and recovers after clicking Retry", async () => {
     const spy = vi.spyOn(apiClient, "apiFetch")
     spy.mockRejectedValueOnce(new ApiError("Host unavailable", 503))
-    spy.mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/sig2/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/sig2/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
+    spy.mockResolvedValueOnce(viewerTokenFixture("sig2"))
 
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
+    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
 
     const retryButton = await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
     expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
@@ -154,23 +187,11 @@ describe("OpenArtifactSheet", () => {
 
   it("does not refetch viewer token on window focus or reconnect, and fetches a fresh URL on reopen", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/first/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/first/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/second/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/second/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:05:00Z",
-    })
+      .mockResolvedValueOnce(viewerTokenFixture("first"))
+      .mockResolvedValueOnce(viewerTokenFixture("second", { expiresAt: "2026-11-27T13:05:00Z" }))
 
     const onOpenChange = vi.fn()
-    const view = renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />,
-    )
+    const view = renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />)
 
     const initialFrame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
     expect(initialFrame.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/first/index.html?theme=light")
@@ -202,26 +223,12 @@ describe("OpenArtifactSheet", () => {
 
   it("forwards sourceMessageId to viewer-token and refreshes when switching source messages for the same page", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/msg-a/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/msg-a/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/msg-b/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/msg-b/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:05:00Z",
-    })
+      .mockResolvedValueOnce(viewerTokenFixture("msg-a"))
+      .mockResolvedValueOnce(viewerTokenFixture("msg-b", { expiresAt: "2026-11-27T13:05:00Z" }))
 
     const onOpenChange = vi.fn()
     const view = renderCommunity(
-      <OpenArtifactSheet
-        page={{ ...samplePage, sourceMessageId: "msg_a" }}
-        open
-        onOpenChange={onOpenChange}
-      />,
+      <OpenArtifactSheet page={{ ...samplePage, sourceMessageId: "msg_a" }} open onOpenChange={onOpenChange} />,
     )
 
     const frameA = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
@@ -233,11 +240,7 @@ describe("OpenArtifactSheet", () => {
     })
 
     view.rerender(
-      <OpenArtifactSheet
-        page={{ ...samplePage, sourceMessageId: "msg_b" }}
-        open
-        onOpenChange={onOpenChange}
-      />,
+      <OpenArtifactSheet page={{ ...samplePage, sourceMessageId: "msg_b" }} open onOpenChange={onOpenChange} />,
     )
 
     await waitFor(() => {
@@ -253,32 +256,12 @@ describe("OpenArtifactSheet", () => {
 
   it("shows Share popover only for the page owner, toggles public link on/off, and never shows the public badge", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-      canManageShare: true,
-    })
-    fetchSpy.mockResolvedValueOnce({
-      canManage: true,
-      publicAccess: false,
-      shareUrl: null,
-    })
-    fetchSpy.mockResolvedValueOnce({
-      canManage: true,
-      publicAccess: true,
-      shareUrl: "https://alook.page/share-token-123",
-    })
-    fetchSpy.mockResolvedValueOnce({
-      canManage: true,
-      publicAccess: false,
-      shareUrl: null,
-    })
+      .mockResolvedValueOnce(viewerTokenFixture("sig", { canManageShare: true }))
+      .mockResolvedValueOnce({ canManage: true, publicAccess: false, shareUrl: null })
+      .mockResolvedValueOnce({ canManage: true, publicAccess: true, shareUrl: "https://alook.page/share-token-123" })
+      .mockResolvedValueOnce({ canManage: true, publicAccess: false, shareUrl: null })
 
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
+    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
 
     const shareTrigger = await waitFor(() => screen.getByTestId(tid.openArtifactShareTrigger))
     expect(screen.queryByTestId(tid.publicPageBadge)).toBeNull()
@@ -303,10 +286,7 @@ describe("OpenArtifactSheet", () => {
     })
 
     const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText },
-      configurable: true,
-    })
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
     fireEvent.click(screen.getByTestId(tid.openArtifactShareCopy))
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith("https://alook.page/share-token-123")
@@ -325,17 +305,9 @@ describe("OpenArtifactSheet", () => {
   })
 
   it("hides Share trigger when viewer is not the page owner", async () => {
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-      canManageShare: false,
-    })
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce(viewerTokenFixture("sig", { canManageShare: false }))
 
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
+    renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
 
     await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
     expect(screen.queryByTestId(tid.openArtifactShareTrigger)).toBeNull()
@@ -343,61 +315,26 @@ describe("OpenArtifactSheet", () => {
   })
 
   it("consumes a fresh hover-prefetched directUrl on click with 0 extra fetches and fetches fresh on reopen", async () => {
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
-      .mockResolvedValueOnce({
-        embedUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
-        directUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
-        staticDirect: true,
-        contentVersion: "v1",
-        contentOrigin: "https://art-static.alook.page",
-        allowedOrigins: ["https://art-static.alook.page"],
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      })
-      .mockResolvedValueOnce({
-        embedUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
-        directUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
-        staticDirect: true,
-        contentVersion: "v2",
-        contentOrigin: "https://art-static.alook.page",
-        allowedOrigins: ["https://art-static.alook.page"],
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      })
+      .mockResolvedValueOnce(viewerTokenFixture("sig1", { origin: "https://art-static.alook.page", staticDirect: true, expiresAt }))
+      .mockResolvedValueOnce(viewerTokenFixture("sig2", { origin: "https://art-static.alook.page", version: "v2", staticDirect: true, expiresAt }))
 
-    const view = renderCommunity(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
-      </>,
-    )
+    const view = renderCommunity(renderCardAndSheet(samplePage, false))
 
     fireEvent.pointerEnter(screen.getByTestId(tid.openArtifactCard(samplePage.id)))
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledTimes(1)
     })
 
-    view.rerender(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
-      </>,
-    )
+    view.rerender(renderCardAndSheet(samplePage, true))
 
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
     expect(frame.getAttribute("src")).toBe("https://art-static.alook.page/_p/v1/sig1/index.html?theme=light")
     expect(fetchSpy).toHaveBeenCalledTimes(1)
 
-    view.rerender(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
-      </>,
-    )
-    view.rerender(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
-      </>,
-    )
+    view.rerender(renderCardAndSheet(samplePage, false))
+    view.rerender(renderCardAndSheet(samplePage, true))
 
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledTimes(2)
@@ -413,69 +350,34 @@ describe("OpenArtifactSheet", () => {
     const pendingPromise = new Promise((resolve) => {
       resolveInFlight = resolve
     })
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
       .mockReturnValueOnce(pendingPromise as Promise<never>)
-      .mockResolvedValueOnce({
-        embedUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
-        directUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
-        staticDirect: true,
-        contentVersion: "v2",
-        contentOrigin: "https://art-static.alook.page",
-        allowedOrigins: ["https://art-static.alook.page"],
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      })
+      .mockResolvedValueOnce(viewerTokenFixture("sig2", { origin: "https://art-static.alook.page", version: "v2", staticDirect: true, expiresAt }))
 
-    const view = renderCommunity(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
-      </>,
-    )
+    const view = renderCommunity(renderCardAndSheet(samplePage, false))
 
     fireEvent.pointerEnter(screen.getByTestId(tid.openArtifactCard(samplePage.id)))
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledTimes(1)
     })
 
-    view.rerender(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
-      </>,
-    )
+    view.rerender(renderCardAndSheet(samplePage, true))
     await act(async () => {
       await Promise.resolve()
     })
     expect(fetchSpy).toHaveBeenCalledTimes(1)
 
     act(() => {
-      resolveInFlight({
-        embedUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
-        directUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
-        staticDirect: true,
-        contentVersion: "v1",
-        contentOrigin: "https://art-static.alook.page",
-        allowedOrigins: ["https://art-static.alook.page"],
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      })
+      resolveInFlight(viewerTokenFixture("sig1", { origin: "https://art-static.alook.page", staticDirect: true, expiresAt }))
     })
 
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
     expect(frame.getAttribute("src")).toBe("https://art-static.alook.page/_p/v1/sig1/index.html?theme=light")
     expect(fetchSpy).toHaveBeenCalledTimes(1)
 
-    view.rerender(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
-      </>,
-    )
-    view.rerender(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
-      </>,
-    )
+    view.rerender(renderCardAndSheet(samplePage, false))
+    view.rerender(renderCardAndSheet(samplePage, true))
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledTimes(2)
     })
@@ -495,19 +397,11 @@ describe("OpenArtifactSheet", () => {
       if (url.includes("/share")) {
         return { canManage: true, publicAccess: true, shareUrl: "https://alook.page/pub_token_123" }
       }
-      return {
-        embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-        directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-        allowedOrigins: ["https://art-launch.alook.page"],
-        expiresAt: "2026-11-27T13:00:00Z",
-        canManageShare: true,
-      }
+      return viewerTokenFixture("sig", { canManageShare: true })
     })
 
     try {
-      renderCommunity(
-        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-      )
+      renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
 
       await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
       fireEvent.click(screen.getByTestId(tid.openArtifactShareTrigger))
@@ -553,60 +447,44 @@ describe("OpenArtifactSheet", () => {
 
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            error: "Doc was modified by another writer",
-            code: "DOC_ETAG_CONFLICT",
-            current: {
-              title: "Remote Title",
-              markdown: conflictMarkdown,
-              doc: conflictAst,
-              headings: extractDocHeadings(conflictAst),
-              etag: "etag_v2",
-              updatedAt: "2026-12-10T12:01:00.000Z",
-            },
-          }),
-          { status: 409, headers: { "Content-Type": "application/json" } },
-        ),
+        jsonResponse({
+          error: "Doc was modified by another writer",
+          code: "DOC_ETAG_CONFLICT",
+          current: {
+            title: "Remote Title",
+            markdown: conflictMarkdown,
+            doc: conflictAst,
+            headings: extractDocHeadings(conflictAst),
+            etag: "etag_v2",
+            updatedAt: "2026-12-10T12:01:00.000Z",
+          },
+        }, 409),
       )
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            id: sampleDoc.id,
-            type: "docs",
-            title: "Edited Title",
-            markdown: savedMarkdown,
-            doc: savedAst,
-            headings: extractDocHeadings(savedAst),
-            etag: "etag_v3",
-            updatedAt: "2026-12-10T12:02:00.000Z",
-            canEdit: true,
-            canManageShare: true,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
+        jsonResponse({
+          id: sampleDoc.id,
+          type: "docs",
+          title: "Edited Title",
+          markdown: savedMarkdown,
+          doc: savedAst,
+          headings: extractDocHeadings(savedAst),
+          etag: "etag_v3",
+          updatedAt: "2026-12-10T12:02:00.000Z",
+          canEdit: true,
+          canManageShare: true,
+        }),
       )
     vi.stubGlobal("fetch", fetchMock)
 
     try {
-      const view = renderCommunity(
-        <>
-          <MessageOpenArtifactCard page={sampleDoc} />
-          <OpenArtifactSheet page={sampleDoc} open={false} onOpenChange={vi.fn()} />
-        </>,
-      )
+      const view = renderCommunity(renderCardAndSheet(sampleDoc, false))
 
       fireEvent.pointerEnter(screen.getByTestId(tid.openArtifactCard(sampleDoc.id)))
       await waitFor(() => {
         expect(apiSpy).toHaveBeenCalledTimes(1)
       })
 
-      view.rerender(
-        <>
-          <MessageOpenArtifactCard page={sampleDoc} />
-          <OpenArtifactSheet page={sampleDoc} open onOpenChange={vi.fn()} />
-        </>,
-      )
+      view.rerender(renderCardAndSheet(sampleDoc, true))
 
       const reader = await waitFor(() => screen.getByTestId(tid.docReader))
       expect(reader.textContent).toContain("Fast direct R2 read.")
@@ -646,20 +524,11 @@ describe("OpenArtifactSheet", () => {
   })
 
   it("hides top <header> on non-editable Pages and readonly Docs while exposing discreet floating corner actions", async () => {
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
-      embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-      canManageShare: false,
-    })
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce(viewerTokenFixture("sig", { canManageShare: false }))
 
-    const pageView = renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
+    const pageView = renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
     await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
-    const pageSheet = screen.getByTestId(tid.openArtifactSheet)
-    expect(pageSheet.querySelector("header")).toBeNull()
+    expect(screen.getByTestId(tid.openArtifactSheet).querySelector("header")).toBeNull()
     expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
     pageView.unmount()
 
@@ -681,8 +550,7 @@ describe("OpenArtifactSheet", () => {
 
     renderCommunity(<OpenArtifactSheet page={roDoc} open onOpenChange={vi.fn()} />)
     const roReader = await waitFor(() => screen.getByTestId(tid.docReader))
-    const docSheet = screen.getByTestId(tid.openArtifactSheet)
-    expect(docSheet.querySelector("header")).toBeNull()
+    expect(screen.getByTestId(tid.openArtifactSheet).querySelector("header")).toBeNull()
     expect(roReader.parentElement?.getAttribute("data-headerless")).toBe("true")
     expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
     expect(screen.getByTestId(tid.docTocTrigger)).toBeTruthy()
@@ -706,19 +574,16 @@ describe("OpenArtifactSheet", () => {
     })
 
     const fetchMock = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          id: slidesTarget.id,
-          type: "slides",
-          title: "Q4 Deck",
-          markdown: "<!-- theme: swiss -->\n<!-- font: serif -->\n<!-- class: hero-cover -->\n\n# Q4 Deck\n\n---\n\n## Slide Two\n",
-          etag: "sld_v2",
-          updatedAt: "2026-12-16T05:01:00.000Z",
-          canEdit: true,
-          canManageShare: true,
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
+      jsonResponse({
+        id: slidesTarget.id,
+        type: "slides",
+        title: "Q4 Deck",
+        markdown: "<!-- theme: swiss -->\n<!-- font: serif -->\n<!-- class: hero-cover -->\n\n# Q4 Deck\n\n---\n\n## Slide Two\n",
+        etag: "sld_v2",
+        updatedAt: "2026-12-16T05:01:00.000Z",
+        canEdit: true,
+        canManageShare: true,
+      }),
     )
     const originalFetch = globalThis.fetch
     vi.stubGlobal("fetch", fetchMock)
@@ -806,10 +671,10 @@ describe("OpenArtifactSheet", () => {
     const { uploadPageAsset } = await import("@/lib/community/media/open-artifact")
     const originalFetch = globalThis.fetch
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({
+      .mockResolvedValueOnce(jsonResponse({
         path: "./assets/abc.png", name: "abc.png", contentType: "image/png", size: 4, url: "/api/community/pages/p1/assets/abc.png",
-      }), { status: 201, headers: { "Content-Type": "application/json" } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Too large" }), { status: 413, headers: { "Content-Type": "application/json" } }))
+      }, 201))
+      .mockResolvedValueOnce(jsonResponse({ error: "Too large" }, 413))
     vi.stubGlobal("fetch", fetchMock)
     try {
       const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" })
@@ -862,50 +727,26 @@ describe("OpenArtifactSheet", () => {
   })
 
   it("tracks page_preview once on prefetched cache hit and does not double-count retries", async () => {
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    const sendBeacon = stubSendBeacon()
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
 
     // Case 1: Hover prefetch -> click cache hit (0 extra fetches) must still emit page_preview once.
     const apiSpy = vi.spyOn(apiClient, "apiFetch")
-      .mockResolvedValueOnce({
-        embedUrl: "https://art-static.alook.page/_p/v1/sig-cache/index.html",
-        directUrl: "https://art-static.alook.page/_p/v1/sig-cache/index.html",
-        staticDirect: true,
-        contentOrigin: "https://art-static.alook.page",
-        allowedOrigins: ["https://art-static.alook.page"],
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      })
+      .mockResolvedValueOnce(viewerTokenFixture("sig-cache", { origin: "https://art-static.alook.page", staticDirect: true, expiresAt }))
       .mockRejectedValueOnce(new ApiError("Host down", 503))
-      .mockResolvedValueOnce({
-        embedUrl: "https://art-launch.alook.page/_p/v1/sig-retry/index.html",
-        directUrl: "https://art-launch.alook.page/_p/v1/sig-retry/index.html",
-        staticDirect: true,
-        contentOrigin: "https://art-launch.alook.page",
-        allowedOrigins: ["https://art-launch.alook.page"],
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      })
-    const view = renderCommunity(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
-      </>,
-    )
+      .mockResolvedValueOnce(viewerTokenFixture("sig-retry", { staticDirect: true, expiresAt }))
+    const view = renderCommunity(renderCardAndSheet(samplePage, false))
     fireEvent.pointerEnter(screen.getByTestId(tid.openArtifactCard(samplePage.id)))
     await waitFor(() => expect(apiSpy).toHaveBeenCalledTimes(1))
     flushAnalyticsEvents()
     expect(sendBeacon).not.toHaveBeenCalled()
 
-    view.rerender(
-      <>
-        <MessageOpenArtifactCard page={samplePage} />
-        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
-      </>,
-    )
+    view.rerender(renderCardAndSheet(samplePage, true))
     await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
     expect(apiSpy).toHaveBeenCalledTimes(1)
     flushAnalyticsEvents()
-    const cacheBatch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-    expect(cacheBatch.events.filter((e) => e.target === "page_preview")).toHaveLength(1)
+    const cacheEvents = await readBeaconEvents(sendBeacon, 0)
+    expect(cacheEvents.filter((e) => e.target === "page_preview")).toHaveLength(1)
 
     // Case 2: Retry after transient viewer-token failure must not double-count page_preview.
     const retryPage = { ...samplePage, id: "pg_retry_1" }
@@ -914,30 +755,22 @@ describe("OpenArtifactSheet", () => {
     fireEvent.click(retryBtn)
     await waitFor(() => expect(apiSpy).toHaveBeenCalledTimes(3))
     flushAnalyticsEvents()
-    const retryBatch = JSON.parse(await (sendBeacon.mock.calls[1]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-    expect(retryBatch.events.filter((e) => e.target === "page_preview")).toHaveLength(1)
+    const retryEvents = await readBeaconEvents(sendBeacon, 1)
+    expect(retryEvents.filter((e) => e.target === "page_preview")).toHaveLength(1)
   })
 
   it("emits page.open ok on iframe load and timeout on 6s reveal fallback", async () => {
     resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    const sendBeacon = stubSendBeacon()
     vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://art-launch.alook.page/_p/v1/sig-open/index.html",
-      directUrl: "https://art-launch.alook.page/_p/v1/sig-open/index.html",
-      staticDirect: true,
-      contentOrigin: "https://art-launch.alook.page",
-      allowedOrigins: ["https://art-launch.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValue(viewerTokenFixture("sig-open", { staticDirect: true }))
 
     const view = renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
     fireEvent.load(frame)
     flushAnalyticsEvents()
-    const okBatch = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-    expect(okBatch.events.find((e) => e.name === "page.open")).toMatchObject({
+    const okEvents = await readBeaconEvents(sendBeacon, 0)
+    expect(okEvents.find((e) => e.name === "page.open")).toMatchObject({
       kind: "operation", name: "page.open", surface: "page", outcome: "ok", errorCode: "",
     })
 
@@ -953,8 +786,8 @@ describe("OpenArtifactSheet", () => {
       vi.useRealTimers()
     }
     flushAnalyticsEvents()
-    const batches = await Promise.all(sendBeacon.mock.calls.map((c) => (c[1] as Blob).text().then((t) => JSON.parse(t) as { events: Array<Record<string, unknown>> })))
-    const timeoutEvt = batches.flatMap((b) => b.events).find((e) => e.name === "page.open" && e.outcome === "timeout")
+    const allEvents = await readBeaconEvents(sendBeacon)
+    const timeoutEvt = allEvents.find((e) => e.name === "page.open" && e.outcome === "timeout")
     expect(timeoutEvt).toMatchObject({
       kind: "operation", name: "page.open", surface: "page", outcome: "timeout", errorCode: "frame_reveal_timeout",
     })
@@ -963,19 +796,11 @@ describe("OpenArtifactSheet", () => {
 
   it("re-emits page.open across A -> B(unloaded) -> A and close/reopen, and emits error on token failure", async () => {
     resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    const sendBeacon = stubSendBeacon()
     vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
     const apiSpy = vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
       const id = String(url).includes("pg_b") ? "b" : "a"
-      return {
-        embedUrl: `https://art-launch.alook.page/_p/v1/${id}/index.html`,
-        directUrl: `https://art-launch.alook.page/_p/v1/${id}/index.html`,
-        staticDirect: true,
-        contentOrigin: "https://art-launch.alook.page",
-        allowedOrigins: ["https://art-launch.alook.page"],
-        expiresAt: "2026-11-27T13:00:00Z",
-      }
+      return viewerTokenFixture(id, { staticDirect: true })
     })
 
     const pageA = { ...samplePage, id: "pg_a" }
@@ -999,8 +824,7 @@ describe("OpenArtifactSheet", () => {
     await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
 
     flushAnalyticsEvents()
-    const batches = await Promise.all(sendBeacon.mock.calls.map((c) => (c[1] as Blob).text().then((t) => JSON.parse(t) as { events: Array<Record<string, unknown>> })))
-    const openEvents = batches.flatMap((b) => b.events).filter((e) => e.name === "page.open")
+    const openEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "page.open")
     expect(openEvents.map((e) => [e.outcome, e.errorCode])).toEqual([
       ["ok", ""],
       ["ok", ""],

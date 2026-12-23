@@ -1,4 +1,5 @@
-import { canSeePrivateChannel, communityChannelResourceFromStorage, CommunityMessageRefsSchema, CommunityServerResourceSchema, DM_SERVER, extractChannelRefsFromText, formatRef, GROUP_DM_ID_RE, GROUP_SERVER, isServerOwner, parseNameAndTag, parseRef, WORK_SERVER, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResolvedChannelRef, type CommunityServerResource } from "@alook/shared"
+import { canSeePrivateChannel, communityChannelResourceFromStorage, CommunityMessageRefsSchema, CommunityServerResourceSchema, extractChannelRefsFromText, isServerOwner, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResolvedChannelRef, type CommunityServerResource } from "@alook/shared"
+import { asciiNoCase, parseChannelRefDestination } from "@alook/shared/community-resources"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { serverIconUrl } from "./list-channels"
 
@@ -17,43 +18,6 @@ interface ApiChannelRefTarget {
 export type ApiChannelRefTargetResult =
   | { target: ApiChannelRefTarget; resources?: ApiChannelRefResources }
   | { error: 400 | 403 | 404 }
-
-function asciiNoCase(value: string): string {
-  return value.replace(/[A-Z]/g, (char) => char.toLowerCase())
-}
-
-function parseChannelRefDestination(ref: string) {
-  try {
-    const parsed = parseRef(ref)
-    if (parsed.server === DM_SERVER || parsed.server === WORK_SERVER) return null
-    if (parsed.server === GROUP_SERVER) {
-      if (!GROUP_DM_ID_RE.test(parsed.channel)) return null
-      return {
-        ref: formatRef({ ...parsed, seq: undefined }),
-        server: GROUP_SERVER,
-        serverName: "",
-        channel: parsed.channel,
-        threadRootSeq: parsed.threadRootSeq,
-        messageSeq: parsed.seq,
-        isGroup: true as const,
-      }
-    }
-    const handle = parseNameAndTag(parsed.server)
-    if (!handle) return null
-    const server = `${asciiNoCase(handle.name)}#${handle.discriminator}`
-    return {
-      ref: formatRef({ ...parsed, server, seq: undefined }),
-      server,
-      serverName: handle.name,
-      channel: parsed.channel,
-      threadRootSeq: parsed.threadRootSeq,
-      messageSeq: parsed.seq,
-      isGroup: false as const,
-    }
-  } catch {
-    return null
-  }
-}
 
 function serverResourceFromRow(
   row: {

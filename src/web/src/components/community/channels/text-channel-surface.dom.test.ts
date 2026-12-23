@@ -372,6 +372,43 @@ describe("MessageChannelController scroll target ownership", () => {
   })
 })
 
+function surfaceProps(overrides: Record<string, unknown> = {}) {
+  return {
+    channelId: "channel_1",
+    serverId: "server_1",
+    serverParam: "server_1",
+    channelName: "general",
+    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
+    canManagePins: false,
+    anchorMessageId: null,
+    notificationLevel: "default" as const,
+    onSetNotificationLevel: vi.fn(),
+    composerMembers: [],
+    composerMentionCandidates: undefined,
+    channelRefCandidates: [],
+    memberPanelProps: { members: [] },
+    manageMembersDialog: null,
+    uiHandlers: {},
+    onOpenThread: vi.fn(),
+    onOpenProfile: vi.fn(),
+    resolveUserName: (id: string) => id,
+    ...overrides,
+  }
+}
+
+function testMember(id: string, name: string) {
+  return {
+    id,
+    userId: id,
+    name,
+    discriminator: "0001",
+    avatar: name[0]!,
+    status: "online" as const,
+    sub: "",
+    role: "member" as const,
+  }
+}
+
 describe("TextChannelSurface header hierarchy", () => {
   afterEach(() => {
     vi.clearAllMocks()
@@ -382,13 +419,7 @@ describe("TextChannelSurface header hierarchy", () => {
       messages: [{ id: "cached", type: "chat", seq: 1, authorId: "peer", content: "Cached" }],
       initialDisplayReady: true, readSnapshotFetching: true, positionDataState: "pending", navigationBlocked: true,
     }))
-    render(React.createElement(TextChannelSurface, {
-      channelId: "channel_1", serverId: "server_1", serverParam: "server_1", channelName: "general",
-      viewer: { id: "viewer_1", name: "Viewer", avatar: "V" }, canManagePins: false, anchorMessageId: null,
-      notificationLevel: "default", onSetNotificationLevel: vi.fn(), composerMembers: [], channelRefCandidates: [],
-      memberPanelProps: { members: [] }, manageMembersDialog: null, uiHandlers: {}, onOpenThread: vi.fn(),
-      onOpenProfile: vi.fn(), resolveUserName: (id: string) => id,
-    }))
+    render(React.createElement(TextChannelSurface, surfaceProps()))
     expect(mockedMessageList.mock.calls.at(-1)?.[0]).toMatchObject({ initialScrollReady: true, positionDataState: "pending" })
     expect(mockedConversationFooterShell.mock.calls.at(-1)?.[0].inert).toBe(true)
   })
@@ -398,27 +429,7 @@ describe("TextChannelSurface header hierarchy", () => {
     mockedUseChannelMessageFeed.mockReturnValue(feed())
 
     await act(async () => {
-      render(React.createElement(TextChannelSurface, {
-        channelId: "channel_1",
-        serverId: "server_1",
-        serverParam: "server_1",
-        channelName: "general",
-        viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
-        canManagePins: false,
-        anchorMessageId: null,
-        onNavigateParent,
-        notificationLevel: "default",
-        onSetNotificationLevel: vi.fn(),
-        composerMembers: [],
-        composerMentionCandidates: undefined,
-        channelRefCandidates: [],
-        memberPanelProps: { members: [] },
-        manageMembersDialog: null,
-        uiHandlers: {},
-        onOpenThread: vi.fn(),
-        onOpenProfile: vi.fn(),
-        resolveUserName: (userId: string) => userId,
-      }))
+      render(React.createElement(TextChannelSurface, surfaceProps({ onNavigateParent })))
     })
 
     const headerProps = mockedChannelHeader.mock.calls.at(-1)![0]
@@ -429,26 +440,7 @@ describe("TextChannelSurface header hierarchy", () => {
 
   it("wires cached canShowLeaveChannel to ChannelHeader while live onLeaveChannel is pending", () => {
     mockedUseChannelMessageFeed.mockReturnValue(feed())
-    const baseProps = {
-      channelId: "channel_1",
-      serverId: "server_1",
-      serverParam: "server_1",
-      channelName: "general",
-      viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
-      canManagePins: false,
-      anchorMessageId: null,
-      notificationLevel: "default" as const,
-      onSetNotificationLevel: vi.fn(),
-      composerMembers: [],
-      composerMentionCandidates: undefined,
-      channelRefCandidates: [],
-      memberPanelProps: { members: [] },
-      manageMembersDialog: null,
-      uiHandlers: {},
-      onOpenThread: vi.fn(),
-      onOpenProfile: vi.fn(),
-      resolveUserName: (userId: string) => userId,
-    }
+    const baseProps = surfaceProps()
     const view = render(React.createElement(TextChannelSurface, { ...baseProps, canShowLeaveChannel: true }))
     expect(mockedChannelHeader.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({
       showLeave: true,
@@ -464,32 +456,11 @@ describe("TextChannelSurface header hierarchy", () => {
 
   it("keeps pinned reads available while gating live and preview Pin actions", async () => {
     mockedUseChannelMessageFeed.mockReturnValue(feed())
-    const baseProps = {
-      channelId: "channel_1",
-      serverId: "server_1",
-      serverParam: "server_1",
-      channelName: "general",
-      viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
-      anchorMessageId: null,
-      notificationLevel: "default" as const,
-      onSetNotificationLevel: vi.fn(),
-      composerMembers: [],
-      composerMentionCandidates: undefined,
-      channelRefCandidates: [],
-      memberPanelProps: { members: [] },
-      manageMembersDialog: null,
-      uiHandlers: {},
-      onOpenThread: vi.fn(),
-      onOpenProfile: vi.fn(),
-      resolveUserName: (userId: string) => userId,
-    }
+    const baseProps = surfaceProps()
     let renderer: ReturnType<typeof render>
 
     await act(async () => {
-      renderer = render(React.createElement(TextChannelSurface, {
-        ...baseProps,
-        canManagePins: true,
-      }))
+      renderer = render(React.createElement(TextChannelSurface, { ...baseProps, canManagePins: true }))
     })
     expect(mockedMessageList.mock.calls.at(-1)?.[0].onPin).toEqual(expect.any(Function))
     expect(mockedMessageContextSheet).not.toHaveBeenCalled()
@@ -503,10 +474,7 @@ describe("TextChannelSurface header hierarchy", () => {
     expect(mockedChannelHeader.mock.calls.at(-1)?.[0].onToggle).toEqual(expect.any(Function))
 
     act(() => {
-      renderer!.rerender(React.createElement(TextChannelSurface, {
-        ...baseProps,
-        canManagePins: false,
-      }))
+      renderer!.rerender(React.createElement(TextChannelSurface, { ...baseProps, canManagePins: false }))
     })
     expect(mockedMessageList.mock.calls.at(-1)?.[0].onPin).toBeUndefined()
     expect(mockedMessageContextSheet.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({
@@ -518,25 +486,7 @@ describe("TextChannelSurface header hierarchy", () => {
 
   it("keeps the composer in the shared normal-flow footer", () => {
     mockedUseChannelMessageFeed.mockReturnValue(feed())
-    const renderer = render(React.createElement(TextChannelSurface, {
-      channelId: "channel_1",
-      serverId: "server_1",
-      serverParam: "server_1",
-      channelName: "general",
-      viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
-      anchorMessageId: null,
-      notificationLevel: "default",
-      onSetNotificationLevel: vi.fn(),
-      composerMembers: [],
-      composerMentionCandidates: undefined,
-      channelRefCandidates: [],
-      memberPanelProps: { members: [] },
-      manageMembersDialog: null,
-      uiHandlers: {},
-      onOpenThread: vi.fn(),
-      onOpenProfile: vi.fn(),
-      resolveUserName: (userId: string) => userId,
-    }))
+    const renderer = render(React.createElement(TextChannelSurface, surfaceProps()))
 
     expect(mockedConversationFooterShell).toHaveBeenCalled()
     expect(renderer.container.querySelector('[data-slot="community-conversation-surface"]'))
@@ -548,13 +498,7 @@ describe("TextChannelSurface header hierarchy", () => {
 })
 
 it.each([false, true])("projects current pending on the existing text surface and keeps embedded=%s ownership", async embedded => {
-  const props = {
-    channelId: "channel_1", serverId: "server_1", serverParam: "server_1", channelName: "general",
-    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" }, canManagePins: false, anchorMessageId: null,
-    notificationLevel: "default" as const, onSetNotificationLevel: vi.fn(), composerMembers: [], channelRefCandidates: [],
-    memberPanelProps: { members: [] }, manageMembersDialog: null, uiHandlers: {}, onOpenThread: vi.fn(),
-    onOpenProfile: vi.fn(), resolveUserName: (id: string) => id, embedded,
-  }
+  const props = surfaceProps({ embedded })
   let renderer: ReturnType<typeof render> | undefined
   let original: Element | null = null
   for (const state of ["pending", "ready", "empty", "error"] as const) {
@@ -585,11 +529,7 @@ it.each([false, true])("projects current pending on the existing text surface an
 })
 
 it.each([false, true])("retains the text composer shell while qualifying its inherited input activity (embedded=%s)", async embedded => {
-  const props = { channelId: "channel_1", serverId: "server_1", serverParam: "server_1", channelName: "general",
-    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" }, canManagePins: false, anchorMessageId: null,
-    notificationLevel: "default" as const, onSetNotificationLevel: vi.fn(), composerMembers: [], channelRefCandidates: [],
-    memberPanelProps: { members: [] }, manageMembersDialog: null, uiHandlers: {}, onOpenThread: vi.fn(),
-    onOpenProfile: vi.fn(), resolveUserName: (id: string) => id, embedded }
+  const props = surfaceProps({ embedded })
   let view: ReturnType<typeof render> | undefined
   let original: Element | null = null
   for (const [routeActive, navigationBlocked] of [[true, true], [true, false], [false, false], [true, true], [true, false]]) {
@@ -617,18 +557,10 @@ it("passes composer members ordered by recent channel speakers descending while 
       { id: "m3", type: "system", authorId: "u_dave" },
     ],
   }))
-  const member = (id: string, name: string) => ({
-    id, userId: id, name, discriminator: "0001", avatar: name[0]!, status: "online" as const, sub: "", role: "member" as const,
-  })
-  const props = {
-    channelId: "channel_1", serverId: "server_1", serverParam: "server_1", channelName: "general",
-    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" }, canManagePins: false, anchorMessageId: null,
-    notificationLevel: "default" as const, onSetNotificationLevel: vi.fn(),
-    composerMembers: [member("u_alice", "Alice"), member("u_bob", "Bob"), member("u_carol", "Carol"), member("u_dave", "Dave")],
+  const props = surfaceProps({
+    composerMembers: [testMember("u_alice", "Alice"), testMember("u_bob", "Bob"), testMember("u_carol", "Carol"), testMember("u_dave", "Dave")],
     composerMentionCandidates: { loading: false, failed: false },
-    channelRefCandidates: [], memberPanelProps: { members: [] }, manageMembersDialog: null, uiHandlers: {},
-    onOpenThread: vi.fn(), onOpenProfile: vi.fn(), resolveUserName: (id: string) => id,
-  }
+  })
   const view = render(React.createElement(TextChannelSurface, props))
   const passedMembers = mockedComposer.mock.calls.at(-1)?.[0]?.members ?? []
   expect(passedMembers.map((m) => m.userId)).toEqual(["u_carol", "u_bob", "u_alice", "u_dave"])
@@ -639,42 +571,24 @@ it("renders solo private-channel welcome hero with role-gated Add members CTA an
   mockedMessageList.mockClear()
   mockedUseChannelMessageFeed.mockReturnValue(feed({ messages: [] }))
   const onAddMember = vi.fn()
-  const member = (id: string, name: string) => ({
-    id, userId: id, name, discriminator: "0001", avatar: name[0]!, status: "online" as const, sub: "", role: "member" as const,
-  })
-  const baseProps = {
+  const baseProps = surfaceProps({
     channelId: "channel_private",
-    serverId: "server_1",
-    serverParam: "server_1",
     channelName: "launch-notes",
-    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
     isPrivate: true,
-    canManagePins: false,
-    anchorMessageId: null,
-    notificationLevel: "default" as const,
-    onSetNotificationLevel: vi.fn(),
-    composerMembers: [],
     composerMentionCandidates: { loading: false, failed: false },
-    channelRefCandidates: [],
-    manageMembersDialog: null,
-    uiHandlers: {},
-    onOpenThread: vi.fn(),
-    onOpenProfile: vi.fn(),
-    resolveUserName: (id: string) => id,
+  })
+  const panelBase = {
+    membersKnown: true,
+    membersLoading: false,
+    membersFailed: false,
+    membersHasMore: false,
+    onAddMember,
   }
 
   // Solo viewer in resolved private channel with memberActionsEnabled=true shows hero + Add members CTA.
   const view = render(React.createElement(TextChannelSurface, {
     ...baseProps,
-    memberPanelProps: {
-      members: [member("viewer_1", "Viewer")],
-      membersKnown: true,
-      membersLoading: false,
-      membersFailed: false,
-      membersHasMore: false,
-      memberActionsEnabled: true,
-      onAddMember,
-    },
+    memberPanelProps: { ...panelBase, members: [testMember("viewer_1", "Viewer")], memberActionsEnabled: true },
   }))
   const soloHero = mockedMessageList.mock.calls.at(-1)?.[0]?.hero
   expect(soloHero).toBeDefined()
@@ -688,15 +602,7 @@ it("renders solo private-channel welcome hero with role-gated Add members CTA an
   // Role-gated: memberActionsEnabled=false omits the Add members CTA while keeping the solo copy.
   view.rerender(React.createElement(TextChannelSurface, {
     ...baseProps,
-    memberPanelProps: {
-      members: [member("viewer_1", "Viewer")],
-      membersKnown: true,
-      membersLoading: false,
-      membersFailed: false,
-      membersHasMore: false,
-      memberActionsEnabled: false,
-      onAddMember,
-    },
+    memberPanelProps: { ...panelBase, members: [testMember("viewer_1", "Viewer")], memberActionsEnabled: false },
   }))
   const readOnlyHero = mockedMessageList.mock.calls.at(-1)?.[0]?.hero
   expect(readOnlyHero).toBeDefined()
@@ -708,27 +614,14 @@ it("renders solo private-channel welcome hero with role-gated Add members CTA an
   // Auto-hides once a 2nd member joins or on non-private / unresolved channels.
   view.rerender(React.createElement(TextChannelSurface, {
     ...baseProps,
-    memberPanelProps: {
-      members: [member("viewer_1", "Viewer"), member("u_bob", "Bob")],
-      membersKnown: true,
-      membersLoading: false,
-      membersFailed: false,
-      membersHasMore: false,
-      memberActionsEnabled: true,
-      onAddMember,
-    },
+    memberPanelProps: { ...panelBase, members: [testMember("viewer_1", "Viewer"), testMember("u_bob", "Bob")], memberActionsEnabled: true },
   }))
   expect(mockedMessageList.mock.calls.at(-1)?.[0]?.hero).toBeUndefined()
 
   view.rerender(React.createElement(TextChannelSurface, {
     ...baseProps,
     isPrivate: false,
-    memberPanelProps: {
-      members: [member("viewer_1", "Viewer")],
-      membersKnown: true,
-      memberActionsEnabled: true,
-      onAddMember,
-    },
+    memberPanelProps: { ...panelBase, members: [testMember("viewer_1", "Viewer")], memberActionsEnabled: true },
   }))
   expect(mockedMessageList.mock.calls.at(-1)?.[0]?.hero).toBeUndefined()
   view.unmount()
@@ -736,20 +629,7 @@ it("renders solo private-channel welcome hero with role-gated Add members CTA an
 
 it("passes embedded=true to MessageList when secondary is omitted", () => {
   mockedUseChannelMessageFeed.mockReturnValue(feed())
-  const view = render(React.createElement(TextChannelSurface, {
-    channelId: "channel_1",
-    serverId: "server_1",
-    serverParam: "server_1",
-    channelName: "general",
-    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
-    embedded: true,
-    composerMembers: [],
-    memberPanelProps: { members: [] },
-    uiHandlers: {},
-    onOpenThread: vi.fn(),
-    onOpenProfile: vi.fn(),
-    resolveUserName: (id: string) => id,
-  }))
+  const view = render(React.createElement(TextChannelSurface, surfaceProps({ embedded: true })))
   expect(mockedMessageList.mock.calls.at(-1)?.[0]).toMatchObject({
     embedded: true,
     secondary: false,

@@ -15,6 +15,7 @@ import { prefersReducedMotion } from "@/hooks/community/use-inbox-card-exit"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { cn } from "@/lib/utils"
 import {
+  attachDeckBlurGuard,
   attachDeckTouchLockListeners,
   computeHorizontalDragState,
   evaluateDeckGestureStart,
@@ -25,6 +26,7 @@ import {
   isTouchLikePointer,
   resolveDeckSwipeAxis,
   SETTLE_DURATION_MS,
+  watchDeckTransformTransition,
   type DeckSwipeAxis,
 } from "../shell/inbox/inbox-deck-gesture"
 import styles from "./combo-deck.module.css"
@@ -154,21 +156,14 @@ export function ComboCardDeck({
   }, [])
 
   const attachBlurGuard = useCallback(() => {
-    if (blurCleanupRef.current || typeof window === "undefined" || typeof document === "undefined") return
-    const abort = () => {
+    if (blurCleanupRef.current) return
+    blurCleanupRef.current = attachDeckBlurGuard(() => {
       detachBlurGuard()
       if (gestureRef.current) {
         gestureRef.current = null
         resetDeckImmediate()
       }
-    }
-    const onVisibilityChange = () => { if (document.visibilityState === "hidden") abort() }
-    window.addEventListener("blur", abort)
-    document.addEventListener("visibilitychange", onVisibilityChange)
-    blurCleanupRef.current = () => {
-      window.removeEventListener("blur", abort)
-      document.removeEventListener("visibilitychange", onVisibilityChange)
-    }
+    })
   }, [detachBlurGuard, resetDeckImmediate])
 
   const flushPendingSettle = useCallback((): number => {
@@ -234,14 +229,7 @@ export function ComboCardDeck({
       el.setAttribute("data-deck-commit", direction)
       applyVars(direction === "next" ? { frontX: -22, nextP: 1, prevP: 0 } : { frontX: 22, nextP: 0, prevP: 1 })
       const incoming = el.querySelector<HTMLElement>(`[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`)
-      if (incoming) {
-        const onEnd = (ev: TransitionEvent) => {
-          if (ev.target !== incoming || ev.propertyName !== "transform") return
-          completeCommit()
-        }
-        incoming.addEventListener("transitionend", onEnd)
-        settleCleanupRef.current = () => incoming.removeEventListener("transitionend", onEnd)
-      }
+      settleCleanupRef.current = watchDeckTransformTransition(incoming, completeCommit)
       settleTimerRef.current = window.setTimeout(completeCommit, SETTLE_DURATION_MS + 60)
     }
 

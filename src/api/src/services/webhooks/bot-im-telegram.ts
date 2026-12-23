@@ -15,7 +15,7 @@ export function verifyTelegramSecretToken(headerValue: string | null, expectedSe
   return constantTimeStringEqual(provided, expectedSecret)
 }
 
-async function telegramApiCall<T extends { ok?: boolean; description?: string }>(
+export async function telegramApiCall<T extends { ok?: boolean; description?: string }>(
   botToken: string,
   method: string,
   init: RequestInit | undefined,

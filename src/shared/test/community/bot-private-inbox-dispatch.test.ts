@@ -131,50 +131,99 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     sqlite.close()
   })
 
-  it("records wake_trigger audit row and broadcasts when a webhook dispatches", async () => {
-    const createdWebhook = await communityBotWebhook.createBotWebhook(db, {
+  const createWebhook = async (
+    overrides: Partial<Parameters<typeof communityBotWebhook.createBotWebhook>[1]> & {
+      name: string
+      provider: string
+      tokenHash: string
+    },
+  ) => {
+    const created = await communityBotWebhook.createBotWebhook(db, {
       ownerUserId: "owner_1",
       botUserId: "bot_1",
-      name: "GitHub alook",
-      provider: "github",
-      tokenHash: "tok_hash_1",
       signingSecretEnc: null,
       eventFilter: null,
       instruction: "",
       nowMs: 1_700_000_000_000,
+      ...overrides,
     })
-    expect(createdWebhook.ok).toBe(true)
-    if (!createdWebhook.ok) return
-    const webhook = createdWebhook.webhook
-    const delivery = await communityBotWebhook.createBotWebhookDelivery(db, {
+    expect(created.ok).toBe(true)
+    if (!created.ok) throw new Error("expected webhook creation to succeed")
+    return created.webhook
+  }
+
+  const createDelivery = (
+    webhookId: string,
+    overrides: Partial<Parameters<typeof communityBotWebhook.createBotWebhookDelivery>[1]> & {
+      externalDeliveryId: string
+      eventType: string
+      summary: string
+      promptText: string
+    },
+  ) =>
+    communityBotWebhook.createBotWebhookDelivery(db, {
       ownerUserId: "owner_1",
       botUserId: "bot_1",
-      webhookId: webhook.id,
+      webhookId,
+      status: "pending",
+      nowMs: 1_700_000_001_000,
+      ...overrides,
+    })
+
+  const createSchedule = async (
+    overrides: Partial<Parameters<typeof communitySchedule.createScheduleEvent>[1]> & {
+      title: string
+    },
+  ) => {
+    const created = await communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      startAtMs: 1_700_000_000_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_1",
+      sourceChannelId: "ch_1",
+      ...overrides,
+    })
+    expect(created.ok).toBe(true)
+    if (!created.ok) throw new Error("expected schedule creation to succeed")
+    return created.event
+  }
+
+  const listActivity = (limit = 10) =>
+    communityBotAuditLog.listOwnedBotActivityEvents(db, {
+      botId: "bot_1",
+      ownerUserId: "owner_1",
+      limit,
+    })
+
+  const listScheduleInbox = (sourceId: string) =>
+    communityBotPrivateInbox.listPrivateInboxEventsForSource(
+      db,
+      "owner_1",
+      "bot_1",
+      "schedule",
+      sourceId,
+      5,
+    )
+
+  it("records wake_trigger audit row and broadcasts when a webhook dispatches", async () => {
+    const webhook = await createWebhook({ name: "GitHub alook", provider: "github", tokenHash: "tok_hash_1" })
+    const delivery = await createDelivery(webhook.id, {
       externalDeliveryId: "ext_1",
       eventType: "workflow_run.completed",
       summary: "CI failed on PR #1513",
       promptText: "[External Webhook Notification]\nCI failed on PR #1513",
-      status: "pending",
-      nowMs: 1_700_000_001_000,
     })
     const broadcasts: BotAuditWakeBroadcastEvent[] = []
-    const result = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => ({ sent: 1 }),
-      delivery.delivery,
-      {
-        broadcastBotAuditEvent: async (ev) => {
-          broadcasts.push(ev)
-        },
+    const result = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), delivery.delivery, {
+      broadcastBotAuditEvent: async (ev) => {
+        broadcasts.push(ev)
       },
-    )
+    })
 
     expect(result.outcome).toBe("dispatched")
-    const rows = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
-      botId: "bot_1",
-      ownerUserId: "owner_1",
-      limit: 10,
-    })
+    const rows = await listActivity()
     expect(rows).toHaveLength(1)
     expect(rows?.[0]?.kind).toBe("wake_trigger")
     expect(rows?.[0]?.launchId).toBe(delivery.delivery.id)
@@ -202,66 +251,30 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("does not write an audit row when machine is offline, and falls back gracefully if trigger was deleted before resync", async () => {
-    const createdWebhook = await communityBotWebhook.createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      name: "Linear",
-      provider: "linear",
-      tokenHash: "tok_hash_2",
-      signingSecretEnc: null,
-      eventFilter: null,
-      instruction: "",
-      nowMs: 1_700_000_000_000,
-    })
-    expect(createdWebhook.ok).toBe(true)
-    if (!createdWebhook.ok) return
-    const webhook = createdWebhook.webhook
-    const delivery = await communityBotWebhook.createBotWebhookDelivery(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      webhookId: webhook.id,
+    const webhook = await createWebhook({ name: "Linear", provider: "linear", tokenHash: "tok_hash_2" })
+    const delivery = await createDelivery(webhook.id, {
       externalDeliveryId: "ext_2",
       eventType: "Issue.create",
       summary: "ENG-123 opened",
       promptText: "[External Webhook Notification]\nENG-123 opened",
-      status: "pending",
-      nowMs: 1_700_000_001_000,
     })
 
     const broadcasts: BotAuditWakeBroadcastEvent[] = []
-    const offline = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => ({ sent: 0 }),
-      delivery.delivery,
-      {
-        broadcastBotAuditEvent: async (ev) => {
-          broadcasts.push(ev)
-        },
-      },
-    )
+    const captureBroadcast = async (ev: BotAuditWakeBroadcastEvent) => {
+      broadcasts.push(ev)
+    }
+    const offline = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 0 }), delivery.delivery, {
+      broadcastBotAuditEvent: captureBroadcast,
+    })
     expect(offline.outcome).toBe("pending")
     expect(broadcasts).toHaveLength(0)
-    expect(
-      await communityBotAuditLog.listOwnedBotActivityEvents(db, {
-        botId: "bot_1",
-        ownerUserId: "owner_1",
-        limit: 10,
-      }),
-    ).toEqual([])
+    expect(await listActivity()).toEqual([])
 
     // Simulate deleted webhook row while private inbox entry still exists.
     sqlite.prepare("DELETE FROM community_bot_webhook WHERE id = ?").run(webhook.id)
-    const resync = await resyncBotPrivateInboxForBots(
-      db,
-      async () => ({ sent: 1 }),
-      "owner_1",
-      ["bot_1"],
-      {
-        broadcastBotAuditEvent: async (ev) => {
-          broadcasts.push(ev)
-        },
-      },
-    )
+    const resync = await resyncBotPrivateInboxForBots(db, async () => ({ sent: 1 }), "owner_1", ["bot_1"], {
+      broadcastBotAuditEvent: captureBroadcast,
+    })
     expect(resync).toEqual({ attempted: 1, dispatched: 1, blocked: 0, dispatchedBotIds: ["bot_1"] })
     expect(broadcasts).toHaveLength(1)
     expect(broadcasts[0]?.payload).toEqual({
@@ -277,73 +290,28 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   it("keeps webhook dispatch successful even when broadcast throws", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {
-      const createdWebhook = await communityBotWebhook.createBotWebhook(db, {
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        name: "Stripe",
-        provider: "stripe",
-        tokenHash: "tok_hash_3",
-        signingSecretEnc: null,
-        eventFilter: null,
-        instruction: "",
-        nowMs: 1_700_000_000_000,
-      })
-      expect(createdWebhook.ok).toBe(true)
-      if (!createdWebhook.ok) return
-      const webhook = createdWebhook.webhook
-      const delivery = await communityBotWebhook.createBotWebhookDelivery(db, {
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        webhookId: webhook.id,
+      const webhook = await createWebhook({ name: "Stripe", provider: "stripe", tokenHash: "tok_hash_3" })
+      const delivery = await createDelivery(webhook.id, {
         externalDeliveryId: "ext_3",
         eventType: "invoice.paid",
         summary: "Invoice paid",
         promptText: "[External Webhook Notification]\nInvoice paid",
-        status: "pending",
-        nowMs: 1_700_000_001_000,
       })
-      const result = await dispatchBotPrivateInboxEvent(
-        db,
-        async () => ({ sent: 1 }),
-        delivery.delivery,
-        {
-          broadcastBotAuditEvent: async () => {
-            throw new Error("ws-do down")
-          },
+      const result = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), delivery.delivery, {
+        broadcastBotAuditEvent: async () => {
+          throw new Error("ws-do down")
         },
-      )
-      expect(result.outcome).toBe("dispatched")
-      const rows = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
-        botId: "bot_1",
-        ownerUserId: "owner_1",
-        limit: 10,
       })
-      expect(rows).toHaveLength(1)
+      expect(result.outcome).toBe("dispatched")
+      expect(await listActivity()).toHaveLength(1)
     } finally {
       warnSpy.mockRestore()
     }
   })
 
   it("records wake_trigger audit row and broadcasts when a schedule run dispatches", async () => {
-    const created = await communitySchedule.createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Daily triage",
-      description: "Check open issues",
-      startAtMs: 1_700_000_000_000,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_1",
-      sourceChannelId: "ch_1",
-    })
-    expect(created.ok).toBe(true)
-    if (!created.ok) return
-
-    const claimed = await communitySchedule.claimDueEventOccurrence(
-      db,
-      created.event,
-      1_700_000_005_000,
-    )
+    const event = await createSchedule({ title: "Daily triage", description: "Check open issues" })
+    const claimed = await communitySchedule.claimDueEventOccurrence(db, event, 1_700_000_005_000)
     expect(claimed?.status).toBe("pending")
     if (!claimed) return
 
@@ -351,30 +319,21 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     expect(pending).toHaveLength(1)
 
     const broadcasts: BotAuditWakeBroadcastEvent[] = []
-    const result = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => ({ sent: 1 }),
-      pending[0]!,
-      {
-        broadcastBotAuditEvent: async (ev) => {
-          broadcasts.push(ev)
-        },
+    const result = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), pending[0]!, {
+      broadcastBotAuditEvent: async (ev) => {
+        broadcasts.push(ev)
       },
-    )
+    })
 
     expect(result.outcome).toBe("dispatched")
-    const rows = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
-      botId: "bot_1",
-      ownerUserId: "owner_1",
-      limit: 10,
-    })
+    const rows = await listActivity()
     expect(rows).toHaveLength(1)
     expect(rows?.[0]?.kind).toBe("wake_trigger")
     expect(rows?.[0]?.launchId).toBe(`schrun_${claimed.id}`)
     const parsedPayload = AuditLogWakeTriggerPayloadSchema.parse(JSON.parse(rows![0]!.payload))
     expect(parsedPayload).toEqual({
       reason: "schedule",
-      scheduleId: created.event.id,
+      scheduleId: event.id,
       runId: claimed.id,
       title: "Daily triage",
       channel: "/Alook#5620/general",
@@ -394,25 +353,14 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("records wake_trigger audit row with reason=im when an IM trigger dispatches", async () => {
-    const createdIm = await communityBotWebhook.createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
+    const webhook = await createWebhook({
       name: "My Telegram",
       provider: "telegram",
       tokenHash: "tg_tok_hash_1",
       signingSecretEnc: "v1:aa:bb",
       outboundCredsEnc: "v1:cc:dd",
-      eventFilter: null,
-      instruction: "",
-      nowMs: 1_700_000_000_000,
     })
-    expect(createdIm.ok).toBe(true)
-    if (!createdIm.ok) return
-
-    const delivery = await communityBotWebhook.createBotWebhookDelivery(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      webhookId: createdIm.webhook.id,
+    const delivery = await createDelivery(webhook.id, {
       externalDeliveryId: "tg-update-1",
       direction: "inbound",
       senderId: "123456",
@@ -421,33 +369,22 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       eventType: "im.message",
       summary: "Check PR #1514",
       promptText: '{"kind":"im","platform":"telegram","ref":"ext_tg_1","text":"Check PR #1514"}',
-      status: "pending",
-      nowMs: 1_700_000_001_000,
     })
 
     const broadcasts: BotAuditWakeBroadcastEvent[] = []
-    const result = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => ({ sent: 1 }),
-      delivery.delivery,
-      {
-        broadcastBotAuditEvent: async (ev) => {
-          broadcasts.push(ev)
-        },
+    const result = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), delivery.delivery, {
+      broadcastBotAuditEvent: async (ev) => {
+        broadcasts.push(ev)
       },
-    )
+    })
 
     expect(result.outcome).toBe("dispatched")
-    const rows = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
-      botId: "bot_1",
-      ownerUserId: "owner_1",
-      limit: 10,
-    })
+    const rows = await listActivity()
     expect(rows).toHaveLength(1)
     const parsedPayload = AuditLogWakeTriggerPayloadSchema.parse(JSON.parse(rows![0]!.payload))
     expect(parsedPayload).toEqual({
       reason: "im",
-      triggerId: createdIm.webhook.id,
+      triggerId: webhook.id,
       triggerName: "My Telegram",
       platform: "telegram",
       senderLabel: "Alice",
@@ -459,30 +396,13 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
   })
 
   it("A3: resyncBotPrivateInboxForBots caches getBotWakeContext per bot, skips existing backfill, and preserves per-bot FIFO", async () => {
-    const createdWebhook = await communityBotWebhook.createBotWebhook(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      name: "Linear",
-      provider: "linear",
-      tokenHash: "tok_hash_fifo",
-      signingSecretEnc: null,
-      eventFilter: null,
-      instruction: "",
-      nowMs: 1_700_000_000_000,
-    })
-    expect(createdWebhook.ok).toBe(true)
-    if (!createdWebhook.ok) return
-
+    const webhook = await createWebhook({ name: "Linear", provider: "linear", tokenHash: "tok_hash_fifo" })
     for (let i = 1; i <= 3; i++) {
-      await communityBotWebhook.createBotWebhookDelivery(db, {
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        webhookId: createdWebhook.webhook.id,
+      await createDelivery(webhook.id, {
         externalDeliveryId: `ext_fifo_${i}`,
         eventType: "Issue.create",
         summary: `Issue ${i}`,
         promptText: `prompt-${i}`,
-        status: "pending",
         nowMs: 1_700_000_000_000 + i * 1_000,
       })
     }
@@ -544,30 +464,20 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       .run()
 
     // 1. DM schedule run with allowed DM surface -> dispatches, and when push fails -> marks pending error
-    const dmSched = await communitySchedule.createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const dmEventObj = await createSchedule({
       title: "DM reminder",
       description: "ping owner",
-      startAtMs: 1_700_000_000_000,
-      timeZone: "UTC",
-      recurrence: null,
       sourceMessageId: "msg_dm_sched",
       sourceChannelId: "ch_dm_sched",
     })
-    expect(dmSched.ok).toBe(true)
-    if (!dmSched.ok) return
-    const dmRun = await communitySchedule.claimDueEventOccurrence(db, dmSched.event, 1_700_000_005_000)
+    const dmRun = await communitySchedule.claimDueEventOccurrence(db, dmEventObj, 1_700_000_005_000)
     expect(dmRun).not.toBeNull()
     const [dmEvent] = await communityBotPrivateInbox.listPendingPrivateInboxEventsForBot(db, "bot_1", 10)
     expect(dmEvent).toBeDefined()
 
-    const retryRes = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => ({ sent: 0 }),
-      dmEvent!,
-      { notifyScheduleChange: async () => {} },
-    )
+    const retryRes = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 0 }), dmEvent!, {
+      notifyScheduleChange: async () => {},
+    })
     expect(retryRes.outcome).toBe("pending")
 
     // 2. Blocking the DM peer causes schedule dispatch to fail closed with blocked_access
@@ -581,152 +491,70 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
         updatedAt: nowIso,
       })
       .run()
-    const blockedRes = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => ({ sent: 1 }),
-      dmEvent!,
-      { notifyScheduleChange: async () => {} },
-    )
+    const blockedRes = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), dmEvent!, {
+      notifyScheduleChange: async () => {},
+    })
     expect(blockedRes.outcome).toBe("blocked_access")
 
     // 3. resyncBotPrivateInboxForBots backfills a pending schedule run whose private inbox row is missing
-    const sched2 = await communitySchedule.createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
+    const sched2Event = await createSchedule({
       title: "Backfill check",
       description: "test backfill",
       startAtMs: 1_700_000_010_000,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_1",
-      sourceChannelId: "ch_1",
     })
-    expect(sched2.ok).toBe(true)
-    if (!sched2.ok) return
-    const run2 = await communitySchedule.claimDueEventOccurrence(db, sched2.event, 1_700_000_015_000)
+    const run2 = await communitySchedule.claimDueEventOccurrence(db, sched2Event, 1_700_000_015_000)
     expect(run2).not.toBeNull()
     // Remove the inbox row for run2 so resync exercises backfillSchedulePrivateInboxEventsBatch
     sqlite.prepare("DELETE FROM community_bot_private_inbox WHERE source_ref_id = ?").run(run2!.id)
 
-    const resynced = await resyncBotPrivateInboxForBots(
-      db,
-      async () => ({ sent: 1 }),
-      "owner_1",
-      ["bot_1"],
-    )
+    const resynced = await resyncBotPrivateInboxForBots(db, async () => ({ sent: 1 }), "owner_1", ["bot_1"])
     expect(resynced.dispatched).toBe(1)
     expect(resynced.dispatchedBotIds).toEqual(["bot_1"])
   })
 
   it("never duplicates push or clobbers dispatched inbox row when resync dispatches first, and skips deleted/acked runs", async () => {
     const baseMs = 1_700_000_020_000
-    const s1 = await communitySchedule.createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Race with resync",
-      startAtMs: baseMs,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_1",
-      sourceChannelId: "ch_1",
-    })
-    expect(s1.ok).toBe(true)
-    if (!s1.ok) return
-
-    const [c1] = await communitySchedule.claimDueEventOccurrences(db, [s1.event], baseMs)
+    const s1Event = await createSchedule({ title: "Race with resync", startAtMs: baseMs })
+    const [c1] = await communitySchedule.claimDueEventOccurrences(db, [s1Event], baseMs)
     expect(c1?.inboxEvent).not.toBeNull()
 
     // (a) Concurrent /resync-bots dispatches s1 first
     let pushes = 0
-    const resync = await resyncBotPrivateInboxForBots(
-      db,
-      async () => {
-        pushes += 1
-        return { sent: 1 }
-      },
-      "owner_1",
-      ["bot_1"],
-    )
+    const pushCounter = async () => {
+      pushes += 1
+      return { sent: 1 }
+    }
+    const resync = await resyncBotPrivateInboxForBots(db, pushCounter, "owner_1", ["bot_1"])
     expect(resync.dispatched).toBe(1)
     expect(pushes).toBe(1)
 
     // Stale alarm() dispatch with claimed.inboxEvent must NOT push again AND must NOT clobber DB inbox row from "dispatched" -> "ignored"
-    const staleResult = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => {
-        pushes += 1
-        return { sent: 1 }
-      },
-      c1!.inboxEvent!,
-      { prefetchedEvent: c1!.event },
-    )
+    const staleResult = await dispatchBotPrivateInboxEvent(db, pushCounter, c1!.inboxEvent!, {
+      prefetchedEvent: c1!.event,
+    })
     expect(staleResult.outcome).toBe("ignored")
     expect(pushes).toBe(1)
-    const inboxRowsS1 = await communityBotPrivateInbox.listPrivateInboxEventsForSource(
-      db,
-      "owner_1",
-      "bot_1",
-      "schedule",
-      s1.event.id,
-      5,
-    )
+    const inboxRowsS1 = await listScheduleInbox(s1Event.id)
     expect(inboxRowsS1).toHaveLength(1)
     expect(inboxRowsS1[0]?.status).toBe("dispatched")
 
     // (b) Mid-batch acked/completed schedule run skips push and emits no wake audit event
-    const s2 = await communitySchedule.createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Acked before dispatch",
-      startAtMs: baseMs + 60_000,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_1",
-      sourceChannelId: "ch_1",
-    })
-    expect(s2.ok).toBe(true)
-    if (!s2.ok) return
-    const [c2] = await communitySchedule.claimDueEventOccurrences(db, [s2.event], baseMs + 60_000)
+    const s2Event = await createSchedule({ title: "Acked before dispatch", startAtMs: baseMs + 60_000 })
+    const [c2] = await communitySchedule.claimDueEventOccurrences(db, [s2Event], baseMs + 60_000)
     expect(c2?.inboxEvent).not.toBeNull()
-    await communitySchedule.updateScheduleEvent(db, "owner_1", s2.event.id, { ack: true, nowMs: baseMs + 61_000 })
+    await communitySchedule.updateScheduleEvent(db, "owner_1", s2Event.id, { ack: true, nowMs: baseMs + 61_000 })
 
-    const beforeAudit = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
-      botId: "bot_1",
-      ownerUserId: "owner_1",
-      limit: 20,
+    const beforeAudit = await listActivity(20)
+    const ackedResult = await dispatchBotPrivateInboxEvent(db, pushCounter, c2!.inboxEvent!, {
+      prefetchedEvent: c2!.event,
     })
-    const ackedResult = await dispatchBotPrivateInboxEvent(
-      db,
-      async () => {
-        pushes += 1
-        return { sent: 1 }
-      },
-      c2!.inboxEvent!,
-      { prefetchedEvent: c2!.event },
-    )
     expect(ackedResult.outcome).toBe("ignored")
     expect(pushes).toBe(1)
-    const afterAudit = await communityBotAuditLog.listOwnedBotActivityEvents(db, {
-      botId: "bot_1",
-      ownerUserId: "owner_1",
-      limit: 20,
-    })
-    expect(afterAudit.length).toBe(beforeAudit.length)
+    expect((await listActivity(20)).length).toBe(beforeAudit.length)
 
     // (c) Concurrent resync dispatches while a racing dispatch enters markRunOutcome("pending", "machine_offline") -> DB inbox row stays "dispatched"
-    const s3 = await communitySchedule.createScheduleEvent(db, {
-      ownerUserId: "owner_1",
-      createdByUserId: "bot_1",
-      title: "Concurrent markRunOutcome race",
-      startAtMs: baseMs + 120_000,
-      timeZone: "UTC",
-      recurrence: null,
-      sourceMessageId: "msg_1",
-      sourceChannelId: "ch_1",
-    })
-    expect(s3.ok).toBe(true)
-    if (!s3.ok) return
-    const [c3] = await communitySchedule.claimDueEventOccurrences(db, [s3.event], baseMs + 120_000)
+    const s3Event = await createSchedule({ title: "Concurrent markRunOutcome race", startAtMs: baseMs + 120_000 })
+    const [c3] = await communitySchedule.claimDueEventOccurrences(db, [s3Event], baseMs + 120_000)
     expect(c3?.inboxEvent).not.toBeNull()
 
     await dispatchBotPrivateInboxEvent(
@@ -739,14 +567,7 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       c3!.inboxEvent!,
       { prefetchedEvent: c3!.event },
     )
-    const inboxRowsS3 = await communityBotPrivateInbox.listPrivateInboxEventsForSource(
-      db,
-      "owner_1",
-      "bot_1",
-      "schedule",
-      s3.event.id,
-      5,
-    )
+    const inboxRowsS3 = await listScheduleInbox(s3Event.id)
     expect(inboxRowsS3).toHaveLength(1)
     expect(inboxRowsS3[0]?.status).toBe("dispatched")
   })
