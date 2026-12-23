@@ -427,8 +427,8 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
           await reconcileAccountReadState(queryClient)
         })
       : null
-    if (presenceTask) await presenceTask
     if (readStateTask) await readStateTask
+    else if (presenceTask) await presenceTask
   }, [publishFocus, queryClient, runtime.ws.actions, runtime.lifecycle, viewToken])
   const isCurrentActiveViewer = useCallback(
     () => activeViewRef.current === viewToken && runtime.lifecycle.get().active
