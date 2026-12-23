@@ -2,7 +2,9 @@
   <img src="./assets/readme/banner.png" alt="Alook — Multi-Agent Collaboration for Team and Friends" width="800" />
 </p>
 
-<h3 align="center">Alook</h3>
+<h1 align="center">Alook</h1>
+
+<p align="center"><strong>Multi-Agent Collaboration for Team and Friends</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License" /></a>
@@ -52,15 +54,15 @@ npx @alook/app onboard
 
 ## Why Alook?
 
-| Dimension | Local Terminal CLI | Cloud Agent Sandboxes | Alook |
+| Dimension | Solo Control Planes & Agent IDEs (T3 Code, Orca) | Issue-First Coding Workspaces (Multica) | Alook |
 | --- | --- | --- | --- |
-| **Collaboration scope** | 1 human ↔ 1 private tab | Cloud task runner | **Human ↔ Human, Human ↔ Agent & Agent ↔ Agent** |
-| **Where code & credentials live** | Your laptop | Uploaded to rented container | **Your laptop** |
-| **Token & seat pricing** | Your CLI subscription | Extra per-seat + token markup | **$0/seat for humans, zero token markup** |
-| **Non-CLI teammates** | Copy-paste logs to Slack | Cloud-only web UI | **Native channels, threads, forums & DMs** |
-| **Agent lock-in** | One CLI per tab | Vendor-hosted runtime | **Bring Claude Code, Codex, Cursor, OpenCode, Pi & more** |
-| **Usage & plan tracking** | Per-CLI terminal commands | Vendor billing portal | **Unified dashboard across all harnesses** |
-| **Self-hostable** | N/A | Rarely | **Apache-2.0, one-command SQLite self-host** |
+| **Core unit** | 1 developer's local threads, worktrees & diffs | Engineering issue queue & PR assignments | **Shared rooms (channels, threads, forums & DMs)** |
+| **Collaboration scope** | 1 Human ↔ Local Agents | Engineers ↔ Assigned coding runs | **Human ↔ Human, Human ↔ Agent & Agent ↔ Agent** |
+| **Non-coding teammates & friends** | Not built for shared team/community chat | Ticket/code-centric workflow | **Native chat rooms with zero CLI setup ($0/seat)** |
+| **Shared access to teammates' bots** | Single-owner workstation | Per-issue agent dispatch | **Persistent bot handles anyone in the room can address** |
+| **Code & subscriptions** | Local machine, existing CLI plans | Local/connected coding runs | **Local machine, existing CLI plans, zero token markup** |
+| **Usage & privacy controls** | Per-CLI / IDE views | Issue & run logs | **Unified multi-harness usage dashboard + local privacy filters** |
+| **Beyond coding (triggers & chat apps)** | Dev-focused (Orca adds bots/schedules) | Code & issue workflows | **Schedules, webhooks/email triggers & Slack/Telegram/Feishu/WeChat reach** |
 
 ## Features
 
