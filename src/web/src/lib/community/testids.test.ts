@@ -24,6 +24,7 @@ describe("community QA selectors", () => {
     expect(tid.webDesktopDownloadDialog).toBe("community-web-desktop-download-dialog")
     expect(tid.webDesktopDownloadPrimary).toBe("community-web-desktop-download-primary")
     expect(tid.webDesktopDownloadContinue).toBe("community-web-desktop-download-continue")
+    expect(tid.webDesktopDownloadUseTerminal).toBe("community-web-desktop-download-use-terminal")
     expect(tid.webDesktopDownloadAllPlatforms).toBe("community-web-desktop-download-all-platforms")
     expect(tid.webMobileWelcomeDialog).toBe("community-web-mobile-welcome-dialog")
     expect(tid.webMobileWelcomeBots).toBe("community-web-mobile-welcome-bots")

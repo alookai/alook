@@ -681,6 +681,7 @@ export const tid = {
   webDesktopDownloadDialog: "community-web-desktop-download-dialog",
   webDesktopDownloadPrimary: "community-web-desktop-download-primary",
   webDesktopDownloadContinue: "community-web-desktop-download-continue",
+  webDesktopDownloadUseTerminal: "community-web-desktop-download-use-terminal",
   webDesktopDownloadAllPlatforms: "community-web-desktop-download-all-platforms",
   webMobileWelcomeDialog: "community-web-mobile-welcome-dialog",
   webMobileWelcomeBots: "community-web-mobile-welcome-bots",

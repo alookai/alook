@@ -75,6 +75,7 @@ function NewAccountShell({
         <WebDesktopDownloadDialog
           open={open}
           onDismiss={() => setOpen(false)}
+          onUseTerminal={() => setOpen(false)}
           environment={environment}
           installers={installers}
         />

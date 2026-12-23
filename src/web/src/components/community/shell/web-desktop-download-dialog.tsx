@@ -13,6 +13,7 @@ import {
   Download,
   MessageSquare,
   Monitor,
+  Terminal,
 } from "@/components/icons/lucide"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
@@ -125,6 +126,7 @@ export function WebDesktopDownloadDialog({
   open,
   onDismiss,
   onDownload,
+  onUseTerminal,
   onOpenChangeComplete,
   environment,
   installers,
@@ -132,6 +134,7 @@ export function WebDesktopDownloadDialog({
   open: boolean
   onDismiss: () => void
   onDownload?: (delivery: DesktopDownloadDelivery) => void
+  onUseTerminal?: () => void
   onOpenChangeComplete?: (open: boolean) => void
   environment: DownloadEnvironment
   installers: readonly DownloadInstaller[]
@@ -170,9 +173,9 @@ export function WebDesktopDownloadDialog({
           </div>
 
           <DialogHeader className="items-center gap-2 text-center">
-            <DialogTitle>Get Alook for Desktop</DialogTitle>
+            <DialogTitle>Want a smoother start?</DialogTitle>
             <DialogDescription className="max-w-[34ch] text-balance leading-relaxed">
-              Connect your local coding agents in one click and keep bots running seamlessly.
+              If you&apos;d like an easier onboarding experience, download the desktop app. It guides you through setup step by step.
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -210,23 +213,36 @@ export function WebDesktopDownloadDialog({
           >
             Continue in browser
           </Button>
-          {action.showAllPlatforms ? (
-            <a
-              href="/download"
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid={tid.webDesktopDownloadAllPlatforms}
-              onClick={(event) => {
-                if (onDownload) onDownload("download_page")
-                else onDismiss()
-                void handleMessageExternalLinkClick(event, event.currentTarget.href)
-              }}
-              className="mt-1 inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              All platforms
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </a>
-          ) : null}
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-medium text-muted-foreground">
+            {onUseTerminal ? (
+              <button
+                type="button"
+                data-testid={tid.webDesktopDownloadUseTerminal}
+                onClick={onUseTerminal}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Terminal className="size-3.5" aria-hidden="true" />
+                I know how to use the terminal
+              </button>
+            ) : null}
+            {action.showAllPlatforms ? (
+              <a
+                href="/download"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={tid.webDesktopDownloadAllPlatforms}
+                onClick={(event) => {
+                  if (onDownload) onDownload("download_page")
+                  else onDismiss()
+                  void handleMessageExternalLinkClick(event, event.currentTarget.href)
+                }}
+                className="inline-flex items-center gap-1 rounded-sm px-2 py-1 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                All platforms
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </a>
+            ) : null}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
@@ -348,7 +364,7 @@ function WebDesktopDownloadPromptLive({
 }) {
   const {
     open,
-    isMobileExperience,
+    showMobileWelcome,
     environment,
     installers,
     pairMounted,
@@ -359,6 +375,7 @@ function WebDesktopDownloadPromptLive({
     handleDismiss,
     handleDownload,
     handleWantBots,
+    handleUseTerminal,
     handlePairOpenChange,
   } = useWebDesktopDownloadPrompt({ accountId, breakpoint, hasActiveShellOverlay })
 
@@ -373,7 +390,7 @@ function WebDesktopDownloadPromptLive({
 
   return (
     <>
-      {isMobileExperience ? (
+      {showMobileWelcome ? (
         <WebMobileWelcomeDialog
           open={open}
           onWantBots={handleWantBots}
@@ -385,6 +402,7 @@ function WebDesktopDownloadPromptLive({
           open={open}
           onDismiss={handleDismiss}
           onDownload={handleDownload}
+          onUseTerminal={handleUseTerminal}
           onOpenChangeComplete={handleDialogOpenChangeComplete}
           environment={environment}
           installers={installers}
