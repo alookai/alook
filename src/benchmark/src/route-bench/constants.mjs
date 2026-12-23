@@ -26,10 +26,64 @@ export const ROUTE_TYPES = Object.freeze([
   'thread',
 ])
 
+export const ROUTE_BENCH_MODES = Object.freeze([
+  'cold',
+  'warm',
+  'warm-reload',
+])
+
 export const ROUTE_BENCH_BOUNDS = Object.freeze({
   coldSamples: Object.freeze({ min: 1, max: 20 }),
   warmSamples: Object.freeze({ min: 1, max: 50 }),
+  warmReloadSamples: Object.freeze({ min: 0, max: 10 }),
   timeoutMs: Object.freeze({ min: 3000, max: 120000 }),
+})
+
+export const MOBILE_PROFILE = Object.freeze({
+  viewport: Object.freeze({ width: 390, height: 844 }),
+  deviceScaleFactor: 2,
+  hasTouch: true,
+  isMobile: true,
+  cpuThrottleRate: 4,
+})
+
+export const NETWORK_PROFILES = Object.freeze({
+  none: null,
+  'fast-4g': Object.freeze({
+    offline: false,
+    latency: 40,
+    downloadThroughput: Math.round((10 * 1024 * 1024) / 8),
+    uploadThroughput: Math.round((2 * 1024 * 1024) / 8),
+    connectionType: 'cellular4g',
+  }),
+  'slow-4g': Object.freeze({
+    offline: false,
+    latency: 150,
+    downloadThroughput: Math.round((1.6 * 1024 * 1024) / 8),
+    uploadThroughput: Math.round((750 * 1024) / 8),
+    connectionType: 'cellular4g',
+  }),
+})
+
+export const NETWORK_PROFILE_NAMES = Object.freeze(Object.keys(NETWORK_PROFILES))
+
+export const ROUTE_BENCH_BUDGETS = Object.freeze({
+  desktop: Object.freeze({
+    maxWarmClickToInteractiveP95Ms: 300,
+    maxColdClickToInteractiveP95Ms: 1800,
+    maxWarmReloadClickToInteractiveP95Ms: 1500,
+    maxWarmLoafP95Ms: 120,
+    maxColdLoafP95Ms: 300,
+    maxDuplicateRequestsPerSwitch: 0,
+  }),
+  mobile: Object.freeze({
+    maxWarmClickToInteractiveP95Ms: 750,
+    maxColdClickToInteractiveP95Ms: 3500,
+    maxWarmReloadClickToInteractiveP95Ms: 3000,
+    maxWarmLoafP95Ms: 250,
+    maxColdLoafP95Ms: 600,
+    maxDuplicateRequestsPerSwitch: 0,
+  }),
 })
 
 export const SCALE_PRESETS = Object.freeze({

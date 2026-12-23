@@ -1,7 +1,8 @@
 import { chromium } from 'playwright'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { messageEvents } from '../client.mjs'
-import { syncPageClock } from '../browser-probe.mjs'
+import { syncPageClock } from '../telemetry/stats.mjs'
+import { LOADTEST_DOM_REGION_SELECTORS } from '../telemetry/dom-regions.mjs'
 import {
   DEFAULT_TOP_SCRIPTS_LIMIT,
   DOM_REGION_NAMES,
@@ -10,13 +11,7 @@ import {
   summarizeLoafEntries,
 } from './attribution.mjs'
 
-export const DEFAULT_DOM_REGION_SELECTORS = Object.freeze({
-  ServerRail: '[data-alook="server-rail"], [data-testid="community-server-rail-scroll"]',
-  ChannelSidebar: '[data-alook="channel-sidebar"], [data-testid="community-channel-sidebar-scroll"]',
-  MessageList: '[data-alook="message-stream"], [data-testid="community-message-scroller"], [data-message-list-content]',
-  Composer: '[data-testid="community-composer-shell"], [data-alook="composer"], [data-testid="community-composer-input"]',
-  overlaysPortals: '[data-base-ui-portal], [data-slot="dialog-portal"], [data-slot="popover-portal"], [data-slot="sheet-portal"], [data-slot="tooltip-portal"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="sheet-content"], [data-slot="sheet-overlay"], [data-slot="tooltip-content"], [data-slot="dropdown-menu-content"], [data-sonner-toaster], [role="dialog"]',
-})
+export const DEFAULT_DOM_REGION_SELECTORS = LOADTEST_DOM_REGION_SELECTORS
 
 export const DEFAULT_BROWSER_SELECTORS = {
   pathTemplate: '/c/channels/{serverId}/{channelId}',

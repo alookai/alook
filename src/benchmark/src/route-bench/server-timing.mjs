@@ -1,4 +1,9 @@
 import {
+  extractServerTimingFromHeaders,
+  normalizeResourceServerTiming,
+  parseServerTimingEntries,
+} from '../telemetry/server-timing.mjs'
+import {
   normalizeApiEndpoint,
   round2,
   sanitizeAttributionText,
@@ -6,185 +11,18 @@ import {
 } from './attribution-sanitize.mjs'
 import { ROUTE_TYPES } from './constants.mjs'
 
-const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
-const QUERY_COUNT_PATTERNS = [
-  /\b(?:queries|query_count|q|count|n)\s*[:=]\s*(\d+)\b/i,
-  /\b(\d+)\s+quer(?:y|ies)\b/i,
-]
-
-function splitRespectingQuotes(input, delimiter) {
-  const parts = []
-  let current = ''
-  let inQuotes = false
-  let escaped = false
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i]
-    if (inQuotes) {
-      if (escaped) {
-        current += ch
-        escaped = false
-      } else if (ch === '\\') {
-        current += ch
-        escaped = true
-      } else if (ch === '"') {
-        current += ch
-        inQuotes = false
-      } else {
-        current += ch
-      }
-      continue
-    }
-
-    if (ch === '"') {
-      inQuotes = true
-      current += ch
-    } else if (ch === delimiter) {
-      parts.push(current)
-      current = ''
-    } else {
-      current += ch
-    }
-  }
-  parts.push(current)
-  return parts
+export {
+  extractServerTimingFromHeaders,
+  normalizeResourceServerTiming,
 }
 
-function unquoteParamValue(raw) {
-  const trimmed = raw.trim()
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    let out = ''
-    let escaped = false
-    for (let i = 1; i < trimmed.length - 1; i++) {
-      const ch = trimmed[i]
-      if (escaped) {
-        out += ch
-        escaped = false
-      } else if (ch === '\\') {
-        escaped = true
-      } else {
-        out += ch
-      }
-    }
-    return out
-  }
-  return trimmed
-}
-
-function parseQueryCountFromDesc(desc) {
-  if (typeof desc !== 'string' || !desc) return null
-  for (const pattern of QUERY_COUNT_PATTERNS) {
-    const match = desc.match(pattern)
-    if (match) {
-      const parsed = Number.parseInt(match[1], 10)
-      if (Number.isInteger(parsed) && parsed >= 0) return parsed
-    }
-  }
-  return null
-}
-
-function parseNonNegativeDuration(raw) {
-  const numeric = typeof raw === 'number' ? raw : Number(unquoteParamValue(String(raw ?? '')))
-  if (!Number.isFinite(numeric) || numeric < 0) return null
-  return round2(numeric)
-}
-
-export function parseServerTimingHeader(headerValue, { maxEntries = 32, maxDescLength = 120 } = {}) {
-  if (headerValue === null || headerValue === undefined) return []
-  const rawString = Array.isArray(headerValue)
-    ? headerValue.filter(v => typeof v === 'string').join(', ')
-    : typeof headerValue === 'string'
-      ? headerValue
-      : ''
-  if (!rawString.trim()) return []
-
-  const normalized = rawString.replace(/\r?\n/g, ', ')
-  const rawMetrics = splitRespectingQuotes(normalized, ',')
-  const parsed = []
-
-  for (const segment of rawMetrics) {
-    if (parsed.length >= maxEntries) break
-    const trimmedSegment = segment.trim()
-    if (!trimmedSegment) continue
-
-    const tokens = splitRespectingQuotes(trimmedSegment, ';')
-    const rawName = (tokens[0] ?? '').trim()
-    if (!rawName || !HTTP_TOKEN_RE.test(rawName)) continue
-    const name = rawName.toLowerCase().slice(0, 48)
-
-    let durMs = null
-    let desc = null
-
-    for (let i = 1; i < tokens.length; i++) {
-      const param = tokens[i].trim()
-      if (!param) continue
-      const eqIdx = param.indexOf('=')
-      if (eqIdx <= 0) continue
-      const key = param.slice(0, eqIdx).trim().toLowerCase()
-      const val = param.slice(eqIdx + 1)
-      if (key === 'dur') {
-        const candidate = parseNonNegativeDuration(val)
-        if (candidate !== null) durMs = candidate
-      } else if (key === 'desc') {
-        const cleanDesc = sanitizeAttributionText(unquoteParamValue(val), { maxLength: maxDescLength })
-        if (cleanDesc) desc = cleanDesc
-      }
-    }
-
-    const queryCount = parseQueryCountFromDesc(desc)
-    parsed.push({
-      name,
-      durMs,
-      desc,
-      ...(queryCount !== null ? { queryCount } : {}),
-    })
-  }
-
-  return parsed
-}
-
-export function normalizeResourceServerTiming(entries, { maxEntries = 32, maxDescLength = 120 } = {}) {
-  if (!Array.isArray(entries) || entries.length === 0) return []
-  const out = []
-  for (const entry of entries) {
-    if (out.length >= maxEntries) break
-    if (!entry || typeof entry !== 'object') continue
-    const rawName = typeof entry.name === 'string' ? entry.name.trim() : ''
-    if (!rawName || !HTTP_TOKEN_RE.test(rawName)) continue
-    const name = rawName.toLowerCase().slice(0, 48)
-    const durMs = entry.duration === undefined || entry.duration === null
-      ? null
-      : parseNonNegativeDuration(entry.duration)
-    const rawDesc = typeof entry.description === 'string'
-      ? entry.description
-      : typeof entry.desc === 'string'
-        ? entry.desc
-        : ''
-    const desc = sanitizeAttributionText(rawDesc, { maxLength: maxDescLength }) || null
-    const queryCount = parseQueryCountFromDesc(desc)
-    out.push({
-      name,
-      durMs,
-      desc,
-      ...(queryCount !== null ? { queryCount } : {}),
-    })
-  }
-  return out
-}
-
-export function extractServerTimingFromHeaders(headers, opts) {
-  if (!headers || typeof headers !== 'object') return []
-  if (typeof headers.get === 'function') {
-    return parseServerTimingHeader(headers.get('server-timing'), opts)
-  }
-  const values = []
-  for (const [key, val] of Object.entries(headers)) {
-    if (key.toLowerCase() === 'server-timing' && val !== undefined && val !== null) {
-      values.push(Array.isArray(val) ? val.join(', ') : String(val))
-    }
-  }
-  if (values.length === 0) return []
-  return parseServerTimingHeader(values, opts)
+export function parseServerTimingHeader(headerValue, opts = {}) {
+  return parseServerTimingEntries(headerValue, {
+    maxEntries: opts.maxEntries ?? 32,
+    maxDescLength: opts.maxDescLength ?? 120,
+    strictDur: false,
+    roundDur: true,
+  })
 }
 
 function summarizeRequestGroup(requests) {
@@ -196,6 +34,8 @@ function summarizeRequestGroup(requests) {
   const stageBuckets = new Map()
   const d1MaxDurs = []
   const d1MaxDescBuckets = new Map()
+  const d1RowsReadValues = []
+  let d1RowsReadTotal = 0
   let d1MaxCount = 0
   let slowestD1MaxDur = -1
   let slowestD1MaxDesc = null
@@ -211,11 +51,13 @@ function summarizeRequestGroup(requests) {
     serverTimingSampleCount += 1
 
     let totalDurMs = null
+    let reqRowsRead = 0
+    let hasReqRowsRead = false
     for (const metric of timings) {
       if (!metric || typeof metric.name !== 'string') continue
       let bucket = stageBuckets.get(metric.name)
       if (!bucket) {
-        bucket = { count: 0, durs: [], queryCounts: [], slowestDur: -1, slowestDesc: null }
+        bucket = { count: 0, durs: [], queryCounts: [], rowsRead: [], slowestDur: -1, slowestDesc: null }
         stageBuckets.set(metric.name, bucket)
       }
       bucket.count += 1
@@ -237,6 +79,13 @@ function summarizeRequestGroup(requests) {
       }
       if (typeof metric.queryCount === 'number' && Number.isInteger(metric.queryCount) && metric.queryCount >= 0) {
         bucket.queryCounts.push(metric.queryCount)
+      }
+      if (typeof metric.rowsRead === 'number' && Number.isInteger(metric.rowsRead) && metric.rowsRead >= 0) {
+        bucket.rowsRead.push(metric.rowsRead)
+        if (metric.name === 'd1' || metric.name === 'd1_max') {
+          reqRowsRead += metric.rowsRead
+          hasReqRowsRead = true
+        }
       }
       if (metric.name === 'd1_max') {
         d1MaxCount += 1
@@ -261,6 +110,11 @@ function summarizeRequestGroup(requests) {
       }
     }
 
+    if (hasReqRowsRead) {
+      d1RowsReadValues.push(reqRowsRead)
+      d1RowsReadTotal += reqRowsRead
+    }
+
     if (totalDurMs !== null) {
       serverTotals.push(totalDurMs)
       if (typeof req.ttfbMs === 'number' && Number.isFinite(req.ttfbMs)) {
@@ -275,6 +129,7 @@ function summarizeRequestGroup(requests) {
       count: bucket.count,
       durMs: summarizeMetric(bucket.durs),
       queryCount: summarizeMetric(bucket.queryCounts),
+      ...(bucket.rowsRead.length > 0 ? { rowsRead: summarizeMetric(bucket.rowsRead) } : {}),
       ...(name === 'd1_max' ? { slowestDesc: bucket.slowestDesc } : {}),
     }
   }
@@ -306,6 +161,8 @@ function summarizeRequestGroup(requests) {
     serverTimingSampleCount,
     serverTotalMs: summarizeMetric(serverTotals),
     networkOverheadMs: summarizeMetric(networkOverheads),
+    d1RowsRead: summarizeMetric(d1RowsReadValues),
+    d1RowsReadTotal: d1RowsReadValues.length > 0 ? d1RowsReadTotal : null,
     d1Max: {
       count: d1MaxCount,
       durMs: summarizeMetric(d1MaxDurs),
@@ -323,7 +180,7 @@ export function summarizeApiAttribution(samples = [], { activeRouteTypes = ROUTE
 
   for (const routeType of activeRouteTypes) {
     byRouteAndMode[routeType] = {}
-    for (const mode of ['cold', 'warm']) {
+    for (const mode of ['cold', 'warm', 'warm-reload']) {
       const groupReqs = []
       for (const sample of safeSamples) {
         if (sample.routeType !== routeType || sample.mode !== mode) continue
@@ -331,7 +188,9 @@ export function summarizeApiAttribution(samples = [], { activeRouteTypes = ROUTE
           groupReqs.push(req)
         }
       }
-      byRouteAndMode[routeType][mode] = summarizeRequestGroup(groupReqs)
+      if (mode !== 'warm-reload' || groupReqs.length > 0) {
+        byRouteAndMode[routeType][mode] = summarizeRequestGroup(groupReqs)
+      }
     }
   }
 

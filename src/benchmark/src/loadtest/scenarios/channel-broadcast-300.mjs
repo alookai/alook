@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { api, connectReceiver } from '../../client.mjs'
 import { COMMUNITY_CONTRACT_VERSION } from '../../community-contract.mjs'
-import { distribution } from '../../report.mjs'
+import { distribution } from '../../telemetry/stats.mjs'
 import { loginLoadtestAccount, mapWithConcurrency } from '../auth.mjs'
 import { buildStaticSessionAccounts, verifyStaticSession } from '../static-session.mjs'
 import { findSeededTarget, seedLoadtest } from '../seed.mjs'

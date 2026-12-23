@@ -1,4 +1,4 @@
-import { distribution } from '../report.mjs'
+import { distribution } from '../telemetry/stats.mjs'
 import { finiteNumbers, round2 } from '../route-bench/attribution-sanitize.mjs'
 
 export const DEFAULT_FRAME_BUDGET_MS = 16.67

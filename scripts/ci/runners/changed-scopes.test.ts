@@ -633,7 +633,7 @@ describe("canonical execution plan", () => {
     "src/web/auth/index.ts", "src/web/blog/src/app/page.tsx", "src/web/blog/src/content/example.mdx", "src/shared/src/schema.ts",
   ])("preserves the product contract for %s when benchmark changes are mixed in", (product) => {
     const expected = plan([product])
-    const mixed = plan([product, "src/benchmark/src/runner.mjs"])
+    const mixed = plan([product, "src/benchmark/src/cli.mjs"])
     for (const field of ["change_class", "full", "packages", "suites", "jobs", "coverage", "ui", "auth_only", "blog_only"]) expect(mixed[field]).toEqual(expected[field])
   })
 
@@ -651,14 +651,14 @@ describe("canonical execution plan", () => {
     "unknown/code.js",
     ".github/workflows/ci.yml",
   ])("keeps %s mixed with benchmark changes fail-closed", (path) => {
-    expect(plan([path, "src/benchmark/src/runner.mjs"]).full).toBe(true)
+    expect(plan([path, "src/benchmark/src/cli.mjs"]).full).toBe(true)
   })
 
   it("keeps empty, explicit full, fallback, and non-product smoke changes fail-closed", () => {
     expect(plan([]).full).toBe(true)
-    expect(plan(["src/benchmark/src/runner.mjs"], { forceFull: true }).full).toBe(true)
-    expect(plan(["src/benchmark/src/runner.mjs"], { fallbackReason: "diff failed" }).full).toBe(true)
-    expect(plan(["src/benchmark/src/runner.mjs"], { mainSmoke: true }).full).toBe(false)
+    expect(plan(["src/benchmark/src/cli.mjs"], { forceFull: true }).full).toBe(true)
+    expect(plan(["src/benchmark/src/cli.mjs"], { fallbackReason: "diff failed" }).full).toBe(true)
+    expect(plan(["src/benchmark/src/cli.mjs"], { mainSmoke: true }).full).toBe(false)
     expect(plan(["README.md"], { mainSmoke: true }).suites.smoke).toEqual([])
   })
 
@@ -1946,7 +1946,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
   })
 
   it.each([
-    ["src/benchmark/src/runner.mjs", false],
+    ["src/benchmark/src/cli.mjs", false],
     ["src/web/auth/index.ts", false],
   ])("applies main-push policy through the actual CLI diff for %s", (path, full) => {
     const fixture = gitDiffFixture(String(path))

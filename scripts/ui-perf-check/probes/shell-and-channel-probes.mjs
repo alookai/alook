@@ -22,58 +22,99 @@ import {
   COMMUNITY_LIVE_ROOT_HAS_PATTERN,
   COMMUNITY_UNRELATED_CONTAINER_PATTERN,
   LEAK_PROBE_STEADY_BUDGET,
+  RICH_PREVIEW_REVISIT_FLOOR_BUDGET,
 } from '../config.mjs'
 import {
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
+  analyzeRichPreviewRevisitFloor,
   analyzeWarmSwitchFloor,
   collectApiRequestsDuring,
   INBOX_ERROR_SELECTOR,
   INBOX_SKELETON_SELECTOR,
   MENTION_OPTION_SELECTOR,
+  RICH_PREVIEW_SKELETON_SELECTOR,
   settleChannelWarmVisit,
   startDomSelectorObserver,
+  startIframeRemountObserver,
   stopDomSelectorObserver,
+  stopIframeRemountObserver,
   WARM_SWITCH_SKELETON_SELECTOR,
 } from './journey-floor-analyzers.mjs'
 
 export {
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
+  analyzeRichPreviewRevisitFloor,
   analyzeWarmSwitchFloor,
 }
 
-async function runWarmSwitchWithFloor({ cdp, page, scenario, fn }) {
+export async function runWarmSwitchWithFloor({
+  cdp,
+  page,
+  scenario,
+  fn,
+  expectRichPreview = false,
+  maxRichPreviewSkeletonFlashes = RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes,
+  withCdpTraceFn = withAlookCdpTrace,
+}) {
   let latestFloor = null
-  const { analysis } = await withAlookCdpTrace(cdp, page, scenario, async () => {
+  let latestRichPreviewFloor = null
+  const { analysis } = await withCdpTraceFn(cdp, page, scenario, async () => {
     const blockingMessageRequests = []
+    const blockingPreviewRequests = []
     const onRequest = req => {
-      if (req.method() !== 'GET') return
       try {
         const parsed = new URL(req.url())
-        if (/^\/api\/community\/channels\/[^/]+\/messages$/.test(parsed.pathname)) {
+        if (req.method() === 'GET' && /^\/api\/community\/channels\/[^/]+\/messages$/.test(parsed.pathname)) {
           blockingMessageRequests.push(`${parsed.pathname}${parsed.search}`)
+        }
+        if (
+          /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+\/preview-token$/.test(parsed.pathname)
+          || /^\/api\/community\/attachments\//.test(parsed.pathname)
+          || parsed.pathname.includes('/html-preview')
+        ) {
+          blockingPreviewRequests.push(`${parsed.pathname}${parsed.search}`)
         }
       } catch {}
     }
     await startDomSelectorObserver(page, `warm-switch:${scenario}`, WARM_SWITCH_SKELETON_SELECTOR)
+    await startDomSelectorObserver(page, `warm-switch-preview-skeleton:${scenario}`, RICH_PREVIEW_SKELETON_SELECTOR)
+    await startIframeRemountObserver(page, `warm-switch-iframe:${scenario}`)
     page.on('request', onRequest)
     let skeletonCount = 0
+    let previewSkeletonCount = 0
+    let iframeStats = { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 0 }
     try {
       await fn()
     } finally {
       page.off('request', onRequest)
       skeletonCount = await stopDomSelectorObserver(page, `warm-switch:${scenario}`)
+      previewSkeletonCount = await stopDomSelectorObserver(page, `warm-switch-preview-skeleton:${scenario}`)
+      iframeStats = await stopIframeRemountObserver(page, `warm-switch-iframe:${scenario}`)
     }
     latestFloor = analyzeWarmSwitchFloor({
       scenario,
       skeletonCount,
       blockingMessageRequests,
     })
+    latestRichPreviewFloor = analyzeRichPreviewRevisitFloor({
+      scenario,
+      skeletonCount: previewSkeletonCount,
+      maxSkeletonFlashes: maxRichPreviewSkeletonFlashes,
+      iframeRemountCount: iframeStats.remountCount,
+      blockingPreviewRequests,
+      observedPreviewCount: iframeStats.observedPreviewCount,
+      requireObservedPreview: expectRichPreview,
+    })
   })
   if (latestFloor) {
     analysis.warmSwitchFloor = latestFloor
     analysis.hazards.push(...latestFloor.hazards)
+  }
+  if (latestRichPreviewFloor) {
+    analysis.richPreviewRevisitFloor = latestRichPreviewFloor
+    analysis.hazards.push(...latestRichPreviewFloor.hazards)
   }
   return analysis
 }
@@ -215,6 +256,7 @@ export async function runChannelInteractionProbes({
       cdp,
       page,
       scenario: 'warm_channel_switch',
+      expectRichPreview: true,
       fn: async () => {
         await betaRow.click()
         await waitForPainted(page, dataset.serverA.betaCh, 5)

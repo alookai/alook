@@ -25,6 +25,25 @@ export const SCROLL_BENCH_LEGS = Object.freeze([
   'return-to-present',
 ])
 
+export const SCROLL_BENCH_BUDGETS = Object.freeze({
+  desktop: Object.freeze({
+    maxFrameIntervalP95Ms: 34,
+    maxLoafMaxMs: 120,
+    maxBlankFrames: 0,
+    maxIframeRemounts: 0,
+    maxScrollJumpPx: 8,
+    requireHtmlPreview: true,
+  }),
+  mobile: Object.freeze({
+    maxFrameIntervalP95Ms: 50,
+    maxLoafMaxMs: 250,
+    maxBlankFrames: 0,
+    maxIframeRemounts: 0,
+    maxScrollJumpPx: 8,
+    requireHtmlPreview: true,
+  }),
+})
+
 export const SCROLL_BENCH_BOUNDS = Object.freeze({
   pairs: Object.freeze({ min: 1, max: 15 }),
   wheelSteps: Object.freeze({ min: 15, max: 100 }),

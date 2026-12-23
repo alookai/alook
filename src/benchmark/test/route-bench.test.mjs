@@ -432,7 +432,7 @@ test('attachNetworkTracker excludes pre-click in-flight requests using CDP Monot
     timestamp: 2893394.41,
   })
 
-  // Non-community request should be ignored
+  // Static /_next/static/ chunks are now captured with category='static', while unrelated URLs (e.g. /favicon.ico) are ignored
   cdp.emit('Network.requestWillBeSent', {
     requestId: 'req-asset',
     request: { url: 'http://localhost:3000/_next/static/chunk.js', method: 'GET' },
@@ -443,11 +443,24 @@ test('attachNetworkTracker excludes pre-click in-flight requests using CDP Monot
     response: { status: 200, timing: { sendEnd: 0.5, receiveHeadersStart: 3.0 } },
     timestamp: 2893394.40,
   })
+  cdp.emit('Network.requestWillBeSent', {
+    requestId: 'req-favicon',
+    request: { url: 'http://localhost:3000/favicon.ico', method: 'GET' },
+    timestamp: 2893394.395,
+  })
+  cdp.emit('Network.responseReceived', {
+    requestId: 'req-favicon',
+    response: { status: 200, timing: { sendEnd: 0.5, receiveHeadersStart: 1.5 } },
+    timestamp: 2893394.405,
+  })
 
   const drained = tracker.drain()
-  assert.equal(drained.length, 1)
+  assert.equal(drained.length, 2)
   assert.equal(drained[0].path, '/api/community/channels/lt_scale_ch_t_0001_0002/messages?entry=1')
+  assert.equal(drained[0].category, 'api')
   assert.equal(drained[0].ttfbMs, 14)
+  assert.equal(drained[1].path, '/_next/static/chunk.js')
+  assert.equal(drained[1].category, 'static')
 
   tracker.detach()
 })

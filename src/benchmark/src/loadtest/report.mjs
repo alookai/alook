@@ -1,4 +1,4 @@
-import { distribution } from '../report.mjs'
+import { distribution } from '../telemetry/stats.mjs'
 import {
   DEFAULT_BUCKET_SEC,
   DOM_REGION_NAMES,

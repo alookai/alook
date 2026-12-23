@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import { join } from 'node:path'
+import { seedRichPreviewMessagesViaApi } from '../telemetry/rich-preview-seed.mjs'
 import {
   MAX_ROWS_PER_INSERT,
   MAX_SQL_CHUNK_FILE_BYTES,
@@ -27,6 +28,8 @@ export function buildCommonTeardownVerifyTables(globPattern) {
     { table: 'community_channel', predicate: `"id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}'` },
     { table: 'community_channel_member', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}'` },
     { table: 'community_friendship', predicate: `"id" GLOB '${globPattern}' OR "requester_id" GLOB '${globPattern}' OR "addressee_id" GLOB '${globPattern}'` },
+    { table: 'community_message_attachment', predicate: `"message_id" IN (SELECT "id" FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}')` },
+    { table: 'community_attachment', predicate: `"uploader_id" GLOB '${globPattern}'` },
     { table: 'community_message', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}'` },
     { table: 'account_channel_cursor', predicate: `"account_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}'` },
     { table: 'community_read_state_revision', predicate: `"user_id" GLOB '${globPattern}'` },
@@ -108,13 +111,106 @@ export function packSqlChunks(statements, maxChunkBytes = MAX_SQL_CHUNK_FILE_BYT
   return { chunks, statementCount: statements.length, maxStatementBytes }
 }
 
-function messageContentFor(kind, channelId, seq) {
-  const mod = seq % 5
-  if (mod === 0) return `[${kind}] #${seq} in ${channelId}: **route-switch benchmark** verifying \`virtualized\` list layout and fast hydration.`
-  if (mod === 1) return `[${kind}] #${seq}: follow-up status update with *inline emphasis* and \`seq_${seq}\` marker.`
-  if (mod === 2) return `[${kind}] #${seq}:\n- Item A for ${channelId}\n- Item B checking scroll anchoring at seq ${seq}`
-  if (mod === 3) return `> Quoted benchmark note #${seq}\n\nConfirming deterministic high-cardinality message row rendering.`
-  return `[${kind}] #${seq}: quick benchmark message for route switching (${channelId}).`
+function buildRouteBenchMessageSpec(kind, channelId, seq, viewer) {
+  const mod = seq % 7
+  if (mod === 0) {
+    return {
+      type: 'default',
+      content: `[${kind}] #${seq} in ${channelId}: **route-switch benchmark** verifying \`virtualized\` list layout and fast hydration.`,
+      embedsJson: null,
+    }
+  }
+  if (mod === 1) {
+    return {
+      type: 'default',
+      content: [
+        `Code snapshot #${seq} for \`${channelId}\`:`,
+        '```typescript',
+        `export function hydrateRoute_${seq}(id: string, unread: number) {`,
+        '  return { id, unread, ready: true }',
+        '}',
+        '```',
+      ].join('\n'),
+      embedsJson: null,
+    }
+  }
+  if (mod === 2) {
+    return {
+      type: 'default',
+      content: [
+        `[${kind}] #${seq} inline HTML & layout notes:`,
+        '```html',
+        `<section data-bench-card="${seq}"><h3>Route ${channelId}</h3><p>Hydration check #${seq}</p></section>`,
+        '```',
+      ].join('\n'),
+      embedsJson: null,
+    }
+  }
+  if (mod === 3) {
+    return {
+      type: 'default',
+      content: [
+        `> Quoted benchmark note #${seq}`,
+        '',
+        '| Metric | Target | Status |',
+        '| --- | ---: | --- |',
+        `| Switch #${seq} | < 150ms | Active |`,
+      ].join('\n'),
+      embedsJson: null,
+    }
+  }
+  if (mod === 4) {
+    return {
+      type: 'default',
+      content: `[${kind}] #${seq}: rich preview card for ${channelId}.`,
+      embedsJson: JSON.stringify([
+        {
+          title: `Route Preview Card #${seq}`,
+          provider: 'Alook Route Bench',
+          desc: 'Deterministic rich embed card exercising image decode and card layout on route switches.',
+          color: '#3b82f6',
+          thumbnail: { url: '/landing/posters/profile.webp' },
+          fields: [
+            { name: 'Surface', value: kind, inline: true },
+            { name: 'Seq', value: `#${seq}`, inline: true },
+          ],
+          footer: { text: `Fixture ${channelId}` },
+        },
+      ]),
+    }
+  }
+  if (mod === 5 && (seq - 5) % 35 === 7 && viewer) {
+    return {
+      type: 'question',
+      content: `Decision check #${seq}: confirm route benchmark gate.`,
+      embedsJson: JSON.stringify([
+        {
+          kind: 'decision_card',
+          version: 1,
+          summary: `Route gate checkpoint #${seq}`,
+          assignees: [{ userId: viewer.id, handle: `${viewer.name}#${viewer.discriminator}` }],
+          questions: [
+            {
+              id: 'q1',
+              header: 'Rollout',
+              question: `Proceed with route perf gate #${seq}?`,
+              multiSelect: false,
+              allowOther: false,
+              options: [
+                { id: 'o1', label: 'Enforce budget', description: 'Fail CI on regression', recommended: true },
+                { id: 'o2', label: 'Report only', description: 'Collect metrics without failing' },
+              ],
+            },
+          ],
+        },
+      ]),
+    }
+  }
+  return {
+    type: 'default',
+    content: `[${kind}] #${seq}: follow-up status update with *inline emphasis* and \`seq_${seq}\` marker.`,
+    embedsJson: null,
+  }
 }
 
 export function buildUserAndSessionSeedStatements(accounts, nowLit, assertPrefixId) {
@@ -299,41 +395,57 @@ export function buildRouteBenchSeedChunks({
   const channelHeads = []
   const cursorRows = []
 
+  const anchorChannelId = topology.hotTargets?.anchor?.channelId ?? null
+
   const emitMessagePlans = (plans) => {
     const batchRows = []
     const flushBatch = () => {
       if (batchRows.length === 0) return
       statements.push(...buildInsertStatements(
-        'INSERT INTO "community_message" ("id", "author_id", "content", "type", "created_at", "channel_id", "seq") VALUES',
+        'INSERT INTO "community_message" ("id", "author_id", "content", "type", "embeds", "created_at", "channel_id", "seq") VALUES',
         batchRows,
-        'ON CONFLICT("id") DO UPDATE SET "content" = excluded."content";',
+        'ON CONFLICT("id") DO UPDATE SET "content" = excluded."content", "type" = excluded."type", "embeds" = excluded."embeds";',
       ))
       batchRows.length = 0
     }
 
-    for (const plan of plans) {
-      let lastMessageId = null
-      let lastMessageAt = null
+    plans.forEach((plan, planIdx) => {
+      // Leave realistic unread offsets on a deterministic subset of non-anchor hot channels/DMs/threads
+      // so unread dividers, badges, and jump-to-unread hydration are exercised on real route switches.
+      const unreadOffset = (
+        plan.channelId !== anchorChannelId
+        && plan.count >= 20
+        && planIdx % 2 === 1
+      )
+        ? Math.min(plan.count - 5, 5 + (planIdx % 10))
+        : 0
+      const targetReadSeq = Math.max(1, plan.count - unreadOffset)
+      let readMessageId = null
+      let readMessageAt = null
+
       for (let seq = 1; seq <= plan.count; seq++) {
         const msgId = assertScalePrefixId(`${plan.idPrefix}${pad(seq, 4)}`, 'messageId')
         const createdAt = new Date(plan.startMs + seq * 10).toISOString()
         const authorId = seq % 3 === 0 ? plan.peerAuthorId : plan.authorId
-        const content = messageContentFor(plan.kind, plan.channelId, seq)
+        const spec = buildRouteBenchMessageSpec(plan.kind, plan.channelId, seq, topology.viewer)
         batchRows.push(
-          `(${sqlLit(msgId)}, ${sqlLit(authorId)}, ${sqlLit(content)}, 'default', ${sqlLit(createdAt)}, ${sqlLit(plan.channelId)}, ${sqlLit(seq)})`,
+          `(${sqlLit(msgId)}, ${sqlLit(authorId)}, ${sqlLit(spec.content)}, ${sqlLit(spec.type)}, ${sqlLit(spec.embedsJson)}, ${sqlLit(createdAt)}, ${sqlLit(plan.channelId)}, ${sqlLit(seq)})`,
         )
-        if (batchRows.length >= 250) flushBatch()
-        lastMessageId = msgId
-        lastMessageAt = createdAt
+        if (batchRows.length >= 200) flushBatch()
+        if (seq === targetReadSeq) {
+          readMessageId = msgId
+          readMessageAt = createdAt
+        }
       }
       channelHeads.push([plan.channelId, plan.count])
-      if (lastMessageId && lastMessageAt) {
+      if (readMessageId && readMessageAt) {
         const participating = plan.kind === 'text' ? 0 : 1
+        const hasUnread = targetReadSeq < plan.count ? 1 : 0
         cursorRows.push(
-          `(${sqlLit(topology.viewer.id)}, ${sqlLit(plan.channelId)}, ${participating}, 0, ${sqlLit(plan.count)}, ${sqlLit(lastMessageId)}, ${sqlLit(lastMessageAt)}, 0, 0)`,
+          `(${sqlLit(topology.viewer.id)}, ${sqlLit(plan.channelId)}, ${participating}, 0, ${sqlLit(targetReadSeq)}, ${sqlLit(readMessageId)}, ${sqlLit(readMessageAt)}, ${hasUnread}, 0)`,
         )
       }
-    }
+    })
     flushBatch()
   }
 
@@ -382,7 +494,9 @@ export function buildCommonTeardownChunks({
   }
 
   statements.push(
+    `DELETE FROM "community_message_attachment" WHERE "message_id" IN (SELECT "id" FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}');`,
     `DELETE FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_attachment" WHERE "uploader_id" GLOB '${globPattern}';`,
     `DELETE FROM "account_channel_cursor" WHERE "account_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}';`,
     `DELETE FROM "community_channel_member" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}';`,
     `DELETE FROM "community_channel" WHERE "parent_channel_id" IS NOT NULL AND ("id" GLOB '${globPattern}' OR "parent_channel_id" GLOB '${globPattern}');`,
@@ -507,6 +621,7 @@ export async function seedRouteBench(rawOptions = {}) {
   })
 
   const packed = buildRouteBenchSeedChunks({ topology, accounts })
+  const richPreviews = []
   if (!rawOptions.dryRun) {
     await executeSqlChunks(guard, packed.chunks, {
       tmpPrefix: 'alook-route-bench',
@@ -515,6 +630,21 @@ export async function seedRouteBench(rawOptions = {}) {
       timeoutMs: rawOptions.timeoutMs ?? 120000,
       executeWrangler: rawOptions.executeWrangler,
     })
+    const shouldSeedApiRich = rawOptions.skipApiRichSeed !== true
+      && (typeof rawOptions.seedRichAttachmentsFn === 'function' || !rawOptions.executeWrangler)
+    if (shouldSeedApiRich) {
+      const seedRichFn = rawOptions.seedRichAttachmentsFn ?? seedRichPreviewMessagesViaApi
+      const hotTextTargets = (topology.hotTargets?.text ?? []).slice(0, 2)
+      for (const target of hotTextTargets) {
+        richPreviews.push(await seedRichFn({
+          baseUrl: baseUrlForSigning,
+          account: accounts[0],
+          channelId: target.channelId,
+          noncePrefix: `lt-scale-rich-${scale}`,
+          timeoutMs: 30000,
+        }))
+      }
+    }
   }
 
   return {
@@ -530,6 +660,7 @@ export async function seedRouteBench(rawOptions = {}) {
     maxStatementBytes: packed.maxStatementBytes,
     counts: topology.summaryCounts,
     hotTargets: topology.hotTargets,
+    richPreviews,
   }
 }
 

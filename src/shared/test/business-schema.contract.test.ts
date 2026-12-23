@@ -73,7 +73,7 @@ it("keeps bot selection independent from current business version admission", ()
   expect(requestedCommunityContract(headers)).toBe(BUSINESS_SCHEMA_VERSION)
 })
 
-it("keeps benchmark example.config.json aligned with BUSINESS_SCHEMA_VERSION", () => {
-  const example = JSON.parse(readFileSync(new URL("../../benchmark/example.config.json", import.meta.url), "utf8")) as { communityContractVersion?: unknown }
-  expect(example.communityContractVersion).toBe(BUSINESS_SCHEMA_VERSION)
+it("keeps benchmark community-contract wired directly to @alook/shared/community-contract", () => {
+  const source = readFileSync(new URL("../../benchmark/src/community-contract.mjs", import.meta.url), "utf8")
+  expect(source).toContain("@alook/shared/community-contract")
 })

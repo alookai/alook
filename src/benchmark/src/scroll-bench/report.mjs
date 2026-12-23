@@ -1,5 +1,5 @@
 import { round2 } from '../route-bench/attribution-sanitize.mjs'
-import { SCROLL_BENCH_LEGS } from './constants.mjs'
+import { SCROLL_BENCH_BUDGETS, SCROLL_BENCH_LEGS } from './constants.mjs'
 import { summarizeDistributionWithP99 } from './frame-metrics.mjs'
 import { CPU_BUCKET_NAMES } from './profiler.mjs'
 
@@ -65,6 +65,84 @@ function summarizeLegForCondition(samples, legName) {
     actualScrollDeltaPx: pick(l => l.actualScrollDeltaPx),
     returnStartDistanceFromEndPx: pick(l => l.returnStartDistanceFromEndPx),
     historyPaginationRequests: pick(l => l.historyPaginationRequests),
+    blankFrameCount: pick(l => l.blankFrameCount),
+    observedIframeCount: pick(l => l.observedIframeCount),
+    iframeRemountCount: pick(l => l.iframeRemountCount),
+  }
+}
+
+export function evaluateScrollBenchBudget(byLeg, {
+  paginationJump = null,
+  mobile = false,
+  enforceBudget = false,
+  budgetOverrides = null,
+} = {}) {
+  const profile = mobile ? 'mobile' : 'desktop'
+  const thresholds = {
+    ...SCROLL_BENCH_BUDGETS[profile],
+    ...(budgetOverrides && typeof budgetOverrides === 'object' ? budgetOverrides : {}),
+  }
+  const violations = []
+  let evaluatedCells = 0
+  let maxObservedIframes = 0
+
+  for (const legName of ['scroll-up', 'scroll-down']) {
+    for (const cond of ['control', 'arrivals']) {
+      const cell = byLeg?.[legName]?.[cond]
+      if (!cell || cell.n === 0) continue
+      evaluatedCells += 1
+      const frameP95 = cell.frameIntervalP95Ms?.p95
+      const loafMax = cell.loafMaxMs?.max
+      const blankMax = cell.blankFrameCount?.max
+      const observedIframes = cell.observedIframeCount?.max ?? 0
+      const iframeRemountMax = cell.iframeRemountCount?.max
+      if (typeof observedIframes === 'number' && observedIframes > maxObservedIframes) {
+        maxObservedIframes = observedIframes
+      }
+
+      if (typeof thresholds.maxFrameIntervalP95Ms === 'number' && typeof frameP95 === 'number' && frameP95 > thresholds.maxFrameIntervalP95Ms) {
+        violations.push(`[${legName}/${cond}] Frame interval P95 ${frameP95.toFixed(1)}ms exceeds ${thresholds.maxFrameIntervalP95Ms}ms`)
+      }
+      if (typeof thresholds.maxLoafMaxMs === 'number' && typeof loafMax === 'number' && loafMax > thresholds.maxLoafMaxMs) {
+        violations.push(`[${legName}/${cond}] LoAF max ${loafMax.toFixed(1)}ms exceeds ${thresholds.maxLoafMaxMs}ms`)
+      }
+      if (typeof thresholds.maxBlankFrames === 'number' && typeof blankMax === 'number' && blankMax > thresholds.maxBlankFrames) {
+        violations.push(`[${legName}/${cond}] Blank frames max ${blankMax} exceeds ${thresholds.maxBlankFrames}`)
+      }
+      if (typeof thresholds.maxIframeRemounts === 'number' && typeof iframeRemountMax === 'number' && iframeRemountMax > thresholds.maxIframeRemounts) {
+        violations.push(`[${legName}/${cond}] Iframe remounts max ${iframeRemountMax} exceeds ${thresholds.maxIframeRemounts}`)
+      }
+    }
+  }
+
+  if (evaluatedCells === 0) {
+    violations.push('No successful scroll samples available to evaluate performance budget')
+  } else if (thresholds.requireHtmlPreview === true && maxObservedIframes < 1) {
+    violations.push('No HTML preview <iframe> was observed during scroll legs; refusing vacuous iframeRemountCount=0 pass')
+  }
+
+  if (paginationJump) {
+    if (!paginationJump.ok) {
+      violations.push(`[pagination-prepend] Anchor verification failed (${paginationJump.reason ?? 'unknown'})`)
+    } else if (
+      typeof thresholds.maxScrollJumpPx === 'number'
+      && typeof paginationJump.scrollJumpPx === 'number'
+      && paginationJump.scrollJumpPx > thresholds.maxScrollJumpPx
+    ) {
+      violations.push(
+        `[pagination-prepend] Scroll jump ${paginationJump.scrollJumpPx.toFixed(2)}px exceeds ${thresholds.maxScrollJumpPx}px`,
+      )
+    }
+  }
+
+  return {
+    enforced: enforceBudget === true,
+    profile,
+    thresholds,
+    evaluatedCells,
+    maxObservedIframes,
+    passed: violations.length === 0,
+    violations,
   }
 }
 
@@ -145,6 +223,16 @@ export function summarizeScrollBench({
     }
   }
 
+  const paginationJump = metadata.environment?.paginationJump ?? null
+  const budget = evaluateScrollBenchBudget(byLeg, {
+    paginationJump,
+    mobile: metadata.config?.mobile === true,
+    enforceBudget: metadata.config?.enforceBudget === true,
+    budgetOverrides: metadata.config?.budgetOverrides ?? null,
+  })
+  const budgetFailed = budget.enforced && !budget.passed
+  const finalStatus = status ?? (resolvedError || failedSamples > 0 || pageErrors > 0 || budgetFailed ? 'failed' : 'passed')
+
   const traceDataLoss = Boolean(
     profiles?.tracing?.control?.summary?.dataLossOccurred
     || profiles?.tracing?.arrivals?.summary?.dataLossOccurred,
@@ -153,7 +241,7 @@ export function summarizeScrollBench({
   return {
     schemaVersion: 1,
     kind: 'staging-scroll-benchmark',
-    status: resolvedStatus,
+    status: finalStatus,
     error: resolvedError,
     runId: metadata.runId,
     startedAt: metadata.startedAt,
@@ -173,6 +261,8 @@ export function summarizeScrollBench({
       wsDrops: metadata.wsDrops ?? 0,
     },
     byLeg,
+    paginationJump,
+    budget,
     profiling: {
       enabled: profiles?.enabled !== false,
       traceDataLossOccurred: traceDataLoss,
@@ -214,8 +304,8 @@ export function scrollBenchMarkdown(report) {
     '',
     '## Absolute Metrics by Leg (Control vs Arrivals — P50 / P95 / Max)',
     '',
-    '| Leg | Condition | N | Frame P95 (ms) | Dropped Frames | LoAF Total (ms) | LoAF Max (ms) | Layout Dur (ms) | Style Recalc (ms) | Scroll Δ (px) |',
-    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|',
+    '| Leg | Condition | N | Frame P95 (ms) | Dropped Frames | LoAF Total (ms) | LoAF Max (ms) | Blank Frames | Iframe Remounts | Layout Dur (ms) | Style Recalc (ms) | Scroll Δ (px) |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   )
 
   for (const legName of SCROLL_BENCH_LEGS) {
@@ -223,8 +313,29 @@ export function scrollBenchMarkdown(report) {
       const cell = report.byLeg?.[legName]?.[cond]
       if (!cell || cell.n === 0) continue
       lines.push(
-        `| \`${legName}\` | ${cond} | ${cell.n} | ${fmtTriplet(cell.frameIntervalP95Ms)} | ${fmtTriplet(cell.estimatedDroppedFrames, 0)} | ${fmtTriplet(cell.loafTotalMs)} | ${fmtTriplet(cell.loafMaxMs)} | ${fmtTriplet(cell.layoutDurationMsDelta)} | ${fmtTriplet(cell.recalcStyleDurationMsDelta)} | ${fmtNum(cell.actualScrollDeltaPx?.p50, 0)} |`,
+        `| \`${legName}\` | ${cond} | ${cell.n} | ${fmtTriplet(cell.frameIntervalP95Ms)} | ${fmtTriplet(cell.estimatedDroppedFrames, 0)} | ${fmtTriplet(cell.loafTotalMs)} | ${fmtTriplet(cell.loafMaxMs)} | ${fmtNum(cell.blankFrameCount?.max, 0)} | ${fmtNum(cell.iframeRemountCount?.max, 0)} | ${fmtTriplet(cell.layoutDurationMsDelta)} | ${fmtTriplet(cell.recalcStyleDurationMsDelta)} | ${fmtNum(cell.actualScrollDeltaPx?.p50, 0)} |`,
       )
+    }
+  }
+
+  if (report.paginationJump) {
+    lines.push(
+      '',
+      '## Pagination Scroll-Jump Oracle',
+      '',
+      `- **OK**: \`${report.paginationJump.ok}\` | **Anchor**: \`${report.paginationJump.anchorMessageId ?? 'n/a'}\` | **Scroll Jump**: ${fmtNum(report.paginationJump.scrollJumpPx, 2)} px | **Prepended Rows**: ${report.paginationJump.prependedRows ?? 'n/a'}`,
+    )
+  }
+
+  if (report.budget) {
+    lines.push(
+      '',
+      '## Performance Budget Gate',
+      '',
+      `- **Enforced**: \`${report.budget.enforced}\` | **Profile**: \`${report.budget.profile}\` | **Result**: \`${report.budget.passed ? 'PASS' : 'FAIL'}\``,
+    )
+    for (const v of report.budget.violations ?? []) {
+      lines.push(`- ${v}`)
     }
   }
 

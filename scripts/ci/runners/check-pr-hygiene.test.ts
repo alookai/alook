@@ -971,7 +971,7 @@ describe("step-0-reuse gate", () => {
       "src/daemon/agent-driver/test/helper.ts",
       "src/web/blog/src/test/helper.ts",
       "src/web/src/components/button.stories.tsx",
-      "src/benchmark/src/runner.mjs",
+      "src/benchmark/src/cli.mjs",
       "src/web/out/index.js",
       "src/web/.turbo/cache.js",
       "src/web/.wrangler/worker.js",

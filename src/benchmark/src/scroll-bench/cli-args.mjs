@@ -25,6 +25,11 @@ export const SCROLL_BENCH_RUN_FLAG_SPEC = {
   'out-dir': { key: 'outDir', type: 'string' },
   'executable-path': { key: 'executablePath', type: 'string' },
   headless: { key: 'headless', type: 'boolean' },
+  mobile: { key: 'mobile', type: 'boolean' },
+  'require-ticker': { key: 'requireTicker', type: 'boolean' },
+  'test-pagination': { key: 'testPagination', type: 'boolean' },
+  'enforce-budget': { key: 'enforceBudget', type: 'boolean' },
+  budget: { key: 'budget', type: 'string' },
   profile: { key: 'profile', type: 'boolean' },
   'no-profile': { key: 'noProfile', type: 'boolean' },
   'save-raw-trace': { key: 'saveRawTrace', type: 'boolean' },
@@ -62,6 +67,22 @@ export function validateScrollBenchRunOptions(rawOptions = {}) {
   if (saveRawTrace && !profile) {
     throw new Error('Cannot combine --save-raw-trace with --no-profile')
   }
+  const mobile = rawOptions.mobile === true
+  const requireTicker = rawOptions.requireTicker === true
+  const testPagination = rawOptions.testPagination === true
+  const enforceBudget = rawOptions.enforceBudget === true
+  let budgetOverrides = null
+  if (rawOptions.budget !== undefined && rawOptions.budget !== null) {
+    if (typeof rawOptions.budget === 'object') {
+      budgetOverrides = rawOptions.budget
+    } else if (typeof rawOptions.budget === 'string' && rawOptions.budget.trim()) {
+      try {
+        budgetOverrides = JSON.parse(rawOptions.budget)
+      } catch (err) {
+        throw new Error(`Invalid --budget JSON: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
 
   return {
     ...rawOptions,
@@ -69,6 +90,11 @@ export function validateScrollBenchRunOptions(rawOptions = {}) {
     wheelSteps,
     arrivalIntervalMs,
     timeoutMs,
+    mobile,
+    requireTicker,
+    testPagination,
+    enforceBudget,
+    budgetOverrides,
     headless: rawOptions.headless !== false,
     profile,
     saveRawTrace,

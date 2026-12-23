@@ -10,8 +10,9 @@ import {
 } from './constants.mjs'
 import { parseCookiesForContext } from '../route-bench/auth.mjs'
 import { normalizeCdpPerfMetrics } from './frame-metrics.mjs'
+import { dispatchTouchSwipes, measurePaginationScrollJump } from './scroll-ux-oracles.mjs'
 
-export { parseCookiesForContext }
+export { dispatchTouchSwipes, measurePaginationScrollJump, parseCookiesForContext }
 
 const SCROLL_TO_BOTTOM_ARIA_RE = /^Scroll to bottom,\s*([\d,]+)\s+more below$/i
 const JUMP_TO_PRESENT_ARIA_RE = /^Jump to present/i
@@ -135,6 +136,18 @@ export async function installScrollBenchObserver(page) {
       rafActive: false,
       rafId: null,
       rafTimestamps: [],
+      uxTracking: {
+        channelId: null,
+        scroller: null,
+        observer: null,
+        intersectionObserver: null,
+        connectedMsgRows: new Set(),
+        visibleMsgRows: new Set(),
+        blankFrameCount: 0,
+        observedIframeCount: 0,
+        iframeDisconnectedCount: 0,
+        iframeConnectedCount: 0,
+      },
       tickerTracking: {
         channelId: null,
         element: null,
@@ -273,9 +286,122 @@ export async function installScrollBenchObserver(page) {
       return snapshot
     }
 
+    const findScroller = (channelId) => {
+      if (!channelId) return null
+      const surfaces = [...document.querySelectorAll('[data-slot="community-conversation-surface"]')]
+        .filter(s => s.getAttribute('data-channel-id') === channelId && !s.closest('[data-testid="community-thread-split-panel"]'))
+      return surfaces[0]?.querySelector('[data-testid="community-message-scroller"]') ?? null
+    }
+
+    const collectElementsInSubtree = (node, selector) => {
+      if (!(node instanceof Element)) return []
+      const matched = []
+      if (node.matches(selector)) matched.push(node)
+      if (node.childElementCount > 0) {
+        matched.push(...node.querySelectorAll(selector))
+      }
+      return matched
+    }
+
+    const stopUxObserver = () => {
+      if (store.uxTracking.observer) {
+        store.uxTracking.observer.disconnect()
+        store.uxTracking.observer = null
+      }
+      if (store.uxTracking.intersectionObserver) {
+        store.uxTracking.intersectionObserver.disconnect()
+        store.uxTracking.intersectionObserver = null
+      }
+      store.uxTracking.scroller = null
+      store.uxTracking.connectedMsgRows.clear()
+      store.uxTracking.visibleMsgRows.clear()
+    }
+
+    const startUxObserver = (channelId, { preserveCounts = false } = {}) => {
+      stopUxObserver()
+      store.uxTracking.channelId = channelId ?? null
+      if (!preserveCounts) {
+        store.uxTracking.blankFrameCount = 0
+        store.uxTracking.observedIframeCount = 0
+        store.uxTracking.iframeDisconnectedCount = 0
+        store.uxTracking.iframeConnectedCount = 0
+      }
+      const scroller = findScroller(channelId)
+      if (!scroller) return
+      store.uxTracking.scroller = scroller
+      const liveIframes = scroller.querySelectorAll('iframe').length
+      store.uxTracking.observedIframeCount = preserveCounts
+        ? Math.max(store.uxTracking.observedIframeCount, liveIframes)
+        : liveIframes
+
+      const sRect = scroller.getBoundingClientRect()
+      let io = null
+      if (typeof IntersectionObserver === 'function') {
+        io = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting && entry.intersectionRect.height > 0 && entry.intersectionRect.width > 0) {
+              store.uxTracking.visibleMsgRows.add(entry.target)
+            } else {
+              store.uxTracking.visibleMsgRows.delete(entry.target)
+            }
+          }
+        }, { root: scroller, threshold: 0 })
+        store.uxTracking.intersectionObserver = io
+      }
+
+      for (const row of scroller.querySelectorAll('[data-msg-id]')) {
+        store.uxTracking.connectedMsgRows.add(row)
+        const rRect = row.getBoundingClientRect()
+        if (rRect.height > 0 && rRect.bottom > sRect.top && rRect.top < sRect.bottom) {
+          store.uxTracking.visibleMsgRows.add(row)
+        }
+        if (io) io.observe(row)
+      }
+
+      const mo = new MutationObserver((records) => {
+        for (const rec of records) {
+          for (const removed of rec.removedNodes) {
+            for (const row of collectElementsInSubtree(removed, '[data-msg-id]')) {
+              store.uxTracking.connectedMsgRows.delete(row)
+              store.uxTracking.visibleMsgRows.delete(row)
+              if (io) io.unobserve(row)
+            }
+            const removedIframes = collectElementsInSubtree(removed, 'iframe')
+            if (removedIframes.length > 0) {
+              store.uxTracking.iframeDisconnectedCount += removedIframes.length
+            }
+          }
+          for (const added of rec.addedNodes) {
+            for (const row of collectElementsInSubtree(added, '[data-msg-id]')) {
+              store.uxTracking.connectedMsgRows.add(row)
+              if (io) io.observe(row)
+            }
+            const addedIframes = collectElementsInSubtree(added, 'iframe')
+            if (addedIframes.length > 0) {
+              store.uxTracking.iframeConnectedCount += addedIframes.length
+              store.uxTracking.observedIframeCount += addedIframes.length
+            }
+          }
+        }
+      })
+      mo.observe(scroller, { childList: true, subtree: true })
+      store.uxTracking.observer = mo
+    }
+
     const rafTick = (ts) => {
       if (!store.rafActive) return
       store.rafTimestamps.push(ts)
+      if (store.uxTracking.scroller) {
+        if (!store.uxTracking.scroller.isConnected && store.uxTracking.channelId) {
+          startUxObserver(store.uxTracking.channelId, { preserveCounts: true })
+        }
+        const activeCount = store.uxTracking.intersectionObserver
+          ? store.uxTracking.visibleMsgRows.size
+          : store.uxTracking.connectedMsgRows.size
+        if (activeCount === 0) {
+          store.uxTracking.blankFrameCount += 1
+        }
+      }
       store.rafId = requestAnimationFrame(rafTick)
     }
 
@@ -285,6 +411,7 @@ export async function installScrollBenchObserver(page) {
         const stats = readTickerAnimationStats(nf)
         store.tickerTracking.baselineMaxStartTime = stats.maxStartTime
         store.tickerTracking.prepared = true
+        startUxObserver(channelId)
         return { bound: Boolean(nf), baselineMaxStartTime: stats.maxStartTime }
       },
       startLeg(channelId) {
@@ -292,8 +419,12 @@ export async function installScrollBenchObserver(page) {
         store.loafs = store.loafs.filter(item => item.startTime >= now)
         store.rafTimestamps = []
         store.rafActive = true
+        store.uxTracking.blankFrameCount = 0
+        store.uxTracking.iframeDisconnectedCount = 0
+        store.uxTracking.iframeConnectedCount = 0
         if (!store.tickerTracking.prepared && channelId) {
           bindTickerListenersOnce(channelId)
+          startUxObserver(channelId)
         }
         store.rafId = requestAnimationFrame(rafTick)
         return now
@@ -304,6 +435,12 @@ export async function installScrollBenchObserver(page) {
           cancelAnimationFrame(store.rafId)
           store.rafId = null
         }
+        const blankFrameCount = store.uxTracking.blankFrameCount
+        const observedIframeCount = store.uxTracking.observedIframeCount
+        const iframeDisconnectedCount = store.uxTracking.iframeDisconnectedCount
+        const iframeConnectedCount = store.uxTracking.iframeConnectedCount
+        const iframeRemountCount = Math.min(iframeDisconnectedCount, iframeConnectedCount)
+        stopUxObserver()
         const inspectWaapi = options?.inspectWaapi !== false
         const ticker = inspectWaapi
           ? finalizeTickerSnapshot(store.tickerTracking.channelId)
@@ -313,6 +450,11 @@ export async function installScrollBenchObserver(page) {
           frameTimestamps: store.rafTimestamps.slice(),
           loafs: store.loafs.filter(item => item.startTime >= startTs),
           ticker,
+          blankFrameCount,
+          observedIframeCount,
+          iframeRemountCount,
+          iframeDisconnectedCount,
+          iframeConnectedCount,
         }
       },
       finalizeTicker(channelId) {

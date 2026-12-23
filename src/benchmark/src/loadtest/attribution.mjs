@@ -1,4 +1,9 @@
-import { distribution } from '../report.mjs'
+import { distribution, round2, round3 } from '../telemetry/stats.mjs'
+import { redactSensitiveText, sanitizeUrl as sharedSanitizeUrl } from '../telemetry/sanitize.mjs'
+import { parseServerTimingEntries } from '../telemetry/server-timing.mjs'
+import { computeLoafPhaseBreakdown } from '../telemetry/loaf.mjs'
+
+export { redactSensitiveText }
 
 export const DEFAULT_BUCKET_SEC = 10
 export const DEFAULT_OUTLIER_LIMIT = 10
@@ -13,78 +18,9 @@ export const DOM_REGION_NAMES = Object.freeze([
 ])
 
 const MAX_SERVER_TIMING_ENTRIES = 16
-const RFC_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
-const STRICT_NON_NEGATIVE_NUMBER_RE = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
-const URL_IN_TEXT_RE = /\b(?:https?|wss?):\/\/[^\s"'<>]+/gi
-const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g
-const AUTH_SCHEME_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi
-const BETTER_AUTH_COOKIE_RE = /\b(?:__Secure-)?better-auth\.session_token=[^;\s,&"']+/gi
-const HEADER_COOKIE_RE = /\b(set-cookie|cookie)\s*[:=]\s*[^\n]+/gi
-const SENSITIVE_KV_RE = /\b(authorization|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|session[_-]?seed|invite[_-]?token|token|secret|password|passwd|session)\s*([:=])\s*(?:"[^"]*"|'[^']*'|[^\s;,\]})&]+)/gi
-
-function round2(value) {
-  return Math.round(value * 100) / 100
-}
-
-function round3(value) {
-  return Math.round(value * 1000) / 1000
-}
-
-function stripUrlParts(raw) {
-  try {
-    const parsed = new URL(raw)
-    return `${parsed.origin}${parsed.pathname}`
-  } catch {
-    return raw.replace(/[?#].*$/, '').replace(/\/\/[^/@\s]+@/, '//')
-  }
-}
-
-function stripControlChars(input, replacement) {
-  let out = ''
-  let prevWasControl = false
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i)
-    if (code < 32 || code === 127) {
-      if (replacement && !prevWasControl) out += replacement
-      prevWasControl = true
-    } else {
-      out += input[i]
-      prevWasControl = false
-    }
-  }
-  return out
-}
-
-export function redactSensitiveText(input, maxLength = 160) {
-  if (typeof input !== 'string') return null
-  let cleaned = stripControlChars(input, ' ').trim()
-  if (!cleaned) return null
-
-  cleaned = cleaned.replace(URL_IN_TEXT_RE, match => stripUrlParts(match))
-  cleaned = cleaned.replace(BETTER_AUTH_COOKIE_RE, '[REDACTED_COOKIE]')
-  cleaned = cleaned.replace(HEADER_COOKIE_RE, '$1=[REDACTED]')
-  cleaned = cleaned.replace(AUTH_SCHEME_RE, '$1 [REDACTED]')
-  cleaned = cleaned.replace(JWT_RE, '[REDACTED_JWT]')
-  cleaned = cleaned.replace(SENSITIVE_KV_RE, '$1$2[REDACTED]')
-
-  if (cleaned.length > maxLength) {
-    cleaned = cleaned.slice(0, maxLength)
-  }
-  return cleaned
-}
 
 export function sanitizeUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return null
-  const trimmed = stripControlChars(rawUrl, '').trim()
-  if (!trimmed) return null
-
-  let stripped
-  if (/^(?:https?|wss?):\/\//i.test(trimmed)) {
-    stripped = stripUrlParts(trimmed)
-  } else {
-    stripped = trimmed.replace(/[?#].*$/, '').replace(/\/\/[^/@\s]+@/, '//')
-  }
-  return redactSensitiveText(stripped, 200)
+  return sharedSanitizeUrl(rawUrl, { maxLength: 200, keepOrigin: true })
 }
 
 export function sanitizeError(rawError) {
@@ -95,78 +31,18 @@ export function sanitizeMetricDesc(rawDesc) {
   return redactSensitiveText(rawDesc, 120)
 }
 
-function splitUnquoted(input, delimiter) {
-  const parts = []
-  let current = ''
-  let inQuotes = false
-  let escaped = false
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i]
-    if (escaped) {
-      current += ch
-      escaped = false
-      continue
-    }
-    if (inQuotes && ch === '\\') {
-      current += ch
-      escaped = true
-      continue
-    }
-    if (ch === '"') {
-      inQuotes = !inQuotes
-      current += ch
-      continue
-    }
-    if (!inQuotes && ch === delimiter) {
-      parts.push(current)
-      current = ''
-      continue
-    }
-    current += ch
-  }
-  parts.push(current)
-  return parts
-}
-
-function unquoteParamValue(raw) {
-  const trimmed = raw.trim()
-  if (!trimmed) return ''
-  if (trimmed.startsWith('"')) {
-    if (trimmed.length < 2 || !trimmed.endsWith('"')) {
-      return trimmed.slice(1).replace(/\\(.)/g, '$1')
-    }
-    return trimmed.slice(1, -1).replace(/\\(.)/g, '$1')
-  }
-  return trimmed
-}
-
-function parseNonNegativeDur(raw) {
-  const unquoted = unquoteParamValue(raw).trim()
-  if (!STRICT_NON_NEGATIVE_NUMBER_RE.test(unquoted)) return null
-  const value = Number(unquoted)
-  return Number.isFinite(value) && value >= 0 ? value : null
-}
-
-function extractD1QueryCount(rawDesc) {
-  if (typeof rawDesc !== 'string' || !rawDesc) return null
-  const keyMatch = /(?:^|[\s,;([])(?:n|queries|query_count|q|count)\s*[=:]\s*(\d+)(?:\b|$)/i.exec(rawDesc)
-  if (keyMatch) {
-    const parsed = Number.parseInt(keyMatch[1], 10)
-    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
-  }
-  const suffixMatch = /(?:^|[\s,;([])(\d+)\s*(?:queries|query|stmts?|statements?)(?:\b|$)/i.exec(rawDesc)
-  if (suffixMatch) {
-    const parsed = Number.parseInt(suffixMatch[1], 10)
-    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
-  }
-  return null
-}
-
 export function parseServerTiming(header) {
   if (typeof header !== 'string' || !header.trim()) return null
 
-  const rawEntries = splitUnquoted(header, ',')
+  const entries = parseServerTimingEntries(header, {
+    maxEntries: MAX_SERVER_TIMING_ENTRIES,
+    maxDescLength: 120,
+    strictDur: true,
+    roundDur: false,
+    sanitizeDesc: sanitizeMetricDesc,
+  })
+  if (entries.length === 0) return null
+
   const metrics = Object.create(null)
   let metricCount = 0
   let authMs = null
@@ -177,39 +53,8 @@ export function parseServerTiming(header) {
   let wsDoMs = null
   let totalMs = null
 
-  for (const rawEntry of rawEntries) {
-    if (metricCount >= MAX_SERVER_TIMING_ENTRIES) break
-    const trimmedEntry = rawEntry.trim()
-    if (!trimmedEntry) continue
-
-    const segments = splitUnquoted(trimmedEntry, ';')
-    const rawName = (segments[0] ?? '').trim()
-    if (!RFC_TOKEN_RE.test(rawName)) continue
-
-    const name = rawName.toLowerCase()
-    let durMs = null
-    let rawDesc = null
-    let seenDur = false
-    let seenDesc = false
-
-    for (let i = 1; i < segments.length; i++) {
-      const param = segments[i].trim()
-      if (!param) continue
-      const eqIdx = param.indexOf('=')
-      if (eqIdx < 1) continue
-      const key = param.slice(0, eqIdx).trim().toLowerCase()
-      const value = param.slice(eqIdx + 1)
-
-      if (key === 'dur' && !seenDur) {
-        seenDur = true
-        durMs = parseNonNegativeDur(value)
-      } else if (key === 'desc' && !seenDesc) {
-        seenDesc = true
-        rawDesc = unquoteParamValue(value)
-      }
-    }
-
-    const safeDesc = rawDesc !== null ? sanitizeMetricDesc(rawDesc) : null
+  for (const entry of entries) {
+    const { name, durMs, desc: safeDesc, queryCount } = entry
     if (!Object.hasOwn(metrics, name)) {
       metrics[name] = { durMs, desc: safeDesc }
       metricCount++
@@ -222,8 +67,7 @@ export function parseServerTiming(header) {
       authMs = authMs === null ? durMs : round3(authMs + durMs)
     } else if (name === 'd1') {
       if (durMs !== null) d1Ms = d1Ms === null ? durMs : round3(d1Ms + durMs)
-      const queries = extractD1QueryCount(rawDesc)
-      if (queries !== null) d1Queries = d1Queries === null ? queries : d1Queries + queries
+      if (typeof queryCount === 'number') d1Queries = d1Queries === null ? queryCount : d1Queries + queryCount
     } else if (name === 'd1_max' || name === 'd1-max') {
       if (durMs !== null) {
         if (d1MaxMs === null || durMs > d1MaxMs) {
@@ -662,60 +506,14 @@ export function computeAttribution({
 }
 
 export function computeLoafPhaseSplit(entry) {
-  const startTime = Number(entry?.startTime)
-  const duration = Number(entry?.duration)
-  if (!Number.isFinite(startTime) || startTime < 0 || !Number.isFinite(duration) || duration < 0) {
-    return {
-      valid: false,
-      hasRenderPhase: false,
-      workBeforeRenderMs: 0,
-      preLayoutRenderMs: 0,
-      styleAndLayoutMs: 0,
-      renderTotalMs: 0,
-    }
-  }
-
-  const endTime = startTime + duration
-  const renderStart = Number(entry?.renderStart ?? 0)
-  const styleAndLayoutStart = Number(entry?.styleAndLayoutStart ?? 0)
-  const hasRenderStart = Number.isFinite(renderStart) && renderStart > 0 && renderStart >= startTime && renderStart <= endTime
-
-  if (!hasRenderStart) {
-    return {
-      valid: true,
-      hasRenderPhase: false,
-      workBeforeRenderMs: duration,
-      preLayoutRenderMs: 0,
-      styleAndLayoutMs: 0,
-      renderTotalMs: 0,
-    }
-  }
-
-  const workBeforeRenderMs = renderStart - startTime
-  const renderTotalMs = endTime - renderStart
-  const hasStyleAndLayoutStart = Number.isFinite(styleAndLayoutStart)
-    && styleAndLayoutStart > 0
-    && styleAndLayoutStart >= renderStart
-    && styleAndLayoutStart <= endTime
-
-  if (!hasStyleAndLayoutStart) {
-    return {
-      valid: true,
-      hasRenderPhase: true,
-      workBeforeRenderMs,
-      preLayoutRenderMs: renderTotalMs,
-      styleAndLayoutMs: 0,
-      renderTotalMs,
-    }
-  }
-
+  const breakdown = computeLoafPhaseBreakdown(entry)
   return {
-    valid: true,
-    hasRenderPhase: true,
-    workBeforeRenderMs,
-    preLayoutRenderMs: styleAndLayoutStart - renderStart,
-    styleAndLayoutMs: endTime - styleAndLayoutStart,
-    renderTotalMs,
+    valid: breakdown.valid,
+    hasRenderPhase: breakdown.hasRender,
+    workBeforeRenderMs: breakdown.scriptMs,
+    preLayoutRenderMs: breakdown.preLayoutRenderMs,
+    styleAndLayoutMs: breakdown.styleAndLayoutMs,
+    renderTotalMs: breakdown.renderTotalMs,
   }
 }
 

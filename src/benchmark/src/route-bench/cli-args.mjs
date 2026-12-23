@@ -1,5 +1,6 @@
 import { parseLoadtestFlags } from '../loadtest/cli-args.mjs'
 import {
+  NETWORK_PROFILE_NAMES,
   ROUTE_BENCH_BOUNDS,
   ROUTE_TYPES,
   SCALE_NAMES,
@@ -38,12 +39,17 @@ export const ROUTE_BENCH_RUN_FLAG_SPEC = {
   routes: { key: 'routes', type: 'string' },
   'cold-samples': { key: 'coldSamples', type: 'int' },
   'warm-samples': { key: 'warmSamples', type: 'int' },
+  'warm-reload-samples': { key: 'warmReloadSamples', type: 'int' },
   'timeout-ms': { key: 'timeoutMs', type: 'int' },
   'session-seed': { key: 'sessionSeed', type: 'string' },
   'auth-secret': { key: 'authSecret', type: 'string' },
   'out-dir': { key: 'outDir', type: 'string' },
   'executable-path': { key: 'executablePath', type: 'string' },
   headless: { key: 'headless', type: 'boolean' },
+  mobile: { key: 'mobile', type: 'boolean' },
+  'network-profile': { key: 'networkProfile', type: 'string' },
+  'enforce-budget': { key: 'enforceBudget', type: 'boolean' },
+  budget: { key: 'budget', type: 'string' },
   'cpu-profile': { key: 'cpuProfile', type: 'boolean' },
   'no-cpu-profile': { key: 'noCpuProfile', type: 'boolean' },
 }
@@ -97,11 +103,34 @@ export function validateRouteBenchRunOptions(rawOptions = {}) {
     ROUTE_BENCH_BOUNDS.warmSamples,
     '--warm-samples',
   )
+  const warmReloadSamples = assertBoundedInt(
+    rawOptions.warmReloadSamples ?? 0,
+    ROUTE_BENCH_BOUNDS.warmReloadSamples,
+    '--warm-reload-samples',
+  )
   const timeoutMs = assertBoundedInt(
     rawOptions.timeoutMs ?? 30000,
     ROUTE_BENCH_BOUNDS.timeoutMs,
     '--timeout-ms',
   )
+  const mobile = rawOptions.mobile === true
+  const networkProfile = rawOptions.networkProfile ?? (mobile ? 'fast-4g' : 'none')
+  if (!NETWORK_PROFILE_NAMES.includes(networkProfile)) {
+    throw new Error(`Invalid --network-profile "${String(networkProfile)}"; allowed: ${NETWORK_PROFILE_NAMES.join(', ')}`)
+  }
+  const enforceBudget = rawOptions.enforceBudget === true
+  let budgetOverrides = null
+  if (rawOptions.budget !== undefined && rawOptions.budget !== null) {
+    if (typeof rawOptions.budget === 'object') {
+      budgetOverrides = rawOptions.budget
+    } else if (typeof rawOptions.budget === 'string' && rawOptions.budget.trim()) {
+      try {
+        budgetOverrides = JSON.parse(rawOptions.budget)
+      } catch (err) {
+        throw new Error(`Invalid --budget JSON: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
 
   if (rawOptions.cpuProfile === true && rawOptions.noCpuProfile === true) {
     throw new Error('Cannot combine --cpu-profile=true with --no-cpu-profile')
@@ -116,7 +145,12 @@ export function validateRouteBenchRunOptions(rawOptions = {}) {
     routes,
     coldSamples,
     warmSamples,
+    warmReloadSamples,
     timeoutMs,
+    mobile,
+    networkProfile,
+    enforceBudget,
+    budgetOverrides,
     headless: rawOptions.headless !== false,
     cpuProfile,
   }

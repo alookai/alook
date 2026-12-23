@@ -11,6 +11,16 @@ export const PEER2_EMAIL = 'perf-check-peer2@alook.local'
 
 export const PERF_DOC_TITLE = 'PerfCheck 50KB Architecture Spec'
 export const PERF_DOC_TARGET_BYTES = 50 * 1024
+export const PERF_HTML_PREVIEW_FILENAME = 'perf-inline-preview.html'
+export const PERF_HTML_PREVIEW_BODY = [
+  '<!doctype html><html><head><meta charset="utf-8" /><style>',
+  'html,body{margin:0;padding:0;background:transparent;font-family:system-ui,sans-serif;color:var(--foreground,#111)}',
+  '.box{padding:12px 14px;border-radius:10px;border:1px solid rgba(128,128,128,.25)}',
+  '</style></head><body><div class="box" data-perf-inline-html="1">',
+  '<strong>PerfCheck Inline HTML Preview</strong>',
+  '<p style="margin:6px 0 0;font-size:12px">Exercises warm channel revisit iframe retention and zero skeleton flash.</p>',
+  '</div></body></html>',
+].join('')
 
 export const RICH_BODIES = [
   i => `Release check #${i}: **verified** \`useChannelMessages\` and \`ThemeColorSync\`. See https://example.com/run/${i}.`,
@@ -102,6 +112,29 @@ export class HttpClient {
       return data
     }
     throw new Error(`${method} ${pathname} failed after retries`)
+  }
+  async uploadHtmlPreview(channelId) {
+    const form = new FormData()
+    form.append('file', new Blob([PERF_HTML_PREVIEW_BODY], { type: 'text/html' }), PERF_HTML_PREVIEW_FILENAME)
+    const headers = {
+      origin: this.baseUrl,
+      'x-alook-community-contract': String(BUSINESS_SCHEMA_VERSION),
+    }
+    const ck = this.cookieHeader()
+    if (ck) headers.cookie = ck
+    const res = await fetch(`${this.baseUrl}/api/community/channels/${encodeURIComponent(channelId)}/attachments`, {
+      method: 'POST',
+      headers,
+      body: form,
+    })
+    this.ingestCookies(res)
+    const text = await res.text()
+    let data = null
+    try { data = text ? JSON.parse(text) : null } catch { data = text }
+    if (!res.ok || !data?.id) {
+      throw new Error(`POST /api/community/channels/${channelId}/attachments -> ${res.status}: ${typeof data === 'string' ? data.slice(0, 200) : JSON.stringify(data)}`)
+    }
+    return data.id
   }
   async auth(email, name) {
     let res = await fetch(`${this.baseUrl}/api/auth/sign-in/email`, {
@@ -271,7 +304,22 @@ export async function seedDataset(baseUrl, root) {
     })
   }
   const largeMsgs = await seedMessages(largeCh.id, 50, [owner, peer1, peer2])
-  await seedMessages(betaCh.id, 50, [owner, peer1, peer2])
+  const betaMsgs = await seedMessages(betaCh.id, 50, [owner, peer1, peer2])
+  const existingBetaPreview = betaMsgs.find(m => typeof m?.content === 'string' && m.content.includes('[alook-html-preview]('))
+  let htmlPreviewAttachmentId = existingBetaPreview?.attachments?.[0]?.id ?? null
+  if (!existingBetaPreview) {
+    htmlPreviewAttachmentId = await owner.uploadHtmlPreview(betaCh.id)
+    await owner.req(
+      'POST',
+      `/api/community/channels/${betaCh.id}/messages`,
+      {
+        content: `[alook-html-preview](${htmlPreviewAttachmentId})`,
+        attachments: [htmlPreviewAttachmentId],
+        nonce: `perfcheck-html-preview-${betaCh.id}`,
+      },
+      { pace: true },
+    )
+  }
   await seedMessages(serverBCh.id, 50, [owner, peer1, peer2])
   await seedMessages(dm1.id, 40, [owner, peer1])
   await seedMessages(dm2.id, 40, [owner, peer2])
@@ -473,6 +521,7 @@ export async function seedDataset(baseUrl, root) {
       smallCh: smallCh.id,
       largeCh: largeCh.id,
       betaCh: betaCh.id,
+      htmlPreviewAttachmentId,
       docsCh: designReviewCh?.id ?? null,
       docsPageId,
       docsBytes,
