@@ -414,7 +414,6 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       railChangedUserId: targetIsBot ? undefined : target.userId,
       removedBotFollows: removed.removedBotFollows ?? [],
       removedMarks: targetIsBot ? (removed.removedMarks ?? []) : [],
-      excludeOwnerUserIds: targetIsBot ? undefined : [target.userId],
     })
 
     return c.body(null, 204)
@@ -520,7 +519,6 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       railChangedUserId: result.wasMember && !targetIsBot ? targetUserId : undefined,
       removedBotFollows: result.removedBotFollows,
       removedMarks: targetIsBot ? (result.removedMarks ?? []) : [],
-      excludeOwnerUserIds: targetIsBot ? undefined : [targetUserId],
     })
 
     return c.json(

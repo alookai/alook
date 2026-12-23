@@ -479,7 +479,8 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const notifyUsers = [...new Set([...recipients, ...allRemovedUserIds])]
     const updatedAt = new Date().toISOString()
     const removedFollows = result.removedFollows ?? []
-    const removedMarks = removedBotIds.length > 0 ? [] : (result.removedMarks ?? [])
+    const removedMarks =
+      removedBotIds.length > 0 || (isSelf && actor.kind === "human") ? [] : (result.removedMarks ?? [])
     for (const removedId of allRemovedUserIds) {
       void fanOutToUsers(
         fanoutDeps,
@@ -488,11 +489,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       )
     }
     if (removedFollows.length > 0 || removedMarks.length > 0) {
-      void fanOutDroppedBotState(
-        fanoutDeps,
-        { removedFollows, removedMarks, excludeOwnerUserIds: [targetUserId] },
-        updatedAt,
-      )
+      void fanOutDroppedBotState(fanoutDeps, { removedFollows, removedMarks }, updatedAt)
     }
 
     if (isGroup && newCreatorId && newCreatorId !== targetUserId && recipients.length > 0) {

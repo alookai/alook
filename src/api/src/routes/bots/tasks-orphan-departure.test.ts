@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto"
 import { WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMigratedDb } from "../../../../shared/test/helpers/migrated-db"
+import { fanOutDroppedBotState } from "../../services/fanout"
 import type { ApiEnv } from "../../types"
 import { createRouteRequester, makeApiEnv, makeExecutionCtx } from "../route-test-helpers"
 
@@ -34,11 +36,7 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
   let execCtxHandle: ReturnType<typeof makeExecutionCtx>
   const req = createRouteRequester(app, SECRET, { token: OWNER_TOKEN })
 
-  const flushBackground = async () => {
-    await execCtxHandle.flush()
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    await execCtxHandle.flush()
-  }
+  const flushBackground = () => execCtxHandle.flush()
 
   const humanReq = async (method: string, path: string, body?: unknown) => {
     const res = await req.human(method, `/api/community${path}`, {
@@ -253,12 +251,65 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
     expect(taskUpdateEvents()).toEqual([])
     expect((handle.sqlite.prepare("SELECT COUNT(*) as c FROM community_message_mark WHERE id = 'mk_priv_cascade'").get() as { c: number }).c).toBe(0)
 
-    // 10. P1-2: Server human-owner kick cascading b_other (with active bot mark + human mark) deletes marks with 0 wasted BOT_TASK_UPDATE
+    // 10. Human self-leave of private channel with own human mark skips getUsersByIdsInternal and emits 0 BOT_TASK_UPDATE
+    handle.sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('cm_other_priv2', 'ch_main_priv', 'u_other', 'access', '2026-12-20T01:08:00.000Z')").run()
+    seedMark("mk_human_self_priv", "u_owner", "ch_main_priv", "msg_main_priv")
+    const userLookupSpy = vi.spyOn(queries.user, "getUsersByIdsInternal")
+    wsEvents = []
+    expect((await humanReq("DELETE", "/channels/ch_main_priv/members/u_owner")).status).toBe(204)
+    expect(taskUpdateEvents()).toEqual([])
+    expect(userLookupSpy).not.toHaveBeenCalled()
+    userLookupSpy.mockRestore()
+
+    // 11. P1-2: Server human-owner kick cascading b_other (with active bot mark + human mark) deletes marks with 0 wasted BOT_TASK_UPDATE
     seedMark("mk_srv_cascade_bot", "b_other", "ch_main_pub", "msg_main_pub")
     seedMark("mk_srv_cascade_human", "u_other", "ch_main_pub", "msg_main_pub_2")
     wsEvents = []
     expect((await humanReq("DELETE", "/servers/srv_main/members/sm_other_main")).status).toBe(204)
     expect(taskUpdateEvents()).toEqual([])
     expect((handle.sqlite.prepare("SELECT COUNT(*) as c FROM community_message_mark WHERE id IN ('mk_srv_cascade_bot', 'mk_srv_cascade_human')").get() as { c: number }).c).toBe(0)
+  })
+
+  it("registers waitUntil synchronously before the first await so async D1 lookups are never dropped after HTTP response", async () => {
+    let releaseLookup!: () => void
+    const lookupGate = new Promise<void>((resolve) => {
+      releaseLookup = resolve
+    })
+    const realLookup = queries.user.getUsersByIdsInternal
+    const lookupSpy = vi.spyOn(queries.user, "getUsersByIdsInternal").mockImplementationOnce(async (db, ids) => {
+      await lookupGate
+      return realLookup(db, ids)
+    })
+    const waitUntilSpy = vi.spyOn(execCtxHandle.ctx, "waitUntil")
+    try {
+      wsEvents = []
+      void fanOutDroppedBotState(
+        { db: currentDb, env, executionCtx: execCtxHandle.ctx },
+        { removedMarks: [{ userId: "b_jarvis", channelId: "ch_main_pub", messageId: "msg_main_pub" }] },
+        "2026-12-20T02:00:00.000Z",
+      )
+      // Must register waitUntil synchronously BEFORE the async D1 lookup resolves
+      expect(waitUntilSpy).toHaveBeenCalledTimes(1)
+      const flushPromise = execCtxHandle.flush()
+      releaseLookup()
+      await flushPromise
+      expect(taskUpdateEvents()).toEqual([
+        {
+          targetUserId: "u_owner",
+          viaDeliveries: false,
+          event: expect.objectContaining({
+            type: WS_EVENTS.BOT_TASK_UPDATE,
+            botId: "b_jarvis",
+            channelId: "ch_main_pub",
+            messageId: "msg_main_pub",
+            state: "done",
+          }),
+        },
+      ])
+    } finally {
+      releaseLookup()
+      lookupSpy.mockRestore()
+      waitUntilSpy.mockRestore()
+    }
   })
 })
