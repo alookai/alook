@@ -2,7 +2,7 @@ import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persi
 import { createStore as createNativeStore } from "@tanstack/store"
 import type { PersistedClient, Persister } from "@tanstack/react-query-persist-client"
 import { get, promisifyRequest } from "idb-keyval"
-import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
+import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
 import { registerAccountStorageResetListener } from "./account-storage-reset"
 import {
   PERSIST_VERSION,
