@@ -21,15 +21,18 @@ function generateReplyNonce(): string {
 }
 
 export function sanitizeGenUiReplyText(rawText: string): string {
-  let out = rawText
-  for (let i = 0; i < 4; i += 1) {
-    const next = out
-      .replace(/@+(everyone|here)\b/gi, "$1")
-      .replace(/@+(?=[^@\r\n]*#\d{4})/g, "")
-    if (next === out) break
-    out = next
-  }
-  return out.trim()
+  return rawText
+    .split("\n")
+    .map((line) => {
+      let lastIdx = -1
+      for (const m of line.matchAll(/#\d{4}/g)) lastIdx = m.index ?? -1
+      return lastIdx > 0
+        ? line.slice(0, lastIdx).replace(/@/g, "") + line.slice(lastIdx)
+        : line
+    })
+    .join("\n")
+    .replace(/@+(everyone|here)\b/gi, "$1")
+    .trim()
 }
 
 function readPersistedReply(replyKey: string): string | null {

@@ -438,14 +438,14 @@ describe("GenUI catalog, renderer & message integration", () => {
   })
 
   it("defuses @handle#NNNN/@here/@everyone, isolates multi-card replies, reuses nonce on retry, and checks receipt", async () => {
-    // 1. Defuses @OwnersBot#1234, @here, @everyone, and @@Admin#0001
+    // 1. Defuses interleaved @O@w@n@e@rsBot#1234, @@@@@@Bot#9999, @@everyone, @@@here, and multi-line mentions
     const onSubmitA = vi.fn(async (_id: string, _content: string, _nonce: string) => ({ replyToId: "m-multi" }))
     const onSubmitB = vi.fn(async (_id: string, _content: string, _nonce: string) => ({ replyToId: "m-multi" }))
     const multiView = render(
       <div>
         <GenUiSurfaceRenderer
           surfaceKey="m-multi:card-1"
-          source={`<Button onClick={() => alook.sendReply("Hi @OwnersBot#1234 @here @everyone @@Admin#0001")}>SendA</Button>`}
+          source={`<Button onClick={() => alook.sendReply("Hi @O@w@n@e@rsBot#1234 @@@@@@Bot#9999\\nPing @A@B@C@D@E#4321 @@@here @@everyone")}>SendA</Button>`}
           messageId="m-multi"
           viewerUserId="u-1"
           onSubmitReply={onSubmitA}
@@ -462,7 +462,7 @@ describe("GenUI catalog, renderer & message integration", () => {
 
     fireEvent.click(multiView.getByText("SendA"))
     await waitFor(() => expect(onSubmitA).toHaveBeenCalledTimes(1))
-    expect(onSubmitA.mock.calls[0]![1]).toBe("Hi OwnersBot#1234 here everyone Admin#0001")
+    expect(onSubmitA.mock.calls[0]![1]).toBe("Hi OwnersBot#1234 Bot#9999\nPing ABCDE#4321 here everyone")
 
     // Second card in same message has independent reply key and also sends cleanly
     fireEvent.click(multiView.getByText("SendB"))
