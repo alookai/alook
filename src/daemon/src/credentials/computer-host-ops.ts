@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,6 +8,8 @@ import { sanitizeChildEnv } from "@alook/shared";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanTextForPii } from "../pii/attachment-filter.js";
 import { checkTextsForPii, type PiiProxy } from "../pii/proxy.js";
+import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
+import { atomicWriteBinaryFile, readBinaryFileForTransfer } from "./remote-transfer.js";
 
 export const HOST_COMPUTER_OPS = [
   "hostInfo",
@@ -73,23 +75,26 @@ export const HOST_COMPUTER_OP_SCHEMAS: readonly HostComputerOperationSchema[] = 
   {
     op: "readFile",
     kind: "read",
-    summary: "Read a UTF-8 byte slice from a regular file on the target machine.",
-    returns: "{ path, content, bytesRead, offsetBytes, totalBytes, truncated }",
+    summary: "Read a UTF-8 text slice from a file, or transfer raw binary/large bytes (up to 25 MiB, E2EE) directly to local disk via `saveTo`.",
+    returns: "{ path, content, bytesRead, offsetBytes, totalBytes, truncated } (or { path, savedTo, bytes, sha256 } when `saveTo` is set)",
     params: {
       path: "string (required, supports leading ~)",
-      offsetBytes: "int >= 0? (default 0)",
-      maxBytes: "int 1..262144? (default 65536)",
+      offsetBytes: "int >= 0? (default 0; text mode only)",
+      maxBytes: "int 1..262144? (default 65536; text mode only)",
+      saveTo: "string? (local destination file or directory path; transfers raw binary bytes up to 25 MiB over E2EE without returning base64 in stdout)",
+      mkdirp: "boolean? (default false — create local parent directories when `saveTo` is set)",
     },
     example: { path: "~/project/README.md", maxBytes: 16384 },
   },
   {
     op: "writeFile",
     kind: "mutation",
-    summary: "Atomically write UTF-8 text to a file on the target machine (refuses symlinks, max 256 KiB).",
-    returns: "{ path, bytesWritten }",
+    summary: "Atomically write UTF-8 text (`content`, max 256 KiB) or transfer a local binary/large file (`fromPath`, max 25 MiB, E2EE) to the target machine (refuses symlinks).",
+    returns: "{ path, bytesWritten } (or { path, fromPath, bytesWritten, sha256 } when `fromPath` is set)",
     params: {
-      path: "string (required, supports leading ~)",
-      content: "string (required, max 256 KiB UTF-8)",
+      path: "string (required, supports leading ~; may be an existing directory when `fromPath` is set)",
+      content: "string? (required unless `fromPath` is set; max 256 KiB UTF-8, mutually exclusive with `fromPath`)",
+      fromPath: "string? (local source file path; transfers raw binary bytes up to 25 MiB over E2EE, mutually exclusive with `content`)",
       mkdirp: "boolean? (default false — create parent directories if missing)",
     },
     example: { path: "~/notes/status.txt", content: "ready\n", mkdirp: true },
@@ -360,6 +365,28 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
 }
 
 async function execReadFile(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (params.saveTo !== undefined) {
+    if (params.offsetBytes !== undefined || params.maxBytes !== undefined) {
+      throw hostOpError("invalid_argument", "readFile: offsetBytes and maxBytes cannot be combined with saveTo.");
+    }
+    if (params.mkdirp !== undefined && typeof params.mkdirp !== "boolean") {
+      throw hostOpError("invalid_argument", "readFile: mkdirp must be a boolean.");
+    }
+    const src = await readBinaryFileForTransfer(params.path, "path", "readFile", REMOTE_TRANSFER_MAX_BYTES);
+    const written = await atomicWriteBinaryFile(params.saveTo, src.bytes, "saveTo", "readFile", {
+      sourceFilename: path.basename(src.path),
+      mkdirp: params.mkdirp === true,
+    });
+    return {
+      path: src.path,
+      savedTo: written.path,
+      bytes: written.bytesWritten,
+      sha256: src.sha256,
+    };
+  }
+  if (params.mkdirp !== undefined) {
+    throw hostOpError("invalid_argument", "readFile: mkdirp is only valid with saveTo.");
+  }
   const resolved = expandPath(params.path, "path");
   const offsetBytes = parseBoundedInt(params.offsetBytes, "offsetBytes", 0, Number.MAX_SAFE_INTEGER, 0);
   const maxBytes = parseBoundedInt(params.maxBytes, "maxBytes", 1, FILE_MAX_BYTES, READ_DEFAULT_MAX_BYTES);
@@ -399,7 +426,20 @@ async function execReadFile(params: Record<string, unknown>): Promise<Record<str
 }
 
 async function execWriteFile(params: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const resolved = expandPath(params.path, "path");
+  if (params.mkdirp !== undefined && typeof params.mkdirp !== "boolean") {
+    throw hostOpError("invalid_argument", "writeFile: mkdirp must be a boolean.");
+  }
+  if (params.fromPath !== undefined) {
+    if (params.content !== undefined) {
+      throw hostOpError("invalid_argument", "writeFile: content and fromPath are mutually exclusive.");
+    }
+    const src = await readBinaryFileForTransfer(params.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES);
+    const written = await atomicWriteBinaryFile(params.path, src.bytes, "path", "writeFile", {
+      sourceFilename: path.basename(src.path),
+      mkdirp: params.mkdirp === true,
+    });
+    return { path: written.path, fromPath: src.path, bytesWritten: written.bytesWritten, sha256: src.sha256 };
+  }
   if (typeof params.content !== "string") {
     throw hostOpError("invalid_argument", "writeFile: content must be a string.");
   }
@@ -407,38 +447,7 @@ async function execWriteFile(params: Record<string, unknown>): Promise<Record<st
   if (bytes.byteLength > FILE_MAX_BYTES) {
     throw hostOpError("invalid_argument", `writeFile: content exceeds ${FILE_MAX_BYTES} byte limit.`);
   }
-  if (params.mkdirp !== undefined && typeof params.mkdirp !== "boolean") {
-    throw hostOpError("invalid_argument", "writeFile: mkdirp must be a boolean.");
-  }
-  let existingMode: number | undefined;
-  try {
-    const st = await fs.promises.lstat(resolved);
-    if (st.isSymbolicLink()) throw hostOpError("permission_denied", `writeFile: refusing to overwrite symlink: ${resolved}`);
-    if (!st.isFile()) throw hostOpError("invalid_argument", `writeFile: target is not a regular file: ${resolved}`);
-    existingMode = st.mode & 0o777;
-  } catch (err) {
-    if ((err as { code?: unknown })?.code === "permission_denied" || (err as { code?: unknown })?.code === "invalid_argument") throw err;
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw mapFsError("writeFile", resolved, err);
-  }
-  if (params.mkdirp === true) {
-    try {
-      await fs.promises.mkdir(path.dirname(resolved), { recursive: true });
-    } catch (err) {
-      throw mapFsError("writeFile", path.dirname(resolved), err);
-    }
-  }
-  const tmp = `${resolved}.alook-tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
-  try {
-    await fs.promises.writeFile(tmp, bytes, { flag: "wx", ...(existingMode !== undefined ? { mode: existingMode } : {}) });
-    if (existingMode !== undefined && process.platform !== "win32") {
-      await fs.promises.chmod(tmp, existingMode);
-    }
-    await fs.promises.rename(tmp, resolved);
-  } catch (err) {
-    await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
-    throw mapFsError("writeFile", resolved, err);
-  }
-  return { path: resolved, bytesWritten: bytes.byteLength };
+  return atomicWriteBinaryFile(params.path, bytes, "path", "writeFile", { mkdirp: params.mkdirp === true });
 }
 
 async function execListDir(params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -563,10 +572,23 @@ function visitScreenshotObjects(value: unknown, visit: (shot: Record<string, unk
   }
 }
 
-export async function inlineRemoteScreenshots(value: unknown, allowInline = true): Promise<void> {
+export type RemoteScreenshotOverflowUploader = (
+  bytes: Buffer,
+) => Promise<{ transferId: string; bytes: number; sha256: string }>;
+
+export type RemoteScreenshotOverflowDownloader = (
+  meta: { transferId: string; bytes: number; sha256: string },
+) => Promise<Buffer>;
+
+export async function inlineRemoteScreenshots(
+  value: unknown,
+  allowInline = true,
+  overflow?: { maxBytes: number; upload: RemoteScreenshotOverflowUploader },
+): Promise<void> {
   const shots: Record<string, unknown>[] = [];
   visitScreenshotObjects(value, (shot) => shots.push(shot));
   let usedBytes = 0;
+  let overflowUsed = false;
   for (const shot of shots) {
     if (typeof shot.path !== "string" || !shot.path) continue;
     const targetPath = shot.path;
@@ -575,17 +597,21 @@ export async function inlineRemoteScreenshots(value: unknown, allowInline = true
     try {
       const st = await fs.promises.lstat(targetPath);
       if (!st.isFile() || st.isSymbolicLink()) continue;
-      if (st.size > INLINE_SCREENSHOT_MAX_BYTES || usedBytes + st.size > INLINE_SCREENSHOT_TOTAL_BUDGET) {
+      const maxReadable = overflow && !overflowUsed ? Math.max(INLINE_SCREENSHOT_MAX_BYTES, overflow.maxBytes) : INLINE_SCREENSHOT_MAX_BYTES;
+      if (st.size > maxReadable || (st.size > INLINE_SCREENSHOT_MAX_BYTES && (!overflow || overflowUsed))) {
         shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
         continue;
       }
       const bytes = await fs.promises.readFile(targetPath);
-      if (bytes.byteLength > INLINE_SCREENSHOT_MAX_BYTES || usedBytes + bytes.byteLength > INLINE_SCREENSHOT_TOTAL_BUDGET) {
+      if (bytes.byteLength <= INLINE_SCREENSHOT_MAX_BYTES && usedBytes + bytes.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
+        usedBytes += bytes.byteLength;
+        shot.dataBase64 = bytes.toString("base64");
+      } else if (overflow && !overflowUsed && bytes.byteLength > 0 && bytes.byteLength <= overflow.maxBytes) {
+        overflowUsed = true;
+        shot.transferBlob = await overflow.upload(bytes);
+      } else {
         shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
-        continue;
       }
-      usedBytes += bytes.byteLength;
-      shot.dataBase64 = bytes.toString("base64");
     } catch {
       // Unreadable screenshot file — path already stripped.
     }
@@ -616,11 +642,28 @@ function pruneStaleRemoteScreenshots(dir: string, nowMs = Date.now()): void {
   } catch {}
 }
 
+function writeScreenshotTempFile(
+  tempDir: string,
+  dirState: { ready: boolean },
+  format: unknown,
+  buf: Buffer,
+): string {
+  if (!dirState.ready) {
+    ensurePrivateDir(tempDir, { label: "remote screenshot cache", rejectWritable: true });
+    pruneStaleRemoteScreenshots(tempDir);
+    dirState.ready = true;
+  }
+  const ext = format === "jpeg" ? "jpg" : "png";
+  const dest = path.join(tempDir, `remote-${randomUUID()}.${ext}`);
+  fs.writeFileSync(dest, buf, { mode: 0o600, flag: "wx" });
+  return dest;
+}
+
 export function materializeRemoteScreenshots(
   value: unknown,
   tempDir = path.join(os.homedir(), ".alook", "cache", "remote-computer"),
 ): void {
-  let dirReady = false;
+  const dirState = { ready: false };
   let usedBytes = 0;
   visitScreenshotObjects(value, (shot) => {
     if (typeof shot.dataBase64 !== "string" || !shot.dataBase64) return;
@@ -629,14 +672,26 @@ export function materializeRemoteScreenshots(
     const buf = Buffer.from(rawBase64, "base64");
     if (buf.byteLength === 0 || usedBytes + buf.byteLength > INLINE_SCREENSHOT_TOTAL_BUDGET) return;
     usedBytes += buf.byteLength;
-    if (!dirReady) {
-      ensurePrivateDir(tempDir, { label: "remote screenshot cache", rejectWritable: true });
-      pruneStaleRemoteScreenshots(tempDir);
-      dirReady = true;
-    }
-    const ext = shot.format === "jpeg" ? "jpg" : "png";
-    const dest = path.join(tempDir, `remote-${randomUUID()}.${ext}`);
-    fs.writeFileSync(dest, buf, { mode: 0o600, flag: "wx" });
-    shot.path = dest;
+    shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
   });
+}
+
+export async function materializeRemoteScreenshotsAsync(
+  value: unknown,
+  opts?: { tempDir?: string; downloadOverflow?: RemoteScreenshotOverflowDownloader },
+): Promise<void> {
+  const tempDir = opts?.tempDir ?? path.join(os.homedir(), ".alook", "cache", "remote-computer");
+  materializeRemoteScreenshots(value, tempDir);
+  const dirState = { ready: false };
+  const shots: Record<string, unknown>[] = [];
+  visitScreenshotObjects(value, (shot) => shots.push(shot));
+  for (const shot of shots) {
+    if (!isPlainObject(shot.transferBlob)) continue;
+    const raw = shot.transferBlob;
+    delete shot.transferBlob;
+    if (opts?.downloadOverflow && typeof raw.transferId === "string" && typeof raw.bytes === "number" && typeof raw.sha256 === "string") {
+      const buf = await opts.downloadOverflow({ transferId: raw.transferId, bytes: raw.bytes, sha256: raw.sha256 });
+      if (buf.byteLength > 0) shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
+    }
+  }
 }

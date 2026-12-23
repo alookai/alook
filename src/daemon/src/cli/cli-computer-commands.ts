@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import type { Command } from "commander";
 import type { ComputerDriver } from "@alook/computer-driver";
 import { LOCAL_COMPUTER_PATH } from "../credentials/local-paths.js";
@@ -62,11 +63,33 @@ function resolveMachineOption(raw?: string): { query: string; isRemote: boolean 
   return { query: `?machine=${encodeURIComponent(clean)}`, isRemote: true };
 }
 
+function resolveCliLocalPath(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("\0") || trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return raw;
+  }
+  return path.isAbsolute(trimmed) ? trimmed : path.resolve(trimmed);
+}
+
+function resolveLocalTransferPathsInPayload(payload: unknown): unknown {
+  if (!isPlainObject(payload) || !isPlainObject(payload.params)) return payload;
+  const op = typeof payload.op === "string" ? payload.op.trim() : "";
+  if (op === "readFile" && payload.params.saveTo !== undefined) {
+    return { ...payload, params: { ...payload.params, saveTo: resolveCliLocalPath(payload.params.saveTo) } };
+  }
+  if (op === "writeFile" && payload.params.fromPath !== undefined) {
+    return { ...payload, params: { ...payload.params, fromPath: resolveCliLocalPath(payload.params.fromPath) } };
+  }
+  return payload;
+}
+
 export async function dispatchComputerPayload(
   payload: unknown,
   runtimeOverride?: ComputerCommandRuntime,
   options?: { machine?: string },
 ): Promise<unknown> {
+  payload = resolveLocalTransferPathsInPayload(payload);
   const runtime = runtimeOverride ?? testRuntimeOverride ?? {};
   const env = runtime.env ?? process.env;
   const target = resolveMachineOption(options?.machine);
@@ -140,6 +163,8 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     "  alook computer schema click",
     "  alook computer exec hostInfo --machine cm_1234",
     '  alook computer exec readFile --machine cm_1234 --json \'{"path":"~/project/README.md"}\'',
+    '  alook computer exec readFile --machine cm_1234 --json \'{"path":"~/shot.png","saveTo":"./shot.png"}\'',
+    '  alook computer exec writeFile --machine cm_1234 --json \'{"path":"~/app.zip","fromPath":"./app.zip","mkdirp":true}\'',
     "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"node -e \\\"console.log('ok')\\\"\",\"cwd\":\"~/project\"}\n  EOF",
     '  alook computer exec captureDisplay --machine cm_1234 --json \'{"format":"jpeg","maxEdge":1280}\'',
     '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true,"maxElements":50}\'',
@@ -147,8 +172,9 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     "",
     "Notes:",
     "  Use `--stdin <<'EOF'` for `shell` or `writeFile` payloads with quotes/newlines to avoid shell-escaping errors.",
-    "  List online machines with `alook platform machine --list` and target one with `--machine <cm_id>` (zero cloud storage, E2EE).",
-    "  Target machines only need a lightweight running daemon (no AI CLI or model keys required); remote screenshots return to a local temp file.",
+    "  Use `readFile` with `saveTo` / `writeFile` with `fromPath` to transfer binary or large files (up to 25 MiB) over E2EE without flooding stdout.",
+    "  List online machines with `alook platform machine --list` and target one with `--machine <cm_id>` (zero cloud plaintext, E2EE).",
+    "  Target machines only need a lightweight running daemon (no AI CLI or model keys required); remote screenshots (including >320 KiB PNGs) return to a local temp file.",
     "  Standalone CLI exits after each call (use a batch array for multi-step flows); daemon proxy keeps GUI snapshot caches warm for 2m.",
   ].join("\n"));
 

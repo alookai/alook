@@ -400,6 +400,32 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
       ["att/o1.png", "att/o1-thumb.png"],
     )
   })
+
+  it("purges expired ephemeral-transfer R2 blobs while preserving active ones", async () => {
+    vi.clearAllMocks()
+    mocks.deleteCommunityMediaObjects.mockResolvedValue(undefined)
+    mocks.listPendingAccountDeletions.mockResolvedValue([])
+    mocks.listBillingRecoveryPage.mockResolvedValue([])
+    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
+    mocks.listDuePendingMediaCleanup.mockResolvedValue([])
+    mocks.listAttachmentGcPage.mockResolvedValue([])
+    const now = Date.now()
+    const env = makeEnv()
+    ;(env.COMMUNITY_MEDIA as unknown as { list: ReturnType<typeof vi.fn> }).list = vi.fn(async () => ({
+      objects: [
+        { key: "ephemeral-transfer/tr_expired_meta", uploaded: new Date(now), customMetadata: { expiresAt: String(now - 1000) } },
+        { key: "ephemeral-transfer/tr_active_meta", uploaded: new Date(now), customMetadata: { expiresAt: String(now + 60_000) } },
+        { key: "ephemeral-transfer/tr_old_no_meta", uploaded: new Date(now - 15 * 60_000) },
+      ],
+    }))
+
+    await maintainAccounts(env, undefined)
+
+    expect(mocks.deleteCommunityMediaObjects).toHaveBeenCalledWith(
+      env.COMMUNITY_MEDIA,
+      ["ephemeral-transfer/tr_expired_meta", "ephemeral-transfer/tr_old_no_meta"],
+    )
+  })
 })
 
 describe("maintainAccounts inactive work-thread 48-hour auto-archive", () => {

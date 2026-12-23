@@ -420,4 +420,39 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     applyManagedComputerHelperEnv(darwinEnv, {}, { platform: "darwin" });
     expect(darwinEnv).toEqual({ ALOOK_COMPUTER_HELPER_DISABLED: "1" });
   });
+
+  it("resolves relative local saveTo/fromPath against CLI cwd before forwarding to daemon proxy while leaving remote path and ~ untouched", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-cli-computer-relpath-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const cfgPath = join(dir, "proxy.json");
+    const tokPath = join(dir, "proxy.tok");
+    writeFileSync(cfgPath, JSON.stringify({ proxyUrl: "http://127.0.0.1:19999", tokenFile: tokPath }), "utf8");
+    writeFileSync(tokPath, "voucher-relpath", "utf8");
+
+    const seenBodies: unknown[] = [];
+    setComputerRuntimeForTesting({
+      env: { ALOOK_PROXY_CONFIG: cfgPath },
+      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+        seenBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(JSON.stringify({ success: { ok: true } }), { status: 200 });
+      }) as typeof fetch,
+    });
+
+    await runCli(["computer", "exec", "readFile", "--machine", "cm_B", "--json", '{"path":"~/remote.png","saveTo":"./local.png"}']);
+    await runCli(["computer", "exec", "writeFile", "--machine", "cm_B", "--json", '{"path":"~/dest.zip","fromPath":"sub/src.zip"}']);
+    await runCli(["computer", "exec", "readFile", "--machine", "cm_B", "--json", '{"path":"~/remote.png","saveTo":"~/keep-tilde.png"}']);
+
+    expect(seenBodies[0]).toEqual({
+      op: "readFile",
+      params: { path: "~/remote.png", saveTo: join(process.cwd(), "local.png") },
+    });
+    expect(seenBodies[1]).toEqual({
+      op: "writeFile",
+      params: { path: "~/dest.zip", fromPath: join(process.cwd(), "sub/src.zip") },
+    });
+    expect(seenBodies[2]).toEqual({
+      op: "readFile",
+      params: { path: "~/remote.png", saveTo: "~/keep-tilde.png" },
+    });
+  });
 });

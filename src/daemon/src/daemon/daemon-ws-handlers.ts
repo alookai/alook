@@ -201,6 +201,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       replayGuard: resolveReplayGuard(),
       computerController: remoteComputerController,
       piiProxy: localPiiStore,
+      serverBaseUrl: opts.serverUrl,
       hasLocalBot: botSync.hasBot,
       logWarn: (msg, fields) => log.warn(msg, fields),
     }).then(
