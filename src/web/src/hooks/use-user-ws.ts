@@ -3,17 +3,18 @@ import { requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { useEffect, useRef, useCallback } from "react"
 import {
   COMMUNITY_CONTRACT_VERSION,
-  type CommunityContract,
-  communityBrowserEventBatchType,
   COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES,
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
+  communityBrowserEventBatchType,
   isCommunityBrowserEventBatchCandidate,
   isCommunityEventCandidate,
   isCommunityEventType,
   isUserWsConnectionPong,
   type CommunityBrowserEventFailureReason,
+  type CommunityContract,
   type CommunityWsEvent,
 } from "@alook/shared"
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
 import { WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED, type CommunityWsLifecycleRecoveryTrigger } from "@/lib/community/ws/ws-connection-types"
 import { createDesktopWsActivityReporter, resolveUserWsClientKind, type DesktopWsActivityReporter } from "@/lib/desktop-ws-activity"
 import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/utils"
@@ -735,14 +736,11 @@ export function useUserWs(
 
     ws.onclose = (event) => {
       if (!ownsConnection(ws, generation)) return
+      if (Number.isInteger(event?.code)) recordClientErrorBreadcrumb(`ws:close:${event.code}`)
       const validation = connectionValidationRef.current
-      const failedValidation = Boolean(
-        validation?.ws === ws
-        && validation.generation === generation
-      )
-      if (failedValidation) {
-        clearConnectionValidation()
-      }
+      const failedValidation = Boolean(validation?.ws === ws
+        && validation.generation === generation)
+      if (failedValidation) clearConnectionValidation()
       const wasAuthenticated = authenticatedGenerationRef.current === generation
       wsRef.current = null
       if (wasAuthenticated) {
@@ -862,6 +860,7 @@ export function useUserWs(
     if (!recoveryNeeded) return
 
     if (connectionValidationRef.current) return
+    recordClientErrorBreadcrumb(`ws:fg:${trigger}`)
     const suspendedDurationMs = Math.max(suspendedAtRef.current === null ? 0 : Math.max(0, Date.now() - suspendedAtRef.current), observedSuspendMs ?? 0)
     const willReconnect = !pendingTokenRef.current && authenticatedGenerationRef.current === connectionGenerationRef.current && wsRef.current?.readyState === WebSocket.OPEN && suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS
     if (trigger !== "focus" || connectionValidationNeededRef.current) {
@@ -1006,6 +1005,7 @@ export function useUserWs(
     }
     const onResume = () => requestForegroundRecovery("resume", true)
     const onPageShow = (event: PageTransitionEvent) => {
+      recordClientErrorBreadcrumb(event?.persisted ? "vis:pageshow:bf" : "vis:pageshow")
       requestForegroundRecovery("pageshow", event.persisted)
     }
     const onWindowFocus = (event: FocusEvent) => {

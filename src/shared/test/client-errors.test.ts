@@ -370,4 +370,115 @@ describe("@alook/shared/client-errors", () => {
     expect(serialized).not.toContain("ApiError(502)")
     expect(serialized).not.toContain("/api/community/channels/:id/messages")
   })
+
+  it("classifies empty, primitive, and opaque rejections with 0-PII type-only codes and extracts Event/DOM/numeric/reason diagnostics", () => {
+    expect(extractSafeErrorFields(undefined)).toMatchObject({
+      name: "Error",
+      code: "empty_rejection_undefined",
+      message: "Error(undefined)",
+    })
+    expect(extractSafeErrorFields(null)).toMatchObject({
+      name: "Error",
+      code: "empty_rejection_null",
+      message: "Error(null)",
+    })
+    expect(extractSafeErrorFields("   ")).toMatchObject({
+      name: "Error",
+      code: "empty_rejection_string",
+      message: "Error(string)",
+    })
+
+    // Primitive values must NEVER leak raw numbers, booleans, or symbol descriptions
+    const numFields = extractSafeErrorFields(987654321)
+    expect(numFields).toMatchObject({ name: "Error", code: "empty_rejection_number", message: "Error(number)" })
+    expect(JSON.stringify(numFields)).not.toContain("987654321")
+
+    const boolFields = extractSafeErrorFields(false)
+    expect(boolFields).toMatchObject({ name: "Error", code: "empty_rejection_boolean", message: "Error(boolean)" })
+    expect(JSON.stringify(boolFields)).not.toContain("false")
+
+    const symFields = extractSafeErrorFields(Symbol("secret_token_xyz"))
+    expect(symFields).toMatchObject({ name: "Error", code: "empty_rejection_symbol", message: "Error(symbol)" })
+    expect(JSON.stringify(symFields)).not.toContain("secret_token_xyz")
+
+    // Opaque objects emit 0-PII type/constructor only and never leak property values
+    const opaqueFields = extractSafeErrorFields({ secret: "alice@example.com", token: "alook_live_999" })
+    expect(opaqueFields).toMatchObject({ name: "Error", code: "empty_rejection_object", message: "Error(object)" })
+    expect(JSON.stringify(opaqueFields)).not.toContain("alice@example.com")
+    expect(JSON.stringify(opaqueFields)).not.toContain("alook_live_999")
+
+    class CustomFailure {}
+    expect(extractSafeErrorFields(new CustomFailure())).toMatchObject({
+      name: "CustomFailure",
+      code: "empty_rejection_object",
+      message: "CustomFailure(object)",
+    })
+
+    // Event target.constructor.name & target.error (including AbortError drop)
+    class IDBRequest {}
+    const idbNullErr = { type: "error", target: Object.assign(new IDBRequest(), { error: null }) }
+    expect(extractSafeErrorFields(idbNullErr)).toMatchObject({
+      name: "Event",
+      message: "Event(error:IDBRequest)",
+    })
+
+    const idbQuotaErr = {
+      type: "error",
+      target: Object.assign(new IDBRequest(), {
+        error: new DOMException("Storage quota exceeded", "QuotaExceededError"),
+      }),
+    }
+    expect(extractSafeErrorFields(idbQuotaErr)).toMatchObject({
+      name: "QuotaExceededError",
+      message: "Storage quota exceeded",
+      code: "22",
+    })
+
+    const idbAbortEv = {
+      type: "abort",
+      target: Object.assign(new IDBRequest(), {
+        error: new DOMException("Transaction aborted", "AbortError"),
+      }),
+    }
+    expect(buildClientErrorEvent(idbAbortEv, {
+      platform: "web",
+      defaultKind: "unhandled_rejection",
+      pathname: "/c",
+    })).toBeNull()
+
+    // Numeric CloseEvent/MediaError codes + constructor name
+    class CloseEvent {
+      type = "close"
+      code = 1006
+    }
+    expect(extractSafeErrorFields(new CloseEvent())).toMatchObject({
+      name: "CloseEvent",
+      code: "1006",
+      message: "Event(close)",
+    })
+
+    // .reason fallback (string + AbortError drop)
+    expect(extractSafeErrorFields({ reason: "Socket closed for alice@example.com" })).toMatchObject({
+      name: "Error",
+      message: "Socket closed for [r]",
+    })
+    expect(buildClientErrorEvent({ reason: new DOMException("aborted", "AbortError") }, {
+      platform: "web",
+      defaultKind: "unhandled_rejection",
+      pathname: "/c",
+    })).toBeNull()
+
+    // New codes & foreground breadcrumbs normalize cleanly with 0 API schema changes
+    const ev = buildClientErrorEvent(null, {
+      platform: "ios",
+      defaultKind: "unhandled_rejection",
+      boundary: "unhandled_rejection",
+      pathname: "/c/channels/s1/c1",
+      breadcrumbs: ["vis:hidden", "idb:flush", "vis:visible", "vis:pageshow:bf", "ws:fg:visible", "ws:close:1006", "ws:reconcile", "idb:resume", "idb:err", "sw:vis_update", "notif:dismiss"],
+    })
+    const normalized = normalizeClientErrorEvent(ev!)
+    expect(normalized.code).toBe("empty_rejection_null")
+    expect(normalized.breadcrumbs).toEqual(["vis:hidden", "idb:flush", "vis:visible", "vis:pageshow:bf", "ws:fg:visible", "ws:close:1006", "ws:reconcile", "idb:resume", "idb:err", "sw:vis_update", "notif:dismiss"])
+    expect(toClientErrorWaeDataPoint(normalized).blobs[9]).toBe("empty_rejection_null")
+  })
 })

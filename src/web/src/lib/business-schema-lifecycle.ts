@@ -83,7 +83,9 @@ const subscribeSignal = (set: Set<() => void>, fn: () => void) => { set.add(fn);
 const noteHiddenOrSuspended = () => { hiddenSeq = ++lifecycleSeq }
 const markDocumentResumed = () => {
   if (isVisible() && interactionSeq > hiddenSeq) return
-  resumedAt = Date.now(); interactedSinceResume = false
+  recordClientErrorBreadcrumb("sw:vis_update")
+  resumedAt = Date.now()
+  interactedSinceResume = false
 }
 const markUserInteracted = () => {
   interactionSeq = ++lifecycleSeq

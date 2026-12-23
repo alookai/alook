@@ -1,7 +1,12 @@
 import "fake-indexeddb/auto"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { PersistedClient } from "@tanstack/react-query-persist-client"
+import * as clientErrors from "@/lib/client-errors"
+import { clearLegacyChatCaches } from "@/lib/legacy-chat-persistence"
+import { clearAccountRows } from "@/lib/persisted-account-store"
 import {
+  clearAllPersistedCaches,
+  getPersistedCacheSizeBytes,
   PERSIST_BUSTER,
   readCommunityRestoredCollections,
 } from "@/lib/query-persister"
@@ -108,5 +113,58 @@ describe("query-persister per-row Zod cache isolation & pre-indexed restore (P1-
     const restored = readCommunityRestoredCollections(snapshot, userId)
     expect(restored.messageWindows).toHaveLength(1)
     expect(restored.messageWindows?.[0]?.channelId).toBe("ch_1")
+  })
+})
+
+describe("nullable IDBRequest.onerror fallback guards", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("rejects with a named non-null DOMException and records idb:err when IDBRequest.error is null", async () => {
+    const breadcrumbSpy = vi.spyOn(clientErrors, "recordClientErrorBreadcrumb")
+    const failingCursor = () => {
+      const req = { error: null as DOMException | null, onerror: null as (() => void) | null, onsuccess: null as (() => void) | null }
+      queueMicrotask(() => req.onerror?.())
+      return req as unknown as IDBRequest<IDBCursorWithValue | null>
+    }
+
+    // 1. clearAccountRows (persisted-account-store.ts)
+    const fakeKeyCursorStore = {
+      openKeyCursor: failingCursor,
+    } as unknown as IDBObjectStore
+    await expect(clearAccountRows(fakeKeyCursorStore, null, true)).rejects.toThrow(
+      /IndexedDB clear account rows cursor failed/,
+    )
+
+    // 2. getPersistedCacheSizeBytes & 3. clearAllPersistedCaches (query-persister.ts)
+    const openCursorSpy = vi.spyOn(IDBObjectStore.prototype, "openCursor").mockImplementation(failingCursor)
+    try {
+      await expect(getPersistedCacheSizeBytes()).rejects.toThrow(/IndexedDB cache size cursor failed/)
+      await expect(clearAllPersistedCaches()).rejects.toThrow(/IndexedDB clear all caches cursor failed/)
+    } finally {
+      openCursorSpy.mockRestore()
+    }
+
+    // 4. clearLegacyChatCaches (legacy-chat-persistence.ts)
+    const databasesSpy = vi.spyOn(indexedDB, "databases").mockResolvedValue([{ name: "alook-chat-cache-v1", version: 1 }])
+    const deleteSpy = vi.spyOn(indexedDB, "deleteDatabase").mockImplementation(() => {
+      const req = {
+        error: null as DOMException | null,
+        onerror: null as (() => void) | null,
+        onsuccess: null as (() => void) | null,
+        onblocked: null as (() => void) | null,
+      }
+      queueMicrotask(() => req.onerror?.())
+      return req as unknown as IDBOpenDBRequest
+    })
+    try {
+      await expect(clearLegacyChatCaches()).rejects.toThrow(/IndexedDB legacy cache delete failed/)
+    } finally {
+      databasesSpy.mockRestore()
+      deleteSpy.mockRestore()
+    }
+
+    expect(breadcrumbSpy.mock.calls.filter(([entry]) => entry === "idb:err").length).toBeGreaterThanOrEqual(4)
   })
 })

@@ -1,4 +1,5 @@
 import { promisifyRequest, type UseStore } from "idb-keyval"
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
 
 const CACHE_DB_NAME = "keyval-store"
 const CACHE_STORE_NAME = "keyval"
@@ -90,6 +91,7 @@ function createManagedIdbStore(dbName: string, storeName: string) {
     try {
       return await runOnDb(db, txMode, callback)
     } catch (error) {
+      recordClientErrorBreadcrumb("idb:err")
       const handleInvalidated = dbPromise !== opened
       if (!handleInvalidated && !isRecoverableIdbConnectionError(error)) throw error
       clearIfCurrent(opened)

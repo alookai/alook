@@ -174,14 +174,12 @@ function sanitizeLines(raw: string | readonly string[] | undefined | null, max: 
   if (!raw) return []
   const isStr = typeof raw === "string"
   const lines = isStr ? raw.split("\n") : raw
-  const out: string[] = []
-  let i = skipHeader && isStr && lines.length > 1 && !/^(?:at\s|@|\S+@)/.test(lines[0]!.trim()) ? 1 : 0
-  for (; i < lines.length && out.length < max; i += 1) {
-    const l = lines[i]
-    const clean = typeof l === "string" ? redactClientErrorText(l.replace(ORIGIN_RE, ""), maxLen) : ""
-    if (clean) out.push(clean)
-  }
-  return out
+  const skip = skipHeader && isStr && lines.length > 1 && !/^(?:at\s|@|\S+@)/.test(lines[0]!.trim()) ? 1 : 0
+  return lines
+    .slice(skip)
+    .map((l) => (typeof l === "string" ? redactClientErrorText(l.replace(ORIGIN_RE, ""), maxLen) : ""))
+    .filter(Boolean)
+    .slice(0, max)
 }
 
 export const sanitizeClientErrorStack = (rawStack: string | readonly string[] | undefined | null): string[] =>
@@ -198,21 +196,26 @@ export const sanitizeClientErrorDigest = (raw: string | undefined | null): strin
 
 export function sanitizeClientErrorSlug(raw: string | undefined): string {
   if (typeof raw !== "string") return ""
-  const n = raw.toLowerCase().replace(/[^a-z0-9_.:/-]+/g, "_")
-  let a = 0
-  let b = n.length
-  while (a < b && n[a] === "_") a += 1
-  while (b > a && n[b - 1] === "_") b -= 1
-  const c = n.slice(a, b).slice(0, 48)
+  let c = raw.toLowerCase().replace(/[^a-z0-9_.:/-]+/g, "_").replace(/^_+/, "")
+  while (c.endsWith("_")) c = c.slice(0, -1)
+  c = c.slice(0, 48)
   return /^[a-z0-9]/.test(c) ? c : ""
 }
 
-const get = (o: object, k: string): unknown => {
-  try { return (o as Record<string, unknown>)[k] } catch { return undefined }
+const get = (o: unknown, k: string): unknown => {
+  try {
+    return o != null ? (o as Record<string, unknown>)[k] : undefined
+  } catch {
+    return undefined
+  }
 }
-const str = (o: object, k: string): string => {
+const str = (o: unknown, k: string): string => {
   const v = get(o, k)
   return typeof v === "string" ? v : ""
+}
+const ctor = (o: unknown): string => {
+  const n = str(get(o, "constructor"), "name")
+  return n !== "Object" && CLIENT_ERROR_NAME_RE.test(n) ? n : ""
 }
 
 export function extractSafeErrorFields(error: unknown): SafeExtractedErrorFields {
@@ -221,50 +224,60 @@ export function extractSafeErrorFields(error: unknown): SafeExtractedErrorFields
   let cur: unknown = error
   for (let d = 0; d < 3 && cur != null && (!d || (cur !== error && cur !== prev)); d += 1) {
     let part = ""
-    if (typeof cur === "string") {
-      const m = redactClientErrorText(cur, d ? 80 : 256)
+    if (typeof cur !== "object") {
+      const m = redactClientErrorText(cur as string, d ? 80 : 256)
       if (!d) {
         res.message = m
-        res.assetPath = sanitizeClientErrorAssetPath(cur)
+        res.assetPath = sanitizeClientErrorAssetPath(cur as string)
       } else part = m
-      cur = null
-    } else if (typeof cur !== "object") break
-    else {
-      let name = str(cur, "name")
-      let msg = str(cur, "message")
-      const ep = msg ? undefined : get(cur, "error")
-      const src = ep && typeof ep === "object" ? ep : cur
-      const rawSt = get(cur, "status") ?? get(src, "status")
-      const st = typeof rawSt === "number" && (rawSt | 0) === rawSt && rawSt >= 0 && rawSt <= 599 ? rawSt : undefined
+      break
+    }
+    let name = str(cur, "name")
+    let msg = str(cur, "message")
+    const tgt = get(cur, "target")
+    const ep = msg ? 0 : get(cur, "error") ?? get(tgt, "error") ?? get(cur, "reason")
+    const src = ep && typeof ep === "object" ? ep : cur
+    const rs = get(cur, "status") ?? get(src, "status")
+    const st = Number.isInteger(rs) && (rs as number) >= 0 && (rs as number) <= 599 ? (rs as number) : undefined
+    if (!msg) {
+      msg = typeof ep === "string" ? ep : str(src, "message")
       if (!msg) {
-        msg = typeof ep === "string" ? ep : str(src, "message")
-        if (!msg) {
-          const ty = str(cur, "type")
-          if (st != null) { msg = `HTTP ${st} ${str(src, "statusText")}`.trim(); name ||= "HttpResponse" }
-          else if (CLIENT_ERROR_NAME_RE.test(ty)) { msg = `Event(${ty})`; name ||= "Event" }
+        const ty = str(cur, "type")
+        if (st != null) { msg = `HTTP ${st} ${str(src, "statusText")}`.trim(); name ||= "HttpResponse" }
+        else if (CLIENT_ERROR_NAME_RE.test(ty)) {
+          const tn = ctor(tgt)
+          msg = `Event(${ty}${tn ? `:${tn}` : ""})`
+          name ||= ctor(cur) || "Event"
         }
       }
-      if (!CLIENT_ERROR_NAME_RE.test(name)) name = "Error"
-      const cm = redactClientErrorText(msg)
-      const cc = sanitizeClientErrorSlug(str(cur, "code") || str(src, "code"))
-      if (!d) {
-        const dg = str(cur, "digest")
-        res.name = name
-        res.message = cm
-        res.stack = str(cur, "stack")
-        res.digest = DIGEST_RE.test(dg) ? dg : ""
-      } else {
-        const tag = st != null ? (cc ? `${st},${cc}` : `${st}`) : cc
-        part = `${tag ? `${name}(${tag})` : name}${cm ? `: ${cm}` : ""}`
-      }
-      res.httpStatus ??= st
-      res.code ||= cc
-      res.endpoint ||= sanitizeClientErrorEndpoint(str(cur, "endpoint") || str(cur, "url"))
-      res.assetPath ||= sanitizeClientErrorAssetPath(str(cur, "request") || msg)
-      prev = cur
-      cur = get(cur, "cause")
     }
+    name ||= str(src, "name") || ctor(cur)
+    if (!CLIENT_ERROR_NAME_RE.test(name)) name = "Error"
+    const cm = redactClientErrorText(msg)
+    const rc = get(cur, "code") ?? get(src, "code")
+    const cc = sanitizeClientErrorSlug(Number.isInteger(rc) && (rc as number) > 0 ? `${rc}` : rc as string)
+    if (!d) {
+      const dg = str(cur, "digest")
+      res.name = name
+      res.message = cm
+      res.stack = str(cur, "stack") || str(src, "stack")
+      res.digest = DIGEST_RE.test(dg) ? dg : ""
+    } else {
+      const tag = st != null ? (cc ? `${st},${cc}` : `${st}`) : cc
+      part = `${tag ? `${name}(${tag})` : name}${cm ? `: ${cm}` : ""}`
+    }
+    res.httpStatus ??= st
+    res.code ||= cc
+    res.endpoint ||= sanitizeClientErrorEndpoint(str(cur, "endpoint") || str(cur, "url"))
+    res.assetPath ||= sanitizeClientErrorAssetPath(str(cur, "request") || msg)
+    prev = cur
+    cur = get(cur, "cause")
     if (part) res.cause = (res.cause ? `${res.cause} <- ${part}` : part).slice(0, 160)
+  }
+  if (!res.message && !res.code && res.httpStatus == null && !res.stack) {
+    const t = error === null ? "null" : typeof error
+    res.message = `${res.name}(${t})`
+    res.code = `empty_rejection_${t}`
   }
   return res
 }
@@ -277,7 +290,8 @@ function hashFingerprint(s: string): string {
     h1 = Math.imul(h1 ^ c, 0x01000193)
     h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b)
   }
-  return `fp_${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`
+  const hex = (n: number) => (n >>> 0).toString(16).padStart(8, "0")
+  return `fp_${hex(h1)}${hex(h2)}`
 }
 
 export function computeClientErrorFingerprint(parts: {
@@ -297,11 +311,8 @@ export function buildClientErrorEvent(error: unknown, ctx: BuildClientErrorConte
   if (/ResizeObserver loop/i.test(ex.message) || (ctx.defaultKind === "unhandled_rejection" && ex.name === "AbortError")) {
     return null
   }
-  let stack: string[] = []
-  if (!ctx.noStack) {
-    stack = sanitizeLines(ex.stack, 8, 160, true)
-    if (!stack.length && ctx.fallbackFrame) stack = sanitizeLines(ctx.fallbackFrame, 1, 160)
-  }
+  const s0 = ctx.noStack ? [] : sanitizeLines(ex.stack, 8, 160, true)
+  const stack = ctx.noStack || s0.length ? s0 : sanitizeLines(ctx.fallbackFrame, 1, 160)
   const componentStack = sanitizeLines(ctx.componentStack, 6, 96)
   const surface = sanitizeClientErrorRoute(ctx.pathname)
   const boundary = ctx.boundary ?? ""
@@ -311,8 +322,7 @@ export function buildClientErrorEvent(error: unknown, ctx: BuildClientErrorConte
   ex.assetPath = sanitizeClientErrorAssetPath(state.assetPath) || ex.assetPath
   delete state.assetPath
   for (const k of ["digest", "cause", "httpStatus", "endpoint", "assetPath"] as const) {
-    const v = ex[k]
-    if (state[k] == null && (v || v === 0)) (state as Record<string, unknown>)[k] = v
+    if (state[k] == null && (ex[k] || ex[k] === 0)) (state as Record<string, unknown>)[k] = ex[k]
   }
   const out: ClientErrorEventInput = {
     platform: ctx.platform,

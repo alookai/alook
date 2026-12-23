@@ -3,9 +3,8 @@ import { createNotificationActivationDrain } from "@/lib/community/notifications
 import { businessSchemaLifecycle } from "@/lib/business-schema-lifecycle"
 import { releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
-
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
-
 import { useQueryClient, QueryObserver, type QueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -233,7 +232,11 @@ export function useNativeSystemNotificationConversationDismissal(
       }
     }
     consumer.requestDismiss()
-    const onVisible = () => { if (document.visibilityState === "visible") consumer.requestDismiss() }
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return
+      recordClientErrorBreadcrumb("notif:dismiss")
+      consumer.requestDismiss()
+    }
     document.addEventListener("visibilitychange", onVisible)
     return () => {
       document.removeEventListener("visibilitychange", onVisible)

@@ -1,3 +1,5 @@
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
+
 const LEGACY_PREFIX = "alook-chat-cache-"
 
 function assertRead(signal?: AbortSignal) {
@@ -76,7 +78,11 @@ export async function clearLegacyChatCaches(): Promise<void> {
     const request = indexedDB.deleteDatabase(name)
     const timeout = setTimeout(() => reject(new Error("Local cache deletion timed out. Close other tabs and try again; device cache has not been fully cleared.")), 5000)
     request.onsuccess = () => { clearTimeout(timeout); resolve() }
-    request.onerror = () => { clearTimeout(timeout); reject(request.error) }
+    request.onerror = () => {
+      clearTimeout(timeout)
+      recordClientErrorBreadcrumb("idb:err")
+      reject(request.error ?? new DOMException("IndexedDB legacy cache delete failed", "UnknownError"))
+    }
     request.onblocked = () => { clearTimeout(timeout); reject(new Error("Close other tabs using Alook and try again. Device cache has not been fully cleared.")) }
   })
 }

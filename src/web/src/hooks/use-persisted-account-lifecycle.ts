@@ -2,6 +2,7 @@
 
 import { useEffect } from "react"
 import { useSelector } from "@tanstack/react-store"
+import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
 import { CACHE_INVALIDATION_STORAGE_KEY, cacheInvalidation } from "@/lib/persisted-account-store"
 
 import type { PersisterRetirementStatus } from "@/lib/query-persister"
@@ -30,11 +31,20 @@ export function usePersistedAccountLifecycle(
     const onStorage = (event: StorageEvent) => {
       if (event.key === CACHE_INVALIDATION_STORAGE_KEY || event.key === null) void check()
     }
-    const onResume = () => { if (document.visibilityState !== "hidden") void check() }
-    const onHide = () => {
-      if (document.visibilityState === "hidden") void persister.flushPendingPersist?.().catch(() => undefined)
+    const onResume = () => {
+      if (document.visibilityState === "hidden") return
+      recordClientErrorBreadcrumb("idb:resume")
+      void check()
     }
-    const onPageHide = () => { void persister.flushPendingPersist?.().catch(() => undefined) }
+    const onHide = () => {
+      if (document.visibilityState !== "hidden") return
+      recordClientErrorBreadcrumb("idb:flush")
+      void persister.flushPendingPersist?.().catch(() => undefined)
+    }
+    const onPageHide = () => {
+      recordClientErrorBreadcrumb("idb:flush")
+      void persister.flushPendingPersist?.().catch(() => undefined)
+    }
     void check()
     window.addEventListener("storage", onStorage)
     window.addEventListener("pageshow", onResume)
