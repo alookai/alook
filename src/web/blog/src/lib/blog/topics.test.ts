@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 66 published slugs exactly once", () => {
+  it("covers all 67 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(66);
-    expect(new Set(slugs).size).toBe(66);
+    expect(slugs).toHaveLength(67);
+    expect(new Set(slugs).size).toBe(67);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -74,6 +74,7 @@ describe("blogTopics", () => {
         "hermes-agent-alternatives",
         "openclaw-alternatives",
         "opencode-alternatives",
+        "t3-code-alternatives",
         "openhands-alternatives",
         "claude-cowork-alternatives",
         "claude-duet-alternatives",
@@ -200,6 +201,8 @@ describe("blogTopics", () => {
         "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms",
       "opencode-alternatives":
         "Compare local, open-source, and team-ready OpenCode alternatives by model choice, Claude plan boundaries, and team rooms",
+      "t3-code-alternatives":
+        "Compare active T3 Code alternatives across worktree IDEs, mobile agent managers, open CLIs, and $0/seat team IM rooms",
       "openhands-alternatives":
         "Compare active open-source and CLI OpenHands alternatives by multi-user team pricing, self-hosting overhead, and local CLI support",
       "claude-cowork-alternatives":
@@ -297,6 +300,7 @@ describe("topic discovery", () => {
       "hermes-agent-alternatives",
       "openclaw-alternatives",
       "opencode-alternatives",
+      "t3-code-alternatives",
       "openhands-alternatives",
       "claude-cowork-alternatives",
       "claude-duet-alternatives",
