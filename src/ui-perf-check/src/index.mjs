@@ -42,6 +42,7 @@ export {
   LOAF_INP_ERROR_MS,
   LOAF_INP_WARN_MS,
   selectMedianTimingAnalysis,
+  selectMedianTimingIndex,
   TIMING_JITTER_BUFFER_RATIO,
   TIMING_ONLY_HAZARD_RULES,
 } from './analyzers/trace.mjs'

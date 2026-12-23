@@ -2,6 +2,7 @@ import {
   analyzeScenarioTrace,
   isTimingOnlyFailure,
   selectMedianTimingAnalysis,
+  selectMedianTimingIndex,
 } from '../analyzers/trace.mjs'
 
 export const DEFAULT_LIVE_ROOT_HAS_PATTERN =
@@ -200,17 +201,17 @@ export async function withCdpTrace(cdp, page, scenario, fn, options = {}) {
     return first
   }
 
-  const samples = [first.analysis]
-  let lastResult = first.result
+  const attempts = [first]
   for (let retry = 0; retry < 2; retry++) {
     if (typeof beforeRetry === 'function' && (await beforeRetry()) === false) break
-    const next = await runSingleCdpTrace(cdp, page, scenario, fn, singleOpts)
-    lastResult = next.result
-    samples.push(next.analysis)
+    attempts.push(await runSingleCdpTrace(cdp, page, scenario, fn, singleOpts))
   }
+  if (attempts.length === 1) return first
+  const samples = attempts.map(a => a.analysis)
+  const selectedIndex = selectMedianTimingIndex(samples)
   return {
-    result: lastResult,
-    analysis: samples.length > 1 ? selectMedianTimingAnalysis(samples) : first.analysis,
+    result: attempts[selectedIndex].result,
+    analysis: selectMedianTimingAnalysis(samples),
   }
 }
 

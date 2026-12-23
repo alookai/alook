@@ -143,13 +143,15 @@ function maxForcedLayoutOf(analysis) {
   return loafs.length ? Math.max(...loafs.map(l => Number(l.totalForcedLayoutMs ?? 0))) : 0
 }
 
-export function selectMedianTimingAnalysis(samples) {
-  if (!Array.isArray(samples) || samples.length === 0) return null
-  if (samples.length === 1) return samples[0]
+export function selectMedianTimingIndex(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return -1
+  if (samples.length === 1) return 0
 
-  const detFail = samples.find(a =>
+  const detFailIdx = samples.findIndex(a =>
     (a?.hazards ?? []).some(h => h.severity === 'error' && !TIMING_ONLY_HAZARD_RULES.has(h.ruleId)),
   )
+  if (detFailIdx >= 0) return detFailIdx
+
   const score = (a) => {
     const hasTimingErr = (a?.hazards ?? []).some(
       h => h.severity === 'error' && TIMING_ONLY_HAZARD_RULES.has(h.ruleId),
@@ -161,15 +163,22 @@ export function selectMedianTimingAnalysis(samples) {
       Number(a?.metrics?.forcedLayoutTotalMs ?? 0),
     ]
   }
-  const sorted = [...samples].sort((a, b) => {
-    const sa = score(a)
-    const sb = score(b)
+  const indices = samples.map((_, i) => i).sort((ia, ib) => {
+    const sa = score(samples[ia])
+    const sb = score(samples[ib])
     for (let i = 0; i < sa.length; i++) {
       if (sa[i] !== sb[i]) return sa[i] - sb[i]
     }
-    return 0
+    return ia - ib
   })
-  const chosen = detFail ?? sorted[Math.floor(sorted.length / 2)]
+  return indices[Math.floor(indices.length / 2)]
+}
+
+export function selectMedianTimingAnalysis(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return null
+  if (samples.length === 1) return samples[0]
+
+  const chosen = samples[selectMedianTimingIndex(samples)]
   return {
     ...chosen,
     confirmationSamples: samples.map(s => ({

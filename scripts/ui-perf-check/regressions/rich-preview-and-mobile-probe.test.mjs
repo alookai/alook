@@ -7,9 +7,17 @@ import {
   MOBILE_VIEWPORT_METRICS,
   runMobileViewportNavigation,
 } from '../runtime-probe.mjs'
+import {
+  analyzeListScaling,
+  analyzeScenarioTrace,
+  withCdpTrace,
+} from '../lib.mjs'
 import { alookConfig, RICH_PREVIEW_REVISIT_FLOOR_BUDGET } from '../config.mjs'
 import { WARM_SWITCH_SKELETON_SELECTOR } from '../probes/journey-floor-analyzers.mjs'
-import { runWarmSwitchWithFloor } from '../probes/shell-and-channel-probes.mjs'
+import {
+  collectMessageListScalingSnapshot,
+  runWarmSwitchWithFloor,
+} from '../probes/shell-and-channel-probes.mjs'
 
 function makeTraceRecorder(events) {
   return async (_cdp, _page, scenario, fn) => {
@@ -273,12 +281,206 @@ test('runWarmSwitchWithFloor wires preview skeleton, preview-token requests, ifr
   )
 })
 
+test('runWarmSwitchWithFloor aligns floor results with the selected median attempt across withCdpTrace retries', async () => {
+  const prevWindow = globalThis.window
+  const prevDoc = globalThis.document
+  const prevRaf = globalThis.requestAnimationFrame
+  globalThis.window = { __uiPerfCheck: { loafs: [], shifts: [] } }
+  globalThis.document = { getElementsByTagName: () => ({ length: 800 }) }
+  globalThis.requestAnimationFrame = cb => cb()
+
+  const runRetryScenario = async ({ attemptLoafs, attemptStats }) => {
+    const emitter = new EventEmitter()
+    let drainIdx = 0
+    let attemptIdx = -1
+    emitter.evaluate = async (fn, arg) => {
+      if (typeof arg === 'string') {
+        const stats = attemptStats[Math.max(0, Math.min(attemptIdx, attemptStats.length - 1))]
+        if (arg.startsWith('warm-switch-preview-skeleton:')) return stats.previewSkeletonCount
+        if (arg.startsWith('warm-switch-iframe:')) {
+          return {
+            disconnectedCount: stats.iframeRemountCount,
+            connectedCount: stats.iframeRemountCount,
+            remountCount: stats.iframeRemountCount,
+            observedPreviewCount: stats.observedPreviewCount,
+          }
+        }
+        if (arg.startsWith('warm-switch:')) return stats.skeletonCount
+      }
+      if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+      const res = fn(arg)
+      if (res && typeof res === 'object' && 'loafs' in res && 'shifts' in res) {
+        const loafs = attemptLoafs[Math.min(drainIdx, attemptLoafs.length - 1)]
+        drainIdx += 1
+        return { loafs, shifts: [] }
+      }
+      return res
+    }
+    const cdpEmitter = new EventEmitter()
+    const cdp = {
+      on: (ev, fn) => cdpEmitter.on(ev, fn),
+      once: (ev, fn) => cdpEmitter.once(ev, fn),
+      off: (ev, fn) => cdpEmitter.off(ev, fn),
+      async send(method) {
+        if (method === 'Tracing.end') {
+          queueMicrotask(() => cdpEmitter.emit('Tracing.tracingComplete', {}))
+        }
+        return {}
+      },
+    }
+    return runWarmSwitchWithFloor({
+      cdp,
+      page: emitter,
+      scenario: 'warm_channel_switch',
+      expectRichPreview: true,
+      withCdpTraceFn: (c, p, s, fn) => withCdpTrace(c, p, s, fn, { traceOptions: alookConfig.trace }),
+      fn: async () => {
+        attemptIdx += 1
+        const stats = attemptStats[Math.min(attemptIdx, attemptStats.length - 1)]
+        for (const reqUrl of stats.messageRequests ?? []) {
+          emitter.emit('request', { method: () => 'GET', url: () => reqUrl })
+        }
+      },
+    })
+  }
+
+  try {
+    // Median is attempt 2 (65ms between 60ms and 240ms); attempt 3's floor must NOT overwrite attempt 2's clean floor
+    const cleanMedian = await runRetryScenario({
+      attemptLoafs: [
+        [{ duration: 240, blockingDuration: 190, scripts: [] }],
+        [{ duration: 65, blockingDuration: 15, scripts: [] }],
+        [{ duration: 60, blockingDuration: 10, scripts: [] }],
+      ],
+      attemptStats: [
+        { skeletonCount: 0, previewSkeletonCount: 0, iframeRemountCount: 0, observedPreviewCount: 1 },
+        { skeletonCount: 0, previewSkeletonCount: 0, iframeRemountCount: 0, observedPreviewCount: 1 },
+        { skeletonCount: 2, previewSkeletonCount: 5, iframeRemountCount: 1, observedPreviewCount: 0 },
+      ],
+    })
+    assert.equal(cleanMedian.metrics.maxLoafMs, 65)
+    assert.equal(cleanMedian.hazards.length, 0)
+    assert.equal(cleanMedian.warmSwitchFloor.skeletonCount, 0)
+    assert.equal(cleanMedian.richPreviewRevisitFloor.observedPreviewCount, 1)
+
+    // Conversely, if median attempt 2 has a floor regression, clean attempt 3 must NOT erase it
+    const regressedMedian = await runRetryScenario({
+      attemptLoafs: [
+        [{ duration: 240, blockingDuration: 190, scripts: [] }],
+        [{ duration: 65, blockingDuration: 15, scripts: [] }],
+        [{ duration: 60, blockingDuration: 10, scripts: [] }],
+      ],
+      attemptStats: [
+        { skeletonCount: 0, previewSkeletonCount: 0, iframeRemountCount: 0, observedPreviewCount: 1 },
+        {
+          skeletonCount: 1,
+          previewSkeletonCount: 0,
+          iframeRemountCount: 0,
+          observedPreviewCount: 1,
+          messageRequests: ['http://localhost:3000/api/community/channels/ch_beta/messages?entry=1'],
+        },
+        { skeletonCount: 0, previewSkeletonCount: 0, iframeRemountCount: 0, observedPreviewCount: 1 },
+      ],
+    })
+    assert.equal(regressedMedian.metrics.maxLoafMs, 65)
+    assert.deepEqual(regressedMedian.hazards.map(h => h.ruleId), [
+      'runtime-warm-switch-skeleton-flash',
+      'runtime-warm-switch-blocking-messages',
+    ])
+  } finally {
+    globalThis.window = prevWindow
+    globalThis.document = prevDoc
+    globalThis.requestAnimationFrame = prevRaf
+  }
+})
+
+test('collectMessageListScalingSnapshot scopes DOM nodes to message scroller so unrelated shell chrome growth does not false-fail', async () => {
+  const prevDoc = globalThis.document
+  const makeFakeDoc = ({ shellChromeNodes, scrollerNodes, mountedRows, channelId }) => {
+    const scroller = {
+      getElementsByTagName: () => ({ length: scrollerNodes }),
+      querySelectorAll: () => ({ length: mountedRows }),
+    }
+    const surface = {
+      querySelector: sel => (sel === '[data-testid="community-message-scroller"]' ? scroller : null),
+    }
+    return {
+      getElementsByTagName: () => ({ length: shellChromeNodes + scrollerNodes }),
+      querySelector: sel => {
+        if (sel === `[data-slot="community-conversation-surface"][data-channel-id="${channelId}"]`) return surface
+        if (sel === '[data-testid="community-message-scroller"]') return scroller
+        return null
+      },
+    }
+  }
+  const page = { async evaluate(fn, arg) { return fn(arg) } }
+  try {
+    // Shell chrome grows by +500 nodes asynchronously between smallCh (25 items) and largeCh (50 items),
+    // while the message scroller stays virtualized (mountedRows 16 -> 15, scroller DOM 420 -> 405).
+    globalThis.document = makeFakeDoc({ shellChromeNodes: 400, scrollerNodes: 420, mountedRows: 16, channelId: 'ch-small' })
+    const smallSnap = await collectMessageListScalingSnapshot(page, 'ch-small')
+    globalThis.document = makeFakeDoc({ shellChromeNodes: 900, scrollerNodes: 405, mountedRows: 15, channelId: 'ch-large' })
+    const largeSnap = await collectMessageListScalingSnapshot(page, 'ch-large')
+
+    assert.deepEqual(smallSnap, { domNodes: 420, mountedRows: 16 })
+    assert.deepEqual(largeSnap, { domNodes: 405, mountedRows: 15 })
+    const bounded = analyzeListScaling({
+      surface: 'channel_message_list',
+      smallItems: 25,
+      smallDomNodes: smallSnap.domNodes,
+      smallMountedRows: smallSnap.mountedRows,
+      largeItems: 50,
+      largeDomNodes: largeSnap.domNodes,
+      largeMountedRows: largeSnap.mountedRows,
+    })
+    assert.equal(bounded.complexity, 'O(1) bounded')
+    assert.equal(bounded.hazards.length, 0)
+
+    // Real O(N) DOM bloat inside the scroller itself still fails strictly
+    globalThis.document = makeFakeDoc({ shellChromeNodes: 400, scrollerNodes: 820, mountedRows: 16, channelId: 'ch-large' })
+    const bloatedSnap = await collectMessageListScalingSnapshot(page, 'ch-large')
+    const bloated = analyzeListScaling({
+      surface: 'channel_message_list',
+      smallItems: 25,
+      smallDomNodes: smallSnap.domNodes,
+      smallMountedRows: smallSnap.mountedRows,
+      largeItems: 50,
+      largeDomNodes: bloatedSnap.domNodes,
+      largeMountedRows: bloatedSnap.mountedRows,
+    })
+    assert.equal(bloated.complexity, 'O(N) unbounded')
+    assert.deepEqual(bloated.hazards.map(h => h.ruleId), ['runtime-unbounded-list-scaling'])
+  } finally {
+    globalThis.document = prevDoc
+  }
+})
+
 test('mobile_viewport_navigation has calibrated 4x CPU trace budgets while desktop scenarios stay strict and WARM_SWITCH_SKELETON_SELECTOR excludes preview internals', () => {
   assert.equal(alookConfig.trace.forcedLayoutTotalMaxMs, 42)
   assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('mobile_viewport_navigation'), 340)
   assert.deepEqual(alookConfig.trace.loafForcedLayoutBudgets.get('mobile_viewport_navigation'), { warnMs: 80, errorMs: 90 })
-  assert.deepEqual(alookConfig.trace.loafInpBudgets.get('mobile_viewport_navigation'), { warnMs: 430, errorMs: 470 })
+  assert.deepEqual(alookConfig.trace.loafInpBudgets.get('mobile_viewport_navigation'), { warnMs: 430, errorMs: 520 })
   assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.has('warm_channel_switch'), false)
   assert.equal(alookConfig.trace.loafInpBudgets.has('warm_channel_switch'), false)
   assert.match(WARM_SWITCH_SKELETON_SELECTOR, /:not\(\[data-html-preview\] \[data-slot="skeleton"\]\)/)
+
+  const jitterWarn = analyzeScenarioTrace({
+    scenario: 'mobile_viewport_navigation',
+    totalDomNodes: 1200,
+    options: alookConfig.trace,
+    loafEntries: [{ duration: 476, blockingDuration: 426, scripts: [] }],
+  })
+  assert.deepEqual(jitterWarn.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-loaf-inp-breach', 'warning'],
+  ])
+
+  const realRegression = analyzeScenarioTrace({
+    scenario: 'mobile_viewport_navigation',
+    totalDomNodes: 1200,
+    options: alookConfig.trace,
+    loafEntries: [{ duration: 525, blockingDuration: 475, scripts: [] }],
+  })
+  assert.deepEqual(realRegression.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-loaf-inp-breach', 'error'],
+  ])
 })

@@ -190,6 +190,39 @@ test('runSingleCdpTrace and withCdpTrace retry 2x on pure timing spike and fail 
     )
     assert.equal(single.result, 'ok')
     assert.equal(single.analysis.metrics.timerFireCount, 120)
+
+    // Selected result must align with the median attempt even when median !== last attempt
+    const medianSecondLoafs = [
+      [{ duration: 240, blockingDuration: 190, scripts: [] }],
+      [{ duration: 65, blockingDuration: 15, scripts: [] }],
+      [{ duration: 60, blockingDuration: 10, scripts: [] }],
+    ]
+    let medianDrainCall = 0
+    const medianPage = {
+      async evaluate(fn, arg) {
+        const res = fn(arg)
+        if (res && typeof res === 'object' && 'loafs' in res && 'shifts' in res) {
+          const nextLoafs = medianSecondLoafs[Math.min(medianDrainCall, medianSecondLoafs.length - 1)]
+          medianDrainCall += 1
+          return { loafs: nextLoafs, shifts: [] }
+        }
+        return res
+      },
+    }
+    let medianRun = 0
+    const medianCdp = createFakeCdp({ traceBatchesByRun: [[], [], []] })
+    const medianRes = await withCdpTrace(
+      medianCdp,
+      medianPage,
+      'sidebar_toggle',
+      async () => {
+        medianRun += 1
+        return { attempt: medianRun }
+      },
+    )
+    assert.equal(medianRun, 3)
+    assert.deepEqual(medianRes.result, { attempt: 2 })
+    assert.equal(medianRes.analysis.metrics.maxLoafMs, 65)
   } finally {
     globalThis.window = prevWindow
     globalThis.document = prevDoc
