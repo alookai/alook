@@ -23,6 +23,7 @@ export type ClientErrorKind =
   | "native_exception"
   | "native_boot_failed"
   | "updater_failed"
+  | "daemon_lifecycle_event"
 
 export const CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024
 export const CLIENT_ERROR_MAX_STACK_FRAMES = 8

@@ -88,12 +88,14 @@ export const CLIENT_ERROR_KINDS = [
   "native_exception",
   "native_boot_failed",
   "updater_failed",
+  "daemon_lifecycle_event",
 ] as const satisfies readonly ClientErrorKind[]
 
 export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
   "agent_runtime_error",
   "sync_online_reconciled",
   "boot_timing",
+  "daemon_lifecycle_event",
 ] as const satisfies readonly ClientErrorKind[]
 
 const LOW_SEVERITY_CLIENT_ERROR_KIND_SET = new Set<ClientErrorKind>(LOW_SEVERITY_CLIENT_ERROR_KINDS)
@@ -131,6 +133,7 @@ export const NATIVE_CLIENT_ERROR_KINDS = [
   "native_exception",
   "native_boot_failed",
   "updater_failed",
+  "daemon_lifecycle_event",
 ] as const satisfies readonly ClientErrorKind[]
 
 export const CLIENT_ERROR_NATIVE_CLIENT_HEADER = "X-Alook-Client"

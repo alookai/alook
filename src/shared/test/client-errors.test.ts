@@ -490,14 +490,35 @@ describe("@alook/shared/client-errors", () => {
     expect(CLIENT_ERROR_KINDS).toContain("agent_runtime_error")
     expect(CLIENT_ERROR_KINDS).toContain("sync_online_reconciled")
     expect(CLIENT_ERROR_KINDS).toContain("boot_timing")
+    expect(CLIENT_ERROR_KINDS).toContain("daemon_lifecycle_event")
     expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("boot_timing")
-    expect(LOW_SEVERITY_CLIENT_ERROR_KINDS).toEqual(["agent_runtime_error", "sync_online_reconciled", "boot_timing"])
+    expect(NATIVE_CLIENT_ERROR_KINDS).toContain("daemon_lifecycle_event")
+    expect(LOW_SEVERITY_CLIENT_ERROR_KINDS).toEqual([
+      "agent_runtime_error",
+      "sync_online_reconciled",
+      "boot_timing",
+      "daemon_lifecycle_event",
+    ])
     expect(isLowSeverityClientErrorKind("agent_runtime_error")).toBe(true)
     expect(isLowSeverityClientErrorKind("sync_online_reconciled")).toBe(true)
     expect(isLowSeverityClientErrorKind("boot_timing")).toBe(true)
+    expect(isLowSeverityClientErrorKind("daemon_lifecycle_event")).toBe(true)
     expect(isLowSeverityClientErrorKind("js_error")).toBe(false)
     expect(isLowSeverityClientErrorKind("ui_load_failed")).toBe(false)
     expect(isLowSeverityClientErrorKind("rust_panic")).toBe(false)
+
+    const lifecycle = normalizeClientErrorEvent({
+      platform: "desktop_macos",
+      kind: "daemon_lifecycle_event",
+      appVersion: "0.1.114",
+      surface: "/c",
+      boundary: "desktop_daemon_lifecycle",
+      code: "slot_rolled_back",
+      message: "event=slot_rolled_back source=managed from=0.2.0 to=0.1.9",
+    })
+    expect(toClientErrorWaeDataPoint(lifecycle).indexes[0]).toBe("desktop_macos:0.1.114:daemon_lifecycle_event")
+    expect(toClientErrorWaeDataPoint(lifecycle).blobs[5]).toBe("daemon_lifecycle_event")
+    expect(toClientErrorWaeDataPoint(lifecycle).blobs[9]).toBe("slot_rolled_back")
 
     const normalized = normalizeClientErrorEvent({
       platform: "web",

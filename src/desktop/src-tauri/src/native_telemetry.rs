@@ -809,10 +809,24 @@ pub fn report_non_fatal(
     surface_url: Option<&str>,
     recovery_attempt: Option<u32>,
 ) {
+    report_non_fatal_with_dedup_key(
+        kind, boundary, name, (code, code), message, surface_url, recovery_attempt,
+    );
+}
+
+pub(crate) fn report_non_fatal_with_dedup_key(
+    kind: &str,
+    boundary: &str,
+    name: &str,
+    (code, dedup_key_suffix): (&str, &str),
+    message: &str,
+    surface_url: Option<&str>,
+    recovery_attempt: Option<u32>,
+) {
     if !telemetry_enabled() {
         return;
     }
-    let dedup_key = format!("{kind}:{boundary}:{code}");
+    let dedup_key = format!("{kind}:{boundary}:{dedup_key_suffix}");
     let allowed = SESSION_DEDUP
         .get_or_init(Default::default)
         .lock()
@@ -851,6 +865,20 @@ pub fn report_non_fatal(
     {
         let _ = event;
     }
+}
+
+#[cfg(desktop)]
+pub(crate) fn report_daemon_lifecycle_event(event: &str, message: &str) {
+    let dedup_suffix = format!("lifecycle:{event}");
+    report_non_fatal_with_dedup_key(
+        "daemon_lifecycle_event",
+        "desktop_daemon_lifecycle",
+        "DaemonLifecycleEvent",
+        (event, &dedup_suffix),
+        message,
+        Some(crate::app_origin::PRODUCTION_APP_TARGET),
+        None,
+    );
 }
 
 #[cfg(test)]

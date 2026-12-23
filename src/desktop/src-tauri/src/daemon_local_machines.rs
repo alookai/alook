@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -368,19 +367,10 @@ impl Drop for CleanupLaunchLockGuard {
 const STALE_CLEANUP_LOCK_AGE: std::time::Duration = std::time::Duration::from_secs(2);
 static CLEANUP_LOCK_SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn publish_cleanup_launch_lock(machine_dir: &Path, lock_path: &Path, machine_id: &str) -> std::io::Result<()> {
+fn publish_cleanup_launch_lock(_machine_dir: &Path, lock_path: &Path, machine_id: &str) -> std::io::Result<()> {
     let seq = CLEANUP_LOCK_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = machine_dir.join(format!(".daemon.launch.lock.tmp.{}.{seq}", std::process::id()));
     let payload = format!(r#"{{"pid":{},"machineId":"{machine_id}","ownerToken":"cleanup-{}-{seq}"}}"#, std::process::id(), std::process::id());
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; opts.mode(0o600); }
-    let res = (|| -> std::io::Result<()> {
-        let mut f = opts.open(&tmp_path)?; f.write_all(payload.as_bytes())?; f.sync_all()?; drop(f);
-        std::fs::hard_link(&tmp_path, lock_path)
-    })();
-    let _ = std::fs::remove_file(&tmp_path);
-    res
+    crate::managed_runtime::publish_private_file_exclusive(lock_path, payload.as_bytes())
 }
 
 fn try_acquire_cleanup_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
@@ -506,6 +496,12 @@ pub async fn daemon_cleanup_deleted_local_machine(
     let (server_url, ws_url) = crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
     let outcome = cleanup_deleted_local_machine_with(&data_dir, &machine_id, &owner, server_url, ws_url, process_liveness)?;
     crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
+    if outcome == DeletedLocalMachineCleanupOutcome::PartialFail {
+        crate::native_telemetry::report_daemon_lifecycle_event(
+            "cleanup_partial_fail",
+            "event=cleanup_partial_fail source=managed",
+        );
+    }
     Ok(DeletedLocalMachineCleanupResult { outcome: outcome.as_str().to_string() })
 }
 

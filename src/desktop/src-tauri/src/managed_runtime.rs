@@ -361,40 +361,9 @@ pub(crate) fn write_private_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<
     Ok(())
 }
 
-fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        extern "C" {
-            fn kill(pid: i32, sig: i32) -> i32;
-        }
-        let Ok(pid_i32) = i32::try_from(pid) else {
-            return false;
-        };
-        let rc = unsafe { kill(pid_i32, 0) };
-        if rc == 0 {
-            return true;
-        }
-        // EPERM (1) means process exists but owned by another user.
-        io::Error::last_os_error().raw_os_error() == Some(1)
-    }
-    #[cfg(windows)]
-    {
-        use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-        use windows::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
-        let Ok(handle) = handle else {
-            return false;
-        };
-        let mut exit_code: u32 = 0;
-        let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) }.is_ok();
-        let _ = unsafe { CloseHandle(handle) };
-        ok && exit_code == STILL_ACTIVE.0 as u32
-    }
+fn pid_is_definitely_dead(pid: u32) -> bool {
+    crate::daemon_local_machines::process_liveness(pid)
+        == crate::daemon_local_machines::ProcessLiveness::Dead
 }
 
 fn now_unix_nanos() -> u128 {
@@ -423,6 +392,75 @@ fn random_hex_token() -> String {
     out
 }
 
+pub(crate) fn publish_private_file_exclusive(target_path: &Path, payload: &[u8]) -> io::Result<()> {
+    let parent = target_path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target path has no parent"))?;
+    let name = target_path.file_name().and_then(|n| n.to_str()).unwrap_or("lock");
+    let temp_path = parent.join(format!(".{name}.tmp.{}.{}", std::process::id(), random_hex_token()));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let res = opts.open(&temp_path).and_then(|mut file| {
+        file.write_all(payload)?;
+        file.sync_all()?;
+        drop(file);
+        fs::hard_link(&temp_path, target_path)
+    });
+    let _ = fs::remove_file(&temp_path);
+    res
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StaleCurrentLockFingerprint { ValidToken(String), CorruptBytes(Vec<u8>) }
+
+fn inspect_stale_current_lock(lock_path: &Path, min_corrupt_age: Duration) -> Option<StaleCurrentLockFingerprint> {
+    let bytes = fs::read(lock_path).ok()?;
+    if let Ok(rec) = serde_json::from_slice::<CurrentLockRecord>(&bytes) {
+        return pid_is_definitely_dead(rec.pid).then_some(StaleCurrentLockFingerprint::ValidToken(rec.owner_token));
+    }
+    let aged = fs::symlink_metadata(lock_path).ok()?.modified().ok()?.elapsed().unwrap_or_default() >= min_corrupt_age;
+    aged.then_some(StaleCurrentLockFingerprint::CorruptBytes(bytes))
+}
+
+fn try_evict_stale_current_lock(
+    managed_root: &Path, expected: &StaleCurrentLockFingerprint, min_corrupt_age: Duration,
+) -> Result<bool, String> {
+    let evict_path = managed_root.join("current.evict.lock");
+    if fs::symlink_metadata(&evict_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("symlink_rejected: {}", evict_path.display()));
+    }
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let evict_file = opts.open(&evict_path)
+        .map_err(|err| format!("failed opening {}: {err}", evict_path.display()))?;
+    match evict_file.try_lock() {
+        Ok(()) => {
+            let lock_path = managed_current_lock_path(managed_root);
+            if inspect_stale_current_lock(&lock_path, min_corrupt_age).as_ref() != Some(expected) {
+                return Ok(false);
+            }
+            let tmp = managed_root.join(format!("current.lock.evict.{}.{}", std::process::id(), random_hex_token()));
+            match fs::rename(&lock_path, &tmp) {
+                Ok(()) => { let _ = fs::remove_file(&tmp); Ok(true) }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(true),
+                Err(err) => Err(format!("failed evicting stale current.lock: {err}")),
+            }
+        }
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(err)) => Err(format!("failed locking {}: {err}", evict_path.display())),
+    }
+}
+
 pub(crate) fn with_managed_current_lock<T, F>(
     managed_root: &Path,
     timeout: Duration,
@@ -443,47 +481,16 @@ where
 
     let deadline = Instant::now() + timeout;
     loop {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        match opts.open(&lock_path) {
-            Ok(mut file) => {
-                if let Err(err) = file.write_all(&payload).and_then(|_| file.sync_all()) {
-                    let _ = fs::remove_file(&lock_path);
-                    return Err(format!("failed writing current.lock: {err}"));
-                }
-                break;
-            }
+        match publish_private_file_exclusive(&lock_path, &payload) {
+            Ok(()) => break,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                // Evict stale or aged-out corrupt lock files.
-                let mut should_evict = false;
-                if let Ok(raw) = fs::read_to_string(&lock_path) {
-                    match serde_json::from_str::<CurrentLockRecord>(&raw) {
-                        Ok(rec) => {
-                            if !is_pid_alive(rec.pid) {
-                                should_evict = true;
-                            }
-                        }
-                        Err(_) => {
-                            if let Ok(meta) = fs::symlink_metadata(&lock_path) {
-                                if let Ok(modified) = meta.modified() {
-                                    if modified.elapsed().unwrap_or_default()
-                                        >= LOCK_STALE_CORRUPT_AGE
-                                    {
-                                        should_evict = true;
-                                    }
-                                }
-                            }
-                        }
+                if let Some(stale) = inspect_stale_current_lock(&lock_path, LOCK_STALE_CORRUPT_AGE) {
+                    if Instant::now() < deadline
+                        && matches!(try_evict_stale_current_lock(managed_root, &stale, LOCK_STALE_CORRUPT_AGE), Ok(true))
+                        && Instant::now() < deadline
+                    {
+                        continue;
                     }
-                }
-                if should_evict {
-                    let _ = fs::remove_file(&lock_path);
-                    continue;
                 }
                 if Instant::now() >= deadline {
                     return Err(format!(
@@ -515,34 +522,77 @@ where
     result
 }
 
-pub(crate) fn read_managed_current_pointer(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ManagedCurrentPointerRead { Valid(ManagedCurrentPointer), Missing, Corrupt(String) }
+
+pub(crate) fn read_managed_current_pointer_classified(
     managed_root: &Path,
-) -> Result<Option<ManagedCurrentPointer>, String> {
+) -> Result<ManagedCurrentPointerRead, String> {
     let path = managed_current_json_path(managed_root);
     let meta = match fs::symlink_metadata(&path) {
         Ok(meta) => meta,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(format!("failed stat on {}: {err}", path.display())),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(ManagedCurrentPointerRead::Missing),
+        Err(err) => return Err(format!("io_error: failed stat on {}: {err}", path.display())),
     };
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_CURRENT_JSON_BYTES {
-        return Err(format!("invalid current.json file: {}", path.display()));
-    }
-    let raw = fs::read_to_string(&path)
-        .map_err(|err| format!("failed reading {}: {err}", path.display()))?;
-    let pointer: ManagedCurrentPointer = serde_json::from_str(&raw)
-        .map_err(|err| format!("invalid JSON in {}: {err}", path.display()))?;
+    if meta.file_type().is_symlink() { return Err(format!("symlink_rejected: {}", path.display())); }
+    if !meta.is_file() { return Err(format!("non_regular_file: {}", path.display())); }
+    if meta.len() > MAX_CURRENT_JSON_BYTES { return Ok(ManagedCurrentPointerRead::Corrupt("oversized_current_json".into())); }
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => return Ok(ManagedCurrentPointerRead::Corrupt("invalid_utf8".into())),
+        Err(err) => return Err(format!("io_error: failed reading {}: {err}", path.display())),
+    };
+    let pointer: ManagedCurrentPointer = match serde_json::from_str(&raw) {
+        Ok(pointer) => pointer,
+        Err(_) => return Ok(ManagedCurrentPointerRead::Corrupt("invalid_json".into())),
+    };
     if pointer.schema_version != 1 {
-        return Err(format!(
-            "unsupported current.json schemaVersion: {}",
-            pointer.schema_version
-        ));
+        return Ok(ManagedCurrentPointerRead::Corrupt("unsupported_schema_version".into()));
     }
     if parse_managed_semver(&pointer.current_slot).is_none()
         || parse_managed_semver(&pointer.min_security_version).is_none()
+        || pointer.previous_slot.as_deref().is_some_and(|p| parse_managed_semver(p).is_none())
     {
-        return Err("invalid semver in current.json".to_string());
+        return Ok(ManagedCurrentPointerRead::Corrupt("invalid_semver".into()));
     }
-    Ok(Some(pointer))
+    Ok(ManagedCurrentPointerRead::Valid(pointer))
+}
+
+pub(crate) fn read_managed_current_pointer(managed_root: &Path) -> Result<Option<ManagedCurrentPointer>, String> {
+    match read_managed_current_pointer_classified(managed_root)? {
+        ManagedCurrentPointerRead::Valid(pointer) => Ok(Some(pointer)),
+        ManagedCurrentPointerRead::Missing => Ok(None),
+        ManagedCurrentPointerRead::Corrupt(reason) => Err(format!("corrupt current.json: {reason}")),
+    }
+}
+
+pub(crate) fn rollback_managed_current_pointer_to_previous(
+    managed_root: &Path, failed_slot_id: &str,
+) -> Result<Option<ManagedCurrentPointer>, String> {
+    with_managed_current_lock(managed_root, Duration::from_secs(10), || {
+        let ManagedCurrentPointerRead::Valid(pointer) = read_managed_current_pointer_classified(managed_root)? else {
+            return Ok(None);
+        };
+        let Some(prev) = pointer.previous_slot.as_deref() else { return Ok(None); };
+        if pointer.current_slot != failed_slot_id
+            || prev == failed_slot_id
+            || !managed_semver_gte(prev, &pointer.min_security_version).unwrap_or(false)
+        {
+            return Ok(None);
+        }
+        let prev_entry = managed_slot_dir(managed_root, prev)?.join("dist").join("cli").join("index.js");
+        if !fs::symlink_metadata(&prev_entry).map(|m| !m.file_type().is_symlink() && m.is_file()).unwrap_or(false) {
+            return Ok(None);
+        }
+        let rolled = ManagedCurrentPointer {
+            current_slot: prev.to_string(),
+            previous_slot: None,
+            updated_at: now_iso_utc(),
+            ..pointer
+        };
+        write_managed_current_pointer(managed_root, &rolled)?;
+        Ok(Some(rolled))
+    })
 }
 
 pub(crate) fn write_managed_current_pointer(
@@ -619,7 +669,7 @@ pub(crate) fn garbage_collect_managed_slots(managed_root: &Path) -> Vec<String> 
             let Ok(pid) = pid_str.parse::<u32>() else {
                 continue;
             };
-            if !is_pid_alive(pid) {
+            if pid_is_definitely_dead(pid) {
                 let _ = fs::remove_file(&path);
                 continue;
             }
@@ -2408,6 +2458,129 @@ mod tests {
         // Must have recorded the reset to (0, None) before fallback and final 4096 bytes.
         assert!(events.contains(&(0, None)));
         assert_eq!(events.last(), Some(&(4096, Some(4096))));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_private_file_exclusive_and_serialized_evict_lock_prevent_racer_unlink() {
+        let root = make_temp_root("r9-evict-lock");
+        let lock_path = managed_current_lock_path(&root);
+        let stale_payload = serde_json::to_vec(&CurrentLockRecord {
+            pid: 999_999_991,
+            owner_token: "stale-token-a".to_string(),
+            acquired_at: "1".to_string(),
+        })
+        .unwrap();
+        publish_private_file_exclusive(&lock_path, &stale_payload).unwrap();
+        let dup = publish_private_file_exclusive(&lock_path, &stale_payload).unwrap_err();
+        assert_eq!(dup.kind(), io::ErrorKind::AlreadyExists);
+
+        // Contended OS File::try_lock() on current.evict.lock must serialize concurrent evictors
+        // without unlinking current.lock; dropping the handle releases the kernel lock cleanly.
+        let stale_fp = inspect_stale_current_lock(&lock_path, Duration::from_secs(0)).unwrap();
+        assert_eq!(stale_fp, StaleCurrentLockFingerprint::ValidToken("stale-token-a".to_string()));
+        let evict_path = root.join("current.evict.lock");
+        let held_evict = OpenOptions::new().create(true).read(true).write(true).open(&evict_path).unwrap();
+        held_evict.try_lock().unwrap();
+        assert!(!try_evict_stale_current_lock(&root, &stale_fp, Duration::from_secs(0)).unwrap());
+        assert!(lock_path.exists());
+        drop(held_evict);
+
+        // Racer A inspects stale-token-a, then another actor replaces current.lock with a newer token
+        // before Racer A calls try_evict_stale_current_lock -> eviction MUST refuse and preserve the new lock!
+        let fresh_payload = serde_json::to_vec(&CurrentLockRecord {
+            pid: std::process::id(),
+            owner_token: "fresh-racer-b".to_string(),
+            acquired_at: "2".to_string(),
+        })
+        .unwrap();
+        fs::write(&lock_path, &fresh_payload).unwrap();
+        assert!(!try_evict_stale_current_lock(&root, &stale_fp, Duration::from_secs(0)).unwrap());
+        let remaining: CurrentLockRecord =
+            serde_json::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        assert_eq!(remaining.owner_token, "fresh-racer-b");
+
+        // Holding a live current.lock must enforce deadline without hanging.
+        let timed_out = with_managed_current_lock(&root, Duration::from_millis(60), || Ok(()));
+        assert!(timed_out.unwrap_err().contains("timed out acquiring"));
+
+        // Stale dead-PID current.lock recovers via OS-locked current.evict.lock (keeping stable inode).
+        fs::write(&lock_path, &stale_payload).unwrap();
+        let ran = with_managed_current_lock(&root, Duration::from_secs(2), || Ok(42u32)).unwrap();
+        assert_eq!(ran, 42);
+        assert!(!lock_path.exists());
+        assert!(evict_path.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_current_json_fails_closed_and_rollback_is_lock_verified_one_shot() {
+        let root = make_temp_root("corrupt-and-rollback");
+        let current_path = managed_current_json_path(&root);
+
+        fs::write(&current_path, "{broken-json").unwrap();
+        assert_eq!(
+            read_managed_current_pointer_classified(&root).unwrap(),
+            ManagedCurrentPointerRead::Corrupt("invalid_json".to_string())
+        );
+        assert!(read_managed_current_pointer(&root).unwrap_err().contains("corrupt current.json"));
+
+        fs::write(&current_path, vec![b' '; (MAX_CURRENT_JSON_BYTES as usize) + 1]).unwrap();
+        assert_eq!(
+            read_managed_current_pointer_classified(&root).unwrap(),
+            ManagedCurrentPointerRead::Corrupt("oversized_current_json".to_string())
+        );
+
+        let bad_semver = ManagedCurrentPointer {
+            schema_version: 1,
+            node_version: Some("22.24.0".into()),
+            current_slot: "not-a-semver".into(),
+            previous_slot: None,
+            min_security_version: "0.1.0".into(),
+            highest_manifest_timestamp: 100,
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        };
+        fs::write(&current_path, serde_json::to_vec(&bad_semver).unwrap()).unwrap();
+        assert_eq!(
+            read_managed_current_pointer_classified(&root).unwrap(),
+            ManagedCurrentPointerRead::Corrupt("invalid_semver".to_string())
+        );
+
+        // Set up valid current=0.2.0, previous=0.1.9 with regular entrypoint.
+        let prev_entry = managed_slot_dir(&root, "0.1.9").unwrap().join("dist").join("cli").join("index.js");
+        fs::create_dir_all(prev_entry.parent().unwrap()).unwrap();
+        fs::write(&prev_entry, "console.log('ok');").unwrap();
+        let ptr = ManagedCurrentPointer {
+            schema_version: 1,
+            node_version: Some("22.24.0".into()),
+            current_slot: "0.2.0".into(),
+            previous_slot: Some("0.1.9".into()),
+            min_security_version: "0.1.5".into(),
+            highest_manifest_timestamp: 500,
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        };
+        write_managed_current_pointer(&root, &ptr).unwrap();
+
+        // Wrong failed_slot_id -> no-op.
+        assert!(rollback_managed_current_pointer_to_previous(&root, "0.1.8").unwrap().is_none());
+        // Matching failed_slot_id -> rolls back once and clears previous_slot.
+        let rolled = rollback_managed_current_pointer_to_previous(&root, "0.2.0").unwrap().unwrap();
+        assert_eq!(rolled.current_slot, "0.1.9");
+        assert_eq!(rolled.previous_slot, None);
+        assert_eq!(rolled.min_security_version, "0.1.5");
+        assert_eq!(rolled.highest_manifest_timestamp, 500);
+        // Second call is a no-op (one-shot).
+        assert!(rollback_managed_current_pointer_to_previous(&root, "0.1.9").unwrap().is_none());
+
+        // Previous below min_security_version -> refused.
+        let below_floor = ManagedCurrentPointer {
+            current_slot: "0.2.0".into(),
+            previous_slot: Some("0.1.9".into()),
+            min_security_version: "0.2.0".into(),
+            ..rolled
+        };
+        write_managed_current_pointer(&root, &below_floor).unwrap();
+        assert!(rollback_managed_current_pointer_to_previous(&root, "0.2.0").unwrap().is_none());
         let _ = fs::remove_dir_all(&root);
     }
 }
