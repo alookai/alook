@@ -72,16 +72,24 @@ function resolveCliLocalPath(raw: unknown): unknown {
   return path.isAbsolute(trimmed) ? trimmed : path.resolve(trimmed);
 }
 
+function resolveLocalTransferPathsInStep(step: unknown): unknown {
+  if (!isPlainObject(step) || !isPlainObject(step.params)) return step;
+  const op = typeof step.op === "string" ? step.op.trim() : "";
+  if ((op === "readFile" || op === "captureDisplay") && step.params.saveTo !== undefined) {
+    return { ...step, params: { ...step.params, saveTo: resolveCliLocalPath(step.params.saveTo) } };
+  }
+  if (op === "writeFile" && step.params.fromPath !== undefined) {
+    return { ...step, params: { ...step.params, fromPath: resolveCliLocalPath(step.params.fromPath) } };
+  }
+  return step;
+}
+
 function resolveLocalTransferPathsInPayload(payload: unknown): unknown {
-  if (!isPlainObject(payload) || !isPlainObject(payload.params)) return payload;
-  const op = typeof payload.op === "string" ? payload.op.trim() : "";
-  if ((op === "readFile" || op === "captureDisplay") && payload.params.saveTo !== undefined) {
-    return { ...payload, params: { ...payload.params, saveTo: resolveCliLocalPath(payload.params.saveTo) } };
+  if (Array.isArray(payload)) return payload.map(resolveLocalTransferPathsInStep);
+  if (isPlainObject(payload) && Array.isArray(payload.steps)) {
+    return { ...payload, steps: payload.steps.map(resolveLocalTransferPathsInStep) };
   }
-  if (op === "writeFile" && payload.params.fromPath !== undefined) {
-    return { ...payload, params: { ...payload.params, fromPath: resolveCliLocalPath(payload.params.fromPath) } };
-  }
-  return payload;
+  return resolveLocalTransferPathsInStep(payload);
 }
 
 export async function dispatchComputerPayload(

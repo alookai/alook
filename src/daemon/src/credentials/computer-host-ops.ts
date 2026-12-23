@@ -9,7 +9,15 @@ import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanTextForPii } from "../pii/attachment-filter.js";
 import { checkTextsForPii, type PiiProxy } from "../pii/proxy.js";
 import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
-import { atomicWriteBinaryFile, readBinaryFileForTransfer, sha256Hex } from "./remote-transfer.js";
+import {
+  atomicWriteBinaryFile,
+  expandTransferPath,
+  mapTransferFsError,
+  readBinaryFileForTransfer,
+  sanitizeTransferFilename,
+  sha256Hex,
+  transferError,
+} from "./remote-transfer.js";
 
 export const HOST_COMPUTER_OPS = [
   "hostInfo",
@@ -174,17 +182,9 @@ export async function describeAllComputerSchemas(
   };
 }
 
-function hostOpError(code: "invalid_argument" | "permission_denied" | "action_timeout", message: string): Error {
-  return Object.assign(new Error(message), { code });
-}
-
-function mapFsError(op: string, target: string, err: unknown): Error {
-  const code = (err as NodeJS.ErrnoException).code;
-  return hostOpError(
-    code === "EACCES" || code === "EPERM" ? "permission_denied" : "invalid_argument",
-    `${op}: cannot access ${target} (${code ?? "error"}).`,
-  );
-}
+const hostOpError = transferError;
+const mapFsError = mapTransferFsError;
+const expandPath = expandTransferPath;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -194,20 +194,6 @@ function requireParamsObject(op: string, params: unknown): Record<string, unknow
   if (params === undefined) return {};
   if (!isPlainObject(params)) throw hostOpError("invalid_argument", `${op}: params must be a JSON object.`);
   return params;
-}
-
-function expandPath(raw: unknown, field: string, fallback?: string): string {
-  if (raw === undefined && fallback !== undefined) return path.resolve(fallback);
-  if (typeof raw !== "string") throw hostOpError("invalid_argument", `${field} must be a non-empty string.`);
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes("\0")) {
-    throw hostOpError("invalid_argument", `${field} must be a valid non-empty path.`);
-  }
-  if (trimmed === "~") return os.homedir();
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    return path.join(os.homedir(), trimmed.slice(2));
-  }
-  return path.resolve(trimmed);
 }
 
 function parseBoundedInt(
@@ -377,7 +363,7 @@ async function execReadFile(params: Record<string, unknown>): Promise<Record<str
     }
     const src = await readBinaryFileForTransfer(params.path, "path", "readFile", REMOTE_TRANSFER_MAX_BYTES);
     const written = await atomicWriteBinaryFile(params.saveTo, src.bytes, "saveTo", "readFile", {
-      sourceFilename: path.basename(src.path),
+      sourceFilename: sanitizeTransferFilename(src.path),
       mkdirp: params.mkdirp === true,
     });
     return {
@@ -438,7 +424,7 @@ async function execWriteFile(params: Record<string, unknown>): Promise<Record<st
     }
     const src = await readBinaryFileForTransfer(params.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES);
     const written = await atomicWriteBinaryFile(params.path, src.bytes, "path", "writeFile", {
-      sourceFilename: path.basename(src.path),
+      sourceFilename: sanitizeTransferFilename(src.path),
       mkdirp: params.mkdirp === true,
     });
     return { path: written.path, fromPath: src.path, bytesWritten: written.bytesWritten, sha256: src.sha256 };
@@ -611,7 +597,11 @@ export async function inlineRemoteScreenshots(
         shot.dataBase64 = bytes.toString("base64");
       } else if (overflow && !overflowUsed && bytes.byteLength > 0 && bytes.byteLength <= overflow.maxBytes) {
         overflowUsed = true;
-        shot.transferBlob = await overflow.upload(bytes);
+        try {
+          shot.transferBlob = await overflow.upload(bytes);
+        } catch {
+          shot.hint = 'Screenshot exceeded 320 KiB inline limit and ephemeral upload failed; retry with format: "jpeg" or a smaller maxEdge.';
+        }
       } else {
         shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
       }

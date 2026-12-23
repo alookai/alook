@@ -320,20 +320,26 @@ async function maintainReliabilityStorage(
   if (Date.now() < deadline && env.COMMUNITY_MEDIA && typeof env.COMMUNITY_MEDIA.list === "function") {
     try {
       const now = Date.now()
-      const listed = await env.COMMUNITY_MEDIA.list({
-        prefix: REMOTE_TRANSFER_R2_PREFIX,
-        limit: RELIABILITY_BATCH_LIMIT,
-        include: ["customMetadata"],
-      })
-      const expiredKeys = listed.objects
-        .filter((obj) => {
-          const expiresAt = Number(obj.customMetadata?.expiresAt ?? "0")
-          if (Number.isFinite(expiresAt) && expiresAt > 0) return expiresAt <= now
-          return obj.uploaded instanceof Date && now - obj.uploaded.getTime() >= EPHEMERAL_TRANSFER_ORPHAN_GRACE_MS
+      let cursor: string | undefined
+      for (let page = 0; page < 10 && Date.now() < deadline; page += 1) {
+        const listed = await env.COMMUNITY_MEDIA.list({
+          prefix: REMOTE_TRANSFER_R2_PREFIX,
+          limit: RELIABILITY_BATCH_LIMIT,
+          include: ["customMetadata"],
+          ...(cursor ? { cursor } : {}),
         })
-        .map((obj) => obj.key)
-      if (expiredKeys.length > 0) {
-        await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, expiredKeys)
+        const expiredKeys = listed.objects
+          .filter((obj) => {
+            const expiresAt = Number(obj.customMetadata?.expiresAt ?? "0")
+            if (Number.isFinite(expiresAt) && expiresAt > 0) return expiresAt <= now
+            return obj.uploaded instanceof Date && now - obj.uploaded.getTime() >= EPHEMERAL_TRANSFER_ORPHAN_GRACE_MS
+          })
+          .map((obj) => obj.key)
+        if (expiredKeys.length > 0) {
+          await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, expiredKeys)
+        }
+        if (!listed.truncated || !listed.cursor) break
+        cursor = listed.cursor
       }
     } catch {
       log.warn("ephemeral_transfer_orphan_purge_failed")

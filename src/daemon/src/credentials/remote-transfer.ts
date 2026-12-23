@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanBytesForPii } from "../pii/attachment-filter.js";
+import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import {
   REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES,
@@ -12,7 +12,8 @@ import {
 } from "../server/contract.js";
 
 const TRANSFER_AAD_PREFIX = "alook-transfer-v1:";
-const TRANSFER_HTTP_TIMEOUT_MS = 60_000;
+const TRANSFER_HTTP_TIMEOUT_MS = 25_000;
+const READ_CHUNK_BYTES = 256 * 1024;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
 export interface RemoteTransferTicket {
@@ -49,6 +50,27 @@ export const generateTransferKey = (): RemoteBlobKeyMaterial => ({
 
 export const sha256Hex = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
 
+export function sanitizeTransferFilename(raw: string | undefined): string | undefined {
+  if (!raw || raw.includes("\0")) return undefined;
+  const base = path.posix.basename(raw.replace(/\\/g, "/"));
+  return base && base !== "." && base !== ".." && !base.includes("\0") ? base : undefined;
+}
+
+export function parseBlobSpec(raw: unknown, mode: "upload"): RemoteBlobUploadSpec | null;
+export function parseBlobSpec(raw: unknown, mode: "download"): RemoteBlobDownloadSpec | null;
+export function parseBlobSpec(raw: unknown, mode: "upload" | "download"): RemoteBlobUploadSpec | RemoteBlobDownloadSpec | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.transferId !== "string" || !REMOTE_TRANSFER_ID_RE.test(r.transferId) || typeof r.keyBase64 !== "string" || !r.keyBase64 || typeof r.ivBase64 !== "string" || !r.ivBase64) return null;
+  if (mode === "upload") {
+    if (typeof r.uploadToken !== "string" || !r.uploadToken || typeof r.maxBytes !== "number" || !Number.isInteger(r.maxBytes) || r.maxBytes < 1 || r.maxBytes > REMOTE_TRANSFER_MAX_BYTES) return null;
+    return { transferId: r.transferId, uploadToken: r.uploadToken, keyBase64: r.keyBase64, ivBase64: r.ivBase64, maxBytes: r.maxBytes };
+  }
+  return typeof r.downloadToken === "string" && r.downloadToken
+    ? { transferId: r.transferId, downloadToken: r.downloadToken, keyBase64: r.keyBase64, ivBase64: r.ivBase64 }
+    : null;
+}
+
 function decodeKeyIv(keyBase64: string, ivBase64: string, transferId: string): { key: Buffer; iv: Buffer; aad: Buffer } {
   if (!REMOTE_TRANSFER_ID_RE.test(transferId)) throw transferError("invalid_argument", "Invalid transfer ID.");
   const key = Buffer.from(keyBase64, "base64");
@@ -57,44 +79,29 @@ function decodeKeyIv(keyBase64: string, ivBase64: string, transferId: string): {
   return { key, iv, aad: Buffer.from(`${TRANSFER_AAD_PREFIX}${transferId}`, "utf8") };
 }
 
-export function encryptTransferBlob(
-  plaintext: Uint8Array,
-  keyBase64: string,
-  ivBase64: string,
-  transferId: string,
-): { ciphertextWithTag: Buffer; sha256: string } {
+export function encryptTransferBlob(plaintext: Uint8Array, keyBase64: string, ivBase64: string, transferId: string): { ciphertextWithTag: Buffer; sha256: string } {
   const { key, iv, aad } = decodeKeyIv(keyBase64, ivBase64, transferId);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES });
   cipher.setAAD(aad);
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return { ciphertextWithTag: Buffer.concat([encrypted, cipher.getAuthTag()]), sha256: sha256Hex(plaintext) };
 }
 
-export function decryptTransferBlob(
-  ciphertextWithTag: Uint8Array,
-  keyBase64: string,
-  ivBase64: string,
-  transferId: string,
-  expectedSha256?: string,
-): Buffer {
+export function decryptTransferBlob(ciphertextWithTag: Uint8Array, keyBase64: string, ivBase64: string, transferId: string, expectedSha256?: string): Buffer {
   const { key, iv, aad } = decodeKeyIv(keyBase64, ivBase64, transferId);
-  if (ciphertextWithTag.byteLength < REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES) {
-    throw transferError("verification_failed", "Encrypted transfer blob is truncated.");
-  }
+  if (ciphertextWithTag.byteLength < REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES) throw transferError("verification_failed", "Encrypted transfer blob is truncated.");
   const splitAt = ciphertextWithTag.byteLength - REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES;
   let plaintext: Buffer;
   try {
-    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES });
     decipher.setAAD(aad);
     decipher.setAuthTag(ciphertextWithTag.subarray(splitAt));
     plaintext = Buffer.concat([decipher.update(ciphertextWithTag.subarray(0, splitAt)), decipher.final()]);
   } catch {
     throw transferError("verification_failed", "Failed to decrypt or authenticate E2EE transfer blob.");
   }
-  if (expectedSha256 !== undefined) {
-    if (!SHA256_HEX_RE.test(expectedSha256) || !timingSafeEqual(Buffer.from(sha256Hex(plaintext), "hex"), Buffer.from(expectedSha256, "hex"))) {
-      throw transferError("verification_failed", "E2EE transfer SHA-256 checksum mismatch.");
-    }
+  if (expectedSha256 !== undefined && (!SHA256_HEX_RE.test(expectedSha256) || !timingSafeEqual(Buffer.from(sha256Hex(plaintext), "hex"), Buffer.from(expectedSha256, "hex")))) {
+    throw transferError("verification_failed", "E2EE transfer SHA-256 checksum mismatch.");
   }
   return plaintext;
 }
@@ -112,84 +119,66 @@ async function readErrorMessage(res: Response): Promise<string> {
   return typeof body?.error === "string" && body.error ? body.error : `HTTP ${res.status}`;
 }
 
-export async function uploadTransferBlob(
-  serverBaseUrl: string,
-  transferId: string,
-  uploadToken: string,
-  ciphertextWithTag: Buffer,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+export async function uploadTransferBlob(serverBaseUrl: string, transferId: string, uploadToken: string, ciphertextWithTag: Buffer, fetchImpl: typeof fetch = fetch): Promise<void> {
   const res = await fetchImpl(buildTransferBlobUrl(serverBaseUrl, transferId), {
     method: "PUT",
-    headers: {
-      authorization: `Bearer ${uploadToken}`,
-      "content-type": "application/octet-stream",
-      "content-length": String(ciphertextWithTag.byteLength),
-    },
+    headers: { authorization: `Bearer ${uploadToken}`, "content-type": "application/octet-stream", "content-length": String(ciphertextWithTag.byteLength) },
     body: new Uint8Array(ciphertextWithTag.buffer, ciphertextWithTag.byteOffset, ciphertextWithTag.byteLength),
     signal: AbortSignal.timeout(TRANSFER_HTTP_TIMEOUT_MS),
   });
-  if (!res.ok) {
-    throw transferError(res.status === 413 ? "invalid_argument" : "helper_unavailable", `Transfer upload failed (${await readErrorMessage(res)}).`);
-  }
+  if (!res.ok) throw transferError(res.status === 413 ? "invalid_argument" : "helper_unavailable", `Transfer upload failed (${await readErrorMessage(res)}).`);
   await res.body?.cancel().catch(() => undefined);
 }
 
-export async function downloadTransferBlob(
-  serverBaseUrl: string,
-  transferId: string,
-  downloadToken: string,
-  maxCipherBytes = REMOTE_TRANSFER_MAX_CIPHER_BYTES,
-  fetchImpl: typeof fetch = fetch,
-): Promise<Buffer> {
+export async function downloadTransferBlob(serverBaseUrl: string, transferId: string, downloadToken: string, maxCipherBytes = REMOTE_TRANSFER_MAX_CIPHER_BYTES, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
   const res = await fetchImpl(buildTransferBlobUrl(serverBaseUrl, transferId), {
     method: "GET",
     headers: { authorization: `Bearer ${downloadToken}` },
     signal: AbortSignal.timeout(TRANSFER_HTTP_TIMEOUT_MS),
   });
   if (!res.ok) throw transferError("helper_unavailable", `Transfer download failed (${await readErrorMessage(res)}).`);
+  const contentLength = Number(res.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxCipherBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    throw transferError("verification_failed", "Downloaded transfer blob exceeds size limit.");
+  }
   if (!res.body) {
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.byteLength > maxCipherBytes) throw transferError("verification_failed", "Downloaded transfer blob exceeds size limit.");
     return buf;
   }
-  const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxCipherBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw transferError("verification_failed", "Downloaded transfer blob exceeds size limit.");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
+  for await (const value of res.body as AsyncIterable<Uint8Array>) {
+    total += value.byteLength;
+    if (total > maxCipherBytes) throw transferError("verification_failed", "Downloaded transfer blob exceeds size limit.");
+    chunks.push(value);
   }
   return Buffer.concat(chunks, total);
 }
 
-export async function deleteTransferBlobBestEffort(
-  serverBaseUrl: string,
-  transferId: string,
-  token: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+export async function sealAndUploadBlob(serverBaseUrl: string, spec: RemoteBlobUploadSpec, plaintext: Uint8Array, fetchImpl: typeof fetch = fetch): Promise<{ transferId: string; bytes: number; sha256: string }> {
+  const { ciphertextWithTag, sha256 } = encryptTransferBlob(plaintext, spec.keyBase64, spec.ivBase64, spec.transferId);
+  await uploadTransferBlob(serverBaseUrl, spec.transferId, spec.uploadToken, ciphertextWithTag, fetchImpl);
+  return { transferId: spec.transferId, bytes: plaintext.byteLength, sha256 };
+}
+
+export async function downloadAndOpenBlob(serverBaseUrl: string, spec: RemoteBlobDownloadSpec, expected: { bytes: number; sha256: string; maxCipherBytes?: number }, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
+  const cipher = await downloadTransferBlob(serverBaseUrl, spec.transferId, spec.downloadToken, expected.maxCipherBytes ?? REMOTE_TRANSFER_MAX_CIPHER_BYTES, fetchImpl);
+  const plaintext = decryptTransferBlob(cipher, spec.keyBase64, spec.ivBase64, spec.transferId, expected.sha256);
+  if (plaintext.byteLength !== expected.bytes) throw transferError("verification_failed", "Transferred file size mismatch.");
+  return plaintext;
+}
+
+export async function deleteTransferBlobBestEffort(serverBaseUrl: string, transferId: string, token: string, fetchImpl: typeof fetch = fetch): Promise<void> {
   try {
-    const res = await fetchImpl(buildTransferBlobUrl(serverBaseUrl, transferId), {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await fetchImpl(buildTransferBlobUrl(serverBaseUrl, transferId), { method: "DELETE", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
     await res.body?.cancel().catch(() => undefined);
   } catch {}
 }
 
-export function expandTransferPath(raw: unknown, field: string): string {
+export function expandTransferPath(raw: unknown, field: string, fallback?: string): string {
+  if (raw === undefined && fallback !== undefined) return path.resolve(fallback);
   if (typeof raw !== "string") throw transferError("invalid_argument", `${field} must be a non-empty string.`);
   const trimmed = raw.trim();
   if (!trimmed || trimmed.includes("\0")) throw transferError("invalid_argument", `${field} must be a valid non-empty path.`);
@@ -198,53 +187,64 @@ export function expandTransferPath(raw: unknown, field: string): string {
   return path.resolve(trimmed);
 }
 
-const mapTransferFsError = (op: string, target: string, err: unknown): Error => {
+export const mapTransferFsError = (op: string, target: string, err: unknown): Error => {
   const code = (err as NodeJS.ErrnoException).code;
+  if (code === "ELOOP") return transferError("permission_denied", `${op}: refusing to follow symlink: ${target}`);
   return transferError(code === "EACCES" || code === "EPERM" ? "permission_denied" : "invalid_argument", `${op}: cannot access ${target} (${code ?? "error"}).`);
 };
 
-export async function readBinaryFileForTransfer(
-  sourceRaw: unknown,
-  field: string,
-  opLabel: string,
-  maxBytes = REMOTE_TRANSFER_MAX_BYTES,
-  pii?: { proxy: PiiProxy; subjectId: string },
-): Promise<{ path: string; bytes: Buffer; sha256: string }> {
+export async function readBinaryFileForTransfer(sourceRaw: unknown, field: string, opLabel: string, maxBytes = REMOTE_TRANSFER_MAX_BYTES, pii?: { proxy: PiiProxy; subjectId: string }): Promise<{ path: string; bytes: Buffer; sha256: string }> {
   const resolved = expandTransferPath(sourceRaw, field);
-  let st: fs.Stats;
+  const noFollow = fs.constants.O_NOFOLLOW ?? 0;
+  if (!noFollow) {
+    try {
+      if ((await fs.promises.lstat(resolved)).isSymbolicLink()) throw transferError("permission_denied", `${opLabel}: refusing to follow symlink: ${resolved}`);
+    } catch (err) {
+      if ((err as { code?: unknown })?.code === "permission_denied") throw err;
+      throw mapTransferFsError(opLabel, resolved, err);
+    }
+  }
+  let fh: fs.promises.FileHandle;
   try {
-    st = await fs.promises.stat(resolved);
+    fh = await fs.promises.open(resolved, fs.constants.O_RDONLY | noFollow);
   } catch (err) {
     throw mapTransferFsError(opLabel, resolved, err);
   }
-  if (!st.isFile()) throw transferError("invalid_argument", `${opLabel}: path is not a regular file: ${resolved}`);
-  if (st.size > maxBytes) throw transferError("invalid_argument", `${opLabel}: file size (${st.size} bytes) exceeds ${maxBytes} byte transfer limit.`);
   let bytes: Buffer;
   try {
-    bytes = await fs.promises.readFile(resolved);
+    const st = await fh.stat();
+    if (!st.isFile()) throw transferError("invalid_argument", `${opLabel}: path is not a regular file: ${resolved}`);
+    if (st.size > maxBytes) throw transferError("invalid_argument", `${opLabel}: file size (${st.size} bytes) exceeds ${maxBytes} byte transfer limit.`);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const chunkBuf = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, maxBytes + 1));
+    while (true) {
+      const { bytesRead } = await fh.read(chunkBuf, 0, Math.min(chunkBuf.byteLength, maxBytes + 1 - total), null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) throw transferError("invalid_argument", `${opLabel}: file size exceeds ${maxBytes} byte transfer limit.`);
+      chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
+    }
+    bytes = Buffer.concat(chunks, total);
   } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    if (code === "invalid_argument" || code === "permission_denied") throw err;
     throw mapTransferFsError(opLabel, resolved, err);
+  } finally {
+    await fh.close().catch(() => undefined);
   }
-  if (bytes.byteLength > maxBytes) throw transferError("invalid_argument", `${opLabel}: file size (${bytes.byteLength} bytes) exceeds ${maxBytes} byte transfer limit.`);
-  if (pii && bytes.byteLength > 0) {
-    await scanBytesForPii(pii.proxy, pii.subjectId, bytes, Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS, path.basename(resolved));
-  }
+  if (pii) await scanAttachmentForPii(pii.proxy, pii.subjectId, { bytes, filename: path.basename(resolved) });
   return { path: resolved, bytes, sha256: sha256Hex(bytes) };
 }
 
-export async function resolveTransferDestination(
-  destRaw: unknown,
-  field: string,
-  opLabel: string,
-  opts?: { sourceFilename?: string; mkdirp?: boolean },
-): Promise<{ resolved: string; existingMode?: number }> {
+export async function resolveTransferDestination(destRaw: unknown, field: string, opLabel: string, opts?: { sourceFilename?: string; mkdirp?: boolean }): Promise<{ resolved: string; existingMode?: number }> {
+  const safeName = sanitizeTransferFilename(opts?.sourceFilename);
   const checkTarget = async (target: string, allowDirJoin: boolean): Promise<{ resolved: string; existingMode?: number }> => {
     try {
       const st = await fs.promises.lstat(target);
       if (st.isSymbolicLink()) throw transferError("permission_denied", `${opLabel}: refusing to overwrite symlink: ${target}`);
       if (st.isDirectory()) {
-        const base = allowDirJoin && opts?.sourceFilename ? path.basename(opts.sourceFilename) : "";
-        if (base && base !== "." && base !== "..") return checkTarget(path.join(target, base), false);
+        if (allowDirJoin && safeName) return checkTarget(path.join(target, safeName), false);
         throw transferError("invalid_argument", `${opLabel}: target is a directory: ${target}`);
       }
       if (!st.isFile()) throw transferError("invalid_argument", `${opLabel}: target is not a regular file: ${target}`);
@@ -270,13 +270,7 @@ export async function resolveTransferDestination(
   return checked;
 }
 
-export async function atomicWriteBinaryFile(
-  destRaw: unknown,
-  bytes: Uint8Array,
-  field: string,
-  opLabel: string,
-  opts?: { sourceFilename?: string; mkdirp?: boolean; mode?: number },
-): Promise<{ path: string; bytesWritten: number }> {
+export async function atomicWriteBinaryFile(destRaw: unknown, bytes: Uint8Array, field: string, opLabel: string, opts?: { sourceFilename?: string; mkdirp?: boolean; mode?: number; defaultMode?: number }): Promise<{ path: string; bytesWritten: number }> {
   const { resolved, existingMode } = await resolveTransferDestination(destRaw, field, opLabel, opts);
   if (opts?.mkdirp === true) {
     try {
@@ -285,7 +279,7 @@ export async function atomicWriteBinaryFile(
       throw mapTransferFsError(opLabel, path.dirname(resolved), err);
     }
   }
-  const mode = opts?.mode ?? existingMode;
+  const mode = opts?.mode ?? existingMode ?? opts?.defaultMode;
   const tmp = `${resolved}.alook-tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
   try {
     await fs.promises.writeFile(tmp, bytes, { flag: "wx", ...(mode !== undefined ? { mode } : {}) });

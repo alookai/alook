@@ -95,6 +95,16 @@ export function createRemoteTunnelClient(deps: {
     body: { error, code, ...(hint ? { hint } : {}) },
   });
 
+  const classifyRpcError = (err: unknown, label: string): { status: number; body: Record<string, unknown> } => {
+    if (err instanceof E2eeTrustStoreError) return tunnelErr(503, err.code, err.message);
+    const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    return tunnelErr(
+      timeout ? 504 : 502,
+      timeout ? "RPC_TIMEOUT" : "rpc_failed",
+      timeout ? `${label} timed out` : err instanceof Error ? err.message : `${label} failed`,
+    );
+  };
+
   const pinNamespaceFor = (reg: InternalRegistration): string =>
     reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
 
@@ -209,19 +219,7 @@ export function createRemoteTunnelClient(deps: {
           },
         };
       } catch (err) {
-        const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-        return {
-          ok: false,
-          ...tunnelErr(
-            timeout ? 504 : 502,
-            timeout ? "RPC_TIMEOUT" : "rpc_failed",
-            timeout
-              ? "remote transfer ticket request timed out"
-              : err instanceof Error
-                ? err.message
-                : "remote transfer ticket request failed",
-          ),
-        };
+        return { ok: false, ...classifyRpcError(err, "remote transfer ticket request") };
       }
     },
 
@@ -309,17 +307,7 @@ export function createRemoteTunnelClient(deps: {
         peerCache.set(`${pinAgentId}\0${targetMachineId}`, resolved.peer);
         return { status: decrypted.status, body: decrypted.body };
       } catch (err) {
-        if (err instanceof E2eeTrustStoreError) return tunnelErr(503, err.code, err.message);
-        const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-        return tunnelErr(
-          timeout ? 504 : 502,
-          timeout ? "RPC_TIMEOUT" : "rpc_failed",
-          timeout
-            ? "remote tunnel timed out"
-            : err instanceof Error
-              ? err.message
-              : "remote tunnel failed",
-        );
+        return classifyRpcError(err, "remote tunnel");
       }
     },
   };

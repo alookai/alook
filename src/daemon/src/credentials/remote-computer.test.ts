@@ -1059,7 +1059,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect((readSchema as { binaryExample?: unknown }).binaryExample).toEqual({ path: "~/shot.png", saveTo: "./shot.png" });
     expect((writeSchema as { binaryExample?: unknown }).binaryExample).toEqual({ path: "~/app.zip", fromPath: "./app.zip", mkdirp: true });
 
-    // 5. Dual-side binary PII protection (Machine A blocks secret push; Machine B blocks secret pull)
+    // 5. Dual-side binary + path/filename PII protection (Machine A blocks secret push & secret path; Machine B blocks secret pull & filename)
     const blobsBeforePii = observedBlobs.length;
     const secretPushA = path.join(dirA, "leak.env");
     fs.writeFileSync(secretPushA, "API_KEY=SUPER_SECRET_A\n");
@@ -1071,6 +1071,15 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(blockedPush.status).toBe(422);
     expect(await blockedPush.json()).toMatchObject({ code: "PII_BLOCKED" });
 
+    // Machine A PII blocks sensitive remote path BEFORE calling Machine B
+    const blockedPullPathA = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: path.join(dirB, "SUPER_SECRET_A.bin"), saveTo: path.join(dirA, "out.bin") } },
+      "cm_B",
+    );
+    expect(blockedPullPathA.status).toBe(422);
+    expect(await blockedPullPathA.json()).toMatchObject({ code: "PII_BLOCKED" });
+
     piiB = makeBlockingPiiProxy("TARGET_SECRET_B");
     const secretPullB = path.join(dirB, "secret-b.env");
     fs.writeFileSync(secretPullB, "TOKEN=TARGET_SECRET_B\n");
@@ -1081,6 +1090,17 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     );
     expect(blockedPull.status).toBe(422);
     expect(await blockedPull.json()).toMatchObject({ code: "PII_BLOCKED" });
+
+    // Filename-only PII on Machine B (clean file body, secret filename) is also blocked!
+    const secretNameB = path.join(dirB, "TARGET_SECRET_B.bin");
+    fs.writeFileSync(secretNameB, Buffer.from([1, 2, 3, 4]));
+    const blockedNamePull = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: secretNameB, saveTo: path.join(dirA, "nope2.bin") } },
+      "cm_B",
+    );
+    expect(blockedNamePull.status).toBe(422);
+    expect(await blockedNamePull.json()).toMatchObject({ code: "PII_BLOCKED" });
     expect(observedBlobs.length).toBe(blobsBeforePii);
     piiB = undefined;
 
@@ -1096,11 +1116,21 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(await tamperedRes.json()).toMatchObject({ code: "verification_failed" });
     expect(fs.existsSync(tamperedDest)).toBe(false);
 
-    // 7. Validation & security guards: read-only voucher 403, symlink refusal 403, batch 400, conflicting flags 400
+    // 7. Validation & security guards: read-only voucher 403 (writeFile, readFile saveTo, captureDisplay saveTo — local & remote),
+    //    source & dest symlink refusal 403 (O_NOFOLLOW), batch 400, conflicting flags 400
     expect((await post(roBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "x.bin"), fromPath: pushSourceA } }, "cm_B")).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "ro.bin") } }, "cm_B")).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "readFile", params: { path: pushSourceA, saveTo: path.join(dirA, "ro-local.bin") } })).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "captureDisplay", params: { saveTo: path.join(dirA, "ro-shot.png") } }, "cm_B")).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "captureDisplay", params: { saveTo: path.join(dirA, "ro-shot-local.png") } })).status).toBe(403);
     const symA = path.join(dirA, "sym-dest");
     fs.symlinkSync(pullDestA, symA);
     expect((await post(mainBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: symA } }, "cm_B")).status).toBe(403);
+    // Source symlink refused (O_NOFOLLOW) on both push fromPath and pull path
+    expect((await post(mainBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "sym-push.bin"), fromPath: symA } }, "cm_B")).status).toBe(403);
+    const symB = path.join(dirB, "sym-src");
+    fs.symlinkSync(pullSourceB, symB);
+    expect((await post(mainBot.voucher, { op: "readFile", params: { path: symB, saveTo: path.join(dirA, "sym-pull.bin") } }, "cm_B")).status).toBe(403);
     expect((await post(mainBot.voucher, [{ op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "b.bin") } }], "cm_B")).status).toBe(400);
     expect((await post(mainBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "c.bin"), maxBytes: 10 } }, "cm_B")).status).toBe(400);
     expect((await post(mainBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "d.bin"), content: "x", fromPath: pushSourceA } }, "cm_B")).status).toBe(400);
@@ -1148,6 +1178,22 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(() => encryptTransferBlob(Buffer.from("x"), "c2hvcnQ=", k.ivBase64, tid)).toThrow(/Invalid E2EE transfer key/);
     expect(() => decryptTransferBlob(Buffer.alloc(4), k.keyBase64, k.ivBase64, tid)).toThrow(/truncated/);
     expect(() => decryptTransferBlob(ciphertextWithTag, k.keyBase64, k.ivBase64, tid, "0".repeat(64))).toThrow(/SHA-256/);
+    // AAD mismatch (different transferId) rejected fail-closed
+    expect(() => decryptTransferBlob(ciphertextWithTag, k.keyBase64, k.ivBase64, `tr_${"b".repeat(32)}`, sha256)).toThrow(/decrypt/);
+    // Overflow screenshot upload failure produces actionable hint instead of empty object
+    const bigTmp = path.join(mkTmp("alook-overflow-fail-"), "big.png");
+    fs.writeFileSync(bigTmp, Buffer.alloc(350 * 1024, 1));
+    const failShotPayload = { screenshot: { path: bigTmp, format: "png" } };
+    await inlineRemoteScreenshots(failShotPayload, true, {
+      maxBytes: 1024 * 1024,
+      upload: async () => { throw new Error("r2 unavailable"); },
+    });
+    expect((failShotPayload.screenshot as { hint?: string }).hint).toContain("ephemeral upload failed");
+    // sanitizeTransferFilename strips Windows separators and rejects traversal
+    const { sanitizeTransferFilename } = await import("./remote-transfer.js");
+    expect(sanitizeTransferFilename("C:\\Users\\a\\pic.png")).toBe("pic.png");
+    expect(sanitizeTransferFilename("..")).toBeUndefined();
+    expect(sanitizeTransferFilename("a\0b.png")).toBeUndefined();
     expect(() => expandTransferPath("   ", "path")).toThrow(/valid non-empty/);
     expect(expandTransferPath("~", "path")).toBe(os.homedir());
     expect(expandTransferPath("~/sub/a.bin", "path")).toBe(path.join(os.homedir(), "sub", "a.bin"));

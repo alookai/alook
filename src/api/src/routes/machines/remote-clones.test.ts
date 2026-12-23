@@ -6,6 +6,7 @@ const mockGetMachineByIdForUser = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
 const mockGetWorkThreadByChannelId = vi.fn()
 const mockWsDoFetch = vi.fn()
+const mockCheckRateLimit = vi.fn<(...args: unknown[]) => Promise<{ allowed: boolean; retryAfterSec?: number }>>(async () => ({ allowed: true, retryAfterSec: 0 }))
 const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({}))
 const mockGetDb = vi.fn((..._args: unknown[]) => ({}))
 
@@ -34,6 +35,7 @@ vi.mock("../../services/db", () => ({
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
 vi.mock("../../services/ws-do-client", () => ({ wsDoFetch: (...args: unknown[]) => mockWsDoFetch(...args) }))
+vi.mock("../../services/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args) }))
 
 import { machineRemoteClonesRoutes } from "./remote-clones"
 
@@ -373,7 +375,7 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
       )).status,
     ).toBe(401)
 
-    // Valid GET returns exact bytes with Cache-Control: no-store and deletes from R2 on stream completion
+    // Valid GET returns exact bytes with Cache-Control: private, no-store + nosniff and deletes from R2 on stream completion
     const getRes = await app.fetch(
       new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
         method: "GET",
@@ -382,7 +384,8 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
       env,
     )
     expect(getRes.status).toBe(200)
-    expect(getRes.headers.get("Cache-Control")).toBe("no-store")
+    expect(getRes.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(getRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(payload)
     expect(bucket.delete).toHaveBeenCalledWith(`ephemeral-transfer/${ticket.transferId}`)
     expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(false)
@@ -465,5 +468,111 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
     )
     expect(expiredRes.status).toBe(404)
     expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(false)
+
+    // Cross-transferId token replay rejected with 401
+    const otherId = `tr_${"b".repeat(32)}`
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${otherId}`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${ticket.downloadToken}` },
+        }),
+        env,
+      )).status,
+    ).toBe(401)
+
+    // Content-Length body mismatch rejected with 400
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ticket.uploadToken}`, "Content-Length": "10" },
+          body: new Uint8Array([1, 2, 3]),
+        }),
+        env,
+      )).status,
+    ).toBe(400)
+
+    // Rate-limited transfer-ticket returns 429 + Retry-After
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 42 })
+    const rlRes = await app.fetch(
+      new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+      env,
+    )
+    expect(rlRes.status).toBe(429)
+    expect(rlRes.headers.get("Retry-After")).toBe("42")
+
+    // Expired HMAC token rejected with 401 after TTL elapses
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(Date.now() + 200_000)
+      expect(
+        (await app.fetch(
+          new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${ticket.downloadToken}` },
+          }),
+          env,
+        )).status,
+      ).toBe(401)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // Workers FixedLengthStream streaming PUT path (zero 25 MiB buffer allocation) + mismatch rejection
+    class FakeFixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
+      constructor(public readonly expectedLength: number) {
+        super()
+      }
+    }
+    const prevFixed = (globalThis as Record<string, unknown>).FixedLengthStream
+    ;(globalThis as Record<string, unknown>).FixedLengthStream = FakeFixedLengthStream
+    try {
+      const streamTicket = (await (await app.fetch(
+        new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+        env,
+      )).json()) as { transferId: string; uploadToken: string }
+      const streamBucket = makeFakeR2Bucket()
+      streamBucket.put = vi.fn(async (key: string, value: ReadableStream<Uint8Array> | Uint8Array) => {
+        const chunks: Uint8Array[] = []
+        if (value instanceof Uint8Array) {
+          chunks.push(value)
+        } else {
+          for await (const c of value as AsyncIterable<Uint8Array>) chunks.push(c)
+        }
+        const joined = Buffer.concat(chunks)
+        streamBucket.store.set(key, { bytes: joined })
+        return { key, size: joined.byteLength }
+      }) as typeof streamBucket.put
+      const streamEnv = makeTransferEnv({ COMMUNITY_MEDIA: streamBucket })
+      const data = new Uint8Array([9, 8, 7, 6, 5])
+      const okStream = await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${streamTicket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${streamTicket.uploadToken}`, "Content-Length": String(data.byteLength) },
+          body: data,
+        }),
+        streamEnv,
+      )
+      expect(okStream.status).toBe(200)
+      expect(new Uint8Array(streamBucket.store.get(`ephemeral-transfer/${streamTicket.transferId}`)!.bytes)).toEqual(data)
+
+      const mismatchTicket = (await (await app.fetch(
+        new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+        streamEnv,
+      )).json()) as { transferId: string; uploadToken: string }
+      const badStream = await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${mismatchTicket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${mismatchTicket.uploadToken}`, "Content-Length": "10" },
+          body: new Uint8Array([1, 2]),
+        }),
+        streamEnv,
+      )
+      expect(badStream.status).toBe(400)
+    } finally {
+      if (prevFixed === undefined) delete (globalThis as Record<string, unknown>).FixedLengthStream
+      else (globalThis as Record<string, unknown>).FixedLengthStream = prevFixed
+    }
   })
 })
