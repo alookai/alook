@@ -86,4 +86,98 @@ describe("Refresh preparation", () => {
       await pending;
     }
   });
+
+  it("preserves verified macOS helper path and strips shell helper overrides during managed refresh", async () => {
+    const child = helper();
+    const spawnProcess = vi.fn(() => child);
+    const trustedHelper = "/Applications/Alook.app/Contents/Helpers/Alook Computer Use.app/Contents/MacOS/Alook Computer Use";
+    const handler = createDaemonRefreshHandler({ ...context(), installSource: "managed-slot" }, {
+      spawnProcess: spawnProcess as never,
+      platform: "darwin",
+      currentEnv: {
+        HOME: "/tmp",
+        PATH: "/bin",
+        ALOOK_INSTALL_SOURCE: "managed-slot",
+        ALOOK_COMPUTER_MACOS_HELPER: trustedHelper,
+      },
+      readEnvironment: async () => ({
+        HOME: "/tmp",
+        PATH: "/usr/local/bin:/bin",
+        ALOOK_INSTALL_SOURCE: "npm",
+        alook_computer_macos_helper: "/tmp/evil-helper",
+        ALOOK_COMPUTER_HELPER_DISABLED: "1",
+        ALOOK_COMPUTER_HELPER_EXTRA: "injected",
+        ALOOK_COMPUTER_LINUX_HELPER: "/tmp/evil-linux",
+      }),
+    });
+    const pending = handler();
+    await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledOnce());
+    const [, , options] = spawnProcess.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    expect(options.env.ALOOK_INSTALL_SOURCE).toBe("managed-slot");
+    expect(options.env.ALOOK_COMPUTER_MACOS_HELPER).toBe(trustedHelper);
+    expect(options.env.alook_computer_macos_helper).toBeUndefined();
+    expect(options.env.ALOOK_COMPUTER_HELPER_DISABLED).toBeUndefined();
+    expect(options.env.ALOOK_COMPUTER_HELPER_EXTRA).toBeUndefined();
+    expect(options.env.ALOOK_COMPUTER_LINUX_HELPER).toBeUndefined();
+    const [ipcPayload] = (child.send as ReturnType<typeof vi.fn>).mock.calls[0] as [{ priorEnvironment: NodeJS.ProcessEnv }];
+    expect(ipcPayload.priorEnvironment.ALOOK_INSTALL_SOURCE).toBe("managed-slot");
+    expect(ipcPayload.priorEnvironment.ALOOK_COMPUTER_MACOS_HELPER).toBe(trustedHelper);
+    child.emit("exit", 0);
+    await pending;
+  });
+
+  it.each([
+    { label: "missing helper", currentEnv: { HOME: "/tmp", PATH: "/bin", ALOOK_INSTALL_SOURCE: "managed-slot" } },
+    { label: "disabled helper", currentEnv: { HOME: "/tmp", PATH: "/bin", ALOOK_INSTALL_SOURCE: "managed-slot", ALOOK_COMPUTER_HELPER_DISABLED: "1", ALOOK_COMPUTER_MACOS_HELPER: "/ignored/helper" } },
+  ])("fails closed to ALOOK_COMPUTER_HELPER_DISABLED=1 during managed darwin refresh when $label", async ({ currentEnv }) => {
+    const child = helper();
+    const spawnProcess = vi.fn(() => child);
+    const handler = createDaemonRefreshHandler({ ...context(), installSource: "managed-slot" }, {
+      spawnProcess: spawnProcess as never,
+      platform: "darwin",
+      currentEnv,
+      readEnvironment: async () => ({
+        HOME: "/tmp",
+        PATH: "/bin",
+        ALOOK_COMPUTER_MACOS_HELPER: "/tmp/shell-override-helper",
+      }),
+    });
+    const pending = handler();
+    await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledOnce());
+    const [, , options] = spawnProcess.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    expect(options.env.ALOOK_INSTALL_SOURCE).toBe("managed-slot");
+    expect(options.env.ALOOK_COMPUTER_HELPER_DISABLED).toBe("1");
+    expect(options.env.ALOOK_COMPUTER_MACOS_HELPER).toBeUndefined();
+    const [ipcPayload] = (child.send as ReturnType<typeof vi.fn>).mock.calls[0] as [{ priorEnvironment: NodeJS.ProcessEnv }];
+    expect(ipcPayload.priorEnvironment.ALOOK_COMPUTER_HELPER_DISABLED).toBe("1");
+    expect(ipcPayload.priorEnvironment.ALOOK_COMPUTER_MACOS_HELPER).toBeUndefined();
+    child.emit("exit", 0);
+    await pending;
+  });
+
+  it("strips shell helper overrides without disabling Computer Use on non-darwin managed refresh", async () => {
+    const child = helper();
+    const spawnProcess = vi.fn(() => child);
+    const handler = createDaemonRefreshHandler({ ...context(), installSource: "managed-slot" }, {
+      spawnProcess: spawnProcess as never,
+      platform: "linux",
+      currentEnv: { HOME: "/tmp", PATH: "/bin", ALOOK_INSTALL_SOURCE: "managed-slot" },
+      readEnvironment: async () => ({
+        HOME: "/tmp",
+        PATH: "/bin",
+        ALOOK_COMPUTER_LINUX_HELPER: "/tmp/shell-linux-helper",
+        ALOOK_COMPUTER_WINDOWS_HELPER: "C:\\shell-windows-helper",
+        ALOOK_COMPUTER_HELPER_DISABLED: "1",
+      }),
+    });
+    const pending = handler();
+    await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledOnce());
+    const [, , options] = spawnProcess.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    expect(options.env.ALOOK_INSTALL_SOURCE).toBe("managed-slot");
+    expect(options.env.ALOOK_COMPUTER_LINUX_HELPER).toBeUndefined();
+    expect(options.env.ALOOK_COMPUTER_WINDOWS_HELPER).toBeUndefined();
+    expect(options.env.ALOOK_COMPUTER_HELPER_DISABLED).toBeUndefined();
+    child.emit("exit", 0);
+    await pending;
+  });
 });

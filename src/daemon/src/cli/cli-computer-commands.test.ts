@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComputerError, formatElementToken } from "@alook/computer-driver";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
-import { resolveDaemonMacosHelperPath } from "./computer-driver-factory.js";
+import {
+  applyManagedComputerHelperEnv,
+  createDaemonComputerDriver,
+  resolveDaemonMacosHelperPath,
+} from "./computer-driver-factory.js";
 import { main, setComputerRuntimeForTesting, type CliInputStream } from "./index.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -385,5 +389,35 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     rmSync(helpersDir, { recursive: true, force: true });
     symlinkSync(realHelpers, helpersDir, process.platform === "win32" ? "junction" : "dir");
     expect(resolveDaemonMacosHelperPath({}, { platform: "darwin", searchRoots: [root] })).toBeUndefined();
+  });
+
+  it("fails closed in createDaemonComputerDriver on macOS when ALOOK_COMPUTER_HELPER_DISABLED=1 without falling back to prebuilt helper", async () => {
+    await expect(
+      createDaemonComputerDriver(
+        { ALOOK_COMPUTER_HELPER_DISABLED: "1", ALOOK_COMPUTER_MACOS_HELPER: "/Applications/Alook.app/helper" },
+        { platform: "macos" },
+      ),
+    ).rejects.toMatchObject({
+      name: "ComputerError",
+      code: "helper_unavailable",
+      message: expect.stringContaining("disabled"),
+    });
+
+    await expect(
+      createDaemonComputerDriver(
+        { alook_computer_helper_disabled: "true" },
+        { platform: "macos", helperPaths: { macos: "/tmp/should-never-run" } },
+      ),
+    ).rejects.toMatchObject({
+      name: "ComputerError",
+      code: "helper_unavailable",
+    });
+
+    const darwinEnv: NodeJS.ProcessEnv = {
+      ALOOK_COMPUTER_MACOS_HELPER: "/tmp/shell-helper",
+      alook_computer_helper_extra: "bad",
+    };
+    applyManagedComputerHelperEnv(darwinEnv, {}, { platform: "darwin" });
+    expect(darwinEnv).toEqual({ ALOOK_COMPUTER_HELPER_DISABLED: "1" });
   });
 });

@@ -18,6 +18,7 @@ import { Command, CommanderError } from "commander";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { checkSupportedNodeVersion } from "./node-version.js";
+import { readDaemonVersion } from "../version.js";
 import { registerPlatformCommands } from "./platform.js";
 import { registerScheduleCommands } from "./schedule.js";
 import { registerUseCommands } from "./use.js";
@@ -61,6 +62,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .description(
       'Alook agent CLI — prints one JSON line {"success":{...}} or {"error":"...","hint":"..."} (run `<cmd> -h` or `<cmd> <subcmd> -h` for flags, schemas, limits, and examples)',
     )
+    .version(readDaemonVersion(), "-V, --version", "output the daemon version")
     .exitOverride()
     .configureOutput({
       writeOut: () => {},
@@ -103,6 +105,8 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
       if (err.code === "commander.helpDisplayed" || err.code === "commander.help") {
         // Human help is plain text; agent outcomes use one-line JSON.
         process.stdout.write(getHelpText(program, argv) + "\n");
+      } else if (err.code === "commander.version") {
+        process.stdout.write(`${readDaemonVersion()}\n`);
       } else if (err.code === "commander.unknownCommand") {
         printEnvelope({ error: `unknown command: ${argv.join(" ") || "(none)"}. Run \`alook help\`.` });
       } else if (err.code === "commander.unknownOption" && (err.message.includes("--remind-after") || err.message.includes("--follow") || err.message.includes("--unfollow"))) {

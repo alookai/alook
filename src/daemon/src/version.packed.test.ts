@@ -86,6 +86,16 @@ describe("packed daemon version", () => {
     expect(statSync(cliEntry).size).toBeLessThan(512 * 1024);
     expect(statSync(join(distDir, "assets", "caveat-latin.woff2")).size).toBeGreaterThan(10_000);
 
+    const versionRun = await execFileAsync(process.execPath, [cliEntry, "--version"], {
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    expect(versionRun.stdout).toBe(`${packageVersion}\n`);
+
+    const shortVersionRun = await execFileAsync(process.execPath, [cliEntry, "-V"], {
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    expect(shortVersionRun.stdout).toBe(`${packageVersion}\n`);
+
     const helpRun = await execFileAsync(process.execPath, [cliEntry, "--help"], {
       maxBuffer: 10 * 1024 * 1024,
     });
