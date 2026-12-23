@@ -15,6 +15,7 @@ import {
   CLIENT_ERROR_SEMVER_RE,
   NATIVE_CLIENT_ERROR_KINDS,
   NATIVE_CLIENT_ERROR_PLATFORMS,
+  isLowSeverityClientErrorKind,
   normalizeClientErrorEvent,
   sanitizeClientErrorAssetPath,
   sanitizeClientErrorEndpoint,
@@ -322,8 +323,9 @@ export function ingestApiClientErrors(
     const sample = shouldEmitSampledLog(sampleKey, nowMs)
     if (sample.emit) {
       logged += 1
-      console.warn(JSON.stringify({
-        event: "client_error",
+      const lowSeverity = isLowSeverityClientErrorKind(event.kind)
+      const payload = JSON.stringify({
+        event: lowSeverity ? "client_error_info" : "client_error",
         platform: event.platform,
         browser: event.browser,
         os: event.os,
@@ -342,7 +344,12 @@ export function ingestApiClientErrors(
         breadcrumbs: event.breadcrumbs,
         ...(event.state ? { state: event.state } : {}),
         ...(sample.suppressedCount > 0 ? { suppressedCount: sample.suppressedCount } : {}),
-      }))
+      })
+      if (lowSeverity) {
+        console.info(payload)
+      } else {
+        console.warn(payload)
+      }
     }
   }
 

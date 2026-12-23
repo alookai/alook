@@ -16,6 +16,8 @@ function fixture() {
     applicationsDirectory: join(root, "Applications"),
     linuxApplicationDirectories: [join(root, "usr", "lib"), join(root, "opt"), join(root, "usr", "share")],
     snapDirectory: join(root, "snap"),
+    windowsAppsDirectories: [join(root, "ProgramFiles", "WindowsApps"), join(root, "LocalAppData", "Microsoft", "WindowsApps")],
+    windowsProgramDirectories: [join(root, "LocalAppData", "Programs"), join(root, "ProgramFiles")],
     which: vi.fn((): string | null => null),
   };
   const install = (app: string, user = false, executable = true, nested = false) => {
@@ -32,7 +34,13 @@ function fixture() {
     chmodSync(binary, executable ? 0o755 : 0o644);
     return binary;
   };
-  return { deps, install, installLinux };
+  const installWindows = (relativeSegments: string[]) => {
+    const binary = join(root, ...relativeSegments);
+    mkdirSync(dirname(binary), { recursive: true });
+    writeFileSync(binary, "MZ");
+    return binary;
+  };
+  return { root, deps, install, installLinux, installWindows };
 }
 
 describe("Codex App command discovery", () => {
@@ -188,5 +196,92 @@ describe("Linux Codex App and CLI discovery", () => {
 
     f.deps.which.mockReturnValue("/usr/local/bin/codex");
     expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-cli")).toBe("/usr/local/bin/codex");
+  });
+});
+
+describe("Windows Codex App discovery", () => {
+  it("finds MSIX WindowsApps Codex and ChatGPT packages, prefers Codex over ChatGPT and newest numeric version first, and never uses PATH", () => {
+    const f = fixture();
+    f.deps.which.mockReturnValue("C:\\Tools\\codex.exe");
+
+    const chatgptMsix = f.installWindows([
+      "ProgramFiles", "WindowsApps", "OpenAI.ChatGPT_1.2026.1.0_x64__2p2nqsd0c76g0", "app", "resources", "codex.exe",
+    ]);
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBe(chatgptMsix);
+
+    const codexOlder = f.installWindows([
+      "ProgramFiles", "WindowsApps", "OpenAI.Codex_1.2.3.0_x64__2p2nqsd0c76g0", "app", "resources", "codex.exe",
+    ]);
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBe(codexOlder);
+
+    const codexNewer = f.installWindows([
+      "ProgramFiles", "WindowsApps", "OpenAI.Codex_1.10.0.0_x64__2p2nqsd0c76g0", "resources", "codex.exe",
+    ]);
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBe(codexNewer);
+    expect(f.deps.which).not.toHaveBeenCalled();
+  });
+
+  it("finds non-MSIX Codex/ChatGPT bundles in LOCALAPPDATA\\Programs and ProgramFiles, preferring Codex over ChatGPT", () => {
+    const f = fixture();
+    const programFilesChatGpt = f.installWindows(["ProgramFiles", "ChatGPT", "resources", "bin", "codex.exe"]);
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBe(programFilesChatGpt);
+
+    const localProgramsCodex = f.installWindows(["LocalAppData", "Programs", "Codex", "resources", "codex.exe"]);
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBe(localProgramsCodex);
+    expect(f.deps.which).not.toHaveBeenCalled();
+  });
+
+  it("derives default Windows roots from env without injectable directory overrides", () => {
+    const f = fixture();
+    const pf = join(f.root, "EnvProgramFiles");
+    const local = join(f.root, "EnvLocalAppData");
+    const candidate = f.installWindows(["EnvLocalAppData", "Programs", "Codex", "resources", "codex-cli", "codex.exe"]);
+    const which = vi.fn(() => "C:\\Path\\codex.exe");
+    expect(resolveCodexCommand(undefined, {
+      homeDir: f.deps.homeDir,
+      env: { ProgramFiles: pf, LOCALAPPDATA: local },
+      which,
+    }, "win32", "codex-app")).toBe(candidate);
+    expect(which).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === "win32")("handles unreadable WindowsApps directories (EACCES) gracefully and continues to fallback roots", () => {
+    const f = fixture();
+    const restricted = join(f.root, "ProgramFiles", "WindowsApps");
+    mkdirSync(restricted, { recursive: true });
+    chmodSync(restricted, 0o000);
+    const fallback = f.installWindows(["LocalAppData", "Programs", "Codex", "resources", "codex.exe"]);
+    try {
+      expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBe(fallback);
+    } finally {
+      chmodSync(restricted, 0o755);
+    }
+  });
+
+  it("never selects root GUI Codex.exe / codex.exe and requires explicit openai.chatgpt_ or openai.chatgpt-desktop_ MSIX prefixes", () => {
+    const f = fixture();
+    // Root GUI executables at MSIX or Program roots must never be selected as the stdio CLI.
+    f.installWindows(["ProgramFiles", "WindowsApps", "OpenAI.Codex_1.10.0.0_x64__2p2nqsd0c76g0", "Codex.exe"]);
+    f.installWindows(["ProgramFiles", "WindowsApps", "OpenAI.Codex_1.10.0.0_x64__2p2nqsd0c76g0", "codex.exe"]);
+    f.installWindows(["LocalAppData", "Programs", "Codex", "Codex.exe"]);
+    f.installWindows(["LocalAppData", "Programs", "Codex", "codex.exe"]);
+    f.installWindows(["ProgramFiles", "Codex", "Codex.exe"]);
+    // Unrelated prefix starting with openai.chatgpt (without _ or -desktop_) must be ignored.
+    f.installWindows(["ProgramFiles", "WindowsApps", "OpenAI.ChatGPTUnrelated_2.0.0.0_x64__2p2nqsd0c76g0", "resources", "codex.exe"]);
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBeUndefined();
+
+    // Explicit OpenAI.ChatGPT-Desktop_ MSIX prefix with bundled resources CLI is matched cleanly.
+    const chatgptDesktop = f.installWindows([
+      "ProgramFiles", "WindowsApps", "OpenAI.ChatGPT-Desktop_1.2026.2.0_x64__2p2nqsd0c76g0", "app", "resources", "codex.exe",
+    ]);
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBe(chatgptDesktop);
+  });
+
+  it("honors explicit command override on win32 and does not fall back to PATH when no bundle exists", () => {
+    const f = fixture();
+    f.deps.which.mockReturnValue("C:\\npm\\codex.cmd");
+    expect(resolveCodexCommand(" C:\\Custom\\codex.exe ", f.deps, "win32", "codex-app")).toBe("C:\\Custom\\codex.exe");
+    expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBeUndefined();
+    expect(f.deps.which).not.toHaveBeenCalled();
   });
 });

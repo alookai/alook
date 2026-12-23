@@ -43,6 +43,7 @@ export {
   sanitizeClientErrorDigest,
   sanitizeClientErrorEndpoint,
   sanitizeClientErrorRoute,
+  sanitizeClientErrorSlug,
   sanitizeClientErrorStack,
   serializeBoundedClientErrorBatch,
   type BuildClientErrorContext,
@@ -79,12 +80,25 @@ export const CLIENT_ERROR_KINDS = [
   "boot_stall",
   "ui_load_failed",
   "ui_retry",
+  "agent_runtime_error",
+  "sync_online_reconciled",
   "webview_terminated",
   "rust_panic",
   "native_exception",
   "native_boot_failed",
   "updater_failed",
 ] as const satisfies readonly ClientErrorKind[]
+
+export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
+  "agent_runtime_error",
+  "sync_online_reconciled",
+] as const satisfies readonly ClientErrorKind[]
+
+const LOW_SEVERITY_CLIENT_ERROR_KIND_SET = new Set<ClientErrorKind>(LOW_SEVERITY_CLIENT_ERROR_KINDS)
+
+export function isLowSeverityClientErrorKind(kind: ClientErrorKind): boolean {
+  return LOW_SEVERITY_CLIENT_ERROR_KIND_SET.has(kind)
+}
 
 export const NATIVE_CLIENT_ERROR_KINDS = [
   "webview_terminated",

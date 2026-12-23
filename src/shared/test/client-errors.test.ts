@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
+  CLIENT_ERROR_KINDS,
   CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES,
   CLIENT_ERROR_MAX_INDEX_BYTES,
   CLIENT_ERROR_MAX_STACK_FRAMES,
+  LOW_SEVERITY_CLIENT_ERROR_KINDS,
   buildClientErrorEvent,
   computeClientErrorFingerprint,
   extractSafeErrorFields,
+  isLowSeverityClientErrorKind,
   normalizeClientErrorEvent,
   redactClientErrorText,
   resolveClientErrorPlatform,
@@ -480,5 +483,35 @@ describe("@alook/shared/client-errors", () => {
     expect(normalized.code).toBe("empty_rejection_null")
     expect(normalized.breadcrumbs).toEqual(["vis:hidden", "idb:flush", "vis:visible", "vis:pageshow:bf", "ws:fg:visible", "ws:close:1006", "ws:reconcile", "idb:resume", "idb:err", "sw:vis_update", "notif:dismiss"])
     expect(toClientErrorWaeDataPoint(normalized).blobs[9]).toBe("empty_rejection_null")
+  })
+
+  it("classifies low-severity telemetry kinds separately while keeping full WAE normalization", () => {
+    expect(CLIENT_ERROR_KINDS).toContain("agent_runtime_error")
+    expect(CLIENT_ERROR_KINDS).toContain("sync_online_reconciled")
+    expect(LOW_SEVERITY_CLIENT_ERROR_KINDS).toEqual(["agent_runtime_error", "sync_online_reconciled"])
+    expect(isLowSeverityClientErrorKind("agent_runtime_error")).toBe(true)
+    expect(isLowSeverityClientErrorKind("sync_online_reconciled")).toBe(true)
+    expect(isLowSeverityClientErrorKind("js_error")).toBe(false)
+    expect(isLowSeverityClientErrorKind("ui_load_failed")).toBe(false)
+    expect(isLowSeverityClientErrorKind("rust_panic")).toBe(false)
+
+    const normalized = normalizeClientErrorEvent({
+      platform: "web",
+      kind: "agent_runtime_error",
+      appVersion: "0.1.114",
+      webBuildId: "build-1",
+      schemaVersion: 4,
+      surface: "/c/work/wt_99",
+      boundary: "work_thread_runtime",
+      code: "claude",
+      message: "Not logged in · Please run /login for alice@example.com at /Users/alice/app.ts",
+    })
+    expect(normalized.surface).toBe("/c/work")
+    expect(normalized.message).not.toContain("alice@example.com")
+    expect(normalized.message).not.toContain("/Users/alice")
+    const point = toClientErrorWaeDataPoint(normalized)
+    expect(point.indexes[0]).toBe("web:0.1.114:agent_runtime_error")
+    expect(point.blobs[5]).toBe("agent_runtime_error")
+    expect(point.blobs[9]).toBe("claude")
   })
 })

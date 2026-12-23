@@ -3,6 +3,7 @@ import {
   isCommunityEventType,
   type CommunityBrowserEventFailureReason,
 } from "@alook/shared"
+import { reportClientError } from "@alook/shared/client-errors/collector"
 import { authClient } from "@/lib/auth-client"
 
 export function currentSdkWsSession(viewerUserId: string | null | undefined) {
@@ -54,6 +55,14 @@ export function isBrowserOffline(): boolean {
 export function reconcileOnlineManager(): void {
   if (!isBrowserOffline() && !onlineManager.isOnline()) {
     onlineManager.setOnline(true)
+    if (typeof navigator !== "undefined" && navigator.onLine === true) {
+      reportClientError("Reconciled stuck offline QueryClient onlineManager", {
+        kind: "sync_online_reconciled",
+        boundary: "use_user_ws",
+        code: "online_manager_reconciled",
+        noStack: true,
+      })
+    }
   }
 }
 

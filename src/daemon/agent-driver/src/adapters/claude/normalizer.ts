@@ -28,6 +28,7 @@ const CLAUDE_RESULT_ERROR_CODES = new Map([
   ["error_max_structured_output_retries", "claude.error_max_structured_output_retries"],
 ]);
 const CLAUDE_INTERRUPT_TERMINAL_REASONS = new Set(["aborted_streaming", "aborted_tools"]);
+const SYNTHETIC_CLAUDE_MODEL = "<synthetic>";
 const CLAUDE_USAGE_COMPONENTS = [
   "inputTokens",
   "outputTokens",
@@ -69,6 +70,26 @@ function equalCost(left: number, right: number): boolean {
   return Math.abs(left - right) <= Math.max(1e-12, Math.abs(right) * 1e-9);
 }
 
+function isSyntheticClaudeModel(model: unknown): boolean {
+  if (typeof model === "string") return model.trim() === SYNTHETIC_CLAUDE_MODEL;
+  if (model && typeof model === "object" && !Array.isArray(model)) {
+    const rec = model as Record<string, unknown>;
+    return rec.id === SYNTHETIC_CLAUDE_MODEL || rec.modelID === SYNTHETIC_CLAUDE_MODEL;
+  }
+  return false;
+}
+
+function extractSyntheticText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content) {
+    if (block?.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+      parts.push(block.text);
+    }
+  }
+  return parts.join("").trim();
+}
+
 export class ClaudeEventNormalizer {
   private currentSession: string | null = null;
   private readonly usageProjector = new SettledUsageProjector();
@@ -76,6 +97,8 @@ export class ClaudeEventNormalizer {
   private claudeModelUsageHighWater = new Map<string, ClaudeModelUsageSnapshot>();
   private claudeUsageMode: "unknown" | "legacy" | "model_usage" | "invalid" = "unknown";
   private suppressPendingContent = false;
+  private syntheticAssistantErrorText: string | null = null;
+  private syntheticStreamMessage = false;
   private emittedAssistantBlocks = new Map<string, string>();
 
   constructor(private readonly turnProtocol?: ClaudeTurnProtocol) {}
@@ -83,6 +106,8 @@ export class ClaudeEventNormalizer {
   beginTurn(): void {
     this.usageProjector.reset();
     this.suppressPendingContent = false;
+    this.syntheticAssistantErrorText = null;
+    this.syntheticStreamMessage = false;
     this.emittedAssistantBlocks.clear();
   }
 
@@ -94,6 +119,7 @@ export class ClaudeEventNormalizer {
     const event = tryParseJsonLine(line) as any;
     if (!event) return [];
     if (typeof event.parent_tool_use_id === "string" && event.parent_tool_use_id) {
+      if (event.type === "assistant" && isSyntheticClaudeModel(event.message?.model)) return [];
       const attribution = { scope: "child", parentCallId: event.parent_tool_use_id } as const;
       const activity: AdapterEvent[] = [];
       const model = event.type === "assistant" ? messageModelObservation(event.message) : undefined;
@@ -155,6 +181,11 @@ export class ClaudeEventNormalizer {
   }
 
   private handleAssistant(event: any, out: AdapterEvent[]): void {
+    if (isSyntheticClaudeModel(event?.message?.model)) {
+      const syntheticText = extractSyntheticText(event?.message?.content);
+      if (syntheticText) this.syntheticAssistantErrorText = syntheticText;
+      return;
+    }
     const model = messageModelObservation(event.message);
     if (model) out.push(model);
     const content = event?.message?.content;
@@ -194,7 +225,15 @@ export class ClaudeEventNormalizer {
 
   private handleStreamEvent(event: any, out: AdapterEvent[]): void {
     const inner = event?.event;
-    if (inner?.type !== "content_block_delta") return;
+    if (inner?.type === "message_start") {
+      this.syntheticStreamMessage = isSyntheticClaudeModel(inner.message?.model);
+      return;
+    }
+    if (inner?.type === "message_stop") {
+      this.syntheticStreamMessage = false;
+      return;
+    }
+    if (this.syntheticStreamMessage || inner?.type !== "content_block_delta") return;
     const delta = inner.delta;
     if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
       out.push({ kind: "assistant_message_delta", text: delta.text });
@@ -233,13 +272,24 @@ export class ClaudeEventNormalizer {
         ? this.turnProtocol!.claimInterruptedResult()
         : null;
     if (this.turnProtocol && !turnOwner) return;
+    const capturedSyntheticError = this.syntheticAssistantErrorText;
+    this.syntheticAssistantErrorText = null;
+    this.syntheticStreamMessage = false;
     const usage = this.buildUsageTelemetry(event, rawOwner);
     if (usage) out.push(usage);
     if (!interruptedTerminal && (event.is_error || event.subtype === "error_during_execution")) {
+      const rawResult = typeof event.result === "string"
+        ? event.result
+        : event.result != null
+          ? String(event.result)
+          : "";
+      const message = rawResult.trim().length > 0
+        ? rawResult
+        : capturedSyntheticError || "Claude runtime error";
       out.push({
         kind: "error",
         code: CLAUDE_RESULT_ERROR_CODES.get(event.subtype) ?? "claude.result_error",
-        message: String(event.result ?? "Claude runtime error"),
+        message,
       });
     }
     const discardPending = this.suppressPendingContent;

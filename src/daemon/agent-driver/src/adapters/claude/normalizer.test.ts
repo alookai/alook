@@ -468,4 +468,149 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
     expect(n.normalizeLine(first)).toEqual([{ kind: "turn_end", sessionId: "s1", turnOwner: "claude:first" , outcome: "success" }]);
     expect(n.normalizeLine(second)).toEqual([{ kind: "turn_end", sessionId: "s1", turnOwner: "claude:second" , outcome: "success" }]);
   });
+
+  it("keeps normal assistant messages with a real model intact", () => {
+    const n = new ClaudeEventNormalizer();
+    const out = n.normalizeLine(J({
+      type: "assistant",
+      message: {
+        id: "msg_real_1",
+        model: "claude-sonnet-4-6",
+        content: [
+          { type: "thinking", thinking: "plan" },
+          { type: "text", text: "Hello from Claude" },
+        ],
+      },
+    }));
+    expect(out).toEqual([
+      { kind: "model_observed", observation: { model: "claude-sonnet-4-6", source: "response", responseId: "msg_real_1" } },
+      { kind: "assistant_reasoning_completed", text: "plan" },
+      { kind: "assistant_message_completed", text: "Hello from Claude" },
+    ]);
+  });
+
+  it("suppresses top-level <synthetic> assistant error frames and surfaces raw error only via result", () => {
+    const n = new ClaudeEventNormalizer();
+    const rawError = "Not logged in · Please run /login";
+    expect(n.normalizeLine(J({
+      type: "assistant",
+      message: {
+        id: "msg_synth_1",
+        model: "<synthetic>",
+        content: [
+          { type: "thinking", thinking: "synthetic thought" },
+          { type: "text", text: rawError },
+        ],
+      },
+    }))).toEqual([]);
+
+    const resultOut = n.normalizeLine(J({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: rawError,
+      session_id: "s1",
+    }));
+    expect(resultOut).toEqual([
+      { kind: "error", code: "claude.result_error", message: rawError },
+      { kind: "turn_end", sessionId: "s1", outcome: "failed" },
+    ]);
+  });
+
+  it("falls back to captured <synthetic> assistant text when result is_error omits result text", () => {
+    const n = new ClaudeEventNormalizer();
+    const rawError = "Invalid API key · Fix external API key";
+    expect(n.normalizeLine(J({
+      type: "assistant",
+      message: {
+        id: "msg_synth_2",
+        model: "<synthetic>",
+        content: [{ type: "text", text: rawError }],
+      },
+    }))).toEqual([]);
+
+    const resultOut = n.normalizeLine(J({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      result: "",
+      session_id: "s1",
+    }));
+    expect(resultOut).toEqual([
+      { kind: "error", code: "claude.error_during_execution", message: rawError },
+      { kind: "turn_end", sessionId: "s1", outcome: "failed" },
+    ]);
+
+    n.beginTurn();
+    const nextResult = n.normalizeLine(J({
+      type: "result",
+      is_error: true,
+      session_id: "s1",
+    }));
+    expect(nextResult).toEqual([
+      { kind: "error", code: "claude.result_error", message: "Claude runtime error" },
+      { kind: "turn_end", sessionId: "s1", outcome: "failed" },
+    ]);
+  });
+
+  it("suppresses <synthetic> stream_event deltas and child parent_tool_use_id assistant frames", () => {
+    const n = new ClaudeEventNormalizer();
+    expect(n.normalizeLine(J({
+      type: "stream_event",
+      event: { type: "message_start", message: { model: "<synthetic>" } },
+    }))).toEqual([]);
+    expect(n.normalizeLine(J({
+      type: "stream_event",
+      event: { type: "content_block_delta", delta: { type: "text_delta", text: "Synthetic stream error" } },
+    }))).toEqual([]);
+    expect(n.normalizeLine(J({
+      type: "stream_event",
+      event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "Synthetic thought" } },
+    }))).toEqual([]);
+    expect(n.normalizeLine(J({
+      type: "stream_event",
+      event: { type: "message_stop" },
+    }))).toEqual([]);
+
+    expect(n.normalizeLine(J({
+      type: "stream_event",
+      event: { type: "message_start", message: { model: "claude-sonnet-4-6" } },
+    }))).toEqual([]);
+    expect(n.normalizeLine(J({
+      type: "stream_event",
+      event: { type: "content_block_delta", delta: { type: "text_delta", text: "Real delta" } },
+    }))).toEqual([{ kind: "assistant_message_delta", text: "Real delta" }]);
+
+    expect(n.normalizeLine(J({
+      type: "assistant",
+      parent_tool_use_id: "call_sub_1",
+      message: {
+        model: "<synthetic>",
+        content: [
+          { type: "thinking", thinking: "child synthetic" },
+          { type: "text", text: "Not logged in · Please run /login" },
+        ],
+      },
+    }))).toEqual([]);
+
+    expect(n.normalizeLine(J({
+      type: "assistant",
+      parent_tool_use_id: "call_sub_1",
+      message: {
+        model: "claude-sonnet-4-6",
+        content: [{ type: "text", text: "Child real reply" }],
+      },
+    }))).toEqual([
+      {
+        kind: "model_observed",
+        observation: { model: "claude-sonnet-4-6", source: "response" },
+        attribution: { scope: "child", parentCallId: "call_sub_1" },
+      },
+      {
+        kind: "assistant_message_completed",
+        text: "Child real reply",
+        attribution: { scope: "child", parentCallId: "call_sub_1" },
+      },
+    ]);
+  });
 });

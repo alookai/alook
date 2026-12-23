@@ -15,6 +15,8 @@ export type ClientErrorKind =
   | "boot_stall"
   | "ui_load_failed"
   | "ui_retry"
+  | "agent_runtime_error"
+  | "sync_online_reconciled"
   | "webview_terminated"
   | "rust_panic"
   | "native_exception"
