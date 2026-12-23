@@ -199,7 +199,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
 
   const uploadCapture = createSelfUploadCapture(
     req,
-    reg.workThread ? undefined : observer,
+    observer,
     selfUploads,
     piiPolicyRevision,
   );

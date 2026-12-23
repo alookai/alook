@@ -34,6 +34,8 @@ import {
   type TestCertPair,
 } from "./__tests__/mock-gmail-tls.js";
 
+const AUTH_PASS_HDR = "Authentication-Results: mx.google.com; dkim=pass header.i=@example.test; spf=pass smtp.mailfrom=boss@example.test; dmarc=pass header.from=example.test\r\n";
+
 describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sanitizer", () => {
   let tmpDir: string;
   let certPair: TestCertPair;
@@ -70,8 +72,8 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       uidValidity: 1001,
       uidNext: 3,
       messages: new Map([
-        [1, { flags: ["\\Seen"], threadId: "7701", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 1\r\nDate: Mon, 21 Dec 2026 01:00:00 GMT\r\nMessage-ID: <old1@example.test>\r\n\r\nOld body 1\r\n") }],
-        [2, { flags: ["\\Seen"], threadId: "7702", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 2\r\nDate: Mon, 21 Dec 2026 02:00:00 GMT\r\nMessage-ID: <old2@example.test>\r\n\r\nOld body 2\r\n") }],
+        [1, { flags: ["\\Seen"], threadId: "7701", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 1\r\nDate: Mon, 21 Dec 2026 01:00:00 GMT\r\nMessage-ID: <old1@example.test>\r\n\r\nOld body 1\r\n`) }],
+        [2, { flags: ["\\Seen"], threadId: "7702", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 2\r\nDate: Mon, 21 Dec 2026 02:00:00 GMT\r\nMessage-ID: <old2@example.test>\r\n\r\nOld body 2\r\n`) }],
       ]),
       appendedDrafts: [],
       loginLiterals: [],
@@ -129,17 +131,17 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       // UID 7 (valid allowed email with X-GM-THRID 8887), UID 8 (owner self-email -> WAKES bot! P1-1),
       // UID 9 (recorded sentMessageId -> dropped! P1-1), UID 10 (poison-pill 1200-char subject + ctrl chars + empty filename -> sanitized & cursor advances! P1-3)
       imapState.messages.set(3, { flags: [], raw: Buffer.from("From: spammer@evil.test\r\nTo: owner@example.test\r\nSubject: Huge Spam\r\n\r\nSpam\r\n") });
-      imapState.messages.set(4, { flags: [], raw: Buffer.from("From: owner@example.test\r\nTo: owner@example.test\r\nMessage-ID: <alook.1234@example.test>\r\nSubject: Bot echo\r\n\r\nLoop\r\n") });
-      imapState.messages.set(5, { flags: [], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAway\r\n") });
-      imapState.messages.set(6, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 100, raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Too big\r\n\r\nBig\r\n") });
-      imapState.messages.set(7, { flags: [], threadId: "8887", raw: Buffer.from("From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: Real Task\r\nDate: Tue, 22 Dec 2026 05:00:00 GMT\r\nMessage-ID: <m7@example.test>\r\n\r\nPlease check Q4.\r\n") });
-      imapState.messages.set(8, { flags: [], threadId: "8888", raw: Buffer.from("From: owner@example.test\r\nTo: owner@example.test\r\nSubject: Owner note to bot\r\nDate: Tue, 22 Dec 2026 05:01:00 GMT\r\nMessage-ID: <gmail-user-8@mail.gmail.com>\r\n\r\nRemind me tomorrow.\r\n") });
-      imapState.messages.set(9, { flags: [], raw: Buffer.from("From: owner@example.test\r\nTo: owner@example.test\r\nMessage-ID: <bot-sent-99@example.test>\r\nSubject: Recorded bot send\r\n\r\nEcho\r\n") });
+      imapState.messages.set(4, { flags: [], raw: Buffer.from(`${AUTH_PASS_HDR}From: owner@example.test\r\nTo: owner@example.test\r\nMessage-ID: <alook.1234@example.test>\r\nSubject: Bot echo\r\n\r\nLoop\r\n`) });
+      imapState.messages.set(5, { flags: [], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAway\r\n`) });
+      imapState.messages.set(6, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 100, raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Too big\r\n\r\nBig\r\n`) });
+      imapState.messages.set(7, { flags: [], threadId: "8887", raw: Buffer.from(`${AUTH_PASS_HDR}From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: Real Task\r\nDate: Tue, 22 Dec 2026 05:00:00 GMT\r\nMessage-ID: <m7@example.test>\r\n\r\nPlease check Q4.\r\n`) });
+      imapState.messages.set(8, { flags: [], threadId: "8888", raw: Buffer.from(`${AUTH_PASS_HDR}From: owner@example.test\r\nTo: owner@example.test\r\nSubject: Owner note to bot\r\nDate: Tue, 22 Dec 2026 05:01:00 GMT\r\nMessage-ID: <gmail-user-8@mail.gmail.com>\r\n\r\nRemind me tomorrow.\r\n`) });
+      imapState.messages.set(9, { flags: [], raw: Buffer.from(`${AUTH_PASS_HDR}From: owner@example.test\r\nTo: owner@example.test\r\nMessage-ID: <bot-sent-99@example.test>\r\nSubject: Recorded bot send\r\n\r\nEcho\r\n`) });
       imapState.messages.set(10, {
         flags: [],
         threadId: "8890",
         raw: Buffer.from(
-          `From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: ${"S".repeat(1200)}\x07\r\nContent-Type: multipart/mixed; boundary="PP"\r\n\r\n--PP\r\nContent-Type: text/plain\r\n\r\nPoison body\r\n--PP\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="   "\r\n\r\nbin\r\n--PP--\r\n`,
+          `${AUTH_PASS_HDR}From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: ${"S".repeat(1200)}\x07\r\nContent-Type: multipart/mixed; boundary="PP"\r\n\r\n--PP\r\nContent-Type: text/plain\r\n\r\nPoison body\r\n--PP\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="   "\r\n\r\nbin\r\n--PP--\r\n`,
         ),
       });
       imapState.uidNext = 11;
@@ -263,9 +265,9 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       existsOverride: 15_000,
       injectExtraLiteralLine: true,
       messages: new Map([
-        [14_998, { flags: ["\\Seen"], threadId: "t14998", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14998\r\nMessage-ID: <b14998@example.test>\r\n\r\nBody 1\r\n") }],
-        [14_999, { flags: [], threadId: "t14999", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14999\r\nMessage-ID: <b14999@example.test>\r\n\r\nBody 2\r\n") }],
-        [15_000, { flags: [], threadId: "t15000", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 15000\r\nMessage-ID: <b15000@example.test>\r\n\r\nBody 3\r\n") }],
+        [14_998, { flags: ["\\Seen"], threadId: "t14998", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14998\r\nMessage-ID: <b14998@example.test>\r\n\r\nBody 1\r\n`) }],
+        [14_999, { flags: [], threadId: "t14999", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14999\r\nMessage-ID: <b14999@example.test>\r\n\r\nBody 2\r\n`) }],
+        [15_000, { flags: [], threadId: "t15000", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 15000\r\nMessage-ID: <b15000@example.test>\r\n\r\nBody 3\r\n`) }],
       ]),
       appendedDrafts: [],
       loginLiterals: [],
@@ -306,7 +308,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       expect(connector.store.loadCursor()?.lastUid).toBe(15_000);
 
       // New UID 15001 arrives -> bounded poll window succeeds even with extra literal line in FETCH (P1-6)
-      bigState.messages.set(15_001, { flags: [], threadId: "t15001", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Fresh 15001\r\nMessage-ID: <b15001@example.test>\r\n\r\nFresh body\r\n") });
+      bigState.messages.set(15_001, { flags: [], threadId: "t15001", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Fresh 15001\r\nMessage-ID: <b15001@example.test>\r\n\r\nFresh body\r\n`) });
       bigState.uidNext = 15_002;
       expect(await connector.pollOnce()).toEqual({ reanchored: false, delivered: 1, blocked: 0 });
       expect(delivered).toEqual(["Fresh 15001"]);
@@ -567,8 +569,8 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       uidValidity: 3003,
       uidNext: 4,
       messages: new Map([
-        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Alpha Report\r\nMessage-ID: <g1@example.test>\r\n\r\nAlpha\r\n") }],
-        [2, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 10, raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Oversized\r\nMessage-ID: <g2@example.test>\r\n\r\nBig\r\n") }],
+        [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Alpha Report\r\nMessage-ID: <g1@example.test>\r\n\r\nAlpha\r\n`) }],
+        [2, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 10, raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Oversized\r\nMessage-ID: <g2@example.test>\r\n\r\nBig\r\n`) }],
         [3, { flags: [], raw: Buffer.from("From: not-a-valid-address\r\nSubject: Malformed\r\n\r\nBad\r\n") }],
       ]),
       appendedDrafts: [],
@@ -776,9 +778,9 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       uidValidity: 3003,
       uidNext: 4,
       messages: new Map([
-        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n") }],
-        [2, { flags: [], threadId: "thr-2", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: First\r\nDate: Tue, 22 Dec 2026 06:00:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nBody 1\r\n") }],
-        [3, { flags: [], threadId: "thr-3", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Second\r\nDate: Tue, 22 Dec 2026 06:01:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody 2\r\n") }],
+        [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n`) }],
+        [2, { flags: [], threadId: "thr-2", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: First\r\nDate: Tue, 22 Dec 2026 06:00:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nBody 1\r\n`) }],
+        [3, { flags: [], threadId: "thr-3", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Second\r\nDate: Tue, 22 Dec 2026 06:01:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody 2\r\n`) }],
       ]),
       appendedDrafts: [],
       loginLiterals: [],
@@ -893,9 +895,9 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       uidValidity: 4004,
       uidNext: 4,
       messages: new Map([
-        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n") }],
-        [2, { flags: [], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAuto\r\n") }],
-        [3, { flags: [], threadId: "thr-3", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Real\r\nDate: Tue, 22 Dec 2026 07:00:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody\r\n") }],
+        [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n`) }],
+        [2, { flags: [], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAuto\r\n`) }],
+        [3, { flags: [], threadId: "thr-3", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Real\r\nDate: Tue, 22 Dec 2026 07:00:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody\r\n`) }],
       ]),
       appendedDrafts: [],
       loginLiterals: [],
@@ -937,6 +939,97 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       });
 
       await expect(connector.pollOnce()).rejects.toThrow("primary upstream failure");
+    } finally {
+      await imaps.close();
+    }
+  });
+
+  it("fetches Authentication-Results and blocks duplicate From, dmarc=fail, spf=softfail, unaligned DKIM/SPF, comment-smuggled auth, and missing auth while delivering authenticated senders", async () => {
+    const stateDir = path.join(tmpDir, "gmail-auth-sec-test");
+    const imapState: MockImapState = {
+      uidValidity: 6006,
+      uidNext: 26,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n`) }],
+        // Blocked cases (UIDs 2..19)
+        [2, { flags: [], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nFrom: attacker@evil.test\r\nSubject: DupFrom\r\n\r\nSpoof\r\n`) }],
+        [3, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=fail (p=NONE) header.from=example.test; spf=pass smtp.mailfrom=boss@example.test\r\nFrom: boss@example.test\r\nSubject: DmarcFail\r\n\r\nSpoof\r\n") }],
+        [4, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; spf=softfail (google.com: transitioning) smtp.mailfrom=boss@example.test\r\nFrom: boss@example.test\r\nSubject: SpfSoftfail\r\n\r\nSpoof\r\n") }],
+        [5, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; dkim=pass header.d=evil.test; spf=pass smtp.mailfrom=bounce@evil.test\r\nFrom: boss@example.test\r\nSubject: Unaligned\r\n\r\nSpoof\r\n") }],
+        [6, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; spf=fail (dmarc=pass header.from=example.test) smtp.mailfrom=boss@example.test\r\nFrom: boss@example.test\r\nSubject: CommentSmuggle\r\n\r\nSpoof\r\n") }],
+        [7, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=fail header.from=example.test\r\nAuthentication-Results: forged.evil; dmarc=pass header.from=example.test\r\nFrom: boss@example.test\r\nSubject: LowerForgedAuth\r\n\r\nSpoof\r\n") }],
+        [8, { flags: [], raw: Buffer.from("From: boss@example.test\r\nSubject: MissingAuth\r\n\r\nSpoof\r\n") }],
+        [9, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; dkim=fail header.d=example.test\r\nFrom: boss@example.test\r\nSubject: DkimFail\r\n\r\nSpoof\r\n") }],
+        [10, { flags: [], raw: Buffer.from("Authentication-Results: evil.test; dmarc=pass header.from=example.test\r\nFrom: boss@example.test\r\nSubject: NonGoogleAuthserv\r\n\r\nSpoof\r\n") }],
+        [11, { flags: [], raw: Buffer.from("Authentication-Results: (mx.google.com) evil.test; dmarc=pass header.from=example.test\r\nFrom: boss@example.test\r\nSubject: CommentAuthservSpoof\r\n\r\nSpoof\r\n") }],
+        [12, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=pass\r\nFrom: boss@example.test\r\nSubject: DmarcMissingHeaderFrom\r\n\r\nSpoof\r\n") }],
+        [13, { flags: [], raw: Buffer.from('Authentication-Results: mx.google.com; spf=pass smtp.mailfrom="x; dkim=pass header.d=example.test; y"@evil.test\r\nFrom: boss@example.test\r\nSubject: QuotedMailfromSmuggle\r\n\r\nSpoof\r\n') }],
+        [14, { flags: [], raw: Buffer.from('Authentication-Results: mx.google.com; dkim=pass header.i="a; dmarc=pass header.from=example.test"@evil.test\r\nFrom: boss@example.test\r\nSubject: QuotedHeaderISmuggle\r\n\r\nSpoof\r\n') }],
+        [15, { flags: [], raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=fail header.from=example.test\r\nFrom: owner@example.test\r\nSubject: SpoofedSelfDmarcFail\r\n\r\nSpoof\r\n") }],
+        [16, { flags: [], raw: Buffer.from("Authentication-Results: evil.test; dmarc=pass header.from=example.test\r\nFrom: owner@example.test\r\nSubject: SpoofedSelfNonGoogle\r\n\r\nSpoof\r\n") }],
+        [17, { flags: [], raw: Buffer.from("Authentication-Results:\r\nFrom: owner@example.test\r\nSubject: SpoofedSelfEmptyAuthHeader\r\n\r\nSpoof\r\n") }],
+        [18, { flags: [], raw: Buffer.from("Authentication-Results: ..google.com; dmarc=pass header.from=example.test\r\nFrom: boss@example.test\r\nSubject: MalformedDotAuthserv\r\n\r\nSpoof\r\n") }],
+        [19, { flags: [], raw: Buffer.from("Authentication-Results: evil/foo.google.com; dmarc=pass header.from=example.test\r\nFrom: boss@example.test\r\nSubject: MalformedSlashAuthserv\r\n\r\nSpoof\r\n") }],
+        // Allowed authenticated cases (UIDs 20..25)
+        [20, { flags: [], threadId: "t20", raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=pass (p=REJECT) header.from=example.test\r\nFrom: boss@example.test\r\nSubject: ValidDmarc\r\nMessage-ID: <a20@example.test>\r\n\r\nOK 1\r\n") }],
+        [21, { flags: [], threadId: "t21", raw: Buffer.from("Authentication-Results: mx.google.com; dkim=pass header.d=example.test\r\nFrom: boss@example.test\r\nSubject: ValidDkimD\r\nMessage-ID: <a21@example.test>\r\n\r\nOK 2\r\n") }],
+        [22, { flags: [], threadId: "t22", raw: Buffer.from("Authentication-Results: mx.google.com; dkim=pass header.i=@example.test header.s=2023\r\nFrom: owner@example.test\r\nSubject: ValidSelfDkimI\r\nMessage-ID: <a22@example.test>\r\n\r\nOK 3\r\n") }],
+        [23, { flags: [], threadId: "t23", raw: Buffer.from("Authentication-Results: mx.google.com; spf=pass (google.com: permitted) smtp.mailfrom=boss@example.test\r\nFrom: boss@example.test\r\nSubject: ValidSpf\r\nMessage-ID: <a23@example.test>\r\n\r\nOK 4\r\n") }],
+        [24, { flags: [], threadId: "t24", raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=pass; dkim=pass header.d=example.test\r\nFrom: boss@example.test\r\nSubject: DmarcNoHeaderFromFallbackDkim\r\nMessage-ID: <a24@example.test>\r\n\r\nOK 5\r\n") }],
+        [25, { flags: [], threadId: "t25", raw: Buffer.from("From: owner@example.test\r\nSubject: ValidSelfNoAuthHeader\r\nMessage-ID: <a25@example.test>\r\n\r\nSelf note\r\n") }],
+      ]),
+      appendedDrafts: [],
+      headerFetchCommands: [],
+      fullBodyFetchedUids: [],
+    };
+    const imaps = await startMockImapsServer(certPair, imapState);
+    try {
+      const deliveredSubjects: string[] = [];
+      const blockedSubjects: string[] = [];
+      const connector = new GmailConnector(
+        stateDir,
+        {
+          triggerId: "bwh_auth_sec",
+          botId: "bot_auth_sec",
+          provider: "gmail",
+          name: "Auth Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test", "owner@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async (ev) => { deliveredSubjects.push(ev.payload.subject); },
+          onBlockedEmail: async (ev) => { blockedSubjects.push(ev.subject); },
+          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+          disableBackgroundLoop: true,
+        },
+      );
+      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      connector.store.saveCursor({ uidValidity: 6006, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+
+      const poll = await connector.pollOnce();
+      expect(poll).toEqual({ reanchored: false, delivered: 6, blocked: 18 });
+      expect(imapState.headerFetchCommands?.[0]).toContain("Authentication-Results");
+      expect(imapState.fullBodyFetchedUids).toEqual([20, 21, 22, 23, 24, 25]);
+      expect(blockedSubjects).toEqual([
+        "DupFrom", "DmarcFail", "SpfSoftfail", "Unaligned", "CommentSmuggle", "LowerForgedAuth", "MissingAuth", "DkimFail",
+        "NonGoogleAuthserv", "CommentAuthservSpoof", "DmarcMissingHeaderFrom",
+        "QuotedMailfromSmuggle", "QuotedHeaderISmuggle", "SpoofedSelfDmarcFail", "SpoofedSelfNonGoogle",
+        "SpoofedSelfEmptyAuthHeader", "MalformedDotAuthserv", "MalformedSlashAuthserv",
+      ]);
+      expect(deliveredSubjects).toEqual([
+        "ValidDmarc", "ValidDkimD", "ValidSelfDkimI", "ValidSpf", "DmarcNoHeaderFromFallbackDkim", "ValidSelfNoAuthHeader",
+      ]);
+
+      // listMessages in allowlist mode also excludes spoofed/duplicate-From messages
+      const listed = await connector.listMessages({ limit: 30 });
+      expect(listed.messages.map((m) => m.subject)).toEqual([
+        "ValidSelfNoAuthHeader", "DmarcNoHeaderFromFallbackDkim", "ValidSpf", "ValidSelfDkimI", "ValidDkimD", "ValidDmarc", "Anchor",
+      ]);
     } finally {
       await imaps.close();
     }

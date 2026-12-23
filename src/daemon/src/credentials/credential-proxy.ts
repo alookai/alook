@@ -12,7 +12,8 @@ import {
   type VoucherRegistration,
 } from "./credential-broker.js";
 import { isLocalRef } from "../server/contract.js";
-import { notifyOwnerOnBrokenPiiFilter } from "../pii/proxy.js";
+import { PiiError } from "../pii/evaluator.js";
+import { notifyOwnerOnBrokenPiiFilter, writePiiError } from "../pii/proxy.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
@@ -23,6 +24,7 @@ import {
 import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   createUpstreamFetch,
+  resolveAndScanReferencedAttachments,
   type LocalExternalSendAttachment,
   type UpstreamFetchInit,
   type UpstreamFetchResponse,
@@ -47,7 +49,7 @@ import {
 } from "./proxy-types.js";
 import { forwardProxyRequest } from "./proxy-upstream-forward.js";
 import { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import { matchProxyRoute, type MatchedProxyRoute } from "./route-policy.js";
+import { DEFAULT_UPSTREAM_TIMEOUT_MS, matchProxyRoute, type MatchedProxyRoute } from "./route-policy.js";
 
 export type { ChannelFollowMutation as LocalChannelFollowMutationInput } from "../daemon/channel-follow-watchdog.js";
 export {
@@ -312,6 +314,23 @@ export async function startCredentialProxy(
           piiPolicyRevision = undefined;
         }
       }
+      const reportPiiError = (error: unknown): void => {
+        if (reg.workThread) return;
+        notifyOwnerOnBrokenPiiFilter({
+          botId: reg.agentId,
+          upstreamBaseUrl: broker.upstreamBaseUrl,
+          upstreamToken: reg.runnerKey,
+          extraHeaders: {
+            [broker.headerNames.agentId]: reg.agentId,
+            [broker.headerNames.client]: broker.clientLabel,
+            [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
+          },
+          ownerHandle: options.resolveOwnerHandle?.(reg.agentId),
+          error,
+          cooldowns: piiAlertCooldowns,
+          cooldownMs: options.piiErrorAlertCooldownMs,
+        });
+      };
       const prepared = await prepareRequestBodyAndAckState({
         req,
         res,
@@ -319,23 +338,7 @@ export async function startCredentialProxy(
         matched,
         piiProxy,
         ackBeacons,
-        onPiiError: (error) => {
-          if (reg.workThread) return;
-          notifyOwnerOnBrokenPiiFilter({
-            botId: reg.agentId,
-            upstreamBaseUrl: broker.upstreamBaseUrl,
-            upstreamToken: reg.runnerKey,
-            extraHeaders: {
-              [broker.headerNames.agentId]: reg.agentId,
-              [broker.headerNames.client]: broker.clientLabel,
-              [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
-            },
-            ownerHandle: options.resolveOwnerHandle?.(reg.agentId),
-            error,
-            cooldowns: piiAlertCooldowns,
-            cooldownMs: options.piiErrorAlertCooldownMs,
-          });
-        },
+        onPiiError: reportPiiError,
       });
       if (prepared.handled) return;
       let { filteredBody } = prepared;
@@ -422,6 +425,42 @@ export async function startCredentialProxy(
           emitProxyRequestObservation,
         });
         if (handledLocally) return;
+      }
+
+      // ── 5b. Cloud attachment-reference PII/DLP egress gate ─────────────
+      const cloudRefAttachmentIds = matched.spec.id === "messages.externalSend"
+        ? (extFiltered?.attachments ?? [])
+        : sentAttachmentIds;
+      if (piiProxy && cloudRefAttachmentIds.length > 0) {
+        const attCheck = await resolveAndScanReferencedAttachments({
+          attachmentIds: cloudRefAttachmentIds,
+          needBytes: false,
+          upstream,
+          upstreamClient,
+          upstreamAgent,
+          broker,
+          reg,
+          timeoutMs: options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+          ...(matched.spec.id === "messages.externalSend" ? { purpose: "external_send" as const } : {}),
+          selfUploads,
+          piiProxy,
+        });
+        if (!attCheck.ok) {
+          if (attCheck.kind === "pii") {
+            writePiiError(res, attCheck.error);
+            reportPiiError(attCheck.error);
+          } else {
+            writePiiError(
+              res,
+              new PiiError("PII_UNAVAILABLE", undefined, {
+                message: attCheck.error,
+                hint: attCheck.hint ?? "Unable to fetch referenced attachment for local PII verification; message was NOT sent.",
+              }),
+            );
+          }
+          return;
+        }
+        if (res.destroyed) return;
       }
 
       // ── 6. Cloud forwarding setup (send target, observers, pre-forward) ──

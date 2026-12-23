@@ -55,6 +55,39 @@ import {
 
 const LOCAL_COMPUTER_BODY_MAX_BYTES = 1024 * 1024;
 const MAX_ACTORS = 8;
+const WORK_AGENT_ID_RE = /^work:[A-Za-z0-9_-]{1,128}$/;
+
+function resolveRemoteTunnelPiiSubjects(piiProxy: PiiProxy, agentId: string, isWork: boolean): string[] {
+  if (isWork || !agentId || agentId === WORK_THREADS_PII_ID) return [WORK_THREADS_PII_ID];
+  if (piiProxy.hasConfiguredPipeline && !piiProxy.hasConfiguredPipeline(agentId)) return [WORK_THREADS_PII_ID];
+  return [WORK_THREADS_PII_ID, agentId];
+}
+
+async function checkRemoteTunnelPiiTexts(piiProxy: PiiProxy, subjectIds: readonly string[], texts: readonly string[]): Promise<void> {
+  if (texts.length === 0) return;
+  for (const subjectId of subjectIds) {
+    await checkComputerPii(piiProxy, subjectId, texts);
+  }
+}
+
+async function scrubRemoteTransferError(
+  err: unknown,
+  piiProxy: PiiProxy | undefined,
+  subjectIds: readonly string[],
+): Promise<ComputerHttpResult> {
+  const mapped = errorToHttpResult(err);
+  if (piiProxy && !(err instanceof PiiError)) {
+    const texts = collectComputerPiiTexts(mapped.body);
+    if (texts.length > 0) {
+      try {
+        await checkRemoteTunnelPiiTexts(piiProxy, subjectIds, texts);
+      } catch (piiErr) {
+        return errorToHttpResult(piiErr);
+      }
+    }
+  }
+  return mapped;
+}
 
 const STATUS_GROUPS: ReadonlyArray<readonly [number, readonly ComputerErrorCode[]]> = [
   [400, ["invalid_argument", "unsupported_operation"]],
@@ -650,6 +683,8 @@ export async function handleRemoteComputerTunnelReq(
     serverBaseUrl?: string;
     fetchBlob?: typeof fetch;
     hasLocalBot: (agentId: string) => boolean;
+    isAllowedRemoteBot?: (agentId: string) => boolean | Promise<boolean>;
+    isAllowedPeerMachine?: (machineId: string) => boolean | Promise<boolean>;
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
@@ -657,9 +692,43 @@ export async function handleRemoteComputerTunnelReq(
   if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
     return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
   }
+  if (!isValidLocalMachineId(cmd.sourceMachineId)) {
+    return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid source machine id");
+  }
+  const isWork = cmd.agentId.startsWith("work:");
+  if (isWork) {
+    if (!WORK_AGENT_ID_RE.test(cmd.agentId)) {
+      return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid work thread tunnel id");
+    }
+    if (deps.isAllowedPeerMachine && !(await deps.isAllowedPeerMachine(cmd.sourceMachineId))) {
+      deps.logWarn?.("rejected unauthorized Workbench remote computer tunnel RPC", {
+        agentId: cmd.agentId,
+        sourceMachineId: cmd.sourceMachineId,
+      });
+      return tunnelErrFrame(
+        cmd.requestId,
+        403,
+        "REMOTE_MACHINE_FORBIDDEN",
+        "Source machine is not authorized for Workbench remote execution.",
+      );
+    }
+  } else {
+    const allowed = deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false;
+    if (!allowed) {
+      deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
+        agentId: cmd.agentId,
+        sourceMachineId: cmd.sourceMachineId,
+      });
+      return tunnelErrFrame(
+        cmd.requestId,
+        403,
+        "REMOTE_BOT_FORBIDDEN",
+        "Remote machine access is not enabled for this bot on this machine.",
+      );
+    }
+  }
   const { peerKeyPinStore, replayGuard } = deps;
   if (!peerKeyPinStore || !replayGuard) return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
-  const isWork = cmd.agentId.startsWith("work:");
   const pinAgentId = isWork ? WORK_THREADS_PII_ID : cmd.agentId;
   const singleHost = !isWork;
   try {
@@ -684,19 +753,20 @@ export async function handleRemoteComputerTunnelReq(
       if (!isPlainObject(inner)) {
         return { status: 400, body: { error: "unsupported remote tunnel payload", code: "unsupported_operation" } };
       }
+      const piiSubjects = deps.piiProxy ? resolveRemoteTunnelPiiSubjects(deps.piiProxy, cmd.agentId, isWork) : [];
 
       if (inner.kind === "file_pull") {
         const spec = parseBlobSpec(inner.transfer, "upload");
         if (!spec || typeof inner.path !== "string") return { status: 400, body: { error: "invalid file_pull transfer request", code: "invalid_argument" } };
         if (!deps.serverBaseUrl) return { status: 503, body: { error: "transfer server URL is not configured on target machine", code: "helper_unavailable" } };
         try {
-          if (deps.piiProxy) await checkComputerPii(deps.piiProxy, WORK_THREADS_PII_ID, [inner.path]);
+          if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [inner.path]);
           const src = await readBinaryFileForTransfer(
             inner.path,
             "path",
             "readFile",
             Math.min(spec.maxBytes, REMOTE_TRANSFER_MAX_BYTES),
-            deps.piiProxy ? { proxy: deps.piiProxy, subjectId: WORK_THREADS_PII_ID } : undefined,
+            deps.piiProxy ? { proxy: deps.piiProxy, subjectIds: piiSubjects } : undefined,
           );
           if (src.bytes.byteLength === 0) {
             return { status: 200, body: { success: { path: src.path, bytes: 0, sha256: src.sha256, inlineEmpty: true } } };
@@ -704,7 +774,7 @@ export async function handleRemoteComputerTunnelReq(
           await sealAndUploadBlob(deps.serverBaseUrl, spec, src.bytes, deps.fetchBlob);
           return { status: 200, body: { success: { path: src.path, bytes: src.bytes.byteLength, sha256: src.sha256 } } };
         } catch (err) {
-          return errorToHttpResult(err);
+          return scrubRemoteTransferError(err, deps.piiProxy, piiSubjects);
         }
       }
 
@@ -730,9 +800,10 @@ export async function handleRemoteComputerTunnelReq(
             mkdirp: inner.mkdirp === true,
             defaultMode: 0o600,
           });
+          if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [written.path]);
           return { status: 200, body: { success: { path: written.path, bytesWritten: written.bytesWritten, sha256: expectedSha } } };
         } catch (err) {
-          return errorToHttpResult(err);
+          return scrubRemoteTransferError(err, deps.piiProxy, piiSubjects);
         }
       }
 
@@ -755,7 +826,7 @@ export async function handleRemoteComputerTunnelReq(
         const texts = collectComputerPiiTexts(out.body);
         if (texts.length > 0) {
           try {
-            await checkComputerPii(deps.piiProxy, WORK_THREADS_PII_ID, texts);
+            await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, texts);
           } catch (err) {
             return errorToHttpResult(err);
           }

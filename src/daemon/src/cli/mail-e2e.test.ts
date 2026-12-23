@@ -173,7 +173,7 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
 
       imapMessages.set(1, {
         flags: ["\\Seen"],
-        raw: Buffer.from("From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: Old baseline\r\nMessage-ID: <old@example.test>\r\nDate: Tue, 22 Dec 2026 04:00:00 GMT\r\n\r\nBaseline", "utf8"),
+        raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=pass header.from=example.test\r\nFrom: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: Old baseline\r\nMessage-ID: <old@example.test>\r\nDate: Tue, 22 Dec 2026 04:00:00 GMT\r\n\r\nBaseline", "utf8"),
       });
       await connector.pollOnce();
       expect(deliveredWakeups).toHaveLength(0);
@@ -181,6 +181,7 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
       imapMessages.set(2, {
         flags: [],
         raw: Buffer.from([
+          "Authentication-Results: mx.google.com; dkim=pass header.i=@example.test; spf=pass smtp.mailfrom=boss@example.test; dmarc=pass header.from=example.test",
           "From: Boss <boss@example.test>",
           "To: owner@example.test",
           "Subject: Q2 Launch Update",

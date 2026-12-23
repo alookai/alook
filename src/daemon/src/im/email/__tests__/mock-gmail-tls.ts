@@ -61,6 +61,7 @@ export interface MockImapState {
   searchCommands?: string[];
   fullBodyFetchedUids?: number[];
   headerFetchedUids?: number[];
+  headerFetchCommands?: string[];
   selectedMailboxes?: string[];
 }
 
@@ -162,6 +163,7 @@ export async function startMockImapsServer(certPair: TestCertPair, state: MockIm
           const tag = fetchMatch[1]!;
           const uids = fetchMatch[2]!.split(",").map((u) => Number.parseInt(u, 10));
           const isHeaderOnly = /HEADER\.FIELDS/i.test(fetchMatch[3]!);
+          if (isHeaderOnly) state.headerFetchCommands?.push(fetchMatch[3]!);
           if (state.injectExtraLiteralLine) socket.write("* STATUS {5}\r\nINBOX (MESSAGES 1)\r\n");
           for (const uid of uids) {
             const msg = state.messages.get(uid);

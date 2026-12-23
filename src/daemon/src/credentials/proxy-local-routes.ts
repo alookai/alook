@@ -5,9 +5,9 @@ import type { URL } from "url";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import { handleLocalMemoryCommit, type LocalCommitResult } from "../memory/proxy.js";
-import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import {
   handleLocalPii,
+  notifyOwnerOnBrokenPiiFilter,
   writePiiError,
   type filterPiiExternalSendRequest,
   type PiiProxy,
@@ -16,7 +16,7 @@ import type { ExternalSendResponse } from "../server/contract.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import {
-  fetchUpstreamAttachmentViaPool,
+  resolveAndScanReferencedAttachments,
   type LocalExternalSendAttachment,
 } from "./proxy-attachment-transport.js";
 import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
@@ -361,60 +361,48 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
         return true;
       }
       try {
-        const resolvedAttachments: LocalExternalSendAttachment[] = [];
-        const fetchTimeout = upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
-        const piiSubjectId = reg.workThread ? "work_threads" : reg.agentId;
-        let currentPiiRevision: string | undefined;
-        if (piiProxy?.policyRevision) {
-          try {
-            currentPiiRevision = piiProxy.policyRevision(piiSubjectId);
-          } catch (piiError) {
-            writePiiError(res, piiError);
-            return true;
-          }
-        }
-        for (const attachmentId of extFiltered.attachments) {
-          const cached = selfUploads?.get(reg.agentId, attachmentId) ?? null;
-          if (cached) {
-            if (piiProxy && (currentPiiRevision === undefined || cached.piiPolicyRevision !== currentPiiRevision)) {
-              try {
-                await scanAttachmentForPii(piiProxy, piiSubjectId, cached);
-              } catch (piiError) {
-                writePiiError(res, piiError);
-                return true;
-              }
+        const resolved = await resolveAndScanReferencedAttachments({
+          attachmentIds: extFiltered.attachments,
+          needBytes: true,
+          upstream,
+          upstreamClient,
+          upstreamAgent,
+          broker,
+          reg,
+          timeoutMs: upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+          purpose: "external_send",
+          selfUploads,
+          piiProxy,
+        });
+        if (!resolved.ok) {
+          if (resolved.kind === "pii") {
+            writePiiError(res, resolved.error);
+            if (!reg.workThread && piiAlertCooldowns) {
+              notifyOwnerOnBrokenPiiFilter({
+                botId: reg.agentId,
+                upstreamBaseUrl: broker.upstreamBaseUrl,
+                upstreamToken: reg.runnerKey,
+                extraHeaders: {
+                  [broker.headerNames.agentId]: reg.agentId,
+                  [broker.headerNames.client]: broker.clientLabel,
+                  [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
+                },
+                ownerHandle: resolveOwnerHandle?.(reg.agentId),
+                error: resolved.error,
+                cooldowns: piiAlertCooldowns,
+                cooldownMs: piiErrorAlertCooldownMs,
+              });
             }
-            resolvedAttachments.push(cached);
-            continue;
-          }
-          const fetched = await fetchUpstreamAttachmentViaPool(
-            upstream,
-            upstreamClient,
-            upstreamAgent,
-            broker,
-            reg,
-            attachmentId,
-            fetchTimeout,
-            { purpose: "external_send" },
-          );
-          if (!fetched.ok) {
-            writeJson(res, fetched.status, {
-              error: fetched.error,
-              ...(fetched.code ? { code: fetched.code } : {}),
-              ...(fetched.hint ? { hint: fetched.hint } : {}),
+          } else {
+            writeJson(res, resolved.status, {
+              error: resolved.error,
+              ...(resolved.code ? { code: resolved.code } : {}),
+              ...(resolved.hint ? { hint: resolved.hint } : {}),
             });
-            return true;
           }
-          if (piiProxy) {
-            try {
-              await scanAttachmentForPii(piiProxy, piiSubjectId, fetched.attachment);
-            } catch (piiError) {
-              writePiiError(res, piiError);
-              return true;
-            }
-          }
-          resolvedAttachments.push(fetched.attachment);
+          return true;
         }
+        const resolvedAttachments = resolved.attachments;
         const localResult = await localExternalSend({
           agentId: reg.agentId,
           externalRef: extFiltered.externalRef,

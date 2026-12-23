@@ -22,6 +22,7 @@ const q = vi.hoisted(() => {
     communityMachine: {
       findActiveCredentialByBearer: vi.fn(),
       getMachineByIdForUser: vi.fn(),
+      listMachinesForUser: vi.fn(async () => [{ id: "m_1" }, { id: "m_peer_2" }]),
       mintAgentRunnerKey: vi.fn(),
       toSummary: (row: { id: string; hostname?: string; displayName?: string }) => ({
         id: row.id,
@@ -267,6 +268,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(normalBots.status).toBe(200)
     await expect(normalBots.json()).resolves.toMatchObject({
       allowedRemoteBotIds: ["bot_remote_1"],
+      allowedPeerMachineIds: ["m_peer_2"],
       hasActiveSchedules: false,
     })
     expect(q.communityBot.listBotsForMachine).toHaveBeenLastCalledWith(

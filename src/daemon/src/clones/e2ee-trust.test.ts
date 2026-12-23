@@ -184,6 +184,7 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
     const wireWs = (stores?: { pinStore: PeerKeyPinStore; replayGuard: TunnelReplayGuard }) => {
       const responses: any[] = [];
       const listeners: Array<(cmd: any) => unknown> = [];
+      const allowedRemoteBots = new Set(["bot_1"]);
       registerDaemonWsHandlers({
         opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_B" },
         channel: { onCommand: (cb: any) => { listeners.push(cb); }, onWakeDesiredAdvance: () => {}, onOpen: () => {}, reportMachineTunnelRes: (f: any) => { responses.push(f); return true; } } as any,
@@ -191,7 +192,13 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
         inboxAckBeacons: new InboxAckBeaconStore(), selfMachineId: "cm_B", e2eeKey: kB,
         ...(stores ? { peerKeyPinStore: stores.pinStore, replayGuard: stores.replayGuard } : {}),
         selfSleepScheduler: null,
-        botSync: { hasBot: () => false, getBot: () => undefined, handleBotFrame: () => {} } as any,
+        botSync: {
+          hasBot: () => false,
+          getBot: () => undefined,
+          isAllowedRemoteBot: async (id: string) => allowedRemoteBots.has(id),
+          revokeRemoteBot: (id: string) => { allowedRemoteBots.delete(id); },
+          handleBotFrame: () => {},
+        } as never,
         recovery: { deliverLocalMessage: async () => false, bumpServerWakeEpoch: () => {}, bumpLocalMessageEpoch: () => {}, clearInterruptedTurnBestEffort: () => {}, restoreLocalWork: async () => {}, resyncPendingDiagnostics: async () => {} } as any,
         stopSignal: new AbortController().signal, log: createLogger({ header: "ws-B" }), isStopping: () => false,
         getFollowWatchdog: () => null, invalidateAgentUnreadBoundary: () => {}, refreshMachineQuotas: () => {},
@@ -237,8 +244,13 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
     await vi.waitFor(() => expect(h.responses).toHaveLength(4));
     expect(h.responses[3]).toMatchObject({ status: 400, code: "INVALID_TUNNEL" });
 
-    // local_clones:teardown_remote revokes pinned keys immediately
+    // local_clones:teardown_remote revokes BOTH pinned keys AND remote authorization (preventing TOFU re-hijack!)
     h.emit({ type: "local_clones:teardown_remote", agentId: "bot_1", issuedAt: Date.now() });
+    expect(pinStoreB.get("bot_1", "cm_A")).toBeUndefined();
+
+    h.emit(makeRpc(kEvil, "cm_A", "r_post_teardown").frame);
+    await vi.waitFor(() => expect(h.responses).toHaveLength(5));
+    expect(h.responses[4]).toMatchObject({ status: 403, code: "REMOTE_BOT_FORBIDDEN" });
     expect(pinStoreB.get("bot_1", "cm_A")).toBeUndefined();
   });
 
@@ -298,7 +310,7 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
         const agentId = String(init.headers?.["x-agent-id"] ?? "bot_1");
         const res = await handleRemoteComputerTunnelReq(
           { type: "machine:tunnel_req", requestId: parsed.requestId, kind: "rpc", agentId, sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: parsed.envelope },
-          { selfMachineId: "cm_B", e2eeKey: activeKeyB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: controllerB, hasLocalBot: () => false },
+          { selfMachineId: "cm_B", e2eeKey: activeKeyB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: controllerB, hasLocalBot: () => false, isAllowedRemoteBot: (id) => id === "bot_1" || id === "bot_2" },
         );
         return { ok: res.status === 200, status: res.status, json: async () => res } as any;
       },
@@ -343,7 +355,7 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
     expect(
       await handleRemoteComputerTunnelReq(
         { type: "machine:tunnel_req", requestId: "evil_1", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_EVIL", sourcePubKey: kEvil.pubKeyB64Url, envelope: evilEnv },
-        { selfMachineId: "cm_B", e2eeKey: kB2, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: controllerB, hasLocalBot: () => false },
+        { selfMachineId: "cm_B", e2eeKey: kB2, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: controllerB, hasLocalBot: () => false, isAllowedRemoteBot: (id) => id === "bot_1" },
       ),
     ).toMatchObject({ status: 403, code: E2EE_KEY_PIN_MISMATCH_CODE });
   });

@@ -151,7 +151,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
     const includeInactive = c.req.query("includeInactive") === "true"
     const serverTimeMs = Date.now()
     const db = includeInactive ? getPrimaryDb(c.env.DB) : getDb(c.env.DB)
-    const [bots, allowedRemoteBotIds, earliestScheduleRunMs] = await Promise.all([
+    const [bots, allowedRemoteBotIds, ownerMachines, earliestScheduleRunMs] = await Promise.all([
       queries.communityBot.listBotsForMachine(db, daemon.machineId, { includeInactive }),
       typeof queries.communityBot.listAllowedRemoteBotIdsForMachine === "function"
         ? queries.communityBot.listAllowedRemoteBotIdsForMachine(
@@ -160,15 +160,22 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
             daemon.machineId,
           )
         : Promise.resolve(undefined),
+      typeof queries.communityMachine?.listMachinesForUser === "function"
+        ? queries.communityMachine.listMachinesForUser(getPrimaryDb(c.env.DB), daemon.userId)
+        : Promise.resolve(undefined),
       typeof queries.communitySchedule?.getEarliestNextRunMs === "function"
         ? queries.communitySchedule.getEarliestNextRunMs(db, daemon.userId)
         : Promise.resolve(undefined),
     ])
+    const allowedPeerMachineIds = Array.isArray(ownerMachines)
+      ? ownerMachines.filter((m) => m.id !== daemon.machineId).map((m) => m.id)
+      : undefined
     return c.json(
       {
         bots,
         serverTimeMs,
         ...(Array.isArray(allowedRemoteBotIds) ? { allowedRemoteBotIds } : {}),
+        ...(Array.isArray(allowedPeerMachineIds) ? { allowedPeerMachineIds } : {}),
         ...(earliestScheduleRunMs !== undefined
           ? { hasActiveSchedules: earliestScheduleRunMs !== null }
           : {}),

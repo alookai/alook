@@ -159,7 +159,7 @@ export class GmailImapClient {
   async fetchHeaders(uids: readonly number[]): Promise<ImapFetchedHeader[]> {
     const uidSet = uids.filter((u) => Number.isSafeInteger(u) && u > 0).join(",");
     if (!uidSet) return [];
-    const fields = "From To Cc Subject Date Message-ID In-Reply-To References Reply-To Auto-Submitted Precedence X-Autoreply";
+    const fields = "From To Cc Subject Date Message-ID In-Reply-To References Reply-To Auto-Submitted Precedence X-Autoreply Authentication-Results";
     const res = await this.sendCommand(`UID FETCH ${uidSet} (UID FLAGS RFC822.SIZE X-GM-THRID BODY.PEEK[HEADER.FIELDS (${fields})])`);
     const results: ImapFetchedHeader[] = [];
     for (const entry of res.lines) {

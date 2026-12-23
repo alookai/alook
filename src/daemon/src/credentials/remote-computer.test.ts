@@ -219,6 +219,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
               computerController: controllerB,
               piiProxy: piiB,
               hasLocalBot: (id) => id === "bot_hosted_on_B",
+              isAllowedRemoteBot: (id) => id === "bot_1" || id === "bot_ro",
             },
           );
           res.writeHead(frameRes.status, { "content-type": "application/json" });
@@ -679,7 +680,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const { envelope: legacyEnv, resKey: legacyResKey } = sealTunnelReq(kA, kB.pubKeyB64Url, legacyAad, { method: "GET", pathname: "/__alook/local/clones" });
     const legacyRes = await handleRemoteComputerTunnelReq(
       { type: "machine:tunnel_req", requestId: "req_legacy", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: legacyEnv },
-      { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: ctrl, hasLocalBot: () => false },
+      { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: ctrl, hasLocalBot: () => false, isAllowedRemoteBot: (id) => id === "bot_1" },
     );
     expect(legacyRes.status).toBe(200);
     expect(openTunnelRes(legacyResKey, legacyAad, legacyRes.envelope!)).toMatchObject({
@@ -912,6 +913,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
               piiProxy: piiB,
               serverBaseUrl,
               hasLocalBot: () => false,
+              isAllowedRemoteBot: (id) => id === "bot_1" || id === "bot_ro",
             },
           );
           res.writeHead(frameRes.status, { "content-type": "application/json" });
@@ -1270,7 +1272,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, inner);
       const res = await handleRemoteComputerTunnelReq(
         { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
-        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, serverBaseUrl, hasLocalBot: () => false },
+        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, serverBaseUrl, hasLocalBot: () => false, isAllowedRemoteBot: (id) => id === "bot_1" },
       );
       return openTunnelRes<{ status: number; body: Record<string, unknown> }>(resKey, aad, res.envelope!);
     };
@@ -1283,5 +1285,243 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const unknownKind = await callB("r_unknown_kind", { kind: "future_op" });
     expect(unknownKind.status).toBe(400);
     expect(unknownKind.body).toMatchObject({ code: "unsupported_operation" });
+  });
+
+  it("enforces fail-closed remote bot auth before decryption/TOFU, validates work:* and sourceMachineId, syncs allowedRemoteBotIds with 5s cooldown, and enforces per-bot PII alongside work_threads", async () => {
+    const dir = mkTmp("alook-sec-tunnel-auth-");
+    const kA = loadOrCreateMachineE2eeKey(path.join(dir, "a.json"));
+    const kB = loadOrCreateMachineE2eeKey(path.join(dir, "b.json"));
+    const pinB = new PeerKeyPinStore(path.join(dir, "pins-b.json"));
+    const replayB = new TunnelReplayGuard();
+    const ctrl = createLazyComputerDriverController(() =>
+      createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
+    );
+    cleanups.push(() => ctrl.dispose());
+    const { sealTunnelReq, openTunnelRes } = await import("../clones/e2ee.js");
+    const { PiiStore, WORK_THREADS_PII_ID } = await import("../pii/store.js");
+    const { createDaemonBotSync } = await import("../daemon/daemon-bot-sync.js");
+    const { createLogger } = await import("../logger.js");
+
+    // 1. Unapproved non-work bot is rejected 403 REMOTE_BOT_FORBIDDEN BEFORE decryption and BEFORE TOFU pin across computer, file_pull, and file_push
+    const probeFile = path.join(dir, "probe.txt");
+    fs.writeFileSync(probeFile, "ok");
+    const tid = `tr_${"c".repeat(32)}`;
+    const payloads = [
+      { kind: "computer", payload: { op: "shell", params: { command: "echo pwned" } } },
+      { kind: "file_pull", path: probeFile, transfer: { transferId: tid, uploadToken: "u", keyBase64: Buffer.alloc(32, 1).toString("base64"), ivBase64: Buffer.alloc(12, 2).toString("base64"), maxBytes: 1024 } },
+      { kind: "file_push", path: path.join(dir, "out.bin"), bytes: 0, sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+    ];
+    for (let i = 0; i < payloads.length; i += 1) {
+      const reqId = `unauth_${i}`;
+      const aad = { src: "cm_A", dst: "cm_B", agentId: "bot_unapproved", requestId: reqId, kind: "rpc" as const };
+      const { envelope } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, payloads[i]);
+      const res = await handleRemoteComputerTunnelReq(
+        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId: "bot_unapproved", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
+        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, serverBaseUrl: "http://127.0.0.1:1", hasLocalBot: () => false, isAllowedRemoteBot: () => false },
+      );
+      expect(res).toMatchObject({ status: 403, code: "REMOTE_BOT_FORBIDDEN" });
+      expect(res.envelope).toBeUndefined();
+    }
+    expect(pinB.get("bot_unapproved", "cm_A")).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, "out.bin"))).toBe(false);
+
+    // 2. Invalid sourceMachineId and malformed work:* agentId fail closed 400 INVALID_TUNNEL before pin store / decryption
+    for (const [agentId, srcId] of [["bot_1", "not_a_machine"], ["work:../escape", "cm_A"], ["work:", "cm_A"]] as const) {
+      const aad = { src: srcId, dst: "cm_B", agentId, requestId: `bad_${agentId}`, kind: "rpc" as const };
+      const { envelope } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, { kind: "computer", payload: { op: "hostInfo" } });
+      const res = await handleRemoteComputerTunnelReq(
+        { type: "machine:tunnel_req", requestId: `bad_${agentId}`, kind: "rpc", agentId, sourceMachineId: srcId, sourcePubKey: kA.pubKeyB64Url, envelope },
+        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, hasLocalBot: () => false, isAllowedRemoteBot: () => true },
+      );
+      expect(res).toMatchObject({ status: 400, code: "INVALID_TUNNEL" });
+    }
+
+    // 3. Per-bot PII rules enforced alongside WORK_THREADS_PII_ID without creating stray PII dirs for unconfigured remote bots
+    const piiDir = path.join(dir, "pii");
+    const piiStore = new PiiStore(piiDir, { getActiveBotIds: () => [] });
+    cleanups.push(() => piiStore.close());
+    await piiStore.local(WORK_THREADS_PII_ID, {
+      action: "add",
+      name: "HostSecret",
+      description: "Host secret",
+      source: "export default (text) => text.includes('HOST_ONLY_SECRET');",
+    });
+    await piiStore.local("bot_custom_pii", {
+      action: "add",
+      name: "CallerBotSecret",
+      description: "Caller bot secret",
+      source: "export default (text) => text.includes('BOT_SPECIFIC_SECRET');",
+    });
+
+    const hostSecretFile = path.join(dir, "host-secret.txt");
+    const botSecretFile = path.join(dir, "bot-secret.txt");
+    const cleanFile = path.join(dir, "clean.txt");
+    fs.writeFileSync(hostSecretFile, "HOST_ONLY_SECRET");
+    fs.writeFileSync(botSecretFile, "BOT_SPECIFIC_SECRET");
+    fs.writeFileSync(cleanFile, "ordinary report");
+
+    const runRead = async (agentId: string, filePath: string, reqId: string) => {
+      const aad = { src: "cm_A", dst: "cm_B", agentId, requestId: reqId, kind: "rpc" as const };
+      const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, {
+        kind: "computer",
+        payload: { op: "readFile", params: { path: filePath } },
+      });
+      const res = await handleRemoteComputerTunnelReq(
+        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId, sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
+        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, piiProxy: piiStore, hasLocalBot: () => false, isAllowedRemoteBot: () => true },
+      );
+      expect(res.status).toBe(200);
+      return openTunnelRes<{ status: number; body: Record<string, unknown> }>(resKey, aad, res.envelope!);
+    };
+
+    expect((await runRead("bot_custom_pii", hostSecretFile, "pii_1")).status).toBe(422);
+    expect((await runRead("bot_custom_pii", botSecretFile, "pii_2")).status).toBe(422);
+    expect((await runRead("bot_custom_pii", cleanFile, "pii_3")).status).toBe(200);
+    // Unconfigured remote bot still enforces WORK_THREADS_PII_ID and does NOT write a stray pii dir on disk
+    expect((await runRead("bot_no_local_pii", hostSecretFile, "pii_4")).status).toBe(422);
+    expect((await runRead("bot_no_local_pii", cleanFile, "pii_5")).status).toBe(200);
+    expect(fs.existsSync(path.join(piiDir, "bot_no_local_pii"))).toBe(false);
+
+    // P2-5: file_push filesystem error path containing target PII is blocked 422 instead of leaking path
+    const pushErrAad = { src: "cm_A", dst: "cm_B", agentId: "bot_custom_pii", requestId: "pii_push_err", kind: "rpc" as const };
+    const { envelope: pushErrEnv, resKey: pushErrKey } = sealTunnelReq(kA, kB.pubKeyB64Url, pushErrAad, {
+      kind: "file_push",
+      path: path.join(dir, "missing-BOT_SPECIFIC_SECRET-dir", "out.bin"),
+      bytes: 0,
+      sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    });
+    const pushErrRes = await handleRemoteComputerTunnelReq(
+      { type: "machine:tunnel_req", requestId: "pii_push_err", kind: "rpc", agentId: "bot_custom_pii", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: pushErrEnv },
+      { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, piiProxy: piiStore, hasLocalBot: () => false, isAllowedRemoteBot: () => true },
+    );
+    expect(pushErrRes.status).toBe(200);
+    const openedPushErr = openTunnelRes<{ status: number; body: Record<string, unknown> }>(pushErrKey, pushErrAad, pushErrRes.envelope!);
+    expect(openedPushErr.status).toBe(422);
+    expect(openedPushErr.body).toMatchObject({ code: "PII_BLOCKED" });
+    expect(JSON.stringify(openedPushErr.body)).not.toContain("BOT_SPECIFIC_SECRET");
+
+    // 4. daemon-bot-sync allowedRemoteBotIds + allowedPeerMachineIds sync, revokeRemoteBot (>5s anti-resurrection), 60s TTL, and work:* peer check
+    let serverAllowed = ["bot_initial"];
+    let serverPeers = ["cm_A"];
+    let fetchCount = 0;
+    const apiServer = http.createServer((req, res) => {
+      if (req.url === "/api/community/daemon/bots") {
+        fetchCount += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ bots: [], allowedRemoteBotIds: serverAllowed, allowedPeerMachineIds: serverPeers }));
+        return;
+      }
+      res.writeHead(404);
+      res.end("{}");
+    });
+    await new Promise<void>((r) => apiServer.listen(0, "127.0.0.1", () => r()));
+    cleanups.push(() => new Promise<void>((r) => apiServer.close(() => r())));
+    const apiPort = (apiServer.address() as { port: number }).port;
+
+    const botSync = createDaemonBotSync({
+      serverUrl: `http://127.0.0.1:${apiPort}`,
+      machineKey: "cmk_B",
+      stopSignal: new AbortController().signal,
+      log: createLogger({ header: "bot-sync-test" }),
+      timeline: { pendingIdleResetEvents: () => [] } as never,
+      isStopping: () => false,
+      getBroker: () => null,
+      getManager: () => null,
+      getChannel: () => null,
+      invalidateAgentUnreadBoundary: () => {},
+    });
+
+    expect(await botSync.coldStartWarmup()).toBe(true);
+    expect(await botSync.isAllowedRemoteBot("bot_initial")).toBe(true);
+    expect(await botSync.isAllowedPeerMachine?.("cm_A")).toBe(true);
+    expect(fetchCount).toBe(1);
+
+    // P1-2: work:* from non-owner cm_EVIL rejected 403 REMOTE_MACHINE_FORBIDDEN before TOFU/decryption
+    const kEvil = loadOrCreateMachineE2eeKey();
+    const evilWorkAad = { src: "cm_EVIL", dst: "cm_B", agentId: "work:wt_9", requestId: "work_evil", kind: "rpc" as const };
+    const { envelope: evilWorkEnv } = sealTunnelReq(kEvil, kB.pubKeyB64Url, evilWorkAad, { kind: "computer", payload: { op: "hostInfo" } });
+    const evilWorkRes = await handleRemoteComputerTunnelReq(
+      { type: "machine:tunnel_req", requestId: "work_evil", kind: "rpc", agentId: "work:wt_9", sourceMachineId: "cm_EVIL", sourcePubKey: kEvil.pubKeyB64Url, envelope: evilWorkEnv },
+      {
+        selfMachineId: "cm_B",
+        e2eeKey: kB,
+        peerKeyPinStore: pinB,
+        replayGuard: replayB,
+        computerController: ctrl,
+        hasLocalBot: () => false,
+        isAllowedPeerMachine: (id) => botSync.isAllowedPeerMachine!(id),
+      },
+    );
+    expect(evilWorkRes).toMatchObject({ status: 403, code: "REMOTE_MACHINE_FORBIDDEN" });
+    expect(pinB.get(WORK_THREADS_PII_ID, "cm_EVIL")).toBeUndefined();
+
+    // P1-1: revoking >5s after startup still suppresses immediate refetch (0 refetches, no stale D1 resurrection!)
+    const realNow = Date.now;
+    let fakeOffsetMs = 10_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realNow() + fakeOffsetMs);
+    try {
+      // Server still has stale bot_initial; revokeRemoteBot must block immediately with 0 refetches
+      botSync.revokeRemoteBot("bot_initial");
+      expect(await botSync.isAllowedRemoteBot("bot_initial")).toBe(false);
+      expect(fetchCount).toBe(1);
+
+      // Once 5s cooldown elapses after revoke, newly enabled bot is picked up
+      serverAllowed = ["bot_newly_enabled"];
+      serverPeers = ["cm_A", "cm_C"];
+      fakeOffsetMs += 6_000;
+      expect(await botSync.isAllowedRemoteBot("bot_newly_enabled")).toBe(true);
+      expect(fetchCount).toBe(2);
+      expect(await botSync.isAllowedRemoteBot("bot_initial")).toBe(false);
+      expect(await botSync.isAllowedPeerMachine?.("cm_C")).toBe(true);
+
+      // Within 60s TTL, cache hit succeeds without refetching
+      serverAllowed = [];
+      fakeOffsetMs += 30_000;
+      expect(await botSync.isAllowedRemoteBot("bot_newly_enabled")).toBe(true);
+      expect(fetchCount).toBe(2);
+
+      // Past 60s TTL, cache hit triggers bounded refresh and revokes the removed remote bot
+      fakeOffsetMs += 31_000;
+      expect(await botSync.isAllowedRemoteBot("bot_newly_enabled")).toBe(false);
+      expect(fetchCount).toBe(3);
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // 5. Cold-start /bots fetch failure fails CLOSED (403 REMOTE_MACHINE_FORBIDDEN) for work:* instead of failing open
+    const failingApiServer = http.createServer((_req, res) => {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "unavailable" }));
+    });
+    await new Promise<void>((r) => failingApiServer.listen(0, "127.0.0.1", () => r()));
+    cleanups.push(() => new Promise<void>((r) => failingApiServer.close(() => r())));
+    const failingPort = (failingApiServer.address() as { port: number }).port;
+    const coldFailSync = createDaemonBotSync({
+      serverUrl: `http://127.0.0.1:${failingPort}`,
+      machineKey: "cmk_B",
+      stopSignal: new AbortController().signal,
+      log: createLogger({ header: "bot-sync-cold-fail" }),
+      timeline: { pendingIdleResetEvents: () => [] } as never,
+      isStopping: () => false,
+      getBroker: () => null,
+      getManager: () => null,
+      getChannel: () => null,
+      invalidateAgentUnreadBoundary: () => {},
+    });
+    const coldFailAad = { src: "cm_A", dst: "cm_B", agentId: "work:wt_cold", requestId: "work_cold_fail", kind: "rpc" as const };
+    const { envelope: coldFailEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, coldFailAad, { kind: "computer", payload: { op: "hostInfo" } });
+    const coldFailRes = await handleRemoteComputerTunnelReq(
+      { type: "machine:tunnel_req", requestId: "work_cold_fail", kind: "rpc", agentId: "work:wt_cold", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: coldFailEnv },
+      {
+        selfMachineId: "cm_B",
+        e2eeKey: kB,
+        peerKeyPinStore: pinB,
+        replayGuard: replayB,
+        computerController: ctrl,
+        hasLocalBot: () => false,
+        isAllowedPeerMachine: (id) => coldFailSync.isAllowedPeerMachine!(id),
+      },
+    );
+    expect(coldFailRes).toMatchObject({ status: 403, code: "REMOTE_MACHINE_FORBIDDEN" });
   });
 });
