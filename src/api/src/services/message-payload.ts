@@ -68,6 +68,7 @@ export interface ApiPrefetchedMessageContext {
   attachments: MessageAttachmentRow[]
   reactionsByMessage: Record<string, ApiReactionSummary[] | undefined>
   replyRows: ApiMessageReplyRow[]
+  includesReplyMedia?: boolean
 }
 
 export interface ApiMessageContextOptions {
@@ -434,7 +435,7 @@ export async function loadApiMessageContext(
     .filter((row) => row.type === DECISION_CARD_MESSAGE_TYPE)
     .map((row) => row.id)
   const relatedMediaPromise =
-    relatedIds.length === 0
+    relatedIds.length === 0 || options.prefetchedContext?.includesReplyMedia === true
       ? Promise.resolve({
           attachments: [] as MessageAttachmentRow[],
           reactionsByMessage: {} as Record<string, ApiReactionSummary[] | undefined>,

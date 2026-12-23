@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import {
+  accountChannelCursor,
   communityChannelPin,
   communityMessage,
   communityMessageAttachment,
@@ -21,12 +22,20 @@ import {
   type BatchedMessageRow,
 } from "./batch-reads";
 import {
+  buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
+  extractAuthorProfileRows,
   listedMessageProjection,
   parseEmbeds,
   type ListedMessageRow,
+  type RawBatchedMessageWithProfileRow,
 } from "./message";
 import type { SummarizedReaction } from "./reaction";
-import { accountReadStateRevisionBuilder, channelReadStateBuilder, type AccountReadState } from "./read-state";
+import {
+  accountReadStateColumns,
+  accountReadStateRevisionBuilder,
+  channelReadStateBuilder,
+  type AccountReadState,
+} from "./read-state";
 import { type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
@@ -98,6 +107,7 @@ export async function batchReadEntryCore(
 ): Promise<{
   revision: number;
   readState: AccountReadState | null;
+  readPointerAnchor?: EntryAnchorPointer | null;
   tailRows?: ListedMessageRow[];
   anchorRow?: EntryAnchorPointer | null;
   openerRow?: BatchedMessageRow | null;
@@ -108,7 +118,37 @@ export async function batchReadEntryCore(
 }> {
   const plan = createBatchPlan();
   const revSlot = plan.add(accountReadStateRevisionBuilder(db, input.viewerId));
-  const readStateSlot = plan.add(channelReadStateBuilder(db, input.viewerId, input.channelId));
+  const isReadPointerMode = input.mode.kind === "read_pointer";
+  const readStateSlot = plan.addIf(
+    !isReadPointerMode,
+    () => channelReadStateBuilder(db, input.viewerId, input.channelId),
+  );
+  const readPointerSlot = plan.addIf(isReadPointerMode, () =>
+    db
+      .select({
+        ...accountReadStateColumns(),
+        anchorId: sql<string | null>`${communityMessage.id}`.as("read_anchor_id"),
+        anchorCreatedAt: sql<string | null>`${communityMessage.createdAt}`.as("read_anchor_created_at"),
+        anchorAuthorId: sql<string | null>`${user.id}`.as("read_anchor_author_id"),
+      })
+      .from(accountChannelCursor)
+      .leftJoin(
+        communityMessage,
+        and(
+          eq(communityMessage.id, accountChannelCursor.readMessageId),
+          eq(communityMessage.channelId, input.channelId),
+        ),
+      )
+      .leftJoin(user, eq(user.id, communityMessage.authorId))
+      .where(
+        and(
+          eq(accountChannelCursor.accountId, input.viewerId),
+          eq(accountChannelCursor.channelId, input.channelId),
+          isNotNull(accountChannelCursor.readMessageId),
+        ),
+      )
+      .limit(1),
+  );
 
   const tailSlot = plan.addIf(input.mode.kind === "tail", () => {
     const mode = input.mode as Extract<EntryCoreMode, { kind: "tail" }>;
@@ -202,9 +242,28 @@ export async function batchReadEntryCore(
       }))[0] ?? null)
     : undefined;
 
+  const readPointerRow = res.get(readPointerSlot)?.[0] ?? null;
+  const readState: AccountReadState | null = isReadPointerMode
+    ? readPointerRow
+      ? {
+          channelId: readPointerRow.channelId,
+          lastReadMessageId: readPointerRow.lastReadMessageId,
+          lastReadAt: readPointerRow.lastReadAt,
+          lastReadSeq: readPointerRow.lastReadSeq,
+        }
+      : null
+    : (res.get(readStateSlot)?.[0] ?? null);
+  const readPointerAnchor: EntryAnchorPointer | null | undefined =
+    isReadPointerMode && readPointerRow?.lastReadMessageId
+      ? readPointerRow.anchorId && readPointerRow.anchorCreatedAt && readPointerRow.anchorAuthorId
+        ? { id: readPointerRow.anchorId, createdAt: readPointerRow.anchorCreatedAt }
+        : null
+      : undefined;
+
   return {
     revision: res.get(revSlot)[0]?.revision ?? 0,
-    readState: res.get(readStateSlot)[0] ?? null,
+    readState,
+    ...(readPointerAnchor !== undefined ? { readPointerAnchor } : {}),
     ...(rawTail !== undefined ? { tailRows: rawTail.map(parseEmbeds) } : {}),
     ...(rawAnchor !== undefined ? { anchorRow: rawAnchor[0] ?? null } : {}),
     ...(rawOpener !== undefined ? { openerRow: mapParsedMessages(rawOpener)[0] ?? null } : {}),
@@ -252,10 +311,11 @@ export async function batchEnrichEntryMessages(
   const openerReplySlot = plan.addIf(
     Boolean(input.openerReplyTo),
     () =>
-      buildMessagesByIdsInChannelsQuery(
+      buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
         db,
         [input.openerReplyTo!.replyToId],
         [input.openerReplyTo!.parentChannelId],
+        input.serverId,
       ),
     [],
   );
@@ -305,10 +365,14 @@ export async function batchEnrichEntryMessages(
   });
 
   const res = await plan.execute(db);
-  const base = await baseSlots.read(res);
+  const rawOpenerReplyRows = res.get(openerReplySlot) as RawBatchedMessageWithProfileRow[];
+  const base = await baseSlots.read(
+    res,
+    extractAuthorProfileRows(rawOpenerReplyRows, Boolean(input.serverId)),
+  );
   return {
     ...base,
-    openerReplyRows: mapParsedMessages(res.get(openerReplySlot)),
+    openerReplyRows: mapParsedMessages(rawOpenerReplyRows),
     newBoundaryTarget: res.get(newTargetSlot)?.[0] ?? null,
   };
 }

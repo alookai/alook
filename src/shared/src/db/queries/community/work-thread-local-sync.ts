@@ -2,6 +2,7 @@ import { and, asc, desc, eq, exists, gt, isNotNull, isNull, notExists, or, sql, 
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { communityChannel, communityMessage } from "../../community-schema";
+import { communityMachine } from "../../community-machine-schema";
 import { workProject, workThreadMeta, type WorkThreadMetaRow } from "../../work-threads-schema";
 import {
   WORK_ERROR_MAX_LENGTH,
@@ -234,6 +235,31 @@ export async function getWorkThreadForOwner(
     .limit(1);
   const row = rows[0];
   return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
+}
+
+export async function getWorkThreadForOwnerWithMachine(
+  db: Database,
+  ownerUserId: string,
+  channelId: string,
+): Promise<{ thread: WorkThreadRecord; machine: { id: string; status: string } | null } | null> {
+  const [row] = await db
+    .select({
+      meta: workThreadMeta,
+      name: communityChannel.name,
+      lastMessageAt: communityChannel.lastMessageAt,
+      machineRowId: sql<string | null>`${communityMachine.id}`.as("wt_machine_id"),
+      machineStatus: sql<string | null>`${communityMachine.status}`.as("wt_machine_status"),
+    })
+    .from(workThreadMeta)
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .leftJoin(communityMachine, and(eq(communityMachine.id, workThreadMeta.machineId), eq(communityMachine.userId, ownerUserId)))
+    .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.ownerUserId, ownerUserId)))
+    .limit(1);
+  if (!row) return null;
+  return {
+    thread: toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }),
+    machine: row.machineRowId ? { id: row.machineRowId, status: row.machineStatus ?? "offline" } : null,
+  };
 }
 
 export interface StartWorkTurnPrevious {

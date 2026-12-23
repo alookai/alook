@@ -5,13 +5,17 @@ import {
   communityMention,
   communityMessage,
   communityChannel,
+  communityChannelMember,
   communityNotificationSetting,
   communityServer,
   communityServerMember,
 } from "../../community-schema";
+import { communityBotBinding, communityMachine } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { runBatch } from "../../batch";
+import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
+import { buildWakeCandidatesQuery, mapWakeCandidateRows } from "./bot";
+import { buildActivePushTargetsQuery, mapActivePushTargetRows } from "./push-device";
 import type { NotificationLevelValue } from "../../../constants/community";
 import {
   isChannelDefaultNotificationLevel,
@@ -395,4 +399,102 @@ export async function resolveNotificationEligibilityForUsers(
   const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return new Map();
   return mapNotificationEligibilityRows(await buildNotificationEligibilityQuery(db, uniqueIds, messageId));
+}
+
+export async function listActiveLocalMachineBotIds(
+  db: Database,
+  input: { machineId: string; ownerUserId?: string; excludeUserId?: string },
+): Promise<string[]> {
+  const bindingCond = and(
+    eq(communityBotBinding.machineId, input.machineId),
+    eq(communityBotBinding.isActive, true),
+    ...(input.excludeUserId ? [ne(communityBotBinding.userId, input.excludeUserId)] : []),
+  );
+  const rows = input.ownerUserId
+    ? await db
+        .select({ userId: communityBotBinding.userId })
+        .from(communityMachine)
+        .innerJoin(communityBotBinding, eq(communityBotBinding.machineId, communityMachine.id))
+        .where(and(eq(communityMachine.id, input.machineId), eq(communityMachine.userId, input.ownerUserId), bindingCond))
+    : await db.select({ userId: communityBotBinding.userId }).from(communityBotBinding).where(bindingCond);
+  return rows.map((row) => row.userId);
+}
+
+export async function batchResolveLocalMachineWakeCandidates(
+  db: Database,
+  input: {
+    botUserIds: readonly string[];
+    messageId: string;
+    channelId: string;
+    newSeq: number;
+    requireThreadParticipant: boolean;
+  },
+) {
+  const uniqueBotIds = dedupNonEmptyIds(input.botUserIds);
+  if (uniqueBotIds.length === 0) {
+    return {
+      wakeCandidates: [] as ReturnType<typeof mapWakeCandidateRows>,
+      eligibility: mapNotificationEligibilityRows([]),
+      threadParticipantIds: null as Set<string> | null,
+    };
+  }
+  const plan = createBatchPlan();
+  const wakeSlot = plan.add(buildWakeCandidatesQuery(db, uniqueBotIds, input.channelId));
+  const eligSlot = plan.add(buildNotificationEligibilityQuery(db, uniqueBotIds, input.messageId));
+  const threadSlot = plan.addIf(input.requireThreadParticipant, () =>
+    db
+      .select({ userId: communityChannelMember.userId })
+      .from(communityChannelMember)
+      .where(
+        and(
+          eq(communityChannelMember.channelId, input.channelId),
+          eq(communityChannelMember.relation, "notify"),
+          inArray(communityChannelMember.userId, jsonTextSet(db, uniqueBotIds)),
+        ),
+      ),
+  );
+  const res = await plan.execute(db);
+  const threadRows = res.get(threadSlot);
+  return {
+    wakeCandidates: mapWakeCandidateRows(res.get(wakeSlot), input.newSeq),
+    eligibility: mapNotificationEligibilityRows(res.get(eligSlot)),
+    threadParticipantIds: threadRows !== undefined ? new Set(threadRows.map((r) => r.userId)) : null,
+  };
+}
+
+export async function batchResolveAudienceAndPush(
+  db: Database,
+  input: {
+    eligibilityUserIds: readonly string[];
+    notificationUserIds: readonly string[];
+    messageId: string;
+    channelId: string;
+    newSeq: number;
+    includePushTargets: boolean;
+  },
+) {
+  const uniqueElig = dedupNonEmptyIds(input.eligibilityUserIds);
+  const uniqueNotif = dedupNonEmptyIds(input.notificationUserIds);
+  const plan = createBatchPlan();
+  const eligSlot = plan.addIf(
+    uniqueElig.length > 0,
+    () => buildNotificationEligibilityQuery(db, uniqueElig, input.messageId),
+    [],
+  );
+  const wakeSlot = plan.addIf(
+    uniqueNotif.length > 0,
+    () => buildWakeCandidatesQuery(db, uniqueNotif, input.channelId),
+    [],
+  );
+  const pushSlot = plan.addIf(
+    input.includePushTargets && uniqueNotif.length > 0,
+    () => buildActivePushTargetsQuery(db, uniqueNotif),
+  );
+  const res = await plan.execute(db);
+  const rawPush = res.get(pushSlot);
+  return {
+    eligibility: mapNotificationEligibilityRows(res.get(eligSlot)),
+    wakeCandidates: mapWakeCandidateRows(res.get(wakeSlot), input.newSeq),
+    ...(rawPush !== undefined ? { pushTargets: mapActivePushTargetRows(rawPush) } : {}),
+  };
 }

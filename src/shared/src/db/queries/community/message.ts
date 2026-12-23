@@ -1,15 +1,19 @@
 import { eq, ne, and, asc, desc, gt, gte, isNull, lt, lte, or, sql, inArray, type GetColumnData } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityChannel,
   communityMessage,
   communityChannelMember,
   communityMessageTag,
+  communityServerMember,
+  communityUserProfile,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
+import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import { appendMessage } from "../../../community/kernel/append";
 import type { KernelAppendMessageCommand, KernelMessageRecord } from "../../../community/kernel/types";
@@ -649,4 +653,73 @@ export async function listReplierUserIdsByReplyTargets(
     result.set(row.replyToId, list);
   }
   return result;
+}
+
+const replyBotOwnerMember = alias(communityServerMember, "reply_msg_bot_owner");
+
+export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
+  db: Database,
+  uniqueIds: readonly string[],
+  uniqueChannelIds: readonly string[],
+  serverId?: string | null,
+) {
+  const base = db
+    .select({
+      ...listedMessageProjection,
+      discriminator: user.discriminator,
+      ...JOINED_PROFILE_EXTRA_COLUMNS,
+      ...(serverId ? { ownerHideMyBots: replyBotOwnerMember.hideMyBots } : {}),
+    })
+    .from(communityMessage)
+    .innerJoin(user, eq(communityMessage.authorId, user.id))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id));
+  const joined = serverId
+    ? base.leftJoin(replyBotOwnerMember, and(eq(replyBotOwnerMember.serverId, serverId), eq(replyBotOwnerMember.userId, user.ownerUserId)))
+    : base;
+  return joined.where(and(
+    inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),
+    inArray(sql`+${communityMessage.channelId}`, jsonTextSet(db, uniqueChannelIds)),
+  ));
+}
+
+export type RawBatchedMessageWithProfileRow =
+  Awaited<ReturnType<typeof buildMessagesWithAuthorProfilesByIdsInChannelsQuery>>[number] & {
+    ownerHideMyBots?: boolean | null;
+  };
+
+export function stripReplyAuthorProfileFields<T extends Partial<RawBatchedMessageWithProfileRow>>(row: T) {
+  const {
+    isBot: _b,
+    profileUserId: _u,
+    aboutMe: _a,
+    bannerColor: _c,
+    statusEmoji: _e,
+    statusText: _t,
+    ownerHideMyBots: _h,
+    ...base
+  } = row;
+  return base;
+}
+
+export function extractAuthorProfileRows(
+  rows: readonly RawBatchedMessageWithProfileRow[],
+  includeServerHideFlag: boolean,
+): JoinedResourceProfileRow[] {
+  return rows.map((row) => ({
+    id: row.authorId,
+    name: row.authorName,
+    discriminator: row.discriminator,
+    image: row.authorImage,
+    avatarVersion: row.authorAvatarVersion,
+    isBot: Boolean(row.isBot),
+    ownerUserId: row.authorOwnerUserId,
+    profileUserId: row.profileUserId,
+    aboutMe: row.aboutMe,
+    bannerColor: row.bannerColor,
+    statusEmoji: row.statusEmoji,
+    statusText: row.statusText,
+    ...(includeServerHideFlag
+      ? { ownerHideMyBots: row.ownerHideMyBots == null ? null : Boolean(row.ownerHideMyBots) }
+      : {}),
+  }));
 }

@@ -1,4 +1,4 @@
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, createLogger, scopeForChannel, type ActorVisibilityScope, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, scopeForChannel, type ActorVisibilityScope, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { createMessageWithThread } from "./create-channels"
 import {
@@ -7,7 +7,12 @@ import {
   type ApiCreateMessageResult,
   type ApiMessageTarget,
 } from "./message-create"
-import { buildLocalMachineWakeCommands } from "./message-dispatcher"
+import {
+  buildLocalWakePrefetch,
+  prefetchLocalMachineBotIds,
+  resolvePrefetchedLocalWakes,
+  scheduleDeferredBroadcast,
+} from "./message-dispatcher"
 import {
   mapPostedMessageForApi,
   readCommunityMessageProfiles,
@@ -21,26 +26,6 @@ import {
 
 export { handleBotSend } from "./message-send-bot"
 export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
-
-const log = createLogger({ service: "api-community-message-send" })
-
-async function resolveHumanLocalWakes(
-  db: Database,
-  userId: string,
-  messageId: string,
-  localMachineId?: string,
-): Promise<AgentWakeCommand[] | undefined> {
-  if (!localMachineId) return undefined
-  try {
-    const owned = await queries.communityMachine.getMachineByIdForUser(db, userId, localMachineId)
-    if (!owned) return undefined
-    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
-    return wakes.length > 0 ? wakes : undefined
-  } catch (err) {
-    log.warn("human_local_wakes_failed", { messageId, err: String(err) })
-    return undefined
-  }
-}
 
 async function humanMessageConfirmation(
   db: Database,
@@ -127,6 +112,11 @@ export async function handleHumanSend(
   const checkSettledRateLimitResponse = (): Response | null =>
     settledRateLimit ? toRateLimitResponse(settledRateLimit) : null
 
+  const localBotsPromise = prefetchLocalMachineBotIds(db, {
+    machineId: options.localMachineId,
+    ownerUserId: userId,
+  })
+
   let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
   let prefetchedReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
   const prefetchedSeq: number | undefined = undefined
@@ -200,7 +190,14 @@ export async function handleHumanSend(
       }),
       created.deduped
         ? Promise.resolve(undefined)
-        : resolveHumanLocalWakes(db, userId, created.message.id, options.localMachineId),
+        : resolvePrefetchedLocalWakes(
+            db,
+            created.message.id,
+            options.localMachineId,
+            undefined,
+            async () => Boolean(await queries.communityMachine.getMachineByIdForUser(db, userId, options.localMachineId!)),
+            "human_local_wakes_failed",
+          ),
     ])
     return humanMessageConfirmation(
       db,
@@ -274,7 +271,7 @@ export async function handleHumanSend(
     source: "web",
     clientNonce,
     skipNoncePrecheck: true,
-    deferBroadcast: !options.localMachineId,
+    deferBroadcast: true,
     ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
       ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
@@ -306,13 +303,28 @@ export async function handleHumanSend(
     }
     return Response.json({ error: result.error }, { status: result.status })
   }
+  const prefetchedLocalBots = await localBotsPromise
+  const localWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, resolvedChannel, {
+    message: result.row,
+    attentionIds: result.attentionIds,
+    dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
+    channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
+    authorResourceProfile: result.authorResourceProfile,
+  })
   const [mapped, localWakes] = await Promise.all([
     mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract, {
       hasAttachments: result.deduped === true || attachmentIds.length > 0,
     }),
     result.deduped
       ? Promise.resolve(undefined)
-      : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId),
+      : resolvePrefetchedLocalWakes(
+          db,
+          result.row.id,
+          options.localMachineId,
+          localWakePrefetch,
+          async () => Boolean(await queries.communityMachine.getMachineByIdForUser(db, userId, options.localMachineId!)),
+          "human_local_wakes_failed",
+        ),
   ])
   const response = await humanMessageConfirmation(
     db,
@@ -330,14 +342,7 @@ export async function handleHumanSend(
     }),
     result.deduped ? undefined : result.authorResourceProfile,
   )
-  if (result.broadcast) {
-    const broadcastFn = result.broadcast
-    deps.executionCtx?.waitUntil(
-      Promise.resolve().then(broadcastFn).catch((error) => {
-        log.warn("post_commit_notification_failed", { messageId: result.row.id, error: String(error) })
-      }),
-    )
-  }
+  await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
   return response
 }
 

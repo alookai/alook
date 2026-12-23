@@ -231,6 +231,7 @@ interface ApiEnrichMessageScope {
   isWorkThread?: boolean
   isForum?: boolean
   contract?: CommunityContract
+  prefetchedLatestSeq?: number
 }
 
 interface ApiEnrichEntryOptions {
@@ -369,6 +370,9 @@ async function enrichMessages(
                 initialProfileIds,
                 serverId: scope.serverId ?? null,
                 channelType: scope.channelType ?? null,
+                ...(scope.prefetchedLatestSeq !== undefined
+                  ? { prefetchedLatestSeq: scope.prefetchedLatestSeq }
+                  : {}),
               }),
             { route: "community/messages:batch-enrich" },
           ),
@@ -414,7 +418,10 @@ async function enrichMessages(
         : Promise.resolve(undefined),
     ])
     childChannels = batched.childChannels
-    latestSeq = batched.latestSeq
+    latestSeq = items.reduce(
+      (max, item) => (typeof item.seq === "number" && item.seq > max ? item.seq : max),
+      batched.latestSeq,
+    )
     initialProfiles = batched.initialProfiles
     if (canEntryBatch) {
       const entryBatched = batched as Awaited<
@@ -446,6 +453,7 @@ async function enrichMessages(
           attachments: batched.attachments,
           reactionsByMessage: batched.reactionsByMessage,
           replyRows: batched.replyRows,
+          includesReplyMedia: true,
         },
       },
     )
@@ -709,6 +717,7 @@ export async function readCommunityMessageWindow(
     isWorkThread: target.target.kind === "work_thread",
     isForum: target.target.kind === "forum",
     contract,
+    ...(target.prefetchedSeq !== undefined ? { prefetchedLatestSeq: target.prefetchedSeq } : {}),
   }
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 

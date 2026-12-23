@@ -26,20 +26,25 @@ import { formatCanonicalRef } from "../../../community/cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
 import { CHANNEL_COLUMNS } from "./channel";
-import { listedMessageProjection } from "./message";
+import {
+  buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
+  extractAuthorProfileRows,
+  listedMessageProjection,
+  stripReplyAuthorProfileFields,
+  type RawBatchedMessageWithProfileRow,
+} from "./message";
 import {
   buildSummarizeReactionsQuery,
   foldSummarizedReactions,
   type SummarizedReaction,
 } from "./reaction";
-import { buildNotificationEligibilityQuery, mapNotificationEligibilityRows } from "./notification-eligibility";
-import { buildWakeCandidatesQuery, mapWakeCandidateRows } from "./bot";
-import { buildActivePushTargetsQuery, mapActivePushTargetRows } from "./push-device";
+export { batchResolveAudienceAndPush } from "./notification-eligibility";
 import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildGetProfileQuery,
   buildResourceProfilesQuery,
   resolveAndParseResourceProfiles,
+  type JoinedResourceProfileRow,
 } from "./user-profile";
 import { buildGetUserSelfQuery, type PublicUser } from "../user";
 import { buildGetPendingFirstHumanMessageQuery } from "../product-analytics";
@@ -122,11 +127,13 @@ export function buildMessagesByIdsInChannelsQuery(
 export type RawBatchedMessageRow = Awaited<ReturnType<typeof buildMessagesByIdsInChannelsQuery>>[number];
 export type BatchedMessageRow = Omit<RawBatchedMessageRow, "embeds"> & { embeds: unknown };
 
-export function mapParsedMessages(rows: readonly RawBatchedMessageRow[]): BatchedMessageRow[] {
-  return rows.map(({ embeds, ...rest }) => ({
-    ...rest,
-    embeds: safeParseEmbeds(embeds, rest.id),
-  }));
+export function mapParsedMessages(
+  rows: readonly (RawBatchedMessageRow | RawBatchedMessageWithProfileRow)[],
+): BatchedMessageRow[] {
+  return rows.map((row) => {
+    const base = stripReplyAuthorProfileFields(row) as RawBatchedMessageRow;
+    return { ...base, embeds: safeParseEmbeds(base.embeds, base.id) };
+  });
 }
 
 export type BatchedAttachmentRow = Awaited<ReturnType<typeof buildMessageAttachmentsQuery>>[number];
@@ -166,27 +173,41 @@ function addBaseMessageEnrichmentSlots(
     replyChannelIds: readonly string[];
     includeAttachments?: boolean;
     includeReactions?: boolean;
+    includeReplyAuthorProfiles?: boolean;
+    includeReplyMedia?: boolean;
+    serverId?: string | null;
   },
 ) {
+  const mediaIds = input.includeReplyMedia
+    ? dedupNonEmptyIds([...input.uniqueMessageIds, ...input.uniqueReplyIds])
+    : input.uniqueMessageIds;
   const attSlot = plan.addIf(
-    input.includeAttachments !== false && input.uniqueMessageIds.length > 0,
-    () => buildMessageAttachmentsQuery(db, input.uniqueMessageIds),
+    input.includeAttachments !== false && mediaIds.length > 0,
+    () => buildMessageAttachmentsQuery(db, mediaIds),
     [],
   );
   const reactionSlots = input.includeReactions !== false
-    ? addReactionSummarySlots(plan, db, input.uniqueMessageIds, input.viewerId)
+    ? addReactionSummarySlots(plan, db, mediaIds, input.viewerId)
     : { read: (): Record<string, SummarizedReaction[]> => ({}) };
   const replySlot = plan.addIf(
     input.uniqueReplyIds.length > 0 && input.replyChannelIds.length > 0,
-    () => buildMessagesByIdsInChannelsQuery(db, input.uniqueReplyIds, input.replyChannelIds),
+    () => input.includeReplyAuthorProfiles
+      ? buildMessagesWithAuthorProfilesByIdsInChannelsQuery(db, input.uniqueReplyIds, input.replyChannelIds, input.serverId)
+      : buildMessagesByIdsInChannelsQuery(db, input.uniqueReplyIds, input.replyChannelIds),
     [],
   );
   return {
-    read: (res: BatchPlanResults) => ({
-      attachments: sortBatchedAttachments(res.get(attSlot)),
-      reactionsByMessage: reactionSlots.read(res),
-      replyRows: mapParsedMessages(res.get(replySlot)),
-    }),
+    read: (res: BatchPlanResults) => {
+      const rawReplyRows = res.get(replySlot);
+      return {
+        attachments: sortBatchedAttachments(res.get(attSlot)),
+        reactionsByMessage: reactionSlots.read(res),
+        replyRows: mapParsedMessages(rawReplyRows),
+        replyAuthorProfileRows: input.includeReplyAuthorProfiles
+          ? extractAuthorProfileRows(rawReplyRows as RawBatchedMessageWithProfileRow[], Boolean(input.serverId))
+          : [],
+      };
+    },
   };
 }
 
@@ -204,6 +225,7 @@ export function addChannelEnrichmentSlots(
     serverId?: string | null;
     channelType?: string | null;
     profileScope?: ActorVisibilityScope;
+    prefetchedLatestSeq?: number;
   },
 ) {
   const uniqueMessageIds = dedupNonEmptyIds(input.messageIds);
@@ -215,6 +237,9 @@ export function addChannelEnrichmentSlots(
     uniqueMessageIds,
     uniqueReplyIds,
     replyChannelIds: [input.channelId],
+    includeReplyAuthorProfiles: true,
+    includeReplyMedia: true,
+    serverId: input.serverId,
   });
   const childSlot = plan.addIf(
     input.includeChildChannels && uniqueMessageIds.length > 0,
@@ -232,11 +257,9 @@ export function addChannelEnrichmentSlots(
         .orderBy(...(input.childChannelType === null ? [desc(communityChannel.lastMessageAt)] : [])),
     [],
   );
-  const latestSeqSlot = plan.add(
-    db
-      .select({ maxSeq: sql<number | null>`MAX(${communityMessage.seq})`.as("max_seq") })
-      .from(communityMessage)
-      .where(eq(communityMessage.channelId, input.channelId)),
+  const latestSeqSlot = plan.addIf(input.prefetchedLatestSeq === undefined, () =>
+    db.select({ maxSeq: sql<number | null>`MAX(${communityMessage.seq})`.as("max_seq") })
+      .from(communityMessage).where(eq(communityMessage.channelId, input.channelId)),
   );
   const profileSlot = plan.addIf(
     uniqueProfileIds.length > 0,
@@ -245,19 +268,26 @@ export function addChannelEnrichmentSlots(
   );
 
   return {
-    async read(res: BatchPlanResults) {
-      const rawProfiles = res.get(profileSlot);
-      const initialProfiles = rawProfiles.length === 0
+    async read(res: BatchPlanResults, extraRawProfiles: readonly JoinedResourceProfileRow[] = []) {
+      const baseData = base.read(res);
+      const rawProfilesById = new Map<string, JoinedResourceProfileRow>();
+      for (const row of [...res.get(profileSlot), ...baseData.replyAuthorProfileRows, ...extraRawProfiles]) {
+        if (!rawProfilesById.has(row.id)) rawProfilesById.set(row.id, row);
+      }
+      const combinedProfiles = [...rawProfilesById.values()];
+      const initialProfiles = combinedProfiles.length === 0
         ? []
         : await resolveAndParseResourceProfiles(
-            db,
-            rawProfiles,
+            db, combinedProfiles,
             input.profileScope ?? scopeForChannel(input.viewerId, { serverId: input.serverId, type: input.channelType }),
           );
+      const queriedLatestSeq = res.get(latestSeqSlot)?.[0]?.maxSeq;
       return {
-        ...base.read(res),
+        attachments: baseData.attachments,
+        reactionsByMessage: baseData.reactionsByMessage,
+        replyRows: baseData.replyRows,
         childChannels: res.get(childSlot),
-        latestSeq: res.get(latestSeqSlot)[0]?.maxSeq ?? 0,
+        latestSeq: queriedLatestSeq !== undefined ? (queriedLatestSeq ?? 0) : (input.prefetchedLatestSeq ?? 0),
         initialProfiles,
       };
     },
@@ -337,6 +367,7 @@ export async function batchEnrichChannelMessages(
     serverId?: string | null;
     channelType?: string | null;
     profileScope?: ActorVisibilityScope;
+    prefetchedLatestSeq?: number;
   },
 ) {
   const plan = createBatchPlan();
@@ -934,42 +965,5 @@ export async function batchReadSelfProfile(
     profile: res.get(profileSlot)?.[0] ?? null,
     viewer: (res.get(viewerSlot)?.[0] as PublicUser | undefined) ?? null,
     pendingFirstHumanMessage: res.get(pendingSlot)?.[0] ?? null,
-  };
-}
-
-export async function batchResolveAudienceAndPush(
-  db: Database,
-  input: {
-    eligibilityUserIds: readonly string[];
-    notificationUserIds: readonly string[];
-    messageId: string;
-    channelId: string;
-    newSeq: number;
-    includePushTargets: boolean;
-  },
-) {
-  const uniqueElig = dedupNonEmptyIds(input.eligibilityUserIds);
-  const uniqueNotif = dedupNonEmptyIds(input.notificationUserIds);
-  const plan = createBatchPlan();
-  const eligSlot = plan.addIf(
-    uniqueElig.length > 0,
-    () => buildNotificationEligibilityQuery(db, uniqueElig, input.messageId),
-    [],
-  );
-  const wakeSlot = plan.addIf(
-    uniqueNotif.length > 0,
-    () => buildWakeCandidatesQuery(db, uniqueNotif, input.channelId),
-    [],
-  );
-  const pushSlot = plan.addIf(
-    input.includePushTargets && uniqueNotif.length > 0,
-    () => buildActivePushTargetsQuery(db, uniqueNotif),
-  );
-  const res = await plan.execute(db);
-  const rawPush = res.get(pushSlot);
-  return {
-    eligibility: mapNotificationEligibilityRows(res.get(eligSlot)),
-    wakeCandidates: mapWakeCandidateRows(res.get(wakeSlot), input.newSeq),
-    ...(rawPush !== undefined ? { pushTargets: mapActivePushTargetRows(rawPush) } : {}),
   };
 }

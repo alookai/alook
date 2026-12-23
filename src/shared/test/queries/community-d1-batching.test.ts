@@ -438,8 +438,23 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       mode: { kind: "read_pointer" },
     });
     expect(readPtr.readState?.lastReadMessageId).toBe("m-1");
+    expect(readPtr.readPointerAnchor?.id).toBe("m-1");
+
+    // Cursor row with read_message_id IS NULL (participating/floor_seq set, never marked read) must return readState: null
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+       VALUES ('bob', 'th-1', 1, 5, 3, NULL, NULL, 1, 2)`,
+    ).run();
+    const nullReadPtr = await batchReadEntryCore(db, {
+      viewerId: "bob",
+      channelId: "th-1",
+      mode: { kind: "read_pointer" },
+    });
+    expect(nullReadPtr.readState).toBeNull();
+    expect(nullReadPtr.readPointerAnchor).toBeUndefined();
 
     // batchEnrichEntryMessages (normal thread with openerReplyTo + newBoundary + childChannels)
+    // Intentionally omit 'alice' from initialProfileIds to verify openerReplyTo author folding supplies it.
     const enrichedThread = await batchEnrichEntryMessages(db, {
       channelId: "th-1",
       viewerId: "alice",
@@ -447,7 +462,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       replyToIds: ["m-1"],
       includeChildChannels: true,
       childChannelType: null,
-      initialProfileIds: ["alice", "bob"],
+      initialProfileIds: ["bob"],
       openerReplyTo: { parentChannelId: "ch-forum", replyToId: "fm-reply" },
       newBoundary: { afterSeq: 1, isWorkThread: false },
     });
@@ -722,7 +737,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
         serverLookups: [],
         groupIds: [],
       }),
-    ).toEqual({ servers: [], topLevelChannels: [], groups: [] });
+    ).toEqual({ servers: [], topLevelChannels: [], groups: [], threadChannels: [] });
     expect(await batchResolveThreadChannelsByRootSeqs(db, [{ parentChannelId: "ch-pub", seqs: [0, -1] }])).toEqual([]);
 
     // Case-insensitive server handle lookup + private category + perm_none exclusion + group DM previews + isolation
@@ -782,10 +797,19 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     }));
     await seedMessages(db, [
       ...rootMessages,
+      { id: "pm-denied-1", channelId: "ch-priv-denied", authorId: "owner", content: "Private root", seq: 1, createdAt: t1 },
       { id: "gm-1", channelId: "gdm-named", authorId: "member", content: "Group root", seq: 1, createdAt: t1 },
     ]);
     await seedChannels(db, [
       ...childThreads,
+      {
+        id: "pt-denied-1",
+        serverId: "srv-1",
+        name: "Private Thread",
+        type: "thread",
+        parentChannelId: "ch-priv-denied",
+        parentMessageId: "pm-denied-1",
+      },
       {
         id: "gt-1",
         serverId: null,
@@ -805,6 +829,21 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     expect(resolvedThreads.find((r) => r.parentChannelId === "ch-pub" && r.rootSeq === 1)?.id).toBe("rt-1");
     expect(resolvedThreads.find((r) => r.parentChannelId === "ch-pub" && r.rootSeq === 100)?.id).toBe("rt-100");
     expect(resolvedThreads.find((r) => r.parentChannelId === "gdm-named" && r.rootSeq === 1)?.id).toBe("gt-1");
+
+    const inlineResolved = await batchResolveRefContainersAndTopLevelChannels(db, {
+      viewerId: "member",
+      serverLookups: [{ serverName: "alphahub", discriminator: "1234", channelNames: ["general", "secret"] }],
+      groupIds: ["gdm-named"],
+      serverThreadLookups: [
+        { serverName: "alphahub", discriminator: "1234", channelName: "general", seqs: Array.from({ length: 100 }, (_, i) => i + 1) },
+        { serverName: "alphahub", discriminator: "1234", channelName: "secret", seqs: [1] },
+      ],
+      groupThreadLookups: [{ groupId: "gdm-named", seqs: [1] }],
+    });
+    expect(inlineResolved.threadChannels).toHaveLength(101);
+    expect(inlineResolved.threadChannels.some((r) => r.id === "pt-denied-1")).toBe(false);
+    expect(inlineResolved.threadChannels.find((r) => r.parentChannelId === "ch-pub" && r.rootSeq === 1)?.id).toBe("rt-1");
+    expect(inlineResolved.threadChannels.find((r) => r.parentChannelId === "gdm-named" && r.rootSeq === 1)?.id).toBe("gt-1");
 
     // Verify EXPLAIN QUERY PLAN uses index seeks (zero full table SCANs) on Ref Wave 3+4 JOIN
     const refThreadJoinPlan = sqlite

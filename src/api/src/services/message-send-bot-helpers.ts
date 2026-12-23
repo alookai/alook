@@ -4,8 +4,9 @@ import { broadcastToUserSafe, type ApiFanoutDeps } from "./fanout"
 import type { ApiMessageTarget } from "./message-create"
 import { generateApiId } from "./member-dto"
 import {
-  buildLocalMachineWakeCommands,
+  resolvePrefetchedLocalWakes,
   type ApiDispatchDeps,
+  type ApiLocalWakePrefetch,
 } from "./message-dispatcher"
 import { readCommunityResourceProfiles } from "./message-payload"
 import type { ApiRateLimitEnv } from "./rate-limit"
@@ -200,29 +201,29 @@ export async function prepareBotDecisionCard(
   }
 }
 
-export async function resolveBotLocalWakes(
+export function resolveBotLocalWakes(
   db: Database,
   botUserId: string,
   messageId: string,
   localMachineId?: string,
   verifiedBotBinding?: { machineId: string; isActive: boolean },
   authorKind: "bot" | "human" = "bot",
+  prefetched?: ApiLocalWakePrefetch,
 ): Promise<AgentWakeCommand[] | undefined> {
-  if (!localMachineId) return undefined
-  try {
-    if (authorKind === "human") {
-      const owned = await queries.communityMachine.getMachineByIdForUser(db, botUserId, localMachineId)
-      if (!owned) return undefined
-    } else {
+  return resolvePrefetchedLocalWakes(
+    db,
+    messageId,
+    localMachineId,
+    prefetched,
+    async () => {
+      if (authorKind === "human") {
+        return Boolean(await queries.communityMachine.getMachineByIdForUser(db, botUserId, localMachineId!))
+      }
       const binding = verifiedBotBinding ?? (await queries.communityBot.getBotBinding(db, botUserId))
-      if (!binding || !binding.isActive || binding.machineId !== localMachineId) return undefined
-    }
-    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
-    return wakes.length > 0 ? wakes : undefined
-  } catch (err) {
-    log.warn("bot_local_wakes_failed", { messageId, err: String(err) })
-    return undefined
-  }
+      return Boolean(binding?.isActive && binding.machineId === localMachineId)
+    },
+    "bot_local_wakes_failed",
+  )
 }
 
 export function toWorkAttachmentRefs(

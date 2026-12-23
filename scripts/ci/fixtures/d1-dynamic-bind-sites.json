@@ -240,6 +240,12 @@
     "key": "src/shared/src/db/queries/community/batch-ref-reads.ts:batchResolveRefContainersAndTopLevelChannels:inArray:4"
   },
   {
+    "key": "src/shared/src/db/queries/community/batch-ref-reads.ts:batchResolveRefContainersAndTopLevelChannels:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-ref-reads.ts:batchResolveRefContainersAndTopLevelChannels:inArray:6"
+  },
+  {
     "key": "src/shared/src/db/queries/community/batch-ref-reads.ts:batchResolveThreadChannelsByRootSeqs:inArray:1"
   },
   {
@@ -786,6 +792,12 @@
     "key": "src/shared/src/db/queries/community/message-tag.ts:removeMessageTagsBatch:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/message.ts:buildMessagesWithAuthorProfilesByIdsInChannelsQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message.ts:buildMessagesWithAuthorProfilesByIdsInChannelsQuery:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/message.ts:getMessagesByIdsInChannels:inArray:1"
   },
   {
@@ -799,6 +811,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/message.ts:listReplierUserIdsByReplyTargets:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:batchResolveLocalMachineWakeCandidates:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:buildNotificationEligibilityQuery:inArray:1"

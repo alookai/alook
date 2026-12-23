@@ -77,9 +77,15 @@ async function runWithConcurrency<T>(
   await mapWithConcurrency(items, limit, (item) => worker(item))
 }
 
+type ApiWakeCommandMessage = Omit<ApiCommittedMessageCore["message"], "friendshipId"> & {
+  friendshipId?: string | null
+}
+
 async function buildWakeCommandsForCandidates(
   db: Database,
-  core: Pick<ApiCommittedMessageCore, "message" | "channel" | "attentionIds" | "authorResourceProfile">,
+  core: Omit<Pick<ApiCommittedMessageCore, "message" | "channel" | "attentionIds" | "authorResourceProfile">, "message"> & {
+    message: ApiWakeCommandMessage
+  },
   candidates: readonly ApiWakeCandidateRow[],
   prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome> | null,
 ): Promise<{
@@ -425,11 +431,185 @@ const LOCAL_WAKE_RECIPIENT_RETRY_ROUTE = {
   "readable-members": "message-dispatcher:readable-members",
 } as const
 
+export interface ApiLocalWakeContext {
+  candidateBotIds: readonly string[]
+  message: ApiWakeCommandMessage
+  channel: ApiCommittedMessageCore["channel"]
+  attentionIds: readonly string[]
+  dmOtherUserId?: string
+  channelRef?: string
+  authorResourceProfile?: ApiCommittedMessageCore["authorResourceProfile"]
+}
+
+function extractLocalWakeFrames(
+  byMachine: ReadonlyMap<string, PreparedDirectWake[]>,
+  verifiedLocalMachineId: string,
+): AgentWakeCommand[] {
+  return (byMachine.get(verifiedLocalMachineId) ?? [])
+    .map((entry) => entry.command)
+    .filter((command): command is AgentWakeCommand => command.type === "agent:wake")
+    .slice(0, MAX_LOCAL_WAKE_FRAMES)
+}
+
+export function prefetchLocalMachineBotIds(
+  db: Database,
+  input: { machineId?: string; ownerUserId?: string; excludeUserId?: string; enabled?: boolean },
+): Promise<string[] | null> {
+  if (
+    !input.machineId
+    || input.enabled === false
+    || typeof (db as unknown as { select?: unknown })?.select !== "function"
+    || typeof queries.communityNotificationEligibility?.listActiveLocalMachineBotIds !== "function"
+  ) {
+    return Promise.resolve(null)
+  }
+  return withD1Retry(
+    () =>
+      queries.communityNotificationEligibility.listActiveLocalMachineBotIds(db, {
+        machineId: input.machineId!,
+        ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+        ...(input.excludeUserId ? { excludeUserId: input.excludeUserId } : {}),
+      }),
+    { route: "community/messages:local-bots" },
+  ).catch(() => null)
+}
+
+export interface ApiLocalWakePrefetch {
+  candidateBotIds: readonly string[]
+  context: Omit<ApiLocalWakeContext, "candidateBotIds">
+}
+
+export async function scheduleDeferredBroadcast(
+  executionCtx: ApiDispatchDeps["executionCtx"],
+  messageId: string,
+  broadcast: (() => Promise<void>) | undefined,
+): Promise<void> {
+  if (!broadcast) return
+  const run = () =>
+    Promise.resolve()
+      .then(broadcast)
+      .catch((error) => {
+        log.warn("post_commit_notification_failed", { messageId, error: String(error) })
+      })
+  if (executionCtx) {
+    executionCtx.waitUntil(run())
+    return
+  }
+  await run()
+}
+
+export async function resolvePrefetchedLocalWakes(
+  db: Database,
+  messageId: string,
+  localMachineId: string | undefined,
+  prefetched: ApiLocalWakePrefetch | undefined,
+  verifyFallback: () => Promise<boolean>,
+  warnEvent: string,
+): Promise<AgentWakeCommand[] | undefined> {
+  if (!localMachineId) return undefined
+  try {
+    if (prefetched) {
+      if (prefetched.candidateBotIds.length === 0) return undefined
+      const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId, {
+        ...prefetched.context,
+        candidateBotIds: prefetched.candidateBotIds,
+      })
+      return wakes.length > 0 ? wakes : undefined
+    }
+    if (!(await verifyFallback())) return undefined
+    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
+    return wakes.length > 0 ? wakes : undefined
+  } catch (err) {
+    log.warn(warnEvent, { messageId, err: String(err) })
+    return undefined
+  }
+}
+
+export function buildLocalWakePrefetch(
+  candidateBotIds: readonly string[] | null,
+  channel: ApiCommittedMessageCore["channel"] | undefined,
+  input: Omit<ApiLocalWakeContext, "candidateBotIds" | "channel" | "attentionIds" | "channelRef"> & {
+    attentionIds?: readonly string[]
+    channelRef?: string | null
+  },
+): ApiLocalWakePrefetch | undefined {
+  if (candidateBotIds === null || !channel) return undefined
+  return {
+    candidateBotIds,
+    context: {
+      message: input.message,
+      channel,
+      attentionIds: input.attentionIds ?? [],
+      ...(input.dmOtherUserId ? { dmOtherUserId: input.dmOtherUserId } : {}),
+      ...(input.channelRef ? { channelRef: input.channelRef } : {}),
+      ...(input.authorResourceProfile ? { authorResourceProfile: input.authorResourceProfile } : {}),
+    },
+  }
+}
+
 export async function buildLocalMachineWakeCommands(
   db: Database,
   messageId: string,
   verifiedLocalMachineId: string,
+  localContext?: ApiLocalWakeContext,
 ): Promise<AgentWakeCommand[]> {
+  if (localContext) {
+    if (localContext.message.type === "system") return []
+    const scopedBotIds = localContext.candidateBotIds.filter(
+      (id) =>
+        id !== localContext.message.authorId
+        && (localContext.channel.type !== "dm" || !localContext.dmOtherUserId || id === localContext.dmOtherUserId),
+    )
+    if (scopedBotIds.length === 0) return []
+    if (
+      typeof (db as unknown as { select?: unknown })?.select === "function"
+      && typeof queries.communityNotificationEligibility?.batchResolveLocalMachineWakeCandidates === "function"
+    ) {
+      const { wakeCandidates, eligibility, threadParticipantIds } = await withD1Retry(
+        () =>
+          queries.communityNotificationEligibility.batchResolveLocalMachineWakeCandidates(db, {
+            botUserIds: scopedBotIds,
+            messageId,
+            channelId: localContext.channel.id,
+            newSeq: localContext.message.seq,
+            requireThreadParticipant: reachIsParticipantSet(localContext.channel.type),
+          }),
+        { route: "message-dispatcher:local-wake-batch" },
+      )
+      const seen = new Set<string>()
+      const eligible: ApiWakeCandidateRow[] = []
+      for (const candidate of wakeCandidates) {
+        if (candidate.machineId !== verifiedLocalMachineId || seen.has(candidate.botUserId)) continue
+        if (threadParticipantIds && !threadParticipantIds.has(candidate.botUserId)) continue
+        const state = eligibility.get(candidate.botUserId)
+        if (!state?.isReadable || !state.isUnread || !queries.communityNotificationSetting.policyAllows(state.currentLevel, state.hasAttention)) {
+          continue
+        }
+        seen.add(candidate.botUserId)
+        eligible.push(candidate)
+        if (eligible.length >= MAX_LOCAL_WAKE_FRAMES) break
+      }
+      if (eligible.length === 0) return []
+      const resolvedRef =
+        localContext.channelRef
+        ?? (localContext.channel.type === "group_dm"
+          ? formatCanonicalRef({ type: "group_dm", groupId: localContext.channel.id }) ?? undefined
+          : undefined)
+      const { byMachine } = await buildWakeCommandsForCandidates(
+        db,
+        {
+          message: localContext.message,
+          channel: localContext.channel,
+          attentionIds: [...localContext.attentionIds],
+          ...(localContext.authorResourceProfile ? { authorResourceProfile: localContext.authorResourceProfile } : {}),
+        },
+        eligible,
+        resolvedRef ? Promise.resolve({ ok: true as const, ref: resolvedRef }) : null,
+      )
+      return extractLocalWakeFrames(byMachine, verifiedLocalMachineId)
+    }
+  }
+
   const dispatchHandle = getInFlightCommittedDispatch<
     ApiCommittedMessageCore,
     ApiAudienceAndWakePlan,
@@ -452,11 +632,7 @@ export async function buildLocalMachineWakeCommands(
       sameMachineEligible,
       sharedChannelRef ? Promise.resolve(sharedChannelRef) : null,
     )
-    const group = byMachine.get(verifiedLocalMachineId) ?? []
-    return group
-      .map((entry) => entry.command)
-      .filter((command): command is AgentWakeCommand => command.type === "agent:wake")
-      .slice(0, MAX_LOCAL_WAKE_FRAMES)
+    return extractLocalWakeFrames(byMachine, verifiedLocalMachineId)
   }
 
   const [message, attentionTargets] = await Promise.all([
@@ -548,11 +724,7 @@ export async function buildLocalMachineWakeCommands(
     { message, channel, attentionIds },
     eligible,
   )
-  const group = byMachine.get(verifiedLocalMachineId) ?? []
-  return group
-    .map((entry) => entry.command)
-    .filter((command): command is AgentWakeCommand => command.type === "agent:wake")
-    .slice(0, MAX_LOCAL_WAKE_FRAMES)
+  return extractLocalWakeFrames(byMachine, verifiedLocalMachineId)
 }
 
 export function dispatchCommittedMessage(

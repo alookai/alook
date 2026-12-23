@@ -13,6 +13,7 @@ import type { Database } from "../..";
 import { createBatchPlan, dedupNonEmptyIds } from "../../batch";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
+import { canSeePrivateChannel } from "../../../lib/community-roles";
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
@@ -22,7 +23,7 @@ import {
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { sortServerRailRows } from "../../../community/server-rail";
 import { mergeChannelPermissionOverride } from "./batch-reads";
-import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
+import { CHANNEL_COLUMNS, channelColumns, type CommunityChannelRow } from "./channel";
 import {
   buildServerRailSnapshotStatements,
   projectServerRailSnapshot,
@@ -34,6 +35,9 @@ const refPermMember = aliasedTable(communityChannelMember, "ref_perm_member");
 const refBotOwnerMember = alias(communityServerMember, "ref_bot_owner_member");
 const refBotOwnerAccess = alias(communityChannelMember, "ref_bot_owner_access");
 const viewerGroupAccess = aliasedTable(communityChannelMember, "viewer_group_access");
+const refThreadChild = aliasedTable(communityChannel, "ref_thread_child");
+const refThreadParent = aliasedTable(communityChannel, "ref_thread_parent");
+const REF_THREAD_CHILD_COLUMNS = channelColumns(refThreadChild);
 
 export type RefServerSummaryRow = Awaited<
   ReturnType<typeof buildUserServerSummariesQuery>
@@ -81,16 +85,27 @@ export async function batchResolveRefContainersAndTopLevelChannels(
       channelNames: readonly string[];
     }>;
     groupIds: readonly string[];
+    serverThreadLookups?: ReadonlyArray<{
+      serverName: string;
+      discriminator: string;
+      channelName: string;
+      seqs: readonly number[];
+    }>;
+    groupThreadLookups?: ReadonlyArray<{
+      groupId: string;
+      seqs: readonly number[];
+    }>;
   },
 ): Promise<{
   servers: RefServerSummaryRow[];
   topLevelChannels: RefTopLevelChannelEntry[];
   groups: RefGroupSummaryRow[];
+  threadChannels: RefThreadChannelBySeqRow[];
 }> {
   const uniqueGroupIds = dedupNonEmptyIds(input.groupIds);
   const hasServerLookups = input.serverLookups.length > 0;
   if (!hasServerLookups && uniqueGroupIds.length === 0) {
-    return { servers: [], topLevelChannels: [], groups: [] };
+    return { servers: [], topLevelChannels: [], groups: [], threadChannels: [] };
   }
 
   const plan = createBatchPlan();
@@ -246,6 +261,42 @@ export async function batchResolveRefContainersAndTopLevelChannels(
     [],
   );
 
+  const inlineThreadSelect = {
+    ...REF_THREAD_CHILD_COLUMNS,
+    rootSeq: sql<number>`${communityMessage.seq}`.as("root_seq"),
+  };
+  const inlineThreadQueries = [];
+  const positiveSeqChunks = (seqs: readonly number[]) =>
+    chunk([...new Set(seqs.filter((seq) => Number.isInteger(seq) && seq > 0))], D1_MAX_IN_PARAMS - 6);
+  for (const lookup of input.serverThreadLookups ?? []) {
+    for (const seqBatch of positiveSeqChunks(lookup.seqs)) {
+      inlineThreadQueries.push(
+        db
+          .select(inlineThreadSelect)
+          .from(communityServer)
+          .innerJoin(communityServerMember, and(eq(communityServerMember.serverId, communityServer.id), eq(communityServerMember.userId, input.viewerId)))
+          .innerJoin(refThreadParent, and(eq(refThreadParent.serverId, communityServer.id), isNull(refThreadParent.parentChannelId), eq(refThreadParent.name, lookup.channelName)))
+          .innerJoin(communityMessage, and(eq(communityMessage.channelId, refThreadParent.id), inArray(communityMessage.seq, seqBatch)))
+          .innerJoin(refThreadChild, and(eq(refThreadChild.parentChannelId, refThreadParent.id), eq(refThreadChild.parentMessageId, communityMessage.id)))
+          .where(and(sql`${communityServer.name} COLLATE NOCASE = ${lookup.serverName}`, eq(communityServer.discriminator, lookup.discriminator))),
+      );
+    }
+  }
+  for (const lookup of input.groupThreadLookups ?? []) {
+    for (const seqBatch of positiveSeqChunks(lookup.seqs)) {
+      inlineThreadQueries.push(
+        db
+          .select(inlineThreadSelect)
+          .from(viewerGroupAccess)
+          .innerJoin(refThreadParent, and(eq(refThreadParent.id, viewerGroupAccess.channelId), eq(refThreadParent.type, "group_dm")))
+          .innerJoin(communityMessage, and(eq(communityMessage.channelId, refThreadParent.id), inArray(communityMessage.seq, seqBatch)))
+          .innerJoin(refThreadChild, and(eq(refThreadChild.parentChannelId, refThreadParent.id), eq(refThreadChild.parentMessageId, communityMessage.id)))
+          .where(and(eq(viewerGroupAccess.userId, input.viewerId), eq(viewerGroupAccess.relation, "access"), eq(viewerGroupAccess.channelId, lookup.groupId))),
+      );
+    }
+  }
+  const inlineThreadsSlot = plan.addChunks(inlineThreadQueries);
+
   const res = await plan.execute(db);
   const railSnapshot = res.get(railSlot);
   const servers = railSnapshot
@@ -363,7 +414,16 @@ export async function batchResolveRefContainersAndTopLevelChannels(
     }
   }
 
-  return { servers, topLevelChannels, groups };
+  const readableThreadParentIds = new Set<string>([
+    ...topLevelChannels
+      .filter((entry) => !entry.isPrivate || canSeePrivateChannel(entry))
+      .map((entry) => entry.channel.id),
+    ...groups.map((group) => group.id),
+  ]);
+  const threadChannels = res
+    .get(inlineThreadsSlot)
+    .filter((row) => Boolean(row.parentChannelId && readableThreadParentIds.has(row.parentChannelId)));
+  return { servers, topLevelChannels, groups, threadChannels };
 }
 
 /**

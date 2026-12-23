@@ -1170,13 +1170,15 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     sqlite.prepare(
       `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at, deleted_at)
        VALUES ('ref-root-del', 'bob', 'Soft deleted root', 'ch-ref-pub', 'default', NULL, NULL, NULL, 1, ?, ?),
+              ('ref-priv-root', 'bob', 'Private root', 'ch-ref-priv', 'default', NULL, NULL, NULL, 1, ?, NULL),
               ('ref-grp-root', 'bob', 'Group root', 'grp12345', 'default', NULL, NULL, NULL, 1, ?, NULL)`,
-    ).run(oldIso, nowIso, oldIso)
+    ).run(oldIso, nowIso, oldIso, oldIso)
     sqlite.prepare(
       `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at)
        VALUES ('th-ref-del', 'srv-ref', NULL, 'Thread On Deleted Root', 'thread', '', 0, 'ch-ref-pub', 'bob', 0, 0, 'ref-root-del', ?, ?),
+              ('th-ref-priv', 'srv-ref', 'cat-ref-priv', 'Secret Vault Thread', 'thread', '', 0, 'ch-ref-priv', 'bob', 0, 0, 'ref-priv-root', ?, ?),
               ('th-gdm-1', NULL, NULL, 'Group Side Thread', 'thread', '', 0, 'grp12345', 'bob', 0, 0, 'ref-grp-root', ?, ?)`,
-    ).run(nowIso, oldIso, nowIso, oldIso)
+    ).run(nowIso, oldIso, nowIso, oldIso, nowIso, oldIso)
     // Message containing only DM/work refs (rejected synchronously -> 0 extra queries!)
     sqlite.prepare(
       `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)
@@ -1225,12 +1227,12 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       expect(chanRefsBody.refs?.channels.find((c) => c.id === "grp12345")?.name).toBe("Alice, Bob")
       expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
       expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
-      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
 
-      // 3. Thread refs (soft-deleted root thread + group DM thread) -> +2 waves / +2 RPCs (<=6)
+      // 3. Thread refs (soft-deleted root thread + group DM thread + forbidden private-parent thread) -> folded into single ref wave (<=5 RPCs)
       sqlite.prepare(
         `UPDATE community_message
-         SET content = 'Threads /RefHub#4242/lobby/#1 and /.group/grp12345/#1'
+         SET content = 'Threads /RefHub#4242/lobby/#1 /RefHub#4242/vault/#1 and /.group/grp12345/#1'
          WHERE id = 'ref-host-m1'`,
       ).run()
       budgeted.reset()
@@ -1251,19 +1253,21 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
         serverId: "srv-ref",
         channelId: "th-ref-del",
       })
+      expect(threadByRef.get("/refhub#4242/vault/#1")).toMatchObject({ status: "missing" })
       expect(threadByRef.get("/.group/grp12345/#1")).toMatchObject({
         status: "ready",
         serverId: null,
         channelId: "th-gdm-1",
       })
       expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-ref-del")).toBe(true)
+      expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-ref-priv")).toBe(false)
       expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-gdm-1")).toBe(true)
-      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
-      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(6)
-      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
     } finally {
-      sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('th-ref-del', 'th-gdm-1')`).run()
-      sqlite.prepare(`DELETE FROM community_message WHERE id IN ('ref-host-m1', 'ref-root-del', 'ref-grp-root')`).run()
+      sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('th-ref-del', 'th-ref-priv', 'th-gdm-1')`).run()
+      sqlite.prepare(`DELETE FROM community_message WHERE id IN ('ref-host-m1', 'ref-root-del', 'ref-priv-root', 'ref-grp-root')`).run()
       sqlite.prepare(`DELETE FROM community_channel_member WHERE id IN ('cm-ref-pn1', 'cm-ref-pn2', 'cm-ref-g1', 'cm-ref-g2')`).run()
       sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('ch-ref-host', 'ch-ref-pub', 'ch-ref-priv', 'ch-ref-none', 'grp12345')`).run()
       sqlite.prepare(`DELETE FROM community_category WHERE id = 'cat-ref-priv'`).run()
@@ -1363,7 +1367,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     }
   })
 
-  it("bot-preflight cross-channel clientNonce reuse returns 409 via batchBotSendPreflight without alignment fallback", async () => {
+  it("bot-preflight cross-channel clientNonce reuse returns 409 both on fast non-reply path and via batchBotSendPreflight on reply", async () => {
     const preflightSpy = vi.spyOn(queries.communityBatchReads, "batchBotSendPreflight")
     sqlite
       .prepare(
@@ -1372,7 +1376,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       )
       .run(nowIso)
     try {
-      const res = await callApi("/api/community/channels/ch-text/messages", {
+      const nonReplyRes = await callApi("/api/community/channels/ch-text/messages", {
         method: "POST",
         headers: {
           authorization: `Bearer ${runnerKeyBearer}`,
@@ -1384,9 +1388,26 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
           nonce: "bot-batch-cross-nonce",
         }),
       })
+      expect(preflightSpy).not.toHaveBeenCalled()
+      expect(nonReplyRes.status).toBe(409)
+      expect(await nonReplyRes.json()).toEqual({ error: "clientNonce already used in another channel" })
+
+      const replyRes = await callApi("/api/community/channels/ch-text/messages", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${runnerKeyBearer}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          channel: "/Wave2 Server#0001/general",
+          content: { text: "reused nonce reply" },
+          replyToSeq: 1,
+          nonce: "bot-batch-cross-nonce",
+        }),
+      })
       expect(preflightSpy).toHaveBeenCalledOnce()
-      expect(res.status).toBe(409)
-      expect(await res.json()).toEqual({ error: "clientNonce already used in another channel" })
+      expect(replyRes.status).toBe(409)
+      expect(await replyRes.json()).toEqual({ error: "clientNonce already used in another channel" })
     } finally {
       preflightSpy.mockRestore()
       sqlite.prepare(`DELETE FROM community_message WHERE id = 'msg-bot-nonce'`).run()

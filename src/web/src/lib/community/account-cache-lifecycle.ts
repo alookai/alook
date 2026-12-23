@@ -58,12 +58,19 @@ async function loadCommunityRequest<T>(
   const registry = token.registry
   if (!registry) throw new DOMException("Missing community profile owner", "AbortError")
   const assertActive = assertCurrent ?? (() => assertCommunityLiveSnapshotTokenCurrent(registry.queryClient, token, signal))
-  await registry.ready
+  await Promise.resolve()
   assertActive()
-  await registry.collections.profiles.preload()
-  assertActive()
+  const ready = (async () => {
+    await registry.ready
+    assertActive()
+    await registry.collections.profiles.preload()
+    assertActive()
+  })()
+  void ready.catch(() => undefined)
   try {
     const data = await load(communityRequestOptions(registry.queryClient, token, signal, assertActive))
+    assertActive()
+    await ready
     assertActive()
     return data
   } catch (error) {
