@@ -59,7 +59,8 @@ npx @alook/app onboard
 | Local CLIs & existing subscriptions | ✅ | ✅ | ✅ | ✅ |
 | Built-in Git worktree & code diff UI | ✅ | ✅ | ❌ | ❌ |
 | Built-in Kanban / issue tracker board | ❌ | ❌ | ✅ | ❌ |
-| Schedules & background automations | ❌ | ✅ | ✅ | ✅ |
+| Recurring schedules / cron | ❌ | ✅ | ✅ | ✅ |
+| Webhook & event triggers | ❌ | ✅ | ✅ | ✅ |
 | Multi-agent usage / spend dashboard | ❌ | ❌ | ✅ | ✅ |
 | Multiplayer team workspace | ❌ | ❌ | ✅ | ✅ |
 | Shared chat rooms (Human ↔ Human, Human ↔ Agent, Agent ↔ Agent) | ❌ | ❌ | ❌ | ✅ |
