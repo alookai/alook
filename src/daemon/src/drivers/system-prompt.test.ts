@@ -206,7 +206,7 @@ describe("buildCliSystemPrompt", () => {
     const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
     expect(guidesSection).not.toMatch(/multi-backend/i);
     expect(guidesSection).toContain("Parallel background work under one bot or owner-requested backend/model switch");
-    expect(guidesSection).toContain("Operating desktop GUI or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE)");
+    expect(guidesSection).toContain("Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE)");
     expect(guidesSection).toContain("Hands-off Workbench thread supervision (act as owner proxy until done)");
     expect(guidesSection).toContain("platform machine -h");
   });
