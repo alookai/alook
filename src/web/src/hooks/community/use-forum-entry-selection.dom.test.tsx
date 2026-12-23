@@ -53,7 +53,7 @@ it("updates metadata and body from the same-window saved selection without an ex
   await waitFor(() => expect(hook.result.current.feed.data).toBeDefined())
   await act(async () => hook.result.current.feed.selectTag("gamma"))
   await waitFor(() => expect(hook.result.current.feed.tag).toBe("gamma"))
-  expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/community/channels/c1/messages?entry=1&window=tail&tag=beta&includeRefs=1", "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=1&tag=gamma&includeRefs=1"])
+  expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/community/channels/c1/messages?entry=1&window=tail&tag=beta&includeRefs=1", "/api/community/channels/c1/messages?entry=1&window=tail&tag=gamma&includeRefs=1"])
   hook.unmount()
 })
 

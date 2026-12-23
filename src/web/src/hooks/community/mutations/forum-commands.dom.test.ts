@@ -10,6 +10,7 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
+import { conversationEntryOptions } from "@/lib/community/navigation/conversation-entry"
 import { getMessageStreamState } from "@/test/community-query-owner"
 import { useCanonicalChannelsById, useCanonicalMessagesById, useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityForumSidebar, publishCommunityForumFeed, publishCommunityForumTags, getCanonicalCommunityChannelMemberships, removeCanonicalCommunityChannelMembership } from "@/lib/community-db/sync"
@@ -149,7 +150,9 @@ describe("Native forum creation", () => {
     expect(mocks.api.mock.calls[0][0]).toBe("/api/community/channels/forum_1/messages")
     expect(view.registry.collections.channels.get("p_fast")).toMatchObject({ id: "p_fast", parentChannelId: "forum_1", parentMessageId: opener.id, messageCount: 1 })
     expect(view.registry.collections.messages.get(reply.id)).toMatchObject({ channelId: "p_fast", content: "Fast body", seq: 1 })
-    expect(view.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("p_fast") }).length).toBeGreaterThanOrEqual(2)
+    expect(view.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("p_fast") })).toHaveLength(1)
+    expect(view.client.getQueryData(conversationEntryOptions(view.client, { channelId: "p_fast", serverId: "server_1", newAfterSeq: 1 }).queryKey)).toBeDefined()
+    expect(view.client.getQueryData(conversationEntryOptions(view.client, { channelId: "p_fast", serverId: "server_1", newAfterSeq: null }).queryKey)).toBeDefined()
   })
   it("skips seeding conversationEntry on deduped forum creation replay so concurrent replies are never hidden", async () => {
     const view = await setup()

@@ -29,7 +29,8 @@ const HTML_PREVIEW_VISIBILITY_MARGIN = "1200px 0px"
 
 type SharedResizeEntry = {
   observer: ResizeObserver
-  listeners: Set<() => void>
+  listeners: Set<(observedHeight?: number) => void>
+  height: number
 }
 
 const containerResizeRegistry = new WeakMap<HTMLElement, SharedResizeEntry>()
@@ -39,30 +40,51 @@ function dispatchWindowResize() {
   for (const listener of windowResizeListeners) listener()
 }
 
-function subscribeContainerViewportResize(container: HTMLElement | null, listener: () => void): () => void {
+function readResizeObserverEntryHeight(entry: ResizeObserverEntry | undefined): number {
+  if (!entry) return 0
+  const box = Array.isArray(entry.contentBoxSize) ? entry.contentBoxSize[0] : entry.contentBoxSize
+  const measured = box && typeof box.blockSize === "number" && box.blockSize > 0
+    ? box.blockSize
+    : entry.contentRect?.height ?? 0
+  return measured > 0 ? Math.round(measured) : 0
+}
+
+function subscribeContainerViewportResize(
+  container: HTMLElement | null,
+  listener: (observedHeight?: number) => void,
+): () => void {
   if (typeof window === "undefined") return () => {}
+  const onWindowResize = () => listener()
   if (windowResizeListeners.size === 0) {
     window.addEventListener("resize", dispatchWindowResize)
   }
-  windowResizeListeners.add(listener)
+  windowResizeListeners.add(onWindowResize)
 
   let entry: SharedResizeEntry | undefined
   if (container && typeof ResizeObserver !== "undefined") {
     entry = containerResizeRegistry.get(container)
     if (!entry) {
-      const listeners = new Set<() => void>()
-      const observer = new ResizeObserver(() => {
-        for (const fn of listeners) fn()
+      const listeners = new Set<(observedHeight?: number) => void>()
+      const created: SharedResizeEntry = {
+        observer: null as unknown as ResizeObserver,
+        listeners,
+        height: 0,
+      }
+      created.observer = new ResizeObserver((entries) => {
+        const observedHeight = readResizeObserverEntryHeight(entries[entries.length - 1])
+        if (observedHeight > 0) created.height = observedHeight
+        for (const fn of listeners) fn(observedHeight > 0 ? observedHeight : undefined)
       })
-      observer.observe(container)
-      entry = { observer, listeners }
+      created.observer.observe(container)
+      entry = created
       containerResizeRegistry.set(container, entry)
     }
     entry.listeners.add(listener)
+    if (entry.height > 0) listener(entry.height)
   }
 
   return () => {
-    windowResizeListeners.delete(listener)
+    windowResizeListeners.delete(onWindowResize)
     if (windowResizeListeners.size === 0) {
       window.removeEventListener("resize", dispatchWindowResize)
     }
@@ -250,15 +272,22 @@ export function useHtmlPreviewViewport({
     }
     const nextContainer = findScrollContainer(node)
     setContainer((prev) => (prev === nextContainer ? prev : nextContainer))
-    const nextHeight = readViewportHeight(node)
+    const cachedHeight = nextContainer ? containerResizeRegistry.get(nextContainer)?.height ?? 0 : 0
+    const nextHeight = cachedHeight > 0
+      ? cachedHeight
+      : typeof ResizeObserver === "undefined"
+        ? readViewportHeight(node)
+        : 0
     if (nextHeight > 0) {
       setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight))
     }
   }, [rootRef])
 
   useEffect(() => {
-    const sync = () => {
-      const nextHeight = readViewportHeight(rootRef.current)
+    const sync = (observedHeight?: number) => {
+      const nextHeight = observedHeight && observedHeight > 0
+        ? observedHeight
+        : readViewportHeight(rootRef.current)
       if (nextHeight > 0) {
         setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight))
       }
@@ -761,7 +790,6 @@ export function useHtmlPreviewBridge({
         }
       }
     })
-    postTheme()
     const themeFrame = requestAnimationFrame(postTheme)
     return () => {
       readyRef.current = false

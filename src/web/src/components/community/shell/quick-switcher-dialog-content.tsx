@@ -253,11 +253,11 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
 // Mount the visible rows synchronously, then hydrate up to the viewport cap
 // (7-8 rows fit in the 24rem list) in small animation-frame chunks so open,
 // fuzzy-filter keystrokes, and Escape close stay safely under 25% style recalc.
-const QUICK_SWITCHER_INITIAL_RENDER_LIMIT = 8
+const QUICK_SWITCHER_INITIAL_RENDER_LIMIT = 6
 const QUICK_SWITCHER_FILTERED_INITIAL_LIMIT = 4
-const QUICK_SWITCHER_SETTLED_RENDER_LIMIT = 12
+const QUICK_SWITCHER_SETTLED_RENDER_LIMIT = 8
 const QUICK_SWITCHER_FILTERED_SETTLED_LIMIT = 8
-const QUICK_SWITCHER_SETTLED_STEP = 4
+const QUICK_SWITCHER_SETTLED_STEP = 2
 const QUICK_SWITCHER_RENDER_STEP = 12
 
 type QuickSwitcherAsyncStatus = {

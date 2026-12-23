@@ -224,7 +224,7 @@ describe("QuickSwitcherPalette", () => {
     expect(aliceResults.map((item) => item.id)).toEqual(["dm:recent"])
   })
 
-  it("renders flat self-contained rows with no grouping titles, touch-safe scroll container, and ignores touch pointermove", () => {
+  it("renders flat self-contained rows with no grouping titles, touch-safe scroll container, and ignores touch pointermove", async () => {
     render(
       <QuickSwitcherPalette
         items={SAMPLE_ITEMS}
@@ -235,6 +235,12 @@ describe("QuickSwitcherPalette", () => {
 
     // No grouping section headers (Channels / Threads / Direct Messages / Servers / Home)
     expect(screen.queryByRole("group")).toBeNull()
+
+    // Initial synchronous mount caps at 6 visible rows, then settles to 8 rows on next animation frame
+    expect(screen.getAllByRole("option")).toHaveLength(6)
+    await waitFor(() => {
+      expect(screen.getAllByRole("option")).toHaveLength(SAMPLE_ITEMS.length)
+    })
 
     // Self-contained row metadata & type labels
     const options = screen.getAllByRole("option")
@@ -487,10 +493,8 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
       expect(mockUseWorkThreads).toHaveBeenCalledWith({ enabled: true })
     })
 
-    // Workspace entry + non-archived threads appear, archived thread stays hidden on empty query
-    expect(await screen.findByText("Workbench")).toBeInTheDocument()
-    expect(screen.getByText("Work Threads")).toBeInTheDocument()
-    expect(screen.getByText("Fix Spotlight focus trap")).toBeInTheDocument()
+    // Non-archived threads appear immediately; scrolling past the 6->8 viewport cap reveals remaining Home entries including Workbench
+    expect(await screen.findByText("Fix Spotlight focus trap")).toBeInTheDocument()
     expect(screen.getByText("Migrate D1 retention index")).toBeInTheDocument()
     expect(screen.getByText("Running")).toBeInTheDocument()
     expect(screen.getByText("Needs input")).toBeInTheDocument()
@@ -500,6 +504,12 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     const listbox = screen.getByRole("listbox", { name: "Quick Switcher results" })
     expect(listbox.querySelector('[data-provider-logo="claude"]')).not.toBeNull()
     expect(listbox.querySelector('[data-provider-logo="codex"]')).not.toBeNull()
+
+    // Scroll to bottom of the listbox viewport to expand past the initial 6->8 pre-render cap
+    const viewport = listbox.closest('[data-slot="scroll-area-viewport"]')!
+    fireEvent.scroll(viewport)
+    expect(await screen.findByText("Workbench")).toBeInTheDocument()
+    expect(screen.getByText("Work Threads")).toBeInTheDocument()
 
     // Selecting the Workbench workspace entry navigates to /c/me/threads and closes Spotlight
     fireEvent.click(screen.getByText("Workbench").closest("button")!)
@@ -734,6 +744,64 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
       mockChannelRefDirectory.isLoading = prevLoading
       mockChannelRefDirectory.isError = prevError
       mockChannelRefDirectory.isFetching = prevFetching
+    }
+  })
+
+  it("caps initial and settled pre-rendered rows at 6 -> 8 and expands smoothly via ArrowDown/ArrowUp and scroll", () => {
+    const manyItems: QuickSwitcherItem[] = Array.from({ length: 16 }, (_, idx) => ({
+      id: `ch:${String(idx).padStart(2, "0")}`,
+      kind: "channel" as const,
+      label: `room-${String(idx).padStart(2, "0")}`,
+      subtitle: "Alook",
+      serverId: "s1",
+      serverInitial: "A",
+      href: `/c/channels/s1/room-${idx}`,
+    }))
+    const rafCallbacks: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+    const onSelect = vi.fn()
+    try {
+      const view = render(<QuickSwitcherPalette items={manyItems} onSelect={onSelect} onClose={vi.fn()} />)
+      const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+      expect(screen.getAllByRole("option")).toHaveLength(6)
+
+      // Settled rAF pass hydrates to exactly 8 rows (not 12) inside max-h-[24rem].
+      act(() => {
+        while (rafCallbacks.length > 0) rafCallbacks.shift()?.(16)
+      })
+      expect(screen.getAllByRole("option")).toHaveLength(8)
+
+      // Real ArrowDown crosses past item 6 (index 6) and item 8 (index 8), expanding rendered rows automatically.
+      for (let step = 0; step < 6; step += 1) fireEvent.keyDown(input, { key: "ArrowDown" })
+      expect(input).toHaveAttribute("aria-activedescendant", "quick-switcher-opt-ch:06")
+      fireEvent.keyDown(input, { key: "ArrowDown" })
+      fireEvent.keyDown(input, { key: "ArrowDown" })
+      expect(input).toHaveAttribute("aria-activedescendant", "quick-switcher-opt-ch:08")
+      expect(screen.getAllByRole("option").length).toBeGreaterThanOrEqual(9)
+
+      // ArrowUp moves back to index 7, and ArrowDown x2 + Enter selects item 9.
+      fireEvent.keyDown(input, { key: "ArrowUp" })
+      expect(input).toHaveAttribute("aria-activedescendant", "quick-switcher-opt-ch:07")
+      fireEvent.keyDown(input, { key: "ArrowDown" })
+      fireEvent.keyDown(input, { key: "ArrowDown" })
+      expect(input).toHaveAttribute("aria-activedescendant", "quick-switcher-opt-ch:09")
+
+      // Scrolling near bottom expands the remaining empty-query results cleanly (DEFAULT_EMPTY_LIMIT = 12).
+      const listbox = screen.getByRole("listbox", { name: "Quick Switcher results" })
+      const viewport = listbox.closest('[data-slot="scroll-area-viewport"]')!
+      fireEvent.scroll(viewport)
+      expect(screen.getAllByRole("option")).toHaveLength(12)
+
+      fireEvent.keyDown(input, { key: "Enter" })
+      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "ch:09" }))
+      view.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
     }
   })
 })

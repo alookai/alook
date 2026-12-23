@@ -12,6 +12,7 @@ import {
   intersect,
 } from "@/test/intersection-observer-fixture"
 import { communityKeys } from "@/lib/query-keys"
+import { CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS } from "@/lib/community/navigation/conversation-entry"
 import { ingestMessages } from "@/lib/community-db/sync"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { READ_COORDINATOR_DEBOUNCE_MS } from "@/hooks/community/read-coordinator"
@@ -407,7 +408,8 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       1,
       "opener-1",
     )
-    await seedConversationEntry(owner.client, pendingPacket, { channelId: "forum-1", serverId: "s1", tag: null })
+    const seeded = await seedConversationEntry(owner.client, pendingPacket, { channelId: "forum-1", serverId: "s1", tag: null })
+    owner.client.setQueryData(seeded.queryKey, seeded.resource, { updatedAt: Date.now() - (CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS + 1_000) })
     await seedForumAttention(owner, "opener-2", 2, "thread-2")
 
     const confirmedPacket = makeForumEntryWithPosts(

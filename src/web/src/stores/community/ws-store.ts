@@ -88,6 +88,7 @@ export type CommunityWsStoreState = {
   grantServerAccess: (serverId: string) => void
   isChannelAccessRevoked: (channelId: string, serverId?: string | null, parentChannelId?: string) => boolean
   accessConnected: boolean
+  disconnectEpoch: number
   connectionStatus: CommunityWsConnectionStatus
   reconnectNow: () => void
   profileViewerId: string | null
@@ -155,7 +156,7 @@ const initialState = (): Pick<
   | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botRuntimeById"
   | "botRuntimeHydrated" | "hasBotTasks" | "activeWorkThreadsById"
   | "seenMessageIds" | "seenDeliveryOperations"
-  | "accessEpoch" | "accessConnected" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
+  | "accessEpoch" | "accessConnected" | "disconnectEpoch" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
   | "connectionStatus" | "reconnectNow"
 > => ({
   accessEpoch: 0,
@@ -163,6 +164,7 @@ const initialState = (): Pick<
   channelAccessScopes: new Map(),
   revokedServerIds: new Set(),
   accessConnected: false,
+  disconnectEpoch: 0,
   connectionStatus: "connected",
   reconnectNow: NOOP_RECONNECT,
   profileViewerId: null,
@@ -294,6 +296,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         profileViewerId: viewerId,
         profileAccountEpoch,
         accessEpoch: state.accessEpoch + 1,
+        disconnectEpoch: 0,
         channelAccessScopes: new Map(),
         serverAccessGenerations: new Map(),
         revokedServerIds: new Set(),
@@ -622,6 +625,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     setState((state) => ({
       ...state,
       accessConnected: false,
+      ...(current.accessConnected ? { disconnectEpoch: state.disconnectEpoch + 1 } : {}),
       ...(nextScopes ? { channelAccessScopes: nextScopes } : {}),
     }))
   },

@@ -21,7 +21,7 @@ import { useMessageOverlayLiveKey } from "@/stores/community/message-stream"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { isChannelMetadataTokenCurrent } from "@/lib/community/navigation/conversation-qualification"
 import {
-  assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationEntry, getQualifiedConversationScope,
+  assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getInFlightConversationEntryCutoff, getQualifiedConversationEntry, getQualifiedConversationScope,
   type ConversationEntryResource, type ConversationEntryTarget, type ConversationWindowScope,
 } from "@/lib/community/navigation/conversation-entry"
 import { messageWindowIdentity, pageCoversNewestTail, type MessageWindowData } from "@/lib/community/messages/message-window"
@@ -280,7 +280,7 @@ function useChannelWindowCacheVersion(
   return useSyncExternalStore(tracker.subscribe, tracker.getSnapshot, tracker.getSnapshot)
 }
 
-function useOwnedConversationResource(target: ConversationEntryTarget | null, intent?: ConversationIntent, _consumer: "metadata" | "messages" | "forum" = "metadata", networkEnabled = true): ConversationResourceResult {
+function useOwnedConversationResource(target: ConversationEntryTarget | null, intent?: ConversationIntent, consumer: "metadata" | "messages" | "forum" = "metadata", networkEnabled = true): ConversationResourceResult {
   const client = useQueryClient()
   const restoring = useIsRestoring()
   const presented = useConversationPresentation()
@@ -308,14 +308,13 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   const providedCutoff = target?.newAfterSeq ?? null
   const qualifiedPointer = target && getQualifiedConversationScope(client, target) ? currentConversationReadState(client, channelId) : undefined
   const captureCutoff = () => {
+    if (consumer !== "messages") return providedCutoff
     if (providedCutoff !== null) return providedCutoff
-    const qualification = { accountEpoch, accessEpoch, channelGeneration: generation }
-    const pending = client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(channelId) }).find(query => {
-      if (query.state.fetchStatus !== "fetching") return false
-      const candidate = query.queryKey[communityKeys.conversationEntries(channelId).length] as Parameters<typeof communityKeys.conversationEntry>[1] | undefined
-      return candidate && hashKey(communityKeys.conversationEntry(channelId, { serverId, anchorMessageId, anchorSeq, tag, preferTail, newAfterSeq: candidate.newAfterSeq }, qualification)) === query.queryHash
-    })
-    if (pending) return (pending.queryKey[communityKeys.conversationEntries(channelId).length] as NonNullable<Parameters<typeof communityKeys.conversationEntry>[1]>).newAfterSeq ?? null
+    const entryKey = communityKeys.conversationEntry(channelId, {
+      serverId, anchorMessageId, anchorSeq, tag, preferTail,
+    }, { accountEpoch, accessEpoch, channelGeneration: generation })
+    const pendingCutoff = getInFlightConversationEntryCutoff(client, entryKey)
+    if (pendingCutoff !== undefined) return pendingCutoff
     return qualifiedPointer?.lastReadSeq ?? null
   }
   const [entryCutoff, setEntryCutoff] = useState(() => ({ client, cutoffScope, intent, providedCutoff, restoring, afterSeq: captureCutoff() }))
@@ -373,6 +372,22 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     && canonical.id === channelId && canonical.serverId === serverId && (!canonical.archived || scopeAvailable)
   const refetch = query.refetch
   useEffect(() => { if (presented && enabled && verification.needed) void refetch({ cancelRefetch: false }) }, [refetch, verification, enabled, presented])
+  const queryCutoffMismatch = consumer === "messages"
+    && input.newAfterSeq !== null
+    && !!query.data
+    && query.data.newBoundaryAtEntry.afterSeq !== input.newAfterSeq
+  const cutoffSettledRef = useRef<{ entryHash: string; cutoff: typeof currentCutoff } | null>(null)
+  useEffect(() => {
+    if (consumer !== "messages" || !presented || !enabled || revoked || !query.data || query.isFetching || query.isError) return
+    if (!queryCutoffMismatch) {
+      cutoffSettledRef.current = { entryHash, cutoff: currentCutoff }
+      return
+    }
+    if (client.getQueryData(options.queryKey) !== query.data) return
+    if (cutoffSettledRef.current?.entryHash === entryHash && cutoffSettledRef.current.cutoff === currentCutoff) return
+    cutoffSettledRef.current = { entryHash, cutoff: currentCutoff }
+    void refetch({ cancelRefetch: false })
+  }, [client, consumer, currentCutoff, enabled, entryHash, options.queryKey, presented, query.data, query.isError, query.isFetching, queryCutoffMismatch, refetch, revoked])
   const queryProofCurrent = query.data ? isChannelMetadataTokenCurrent(query.data.proof) : true
   useEffect(() => {
     if (!presented || restoring || !onlineAccount || !target || revoked || !query.data || queryProofCurrent || query.isFetching || query.isError) return

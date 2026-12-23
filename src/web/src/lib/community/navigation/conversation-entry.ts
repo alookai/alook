@@ -50,6 +50,19 @@ export type ConversationWindowScope = Pick<ConversationEntryResource, "channelId
 
 type ConversationDisplayWindow = { key: QueryKey; initial: InitialMessageWindow; tag: string | null; resources?: CommunityMessageResources }
 const qualifiedWindows = new WeakMap<Query, { resources: CommunityMessageResources; window: ConversationDisplayWindow }>()
+const inFlightEntryCutoffs = new WeakMap<Query, number | null>()
+
+export const CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS = 5_000
+export const CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS = 60_000
+
+export function getInFlightConversationEntryCutoff(
+  client: QueryClient,
+  queryKey: QueryKey,
+): number | null | undefined {
+  const query = client.getQueryCache().find({ queryKey, exact: true })
+  if (!query || query.state.fetchStatus !== "fetching") return undefined
+  return inFlightEntryCutoffs.has(query) ? inFlightEntryCutoffs.get(query) : null
+}
 
 function qualifiedWindow(query: Query, initial: InitialMessageWindow, tag: string | null, resources: CommunityMessageResources): ConversationDisplayWindow {
   const previous = qualifiedWindows.get(query)
@@ -278,8 +291,7 @@ export async function seedCreatedThreadEntry(
     tag: null,
     preferTail: true,
   }
-  const entryKey = communityKeys.conversationEntry(channel.id, { ...entryIntentBase, newAfterSeq: initialSeq }, qualification)
-  const navEntryKey = communityKeys.conversationEntry(channel.id, { ...entryIntentBase, newAfterSeq: null }, qualification)
+  const entryKey = communityKeys.conversationEntry(channel.id, entryIntentBase, qualification)
   notifyManager.batch(() => {
     if (client.getQueryData<MessageWindowData>(windowKey) !== undefined) return
     if (knownConversationLatestSeq(client, channel.id) > initialSeq) return
@@ -288,7 +300,6 @@ export async function seedCreatedThreadEntry(
     }
     client.setQueryData<MessageWindowData>(windowKey, { pages: [seededPage], pageParams: [initialWindow as MessagesPageParam] })
     client.setQueryData<ConversationEntryResource>(entryKey, entryResource)
-    client.setQueryData<ConversationEntryResource>(navEntryKey, entryResource)
     client.setQueryData(communityKeys.pins(channel.id), { pins: [], observed: true })
     if (registry.collections.messages.get(openerMessageId)) {
       client.setQueryData(communityKeys.message(openerMessageId), openerMessageId)
@@ -542,16 +553,10 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
     accountEpoch: qualification.accountEpoch, accessEpoch: qualification.accessEpoch,
     channelGeneration: qualification.channelScopes.get(target.channelId)?.generation ?? 0,
   })
-  const expectedInitial: InitialMessageWindow = target.anchorMessageId
-    ? { mode: "anchor", anchor: target.anchorMessageId }
-    : target.anchorSeq != null
-      ? { mode: "anchorSeq", anchorSeq: target.anchorSeq }
-      : { mode: "newest" }
-  const expectedWindow = communityKeys.channelMessagesWindow(target.channelId, expectedInitial, target.tag)
   const scope = assessConversationScope(client, target).scope
   let reusableData: ConversationEntryResource | undefined
   let reusableUpdatedAt: number | undefined
-  if (scope) {
+  if (scope && target.anchorSeq != null) {
     const candidates = client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId) })
       .sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)
     for (const query of candidates) {
@@ -561,28 +566,16 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         || hashKey([query.queryKey.at(-1)]) !== hashKey([queryKey.at(-1)])
         || !resource || !isChannelMetadataTokenCurrent(resource.proof) || resource.channelId !== target.channelId
       ) continue
-      if (target.anchorSeq != null) {
-        const windowIdentity = messageWindowIdentity(resource.windowKey)
-        if (!windowIdentity || windowIdentity.tag !== (target.tag ?? null)) continue
-        const cachedData = client.getQueryData<MessageWindowData>(resource.windowKey)
-        const hit = (Array.isArray(cachedData?.pages) ? cachedData.pages : [])
-          .flatMap((page) => (Array.isArray(page?.messages) ? page.messages : []))
-          .find((message) => message != null && typeof message.id === "string" && message.id.length > 0 && message.seq === target.anchorSeq)
-        if (!hit) continue
-        reusableData = { ...resource, selection: { reason: "explicit_anchor", anchorMessageId: hit.id } }
-        reusableUpdatedAt = query.state.dataUpdatedAt
-        break
-      }
-      if (
-        target.newAfterSeq != null
-        && resource.newBoundaryAtEntry.afterSeq === target.newAfterSeq
-        && hashKey(resource.windowKey) === hashKey(expectedWindow)
-        && (target.preferTail === false || target.anchorMessageId || resource.selection.reason === "tail")
-      ) {
-        reusableData = resource
-        reusableUpdatedAt = query.state.dataUpdatedAt
-        break
-      }
+      const windowIdentity = messageWindowIdentity(resource.windowKey)
+      if (!windowIdentity || windowIdentity.tag !== (target.tag ?? null)) continue
+      const cachedData = client.getQueryData<MessageWindowData>(resource.windowKey)
+      const hit = (Array.isArray(cachedData?.pages) ? cachedData.pages : [])
+        .flatMap((page) => (Array.isArray(page?.messages) ? page.messages : []))
+        .find((message) => message != null && typeof message.id === "string" && message.id.length > 0 && message.seq === target.anchorSeq)
+      if (!hit) continue
+      reusableData = { ...resource, selection: { reason: "explicit_anchor", anchorMessageId: hit.id } }
+      reusableUpdatedAt = query.state.dataUpdatedAt
+      break
     }
   }
   return queryOptions<ConversationEntryResource>({
@@ -603,6 +596,7 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
       if (target.newAfterSeq != null) search.set("newAfterSeq", String(target.newAfterSeq))
       if (target.tag) search.set("tag", target.tag)
       search.set("includeRefs", "1")
+      if (original) inFlightEntryCutoffs.set(original, target.newAfterSeq ?? null)
       try {
         const entry = await withConversationReadDeadline(signal, (readSignal) => apiFetch<CommunityConversationEntryRead>(
           `/api/community/channels/${encodeURIComponent(target.channelId)}/messages?${search}`,
@@ -624,16 +618,17 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         if (error instanceof ApiError && (error.status === 403 || error.status === 404) && !isConversationAnchorMissingError(error)) await completeCommunityPublication(token.registry!, () => retireCommunityChannelReading(token.registry!, target.channelId, { reason: "read-denied", serverId: target.serverId, preserveQuery: original,
           ...(error instanceof CommunityApiError ? { denialCode: error.code } : {}) }))
         throw error
+      } finally {
+        if (original) inFlightEntryCutoffs.delete(original)
       }
     },
     staleTime: (query) => {
       const resource = query.state.data
-      if (!resource) return 0
-      const knownPointer = isChannelMetadataTokenCurrent(resource.proof)
-        ? currentConversationReadState(client, target.channelId)
-        : undefined
+      if (!resource || !isChannelMetadataTokenCurrent(resource.proof)) return 0
+      const knownPointer = currentConversationReadState(client, target.channelId)
       const pointer = knownPointer && resource.readStateRevision <= (knownPointer.observedRevision ?? -1) ? knownPointer : resource.readStateAtEntry
-      if (target.newAfterSeq == null && pointer.lastReadSeq !== resource.newBoundaryAtEntry.afterSeq) return 0
+      const expectedAfterSeq = target.newAfterSeq ?? pointer.lastReadSeq
+      if (expectedAfterSeq !== resource.newBoundaryAtEntry.afterSeq) return 0
       const window = findConversationEntryWindow(client, target, resource, pointer)
       if (!window) return 0
       if (!target.anchorMessageId && target.anchorSeq == null && !target.tag) {
@@ -656,7 +651,14 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
           if (knownConversationLatestSeq(client, target.channelId) > observedLatest) return 0
         }
       }
-      return 5_000
+      const wsState = resource.proof.registry?.runtime.ws.get()
+      if (!wsState) return CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS
+      if (wsState.connectionStatus !== "connected") return 0
+      if (resource.proof.disconnectEpoch === null) {
+        return wsState.accessConnected ? 0 : CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS
+      }
+      if (wsState.disconnectEpoch !== resource.proof.disconnectEpoch) return 0
+      return wsState.accessConnected ? CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS : CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS
     },
     gcTime: typeof window === "undefined" ? Infinity : 5 * 60 * 1000,
     retry: target.serverId === null ? false : retryConversationRead,

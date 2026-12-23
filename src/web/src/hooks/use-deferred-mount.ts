@@ -174,6 +174,14 @@ export function useDeferredOptionScroll(optionNodesRef: RefObject<Map<string, HT
 
 export const InboxDeckStaggerContext = createContext(false)
 
+function readIsNarrowViewport(): boolean {
+  return typeof window !== "undefined"
+    && window.innerWidth > 0
+    && window.innerWidth < 640
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(max-width: 639px)").matches
+}
+
 // Stagger mobile background rail/sidebar `inert` + `aria-hidden` in lockstep
 // across frames on narrow viewports so list <-> detail never invalidates rail,
 // sidebar, and main in one frame, while avoiding rapid-toggle flicker.
@@ -181,12 +189,15 @@ export function useStaggeredMobileBackground(isMobileDetail: boolean): {
   railHidden: boolean
   sidebarHidden: boolean
 } {
+  const [isNarrow, setIsNarrow] = useState(readIsNarrowViewport)
   const [state, setState] = useState({ rail: isMobileDetail, sidebar: isMobileDetail })
-  const isNarrow = typeof window !== "undefined"
-    && window.innerWidth > 0
-    && window.innerWidth < 640
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(max-width: 639px)").matches
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return
+    const mql = window.matchMedia("(max-width: 639px)")
+    const update = () => setIsNarrow(readIsNarrowViewport())
+    mql.addEventListener?.("change", update)
+    return () => mql.removeEventListener?.("change", update)
+  }, [])
   useEffect(() => {
     if (!isNarrow || (state.rail === isMobileDetail && state.sidebar === isMobileDetail)) return
     const frameId = window.requestAnimationFrame(() => {

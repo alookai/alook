@@ -7,7 +7,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
 import { retireCommunityAccount } from "../account-cache-lifecycle"
-import { assessConversationScope, contiguousWindowLatestSeq, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
+import { assessConversationScope, CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS, CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS, contiguousWindowLatestSeq, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getInFlightConversationEntryCutoff, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import type { MessageWindowData } from "../messages/message-window"
 
@@ -930,5 +930,99 @@ describe("local New boundary derivation and cross-window lookup", () => {
     )).toBeUndefined()
     expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 40)).toBeUndefined()
     expect(contiguousWindowLatestSeq(client, target, evictedWindow)).toEqual({ latestSeq: 100, liveGap: false })
+  })
+
+  it("unifies conversationEntry QueryKey across newAfterSeq values and tracks in-flight cutoffs", async () => {
+    const { client } = await createCommunityQueryOwner()
+    const unpinned = conversationEntryOptions(client, target)
+    const pinned = conversationEntryOptions(client, { ...target, newAfterSeq: 50 })
+    expect(pinned.queryKey).toEqual(unpinned.queryKey)
+
+    let releaseUnpinned!: (value: CommunityConversationEntryRead) => void
+    load.mockReturnValueOnce(new Promise<CommunityConversationEntryRead>((resolve) => { releaseUnpinned = resolve }))
+    const unpinnedRead = client.query({ ...unpinned, select: undefined })
+    expect(getInFlightConversationEntryCutoff(client, unpinned.queryKey)).toBeNull()
+    releaseUnpinned(entry())
+    await unpinnedRead
+    expect(getInFlightConversationEntryCutoff(client, unpinned.queryKey)).toBeUndefined()
+
+    let releasePinned!: (value: CommunityConversationEntryRead) => void
+    load.mockReturnValueOnce(new Promise<CommunityConversationEntryRead>((resolve) => { releasePinned = resolve }))
+    const pinnedRead = client.query({ ...conversationEntryOptions(client, { ...target, newAfterSeq: 1 }), staleTime: 0, select: undefined })
+    expect(getInFlightConversationEntryCutoff(client, unpinned.queryKey)).toBe(1)
+    releasePinned(entry())
+    await pinnedRead
+    expect(getInFlightConversationEntryCutoff(client, unpinned.queryKey)).toBeUndefined()
+  })
+
+  it("extends staleTime to 60s only when WS is live and aligned, and revalidates immediately on offline, disconnect/reconnect, cutoff mismatch, or seq advance", async () => {
+    const { client, registry, runtime } = await createCommunityQueryOwner()
+    const initial = entry()
+    load.mockResolvedValueOnce(initial)
+    const options = conversationEntryOptions(client, target)
+    await client.query({ ...options, select: undefined })
+    const query = client.getQueryCache().find({ queryKey: options.queryKey, exact: true })!
+    const getStaleTime = (opts: ReturnType<typeof conversationEntryOptions>) => (opts.staleTime as (q: typeof query) => number)(query)
+
+    // Before initial WS auth: stays at default 5_000ms.
+    expect(getStaleTime(options)).toBe(CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS)
+
+    // Pre-auth entries MUST NOT be promoted to 60_000ms after markAccessConnected(): they return 0 to revalidate once.
+    runtime.ws.actions.markAccessConnected()
+    runtime.ws.actions.setConnectionStatus("connected")
+    expect(getStaleTime(options)).toBe(0)
+
+    // A fresh entry fetched while WS is live stamps live disconnectEpoch and extends staleTime to 60_000ms.
+    load.mockResolvedValueOnce(entry())
+    await client.query({ ...conversationEntryOptions(client, target), select: undefined })
+    expect(getStaleTime(options)).toBe(CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS)
+
+    // Negative case 1: WS reconnecting or failed drops staleTime to 0 immediately.
+    runtime.ws.actions.setConnectionStatus("reconnecting")
+    expect(getStaleTime(options)).toBe(0)
+    runtime.ws.actions.setConnectionStatus("failed")
+    expect(getStaleTime(options)).toBe(0)
+    runtime.ws.actions.setConnectionStatus("connected")
+    expect(getStaleTime(options)).toBe(CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS)
+
+    // Negative case 2: explicit newAfterSeq differing from cached newBoundaryAtEntry.afterSeq drops staleTime to 0.
+    expect(getStaleTime(conversationEntryOptions(client, { ...target, newAfterSeq: 2 }))).toBe(0)
+    expect(getStaleTime(conversationEntryOptions(client, { ...target, newAfterSeq: 1 }))).toBe(CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS)
+
+    // Negative case 3: WS disconnect + reconnect increments disconnectEpoch so pre-disconnect cache revalidates once.
+    runtime.ws.actions.markAccessDisconnected()
+    expect(getStaleTime(options)).toBe(0)
+    runtime.ws.actions.markAccessConnected()
+    expect(getStaleTime(options)).toBe(0)
+
+    // Refetch after reconnect captures the new disconnectEpoch and restores 60_000ms live staleTime.
+    load.mockResolvedValueOnce(entry())
+    await client.query({ ...conversationEntryOptions(client, target), select: undefined })
+    expect(getStaleTime(conversationEntryOptions(client, target))).toBe(CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS)
+
+    // Negative case 4: newer unread attention seq while WS live drops staleTime to 0.
+    await writeCommunityCollectionRows(registry, "attentionScopes", [{
+      scopeId: "c1",
+      serverId: "s1",
+      channelId: "c1",
+      parentChannelId: null,
+      ordinaryUnread: true,
+      lastUnreadSeq: 2,
+      lastAttentionSeq: null,
+      attentionCount: 0,
+    }], (row) => row.scopeId)
+    expect(getStaleTime(conversationEntryOptions(client, target))).toBe(0)
+
+    // Negative case 5: read pointer advancing while WS live drops unpinned staleTime to 0.
+    await writeCommunityCollectionRows(registry, "attentionScopes", [], (row) => row.scopeId)
+    expect(getStaleTime(conversationEntryOptions(client, target))).toBe(CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS)
+    await writeCommunityCollectionRows(registry, "readStates", [{
+      channelId: "c1",
+      lastReadMessageId: "m2",
+      lastReadAt: "2026-10-01T00:02:00.000Z",
+      lastReadSeq: 2,
+      observedRevision: 5,
+    }], (row) => row.channelId)
+    expect(getStaleTime(conversationEntryOptions(client, target))).toBe(0)
   })
 })

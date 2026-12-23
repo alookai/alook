@@ -532,6 +532,80 @@ describe("HTML attachment frame", () => {
     expect(frame.style.height).toBe("160px")
     expect(view.queryByRole("button", { name: "Collapse preview" })).toBeNull()
   })
+
+  it("avoids synchronous scroll-container layout reads inside attachRoot and reuses ResizeObserver-observed height", () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal("ResizeObserver", class {
+      targets: Element[] = []
+      callback: ResizeObserverCallback
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback
+        observers.push(this)
+      }
+      observe(target: Element) { this.targets.push(target) }
+      unobserve(target: Element) { this.targets = this.targets.filter((t) => t !== target) }
+      disconnect() { this.targets = [] }
+    })
+
+    const clientHeightReads = vi.fn(() => 640)
+    const rectReads = vi.fn(() => ({ height: 640 } as DOMRect))
+    const secondFile = { ...file, id: "a2", url: "/api/community/channels/c1/attachments/a2" }
+    const view = setup(
+      <div
+        data-slot="scroll-area-viewport"
+        data-testid="ro-viewport"
+        ref={(node) => {
+          if (!node) return
+          Object.defineProperty(node, "clientHeight", { configurable: true, get: clientHeightReads })
+          node.getBoundingClientRect = rectReads
+        }}
+      >
+        <HtmlAttachmentPreview attachment={file} />
+      </div>,
+      { seedTokens: [file, secondFile] },
+    )
+
+    // Initial mount must NOT perform synchronous layout reads on the scroll viewport inside attachRoot.
+    expect(clientHeightReads).not.toHaveBeenCalled()
+    expect(rectReads).not.toHaveBeenCalled()
+
+    const viewport = view.getByTestId("ro-viewport")
+    const ro = observers.find((entry) => entry.targets.includes(viewport))
+    expect(ro).toBeDefined()
+    act(() => {
+      ro!.callback([
+        {
+          target: viewport,
+          contentBoxSize: [{ blockSize: 640, inlineSize: 390 }],
+          contentRect: { height: 640, width: 390 },
+        } as unknown as ResizeObserverEntry,
+      ], ro as unknown as ResizeObserver)
+    })
+    expect(clientHeightReads).not.toHaveBeenCalled()
+    expect(rectReads).not.toHaveBeenCalled()
+
+    const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
+    frameMessage(frame, { type: "alook-html-height", height: 1200 })
+    frameMessage(frame, { type: "alook-html-ready" })
+    fireEvent.click(view.getByRole("button", { name: "Collapse preview" }))
+    expect(frame.style.height).toBe("320px")
+
+    // Mounting a sibling preview in the same viewport reuses cached observed height with 0 sync layout reads.
+    view.rerender(view.tree(
+      <div data-slot="scroll-area-viewport" data-testid="ro-viewport">
+        <HtmlAttachmentPreview attachment={file} />
+        <HtmlAttachmentPreview attachment={secondFile} />
+      </div>,
+    ))
+    expect(clientHeightReads).not.toHaveBeenCalled()
+    expect(rectReads).not.toHaveBeenCalled()
+    const frame2 = view.getByTestId(tid.htmlPreviewFrame("a2")) as HTMLIFrameElement
+    frameMessage(frame2, { type: "alook-html-height", height: 1200 })
+    frameMessage(frame2, { type: "alook-html-ready" })
+    const collapseButtons = view.getAllByRole("button", { name: "Collapse preview" })
+    fireEvent.click(collapseButtons[collapseButtons.length - 1]!)
+    expect(frame2.style.height).toBe("320px")
+  })
 })
 
 describe("HTML marker rendering", () => {

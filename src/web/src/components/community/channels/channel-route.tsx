@@ -491,7 +491,7 @@ function ChannelTargetPane({
               onOpenProfile={openProfile}
               resolveUserName={resolveUserName}
               embedded
-              deferColdSwitchMount={!preview}
+              deferColdSwitchMount={!preview && breakpoint === "desktop"}
             />,
           )}
         </PendingSkeletonHost>
@@ -586,7 +586,7 @@ function ChannelTargetPane({
             onOpenProfile={openProfile}
             resolveUserName={resolveUserName}
             breakpoint={breakpoint}
-            deferColdSwitchMount={!preview}
+            deferColdSwitchMount={!preview && breakpoint === "desktop"}
           />,
         )}
       </PendingSkeletonHost>
