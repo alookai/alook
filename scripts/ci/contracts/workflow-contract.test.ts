@@ -2047,6 +2047,7 @@ describe("Desktop updater release", () => {
     expect(desktopReleaseWorkflow).toContain("APPLE_CERTIFICATE:")
     expect(desktopReleaseWorkflow).toContain("APPLE_CERTIFICATE_PASSWORD:")
     expect(desktopReleaseWorkflow).toContain("APPLE_SIGNING_IDENTITY:")
+    expect(desktopReleaseWorkflow).toContain("ALOOK_REQUIRE_APPLE_TEAM_ID:")
     expect(desktopReleaseWorkflow).toContain("APPLE_API_ISSUER:")
     expect(desktopReleaseWorkflow).toContain("APPLE_API_KEY_PATH:")
     expect(desktopReleaseWorkflow).toContain("Clean temporary macOS signing material")
@@ -2087,6 +2088,7 @@ describe("Desktop updater release", () => {
     const preflightIdx = stepIndex("Preflight Windows release inputs")
     const loginIdx = stepIndex("Login to Azure with GitHub OIDC")
     const prepareIdx = stepIndex("Prepare Windows Azure Artifact Signing")
+    const shimIdx = stepIndex("Build and sign Windows CLI shim")
     const buildIdx = stepIndex("Build signed Windows app")
     const stageIdx = stepIndex("Stage exact Windows release bytes")
     const verifyIdx = stepIndex("Verify staged Windows bytes")
@@ -2096,11 +2098,16 @@ describe("Desktop updater release", () => {
     expect(preflightIdx).toBeGreaterThan(-1)
     expect(preflightIdx).toBeLessThan(loginIdx)
     expect(loginIdx).toBeLessThan(prepareIdx)
-    expect(prepareIdx).toBeLessThan(buildIdx)
+    expect(prepareIdx).toBeLessThan(shimIdx)
+    expect(shimIdx).toBeLessThan(buildIdx)
     expect(buildIdx).toBeLessThan(stageIdx)
     expect(stageIdx).toBeLessThan(verifyIdx)
     expect(verifyIdx).toBeLessThan(uploadIdx)
     expect(uploadIdx).toBeLessThan(cleanupIdx)
+
+    const shimStep = steps[shimIdx]!
+    expect(shimStep.run).toContain("-p alook-cli-shim")
+    expect(shimStep.run).toContain("./scripts/ci/release/sign-desktop-windows.ps1")
 
     const preflightStep = steps[preflightIdx]!
     expect(preflightStep.env).toEqual({
@@ -2188,11 +2195,15 @@ describe("Desktop updater release", () => {
     expect(desktopWindowsVerifier).toContain("verify /pa /all /v")
     expect(desktopWindowsVerifier).toContain("MEMODB PTE. LTD.")
     expect(desktopWindowsVerifier).toContain("alook-desktop.exe")
+    expect(desktopWindowsVerifier).toContain("alook-cli-shim.exe")
     expect(desktopWindowsVerifier).toContain("Assert-EmbeddedMainExecutable -Installer $msi")
     expect(desktopWindowsVerifier).toContain("Assert-EmbeddedMainExecutable -Installer $nsis")
     expect(desktopWindowsVerifier).toContain("if ($executables.Count -ne 1)")
+    expect(desktopWindowsVerifier).toContain("if ($shims.Count -ne 1)")
     expect(desktopWindowsVerifier).not.toContain("not Authenticode code-signed")
 
+    expect(desktopWindowsPrepare).toContain("alook-cli-shim.exe")
+    expect(desktopWindowsHelpers).toContain("^alook-cli-shim\\.exe$")
     expect(desktopWindowsHelpers).toContain("SubjectName.Format($true)")
     expect(desktopWindowsHelpers).toContain('10.0.22621.0')
     expect(desktopWindowsHelpers).toContain("TimeStamperCertificate")

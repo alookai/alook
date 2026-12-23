@@ -7,7 +7,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::local_bridge::{
-    fetch_health_at, format_http_request, read_bridge_token_for_endpoint, send_ipc_http_bounded,
+    current_auth_session_generation, ensure_active_account_unchanged, fetch_health_for_target,
+    format_http_request_with_owner, read_bridge_token_for_target, send_ipc_http_bounded,
+    ResolvedBridgeTarget, EXPECTED_OWNER_HEADER,
 };
 
 pub(crate) const WORK_COMMAND_TIMEOUT: Duration = Duration::from_millis(2_500);
@@ -180,14 +182,20 @@ pub(crate) fn validate_work_request(
     Err("work_path_not_allowed".to_string())
 }
 
-pub(crate) async fn execute_work_command_at(
-    endpoint: &str,
+pub(crate) async fn execute_work_command_for_target(
+    target: &ResolvedBridgeTarget,
     path: &str,
     method: Option<&str>,
     body: Option<serde_json::Value>,
     timeout: Duration,
+    auth_guard: Option<(&str, u64)>,
 ) -> Result<LocalBridgeWorkCommandResult, String> {
     let (resolved_method, validated_path) = validate_work_request(path, method, body.is_some())?;
+    if let Some((owner, generation)) = auth_guard {
+        if ensure_active_account_unchanged(owner, generation).is_err() {
+            return Ok(LocalBridgeWorkCommandResult::unreachable());
+        }
+    }
     let payload = match body {
         Some(val) => {
             let bytes = serde_json::to_vec(&val).map_err(|_| "invalid_work_body".to_string())?;
@@ -203,15 +211,22 @@ pub(crate) async fn execute_work_command_at(
         None => None,
     };
 
-    let token = read_bridge_token_for_endpoint(endpoint);
-    let request = format_http_request(
+    let token = read_bridge_token_for_target(target);
+    let request = format_http_request_with_owner(
         resolved_method,
         &validated_path,
         payload.as_deref(),
         token.as_deref(),
+        target.expected_owner.as_deref(),
     );
-    let Some(response) =
-        send_ipc_http_bounded(endpoint, request, timeout, WORK_MAX_RESPONSE_BYTES).await
+    let Some(response) = send_ipc_http_bounded(
+        &target.endpoint,
+        request,
+        timeout,
+        WORK_MAX_RESPONSE_BYTES,
+        auth_guard,
+    )
+    .await
     else {
         return Ok(LocalBridgeWorkCommandResult::unreachable());
     };
@@ -222,6 +237,22 @@ pub(crate) async fn execute_work_command_at(
         status: response.status,
         body: parsed_body,
     })
+}
+
+#[cfg(all(test, unix))]
+pub(crate) async fn execute_work_command_at(
+    endpoint: &str,
+    path: &str,
+    method: Option<&str>,
+    body: Option<serde_json::Value>,
+    timeout: Duration,
+) -> Result<LocalBridgeWorkCommandResult, String> {
+    let target = ResolvedBridgeTarget {
+        endpoint: endpoint.to_string(),
+        token_path: None,
+        expected_owner: None,
+    };
+    execute_work_command_for_target(&target, path, method, body, timeout, None).await
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -450,6 +481,7 @@ async fn stream_sse_over_io<S, F>(
     mut stream: S,
     events_path: &str,
     bearer_token: Option<&str>,
+    expected_owner: Option<&str>,
     read_idle_timeout: Duration,
     cancel: &mut watch::Receiver<bool>,
     on_event: &mut F,
@@ -461,8 +493,12 @@ where
     let auth_header = bearer_token
         .map(|token| format!("Authorization: Bearer {token}\r\n"))
         .unwrap_or_default();
+    let owner_header = expected_owner
+        .filter(|owner| !owner.is_empty() && owner.bytes().all(|b| (0x21..=0x7e).contains(&b)))
+        .map(|owner| format!("{EXPECTED_OWNER_HEADER}: {owner}\r\n"))
+        .unwrap_or_default();
     let req = format!(
-        "GET {events_path} HTTP/1.1\r\nHost: localhost\r\n{auth_header}Accept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
+        "GET {events_path} HTTP/1.1\r\nHost: localhost\r\n{auth_header}{owner_header}Accept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
     );
     let write_res = tokio::select! {
         _ = cancel.changed() => return None,
@@ -563,6 +599,7 @@ where
     Some(connected_at.elapsed())
 }
 
+#[cfg(all(test, unix))]
 pub(crate) async fn run_sse_reader_loop<F>(
     endpoint: String,
     cancel: watch::Receiver<bool>,
@@ -570,12 +607,41 @@ pub(crate) async fn run_sse_reader_loop<F>(
 ) where
     F: FnMut(LocalBridgeWorkStreamEvent) -> bool,
 {
-    run_sse_reader_loop_with_idle_timeout(endpoint, WORK_SSE_READ_IDLE_TIMEOUT, cancel, on_event)
-        .await;
+    let target = ResolvedBridgeTarget {
+        endpoint,
+        token_path: None,
+        expected_owner: None,
+    };
+    run_sse_reader_loop_for_target(
+        target,
+        None,
+        WORK_SSE_READ_IDLE_TIMEOUT,
+        cancel,
+        on_event,
+    )
+    .await;
 }
 
+#[cfg(all(test, unix))]
 async fn run_sse_reader_loop_with_idle_timeout<F>(
     endpoint: String,
+    read_idle_timeout: Duration,
+    cancel: watch::Receiver<bool>,
+    on_event: F,
+) where
+    F: FnMut(LocalBridgeWorkStreamEvent) -> bool,
+{
+    let target = ResolvedBridgeTarget {
+        endpoint,
+        token_path: None,
+        expected_owner: None,
+    };
+    run_sse_reader_loop_for_target(target, None, read_idle_timeout, cancel, on_event).await;
+}
+
+async fn run_sse_reader_loop_for_target<F>(
+    target: ResolvedBridgeTarget,
+    captured_auth_gen: Option<u64>,
     read_idle_timeout: Duration,
     mut cancel: watch::Receiver<bool>,
     mut on_event: F,
@@ -587,10 +653,19 @@ async fn run_sse_reader_loop_with_idle_timeout<F>(
     let mut pinned_events_path: Option<String> = None;
 
     while !*cancel.borrow() {
+        if let Some(auth_gen) = captured_auth_gen {
+            if current_auth_session_generation() != auth_gen {
+                if is_connected {
+                    let _ = on_event(LocalBridgeWorkStreamEvent::State { connected: false });
+                }
+                break;
+            }
+        }
+
         if pinned_events_path.is_none() {
             let health = tokio::select! {
                 _ = cancel.changed() => break,
-                status = fetch_health_at(&endpoint, WORK_SSE_HEALTH_TIMEOUT) => status,
+                status = fetch_health_for_target(&target, WORK_SSE_HEALTH_TIMEOUT) => status,
             };
             if let Some(machine_id) = health
                 .machine_id
@@ -604,23 +679,32 @@ async fn run_sse_reader_loop_with_idle_timeout<F>(
         }
 
         let connected_duration = if let Some(events_path) = pinned_events_path.as_deref() {
-            if let Some(stream) = connect_sse_transport(&endpoint, &mut cancel).await {
-                let mut handle_event = |event: LocalBridgeWorkStreamEvent| match event {
-                    LocalBridgeWorkStreamEvent::State { connected: true } => {
-                        if !is_connected {
-                            is_connected = true;
-                            on_event(LocalBridgeWorkStreamEvent::State { connected: true })
-                        } else {
-                            true
+            if let Some(stream) = connect_sse_transport(&target.endpoint, &mut cancel).await {
+                let mut handle_event = |event: LocalBridgeWorkStreamEvent| {
+                    if let Some(auth_gen) = captured_auth_gen {
+                        if current_auth_session_generation() != auth_gen {
+                            let _ = on_event(LocalBridgeWorkStreamEvent::State { connected: false });
+                            return false;
                         }
                     }
-                    other => on_event(other),
+                    match event {
+                        LocalBridgeWorkStreamEvent::State { connected: true } => {
+                            if !is_connected {
+                                is_connected = true;
+                                on_event(LocalBridgeWorkStreamEvent::State { connected: true })
+                            } else {
+                                true
+                            }
+                        }
+                        other => on_event(other),
+                    }
                 };
-                let bearer_token = read_bridge_token_for_endpoint(&endpoint);
+                let bearer_token = read_bridge_token_for_target(&target);
                 stream_sse_over_io(
                     stream,
                     events_path,
                     bearer_token.as_deref(),
+                    target.expected_owner.as_deref(),
                     read_idle_timeout,
                     &mut cancel,
                     &mut handle_event,
@@ -677,15 +761,36 @@ impl Default for LocalBridgeWorkState {
 }
 
 impl LocalBridgeWorkState {
-    pub(crate) fn subscribe(
+    pub(crate) fn subscribe_for_target(
         &self,
-        endpoint: String,
+        target: ResolvedBridgeTarget,
+        captured_auth_gen: u64,
         channel: Channel<LocalBridgeWorkStreamEvent>,
     ) -> u64 {
-        self.subscribe_with_sink(endpoint, move |event| channel.send(event).is_ok())
+        self.subscribe_target_with_sink(target, Some(captured_auth_gen), move |event| {
+            channel.send(event).is_ok()
+        })
     }
 
-    pub(crate) fn subscribe_with_sink<F>(&self, endpoint: String, mut send_event: F) -> u64
+    #[cfg(all(test, unix))]
+    pub(crate) fn subscribe_with_sink<F>(&self, endpoint: String, send_event: F) -> u64
+    where
+        F: FnMut(LocalBridgeWorkStreamEvent) -> bool + Send + 'static,
+    {
+        let target = ResolvedBridgeTarget {
+            endpoint,
+            token_path: None,
+            expected_owner: None,
+        };
+        self.subscribe_target_with_sink(target, None, send_event)
+    }
+
+    pub(crate) fn subscribe_target_with_sink<F>(
+        &self,
+        target: ResolvedBridgeTarget,
+        captured_auth_gen: Option<u64>,
+        mut send_event: F,
+    ) -> u64
     where
         F: FnMut(LocalBridgeWorkStreamEvent) -> bool + Send + 'static,
     {
@@ -701,17 +806,23 @@ impl LocalBridgeWorkState {
         let active_gen = self.active_gen.clone();
         let cancel_tx = tx.clone();
 
-        let handle = tokio::spawn(run_sse_reader_loop(endpoint, rx, move |event| {
-            if active_gen.load(Ordering::Acquire) != registration_id {
-                let _ = cancel_tx.send(true);
-                return false;
-            }
-            if !send_event(event) {
-                let _ = cancel_tx.send(true);
-                return false;
-            }
-            true
-        }));
+        let handle = tokio::spawn(run_sse_reader_loop_for_target(
+            target,
+            captured_auth_gen,
+            WORK_SSE_READ_IDLE_TIMEOUT,
+            rx,
+            move |event| {
+                if active_gen.load(Ordering::Acquire) != registration_id {
+                    let _ = cancel_tx.send(true);
+                    return false;
+                }
+                if !send_event(event) {
+                    let _ = cancel_tx.send(true);
+                    return false;
+                }
+                true
+            },
+        ));
 
         *slot = Some(ActiveWorkSubscription {
             registration_id,
@@ -719,6 +830,10 @@ impl LocalBridgeWorkState {
             handle,
         });
         registration_id
+    }
+
+    pub(crate) fn on_auth_session_changed(&self) {
+        self.unsubscribe(None);
     }
 
     pub(crate) fn register_unavailable(&self) -> u64 {
@@ -1472,6 +1587,85 @@ mod tests {
             LocalBridgeWorkStreamEvent::Frame { frame } if frame["turnId"] == "after_reconnect"
         ));
 
+        server.abort();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sse_terminates_immediately_when_auth_session_generation_changes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::UnixListener;
+
+        let path = std::env::temp_dir().join(format!(
+            "alook-sse-authgen-{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.starts_with("GET /v1/health ") {
+                        let body = r#"{"ok":true,"protocolVersion":1,"machineId":"cm_gen1","ownerUserId":"u_alice"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                    } else if req.starts_with("GET /v1/work/events") {
+                        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n";
+                        let _ = stream.write_all(headers.as_bytes()).await;
+                        let _ = stream
+                            .write_all(b"event: frame\ndata: {\"turnId\":\"before_logout\"}\n\n")
+                            .await;
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        let _ = stream
+                            .write_all(b"event: frame\ndata: {\"turnId\":\"after_logout_must_drop\"}\n\n")
+                            .await;
+                    }
+                });
+            }
+        });
+
+        let auth_gen = crate::local_bridge::set_active_account_user_id(Some("u_alice".to_string()));
+        let target = ResolvedBridgeTarget {
+            endpoint: path.to_string_lossy().into_owned(),
+            token_path: None,
+            expected_owner: Some("u_alice".to_string()),
+        };
+        let state = LocalBridgeWorkState::default();
+        let events = Arc::new(Mutex::new(Vec::<LocalBridgeWorkStreamEvent>::new()));
+        let events_c = events.clone();
+        state.subscribe_target_with_sink(target, Some(auth_gen), move |ev| {
+            events_c.lock().unwrap().push(ev);
+            true
+        });
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while events.lock().unwrap().len() < 2 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Account switches -> increment generation & cancel active SSE.
+        let _ = crate::local_bridge::set_active_account_user_id(Some("u_bob".to_string()));
+        state.on_auth_session_changed();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        let captured = events.lock().unwrap().clone();
+        assert!(!captured.iter().any(|ev| matches!(
+            ev,
+            LocalBridgeWorkStreamEvent::Frame { frame } if frame["turnId"] == "after_logout_must_drop"
+        )));
+
+        let _ = crate::local_bridge::set_active_account_user_id(None);
         server.abort();
         let _ = std::fs::remove_file(&path);
     }

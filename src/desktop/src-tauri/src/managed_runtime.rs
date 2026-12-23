@@ -1,0 +1,2323 @@
+#![allow(dead_code)]
+
+use crate::daemon_manifest::{
+    is_valid_sha256_hex, managed_semver_gte, parse_managed_semver,
+    validate_allowed_redirect_url, validate_allowed_release_url, PreparedStreamVerifier,
+};
+use flate2::read::GzDecoder;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tar::{Archive, EntryType};
+use tempfile::NamedTempFile;
+use zip::ZipArchive;
+
+pub(crate) const ALOOK_MANAGED_ROOT_ENV: &str = "ALOOK_MANAGED_ROOT";
+pub(crate) const ALOOK_DAEMON_SLOT_ID_ENV: &str = "ALOOK_DAEMON_SLOT_ID";
+pub(crate) const ALOOK_RELEASE_CHANNEL_ENV: &str = "ALOOK_RELEASE_CHANNEL";
+pub(crate) const ALOOK_RELEASE_BASE_URL_ENV: &str = "ALOOK_RELEASE_BASE_URL";
+pub(crate) const NODE_EXTRA_CA_CERTS_ENV: &str = "NODE_EXTRA_CA_CERTS";
+
+pub(crate) const SLOT_MAX_COMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const SLOT_MAX_UNCOMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const SLOT_MAX_SINGLE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const SLOT_MAX_ENTRIES: usize = 256;
+pub(crate) const SLOT_MAX_PATH_DEPTH: usize = 8;
+
+pub(crate) const NODE_MAX_COMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const NODE_MAX_SINGLE_FILE_BYTES: u64 = 160 * 1024 * 1024;
+pub(crate) const NODE_MAX_ENTRIES: usize = 8_192;
+
+const MAX_REDIRECT_HOPS: usize = 2;
+const LOCK_STALE_CORRUPT_AGE: Duration = Duration::from_secs(15);
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const GC_RECENT_GRACE: Duration = Duration::from_secs(10 * 60);
+const MAX_CURRENT_JSON_BYTES: u64 = 64 * 1024;
+/// Bounded retry schedule (~2.95s total) for Windows Defender / AV directory-rename locks
+/// (`ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`) during staged runtime publication.
+const DIR_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200, 350, 500, 750, 1000];
+
+const SLOT_EXECUTABLE_ALLOWLIST: &[&str] = &[
+    "dist/cli/index.js",
+    "dist/assets/computer-driver/macos/alook-computer-macos",
+];
+
+const WINDOWS_RESERVED_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+const STRIPPED_EXACT_ENV_KEYS: &[&str] = &[
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "NODE_INSPECT",
+    "NODE_INSPECT_RESUME_ON_START",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "APPDIR",
+    "APPIMAGE",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManagedCurrentPointer {
+    pub(crate) schema_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) node_version: Option<String>,
+    pub(crate) current_slot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) previous_slot: Option<String>,
+    pub(crate) min_security_version: String,
+    pub(crate) highest_manifest_timestamp: u64,
+    pub(crate) updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManagedSlotLease {
+    pub(crate) schema_version: u32,
+    pub(crate) pid: u32,
+    pub(crate) slot_id: String,
+    pub(crate) started_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CurrentLockRecord {
+    pid: u32,
+    owner_token: String,
+    acquired_at: String,
+}
+
+pub(crate) fn resolve_default_managed_root() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var(ALOOK_MANAGED_ROOT_ENV) {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let trimmed = local.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed).join("Alook").join("runtime"));
+            }
+        }
+        std::env::var("USERPROFILE").ok().and_then(|home| {
+            let trimmed = home.trim();
+            (!trimmed.is_empty()).then(|| {
+                PathBuf::from(trimmed)
+                    .join("AppData")
+                    .join("Local")
+                    .join("Alook")
+                    .join("runtime")
+            })
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var("HOME").ok().and_then(|home| {
+            let trimmed = home.trim();
+            (!trimmed.is_empty()).then(|| PathBuf::from(trimmed).join(".alook").join("runtime"))
+        })
+    }
+}
+
+pub(crate) fn managed_slots_dir(managed_root: &Path) -> PathBuf {
+    managed_root.join("slots")
+}
+
+pub(crate) fn managed_slot_dir(managed_root: &Path, version: &str) -> Result<PathBuf, String> {
+    if parse_managed_semver(version).is_none() {
+        return Err(format!("invalid managed slot version: {version}"));
+    }
+    Ok(managed_slots_dir(managed_root).join(version))
+}
+
+pub(crate) fn managed_node_dir(managed_root: &Path, node_version: &str) -> Result<PathBuf, String> {
+    let normalized = node_version.trim().trim_start_matches('v');
+    if parse_managed_semver(normalized).is_none() || !normalized.starts_with("22.") {
+        return Err(format!("invalid managed Node 22 version: {node_version}"));
+    }
+    Ok(managed_root.join("node").join(format!("v{normalized}")))
+}
+
+pub(crate) fn managed_current_json_path(managed_root: &Path) -> PathBuf {
+    managed_root.join("current.json")
+}
+
+pub(crate) fn managed_current_lock_path(managed_root: &Path) -> PathBuf {
+    managed_root.join("current.lock")
+}
+
+pub(crate) fn managed_leases_dir(managed_root: &Path) -> PathBuf {
+    managed_root.join("leases")
+}
+
+pub(crate) fn managed_staging_dir(managed_root: &Path) -> PathBuf {
+    managed_root.join("staging")
+}
+
+pub(crate) fn managed_bin_dir(managed_root: &Path) -> PathBuf {
+    managed_root.join("bin")
+}
+
+fn ensure_single_private_dir(dir: &Path) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("refusing symlink directory {}", dir.display()));
+        }
+        if !meta.file_type().is_dir() {
+            return Err(format!("expected directory at {}", dir.display()));
+        }
+    } else {
+        fs::create_dir_all(dir)
+            .map_err(|err| format!("failed creating directory {}: {err}", dir.display()))?;
+        let meta = fs::symlink_metadata(dir)
+            .map_err(|err| format!("failed inspecting directory {}: {err}", dir.display()))?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err(format!("refusing non-directory or symlink at {}", dir.display()));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|err| format!("failed setting 0700 on {}: {err}", dir.display()))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    let mut chain = Vec::<&Path>::new();
+    let mut found_alook = false;
+    for ancestor in dir.ancestors() {
+        chain.push(ancestor);
+        if ancestor.file_name().and_then(|name| name.to_str()) == Some(".alook") {
+            found_alook = true;
+            break;
+        }
+    }
+    if found_alook {
+        chain.reverse();
+        for segment in chain {
+            ensure_single_private_dir(segment)?;
+        }
+        Ok(())
+    } else {
+        ensure_single_private_dir(dir)
+    }
+}
+
+/// Ensure `~/.alook` (when present as an ancestor) and the daemon data directory (`~/.alook/daemon`)
+/// both exist as non-symlink private directories (`0700` on POSIX), even under `umask 0002`.
+pub(crate) fn ensure_private_daemon_data_dirs(data_dir: &Path) -> Result<(), String> {
+    ensure_private_dir(data_dir)
+}
+
+pub(crate) fn is_windows_av_lock_error_code(code: Option<i32>) -> bool {
+    matches!(code, Some(5 | 32))
+}
+
+fn is_retryable_dir_rename_error(err: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        is_windows_av_lock_error_code(err.raw_os_error())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = err;
+        false
+    }
+}
+
+fn rename_dir_with_retry_impl<F, R, S>(
+    src: &Path,
+    dst: &Path,
+    retry_delays_ms: &[u64],
+    is_retryable: F,
+    mut rename_fn: R,
+    mut sleep_fn: S,
+) -> io::Result<()>
+where
+    F: Fn(&io::Error) -> bool,
+    R: FnMut(&Path, &Path) -> io::Result<()>,
+    S: FnMut(Duration),
+{
+    let mut attempt = 0usize;
+    loop {
+        match rename_fn(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(err) if is_retryable(&err) && attempt < retry_delays_ms.len() => {
+                sleep_fn(Duration::from_millis(retry_delays_ms[attempt]));
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+pub(crate) fn rename_dir_with_retry(src: &Path, dst: &Path) -> io::Result<()> {
+    rename_dir_with_retry_impl(
+        src,
+        dst,
+        DIR_RENAME_RETRY_DELAYS_MS,
+        is_retryable_dir_rename_error,
+        |s, d| fs::rename(s, d),
+        std::thread::sleep,
+    )
+}
+
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+#[cfg(windows)]
+fn atomic_replace_file_windows(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let src_w: Vec<u16> = src.as_os_str().encode_wide().chain(Some(0)).collect();
+    let dst_w: Vec<u16> = dst.as_os_str().encode_wide().chain(Some(0)).collect();
+    const RETRY_DELAYS_MS: &[u64] = &[15, 35, 75, 150, 300];
+    let mut attempt = 0usize;
+    loop {
+        let res = unsafe {
+            MoveFileExW(
+                PCWSTR(src_w.as_ptr()),
+                PCWSTR(dst_w.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if res.is_ok() {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        let code = err.raw_os_error().unwrap_or(0);
+        // ERROR_ACCESS_DENIED (5) or ERROR_SHARING_VIOLATION (32) under AV scan.
+        if (code == 5 || code == 32) && attempt < RETRY_DELAYS_MS.len() {
+            std::thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt]));
+            attempt += 1;
+            continue;
+        }
+        return Err(format!(
+            "MoveFileExW {} -> {} failed: {err}",
+            src.display(),
+            dst.display()
+        ));
+    }
+}
+
+pub(crate) fn write_private_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("target path missing parent: {}", target.display()))?;
+    ensure_private_dir(parent)?;
+
+    let mut temp = NamedTempFile::new_in(parent)
+        .map_err(|err| format!("failed creating temp file in {}: {err}", parent.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o600))
+            .map_err(|err| format!("failed setting 0600 on temp file: {err}"))?;
+    }
+    temp.write_all(bytes)
+        .map_err(|err| format!("failed writing temp file: {err}"))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|err| format!("failed fsyncing temp file: {err}"))?;
+
+    #[cfg(windows)]
+    {
+        let temp_path = temp.into_temp_path();
+        if let Err(err) = atomic_replace_file_windows(&temp_path, target) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(err);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        temp.persist(target)
+            .map_err(|err| format!("failed renaming temp file to {}: {}", target.display(), err.error))?;
+    }
+    sync_parent_dir(target);
+    Ok(())
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let Ok(pid_i32) = i32::try_from(pid) else {
+            return false;
+        };
+        let rc = unsafe { kill(pid_i32, 0) };
+        if rc == 0 {
+            return true;
+        }
+        // EPERM (1) means process exists but owned by another user.
+        io::Error::last_os_error().raw_os_error() == Some(1)
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+        let Ok(handle) = handle else {
+            return false;
+        };
+        let mut exit_code: u32 = 0;
+        let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) }.is_ok();
+        let _ = unsafe { CloseHandle(handle) };
+        ok && exit_code == STILL_ACTIVE.0 as u32
+    }
+}
+
+fn now_unix_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+fn now_iso_utc() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!("{secs}")
+}
+
+fn random_hex_token() -> String {
+    let mut buf = [0u8; 16];
+    let _ = getrandom::fill(&mut buf);
+    let mut out = String::with_capacity(32);
+    for b in buf {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+pub(crate) fn with_managed_current_lock<T, F>(
+    managed_root: &Path,
+    timeout: Duration,
+    action: F,
+) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String>,
+{
+    ensure_private_dir(managed_root)?;
+    let lock_path = managed_current_lock_path(managed_root);
+    let owner_token = random_hex_token();
+    let payload = serde_json::to_vec(&CurrentLockRecord {
+        pid: std::process::id(),
+        owner_token: owner_token.clone(),
+        acquired_at: now_iso_utc(),
+    })
+    .map_err(|err| format!("failed serializing lock record: {err}"))?;
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&lock_path) {
+            Ok(mut file) => {
+                if let Err(err) = file.write_all(&payload).and_then(|_| file.sync_all()) {
+                    let _ = fs::remove_file(&lock_path);
+                    return Err(format!("failed writing current.lock: {err}"));
+                }
+                break;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                // Evict stale or aged-out corrupt lock files.
+                let mut should_evict = false;
+                if let Ok(raw) = fs::read_to_string(&lock_path) {
+                    match serde_json::from_str::<CurrentLockRecord>(&raw) {
+                        Ok(rec) => {
+                            if !is_pid_alive(rec.pid) {
+                                should_evict = true;
+                            }
+                        }
+                        Err(_) => {
+                            if let Ok(meta) = fs::symlink_metadata(&lock_path) {
+                                if let Ok(modified) = meta.modified() {
+                                    if modified.elapsed().unwrap_or_default()
+                                        >= LOCK_STALE_CORRUPT_AGE
+                                    {
+                                        should_evict = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if should_evict {
+                    let _ = fs::remove_file(&lock_path);
+                    continue;
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "timed out acquiring {}",
+                        lock_path.display()
+                    ));
+                }
+                std::thread::sleep(LOCK_POLL_INTERVAL);
+            }
+            Err(err) => {
+                return Err(format!(
+                    "failed acquiring {}: {err}",
+                    lock_path.display()
+                ));
+            }
+        }
+    }
+
+    let result = action();
+
+    // Release only if we still own the lock token.
+    if let Ok(raw) = fs::read_to_string(&lock_path) {
+        if let Ok(rec) = serde_json::from_str::<CurrentLockRecord>(&raw) {
+            if rec.owner_token == owner_token {
+                let _ = fs::remove_file(&lock_path);
+            }
+        }
+    }
+    result
+}
+
+pub(crate) fn read_managed_current_pointer(
+    managed_root: &Path,
+) -> Result<Option<ManagedCurrentPointer>, String> {
+    let path = managed_current_json_path(managed_root);
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("failed stat on {}: {err}", path.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_CURRENT_JSON_BYTES {
+        return Err(format!("invalid current.json file: {}", path.display()));
+    }
+    let raw = fs::read_to_string(&path)
+        .map_err(|err| format!("failed reading {}: {err}", path.display()))?;
+    let pointer: ManagedCurrentPointer = serde_json::from_str(&raw)
+        .map_err(|err| format!("invalid JSON in {}: {err}", path.display()))?;
+    if pointer.schema_version != 1 {
+        return Err(format!(
+            "unsupported current.json schemaVersion: {}",
+            pointer.schema_version
+        ));
+    }
+    if parse_managed_semver(&pointer.current_slot).is_none()
+        || parse_managed_semver(&pointer.min_security_version).is_none()
+    {
+        return Err("invalid semver in current.json".to_string());
+    }
+    Ok(Some(pointer))
+}
+
+pub(crate) fn write_managed_current_pointer(
+    managed_root: &Path,
+    pointer: &ManagedCurrentPointer,
+) -> Result<(), String> {
+    if pointer.schema_version != 1 {
+        return Err("current.json schemaVersion must be 1".to_string());
+    }
+    if parse_managed_semver(&pointer.current_slot).is_none()
+        || parse_managed_semver(&pointer.min_security_version).is_none()
+    {
+        return Err("invalid semver in current.json".to_string());
+    }
+    if !managed_semver_gte(&pointer.current_slot, &pointer.min_security_version)? {
+        return Err("currentSlot cannot be below minSecurityVersion".to_string());
+    }
+    let mut bytes = serde_json::to_vec_pretty(pointer)
+        .map_err(|err| format!("failed serializing current.json: {err}"))?;
+    bytes.push(b'\n');
+    write_private_bytes_atomic(&managed_current_json_path(managed_root), &bytes)
+}
+
+pub(crate) fn write_managed_slot_lease(
+    managed_root: &Path,
+    slot_id: &str,
+    pid: u32,
+) -> Result<PathBuf, String> {
+    if parse_managed_semver(slot_id).is_none() {
+        return Err(format!("invalid slot_id for lease: {slot_id}"));
+    }
+    let leases = managed_leases_dir(managed_root);
+    ensure_private_dir(&leases)?;
+    let lease_path = leases.join(format!("pid-{pid}.json"));
+    let mut bytes = serde_json::to_vec_pretty(&ManagedSlotLease {
+        schema_version: 1,
+        pid,
+        slot_id: slot_id.to_string(),
+        started_at: now_iso_utc(),
+    })
+    .map_err(|err| format!("failed serializing slot lease: {err}"))?;
+    bytes.push(b'\n');
+    write_private_bytes_atomic(&lease_path, &bytes)?;
+    Ok(lease_path)
+}
+
+pub(crate) fn remove_managed_slot_lease(managed_root: &Path, pid: u32) {
+    let lease_path = managed_leases_dir(managed_root).join(format!("pid-{pid}.json"));
+    let _ = fs::remove_file(lease_path);
+}
+
+pub(crate) fn garbage_collect_managed_slots(managed_root: &Path) -> Vec<String> {
+    let mut pinned = HashSet::<String>::new();
+    if let Ok(Some(pointer)) = read_managed_current_pointer(managed_root) {
+        pinned.insert(pointer.current_slot);
+        if let Some(prev) = pointer.previous_slot {
+            pinned.insert(prev);
+        }
+    }
+
+    let leases_dir = managed_leases_dir(managed_root);
+    if let Ok(entries) = fs::read_dir(&leases_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Some(pid_str) = name
+                .strip_prefix("pid-")
+                .and_then(|s| s.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let Ok(pid) = pid_str.parse::<u32>() else {
+                continue;
+            };
+            if !is_pid_alive(pid) {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(&path) {
+                if let Ok(lease) = serde_json::from_str::<ManagedSlotLease>(&raw) {
+                    pinned.insert(lease.slot_id);
+                }
+            }
+        }
+    }
+
+    let mut removed = Vec::new();
+    let slots_dir = managed_slots_dir(managed_root);
+    let Ok(entries) = fs::read_dir(&slots_dir) else {
+        return removed;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if pinned.contains(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if let Ok(modified) = meta.modified() {
+                if modified.elapsed().unwrap_or_default() < GC_RECENT_GRACE {
+                    continue;
+                }
+            }
+        }
+        // Tolerate Windows EBUSY/EPERM by deferring deletion cleanly.
+        if fs::remove_dir_all(&path).is_ok() {
+            removed.push(name);
+        }
+    }
+    removed
+}
+
+pub(crate) fn validate_and_normalize_archive_path(
+    raw_path: &str,
+    is_dir: bool,
+    max_depth: usize,
+) -> Result<String, String> {
+    if raw_path.is_empty()
+        || raw_path
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err("archive path contains NUL or control characters".to_string());
+    }
+    if raw_path.contains('\\') {
+        return Err(format!("archive path contains backslash: {raw_path}"));
+    }
+    if raw_path.starts_with('/')
+        || raw_path.starts_with("//")
+        || (raw_path.len() >= 2
+            && raw_path.as_bytes()[0].is_ascii_alphabetic()
+            && raw_path.as_bytes()[1] == b':')
+    {
+        return Err(format!("archive path must be relative: {raw_path}"));
+    }
+    let stripped = raw_path.trim_start_matches("./").trim_end_matches('/');
+    if stripped.is_empty() {
+        if is_dir {
+            return Ok(String::new());
+        }
+        return Err("archive file entry has empty path".to_string());
+    }
+    let segments: Vec<&str> = stripped.split('/').collect();
+    if segments.len() > max_depth {
+        return Err(format!(
+            "archive path exceeds max depth ({max_depth}): {raw_path}"
+        ));
+    }
+    for seg in &segments {
+        if seg.is_empty() || *seg == "." || *seg == ".." {
+            return Err(format!("archive path contains unsafe traversal: {raw_path}"));
+        }
+        if seg.contains(':') {
+            return Err(format!(
+                "archive path contains forbidden colon/ADS character: {raw_path}"
+            ));
+        }
+        if seg.ends_with('.') || seg.ends_with(' ') {
+            return Err(format!(
+                "archive path has trailing dot or space: {raw_path}"
+            ));
+        }
+        let stem = seg.split('.').next().unwrap_or(seg).to_ascii_uppercase();
+        if WINDOWS_RESERVED_NAMES.contains(&stem.as_str()) {
+            return Err(format!(
+                "archive path uses Windows reserved device name: {raw_path}"
+            ));
+        }
+    }
+    Ok(segments.join("/"))
+}
+
+fn open_exclusive_nofollow_file(dest: &Path, executable: bool) -> Result<File, String> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(if executable { 0o755 } else { 0o644 });
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            const O_NOFOLLOW: i32 = if cfg!(target_os = "macos") {
+                0x0100
+            } else {
+                0x20000
+            };
+            opts.custom_flags(O_NOFOLLOW);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+
+    opts.open(dest)
+        .map_err(|err| format!("failed creating extracted file {}: {err}", dest.display()))
+}
+
+fn copy_bounded<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    max_file_bytes: u64,
+    total_written: &mut u64,
+    max_total_bytes: u64,
+) -> Result<u64, String> {
+    let mut buf = [0u8; 32 * 1024];
+    let mut file_written = 0u64;
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|err| format!("failed reading archive entry stream: {err}"))?;
+        if n == 0 {
+            break;
+        }
+        file_written = file_written
+            .checked_add(n as u64)
+            .ok_or_else(|| "archive file byte count overflow".to_string())?;
+        if file_written > max_file_bytes {
+            return Err(format!(
+                "archive file exceeded single-file byte cap ({max_file_bytes})"
+            ));
+        }
+        *total_written = total_written
+            .checked_add(n as u64)
+            .ok_or_else(|| "archive total byte count overflow".to_string())?;
+        if *total_written > max_total_bytes {
+            return Err(format!(
+                "archive exceeded total uncompressed byte cap ({max_total_bytes})"
+            ));
+        }
+        writer
+            .write_all(&buf[..n])
+            .map_err(|err| format!("failed writing extracted file: {err}"))?;
+    }
+    Ok(file_written)
+}
+
+#[cfg(test)]
+pub(crate) fn extract_managed_slot_targz(
+    archive_path: &Path,
+    managed_root: &Path,
+    version: &str,
+) -> Result<PathBuf, String> {
+    extract_managed_slot_targz_replacing(archive_path, managed_root, version, false)
+}
+
+#[cfg(test)]
+pub(crate) fn extract_managed_slot_targz_replacing(
+    archive_path: &Path,
+    managed_root: &Path,
+    version: &str,
+    force_replace: bool,
+) -> Result<PathBuf, String> {
+    let final_slot_dir = managed_slot_dir(managed_root, version)?;
+    if !force_replace && final_slot_dir.join("dist").join("cli").join("index.js").is_file() {
+        return Ok(final_slot_dir);
+    }
+    let stage_dir = extract_managed_slot_targz_to_staging(archive_path, managed_root, version)?;
+    publish_staged_managed_slot(&stage_dir, managed_root, version, force_replace)
+}
+
+/// Extract a verified daemon slot `.tar.gz` into a private `0700` staging directory so callers
+/// can health-probe the staged entrypoint BEFORE replacing any existing target slot directory.
+pub(crate) fn extract_managed_slot_targz_to_staging(
+    archive_path: &Path,
+    managed_root: &Path,
+    version: &str,
+) -> Result<PathBuf, String> {
+    let _ = managed_slot_dir(managed_root, version)?;
+    ensure_private_dir(&managed_slots_dir(managed_root))?;
+    let staging_parent = managed_staging_dir(managed_root);
+    ensure_private_dir(&staging_parent)?;
+    let stage_dir = staging_parent.join(format!("slot-{version}-{}", now_unix_nanos()));
+    ensure_private_dir(&stage_dir)?;
+
+    let extract_res = (|| -> Result<(), String> {
+        let meta = fs::symlink_metadata(archive_path)
+            .map_err(|err| format!("failed stat on slot archive: {err}"))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err("slot archive must be a regular non-symlink file".to_string());
+        }
+        if meta.len() > SLOT_MAX_COMPRESSED_BYTES {
+            return Err("slot archive exceeds compressed byte cap".to_string());
+        }
+
+        let file = File::open(archive_path)
+            .map_err(|err| format!("failed opening slot archive: {err}"))?;
+        let decoder = GzDecoder::new(file);
+        let mut archive = Archive::new(decoder);
+
+        let mut seen_case_folded = HashSet::<String>::new();
+        let mut entry_count = 0usize;
+        let mut total_bytes = 0u64;
+
+        let entries = archive
+            .entries()
+            .map_err(|err| format!("failed reading tar entries: {err}"))?;
+        for entry_res in entries {
+            let mut entry =
+                entry_res.map_err(|err| format!("corrupt tar entry header: {err}"))?;
+            entry_count += 1;
+            if entry_count > SLOT_MAX_ENTRIES {
+                return Err(format!(
+                    "slot archive exceeded max entry count ({SLOT_MAX_ENTRIES})"
+                ));
+            }
+            let entry_type = entry.header().entry_type();
+            let raw_path = entry
+                .path()
+                .map_err(|err| format!("invalid tar entry path: {err}"))?
+                .to_string_lossy()
+                .into_owned();
+            match entry_type {
+                EntryType::Directory => {
+                    let rel = validate_and_normalize_archive_path(
+                        &raw_path,
+                        true,
+                        SLOT_MAX_PATH_DEPTH,
+                    )?;
+                    if !rel.is_empty() {
+                        let lowered = rel.to_ascii_lowercase();
+                        if !seen_case_folded.insert(lowered) {
+                            return Err(format!("duplicate/case-colliding archive path: {rel}"));
+                        }
+                        fs::create_dir_all(stage_dir.join(&rel))
+                            .map_err(|err| format!("failed creating dir {rel}: {err}"))?;
+                    }
+                }
+                EntryType::Regular | EntryType::Continuous => {
+                    let rel = validate_and_normalize_archive_path(
+                        &raw_path,
+                        false,
+                        SLOT_MAX_PATH_DEPTH,
+                    )?;
+                    let lowered = rel.to_ascii_lowercase();
+                    if !seen_case_folded.insert(lowered) {
+                        return Err(format!("duplicate/case-colliding archive path: {rel}"));
+                    }
+                    let dest = stage_dir.join(&rel);
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|err| format!("failed creating parent dir: {err}"))?;
+                    }
+                    let executable = SLOT_EXECUTABLE_ALLOWLIST.contains(&rel.as_str());
+                    let mut out = open_exclusive_nofollow_file(&dest, executable)?;
+                    copy_bounded(
+                        &mut entry,
+                        &mut out,
+                        SLOT_MAX_SINGLE_FILE_BYTES,
+                        &mut total_bytes,
+                        SLOT_MAX_UNCOMPRESSED_BYTES,
+                    )?;
+                    out.sync_all()
+                        .map_err(|err| format!("failed syncing {rel}: {err}"))?;
+                }
+                _ => {
+                    return Err(format!(
+                        "forbidden tar entry type {:?} at {raw_path}",
+                        entry_type
+                    ));
+                }
+            }
+        }
+
+        for required in [
+            "package.json",
+            "dist/cli/index.js",
+            "dist/assets/quickjs/package.json",
+        ] {
+            if !stage_dir.join(required).is_file() {
+                return Err(format!(
+                    "extracted daemon slot missing required file: {required}"
+                ));
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = extract_res {
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(err);
+    }
+
+    Ok(stage_dir)
+}
+
+/// Atomically publish a health-verified staged daemon slot into `<managedRoot>/slots/<version>`.
+pub(crate) fn publish_staged_managed_slot(
+    stage_dir: &Path,
+    managed_root: &Path,
+    version: &str,
+    force_replace: bool,
+) -> Result<PathBuf, String> {
+    let final_slot_dir = managed_slot_dir(managed_root, version)?;
+    let staging_parent = managed_staging_dir(managed_root);
+    ensure_private_dir(&managed_slots_dir(managed_root))?;
+    ensure_private_dir(&staging_parent)?;
+
+    if force_replace && final_slot_dir.exists() {
+        let backup_dir = staging_parent.join(format!("slot-replaced-{version}-{}", now_unix_nanos()));
+        rename_dir_with_retry(&final_slot_dir, &backup_dir).map_err(|err| {
+            let _ = fs::remove_dir_all(stage_dir);
+            format!(
+                "failed moving aside broken slot {}: {err}",
+                final_slot_dir.display()
+            )
+        })?;
+        if let Err(err) = rename_dir_with_retry(stage_dir, &final_slot_dir) {
+            let _ = rename_dir_with_retry(&backup_dir, &final_slot_dir);
+            let _ = fs::remove_dir_all(stage_dir);
+            return Err(format!(
+                "failed replacing slot {}: {err}",
+                final_slot_dir.display()
+            ));
+        }
+        let _ = fs::remove_dir_all(&backup_dir);
+        sync_parent_dir(&final_slot_dir);
+        return Ok(final_slot_dir);
+    }
+
+    if let Err(err) = rename_dir_with_retry(stage_dir, &final_slot_dir) {
+        let _ = fs::remove_dir_all(stage_dir);
+        if final_slot_dir.join("dist").join("cli").join("index.js").is_file() {
+            return Ok(final_slot_dir);
+        }
+        return Err(format!(
+            "failed publishing staged slot to {}: {err}",
+            final_slot_dir.display()
+        ));
+    }
+    sync_parent_dir(&final_slot_dir);
+    Ok(final_slot_dir)
+}
+
+/// Extract minimal POSIX Node 22 runtime (`bin/node` + `LICENSE`) into a private staging directory.
+pub(crate) fn extract_minimal_node_targz_to_staging(
+    archive_path: &Path,
+    managed_root: &Path,
+    node_version: &str,
+) -> Result<PathBuf, String> {
+    let _ = managed_node_dir(managed_root, node_version)?;
+    ensure_private_dir(&managed_root.join("node"))?;
+    let staging_parent = managed_staging_dir(managed_root);
+    ensure_private_dir(&staging_parent)?;
+    let stage_dir = staging_parent.join(format!("node-{node_version}-{}", now_unix_nanos()));
+    ensure_private_dir(&stage_dir)?;
+
+    let extract_res = (|| -> Result<(), String> {
+        let file = File::open(archive_path)
+            .map_err(|err| format!("failed opening Node archive: {err}"))?;
+        let decoder = GzDecoder::new(file);
+        let mut archive = Archive::new(decoder);
+
+        let mut seen_case_folded = HashSet::<String>::new();
+        let mut entry_count = 0usize;
+        let mut total_bytes = 0u64;
+        let mut found_node = false;
+
+        let entries = archive
+            .entries()
+            .map_err(|err| format!("failed reading Node tar entries: {err}"))?;
+        for entry_res in entries {
+            let mut entry =
+                entry_res.map_err(|err| format!("corrupt Node tar entry: {err}"))?;
+            entry_count += 1;
+            if entry_count > NODE_MAX_ENTRIES {
+                return Err("Node archive exceeded entry cap".to_string());
+            }
+            let entry_type = entry.header().entry_type();
+            let raw_path = entry
+                .path()
+                .map_err(|err| format!("invalid Node tar path: {err}"))?
+                .to_string_lossy()
+                .into_owned();
+            // Validate every path (even entries we skip) so traversal/malicious entries always fail closed.
+            let is_dir = entry_type == EntryType::Directory;
+            let norm = validate_and_normalize_archive_path(&raw_path, is_dir, 16)?;
+            if norm.is_empty() || is_dir {
+                continue;
+            }
+            // Strip single top-level directory (`node-v22.x.y-.../`).
+            let Some((_top, inner)) = norm.split_once('/') else {
+                continue;
+            };
+            let target_rel = match inner {
+                "bin/node" => Some(("bin/node", true)),
+                "LICENSE" => Some(("LICENSE", false)),
+                _ => None,
+            };
+            let Some((rel, executable)) = target_rel else {
+                continue;
+            };
+            if !matches!(entry_type, EntryType::Regular | EntryType::Continuous) {
+                return Err(format!(
+                    "Node runtime entry {rel} must be a regular file (got {:?})",
+                    entry_type
+                ));
+            }
+            if !seen_case_folded.insert(rel.to_ascii_lowercase()) {
+                return Err(format!("duplicate Node archive entry: {rel}"));
+            }
+            let dest = stage_dir.join(rel);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|err| format!("failed creating Node dir: {err}"))?;
+            }
+            let mut out = open_exclusive_nofollow_file(&dest, executable)?;
+            copy_bounded(
+                &mut entry,
+                &mut out,
+                NODE_MAX_SINGLE_FILE_BYTES,
+                &mut total_bytes,
+                NODE_MAX_SINGLE_FILE_BYTES + 1024 * 1024,
+            )?;
+            out.sync_all()
+                .map_err(|err| format!("failed syncing {rel}: {err}"))?;
+            if rel == "bin/node" {
+                found_node = true;
+            }
+        }
+        if !found_node {
+            return Err("Node .tar.gz archive missing bin/node".to_string());
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = extract_res {
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(err);
+    }
+
+    Ok(stage_dir)
+}
+
+/// Atomically publish a health-verified staged Node runtime directory into `<managedRoot>/node/v<ver>`.
+pub(crate) fn publish_staged_managed_node(
+    stage_dir: &Path,
+    managed_root: &Path,
+    node_version: &str,
+    is_windows_archive: bool,
+    force_replace: bool,
+) -> Result<PathBuf, String> {
+    let final_node_dir = managed_node_dir(managed_root, node_version)?;
+    let final_bin = if is_windows_archive {
+        final_node_dir.join("node.exe")
+    } else {
+        final_node_dir.join("bin").join("node")
+    };
+    ensure_private_dir(&managed_root.join("node"))?;
+    let staging_parent = managed_staging_dir(managed_root);
+    ensure_private_dir(&staging_parent)?;
+
+    if force_replace && final_node_dir.exists() {
+        let backup_dir =
+            staging_parent.join(format!("node-replaced-{node_version}-{}", now_unix_nanos()));
+        rename_dir_with_retry(&final_node_dir, &backup_dir).map_err(|err| {
+            let _ = fs::remove_dir_all(stage_dir);
+            format!(
+                "failed moving aside broken Node runtime {}: {err}",
+                final_node_dir.display()
+            )
+        })?;
+        if let Err(err) = rename_dir_with_retry(stage_dir, &final_node_dir) {
+            let _ = rename_dir_with_retry(&backup_dir, &final_node_dir);
+            let _ = fs::remove_dir_all(stage_dir);
+            return Err(format!(
+                "failed replacing Node runtime {}: {err}",
+                final_node_dir.display()
+            ));
+        }
+        let _ = fs::remove_dir_all(&backup_dir);
+        sync_parent_dir(&final_node_dir);
+        return Ok(final_bin);
+    }
+
+    if let Err(err) = rename_dir_with_retry(stage_dir, &final_node_dir) {
+        let _ = fs::remove_dir_all(stage_dir);
+        if final_bin.is_file() {
+            return Ok(final_bin);
+        }
+        return Err(format!(
+            "failed publishing Node runtime to {}: {err}",
+            final_node_dir.display()
+        ));
+    }
+    sync_parent_dir(&final_node_dir);
+    Ok(final_bin)
+}
+
+#[cfg(test)]
+pub(crate) fn extract_minimal_node_targz(
+    archive_path: &Path,
+    managed_root: &Path,
+    node_version: &str,
+) -> Result<PathBuf, String> {
+    let final_node_dir = managed_node_dir(managed_root, node_version)?;
+    let final_bin = final_node_dir.join("bin").join("node");
+    if final_bin.is_file() {
+        return Ok(final_bin);
+    }
+    let stage_dir = extract_minimal_node_targz_to_staging(archive_path, managed_root, node_version)?;
+    publish_staged_managed_node(&stage_dir, managed_root, node_version, false, false)
+}
+
+/// Extract minimal Windows Node 22 runtime (`node.exe` + `LICENSE`) into a private staging directory.
+/// Compiled across all desktop targets so Linux/macOS/Windows CI all execute `.zip` security fault tests
+/// and `cargo machete` stays clean.
+pub(crate) fn extract_minimal_node_zip_to_staging(
+    archive_path: &Path,
+    managed_root: &Path,
+    node_version: &str,
+) -> Result<PathBuf, String> {
+    let _ = managed_node_dir(managed_root, node_version)?;
+    ensure_private_dir(&managed_root.join("node"))?;
+    let staging_parent = managed_staging_dir(managed_root);
+    ensure_private_dir(&staging_parent)?;
+    let stage_dir = staging_parent.join(format!("node-win-{node_version}-{}", now_unix_nanos()));
+    ensure_private_dir(&stage_dir)?;
+
+    let extract_res = (|| -> Result<(), String> {
+        let file = File::open(archive_path)
+            .map_err(|err| format!("failed opening Node zip archive: {err}"))?;
+        let mut archive = ZipArchive::new(file)
+            .map_err(|err| format!("corrupt Node zip archive: {err}"))?;
+        if archive.len() > NODE_MAX_ENTRIES {
+            return Err("Node zip archive exceeded entry cap".to_string());
+        }
+
+        let mut seen_all_paths = HashSet::<String>::new();
+        let mut seen_extracted = HashSet::<String>::new();
+        let mut total_bytes = 0u64;
+        let mut found_node_exe = false;
+
+        for idx in 0..archive.len() {
+            let mut entry = archive
+                .by_index(idx)
+                .map_err(|err| format!("failed reading zip entry {idx}: {err}"))?;
+            let raw_name = entry
+                .name()
+                .map_err(|err| format!("invalid zip entry name at {idx}: {err}"))?
+                .into_owned();
+            let is_dir = entry.is_dir();
+
+            // Reject any Unix symlink stored inside the zip (S_IFLNK = 0o120000).
+            if let Some(mode) = entry.unix_mode() {
+                if (mode & 0o170000) == 0o120000 {
+                    return Err(format!("forbidden symlink entry in zip archive: {raw_name}"));
+                }
+            }
+
+            let norm = validate_and_normalize_archive_path(&raw_name, is_dir, 16)?;
+            if !norm.is_empty() && !seen_all_paths.insert(norm.to_ascii_lowercase()) {
+                return Err(format!(
+                    "duplicate/case-colliding entry in zip archive: {raw_name}"
+                ));
+            }
+            if is_dir || norm.is_empty() {
+                continue;
+            }
+            let Some((_top, inner)) = norm.split_once('/') else {
+                continue;
+            };
+            let target_rel = match inner {
+                "node.exe" => Some("node.exe"),
+                "LICENSE" => Some("LICENSE"),
+                _ => None,
+            };
+            let Some(rel) = target_rel else {
+                continue;
+            };
+            if !seen_extracted.insert(rel.to_ascii_lowercase()) {
+                return Err(format!("duplicate Node zip payload: {rel}"));
+            }
+            let dest = stage_dir.join(rel);
+            let mut out = open_exclusive_nofollow_file(&dest, rel == "node.exe")?;
+            copy_bounded(
+                &mut entry,
+                &mut out,
+                NODE_MAX_SINGLE_FILE_BYTES,
+                &mut total_bytes,
+                NODE_MAX_SINGLE_FILE_BYTES + 1024 * 1024,
+            )?;
+            out.sync_all()
+                .map_err(|err| format!("failed syncing {rel}: {err}"))?;
+            if rel == "node.exe" {
+                found_node_exe = true;
+            }
+        }
+        if !found_node_exe {
+            return Err("Node .zip archive missing node.exe".to_string());
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = extract_res {
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(err);
+    }
+
+    Ok(stage_dir)
+}
+
+#[cfg(test)]
+pub(crate) fn extract_minimal_node_zip(
+    archive_path: &Path,
+    managed_root: &Path,
+    node_version: &str,
+) -> Result<PathBuf, String> {
+    let final_node_dir = managed_node_dir(managed_root, node_version)?;
+    let final_exe = final_node_dir.join("node.exe");
+    if final_exe.is_file() {
+        return Ok(final_exe);
+    }
+    let stage_dir = extract_minimal_node_zip_to_staging(archive_path, managed_root, node_version)?;
+    publish_staged_managed_node(&stage_dir, managed_root, node_version, true, false)
+}
+
+pub(crate) struct VerifiedDownloadSpec<'a> {
+    pub(crate) primary_url: &'a str,
+    pub(crate) fallback_url: Option<&'a str>,
+    pub(crate) dest_dir: &'a Path,
+    pub(crate) max_bytes: u64,
+    pub(crate) expected_sha256: &'a str,
+    pub(crate) minisign: Option<&'a PreparedStreamVerifier>,
+    pub(crate) allow_localhost_http: bool,
+}
+
+/// Download a verified file using bounded `Response::chunk()` streaming while simultaneously
+/// computing SHA-256 and (optionally) streaming BLAKE2b-512 Minisign verification.
+pub(crate) async fn download_verified_file(
+    client: &reqwest::Client,
+    spec: &VerifiedDownloadSpec<'_>,
+) -> Result<NamedTempFile, String> {
+    if !is_valid_sha256_hex(spec.expected_sha256) {
+        return Err("expected_sha256 must be 64 lowercase hex characters".to_string());
+    }
+    ensure_private_dir(spec.dest_dir)?;
+
+    let mut urls = vec![spec.primary_url];
+    if let Some(fb) = spec.fallback_url {
+        urls.push(fb);
+    }
+
+    let mut last_err = String::from("no download URLs provided");
+    for url in urls {
+        match download_single_verified_url(client, url, spec).await {
+            Ok(file) => return Ok(file),
+            Err(err) => {
+                last_err = err;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+async fn download_single_verified_url(
+    client: &reqwest::Client,
+    initial_url: &str,
+    spec: &VerifiedDownloadSpec<'_>,
+) -> Result<NamedTempFile, String> {
+    let mut current_url =
+        validate_allowed_release_url(initial_url, spec.allow_localhost_http)?;
+    let mut response = None;
+
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        let resp = client
+            .get(current_url.clone())
+            .send()
+            .await
+            .map_err(|err| format!("download request failed for {current_url}: {err}"))?;
+        let status = resp.status();
+        if status.is_redirection() {
+            if hop >= MAX_REDIRECT_HOPS {
+                return Err(format!("too many redirects downloading {initial_url}"));
+            }
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "redirect response missing Location header".to_string())?;
+            let resolved = current_url
+                .join(loc)
+                .map_err(|err| format!("invalid redirect Location '{loc}': {err}"))?;
+            current_url =
+                validate_allowed_redirect_url(resolved.as_str(), spec.allow_localhost_http)?;
+            continue;
+        }
+        if !status.is_success() {
+            return Err(format!(
+                "download failed for {current_url}: HTTP {}",
+                status.as_u16()
+            ));
+        }
+        response = Some(resp);
+        break;
+    }
+
+    let mut resp = response.ok_or_else(|| "redirect loop exhausted".to_string())?;
+    if let Some(len) = resp.content_length() {
+        if len > spec.max_bytes {
+            return Err(format!(
+                "download Content-Length ({len}) exceeds byte cap ({})",
+                spec.max_bytes
+            ));
+        }
+    }
+
+    let mut temp = NamedTempFile::new_in(spec.dest_dir)
+        .map_err(|err| format!("failed creating download temp file: {err}"))?;
+    let mut sha = Sha256::new();
+    let mut sig_stream = match spec.minisign {
+        Some(verifier) => Some(verifier.start_stream()?),
+        None => None,
+    };
+
+    let mut written = 0u64;
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|err| format!("stream error downloading {current_url}: {err}"))?
+    {
+        written = written
+            .checked_add(chunk.len() as u64)
+            .ok_or_else(|| "download byte counter overflow".to_string())?;
+        if written > spec.max_bytes {
+            return Err(format!("download exceeded byte cap ({})", spec.max_bytes));
+        }
+        sha.update(&chunk);
+        if let Some(stream) = sig_stream.as_mut() {
+            stream.update(&chunk);
+        }
+        temp.write_all(&chunk)
+            .map_err(|err| format!("failed writing download chunk: {err}"))?;
+    }
+    temp.as_file()
+        .sync_all()
+        .map_err(|err| format!("failed syncing downloaded file: {err}"))?;
+
+    let digest = sha.finalize();
+    let mut actual_hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut actual_hex, "{b:02x}");
+    }
+    if actual_hex != spec.expected_sha256 {
+        return Err(format!(
+            "SHA-256 mismatch for {current_url}: expected {}, got {actual_hex}",
+            spec.expected_sha256
+        ));
+    }
+    if let Some(mut stream) = sig_stream {
+        stream
+            .finalize()
+            .map_err(|err| format!("Minisign stream verification failed: {err}"))?;
+    }
+    Ok(temp)
+}
+
+/// Fetch a small release metadata or signature file (`manifest*.json`, `.minisig`) while
+/// following up to `MAX_REDIRECT_HOPS` redirects strictly through the allowlisted release hosts.
+pub(crate) async fn fetch_small_text(
+    client: &reqwest::Client,
+    initial_url: &str,
+    max_bytes: usize,
+    allow_localhost_http: bool,
+) -> Result<Vec<u8>, String> {
+    let mut current_url = validate_allowed_release_url(initial_url, allow_localhost_http)?;
+    let mut response = None;
+
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        let resp = client
+            .get(current_url.clone())
+            .send()
+            .await
+            .map_err(|err| format!("failed fetching {current_url}: {err}"))?;
+        let status = resp.status();
+        if status.is_redirection() {
+            if hop >= MAX_REDIRECT_HOPS {
+                return Err(format!("too many redirects fetching {initial_url}"));
+            }
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "redirect response missing Location header".to_string())?;
+            let resolved = current_url
+                .join(loc)
+                .map_err(|err| format!("invalid redirect Location '{loc}': {err}"))?;
+            current_url = validate_allowed_redirect_url(resolved.as_str(), allow_localhost_http)?;
+            continue;
+        }
+        if !status.is_success() {
+            return Err(format!("HTTP {} fetching {current_url}", status.as_u16()));
+        }
+        response = Some(resp);
+        break;
+    }
+
+    let mut resp = response.ok_or_else(|| "redirect loop exhausted".to_string())?;
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err(format!("response exceeded {max_bytes} bytes: {current_url}"));
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|err| format!("stream error fetching {current_url}: {err}"))?
+    {
+        if out.len() + chunk.len() > max_bytes {
+            return Err(format!("response exceeded {max_bytes} bytes: {current_url}"));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+pub(crate) fn build_no_redirect_http_client() -> Result<reqwest::Client, String> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|err| format!("failed constructing HTTP client: {err}"))
+}
+
+pub(crate) fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path)
+        .map_err(|err| format!("failed opening {} for hashing: {err}", path.display()))?;
+    let mut sha = Sha256::new();
+    let mut buf = [0u8; 32 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|err| format!("failed reading {} for hashing: {err}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+    }
+    let digest = sha.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+/// Write space-free POSIX wrapper `<managedRoot>/bin/alook` (`0755`).
+pub(crate) fn install_posix_cli_wrapper(managed_root: &Path) -> Result<PathBuf, String> {
+    let bin_dir = managed_bin_dir(managed_root);
+    ensure_private_dir(&bin_dir)?;
+    let wrapper_path = bin_dir.join("alook");
+    let script = r#"#!/bin/sh
+set -eu
+ROOT="${ALOOK_MANAGED_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
+PTR="$ROOT/current.json"
+if [ ! -f "$PTR" ]; then
+  echo "alook: missing managed runtime pointer: $PTR" >&2
+  exit 1
+fi
+unset NODE_OPTIONS NODE_PATH NODE_INSPECT NODE_INSPECT_RESUME_ON_START LD_PRELOAD LD_LIBRARY_PATH APPDIR APPIMAGE
+for var in $(env | awk -F= '/^DYLD_/{print $1}'); do
+  unset "$var"
+done
+if [ -n "${NODE_EXTRA_CA_CERTS:-}" ]; then
+  if [ -L "$NODE_EXTRA_CA_CERTS" ] || [ ! -f "$NODE_EXTRA_CA_CERTS" ]; then
+    unset NODE_EXTRA_CA_CERTS
+  fi
+fi
+NODE_VER=$(sed -n 's/.*"nodeVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
+CUR_SLOT=$(sed -n 's/.*"currentSlot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
+PREV_SLOT=$(sed -n 's/.*"previousSlot"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
+MIN_SEC=$(sed -n 's/.*"minSecurityVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PTR" | head -n 1)
+semver_ge() {
+  a="${1#v}"; b="${2#v}"
+  [ -z "$b" ] && return 0
+  [ -z "$a" ] && return 1
+  a="${a%%+*}"; b="${b%%+*}"
+  a_main="${a%%-*}"; b_main="${b%%-*}"
+  a_pre=""; b_pre=""
+  [ "$a" != "$a_main" ] && a_pre="${a#*-}"
+  [ "$b" != "$b_main" ] && b_pre="${b#*-}"
+  IFS=.; set -- $a_main; a1="${1:-0}"; a2="${2:-0}"; a3="${3:-0}"
+  set -- $b_main; b1="${1:-0}"; b2="${2:-0}"; b3="${3:-0}"; unset IFS
+  case "$a1$a2$a3$b1$b2$b3" in *[!0-9]*) return 1 ;; esac
+  [ "$a1" -gt "$b1" ] && return 0; [ "$a1" -lt "$b1" ] && return 1
+  [ "$a2" -gt "$b2" ] && return 0; [ "$a2" -lt "$b2" ] && return 1
+  [ "$a3" -gt "$b3" ] && return 0; [ "$a3" -lt "$b3" ] && return 1
+  [ -z "$a_pre" ] && return 0
+  [ -z "$b_pre" ] && return 1
+  while [ -n "$a_pre" ] || [ -n "$b_pre" ]; do
+    [ -z "$a_pre" ] && return 1
+    [ -z "$b_pre" ] && return 0
+    ap="${a_pre%%.*}"; bp="${b_pre%%.*}"
+    if [ "$ap" = "$a_pre" ]; then a_pre=""; else a_pre="${a_pre#*.}"; fi
+    if [ "$bp" = "$b_pre" ]; then b_pre=""; else b_pre="${b_pre#*.}"; fi
+    [ "$ap" = "$bp" ] && continue
+    case "$ap" in *[!0-9]*|"") a_num=0 ;; *) a_num=1 ;; esac
+    case "$bp" in *[!0-9]*|"") b_num=0 ;; *) b_num=1 ;; esac
+    if [ "$a_num" -eq 1 ] && [ "$b_num" -eq 1 ]; then
+      [ "$ap" -gt "$bp" ] && return 0 || return 1
+    elif [ "$a_num" -eq 1 ]; then
+      return 1
+    elif [ "$b_num" -eq 1 ]; then
+      return 0
+    else
+      [ "$(printf '%s\n%s\n' "$ap" "$bp" | LC_ALL=C sort | head -n 1)" = "$bp" ] && return 0 || return 1
+    fi
+  done
+  return 0
+}
+NODE_BIN="$ROOT/node/v${NODE_VER#v}/bin/node"
+SLOT_ID=""
+ENTRY=""
+if [ -n "$CUR_SLOT" ] && semver_ge "$CUR_SLOT" "$MIN_SEC" && [ -f "$ROOT/slots/$CUR_SLOT/dist/cli/index.js" ]; then
+  SLOT_ID="$CUR_SLOT"
+  ENTRY="$ROOT/slots/$SLOT_ID/dist/cli/index.js"
+elif [ -n "$PREV_SLOT" ] && semver_ge "$PREV_SLOT" "$MIN_SEC" && [ -f "$ROOT/slots/$PREV_SLOT/dist/cli/index.js" ]; then
+  SLOT_ID="$PREV_SLOT"
+  ENTRY="$ROOT/slots/$SLOT_ID/dist/cli/index.js"
+fi
+if [ ! -x "$NODE_BIN" ] || [ ! -f "$ENTRY" ]; then
+  echo "alook: managed runtime slot unavailable under $ROOT" >&2
+  exit 1
+fi
+export ALOOK_INSTALL_SOURCE="managed-slot"
+export ALOOK_MANAGED_ROOT="$ROOT"
+export ALOOK_DAEMON_SLOT_ID="$SLOT_ID"
+exec "$NODE_BIN" --use-system-ca "$ENTRY" "$@"
+"#;
+    write_private_bytes_atomic(&wrapper_path, script.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
+            .map_err(|err| format!("failed setting 0755 on {}: {err}", wrapper_path.display()))?;
+    }
+    Ok(wrapper_path)
+}
+
+/// Deploy and verify the bundled Windows `alook-cli-shim.exe` into `<managedRoot>/bin/alook.exe`.
+pub(crate) fn install_and_verify_windows_cli_shim(
+    bundled_shim: &Path,
+    managed_root: &Path,
+) -> Result<PathBuf, String> {
+    let bundled_meta = fs::symlink_metadata(bundled_shim)
+        .map_err(|err| format!("bundled alook-cli-shim.exe missing: {err}"))?;
+    if bundled_meta.file_type().is_symlink() || !bundled_meta.is_file() {
+        return Err("bundled alook-cli-shim.exe must be a regular non-symlink file".to_string());
+    }
+    let expected_hash = sha256_file_hex(bundled_shim)?;
+    let bin_dir = managed_bin_dir(managed_root);
+    ensure_private_dir(&bin_dir)?;
+    let target = bin_dir.join("alook.exe");
+
+    let needs_copy = match fs::symlink_metadata(&target) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() => {
+            sha256_file_hex(&target).ok().as_deref() != Some(expected_hash.as_str())
+        }
+        _ => true,
+    };
+    if needs_copy {
+        let bytes = fs::read(bundled_shim)
+            .map_err(|err| format!("failed reading bundled alook-cli-shim.exe: {err}"))?;
+        write_private_bytes_atomic(&target, &bytes)?;
+    }
+    let deployed_hash = sha256_file_hex(&target)?;
+    if deployed_hash != expected_hash {
+        return Err("deployed alook.exe failed SHA-256 verification".to_string());
+    }
+    Ok(target)
+}
+
+#[cfg(windows)]
+pub(crate) fn detect_windows_arm64_host() -> bool {
+    use windows::Win32::System::SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64};
+    use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+
+    let mut process_machine = IMAGE_FILE_MACHINE(0);
+    let mut native_machine = IMAGE_FILE_MACHINE(0);
+    let ok = unsafe {
+        IsWow64Process2(
+            GetCurrentProcess(),
+            &mut process_machine,
+            Some(&mut native_machine),
+        )
+    }
+    .is_ok();
+    ok && native_machine == IMAGE_FILE_MACHINE_ARM64
+}
+
+#[cfg(not(windows))]
+pub(crate) fn detect_windows_arm64_host() -> bool {
+    false
+}
+
+#[cfg(windows)]
+pub(crate) fn resolve_short_path_if_available(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let needed = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), None) };
+    if needed == 0 {
+        return path.to_path_buf();
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) };
+    if written == 0 || written >= needed {
+        return path.to_path_buf();
+    }
+    PathBuf::from(OsString::from_wide(&buf[..written as usize]))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn resolve_short_path_if_available(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+pub(crate) fn sanitize_managed_daemon_env(
+    entries: impl IntoIterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    let mut seen = HashMap::<String, usize>::new();
+    let mut out = Vec::<(String, String)>::new();
+
+    for (key, value) in entries {
+        let upper = key.to_ascii_uppercase();
+        if upper.starts_with("DYLD_") || STRIPPED_EXACT_ENV_KEYS.contains(&upper.as_str()) {
+            continue;
+        }
+        if upper == NODE_EXTRA_CA_CERTS_ENV {
+            let trimmed = value.trim();
+            let valid = !trimmed.is_empty()
+                && fs::symlink_metadata(trimmed)
+                    .map(|m| !m.file_type().is_symlink() && m.is_file())
+                    .unwrap_or(false);
+            if !valid {
+                continue;
+            }
+        }
+        if let Some(&idx) = seen.get(&upper) {
+            out[idx] = (key, value);
+        } else {
+            seen.insert(upper, out.len());
+            out.push((key, value));
+        }
+    }
+    out
+}
+
+pub(crate) fn managed_node_args_for_entry(
+    slot_cli_entry: &Path,
+    extra_args: &[String],
+) -> Vec<OsString> {
+    let mut args = Vec::with_capacity(2 + extra_args.len());
+    args.push(OsString::from("--use-system-ca"));
+    args.push(slot_cli_entry.as_os_str().to_os_string());
+    for arg in extra_args {
+        args.push(OsString::from(arg));
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use tar::{Builder, Header};
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    fn make_temp_root(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "alook-managed-rt-{label}-{}-{}",
+            std::process::id(),
+            now_unix_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_targz(path: &Path, entries: &[(&str, EntryType, &[u8])]) {
+        let file = File::create(path).unwrap();
+        let enc = GzEncoder::new(file, Compression::default());
+        let mut tar = Builder::new(enc);
+        for (name, kind, data) in entries {
+            let mut header = Header::new_gnu();
+            header.set_entry_type(*kind);
+            header.set_size(if *kind == EntryType::Regular {
+                data.len() as u64
+            } else {
+                0
+            });
+            header.set_mode(0o644);
+            header.set_cksum();
+            if *kind == EntryType::Symlink || *kind == EntryType::Link {
+                tar.append_link(&mut header, *name, "target").unwrap();
+            } else {
+                tar.append_data(&mut header, *name, *data).unwrap();
+            }
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, Option<u32>, &[u8])]) {
+        let file = File::create(path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        for (name, unix_mode, data) in entries {
+            let mut opts = SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            if let Some(mode) = unix_mode {
+                opts = opts.unix_permissions(*mode);
+            }
+            writer.start_file(*name, opts).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn rejects_hostile_archive_paths_and_reserved_names() {
+        for bad in [
+            "../escape.js",
+            "a/../../escape.js",
+            "/etc/passwd",
+            "//server/share/file",
+            "C:/Windows/System32/cmd.exe",
+            "dist\\cli\\index.js",
+            "dist/file:ads.txt",
+            "dist/CON.js",
+            "dist/NUL",
+            "dist/com1.txt",
+            "dist/trailing.",
+            "dist/trailing ",
+            "a/b/c/d/e/f/g/h/i.js",
+            "bad\0name",
+        ] {
+            assert!(
+                validate_and_normalize_archive_path(bad, false, SLOT_MAX_PATH_DEPTH).is_err(),
+                "expected reject for {bad}"
+            );
+        }
+        assert_eq!(
+            validate_and_normalize_archive_path("./dist/cli/index.js", false, SLOT_MAX_PATH_DEPTH)
+                .unwrap(),
+            "dist/cli/index.js"
+        );
+    }
+
+    #[test]
+    fn extracts_valid_slot_targz_and_rejects_symlinks_hardlinks_and_case_collisions() {
+        let root = make_temp_root("slot-tar");
+        let good_tar = root.join("good.tar.gz");
+        write_targz(
+            &good_tar,
+            &[
+                ("package.json", EntryType::Regular, br#"{"type":"module"}"#),
+                ("dist/cli/index.js", EntryType::Regular, b"#!/usr/bin/env node\n"),
+                ("dist/assets/quickjs/package.json", EntryType::Regular, br#"{"type":"commonjs"}"#),
+                ("dist/assets/computer-driver/macos/alook-computer-macos", EntryType::Regular, b"bin"),
+            ],
+        );
+
+        let managed = root.join("runtime");
+        let slot = extract_managed_slot_targz(&good_tar, &managed, "0.1.120").unwrap();
+        assert!(slot.join("dist/cli/index.js").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cli_mode = fs::metadata(slot.join("dist/cli/index.js")).unwrap().permissions().mode() & 0o777;
+            let helper_mode = fs::metadata(slot.join("dist/assets/computer-driver/macos/alook-computer-macos")).unwrap().permissions().mode() & 0o777;
+            let pkg_mode = fs::metadata(slot.join("package.json")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(cli_mode, 0o755);
+            assert_eq!(helper_mode, 0o755);
+            assert_eq!(pkg_mode, 0o644);
+        }
+
+        // Symlink rejected.
+        let sym_tar = root.join("sym.tar.gz");
+        write_targz(&sym_tar, &[("dist/link", EntryType::Symlink, b"")]);
+        assert!(extract_managed_slot_targz(&sym_tar, &managed, "0.1.121").is_err());
+
+        // Hardlink rejected.
+        let hard_tar = root.join("hard.tar.gz");
+        write_targz(&hard_tar, &[("dist/hard", EntryType::Link, b"")]);
+        assert!(extract_managed_slot_targz(&hard_tar, &managed, "0.1.122").is_err());
+
+        // Case-folded duplicate collision rejected.
+        let dup_tar = root.join("dup.tar.gz");
+        write_targz(
+            &dup_tar,
+            &[
+                ("package.json", EntryType::Regular, b"{}"),
+                ("dist/A.js", EntryType::Regular, b"1"),
+                ("dist/a.js", EntryType::Regular, b"2"),
+            ],
+        );
+        let dup_err = extract_managed_slot_targz(&dup_tar, &managed, "0.1.123").unwrap_err();
+        assert!(dup_err.contains("case-colliding"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extracts_minimal_node_targz_and_zip_and_rejects_zip_symlinks_and_collisions() {
+        let root = make_temp_root("node-archives");
+        let managed = root.join("runtime");
+
+        // POSIX Node .tar.gz
+        let node_tgz = root.join("node.tar.gz");
+        write_targz(
+            &node_tgz,
+            &[
+                ("node-v22.24.0-darwin-arm64/bin/node", EntryType::Regular, b"fake-node"),
+                ("node-v22.24.0-darwin-arm64/LICENSE", EntryType::Regular, b"MIT"),
+                ("node-v22.24.0-darwin-arm64/lib/node_modules/npm/index.js", EntryType::Regular, b"skipped"),
+            ],
+        );
+        let node_bin = extract_minimal_node_targz(&node_tgz, &managed, "22.24.0").unwrap();
+        assert!(node_bin.is_file());
+        assert!(managed.join("node/v22.24.0/LICENSE").is_file());
+        assert!(!managed.join("node/v22.24.0/lib").exists());
+
+        // Windows Node .zip (compiled & tested on all desktop OSes!)
+        let managed_win = root.join("runtime-win");
+        let node_zip = root.join("node-win.zip");
+        write_zip(
+            &node_zip,
+            &[
+                ("node-v22.24.0-win-x64/node.exe", Some(0o100755), b"MZ-fake-node"),
+                ("node-v22.24.0-win-x64/LICENSE", Some(0o100644), b"MIT"),
+                ("node-v22.24.0-win-x64/npm.cmd", Some(0o100644), b"skipped"),
+            ],
+        );
+        let win_exe = extract_minimal_node_zip(&node_zip, &managed_win, "22.24.0").unwrap();
+        assert!(win_exe.is_file());
+        assert!(managed_win.join("node/v22.24.0/LICENSE").is_file());
+        assert!(!managed_win.join("node/v22.24.0/npm.cmd").exists());
+
+        // Zip with Unix symlink must fail closed.
+        let sym_zip = root.join("sym.zip");
+        write_zip(&sym_zip, &[("node-v22.24.0-win-x64/link", Some(0o120777), b"target")]);
+        assert!(extract_minimal_node_zip(&sym_zip, &managed_win, "22.24.1").is_err());
+
+        // Zip with case-folded collision must fail closed.
+        let dup_zip = root.join("dup.zip");
+        write_zip(
+            &dup_zip,
+            &[
+                ("node-v22.24.0-win-x64/Node.exe", Some(0o100755), b"1"),
+                ("node-v22.24.0-win-x64/node.exe", Some(0o100755), b"2"),
+            ],
+        );
+        let dup_err = extract_minimal_node_zip(&dup_zip, &managed_win, "22.24.2").unwrap_err();
+        assert!(dup_err.contains("case-colliding"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manages_current_lock_stale_eviction_atomic_pointer_leases_and_gc() {
+        let root = make_temp_root("lock-gc");
+        let managed = root.join("runtime");
+        ensure_private_dir(&managed).unwrap();
+
+        // Write a stale lock owned by a dead PID and verify automatic eviction.
+        fs::write(
+            managed_current_lock_path(&managed),
+            r#"{"pid":99999999,"ownerToken":"stale","acquiredAt":"0"}"#,
+        )
+        .unwrap();
+
+        let pointer = ManagedCurrentPointer {
+            schema_version: 1,
+            node_version: Some("22.24.0".to_string()),
+            current_slot: "0.1.120".to_string(),
+            previous_slot: Some("0.1.119".to_string()),
+            min_security_version: "0.1.113".to_string(),
+            highest_manifest_timestamp: 1798000100,
+            updated_at: "2026-12-23T00:00:00Z".to_string(),
+        };
+        with_managed_current_lock(&managed, Duration::from_secs(2), || {
+            write_managed_current_pointer(&managed, &pointer)
+        })
+        .unwrap();
+
+        assert!(!managed_current_lock_path(&managed).exists());
+        assert_eq!(read_managed_current_pointer(&managed).unwrap(), Some(pointer));
+
+        // Create slots + active lease + dead lease.
+        for ver in ["0.1.118", "0.1.119", "0.1.120"] {
+            fs::create_dir_all(managed_slots_dir(&managed).join(ver)).unwrap();
+        }
+        write_managed_slot_lease(&managed, "0.1.118", std::process::id()).unwrap();
+        write_managed_slot_lease(&managed, "0.1.117", 99_999_999).unwrap();
+
+        let removed = garbage_collect_managed_slots(&managed);
+        assert!(removed.is_empty());
+        // Dead PID lease file was cleaned up, live lease stays.
+        assert!(!managed_leases_dir(&managed).join("pid-99999999.json").exists());
+        assert!(managed_leases_dir(&managed)
+            .join(format!("pid-{}.json", std::process::id()))
+            .exists());
+        remove_managed_slot_lease(&managed, std::process::id());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sanitizes_env_and_installs_wrappers_with_hash_verification() {
+        let root = make_temp_root("env-wrap");
+        let ca_file = root.join("ca.pem");
+        fs::write(&ca_file, b"cert").unwrap();
+
+        let sanitized = sanitize_managed_daemon_env(vec![
+            ("NODE_OPTIONS".to_string(), "--inspect".to_string()),
+            ("NODE_PATH".to_string(), "/tmp/bad".to_string()),
+            ("DYLD_LIBRARY_PATH".to_string(), "/tmp/bad".to_string()),
+            ("LD_PRELOAD".to_string(), "/tmp/bad.so".to_string()),
+            ("APPIMAGE".to_string(), "/tmp/a.AppImage".to_string()),
+            ("NODE_EXTRA_CA_CERTS".to_string(), ca_file.to_string_lossy().to_string()),
+            ("PATH".to_string(), "/usr/bin".to_string()),
+        ]);
+        let keys: Vec<&str> = sanitized.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, vec!["NODE_EXTRA_CA_CERTS", "PATH"]);
+
+        let managed = root.join("runtime");
+        let posix_wrapper = install_posix_cli_wrapper(&managed).unwrap();
+        assert!(posix_wrapper.is_file());
+
+        let fake_bundled = root.join("alook-cli-shim.exe");
+        fs::write(&fake_bundled, b"MZ-signed-shim-payload").unwrap();
+        let deployed = install_and_verify_windows_cli_shim(&fake_bundled, &managed).unwrap();
+        assert_eq!(
+            sha256_file_hex(&deployed).unwrap(),
+            sha256_file_hex(&fake_bundled).unwrap()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn fetch_small_text_follows_allowlisted_redirects_and_rejects_disallowed_hosts_or_oversize()
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    if first_line.starts_with("GET /redirect-ok ") {
+                        let resp = format!(
+                            "HTTP/1.1 302 Found\r\nLocation: http://{addr}/target.minisig\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("GET /target.minisig ") {
+                        let body = "untrusted comment: ok\nsig\ntrusted comment: ok\nglobal\n";
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("GET /redirect-evil ") {
+                        let resp = "HTTP/1.1 302 Found\r\nLocation: https://evil.example/forged.minisig\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("GET /too-large ") {
+                        let body = "x".repeat(256);
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    }
+                });
+            }
+        });
+
+        let client = build_no_redirect_http_client().unwrap();
+        let bytes = fetch_small_text(&client, &format!("http://{addr}/redirect-ok"), 4096, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            "untrusted comment: ok\nsig\ntrusted comment: ok\nglobal\n"
+        );
+
+        let evil_err =
+            fetch_small_text(&client, &format!("http://{addr}/redirect-evil"), 4096, true)
+                .await
+                .unwrap_err();
+        assert!(evil_err.contains("disallowed redirect") || evil_err.contains("allowlist"));
+
+        let large_err =
+            fetch_small_text(&client, &format!("http://{addr}/too-large"), 64, true)
+                .await
+                .unwrap_err();
+        assert!(large_err.contains("exceeded"));
+
+        server.abort();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn posix_cli_wrapper_enforces_min_security_version_and_preserves_args() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let root = make_temp_root("posix-wrapper-minsec");
+        let wrapper = install_posix_cli_wrapper(&root).unwrap();
+        let fake_node = root.join("node/v22.24.0/bin/node");
+        fs::create_dir_all(fake_node.parent().unwrap()).unwrap();
+        fs::write(
+            &fake_node,
+            "#!/bin/sh\nprintf '%s|%s|%s' \"$ALOOK_DAEMON_SLOT_ID\" \"$3\" \"$4\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fake_node, fs::Permissions::from_mode(0o755)).unwrap();
+
+        for ver in ["0.1.114", "0.1.116"] {
+            let entry = root.join(format!("slots/{ver}/dist/cli/index.js"));
+            fs::create_dir_all(entry.parent().unwrap()).unwrap();
+            fs::write(&entry, b"export {};").unwrap();
+        }
+
+        // Missing currentSlot + previousSlot (0.1.114) < minSecurityVersion (0.1.115) -> rejected.
+        write_managed_current_pointer(
+            &root,
+            &ManagedCurrentPointer {
+                schema_version: 1,
+                node_version: Some("22.24.0".to_string()),
+                current_slot: "0.1.120".to_string(),
+                previous_slot: Some("0.1.114".to_string()),
+                min_security_version: "0.1.115".to_string(),
+                highest_manifest_timestamp: 1_798_000_000,
+                updated_at: "2026-12-23T00:00:00Z".to_string(),
+            },
+        )
+        .unwrap();
+        let rejected_prev = Command::new(&wrapper).arg("status").output().unwrap();
+        assert!(!rejected_prev.status.success());
+
+        // Present currentSlot (0.1.114) < minSecurityVersion (0.1.115) in tampered current.json -> rejected.
+        fs::write(
+            root.join("current.json"),
+            r#"{"schemaVersion":1,"nodeVersion":"22.24.0","currentSlot":"0.1.114","minSecurityVersion":"0.1.115","highestManifestTimestamp":1798000000,"updatedAt":"2026-12-23T00:00:00Z"}"#,
+        )
+        .unwrap();
+        let rejected_cur = Command::new(&wrapper).arg("status").output().unwrap();
+        assert!(!rejected_cur.status.success());
+
+        // Missing currentSlot + previousSlot (0.1.116) >= minSecurityVersion (0.1.115) -> allowed with verbatim args.
+        write_managed_current_pointer(
+            &root,
+            &ManagedCurrentPointer {
+                schema_version: 1,
+                node_version: Some("22.24.0".to_string()),
+                current_slot: "0.1.120".to_string(),
+                previous_slot: Some("0.1.116".to_string()),
+                min_security_version: "0.1.115".to_string(),
+                highest_manifest_timestamp: 1_798_000_000,
+                updated_at: "2026-12-23T00:00:00Z".to_string(),
+            },
+        )
+        .unwrap();
+        let ok = Command::new(&wrapper)
+            .args(["hello world", "a&b"])
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "stderr: {}", String::from_utf8_lossy(&ok.stderr));
+        assert_eq!(String::from_utf8_lossy(&ok.stdout), "0.1.116|hello world|a&b");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn staged_slot_and_node_replacement_preserve_existing_on_abort_and_repair_corrupt_node() {
+        let root = make_temp_root("safe-stage");
+
+        // Existing slot 0.1.115 on disk.
+        let existing_entry = root.join("slots/0.1.115/dist/cli/index.js");
+        fs::create_dir_all(existing_entry.parent().unwrap()).unwrap();
+        fs::write(&existing_entry, b"export const v = 'original';").unwrap();
+
+        // Extract replacement into staging ONLY -> existing slot remains 100% untouched until publish.
+        let slot_tar = root.join("slot.tar.gz");
+        write_targz(
+            &slot_tar,
+            &[
+                ("package.json", EntryType::Regular, br#"{"version":"0.1.115"}"#),
+                ("dist/cli/index.js", EntryType::Regular, b"export const v = 'replacement';"),
+                ("dist/assets/quickjs/package.json", EntryType::Regular, br#"{"type":"commonjs"}"#),
+            ],
+        );
+        let stage_dir = extract_managed_slot_targz_to_staging(&slot_tar, &root, "0.1.115").unwrap();
+        assert_eq!(fs::read_to_string(&existing_entry).unwrap(), "export const v = 'original';");
+        // Simulating failed health probe: discarding stage_dir leaves original intact.
+        fs::remove_dir_all(&stage_dir).unwrap();
+        assert_eq!(fs::read_to_string(&existing_entry).unwrap(), "export const v = 'original';");
+
+        // Re-extract and publish with force_replace -> replaces atomically.
+        let stage_dir2 = extract_managed_slot_targz_to_staging(&slot_tar, &root, "0.1.115").unwrap();
+        publish_staged_managed_slot(&stage_dir2, &root, "0.1.115", true).unwrap();
+        assert_eq!(fs::read_to_string(&existing_entry).unwrap(), "export const v = 'replacement';");
+
+        // Corrupted Node binary is repaired cleanly by staged replacement (POSIX tar.gz & Windows zip).
+        let broken_node = root.join("node/v22.24.0/bin/node");
+        fs::create_dir_all(broken_node.parent().unwrap()).unwrap();
+        fs::write(&broken_node, b"corrupt-bytes").unwrap();
+        let node_tar = root.join("node.tar.gz");
+        write_targz(
+            &node_tar,
+            &[
+                ("node-v22.24.0-darwin-arm64/bin/node", EntryType::Regular, b"healthy-node"),
+                ("node-v22.24.0-darwin-arm64/LICENSE", EntryType::Regular, b"MIT"),
+            ],
+        );
+        let node_stage = extract_minimal_node_targz_to_staging(&node_tar, &root, "22.24.0").unwrap();
+        assert_eq!(fs::read(&broken_node).unwrap(), b"corrupt-bytes");
+        let repaired = publish_staged_managed_node(&node_stage, &root, "22.24.0", false, true).unwrap();
+        assert_eq!(fs::read(&repaired).unwrap(), b"healthy-node");
+
+        let broken_win = root.join("node/v22.25.0/node.exe");
+        fs::create_dir_all(broken_win.parent().unwrap()).unwrap();
+        fs::write(&broken_win, b"corrupt-exe").unwrap();
+        let node_zip = root.join("node.zip");
+        write_zip(
+            &node_zip,
+            &[
+                ("node-v22.25.0-win-x64/node.exe", None, b"MZ-healthy"),
+                ("node-v22.25.0-win-x64/LICENSE", None, b"MIT"),
+            ],
+        );
+        let win_stage = extract_minimal_node_zip_to_staging(&node_zip, &root, "22.25.0").unwrap();
+        let repaired_win = publish_staged_managed_node(&win_stage, &root, "22.25.0", true, true).unwrap();
+        assert_eq!(fs::read(&repaired_win).unwrap(), b"MZ-healthy");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_dir_with_retry_retries_windows_av_lock_and_fast_fails_other_errors() {
+        assert!(is_windows_av_lock_error_code(Some(5)));
+        assert!(is_windows_av_lock_error_code(Some(32)));
+        assert!(!is_windows_av_lock_error_code(Some(2)));
+        assert!(!is_windows_av_lock_error_code(Some(183)));
+        assert!(!is_windows_av_lock_error_code(None));
+
+        // Retries transient os error 5 & 32 and succeeds on 3rd attempt.
+        let mut attempts = 0usize;
+        let mut sleeps = Vec::<Duration>::new();
+        let ok = rename_dir_with_retry_impl(
+            Path::new("src"),
+            Path::new("dst"),
+            &[10, 20, 40],
+            |err| is_windows_av_lock_error_code(err.raw_os_error()),
+            |_s, _d| {
+                attempts += 1;
+                match attempts {
+                    1 => Err(io::Error::from_raw_os_error(5)),
+                    2 => Err(io::Error::from_raw_os_error(32)),
+                    _ => Ok(()),
+                }
+            },
+            |delay| sleeps.push(delay),
+        );
+        assert!(ok.is_ok());
+        assert_eq!(attempts, 3);
+        assert_eq!(sleeps, vec![Duration::from_millis(10), Duration::from_millis(20)]);
+
+        // Non-retryable error (e.g. ENOENT / os error 2) fails fast on 1st attempt with zero sleeps.
+        let mut non_retry_attempts = 0usize;
+        let mut non_retry_sleeps = Vec::<Duration>::new();
+        let err = rename_dir_with_retry_impl(
+            Path::new("src"),
+            Path::new("dst"),
+            &[10, 20, 40],
+            |e| is_windows_av_lock_error_code(e.raw_os_error()),
+            |_s, _d| {
+                non_retry_attempts += 1;
+                Err(io::Error::from_raw_os_error(2))
+            },
+            |delay| non_retry_sleeps.push(delay),
+        )
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(2));
+        assert_eq!(non_retry_attempts, 1);
+        assert!(non_retry_sleeps.is_empty());
+
+        // Exhausting all retry slots returns the last AV lock error after 1 + delays.len() attempts.
+        let mut exhausted_attempts = 0usize;
+        let mut exhausted_sleeps = Vec::<Duration>::new();
+        let exhausted = rename_dir_with_retry_impl(
+            Path::new("src"),
+            Path::new("dst"),
+            &[10, 20],
+            |e| is_windows_av_lock_error_code(e.raw_os_error()),
+            |_s, _d| {
+                exhausted_attempts += 1;
+                Err(io::Error::from_raw_os_error(5))
+            },
+            |delay| exhausted_sleeps.push(delay),
+        )
+        .unwrap_err();
+        assert_eq!(exhausted.raw_os_error(), Some(5));
+        assert_eq!(exhausted_attempts, 3);
+        assert_eq!(
+            exhausted_sleeps,
+            vec![Duration::from_millis(10), Duration::from_millis(20)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_private_daemon_data_dirs_tightens_umask_0002_dirs_and_rejects_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let root = make_temp_root("umask-0002");
+        let dot_alook = root.join(".alook");
+        let daemon_dir = dot_alook.join("daemon");
+
+        // Simulate Ubuntu umask 0002 pre-existing group-writable 0775 directories.
+        fs::create_dir_all(&daemon_dir).unwrap();
+        fs::set_permissions(&dot_alook, fs::Permissions::from_mode(0o775)).unwrap();
+        fs::set_permissions(&daemon_dir, fs::Permissions::from_mode(0o775)).unwrap();
+        assert_eq!(fs::symlink_metadata(&dot_alook).unwrap().permissions().mode() & 0o777, 0o775);
+        assert_eq!(fs::symlink_metadata(&daemon_dir).unwrap().permissions().mode() & 0o777, 0o775);
+
+        ensure_private_daemon_data_dirs(&daemon_dir).unwrap();
+        assert_eq!(fs::symlink_metadata(&dot_alook).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::symlink_metadata(&daemon_dir).unwrap().permissions().mode() & 0o777, 0o700);
+
+        // Fresh cold-start creation (neither .alook nor .alook/daemon exists yet) yields 0700 on both.
+        let fresh_home = root.join("fresh-home");
+        fs::create_dir_all(&fresh_home).unwrap();
+        let fresh_dot_alook = fresh_home.join(".alook");
+        let fresh_daemon = fresh_dot_alook.join("daemon");
+        ensure_private_daemon_data_dirs(&fresh_daemon).unwrap();
+        assert_eq!(fs::symlink_metadata(&fresh_dot_alook).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::symlink_metadata(&fresh_daemon).unwrap().permissions().mode() & 0o777, 0o700);
+
+        // Symlinked .alook or .alook/daemon must fail closed.
+        let real_target = root.join("outside");
+        fs::create_dir_all(&real_target).unwrap();
+        let link_home = root.join("link-home");
+        fs::create_dir_all(&link_home).unwrap();
+        symlink(&real_target, link_home.join(".alook")).unwrap();
+        assert!(ensure_private_daemon_data_dirs(&link_home.join(".alook/daemon")).is_err());
+
+        let leaf_home = root.join("leaf-link-home");
+        fs::create_dir_all(leaf_home.join(".alook")).unwrap();
+        symlink(&real_target, leaf_home.join(".alook/daemon")).unwrap();
+        assert!(ensure_private_daemon_data_dirs(&leaf_home.join(".alook/daemon")).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

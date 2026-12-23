@@ -167,6 +167,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ALOOK_REQUIRE_APPLE_TEAM_ID: "1"
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_PATH: ${{ env.APPLE_API_KEY_PATH }}
@@ -348,6 +349,14 @@ jobs:
         run: |
           $destination = Join-Path $env:RUNNER_TEMP "alook-windows-signing-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           ./scripts/ci/release/prepare-desktop-windows-signing.ps1 -DestinationRoot $destination
+
+      - name: Build and sign Windows CLI shim
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p alook-cli-shim --manifest-path src/desktop/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build alook-cli-shim.exe" }
+          $shimPath = Join-Path $env:ALOOK_WINDOWS_SIGNING_ROOT "alook-cli-shim.exe"
+          ./scripts/ci/release/sign-desktop-windows.ps1 $shimPath
 
       - name: Build signed Windows app
         uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1

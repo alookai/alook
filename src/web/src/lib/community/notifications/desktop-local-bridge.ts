@@ -10,6 +10,7 @@ export type LocalBridgeStatus = {
   machineId: string | null
   protocolVersion?: number
   ownerUserId?: string | null
+  installSource?: string | null
 }
 
 type CachedStatus = LocalBridgeStatus & {
@@ -21,10 +22,18 @@ const UNAVAILABLE_STATUS: LocalBridgeStatus = Object.freeze({
   machineId: null,
 })
 
+export type SyncedDesktopAccountSnapshot = {
+  userId: string | null
+  authGeneration: number
+}
+
 let cached: CachedStatus | null = null
 let statusSnapshot: LocalBridgeStatus = UNAVAILABLE_STATUS
 let inFlight: Promise<LocalBridgeStatus> | null = null
 let outdatedBinary = false
+let accountSyncOutdated = false
+let lastSyncedAccount: SyncedDesktopAccountSnapshot | null = null
+let accountSyncQueue: Promise<void> = Promise.resolve()
 let listenersInstalled = false
 let handleWindowWake: (() => void) | null = null
 const statusListeners = new Set<() => void>()
@@ -36,6 +45,7 @@ function toPublicStatus(entry: LocalBridgeStatus): LocalBridgeStatus {
     machineId: entry.machineId,
     ...(entry.protocolVersion !== undefined ? { protocolVersion: entry.protocolVersion } : {}),
     ...(entry.ownerUserId !== undefined ? { ownerUserId: entry.ownerUserId } : {}),
+    ...(entry.installSource !== undefined ? { installSource: entry.installSource } : {}),
   }
 }
 
@@ -45,6 +55,7 @@ function statusesEqual(a: LocalBridgeStatus, b: LocalBridgeStatus): boolean {
     && a.machineId === b.machineId
     && a.protocolVersion === b.protocolVersion
     && a.ownerUserId === b.ownerUserId
+    && a.installSource === b.installSource
   )
 }
 
@@ -96,6 +107,7 @@ export async function refreshLocalBridgeStatus(): Promise<LocalBridgeStatus> {
         protocolVersion?: unknown
         machineId?: unknown
         ownerUserId?: unknown
+        installSource?: unknown
       }>("daemon_local_bridge_status")
       const machineId = typeof result?.machineId === "string" && result.machineId.trim().length > 0
         ? result.machineId.trim()
@@ -108,12 +120,16 @@ export async function refreshLocalBridgeStatus(): Promise<LocalBridgeStatus> {
         : result?.ownerUserId === null
           ? null
           : undefined
+      const installSource = typeof result?.installSource === "string" && result.installSource.trim().length > 0
+        ? result.installSource.trim()
+        : undefined
       const available = result?.available === true && machineId !== null
       return commitCachedStatus({
         available,
         machineId: available ? machineId : null,
         ...(available && protocolVersion !== undefined ? { protocolVersion } : {}),
         ...(available && ownerUserId !== undefined ? { ownerUserId } : {}),
+        ...(available && installSource !== undefined ? { installSource } : {}),
         checkedAt: Date.now(),
       })
     } catch (error) {
@@ -192,6 +208,37 @@ export async function pushLocalWakesBestEffort(
   }
 }
 
+export function getSyncedDesktopAccountSnapshot(): SyncedDesktopAccountSnapshot | null {
+  if (!isDesktopBridgeRuntime() || accountSyncOutdated) return null
+  return lastSyncedAccount
+}
+
+export function syncDesktopActiveAccount(userId: string | null): Promise<void> {
+  if (!isDesktopBridgeRuntime()) return Promise.resolve()
+  const normalized = typeof userId === "string" && userId.trim().length > 0 ? userId.trim() : null
+  const run = accountSyncQueue.then(async () => {
+    if (!isDesktopBridgeRuntime() || accountSyncOutdated) return
+    if (lastSyncedAccount !== null && lastSyncedAccount.userId === normalized) return
+    lastSyncedAccount = null
+    markLocalBridgeUnavailable()
+    try {
+      const rawGen = await tauriInvoke<number>("desktop_set_active_account", { userId: normalized })
+      const authGeneration =
+        typeof rawGen === "number" && Number.isFinite(rawGen) && rawGen >= 0 ? Math.floor(rawGen) : 0
+      lastSyncedAccount = { userId: normalized, authGeneration }
+    } catch (error) {
+      if (isOutdatedNativeError(error)) {
+        accountSyncOutdated = true
+        return
+      }
+      lastSyncedAccount = null
+      throw error
+    }
+  })
+  accountSyncQueue = run.catch(() => {})
+  return run
+}
+
 export function resetDesktopLocalBridgeForTest(): void {
   if (listenersInstalled && handleWindowWake && typeof window !== "undefined") {
     window.removeEventListener("focus", handleWindowWake)
@@ -201,6 +248,9 @@ export function resetDesktopLocalBridgeForTest(): void {
   statusSnapshot = UNAVAILABLE_STATUS
   inFlight = null
   outdatedBinary = false
+  accountSyncOutdated = false
+  lastSyncedAccount = null
+  accountSyncQueue = Promise.resolve()
   listenersInstalled = false
   handleWindowWake = null
   statusListeners.clear()

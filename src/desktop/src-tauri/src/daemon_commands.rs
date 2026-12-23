@@ -18,8 +18,9 @@ const PATH_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 #[cfg(desktop)]
 const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Single source of truth for native daemon start/pair timeout (aligned below Web's 75s ceiling).
 #[cfg(desktop)]
-const DAEMON_PAIR_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const DAEMON_PAIR_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg(desktop)]
 const MAX_FAILURE_MESSAGE_CHARS: usize = 512;
@@ -109,9 +110,12 @@ impl Drop for DaemonPairGuard<'_> {
 
 #[derive(Serialize)]
 #[cfg(desktop)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub success: bool,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -514,7 +518,7 @@ async fn configured_login_shell(environment: &[(String, String)]) -> Result<Stri
 }
 
 #[cfg(desktop)]
-async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
+pub(crate) async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
     let failure =
         "Couldn't read your shell environment. Check your setup and try again.".to_string();
     let mut environment: Vec<_> = std::env::vars().collect();
@@ -586,6 +590,58 @@ fn verify_no_symlink_segments(
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
+pub(crate) fn verify_codesign_identity_output(
+    codesign_dvvv_output: &str,
+    expected_identifier: &str,
+    expected_team_id: &str,
+) -> bool {
+    let mut saw_id = false;
+    let mut saw_team = false;
+    for raw_line in codesign_dvvv_output.lines() {
+        let line = raw_line.trim();
+        if line == format!("Identifier={expected_identifier}") {
+            saw_id = true;
+        } else if line == format!("TeamIdentifier={expected_team_id}") {
+            saw_team = true;
+        }
+    }
+    saw_id && saw_team
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+fn verify_macos_helper_codesign(helper_app: &std::path::Path, expected_team_id: &str) -> bool {
+    let mut verify_cmd = Command::new("/usr/bin/codesign");
+    verify_cmd.args(["--verify", "--deep", "--strict"]);
+    verify_cmd.arg(helper_app);
+    let Ok(verify_out) = run_process_with_timeout(
+        verify_cmd,
+        Duration::from_secs(5),
+        "codesign verify timed out".to_string(),
+    ) else {
+        return false;
+    };
+    if !verify_out.success {
+        return false;
+    }
+    let mut info_cmd = Command::new("/usr/bin/codesign");
+    info_cmd.arg("-dvvv");
+    info_cmd.arg(helper_app);
+    let Ok(info_out) = run_process_with_timeout(
+        info_cmd,
+        Duration::from_secs(5),
+        "codesign inspect timed out".to_string(),
+    ) else {
+        return false;
+    };
+    if !info_out.success {
+        return false;
+    }
+    // `codesign -dvvv` writes metadata to stderr.
+    let combined = format!("{}\n{}", info_out.stdout, info_out.stderr);
+    verify_codesign_identity_output(&combined, "ai.alook.computer-use", expected_team_id)
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
 pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
     let contents_dir = current_exe.parent()?.parent()?;
     verify_no_symlink_segments(
@@ -593,7 +649,7 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
         &["Helpers", "Alook Computer Use.app", "Contents", "Info.plist"],
         false,
     )?;
-    verify_no_symlink_segments(
+    let helper_bin = verify_no_symlink_segments(
         contents_dir,
         &[
             "Helpers",
@@ -603,7 +659,142 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
             "Alook Computer Use",
         ],
         true,
-    )
+    )?;
+    let expected_team_id = option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("").trim();
+    if !expected_team_id.is_empty() && !tauri::is_dev() {
+        let helper_app = contents_dir.join("Helpers").join("Alook Computer Use.app");
+        if !verify_macos_helper_codesign(&helper_app, expected_team_id) {
+            return None;
+        }
+    }
+    Some(helper_bin)
+}
+
+/// Spawn a detached managed daemon launcher without wrapping it in a `KILL_ON_JOB_CLOSE`
+/// Windows Job Object (so background daemons survive Desktop exit), while enforcing
+/// `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB` (falling back
+/// if an outer enterprise Job denies breakaway), optional `--credential-stdin` piping, and
+/// immediate secret buffer zeroization.
+#[cfg(desktop)]
+#[allow(dead_code, clippy::disallowed_methods)]
+pub(crate) fn spawn_detached_managed_process(
+    program: &std::path::Path,
+    args: &[std::ffi::OsString],
+    env_entries: &[(String, String)],
+    stdin_payload: Option<String>,
+    timeout: Duration,
+    timeout_message: String,
+) -> Result<DaemonOutput, String> {
+    use std::io::Write;
+    use zeroize::Zeroize;
+
+    let mut payload = stdin_payload;
+
+    let build_base_cmd = |#[cfg_attr(not(windows), allow(unused_variables))] breakaway: bool| {
+        let mut command = Command::new(program);
+        command.env_clear().envs(env_entries.iter().cloned());
+        command.args(args);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        if payload.is_some() {
+            command.stdin(Stdio::piped());
+        } else {
+            command.stdin(Stdio::null());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+            let flags = if breakaway {
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
+            } else {
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+            };
+            command.creation_flags(flags);
+        }
+        command
+    };
+
+    let spawn_result = {
+        let mut cmd = build_base_cmd(true);
+        match cmd.spawn() {
+            Ok(child) => Ok(child),
+            #[cfg(windows)]
+            Err(err) if err.raw_os_error() == Some(5) => {
+                // ERROR_ACCESS_DENIED when an outer Job Object disallows breakaway.
+                let mut fallback = build_base_cmd(false);
+                fallback.spawn()
+            }
+            Err(err) => Err(err),
+        }
+    };
+
+    let mut child = match spawn_result {
+        Ok(child) => child,
+        Err(err) => {
+            if let Some(ref mut secret) = payload {
+                secret.zeroize();
+            }
+            return Err(err.to_string());
+        }
+    };
+
+    if let Some(mut secret) = payload {
+        let write_res = if let Some(mut stdin) = child.stdin.take() {
+            let res = stdin
+                .write_all(secret.as_bytes())
+                .and_then(|_| stdin.flush());
+            drop(stdin);
+            res
+        } else {
+            Err(std::io::Error::other("child stdin pipe unavailable"))
+        };
+        secret.zeroize();
+        if let Err(err) = write_res {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("failed piping stdin credentials: {err}"));
+        }
+    }
+
+    let stdout = child
+        .stdout
+        .take()
+        .map(read_process_pipe)
+        .ok_or("failed to capture process stdout")?;
+    let stderr = child
+        .stderr
+        .take()
+        .map(read_process_pipe)
+        .ok_or("failed to capture process stderr")?;
+    let deadline = Instant::now() + timeout;
+
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait().map_err(|error| error.to_string())?;
+        }
+        if status.is_some() && stdout.is_finished() && stderr.is_finished() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout.join();
+            let _ = stderr.join();
+            return Err(timeout_message);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let stdout = stdout.join().map_err(|_| "stdout reader failed")?;
+    let stderr = stderr.join().map_err(|_| "stderr reader failed")?;
+    Ok(DaemonOutput {
+        success: status.is_some_and(|s| s.success()),
+        stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
+        stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+    })
 }
 
 #[cfg(desktop)]
@@ -675,7 +866,7 @@ pub(crate) fn valid_machine_id(machine_id: &str) -> bool {
 }
 
 #[cfg(desktop)]
-fn daemon_pair_args(
+pub(crate) fn daemon_pair_args(
     machine_key: &str,
     machine_id: Option<&str>,
     is_debug: bool,
@@ -901,8 +1092,12 @@ fn redact_sensitive_text(input: &str) -> String {
             }
             continue;
         }
-        if rest.starts_with("cmt_") || rest.starts_with("cmk_") || rest.starts_with("crk_") {
-            index += 4;
+        if let Some(prefix_len) = ["cmt_", "cmk_", "crk_"]
+            .iter()
+            .find(|prefix| rest.starts_with(*prefix))
+            .map(|prefix| prefix.len())
+        {
+            index += prefix_len;
             while index < bytes.len() && is_token_char(bytes[index]) {
                 index += 1;
             }
@@ -995,11 +1190,69 @@ async fn probe_runtime_command(
 }
 
 #[cfg(desktop)]
+pub(crate) fn daemon_pair_stdin_args(
+    machine_key: &str,
+    machine_id: Option<&str>,
+    is_debug: bool,
+) -> Result<(Vec<String>, String), String> {
+    if !valid_machine_key(machine_key) {
+        return Err("invalid Community machine key".to_string());
+    }
+    if let Some(machine_id) = machine_id {
+        if !machine_key.starts_with("cmt_") || !valid_machine_id(machine_id) {
+            return Err("invalid Community reconnect identity".to_string());
+        }
+    }
+    let (server_url, ws_url) = daemon_endpoints_for(is_debug);
+    let mut args = vec![
+        "daemon".to_string(),
+        if machine_id.is_some() {
+            "reconnect".to_string()
+        } else {
+            "start".to_string()
+        },
+    ];
+    if let Some(machine_id) = machine_id {
+        args.extend(["--id".to_string(), machine_id.to_string()]);
+    }
+    args.extend([
+        "--credential-stdin".to_string(),
+        "--server-url".to_string(),
+        server_url.to_string(),
+        "--ws-url".to_string(),
+        ws_url.to_string(),
+    ]);
+    let stdin_json = serde_json::json!({
+        "type": "machine-key",
+        "machineKey": machine_key,
+    })
+    .to_string();
+    Ok((args, stdin_json))
+}
+
+#[cfg(desktop)]
+fn resolve_runtime_capability_for_mode(
+    is_dev: bool,
+    managed_snapshot: DaemonRuntimeCapability,
+) -> Option<DaemonRuntimeCapability> {
+    if !is_dev {
+        return Some(managed_snapshot);
+    }
+    None
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn daemon_runtime_capability(
     window: tauri::WebviewWindow,
 ) -> Result<DaemonRuntimeCapability, String> {
     crate::native_command_guard::guard(&window)?;
+    if let Some(managed) = resolve_runtime_capability_for_mode(
+        tauri::is_dev(),
+        crate::daemon_coordinator::managed_runtime_capability_snapshot(),
+    ) {
+        return Ok(managed);
+    }
     let environment = match resolve_environment().await {
         Ok(environment) => environment,
         Err(reason) => {
@@ -1028,12 +1281,37 @@ pub async fn daemon_pair(
     window: tauri::WebviewWindow,
     machine_key: String,
     machine_id: Option<String>,
+    expected_owner_user_id: Option<String>,
+    auth_generation: Option<u64>,
+    coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
 ) -> Result<CommandResult, String> {
+    use zeroize::{Zeroize, Zeroizing};
+
     crate::native_command_guard::guard(&window)?;
+    let (owner, auth_gen) = crate::local_bridge::require_matching_active_account_snapshot(
+        expected_owner_user_id.as_deref(),
+        auth_generation,
+    )?;
     let _pair_guard = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT)
         .ok_or_else(|| "A connection request is already in progress.".to_string())?;
-    let args = daemon_pair_args(&machine_key, machine_id.as_deref(), tauri::is_dev())?;
+    let machine_key = Zeroizing::new(machine_key);
+    let (stdin_args, stdin_json) =
+        daemon_pair_stdin_args(&machine_key, machine_id.as_deref(), tauri::is_dev())?;
+    let stdin_json = Zeroizing::new(stdin_json);
+
     let data_dir = crate::local_bridge::resolve_daemon_data_dir();
+    if let Some(target_id) = machine_id.as_deref() {
+        let Some(dir) = data_dir.as_deref() else {
+            drop(machine_key);
+            drop(stdin_json);
+            return Err("Alook local data folder is unavailable.".to_string());
+        };
+        let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
+        crate::daemon_local_machines::inspect_reconnect_local_ownership(
+            dir, target_id, server_url, ws_url, &owner,
+        )?;
+    }
+
     let existing = crate::daemon_pair_guard::resolve_existing_paired_daemons(data_dir.as_deref());
     if let crate::daemon_pair_guard::PairConfirmationPolicy::RequireNativeConfirmation {
         existing_count,
@@ -1045,19 +1323,81 @@ pub async fn daemon_pair(
             return Ok(CommandResult {
                 success: false,
                 message: "Connection cancelled.".to_string(),
+                machine_id: None,
             });
         }
     }
-    let output = run_daemon(&args).await?;
+
+    crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
+
+    if let Some(dir) = data_dir.as_deref() {
+        crate::managed_runtime::ensure_private_daemon_data_dirs(dir)?;
+    }
+
+    if !tauri::is_dev() {
+        drop(machine_key);
+        let Some(dir) = data_dir.as_deref() else {
+            drop(stdin_json);
+            return Ok(CommandResult {
+                success: false,
+                message: "Alook local data folder is unavailable.".to_string(),
+                machine_id: None,
+            });
+        };
+        let mut full_args = stdin_args;
+        full_args.extend(["--base-dir".to_string(), dir.to_string_lossy().into_owned()]);
+        let res = crate::daemon_coordinator::run_managed_daemon_command(
+            &full_args,
+            Some(stdin_json.to_string()),
+            dir,
+            machine_id.as_deref(),
+            Some(&owner),
+            Some(auth_gen),
+            Some(&coordinator),
+        )
+        .await;
+        drop(stdin_json);
+        return match res {
+            Ok(receipt) => {
+                crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
+                coordinator.set_phase("running", None);
+                Ok(CommandResult {
+                    success: true,
+                    message: "This computer is connected.".to_string(),
+                    machine_id: Some(receipt.machine_id),
+                })
+            }
+            Err(message) => {
+                coordinator.set_phase("error", Some(message.clone()));
+                Ok(CommandResult {
+                    success: false,
+                    message,
+                    machine_id: None,
+                })
+            }
+        };
+    }
+
+    drop(stdin_json);
+    let mut dev_args = daemon_pair_args(&machine_key, machine_id.as_deref(), true)?;
+    drop(machine_key);
+    let output_result = run_daemon(&dev_args).await;
+    for arg in &mut dev_args {
+        arg.zeroize();
+    }
+    let output = output_result?;
+    crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
     if output.success {
         Ok(CommandResult {
             success: true,
             message: "This computer is connected.".to_string(),
+            machine_id,
         })
     } else {
         Ok(CommandResult {
             success: false,
             message: daemon_failure_message(&output.stdout, &output.stderr),
+            machine_id: None,
         })
     }
 }
@@ -1598,5 +1938,97 @@ mod tests {
         assert!(resolve_bundled_computer_helper(&exe).is_none());
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn verifies_macos_helper_codesign_identifier_and_team_id() {
+        let valid = "Executable=/Applications/Alook.app/Contents/Helpers/Alook Computer Use.app/Contents/MacOS/Alook Computer Use\nIdentifier=ai.alook.computer-use\nTeamIdentifier=5RF24VHDQB\n";
+        assert!(verify_codesign_identity_output(
+            valid,
+            "ai.alook.computer-use",
+            "5RF24VHDQB"
+        ));
+        assert!(!verify_codesign_identity_output(
+            valid,
+            "ai.alook.computer-use",
+            "WRONGTEAM1"
+        ));
+        assert!(!verify_codesign_identity_output(
+            "Identifier=ai.alook.other\nTeamIdentifier=5RF24VHDQB\n",
+            "ai.alook.computer-use",
+            "5RF24VHDQB"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_detached_managed_process_pipes_stdin_and_captures_output() {
+        let output = spawn_detached_managed_process(
+            std::path::Path::new("/bin/cat"),
+            &[],
+            &[("PATH".to_string(), "/usr/bin:/bin".to_string())],
+            Some(r#"{"type":"machine-key","machineKey":"cmt_test"}"#.to_string()),
+            Duration::from_secs(2),
+            "timeout".to_string(),
+        )
+        .unwrap();
+        assert!(output.success);
+        assert_eq!(
+            output.stdout,
+            r#"{"type":"machine-key","machineKey":"cmt_test"}"#
+        );
+    }
+
+    #[test]
+    fn daemon_pair_stdin_args_never_places_machine_key_in_argv() {
+        let key = "cmt_abcdefghijklmnopqrstuvwxyz012345";
+        let (args, stdin_json) = daemon_pair_stdin_args(key, Some("cm_abcdefgh"), false).unwrap();
+        assert!(args.contains(&"--credential-stdin".to_string()));
+        assert!(!args.iter().any(|arg| arg == "--machine-key" || arg.contains(key)));
+        let parsed: serde_json::Value = serde_json::from_str(&stdin_json).unwrap();
+        assert_eq!(parsed["type"], "machine-key");
+        assert_eq!(parsed["machineKey"], key);
+    }
+
+    #[test]
+    fn command_result_serializes_receipt_machine_id_and_reconnect_validates_owner() {
+        let with_id = serde_json::to_value(CommandResult {
+            success: true,
+            message: "This computer is connected.".to_string(),
+            machine_id: Some("cm_receipt01".to_string()),
+        })
+        .unwrap();
+        assert_eq!(
+            with_id,
+            serde_json::json!({
+                "success": true,
+                "message": "This computer is connected.",
+                "machineId": "cm_receipt01",
+            })
+        );
+
+        let without_id = serde_json::to_value(CommandResult {
+            success: false,
+            message: "failed".to_string(),
+            machine_id: None,
+        })
+        .unwrap();
+        assert!(without_id.get("machineId").is_none());
+
+        // Production runtime capability ALWAYS returns managed snapshot directly (never probes host Node/npm).
+        let unavailable_managed = DaemonRuntimeCapability {
+            available: false,
+            reason: Some("Alook managed runtime folder is unavailable.".to_string()),
+            node_version: None,
+        };
+        assert_eq!(
+            resolve_runtime_capability_for_mode(false, unavailable_managed.clone()),
+            Some(unavailable_managed.clone())
+        );
+        assert_eq!(
+            resolve_runtime_capability_for_mode(true, unavailable_managed),
+            None
+        );
     }
 }

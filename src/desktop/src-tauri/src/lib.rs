@@ -6,9 +6,15 @@ mod computer_permissions;
 #[cfg(desktop)]
 mod daemon_commands;
 #[cfg(desktop)]
+mod daemon_coordinator;
+#[cfg(desktop)]
 mod daemon_local_machines;
 #[cfg(desktop)]
+mod daemon_manifest;
+#[cfg(desktop)]
 mod daemon_pair_guard;
+#[cfg(desktop)]
+mod managed_runtime;
 #[cfg(any(desktop, test))]
 mod desktop_chrome;
 #[cfg(desktop)]
@@ -107,6 +113,7 @@ pub fn run() {
             .manage(zoom::ZoomState::default())
             .manage(desktop_chrome::DesktopChromeState::default())
             .manage(updater::UpdatePromptState::default())
+            .manage(daemon_coordinator::DaemonCoordinatorState::default())
             .manage(local_bridge_work::LocalBridgeWorkState::default())
             .append_invoke_initialization_script(zoom::shortcut_script(std::env::consts::OS))
             .plugin(tauri_plugin_notification::init())
@@ -237,6 +244,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         daemon_local_machines::daemon_local_machines,
         daemon_local_machines::daemon_start_local,
         daemon_commands::daemon_pair,
+        daemon_coordinator::desktop_set_active_account,
+        daemon_coordinator::daemon_auto_pair_eligibility,
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,
         local_bridge::daemon_local_bridge_work_command,

@@ -3,12 +3,17 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import { isDesktop, isPresenceOnline, isTauri, tauriInvoke } from "@alook/shared"
 import { toast } from "sonner"
-import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
+import {
+  useCommunityOnlineAccount,
+  type useCommunityMutationOrigin,
+} from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useMachines } from "@/hooks/community/use-machines"
+import { apiFetch } from "@/lib/api/client"
 import {
   beginLocalMachineReconnect,
   clearSuppressedLocalAutoRestart,
+  fetchDaemonAutoPairEligibility,
   fetchDaemonRuntimeCapability,
   findLocalMachineForAccount,
   getLocalDaemonStateSnapshot,
@@ -19,13 +24,18 @@ import {
   listLocalDaemonMachines,
   LOCAL_RECONNECT_SETTLE_MS,
   markLocalMachineOnline,
+  pairLocalDaemon,
   reserveLocalDaemonOperation,
   startLocalDaemon,
   subscribeLocalDaemonState,
   type DaemonRuntimeCapability,
   type LocalDaemonStateSnapshot,
 } from "@/lib/community/desktop-local-daemon"
-import { refreshLocalBridgeStatus } from "@/lib/community/notifications/desktop-local-bridge"
+import {
+  getSyncedDesktopAccountSnapshot,
+  refreshLocalBridgeStatus,
+  syncDesktopActiveAccount,
+} from "@/lib/community/notifications/desktop-local-bridge"
 
 const AUTO_RESTART_MAX_ATTEMPTS = 2
 export const AUTO_RESTART_COOLDOWN_MS = 30_000
@@ -47,14 +57,20 @@ export function useLocalDaemonState(): LocalDaemonStateSnapshot {
 
 export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: string }) {
   const enabled = isTauri() && isDesktop()
+  const onlineAccount = useCommunityOnlineAccount()
   const { machines, data: machinesData, isSuccess } = useMachines({ enabled })
   const ready = Boolean(enabled && isSuccess && machinesData?.complete !== false && machinesData?.observed !== false)
-  const latestRef = useRef({ machines, ready })
+  const latestRef = useRef({ machines, ready, onlineAccount })
 
   const inFlightRef = useRef(false)
   const capabilityRef = useRef<DaemonRuntimeCapability | null>(null)
   const attemptsRef = useRef(new Map<string, { attempts: number; lastAttemptAt: number }>())
   const prevStatusRef = useRef(new Map<string, string | undefined>())
+  const autoPairAttemptedRef = useRef(new Set<string>())
+  const accountSyncRef = useRef<{ accountId: string | null; promise: Promise<void> }>({
+    accountId: null,
+    promise: Promise.resolve(),
+  })
   const cancelledRef = useRef(false)
 
   const evaluate = useCallback(async () => {
@@ -65,7 +81,66 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
     inFlightRef.current = true
     try {
       const localMachines = await listLocalDaemonMachines()
-      if (cancelledRef.current || localMachines.length === 0 || isAnyLocalDaemonOperationBusy()) return
+      if (cancelledRef.current || isAnyLocalDaemonOperationBusy()) return
+
+      if (localMachines.length === 0) {
+        if (
+          !current.onlineAccount
+          || !accountId
+          || autoPairAttemptedRef.current.has(accountId)
+        ) {
+          return
+        }
+        if (accountSyncRef.current.accountId !== accountId) {
+          const syncPromise = Promise.resolve(syncDesktopActiveAccount(accountId)).catch(() => {})
+          accountSyncRef.current = { accountId, promise: syncPromise }
+        }
+        await accountSyncRef.current.promise
+        if (
+          cancelledRef.current
+          || !latestRef.current.onlineAccount
+          || accountSyncRef.current.accountId !== accountId
+          || isAnyLocalDaemonOperationBusy()
+          || autoPairAttemptedRef.current.has(accountId)
+        ) {
+          return
+        }
+        const eligibility = await fetchDaemonAutoPairEligibility()
+        if (cancelledRef.current || !eligibility || eligibility.pairInProgress) {
+          return
+        }
+        autoPairAttemptedRef.current.add(accountId)
+        if (
+          !eligibility.eligible
+          || eligibility.pairGuardBlocked
+          || eligibility.hasOwnedLocalMachine
+          || eligibility.manualStopSuppressed
+        ) {
+          return
+        }
+        try {
+          const response = await apiFetch<{ tokenId?: unknown }>("/api/community/machines/pair", {
+            method: "POST",
+          })
+          if (cancelledRef.current) return
+          const tokenId = typeof response?.tokenId === "string" ? response.tokenId.trim() : ""
+          if (tokenId.startsWith("cmt_")) {
+            const synced = getSyncedDesktopAccountSnapshot()
+            if (!synced || synced.userId !== accountId) return
+            const paired = await pairLocalDaemon(tokenId, null, {
+              expectedOwnerUserId: synced.userId,
+              authGeneration: synced.authGeneration,
+            })
+            if (!cancelledRef.current && paired.success) {
+              void listLocalDaemonMachines()
+              void refreshLocalBridgeStatus()
+            }
+          }
+        } catch {
+          // Silent headless auto-pair never interrupts the user with error toasts.
+        }
+        return
+      }
 
       const now = Date.now()
       const candidates = latestRef.current.machines.filter((machine) => {
@@ -81,13 +156,23 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
       capabilityRef.current ??= await fetchDaemonRuntimeCapability().catch(() => null)
       if (cancelledRef.current || !capabilityRef.current?.available || isAnyLocalDaemonOperationBusy()) return
 
+      if (accountId && accountSyncRef.current.accountId === accountId) {
+        await accountSyncRef.current.promise
+        if (cancelledRef.current || isAnyLocalDaemonOperationBusy()) return
+      }
+      const syncedForRestart = getSyncedDesktopAccountSnapshot()
+      if (!syncedForRestart || syncedForRestart.userId !== accountId) return
+
       for (const machine of candidates) {
         if (cancelledRef.current || !isDesktopLocalDaemonSupported() || isAnyLocalDaemonOperationBusy()) break
         if (isLocalAutoRestartSuppressed(machine.id) || isLocalMachineReconnecting(machine.id)) continue
         const prev = attemptsRef.current.get(machine.id)
         attemptsRef.current.set(machine.id, { attempts: (prev?.attempts ?? 0) + 1, lastAttemptAt: Date.now() })
         const finish = beginLocalMachineReconnect(machine.id)
-        const result = await startLocalDaemon(machine.id)
+        const result = await startLocalDaemon(machine.id, {
+          expectedOwnerUserId: syncedForRestart.userId,
+          authGeneration: syncedForRestart.authGeneration,
+        })
         if (cancelledRef.current) {
           finish()
           break
@@ -122,6 +207,9 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
         capabilityRef.current = null
       }
     }
+    const normalizedAccountId = accountId || null
+    const syncPromise = Promise.resolve(syncDesktopActiveAccount(normalizedAccountId)).catch(() => {})
+    accountSyncRef.current = { accountId: normalizedAccountId, promise: syncPromise }
     const onWake = () => {
       if (capabilityRef.current && !capabilityRef.current.available) capabilityRef.current = null
       void evaluate()
@@ -135,11 +223,13 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
       capabilityRef.current = null
       window.removeEventListener("focus", onWake)
       window.removeEventListener("online", onWake)
+      const clearPromise = Promise.resolve(syncDesktopActiveAccount(null)).catch(() => {})
+      accountSyncRef.current = { accountId: null, promise: clearPromise }
     }
   }, [accountId, enabled, evaluate])
 
   useEffect(() => {
-    latestRef.current = { machines, ready }
+    latestRef.current = { machines, ready, onlineAccount }
     if (!enabled) return
     for (const machine of machines) {
       const prevStatus = prevStatusRef.current.get(machine.id)
@@ -151,7 +241,7 @@ export function useDesktopLocalDaemonAutoRestart({ accountId }: { accountId: str
       prevStatusRef.current.set(machine.id, machine.status)
     }
     if (ready) void evaluate()
-  }, [enabled, evaluate, machines, ready])
+  }, [enabled, evaluate, machines, onlineAccount, ready])
 }
 
 function errorMessage(error: unknown): string {
@@ -199,6 +289,15 @@ export function useDesktopLocalReconnect({
         const assert = source.tryCapture()
         if (!assert) return { status: "fallback" }
 
+        if (accountId) {
+          await syncDesktopActiveAccount(accountId)
+          assert()
+        }
+        const synced = getSyncedDesktopAccountSnapshot()
+        if (!synced || !synced.userId || (accountId && synced.userId !== accountId)) {
+          return { status: "fallback", reason: "Active desktop account is required to reconnect." }
+        }
+
         finish = beginLocalMachineReconnect(machineId)
         const token = origin.begin().token
         assert()
@@ -211,6 +310,8 @@ export function useDesktopLocalReconnect({
         const result = await tauriInvoke<{ success: boolean; message: string }>("daemon_pair", {
           machineKey: tokenId,
           machineId,
+          expectedOwnerUserId: synced.userId,
+          authGeneration: synced.authGeneration,
         })
         assert()
         if (!result.success) {

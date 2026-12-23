@@ -115,6 +115,12 @@ function Assert-EmbeddedMainExecutable {
             throw "$Label must contain exactly one embedded alook-desktop.exe (found $($executables.Count))"
         }
         Assert-Authenticode -Path $executables[0].FullName -Label "$Label embedded alook-desktop.exe"
+
+        $shims = @(Get-ChildItem -LiteralPath $absExtract -Recurse -File -Filter "alook-cli-shim.exe")
+        if ($shims.Count -ne 1) {
+            throw "$Label must contain exactly one embedded alook-cli-shim.exe (found $($shims.Count))"
+        }
+        Assert-Authenticode -Path $shims[0].FullName -Label "$Label embedded alook-cli-shim.exe"
     } finally {
         Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
     }

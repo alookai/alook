@@ -138,9 +138,13 @@ $metadata = [ordered]@{
 [IO.File]::WriteAllText($metadataPath, ($metadata | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
 
 $signScriptArgPath = $signScriptPath.Replace('\', '/')
+$shimSourceArgPath = (Join-Path $resolvedSigningRoot "alook-cli-shim.exe").Replace('\', '/')
 $tauriConfigPath = Join-Path $destination "tauri.windows.signing.conf.json"
 $tauriConfig = [ordered]@{
     bundle = [ordered]@{
+        resources = [ordered]@{
+            $shimSourceArgPath = "alook-cli-shim.exe"
+        }
         windows = [ordered]@{
             signCommand = [ordered]@{
                 cmd = "pwsh.exe"

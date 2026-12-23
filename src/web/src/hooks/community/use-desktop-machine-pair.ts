@@ -11,6 +11,7 @@ import {
   fetchDaemonRuntimeCapability,
   type DaemonRuntimeCapability,
 } from "@/lib/community/desktop-local-daemon"
+import { getSyncedDesktopAccountSnapshot } from "@/lib/community/notifications/desktop-local-bridge"
 
 export type { DaemonRuntimeCapability }
 
@@ -114,9 +115,16 @@ export function useDesktopMachinePair({
         assert()
         machineKey = pair.tokenId
       }
+      const syncedAccount = getSyncedDesktopAccountSnapshot()
       const result = await tauriInvoke<{ success: boolean; message: string }>("daemon_pair", {
         machineKey,
         machineId,
+        ...(syncedAccount?.userId
+          ? {
+              expectedOwnerUserId: syncedAccount.userId,
+              authGeneration: syncedAccount.authGeneration,
+            }
+          : {}),
       })
       assert()
       if (!result.success) throw new Error(result.message || "Couldn't connect this computer.")
