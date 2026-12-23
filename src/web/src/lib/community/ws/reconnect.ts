@@ -5,7 +5,6 @@ import {
 import { reconcileCommunityServerRail } from "./server-rail-reconciliation"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { clearAllServerScopedBotVisibility } from "@/lib/community-db/scoped-bot-visibility"
 import { getCommunityRuntime, readCurrentCommunityChannelMeta } from "@/stores/community/runtime"
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query"
 import {
@@ -943,8 +942,6 @@ export async function reconcileCommunityWsReconnect(
   options: CommunityWsReconnectOptions = {},
 ): Promise<CommunityWsReconcileSummary> {
   const startedAt = Date.now()
-  const registry = getCommunityDbRegistry(queryClient)
-  if (registry) clearAllServerScopedBotVisibility(registry.runtime.serverBotVisibility)
   const executors = policyExecutors(queryClient, options.viewerUserId)
   const excludedPolicies = new Set(options.excludePolicies ?? [])
   const policies = communityWsReconnectPolicies.filter((policy) => !excludedPolicies.has(policy))

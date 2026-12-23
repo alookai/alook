@@ -74,6 +74,7 @@ const mocks = vi.hoisted(() => {
       previewForwardedMessages: handlers.previewForwardedMessages,
       openPage: handlers.openPage,
       openProfile: handlers.openProfile,
+      openUserSettings: vi.fn(),
       closeProfile: vi.fn(),
       closePreview: vi.fn(),
       onAttachmentPreviewOpenChange: vi.fn(),
@@ -1171,6 +1172,31 @@ it("keeps LazyDesktopTabsHost stably mounted across community-root-redirect insi
   }
   expect(mocks.desktopTabsUnmounts).toBe(1)
   expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(0)
+})
+
+it("registers openUserSettings uiHandler that dismisses an active Inbox extension before opening UserSettings on the requested tab", () => {
+  mocks.profile.openUserSettings.mockReset()
+  const onInboxOpenChange = vi.fn()
+  const prevInbox = mocks.inbox
+  mocks.inbox = { open: true, onOpenChange: onInboxOpenChange }
+  const view = render(createElement(ShellFrame, baseProps))
+  try {
+    const onUserBarInboxOpenChange = mocks.viewProps.current.onUserBarInboxOpenChange as (open: boolean) => void
+    act(() => {
+      onUserBarInboxOpenChange(true)
+    })
+    const openUserSettings = getCommunityRuntime(queryClient).ui.get().uiHandlers.openUserSettings
+    expect(openUserSettings).toBeTypeOf("function")
+
+    act(() => {
+      openUserSettings!("appearance")
+    })
+    expect(onInboxOpenChange).toHaveBeenCalledWith(false)
+    expect(mocks.profile.openUserSettings).toHaveBeenCalledExactlyOnceWith("appearance")
+  } finally {
+    view.unmount()
+    mocks.inbox = prevInbox
+  }
 })
 
 

@@ -260,6 +260,31 @@ describe("useShellProfileController", () => {
     expect(hook.current.editingProfile).toBe(false)
   })
 
+  it("opens UserSettings directly on a requested tab, resets back to profile on close, and ignores non-string args", async () => {
+    const hook = await renderController()
+    expect(hook.current.userSettingsProps.initialTab).toBe("profile")
+
+    await act(async () => hook.current.openUserSettings("appearance"))
+    expect(hook.current.editingProfile).toBe(true)
+    expect(hook.current.userSettingsProps.initialTab).toBe("appearance")
+
+    await act(async () => hook.current.onUserSettingsOpenChange(false))
+    expect(hook.current.editingProfile).toBe(false)
+    expect(hook.current.userSettingsProps.initialTab).toBe("profile")
+
+    // Reopening on "appearance" after closing lands on "appearance" again.
+    await act(async () => hook.current.openUserSettings("appearance"))
+    expect(hook.current.editingProfile).toBe(true)
+    expect(hook.current.userSettingsProps.initialTab).toBe("appearance")
+
+    // Reopening via bare or event-like call resets to default "profile".
+    await act(async () => hook.current.openUserSettings({} as never))
+    expect(hook.current.userSettingsProps.initialTab).toBe("profile")
+
+    await act(async () => hook.current.onUserSettingsOpenChange(false))
+    expect(hook.current.editingProfile).toBe(false)
+  })
+
   it("opens self synchronously only for the exact target id", async () => {
     const hook = await renderController()
     await act(async () => hook.current.openProfile("Self", { clientX: 2, clientY: 3 } as never, undefined, "self"))

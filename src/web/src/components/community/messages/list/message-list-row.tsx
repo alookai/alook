@@ -107,6 +107,7 @@ export function renderMessageListRow(
           memberIds={item.memberIds}
           onToggleGroup={controller.toggleMessageChainGroup}
           onJumpTo={controller.jumpTo}
+          onOpenFoldSettings={controller.openFoldSettings}
         />
       </div>
     )

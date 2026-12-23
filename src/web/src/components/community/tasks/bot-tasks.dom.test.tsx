@@ -859,17 +859,18 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(pillCss).not.toContain("@keyframes")
 
     const msgs = [
-      { id: "c1", type: "chat" as const, seq: 1, authorId: "b1", authorName: "Alli", content: "Step 1", createdAt: "2026-12-22T01:00:00.000Z" },
-      { id: "c2", type: "chat" as const, seq: 2, authorId: "b1", authorName: "Alli", content: "Step 2", createdAt: "2026-12-22T01:00:10.000Z" },
-      { id: "c3", type: "chat" as const, seq: 3, authorId: "b1", authorName: "Alli", content: "Step 3", createdAt: "2026-12-22T01:00:20.000Z" },
+      { id: "c0", type: "chat" as const, seq: 1, authorId: "viewer-1", authorName: "Viewer", content: "Root", createdAt: "2026-12-22T01:00:00.000Z" },
+      { id: "c1", type: "chat" as const, seq: 2, authorId: "b1", authorName: "Helper", content: "Step 1", replyTo: { id: "c0", authorId: "viewer-1", authorName: "Viewer", text: "Root" }, createdAt: "2026-12-22T01:00:05.000Z" },
+      { id: "c2", type: "chat" as const, seq: 3, authorId: "b1", authorName: "Helper", content: "Step 2", replyTo: { id: "c1", authorId: "b1", authorName: "Helper", text: "Step 1" }, createdAt: "2026-12-22T01:00:10.000Z" },
+      { id: "c3", type: "chat" as const, seq: 4, authorId: "b1", authorName: "Helper", content: "Step 3", replyTo: { id: "c2", authorId: "b1", authorName: "Helper", text: "Step 2" }, createdAt: "2026-12-22T01:00:20.000Z" },
     ]
     const taskSet = new Set(["c2"])
-    const foldOpts = { enabled: true, botAuthorIds: new Set(["b1"]), expandedGroups: new Set<string>(), revealMessageId: null }
-    const withoutTask = flattenMessageItems(msgs, undefined, false, false, false, undefined, undefined, undefined, false, undefined, undefined, false, foldOpts)
+    const foldOpts = { enabled: true, viewerUserId: "viewer-1", expandedGroups: new Set<string>(), revealMessageId: null }
+    const withoutTask = flattenMessageItems(msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false, foldOpts)
     expect(withoutTask.some((i) => i.kind === "message_chain_fold")).toBe(true)
-    const withTask = flattenMessageItems(msgs, undefined, false, false, false, undefined, undefined, undefined, false, undefined, taskSet, false, foldOpts, taskSet)
+    const withTask = flattenMessageItems(msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, taskSet, false, foldOpts, taskSet)
     expect(withTask.some((i) => i.kind === "message_chain_fold")).toBe(false)
-    const c2Plain = flattenMessageItems([msgs[1]!], undefined, false, false, false).find((i) => i.kind === "message")!
+    const c2Plain = flattenMessageItems([msgs[2]!], undefined, false, false, false).find((i) => i.kind === "message")!
     const c2Task = withTask.find((i) => i.kind === "message" && i.m.id === "c2")!
     expect(resolveItemCacheKey(c2Task)).not.toBe(resolveItemCacheKey(c2Plain))
   })

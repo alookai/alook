@@ -40,9 +40,11 @@ import {
   type ComputerPermissionsController,
   type ComputerPermissionsStatus,
 } from "@/lib/computer-permissions"
+import type { UserSettingsInitialTab } from "@/stores/community/ui-store"
+
+export type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
 type UserSettingsTab = "profile" | "appearance" | "advanced" | "privacy" | "terms" | "billing"
-type UserSettingsInitialTab = UserSettingsTab | "storage" | "automation" | "computer_use" | "computer-use"
 type AdvancedSubTab = "storage" | "automation" | "computer_use"
 
 function resolveInitialTabs(

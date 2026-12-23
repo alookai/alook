@@ -5,7 +5,6 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, type InfiniteData, type Query, type QueryKey, type QueryClient } from "@tanstack/react-query"
 import { apiFetch, toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { recordServerScopedProfileBots } from "@/lib/community-db/scoped-bot-visibility"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
@@ -96,11 +95,6 @@ export const membersPageQueryFn = (serverId: string, search = "", limit?: number
     const visibleBotPatches = patches.filter((_, index) => Boolean(data.members[index]?.isBot))
     if (visibleBotPatches.length > 0) seedBotActivityFromPatches(registry, overlaySnapshot, visibleBotPatches)
     await publishCommunityMembersSnapshot(client, serverId, data.members, { token, signal })
-    recordServerScopedProfileBots(
-      registry.runtime.serverBotVisibility,
-      serverId,
-      data.members.map((member) => ({ id: member.userId, kind: member.isBot ? "bot" : "human" })),
-    )
     assert()
     return {
       members: data.members.map(({ id, userId, isBot, statusEmoji, statusText }) => ({

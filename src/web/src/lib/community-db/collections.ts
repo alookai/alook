@@ -18,7 +18,6 @@ import { createMessageStreamStore } from "@/stores/community/message-stream-stor
 
 import type { CanonicalMessage } from "@/lib/community/messages/message-stream"
 import { communityKeys } from "@/lib/query-keys"
-import { clearAllServerScopedBotVisibility, createServerBotVisibilityStore } from "./scoped-bot-visibility"
 import {
   categorySchema,
   channelMembershipSchema,
@@ -128,7 +127,6 @@ function buildCommunityDbRegistry(
     ws: createCommunityWsStore(accountId),
     messageStream: createMessageStreamStore(() => ({ get: (id) => { const message = messages.get(id); return typeof message?.seq === "number" ? message as CanonicalMessage : undefined } })),
     serverEject: createOwnerServerDeleteStore(),
-    serverBotVisibility: createServerBotVisibilityStore(),
     lifecycle: createStore({ active: true, generation: 0 }), transport: { send: null as ((message: object) => void) | null },
   }
 
@@ -188,7 +186,6 @@ function buildCommunityDbRegistry(
       runtime.lifecycle.setState((state) => ({ active: false, generation: state.generation + 1 }))
       runtime.transport.send = null
       runtime.serverEject.setState(emptyOwnerServerDeleteState)
-      clearAllServerScopedBotVisibility(runtime.serverBotVisibility)
       registry.serverListAuthority.setState(() => null)
       runtime.ui.actions.reset()
       runtime.ws.actions.reset()

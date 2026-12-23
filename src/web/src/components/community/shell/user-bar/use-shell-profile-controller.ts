@@ -61,7 +61,7 @@ import {
   } from "@/hooks/community/mutations"
 import type { ProfileFriendAction } from "@/components/community/social/profile-card"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
-import type { UserSettings } from "@/components/community/settings/user-settings"
+import type { UserSettings, UserSettingsInitialTab } from "@/components/community/settings/user-settings"
 import type { ImageCropDialog } from "@/components/community/image-crop-dialog"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ShellFrameProps, ShellRouter } from "../shell-frame-types"
@@ -123,18 +123,20 @@ export function useShellProfileController({
   const billingReturn = readBillingReturn(billingRaw || null)
   const billingRequested = settingsBilling === "1" || Boolean(billingReturn)
   const [editingProfile, setEditingProfile] = useAtom(useCreateAtom(false))
+  const [requestedSettingsTab, setRequestedSettingsTab] = useAtom(useCreateAtom<UserSettingsInitialTab | null>(null))
   const [userSettingsDirty, setUserSettingsDirty] = useAtom(useCreateAtom(false))
   const [profileTarget, setProfile] = useAtom(useCreateAtom<ShellProfileState | null>(null))
   const closeSettings = useCallback(() => {
     setUserSettingsDirty(false)
     setEditingProfile(false)
+    setRequestedSettingsTab(null)
     if (billingRequested && typeof window !== "undefined") {
       const next = new URLSearchParams(window.location.search)
       next.delete("settings")
       next.delete("billing")
       commitCommunityApplicationHistory("replace", `${window.location.pathname}${next.size ? `?${next}` : ""}${window.location.hash}`)
     }
-  }, [billingRequested, setEditingProfile, setUserSettingsDirty])
+  }, [billingRequested, setEditingProfile, setRequestedSettingsTab, setUserSettingsDirty])
   const userSettingsOpen = editingProfile || billingRequested
   const userSettingsCloseGuard = useUnsavedCloseGuard({
     open: userSettingsOpen,
@@ -489,12 +491,13 @@ export function useShellProfileController({
     clearVolatileAccountState()
     setUserSettingsDirty(false)
     setEditingProfile(false)
+    setRequestedSettingsTab(null)
   }
 
   const userSettingsProps: ComponentProps<typeof UserSettings> = {
     onClose: () => userSettingsCloseGuard.requestClose(),
     onDirtyChange: setUserSettingsDirty,
-    initialTab: billingRequested ? "billing" : "profile",
+    initialTab: requestedSettingsTab ?? (billingRequested ? "billing" : "profile"),
     billingReturn,
     userId: currentUser.id,
     userName: currentUser.name,
@@ -572,7 +575,10 @@ export function useShellProfileController({
   const onActivePageOpenChange = useCallback((open: boolean) => {
     if (!open) setActivePage(null)
   }, [setActivePage])
-  const openUserSettings = useCallback(() => setEditingProfile(true), [setEditingProfile])
+  const openUserSettings = useCallback((initialTab?: UserSettingsInitialTab) => {
+    setRequestedSettingsTab(typeof initialTab === "string" ? initialTab : null)
+    setEditingProfile(true)
+  }, [setEditingProfile, setRequestedSettingsTab])
   const onUserSettingsOpenChange = userSettingsCloseGuard.onOpenChange
   const userSettingsDiscardDialog = userSettingsDirty || userSettingsCloseGuard.confirmOpen
     ? {

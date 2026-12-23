@@ -6,9 +6,9 @@ import type React from "react"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import { useCommunityRuntime } from "./runtime"
-import { createCommunityStore, type CommunityUiHandlers, type ForwardedMessagesPreviewTarget } from "./ui-store"
+import { createCommunityStore, type CommunityUiHandlers, type ForwardedMessagesPreviewTarget, type UserSettingsInitialTab } from "./ui-store"
 
-export { createCommunityStore, type ForwardedMessagesPreviewTarget } from "./ui-store"
+export { createCommunityStore, type ForwardedMessagesPreviewTarget, type UserSettingsInitialTab } from "./ui-store"
 
 export function useCommunityStore<T>(selector: (state: ReturnType<ReturnType<typeof createCommunityStore>["get"]>) => T, compare?: (a: T, b: T) => boolean) {
   return useSelector(useCommunityRuntime().ui, selector, { compare })
@@ -27,6 +27,7 @@ export function useUiHandlers() {
     previewForwardedMessages: (target: ForwardedMessagesPreviewTarget) => ui.get().uiHandlers.previewForwardedMessages?.(target),
     openPage: (page: AlookPageOpenTarget) => ui.get().uiHandlers.openPage?.(page),
     openProfile: (name: string, event: React.MouseEvent, discriminator?: string, userId?: string) => ui.get().uiHandlers.openProfile?.(name, event, discriminator, userId),
+    openUserSettings: (initialTab?: UserSettingsInitialTab) => ui.get().uiHandlers.openUserSettings?.(initialTab),
     goBackMobile: (parentPath?: string) => ui.get().uiHandlers.goBackMobile?.(parentPath),
     navigatePath: (href: string) => ui.get().uiHandlers.navigatePath?.(href),
     replacePath: (href: string) => ui.get().uiHandlers.replacePath?.(href),

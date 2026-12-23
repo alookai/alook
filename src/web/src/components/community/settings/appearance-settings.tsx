@@ -22,7 +22,7 @@ export function AppearanceSettings() {
   const { theme, setTheme } = useTheme()
   const currentUserId = useOptionalCurrentUserId()
   const { scaleId, setScaleId, options: textScaleOptions } = useTextScale()
-  const { enabled: collapseBotUpdates, setEnabled: setCollapseBotUpdates } = useMessageChainFoldPreference(currentUserId)
+  const { enabled: hideIntermediateReplies, setEnabled: setHideIntermediateReplies } = useMessageChainFoldPreference(currentUserId)
   const mounted = useHydratedClient()
   const active = mounted ? (theme ?? "system") : undefined
 
@@ -67,19 +67,19 @@ export function AppearanceSettings() {
       </FieldSet>
       <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-5">
         <div className="min-w-0 space-y-1">
-          <label htmlFor="appearance-hide-intermediate-bots" className="text-sm font-medium text-foreground">
-            Hide intermediate bot messages
+          <label htmlFor="appearance-hide-intermediate-replies" className="text-sm font-medium text-foreground">
+            Hide intermediate replies
           </label>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Fold back-and-forth messages between bots into one row above the latest reply.
+            Fold back-and-forth replies from others into one row above the latest reply.
           </p>
         </div>
         <Switch
-          id="appearance-hide-intermediate-bots"
+          id="appearance-hide-intermediate-replies"
           data-testid={tid.appearanceMessageChainFold}
-          aria-label="Hide intermediate bot messages"
-          checked={mounted ? collapseBotUpdates : true}
-          onCheckedChange={setCollapseBotUpdates}
+          aria-label="Hide intermediate replies"
+          checked={mounted ? hideIntermediateReplies : true}
+          onCheckedChange={setHideIntermediateReplies}
           className="mt-0.5"
         />
       </div>

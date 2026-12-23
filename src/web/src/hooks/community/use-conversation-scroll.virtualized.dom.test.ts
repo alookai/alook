@@ -1298,36 +1298,55 @@ describe("MessageList virtualized scroll integration", () => {
   })
 
   it("keeps clicked MessageChainFoldRow pixel-locked on expand, collapse, and simultaneous above-viewport accordion collapse, and re-attaches to following at tail", () => {
-    const botAuthorIds = new Set(["bot-alli"])
     const at = (sec: number) => new Date(Date.UTC(2026, 11, 22, 10, 0, 0) + sec * 1000).toISOString()
     const messages: Msg[] = [
-      // Leading bot chain A (5 steps + conclusion = 6 messages)
+      // Leading replyTo chain A (opener a0 + 5 folded replies a1..a5 + conclusion a6)
+      {
+        id: "a0",
+        type: "chat" as const,
+        seq: 1,
+        authorId: "human-gus",
+        authorName: "Viewer",
+        content: "Chain A opener",
+        createdAt: at(0),
+      },
       ...Array.from({ length: 6 }, (_, i) => ({
         id: `a${i + 1}`,
         type: "chat" as const,
-        seq: i + 1,
-        authorId: "bot-alli",
-        authorName: "Alli",
+        seq: i + 2,
+        authorId: "member-a",
+        authorName: "Alex",
+        replyTo: { id: i === 0 ? "a0" : `a${i}`, authorId: i === 0 ? "human-gus" : "member-a", authorName: i === 0 ? "Viewer" : "Alex", text: `Chain A step ${i}` },
         content: `Chain A step ${i + 1}`,
-        createdAt: at(i * 10),
+        createdAt: at((i + 1) * 10),
       })),
-      // Human spacer messages so Chain A sits above the viewport when viewing Chain B
+      // Viewer spacer messages so Chain A sits above the viewport when viewing Chain B
       ...Array.from({ length: 10 }, (_, i) => ({
         id: `h${i + 1}`,
         type: "chat" as const,
-        seq: 7 + i,
+        seq: 8 + i,
         authorId: "human-gus",
-        authorName: "Gus",
+        authorName: "Viewer",
         content: `Spacer message ${i + 1}`,
         createdAt: at(100 + i * 10),
       })),
-      // Bot chain B near the bottom (6 steps + conclusion = 7 messages)
+      // ReplyTo chain B near the bottom (opener b0 + 6 folded replies b1..b6 + conclusion b7)
+      {
+        id: "b0",
+        type: "chat" as const,
+        seq: 18,
+        authorId: "human-gus",
+        authorName: "Viewer",
+        content: "Chain B opener",
+        createdAt: at(290),
+      },
       ...Array.from({ length: 7 }, (_, i) => ({
         id: `b${i + 1}`,
         type: "chat" as const,
-        seq: 17 + i,
-        authorId: "bot-alli",
-        authorName: "Alli",
+        seq: 19 + i,
+        authorId: "member-a",
+        authorName: "Alex",
+        replyTo: { id: i === 0 ? "b0" : `b${i}`, authorId: i === 0 ? "human-gus" : "member-a", authorName: i === 0 ? "Viewer" : "Alex", text: `Chain B step ${i}` },
         content: `Chain B step ${i + 1}`,
         createdAt: at(300 + i * 10),
       })),
@@ -1338,7 +1357,6 @@ describe("MessageList virtualized scroll integration", () => {
       channel: "general",
       messages,
       viewerUserId: "human-gus",
-      botAuthorIds,
       foldMessageChains: true,
       positionDataState: "ready",
       initialScrollReady: true,
@@ -1485,7 +1503,6 @@ describe("MessageList virtualized scroll integration", () => {
       channel: "general",
       messages: prependedWithDrop,
       viewerUserId: "human-gus",
-      botAuthorIds,
       foldMessageChains: true,
       positionDataState: "ready",
       initialScrollReady: true,
@@ -1500,7 +1517,6 @@ describe("MessageList virtualized scroll integration", () => {
       channel: "other",
       messages,
       viewerUserId: "human-gus",
-      botAuthorIds,
       foldMessageChains: true,
       positionDataState: "ready",
       initialScrollReady: true,

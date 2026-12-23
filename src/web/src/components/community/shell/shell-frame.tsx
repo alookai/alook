@@ -5,6 +5,7 @@ import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { MobilePageBackContext, type MobilePageBack } from "@/contexts/community/mobile-page-back"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
+import type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
@@ -443,6 +444,15 @@ export function ShellFrame(props: ShellFrameProps) {
     goBackMobileRef.current(target)
   }, [goBackMobileRef])
 
+  const dismissBeforeUserSettingsRef = useLatestRef(() => {
+    if (userBarExtension.active !== "none") dismissUserBarExtension()
+  })
+  const openProfileUserSettings = profile.openUserSettings
+  const openUserSettingsFromShell = useCallback((initialTab?: UserSettingsInitialTab) => {
+    dismissBeforeUserSettingsRef.current()
+    openProfileUserSettings(initialTab)
+  }, [dismissBeforeUserSettingsRef, openProfileUserSettings])
+
   useEffect(() => {
     getCommunityRuntime(queryClient).ui.actions.registerUiHandlers({
       previewImage: profile.previewImage,
@@ -450,13 +460,14 @@ export function ShellFrame(props: ShellFrameProps) {
       previewForwardedMessages: profile.previewForwardedMessages,
       openPage: profile.openPage,
       openProfile: profile.openProfile,
+      openUserSettings: openUserSettingsFromShell,
       goBackMobile: stableGoBackMobile,
       navigatePath,
       replacePath: navigation.replace,
       navigate: rail.navigate,
       cancelPendingNavigation: navigation.cancelPendingNavigation,
     })
-  }, [stableGoBackMobile, navigatePath, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.replace, queryClient])
+  }, [stableGoBackMobile, navigatePath, openUserSettingsFromShell, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.replace, queryClient])
 
   const routeContextValue = useMemo(
     () => ({ breakpoint, frame: committedFrame, navigation, ownerDeleteRouteScope, openInbox, notificationConsumer }),
