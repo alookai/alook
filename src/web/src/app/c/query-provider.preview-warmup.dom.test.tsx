@@ -6,6 +6,7 @@ import { QueryClient, useIsRestoring, useQueryClient } from "@tanstack/react-que
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister } from "@/lib/query-persister"
 import {
+  captureHtmlPreviewHeightOwner,
   invalidateHtmlPreviewHeightMemoryCache,
   readHtmlPreviewMemoryHeight,
   saveHtmlPreviewHeight,
@@ -133,7 +134,10 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     const otherPersister = createIdbPersister("account-b")
     expect(await otherPersister.isCurrent()).toBe(true)
     await otherPersister.rememberAccountIdentity({ id: "account-b", email: "account-b@example.test" }, () => {})
-    expect(await saveHtmlPreviewHeight("account-b", "html-other", "/api/community/channels/ch-9/attachments/html-other", 620)).toBe(true)
+    const otherHtmlUrl = "/api/community/channels/ch-9/attachments/html-other"
+    const otherHtmlOwner = await captureHtmlPreviewHeightOwner("account-b", otherHtmlUrl)
+    expect(otherHtmlOwner).not.toBeNull()
+    expect(await saveHtmlPreviewHeight(otherHtmlOwner!, "html-other", otherHtmlUrl, 620)).toBe(true)
     const otherGenUiOwner = await captureGenUiSourceOwner("account-b", "/api/community/channels/ch-9/attachments/genui-other")
     expect(otherGenUiOwner).not.toBeNull()
     expect(await saveGenUiSource(otherGenUiOwner!, "genui-other", "/api/community/channels/ch-9/attachments/genui-other", "<Text>Other</Text>")).toBe(true)
@@ -142,7 +146,9 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     const persister = createIdbPersister("account-a")
     expect(await persister.isCurrent()).toBe(true)
     await persister.rememberAccountIdentity({ id: "account-a", email: "account-a@example.test" }, () => {})
-    expect(await saveHtmlPreviewHeight("account-a", htmlAttachment.id, htmlAttachment.url, 480)).toBe(true)
+    const htmlOwner = await captureHtmlPreviewHeightOwner("account-a", htmlAttachment.url)
+    expect(htmlOwner).not.toBeNull()
+    expect(await saveHtmlPreviewHeight(htmlOwner!, htmlAttachment.id, htmlAttachment.url, 480)).toBe(true)
     const genUiOwner = await captureGenUiSourceOwner("account-a", genUiAttachment.url)
     expect(genUiOwner).not.toBeNull()
     expect(await saveGenUiSource(genUiOwner!, genUiAttachment.id, genUiAttachment.url, genUiSource)).toBe(true)
@@ -237,7 +243,9 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     const htmlUrlA = "/api/community/channels/ch-a/attachments/html-a"
     const genUiUrlA = "/api/community/channels/ch-a/attachments/genui-a"
     const videoUrlA = "/api/community/channels/ch-a/attachments/video-a"
-    expect(await saveHtmlPreviewHeight("account-a", "html-a", htmlUrlA, 510)).toBe(true)
+    const htmlOwnerA = await captureHtmlPreviewHeightOwner("account-a", htmlUrlA)
+    expect(htmlOwnerA).not.toBeNull()
+    expect(await saveHtmlPreviewHeight(htmlOwnerA!, "html-a", htmlUrlA, 510)).toBe(true)
     const genUiOwnerA = await captureGenUiSourceOwner("account-a", genUiUrlA)
     expect(genUiOwnerA).not.toBeNull()
     expect(await saveGenUiSource(genUiOwnerA!, "genui-a", genUiUrlA, "<Text>SecretA</Text>")).toBe(true)

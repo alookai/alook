@@ -56,7 +56,6 @@
 @source "../components/community/machines/machine-card.tsx";
 @source "../components/community/machines/machine-runtimes.tsx";
 @source "../components/community/machines/pair-machine-sheet.tsx";
-@source "../components/community/members/hidden-bot-badge.tsx";
 @source "../components/community/members/member-identity-row.tsx";
 @source "../components/community/messages/bot-error-card.tsx";
 @source "../components/community/messages/decision-card.tsx";

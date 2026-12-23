@@ -1,21 +1,25 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
 import { promisifyRequest } from "idb-keyval"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import {
   channelFenceKey,
   isPersistedChannelFences,
   readPersistedAccountClaim,
-  type AccountIdentityRecord,
 } from "@/lib/persisted-account-identity"
 import { isGenUiSourceCacheKey } from "@/lib/persisted-account-store"
 import { cacheTransaction } from "@/lib/query-cache-store"
 import {
   attachmentChannelIdFromUrl,
+  capturePersistedPreviewOwner,
   createEpochScopedLruCache,
   deleteIdbPrefixCacheChannels,
   parseAccountAttachmentKey,
   previewRecordSizeBytes,
   pruneIdbPrefixCache,
+  readCurrentPreviewOwner,
+  samePersistedPreviewOwner,
+  type PersistedPreviewOwner,
 } from "./preview-cache-utils"
 export { isGenUiSourceCacheKey }
 
@@ -26,10 +30,7 @@ const MAX_IDB_ENTRIES = 64
 const CHANNEL_PATTERN = /^alook:genui-source:v\d+:[^:]+:([^:]+):.+$/
 const textEncoder = new TextEncoder()
 
-export type GenUiSourceOwner = Pick<AccountIdentityRecord, "id" | "version" | "device" | "account" | "scope"> & {
-  channelId: string
-  channelEpoch: string | undefined
-}
+export type GenUiSourceOwner = PersistedPreviewOwner
 
 type StoredGenUiSource = {
   version: 1
@@ -43,16 +44,6 @@ const memoryCache = createEpochScopedLruCache<string>(MAX_MEMORY_ENTRIES)
 
 function isValidGenUiSource(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && textEncoder.encode(value).byteLength <= MAX_GENUI_BYTES
-}
-
-function sameOwner(a: GenUiSourceOwner, b: GenUiSourceOwner): boolean {
-  return a.id === b.id
-    && a.version === b.version
-    && a.device === b.device
-    && a.account === b.account
-    && a.scope === b.scope
-    && a.channelId === b.channelId
-    && a.channelEpoch === b.channelEpoch
 }
 
 function keyFor(accountId: string, channelId: string, attachmentId: string): string {
@@ -80,7 +71,7 @@ function parseStoredGenUiSource(
     row.version !== 1
     || row.channelId !== expectedChannelId
     || !row.owner
-    || !sameOwner(row.owner, owner)
+    || !samePersistedPreviewOwner(row.owner, owner)
     || !isValidGenUiSource(row.source)
     || typeof row.savedAt !== "number"
     || !Number.isFinite(row.savedAt)
@@ -91,29 +82,11 @@ function parseStoredGenUiSource(
   return row as StoredGenUiSource
 }
 
-async function currentOwner(
-  store: IDBObjectStore,
-  accountId: string,
-  channelId: string,
-): Promise<GenUiSourceOwner | null> {
-  const claim = await readPersistedAccountClaim(store)
-  if (!claim || claim.id !== accountId) return null
-  const fences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
-  if (!isPersistedChannelFences(fences) || fences.get(channelId)?.deleted) return null
-  return {
-    id: claim.id,
-    version: claim.version,
-    device: claim.device,
-    account: claim.account,
-    scope: claim.scope,
-    channelId,
-    channelEpoch: fences.get(channelId)?.epoch,
-  }
-}
-
 export function invalidateGenUiSourceMemoryCache(): void {
   memoryCache.invalidate()
 }
+
+registerAccountStorageResetListener(invalidateGenUiSourceMemoryCache)
 
 export function readGenUiMemorySource(queryClient: QueryClient, attachmentId: string): string | undefined {
   return memoryCache.read(queryClient, attachmentId)
@@ -124,19 +97,7 @@ export function writeGenUiMemorySource(queryClient: QueryClient, attachmentId: s
   memoryCache.write(queryClient, attachmentId, source)
 }
 
-export async function captureGenUiSourceOwner(
-  accountId: string | null | undefined,
-  url: string,
-): Promise<GenUiSourceOwner | null> {
-  if (!accountId) return null
-  const channelId = attachmentChannelIdFromUrl(url)
-  if (!channelId) return null
-  try {
-    return await cacheTransaction("readonly", (store) => currentOwner(store, accountId, channelId))
-  } catch {
-    return null
-  }
-}
+export const captureGenUiSourceOwner = capturePersistedPreviewOwner
 
 export async function readGenUiSource(
   owner: GenUiSourceOwner,
@@ -147,8 +108,8 @@ export async function readGenUiSource(
   if (!channelId || channelId !== owner.channelId) return null
   try {
     return await cacheTransaction("readonly", async (store) => {
-      const current = await currentOwner(store, owner.id, channelId)
-      if (!current || !sameOwner(current, owner)) return null
+      const current = await readCurrentPreviewOwner(store, owner.id, channelId)
+      if (!current || !samePersistedPreviewOwner(current, owner)) return null
       const raw = await promisifyRequest<unknown>(store.get(keyFor(owner.id, channelId, attachmentId)))
       const row = parseStoredGenUiSource(raw, current, channelId)
       return row ? row.source : null
@@ -169,8 +130,8 @@ export async function saveGenUiSource(
   if (!channelId || channelId !== owner.channelId) return false
   try {
     return await cacheTransaction("readwrite", async (store) => {
-      const current = await currentOwner(store, owner.id, channelId)
-      if (!current || !sameOwner(current, owner)) return false
+      const current = await readCurrentPreviewOwner(store, owner.id, channelId)
+      if (!current || !samePersistedPreviewOwner(current, owner)) return false
       const key = keyFor(owner.id, channelId, attachmentId)
       const row: StoredGenUiSource = {
         version: 1,

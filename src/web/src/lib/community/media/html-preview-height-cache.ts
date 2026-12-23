@@ -1,13 +1,24 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { promisifyRequest } from "idb-keyval"
-import { channelFenceKey, isPersistedChannelFences } from "@/lib/persisted-account-identity"
-import { cacheTransaction } from "@/lib/query-cache-store"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+import {
+  channelFenceKey,
+  isPersistedChannelFences,
+  readPersistedAccountClaim,
+} from "@/lib/persisted-account-identity"
 import { isHtmlPreviewHeightCacheKey } from "@/lib/persisted-account-store"
+import { cacheTransaction } from "@/lib/query-cache-store"
 import {
   attachmentChannelIdFromUrl,
+  capturePersistedPreviewOwner,
   createEpochScopedLruCache,
   deleteIdbPrefixCacheChannels,
+  parseAccountAttachmentKey,
+  previewRecordSizeBytes,
   pruneIdbPrefixCache,
+  readCurrentPreviewOwner,
+  samePersistedPreviewOwner,
+  type PersistedPreviewOwner,
 } from "./preview-cache-utils"
 export { isHtmlPreviewHeightCacheKey }
 
@@ -18,10 +29,13 @@ const MAX_MEMORY_ENTRIES = 256
 const MIN_HTML_PREVIEW_HEIGHT = 80
 const MAX_HTML_PREVIEW_HEIGHT = 2000
 
+export type HtmlPreviewHeightOwner = PersistedPreviewOwner
+
 type StoredHtmlPreviewHeight = {
   version: 1
+  owner: HtmlPreviewHeightOwner
   height: number
-  channelId?: string
+  channelId: string
   savedAt: number
 }
 
@@ -31,13 +45,12 @@ function clampHtmlPreviewHeight(value: number): number {
   return Math.max(MIN_HTML_PREVIEW_HEIGHT, Math.min(MAX_HTML_PREVIEW_HEIGHT, Math.ceil(value)))
 }
 
-function keyFor(accountId: string, url: string, attachmentId: string) {
-  const channel = attachmentChannelIdFromUrl(url) ?? ""
-  return `${PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(channel)}:${encodeURIComponent(attachmentId)}`
+function keyFor(accountId: string, channelId: string, attachmentId: string): string {
+  return `${PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(channelId)}:${encodeURIComponent(attachmentId)}`
 }
 
 function channelFromKey(key: string): string | undefined {
-  const match = /^alook:html-preview-height:v\d+:[^:]+:([^:]*):.+$/.exec(key)
+  const match = /^alook:html-preview-height:v\d+:[^:]+:([^:]+):.+$/.exec(key)
   if (!match || !match[1]) return undefined
   try {
     return decodeURIComponent(match[1])
@@ -50,6 +63,8 @@ export function invalidateHtmlPreviewHeightMemoryCache(): void {
   memoryCache.invalidate()
 }
 
+registerAccountStorageResetListener(invalidateHtmlPreviewHeightMemoryCache)
+
 export function readHtmlPreviewMemoryHeight(queryClient: QueryClient, attachmentId: string): number | undefined {
   return memoryCache.read(queryClient, attachmentId)
 }
@@ -60,11 +75,18 @@ export function writeHtmlPreviewMemoryHeight(queryClient: QueryClient, attachmen
   return clamped
 }
 
-function validStoredRecord(value: unknown): StoredHtmlPreviewHeight | undefined {
+function parseStoredRecord(
+  value: unknown,
+  owner: HtmlPreviewHeightOwner,
+  expectedChannelId: string,
+): StoredHtmlPreviewHeight | undefined {
   if (!value || typeof value !== "object") return undefined
   const record = value as Partial<StoredHtmlPreviewHeight>
   if (
     record.version !== 1
+    || record.channelId !== expectedChannelId
+    || !record.owner
+    || !samePersistedPreviewOwner(record.owner, owner)
     || typeof record.height !== "number"
     || !Number.isFinite(record.height)
     || record.height < MIN_HTML_PREVIEW_HEIGHT
@@ -78,22 +100,22 @@ function validStoredRecord(value: unknown): StoredHtmlPreviewHeight | undefined 
   return record as StoredHtmlPreviewHeight
 }
 
+export const captureHtmlPreviewHeightOwner = capturePersistedPreviewOwner
+
 export async function readHtmlPreviewHeight(
-  accountId: string | null | undefined,
+  owner: HtmlPreviewHeightOwner,
   attachmentId: string,
   url: string,
 ): Promise<number | null> {
-  if (!accountId) return null
   const expectedChannelId = attachmentChannelIdFromUrl(url)
+  if (!expectedChannelId || expectedChannelId !== owner.channelId) return null
   try {
     return await cacheTransaction("readonly", async (store) => {
-      const rawFences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
-      if (rawFences !== undefined && !isPersistedChannelFences(rawFences)) return null
-      if (expectedChannelId && rawFences?.has(expectedChannelId)) return null
-      const raw = await promisifyRequest<unknown>(store.get(keyFor(accountId, url, attachmentId)))
-      const record = validStoredRecord(raw)
-      if (!record || record.channelId !== expectedChannelId) return null
-      return clampHtmlPreviewHeight(record.height)
+      const current = await readCurrentPreviewOwner(store, owner.id, expectedChannelId)
+      if (!current || !samePersistedPreviewOwner(current, owner)) return null
+      const raw = await promisifyRequest<unknown>(store.get(keyFor(owner.id, expectedChannelId, attachmentId)))
+      const record = parseStoredRecord(raw, current, expectedChannelId)
+      return record ? clampHtmlPreviewHeight(record.height) : null
     })
   } catch {
     return null
@@ -101,45 +123,33 @@ export async function readHtmlPreviewHeight(
 }
 
 export async function saveHtmlPreviewHeight(
-  accountId: string | null | undefined,
+  owner: HtmlPreviewHeightOwner,
   attachmentId: string,
   url: string,
   height: number,
 ): Promise<boolean> {
-  if (!accountId || !Number.isFinite(height) || height <= 0) return false
+  if (!Number.isFinite(height) || height <= 0) return false
+  const channelId = attachmentChannelIdFromUrl(url)
+  if (!channelId || channelId !== owner.channelId) return false
   const clamped = clampHtmlPreviewHeight(height)
-  const key = keyFor(accountId, url, attachmentId)
-  const row: StoredHtmlPreviewHeight = {
-    version: 1,
-    height: clamped,
-    channelId: attachmentChannelIdFromUrl(url),
-    savedAt: Date.now(),
-  }
   try {
     return await cacheTransaction("readwrite", async (store) => {
+      const current = await readCurrentPreviewOwner(store, owner.id, channelId)
+      if (!current || !samePersistedPreviewOwner(current, owner)) return false
+      const key = keyFor(owner.id, channelId, attachmentId)
+      const row: StoredHtmlPreviewHeight = {
+        version: 1,
+        owner: current,
+        height: clamped,
+        channelId,
+        savedAt: Date.now(),
+      }
       store.put(row, key)
       await pruneIdbPrefixCache(store, CACHE_PREFIX, isHtmlPreviewHeightCacheKey, MAX_IDB_ENTRIES, key)
       return true
     })
   } catch {
     return false
-  }
-}
-
-function parseAccountEntryKey(key: IDBValidKey, accountPrefix: string): { channelId: string | undefined; attachmentId: string } | undefined {
-  if (typeof key !== "string" || !key.startsWith(accountPrefix)) return undefined
-  const rest = key.slice(accountPrefix.length)
-  const sep = rest.indexOf(":")
-  if (sep === -1 || rest.indexOf(":", sep + 1) !== -1) return undefined
-  const encodedChannel = rest.slice(0, sep)
-  const encodedAttachmentId = rest.slice(sep + 1)
-  if (!encodedAttachmentId) return undefined
-  try {
-    const channelId = encodedChannel ? decodeURIComponent(encodedChannel) : undefined
-    const attachmentId = decodeURIComponent(encodedAttachmentId)
-    return attachmentId ? { channelId, attachmentId } : undefined
-  } catch {
-    return undefined
   }
 }
 
@@ -152,10 +162,10 @@ export async function warmHtmlPreviewMemoryHeights(
   const isCurrent = options?.isCurrent ?? (() => true)
   if (!isCurrent()) return 0
   const run = async (store: IDBObjectStore): Promise<number> => {
-    const rawFences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
-    if (rawFences !== undefined && !isPersistedChannelFences(rawFences)) return 0
-    if (!isCurrent()) return 0
-    const fences = rawFences
+    const claim = await readPersistedAccountClaim(store)
+    if (!claim || claim.id !== accountId || !isCurrent()) return 0
+    const fences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
+    if (!isPersistedChannelFences(fences) || !isCurrent()) return 0
     const accountPrefix = `${PREFIX}${encodeURIComponent(accountId)}:`
     const entries = await new Promise<Array<{ attachmentId: string; height: number; savedAt: number }>>((resolve, reject) => {
       const result: Array<{ attachmentId: string; height: number; savedAt: number }> = []
@@ -166,19 +176,27 @@ export async function warmHtmlPreviewMemoryHeights(
         const cursor = request.result
         if (!cursor) { resolve(result); return }
         scanned += 1
-        const parsed = parseAccountEntryKey(cursor.key, accountPrefix)
-        const record = parsed ? validStoredRecord(cursor.value) : undefined
-        if (parsed && record) {
-          const recordChannelValid = record.channelId === undefined || typeof record.channelId === "string"
-          const channelsConsistent = parsed.channelId === record.channelId
-          const effectiveChannel = parsed.channelId
-          const fenced = Boolean(effectiveChannel && fences?.has(effectiveChannel))
-          if (recordChannelValid && channelsConsistent && !fenced) {
-            result.push({
-              attachmentId: parsed.attachmentId,
-              height: clampHtmlPreviewHeight(record.height),
-              savedAt: record.savedAt,
-            })
+        const parsed = parseAccountAttachmentKey(cursor.key, accountPrefix)
+        if (parsed?.channelId) {
+          const fence = fences.get(parsed.channelId)
+          if (!fence?.deleted) {
+            const expectedOwner: HtmlPreviewHeightOwner = {
+              id: claim.id,
+              version: claim.version,
+              device: claim.device,
+              account: claim.account,
+              scope: claim.scope,
+              channelId: parsed.channelId,
+              channelEpoch: fence?.epoch,
+            }
+            const record = parseStoredRecord(cursor.value, expectedOwner, parsed.channelId)
+            if (record) {
+              result.push({
+                attachmentId: parsed.attachmentId,
+                height: clampHtmlPreviewHeight(record.height),
+                savedAt: record.savedAt,
+              })
+            }
           }
         }
         if (scanned >= MAX_IDB_ENTRIES) { resolve(result); return }
@@ -214,11 +232,4 @@ export async function clearHtmlPreviewHeightChannels(
   )
 }
 
-export function htmlPreviewHeightSizeBytes(value: unknown): number {
-  if (!value || typeof value !== "object") return 0
-  try {
-    return new TextEncoder().encode(JSON.stringify(value)).byteLength
-  } catch {
-    return 0
-  }
-}
+export const htmlPreviewHeightSizeBytes = previewRecordSizeBytes

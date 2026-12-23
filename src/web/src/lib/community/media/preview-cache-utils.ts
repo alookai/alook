@@ -1,4 +1,63 @@
+import { promisifyRequest } from "idb-keyval"
+import {
+  channelFenceKey,
+  isPersistedChannelFences,
+  readPersistedAccountClaim,
+  type AccountIdentityRecord,
+} from "@/lib/persisted-account-identity"
+import { cacheTransaction } from "@/lib/query-cache-store"
+
 const cacheTextEncoder = new TextEncoder()
+
+export type PersistedPreviewOwner = Pick<AccountIdentityRecord, "id" | "version" | "device" | "account" | "scope"> & {
+  channelId: string
+  channelEpoch: string | undefined
+}
+
+export function samePersistedPreviewOwner(a: PersistedPreviewOwner, b: PersistedPreviewOwner): boolean {
+  return a.id === b.id
+    && a.version === b.version
+    && a.device === b.device
+    && a.account === b.account
+    && a.scope === b.scope
+    && a.channelId === b.channelId
+    && a.channelEpoch === b.channelEpoch
+}
+
+export async function readCurrentPreviewOwner(
+  store: IDBObjectStore,
+  accountId: string,
+  channelId: string,
+): Promise<PersistedPreviewOwner | null> {
+  if (!channelId) return null
+  const claim = await readPersistedAccountClaim(store)
+  if (!claim || claim.id !== accountId) return null
+  const fences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
+  if (!isPersistedChannelFences(fences) || fences.get(channelId)?.deleted) return null
+  return {
+    id: claim.id,
+    version: claim.version,
+    device: claim.device,
+    account: claim.account,
+    scope: claim.scope,
+    channelId,
+    channelEpoch: fences.get(channelId)?.epoch,
+  }
+}
+
+export async function capturePersistedPreviewOwner(
+  accountId: string | null | undefined,
+  url: string,
+): Promise<PersistedPreviewOwner | null> {
+  if (!accountId) return null
+  const channelId = attachmentChannelIdFromUrl(url)
+  if (!channelId) return null
+  try {
+    return await cacheTransaction("readonly", (store) => readCurrentPreviewOwner(store, accountId, channelId))
+  } catch {
+    return null
+  }
+}
 
 export function attachmentChannelIdFromUrl(url: string): string | undefined {
   if (url.length > 4096) return undefined

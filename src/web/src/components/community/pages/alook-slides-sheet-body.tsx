@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   countSlideClicks, defaultSlideFontForTheme, normalizeSlideHexColor, parseSlidesDeck, serializeSlidesDeck,
   SLIDE_ACCENT_SWATCHES, SLIDE_FONTS, SLIDE_LAYOUTS, SLIDE_THEMES, SLIDE_TONES,
@@ -192,9 +193,26 @@ export function AlookSlidesSheetSurface({
                 </Popover>
 
                 <Popover>
-                  <PopoverTrigger render={<IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesImageTrigger} tooltip="Add image" className="size-8" />}>
-                    <ImagePlus className="size-4" aria-hidden="true" />
-                  </PopoverTrigger>
+                  <Tooltip>
+                    <PopoverTrigger
+                      render={
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Add image"
+                              data-testid={tid.slidesImageTrigger}
+                            />
+                          }
+                        />
+                      }
+                    >
+                      <ImagePlus className="size-4" aria-hidden="true" />
+                    </PopoverTrigger>
+                    <TooltipContent>Add image</TooltipContent>
+                  </Tooltip>
                   <PopoverContent align="end" className="w-60 p-3">
                     <p className="mb-2 text-xs font-medium text-foreground">Slide image</p>
                     <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImageUpload(f); e.target.value = "" }} />
@@ -206,7 +224,7 @@ export function AlookSlidesSheetSurface({
             )}
 
             <Popover>
-              <PopoverTrigger render={<button type="button" aria-label="Deck and slide style" data-testid={tid.slidesStyleTrigger} onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }} className="inline-flex size-8 items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1" />}>
+              <PopoverTrigger render={<button type="button" aria-label="Deck and slide style" data-testid={tid.slidesStyleTrigger} onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }} className="relative inline-flex size-8 items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:-inset-1.5 max-sm:after:content-['']" />}>
                 <span className="size-4 rounded-full border border-border" style={{ background: currentSlide.accent ?? deck.accent ?? "#3D67A8" }} />
               </PopoverTrigger>
               <PopoverContent align="end" className="w-64 p-3">
@@ -241,7 +259,7 @@ export function AlookSlidesSheetSurface({
                   <div>
                     <p className="mb-1.5 text-xs font-medium text-foreground">Accent</p>
                     <div className="flex items-center gap-1.5">
-                      {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
+                      {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("relative size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:-inset-2.5 max-sm:after:content-['']", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
                     </div>
                     <div className="mt-2 flex gap-1.5">
                       <input type="text" value={customHex} onChange={(e) => setCustomHex(e.target.value)} placeholder="#3D67A8" aria-label="Custom slide accent hex" className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs" />

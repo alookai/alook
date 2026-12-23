@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -542,6 +543,10 @@ export function ScheduleWeekView({
       ? styles.slideFromLeft
       : undefined
 
+  const dayTabIdPrefix = useId()
+  const dayPanelId = `${dayTabIdPrefix}-day-panel`
+  const selectedDayTabId = selectedDayIndex >= 0 ? `${dayTabIdPrefix}-day-tab-${selectedDayIndex}` : undefined
+
   return (
     <div data-testid={tid.scheduleWeekGrid} className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col sm:hidden">
@@ -574,8 +579,10 @@ export function ScheduleWeekView({
                 return (
                   <button
                     key={slotIndex}
+                    id={`${dayTabIdPrefix}-day-tab-${slotIndex}`}
                     type="button"
                     role="tab"
+                    aria-controls={dayPanelId}
                     aria-selected={isSelected}
                     data-selected={isSelected || undefined}
                     data-today={isToday || undefined}
@@ -646,7 +653,7 @@ export function ScheduleWeekView({
               </div>
             ) : null}
 
-            <div className="flex min-h-0 w-full shrink-0 flex-col">
+            <div id={dayPanelId} role="tabpanel" aria-labelledby={selectedDayTabId} className="flex min-h-0 w-full shrink-0 flex-col">
               <MobileDayPane
                 key={selectedDayKey}
                 day={selectedDay}

@@ -1,19 +1,23 @@
 import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
 import { promisifyRequest } from "idb-keyval"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { cacheTransaction } from "@/lib/query-cache-store"
 import { isVideoPreviewCacheKey } from "@/lib/persisted-account-store"
 import {
   attachmentChannelIdFromUrl,
+  capturePersistedPreviewOwner,
   createEpochScopedLruCache,
   deleteIdbPrefixCacheChannels,
   pruneIdbPrefixCache,
+  readCurrentPreviewOwner,
+  samePersistedPreviewOwner,
+  type PersistedPreviewOwner,
 } from "./preview-cache-utils"
 export { isVideoPreviewCacheKey }
 import {
   channelFenceKey,
   isPersistedChannelFences,
   readPersistedAccountClaim,
-  type AccountIdentityRecord,
 } from "@/lib/persisted-account-identity"
 
 const CACHE_PREFIX = "alook:video-preview:"
@@ -28,6 +32,8 @@ export function invalidateVideoMemoryDimensionsCache(): void {
   videoMemoryCache.invalidate()
 }
 
+registerAccountStorageResetListener(invalidateVideoMemoryDimensionsCache)
+
 export function readVideoMemoryDimensions(scope: object | null | undefined, url: string): VideoDimensions | null {
   return scope ? (videoMemoryCache.read(scope, url) ?? null) : null
 }
@@ -37,18 +43,11 @@ export function writeVideoMemoryDimensions(scope: object | null | undefined, url
   videoMemoryCache.write(scope, url, { width: dims.width, height: dims.height })
 }
 
-export type VideoPreviewOwner = Pick<AccountIdentityRecord, "id" | "version" | "device" | "account" | "scope"> & {
-  channelId: string
-  channelEpoch: string | undefined
-}
+export type VideoPreviewOwner = PersistedPreviewOwner
 export type VideoPreview = { width: number; height: number; poster?: Blob }
 type StoredPreview = VideoPreview & { version: 1; owner: VideoPreviewOwner; url: string; savedAt: number }
 
 function keyFor(id: string, url: string) { return `${PREFIX}${encodeURIComponent(id)}:${encodeURIComponent(url)}` }
-function sameOwner(a: VideoPreviewOwner, b: VideoPreviewOwner) {
-  return a.id === b.id && a.version === b.version && a.device === b.device && a.account === b.account
-    && a.scope === b.scope && a.channelId === b.channelId && a.channelEpoch === b.channelEpoch
-}
 function dimensions(value: VideoPreview) {
   return Number.isSafeInteger(value.width) && value.width > 0 && value.width <= 65535
     && Number.isSafeInteger(value.height) && value.height > 0 && value.height <= 65535
@@ -60,29 +59,17 @@ function posterValid(value: unknown): value is Blob | undefined {
 function storedPreview(value: unknown, owner: VideoPreviewOwner, url: string): StoredPreview | undefined {
   if (!value || typeof value !== "object") return undefined
   const row = value as StoredPreview
-  return row.version === 1 && row.url === url && row.owner && sameOwner(row.owner, owner)
+  return row.version === 1 && row.url === url && row.owner && samePersistedPreviewOwner(row.owner, owner)
     && dimensions(row) && posterValid(row.poster) && Number.isFinite(row.savedAt) && row.savedAt >= 0 ? row : undefined
 }
-async function currentOwner(store: IDBObjectStore, accountId: string, channelId: string): Promise<VideoPreviewOwner | null> {
-  const claim = await readPersistedAccountClaim(store)
-  if (!claim || claim.id !== accountId) return null
-  const fences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
-  if (!isPersistedChannelFences(fences) || fences.get(channelId)?.deleted) return null
-  return { id: claim.id, version: claim.version, device: claim.device, account: claim.account,
-    scope: claim.scope, channelId, channelEpoch: fences.get(channelId)?.epoch }
-}
 async function eligible(store: IDBObjectStore, owner: VideoPreviewOwner, url: string) {
-  if (attachmentChannelIdFromUrl(url) !== owner.channelId) return false
-  const current = await currentOwner(store, owner.id, owner.channelId)
-  return current !== null && sameOwner(current, owner)
+  const channelId = attachmentChannelIdFromUrl(url)
+  if (!channelId || channelId !== owner.channelId) return false
+  const current = await readCurrentPreviewOwner(store, owner.id, channelId)
+  return current !== null && samePersistedPreviewOwner(current, owner)
 }
 
-export async function captureVideoPreviewOwner(accountId: string, url: string): Promise<VideoPreviewOwner | null> {
-  const channelId = attachmentChannelIdFromUrl(url)
-  if (!channelId) return null
-  try { return await cacheTransaction("readonly", store => currentOwner(store, accountId, channelId)) }
-  catch { return null }
-}
+export const captureVideoPreviewOwner = capturePersistedPreviewOwner
 export async function readVideoPreview(owner: VideoPreviewOwner, url: string): Promise<VideoPreview | null> {
   try {
     return await cacheTransaction("readwrite", async store => {

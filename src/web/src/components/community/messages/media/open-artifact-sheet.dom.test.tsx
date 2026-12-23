@@ -600,9 +600,18 @@ describe("OpenArtifactSheet", () => {
       const slideTitleInput = screen.getByLabelText("Slide title") as HTMLInputElement
       expect(slideTitleInput.value).toBe("Q4 Deck")
       expect((screen.getByLabelText("Slide content") as HTMLTextAreaElement).value).not.toContain("# Q4 Deck")
-      fireEvent.click(screen.getByTestId(tid.slidesStyleTrigger))
+      const imageTrigger = screen.getByTestId(tid.slidesImageTrigger)
+      expect(imageTrigger).toHaveAttribute("aria-label", "Add image")
+      expect(imageTrigger).toHaveClass("size-8", "max-sm:after:-inset-1.5")
+      fireEvent.click(imageTrigger)
+      await waitFor(() => expect(screen.getByText("Slide image")).toBeTruthy())
+
+      const styleTrigger = screen.getByTestId(tid.slidesStyleTrigger)
+      expect(styleTrigger).toHaveClass("relative", "size-8", "max-sm:after:-inset-1.5")
+      fireEvent.click(styleTrigger)
 
       const customBtn = await waitFor(() => screen.getByRole("button", { name: /Custom/i }))
+      expect(screen.getByRole("button", { name: "Accent #3D67A8" })).toHaveClass("relative", "size-6", "max-sm:after:-inset-2.5")
       const alookLightBtn = screen.getByRole("button", { name: "Alook Light" })
       const paperBtn = screen.getByRole("button", { name: "Paper" })
       const swissBtn = screen.getByRole("button", { name: "Swiss" })

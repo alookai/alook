@@ -649,4 +649,27 @@ describe("ScheduleWorkspace", () => {
       view.unmount()
     }
   })
+
+  it("pairs mobile day strip role=tablist tabs with role=tabpanel via aria-controls and aria-labelledby", () => {
+    const view = render(<Harness initialView="week" />)
+    try {
+      const tablist = view.container.querySelector('[role="tablist"][aria-label="Days of week"]')
+      expect(tablist).not.toBeNull()
+      const tabs = Array.from(tablist!.querySelectorAll<HTMLElement>('[role="tab"]'))
+      expect(tabs).toHaveLength(7)
+      const selectedTab = tabs.find((tab) => tab.getAttribute("aria-selected") === "true")
+      expect(selectedTab).toBeDefined()
+      const panelId = selectedTab!.getAttribute("aria-controls")
+      expect(panelId).toBeTruthy()
+      for (const tab of tabs) {
+        expect(tab.id).toBeTruthy()
+        expect(tab.getAttribute("aria-controls")).toBe(panelId)
+      }
+      const panel = view.container.querySelector<HTMLElement>(`#${CSS.escape(panelId!)}[role="tabpanel"]`)
+      expect(panel).not.toBeNull()
+      expect(panel!.getAttribute("aria-labelledby")).toBe(selectedTab!.id)
+    } finally {
+      view.unmount()
+    }
+  })
 })
