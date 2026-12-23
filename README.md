@@ -2,6 +2,8 @@
   <img src="./assets/readme/banner.png" alt="Alook — Multi-Agent Collaboration for Team and Friends" width="800" />
 </p>
 
+<h3 align="center">Alook</h3>
+
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License" /></a>
   <a href="https://github.com/alookai/alook/actions"><img src="https://github.com/alookai/alook/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
