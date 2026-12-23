@@ -3,7 +3,9 @@ use crate::daemon_commands::{
     daemon_failure_message, resolve_environment, spawn_detached_managed_process,
     DaemonRuntimeCapability,
 };
-use crate::daemon_local_machines::{inspect_local_daemon_machines_in, is_process_alive};
+use crate::daemon_local_machines::{
+    discover_local_daemons_in, is_process_alive, LocalDaemonDiscoveryOutcome,
+};
 use crate::daemon_manifest::{
     compare_managed_semver, managed_semver_gte, select_node_runtime_target,
     verify_signed_daemon_manifest, ManagedReleaseChannel, PreparedStreamVerifier,
@@ -11,7 +13,7 @@ use crate::daemon_manifest::{
     MANIFEST_MAX_BYTES, MINISIG_MAX_BYTES,
 };
 use crate::daemon_pair_guard::{
-    evaluate_pair_confirmation, resolve_existing_paired_daemons, PairConfirmationPolicy,
+    evaluate_pair_confirmation, paired_discovery_from_outcome, PairConfirmationPolicy,
 };
 use crate::local_bridge::{
     active_account_user_id, ensure_active_account_unchanged, resolve_daemon_data_dir,
@@ -70,7 +72,7 @@ pub struct AutoPairEligibility {
     pub pair_guard_blocked: bool,
     pub pair_in_progress: bool,
     pub has_owned_local_machine: bool,
-    pub manual_stop_suppressed: bool,
+    pub discovery_unknown: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -682,27 +684,33 @@ pub(crate) fn evaluate_auto_pair_eligibility_in(
     server_url: &str,
     ws_url: &str,
 ) -> AutoPairEligibility {
-    let existing_discovery = resolve_existing_paired_daemons(Some(data_dir));
+    let pair_in_progress =
+        crate::daemon_commands::DAEMON_PAIR_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+    let outcome = discover_local_daemons_in(Some(data_dir), server_url, ws_url, pair_in_progress);
+    let existing_discovery = paired_discovery_from_outcome(&outcome);
     let pair_guard_blocked = matches!(
         evaluate_pair_confirmation(&existing_discovery, None),
         PairConfirmationPolicy::RequireNativeConfirmation { .. }
     );
-
-    let pair_in_progress =
-        crate::daemon_commands::DAEMON_PAIR_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
-    let local_machines = inspect_local_daemon_machines_in(data_dir, server_url, ws_url, false);
-    let has_owned_local_machine = local_machines
-        .iter()
-        .any(|m| m.owner_user_id.as_deref() == Some(owner_user_id));
-
-    let eligible = !pair_guard_blocked && !pair_in_progress && !has_owned_local_machine;
+    let (discovery_unknown, has_owned_local_machine) = match &outcome {
+        LocalDaemonDiscoveryOutcome::Known(discovery) => (
+            false,
+            discovery
+                .machines
+                .iter()
+                .any(|m| m.owner_user_id.as_deref() == Some(owner_user_id)),
+        ),
+        LocalDaemonDiscoveryOutcome::Unknown { .. } => (true, false),
+    };
+    let eligible =
+        !discovery_unknown && !pair_guard_blocked && !pair_in_progress && !has_owned_local_machine;
 
     AutoPairEligibility {
         eligible,
         pair_guard_blocked,
         pair_in_progress,
         has_owned_local_machine,
-        manual_stop_suppressed: false,
+        discovery_unknown,
     }
 }
 
@@ -2212,7 +2220,7 @@ mod tests {
                 pair_guard_blocked: false,
                 pair_in_progress: false,
                 has_owned_local_machine: false,
-                manual_stop_suppressed: false,
+                discovery_unknown: false,
             }
         );
 
@@ -2230,7 +2238,7 @@ mod tests {
                     pair_guard_blocked: false,
                     pair_in_progress: true,
                     has_owned_local_machine: false,
-                    manual_stop_suppressed: false,
+                    discovery_unknown: false,
                 }
             );
         }
@@ -2241,7 +2249,7 @@ mod tests {
                 pair_guard_blocked: false,
                 pair_in_progress: false,
                 has_owned_local_machine: false,
-                manual_stop_suppressed: false,
+                discovery_unknown: false,
             }
         );
 
@@ -2258,7 +2266,7 @@ mod tests {
                 pair_guard_blocked: true,
                 pair_in_progress: false,
                 has_owned_local_machine: false,
-                manual_stop_suppressed: false,
+                discovery_unknown: false,
             }
         );
 
@@ -2269,7 +2277,7 @@ mod tests {
                 pair_guard_blocked: true,
                 pair_in_progress: false,
                 has_owned_local_machine: true,
-                manual_stop_suppressed: false,
+                discovery_unknown: false,
             }
         );
 
@@ -2282,7 +2290,21 @@ mod tests {
                 pair_guard_blocked: true,
                 pair_in_progress: false,
                 has_owned_local_machine: false,
-                manual_stop_suppressed: false,
+                discovery_unknown: false,
+            }
+        );
+
+        // Non-directory daemons path -> discovery_unknown=true, eligible=false (never silent Known([])!).
+        fs::remove_file(dir.join("machine.key")).unwrap();
+        fs::write(dir.join("daemons"), b"not-a-dir").unwrap();
+        assert_eq!(
+            evaluate_auto_pair_eligibility_in(&dir, "u_alice", server_url, ws_url),
+            AutoPairEligibility {
+                eligible: false,
+                pair_guard_blocked: true,
+                pair_in_progress: false,
+                has_owned_local_machine: false,
+                discovery_unknown: true,
             }
         );
 

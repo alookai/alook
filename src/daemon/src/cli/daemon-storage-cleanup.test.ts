@@ -7,6 +7,7 @@ import {
   cleanupStaleDaemonLogs,
   DEFAULT_STALE_DAEMON_LOG_TTL_DAYS,
   purgeDeletedMachineStorage,
+  purgeDeletedMachineStorageDetailed,
   removeManagedBotDirectory,
 } from "./daemon-storage-cleanup.js";
 import {
@@ -282,5 +283,105 @@ describe("read-only discovery and current-machine-scoped log cleanup", () => {
     expect(fs.existsSync(path.join(currentDir, "fsm-trace.jsonl.1"))).toBe(true);
     expect(fs.existsSync(path.join(siblingDir, "daemon.log.1"))).toBe(true);
     expect(fs.existsSync(path.join(siblingDir, "fsm-trace.jsonl.1"))).toBe(true);
+  });
+
+  it("purgeDeletedMachineStorageDetailed distinguishes cleaned, skipped_live_or_unknown, and partial_fail without swallowing errors", () => {
+    const baseDir = mkTmp("daemon-purge-detailed-");
+    const daemonsRoot = path.join(baseDir, "daemons");
+
+    // 1. Clean purge returns { status: "cleaned", failedCount: 0 }.
+    const cleanId = "cm_purge_clean01";
+    const cleanDir = path.join(daemonsRoot, cleanId);
+    fs.mkdirSync(cleanDir, { recursive: true });
+    fs.writeFileSync(path.join(daemonsRoot, `${cleanId}.credential.json`), "{}");
+    expect(purgeDeletedMachineStorageDetailed({
+      baseDir,
+      machineId: cleanId,
+      isPidAlive: () => false,
+    })).toEqual({ status: "cleaned", failedCount: 0 });
+    expect(fs.existsSync(cleanDir)).toBe(false);
+
+    // 2. EPERM (unknown liveness) skips purge safely.
+    const unknownId = "cm_purge_unkn002";
+    const unknownDir = path.join(daemonsRoot, unknownId);
+    fs.mkdirSync(unknownDir, { recursive: true });
+    fs.writeFileSync(path.join(unknownDir, "daemon.pid"), JSON.stringify({
+      pid: 4242, machineId: unknownId, startedAt: new Date().toISOString(), ownerToken: "tok_u",
+    }));
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    try {
+      expect(purgeDeletedMachineStorageDetailed({
+        baseDir,
+        machineId: unknownId,
+      })).toEqual({ status: "skipped_live_or_unknown", failedCount: 0 });
+      expect(fs.existsSync(unknownDir)).toBe(true);
+    } finally {
+      killSpy.mockRestore();
+    }
+
+    // 3. Non-ENOENT removal failure reports partial_fail and emits structured warning without raw paths.
+    if (process.platform !== "win32") {
+      const pfId = "cm_purge_pfail03";
+      const pfDir = path.join(daemonsRoot, pfId);
+      const lockedSub = path.join(pfDir, "locked");
+      fs.mkdirSync(lockedSub, { recursive: true });
+      fs.writeFileSync(path.join(lockedSub, "file.log"), "x");
+      fs.chmodSync(lockedSub, 0o500);
+      const warn = vi.fn();
+      try {
+        const res = purgeDeletedMachineStorageDetailed({
+          baseDir,
+          machineId: pfId,
+          isPidAlive: () => false,
+          log: { warn },
+        });
+        expect(res.status).toBe("partial_fail");
+        expect(res.failedCount).toBeGreaterThanOrEqual(1);
+        expect(warn).toHaveBeenCalledWith(
+          "deleted machine storage cleanup partial failure",
+          expect.objectContaining({ machineId: pfId, failedCount: res.failedCount }),
+        );
+      } finally {
+        fs.chmodSync(lockedSub, 0o700);
+      }
+    }
+
+    // 4. Unlinks `<machineId>.credential.json` FIRST while `daemon.launch.lock` is preserved.
+    const orderId = "cm_purge_order04";
+    const orderDir = path.join(daemonsRoot, orderId);
+    fs.mkdirSync(orderDir, { recursive: true });
+    const orderCred = path.join(daemonsRoot, `${orderId}.credential.json`);
+    const orderLock = path.join(orderDir, "daemon.launch.lock");
+    const orderLog = path.join(orderDir, "daemon.log");
+    fs.writeFileSync(orderCred, "{}");
+    fs.writeFileSync(orderLock, JSON.stringify({ pid: process.pid, machineId: orderId, startedAt: new Date().toISOString(), ownerToken: "tok" }));
+    fs.writeFileSync(orderLog, "log");
+
+    const orderRes = purgeDeletedMachineStorageDetailed({
+      baseDir,
+      machineId: orderId,
+      preserveLaunchLock: true,
+      isPidAlive: () => false,
+    });
+    expect(orderRes).toEqual({ status: "cleaned", failedCount: 0 });
+    expect(fs.existsSync(orderCred)).toBe(false);
+    expect(fs.existsSync(orderLog)).toBe(false);
+    expect(fs.existsSync(orderLock)).toBe(true);
+
+    // 5. Strict ENOENT on cred lstat: directory/symlink or EACCES/EIO fail-stops BEFORE touching machineDir.
+    const badCredId = "cm_purge_badcred5";
+    const badCredDir = path.join(daemonsRoot, badCredId);
+    fs.mkdirSync(badCredDir, { recursive: true });
+    fs.writeFileSync(path.join(badCredDir, "keep.log"), "keep");
+    fs.mkdirSync(path.join(daemonsRoot, `${badCredId}.credential.json`));
+    expect(purgeDeletedMachineStorageDetailed({ baseDir, machineId: badCredId, isPidAlive: () => false }))
+      .toEqual({ status: "partial_fail", failedCount: 1 });
+    expect(purgeDeletedMachineStorageDetailed({
+      baseDir, machineId: badCredId, isPidAlive: () => false,
+      lstatCred: () => { throw Object.assign(new Error("EACCES"), { code: "EACCES" }); },
+    })).toEqual({ status: "partial_fail", failedCount: 1 });
+    expect(fs.existsSync(path.join(badCredDir, "keep.log"))).toBe(true);
   });
 });

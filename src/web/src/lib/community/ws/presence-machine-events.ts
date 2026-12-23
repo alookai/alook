@@ -29,6 +29,11 @@ import {
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import {
+  cleanupDeletedLocalMachine,
+  findOwnedLocalMachine,
+  isDesktopLocalDaemonSupported,
+} from "@/lib/community/desktop-local-daemon"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
@@ -214,6 +219,13 @@ export async function handleMachineRemoved(
     (prev) =>
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,
   )
+  if (isDesktopLocalDaemonSupported()) {
+    const accountId = getCommunityDbRegistry(queryClient)?.accountId
+    const localOwned = await findOwnedLocalMachine(event.machineId, accountId).catch(() => null)
+    if (localOwned) {
+      void cleanupDeletedLocalMachine(event.machineId)
+    }
+  }
 }
 
 export function handleMachineQuotaUpdated(

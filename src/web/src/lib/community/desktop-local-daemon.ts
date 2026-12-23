@@ -12,6 +12,15 @@ export type DaemonRuntimeCapability = {
   nodeVersion: string | null
 }
 
+type DeletedLocalMachineCleanupOutcome =
+  | "cleaned"
+  | "partial_fail"
+  | "rotated"
+  | "unknown_liveness"
+  | "skipped_running"
+  | "unsupported"
+  | "error"
+
 export type LocalDaemonMachine = {
   machineId: string
   ownerUserId: string | null
@@ -20,9 +29,14 @@ export type LocalDaemonMachine = {
   hasLaunchRecord: boolean
 }
 
+export type LocalDaemonDiscoveryResult =
+  | { status: "known"; machines: readonly LocalDaemonMachine[] }
+  | { status: "unknown"; reason: string }
+
 export type LocalDaemonStartResult = {
   success: boolean
   alreadyRunning: boolean
+  busy: boolean
   message: string
   bootTiming?: DesktopBootReceiptTiming
 }
@@ -32,7 +46,7 @@ export type AutoPairEligibility = {
   pairGuardBlocked: boolean
   pairInProgress?: boolean
   hasOwnedLocalMachine: boolean
-  manualStopSuppressed: boolean
+  discoveryUnknown?: boolean
 }
 
 export type LocalDaemonStateSnapshot = {
@@ -43,7 +57,6 @@ export type LocalDaemonStateSnapshot = {
 
 export const LOCAL_RECONNECT_SETTLE_MS = 15_000
 
-const SUPPRESSED_STORAGE_PREFIX = "alook:desktop-auto-restart-suppressed:"
 const EMPTY_MACHINES: readonly LocalDaemonMachine[] = Object.freeze([])
 
 let outdatedBinary = false
@@ -51,7 +64,6 @@ let coordinatorOutdated = false
 let localMachinesCache: readonly LocalDaemonMachine[] = EMPTY_MACHINES
 let autoPairedMachineCache: { accountId: string; machineId: string } | null = null
 let reconnectingIds = new Set<string>()
-let suppressedIds = new Set<string>()
 let reservedManualOps = 0
 const settleTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const stateListeners = new Set<() => void>()
@@ -79,25 +91,12 @@ function clearSettleTimer(machineId: string): void {
   }
 }
 
-function readSuppressedStorage(machineId: string): boolean {
-  try {
-    return typeof localStorage !== "undefined" && localStorage.getItem(`${SUPPRESSED_STORAGE_PREFIX}${machineId}`) === "1"
-  } catch {
-    return false
-  }
-}
-
-function writeSuppressedStorage(machineId: string, suppressed: boolean): void {
-  try {
-    if (typeof localStorage === "undefined") return
-    const key = `${SUPPRESSED_STORAGE_PREFIX}${machineId}`
-    if (suppressed) localStorage.setItem(key, "1")
-    else localStorage.removeItem(key)
-  } catch {}
-}
-
 export function isDesktopLocalDaemonSupported(): boolean {
   return isTauri() && isDesktop() && !outdatedBinary
+}
+
+export function isDesktopCoordinatorOutdated(): boolean {
+  return coordinatorOutdated || outdatedBinary
 }
 
 export function subscribeLocalDaemonState(listener: () => void): () => void {
@@ -149,26 +148,51 @@ export function fetchDaemonRuntimeCapability(): Promise<DaemonRuntimeCapability>
   return tauriInvoke<DaemonRuntimeCapability>("daemon_runtime_capability")
 }
 
-export async function listLocalDaemonMachines(): Promise<readonly LocalDaemonMachine[]> {
-  if (!isDesktopLocalDaemonSupported()) return EMPTY_MACHINES
+function updateLocalMachinesCache(next: readonly LocalDaemonMachine[]): void {
+  if (!localMachinesEqual(localMachinesCache, next)) {
+    localMachinesCache = next
+    emitState()
+  }
+}
+
+export async function discoverLocalDaemonMachines(): Promise<LocalDaemonDiscoveryResult> {
+  if (!isDesktopLocalDaemonSupported()) {
+    return { status: "unknown", reason: outdatedBinary ? "incompatible_shell" : "non_desktop" }
+  }
   try {
-    const raw = await tauriInvoke<unknown[]>("daemon_local_machines")
-    const parsed = Array.isArray(raw)
-      ? raw.map(normalizeLocalMachine).filter((item): item is LocalDaemonMachine => item !== null)
-      : []
-    const next: readonly LocalDaemonMachine[] = parsed.length > 0 ? Object.freeze(parsed) : EMPTY_MACHINES
-    if (!localMachinesEqual(localMachinesCache, next)) {
-      localMachinesCache = next
-      emitState()
+    const raw = await tauriInvoke<unknown>("daemon_local_machines")
+    if (Array.isArray(raw)) {
+      const parsed = raw
+        .map(normalizeLocalMachine)
+        .filter((item): item is LocalDaemonMachine => item !== null)
+      const next: readonly LocalDaemonMachine[] = parsed.length > 0 ? Object.freeze(parsed) : EMPTY_MACHINES
+      updateLocalMachinesCache(next)
+      return { status: "known", machines: next }
     }
-    return next
+    if (raw && typeof raw === "object") {
+      const envelope = raw as { status?: unknown; machines?: unknown; reason?: unknown }
+      if (envelope.status === "known" && Array.isArray(envelope.machines)) {
+        const parsed = envelope.machines
+          .map(normalizeLocalMachine)
+          .filter((item): item is LocalDaemonMachine => item !== null)
+        const next: readonly LocalDaemonMachine[] = parsed.length > 0 ? Object.freeze(parsed) : EMPTY_MACHINES
+        updateLocalMachinesCache(next)
+        return { status: "known", machines: next }
+      }
+      if (envelope.status === "unknown") {
+        const reason = typeof envelope.reason === "string" && envelope.reason.trim()
+          ? envelope.reason.trim()
+          : "discovery_unknown"
+        return { status: "unknown", reason }
+      }
+    }
+    return { status: "unknown", reason: "malformed_discovery_response" }
   } catch (error) {
-    if (isOutdatedNativeError(error)) outdatedBinary = true
-    if (localMachinesCache.length > 0) {
-      localMachinesCache = EMPTY_MACHINES
-      emitState()
+    if (isOutdatedNativeError(error)) {
+      outdatedBinary = true
+      return { status: "unknown", reason: "incompatible_shell" }
     }
-    return EMPTY_MACHINES
+    return { status: "unknown", reason: "ipc_error" }
   }
 }
 
@@ -199,12 +223,18 @@ export async function startLocalDaemon(
   ownerContext?: DesktopDaemonOwnerContext,
 ): Promise<LocalDaemonStartResult> {
   if (!isDesktopLocalDaemonSupported()) {
-    return { success: false, alreadyRunning: false, message: "Local reconnection is unavailable on this client." }
+    return {
+      success: false,
+      alreadyRunning: false,
+      busy: false,
+      message: "Local reconnection is unavailable on this client.",
+    }
   }
   try {
     const result = await tauriInvoke<{
       success?: unknown
       alreadyRunning?: unknown
+      busy?: unknown
       message?: unknown
       bootTiming?: unknown
     }>(
@@ -215,16 +245,74 @@ export async function startLocalDaemon(
       },
     )
     const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
+    const success = result?.success === true
+    const rawAlreadyRunning = result?.alreadyRunning === true
+    const legacyBusy = !success && rawAlreadyRunning && result?.busy === undefined
+    const busy = result?.busy === true || legacyBusy
     return {
-      success: result?.success === true,
-      alreadyRunning: result?.alreadyRunning === true,
+      success,
+      alreadyRunning: !busy && rawAlreadyRunning,
+      busy,
       message: typeof result?.message === "string" ? result.message : "",
       ...(bootTiming ? { bootTiming } : {}),
     }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Couldn't reconnect this computer."
-    return { success: false, alreadyRunning: false, message }
+    return { success: false, alreadyRunning: false, busy: false, message }
+  }
+}
+
+export async function findOwnedLocalMachine(
+  machineId: string,
+  accountId?: string | null,
+): Promise<LocalDaemonMachine | null> {
+  if (!isDesktopLocalDaemonSupported()) return null
+  const cached = findLocalMachineForAccount(localMachinesCache, machineId, accountId)
+  if (cached && (!accountId || cached.ownerUserId === accountId)) {
+    return cached
+  }
+  const fresh = await discoverLocalDaemonMachines()
+  if (fresh.status !== "known") return null
+  const matched = findLocalMachineForAccount(fresh.machines, machineId, accountId)
+  return matched && (!accountId || matched.ownerUserId === accountId) ? matched : null
+}
+
+export async function cleanupDeletedLocalMachine(
+  machineId: string,
+  ownerContext?: DesktopDaemonOwnerContext,
+): Promise<{ outcome: DeletedLocalMachineCleanupOutcome }> {
+  if (!isDesktopLocalDaemonSupported()) {
+    return { outcome: "unsupported" }
+  }
+  clearSettleTimer(machineId)
+  if (reconnectingIds.delete(machineId)) emitState()
+  try {
+    const result = await tauriInvoke<{ outcome?: unknown }>(
+      "daemon_cleanup_deleted_local_machine",
+      {
+        machineId,
+        ...resolveOwnerInvocationArgs(ownerContext),
+      },
+    )
+    const raw = result?.outcome
+    if (
+      raw === "cleaned"
+      || raw === "partial_fail"
+      || raw === "rotated"
+      || raw === "unknown_liveness"
+      || raw === "skipped_running"
+    ) {
+      if (raw === "cleaned") {
+        const next = localMachinesCache.filter((m) => m.machineId !== machineId)
+        updateLocalMachinesCache(next.length > 0 ? Object.freeze(next) : EMPTY_MACHINES)
+      }
+      return { outcome: raw }
+    }
+    return { outcome: "error" }
+  } catch (error) {
+    if (isOutdatedNativeError(error)) outdatedBinary = true
+    return { outcome: "error" }
   }
 }
 
@@ -283,7 +371,6 @@ export async function pairLocalDaemon(
 }
 
 export const isLocalMachineReconnecting = (machineId: string): boolean => reconnectingIds.has(machineId)
-export const isAnyLocalDaemonOperationBusy = (): boolean => reservedManualOps > 0 || reconnectingIds.size > 0
 
 export function reserveLocalDaemonOperation(): () => void {
   reservedManualOps += 1
@@ -293,15 +380,6 @@ export function reserveLocalDaemonOperation(): () => void {
     released = true
     reservedManualOps = Math.max(0, reservedManualOps - 1)
   }
-}
-
-export function isLocalAutoRestartSuppressed(machineId: string): boolean {
-  return suppressedIds.has(machineId) || readSuppressedStorage(machineId)
-}
-
-export function clearSuppressedLocalAutoRestart(machineId: string): void {
-  suppressedIds.delete(machineId)
-  writeSuppressedStorage(machineId, false)
 }
 
 export function beginLocalMachineReconnect(
@@ -329,16 +407,8 @@ export function beginLocalMachineReconnect(
   }
 }
 
-export function markLocalMachineOnline(machineId: string, options?: { clearSuppression?: boolean }): void {
+export function markLocalMachineOnline(machineId: string): void {
   clearSettleTimer(machineId)
-  if (options?.clearSuppression) clearSuppressedLocalAutoRestart(machineId)
-  if (reconnectingIds.delete(machineId)) emitState()
-}
-
-export function suppressLocalAutoRestart(machineId: string): void {
-  clearSettleTimer(machineId)
-  suppressedIds.add(machineId)
-  writeSuppressedStorage(machineId, true)
   if (reconnectingIds.delete(machineId)) emitState()
 }
 
@@ -368,22 +438,11 @@ export function getAutoPairedMachineIdForAccount(accountId: string): string | nu
 export function resetDesktopLocalDaemonForTest(): void {
   for (const timer of settleTimers.values()) clearTimeout(timer)
   settleTimers.clear()
-  try {
-    if (typeof localStorage !== "undefined") {
-      const toRemove: string[] = []
-      for (let i = 0; i < localStorage.length; i += 1) {
-        const key = localStorage.key(i)
-        if (key?.startsWith(SUPPRESSED_STORAGE_PREFIX)) toRemove.push(key)
-      }
-      for (const key of toRemove) localStorage.removeItem(key)
-    }
-  } catch {}
   outdatedBinary = false
   coordinatorOutdated = false
   reservedManualOps = 0
   localMachinesCache = EMPTY_MACHINES
   autoPairedMachineCache = null
   reconnectingIds = new Set<string>()
-  suppressedIds = new Set<string>()
   emitState()
 }

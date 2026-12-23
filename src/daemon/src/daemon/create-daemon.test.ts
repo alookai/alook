@@ -5893,4 +5893,54 @@ describe("createDaemon — follow hydration", () => {
       await daemon.stop();
     }
   });
+
+  it("verifies persistent WS 401s via GET /api/community/daemon/identity with redirect:error before firing auth_401_verified", async () => {
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      fetchCalls.push({ url, init });
+      if (url.endsWith("/api/community/daemon/identity")) {
+        return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }));
+
+    const sockets: FakeSocket[] = [];
+    const rejected: unknown[] = [];
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_identity_probe_key",
+      serverUrl: "https://alook.ai/",
+      onAuthRejected: (info) => { rejected.push(info); },
+    });
+
+    try {
+      const first = sockets[0]!;
+      const origTerminate = first.terminate?.bind(first);
+      first.terminate = () => {
+        origTerminate?.();
+        first.emit("close", 1006, "terminated");
+      };
+      first.emit("unexpected-response", { destroy: vi.fn() }, { statusCode: 401, resume: vi.fn(), destroy: vi.fn() });
+      expect(fetchCalls.some((c) => c.url.includes("/api/community/daemon/identity"))).toBe(false);
+
+      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
+      const second = sockets[1]!;
+      const origTerminate2 = second.terminate?.bind(second);
+      second.terminate = () => {
+        origTerminate2?.();
+        second.emit("close", 1006, "terminated");
+      };
+      second.emit("unexpected-response", { destroy: vi.fn() }, { statusCode: 401, resume: vi.fn(), destroy: vi.fn() });
+
+      await vi.waitFor(() => {
+        expect(rejected).toEqual([{ reason: "auth_401_verified" }]);
+      });
+      const identityCall = fetchCalls.find((c) => c.url === "https://alook.ai/api/community/daemon/identity");
+      expect(identityCall).toBeDefined();
+      expect(identityCall?.init?.redirect).toBe("error");
+      expect((identityCall?.init?.headers as Record<string, string>)?.authorization).toBe("Bearer cmk_identity_probe_key");
+    } finally {
+      await daemon.stop();
+    }
+  });
 });

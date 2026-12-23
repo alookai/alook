@@ -50,6 +50,15 @@ const INITIAL_CHECKING_SNAPSHOT: DesktopRuntimeBootSnapshot = {
   retryable: false,
 }
 
+const CORRUPT_BOOT_SNAPSHOT_ERROR: DesktopRuntimeBootSnapshot = {
+  phase: "error",
+  downloadedBytes: 0,
+  totalBytes: null,
+  currentAsset: null,
+  errorMessage: "Check your connection and try again.",
+  retryable: true,
+}
+
 type TauriChannel<T = unknown> = {
   onmessage: (payload: T) => void
 }
@@ -117,11 +126,21 @@ function isBootAsset(value: unknown): value is DesktopRuntimeBootAsset {
 }
 
 export function normalizeBootSnapshot(raw: unknown): DesktopRuntimeBootSnapshot {
-  if (!raw || typeof raw !== "object") return READY_SNAPSHOT
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return CORRUPT_BOOT_SNAPSHOT_ERROR
+  }
   const record = raw as Record<string, unknown>
-  // Native runtime boot stream strictly owns runtime preparation; any stray "starting"
-  // or unknown phase collapses safely to "ready" so Web's single localStage owns launch.
-  const phase: NativeRuntimeBootPhase = isNativeBootPhase(record.phase) ? record.phase : "ready"
+  // Native runtime boot stream strictly owns runtime preparation; legacy native shells
+  // emitting stray "starting" collapse to "ready" so Web's localStage owns launch.
+  // Any missing or unknown/corrupt phase fails closed into a retryable error snapshot.
+  let phase: NativeRuntimeBootPhase
+  if (isNativeBootPhase(record.phase)) {
+    phase = record.phase
+  } else if (record.phase === "starting") {
+    phase = "ready"
+  } else {
+    return CORRUPT_BOOT_SNAPSHOT_ERROR
+  }
   const downloadedBytes =
     typeof record.downloadedBytes === "number" && Number.isFinite(record.downloadedBytes) && record.downloadedBytes >= 0
       ? Math.floor(record.downloadedBytes)
@@ -378,6 +397,10 @@ export function subscribeDesktopRuntimeBoot(listener: () => void): () => void {
       detachActiveChannel()
     }
   }
+}
+
+export function isDesktopRuntimeBootShellIncompatible(): boolean {
+  return bootOutdated
 }
 
 export function getDesktopRuntimeBootSnapshot(): DesktopRuntimeBootSnapshot {

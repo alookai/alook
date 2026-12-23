@@ -11,10 +11,7 @@ import MeMachinesPage from "@/components/community/machines/me-machines-route"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor, within } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
-import {
-  isLocalAutoRestartSuppressed,
-  resetDesktopLocalDaemonForTest,
-} from "@/lib/community/desktop-local-daemon"
+import { resetDesktopLocalDaemonForTest } from "@/lib/community/desktop-local-daemon"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -343,7 +340,6 @@ describe("machine daemon update UI", () => {
     mocks.apiFetch.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const view = render(React.createElement(MachineList))
     confirmMachineStop(view)
-    expect(isLocalAutoRestartSuppressed("machine-1")).toBe(true)
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/machine-1/stop", expect.objectContaining({ method: "POST" }))
@@ -364,12 +360,10 @@ describe("machine daemon update UI", () => {
     const view = render(React.createElement(MachineList))
     confirmMachineStop(view)
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(message))
-    expect(isLocalAutoRestartSuppressed("machine-1")).toBe(false)
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
     confirmMachineStop(view)
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Disconnect requested"))
-    expect(isLocalAutoRestartSuppressed("machine-1")).toBe(true)
     expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
   })
 
@@ -979,5 +973,88 @@ describe("machine daemon update UI", () => {
       expect(dialog?.textContent).toContain("Connect to Alook")
     })
     view.unmount()
+  })
+
+  it("keeps Desktop open on local Stop and cleans dead local creds on Delete for THIS owned local machine", async () => {
+    const mode = await import("@alook/shared")
+    const bridge = await import("@/lib/community/notifications/desktop-local-bridge")
+    const localDaemon = await import("@/lib/community/desktop-local-daemon")
+    localDaemon.resetDesktopLocalDaemonForTest()
+
+    const prevTauri = mocks.tauri.current
+    mocks.tauri.current = true
+    const isTauriSpy = vi.spyOn(mode, "isTauri").mockReturnValue(true)
+    const isDesktopSpy = vi.spyOn(mode, "isDesktop").mockReturnValue(true)
+    const snapshotSpy = vi.spyOn(bridge, "getSyncedDesktopAccountSnapshot").mockReturnValue({
+      userId: "user-1",
+      authGeneration: 4,
+    })
+    let runningFlag = true
+    const invokeSpy = vi.spyOn(mode, "tauriInvoke").mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_machines") {
+        return {
+          status: "known",
+          machines: [{
+            machineId: "cm_local00001",
+            ownerUserId: "user-1",
+            running: runningFlag,
+            busy: false,
+            hasLaunchRecord: true,
+          }],
+        }
+      }
+      if (cmd === "daemon_cleanup_deleted_local_machine") return { outcome: "cleaned" }
+      return undefined
+    })
+    const owner = await createCommunityQueryOwner("user-1")
+    const mount = () => renderNative(
+      React.createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, retainOwner: true },
+        React.createElement(MachineList),
+      ),
+    )
+
+    try {
+      // 1) Local Stop stops the machine cleanly while Desktop stays open (zero exit IPC, zero suppression).
+      mocks.machines.current = [machine({ id: "cm_local00001", status: "online" })]
+      mocks.apiFetch.mockResolvedValue({ dispatched: true })
+      const stopView = mount()
+      confirmMachineStop(stopView)
+      await waitFor(() => {
+        expect(mocks.apiFetch).toHaveBeenCalledWith(
+          "/api/community/machines/cm_local00001/stop",
+          expect.objectContaining({ method: "POST" }),
+        )
+      })
+      expect(invokeSpy).not.toHaveBeenCalledWith("daemon_cleanup_deleted_local_machine", expect.anything())
+      stopView.unmount()
+
+      // 2) Delete on THIS owned local machine cleans dead local creds while Desktop stays open!
+      localDaemon.resetDesktopLocalDaemonForTest()
+      invokeSpy.mockClear()
+      runningFlag = false
+      mocks.machines.current = [machine({ id: "cm_local00001", status: "offline" })]
+      mocks.apiFetch.mockResolvedValue({ deleted: true })
+      const delView = mount()
+      fireEvent.click(delView.getByRole("button", { name: "Delete machine" }))
+      fireEvent.click(delView.getByRole("button", { name: "Delete" }))
+      await waitFor(() => {
+        expect(invokeSpy).toHaveBeenCalledWith("daemon_cleanup_deleted_local_machine", {
+          machineId: "cm_local00001",
+          expectedOwnerUserId: "user-1",
+          authGeneration: 4,
+        })
+      })
+      delView.unmount()
+    } finally {
+      mocks.tauri.current = prevTauri
+      owner.client.clear()
+      localDaemon.resetDesktopLocalDaemonForTest()
+      invokeSpy.mockRestore()
+      snapshotSpy.mockRestore()
+      isDesktopSpy.mockRestore()
+      isTauriSpy.mockRestore()
+    }
   })
 })

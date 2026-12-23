@@ -874,4 +874,68 @@ describe("useCommunityWs — machines", () => {
     expect(fetchSpy).not.toHaveBeenCalled()
     fetchSpy.mockRestore()
   })
+
+  it("exits Desktop cleanly when remote MACHINE_REMOVED targets THIS owned local machine", async () => {
+    const mode = await import("@alook/shared")
+    const localDaemon = await import("@/lib/community/desktop-local-daemon")
+    const bridge = await import("@/lib/community/notifications/desktop-local-bridge")
+    localDaemon.resetDesktopLocalDaemonForTest()
+
+    const isTauriSpy = vi.spyOn(mode, "isTauri").mockReturnValue(true)
+    const isDesktopSpy = vi.spyOn(mode, "isDesktop").mockReturnValue(true)
+    const invokeSpy = vi.spyOn(mode, "tauriInvoke").mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_machines") {
+        return {
+          status: "known",
+          machines: [{
+            machineId: "cm_local00001",
+            ownerUserId: "u_me",
+            running: false,
+            busy: false,
+            hasLaunchRecord: true,
+          }],
+        }
+      }
+      if (cmd === "daemon_cleanup_deleted_local_machine") return { outcome: "cleaned" }
+      return undefined
+    })
+    const snapshotSpy = vi.spyOn(bridge, "getSyncedDesktopAccountSnapshot").mockReturnValue({
+      userId: "u_me",
+      authGeneration: 7,
+    })
+
+    try {
+      await mountHook({ viewerUserId: "u_me" })
+      capturedQueryClient.setQueryData(communityKeys.machines(), {
+        machines: [{ id: "cm_local00001", hostname: "Mac", status: "offline" }],
+        complete: true,
+        observed: true,
+      })
+
+      const { handleMachineRemoved } = await import("./presence-machine-events")
+      await handleMachineRemoved(
+        { type: "community:machine.removed", machineId: "cm_remote9999" },
+        { queryClient: capturedQueryClient },
+      )
+      expect(invokeSpy).not.toHaveBeenCalledWith("daemon_cleanup_deleted_local_machine", expect.anything())
+
+      await handleMachineRemoved(
+        { type: "community:machine.removed", machineId: "cm_local00001" },
+        { queryClient: capturedQueryClient },
+      )
+      await vi.waitFor(() => {
+        expect(invokeSpy).toHaveBeenCalledWith("daemon_cleanup_deleted_local_machine", {
+          machineId: "cm_local00001",
+          expectedOwnerUserId: "u_me",
+          authGeneration: 7,
+        })
+      })
+    } finally {
+      localDaemon.resetDesktopLocalDaemonForTest()
+      snapshotSpy.mockRestore()
+      invokeSpy.mockRestore()
+      isDesktopSpy.mockRestore()
+      isTauriSpy.mockRestore()
+    }
+  })
 })

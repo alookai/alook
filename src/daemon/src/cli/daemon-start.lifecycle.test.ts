@@ -463,8 +463,13 @@ describe("daemon lifecycle ownership cleanup", () => {
       path.join(daemonsDir, "cm_machine_init_failure.credential.json"),
       JSON.stringify({ credential: "cmk_test", machineId: "cm_machine_init_failure" }),
     );
-    fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify({ pid: 2_147_483_646 }));
-    fs.writeFileSync(path.join(daemonDir, "daemon.launch.lock"), '{"pid":2147483646');
+    const pidPath = path.join(daemonDir, "daemon.pid");
+    const launchLockPath = path.join(daemonDir, "daemon.launch.lock");
+    fs.writeFileSync(pidPath, JSON.stringify({ pid: 2_147_483_646 }));
+    fs.writeFileSync(launchLockPath, '{"pid":2147483646');
+    const aged = new Date(Date.now() - 5_000);
+    fs.utimesSync(pidPath, aged, aged);
+    fs.utimesSync(launchLockPath, aged, aged);
 
     await expect(daemonStart({
       machineKey: "cmk_test",
@@ -786,6 +791,43 @@ describe("daemon lifecycle ownership cleanup", () => {
     } else {
       expect(body.deviceFingerprint).toBeUndefined();
     }
+  });
+
+  it("R9 #5: aborts cleanly and releases launchLock if credential is deleted or rotated before launchLock is acquired", async () => {
+    const { machineId, daemonDir } = writeReconnectState("cm_r9_cred_race1");
+    fs.rmSync(path.join(daemonDir, "daemon.pid"));
+    const credPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
+    mockRunPreparedDaemon.mockResolvedValue(undefined);
+
+    // 1. Deleted right before launchLock -> aborts cleanly without resurrecting credential or launching.
+    await expect(daemonStart({
+      machineKey: "cmk_old",
+      baseDir,
+      foreground: true,
+      onBeforeLaunchLock: () => { fs.rmSync(credPath); },
+    })).rejects.toThrow("credential was removed or rotated before launch");
+    expect(fs.existsSync(credPath)).toBe(false);
+    expect(fs.existsSync(path.join(daemonDir, "daemon.launch.lock"))).toBe(false);
+    expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
+
+    // 2. Rotated to a newer key right before launchLock -> aborts cleanly and preserves rotated credential.
+    writeReconnectState("cm_r9_cred_race2");
+    const credPath2 = path.join(baseDir, "daemons", "cm_r9_cred_race2.credential.json");
+    fs.rmSync(path.join(baseDir, "daemons", "cm_r9_cred_race2", "daemon.pid"));
+    await expect(daemonStart({
+      machineKey: "cmk_old",
+      baseDir,
+      foreground: true,
+      onBeforeLaunchLock: () => {
+        fs.writeFileSync(credPath2, JSON.stringify({
+          schemaVersion: 1, credential: "cmk_newer", machineId: "cm_r9_cred_race2",
+          serverUrl: "http://server", wsUrl: "ws://server", daemonVersion: readDaemonVersion(),
+        }));
+      },
+    })).rejects.toThrow("credential was removed or rotated before launch");
+    expect(JSON.parse(fs.readFileSync(credPath2, "utf8")).credential).toBe("cmk_newer");
+    expect(fs.existsSync(path.join(baseDir, "daemons", "cm_r9_cred_race2", "daemon.launch.lock"))).toBe(false);
+    expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
   });
 });
 

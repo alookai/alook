@@ -11,6 +11,7 @@ import type { PreparedDaemon } from "./daemon-runner";
 import {
   createDaemonProcessLogger,
   DAEMON_LOG_MAX_BYTES,
+  handleAuthRejectedPostStop,
   logDaemonStartup,
   logDaemonUp,
   runPreparedDaemon,
@@ -727,7 +728,7 @@ describe("daemon runner logger", () => {
     const cascadeBotDir = path.join(baseDir, "bot_deleted_1");
     fs.mkdirSync(daemonDir, { recursive: true });
     fs.mkdirSync(cascadeBotDir, { recursive: true });
-    fs.writeFileSync(credPath, JSON.stringify({ credential: "cmk_test", machineId }));
+    fs.writeFileSync(credPath, JSON.stringify({ credential: "cmk_PRIVATE_RUNNER_KEY", machineId }));
     fs.writeFileSync(path.join(daemonDir, "fsm-trace.jsonl"), "{}\n");
     fs.writeFileSync(path.join(cascadeBotDir, "memory.md"), "mem\n");
 
@@ -748,7 +749,7 @@ describe("daemon runner logger", () => {
       await readyPromise;
 
       const onAuthRejected = daemonHarness.state.options?.onAuthRejected as
-        ((info?: { reason?: "machine_deleted"; deletedBotIds?: string[] }) => void) | undefined;
+        ((info?: { reason?: "machine_deleted" | "auth_401_verified"; deletedBotIds?: string[] }) => void) | undefined;
       expect(onAuthRejected).toEqual(expect.any(Function));
       onAuthRejected!(payload);
       await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
@@ -767,7 +768,7 @@ describe("daemon runner logger", () => {
     }
   }
 
-  it("purges daemons/<machineId>, credential, and cascade bots on machine_deleted without recreating daemon.log", async () => {
+  it("purges daemons/<machineId>, credential, and cascade bots on machine_deleted", async () => {
     const result = await runAuthRejectionScenario("cm_delete_runner_123", {
       reason: "machine_deleted",
       deletedBotIds: ["bot_deleted_1"],
@@ -784,5 +785,150 @@ describe("daemon runner logger", () => {
     expect(result.daemonDirExists).toBe(true);
     expect(result.credExists).toBe(true);
     expect(result.cascadeBotExists).toBe(true);
+  });
+
+  it("enforces rotation safety in handleAuthRejectedPostStop: never purges rotated creds or auth_401_verified", () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-auth-rot-"));
+    try {
+      const machineId = "cm_rotate_safe_01";
+      const daemonsRoot = path.join(baseDir, "daemons");
+      fs.mkdirSync(path.join(daemonsRoot, machineId), { recursive: true });
+      const credPath = path.join(daemonsRoot, `${machineId}.credential.json`);
+
+      // 1) Rotated key on disk -> skip purge!
+      fs.writeFileSync(credPath, JSON.stringify({
+        schemaVersion: 1,
+        credential: "cmk_NEW_ROTATED_KEY",
+        machineId,
+        ownerUserId: "u_alice",
+        serverUrl: "https://alook.ai",
+        wsUrl: "wss://alook.ai/api/ws/community-daemon",
+        daemonVersion: "0.1.114",
+      }));
+      expect(handleAuthRejectedPostStop({
+        baseDir,
+        machineId,
+        machineKey: "cmk_OLD_STALE_KEY",
+        ownerUserId: "u_alice",
+        installSource: "managed-slot",
+        pid: process.pid,
+        info: { reason: "machine_deleted" },
+      })).toBe("skipped_rotated_or_mismatched");
+      expect(fs.existsSync(credPath)).toBe(true);
+
+      // 2) Matching key + mismatched owner -> skip purge!
+      expect(handleAuthRejectedPostStop({
+        baseDir,
+        machineId,
+        machineKey: "cmk_NEW_ROTATED_KEY",
+        ownerUserId: "u_bob",
+        installSource: "managed-slot",
+        pid: process.pid,
+        info: { reason: "machine_deleted" },
+      })).toBe("skipped_rotated_or_mismatched");
+      expect(fs.existsSync(credPath)).toBe(true);
+
+      // 3) auth_401_verified with matching key + owner -> preserve credentials cleanly without purging!
+      const warn = vi.fn();
+      expect(handleAuthRejectedPostStop({
+        baseDir,
+        machineId,
+        machineKey: "cmk_NEW_ROTATED_KEY",
+        ownerUserId: "u_alice",
+        installSource: "managed-slot",
+        pid: process.pid,
+        info: { reason: "auth_401_verified" },
+        log: { warn },
+      })).toBe("kept_auth_401_credentials");
+      expect(fs.existsSync(credPath)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        "auth_401_verified post-stop kept credentials intact (rotation-safe)",
+        expect.objectContaining({ machineId, installSource: "managed-slot" }),
+      );
+    } finally {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("R4: handleAuthRejectedPostStop surfaces skipped_lock_busy and purged_deleted_partial_fail with structured warnings", () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-auth-r4-"));
+    try {
+      const busyId = "cm_busy_auth_01";
+      const daemonsRoot = path.join(baseDir, "daemons");
+      const busyDir = path.join(daemonsRoot, busyId);
+      fs.mkdirSync(busyDir, { recursive: true });
+      fs.writeFileSync(path.join(daemonsRoot, `${busyId}.credential.json`), JSON.stringify({
+        schemaVersion: 1,
+        credential: "cmk_busy_key",
+        machineId: busyId,
+        ownerUserId: "u_alice",
+      }));
+      // Hold an active launch lock for current process so acquireLaunchLock fails with busy.
+      fs.writeFileSync(path.join(busyDir, "daemon.launch.lock"), JSON.stringify({
+        pid: process.pid,
+        machineId: busyId,
+        startedAt: new Date(Date.now() - Math.floor(process.uptime() * 1000)).toISOString(),
+        ownerToken: "tok_busy_holder",
+      }));
+      const warn = vi.fn();
+      const busyOutcome = handleAuthRejectedPostStop({
+        baseDir,
+        machineId: busyId,
+        machineKey: "cmk_busy_key",
+        ownerUserId: "u_alice",
+        installSource: "managed-slot",
+        pid: process.pid,
+        info: { reason: "machine_deleted" },
+        maxLockAttempts: 2,
+        lockRetryDelayMs: 5,
+        log: { warn },
+      });
+      expect(busyOutcome).toBe("skipped_lock_busy");
+      expect(warn).toHaveBeenCalledWith(
+        "auth_rejected post-stop skipped because launch lock was busy",
+        expect.objectContaining({ machineId: busyId, reason: "machine_deleted" }),
+      );
+
+      if (process.platform !== "win32") {
+        const pfId = "cm_pf_auth_02";
+        const pfDir = path.join(daemonsRoot, pfId);
+        const lockedSub = path.join(pfDir, "locked_sub");
+        fs.mkdirSync(lockedSub, { recursive: true });
+        fs.writeFileSync(path.join(lockedSub, "stuck.log"), "x");
+        const credPath = path.join(daemonsRoot, `${pfId}.credential.json`);
+        fs.writeFileSync(credPath, JSON.stringify({
+          schemaVersion: 1,
+          credential: "cmk_pf_key",
+          machineId: pfId,
+          ownerUserId: "u_alice",
+        }));
+        fs.chmodSync(lockedSub, 0o500);
+        const pfWarn = vi.fn();
+        try {
+          const pfOutcome = handleAuthRejectedPostStop({
+            baseDir,
+            machineId: pfId,
+            machineKey: "cmk_pf_key",
+            ownerUserId: "u_alice",
+            installSource: "managed-slot",
+            pid: process.pid,
+            info: { reason: "machine_deleted" },
+            log: { warn: pfWarn },
+          });
+          expect(pfOutcome).toBe("purged_deleted_partial_fail");
+          // Credential MUST still be unlinked first while launch.lock was held!
+          expect(fs.existsSync(credPath)).toBe(false);
+          expect(fs.existsSync(path.join(pfDir, "daemon.launch.lock"))).toBe(false);
+          expect(pfWarn).toHaveBeenCalledWith(
+            "deleted machine storage cleanup partial failure",
+            expect.objectContaining({ machineId: pfId }),
+          );
+        } finally {
+          fs.chmodSync(lockedSub, 0o700);
+        }
+      }
+    } finally {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
   });
 });

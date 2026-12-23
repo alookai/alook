@@ -19,6 +19,10 @@ const STOP_KILL_GRACE_MS = 2_000;
 
 const POLL_MS = 100;
 
+const YOUNG_LOCK_GRACE_MS = 2_000;
+
+export type ProcessLiveness = "alive" | "dead" | "unknown";
+
 export const MACHINE_ID_PATTERN = /^cm_[A-Za-z0-9_-]{8,64}$/;
 
 const LEGACY_DAEMON_ID_PATTERN = /^[a-f0-9]{12}$/;
@@ -77,23 +81,28 @@ export function isValidExternalPid(pid: unknown): pid is number {
   return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1;
 }
 
-export function isProcessAlive(pid: number): boolean {
-  if (!isValidExternalPid(pid)) return false;
+export function probeRawPidLiveness(pid: number): ProcessLiveness {
+  if (!isValidExternalPid(pid)) return "dead";
   try {
     process.kill(pid, 0);
-    return true;
+    return "alive";
   } catch (error) {
-    return (error as NodeJS.ErrnoException | undefined)?.code === "EPERM";
+    return (error as NodeJS.ErrnoException | undefined)?.code === "ESRCH" ? "dead" : "unknown";
   }
 }
 
-async function waitForPidExit(pid: number, timeoutMs: number): Promise<boolean> {
+export function isProcessAlive(pid: number): boolean {
+  return probeRawPidLiveness(pid) !== "dead";
+}
+
+async function waitForPidExit(pid: number, timeoutMs: number): Promise<ProcessLiveness> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (!isProcessAlive(pid)) return true;
+    const status = probeRawPidLiveness(pid);
+    if (status !== "alive") return status;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  return !isProcessAlive(pid);
+  return probeRawPidLiveness(pid);
 }
 
 export interface DaemonPidFile {
@@ -179,7 +188,9 @@ function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error
   if (!fs.existsSync(filePath)) return;
   const valid = readPidFile(filePath);
   if (valid) {
-    if (isProcessAlive(valid.pid)) throw liveError(valid.pid);
+    const liveness = probeRawPidLiveness(valid.pid);
+    if (liveness === "alive") throw liveError(valid.pid);
+    if (liveness === "unknown") throw new Error(`cannot verify daemon lock/pidfile ownership (pid ${valid.pid} status unknown)`);
     removePidFileIfMatches(filePath, valid);
     return;
   }
@@ -188,6 +199,9 @@ function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error
   let before: fs.Stats;
   try {
     before = fs.statSync(filePath);
+    if (Date.now() - before.mtimeMs < YOUNG_LOCK_GRACE_MS) {
+      throw new Error("daemon ownership lock was freshly created; refusing eviction");
+    }
     raw = fs.readFileSync(filePath, "utf8");
     const afterRead = fs.statSync(filePath);
     if (
@@ -196,11 +210,16 @@ function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error
       afterRead.size !== before.size ||
       afterRead.mtimeMs !== before.mtimeMs
     ) return;
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("freshly created")) throw error;
     return;
   }
   const pid = malformedPidHint(raw);
-  if (pid && isProcessAlive(pid)) throw liveError(pid);
+  if (pid) {
+    const liveness = probeRawPidLiveness(pid);
+    if (liveness === "alive") throw liveError(pid);
+    if (liveness === "unknown") throw new Error(`cannot verify daemon lock/pidfile ownership (pid ${pid} status unknown)`);
+  }
   try {
     const current = fs.statSync(filePath);
     if (
@@ -268,6 +287,9 @@ function checkReplacementLock(
     let raw: string;
     try {
       before = fs.statSync(lockPath);
+      if (Date.now() - before.mtimeMs < YOUNG_LOCK_GRACE_MS) {
+        throw new Error(`daemon '${machineId}' replacement lock was freshly created; refusing eviction`);
+      }
       raw = fs.readFileSync(lockPath, "utf8");
       const afterRead = fs.statSync(lockPath);
       if (
@@ -281,8 +303,10 @@ function checkReplacementLock(
       throw error;
     }
     const pid = malformedPidHint(raw);
-    if (pid && isProcessAlive(pid)) {
-      throw new Error(`daemon '${machineId}' replacement lock is malformed but owned by live pid ${pid}`);
+    if (pid) {
+      const liveness = probeRawPidLiveness(pid);
+      if (liveness === "alive") throw new Error(`daemon '${machineId}' replacement lock is malformed but owned by live pid ${pid}`);
+      if (liveness === "unknown") throw new Error(`daemon '${machineId}' replacement lock pid ${pid} liveness could not be verified`);
     }
     try {
       const current = fs.statSync(lockPath);
@@ -295,9 +319,13 @@ function checkReplacementLock(
     } catch {  }
     return;
   }
-  if (!isProcessAlive(lock.pid)) {
+  const liveness = probeRawPidLiveness(lock.pid);
+  if (liveness === "dead") {
     removeReplacementLockIfMatches(lockPath, lock);
     return;
+  }
+  if (liveness === "unknown") {
+    throw new Error(`daemon '${machineId}' replacement lock pid ${lock.pid} liveness could not be verified`);
   }
   if (resumeRequestId && lock.requestId === resumeRequestId) return;
   throw new Error(`daemon '${machineId}' replacement already in progress (pid ${lock.pid})`);
@@ -409,21 +437,26 @@ export function reconcileLegacyMachineKeyOwnership(baseDir: string, machineKey: 
  */
 export async function stopExactPid(pid: number): Promise<void> {
   if (!isValidExternalPid(pid)) throw new Error("invalid daemon pid");
+  const initial = probeRawPidLiveness(pid);
+  if (initial === "dead") return;
+  if (initial === "unknown") throw new Error(`refusing to stop pid ${pid}: process liveness is unknown`);
   try {
     process.kill(pid, "SIGTERM");
   } catch (error) {
-    if (isProcessAlive(pid)) throw error;
+    if (probeRawPidLiveness(pid) !== "dead") throw error;
   }
 
-  if (!await waitForPidExit(pid, STOP_GRACE_MS)) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch (error) {
-      if (isProcessAlive(pid)) throw error;
-    }
-    if (!await waitForPidExit(pid, STOP_KILL_GRACE_MS)) {
-      throw new Error(`daemon (pid ${pid}) is still running after SIGKILL`);
-    }
+  const afterTerm = await waitForPidExit(pid, STOP_GRACE_MS);
+  if (afterTerm === "dead") return;
+  if (afterTerm === "unknown") throw new Error(`refusing to escalate SIGKILL for pid ${pid}: process liveness is unknown`);
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (probeRawPidLiveness(pid) !== "dead") throw error;
+  }
+  const afterKill = await waitForPidExit(pid, STOP_KILL_GRACE_MS);
+  if (afterKill !== "dead") {
+    throw new Error(`daemon (pid ${pid}) is still running after SIGKILL`);
   }
 }
 

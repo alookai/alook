@@ -561,10 +561,32 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     })
     : null;
 
+  let normalizedServerBaseEnd = opts.serverUrl.length;
+  while (normalizedServerBaseEnd > 0 && opts.serverUrl.charCodeAt(normalizedServerBaseEnd - 1) === 47) {
+    normalizedServerBaseEnd -= 1;
+  }
+  const normalizedServerBaseUrl = opts.serverUrl.slice(0, normalizedServerBaseEnd);
+
   const channel = new WsControlChannel({
     url: opts.serverWsUrl,
     headers: { Authorization: `Bearer ${opts.machineKey}` },
     webSocketFactory: opts.webSocketFactory as never,
+    verifyMachineIdentity: async () => {
+      if (stopping || stopAbort.signal.aborted) return "transient";
+      try {
+        const res = await fetch(`${normalizedServerBaseUrl}/api/community/daemon/identity`, {
+          method: "GET",
+          headers: { authorization: `Bearer ${opts.machineKey}` },
+          redirect: "error",
+          signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(5_000)]),
+        });
+        if (res.status === 401) return "unauthorized";
+        if (res.status === 200) return "valid";
+        return "transient";
+      } catch {
+        return "transient";
+      }
+    },
     onAuthRejected: opts.onAuthRejected,
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
@@ -634,11 +656,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
   });
 
-  let workVerifyBaseUrlEnd = opts.serverUrl.length;
-  while (workVerifyBaseUrlEnd > 0 && opts.serverUrl.charCodeAt(workVerifyBaseUrlEnd - 1) === 47) {
-    workVerifyBaseUrlEnd -= 1;
-  }
-  const workVerifyBaseUrl = opts.serverUrl.slice(0, workVerifyBaseUrlEnd);
+  const workVerifyBaseUrl = normalizedServerBaseUrl;
   const ensureRuntimeHealthy = process.env.NODE_ENV === "test" && !opts.runtimeSelfHeal
     ? undefined
     : createRuntimeSelfHeal({

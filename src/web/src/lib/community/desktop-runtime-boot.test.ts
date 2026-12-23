@@ -17,6 +17,7 @@ import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collect
 import {
   formatBootByteProgress,
   getDesktopRuntimeBootSnapshot,
+  isDesktopRuntimeBootShellIncompatible,
   normalizeBootSnapshot,
   reportDesktopBootClientError,
   reportDesktopBootTiming,
@@ -230,9 +231,10 @@ describe("desktop-runtime-boot store", () => {
     })
   })
 
-  it("fails open to ready on non-desktop or outdated native binary", async () => {
+  it("fails open to incompatible shell on non-desktop or outdated native binary, and fails closed on corrupt snapshots", async () => {
     mocks.isDesktop = false
     expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
+    expect(isDesktopRuntimeBootShellIncompatible()).toBe(false)
 
     mocks.isDesktop = true
     mocks.tauriInvoke.mockRejectedValue(new Error("Command desktop_runtime_boot_listen not found"))
@@ -240,9 +242,15 @@ describe("desktop-runtime-boot store", () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
+    expect(isDesktopRuntimeBootShellIncompatible()).toBe(true)
     unsub()
 
-    expect(normalizeBootSnapshot(null).phase).toBe("ready")
+    // Corrupt / malformed / unknown snapshots must NEVER silently normalize into ready!
+    expect(normalizeBootSnapshot(null)).toMatchObject({ phase: "error", retryable: true })
+    expect(normalizeBootSnapshot("bad")).toMatchObject({ phase: "error", retryable: true })
+    expect(normalizeBootSnapshot([])).toMatchObject({ phase: "error", retryable: true })
+    expect(normalizeBootSnapshot({})).toMatchObject({ phase: "error", retryable: true })
+    expect(normalizeBootSnapshot({ phase: "unknown_phase" })).toMatchObject({ phase: "error", retryable: true })
   })
 
   it("transitions synchronously to checking on retry, preserves newer channel updates, and falls back to error on invoke failure", async () => {
