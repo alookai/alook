@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { selectEmbeddedPreviewIds } from "./embedded-preview-attachments"
 import { selectHtmlPreviews } from "./html-preview-markdown"
 import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "./html-preview-policy"
 import type { FileAttachment } from "../models/message"
@@ -28,5 +29,14 @@ describe("HTML attachment selection", () => {
   })
   it.each([["x.html", null, true], ["x.htm", "application/octet-stream", true], ["x", "text/html; charset=utf-8", true], ["x.html", "image/png", false], ["x.xhtml", "application/xhtml+xml", false]])("classifies HTML without accepting conflicting types", (name, type, expected) => {
     expect(isHtmlPreviewFile(name as string, type as string | null)).toBe(expected)
+  })
+  it("selectEmbeddedPreviewIds combines HTML and GenUI embedded markers and excludes plain files", () => {
+    const genUiFile: FileAttachment = { id: "ui-id", kind: "file", name: "card.jsx", contentType: "text/jsx", url: "/attachments/ui-id", size: "1 KB" }
+    const plainFile: FileAttachment = { id: "txt-id", kind: "file", name: "notes.txt", contentType: "text/plain", url: "/attachments/txt-id", size: "1 KB" }
+    const combined = `${marker}\n\n[alook-ui](ui-id)`
+    expect([...selectEmbeddedPreviewIds(combined, [file, genUiFile, plainFile])]).toEqual(["own-id", "ui-id"])
+    expect(selectEmbeddedPreviewIds("", [file, genUiFile]).size).toBe(0)
+    expect(selectEmbeddedPreviewIds(combined, []).size).toBe(0)
+    expect(selectEmbeddedPreviewIds("no markers here", [file, genUiFile, plainFile]).size).toBe(0)
   })
 })

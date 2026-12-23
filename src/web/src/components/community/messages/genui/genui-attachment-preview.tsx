@@ -32,8 +32,7 @@ async function fetchGenUiSource(url: string, signal?: AbortSignal): Promise<stri
   const res = await fetch(url, { credentials: "include", signal })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const text = await res.text()
-  const bytes = new TextEncoder().encode(text).byteLength
-  if (bytes > MAX_GENUI_BYTES) {
+  if (new TextEncoder().encode(text).byteLength > MAX_GENUI_BYTES) {
     throw new Error(`Source exceeds ${Math.round(MAX_GENUI_BYTES / 1024)} KiB limit`)
   }
   return text
@@ -43,14 +42,12 @@ export function GenUiAttachmentPreview({
   attachment,
   messageId,
   viewerUserId,
-  readOnly,
   onSubmitReply,
   inlineSource,
 }: {
   attachment: FileAttachment & { id: string }
   messageId?: string
   viewerUserId?: string
-  readOnly?: boolean
   onSubmitReply?: DecisionCardSubmitHandler
   inlineSource?: string
 }) {
@@ -63,7 +60,6 @@ export function GenUiAttachmentPreview({
     staleTime: Infinity,
     retry: false,
     queryFn: async ({ signal }) => {
-      // Preload the lazy acorn/renderer chunk in parallel with source fetch (zero sequential waterfall).
       void lazyGenUiRenderer.preload()
       const token = captureApplicationOwner(owner)
       assertApplicationOwner(token, signal)
@@ -75,10 +71,7 @@ export function GenUiAttachmentPreview({
 
   if (shareMode) {
     return (
-      <div
-        data-share-genui-preview=""
-        className="my-1 flex items-center gap-2.5 rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs text-foreground"
-      >
+      <div data-share-genui-preview="" className="my-1 flex items-center gap-2.5 rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs text-foreground">
         <LayoutGrid className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{attachment.name}</div>
@@ -88,42 +81,26 @@ export function GenUiAttachmentPreview({
     )
   }
 
-  const source = inlineSource ?? query.data
-  const surfaceKey = `${messageId ?? "msg"}:${attachment.id}`
-
-  if (inlineSource === undefined && query.isPending) {
-    return <GenUiLoadingFallback filename={attachment.name} />
-  }
-
+  if (inlineSource === undefined && query.isPending) return <GenUiLoadingFallback filename={attachment.name} />
   if (inlineSource === undefined && query.isError) {
     return (
-      <div
-        role="alert"
-        data-genui-error=""
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
-      >
+      <div role="alert" data-genui-error="" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
         <span>Couldn&apos;t load {attachment.name} ({query.error instanceof Error ? query.error.message : "network error"}).</span>
-        <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
-          Retry
-        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>Retry</Button>
       </div>
     )
   }
 
+  const source = inlineSource ?? query.data
   if (!source) return null
 
   return (
-    <div
-      data-genui-preview=""
-      data-genui-attachment-id={attachment.id}
-      className="my-1 block w-full min-w-0 max-w-full"
-    >
+    <div data-genui-preview="" data-genui-attachment-id={attachment.id} className="my-1 block w-full min-w-0 max-w-full">
       <LazyGenUiSurfaceRenderer
-        surfaceKey={surfaceKey}
+        surfaceKey={`${messageId ?? "msg"}:${attachment.id}`}
         source={source}
         messageId={messageId}
         viewerUserId={viewerUserId}
-        readOnly={readOnly}
         onSubmitReply={onSubmitReply}
         loadControl={{ fallback: <GenUiLoadingFallback filename={attachment.name} /> }}
       />

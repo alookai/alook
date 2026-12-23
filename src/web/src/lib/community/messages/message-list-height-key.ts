@@ -1,15 +1,16 @@
+import {
+  GENUI_PREVIEW_MARKER,
+  HTML_PREVIEW_MARKER,
+  isGenUiFile,
+  isHtmlPreviewFile,
+  MAX_GENUI_BYTES,
+  MAX_HTML_PREVIEW_BYTES,
+} from "@alook/shared/html-preview-rules"
 import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem, type LeadingItemState } from "./message-list-items"
 import type { RenderMsg } from "../models/message"
 import { extractVisibleFinalText } from "../work/work-turn-presentation"
 
 const CACHE_KEY_SEPARATOR = "\0"
-const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
-const HTML_PREVIEW_MARKER = "[alook-html-preview]"
-const HTML_FILE_EXT_PATTERN = /\.html?$/i
-const MAX_GENUI_BYTES = 256 * 1024
-const GENUI_PREVIEW_MARKER = "[alook-ui]"
-const GENUI_FILE_EXT_PATTERN = /\.(?:jsx|ui|genui)$/i
-const GENUI_MIMES = new Set(["", "text/plain", "text/jsx", "text/javascript", "application/javascript", "application/octet-stream", "binary/octet-stream"])
 
 export type MessageAttachmentSummary = {
   imageCount: number
@@ -36,20 +37,6 @@ export function hasStructuredMessageCard(message: RenderMsg): boolean {
     || message.botError
     || message.workTurn,
   )
-}
-
-function isHtmlPreviewCandidate(name: string, contentType?: string | null): boolean {
-  const mime = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-  if (mime === "text/html") return true
-  if (mime === "" || mime === "application/octet-stream" || mime === "binary/octet-stream") {
-    return HTML_FILE_EXT_PATTERN.test(name)
-  }
-  return false
-}
-
-function isGenUiPreviewCandidate(name: string, contentType?: string | null): boolean {
-  const mime = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-  return GENUI_FILE_EXT_PATTERN.test(name) && GENUI_MIMES.has(mime)
 }
 
 export function summarizeMessageAttachments(message: RenderMsg): MessageAttachmentSummary {
@@ -95,7 +82,7 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
     if (
       checkHtmlPreviews
       && attachment.id
-      && isHtmlPreviewCandidate(attachment.name, attachment.contentType)
+      && isHtmlPreviewFile(attachment.name, attachment.contentType)
       && (attachment.sizeBytes == null || attachment.sizeBytes <= MAX_HTML_PREVIEW_BYTES)
       && content.includes(`${HTML_PREVIEW_MARKER}(${attachment.id})`)
     ) {
@@ -110,7 +97,7 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
     if (
       checkGenUiPreviews
       && attachment.id
-      && isGenUiPreviewCandidate(attachment.name, attachment.contentType)
+      && isGenUiFile(attachment.name, attachment.contentType)
       && (attachment.sizeBytes == null || attachment.sizeBytes <= MAX_GENUI_BYTES)
       && content.includes(`${GENUI_PREVIEW_MARKER}(${attachment.id})`)
     ) {

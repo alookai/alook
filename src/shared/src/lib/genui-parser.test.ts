@@ -31,7 +31,7 @@ describe("genui-parser & validator", () => {
         <div><p><strong>{seats}</strong> seats</p></div>
         <Gauge pct={seats * 2} />
         <Table>
-          <Table.Row header><Table.Cell>Plan</Table.Cell></Table.Row>
+          <TableRow header><TableCell>Plan</TableCell></TableRow>
         </Table>
       </Card>
     `
@@ -148,5 +148,27 @@ describe("genui-parser & validator", () => {
     expect(isSafeSvgAttrValue(`url(${" ".repeat(10_000)}`)).toBe(false)
     expect(isSafeSvgAttrValue("javascript:alert(1)")).toBe(false)
     expect(isSafeSvgAttrValue("data:image/svg+xml,<svg/>")).toBe(false)
+    expect(isSafeSvgAttrValue("u\\72 l(//attacker.example/x)")).toBe(false)
+    expect(isSafeSvgAttrValue("//attacker.example/x")).toBe(false)
+    expect(isSafeSvgAttrValue("image-set(url(https://attacker.example/a.png))")).toBe(false)
+    expect(isSafeSvgAttrValue("cross-fade(url(https://attacker.example/a.png), black)")).toBe(false)
+
+    const cssEscRes = validateGenUiSource(`<svg><rect fill="u\\72 l(//attacker.example/x)" /></svg>`)
+    expect(cssEscRes.ok).toBe(false)
+  })
+
+  it("rejects RegExp and BigInt literals at preflight validation", () => {
+    const regexRes = validateGenUiSource(`const r = /^(a+)+$/; <Text>{String(r)}</Text>`)
+    expect(regexRes.ok).toBe(false)
+    if (!regexRes.ok) {
+      expect(regexRes.error).toContain("Disallowed RegExp literal")
+      expect(regexRes.hint).toMatch(/plain strings/i)
+    }
+
+    const bigIntRes = validateGenUiSource(`const n = 10n ** 10000000n; <Text>{String(n)}</Text>`)
+    expect(bigIntRes.ok).toBe(false)
+    if (!bigIntRes.ok) {
+      expect(bigIntRes.error).toContain("Disallowed BigInt literal")
+    }
   })
 })

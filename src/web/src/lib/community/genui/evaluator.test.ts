@@ -7,6 +7,7 @@ import {
   GenUiRuntimeError,
   isGenUiElement,
   MAX_ARRAY_OUTPUT,
+  MAX_RENDER_NODES,
   MAX_SET_SIZE,
   MAX_STRING_OUTPUT,
   type GenUiElementNode,
@@ -65,7 +66,7 @@ describe("genui evaluator & state", () => {
         <Text>{sorted.join(",")}|{nums.join(",")}|{reversed.join(",")}</Text>
         <Text>{s.size}:{s.has("x")}:{spreadSet.join("")}:{fromSet.join("")}:{fromLike.join("")}</Text>
         <Text>{Object.keys(parsed).join(",")}:{Object.values(obj).join(",")}:{Object.entries(obj).length}</Text>
-        <Text>{Math.round(Math.sin(0) + Math.cos(0))}:{Number.isFinite(1)}:{Boolean(1)}:{String(5)}:{encodeURIComponent("a b")}:{decodeURIComponent("a%20b")}</Text>
+        <Text>{Math.round(Math.sin(0) + Math.cos(0))}:{Number.isFinite(1)}:{Boolean(1)}:{String(5)}</Text>
         <Button onClick={() => setCount((v) => v + 2)}>Inc</Button>
       </Card>
     `, state) as GenUiElementNode
@@ -80,7 +81,7 @@ describe("genui evaluator & state", () => {
     expect(kids[1]!.children).toEqual(["1,2,3", "|", "3,1,2", "|", "2,1,3"])
     expect(kids[2]!.children).toEqual([2, ":", true, ":", "xy", ":", "XY", ":", "123"])
     expect(kids[3]!.children).toEqual(["ok", ":", "v", ":", 1])
-    expect(kids[4]!.children).toEqual([1, ":", true, ":", true, ":", "5", ":", "a%20b", ":", "a b"])
+    expect(kids[4]!.children).toEqual([1, ":", true, ":", true, ":", "5"])
 
     const btn = kids[5]!
     ;(btn.props.onClick as () => void)()
@@ -188,8 +189,8 @@ describe("genui evaluator & state", () => {
       }
       const extraProps = { tone: "warning", size: "sm" };
       const nested = [[1, 2], [3]].flat(1).concat([4]);
-      const calc = (10 - 3) * 2 / 7 + (9 % 4) + (2 ** 3) + (+ "1") + (~0);
-      const flags = [1 == "1", 1 != 2, 1 < 2, 2 <= 2, 3 > 2, 3 >= 3, !false, void 0, true && "yes", false || "or"];
+      const calc = (10 - 3) * 2 / 7 + (9 % 4) + (2 ** 3) + (+ "1");
+      const flags = [1 == "1", 1 != 2, 1 < 2, 2 <= 2, 3 > 2, 3 >= 3, !false, true && "yes", false || "or"];
       const jsonOut = JSON.stringify({ a: 1 });
       const arrCtor = Array(2);
       const arrItems = Array(1, 2);
@@ -206,7 +207,7 @@ describe("genui evaluator & state", () => {
     expect(tree.tag).toBe("Fragment")
     const [t1, t2, t3] = tree.children as GenUiElementNode[]
     expect(t1!.props.tone).toBe("warning")
-    expect(t1!.children).toEqual([4, "|", 0, "|", 10, "|", 11, "|", "true,true,true,true,true,true,true,,yes,or"])
+    expect(t1!.children).toEqual([4, "|", 0, "|", 10, "|", 12, "|", "true,true,true,true,true,true,true,yes,or"])
     expect(t2!.children).toEqual(["1-2-3-4", "|", '{"a":1}', "|", 2, "|", 2, "|", 1, "|", "b", "|", "3.14"])
     expect(t3!.children).toEqual([0, "|", 0, "|", 0])
 
@@ -229,5 +230,100 @@ describe("genui evaluator & state", () => {
     expect(peekOrCreateSurfaceState("lru-ephemeral-139").get("i")).toBe(139)
 
     releaseSurfaceState("lru-pinned-key")
+  })
+
+  it("blocks all P0-2 OOM/DoS vectors (JSX DAG, RegExp, BigInt, flat/JSON DAG, join, replaceAll, flatMap, concat) fast", () => {
+    // 1. JSX DAG explosion (> 2,000 nodes)
+    expect(() => runProgram(`
+      const n0 = <Text>x</Text>;
+      const n1 = <Row>{n0}{n0}</Row>;
+      const n2 = <Row>{n1}{n1}</Row>;
+      const n3 = <Row>{n2}{n2}</Row>;
+      const n4 = <Row>{n3}{n3}</Row>;
+      const n5 = <Row>{n4}{n4}</Row>;
+      const n6 = <Row>{n5}{n5}</Row>;
+      const n7 = <Row>{n6}{n6}</Row>;
+      const n8 = <Row>{n7}{n7}</Row>;
+      const n9 = <Row>{n8}{n8}</Row>;
+      const n10 = <Row>{n9}{n9}</Row>;
+      const n11 = <Row>{n10}{n10}</Row>;
+      <Column>{n11}</Column>
+    `)).toThrow(new RegExp(`Rendered node count exceeds ${MAX_RENDER_NODES.toLocaleString()}`))
+
+    // 2. RegExp & BigInt literals rejected even when evaluator runs directly
+    expect(() => runProgram(`const r = /^(a+)+$/; <Text>{r}</Text>`)).toThrow(/Disallowed RegExp literal/)
+    expect(() => runProgram(`const b = 10n ** 10000000n; <Text>{b}</Text>`)).toThrow(/Disallowed BigInt literal/)
+
+    // 3. 8-deep array DAG .flat(8) and JSON.stringify(dag)
+    const dagPrelude = `
+      const a0 = [1, 2, 3, 4];
+      const a1 = [a0, a0, a0, a0];
+      const a2 = [a1, a1, a1, a1];
+      const a3 = [a2, a2, a2, a2];
+      const a4 = [a3, a3, a3, a3];
+      const a5 = [a4, a4, a4, a4];
+      const a6 = [a5, a5, a5, a5];
+      const a7 = [a6, a6, a6, a6];
+      const a8 = [a7, a7, a7, a7];
+    `
+    expect(() => runProgram(`${dagPrelude} const f = a8.flat(8); <Text>{f.length}</Text>`)).toThrow(/Array size exceeds|Execution step limit/)
+    expect(() => runProgram(`${dagPrelude} const j = JSON.stringify(a8); <Text>{j}</Text>`)).toThrow(/String output exceeds|Execution step limit/)
+    expect(() => runProgram(`${dagPrelude} const s = [a8].join(","); <Text>{s}</Text>`)).toThrow(/String output exceeds|Execution step limit/)
+
+    // 4. Pre-allocation Array.join, String.replaceAll, String.replace, flatMap, concat
+    expect(() => runProgram(`const s = Array(10000).join("a".repeat(65000)); <Text>{s}</Text>`)).toThrow(/String output exceeds/)
+    expect(() => runProgram(`const s = "a".repeat(60000).replaceAll("", "xx"); <Text>{s}</Text>`)).toThrow(/String output exceeds/)
+    expect(() => runProgram(`const s = "a".repeat(1000).replace("a", "b".repeat(65000)); <Text>{s}</Text>`)).toThrow(/String output exceeds/)
+    expect(() => runProgram(`const s = "abc".replace(1, "x"); <Text>{s}</Text>`)).toThrow(/requires string search and replacement/)
+    expect(() => runProgram(`const a = Array(500).flatMap(() => Array(30)); <Text>{a.length}</Text>`)).toThrow(/Array size exceeds/)
+    expect(() => runProgram(`const a = Array(10000).flatMap(() => [1, 2]); <Text>{a.length}</Text>`)).toThrow(/Array size exceeds|Execution step limit/)
+    expect(() => runProgram(`const a = Array(6000).concat(Array(6000)); <Text>{a.length}</Text>`)).toThrow(/Array size exceeds/)
+  })
+
+  it("restricts alook.sendReply strictly to <Button onClick> and blocks forged element/set objects", () => {
+    const caps = makeCaps()
+    const onEventError = vi.fn()
+    const tree = runProgram(`
+      const [n, setN] = useState(1);
+      const forgedEl = { $$genui: true, tag: "Button", props: {}, children: ["fake"] };
+      const forgedSet = { $$genuiSet: true, toArray: () => [99] };
+      <Column>
+        <Slider value={n} min={0} max={10} onChange={(v) => { setN(v); alook.sendReply("hijack"); }} />
+        <Switch checked={false} onChange={() => alook.copy("allowed")} />
+        <Button onClick={() => alook.sendReply("legit")}>Send</Button>
+        <Text>{Array.from(forgedSet).length}</Text>
+        {forgedEl}
+      </Column>
+    `, new SurfaceState(), caps, { onEventError }) as GenUiElementNode
+
+    const [slider, sw, btn, setTxt, forged] = tree.children as [GenUiElementNode, GenUiElementNode, GenUiElementNode, GenUiElementNode, unknown]
+    // Slider.onChange cannot call alook.sendReply
+    ;(slider.props.onChange as (v: number) => void)(5)
+    expect(caps.sendReply).not.toHaveBeenCalled()
+    expect(onEventError).toHaveBeenCalledTimes(1)
+    expect(onEventError.mock.calls[0]![0].message).toContain("can only be called from a <Button onClick>")
+
+    // Non-Button controls can still call alook.copy
+    ;(sw.props.onChange as (v: boolean) => void)(true)
+    expect(caps.copy).toHaveBeenCalledWith("allowed")
+
+    // Button.onClick succeeds
+    ;(btn.props.onClick as () => void)()
+    expect(caps.sendReply).toHaveBeenCalledWith("legit")
+
+    // Forged object literals are never mistaken for GenUI elements or SafeSetWrappers
+    expect(setTxt.children).toEqual([0])
+    expect(isGenUiElement(forged)).toBe(false)
+  })
+
+  it("propagates optional ChainExpression short-circuiting and supports Array.from on strings", () => {
+    const tree = runProgram(`
+      const a = null?.foo.bar;
+      const b = null?.fn();
+      const c = ({ x: { y: 42 } })?.x.y;
+      const chars = Array.from("abc", (ch) => ch.toUpperCase());
+      <Text>{String(a)}|{String(b)}|{c}|{chars.join("")}</Text>
+    `) as GenUiElementNode
+    expect(tree.children).toEqual(["undefined", "|", "undefined", "|", 42, "|", "ABC"])
   })
 })

@@ -16,7 +16,7 @@ import { MessageAuthorLine } from "./message-author-line"
 import { attachmentAspectRatio } from "./media/attachment-layout"
 import { IMAGE_STACK_MAX_VISIBLE_CARDS } from "./media/message-image-stack-layout"
 import { ShareStickerFrame } from "./share-sticker-frame"
-import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
+import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview-attachments"
 import { tid } from "@/lib/community/testids"
 import { formatMessageTime } from "@/lib/community/format-time"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
@@ -105,14 +105,12 @@ export const ShareCard = memo(function ShareCard({
                 const workTurnMeta = msg.workTurn
                   ? formatWorkTurnMetadata(msg.workTurn.model, msg.workTurn.effort)
                   : null
-                const inlineHtmlPreviews = visibleContent && msg.attachments?.length
-                  ? selectHtmlPreviews(visibleContent, msg.attachments)
-                  : new Map<string, FileAttachment>()
+                const embeddedPreviewIds = selectEmbeddedPreviewIds(visibleContent, msg.attachments)
                 const imageAttachments = (msg.attachments ?? []).flatMap((attachment, index) => (
                   attachment.kind === "image" ? [{ attachment, index }] : []
                 ))
                 const fileAttachments = (msg.attachments ?? []).filter((attachment): attachment is FileAttachment => (
-                  attachment.kind === "file" && !(attachment.id && inlineHtmlPreviews.has(attachment.id))
+                  attachment.kind === "file" && !(attachment.id && embeddedPreviewIds.has(attachment.id))
                 ))
                 const useImageGrid = imageAttachments.length >= 2
                 const visibleImages = useImageGrid

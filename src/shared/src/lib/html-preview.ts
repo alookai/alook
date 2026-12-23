@@ -4,13 +4,18 @@ import type { Root, RootContent, Paragraph, Link } from "mdast"
 import type { CommunityMessageAttachment } from "../community/resources"
 import { CHAT_REMARK_PLUGINS } from "./chat-markdown"
 
-export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
-export { HTML_PREVIEW_THEME_VARIABLES, INLINE_HTML_PREVIEW_RULES, GENUI_PREVIEW_RULES } from "./html-preview-rules"
+import {
+  isHtmlPreviewFile,
+  MAX_HTML_PREVIEW_BYTES,
+} from "./html-preview-rules"
 
-export function isHtmlPreviewFile(name: string, contentType?: string | null): boolean {
-  const type = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-  return type === "text/html" || (["", "application/octet-stream", "binary/octet-stream"].includes(type) && /\.html?$/i.test(name))
-}
+export {
+  GENUI_PREVIEW_RULES,
+  HTML_PREVIEW_THEME_VARIABLES,
+  INLINE_HTML_PREVIEW_RULES,
+  isHtmlPreviewFile,
+  MAX_HTML_PREVIEW_BYTES,
+} from "./html-preview-rules"
 
 export type HtmlPreviewAttachment = Pick<CommunityMessageAttachment, "name"> & Partial<Pick<CommunityMessageAttachment, "id" | "contentType" | "sizeBytes">>
 

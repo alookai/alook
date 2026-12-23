@@ -165,4 +165,13 @@ describe("cli message send --ui", () => {
     const withLocal = await runSend(["--target", "/.local/clones", "--ui", uiPath], "");
     expect(withLocal.env.error).toContain("not supported in local clone chat");
   });
+
+  it("documents --ui <file> in message send -h summary and examples", async () => {
+    lines = [];
+    const code = await main(["message", "send", "-h"], { stdin: makeStdin("") });
+    const help = lines.join("");
+    expect(code).toBe(0);
+    expect(help).toContain("interactive UI card (--ui <file>)");
+    expect(help).toContain("--ui /tmp/estimator.jsx");
+  });
 });

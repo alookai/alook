@@ -4547,6 +4547,8 @@
       "source": "src/web/src/components/community/messages/genui/genui-catalog.tsx",
       "application": "Web",
       "candidates": [
+        "AlertIcon",
+        "FieldShell",
         "ProgressBar"
       ],
       "kind": "composition",

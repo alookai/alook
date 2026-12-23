@@ -11,7 +11,7 @@ import {
   type MessageBlockActionsContextValue,
 } from "./markdown/message-block-action-bar"
 import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
-import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
+import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview-attachments"
 import { MessageAuthorLine } from "./message-author-line"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -141,7 +141,7 @@ export function ThreadOpener({
     ? (authorProfile?.avatar ?? avatarInitial(authorName))
     : (msg.authorAvatar ?? avatarInitial(authorName))
   const visibleContent = msg.content ?? ""
-  const htmlPreviews = selectHtmlPreviews(visibleContent, msg.attachments)
+  const embeddedPreviewIds = selectEmbeddedPreviewIds(visibleContent, msg.attachments)
 
   return (
     <div data-thread-opener className="group relative flex flex-col gap-2">
@@ -202,7 +202,7 @@ export function ThreadOpener({
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="flex flex-col gap-2">
               {msg.attachments.map((a, i) => {
-                if (a.id && htmlPreviews.has(a.id)) return null
+                if (a.id && embeddedPreviewIds.has(a.id)) return null
                 if (a.kind === "image") {
                   return (
                     <MessageImageAttachment

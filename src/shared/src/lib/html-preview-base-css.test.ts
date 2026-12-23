@@ -22,6 +22,9 @@ describe("HTML_PREVIEW_BASE_CSS (@layer alook-base)", () => {
       if (value.trim() === "none") continue
       expect(value).not.toMatch(/\b(?:height|width|padding|margin|inset|top|left|right|bottom|filter|box-shadow|all)\b/i)
     }
+    expect(HTML_PREVIEW_BASE_CSS).toContain("var(--approval-pass")
+    expect(HTML_PREVIEW_BASE_CSS).toContain("list-style:disclosure-closed")
+    expect(HTML_PREVIEW_BASE_CSS).not.toContain("summary::before")
   })
 
   it("places author <style> after the base stylesheet so unlayered author CSS wins the cascade", () => {

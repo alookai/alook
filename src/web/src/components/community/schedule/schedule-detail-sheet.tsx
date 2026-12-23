@@ -12,7 +12,7 @@ import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatMessageTime } from "@/lib/community/format-time"
-import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
+import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview-attachments"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { formatOccurrenceTime, resolveOccurrenceAck } from "./schedule-date"
@@ -78,9 +78,9 @@ function BoundMessageSkeleton() {
 
 function BoundMessageRendered({ message }: { message: ScheduleBoundMessage }) {
   const visibleContent = message.content ?? ""
-  const htmlPreviews = selectHtmlPreviews(visibleContent, message.attachments)
+  const embeddedPreviewIds = selectEmbeddedPreviewIds(visibleContent, message.attachments)
   const visibleAttachments = (message.attachments ?? []).filter(
-    (attachment) => !(attachment.id && htmlPreviews.has(attachment.id)),
+    (attachment) => !(attachment.id && embeddedPreviewIds.has(attachment.id)),
   )
 
   return (

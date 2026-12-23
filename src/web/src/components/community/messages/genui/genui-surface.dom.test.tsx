@@ -5,6 +5,8 @@ import { renderCommunity as render } from "@/test/community-owner-harness"
 import * as evaluatorMod from "@/lib/community/genui/evaluator"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
 import { Message } from "../message"
+import { ShareCard } from "../share-card"
+import { InboxMessagePreview } from "../../shell/inbox/inbox-message-preview"
 import { GenUiAttachmentPreview } from "./genui-attachment-preview"
 import { GenUiSurfaceRenderer } from "./genui-surface-renderer"
 
@@ -50,8 +52,8 @@ function CustomNote({ text }) {
     <svg viewBox="0 0 100 50" width="100" height="50" role="img" aria-label="Capacity">
       <defs>
         <linearGradient id="g1">
-          <stop offset="0%" style="stop-color: var(--primary); stop-opacity: 1" />
-          <stop offset="100%" style={{ stopColor: "var(--approval-pass)", stopOpacity: 0.8 }} />
+          <stop offset="0%" stopColor="var(--primary)" stopOpacity={1} />
+          <stop offset="100%" stopColor="var(--approval-pass)" stopOpacity={0.8} />
         </linearGradient>
       </defs>
       <path d="M 10 40 L 90 40" stroke="url(#g1)" stroke-width="6" fill="none" />
@@ -69,14 +71,14 @@ function CustomNote({ text }) {
     </Tab>
     <Tab value="table" label="Rates">
       <Table>
-        <Table.Row header>
-          <Table.Cell>Tier</Table.Cell>
-          <Table.Cell align="right">Cost</Table.Cell>
-        </Table.Row>
-        <Table.Row>
-          <Table.Cell>Team</Table.Cell>
-          <Table.Cell align="right" mono>$24</Table.Cell>
-        </Table.Row>
+        <TableRow header>
+          <TableCell>Tier</TableCell>
+          <TableCell align="right">Cost</TableCell>
+        </TableRow>
+        <TableRow>
+          <TableCell>Team</TableCell>
+          <TableCell align="right" mono>$24</TableCell>
+        </TableRow>
       </Table>
     </Tab>
   </Tabs>
@@ -181,12 +183,12 @@ describe("GenUI catalog, renderer & message integration", () => {
       </Row>
     `
     const view = render(
-      <GenUiSurfaceRenderer surfaceKey="memo-1" source={src} messageId="m-memo" readOnly={true} />,
+      <GenUiSurfaceRenderer surfaceKey="memo-1" source={src} messageId="m-memo" />,
     )
     expect(evalSpy).toHaveBeenCalledTimes(1)
 
     // Identical props re-render should NOT re-evaluate the AST
-    view.rerender(<GenUiSurfaceRenderer surfaceKey="memo-1" source={src} messageId="m-memo" readOnly={true} />)
+    view.rerender(<GenUiSurfaceRenderer surfaceKey="memo-1" source={src} messageId="m-memo" />)
     expect(evalSpy).toHaveBeenCalledTimes(1)
 
     fireEvent.click(view.getByText("Empty"))
@@ -297,5 +299,204 @@ describe("GenUI catalog, renderer & message integration", () => {
     const msgView = render(<Message m={msg} viewerUserId="u-1" />)
     await waitFor(() => expect(msgView.getByText("Fetched Card")).toBeInTheDocument())
     expect(msgView.queryByText("120 B")).toBeNull()
+    msgView.unmount()
+
+    // 4. ShareCard hides embedded GenUI attachment from its file strip (renders compact inline preview only)
+    const shareCardView = render(
+      <ShareCard messages={[msg]} profilesByUserId={new Map()} mode="ready" />,
+    )
+    expect(shareCardView.container.querySelector("[data-share-genui-preview]")).toBeInTheDocument()
+    expect(shareCardView.queryByText("120 B")).toBeNull()
+    shareCardView.unmount()
+  })
+
+  it("renders GenUI inside InboxMessagePreview (readOnly + allowDecisionCardSubmit), blocks click-through, submits reply, and keeps pure readOnly blocked", async () => {
+    const inboxSource = `
+      const [plan, setPlan] = useState("team");
+      const [annual, setAnnual] = useState(false);
+      const [note, setNote] = useState("LGTM");
+      <Card title="Inbox Rollout Check" subtitle="Decide right inside Inbox">
+        <SegmentedControl value={plan} options={[{ value: "team", label: "Team" }, { value: "scale", label: "Scale" }]} onChange={setPlan} />
+        <Switch label="Annual billing" checked={annual} onChange={setAnnual} />
+        <Input label="Note" value={note} onChange={setNote} />
+        <Button variant="primary" size="sm" onClick={() => alook.sendReply(\`Picked \${plan} \${annual ? "annual" : "monthly"}: \${note}\`)}>Approve</Button>
+      </Card>
+    `
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_genui_inbox",
+      kind: "file",
+      name: "rollout.jsx",
+      url: "/api/community/channels/c1/attachments/att_genui_inbox",
+      contentType: "text/jsx",
+      sizeBytes: 180,
+      size: "180 B",
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(inboxSource, { status: 200 })))
+
+    const msg: RenderMsg = {
+      id: "m-inbox-genui",
+      type: "chat",
+      authorId: "bot-1",
+      authorName: "Alli",
+      authorAvatar: "A",
+      createdAt: "2026-12-23T12:00:00.000Z",
+      content: "Review the rollout options:\n\n[alook-ui](att_genui_inbox)",
+      attachments: [attachment],
+      grouped: false,
+    }
+
+    // 1. Pure readOnly <Message> without allowDecisionCardSubmit still blocks alook.sendReply
+    const blockedSubmit = vi.fn(async (_messageId: string, _content: string, _nonce: string) => ({ replyToId: "m-inbox-genui" }))
+    const readOnlyView = render(
+      <Message m={msg} viewerUserId="u-1" readOnly={true} onSubmitDecisionCard={blockedSubmit} />,
+    )
+    await waitFor(() => expect(readOnlyView.getByText("Inbox Rollout Check")).toBeInTheDocument())
+    fireEvent.click(readOnlyView.getByText("Approve"))
+    expect(blockedSubmit).not.toHaveBeenCalled()
+    expect(toastMocks.info).toHaveBeenCalledWith("Read-only preview — reply disabled")
+    readOnlyView.unmount()
+
+    // 2. InboxMessagePreview without quick actions (readOnly={true} + allowDecisionCardSubmit={true})
+    const onOpen = vi.fn()
+    const onSubmitDecisionCard = vi.fn(async (_messageId: string, _content: string, _nonce: string) => ({ replyToId: "m-inbox-genui" }))
+    const inboxView = render(
+      <InboxMessagePreview
+        message={msg}
+        viewerUserId="u-1"
+        onOpen={onOpen}
+        onSubmitDecisionCard={onSubmitDecisionCard}
+      />,
+    )
+
+    await waitFor(() => expect(inboxView.getByText("Inbox Rollout Check")).toBeInTheDocument())
+    // Raw .jsx attachment chip is hidden
+    expect(inboxView.queryByText("180 B")).toBeNull()
+    expect(inboxView.queryByText("rollout.jsx")).toBeNull()
+
+    // Clicking static surface text inside [data-genui-surface] does NOT trigger Inbox onOpen
+    fireEvent.click(inboxView.getByText("Decide right inside Inbox"))
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Interacting with controls inside the GenUI card updates state and does NOT trigger onOpen
+    fireEvent.click(inboxView.getByRole("tab", { name: "Scale" }))
+    fireEvent.click(inboxView.getByRole("switch"))
+    fireEvent.change(inboxView.getByLabelText("Note"), { target: { value: "Ship Friday" } })
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Clicking the alook.sendReply button invokes onSubmitDecisionCard cleanly and does NOT trigger onOpen
+    fireEvent.click(inboxView.getByRole("button", { name: "Approve" }))
+    await waitFor(() => expect(onSubmitDecisionCard).toHaveBeenCalledTimes(1))
+    expect(onSubmitDecisionCard).toHaveBeenCalledWith("m-inbox-genui", "Picked scale annual: Ship Friday", expect.any(String))
+    expect(inboxView.getByText("Replied: Picked scale annual: Ship Friday")).toBeInTheDocument()
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Clicking plain message prose outside the GenUI card still triggers onOpen
+    fireEvent.click(inboxView.getByText("Review the rollout options:"))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it("hardens SVG attr allowlist, scopes SVG IDs per surface, caps SVG height, and avoids non-primitive coercion crashes", () => {
+    const svgSrc = `
+      const badObj = { toString: () => "boom" };
+      <Column>
+        <svg viewBox="0 0 100 50" width="100" height="50" role="img" aria-label="Scoped">
+          <defs><linearGradient id="g1"><stop offset="0%" stopColor="var(--primary)" /></linearGradient></defs>
+          <path d="M 0 10 L 100 10" stroke="url(#g1)" fill="none" />
+          <rect fill={["url(https://attacker.example/exfil#g)"]} width={10} height={10} />
+          <rect stroke={"u\\\\72 l(//attacker.example/x)"} width={10} height={10} />
+          <rect fill={"image-set(url(https://attacker.example/a.png))"} width={10} height={10} />
+        </svg>
+        <Stat label={badObj} value="OK" progress={badObj} />
+        <Text>{badObj}</Text>
+      </Column>
+    `
+    const view = render(
+      <div>
+        <GenUiSurfaceRenderer surfaceKey="svg-a" source={svgSrc} />
+        <GenUiSurfaceRenderer surfaceKey="svg-b" source={svgSrc} />
+      </div>,
+    )
+
+    const svgs = view.container.querySelectorAll("svg")
+    expect(svgs).toHaveLength(2)
+    expect(svgs[0]!.getAttribute("class")).toContain("max-h-120")
+
+    // Scoped IDs are distinct across surfaces and url(#...) matches the scoped linearGradient id
+    const grad0 = svgs[0]!.querySelector("linearGradient")!.getAttribute("id")!
+    const grad1 = svgs[1]!.querySelector("linearGradient")!.getAttribute("id")!
+    expect(grad0).not.toBe("g1")
+    expect(grad0).not.toBe(grad1)
+    expect(svgs[0]!.querySelector("path")!.getAttribute("stroke")).toBe(`url(#${grad0})`)
+    expect(svgs[1]!.querySelector("path")!.getAttribute("stroke")).toBe(`url(#${grad1})`)
+
+    // Array-wrapped and CSS-escaped / image-set SVG URLs are completely stripped from DOM
+    const rects = svgs[0]!.querySelectorAll("rect")
+    expect(rects).toHaveLength(3)
+    expect(rects[0]!.getAttribute("fill")).toBeNull()
+    expect(rects[1]!.getAttribute("stroke")).toBeNull()
+    expect(rects[2]!.getAttribute("fill")).toBeNull()
+  })
+
+  it("defuses @handle#NNNN/@here/@everyone, isolates multi-card replies, reuses nonce on retry, and checks receipt", async () => {
+    // 1. Defuses @OwnersBot#1234, @here, @everyone, and @@Admin#0001
+    const onSubmitA = vi.fn(async (_id: string, _content: string, _nonce: string) => ({ replyToId: "m-multi" }))
+    const onSubmitB = vi.fn(async (_id: string, _content: string, _nonce: string) => ({ replyToId: "m-multi" }))
+    const multiView = render(
+      <div>
+        <GenUiSurfaceRenderer
+          surfaceKey="m-multi:card-1"
+          source={`<Button onClick={() => alook.sendReply("Hi @OwnersBot#1234 @here @everyone @@Admin#0001")}>SendA</Button>`}
+          messageId="m-multi"
+          viewerUserId="u-1"
+          onSubmitReply={onSubmitA}
+        />
+        <GenUiSurfaceRenderer
+          surfaceKey="m-multi:card-2"
+          source={`<Button onClick={() => alook.sendReply("Card two ok")}>SendB</Button>`}
+          messageId="m-multi"
+          viewerUserId="u-1"
+          onSubmitReply={onSubmitB}
+        />
+      </div>,
+    )
+
+    fireEvent.click(multiView.getByText("SendA"))
+    await waitFor(() => expect(onSubmitA).toHaveBeenCalledTimes(1))
+    expect(onSubmitA.mock.calls[0]![1]).toBe("Hi OwnersBot#1234 here everyone Admin#0001")
+
+    // Second card in same message has independent reply key and also sends cleanly
+    fireEvent.click(multiView.getByText("SendB"))
+    await waitFor(() => expect(onSubmitB).toHaveBeenCalledTimes(1))
+    expect(onSubmitB.mock.calls[0]![1]).toBe("Card two ok")
+    multiView.unmount()
+
+    // 2. Retry after failure reuses the exact same nonce; mismatched receipt does not persist sent
+    let calls = 0
+    const retrySubmit = vi.fn(async (_id: string, _content: string, _nonce: string) => {
+      calls += 1
+      if (calls === 1) throw new Error("temporary failure")
+      if (calls === 2) return { replyToId: null }
+      return { replyToId: "m-retry-nonce" }
+    })
+    const retryView = render(
+      <GenUiSurfaceRenderer
+        surfaceKey="m-retry-nonce:card-1"
+        source={`<Button onClick={() => alook.sendReply("Confirm deploy")}>RetryBtn</Button>`}
+        messageId="m-retry-nonce"
+        viewerUserId="u-1"
+        onSubmitReply={retrySubmit}
+      />,
+    )
+
+    fireEvent.click(retryView.getByText("RetryBtn"))
+    await waitFor(() => expect(retryView.getByText("temporary failure")).toBeInTheDocument())
+    fireEvent.click(retryView.getByText("RetryBtn"))
+    await waitFor(() => expect(retryView.getByText(/Could not link your reply/)).toBeInTheDocument())
+    // Retried failure reused identical nonce
+    expect(retrySubmit.mock.calls[1]![2]).toBe(retrySubmit.mock.calls[0]![2])
+    // Unlinked receipt did NOT persist "sent", so third click succeeds with a fresh nonce
+    fireEvent.click(retryView.getByText("RetryBtn"))
+    await waitFor(() => expect(retryView.getByText("Replied: Confirm deploy")).toBeInTheDocument())
+    expect(retrySubmit).toHaveBeenCalledTimes(3)
   })
 })

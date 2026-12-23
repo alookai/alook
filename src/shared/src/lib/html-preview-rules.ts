@@ -1,3 +1,30 @@
+export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
+export const HTML_PREVIEW_MARKER = "[alook-html-preview]"
+export const MAX_GENUI_BYTES = 256 * 1024
+export const GENUI_PREVIEW_MARKER = "[alook-ui]"
+
+const HTML_FILE_EXT_RE = /\.html?$/i
+const GENUI_FILE_EXT_RE = /\.(?:jsx|ui|genui)$/i
+const GENUI_ALLOWED_MIMES = new Set([
+  "",
+  "text/plain",
+  "text/jsx",
+  "text/javascript",
+  "application/javascript",
+  "application/octet-stream",
+  "binary/octet-stream",
+])
+
+export function isHtmlPreviewFile(name: string, contentType?: string | null): boolean {
+  const type = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  return type === "text/html" || (["", "application/octet-stream", "binary/octet-stream"].includes(type) && HTML_FILE_EXT_RE.test(name))
+}
+
+export function isGenUiFile(name: string, contentType?: string | null): boolean {
+  const type = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  return GENUI_FILE_EXT_RE.test(name) && GENUI_ALLOWED_MIMES.has(type)
+}
+
 export const HTML_PREVIEW_THEME_VARIABLES = [
   "background",
   "foreground",
@@ -18,6 +45,7 @@ export const HTML_PREVIEW_THEME_VARIABLES = [
   "ring",
   "destructive",
   "warning",
+  "approval-pass",
   "radius",
   "link",
   "surface-base",
@@ -44,9 +72,9 @@ export const GENUI_PREVIEW_RULES = [
   "- **1-step send (`--ui`, vs. 2-step Inline HTML)**: Save a UTF-8 `.jsx` (or `.ui` / `.genui`) file (`<= 256 KiB`) and run `$ALOOK_CLI message send --target <ref> --ui <path.jsx> --stdin`. The CLI validates syntax, component tags, and `onChange` usage locally before uploading, then attaches and embeds `[alook-ui](id)` automatically (manual `message attachment upload` + `-a <id>` + standalone `[alook-ui](id)` paragraph also works when reusing an existing ID across channels).",
   "- **Constrained functional GenUI runtime (NOT full React)**: Write top-level `const [val, setVal] = useState(init)`, derived `const` bindings, local helper/sub-component functions (`function PlanRow({ item }) { ... }`), and a trailing JSX element/fragment (no imports, no `useEffect`/refs; `export default function` is also accepted). Evaluates synchronously with no `window`/`document`/`fetch`/`eval`, blocked prototype access, no imperative loops (`while`/`for`) or mutable variable assignments (use `.map`/`.filter`/`.reduce` and `useState` setters), `50,000`-step budget, depth `32`, `64 KiB` string cap, and `10,000`-element array cap. UI state persists in memory while scrolling. Safe built-ins: `Math`, `Number`, `String`, `Boolean`, `Array`, `Set` (bounded `1,000` entries), `Object.keys/values/entries/fromEntries`, `JSON`, `Intl.NumberFormat`, and non-mutating Array/String/Number methods.",
   "- **Layout & ergonomic HTML tags**: `Column` (`gap`: `xs|sm|md|lg` or px, `align`), `Row` (`gap`, `justify`), `Grid` (`cols={1|2|3|4}` — `cols={2}` stacks 1-up on mobile; `cols={3|4}` renders 2-up on mobile), `Card` (`title`, `subtitle`, `tone=\"default|subtle\"`), `Separator`. Safe HTML aliases (`div`, `section`, `p`, `span`, `strong`, `em`, `ul`, `ol`, `li`, `code`, `hr`, `br`) and local function sub-components also work.",
-  "- **Display & safe declarative SVG**: `Heading` (`level={1|2|3|4}`), `Text` (`tone=\"default|muted|primary|success|warning|danger\"`, `weight`, `size`, `tabular`, `mono`), `Badge` (`tone=\"neutral|primary|success|warning|danger\"`), `Stat` (`label`, `value`, `caption`, `progress`, `max`, `tone`), `Progress` (`value`, `max`, `tone`), `Alert` (`tone=\"info|success|warning|danger\"`, `title`), `Code` (`inline`), `Details` (`title`, `defaultOpen`), `Table` + `TableRow` (`header`) + `TableCell` (`align`, `mono`), `BarChart` (`data`, `xKey`, `yKey`, `label`, `valuePrefix`, `valueSuffix`, `tone`), and declarative `<svg>` (`svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `stop`, `marker`; use `viewBox` + theme CSS vars; no `foreignObject`/`script`/`style`/`image`/`use`/`href`/external `url(...)`).",
+  "- **Display & safe declarative SVG**: `Heading` (`level={1|2|3|4}`), `Text` (`tone=\"default|muted|primary|success|warning|danger\"`, `weight`, `size`, `tabular`, `mono`), `Badge` (`tone=\"neutral|primary|success|warning|danger\"`), `Stat` (`label`, `value`, `caption`, `progress`, `max`, `tone`), `Progress` (`value`, `max`, `tone`), `Alert` (`tone=\"info|success|warning|danger\"`, `title`), `Code` (`inline`), `Details` (`title`, `defaultOpen`), `Table` + `TableRow` (`header`) + `TableCell` (`align`, `mono`), `BarChart` (`data`, `xKey`, `yKey`, `label`, `valuePrefix`, `valueSuffix`, `tone`), and declarative `<svg>` (`svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `stop`, `marker`; use `viewBox` + direct camelCase SVG props like `stopColor`/`stopOpacity` with theme CSS vars — no `style`/`foreignObject`/`script`/`image`/`use`/`href`/external `url(...)`).",
   "- **Control components** (`onChange` receives the plain next value directly, NOT a DOM event — write `onChange={setX}`, never `e.target.value`): `Button` (`variant=\"primary|secondary|outline|ghost|destructive\"`, `size=\"sm|default\"`, `disabled`, `onClick`), `Slider` (`label`, `value`, `min`, `max`, `step`, `unit`, `onChange`), `Switch` (`label`, `checked`, `onChange`), `Checkbox` (`label`, `checked`, `onChange`), `SegmentedControl` (`value`, `options`, `onChange`), `Tabs` (`value`/`defaultValue`, `onChange`) + `Tab` (`value`, `label`), `Select` (`label`, `value`, `options`, `onChange`), `Input` (`label`, `value`, `placeholder`, `type`, `onChange`).",
-  "- **Host actions (`alook.*`, user-event handlers only — blocked during render)**: `alook.sendReply(text)` sends a direct reply to this message (like a Decision Card; `<= 1,000` chars, strips `@everyone`, persists sent state per user/message), `alook.copy(text)` copies to clipboard, and `alook.toast(message, tone?)` shows a toast.",
+  "- **Host actions (`alook.*`, user-event handlers only — blocked during render)**: `alook.sendReply(text)` (`<Button onClick>` only; sends a direct reply to this message like a Decision Card, `<= 1,000` chars, defuses `@everyone`/`@here`/`@handle#NNNN`, persists sent state per user/card), `alook.copy(text)` copies to clipboard, and `alook.toast(message, tone?)` shows a toast.",
   "",
   "```jsx",
   "const [seats, setSeats] = useState(8);",

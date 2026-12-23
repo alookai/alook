@@ -52,11 +52,8 @@ input[type="range"],input[type="checkbox"],input[type="radio"]{accent-color:var(
 input[type="range"]{width:100%;margin:4px 0}
 label{font-size:.875rem;font-weight:500;color:var(--foreground)}
 details{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:12px 16px}
-summary{cursor:pointer;font-weight:600;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
-summary::-webkit-details-marker{display:none}
-summary::before{content:"";width:6px;height:6px;flex:none;border-right:1.75px solid var(--muted-foreground);border-bottom:1.75px solid var(--muted-foreground);transform:rotate(-45deg);transition:transform 150ms cubic-bezier(.2,.8,.2,1)}
-details[open]>summary::before{transform:rotate(45deg)}
-details[open]>summary{margin-bottom:10px}
+summary{cursor:pointer;font-weight:600;list-style:disclosure-closed;user-select:none}
+details[open]>summary{list-style:disclosure-open;margin-bottom:10px}
 progress{appearance:none;-webkit-appearance:none;display:block;width:100%;height:8px;border:0;border-radius:999px;background:var(--muted);overflow:hidden}
 progress::-webkit-progress-bar{background:var(--muted);border-radius:999px}
 progress::-webkit-progress-value{background:var(--primary);border-radius:999px}
@@ -73,11 +70,11 @@ progress::-moz-progress-bar{background:var(--primary);border-radius:999px}
 .al-stat-note{font-size:.8125rem;color:var(--muted-foreground);line-height:1.35}
 .al-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;border:1px solid var(--border);background:var(--muted);color:var(--muted-foreground);font-size:.75rem;font-weight:600;line-height:1.4;white-space:nowrap}
 .al-badge-primary{background:color-mix(in oklab,var(--primary) 13%,var(--card));border-color:color-mix(in oklab,var(--primary) 28%,transparent);color:var(--link)}
-.al-badge-success{background:color-mix(in oklab,#2f7a49 12%,var(--card));border-color:color-mix(in oklab,#2f7a49 26%,transparent);color:#255a37}
+.al-badge-success{background:color-mix(in oklab,var(--approval-pass,#2f7a49) 13%,var(--card));border-color:color-mix(in oklab,var(--approval-pass,#2f7a49) 28%,transparent);color:color-mix(in oklab,var(--approval-pass,#2f7a49) 86%,var(--foreground))}
 .al-badge-warning{background:color-mix(in oklab,var(--warning) 14%,var(--card));border-color:color-mix(in oklab,var(--warning) 30%,transparent);color:color-mix(in oklab,var(--warning) 82%,var(--foreground))}
 .al-badge-danger{background:color-mix(in oklab,var(--destructive) 11%,var(--card));border-color:color-mix(in oklab,var(--destructive) 28%,transparent);color:var(--destructive)}
 html.dark .al-badge-primary{background:color-mix(in oklab,var(--primary) 20%,var(--card));border-color:color-mix(in oklab,var(--primary) 38%,transparent);color:color-mix(in oklab,var(--primary) 38%,var(--foreground))}
-html.dark .al-badge-success{background:color-mix(in oklab,#6fe0a6 16%,var(--card));border-color:color-mix(in oklab,#6fe0a6 34%,transparent);color:#8ce6b5}
+html.dark .al-badge-success{background:color-mix(in oklab,var(--approval-pass,#6fe0a6) 18%,var(--card));border-color:color-mix(in oklab,var(--approval-pass,#6fe0a6) 34%,transparent);color:color-mix(in oklab,var(--approval-pass,#6fe0a6) 82%,var(--foreground))}
 html.dark .al-badge-warning{background:color-mix(in oklab,var(--warning) 18%,var(--card));border-color:color-mix(in oklab,var(--warning) 34%,transparent);color:color-mix(in oklab,var(--warning) 75%,var(--foreground))}
 html.dark .al-badge-danger{background:color-mix(in oklab,var(--destructive) 18%,var(--card));border-color:color-mix(in oklab,var(--destructive) 36%,transparent);color:color-mix(in oklab,var(--destructive) 72%,var(--foreground))}
 .al-tabs{display:inline-flex;flex-wrap:wrap;align-items:center;align-self:flex-start;width:fit-content;gap:2px;padding:3px;border-radius:18px;background:var(--muted);border:1px solid color-mix(in oklab,var(--border) 80%,transparent);max-width:100%}
@@ -111,7 +108,7 @@ button,input:is([type="button"],[type="submit"],[type="reset"]),input:not([type=
 .al-tabs [role="tab"]{min-height:38px;padding:6px 13px}
 }
 @media (prefers-reduced-motion:reduce){
-a,button,input,select,textarea,summary::before,tbody td{transition:none}
+a,button,input,select,textarea,tbody td{transition:none}
 }
 }`.replace(/\n/g, "")
 

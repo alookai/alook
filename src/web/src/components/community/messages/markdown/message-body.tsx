@@ -19,7 +19,6 @@ type MessageBodyProps = {
   attachments?: readonly Attachment[]
   text: string
   streaming?: boolean
-  readOnly?: boolean
   onOpenProfile?: OpenProfile
   onSubmitReply?: DecisionCardSubmitHandler
   perspective?: MessagePerspective

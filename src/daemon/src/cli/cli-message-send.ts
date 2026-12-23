@@ -369,7 +369,7 @@ export function registerMessageSendCommand(message: Command, program: Command, s
   silentCommand(
     message,
     "send",
-    "send plain text (max 1 KiB Alook / 4 KiB IM / 64 KiB email / 256 KiB /.local/* via --stdin), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM/email reply (--external-ref); pass --ack <id> to align in one step",
+    "send plain text (max 1 KiB Alook / 4 KiB IM / 64 KiB email / 256 KiB /.local/* via --stdin), an interactive UI card (--ui <file>), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM/email reply (--external-ref); pass --ack <id> to align in one step",
   )
     .option("--target <ref>", "destination conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
     .option(
@@ -417,6 +417,9 @@ export function registerMessageSendCommand(message: Command, program: Command, s
         "  EOF",
         '  alook message send --target "/demo#1234/general" --page page_123 --stdin <<\'EOF\'',
         "  Shared the interactive preview.",
+        "  EOF",
+        '  alook message send --target "/demo#1234/general" --ui /tmp/estimator.jsx --stdin <<\'EOF\'',
+        "  Pick a plan below:",
         "  EOF",
       ].join("\n"),
     )

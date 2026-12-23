@@ -37,7 +37,6 @@ type GenUiPreviewContextValue = {
   attachments: ReadonlyMap<string, FileAttachment>
   messageId?: string
   viewerUserId?: string
-  readOnly?: boolean
   onSubmitReply?: DecisionCardSubmitHandler
 }
 
@@ -56,7 +55,6 @@ function GenUiPreviewMarkdown(props: Record<string, unknown>) {
       attachment={{ ...attachment, id }}
       messageId={ctx.messageId}
       viewerUserId={ctx.viewerUserId}
-      readOnly={ctx.readOnly}
       onSubmitReply={ctx.onSubmitReply}
     />
   )
@@ -180,7 +178,6 @@ export function MessageBodyView({
   plugins,
   pendingPlugins = false,
   streaming = false,
-  readOnly = false,
   onOpenProfile,
   onSubmitReply,
   perspective = "neutral",
@@ -193,7 +190,6 @@ export function MessageBodyView({
   plugins: ComponentProps<typeof Streamdown>["plugins"]
   pendingPlugins?: boolean
   streaming?: boolean
-  readOnly?: boolean
   onOpenProfile?: OpenProfile
   onSubmitReply?: DecisionCardSubmitHandler
   perspective?: MessagePerspective
@@ -213,8 +209,8 @@ export function MessageBodyView({
     [streaming, text, attachments],
   )
   const genUiContext = useMemo<GenUiPreviewContextValue>(
-    () => ({ attachments: genUiSelected, messageId, viewerUserId, readOnly, onSubmitReply }),
-    [genUiSelected, messageId, viewerUserId, readOnly, onSubmitReply],
+    () => ({ attachments: genUiSelected, messageId, viewerUserId, onSubmitReply }),
+    [genUiSelected, messageId, viewerUserId, onSubmitReply],
   )
   const remarkPlugins = useMemo<PluggableList>(() => {
     if (!selected.size && !genUiSelected.size) return CHAT_REMARK_PLUGINS
