@@ -189,6 +189,7 @@ export const MODEL_ALIASES: Readonly<Record<string, CanonicalModelId>> = {
   "gemini-hydrogen": "gemini-4-hydrogen",
   "gemini-3.1-pro-preview": "gemini-3.1-pro",
   "gemini-3.1-pro-preview-customtools": "gemini-3.1-pro",
+  "gemini-3.1-flash-lite-preview": "gemini-3.1-flash-lite",
   "gemini-3-flash-preview": "gemini-3-flash",
 
   // DeepSeek endpoint & version aliases (api-docs.deepseek.com/quick_start/pricing)
@@ -206,6 +207,9 @@ export const MODEL_ALIASES: Readonly<Record<string, CanonicalModelId>> = {
   "k3.1-pro": "kimi-k3.1-pro",
   "k3.1-pro-highspeed": "kimi-k3.1-pro-highspeed",
   "kimi-k2-6": "kimi-k2.6",
+
+  // Provider-qualified Cursor / Grok Build aliases
+  "cursor/grok-4.7-build-fast": "cursor/grok-4.7-fast",
 };
 
 const UNPRICEABLE_MODELS: ReadonlySet<string> = new Set([
@@ -220,11 +224,12 @@ const UNPRICEABLE_MODELS: ReadonlySet<string> = new Set([
   "unknown",
 ]);
 
-const BEDROCK_ANTHROPIC_RE = /^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global)\.)?anthropic\.(claude-.+)$/;
-const BEDROCK_VERSION_RE = /-v\d+:\d+$/;
+const BEDROCK_VENDOR_RE =
+  /^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global|au|ca|in|jp)\.)?(?:anthropic|openai|xai|zai|moonshotai|deepseek|qwen|minimax|google)\.(.+)$/;
+const BEDROCK_VERSION_RE = /-v\d+(?::\d+)?$/;
 const DATE_OR_LATEST_RE = /(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest)$/;
-const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra)$/;
-const OPENCODE_VARIANT_SUFFIX_RE = /#(?:minimal|low|medium|high|xhigh|max|ultra|thinking)$/;
+const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra|persistent)$/;
+const OPENCODE_VARIANT_SUFFIX_RE = /#(?:minimal|low|medium|high|xhigh|max|ultra|persistent|thinking)$/;
 const COLON_VARIANT_SUFFIX_RE = /:(?:thinking|free|exacto|extended|nitro|floor|online|beta)$/;
 const CLAUDE_THINKING_SUFFIX_RE = /-thinking$/;
 const CLAUDE_FAMILY_FIRST_RE = /^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[.-](\d+))?$/;
@@ -290,7 +295,7 @@ function normalizeClaudeId(form: string): string | null {
 
 function normalizeCanonicalModel(raw: string, namespace: string | null): string[] {
   const withoutHashVariant = raw.replace(OPENCODE_VARIANT_SUFFIX_RE, "");
-  const bedrock = BEDROCK_ANTHROPIC_RE.exec(withoutHashVariant);
+  const bedrock = BEDROCK_VENDOR_RE.exec(withoutHashVariant);
   const base = bedrock?.[1] ? bedrock[1].replace(BEDROCK_VERSION_RE, "") : stripRoutingPrefix(withoutHashVariant);
   if (!base || UNPRICEABLE_MODELS.has(base)) return [];
 
