@@ -13,9 +13,6 @@ import {
   ALOOK_INSTALL_SOURCE_ENV,
 } from "./cli/daemon-install-source.js";
 import {
-  peekLastUpdateStatusMarker,
-} from "./cli/daemon-self-update.js";
-import {
   daemonDirById,
   pidfilePathById,
   readDaemonLaunchRecord,
@@ -117,6 +114,7 @@ function runNodeCli(
 
 async function createMockControlServer(machineId: string, credential: string) {
   const readyVersions: string[] = [];
+  const updateStatuses: Array<{ phase?: string; code?: string }> = [];
   const sockets = new Set<WebSocket>();
   const wss = new WebSocketServer({ noServer: true });
   const server = http.createServer((req, res) => {
@@ -134,9 +132,16 @@ async function createMockControlServer(machineId: string, credential: string) {
       ws.on("close", () => sockets.delete(ws));
       ws.on("message", (raw) => {
         try {
-          const frame = JSON.parse(String(raw)) as { type?: string; daemonVersion?: string };
+          const frame = JSON.parse(String(raw)) as {
+            type?: string;
+            daemonVersion?: string;
+            phase?: string;
+            code?: string;
+          };
           if (frame.type === "ready" && typeof frame.daemonVersion === "string") {
             readyVersions.push(frame.daemonVersion);
+          } else if (frame.type === "machine_update_status") {
+            updateStatuses.push({ phase: frame.phase, code: frame.code });
           }
         } catch {
           // ignore non-json test frames
@@ -157,6 +162,7 @@ async function createMockControlServer(machineId: string, credential: string) {
     serverUrl: `http://127.0.0.1:${address.port}`,
     wsUrl: `ws://127.0.0.1:${address.port}/ws/daemon`,
     readyVersions,
+    updateStatuses,
   };
 }
 
@@ -342,12 +348,19 @@ describe("managed ESM slot tarball & zero-npm replace/rollback", () => {
     expect(replaceRollback.code, replaceRollback.output).toBe(0);
     await waitFor(() => (server.readyVersions.filter((ver) => ver === v2).length > v2CountBefore ? true : null));
 
-    // current.json stays on v2, launch record stays managed-slot, rolled_back marker written.
+    // current.json stays on v2, launch record stays managed-slot, rolled_back status emitted & logged.
     expect(readManagedCurrentPointer(managedRoot)?.currentSlot).toBe(v2);
     expect(readDaemonLaunchRecord(baseDir, machineId).installSource).toBe("managed-slot");
-    expect(peekLastUpdateStatusMarker(baseDir, machineId, { currentVersion: v2 })).toEqual({
+    const rollbackStatus = await waitFor(
+      () =>
+        server.updateStatuses.find((status) => status.phase === "rolled_back" && status.code === "rollback_ready") ??
+        null,
+    );
+    expect(rollbackStatus).toEqual({
       phase: "rolled_back",
       code: "rollback_ready",
     });
+    const updateLog = fs.readFileSync(path.join(daemonDirById(baseDir, machineId), "update.log"), "utf8");
+    expect(updateLog).toContain("rollback_ready");
   });
 });
