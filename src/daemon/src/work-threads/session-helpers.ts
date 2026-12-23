@@ -23,7 +23,7 @@ import {
 } from "@alook/shared/community-cli-contract";
 import type { CredentialBroker } from "../credentials/index.js";
 import { applyAccountEnvToBase, stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
-import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
+import { injectSystemProxyEnv, mergeNoProxyEnv } from "../daemon/system-proxy.js";
 import type { AccountEnvPatch, ResolveAccountEnvFn } from "../accounts/account-store.js";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import { toAgentBackendSelection } from "../runtime-config.js";
@@ -125,30 +125,42 @@ export function createWorkDriverHost(
   channelId: string,
   cli?: WorkThreadCliCredential,
   accountPatch?: AccountEnvPatch,
+  backend?: BuiltinBackendId,
 ): AgentDriverHost {
+  const mirrorSocksToHttp = backend === "agy" || accountPatch?.pool === "agy";
   const rawBase = sanitizeChildEnv(process.env);
   if (!cli) {
-    const baseEnv = accountPatch ? applyAccountEnvToBase(rawBase, accountPatch) : rawBase;
-    return createDefaultAgentDriverHost({ environment: baseEnv });
+    const templateEnv = accountPatch ? applyAccountEnvToBase(rawBase, accountPatch) : rawBase;
+    return {
+      async prepareExecution(input) {
+        const execEnv = { ...templateEnv };
+        await injectSystemProxyEnv(execEnv, process.platform, { mirrorSocksToHttp });
+        return createDefaultAgentDriverHost({ environment: execEnv }).prepareExecution(input);
+      },
+      onRawOutput() {}, now: () => Date.now(), createId: () => randomUUID(),
+    };
   }
-  const baseEnv = { ...rawBase };
+  const templateBase = { ...rawBase };
   if (accountPatch) {
-    stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)], accountPatch.stripPrefixes);
+    stripEnvKeysCaseInsensitive(templateBase, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)], accountPatch.stripPrefixes);
   }
   const hostStatic = accountPatch ? { ...accountPatch.env } : {};
   return {
     async prepareExecution() {
-      await injectSystemProxyEnv(baseEnv);
+      const execBase = { ...templateBase };
+      await injectSystemProxyEnv(execBase, process.platform, { mirrorSocksToHttp });
+      const mergedNoProxy = mergeNoProxyEnv(execBase.NO_PROXY, execBase.no_proxy, process.env.NO_PROXY, process.env.no_proxy);
+      if (process.platform !== "win32" && "no_proxy" in execBase) execBase.no_proxy = mergedNoProxy;
       const reg = cli.broker.mintWorkThread(channelId, cli.machineKey);
       return {
         ok: true,
         resource: {
           ...(cli.agentCliPath ? { executablePath: cli.agentCliPath } : {}),
           environmentLayers: {
-            base: baseEnv, hostStatic, identityProtected: {}, runtimeProtected: {},
+            base: execBase, hostStatic, identityProtected: {}, runtimeProtected: {},
             platformProtected: { ...(cli.agentCliPath ? { ALOOK_CLI: cli.agentCliPath } : {}), ALOOK_WORK_THREAD_ID: channelId },
             networkProtected: {
-              NO_PROXY: ["127.0.0.1", "localhost", process.env.NO_PROXY].filter(Boolean).join(","),
+              NO_PROXY: mergedNoProxy,
               PATH: readPathEnv(process.env),
             },
             credentialSensitive: { ALOOK_PROXY_URL: cli.proxyUrl, ALOOK_PROXY_TOKEN_FILE: reg.voucherFile },
@@ -205,7 +217,7 @@ export async function openWorkDriverSession(args: {
   };
   return args.openSession
     ? await args.openSession(openInput)
-    : (await createBuiltinAgentDriverSdk({ host: createWorkDriverHost(args.channelId, args.cliCredential, accountPatch) }).open(openInput as never)) as OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>;
+    : (await createBuiltinAgentDriverSdk({ host: createWorkDriverHost(args.channelId, args.cliCredential, accountPatch, selected.backend) }).open(openInput as never)) as OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>;
 }
 
 export function buildWorkLiveSnapshot(entry: WorkThreadRuntimeView, turn: WorkTurnRuntimeView): WorkLiveTurnSnapshot {

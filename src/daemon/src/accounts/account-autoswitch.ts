@@ -152,7 +152,10 @@ export class AccountAutoSwitchCoordinator {
     }
     const task = (async () => {
       if (readOptions.env) {
-        await injectSystemProxyEnv(readOptions.env, this.platform, { detect: this.opts.detectSystemProxy });
+        await injectSystemProxyEnv(readOptions.env, this.platform, {
+          detect: this.opts.detectSystemProxy,
+          mirrorSocksToHttp: pool === "agy",
+        });
       }
       return this.probeQuota(pool, accountId, readOptions);
     })()

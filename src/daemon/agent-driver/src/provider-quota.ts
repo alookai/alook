@@ -39,8 +39,8 @@ export function decodeMacKeychainSecret(raw: string): string {
   if (!trimmed || trimmed.startsWith("{") || trimmed.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(trimmed)) {
     return trimmed;
   }
-  const decoded = Buffer.from(trimmed, "hex").toString("utf8");
-  return decoded.trimStart().startsWith("{") ? decoded : trimmed;
+  const decoded = Buffer.from(trimmed, "hex").toString("utf8").trimStart();
+  return decoded.startsWith("{") ? decoded : trimmed;
 }
 
 function parseCredentials(value: string): ClaudeCredentials | null {
@@ -67,11 +67,20 @@ function hostMatchesNoProxy(hostname: string, noProxy: string | undefined): bool
     const entry = raw.trim().toLowerCase().replace(/:\d+$/, "");
     if (!entry) continue;
     if (entry === "*") return true;
-    const normalized = entry.startsWith(".") ? entry.slice(1) : entry;
+    const normalized = entry.startsWith("*.") ? entry.slice(2) : entry.startsWith(".") ? entry.slice(1) : entry;
+    if (!normalized) continue;
     if (host === normalized || host.endsWith(`.${normalized}`)) return true;
   }
   return false;
 }
+
+function safeDecodeUriComponent(value: string): string {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
+const stripIpv6Brackets = (host: string): string => host.replace(/^\[|\]$/g, "");
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+const MAX_PROXY_RESPONSE_BYTES = 256 * 1024;
 
 function resolveHttpProxyForUrl(targetUrl: string, env: NodeJS.ProcessEnv): URL | null {
   let target: URL;
@@ -92,75 +101,116 @@ async function fetchHttpsJsonViaProxy(
   headers: Record<string, string>,
   proxyUrl: URL,
   timeoutMs: number,
+  openTls: (opts: { socket: import("node:net").Socket; servername: string }) => import("node:net").Socket = tlsConnect,
 ): Promise<Response> {
   const target = new URL(targetUrl);
+  const targetHost = stripIpv6Brackets(target.hostname);
   const targetPort = target.port ? Number(target.port) : 443;
   const authority = `${target.hostname}:${targetPort}`;
   const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : (proxyUrl.protocol === "https:" ? 443 : 80);
   const auth = proxyUrl.username || proxyUrl.password
-    ? `Basic ${Buffer.from(`${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`).toString("base64")}`
+    ? `Basic ${Buffer.from(`${safeDecodeUriComponent(proxyUrl.username)}:${safeDecodeUriComponent(proxyUrl.password)}`).toString("base64")}`
     : undefined;
   const connectFn = proxyUrl.protocol === "https:" ? httpsRequest : httpRequest;
 
   return new Promise<Response>((resolveRes, rejectRes) => {
     let settled = false;
     let tunnelSocket: import("node:net").Socket | undefined;
-    const done = (fn: () => void) => {
+    let tlsSocket: import("node:net").Socket | undefined;
+    let innerReq: import("node:http").ClientRequest | undefined;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      connectReq.destroy();
+      innerReq?.destroy();
+      tlsSocket?.destroy();
+      tunnelSocket?.destroy();
+    };
+    const settleResolve = (res: Response) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      fn();
+      cleanup();
+      resolveRes(res);
     };
-    const timer = setTimeout(() => {
-      done(() => {
-        connectReq.destroy();
-        tunnelSocket?.destroy();
-        rejectRes(new Error("Proxy request timed out"));
-      });
-    }, timeoutMs);
+    const settleReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      rejectRes(err instanceof Error ? err : new Error(String(err)));
+    };
+    const timer = setTimeout(() => settleReject(new Error("Proxy request timed out")), timeoutMs);
     timer.unref?.();
 
     const connectReq = connectFn({
-      hostname: proxyUrl.hostname,
+      hostname: stripIpv6Brackets(proxyUrl.hostname),
       port: proxyPort,
       method: "CONNECT",
       path: authority,
+      agent: false,
       headers: {
         Host: authority,
         ...(auth ? { "Proxy-Authorization": auth } : {}),
       },
     });
-    connectReq.once("error", (err) => done(() => rejectRes(err)));
-    connectReq.once("connect", (proxyRes, socket) => {
-      tunnelSocket = socket;
-      if (proxyRes.statusCode !== 200) {
+    connectReq.once("error", settleReject);
+    connectReq.once("connect", (proxyRes, socket, head) => {
+      if (settled) {
         socket.destroy();
-        return done(() => rejectRes(new Error(`Proxy CONNECT failed (${proxyRes.statusCode ?? 0})`)));
+        return;
       }
-      const req = httpsRequest({
-        hostname: target.hostname,
-        port: targetPort,
-        path: `${target.pathname}${target.search}`,
-        method: "GET",
-        headers,
-        agent: false,
-        createConnection: () => tlsConnect({ socket, servername: target.hostname }),
-      }, (res) => {
-        const chunks: Buffer[] = [];
-        let total = 0;
-        res.on("data", (chunk: Buffer) => {
-          total += chunk.length;
-          if (total <= 256 * 1024) chunks.push(chunk);
+      tunnelSocket = socket;
+      socket.once("error", settleReject);
+      if (proxyRes.statusCode !== 200) {
+        return settleReject(new Error(`Proxy CONNECT failed (${proxyRes.statusCode ?? 0})`));
+      }
+      if (head && head.length > 0) socket.unshift(head);
+      try {
+        const req = httpsRequest({
+          hostname: targetHost,
+          port: targetPort,
+          path: `${target.pathname}${target.search}`,
+          method: "GET",
+          headers: { host: target.host, ...headers, connection: "close" },
+          createConnection: () => {
+            tlsSocket = openTls({ socket, servername: targetHost });
+            return tlsSocket;
+          },
+        }, (res) => {
+          const chunks: Buffer[] = [];
+          let total = 0;
+          res.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            total += chunk.length;
+            if (total > MAX_PROXY_RESPONSE_BYTES) {
+              res.destroy();
+              settleReject(new Error("Proxy response exceeded size limit"));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.once("error", settleReject);
+          res.once("close", () => {
+            if (!settled && !res.complete) settleReject(new Error("Proxy response closed prematurely"));
+          });
+          res.once("end", () => {
+            try {
+              const status = res.statusCode ?? 502;
+              if (status < 200 || status > 599) {
+                return settleReject(new Error(`Invalid proxy response status (${status})`));
+              }
+              const body = NULL_BODY_STATUSES.has(status) ? null : Buffer.concat(chunks).toString("utf8");
+              settleResolve(new Response(body, { status }));
+            } catch (err) {
+              settleReject(err);
+            }
+          });
         });
-        res.once("error", (err) => done(() => rejectRes(err)));
-        res.once("end", () => {
-          const status = res.statusCode ?? 502;
-          const body = Buffer.concat(chunks).toString("utf8");
-          done(() => resolveRes(new Response(body, { status })));
-        });
-      });
-      req.once("error", (err) => done(() => rejectRes(err)));
-      req.end();
+        innerReq = req;
+        req.once("error", settleReject);
+        req.end();
+      } catch (err) {
+        settleReject(err);
+      }
     });
     connectReq.end();
   });
@@ -271,7 +321,7 @@ function createClaudeQuotaReader(): (options: QuotaReaderOptions) => Promise<Pro
     try {
       const proxyUrl = options.fetchUsage ? null : resolveHttpProxyForUrl(usageUrl, env);
       response = proxyUrl
-        ? await fetchHttpsJsonViaProxy(usageUrl, usageHeaders, proxyUrl, 5_000)
+        ? await fetchHttpsJsonViaProxy(usageUrl, usageHeaders, proxyUrl, options.proxyTimeoutMs ?? 5_000, options.proxyTlsConnect)
         : await (options.fetchUsage ?? fetch)(usageUrl, {
             headers: usageHeaders,
             signal: AbortSignal.timeout(5_000),

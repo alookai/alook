@@ -16,7 +16,7 @@ import { createProcessLane } from "../../controller/process-host.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { CodexEventNormalizer } from "./normalizer.js";
 import { probeCliRuntime, resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
-import { resolveCodexHomeRootFromEnv } from "./home.js";
+import { codexAppServerArgs, resolveCodexHomeRootFromEnv } from "./home.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
@@ -382,11 +382,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     const codexHomeRoot = resolveCodexHomeRootFromEnv(spawnEnv, { cwd: ctx.workingDirectory });
     this.codexHomeRoot = codexHomeRoot;
     this.eventNormalizer.setQuotaScopeKey(codexHomeRoot);
-    const hasExplicitCodexHome = Boolean(typeof spawnEnv.CODEX_HOME === "string" && spawnEnv.CODEX_HOME.trim());
-    const appServerArgs = hasExplicitCodexHome
-      ? ["-c", "cli_auth_credentials_store=file", "app-server", "--listen", "stdio://"]
-      : ["app-server", "--listen", "stdio://"];
-    const spec = resolveSpawnSpec("codex", appServerArgs, override);
+    const spec = resolveSpawnSpec("codex", codexAppServerArgs(spawnEnv), override);
     const proc = spawnAgentProcess(spec.command, spec.args, {
       cwd: ctx.workingDirectory,
       env: spawnEnv,

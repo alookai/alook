@@ -75,6 +75,10 @@ const CODEX_ISOLATION_STRIP_KEYS = [
 const AGY_ISOLATION_STRIP_KEYS = [
   "AGY_ENABLE_SHARED_SERVER",
   "AGY_ADC_AUTH",
+  "AGY_ACP_ENABLE_GATEWAY_AUTH",
+  "AGY_LLM_GATEWAY_URL",
+  "AGY_APP_DATA_DIR",
+  "AGY_GEMINI_DIR",
   "GEMINI_API_KEY",
   "GEMINI_DIR",
   "GOOGLE_API_KEY",
@@ -90,7 +94,7 @@ const AGY_ISOLATION_STRIP_KEYS = [
   "AGY_ACP_FORCE_FILE_STORAGE",
   "GOOGLE_GEMINI_BASE_URL",
 ];
-const AGY_ISOLATION_STRIP_PREFIXES = ["ANTIGRAVITY_", "JETSKI_"];
+const AGY_ISOLATION_STRIP_PREFIXES = ["ANTIGRAVITY_", "JETSKI_", "GOOGLE_CLOUD_", "GCLOUD_"];
 
 export function buildPoolIsolationEnv(
   pool: AccountPool,
@@ -102,7 +106,7 @@ export function buildPoolIsolationEnv(
   if (pool === "claude") {
     return {
       env: { CLAUDE_CONFIG_DIR: homeDir },
-      stripKeys: [...CLAUDE_ISOLATION_STRIP_KEYS],
+      stripKeys: mode === "login" ? [...CLAUDE_ISOLATION_STRIP_KEYS, "BROWSER"] : [...CLAUDE_ISOLATION_STRIP_KEYS],
     };
   }
   if (pool === "codex") return { env: { CODEX_HOME: homeDir }, stripKeys: [...CODEX_ISOLATION_STRIP_KEYS] };

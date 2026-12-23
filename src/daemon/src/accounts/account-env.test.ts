@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeRuntimeConfig } from "@alook/shared";
 import { CredentialBroker } from "../credentials/credential-proxy.js";
+import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
+import { createLogger } from "../logger.js";
 import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import { createWorkDriverHost } from "../work-threads/session-helpers.js";
@@ -214,7 +216,7 @@ describe("account-env & dual launch injection", () => {
       "GOOGLE_API_KEY",
       "GOOGLE_GEMINI_BASE_URL",
     ]));
-    expect(agyPatch.stripPrefixes).toEqual(["ANTIGRAVITY_", "JETSKI_"]);
+    expect(agyPatch.stripPrefixes).toEqual(["ANTIGRAVITY_", "JETSKI_", "GOOGLE_CLOUD_", "GCLOUD_"]);
     const agyMerged = applyAccountEnvToBase({
       AGY_ENABLE_SHARED_SERVER: "1",
       ANTIGRAVITY_APP_DATA_DIR: "/host/agy",
@@ -306,5 +308,105 @@ describe("account-env & dual launch injection", () => {
       OPENCODE_DB: "opencode.db",
       OPENCODE_AUTH_CONTENT: "",
     });
+  });
+
+  it("merges NO_PROXY cleanly, scopes SOCKS mirroring to agy across driver-host/work-threads/telemetry, and does not mutate work-thread baseEnv", async () => {
+    vi.stubEnv("HTTP_PROXY", "");
+    vi.stubEnv("HTTPS_PROXY", "");
+    vi.stubEnv("ALL_PROXY", "socks5h://127.0.0.1:1080");
+    vi.stubEnv("NO_PROXY", "*.corp.local");
+    vi.stubEnv("no_proxy", "10.0.0.0/8");
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: "https://upstream.test", voucherDir: makeTmp() });
+    const agyHost = createDaemonAgentDriverHost(makeContext(broker, {
+      config: { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) },
+    }));
+    const agyPrep = await agyHost.prepareExecution({ backend: "agy", launchId: "l-agy", workingDirectory: makeTmp() });
+    expect(agyPrep.ok).toBe(true);
+    if (!agyPrep.ok) return;
+    expect(agyPrep.resource.environmentLayers.base.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+    expect(agyPrep.resource.environmentLayers.networkProtected.NO_PROXY).toContain("*.corp.local");
+    expect(agyPrep.resource.environmentLayers.networkProtected.NO_PROXY).toContain("10.0.0.0/8");
+    expect(agyPrep.resource.environmentLayers.networkProtected.NO_PROXY).toContain("::1");
+    await agyPrep.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
+
+    const claudeHost = createDaemonAgentDriverHost(makeContext(broker, {
+      config: { runtimeConfig: makeRuntimeConfig({ runtime: "claude" }) },
+    }));
+    const claudePrep = await claudeHost.prepareExecution({ backend: "claude", launchId: "l-claude", workingDirectory: makeTmp() });
+    expect(claudePrep.ok).toBe(true);
+    if (!claudePrep.ok) return;
+    expect(claudePrep.resource.environmentLayers.base.HTTPS_PROXY || undefined).toBeUndefined();
+    await claudePrep.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
+
+    // Work thread with & without CLI credential: clones baseEnv per prepareExecution and mirrors SOCKS only for agy
+    const workAgyNoCli = createWorkDriverHost("wt_agy_nocli", undefined, undefined, "agy");
+    const noCliPrep1 = await workAgyNoCli.prepareExecution({ backend: "agy", launchId: "w1", workingDirectory: makeTmp() });
+    expect(noCliPrep1.ok).toBe(true);
+    if (noCliPrep1.ok) {
+      expect(noCliPrep1.resource.environmentLayers.base.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+      noCliPrep1.resource.environmentLayers.base.MUTATED = "1";
+    }
+    const noCliPrep2 = await workAgyNoCli.prepareExecution({ backend: "agy", launchId: "w2", workingDirectory: makeTmp() });
+    expect(noCliPrep2.ok).toBe(true);
+    if (noCliPrep2.ok) expect(noCliPrep2.resource.environmentLayers.base.MUTATED).toBeUndefined();
+
+    const workAgyCli = createWorkDriverHost("wt_agy_cli", {
+      broker, proxyUrl: "http://127.0.0.1:9/proxy", machineKey: "cmk_test",
+    }, undefined, "agy");
+    const cliPrep = await workAgyCli.prepareExecution({ backend: "agy", launchId: "w3", workingDirectory: makeTmp() });
+    expect(cliPrep.ok).toBe(true);
+    if (cliPrep.ok) {
+      expect(cliPrep.resource.environmentLayers.base.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+      expect(cliPrep.resource.environmentLayers.networkProtected.NO_PROXY).toContain("*.corp.local");
+      await cliPrep.resource.release({ reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 100 });
+    }
+
+    // Daemon telemetry injects mirrored SOCKS env for agy quota reads (both with & without prebuilt readOptions.env)
+    const seenEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const telemetry = createDaemonTelemetry({
+      opts: {
+        providerQuotaReader: async (_backend, readOpts) => {
+          seenEnvs.push(readOpts?.env);
+          return null;
+        },
+      },
+      workingDirectoryBase: makeTmp(),
+      log: createLogger("test-proxy-telemetry"),
+      isStopping: () => false,
+      getManager: () => null,
+      getChannel: () => null,
+      getRouter: () => null,
+    });
+    telemetry.refreshMachineQuota("agy");
+    await vi.waitFor(() => expect(seenEnvs).toHaveLength(1));
+    expect(seenEnvs[0]?.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+    await telemetry.sealAndDrain();
+
+    const activeEnv: NodeJS.ProcessEnv = { ALL_PROXY: "socks5h://127.0.0.1:1082" };
+    const telemetryWithAcct = createDaemonTelemetry({
+      opts: {
+        providerQuotaReader: async (_backend, readOpts) => {
+          seenEnvs.push(readOpts?.env);
+          return null;
+        },
+      },
+      workingDirectoryBase: makeTmp(),
+      log: createLogger("test-proxy-telemetry-active"),
+      isStopping: () => false,
+      getManager: () => null,
+      getChannel: () => null,
+      getRouter: () => null,
+      accountCoordinator: {
+        resolveActiveQuotaReadTarget: () => ({ kind: "active", accountId: "acc_1", readOptions: { env: activeEnv } }),
+        isActiveAccount: () => true,
+        tagObservation: (_b, obs) => obs,
+        observeActiveQuota: async () => false,
+      },
+    });
+    telemetryWithAcct.refreshMachineQuota("agy");
+    await vi.waitFor(() => expect(seenEnvs).toHaveLength(2));
+    expect(seenEnvs[1]?.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1082");
+    await telemetryWithAcct.sealAndDrain();
   });
 });

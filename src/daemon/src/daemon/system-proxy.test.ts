@@ -3,6 +3,8 @@ import {
   applySystemProxyEnv,
   detectSystemProxy,
   hasExplicitProxyEnv,
+  injectSystemProxyEnv,
+  mergeNoProxyEnv,
   parseMacScutilProxy,
   parseWindowsRegProxy,
 } from "./system-proxy.js";
@@ -35,7 +37,7 @@ describe("parseMacScutilProxy", () => {
     });
   });
 
-  it("falls back to ALL_PROXY/HTTP_PROXY/HTTPS_PROXY=socks5h:// when HTTP and HTTPS proxies are disabled", () => {
+  it("falls back to ALL_PROXY=socks5h:// only when HTTP and HTTPS proxies are disabled", () => {
     const sample = `
 <dictionary> {
   HTTPEnable : 0
@@ -47,8 +49,6 @@ describe("parseMacScutilProxy", () => {
 `;
     expect(parseMacScutilProxy(sample)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
-      HTTP_PROXY: "socks5h://127.0.0.1:1080",
-      HTTPS_PROXY: "socks5h://127.0.0.1:1080",
       NO_PROXY: "127.0.0.1,localhost,::1",
     });
   });
@@ -124,8 +124,6 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
 `;
     expect(parseWindowsRegProxy(socksOnly)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
-      HTTP_PROXY: "socks5h://127.0.0.1:1080",
-      HTTPS_PROXY: "socks5h://127.0.0.1:1080",
       NO_PROXY: "127.0.0.1,localhost,::1",
     });
 
@@ -135,8 +133,6 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
 `;
     expect(parseWindowsRegProxy(bareSocks5)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
-      HTTP_PROXY: "socks5h://127.0.0.1:1080",
-      HTTPS_PROXY: "socks5h://127.0.0.1:1080",
       NO_PROXY: "127.0.0.1,localhost,::1",
     });
 
@@ -257,5 +253,63 @@ describe("detectSystemProxy and env helpers", () => {
       HTTP_PROXY: "http://127.0.0.1:7890",
       no_proxy: "corp.internal",
     });
+  });
+
+  it("coalesces in-flight detectSystemProxy probes with a 10s TTL cache, merges NO_PROXY, and scopes SOCKS mirroring to opt-in callers", async () => {
+    let clock = 100_000;
+    let release!: (v: { stdout: string }) => void;
+    const execCommand = vi.fn()
+      .mockImplementationOnce(() => new Promise<{ stdout: string }>((r) => { release = r; }))
+      .mockResolvedValueOnce({ stdout: "HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 9090\n" });
+
+    const p1 = detectSystemProxy("darwin", { execCommand, useCache: true, now: () => clock });
+    const p2 = detectSystemProxy("darwin", { execCommand, useCache: true, now: () => clock });
+    expect(execCommand).toHaveBeenCalledTimes(1);
+    release({ stdout: "SOCKSEnable : 1\nSOCKSProxy : 127.0.0.1\nSOCKSPort : 1080\n" });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual({ ALL_PROXY: "socks5h://127.0.0.1:1080", NO_PROXY: "127.0.0.1,localhost,::1" });
+    expect(r2).toEqual(r1);
+
+    // Within TTL hits cache without re-spawning scutil
+    clock += 5_000;
+    expect(await detectSystemProxy("darwin", { execCommand, useCache: true, now: () => clock })).toEqual(r1);
+    expect(execCommand).toHaveBeenCalledTimes(1);
+
+    // Past 10s TTL refreshes
+    clock += 6_000;
+    expect(await detectSystemProxy("darwin", { execCommand, useCache: true, now: () => clock })).toEqual({
+      HTTP_PROXY: "http://127.0.0.1:9090",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    });
+    expect(execCommand).toHaveBeenCalledTimes(2);
+
+    // injectSystemProxyEnv keeps SOCKS-only as ALL_PROXY by default, and mirrors to HTTP/HTTPS only when mirrorSocksToHttp: true
+    const detectSocks = async () => ({ ALL_PROXY: "socks5h://127.0.0.1:1080", NO_PROXY: "*.corp.local,127.0.0.1,localhost,::1" });
+    const nodeEnv: NodeJS.ProcessEnv = {};
+    expect(await injectSystemProxyEnv(nodeEnv, "darwin", { detect: detectSocks })).toEqual(["ALL_PROXY", "NO_PROXY"]);
+    expect(nodeEnv.HTTP_PROXY).toBeUndefined();
+    expect(nodeEnv.HTTPS_PROXY).toBeUndefined();
+    expect(nodeEnv.ALL_PROXY).toBe("socks5h://127.0.0.1:1080");
+
+    const agyEnv: NodeJS.ProcessEnv = {};
+    expect(await injectSystemProxyEnv(agyEnv, "darwin", { detect: detectSocks, mirrorSocksToHttp: true }))
+      .toEqual(["ALL_PROXY", "NO_PROXY", "HTTP_PROXY", "HTTPS_PROXY"]);
+    expect(agyEnv.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1080");
+    expect(agyEnv.https_proxy).toBe("socks5h://127.0.0.1:1080");
+
+    // Pre-existing ALL_PROXY in env also mirrors when mirrorSocksToHttp: true (and never when false)
+    const preExistingAgy: NodeJS.ProcessEnv = { ALL_PROXY: "socks5h://127.0.0.1:1081" };
+    expect(await injectSystemProxyEnv(preExistingAgy, "darwin", { mirrorSocksToHttp: true })).toEqual(["HTTP_PROXY", "HTTPS_PROXY"]);
+    expect(preExistingAgy.HTTPS_PROXY).toBe("socks5h://127.0.0.1:1081");
+    const preExistingNode: NodeJS.ProcessEnv = { ALL_PROXY: "socks5h://127.0.0.1:1081" };
+    expect(await injectSystemProxyEnv(preExistingNode, "darwin")).toEqual([]);
+    expect(preExistingNode.HTTPS_PROXY).toBeUndefined();
+
+    // Detect failure returns []
+    expect(await injectSystemProxyEnv({}, "darwin", { detect: async () => { throw new Error("boom"); } })).toEqual([]);
+
+    // mergeNoProxyEnv merges deduplicated OS + process lists with loopback entries
+    expect(mergeNoProxyEnv("*.corp.local,localhost", "10.0.0.0/8,<local>,*.CORP.LOCAL"))
+      .toBe("*.corp.local,localhost,10.0.0.0/8,127.0.0.1,::1");
   });
 });

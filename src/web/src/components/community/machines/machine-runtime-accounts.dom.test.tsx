@@ -382,7 +382,8 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(cancelBtn)
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_cancel", poolId: "claude", flowId: "flow-local" }))
 
-    // Switching to awaiting_code renders paste-code form with maxLength=4096 and transitions into Verifying… on submit.
+    // Switching to awaiting_code renders paste-code form with maxLength=4096; on claude, submitting code
+    // unlocks once the request settles so a wrong-code re-prompt never traps the user in Verifying…
     act(() => {
       client.setQueryData<MachineAccountsCacheEntry>(communityKeys.machineAccounts("m1"), {
         snapshot: {
@@ -403,8 +404,42 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.change(codeInput, { target: { value: "  AUTH-9988  " } })
     fireEvent.click(screen.getByRole("button", { name: "Submit" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_submit_code", poolId: "claude", flowId: "flow-remote", code: "AUTH-9988" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).not.toBeDisabled())
+    view.unmount()
+
+    // On agy (single-shot stdin close), submitting code transitions to persistent Verifying… until flow changes,
+    // and unlocks immediately if the submit request fails.
+    const agyAwaitingSnapshot: MachineAccountsSnapshot = {
+      revision: 7,
+      pools: [
+        ...MULTI_SNAPSHOT.pools,
+        {
+          poolId: "agy",
+          activeAccountId: null,
+          autoSwitchEnabled: false,
+          switchThresholdPercent: 5,
+          accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(80) }],
+          loginFlow: {
+            flowId: "flow-agy",
+            status: "awaiting_code",
+            verificationUrl: "https://accounts.google.com/o/oauth2/auth",
+          },
+        },
+      ],
+    }
+    const agyView = renderWithClient(BASE_MACHINE, { snapshot: agyAwaitingSnapshot })
+    const agyOps = wireAutoAck(agyView.client, agyAwaitingSnapshot)
+    fireEvent.click(agyView.getByTestId(tid.machineActions("m1")))
+    fireEvent.click(await agyView.findByTestId(tid.machineManageAccounts("m1")))
+    await agyView.findByTestId(tid.machineManageAccountsDialog("m1"))
+    fireEvent.click(screen.getByRole("tab", { name: /Antigravity/ }))
+    const agyInput = await screen.findByLabelText("Paste verification code")
+    fireEvent.change(agyInput, { target: { value: "4/0AfrAgyCode" } })
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+    await waitFor(() => expect(agyOps.at(-1)).toEqual({ type: "login_submit_code", poolId: "agy", flowId: "flow-agy", code: "4/0AfrAgyCode" }))
     await waitFor(() => expect(screen.getByRole("button", { name: "Verifying…" })).toBeDisabled())
     expect(screen.getByText("Verifying sign-in…")).toBeInTheDocument()
+    agyView.unmount()
   })
 
   it("opens MachineAccountsDialog bottom Sheet directly on mobile multi-account chip tap and disables controls when machine is offline", async () => {
@@ -461,6 +496,19 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
       })
     })
     await waitFor(() => expect(failedDialog).toHaveTextContent("Check your network or proxy settings"))
+    act(() => {
+      failedView.client.setQueryData<MachineAccountsCacheEntry>(communityKeys.machineAccounts("m1"), {
+        snapshot: {
+          revision: 9,
+          pools: [{
+            ...MULTI_SNAPSHOT.pools[0]!,
+            loginFlow: { flowId: "flow-nocreds", status: "failed", error: "LOGIN_NO_CREDENTIALS" },
+          }],
+        },
+      })
+    })
+    await waitFor(() => expect(failedDialog).toHaveTextContent("Sign-in finished, but your account couldn't be saved. Try again."))
+    expect(failedDialog.textContent).not.toMatch(/isolated/i)
     failedView.unmount()
 
     // All 5 pools (Claude, Codex, Antigravity, Devin, OpenCode) render single-row scrollable TabsList without wrapping,

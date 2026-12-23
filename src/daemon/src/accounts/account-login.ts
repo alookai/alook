@@ -12,9 +12,9 @@ import {
 import type { MachineAccountLoginFlow, MachineAccountsErrorCode } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import {
-  parseOpenCodeCredentialInput, validateAgyCreds, validateClaudeAuth,
-  validateCodexAuth, validateDevinAuth, validateOpenCodeAuthJson,
-  writePrivateAtomic,
+  classifyLoginExitError, parseOpenCodeCredentialInput, sanitizeLoginDiagnostic,
+  validateAgyCreds, validateClaudeAuth, validateCodexAuth, validateDevinAuth,
+  validateOpenCodeAuthJson, writePrivateAtomic,
 } from "./account-credentials.js";
 import {
   applyAccountEnvToBase, buildPoolIsolationEnv, linkClaudeUserExtras,
@@ -33,27 +33,7 @@ const NEEDS_CODE_RE = /(?:paste|enter|input|submit).{0,40}(?:code|token|api[ _-]
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OPENCODE_AUTH_URL = "https://opencode.ai/auth";
 const AGY_SIGNED_IN_EMAIL_RE = /Signed in as\s+([^\s()]+@[^\s()]+)/i;
-const LOGIN_CODE_INVALID_RE = /(?:invalid_grant|malformed auth code|invalid(?: authorization)? code|code.*(?:expired|invalid|rejected)|bad verification code)/i;
-const LOGIN_NETWORK_ERROR_RE = /(?:network error|\beof\b|econnrefused|econnreset|etimedout|enotfound|ehostunreach|enetunreach|proxyconnect|tls:|x509:|fetch failed|dial tcp|socket hang up|connection reset)/i;
 const MAX_STDERR_TAIL_CHARS = 2_048;
-
-function sanitizeLoginDiagnostic(raw: string): string {
-  return raw
-    .replace(ANSI_ESCAPE_RE, "")
-    .replace(/\b(?:Post|Get|Put|Delete)\s+"https?:\/\/[^"]+":\s*/gi, "")
-    .replace(/https?:\/\/[^\s"'<>]+/gi, "[url]")
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
-    .replace(/\b[A-Za-z0-9/_+-]{24,}\b/g, "[redacted]")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(-240);
-}
-
-function classifyLoginExitError(stderrTail: string, codeSubmitted: boolean): MachineAccountsErrorCode {
-  if (LOGIN_CODE_INVALID_RE.test(stderrTail)) return "LOGIN_CODE_INVALID";
-  if (LOGIN_NETWORK_ERROR_RE.test(stderrTail)) return "LOGIN_NETWORK_ERROR";
-  return codeSubmitted ? "LOGIN_CODE_FAILED" : "LOGIN_START_FAILED";
-}
 
 export interface LoginChildProcess extends EventEmitter {
   pid?: number;
@@ -84,6 +64,8 @@ interface ActiveLogin {
   codeSubmitted: boolean;
   stderrTail: string;
   timer: ReturnType<typeof setTimeout>;
+  exitDrainTimer?: ReturnType<typeof setTimeout>;
+  closeStarted?: boolean;
   done: Promise<MachineAccountLoginFlow>;
   resolveDone: (flow: MachineAccountLoginFlow) => void;
   settled: boolean;
@@ -115,7 +97,7 @@ export class AccountLoginManager {
     spawn?: LoginSpawnFn;
     terminateProcess?: (child: LoginChildProcess) => Promise<void> | void;
     probeAgyVersion?: () => Promise<string | null> | string | null;
-    readAgyLoginEmail?: (env: NodeJS.ProcessEnv) => Promise<string | undefined> | string | undefined;
+    readAgyLoginEmail?: (stagingDir: string, env: NodeJS.ProcessEnv) => Promise<string | undefined> | string | undefined;
     readClaudeKeychain?: (serviceName: string) => Promise<string | null> | string | null;
     detectSystemProxy?: () => Promise<Record<string, string>>;
     resolveCommand?: (pool: AccountPool) => string | undefined;
@@ -152,7 +134,7 @@ export class AccountLoginManager {
       return version;
     };
     this.readAgyLoginEmail = async (stagingDir, env) => {
-      if (opts.readAgyLoginEmail) return opts.readAgyLoginEmail(env);
+      if (opts.readAgyLoginEmail) return opts.readAgyLoginEmail(stagingDir, env);
       const spec = this.resolvePoolSpawn("agy", ["--gemini_dir", stagingDir, "--app_data_dir", "antigravity-cli", "login", "--status"]);
       if (!spec) return undefined;
       try {
@@ -295,7 +277,10 @@ export class AccountLoginManager {
         return { ok: true, flow: { ...flow }, accountId };
       }
 
-      await injectSystemProxyEnv(prep.env, this.platform, { detect: this.opts.detectSystemProxy });
+      await injectSystemProxyEnv(prep.env, this.platform, {
+        detect: this.opts.detectSystemProxy,
+        mirrorSocksToHttp: pool === "agy",
+      });
 
       let child: LoginChildProcess;
       try {
@@ -370,26 +355,27 @@ export class AccountLoginManager {
 
       child.stdout?.on("data", makeStreamHandler(false));
       child.stderr?.on("data", makeStreamHandler(true));
-      let exitDrainTimer: ReturnType<typeof setTimeout> | undefined;
       const settleClose = (code: number | null) => {
-        if (exitDrainTimer) {
-          clearTimeout(exitDrainTimer);
-          exitDrainTimer = undefined;
+        if (active.exitDrainTimer) {
+          clearTimeout(active.exitDrainTimer);
+          active.exitDrainTimer = undefined;
         }
+        if (active.closeStarted || active.settled) return;
+        active.closeStarted = true;
         void this.handleClose(active, code);
       };
       child.once("error", () => {
-        if (exitDrainTimer) {
-          clearTimeout(exitDrainTimer);
-          exitDrainTimer = undefined;
+        if (active.exitDrainTimer) {
+          clearTimeout(active.exitDrainTimer);
+          active.exitDrainTimer = undefined;
         }
         this.opts.onLog?.("warn", "account login process error", { pool });
         void this.abortAndSettle(active, "failed", "LOGIN_START_FAILED", false);
       });
       child.once("exit", (code: number | null) => {
-        if (active.settled || exitDrainTimer) return;
-        exitDrainTimer = setTimeout(() => settleClose(code), 1_000);
-        exitDrainTimer.unref?.();
+        if (active.settled || active.closeStarted || active.exitDrainTimer) return;
+        active.exitDrainTimer = setTimeout(() => settleClose(code), 1_000);
+        active.exitDrainTimer.unref?.();
       });
       child.once("close", (code: number | null) => settleClose(code));
       return { ok: true, flow: { ...flow }, accountId };
@@ -417,6 +403,7 @@ export class AccountLoginManager {
         : active.pool === "codex" ? validateCodexAuth(active.stagingDir!)
         : active.pool === "agy" ? validateAgyCreds(active.stagingDir!)
         : validateDevinAuth(active.stagingDir!, this.platform);
+      if (active.settled) return;
       if (!check.ok) {
         this.opts.onLog?.("warn", "account login finished without isolated credentials", {
           pool: active.pool,
@@ -426,6 +413,7 @@ export class AccountLoginManager {
       }
       const resolvedEmail = check.email
         ?? (active.pool === "agy" && active.stagingDir && active.env ? await this.readAgyLoginEmail(active.stagingDir, active.env) : undefined);
+      if (active.settled) return;
       if (active.stagingDir) {
         const promoted = this.opts.store.promoteStagingDir(active.pool, active.stagingDir, active.accountId);
         active.stagingDir = undefined;
@@ -440,6 +428,7 @@ export class AccountLoginManager {
       this.finishSettled(active, "completed");
       this.opts.onCompleted?.(active.pool, active.accountId);
     } catch {
+      if (active.settled) return;
       this.opts.onLog?.("warn", "account login finalization failed", { pool: active.pool });
       await this.abortAndSettle(active, "failed", "ACCOUNTS_UNAVAILABLE", false);
     }
@@ -515,6 +504,10 @@ export class AccountLoginManager {
   private finishSettled(active: ActiveLogin, status: "completed" | "failed" | "cancelled", error?: string): void {
     active.settled = true;
     clearTimeout(active.timer);
+    if (active.exitDrainTimer) {
+      clearTimeout(active.exitDrainTimer);
+      active.exitDrainTimer = undefined;
+    }
     if (this.activeLogins.get(active.pool) === active) this.activeLogins.delete(active.pool);
     active.flow.status = status;
     if (error) active.flow.error = error.slice(0, 300);
@@ -527,6 +520,10 @@ export class AccountLoginManager {
     if (active.settled) return;
     active.settled = true;
     clearTimeout(active.timer);
+    if (active.exitDrainTimer) {
+      clearTimeout(active.exitDrainTimer);
+      active.exitDrainTimer = undefined;
+    }
     if (shouldTerminate && active.child) await this.terminate(active.child).catch(() => {});
     if (active.stagingDir && existsSync(active.stagingDir)) {
       try { rmSync(active.stagingDir, { recursive: true, force: true }); } catch {}

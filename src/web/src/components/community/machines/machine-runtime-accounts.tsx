@@ -119,12 +119,13 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
 }) {
   const [copiedKey, setCopiedKey] = useState<"code" | "link" | null>(null)
   const [codeDraft, setCodeDraft] = useState("")
-  const [submittedFlowKey, setSubmittedFlowKey] = useState<string | null>(null)
+  const [submittingRequest, setSubmittingRequest] = useState(false)
+  const [submittedAgyFlowKey, setSubmittedAgyFlowKey] = useState<string | null>(null)
   const needsCodeInput = flow.status === "awaiting_code"
   const safeError = formatLoginFlowError(flow.error)
   const prompt = codeInputPrompt(poolId)
   const flowSubmitKey = `${flow.flowId}:${flow.status}:${flow.error ?? ""}`
-  const submittingCode = submittedFlowKey === flowSubmitKey
+  const submittingCode = submittingRequest || (poolId === "agy" && submittedAgyFlowKey === flowSubmitKey)
 
   const copyValue = async (kind: "code" | "link", text: string | undefined, message: string) => {
     if (!text) return
@@ -140,12 +141,15 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
   const handleCodeSubmit = async () => {
     const trimmed = codeDraft.trim()
     if (!trimmed || codeSubmitBusy) return
-    setSubmittedFlowKey(flowSubmitKey)
+    setSubmittingRequest(true)
+    if (poolId === "agy") setSubmittedAgyFlowKey(flowSubmitKey)
     try {
       const ok = await onSubmitCode?.(flow.flowId, trimmed)
-      if (ok === false) setSubmittedFlowKey(null)
+      if (ok === false && poolId === "agy") setSubmittedAgyFlowKey(null)
     } catch {
-      setSubmittedFlowKey(null)
+      if (poolId === "agy") setSubmittedAgyFlowKey(null)
+    } finally {
+      setSubmittingRequest(false)
     }
   }
   return (

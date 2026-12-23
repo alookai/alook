@@ -1,10 +1,14 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { claudeKeychainServiceName, decodeMacKeychainSecret } from "@alook/agent-driver/host";
+import type { MachineAccountsErrorCode } from "@alook/shared";
 import { writePrivateFileAtomic } from "./account-env.js";
 import { lstatIfExists, resolveNearestRealpath } from "./account-store.js";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const LOGIN_CODE_INVALID_RE = /(?:invalid_grant|malformed auth code|invalid(?: authorization)? code|code.*(?:expired|invalid|rejected)|bad verification code)/i;
+const LOGIN_NETWORK_ERROR_RE = /(?:network error|\beof\b|econnrefused|econnreset|etimedout|enotfound|ehostunreach|enetunreach|proxyconnect|tls:|x509:|fetch failed|dial tcp|socket hang up|connection reset)/i;
 const AGY_SEEDED_FILES = new Set([
   "settings.json",
   "AGENTS.md",
@@ -13,12 +17,35 @@ const AGY_SEEDED_FILES = new Set([
   ".gemini/settings.json",
   ".gemini/AGENTS.md",
 ]);
-const AGY_CRED_KEY_RE = /^(?:access_token|refresh_token|id_token|token|oauth|credentials|accounts)$/i;
+const AGY_TOKEN_SLOTS = ["antigravity-oauth-token-unified", "antigravity-oauth-token"] as const;
+const AGY_CRED_CONTAINER_KEYS = ["token", "oauth", "credentials", "accounts"] as const;
 const DEVIN_API_KEY_RE = /^\s*windsurf_api_key\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)')/m;
 const OPENCODE_PROVIDER_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const OPENCODE_RESERVED_PROVIDERS = new Set(["__proto__", "constructor", "prototype", "tostring", "valueof"]);
 const MAX_OPENCODE_CREDENTIAL_LEN = 512;
 const MAX_CREDENTIAL_FILE_BYTES = 16 * 1024 * 1024;
+
+export function sanitizeLoginDiagnostic(raw: string): string {
+  return raw
+    .replace(ANSI_ESCAPE_RE, "")
+    .replace(/\b(?:Post|Get|Put|Delete)\s+"[a-z][a-z0-9+.-]*:\/\/[^"]+":\s*/gi, "")
+    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[url]")
+    .replace(/\bBearer\s+[^\s"'<>]+/gi, "Bearer [redacted]")
+    .replace(/\b(access_token|refresh_token|id_token|api[_-]?key|client_secret|authorization|password|secret|token|code)\s*[:=]\s*[^\s"'&,;<>]+/gi, "$1=[redacted]")
+    .replace(/[^\s"'<>:@]+:[^\s"'<>@]+@[^\s"'<>]+/g, "[redacted]")
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
+    .replace(/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{10,})?\b/g, "[redacted]")
+    .replace(/\b[A-Za-z0-9/_+=.-]{24,}\b/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(-240);
+}
+
+export function classifyLoginExitError(stderrTail: string, codeSubmitted: boolean): MachineAccountsErrorCode {
+  if (LOGIN_CODE_INVALID_RE.test(stderrTail)) return "LOGIN_CODE_INVALID";
+  if (LOGIN_NETWORK_ERROR_RE.test(stderrTail)) return "LOGIN_NETWORK_ERROR";
+  return codeSubmitted ? "LOGIN_CODE_FAILED" : "LOGIN_START_FAILED";
+}
 
 export type CredCheck = { ok: true; email?: string } | { ok: false; error: string };
 
@@ -123,6 +150,13 @@ export function validateCodexAuth(dir: string): CredCheck {
   return { ok: true, ...(email ? { email } : {}) };
 }
 
+function hasNonEmptyCredValue(value: unknown, depth = 0): boolean {
+  if (typeof value === "string") return value.trim().length > 0;
+  if (depth >= 3 || !value || typeof value !== "object") return false;
+  const entries = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+  return entries.some((item) => hasNonEmptyCredValue(item, depth + 1));
+}
+
 function extractAgyCredObject(parsed: Record<string, unknown>): { valid: boolean; email?: string } {
   const nestedToken = parsed.token && typeof parsed.token === "object" && !Array.isArray(parsed.token)
     ? (parsed.token as Record<string, unknown>)
@@ -131,9 +165,11 @@ function extractAgyCredObject(parsed: Record<string, unknown>): { valid: boolean
   const hasToken =
     nonEmpty(parsed.access_token)
     || nonEmpty(parsed.refresh_token)
+    || nonEmpty(parsed.id_token)
     || nonEmpty(nestedToken?.access_token)
     || nonEmpty(nestedToken?.refresh_token)
-    || Object.keys(parsed).some((k) => AGY_CRED_KEY_RE.test(k));
+    || nonEmpty(nestedToken?.id_token)
+    || AGY_CRED_CONTAINER_KEYS.some((key) => hasNonEmptyCredValue(parsed[key]));
   if (!hasToken) return { valid: false };
   const rawEmail = [parsed.id_token_email, parsed.email, parsed.active, nestedToken?.email]
     .find((v): v is string => typeof v === "string" && v.includes("@"));
@@ -143,10 +179,7 @@ function extractAgyCredObject(parsed: Record<string, unknown>): { valid: boolean
 
 export function validateAgyCreds(dir: string): CredCheck {
   const cliDir = join(dir, "antigravity-cli");
-  const slotNames = existsSync(join(cliDir, "antigravity-oauth-token-unified-session"))
-    ? ["antigravity-oauth-token-unified", "antigravity-oauth-token"]
-    : ["antigravity-oauth-token-unified", "antigravity-oauth-token"];
-  for (const name of slotNames) {
+  for (const name of AGY_TOKEN_SLOTS) {
     const slotPath = join(cliDir, name);
     if (!isSafeCredentialFile(dir, slotPath)) continue;
     let parsed: Record<string, unknown> | null = null;
@@ -160,7 +193,15 @@ export function validateAgyCreds(dir: string): CredCheck {
   let email: string | undefined;
   for (const rel of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
     const normalized = rel.replaceAll("\\", "/");
-    if (AGY_SEEDED_FILES.has(normalized) || normalized.endsWith(".tmp")) continue;
+    const name = basename(normalized).toLowerCase();
+    if (
+      AGY_SEEDED_FILES.has(normalized)
+      || normalized.endsWith(".tmp")
+      || name.endsWith("-session")
+      || name.startsWith("antigravity-oauth-token")
+    ) {
+      continue;
+    }
     const fullPath = join(dir, rel);
     if (!isSafeCredentialFile(dir, fullPath)) continue;
     let parsed: Record<string, unknown> | null = null;

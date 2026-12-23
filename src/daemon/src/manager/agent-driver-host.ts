@@ -12,7 +12,7 @@ import type {
 import type { HostLaunchContext } from "./host-context.js";
 import { stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
 import { AccountStoreError } from "../accounts/account-store.js";
-import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
+import { injectSystemProxyEnv, mergeNoProxyEnv } from "../daemon/system-proxy.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/git-identity-env.js";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 
@@ -112,7 +112,9 @@ export function createDaemonAgentDriverHost(
       if (accountPatch) {
         stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)], accountPatch.stripPrefixes);
       }
-      await injectSystemProxyEnv(baseEnv);
+      await injectSystemProxyEnv(baseEnv, process.platform, { mirrorSocksToHttp: backend === "agy" });
+      const mergedNoProxy = mergeNoProxyEnv(baseEnv.NO_PROXY, baseEnv.no_proxy, process.env.NO_PROXY, process.env.no_proxy);
+      if (process.platform !== "win32" && "no_proxy" in baseEnv) baseEnv.no_proxy = mergedNoProxy;
       const resource: PreparedExecutionResource = {
         executablePath: ctx.agentCliPath,
         environmentLayers: {
@@ -134,7 +136,7 @@ export function createDaemonAgentDriverHost(
           },
           runtimeProtected: runtimeEnvironment(ctx),
           networkProtected: {
-            NO_PROXY: ["127.0.0.1", "localhost", process.env.NO_PROXY].filter(Boolean).join(","),
+            NO_PROXY: mergedNoProxy,
             PATH: readPathEnv(process.env),
           },
           credentialSensitive: {

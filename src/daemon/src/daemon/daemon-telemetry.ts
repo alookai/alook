@@ -324,12 +324,13 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     // Best-effort read-only background quota poll: results are discarded once
     // stopping is true, so never register in telemetryTasks or block stop().
     const readPromise = (async () => {
+      const proxyOpts = { mirrorSocksToHttp: backend === "agy" };
       if (readOptions?.env) {
-        await injectSystemProxyEnv(readOptions.env);
+        await injectSystemProxyEnv(readOptions.env, process.platform, proxyOpts);
         return providerQuotaReader(backend, readOptions);
       }
       const proxyEnv = sanitizeChildEnv(process.env);
-      const injected = await injectSystemProxyEnv(proxyEnv);
+      const injected = await injectSystemProxyEnv(proxyEnv, process.platform, proxyOpts);
       if (injected.length > 0) {
         return providerQuotaReader(backend, { ...readOptions, env: proxyEnv });
       }

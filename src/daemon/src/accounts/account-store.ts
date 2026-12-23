@@ -159,9 +159,7 @@ export class AccountStore {
       for (let attempt = 0; attempt < 4; attempt += 1) {
         try {
           await execFileAsync("security", ["delete-generic-password", "-s", service], { timeout: 3_000, env: scrubbedProbeEnv() });
-        } catch (err) {
-          const code = (err as { code?: unknown })?.code;
-          if (code === 44 || code === "ENOENT") break;
+        } catch {
           break;
         }
       }
