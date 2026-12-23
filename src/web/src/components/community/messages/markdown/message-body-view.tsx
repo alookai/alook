@@ -3,9 +3,12 @@ import { createContext, useContext, useMemo, useRef, type ComponentProps } from 
 import { Code2Icon } from "@/components/icons/lucide"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { HtmlAttachmentPreview } from "../media/html-attachment-preview"
+import { GenUiAttachmentPreview } from "../genui/genui-attachment-preview"
 import { useMessageBlockScrollFade } from "@/hooks/community/use-message-block-scroll-fade"
 import type { Attachment, FileAttachment } from "@/lib/community/models/message"
 import { htmlPreviewPlugin, selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
+import { genUiPreviewPlugin, selectGenUiPreviews } from "@/lib/community/media/genui-preview-markdown"
+import type { DecisionCardSubmitHandler } from "../decision-card"
 import { Streamdown } from "streamdown/core"
 import rehypeSanitize, { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize"
 import { harden } from "rehype-harden"
@@ -30,9 +33,32 @@ import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 
+type GenUiPreviewContextValue = {
+  attachments: ReadonlyMap<string, FileAttachment>
+  messageId?: string
+  viewerUserId?: string
+  onSubmitReply?: DecisionCardSubmitHandler
+}
+
 const HtmlPreviewAttachments = createContext<ReadonlyMap<string, FileAttachment>>(new Map())
 const EMPTY_INVITE_TOKENS: readonly string[] = []
 const EMPTY_HTML_PREVIEWS: ReadonlyMap<string, FileAttachment> = new Map()
+const GenUiPreviewContext = createContext<GenUiPreviewContextValue>({ attachments: EMPTY_HTML_PREVIEWS })
+
+function GenUiPreviewMarkdown(props: Record<string, unknown>) {
+  const ctx = useContext(GenUiPreviewContext)
+  const id = props["data-attachment-id"]
+  const attachment = typeof id === "string" ? ctx.attachments.get(id) : undefined
+  if (!attachment || typeof id !== "string") return null
+  return (
+    <GenUiAttachmentPreview
+      attachment={{ ...attachment, id }}
+      messageId={ctx.messageId}
+      viewerUserId={ctx.viewerUserId}
+      onSubmitReply={ctx.onSubmitReply}
+    />
+  )
+}
 
 function HtmlPreviewMarkdown(props: Record<string, unknown>) {
   const selected = useContext(HtmlPreviewAttachments)
@@ -146,22 +172,26 @@ const SINGLE_STATIC_BLOCK = (markdown: string) => (markdown ? [markdown] : [])
 
 export function MessageBodyView({
   messageId,
+  viewerUserId,
   text,
   attachments,
   plugins,
   pendingPlugins = false,
   streaming = false,
   onOpenProfile,
+  onSubmitReply,
   perspective = "neutral",
 }: {
   messageId?: string
   authorId?: string
+  viewerUserId?: string
   text: string
   attachments?: readonly Attachment[]
   plugins: ComponentProps<typeof Streamdown>["plugins"]
   pendingPlugins?: boolean
   streaming?: boolean
   onOpenProfile?: OpenProfile
+  onSubmitReply?: DecisionCardSubmitHandler
   perspective?: MessagePerspective
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -174,18 +204,31 @@ export function MessageBodyView({
     () => (streaming ? EMPTY_HTML_PREVIEWS : selectHtmlPreviews(text, attachments)),
     [streaming, text, attachments],
   )
-  const remarkPlugins = useMemo<PluggableList>(() => selected.size
-    ? [...CHAT_REMARK_PLUGINS, [htmlPreviewPlugin, { text, attachments }]]
-    : CHAT_REMARK_PLUGINS, [text, attachments, selected])
+  const genUiSelected = useMemo(
+    () => (streaming ? EMPTY_HTML_PREVIEWS : selectGenUiPreviews(text, attachments)),
+    [streaming, text, attachments],
+  )
+  const genUiContext = useMemo<GenUiPreviewContextValue>(
+    () => ({ attachments: genUiSelected, messageId, viewerUserId, onSubmitReply }),
+    [genUiSelected, messageId, viewerUserId, onSubmitReply],
+  )
+  const remarkPlugins = useMemo<PluggableList>(() => {
+    if (!selected.size && !genUiSelected.size) return CHAT_REMARK_PLUGINS
+    const list: PluggableList = [...CHAT_REMARK_PLUGINS]
+    if (selected.size) list.push([htmlPreviewPlugin, { text, attachments }])
+    if (genUiSelected.size) list.push([genUiPreviewPlugin, { text, attachments }])
+    return list
+  }, [text, attachments, selected, genUiSelected])
   const components = useMemo(() => ({
     ...buildMdComponents(onOpenProfile),
     htmlpreview: HtmlPreviewMarkdown,
+    genuipreview: GenUiPreviewMarkdown,
     blockquote: MarkdownBlockquote,
     table: MarkdownTableBlock,
     code: MarkdownCodeOrMermaidBlock,
   }), [onOpenProfile])
   const pluginKeys = plugins ? Object.keys(plugins).sort().join(",") : ""
-  const useStaticHastCache = !streaming && !pendingPlugins && selected.size === 0 && !plugins?.math && !plugins?.mermaid
+  const useStaticHastCache = !streaming && !pendingPlugins && selected.size === 0 && genUiSelected.size === 0 && !plugins?.math && !plugins?.mermaid
   useMessageBlockScrollFade(
     streaming ? disabledScrollFadeRef : bodyRef,
     streaming ? "" : `${pluginKeys}\0${text}`,
@@ -200,32 +243,34 @@ export function MessageBodyView({
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId} streaming={streaming}>
         <HtmlPreviewAttachments.Provider value={selected}>
-          <Streamdown
-            className="message-markdown-blocks flex flex-col gap-2 space-y-0"
-            mode={streaming || useStaticHastCache ? "streaming" : "static"}
-            parseIncompleteMarkdown={streaming}
-            isAnimating={Boolean(streaming)}
-            animated={streaming ? STREAMING_ANIMATE_OPTIONS : false}
-            BlockComponent={useStaticHastCache ? CachedStaticMarkdownBlock : undefined}
-            parseMarkdownIntoBlocksFn={streaming ? undefined : SINGLE_STATIC_BLOCK}
-            plugins={plugins}
-            remarkPlugins={remarkPlugins}
-            remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
-            rehypePlugins={REHYPE_PLUGINS}
-            // Deliberately skips the AI-content confirm-before-navigating modal
-            // — that feature exists for LLM-generated content where a model
-            // could be prompt-injected into emitting a malicious-looking link;
-            // community chat links are typed by the human sender, so a plain
-            // hyperlink click is the expected behavior. Protocol/XSS filtering
-            // is unconditional via `rehype-harden` above, unaffected by this
-            // flag either way.
-            linkSafety={LINK_SAFETY}
-            controls={false}
-            literalTagContent={MD_LITERAL_TAGS}
-            components={components}
-          >
-            {text}
-          </Streamdown>
+          <GenUiPreviewContext.Provider value={genUiContext}>
+            <Streamdown
+              className="message-markdown-blocks flex flex-col gap-2 space-y-0"
+              mode={streaming || useStaticHastCache ? "streaming" : "static"}
+              parseIncompleteMarkdown={streaming}
+              isAnimating={Boolean(streaming)}
+              animated={streaming ? STREAMING_ANIMATE_OPTIONS : false}
+              BlockComponent={useStaticHastCache ? CachedStaticMarkdownBlock : undefined}
+              parseMarkdownIntoBlocksFn={streaming ? undefined : SINGLE_STATIC_BLOCK}
+              plugins={plugins}
+              remarkPlugins={remarkPlugins}
+              remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
+              rehypePlugins={REHYPE_PLUGINS}
+              // Deliberately skips the AI-content confirm-before-navigating modal
+              // — that feature exists for LLM-generated content where a model
+              // could be prompt-injected into emitting a malicious-looking link;
+              // community chat links are typed by the human sender, so a plain
+              // hyperlink click is the expected behavior. Protocol/XSS filtering
+              // is unconditional via `rehype-harden` above, unaffected by this
+              // flag either way.
+              linkSafety={LINK_SAFETY}
+              controls={false}
+              literalTagContent={MD_LITERAL_TAGS}
+              components={components}
+            >
+              {text}
+            </Streamdown>
+          </GenUiPreviewContext.Provider>
         </HtmlPreviewAttachments.Provider>
       </MessageMarkdownPluginsProvider>
       {inviteTokens.length > 0 && (

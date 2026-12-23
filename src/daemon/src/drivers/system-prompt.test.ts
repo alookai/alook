@@ -193,12 +193,14 @@ describe("buildCliSystemPrompt", () => {
     expect(cloneRendered).not.toContain("zero tool calls");
   });
 
-  it("distinguishes Plain text/MD attachment, proactive Inline HTML, and strict 3-need Alook Page in AGENTS.md", () => {
+  it("distinguishes Plain text/MD attachment, proactive Interactive UI / Inline HTML, and strict 3-need Alook Page in AGENTS.md", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).not.toMatch(/Use inline HTML only when/i);
     expect(mainRendered).toContain("`.md` attachment (`message attachment upload` + `-a <id>`)");
-    expect(mainRendered).toContain("Prefer **Inline HTML** for one-off visuals/widgets in chat");
-    expect(mainRendered).toContain("reserve **Alook Page** for in-place living boards, full-screen/Slides/shareable URLs, or human-edited Docs");
+    expect(mainRendered).toContain("Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables");
+    expect(mainRendered).toContain("**Inline HTML** for custom SVG/canvas");
+    expect(mainRendered).toContain("for trade-offs or tuning numbers, prefer `--ui <file.jsx>` with `alook.sendReply`");
+    expect(mainRendered).toContain("reserve **Alook Page** for living boards, Slides/shareable URLs, or Docs");
   });
 
   it("surfaces parallel clone orchestration, owner-requested backend/model switching, cross-machine execution, and Workbench owner-proxy in Guides & capabilities without nudging multi-backend unprompted", () => {

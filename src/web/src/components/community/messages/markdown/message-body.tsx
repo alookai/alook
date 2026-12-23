@@ -10,14 +10,17 @@ import type { MessagePerspective } from "../message-presentation-types"
 import { MessageBodyView } from "./message-body-view"
 
 import type { Attachment } from "@/lib/community/models/message"
+import type { DecisionCardSubmitHandler } from "../decision-card"
 
 type MessageBodyProps = {
   messageId?: string
   authorId?: string
+  viewerUserId?: string
   attachments?: readonly Attachment[]
   text: string
   streaming?: boolean
   onOpenProfile?: OpenProfile
+  onSubmitReply?: DecisionCardSubmitHandler
   perspective?: MessagePerspective
 }
 

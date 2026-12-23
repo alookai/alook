@@ -46,6 +46,42 @@ describe("summarizeMessageAttachments for workTurn", () => {
       firstImageHeight: undefined,
       fileCount: 1,
       htmlPreviewCount: 1,
+      genUiPreviewCount: 0,
+    })
+  })
+
+  it("counts inline [alook-ui] attachments separately from htmlPreviewCount and raw files", () => {
+    const message = {
+      id: "m-genui-1",
+      content: "Pick an option:\n\n[alook-ui](att-ui-1)",
+      grouped: false,
+      attachments: [
+        {
+          id: "att-ui-1",
+          kind: "file",
+          name: "picker.jsx",
+          contentType: "text/jsx",
+          sizeBytes: 320,
+          url: "/api/community/channels/c1/attachments/att-ui-1",
+        },
+        {
+          id: "att-doc-2",
+          kind: "file",
+          name: "notes.txt",
+          contentType: "text/plain",
+          sizeBytes: 120,
+          url: "/api/community/channels/c1/attachments/att-doc-2",
+        },
+      ],
+    } as RenderMsg
+
+    expect(summarizeMessageAttachments(message)).toEqual({
+      imageCount: 0,
+      firstImageWidth: undefined,
+      firstImageHeight: undefined,
+      fileCount: 1,
+      htmlPreviewCount: 0,
+      genUiPreviewCount: 1,
     })
   })
 })

@@ -1,5 +1,6 @@
 import { contentDisposition } from "./content-disposition"
 import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "./html-preview"
+import { HTML_PREVIEW_BASE_CSS } from "./html-preview-base-css"
 import { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX } from "./html-preview-csp"
 import { withR2Retry } from "./r2-retry"
 
@@ -70,8 +71,6 @@ export async function readHtmlPreview(
 
 const CSS_SOURCE = /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi
 const VIEWPORT_HEIGHT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
-
-const BASE_CSS = 'html{background:transparent;color:var(--foreground);font-family:var(--font-sans,system-ui);font-size:15px;line-height:1.6;color-scheme:light dark;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none}body{margin:0;background:transparent;scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}table[data-alook-overflow-x="table"]{display:block!important;max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x="container"]{max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x]{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,currentColor 24%,transparent) transparent}[data-alook-overflow-x]::-webkit-scrollbar{height:8px;width:8px}[data-alook-overflow-x]::-webkit-scrollbar-track,[data-alook-overflow-x]::-webkit-scrollbar-corner{background:transparent}[data-alook-overflow-x]::-webkit-scrollbar-thumb{border-radius:9999px;border:2px solid transparent;background-clip:content-box;background-color:color-mix(in oklab,currentColor 24%,transparent)}'
 
 const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
   const themeStyle = document.getElementById("alook-preview-theme");
@@ -559,7 +558,7 @@ export function prepareHtmlPreview(
   }
   const parentOrigin = normalizeParentOrigin(options?.parentOrigin)
   const bootstrap = `(() => {\n  const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};\n${BOOTSTRAP_BODY}`
-  const prefix = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${BASE_CSS}</style><style id="alook-preview-theme"></style><style id="alook-preview-fonts"></style><script>${bootstrap}</script>`
+  const prefix = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${HTML_PREVIEW_BASE_CSS}</style><style id="alook-preview-theme"></style><style id="alook-preview-fonts"></style><script>${bootstrap}</script>`
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
   return doctype
     ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)

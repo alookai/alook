@@ -1,0 +1,502 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
+import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
+import { renderCommunity as render } from "@/test/community-owner-harness"
+import * as evaluatorMod from "@/lib/community/genui/evaluator"
+import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
+import { Message } from "../message"
+import { ShareCard } from "../share-card"
+import { InboxMessagePreview } from "../../shell/inbox/inbox-message-preview"
+import { GenUiAttachmentPreview } from "./genui-attachment-preview"
+import { GenUiSurfaceRenderer } from "./genui-surface-renderer"
+
+const toastMocks = vi.hoisted(() => ({
+  info: vi.fn(),
+  success: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+}))
+
+vi.mock("sonner", () => ({ toast: toastMocks }))
+
+const FULL_CATALOG_JSX = `
+const [tab, setTab] = useState("overview");
+const [plan, setPlan] = useState("team");
+const [seats, setSeats] = useState(12);
+const [annual, setAnnual] = useState(true);
+const [edge, setEdge] = useState(false);
+const [region, setRegion] = useState("us");
+const [note, setNote] = useState("Approved");
+
+function CustomNote({ text }) {
+  return <Text size="xs" tone="muted">{text}</Text>;
+}
+
+<Card title="Rollout Estimator" subtitle="All native primitives">
+  <Heading level={2}>Summary</Heading>
+  <Row justify="between">
+    <SegmentedControl value={plan} options={["starter", { value: "team", label: "Team" }]} onChange={setPlan} />
+    <Badge tone="success">Active</Badge>
+  </Row>
+  <Slider label="Seats" value={seats} min={2} max={40} step={2} unit=" seats" onChange={setSeats} />
+  <Row>
+    <Switch label="Annual" checked={annual} onChange={setAnnual} />
+    <Checkbox label="Edge" checked={edge} onChange={setEdge} />
+  </Row>
+  <Grid cols={3}>
+    <Stat label="Seats" value={String(seats)} progress={seats} max={40} tone="primary" caption="Current" />
+    <Stat label="Plan" value={plan} />
+    <Stat label="Region" value={region} />
+  </Grid>
+  <Card tone="subtle" title="Live SVG Gauge">
+    <svg viewBox="0 0 100 50" width="100" height="50" role="img" aria-label="Capacity">
+      <defs>
+        <linearGradient id="g1">
+          <stop offset="0%" stopColor="var(--primary)" stopOpacity={1} />
+          <stop offset="100%" stopColor="var(--approval-pass)" stopOpacity={0.8} />
+        </linearGradient>
+      </defs>
+      <path d="M 10 40 L 90 40" stroke="url(#g1)" stroke-width="6" fill="none" />
+      <text x="50" y="30" textAnchor="middle">{seats}</text>
+    </svg>
+  </Card>
+  <Tabs value={tab} onChange={setTab}>
+    <Tab value="overview" label="Overview">
+      <Alert tone="info" title="Info">Check details</Alert>
+      <Alert tone="warning" title="Warn">Near limit</Alert>
+      <Alert tone="danger" title="Risk">High load</Alert>
+      <Alert tone="success" title="Ready">Green</Alert>
+      <BarChart label="Costs" data={[{ k: "A", v: 10 }, { k: "B", v: 25 }]} xKey="k" yKey="v" valuePrefix="$" valueSuffix="/mo" />
+      <Progress value={seats} max={40} tone="success" />
+    </Tab>
+    <Tab value="table" label="Rates">
+      <Table>
+        <TableRow header>
+          <TableCell>Tier</TableCell>
+          <TableCell align="right">Cost</TableCell>
+        </TableRow>
+        <TableRow>
+          <TableCell>Team</TableCell>
+          <TableCell align="right" mono>$24</TableCell>
+        </TableRow>
+      </Table>
+    </Tab>
+  </Tabs>
+  <Select label="Region" value={region} options={[{ value: "us", label: "US East" }, { value: "eu", label: "EU West" }]} onChange={setRegion} />
+  <Input label="Approval note" value={note} placeholder="Optional note" onChange={setNote} />
+  <Details title="Payload" defaultOpen={false}>
+    <Code>{note}</Code>
+    <Code inline>{plan}</Code>
+  </Details>
+  <div><p><strong>HTML</strong> <em>aliases</em> <code>ok</code></p><ul><li>Item 1</li></ul></div>
+  <CustomNote text="Local sub-component works" />
+  <Separator />
+  <Row justify="end">
+    <Button variant="ghost" size="sm" onClick={() => alook.copy(note)}>Copy</Button>
+    <Button variant="outline" size="sm" onClick={() => alook.toast("Saved", "warning")}>Toast</Button>
+    <Button variant="primary" size="sm" onClick={() => alook.sendReply(\`Approved @everyone \${plan} \${seats} \${note}\`)}>Send</Button>
+  </Row>
+</Card>
+`
+
+afterEach(() => {
+  window.localStorage.clear()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  toastMocks.info.mockReset()
+  toastMocks.success.mockReset()
+  toastMocks.warning.mockReset()
+  toastMocks.error.mockReset()
+})
+
+describe("GenUI catalog, renderer & message integration", () => {
+  it("renders all catalog components, HTML aliases, local sub-components, safe SVG, and interactive reply persistence", async () => {
+    const onSubmitReply = vi.fn(async (_messageId: string, _content: string, _nonce: string) => ({ replyToId: "msg-1" }))
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+
+    const view = render(
+      <GenUiSurfaceRenderer
+        surfaceKey="msg-1:att-1"
+        source={FULL_CATALOG_JSX}
+        messageId="msg-1"
+        viewerUserId="user-1"
+        onSubmitReply={onSubmitReply}
+      />,
+    )
+
+    expect(view.getByText("Rollout Estimator")).toBeInTheDocument()
+    expect(view.getByText("Local sub-component works")).toBeInTheDocument()
+    const svg = view.container.querySelector('svg[role="img"]')!
+    expect(svg).toBeInTheDocument()
+    expect(svg.getAttribute("class")).toContain("max-w-full")
+    expect(svg.querySelector("path")?.getAttribute("stroke-width")).toBe("6")
+    const stops = svg.querySelectorAll("stop")
+    expect(stops[0]?.getAttribute("stop-color")).toBe("var(--primary)")
+    expect(stops[1]?.getAttribute("stop-color")).toBe("var(--approval-pass)")
+
+    // Interactive input update + copy + toast
+    const input = view.getByLabelText("Approval note") as HTMLInputElement
+    fireEvent.change(input, { target: { value: "Ship it" } })
+    expect(input.value).toBe("Ship it")
+
+    fireEvent.click(view.getByText("Copy"))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Ship it"))
+    expect(toastMocks.success).toHaveBeenCalledWith("Copied")
+
+    fireEvent.click(view.getByText("Toast"))
+    expect(toastMocks.warning).toHaveBeenCalledWith("Saved")
+
+    // Interactive sendReply strips @everyone, invokes callback once, and persists sent state
+    fireEvent.click(view.getByText("Send"))
+    await waitFor(() => expect(onSubmitReply).toHaveBeenCalledTimes(1))
+    expect(onSubmitReply.mock.calls[0]![0]).toBe("msg-1")
+    expect(onSubmitReply.mock.calls[0]![1]).toBe("Approved everyone team 12 Ship it")
+    expect(view.getByText("Replied: Approved everyone team 12 Ship it")).toBeInTheDocument()
+
+    // Second click is blocked by persisted reply guard
+    fireEvent.click(view.getByText("Send"))
+    expect(onSubmitReply).toHaveBeenCalledTimes(1)
+    expect(toastMocks.info).toHaveBeenCalledWith("Already replied to this card")
+
+    // Remounting restores persisted "Replied:" confirmation
+    view.unmount()
+    const remounted = render(
+      <GenUiSurfaceRenderer
+        surfaceKey="msg-1:att-1"
+        source={FULL_CATALOG_JSX}
+        messageId="msg-1"
+        viewerUserId="user-1"
+        onSubmitReply={onSubmitReply}
+      />,
+    )
+    expect(remounted.getByText("Replied: Approved everyone team 12 Ship it")).toBeInTheDocument()
+  })
+
+  it("memoizes AST evaluation across unrelated parent re-renders and validates sendReply caps/read-only mode", () => {
+    const evalSpy = vi.spyOn(evaluatorMod, "evaluateGenUiProgram")
+    const src = `
+      <Row>
+        <Button onClick={() => alook.sendReply("   ")}>Empty</Button>
+        <Button onClick={() => alook.sendReply("x".repeat(1001))}>TooLong</Button>
+        <Button onClick={() => alook.sendReply("Valid")}>Valid</Button>
+      </Row>
+    `
+    const view = render(
+      <GenUiSurfaceRenderer surfaceKey="memo-1" source={src} messageId="m-memo" />,
+    )
+    expect(evalSpy).toHaveBeenCalledTimes(1)
+
+    // Identical props re-render should NOT re-evaluate the AST
+    view.rerender(<GenUiSurfaceRenderer surfaceKey="memo-1" source={src} messageId="m-memo" />)
+    expect(evalSpy).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(view.getByText("Empty"))
+    expect(toastMocks.error).toHaveBeenCalledWith("Reply text cannot be empty")
+    fireEvent.click(view.getByText("TooLong"))
+    expect(toastMocks.error).toHaveBeenCalledWith("Reply exceeds 1,000 characters")
+    fireEvent.click(view.getByText("Valid"))
+    expect(toastMocks.info).toHaveBeenCalledWith("Read-only preview — reply disabled")
+  })
+
+  it("renders diagnostic error cards for parse errors, blocked SVG, and runtime OOM/event errors", async () => {
+    const syntax = render(<GenUiSurfaceRenderer surfaceKey="err-1" source="<Card title='broken'" />)
+    expect(syntax.getByText("Interactive card couldn’t parse")).toBeInTheDocument()
+    syntax.unmount()
+
+    const oom = render(<GenUiSurfaceRenderer surfaceKey="err-2" source='const s = "a".repeat(1e7); <Text>{s}</Text>' />)
+    expect(oom.getByText("Interactive card stopped")).toBeInTheDocument()
+    expect(oom.container.textContent).toContain("String.repeat output exceeds")
+    oom.unmount()
+
+    const badSvg = render(<GenUiSurfaceRenderer surfaceKey="err-3" source='<svg><foreignObject /></svg>' />)
+    expect(badSvg.container.textContent).toContain("Disallowed SVG element <foreignObject>")
+    badSvg.unmount()
+
+    // Event handler error renders Action error card + all toast tones + failed sendReply status
+    const failSubmit = vi.fn(async () => {
+      throw new Error("network down")
+    })
+    const errSrc = `
+      <Column gap={8} align="center">
+        <Grid cols={1} gap={4}><Heading level={1}>H1</Heading><Heading level={4}>H4</Heading></Grid>
+        <Tabs>
+          <Tab value="a" label="Alpha"><Text size="lg" weight="bold" mono tabular>A</Text></Tab>
+        </Tabs>
+        <Button variant="destructive" onClick={() => alook.sendReply("retry me")}>SendFail</Button>
+        <Button onClick={() => { alook.toast("i", "info"); alook.toast("s", "success"); alook.toast("e", "error"); }}>Toasts</Button>
+        <Button onClick={() => { const x = null; return x.crash; }}>Crash</Button>
+      </Column>
+    `
+    const evtView = render(
+      <GenUiSurfaceRenderer surfaceKey="err-4" source={errSrc} messageId="m-fail" viewerUserId="u-2" onSubmitReply={failSubmit} />,
+    )
+    fireEvent.click(evtView.getByText("Toasts"))
+    expect(toastMocks.info).toHaveBeenCalledWith("i")
+    expect(toastMocks.success).toHaveBeenCalledWith("s")
+    expect(toastMocks.error).toHaveBeenCalledWith("e")
+
+    fireEvent.click(evtView.getByText("Crash"))
+    expect(evtView.getByText("Action error")).toBeInTheDocument()
+
+    fireEvent.click(evtView.getByText("SendFail"))
+    await waitFor(() => expect(evtView.getByText("network down")).toBeInTheDocument())
+    expect(toastMocks.error).toHaveBeenCalledWith("network down")
+  })
+
+  it("loads attachment source via fetch, supports Retry on failure, renders share-mode card, and integrates with <Message>", async () => {
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_genui_9",
+      kind: "file",
+      name: "estimator.jsx",
+      url: "/api/community/channels/c1/attachments/att_genui_9",
+      contentType: "text/jsx",
+      sizeBytes: 120,
+      size: "120 B",
+    }
+
+    // 1. Share-image mode renders static card without fetching
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    const shareView = render(
+      <ShareImageRenderContext value={true}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-share" />
+      </ShareImageRenderContext>,
+    )
+    expect(shareView.container.querySelector("[data-share-genui-preview]")).toBeInTheDocument()
+    expect(shareView.getByText("estimator.jsx")).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    shareView.unmount()
+
+    // 2. Fetch error -> Retry succeeds
+    let attempt = 0
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      attempt += 1
+      if (attempt === 1) return new Response("fail", { status: 500 })
+      return new Response(`<Card title="Fetched Card"><Text>Ready</Text></Card>`, { status: 200 })
+    }))
+
+    const retryView = render(<GenUiAttachmentPreview attachment={attachment} messageId="m-retry" />)
+    await waitFor(() => expect(retryView.getByText(/HTTP 500/)).toBeInTheDocument())
+    await act(async () => {
+      fireEvent.click(retryView.getByText("Retry"))
+    })
+    await waitFor(() => expect(retryView.getByText("Fetched Card")).toBeInTheDocument())
+    retryView.unmount()
+
+    // 3. Full <Message> integration hides embedded GenUI attachment from raw file strip
+    const msg: RenderMsg = {
+      id: "m-full",
+      type: "chat",
+      authorId: "bot-1",
+      authorName: "Alli",
+      authorAvatar: "A",
+      createdAt: "2026-12-23T12:00:00.000Z",
+      content: "Try this card:\n\n[alook-ui](att_genui_9)",
+      attachments: [attachment],
+      grouped: false,
+    }
+    const msgView = render(<Message m={msg} viewerUserId="u-1" />)
+    await waitFor(() => expect(msgView.getByText("Fetched Card")).toBeInTheDocument())
+    expect(msgView.queryByText("120 B")).toBeNull()
+    msgView.unmount()
+
+    // 4. ShareCard hides embedded GenUI attachment from its file strip (renders compact inline preview only)
+    const shareCardView = render(
+      <ShareCard messages={[msg]} profilesByUserId={new Map()} mode="ready" />,
+    )
+    expect(shareCardView.container.querySelector("[data-share-genui-preview]")).toBeInTheDocument()
+    expect(shareCardView.queryByText("120 B")).toBeNull()
+    shareCardView.unmount()
+  })
+
+  it("renders GenUI inside InboxMessagePreview (readOnly + allowDecisionCardSubmit), blocks click-through, submits reply, and keeps pure readOnly blocked", async () => {
+    const inboxSource = `
+      const [plan, setPlan] = useState("team");
+      const [annual, setAnnual] = useState(false);
+      const [note, setNote] = useState("LGTM");
+      <Card title="Inbox Rollout Check" subtitle="Decide right inside Inbox">
+        <SegmentedControl value={plan} options={[{ value: "team", label: "Team" }, { value: "scale", label: "Scale" }]} onChange={setPlan} />
+        <Switch label="Annual billing" checked={annual} onChange={setAnnual} />
+        <Input label="Note" value={note} onChange={setNote} />
+        <Button variant="primary" size="sm" onClick={() => alook.sendReply(\`Picked \${plan} \${annual ? "annual" : "monthly"}: \${note}\`)}>Approve</Button>
+      </Card>
+    `
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_genui_inbox",
+      kind: "file",
+      name: "rollout.jsx",
+      url: "/api/community/channels/c1/attachments/att_genui_inbox",
+      contentType: "text/jsx",
+      sizeBytes: 180,
+      size: "180 B",
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(inboxSource, { status: 200 })))
+
+    const msg: RenderMsg = {
+      id: "m-inbox-genui",
+      type: "chat",
+      authorId: "bot-1",
+      authorName: "Alli",
+      authorAvatar: "A",
+      createdAt: "2026-12-23T12:00:00.000Z",
+      content: "Review the rollout options:\n\n[alook-ui](att_genui_inbox)",
+      attachments: [attachment],
+      grouped: false,
+    }
+
+    // 1. Pure readOnly <Message> without allowDecisionCardSubmit still blocks alook.sendReply
+    const blockedSubmit = vi.fn(async (_messageId: string, _content: string, _nonce: string) => ({ replyToId: "m-inbox-genui" }))
+    const readOnlyView = render(
+      <Message m={msg} viewerUserId="u-1" readOnly={true} onSubmitDecisionCard={blockedSubmit} />,
+    )
+    await waitFor(() => expect(readOnlyView.getByText("Inbox Rollout Check")).toBeInTheDocument())
+    fireEvent.click(readOnlyView.getByText("Approve"))
+    expect(blockedSubmit).not.toHaveBeenCalled()
+    expect(toastMocks.info).toHaveBeenCalledWith("Read-only preview — reply disabled")
+    readOnlyView.unmount()
+
+    // 2. InboxMessagePreview without quick actions (readOnly={true} + allowDecisionCardSubmit={true})
+    const onOpen = vi.fn()
+    const onSubmitDecisionCard = vi.fn(async (_messageId: string, _content: string, _nonce: string) => ({ replyToId: "m-inbox-genui" }))
+    const inboxView = render(
+      <InboxMessagePreview
+        message={msg}
+        viewerUserId="u-1"
+        onOpen={onOpen}
+        onSubmitDecisionCard={onSubmitDecisionCard}
+      />,
+    )
+
+    await waitFor(() => expect(inboxView.getByText("Inbox Rollout Check")).toBeInTheDocument())
+    // Raw .jsx attachment chip is hidden
+    expect(inboxView.queryByText("180 B")).toBeNull()
+    expect(inboxView.queryByText("rollout.jsx")).toBeNull()
+
+    // Clicking static surface text inside [data-genui-surface] does NOT trigger Inbox onOpen
+    fireEvent.click(inboxView.getByText("Decide right inside Inbox"))
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Interacting with controls inside the GenUI card updates state and does NOT trigger onOpen
+    fireEvent.click(inboxView.getByRole("tab", { name: "Scale" }))
+    fireEvent.click(inboxView.getByRole("switch"))
+    fireEvent.change(inboxView.getByLabelText("Note"), { target: { value: "Ship Friday" } })
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Clicking the alook.sendReply button invokes onSubmitDecisionCard cleanly and does NOT trigger onOpen
+    fireEvent.click(inboxView.getByRole("button", { name: "Approve" }))
+    await waitFor(() => expect(onSubmitDecisionCard).toHaveBeenCalledTimes(1))
+    expect(onSubmitDecisionCard).toHaveBeenCalledWith("m-inbox-genui", "Picked scale annual: Ship Friday", expect.any(String))
+    expect(inboxView.getByText("Replied: Picked scale annual: Ship Friday")).toBeInTheDocument()
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Clicking plain message prose outside the GenUI card still triggers onOpen
+    fireEvent.click(inboxView.getByText("Review the rollout options:"))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it("hardens SVG attr allowlist, scopes SVG IDs per surface, caps SVG height, and avoids non-primitive coercion crashes", () => {
+    const svgSrc = `
+      const badObj = { toString: () => "boom" };
+      <Column>
+        <svg viewBox="0 0 100 50" width="100" height="50" role="img" aria-label="Scoped">
+          <defs><linearGradient id="g1"><stop offset="0%" stopColor="var(--primary)" /></linearGradient></defs>
+          <path d="M 0 10 L 100 10" stroke="url(#g1)" fill="none" />
+          <rect fill={["url(https://attacker.example/exfil#g)"]} width={10} height={10} />
+          <rect stroke={"u\\\\72 l(//attacker.example/x)"} width={10} height={10} />
+          <rect fill={"image-set(url(https://attacker.example/a.png))"} width={10} height={10} />
+        </svg>
+        <Stat label={badObj} value="OK" progress={badObj} />
+        <Text>{badObj}</Text>
+      </Column>
+    `
+    const view = render(
+      <div>
+        <GenUiSurfaceRenderer surfaceKey="svg-a" source={svgSrc} />
+        <GenUiSurfaceRenderer surfaceKey="svg-b" source={svgSrc} />
+      </div>,
+    )
+
+    const svgs = view.container.querySelectorAll("svg")
+    expect(svgs).toHaveLength(2)
+    expect(svgs[0]!.getAttribute("class")).toContain("max-h-120")
+
+    // Scoped IDs are distinct across surfaces and url(#...) matches the scoped linearGradient id
+    const grad0 = svgs[0]!.querySelector("linearGradient")!.getAttribute("id")!
+    const grad1 = svgs[1]!.querySelector("linearGradient")!.getAttribute("id")!
+    expect(grad0).not.toBe("g1")
+    expect(grad0).not.toBe(grad1)
+    expect(svgs[0]!.querySelector("path")!.getAttribute("stroke")).toBe(`url(#${grad0})`)
+    expect(svgs[1]!.querySelector("path")!.getAttribute("stroke")).toBe(`url(#${grad1})`)
+
+    // Array-wrapped and CSS-escaped / image-set SVG URLs are completely stripped from DOM
+    const rects = svgs[0]!.querySelectorAll("rect")
+    expect(rects).toHaveLength(3)
+    expect(rects[0]!.getAttribute("fill")).toBeNull()
+    expect(rects[1]!.getAttribute("stroke")).toBeNull()
+    expect(rects[2]!.getAttribute("fill")).toBeNull()
+  })
+
+  it("defuses @handle#NNNN/@here/@everyone, isolates multi-card replies, reuses nonce on retry, and checks receipt", async () => {
+    // 1. Defuses interleaved @O@w@n@e@rsBot#1234, @@@@@@Bot#9999, @@everyone, @@@here, and multi-line mentions
+    const onSubmitA = vi.fn(async (_id: string, _content: string, _nonce: string) => ({ replyToId: "m-multi" }))
+    const onSubmitB = vi.fn(async (_id: string, _content: string, _nonce: string) => ({ replyToId: "m-multi" }))
+    const multiView = render(
+      <div>
+        <GenUiSurfaceRenderer
+          surfaceKey="m-multi:card-1"
+          source={`<Button onClick={() => alook.sendReply("Hi @O@w@n@e@rsBot#1234 @@@@@@Bot#9999\\nPing @A@B@C@D@E#4321 @@@here @@everyone")}>SendA</Button>`}
+          messageId="m-multi"
+          viewerUserId="u-1"
+          onSubmitReply={onSubmitA}
+        />
+        <GenUiSurfaceRenderer
+          surfaceKey="m-multi:card-2"
+          source={`<Button onClick={() => alook.sendReply("Card two ok")}>SendB</Button>`}
+          messageId="m-multi"
+          viewerUserId="u-1"
+          onSubmitReply={onSubmitB}
+        />
+      </div>,
+    )
+
+    fireEvent.click(multiView.getByText("SendA"))
+    await waitFor(() => expect(onSubmitA).toHaveBeenCalledTimes(1))
+    expect(onSubmitA.mock.calls[0]![1]).toBe("Hi OwnersBot#1234 Bot#9999\nPing ABCDE#4321 here everyone")
+
+    // Second card in same message has independent reply key and also sends cleanly
+    fireEvent.click(multiView.getByText("SendB"))
+    await waitFor(() => expect(onSubmitB).toHaveBeenCalledTimes(1))
+    expect(onSubmitB.mock.calls[0]![1]).toBe("Card two ok")
+    multiView.unmount()
+
+    // 2. Retry after failure reuses the exact same nonce; mismatched receipt does not persist sent
+    let calls = 0
+    const retrySubmit = vi.fn(async (_id: string, _content: string, _nonce: string) => {
+      calls += 1
+      if (calls === 1) throw new Error("temporary failure")
+      if (calls === 2) return { replyToId: null }
+      return { replyToId: "m-retry-nonce" }
+    })
+    const retryView = render(
+      <GenUiSurfaceRenderer
+        surfaceKey="m-retry-nonce:card-1"
+        source={`<Button onClick={() => alook.sendReply("Confirm deploy")}>RetryBtn</Button>`}
+        messageId="m-retry-nonce"
+        viewerUserId="u-1"
+        onSubmitReply={retrySubmit}
+      />,
+    )
+
+    fireEvent.click(retryView.getByText("RetryBtn"))
+    await waitFor(() => expect(retryView.getByText("temporary failure")).toBeInTheDocument())
+    fireEvent.click(retryView.getByText("RetryBtn"))
+    await waitFor(() => expect(retryView.getByText(/Could not link your reply/)).toBeInTheDocument())
+    // Retried failure reused identical nonce
+    expect(retrySubmit.mock.calls[1]![2]).toBe(retrySubmit.mock.calls[0]![2])
+    // Unlinked receipt did NOT persist "sent", so third click succeeds with a fresh nonce
+    fireEvent.click(retryView.getByText("RetryBtn"))
+    await waitFor(() => expect(retryView.getByText("Replied: Confirm deploy")).toBeInTheDocument())
+    expect(retrySubmit).toHaveBeenCalledTimes(3)
+  })
+})

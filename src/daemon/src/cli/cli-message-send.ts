@@ -16,12 +16,14 @@ import {
   parseRef,
 } from "../server/contract.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
+import { readBoundedRegularFileUtf8 } from "../util/security.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
 import { silentCommand } from "./command-helpers.js";
 import {
   CliError,
   type CliInputStream,
   agentId,
+  contentTypeFromFilename,
   createJsonAction,
   getApi,
   parseAckBeaconOption,
@@ -116,12 +118,15 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   });
   const ack = parseAckBeaconOption(opts.ack, "message send");
 
+  const uiFile = typeof opts.ui === "string" && opts.ui.trim() ? opts.ui.trim() : undefined;
+
   if (externalRef && channel) {
     throw new CliError("message send: --external-ref and --target are mutually exclusive");
   }
   if (externalRef) {
     if (opts.ask === true) throw new CliError("message send: cannot combine --external-ref with --ask");
     if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
+    if (uiFile) throw new CliError("message send: cannot combine --external-ref with --ui");
     if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
     if (ack !== undefined) throw new CliError("message send: cannot combine --external-ref with --ack");
     const isEmailRef = isEmailReplyRef(externalRef);
@@ -207,6 +212,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
 
   if (opts.ask === true) {
     if (opts.page) throw new CliError("message send: cannot combine --ask with --page");
+    if (uiFile) throw new CliError("message send: cannot combine --ask with --ui");
     if (attachmentIds.length > 0) {
       throw new CliError("message send --ask: cannot combine --ask with --attachment");
     }
@@ -287,23 +293,64 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   }
 
   const hasText = text.trim().length > 0;
-  if (!hasText && attachmentIds.length === 0) {
-    throw new CliError("message send: --stdin must contain text unless --attachment <id> is present");
+  if (!hasText && attachmentIds.length === 0 && !uiFile) {
+    throw new CliError("message send: --stdin must contain text unless --attachment <id> or --ui <file> is present");
   }
 
   let page: { id: string } | undefined;
   if (opts.page) {
+    if (uiFile) throw new CliError("message send: cannot combine --page with --ui");
     const value = String(opts.page);
     if (!/^page_[A-Za-z0-9_-]{1,123}$/.test(value)) {
       throw new CliError("message send: --page requires a Page id from page upload --dir <dir>");
     }
     page = { id: value };
   }
+
+  let finalText = text ?? "";
+  let uiAttachmentId: string | undefined;
+  if (uiFile) {
+    if (isLocalTarget) {
+      throw new CliError("message send --ui: interactive UI cards are not supported in local clone chat");
+    }
+    const { MAX_GENUI_BYTES, isGenUiFile } = await import("@alook/shared/genui-preview");
+    const { validateGenUiSource } = await import("@alook/shared/genui-parser");
+    const pathMod = await import("node:path");
+    const filename = pathMod.basename(uiFile);
+    const contentType = contentTypeFromFilename(filename);
+    if (!isGenUiFile(filename, contentType)) {
+      throw new CliError(
+        `message send --ui: file "${filename}" must end with .jsx, .ui, or .genui`,
+        "Save your GenUI component to a .jsx file and retry.",
+      );
+    }
+    const source = readBoundedRegularFileUtf8(uiFile, MAX_GENUI_BYTES);
+    if (source === null) {
+      throw new CliError(
+        `message send --ui: cannot read "${uiFile}" (missing, symlink/non-regular file, or exceeds ${MAX_GENUI_BYTES} bytes)`,
+      );
+    }
+    const check = validateGenUiSource(source);
+    if (!check.ok) {
+      throw new CliError(`message send --ui: ${check.error}`, check.hint);
+    }
+    const uploaded = await api.attachmentUpload({
+      agentId: agent,
+      file: { data: new Uint8Array(Buffer.from(source, "utf8")), filename, contentType },
+    });
+    uiAttachmentId = uploaded.id;
+    if (!attachmentIds.includes(uploaded.id)) attachmentIds.push(uploaded.id);
+    const marker = `[alook-ui](${uploaded.id})`;
+    if (!finalText.includes(marker)) {
+      finalText = finalText.trim().length > 0 ? `${finalText.trimEnd()}\n\n${marker}` : marker;
+    }
+  }
+
   const nonce = randomUUID();
-  return dispatchSend(api, channel, {
+  const result = await dispatchSend(api, channel, {
     agentId: agent,
     channel,
-    content: { text: text ?? "" },
+    content: { text: finalText },
     ...(page ? { page } : {}),
     attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
     replyToSeq,
@@ -311,6 +358,9 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     ...(ack ? { ack } : {}),
     ...(opts.force === true ? { force: true } : {}),
   });
+  return uiAttachmentId && result && typeof result === "object"
+    ? { ...(result as Record<string, unknown>), uiAttachmentId }
+    : result;
 }
 
 export function registerMessageSendCommand(message: Command, program: Command, stdin: CliInputStream): void {
@@ -319,7 +369,7 @@ export function registerMessageSendCommand(message: Command, program: Command, s
   silentCommand(
     message,
     "send",
-    "send plain text (max 1 KiB Alook / 4 KiB IM / 64 KiB email / 256 KiB /.local/* via --stdin), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM/email reply (--external-ref); pass --ack <id> to align in one step",
+    "send plain text (max 1 KiB Alook / 4 KiB IM / 64 KiB email / 256 KiB /.local/* via --stdin), an interactive UI card (--ui <file>), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM/email reply (--external-ref); pass --ack <id> to align in one step",
   )
     .option("--target <ref>", "destination conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
     .option(
@@ -330,6 +380,10 @@ export function registerMessageSendCommand(message: Command, program: Command, s
     .option(
       "--page <id>",
       "attach or forward an uploaded Alook Page or Markdown Doc by id across channels without re-uploading",
+    )
+    .option(
+      "--ui <file>",
+      "validate locally, upload, and embed an interactive UI file (.jsx/.ui/.genui, <= 256 KiB) in one step; mutually exclusive with --ask, --page, and --external-ref",
     )
     .option(
       "--ask",
@@ -363,6 +417,9 @@ export function registerMessageSendCommand(message: Command, program: Command, s
         "  EOF",
         '  alook message send --target "/demo#1234/general" --page page_123 --stdin <<\'EOF\'',
         "  Shared the interactive preview.",
+        "  EOF",
+        '  alook message send --target "/demo#1234/general" --ui /tmp/estimator.jsx --stdin <<\'EOF\'',
+        "  Pick a plan below:",
         "  EOF",
       ].join("\n"),
     )

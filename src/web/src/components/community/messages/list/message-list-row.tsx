@@ -164,7 +164,11 @@ export function renderMessageListRow(
             bodyKey={item.key}
             hoverCapable={props.hoverCapable}
             viewerUserId={props.viewerUserId}
-            onSubmitDecisionCard={item.m.decisionCard ? props.onSubmitDecisionCard : undefined}
+            onSubmitDecisionCard={
+              item.m.decisionCard || (item.m.content?.includes("[alook-ui]") && item.m.attachments?.some((a) => a.kind === "file" && Boolean(a.id)))
+                ? props.onSubmitDecisionCard
+                : undefined
+            }
             liveRespondedUserIds={item.m.decisionCard ? props.replierUserIdsByMessageId?.get(item.m.id) : undefined}
             pinned={props.pinnedIds?.has(item.m.id)}
             highlighted={controller.jumped === item.m.id}

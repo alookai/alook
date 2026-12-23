@@ -22,7 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { displayName } from "@/lib/community/social/display-name"
 import { formatMessageTime } from "@/lib/community/format-time"
-import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
+import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview-attachments"
 import type { Attachment, Reaction } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import {
@@ -290,13 +290,13 @@ export function ReactionDetailsDialog({
   )
   const hasVisibleContent = messagePreview.trim().length > 0
   const visibleContent = hasVisibleContent ? messagePreview : ""
-  const htmlPreviews = useMemo(
-    () => selectHtmlPreviews(visibleContent, attachments),
+  const embeddedPreviewIds = useMemo(
+    () => selectEmbeddedPreviewIds(visibleContent, attachments),
     [visibleContent, attachments],
   )
   const visibleAttachments = useMemo(
-    () => (attachments ?? []).filter((attachment) => !(attachment.id && htmlPreviews.has(attachment.id))),
-    [attachments, htmlPreviews],
+    () => (attachments ?? []).filter((attachment) => !(attachment.id && embeddedPreviewIds.has(attachment.id))),
+    [attachments, embeddedPreviewIds],
   )
   const listViewportRef = useRef<HTMLDivElement>(null)
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter

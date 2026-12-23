@@ -39,6 +39,12 @@ import {
   replaceHtmlPreviewMarkers,
   type HtmlPreviewAttachment,
 } from "./html-preview"
+import {
+  GENUI_PREVIEW_MARKER,
+  isGenUiFile,
+  MAX_GENUI_BYTES,
+  replaceGenUiMarkers,
+} from "./genui-preview"
 import { REDACTED } from "./redaction"
 
 export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
@@ -317,6 +323,7 @@ function readableNode(node: TextNode): string {
     case "spoiler": return "[Spoiler]"
     case "inlineQuote": return node.value ? `“${node.value}”` : ""
     case "htmlPreview": return "HTML preview"
+    case "genuiPreview": return "Interactive card"
     case "image":
     case "imageReference": return node.alt ? `Photo: ${node.alt}` : "Photo"
     case "mention": return `${node.value ?? ""}${node.discriminator ? `#${node.discriminator}` : ""}`
@@ -540,8 +547,10 @@ function projectMarkdownPreviewFast(
   if (content.length === 0) return ""
   if (content.includes("\0")) return null
   if (
-    content.includes("[alook-html-preview]")
-    && attachments?.some((a) => Boolean(a.id) && isHtmlPreviewFile(a.name, a.contentType) && (a.sizeBytes == null || a.sizeBytes <= MAX_HTML_PREVIEW_BYTES))
+    (content.includes("[alook-html-preview]")
+      && attachments?.some((a) => Boolean(a.id) && isHtmlPreviewFile(a.name, a.contentType) && (a.sizeBytes == null || a.sizeBytes <= MAX_HTML_PREVIEW_BYTES)))
+    || (content.includes(GENUI_PREVIEW_MARKER)
+      && attachments?.some((a) => Boolean(a.id) && isGenUiFile(a.name, a.contentType) && (a.sizeBytes == null || a.sizeBytes <= MAX_GENUI_BYTES)))
   ) {
     return null
   }
@@ -684,6 +693,9 @@ export function messagePreviewText(message: MessagePreviewInput): string {
   } else {
     const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root
     selected = replaceHtmlPreviewMarkers(tree, { text: content, attachments: message.attachments })
+    for (const [id, attachment] of replaceGenUiMarkers(tree, { text: content, attachments: message.attachments })) {
+      selected.set(id, attachment)
+    }
     text = readableNode(tree as TextNode)
   }
   if (forwarded) {

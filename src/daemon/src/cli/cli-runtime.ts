@@ -155,7 +155,8 @@ export function contentTypeFromFilename(filename: string): string {
     case "svg": return "image/svg+xml";
     case "pdf": return "application/pdf";
     case "html": case "htm": return "text/html";
-    case "txt": case "md": case "log": return "text/plain";
+    case "jsx": return "text/jsx";
+    case "txt": case "md": case "log": case "ui": case "genui": return "text/plain";
     case "json": return "application/json";
     case "zip": return "application/zip";
     default: return "application/octet-stream";
