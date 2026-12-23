@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { PersistedClient } from "@tanstack/react-query-persist-client"
-import * as clientErrors from "@/lib/client-errors"
+import * as clientErrors from "@alook/shared/client-errors/collector"
 import { clearLegacyChatCaches } from "@/lib/legacy-chat-persistence"
 import { clearAccountRows } from "@/lib/persisted-account-store"
 import {

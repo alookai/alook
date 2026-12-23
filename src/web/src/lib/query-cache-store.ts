@@ -1,5 +1,5 @@
 import { promisifyRequest, type UseStore } from "idb-keyval"
-import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
+import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
 
 const CACHE_DB_NAME = "keyval-store"
 const CACHE_STORE_NAME = "keyval"
