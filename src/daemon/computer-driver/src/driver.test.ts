@@ -629,6 +629,16 @@ describe("ComputerDriver conformance", () => {
       message: expect.stringContaining("(required: app)"),
       hint: expect.stringContaining("alook computer schema listWindows"),
     });
+    await expect(driver.execute({ op: "writeClipboard" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringContaining("(required: text)"),
+      hint: expect.stringContaining("alook computer schema writeClipboard"),
+    });
+    await expect(driver.execute({ op: "pressKey" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringContaining("(required: app, key)"),
+      hint: expect.stringContaining("alook computer schema pressKey"),
+    });
     await expect(driver.execute({ op: "listWindows", params: { app: "" } })).rejects.toMatchObject({
       code: "invalid_argument",
       hint: expect.stringContaining('{"app":"Notes"}'),

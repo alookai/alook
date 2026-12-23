@@ -115,7 +115,7 @@ function schemaUsageHint(op: ComputerCommandOp): string {
 function assertParamsObject<T>(value: unknown, op: ComputerCommandOp): T {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     const required = Object.entries(describeComputerSchema(op).params)
-      .filter(([, desc]) => desc.includes("(required)"))
+      .filter(([, desc]) => /\(required[,)]/.test(desc))
       .map(([name]) => name);
     const suffix = required.length > 0 ? ` (required: ${required.join(", ")})` : "";
     throw new ComputerError("invalid_argument", `Command "${op}" requires a params object${suffix}.`, schemaUsageHint(op));
