@@ -633,6 +633,33 @@ describe("POST /api/client-errors", () => {
     expect((JSON.parse(String(warnSpy.mock.calls[0]?.[0])) as Record<string, unknown>).event).toBe("client_error")
     expect(infoSpy).toHaveBeenCalledTimes(2)
 
+    // Native-only path accepts low-severity daemon_lifecycle_event and routes to client_error_info
+    const nativeLifecycle = await req.raw("POST", "/api/client-errors", {
+      headers: {
+        "X-Alook-Client": "native",
+        "User-Agent": "AlookNative/0.1.114 (macOS 15)",
+        "Content-Type": "application/json",
+      },
+      rawBody: JSON.stringify({
+        events: [{
+          platform: "desktop_macos",
+          kind: "daemon_lifecycle_event",
+          appVersion: "0.1.114",
+          surface: "/c",
+          boundary: "desktop_daemon_lifecycle",
+          code: "cleanup_partial_fail",
+          message: "event=cleanup_partial_fail source=managed",
+        }],
+      }),
+    })
+    expect(nativeLifecycle.status).toBe(204)
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(infoSpy).toHaveBeenCalledTimes(3)
+    const lifecycleLog = JSON.parse(String(infoSpy.mock.calls[2]?.[0])) as Record<string, unknown>
+    expect(lifecycleLog.event).toBe("client_error_info")
+    expect(lifecycleLog.kind).toBe("daemon_lifecycle_event")
+    expect(lifecycleLog.code).toBe("cleanup_partial_fail")
+
     // Native-only path still rejects browser-only low-severity kinds
     const nativeReject = await req.raw("POST", "/api/client-errors", {
       headers: { "X-Alook-Client": "native", "Content-Type": "application/json" },
