@@ -23,6 +23,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { DocHeading } from "@alook/shared/doc-markdown-ast"
 import {
   Sheet,
@@ -72,21 +73,28 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
   const [tocOpen, setTocOpen] = useState(false)
   return (
     <Popover open={tocOpen} onOpenChange={setTocOpen}>
-      <PopoverTrigger
-        render={
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            ref={trigger}
-            data-testid={tid.docTocTrigger}
-            tooltip="Contents"
-            className="size-11 sm:size-8"
-          />
-        }
-      >
-        <ListFilter className="size-4" aria-hidden="true" />
-      </PopoverTrigger>
+      <Tooltip>
+        <PopoverTrigger
+          render={
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  ref={trigger}
+                  aria-label="Contents"
+                  data-testid={tid.docTocTrigger}
+                  className="size-11 sm:size-8"
+                />
+              }
+            />
+          }
+        >
+          <ListFilter className="size-4" aria-hidden="true" />
+        </PopoverTrigger>
+        <TooltipContent>Contents</TooltipContent>
+      </Tooltip>
       <PopoverContent align="end" className="w-60 p-0">
         <p className="px-4 pt-2.5 pb-2 font-brand text-lg font-bold leading-tight text-primary">
           On this page

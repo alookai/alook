@@ -94,6 +94,7 @@ describe("EmailSendApprovalCard", () => {
 
     fireEvent.click(view.getByTestId(tid.emailSendApprove))
     await waitFor(() => expect(onDecision).toHaveBeenCalledWith("approve"))
+    await waitFor(() => expect(view.getByTestId(tid.emailSendDecline)).not.toBeDisabled())
 
     fireEvent.click(view.getByTestId(tid.emailSendDecline))
     await waitFor(() => expect(onDecision).toHaveBeenCalledWith("reject"))

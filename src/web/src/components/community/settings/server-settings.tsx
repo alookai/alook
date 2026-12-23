@@ -32,6 +32,7 @@ import { Badge } from "@/components/ui/badge"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Avatar } from "../community-avatar"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
@@ -42,10 +43,7 @@ import { previewSlug } from "@/lib/community/channels/slug-preview"
 import { tid } from "@/lib/community/testids"
 import { useInvites, useServerBans } from "@/hooks/community/use-server-panels"
 import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
-import {
-  serverNotificationActorDescription,
-  type SettingsSection,
-} from "@/components/community/settings/settings-types"
+import { serverNotificationActorDescription, type SettingsSection } from "@/components/community/settings/settings-types"
 import type { Member, InviteRow, ServerBanRow } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { SettingsShell, SettingsShellPanel, type SettingsShellTab } from "./settings-shell"
@@ -591,20 +589,21 @@ export function SettingsMembers({
                 {canManageTarget && (
                   onBanMember ? (
                     <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={(
-                          <IconButton
-                            disabled={!onKickMember && !onBanMember}
-                            variant="ghost"
-                            size="icon-sm"
-                            data-testid={tid.serverMemberActions(m.userId)}
-                            className="text-muted-foreground hover:text-foreground"
-                            tooltip="Member actions"
-                          >
-                            <MoreHorizontal className="size-4" />
-                          </IconButton>
-                        )}
-                      />
+                      <Tooltip>
+                        <DropdownMenuTrigger render={
+                          <TooltipTrigger render={
+                            <Button
+                              disabled={!onKickMember && !onBanMember}
+                              variant="ghost" size="icon-sm" aria-label="Member actions"
+                              data-testid={tid.serverMemberActions(m.userId)}
+                              className="text-muted-foreground hover:text-foreground"
+                            />
+                          } />
+                        }>
+                          <MoreHorizontal className="size-4" />
+                        </DropdownMenuTrigger>
+                        <TooltipContent>Member actions</TooltipContent>
+                      </Tooltip>
                       <DropdownMenuContent align="end" className="w-48">
                         {onKickMember && (
                           <DropdownMenuItem
