@@ -839,6 +839,7 @@ describe("alook-api workerd runtime", () => {
     await expect(botsRes.json()).resolves.toEqual({
       bots: [],
       allowedRemoteBotIds: [],
+      allowedPeerMachineIds: [],
       hasActiveSchedules: false,
       serverTimeMs: expect.any(Number),
     })
