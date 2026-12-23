@@ -64,10 +64,11 @@ it("updates root text scale preference from the Text size group", () => {
   expect(within(textSizeGroup).getByRole("button", { name: "Large" })).toHaveAttribute("aria-pressed", "true")
 })
 
-it("toggles local Hide intermediate bot messages preference with a single switch", () => {
+it("toggles local Hide intermediate replies preference with a single switch", () => {
   render(<AppearanceSettings />)
-  const toggle = screen.getByRole("switch", { name: "Hide intermediate bot messages" })
+  const toggle = screen.getByRole("switch", { name: "Hide intermediate replies" })
   expect(toggle).toBe(screen.getByTestId(tid.appearanceMessageChainFold))
+  expect(screen.getByText("Fold back-and-forth replies from others into one row above the latest reply.")).toBeInTheDocument()
   expect(toggle).toHaveAttribute("aria-checked", "true")
   expect(getMessageChainFoldEnabled()).toBe(true)
 

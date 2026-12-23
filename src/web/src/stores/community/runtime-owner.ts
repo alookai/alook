@@ -4,7 +4,6 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { createCommunityStore } from "./ui-store"
 import type { createCommunityWsStore } from "./ws-store"
 import type { createMessageStreamStore } from "./message-stream-store"
-import type { ServerBotVisibilityStore } from "@/lib/community-db/scoped-bot-visibility"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 
@@ -13,7 +12,6 @@ export type CommunityRuntime = {
   ws: ReturnType<typeof createCommunityWsStore>
   messageStream: ReturnType<typeof createMessageStreamStore>
   serverEject: ReturnType<typeof createOwnerServerDeleteStore>
-  serverBotVisibility: ServerBotVisibilityStore
   lifecycle: Store<{ active: boolean; generation: number }>
   transport: { send: ((message: object) => void) | null }
 }

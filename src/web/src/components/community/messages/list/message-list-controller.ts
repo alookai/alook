@@ -10,11 +10,10 @@ import { useNeighborhoodPageTrigger } from "@/hooks/community/use-neighborhood-p
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
 import { hashKey, QueryClientContext } from "@tanstack/react-query"
-import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
 import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
+import { useOptionalOpenUserSettings } from "@/hooks/community/use-open-user-settings"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
-import { useScopedBotAuthorIds } from "@/hooks/community/use-scoped-bot-author-ids"
 import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
 import { queryMessageBodyById } from "@/lib/community/navigation/conversation-dom-contract"
 import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
@@ -82,7 +81,7 @@ export function useMessageListController({
   onDelete,
   workAgentRuntime,
   foldMessageChains: foldMessageChainsProp,
-  botAuthorIds: botAuthorIdsProp,
+  onOpenFoldSettings: onOpenFoldSettingsProp,
   tasksByMessageId,
 }: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
   const [jumpRevision, setJumpRevision] = useAtom(useCreateAtom(0))
@@ -155,34 +154,9 @@ export function useMessageListController({
     toggleBotErrorGroupRaw(groupId, memberIds)
   }, [toggleBotErrorGroupRaw])
   const { enabled: storedFoldMessageChains } = useMessageChainFoldPreference(resolvedViewerId)
+  const openAppearanceSettings = useOptionalOpenUserSettings("appearance")
+  const openFoldSettings = onOpenFoldSettingsProp ?? openAppearanceSettings
   const effectiveFoldMessageChains = !workAgentRuntime && (foldMessageChainsProp ?? storedFoldMessageChains)
-  const messageAuthorIds = useMemo(() => {
-    if (!effectiveFoldMessageChains || botAuthorIdsProp) return []
-    let eligibleChatCount = 0
-    const ids = new Set<string>()
-    for (const message of messages) {
-      if (message.type === "chat" && message.authorId && !message.workTurn && !message.botError && !message.botMemoryUpdate) {
-        eligibleChatCount += 1
-        ids.add(message.authorId)
-      }
-    }
-    return eligibleChatCount >= 3 ? [...ids] : []
-  }, [botAuthorIdsProp, effectiveFoldMessageChains, messages])
-  const authorProfiles = useCanonicalIdentitiesByUserId(
-    messageAuthorIds,
-    messageAuthorIds.length > 0,
-  )
-  const scopedServerId = resolvedChannelId
-    ? positionScope?.proof.channelScopes.get(resolvedChannelId)?.serverId
-    : undefined
-  const effectiveBotAuthorIds = useScopedBotAuthorIds({
-    channelId: resolvedChannelId ?? undefined,
-    serverId: scopedServerId,
-    authorProfiles,
-    viewerUserId: resolvedViewerId,
-    overrideBotAuthorIds: botAuthorIdsProp,
-    enabled: effectiveFoldMessageChains && (Boolean(botAuthorIdsProp?.size) || messageAuthorIds.length > 0),
-  })
   const [revealState, setRevealState] = useState<{
     scopeKey: string
     targetRevealProp: string | null
@@ -207,16 +181,16 @@ export function useMessageListController({
   }, [scopeKey, targetRevealId, toggleMessageChainGroupRaw])
   const messageChainFoldConfig = useMemo(
     () => (
-      effectiveFoldMessageChains && effectiveBotAuthorIds && effectiveBotAuthorIds.size > 0
+      effectiveFoldMessageChains && resolvedViewerId
         ? {
             enabled: true,
-            botAuthorIds: effectiveBotAuthorIds,
+            viewerUserId: resolvedViewerId,
             expandedGroups: expandedMessageChainGroups,
             revealMessageId: activeRevealTargetId,
           }
         : undefined
     ),
-    [activeRevealTargetId, effectiveBotAuthorIds, effectiveFoldMessageChains, expandedMessageChainGroups],
+    [activeRevealTargetId, effectiveFoldMessageChains, expandedMessageChainGroups, resolvedViewerId],
   )
 
   const boundaryScrollRef = useRef<HTMLDivElement | null>(null)
@@ -724,6 +698,7 @@ export function useMessageListController({
     togglePrivateEventGroup,
     toggleBotErrorGroup,
     toggleMessageChainGroup,
+    openFoldSettings,
     scrollRef,
     scrollIndicatorStore,
     scrollBridgeControl,

@@ -16,12 +16,25 @@ export type ForwardedMessagesPreviewTarget = {
   onOpenSourceRef?: (ref: string) => void
 }
 
+export type UserSettingsInitialTab =
+  | "profile"
+  | "appearance"
+  | "advanced"
+  | "privacy"
+  | "terms"
+  | "billing"
+  | "storage"
+  | "automation"
+  | "computer_use"
+  | "computer-use"
+
 export type CommunityUiHandlers = {
   previewImage?: (image: ImagePreview) => void
   previewAttachment?: (attachment: FileAttachment) => void
   previewForwardedMessages?: (target: ForwardedMessagesPreviewTarget) => void
   openPage?: (page: AlookPageOpenTarget) => void
   openProfile?: (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => void
+  openUserSettings?: (initialTab?: UserSettingsInitialTab) => void
   goBackMobile?: (parentPath?: string) => void
   navigatePath?: (href: string) => void
   replacePath?: (href: string) => void

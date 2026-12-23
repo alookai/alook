@@ -99,7 +99,7 @@ export type MessageListProps = {
   deferColdSwitchMount?: boolean
   workAgentRuntime?: string | null
   foldMessageChains?: boolean
-  botAuthorIds?: ReadonlySet<string>
+  onOpenFoldSettings?: () => void
   tasksByMessageId?: ReadonlyMap<string, BotTask>
   onOpenTask?: (task: BotTask) => void
 }

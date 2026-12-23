@@ -19,5 +19,10 @@ describe("community Back handler forwarding", () => {
     handlers.goBackMobile()
     expect(replacement).toHaveBeenCalledExactlyOnceWith(undefined)
     expect(first).toHaveBeenCalledTimes(1)
+
+    const openUserSettings = vi.fn()
+    act(() => result.current.ui.actions.registerUiHandlers({ openUserSettings }))
+    handlers.openUserSettings("appearance")
+    expect(openUserSettings).toHaveBeenCalledExactlyOnceWith("appearance")
   })
 })

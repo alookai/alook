@@ -12,11 +12,6 @@ import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lif
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
-import {
-  clearServerScopedBotVisibility,
-  recordServerScopedProfileBots,
-  revokeScopedBotVisibility,
-} from "./scoped-bot-visibility"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
 
 function maskCachedMemberQueriesForBot(
@@ -212,14 +207,8 @@ export function projectCommunityWsEventToDb(
     case "community:message.create": {
       const projected = projectCommunityMessageCreate(event.message, event.channelId, contract)
       const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
-      const serverId = event.serverId
-        ?? registry.collections.channels.get(event.channelId)?.serverId
-        ?? registry.runtime.ws.get().channelAccessScopes.get(event.channelId)?.serverId
       notifyManager.batch(() => {
         void writeCanonicalProfilePatches(registry, graph.profiles.map(profile => communityUserProfilePatch(profile.id, profile)), true)
-        if (typeof serverId === "string") {
-          recordServerScopedProfileBots(registry.runtime.serverBotVisibility, serverId, graph.profiles)
-        }
         ingestMessages(registry, event.channelId, graph.messages, graph.profiles, { alreadyValidated: true })
         if (event.message.createdAt && event.message.type !== "system") {
           patchRows(
@@ -430,7 +419,6 @@ export function projectCommunityWsEventToDb(
       })], registry, { event: true })
       return
     case "community:member.leave": {
-      clearServerScopedBotVisibility(registry.runtime.serverBotVisibility, event.serverId)
       void retireBotDirectoryScopes(registry, [{ kind: "bot-server", botId: event.userId, id: event.serverId }]).catch(error => console.error("Bot directory retirement failed", error))
       if (event.userId !== registry.accountId) {
         const channels = collectionRows(registry, "channels").filter((row) => row.serverId === event.serverId)
@@ -458,7 +446,6 @@ export function projectCommunityWsEventToDb(
     case "community:member.update": {
       const changeKeys = Object.keys(event.changes)
       if (changeKeys.length === 0 && event.userId) {
-        revokeScopedBotVisibility(registry.runtime.serverBotVisibility, event.userId, event.serverId)
         maskCachedMemberQueriesForBot(registry, queryClient, event.userId, true, event.serverId)
         return
       }
@@ -518,7 +505,6 @@ export function projectCommunityWsEventToDb(
           },
         })
       }
-      if (event.kind !== "bot") revokeScopedBotVisibility(registry.runtime.serverBotVisibility, event.userId)
       if (preserveOwnGlobalBot || (prevKind !== undefined && prevKind !== event.kind)) {
         maskCachedMemberQueriesForBot(registry, queryClient, event.userId, event.kind !== "bot")
         void queryClient.invalidateQueries({ queryKey: ["community", "profile", event.userId] }, { cancelRefetch: false })

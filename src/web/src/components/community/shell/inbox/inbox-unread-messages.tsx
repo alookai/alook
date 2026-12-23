@@ -5,8 +5,8 @@ import { FORUM_ARCHIVE_TAG, isHiddenWorkTurn, messagePreviewText } from "@alook/
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
+import { useOptionalOpenUserSettings } from "@/hooks/community/use-open-user-settings"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
-import { useScopedBotAuthorIds } from "@/hooks/community/use-scoped-bot-author-ids"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/channels/forum-feed-window"
 import type { InboxUnreadMessagesInput } from "@/lib/community/models/inbox"
@@ -108,36 +108,27 @@ export function InboxUnreadMessages({
   const previewMessages = useCanonicalMessagesById(previewIds)
   const lastMessageId = messages.at(-1)?.id
   const { enabled: foldMessageChains } = useMessageChainFoldPreference(viewerUserId)
+  const openFoldSettings = useOptionalOpenUserSettings("appearance")
   const foldScopeKey = `${viewerUserId ?? ""}:${channelId}`
   const {
     groups: expandedChainGroups,
     toggleGroup: toggleMessageChainGroup,
   } = useRememberedFoldGroups(rememberedInboxChainGroups, foldScopeKey, null, true)
-  const channelRow = channels.get(channelId)
-  // Pass `undefined` (fail closed) while channel metadata is unloaded — never coalesce to `null`.
-  const resolvedServerId = channelRow ? channelRow.serverId : undefined
-  const botAuthorIds = useScopedBotAuthorIds({
-    channelId,
-    serverId: resolvedServerId,
-    authorProfiles: profiles,
-    viewerUserId,
-    enabled: foldMessageChains && !isForumChannel && !mentionsOnly && messages.length >= 3,
-  })
   const unfoldableMessageIds = useMemo(
     () => (mentionById.size > 0 ? new Set(mentionById.keys()) : undefined),
     [mentionById],
   )
   const messageChainFoldConfig = useMemo(
     () => (
-      foldMessageChains && !isForumChannel && !mentionsOnly && botAuthorIds && botAuthorIds.size > 0
+      foldMessageChains && !isForumChannel && !mentionsOnly && viewerUserId
         ? {
             enabled: true,
-            botAuthorIds,
+            viewerUserId,
             expandedGroups: expandedChainGroups,
           }
         : undefined
     ),
-    [botAuthorIds, expandedChainGroups, foldMessageChains, isForumChannel, mentionsOnly],
+    [expandedChainGroups, foldMessageChains, isForumChannel, mentionsOnly, viewerUserId],
   )
   const flattened = useMemo(
     () => messages.length > 0
@@ -270,6 +261,7 @@ export function InboxUnreadMessages({
                       memberIds={item.memberIds}
                       onToggleGroup={toggleMessageChainGroup}
                       onJumpTo={onOpenReplyTarget}
+                      onOpenFoldSettings={openFoldSettings}
                     />
                   </div>
                 )

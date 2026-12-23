@@ -96,6 +96,7 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
   memberIds,
   onToggleGroup,
   onJumpTo,
+  onOpenFoldSettings,
 }: {
   count: number
   expanded: boolean
@@ -106,6 +107,7 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
   memberIds?: readonly string[]
   onToggleGroup: (groupId: string, memberIds?: readonly string[]) => void
   onJumpTo?: (id: string) => void
+  onOpenFoldSettings?: () => void
 }) {
   const primaryLabel = expanded
     ? (count === 1 ? "Hide 1 message" : `Hide ${count} messages`)
@@ -145,42 +147,59 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
           <span aria-hidden="true" data-slot="message-chain-fold-gutter" className="h-7 shrink-0" style={{ width: gutterWidth }} />
         ) : null}
 
-        <button
-          type="button"
-          data-testid={tid.messageChainFold}
-          aria-expanded={expanded}
-          onClick={() => onToggleGroup(groupId, memberIds)}
-          className={cn(
-            styles.trigger,
-            // Preserve 44px mobile touch target via asymmetric hit-area without overlapping ChainRootReplyHeader above.
-            "relative flex h-7 min-w-0 max-w-full cursor-pointer items-center text-left focus-visible:outline-none before:absolute before:-top-1.5 before:-bottom-2.5 before:inset-x-0 before:content-[''] sm:before:hidden",
-          )}
-        >
-          <span
-            data-slot="message-chain-fold-surface"
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            data-testid={tid.messageChainFold}
+            aria-expanded={expanded}
+            onClick={() => onToggleGroup(groupId, memberIds)}
             className={cn(
-              "inline-flex h-7 min-w-0 max-w-full items-center gap-2 rounded-full border pl-1.5 pr-2.5 text-xs leading-none text-foreground shadow-xs transition-colors duration-150 motion-reduce:transition-none",
-              expanded ? styles.surfaceExpanded : styles.surface,
+              styles.trigger,
+              // Preserve 44px mobile touch target via asymmetric hit-area without overlapping ChainRootReplyHeader above.
+              "relative flex h-7 min-w-0 max-w-full cursor-pointer items-center text-left focus-visible:outline-none before:absolute before:-top-1.5 before:-bottom-2.5 before:inset-x-0 before:content-[''] sm:before:hidden",
             )}
           >
-            {participants.length > 0 ? (
-              <span data-slot="message-chain-fold-avatars" className="flex shrink-0 items-center -space-x-1.5">
-                {participants.map((participant) => (
-                  <ChainParticipantAvatar key={participant.id} participant={participant} expanded={expanded} />
-                ))}
-              </span>
-            ) : null}
-            <span className="truncate font-semibold text-foreground">{primaryLabel}</span>
-            <ChevronDown
-              isAnimated={false}
-              aria-hidden="true"
+            <span
+              data-slot="message-chain-fold-surface"
               className={cn(
-                "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                expanded ? cn(styles.chevronExpanded, "rotate-180") : styles.chevron,
+                "inline-flex h-7 min-w-0 max-w-full items-center gap-2 rounded-full border pl-1.5 pr-2.5 text-xs leading-none text-foreground shadow-xs transition-colors duration-150 motion-reduce:transition-none",
+                expanded ? styles.surfaceExpanded : styles.surface,
               )}
-            />
-          </span>
-        </button>
+            >
+              {participants.length > 0 ? (
+                <span data-slot="message-chain-fold-avatars" className="flex shrink-0 items-center -space-x-1.5">
+                  {participants.map((participant) => (
+                    <ChainParticipantAvatar key={participant.id} participant={participant} expanded={expanded} />
+                  ))}
+                </span>
+              ) : null}
+              <span className="truncate font-semibold text-foreground">{primaryLabel}</span>
+              <ChevronDown
+                isAnimated={false}
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                  expanded ? cn(styles.chevronExpanded, "rotate-180") : styles.chevron,
+                )}
+              />
+            </span>
+          </button>
+
+          {expanded && onOpenFoldSettings ? (
+            <button
+              type="button"
+              data-slot="message-chain-fold-turn-off"
+              aria-label="Turn off in Appearance settings"
+              onClick={onOpenFoldSettings}
+              className={cn(
+                styles.turnOff,
+                "relative inline-flex h-7 shrink-0 cursor-pointer items-center rounded whitespace-nowrap text-xs font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              )}
+            >
+              Turn off
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   )
