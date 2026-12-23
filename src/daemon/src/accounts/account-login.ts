@@ -21,6 +21,7 @@ import {
   MIN_AGY_ACCOUNT_VERSION, mirrorCodexConfigToml, seedAgyNonSecretConfig,
 } from "./account-env.js";
 import { AccountStoreError, DEFAULT_ACCOUNT_ID, MAX_ACCOUNTS, type AccountPool, type AccountStore } from "./account-store.js";
+import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
 
 const execFileAsync = promisify(execFile);
 const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -31,11 +32,33 @@ const DEVICE_CODE_RE = /(?<![A-Za-z0-9-])(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{4}-[A-Z0-9]
 const NEEDS_CODE_RE = /(?:paste|enter|input|submit).{0,40}(?:code|token|api[ _-]?key|url|callback)|authorization code/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const OPENCODE_AUTH_URL = "https://opencode.ai/auth";
+const AGY_SIGNED_IN_EMAIL_RE = /Signed in as\s+([^\s()]+@[^\s()]+)/i;
+const LOGIN_CODE_INVALID_RE = /(?:invalid_grant|malformed auth code|invalid(?: authorization)? code|code.*(?:expired|invalid|rejected)|bad verification code)/i;
+const LOGIN_NETWORK_ERROR_RE = /(?:network error|\beof\b|econnrefused|econnreset|etimedout|enotfound|ehostunreach|enetunreach|proxyconnect|tls:|x509:|fetch failed|dial tcp|socket hang up|connection reset)/i;
+const MAX_STDERR_TAIL_CHARS = 2_048;
+
+function sanitizeLoginDiagnostic(raw: string): string {
+  return raw
+    .replace(ANSI_ESCAPE_RE, "")
+    .replace(/\b(?:Post|Get|Put|Delete)\s+"https?:\/\/[^"]+":\s*/gi, "")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[url]")
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
+    .replace(/\b[A-Za-z0-9/_+-]{24,}\b/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(-240);
+}
+
+function classifyLoginExitError(stderrTail: string, codeSubmitted: boolean): MachineAccountsErrorCode {
+  if (LOGIN_CODE_INVALID_RE.test(stderrTail)) return "LOGIN_CODE_INVALID";
+  if (LOGIN_NETWORK_ERROR_RE.test(stderrTail)) return "LOGIN_NETWORK_ERROR";
+  return codeSubmitted ? "LOGIN_CODE_FAILED" : "LOGIN_START_FAILED";
+}
 
 export interface LoginChildProcess extends EventEmitter {
   pid?: number;
   stdin: {
-    write: (chunk: string) => unknown; end?: () => unknown;
+    write: (chunk: string) => unknown; end?: (chunk?: string) => unknown;
     on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
     destroyed?: boolean; writable?: boolean; writableEnded?: boolean;
   } | null;
@@ -48,10 +71,22 @@ type LoginSpawnFn = (command: string, args: string[], options: { cwd?: string; e
 type LoginErr = { ok: false; code: MachineAccountsErrorCode; error: string };
 
 interface ActiveLogin {
-  pool: AccountPool; accountId: string; isReauth: boolean; flow: MachineAccountLoginFlow; child: LoginChildProcess | null;
-  stagingDir?: string; accountDir?: string; homeDir?: string; label?: string;
-  timer: ReturnType<typeof setTimeout>; done: Promise<MachineAccountLoginFlow>;
-  resolveDone: (flow: MachineAccountLoginFlow) => void; settled: boolean;
+  pool: AccountPool;
+  accountId: string;
+  isReauth: boolean;
+  flow: MachineAccountLoginFlow;
+  child: LoginChildProcess | null;
+  env?: NodeJS.ProcessEnv;
+  stagingDir?: string;
+  accountDir?: string;
+  homeDir?: string;
+  label?: string;
+  codeSubmitted: boolean;
+  stderrTail: string;
+  timer: ReturnType<typeof setTimeout>;
+  done: Promise<MachineAccountLoginFlow>;
+  resolveDone: (flow: MachineAccountLoginFlow) => void;
+  settled: boolean;
 }
 
 function sanitizeOAuthUrl(raw: string): string | undefined {
@@ -70,20 +105,27 @@ export class AccountLoginManager {
   private readonly spawn: LoginSpawnFn;
   private readonly terminate: (child: LoginChildProcess) => Promise<void>;
   private readonly probeAgy: () => Promise<string | null>;
+  private readonly readAgyLoginEmail: (stagingDir: string, env: NodeJS.ProcessEnv) => Promise<string | undefined>;
   private readonly readClaudeKeychain: (service: string) => Promise<string | null> | string | null;
   private readonly activeLogins = new Map<AccountPool, ActiveLogin>();
   private readonly startingPools = new Set<AccountPool>();
 
   constructor(private readonly opts: {
-    store: AccountStore; spawn?: LoginSpawnFn;
+    store: AccountStore;
+    spawn?: LoginSpawnFn;
     terminateProcess?: (child: LoginChildProcess) => Promise<void> | void;
     probeAgyVersion?: () => Promise<string | null> | string | null;
+    readAgyLoginEmail?: (env: NodeJS.ProcessEnv) => Promise<string | undefined> | string | undefined;
     readClaudeKeychain?: (serviceName: string) => Promise<string | null> | string | null;
+    detectSystemProxy?: () => Promise<Record<string, string>>;
     resolveCommand?: (pool: AccountPool) => string | undefined;
-    hostHomeDir?: string; platform?: NodeJS.Platform; timeoutMs?: number;
+    hostHomeDir?: string;
+    platform?: NodeJS.Platform;
+    timeoutMs?: number;
     onUpdate?: (pool: AccountPool, flow: MachineAccountLoginFlow) => void;
     onCompleted?: (pool: AccountPool, accountId: string) => void;
     onAgyVersionObserved?: (version: string | null) => void;
+    onLog?: (level: "warn" | "info", message: string, fields?: Record<string, unknown>) => void;
   }) {
     this.hostHomeDir = opts.hostHomeDir ?? opts.store.hostHomeDir;
     this.platform = opts.platform ?? process.platform;
@@ -108,6 +150,23 @@ export class AccountLoginManager {
       }
       opts.onAgyVersionObserved?.(version);
       return version;
+    };
+    this.readAgyLoginEmail = async (stagingDir, env) => {
+      if (opts.readAgyLoginEmail) return opts.readAgyLoginEmail(env);
+      const spec = this.resolvePoolSpawn("agy", ["--gemini_dir", stagingDir, "--app_data_dir", "antigravity-cli", "login", "--status"]);
+      if (!spec) return undefined;
+      try {
+        const res = await execFileAsync(spec.command, spec.args, {
+          encoding: "utf8",
+          timeout: 3_000,
+          shell: spec.shell,
+          windowsHide: true,
+          env: sanitizeChildEnv(env),
+        });
+        return AGY_SIGNED_IN_EMAIL_RE.exec(res.stdout)?.[1]?.trim();
+      } catch {
+        return undefined;
+      }
     };
     this.readClaudeKeychain = opts.readClaudeKeychain ?? (async (service) => {
       try { return (await execFileAsync("security", ["find-generic-password", "-s", service, "-w"], { encoding: "utf8", timeout: 3_000, env: scrubbedProbeEnv() })).stdout.trim() || null; }
@@ -153,11 +212,18 @@ export class AccountLoginManager {
     if (pool === "claude") {
       const { accountDir, homeDir } = this.opts.store.prepareAccountDir("claude", accountId);
       linkClaudeUserExtras(this.hostHomeDir, homeDir, this.platform);
-      return { env: applyAccountEnvToBase(baseEnv, buildPoolIsolationEnv("claude", homeDir, { mode: "login" })), accountDir, homeDir };
+      const env = applyAccountEnvToBase(baseEnv, buildPoolIsolationEnv("claude", homeDir, { mode: "login", platform: this.platform }));
+      if (this.platform !== "win32") {
+        env.BROWSER = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true";
+      }
+      return { env, accountDir, homeDir };
     }
     const stagingDir = this.opts.store.createStagingDir(pool);
-    if (pool === "agy") seedAgyNonSecretConfig(this.hostHomeDir, stagingDir, this.platform);
-    else if (pool === "devin" || pool === "opencode") {
+    if (pool === "codex") {
+      mirrorCodexConfigToml(this.hostHomeDir, stagingDir, this.platform);
+    } else if (pool === "agy") {
+      seedAgyNonSecretConfig(this.hostHomeDir, stagingDir, this.platform);
+    } else if (pool === "devin" || pool === "opencode") {
       mkdirSync(join(stagingDir, "data", pool), { recursive: true, mode: 0o700 });
       mkdirSync(join(stagingDir, "state"), { recursive: true, mode: 0o700 });
     }
@@ -172,13 +238,8 @@ export class AccountLoginManager {
 
     this.startingPools.add(pool);
     try {
-      const baseArgs = pool === "claude" ? ["auth", "login"]
-        : pool === "codex" ? ["login", "--device-auth"]
-        : pool === "agy" ? ["login", "--no-browser"]
-        : pool === "devin" ? ["auth", "login", "--force-manual-token-flow"]
-        : ["auth", "list"];
-      const spawnSpec = this.resolvePoolSpawn(pool, baseArgs);
-      if (!spawnSpec) return { ok: false, code: "LOGIN_START_FAILED", error: `${pool} CLI is not installed on this machine` };
+      const probeSpec = this.resolvePoolSpawn(pool, ["--help"]);
+      if (!probeSpec) return { ok: false, code: "LOGIN_START_FAILED", error: `${pool} CLI is not installed on this machine` };
       if (pool === "agy") {
         const ver = await this.probeAgy();
         if (!ver || !isAgyVersionAtLeast(ver, MIN_AGY_ACCOUNT_VERSION)) {
@@ -189,6 +250,18 @@ export class AccountLoginManager {
 
       const accountId = opts.accountId ?? this.opts.store.generateAccountId();
       const prep = this.preparePoolEnv(pool, accountId);
+
+      const baseArgs = pool === "claude" ? ["auth", "login", "--claudeai"]
+        : pool === "codex" ? ["login", "-c", "cli_auth_credentials_store=file", "--device-auth"]
+        : pool === "agy" ? ["--gemini_dir", prep.stagingDir!, "--app_data_dir", "antigravity-cli", "login", "--no-browser"]
+        : pool === "devin" ? ["auth", "login", "--force-manual-token-flow"]
+        : ["auth", "list"];
+      const spawnSpec = this.resolvePoolSpawn(pool, baseArgs);
+      if (!spawnSpec) {
+        if (prep.stagingDir) rmSync(prep.stagingDir, { recursive: true, force: true });
+        if (!isReauth && prep.accountDir) try { this.opts.store.removeAccountDirUnsafe(pool, accountId); } catch {}
+        return { ok: false, code: "LOGIN_START_FAILED", error: `${pool} CLI is not installed on this machine` };
+      }
 
       // OpenCode's CLI login uses an interactive TUI picker that hangs under piped stdio;
       // use a guided API-key submission flow that writes an isolated 0600 auth.json directly.
@@ -201,7 +274,18 @@ export class AccountLoginManager {
         let resolveDone!: (result: MachineAccountLoginFlow) => void;
         const done = new Promise<MachineAccountLoginFlow>((r) => { resolveDone = r; });
         const active: ActiveLogin = {
-          pool, accountId, isReauth, flow, child: null, label: opts.label, done, resolveDone, settled: false,
+          pool,
+          accountId,
+          isReauth,
+          flow,
+          child: null,
+          env: prep.env,
+          label: opts.label,
+          codeSubmitted: false,
+          stderrTail: "",
+          done,
+          resolveDone,
+          settled: false,
           stagingDir: prep.stagingDir,
           timer: setTimeout(() => { void this.abortAndSettle(active, "failed", "LOGIN_TIMEOUT", false); }, this.timeoutMs),
         };
@@ -210,6 +294,8 @@ export class AccountLoginManager {
         this.opts.onUpdate?.(pool, { ...flow });
         return { ok: true, flow: { ...flow }, accountId };
       }
+
+      await injectSystemProxyEnv(prep.env, this.platform, { detect: this.opts.detectSystemProxy });
 
       let child: LoginChildProcess;
       try {
@@ -225,18 +311,35 @@ export class AccountLoginManager {
       let resolveDone!: (result: MachineAccountLoginFlow) => void;
       const done = new Promise<MachineAccountLoginFlow>((r) => { resolveDone = r; });
       const active: ActiveLogin = {
-        pool, accountId, isReauth, flow, child, label: opts.label, done, resolveDone, settled: false,
-        stagingDir: prep.stagingDir, accountDir: prep.accountDir, homeDir: prep.homeDir,
+        pool,
+        accountId,
+        isReauth,
+        flow,
+        child,
+        env: prep.env,
+        label: opts.label,
+        codeSubmitted: false,
+        stderrTail: "",
+        done,
+        resolveDone,
+        settled: false,
+        stagingDir: prep.stagingDir,
+        accountDir: prep.accountDir,
+        homeDir: prep.homeDir,
         timer: setTimeout(() => { void this.abortAndSettle(active, "failed", "LOGIN_TIMEOUT", true); }, this.timeoutMs),
       };
       active.timer.unref?.();
       this.activeLogins.set(pool, active);
 
-      const makeStreamHandler = () => {
+      const makeStreamHandler = (captureStderr: boolean) => {
         let buf = "";
         return (chunk: unknown) => {
           if (active.settled) return;
-          buf += String(chunk).replace(ANSI_ESCAPE_RE, "");
+          const cleanChunk = String(chunk).replace(ANSI_ESCAPE_RE, "");
+          if (captureStderr) {
+            active.stderrTail = (active.stderrTail + cleanChunk).slice(-MAX_STDERR_TAIL_CHARS);
+          }
+          buf += cleanChunk;
           const lines = buf.split(/\r?\n/);
           buf = lines.pop() ?? "";
           let changed = false;
@@ -252,12 +355,12 @@ export class AccountLoginManager {
               active.flow.userCode = code;
               changed = true;
             }
-            if (NEEDS_CODE_RE.test(line) && active.flow.status !== "awaiting_code") {
+            if (pool !== "codex" && NEEDS_CODE_RE.test(line) && active.flow.status !== "awaiting_code") {
               active.flow.status = "awaiting_code";
               changed = true;
             }
           }
-          if (buf && NEEDS_CODE_RE.test(buf) && active.flow.status !== "awaiting_code") {
+          if (pool !== "codex" && buf && NEEDS_CODE_RE.test(buf) && active.flow.status !== "awaiting_code") {
             active.flow.status = "awaiting_code";
             changed = true;
           }
@@ -265,10 +368,30 @@ export class AccountLoginManager {
         };
       };
 
-      child.stdout?.on("data", makeStreamHandler());
-      child.stderr?.on("data", makeStreamHandler());
-      child.once("error", () => { void this.abortAndSettle(active, "failed", `${pool} login process failed`, false); });
-      child.once("close", (code: number | null) => { void this.handleClose(active, code); });
+      child.stdout?.on("data", makeStreamHandler(false));
+      child.stderr?.on("data", makeStreamHandler(true));
+      let exitDrainTimer: ReturnType<typeof setTimeout> | undefined;
+      const settleClose = (code: number | null) => {
+        if (exitDrainTimer) {
+          clearTimeout(exitDrainTimer);
+          exitDrainTimer = undefined;
+        }
+        void this.handleClose(active, code);
+      };
+      child.once("error", () => {
+        if (exitDrainTimer) {
+          clearTimeout(exitDrainTimer);
+          exitDrainTimer = undefined;
+        }
+        this.opts.onLog?.("warn", "account login process error", { pool });
+        void this.abortAndSettle(active, "failed", "LOGIN_START_FAILED", false);
+      });
+      child.once("exit", (code: number | null) => {
+        if (active.settled || exitDrainTimer) return;
+        exitDrainTimer = setTimeout(() => settleClose(code), 1_000);
+        exitDrainTimer.unref?.();
+      });
+      child.once("close", (code: number | null) => settleClose(code));
       return { ok: true, flow: { ...flow }, accountId };
     } finally {
       this.startingPools.delete(pool);
@@ -277,24 +400,49 @@ export class AccountLoginManager {
 
   private async handleClose(active: ActiveLogin, code: number | null): Promise<void> {
     if (active.settled) return;
-    if (code !== 0) return void (await this.abortAndSettle(active, "failed", `${active.pool} login exited with code ${code ?? "unknown"}`, false));
+    if (code !== 0) {
+      const errorCode = classifyLoginExitError(active.stderrTail, active.codeSubmitted);
+      const detail = sanitizeLoginDiagnostic(active.stderrTail);
+      this.opts.onLog?.("warn", "account login process exited with error", {
+        pool: active.pool,
+        exitCode: code,
+        errorCode,
+        ...(detail ? { detail } : {}),
+      });
+      return void (await this.abortAndSettle(active, "failed", errorCode, false));
+    }
     try {
       const check = active.pool === "claude"
         ? await validateClaudeAuth(active.homeDir!, this.platform, this.readClaudeKeychain)
         : active.pool === "codex" ? validateCodexAuth(active.stagingDir!)
         : active.pool === "agy" ? validateAgyCreds(active.stagingDir!)
         : validateDevinAuth(active.stagingDir!, this.platform);
-      if (!check.ok) return void (await this.abortAndSettle(active, "failed", check.error, false));
+      if (!check.ok) {
+        this.opts.onLog?.("warn", "account login finished without isolated credentials", {
+          pool: active.pool,
+          reason: check.error,
+        });
+        return void (await this.abortAndSettle(active, "failed", "LOGIN_NO_CREDENTIALS", false));
+      }
+      const resolvedEmail = check.email
+        ?? (active.pool === "agy" && active.stagingDir && active.env ? await this.readAgyLoginEmail(active.stagingDir, active.env) : undefined);
       if (active.stagingDir) {
         const promoted = this.opts.store.promoteStagingDir(active.pool, active.stagingDir, active.accountId);
         active.stagingDir = undefined;
         active.accountDir = this.opts.store.accountDir(active.pool, active.accountId);
         if (active.pool === "codex") mirrorCodexConfigToml(this.hostHomeDir, promoted, this.platform);
       }
-      this.opts.store.addOrUpdateAccount(active.pool, { id: active.accountId, ...(active.label ? { label: active.label } : {}), ...(check.email ? { email: check.email } : {}) });
+      this.opts.store.addOrUpdateAccount(active.pool, {
+        id: active.accountId,
+        ...(active.label ? { label: active.label } : {}),
+        ...(resolvedEmail ? { email: resolvedEmail } : {}),
+      });
       this.finishSettled(active, "completed");
       this.opts.onCompleted?.(active.pool, active.accountId);
-    } catch { await this.abortAndSettle(active, "failed", `Failed to finalize ${active.pool} account`, false); }
+    } catch {
+      this.opts.onLog?.("warn", "account login finalization failed", { pool: active.pool });
+      await this.abortAndSettle(active, "failed", "ACCOUNTS_UNAVAILABLE", false);
+    }
   }
 
   submitLoginCode(pool: AccountPool, code: string, flowId?: string): { ok: true } | LoginErr {
@@ -333,12 +481,24 @@ export class AccountLoginManager {
     }
     const cleaned = code.trim();
     if (!cleaned || CONTROL_CHAR_RE.test(cleaned)) return { ok: false, code: "LOGIN_CODE_INVALID", error: "Invalid authorization code" };
+    if (pool === "agy" && active.codeSubmitted) {
+      return { ok: false, code: "LOGIN_IN_PROGRESS", error: "Authorization code already submitted for agy" };
+    }
     const stdin = active.child?.stdin;
     if (!stdin || stdin.destroyed || stdin.writable === false || stdin.writableEnded) return { ok: false, code: "LOGIN_CODE_FAILED", error: `Login process for ${pool} is not accepting code input` };
     try {
-      stdin.write(`${cleaned}\n`);
+      active.codeSubmitted = true;
+      if (pool === "agy") {
+        stdin.write(`${cleaned}\n`);
+        stdin.end?.();
+      } else {
+        stdin.write(`${cleaned}\n`);
+      }
       return { ok: true };
-    } catch { return { ok: false, code: "LOGIN_CODE_FAILED", error: `Failed to submit authorization code for ${pool}` }; }
+    } catch {
+      active.codeSubmitted = false;
+      return { ok: false, code: "LOGIN_CODE_FAILED", error: `Failed to submit authorization code for ${pool}` };
+    }
   }
 
   async cancelLogin(pool: AccountPool, flowId?: string): Promise<{ ok: true } | LoginErr> {

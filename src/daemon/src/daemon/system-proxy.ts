@@ -74,7 +74,11 @@ export function parseMacScutilProxy(output: string): Record<string, string> {
   const out: Record<string, string> = {};
   if (http) out.HTTP_PROXY = `http://${http}`;
   if (https) out.HTTPS_PROXY = `http://${https}`;
-  if (socks) out.ALL_PROXY = `socks5h://${socks}`;
+  if (socks) {
+    out.ALL_PROXY = `socks5h://${socks}`;
+    out.HTTP_PROXY = out.ALL_PROXY;
+    out.HTTPS_PROXY = out.ALL_PROXY;
+  }
   return Object.keys(out).length ? { ...out, NO_PROXY: buildNoProxy(exceptions) } : {};
 }
 
@@ -105,10 +109,18 @@ export function parseWindowsRegProxy(output: string): Record<string, string> {
       else if (proto === "https") out.HTTPS_PROXY = `${ep.scheme === "https" ? "https" : "http"}://${ep.hostPort}`;
       else socks = socksUrl(ep);
     }
-    if (!out.HTTP_PROXY && !out.HTTPS_PROXY && socks) out.ALL_PROXY = socks;
+    if (!out.HTTP_PROXY && !out.HTTPS_PROXY && socks) {
+      out.ALL_PROXY = socks;
+      out.HTTP_PROXY = socks;
+      out.HTTPS_PROXY = socks;
+    }
   } else {
     const ep = parseEndpoint(srv, ["http", "https", ...SOCKS_SCHEMES]);
-    if (ep?.scheme?.startsWith("socks")) out.ALL_PROXY = socksUrl(ep);
+    if (ep?.scheme?.startsWith("socks")) {
+      out.ALL_PROXY = socksUrl(ep);
+      out.HTTP_PROXY = out.ALL_PROXY;
+      out.HTTPS_PROXY = out.ALL_PROXY;
+    }
     else if (ep) out.HTTP_PROXY = out.HTTPS_PROXY = `${ep.scheme ?? "http"}://${ep.hostPort}`;
   }
   return Object.keys(out).length ? { ...out, NO_PROXY: buildNoProxy((fields.get("proxyoverride") ?? "").split(/[;,]/)) } : {};
@@ -152,4 +164,23 @@ export function applySystemProxyEnv(env: NodeJS.ProcessEnv, proxyEnv: Record<str
     injected.push(upper);
   }
   return injected;
+}
+
+export async function injectSystemProxyEnv(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  options: { signal?: AbortSignal; detect?: () => Promise<Record<string, string>> } = {},
+): Promise<string[]> {
+  if (hasExplicitProxyEnv(env)) return [];
+  const canProbeHost = options.detect !== undefined
+    || (process.env.NODE_ENV !== "test" && (platform === "darwin" || platform === "win32"));
+  if (!canProbeHost) return [];
+  try {
+    const proxyEnv = options.detect
+      ? await options.detect()
+      : await detectSystemProxy(platform, { signal: options.signal });
+    return applySystemProxyEnv(env, proxyEnv, platform);
+  } catch {
+    return [];
+  }
 }

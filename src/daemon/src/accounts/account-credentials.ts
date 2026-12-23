@@ -1,11 +1,18 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { claudeKeychainServiceName } from "@alook/agent-driver/host";
+import { claudeKeychainServiceName, decodeMacKeychainSecret } from "@alook/agent-driver/host";
 import { writePrivateFileAtomic } from "./account-env.js";
 import { lstatIfExists, resolveNearestRealpath } from "./account-store.js";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
-const AGY_SEEDED_FILES = new Set(["settings.json", "AGENTS.md"]);
+const AGY_SEEDED_FILES = new Set([
+  "settings.json",
+  "AGENTS.md",
+  "antigravity-cli/settings.json",
+  "antigravity-cli/installation_id",
+  ".gemini/settings.json",
+  ".gemini/AGENTS.md",
+]);
 const AGY_CRED_KEY_RE = /^(?:access_token|refresh_token|id_token|token|oauth|credentials|accounts)$/i;
 const DEVIN_API_KEY_RE = /^\s*windsurf_api_key\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)')/m;
 const OPENCODE_PROVIDER_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
@@ -30,8 +37,22 @@ const parseJwtEmail = (jwt: unknown): string | undefined => {
 };
 
 const hasClaudeToken = (raw: string | null | undefined): boolean => {
-  const oauth = tryParseObj(raw)?.claudeAiOauth as { accessToken?: unknown } | undefined;
+  if (!raw) return false;
+  const oauth = tryParseObj(decodeMacKeychainSecret(raw))?.claudeAiOauth as { accessToken?: unknown } | undefined;
   return typeof oauth?.accessToken === "string" && oauth.accessToken.trim().length > 0;
+};
+
+const readClaudeEmail = (homeDir: string): string | undefined => {
+  const statePath = join(homeDir, ".claude.json");
+  if (!isSafeCredentialFile(homeDir, statePath)) return undefined;
+  try {
+    const oauthAccount = tryParseObj(readFileSync(statePath, "utf8"))?.oauthAccount as { emailAddress?: unknown } | undefined;
+    return typeof oauthAccount?.emailAddress === "string" && oauthAccount.emailAddress.includes("@")
+      ? oauthAccount.emailAddress.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 export function isSafeStagingPath(rootDir: string, targetPath: string): boolean {
@@ -71,14 +92,21 @@ export async function validateClaudeAuth(
   platform: NodeJS.Platform,
   readKeychain: (s: string) => Promise<string | null> | string | null,
 ): Promise<CredCheck> {
+  let authed = false;
   if (platform === "darwin") {
-    try { if (hasClaudeToken(await readKeychain(claudeKeychainServiceName(homeDir)))) return { ok: true }; } catch {}
+    try {
+      if (hasClaudeToken(await readKeychain(claudeKeychainServiceName(homeDir)))) authed = true;
+    } catch {}
   }
   const credPath = join(homeDir, ".credentials.json");
-  if (existsSync(credPath)) {
-    try { if (hasClaudeToken(readFileSync(credPath, "utf8"))) return { ok: true }; } catch {}
+  if (!authed && existsSync(credPath)) {
+    try {
+      if (hasClaudeToken(readFileSync(credPath, "utf8"))) authed = true;
+    } catch {}
   }
-  return { ok: false, error: "Claude login finished without storing OAuth credentials" };
+  if (!authed) return { ok: false, error: "Claude login finished without storing OAuth credentials" };
+  const email = readClaudeEmail(homeDir);
+  return { ok: true, ...(email ? { email } : {}) };
 }
 
 export function validateCodexAuth(dir: string): CredCheck {
@@ -95,27 +123,57 @@ export function validateCodexAuth(dir: string): CredCheck {
   return { ok: true, ...(email ? { email } : {}) };
 }
 
+function extractAgyCredObject(parsed: Record<string, unknown>): { valid: boolean; email?: string } {
+  const nestedToken = parsed.token && typeof parsed.token === "object" && !Array.isArray(parsed.token)
+    ? (parsed.token as Record<string, unknown>)
+    : undefined;
+  const nonEmpty = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  const hasToken =
+    nonEmpty(parsed.access_token)
+    || nonEmpty(parsed.refresh_token)
+    || nonEmpty(nestedToken?.access_token)
+    || nonEmpty(nestedToken?.refresh_token)
+    || Object.keys(parsed).some((k) => AGY_CRED_KEY_RE.test(k));
+  if (!hasToken) return { valid: false };
+  const rawEmail = [parsed.id_token_email, parsed.email, parsed.active, nestedToken?.email]
+    .find((v): v is string => typeof v === "string" && v.includes("@"));
+  const email = rawEmail?.trim() ?? parseJwtEmail(parsed.id_token ?? nestedToken?.id_token);
+  return { valid: true, ...(email ? { email } : {}) };
+}
+
 export function validateAgyCreds(dir: string): CredCheck {
+  const cliDir = join(dir, "antigravity-cli");
+  const slotNames = existsSync(join(cliDir, "antigravity-oauth-token-unified-session"))
+    ? ["antigravity-oauth-token-unified", "antigravity-oauth-token"]
+    : ["antigravity-oauth-token-unified", "antigravity-oauth-token"];
+  for (const name of slotNames) {
+    const slotPath = join(cliDir, name);
+    if (!isSafeCredentialFile(dir, slotPath)) continue;
+    let parsed: Record<string, unknown> | null = null;
+    try { parsed = tryParseObj(readFileSync(slotPath, "utf8")); } catch {}
+    if (!parsed) continue;
+    const extracted = extractAgyCredObject(parsed);
+    if (extracted.valid) return { ok: true, ...(extracted.email ? { email: extracted.email } : {}) };
+  }
+
   let found = false;
   let email: string | undefined;
   for (const rel of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
-    if (AGY_SEEDED_FILES.has(rel)) continue;
+    const normalized = rel.replaceAll("\\", "/");
+    if (AGY_SEEDED_FILES.has(normalized) || normalized.endsWith(".tmp")) continue;
     const fullPath = join(dir, rel);
-    try {
-      const st = lstatIfExists(fullPath);
-      if (!st || st.isSymbolicLink() || !st.isFile() || st.size === 0) continue;
-    } catch { continue; }
+    if (!isSafeCredentialFile(dir, fullPath)) continue;
     let parsed: Record<string, unknown> | null = null;
-    if (rel.endsWith(".json")) {
-      try { parsed = tryParseObj(readFileSync(fullPath, "utf8")); } catch {}
-      if (!parsed || !Object.keys(parsed).some((k) => AGY_CRED_KEY_RE.test(k))) continue;
-    } else if (!/(?:token|auth|cred|account)/i.test(rel)) {
+    try { parsed = tryParseObj(readFileSync(fullPath, "utf8")); } catch {}
+    if (parsed) {
+      const extracted = extractAgyCredObject(parsed);
+      if (!extracted.valid) continue;
+      found = true;
+      email ??= extracted.email;
+    } else if (normalized.endsWith(".json") || !/(?:token|auth|cred|account)/i.test(normalized)) {
       continue;
-    }
-    found = true;
-    if (parsed && !email) {
-      const raw = typeof parsed.email === "string" ? parsed.email : typeof parsed.active === "string" ? parsed.active : undefined;
-      email = raw?.includes("@") ? raw.trim() : parseJwtEmail(parsed.id_token);
+    } else {
+      found = true;
     }
   }
   return found ? { ok: true, ...(email ? { email } : {}) } : { ok: false, error: "Antigravity login finished without creating isolated token file" };

@@ -382,7 +382,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(cancelBtn)
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_cancel", poolId: "claude", flowId: "flow-local" }))
 
-    // Switching to awaiting_code renders paste-code form with maxLength=512.
+    // Switching to awaiting_code renders paste-code form with maxLength=4096 and transitions into Verifying… on submit.
     act(() => {
       client.setQueryData<MachineAccountsCacheEntry>(communityKeys.machineAccounts("m1"), {
         snapshot: {
@@ -399,10 +399,12 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
       })
     })
     const codeInput = await screen.findByLabelText("Paste verification code")
-    expect(codeInput).toHaveAttribute("maxlength", "512")
+    expect(codeInput).toHaveAttribute("maxlength", "4096")
     fireEvent.change(codeInput, { target: { value: "  AUTH-9988  " } })
     fireEvent.click(screen.getByRole("button", { name: "Submit" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "login_submit_code", poolId: "claude", flowId: "flow-remote", code: "AUTH-9988" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Verifying…" })).toBeDisabled())
+    expect(screen.getByText("Verifying sign-in…")).toBeInTheDocument()
   })
 
   it("opens MachineAccountsDialog bottom Sheet directly on mobile multi-account chip tap and disables controls when machine is offline", async () => {
@@ -447,6 +449,18 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     const failedDialog = await failedView.findByTestId(tid.machineManageAccountsDialog("m1"))
     expect(failedDialog).toHaveTextContent("Sign-in timed out. Try again.")
     expect(screen.getByRole("button", { name: "Refresh quotas" })).toBeDisabled()
+    act(() => {
+      failedView.client.setQueryData<MachineAccountsCacheEntry>(communityKeys.machineAccounts("m1"), {
+        snapshot: {
+          revision: 8,
+          pools: [{
+            ...MULTI_SNAPSHOT.pools[0]!,
+            loginFlow: { flowId: "flow-net", status: "failed", error: "LOGIN_NETWORK_ERROR" },
+          }],
+        },
+      })
+    })
+    await waitFor(() => expect(failedDialog).toHaveTextContent("Check your network or proxy settings"))
     failedView.unmount()
 
     // All 5 pools (Claude, Codex, Antigravity, Devin, OpenCode) render single-row scrollable TabsList without wrapping,

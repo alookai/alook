@@ -11,6 +11,7 @@ import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { CurrentUserProvider } from "../../../web/src/contexts/community/current-user"
 import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
 import { MachineList } from "../../../web/src/components/community/machines/machine-list"
+import { MachineRuntimeAccountsSection } from "../../../web/src/components/community/machines/machine-runtime-accounts"
 import { AppSurface } from "../../../web/src/components/ui/app-surface"
 import { communityKeys } from "../../../web/src/lib/query-keys"
 import type { MachineSummary } from "../../../web/src/lib/community/bots/machines"
@@ -390,6 +391,55 @@ export const DesktopMultiAccountPopoverClean: Story = {
     await userEvent.click(option10)
     await waitFor(async () => {
       await expect(document.querySelector(popoverSelector)).not.toBeNull()
+    })
+  },
+}
+
+export const AgyCodeSubmitVerifyingState: Story = {
+  render: () => (
+    <Fixtures accountId={STORY_USER.id}>
+      <CurrentUserProvider initialUser={STORY_USER}>
+        <AppSurface className="flex min-h-screen w-full items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-popover p-4 shadow-lg">
+            <MachineRuntimeAccountsSection
+              machineId={WORK_MACBOOK.id}
+              runtimeId="agy"
+              pool={{
+                poolId: "agy",
+                activeAccountId: null,
+                autoSwitchEnabled: false,
+                switchThresholdPercent: 5,
+                accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready", quota: quota(85, 151) }],
+                loginFlow: {
+                  flowId: "flow-agy-verify",
+                  status: "awaiting_code",
+                  verificationUrl: "https://accounts.google.com/o/oauth2/auth",
+                },
+              }}
+              actions={{
+                onSubmitLoginCode: () => new Promise(() => {}),
+                onCancelLogin: fn(),
+              }}
+            />
+          </div>
+        </AppSurface>
+      </CurrentUserProvider>
+    </Fixtures>
+  ),
+  play: async ({ canvasElement }) => {
+    const input = await waitFor(async () => {
+      const el = canvasElement.querySelector<HTMLInputElement>('input[aria-label="Paste verification code"]')
+      await expect(el).not.toBeNull()
+      return el!
+    })
+    await userEvent.type(input, "4/0AfrIepDemoAuthCode")
+    const submitBtn = canvasElement.querySelector<HTMLButtonElement>('button[type="submit"]')
+    await expect(submitBtn).not.toBeNull()
+    await userEvent.click(submitBtn!)
+    await waitFor(async () => {
+      await expect(canvasElement.textContent).toContain("Verifying sign-in…")
+      await expect(canvasElement.textContent).toContain("Verifying…")
+      await expect(submitBtn!.disabled).toBe(true)
     })
   },
 }

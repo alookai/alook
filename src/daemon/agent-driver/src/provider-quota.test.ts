@@ -1,9 +1,11 @@
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderQuotaObservation } from "./contract.js";
 import {
   claudeKeychainServiceName,
   createBuiltinProviderQuotaReader,
+  decodeMacKeychainSecret,
   readBuiltinProviderQuota,
   supportsBuiltinQuotaPolling,
   UNAUTHORIZED_QUOTA_BACKOFF_MS,
@@ -445,5 +447,47 @@ describe("readBuiltinProviderQuota", () => {
     });
     if (expected === null) expect(res).toBeNull();
     else expect(res).toMatchObject(expected);
+  });
+
+  it("decodes hex-encoded macOS Keychain JSON secrets and routes Claude quota through HTTPS_PROXY CONNECT", async () => {
+    const rawJson = JSON.stringify({ claudeAiOauth: { accessToken: "hex-tok", subscriptionType: "max", org: "Café\nOrg" } });
+    const hexSecret = Buffer.from(rawJson, "utf8").toString("hex");
+    expect(decodeMacKeychainSecret(hexSecret)).toBe(rawJson);
+    expect(decodeMacKeychainSecret(rawJson)).toBe(rawJson);
+
+    const fetchUsage = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer hex-tok");
+      return Response.json({ five_hour: { utilization: 25, resets_at: "2026-08-29T05:00:00Z" } });
+    });
+    const hexRes = await createBuiltinProviderQuotaReader()("claude", {
+      platform: "darwin",
+      env: { CLAUDE_CONFIG_DIR: "/tmp/hex-claude" },
+      readKeychain: async () => hexSecret,
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(hexRes).toMatchObject({ status: "available", planName: "Max" });
+
+    // Real local HTTP CONNECT proxy server verifies fetchHttpsJsonViaProxy dials the configured HTTPS_PROXY
+    let sawConnectTarget = "";
+    const proxyServer = createServer();
+    proxyServer.on("connect", (req, clientSocket) => {
+      sawConnectTarget = req.url ?? "";
+      clientSocket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+      clientSocket.destroy();
+    });
+    await new Promise<void>((resolve) => proxyServer.listen(0, "127.0.0.1", () => resolve()));
+    try {
+      const addr = proxyServer.address();
+      if (!addr || typeof addr === "string") throw new Error("missing proxy addr");
+      const proxied = await createBuiltinProviderQuotaReader()("claude", {
+        platform: "linux",
+        env: { HTTPS_PROXY: `http://127.0.0.1:${addr.port}` },
+        readCredentialsFile: async () => JSON.stringify({ claudeAiOauth: { accessToken: "proxy-tok" } }),
+      });
+      expect(sawConnectTarget).toBe("api.anthropic.com:443");
+      expect(proxied).toMatchObject({ status: "error", code: "network", retryable: true });
+    } finally {
+      await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
+    }
   });
 });

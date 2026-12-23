@@ -12,6 +12,7 @@ import type {
 import type { HostLaunchContext } from "./host-context.js";
 import { stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
 import { AccountStoreError } from "../accounts/account-store.js";
+import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/git-identity-env.js";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 
@@ -109,8 +110,9 @@ export function createDaemonAgentDriverHost(
         }
       }
       if (accountPatch) {
-        stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)]);
+        stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)], accountPatch.stripPrefixes);
       }
+      await injectSystemProxyEnv(baseEnv);
       const resource: PreparedExecutionResource = {
         executablePath: ctx.agentCliPath,
         environmentLayers: {

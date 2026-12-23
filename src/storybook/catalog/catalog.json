@@ -13712,6 +13712,12 @@
       "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
     },
     {
+      "id": "web-business-machines-multi-account--agy-code-submit-verifying-state",
+      "title": "Web/Business/Machines Multi-Account",
+      "name": "Agy Code Submit Verifying State",
+      "source": "src/storybook/stories/business/machines-accounts.stories.tsx"
+    },
+    {
       "id": "web-business-machines-cli-updates--machines-desktop-light",
       "title": "Web/Business/Machines CLI updates",
       "name": "Machines Desktop Light",

@@ -35,7 +35,7 @@ describe("parseMacScutilProxy", () => {
     });
   });
 
-  it("falls back to ALL_PROXY=socks5h:// when HTTP and HTTPS proxies are disabled", () => {
+  it("falls back to ALL_PROXY/HTTP_PROXY/HTTPS_PROXY=socks5h:// when HTTP and HTTPS proxies are disabled", () => {
     const sample = `
 <dictionary> {
   HTTPEnable : 0
@@ -47,6 +47,8 @@ describe("parseMacScutilProxy", () => {
 `;
     expect(parseMacScutilProxy(sample)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
+      HTTP_PROXY: "socks5h://127.0.0.1:1080",
+      HTTPS_PROXY: "socks5h://127.0.0.1:1080",
       NO_PROXY: "127.0.0.1,localhost,::1",
     });
   });
@@ -122,6 +124,8 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
 `;
     expect(parseWindowsRegProxy(socksOnly)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
+      HTTP_PROXY: "socks5h://127.0.0.1:1080",
+      HTTPS_PROXY: "socks5h://127.0.0.1:1080",
       NO_PROXY: "127.0.0.1,localhost,::1",
     });
 
@@ -131,6 +135,8 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
 `;
     expect(parseWindowsRegProxy(bareSocks5)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
+      HTTP_PROXY: "socks5h://127.0.0.1:1080",
+      HTTPS_PROXY: "socks5h://127.0.0.1:1080",
       NO_PROXY: "127.0.0.1,localhost,::1",
     });
 

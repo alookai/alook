@@ -150,7 +150,7 @@ describe("account-env & dual launch injection", () => {
       pool: "codex",
       accountId: codexAcct.id,
       env: { CODEX_HOME: codexHome },
-      stripKeys: ["OPENAI_API_KEY"],
+      stripKeys: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY", "OPENAI_ORG_ID", "OPENAI_ORGANIZATION"],
     });
     expect(appPatch).toEqual(cliPatch);
     const mirroredToml = readFileSync(join(codexHome, "config.toml"), "utf8");
@@ -190,17 +190,41 @@ describe("account-env & dual launch injection", () => {
     mirrorCodexConfigToml(root, symTargetDir);
     expect(readFileSync(victimFile, "utf8")).toBe("do-not-overwrite");
 
-    // Case-insensitive API key & target key stripping
-    const merged = applyAccountEnvToBase({ openai_api_key: "sk-x", codex_home: "/old" }, cliPatch);
+    // Case-insensitive API key, base URL, and target key stripping + UTF-8 BOM stripping in config.toml
+    const merged = applyAccountEnvToBase({ openai_api_key: "sk-x", openai_base_url: "https://proxy.test", codex_home: "/old" }, cliPatch);
     expect(merged).toEqual({ CODEX_HOME: codexHome });
+    writeFileSync(join(root, ".codex", "config.toml"), '\uFEFFcli_auth_credentials_store = "keyring"\nmodel = "gpt-5"\n');
+    mirrorCodexConfigToml(root, codexHome);
+    const bomCleaned = readFileSync(join(codexHome, "config.toml"), "utf8");
+    expect(bomCleaned.startsWith('cli_auth_credentials_store = "file"\n')).toBe(true);
+    expect(bomCleaned.includes("\uFEFF")).toBe(false);
 
     const { account: agyAcct, homeDir: agyHome } = store.addOrUpdateAccount("agy", { id: "acc_g", label: "Agy Alt" });
     store.switchAccount("agy", agyAcct.id);
-    expect(resolveAccountEnvPatch(store, "agy", { hostHomeDir: root, getAgyVersion: () => "1.5.16" })).toEqual({
+    const agyPatch = resolveAccountEnvPatch(store, "agy", { hostHomeDir: root, getAgyVersion: () => "1.5.16" });
+    expect(agyPatch).toMatchObject({
       pool: "agy",
       accountId: agyAcct.id,
       env: { GEMINI_HOME: agyHome, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
-      stripKeys: ["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+    });
+    expect(agyPatch.stripKeys).toEqual(expect.arrayContaining([
+      "AGY_ENABLE_SHARED_SERVER",
+      "AGY_ADC_AUTH",
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY",
+      "GOOGLE_GEMINI_BASE_URL",
+    ]));
+    expect(agyPatch.stripPrefixes).toEqual(["ANTIGRAVITY_", "JETSKI_"]);
+    const agyMerged = applyAccountEnvToBase({
+      AGY_ENABLE_SHARED_SERVER: "1",
+      ANTIGRAVITY_APP_DATA_DIR: "/host/agy",
+      JETSKI_SESSION: "leak",
+      PATH: "/usr/bin",
+    }, agyPatch);
+    expect(agyMerged).toEqual({
+      PATH: "/usr/bin",
+      GEMINI_HOME: agyHome,
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
     });
   });
 

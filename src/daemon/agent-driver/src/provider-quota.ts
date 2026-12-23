@@ -6,8 +6,11 @@ import type { QuotaReadOptions } from "./internal/quota-reader.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { connect as tlsConnect } from "node:tls";
 import { promisify } from "node:util";
 import type { BuiltinBackendId, ProviderQuotaObservation, QuotaLimit } from "./contract.js";
 
@@ -31,13 +34,136 @@ export function claudeKeychainServiceName(configDir?: string): string {
   return `Claude Code-credentials-${suffix}`;
 }
 
+export function decodeMacKeychainSecret(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith("{") || trimmed.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  const decoded = Buffer.from(trimmed, "hex").toString("utf8");
+  return decoded.trimStart().startsWith("{") ? decoded : trimmed;
+}
+
 function parseCredentials(value: string): ClaudeCredentials | null {
   try {
-    const parsed = JSON.parse(value) as unknown;
+    const parsed = JSON.parse(decodeMacKeychainSecret(value)) as unknown;
     return parsed && typeof parsed === "object" ? parsed as ClaudeCredentials : null;
   } catch {
     return null;
   }
+}
+
+function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  const target = key.toUpperCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === target && v?.trim()) return v.trim();
+  }
+  return undefined;
+}
+
+function hostMatchesNoProxy(hostname: string, noProxy: string | undefined): boolean {
+  if (!noProxy) return false;
+  const host = hostname.toLowerCase();
+  for (const raw of noProxy.split(",")) {
+    const entry = raw.trim().toLowerCase().replace(/:\d+$/, "");
+    if (!entry) continue;
+    if (entry === "*") return true;
+    const normalized = entry.startsWith(".") ? entry.slice(1) : entry;
+    if (host === normalized || host.endsWith(`.${normalized}`)) return true;
+  }
+  return false;
+}
+
+function resolveHttpProxyForUrl(targetUrl: string, env: NodeJS.ProcessEnv): URL | null {
+  let target: URL;
+  try { target = new URL(targetUrl); } catch { return null; }
+  if (hostMatchesNoProxy(target.hostname, readEnvCaseInsensitive(env, "NO_PROXY"))) return null;
+  const raw = readEnvCaseInsensitive(env, "HTTPS_PROXY") ?? readEnvCaseInsensitive(env, "HTTP_PROXY");
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchHttpsJsonViaProxy(
+  targetUrl: string,
+  headers: Record<string, string>,
+  proxyUrl: URL,
+  timeoutMs: number,
+): Promise<Response> {
+  const target = new URL(targetUrl);
+  const targetPort = target.port ? Number(target.port) : 443;
+  const authority = `${target.hostname}:${targetPort}`;
+  const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : (proxyUrl.protocol === "https:" ? 443 : 80);
+  const auth = proxyUrl.username || proxyUrl.password
+    ? `Basic ${Buffer.from(`${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`).toString("base64")}`
+    : undefined;
+  const connectFn = proxyUrl.protocol === "https:" ? httpsRequest : httpRequest;
+
+  return new Promise<Response>((resolveRes, rejectRes) => {
+    let settled = false;
+    let tunnelSocket: import("node:net").Socket | undefined;
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(() => {
+      done(() => {
+        connectReq.destroy();
+        tunnelSocket?.destroy();
+        rejectRes(new Error("Proxy request timed out"));
+      });
+    }, timeoutMs);
+    timer.unref?.();
+
+    const connectReq = connectFn({
+      hostname: proxyUrl.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: authority,
+      headers: {
+        Host: authority,
+        ...(auth ? { "Proxy-Authorization": auth } : {}),
+      },
+    });
+    connectReq.once("error", (err) => done(() => rejectRes(err)));
+    connectReq.once("connect", (proxyRes, socket) => {
+      tunnelSocket = socket;
+      if (proxyRes.statusCode !== 200) {
+        socket.destroy();
+        return done(() => rejectRes(new Error(`Proxy CONNECT failed (${proxyRes.statusCode ?? 0})`)));
+      }
+      const req = httpsRequest({
+        hostname: target.hostname,
+        port: targetPort,
+        path: `${target.pathname}${target.search}`,
+        method: "GET",
+        headers,
+        agent: false,
+        createConnection: () => tlsConnect({ socket, servername: target.hostname }),
+      }, (res) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer) => {
+          total += chunk.length;
+          if (total <= 256 * 1024) chunks.push(chunk);
+        });
+        res.once("error", (err) => done(() => rejectRes(err)));
+        res.once("end", () => {
+          const status = res.statusCode ?? 502;
+          const body = Buffer.concat(chunks).toString("utf8");
+          done(() => resolveRes(new Response(body, { status })));
+        });
+      });
+      req.once("error", (err) => done(() => rejectRes(err)));
+      req.end();
+    });
+    connectReq.end();
+  });
 }
 
 async function claudeCredentials(options: QuotaReaderOptions): Promise<ClaudeCredentials | null> {
@@ -137,14 +263,19 @@ function createClaudeQuotaReader(): (options: QuotaReaderOptions) => Promise<Pro
     const sourceEpoch = source.epoch;
 
     let response: Response;
+    const usageUrl = "https://api.anthropic.com/api/oauth/usage";
+    const usageHeaders = {
+      authorization: `Bearer ${token}`,
+      "anthropic-beta": "oauth-2025-04-20",
+    };
     try {
-      response = await (options.fetchUsage ?? fetch)("https://api.anthropic.com/api/oauth/usage", {
-        headers: {
-          authorization: `Bearer ${token}`,
-          "anthropic-beta": "oauth-2025-04-20",
-        },
-        signal: AbortSignal.timeout(5_000),
-      });
+      const proxyUrl = options.fetchUsage ? null : resolveHttpProxyForUrl(usageUrl, env);
+      response = proxyUrl
+        ? await fetchHttpsJsonViaProxy(usageUrl, usageHeaders, proxyUrl, 5_000)
+        : await (options.fetchUsage ?? fetch)(usageUrl, {
+            headers: usageHeaders,
+            signal: AbortSignal.timeout(5_000),
+          });
     } catch {
       return { status: "error", sourceEpoch, code: "network", retryable: true };
     }

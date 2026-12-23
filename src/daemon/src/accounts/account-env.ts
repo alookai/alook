@@ -9,7 +9,7 @@ import {
 } from "./account-store.js";
 
 export const MIN_AGY_ACCOUNT_VERSION = [1, 5, 16] as const;
-const SECRET_SETTING_KEY_RE = /(?:token|secret|api[_-]?key|auth|credential|password|cookie|session)/i;
+const SECRET_SETTING_KEY_RE = /(?:token|secret|api[_-]?key|auth|credential|password|cookie|session|gateway|modelProvider|selectedAuthType)/i;
 function isRegularFile(p: string): boolean {
   const st = lstatIfExists(p);
   return Boolean(st && st.isFile() && !st.isSymbolicLink());
@@ -41,20 +41,71 @@ export function assertAgyIsolationSupported(getAgyVersion?: () => string | null)
   }
 }
 
+const CLAUDE_ISOLATION_STRIP_KEYS = [
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+  "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+  "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+  "ANTHROPIC_BEDROCK_BASE_URL",
+  "ANTHROPIC_VERTEX_BASE_URL",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+  "CLAUDE_CODE_CUSTOM_OAUTH_URL",
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_ENTRYPOINT",
+];
+const CODEX_ISOLATION_STRIP_KEYS = [
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "CODEX_API_KEY",
+  "OPENAI_ORG_ID",
+  "OPENAI_ORGANIZATION",
+];
+const AGY_ISOLATION_STRIP_KEYS = [
+  "AGY_ENABLE_SHARED_SERVER",
+  "AGY_ADC_AUTH",
+  "GEMINI_API_KEY",
+  "GEMINI_DIR",
+  "GOOGLE_API_KEY",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "GOOGLE_CLOUD_QUOTA_PROJECT",
+  "GOOGLE_GENAI_USE_VERTEXAI",
+  "GCLOUD_PROJECT",
+  "CLOUDSDK_CORE_PROJECT",
+  "AGY_ACP_CCPA_PROJECT",
+  "AGY_ACP_ENABLE_OAUTH",
+  "AGY_ACP_FORCE_FILE_STORAGE",
+  "GOOGLE_GEMINI_BASE_URL",
+];
+const AGY_ISOLATION_STRIP_PREFIXES = ["ANTIGRAVITY_", "JETSKI_"];
+
 export function buildPoolIsolationEnv(
   pool: AccountPool,
   homeDir: string,
   opts: { mode?: "launch" | "probe" | "login"; platform?: NodeJS.Platform } = {},
-): { env: Record<string, string>; stripKeys: string[] } {
+): { env: Record<string, string>; stripKeys: string[]; stripPrefixes?: string[] } {
   const mode = opts.mode ?? "launch";
   const platform = opts.platform ?? process.platform;
   if (pool === "claude") {
     return {
       env: { CLAUDE_CONFIG_DIR: homeDir },
-      stripKeys: mode === "launch" ? ["CLAUDE_CODE_OAUTH_TOKEN"] : ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"],
+      stripKeys: [...CLAUDE_ISOLATION_STRIP_KEYS],
     };
   }
-  if (pool === "codex") return { env: { CODEX_HOME: homeDir }, stripKeys: ["OPENAI_API_KEY"] };
+  if (pool === "codex") return { env: { CODEX_HOME: homeDir }, stripKeys: [...CODEX_ISOLATION_STRIP_KEYS] };
   if (pool === "devin") {
     const dataDir = join(homeDir, "data");
     const stateDir = join(homeDir, "state");
@@ -87,8 +138,13 @@ export function buildPoolIsolationEnv(
     };
   }
   return {
-    env: { GEMINI_HOME: homeDir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", ...(mode === "login" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : {}) },
-    stripKeys: ["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+    env: {
+      GEMINI_HOME: homeDir,
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      ...(mode === "login" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : {}),
+    },
+    stripKeys: mode === "login" ? [...AGY_ISOLATION_STRIP_KEYS, "BROWSER"] : [...AGY_ISOLATION_STRIP_KEYS],
+    stripPrefixes: [...AGY_ISOLATION_STRIP_PREFIXES],
   };
 }
 
@@ -102,7 +158,7 @@ export function linkClaudeUserExtras(hostHomeDir: string, targetDir: string, pla
 
 export function mirrorCodexConfigToml(hostHomeDir: string, targetCodexHome: string, platform = process.platform): void {
   const src = join(hostHomeDir, ".codex", "config.toml");
-  const raw = isRegularFile(src) ? readFileSync(src, "utf8") : "";
+  const raw = (isRegularFile(src) ? readFileSync(src, "utf8") : "").replace(/^\uFEFF/, "");
   const cleaned = raw.replace(/^\s*cli_auth_credentials_store\s*=.*(?:\r?\n|$)/gm, "");
   const body = `cli_auth_credentials_store = "file"\n${cleaned}`;
   const target = join(targetCodexHome, "config.toml");
@@ -135,24 +191,41 @@ function scrubSettings(value: unknown): unknown {
 
 export function seedAgyNonSecretConfig(hostHomeDir: string, targetGeminiHome: string, platform = process.platform): void {
   const hostGemini = join(hostHomeDir, ".gemini");
-  mkdirSync(targetGeminiHome, { recursive: true, mode: 0o700 });
+  const targetCliDir = join(targetGeminiHome, "antigravity-cli");
+  mkdirSync(targetCliDir, { recursive: true, mode: 0o700 });
   copyPrivateFile(join(hostGemini, "AGENTS.md"), join(targetGeminiHome, "AGENTS.md"), platform);
-  const settingsPath = join(hostGemini, "settings.json");
-  if (!isRegularFile(settingsPath)) return;
-  try {
-    writePrivateFileAtomic(join(targetGeminiHome, "settings.json"), JSON.stringify(scrubSettings(JSON.parse(readFileSync(settingsPath, "utf8"))), null, 2) + "\n", platform);
-  } catch {}
+  copyPrivateFile(join(hostGemini, "antigravity-cli", "installation_id"), join(targetCliDir, "installation_id"), platform);
+  const copyScrubbedJson = (src: string, dst: string) => {
+    if (!isRegularFile(src)) return;
+    try {
+      const scrubbed = scrubSettings(JSON.parse(readFileSync(src, "utf8")));
+      writePrivateFileAtomic(dst, JSON.stringify(scrubbed, null, 2) + "\n", platform);
+    } catch {}
+  };
+  copyScrubbedJson(join(hostGemini, "settings.json"), join(targetGeminiHome, "settings.json"));
+  copyScrubbedJson(join(hostGemini, "antigravity-cli", "settings.json"), join(targetCliDir, "settings.json"));
 }
 
-export function stripEnvKeysCaseInsensitive(env: Record<string, string | undefined>, keys: readonly string[]): void {
-  if (keys.length === 0) return;
+export function stripEnvKeysCaseInsensitive(
+  env: Record<string, string | undefined>,
+  keys: readonly string[],
+  prefixes: readonly string[] = [],
+): void {
+  if (keys.length === 0 && prefixes.length === 0) return;
   const targets = new Set(keys.map((k) => k.toUpperCase()));
-  for (const key of Object.keys(env)) { if (targets.has(key.toUpperCase())) delete env[key]; }
+  const upperPrefixes = prefixes.map((p) => p.toUpperCase());
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    if (targets.has(upper) || upperPrefixes.some((p) => upper.startsWith(p))) delete env[key];
+  }
 }
 
-export function applyAccountEnvToBase(baseEnv: NodeJS.ProcessEnv, patch: Pick<AccountEnvPatch, "env" | "stripKeys">): NodeJS.ProcessEnv {
+export function applyAccountEnvToBase(
+  baseEnv: NodeJS.ProcessEnv,
+  patch: Pick<AccountEnvPatch, "env" | "stripKeys" | "stripPrefixes">,
+): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = { ...baseEnv };
-  stripEnvKeysCaseInsensitive(next, [...patch.stripKeys, ...Object.keys(patch.env)]);
+  stripEnvKeysCaseInsensitive(next, [...patch.stripKeys, ...Object.keys(patch.env)], patch.stripPrefixes);
   return Object.assign(next, patch.env);
 }
 

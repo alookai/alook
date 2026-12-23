@@ -4,6 +4,7 @@ import { classifyDevinRateLimitError, readBuiltinProviderQuota, readCodexQuota, 
 import { isReactiveOnlyAccountPool } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { applyAccountEnvToBase, assertAgyIsolationSupported, buildPoolIsolationEnv } from "./account-env.js";
+import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
 import {
   AccountStoreError, backendToAccountPool, DEFAULT_ACCOUNT_ID,
   type AccountPool, type AccountStore, type AccountSwitchReason, type CachedAccountQuota, type ManagedAccountView,
@@ -46,6 +47,7 @@ const cacheKey = (pool: AccountPool, id: string | null): string => `${pool}:${id
 
 export class AccountAutoSwitchCoordinator {
   private readonly probeQuota: AccountQuotaProbeFn;
+  private readonly platform: NodeJS.Platform;
   private readonly inactiveTtlMs: number;
   private readonly defaultCooldownMs: number;
   private readonly now: () => number;
@@ -56,16 +58,26 @@ export class AccountAutoSwitchCoordinator {
   private readonly manualPinnedAccountByPool = new Map<AccountPool, string | null>();
 
   constructor(private readonly opts: {
-    store: AccountStore; probeQuota?: AccountQuotaProbeFn;
-    getAgyVersion?: () => string | null; isPoolInstalled?: (pool: AccountPool) => boolean;
-    inactiveTtlMs?: number; defaultCooldownMs?: number; now?: () => number;
+    store: AccountStore;
+    probeQuota?: AccountQuotaProbeFn;
+    detectSystemProxy?: () => Promise<Record<string, string>>;
+    platform?: NodeJS.Platform;
+    getAgyVersion?: () => string | null;
+    isPoolInstalled?: (pool: AccountPool) => boolean;
+    inactiveTtlMs?: number;
+    defaultCooldownMs?: number;
+    now?: () => number;
     onAccountSwitched?: (event: {
-      pool: AccountPool; previousAccountId: string | null; nextAccountId: string | null;
-      reason: AccountSwitchReason; cachedObservation: ProviderQuotaObservation | null;
+      pool: AccountPool;
+      previousAccountId: string | null;
+      nextAccountId: string | null;
+      reason: AccountSwitchReason;
+      cachedObservation: ProviderQuotaObservation | null;
     }) => void | Promise<void>;
     onQuotaRefreshed?: (pool: AccountPool, accountId: string | null, observation: ProviderQuotaObservation | null) => void;
   }) {
     this.probeQuota = opts.probeQuota ?? ((pool, _id, readOpts) => (pool === "codex" ? readCodexQuota(readOpts) : readBuiltinProviderQuota(pool, readOpts)));
+    this.platform = opts.platform ?? process.platform;
     this.inactiveTtlMs = opts.inactiveTtlMs ?? 60_000;
     this.defaultCooldownMs = opts.defaultCooldownMs ?? 30 * 60_000;
     this.now = opts.now ?? (() => Date.now());
@@ -77,7 +89,10 @@ export class AccountAutoSwitchCoordinator {
     if (pool === "agy") assertAgyIsolationSupported(this.opts.getAgyVersion);
     return {
       accountKey: cacheKey(pool, accountId),
-      env: applyAccountEnvToBase(baseEnv, buildPoolIsolationEnv(pool, this.opts.store.accountHomeDir(pool, accountId), { mode: "probe" })),
+      env: applyAccountEnvToBase(
+        baseEnv,
+        buildPoolIsolationEnv(pool, this.opts.store.accountHomeDir(pool, accountId), { mode: "probe", platform: this.platform }),
+      ),
     };
   }
 
@@ -135,7 +150,12 @@ export class AccountAutoSwitchCoordinator {
       this.quotaCache.set(key, fb);
       return fb;
     }
-    const task = this.probeQuota(pool, accountId, readOptions)
+    const task = (async () => {
+      if (readOptions.env) {
+        await injectSystemProxyEnv(readOptions.env, this.platform, { detect: this.opts.detectSystemProxy });
+      }
+      return this.probeQuota(pool, accountId, readOptions);
+    })()
       .then((raw) => this.recordObservation(pool, accountId, raw))
       .catch(() => {
         const fb = cached ?? empty();

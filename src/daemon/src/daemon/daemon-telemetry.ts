@@ -18,8 +18,10 @@ import {
   type HostAgentActivity,
   type ProviderQuotaSnapshot,
 } from "@alook/shared";
+import { sanitizeChildEnv } from "@alook/shared/child-env";
 import type { AccountAutoSwitchCoordinator } from "../accounts/account-autoswitch.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
+import { injectSystemProxyEnv } from "./system-proxy.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
@@ -321,9 +323,20 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     const observedAccountId = target?.kind === "active" ? target.accountId : undefined;
     // Best-effort read-only background quota poll: results are discarded once
     // stopping is true, so never register in telemetryTasks or block stop().
-    const readPromise = readOptions
-      ? providerQuotaReader(backend, readOptions)
-      : providerQuotaReader(backend);
+    const readPromise = (async () => {
+      if (readOptions?.env) {
+        await injectSystemProxyEnv(readOptions.env);
+        return providerQuotaReader(backend, readOptions);
+      }
+      const proxyEnv = sanitizeChildEnv(process.env);
+      const injected = await injectSystemProxyEnv(proxyEnv);
+      if (injected.length > 0) {
+        return providerQuotaReader(backend, { ...readOptions, env: proxyEnv });
+      }
+      return readOptions
+        ? providerQuotaReader(backend, readOptions)
+        : providerQuotaReader(backend);
+    })();
     void readPromise.then((observed) => {
       if (deps.isStopping() || !observed) return;
       const tagged = deps.accountCoordinator?.tagObservation(backend, observed, observedAccountId) ?? observed;

@@ -23,6 +23,7 @@ import {
 } from "@alook/shared/community-cli-contract";
 import type { CredentialBroker } from "../credentials/index.js";
 import { applyAccountEnvToBase, stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
+import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
 import type { AccountEnvPatch, ResolveAccountEnvFn } from "../accounts/account-store.js";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import { toAgentBackendSelection } from "../runtime-config.js";
@@ -131,10 +132,13 @@ export function createWorkDriverHost(
     return createDefaultAgentDriverHost({ environment: baseEnv });
   }
   const baseEnv = { ...rawBase };
-  if (accountPatch) stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)]);
+  if (accountPatch) {
+    stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)], accountPatch.stripPrefixes);
+  }
   const hostStatic = accountPatch ? { ...accountPatch.env } : {};
   return {
     async prepareExecution() {
+      await injectSystemProxyEnv(baseEnv);
       const reg = cli.broker.mintWorkThread(channelId, cli.machineKey);
       return {
         ok: true,

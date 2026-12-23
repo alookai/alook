@@ -5,6 +5,7 @@ export { createDefaultAgentDriverHost } from "./host/default-host.js";
 export {
   claudeKeychainServiceName,
   createBuiltinProviderQuotaReader,
+  decodeMacKeychainSecret,
   readBuiltinProviderQuota,
   readCodexQuota,
   supportsBuiltinQuotaPolling,

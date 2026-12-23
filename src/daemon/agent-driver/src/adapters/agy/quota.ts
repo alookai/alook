@@ -274,6 +274,9 @@ export async function readAgyQuota(
   }
 
   const spec = agySpawnSpec(options.command, { ...options.probeDeps, homeDir: home }, options.platform);
+  const isolatedGeminiArgs = env.GEMINI_HOME?.trim()
+    ? ["--gemini_dir", geminiRoot, "--app_data_dir", "antigravity-cli"]
+    : [];
 
   try {
     // Use the dedicated non-interactive `agy usage --json` subcommand rather than
@@ -281,7 +284,7 @@ export async function readAgyQuota(
     // credentials are missing or cannot be refreshed (e.g. locked macOS Keychain).
     const child = (options.spawn ?? spawnAgentProcess)(
       spec.command,
-      [...spec.args, "usage", "--json"],
+      [...spec.args, ...isolatedGeminiArgs, "usage", "--json"],
       {
         cwd,
         env: buildAgyQuotaEnv(env),

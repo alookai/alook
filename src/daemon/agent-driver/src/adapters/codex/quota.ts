@@ -65,7 +65,11 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
   }
   const command = resolveCodexCommand(options.command, { ...options.probeDeps, homeDir: home }, platform, options.backend ?? "codex-cli");
   if (!command) return null;
-  const spec = resolveSpawnSpec("codex", ["app-server", "--listen", "stdio://"], command, { ...options.probeDeps, homeDir: home }, platform);
+  const hasExplicitCodexHome = Boolean(typeof env.CODEX_HOME === "string" && env.CODEX_HOME.trim());
+  const appServerArgs = hasExplicitCodexHome
+    ? ["-c", "cli_auth_credentials_store=file", "app-server", "--listen", "stdio://"]
+    : ["app-server", "--listen", "stdio://"];
+  const spec = resolveSpawnSpec("codex", appServerArgs, command, { ...options.probeDeps, homeDir: home }, platform);
   let identity = auth.kind === "oauth" ? `${auth.identity}\0${scopeGen()}` : `none\0${scopeGen()}`;
 
   let proc;

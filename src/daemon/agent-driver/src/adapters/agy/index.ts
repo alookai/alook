@@ -25,7 +25,7 @@ export class AgyDriver implements BackendAdapter<"agy"> {
     const { spawnEnv } = await prepareCliTransport(ctx);
     const spec = agySpawnSpec(resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command);
     const stateHome = agyStateHome(spawnEnv, ctx.workingDirectory);
-    const args = [...spec.args, "acp", "--process-per-session", "--gemini-dir", stateHome];
+    const args = [...spec.args, "acp", "--process-per-session", "--gemini-dir", stateHome, "--app-data-dir", "antigravity-cli"];
     return {
       stateHome,
       process: spawnAgentProcess(spec.command, args, {

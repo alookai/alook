@@ -68,11 +68,11 @@ const sampleSnapshot = {
 }
 
 describe("machine-accounts-contract", () => {
-  it("exports capability, exact 20 error codes, and resolves backend ids to pool ids", () => {
+  it("exports capability, exact 22 error codes, and resolves backend ids to pool ids", () => {
     expect(MACHINE_ACCOUNTS_CAPABILITY).toBe("accounts-v1")
     expect(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY).toBe("accounts-v1-reactive")
     expect(MACHINE_ACCOUNTS_MAX_PER_POOL).toBe(32)
-    expect(MACHINE_ACCOUNTS_ERROR_CODES).toHaveLength(20)
+    expect(MACHINE_ACCOUNTS_ERROR_CODES).toHaveLength(22)
     expect(MachineAccountsErrorCodeSchema.options).toEqual([...MACHINE_ACCOUNTS_ERROR_CODES])
     expect(MachineAccountPoolIdSchema.options).toEqual(["claude", "codex", "agy", "devin", "opencode"])
     expect(resolveMachineAccountPoolId("claude")).toBe("claude")
@@ -241,6 +241,7 @@ describe("machine-accounts-contract", () => {
       { type: "login_start", poolId: "devin", label: "  Devin Alt  " },
       { type: "login_start", poolId: "opencode", label: "  OpenCode Team  " },
       { type: "login_submit_code", poolId: "claude", flowId: "  flow_1  ", code: "  oauth-code-123  " },
+      { type: "login_submit_code", poolId: "agy", flowId: "flow_cb", code: `https://antigravity.google/oauth-callback?code=${"a".repeat(1200)}` },
       { type: "login_cancel", poolId: "claude", flowId: "flow_1" },
     ] as const
 
@@ -280,7 +281,7 @@ describe("machine-accounts-contract", () => {
       { type: "login_start", poolId: "claude", label: "   " },
       { type: "login_submit_code", poolId: "claude", flowId: "   ", code: "abc" },
       { type: "login_submit_code", poolId: "claude", flowId: "flow_1", code: "   " },
-      { type: "login_submit_code", poolId: "claude", flowId: "flow_1", code: "c".repeat(513) },
+      { type: "login_submit_code", poolId: "claude", flowId: "flow_1", code: "c".repeat(4097) },
       { type: "login_cancel", poolId: "claude", flowId: "" },
     ]) {
       expect(MachineAccountsOperationSchema.safeParse(invalidOp).success).toBe(false)
