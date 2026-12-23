@@ -7,7 +7,7 @@ import { act, waitFor, renderHook, render as rtlRender } from "@/test/react-dom-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryProvider } from "@/app/c/query-provider"
 import { communityKeys } from "@/lib/query-keys"
-import { captureCommunityLiveSnapshotToken, publishAccountAttentionSnapshot, getCanonicalCommunityChannels, retireCommunityChannelReading } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, ingestDms, publishAccountAttentionSnapshot, publishCommunityFriendships, getCanonicalCommunityChannels, retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { channelMetadataOptions, isChannelMetadataTokenCurrent } from "@/lib/community/channels/channel-metadata"
@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => ({
   onOpenChange: vi.fn(),
   latestEpoch: 0,
   needsInputWorkThreadCount: 0,
+  inboxOpen: true,
 }))
 
 const unreadDm: UnreadDm = {
@@ -125,7 +126,7 @@ vi.mock("@/hooks/community/use-inbox", () => ({
 }))
 vi.mock("@/hooks/community/use-inbox-auto-collapse", () => ({
   useInboxAutoCollapse: () => ({
-    open: true,
+    open: mocks.inboxOpen,
     onOpenChange: (...args: unknown[]) => mocks.onOpenChange(...args),
     beginProjection: (...args: unknown[]) => mocks.begin(...args),
     markProjectionSubmitted: (...args: unknown[]) => mocks.submitted(...args),
@@ -1426,6 +1427,99 @@ describe("useShellInboxController", () => {
       other.unmount()
     } finally {
       resetAnalyticsFoundationForTests()
+    }
+  })
+
+  it("does not re-render on DM or friend presence flips when Inbox is closed, and never subscribes to friend presence", async () => {
+    mocks.inboxOpen = false
+    let renders = 0
+    let current!: Result
+    let queryClient!: QueryClient
+    let restoring = true
+    const router = { push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }
+    const cancelPendingNavigation = vi.fn()
+    const captureOptions = {
+      router,
+      cancelPendingNavigation,
+      publishedHref: "/c/channels/s1",
+      navigationPending: false,
+      pendingHref: null,
+      viewerId: "viewer",
+    }
+    const onResult = (result: Result, client: QueryClient, pending: boolean) => {
+      renders += 1
+      current = result
+      queryClient = client
+      restoring = pending
+    }
+
+    let view!: ReturnType<typeof rtlRender>
+    try {
+      await act(async () => {
+        view = rtlRender(createElement(
+          QueryProvider,
+          { userId: "viewer" },
+          createElement(Capture, { options: captureOptions, onResult }),
+        ))
+      })
+      await waitFor(() => expect(restoring).toBe(false))
+      const registry = getCommunityDbRegistry(queryClient)!
+      const pinnedDmRow = dmListRowFixture({
+        id: "dm-presence-1",
+        userId: "u-dm-presence",
+        name: "DM Peer",
+        discriminator: "1234",
+        avatar: "D",
+        status: "offline",
+        preview: "hi",
+        pinnedAt: "2026-12-23T00:00:00.000Z",
+      }, "viewer")
+      await act(async () => {
+        ingestDms(registry, { conversations: [pinnedDmRow] })
+        queryClient.setQueryData(communityKeys.dms(), { ids: ["dm-presence-1"] })
+        await publishCommunityFriendships(queryClient, [
+          { id: "fr-1", userId: "u-friend-presence", kind: "accepted", sub: "" },
+        ], { token: captureCommunityLiveSnapshotToken(queryClient) })
+      })
+
+      const rendersWhileClosed = renders
+      await act(async () => {
+        registry.runtime.ws.actions.setPresence("u-dm-presence", "online")
+        registry.runtime.ws.actions.setPresence("u-friend-presence", "online")
+        await Promise.resolve()
+      })
+      expect(renders).toBe(rendersWhileClosed)
+
+      // Open Inbox and switch to Pinned tab -> DM presence subscribes while friend presence stays unsubscribed
+      mocks.inboxOpen = true
+      await act(async () => {
+        view.rerender(createElement(
+          QueryProvider,
+          { userId: "viewer" },
+          createElement(Capture, { options: captureOptions, onResult }),
+        ))
+      })
+      await act(async () => {
+        current.popoverProps.onActiveTabChange?.("pinned")
+      })
+      expect(current.popoverProps.pinnedDms?.[0]?.presence).toBe("online")
+
+      const rendersOnPinnedTab = renders
+      await act(async () => {
+        registry.runtime.ws.actions.setPresence("u-friend-presence", "offline")
+        await Promise.resolve()
+      })
+      expect(renders).toBe(rendersOnPinnedTab)
+
+      await act(async () => {
+        registry.runtime.ws.actions.setPresence("u-dm-presence", "offline")
+        await Promise.resolve()
+      })
+      expect(current.popoverProps.pinnedDms?.[0]?.presence).toBe("offline")
+
+      view.unmount()
+    } finally {
+      mocks.inboxOpen = true
     }
   })
 })

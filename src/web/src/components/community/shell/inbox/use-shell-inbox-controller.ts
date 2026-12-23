@@ -207,10 +207,17 @@ export function useShellInboxController({
     pinned: 0,
     marked: 0,
   })
+  const inbox = useInboxAutoCollapse({
+    queryClient,
+    publishedHref,
+    navigationPending,
+    pendingHref,
+    onClose: onCloseExtension,
+  })
   const inboxMarked = useInboxMarked(markedTabOpened)
-  const dmsQuery = useDms(pinnedTabOpened, true)
+  const dmsQuery = useDms(pinnedTabOpened, true, { includePresence: inbox.open && pinnedTabOpened })
   const dms = dmsQuery.dms
-  const { blocked } = useFriends({ enabled: false })
+  const { blocked } = useFriends({ enabled: false, includePresence: false })
   const pinDm = usePinDm()
   const blockedUserIds = useMemo(() => {
     if (blocked.length === 0) return undefined
@@ -234,13 +241,6 @@ export function useShellInboxController({
   const addReaction = useAddReactionApi()
   const acceptFriendRequest = useAcceptFriendRequest()
   const rejectFriendRequest = useRejectFriendRequest()
-  const inbox = useInboxAutoCollapse({
-    queryClient,
-    publishedHref,
-    navigationPending,
-    pendingHref,
-    onClose: onCloseExtension,
-  })
   const replyJumpGuard = useInboxReplyJumpGuard(viewerId)
   const triage = useInboxTriageController({
     queryClient,

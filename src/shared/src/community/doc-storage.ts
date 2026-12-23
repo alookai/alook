@@ -385,6 +385,64 @@ export async function putPublicDocEdgeCache(
   }
 }
 
+const PUBLIC_SLIDE_ASSET_EDGE_CACHE_TTL_S = 15
+const PUBLIC_SLIDE_ASSET_EDGE_CACHE_MAX_BYTES = 2 * 1024 * 1024
+
+function publicSlideAssetEdgeCacheKey(token: string, name: string): Request {
+  return new Request(
+    `https://alook.internal/public-slide-asset/${encodeURIComponent(token)}/${encodeURIComponent(name)}`,
+    { method: "GET" },
+  )
+}
+
+export async function matchPublicSlideAssetEdgeCache(token: string, name: string): Promise<Response | null> {
+  const cache = getDefaultEdgeCache()
+  if (!cache) return null
+  try {
+    const hit = await cache.match(publicSlideAssetEdgeCacheKey(token, name))
+    if (!hit) return null
+    const headers = new Headers(hit.headers)
+    headers.set("Cache-Control", "private, no-cache")
+    return new Response(hit.body, {
+      status: hit.status,
+      statusText: hit.statusText,
+      headers,
+    })
+  } catch {
+    return null
+  }
+}
+
+export async function putPublicSlideAssetEdgeCache(
+  token: string,
+  name: string,
+  response: Response,
+): Promise<void> {
+  if (response.status !== 200) return
+  const cacheControl = response.headers.get("cache-control") ?? ""
+  if (cacheControl.toLowerCase().includes("no-store")) return
+  const contentLength = Number(response.headers.get("content-length"))
+  if (!Number.isFinite(contentLength) || contentLength <= 0 || contentLength > PUBLIC_SLIDE_ASSET_EDGE_CACHE_MAX_BYTES) {
+    return
+  }
+  const cache = getDefaultEdgeCache()
+  if (!cache) return
+  try {
+    const cloned = response.clone()
+    const headers = new Headers(cloned.headers)
+    headers.set("Cache-Control", `public, max-age=${PUBLIC_SLIDE_ASSET_EDGE_CACHE_TTL_S}`)
+    await cache.put(
+      publicSlideAssetEdgeCacheKey(token, name),
+      new Response(cloned.body, {
+        status: cloned.status,
+        statusText: cloned.statusText,
+        headers,
+      }),
+    )
+  } catch {
+  }
+}
+
 export async function purgePublicDocEdgeCache(token: string | null | undefined, variant?: string): Promise<void> {
   if (!token) return
   const cache = getDefaultEdgeCache()

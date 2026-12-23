@@ -203,4 +203,60 @@ describe("community read-state lifecycle reconciliation", () => {
     expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
     expect(attentionCalls()).toHaveLength(1)
   })
+
+  it("deduplicates /me/read-state between onAuthenticated and onReconnect while still reconciling retained-socket reconnects and retrying failures", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    flushEffects()
+
+    let failReadStateOnce = false
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      const url = String(path)
+      if (url.startsWith("/api/community/users/me/read-state")) {
+        if (failReadStateOnce) {
+          failReadStateOnce = false
+          throw new Error("transient read-state error")
+        }
+        return { revision: 1, readStates: [] }
+      }
+      if (url.startsWith("/api/community/users/me/attention")) return emptyAttention
+      if (url === "/api/community/users/me/notifications") return []
+      if (url === "/api/community/users/u_me/profile") {
+        return { id: "u_me", name: "Me", discriminator: "0001", image: null, avatar: null, avatarVersion: 1, aboutMe: "", bannerColor: null, mutualServers: 0, statusEmoji: null, statusText: null, kind: "human" }
+      }
+      throw new Error(`unexpected API fetch: ${url}`)
+    })
+    getCommunityApiFetchMock().mockClear()
+
+    // 1. Fresh auth.ok reconnect: onDisconnect -> onAuthenticated + onReconnect -> exactly 1 /me/read-state call
+    await act(async () => {
+      capturedUseUserWsOptions!.onDisconnect?.()
+      await capturedUseUserWsOptions!.onAuthenticated!()
+      await capturedUseUserWsOptions!.onReconnect!({ reconnectDurationMs: 0 })
+    })
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/read-state")),
+    ).toHaveLength(1)
+
+    // 2. Retained-socket pong reconnect (after disconnect cleared prior run, no onAuthenticated): onReconnect still fetches /me/read-state once
+    getCommunityApiFetchMock().mockClear()
+    await act(async () => {
+      capturedUseUserWsOptions!.onDisconnect?.()
+      await capturedUseUserWsOptions!.onReconnect!({ reconnectDurationMs: 0 })
+    })
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/read-state")),
+    ).toHaveLength(1)
+
+    // 3. Failed onAuthenticated read-state is not reused -> onReconnect retries /me/read-state
+    getCommunityApiFetchMock().mockClear()
+    failReadStateOnce = true
+    await act(async () => {
+      capturedUseUserWsOptions!.onDisconnect?.()
+      await Promise.resolve(capturedUseUserWsOptions!.onAuthenticated!()).catch(() => undefined)
+      await capturedUseUserWsOptions!.onReconnect!({ reconnectDurationMs: 0 })
+    })
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/read-state")),
+    ).toHaveLength(2)
+  })
 })

@@ -748,16 +748,29 @@ export function clearAttentionScopeOptimistically(registry: CommunityDbRegistry,
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.scopeId === scopeId)
   const latestSeq = Math.max(scope?.lastUnreadSeq ?? 0, scope?.lastAttentionSeq ?? 0)
   const onRollback = targetSeq >= latestSeq ? notifyWorkChannelsMarkedRead(registry, [scopeId]) : undefined
-  const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
   const items = collectionRows(registry, "attentionItems").filter((item) => item.scopeId === scopeId && item.kind !== "question")
-  const seqOf = (item: AttentionItemRow) => item.readTarget?.seq ?? item.openerSeq ?? (item.messageId ? messages.get(item.messageId)?.seq : undefined)
-  const removed = items.filter((item) => (seqOf(item) ?? scope?.lastUnreadSeq ?? 0) <= targetSeq)
-  const surviving = items.filter((item) => (item.kind === "mention" || item.kind === "reply") && (seqOf(item) ?? -1) > targetSeq).length
+  const itemIds = new Set<string>()
+  const itemDomains = new Map<string, "mentions">()
+  let surviving = 0
+  if (items.length > 0) {
+    for (const item of items) {
+      const seq = item.readTarget?.seq
+        ?? item.openerSeq
+        ?? (item.messageId ? readCommunityCollectionRow(registry, "messages", item.messageId)?.seq : undefined)
+      if ((seq ?? scope?.lastUnreadSeq ?? 0) <= targetSeq) {
+        itemIds.add(item.id)
+        itemDomains.set(item.id, "mentions")
+      }
+      if ((item.kind === "mention" || item.kind === "reply") && (seq ?? -1) > targetSeq) {
+        surviving += 1
+      }
+    }
+  }
   const clearedAttentionCount = Math.max(0, (scope?.attentionCount ?? 0) - surviving)
   return beginAttentionIntent(registry, {
     scopeId, targetSeq, clearedAttentionCount, onRollback,
     floors: new Map([[scopeId, { throughSeq: targetSeq, clearedCount: clearedAttentionCount, domain: scope?.serverId == null ? "dms" : "channels", ordinary: true, mentions: true }]]),
-    itemIds: new Set(removed.map((item) => item.id)), itemDomains: new Map(removed.map((item) => [item.id, "mentions" as const])),
+    itemIds, itemDomains,
   }) as AttentionScopeOptimisticSnapshot
 }
 

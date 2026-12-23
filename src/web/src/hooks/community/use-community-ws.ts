@@ -15,6 +15,9 @@ import {
 } from "@/hooks/use-user-ws"
 
 import {
+  recordForegroundRun,
+} from "@/lib/community/ws/foreground-reconcile-runs"
+import {
   noteCommunityWsDisconnect,
   reconcileCommunityForeground,
   reconcileCommunityWsReconnect,
@@ -417,7 +420,9 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       await withCommunityCollectionWrites(registry, () => runtime.ws.actions.setPresence(viewerId, "online"))
     }
     if (isReconnect || !deferInitialReadStateRef.current) {
-      await reconcileAccountReadState(queryClient)
+      await recordForegroundRun(queryClient, "cached-read-state", "cached-read-state", async () => {
+        await reconcileAccountReadState(queryClient)
+      })
     }
   }, [publishFocus, queryClient, runtime.ws.actions, runtime.lifecycle, viewToken])
   const isCurrentActiveViewer = useCallback(

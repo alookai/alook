@@ -117,6 +117,31 @@ describe("useCommunityWsStore", () => {
     expect(nativeStore.get().seenMessageIds.size).toBe(0)
   })
 
+  it("triggers zero store subscriber broadcasts on message and delivery-operation dedup mutations", () => {
+    let broadcasts = 0
+    const sub = nativeStore.subscribe(() => {
+      broadcasts += 1
+    })
+    try {
+      for (let i = 0; i <= SEEN_MESSAGE_MAX + 5; i += 1) {
+        nativeStore.actions.markSeenMessage(`seen-${i}`)
+      }
+      for (let i = 0; i <= SEEN_DELIVERY_OPERATION_MAX + 5; i += 1) {
+        const digest = i.toString(16).padStart(64, "0")
+        expect(nativeStore.actions.observeDeliveryOperation(`op-nb-${i}`, digest)).toBe("new")
+        expect(nativeStore.actions.completeDeliveryOperation(`op-nb-${i}`, digest)).toBe(true)
+        expect(nativeStore.actions.observeDeliveryOperation(`op-nb-${i}`, digest)).toBe("duplicate")
+      }
+      expect(broadcasts).toBe(0)
+      expect(nativeStore.actions.hasSeenMessage("seen-0")).toBe(false)
+      expect(nativeStore.actions.hasSeenMessage(`seen-${SEEN_MESSAGE_MAX + 5}`)).toBe(true)
+      expect(nativeStore.get().seenMessageIds.size).toBe(SEEN_MESSAGE_TRIM_TO + 5)
+      expect(nativeStore.get().seenDeliveryOperations.size).toBe(SEEN_DELIVERY_OPERATION_TRIM_TO + 5)
+    } finally {
+      sub.unsubscribe()
+    }
+  })
+
   it("keeps audit facts outside the transient owner", () => {
     expect(nativeStore.get()).not.toHaveProperty("botAuditEvents")
   })

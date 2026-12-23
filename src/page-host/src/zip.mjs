@@ -56,7 +56,11 @@ export function isAllowedStaticPagePath(relPath) {
 }
 
 export function unpackStaticPageZip(rawBytes, limits = PAGE_ZIP_LIMITS) {
-  const zip = Buffer.isBuffer(rawBytes) ? rawBytes : Buffer.from(rawBytes);
+  const zip = Buffer.isBuffer(rawBytes)
+    ? rawBytes
+    : ArrayBuffer.isView(rawBytes)
+      ? Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+      : Buffer.from(rawBytes);
   if (zip.length > limits.maxCompressedBytes) {
     throw new StaticZipError("Page archive exceeds compressed size limit", 413);
   }

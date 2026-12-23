@@ -564,4 +564,163 @@ describe("GET /p/:token public share route", () => {
     expect(fetchCalls).toEqual([`/api/public/pages/${validToken}/viewer-token`])
     expect(frame.src).toBe("https://art-public123456.alook.page/_pub/v2/refreshed/index.html")
   })
+
+  it("uses community:publicPageAsset for 35+ slide image bursts, edge-caches <= 2 MiB 200s with 304 support, skips >2 MiB/404s, and preserves revocation", async () => {
+    const { RATE_LIMITS } = await import("@alook/shared")
+    expect(RATE_LIMITS["community:publicPageAsset"]).toMatchObject({
+      windowMs: 60_000,
+      max: 300,
+      failClosed: false,
+      auth: "unauthenticated",
+      keyKind: "ip",
+      storage: "sharded",
+    })
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+      "base64",
+    )
+    const oversizedBytes = new Uint8Array(2 * 1024 * 1024 + 1)
+    const r2Get = vi.fn(async (key: string) => {
+      if (key === "pages/page_slides/assets/huge.png") {
+        return {
+          etag: "huge_etag",
+          httpEtag: '"huge_etag"',
+          size: oversizedBytes.byteLength,
+          httpMetadata: { contentType: "image/png" },
+          customMetadata: {},
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(oversizedBytes)
+              controller.close()
+            },
+          }),
+          arrayBuffer: async () => {
+            throw new Error("should not buffer streamed asset")
+          },
+        }
+      }
+      const match = /^pages\/page_slides\/assets\/slide-(\d+)\.png$/.exec(key)
+      if (!match) return null
+      return {
+        etag: `etag_${match[1]}`,
+        httpEtag: `"etag_${match[1]}"`,
+        size: png.byteLength,
+        httpMetadata: { contentType: "image/png" },
+        customMetadata: {},
+        arrayBuffer: async () => new Uint8Array(png).buffer,
+      }
+    })
+    const env = makeEnv({
+      ALOOK_PAGE_HOST: undefined,
+      COMMUNITY_MEDIA: { get: r2Get } as unknown as R2Bucket,
+    })
+    mocks.byToken.mockResolvedValue({
+      id: "page_slides",
+      artifactId: "sld_public",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "slides",
+      title: "Large Deck",
+      createdAt: "2026-12-23T00:00:00.000Z",
+    })
+
+    const cacheStore = new Map<string, { body: Uint8Array; status: number; headers: [string, string][] }>()
+    const cachePut = vi.fn(async (req: Request, res: Response) => {
+      cacheStore.set(req.url, {
+        body: new Uint8Array(await res.arrayBuffer()),
+        status: res.status,
+        headers: [...res.headers.entries()],
+      })
+    })
+    const cacheMatch = vi.fn(async (req: Request) => {
+      const entry = cacheStore.get(req.url)
+      if (!entry) return undefined
+      return new Response(entry.body.slice(), { status: entry.status, headers: entry.headers })
+    })
+    vi.stubGlobal("caches", { default: { match: cacheMatch, put: cachePut, delete: vi.fn() } })
+
+    const counts = new Map<string, number>()
+    mocks.rate.mockImplementation(async (_env: unknown, policy: string, key: string) => {
+      const bucketKey = `${policy}:${key}`
+      const next = (counts.get(bucketKey) ?? 0) + 1
+      counts.set(bucketKey, next)
+      const limit = RATE_LIMITS[policy as keyof typeof RATE_LIMITS].max
+      return next <= limit ? { allowed: true } : { allowed: false, retryAfterSec: 60 }
+    })
+
+    try {
+      for (let i = 1; i <= 35; i += 1) {
+        const res = await app.request(
+          `https://alook.page/p/${validToken}/assets/slide-${i}.png`,
+          { headers: { "cf-connecting-ip": "203.0.113.9" } },
+          env,
+        )
+        expect(res.status).toBe(200)
+        expect(res.headers.get("cache-control")).toBe("private, no-cache")
+      }
+      expect(mocks.rate).toHaveBeenCalledTimes(35)
+      for (const call of mocks.rate.mock.calls) {
+        expect(call[1]).toBe("community:publicPageAsset")
+      }
+      expect(cachePut).toHaveBeenCalledTimes(35)
+      const firstStored = cacheStore.values().next().value!
+      expect(new Headers(firstStored.headers).get("cache-control")).toBe("public, max-age=15")
+
+      // Reload hits edge cache with zero D1/R2 reads for both 200 and If-None-Match 304
+      mocks.byToken.mockClear()
+      r2Get.mockClear()
+      const hit200 = await app.request(
+        `https://alook.page/p/${validToken}/assets/slide-1.png`,
+        { headers: { "cf-connecting-ip": "203.0.113.9" } },
+        env,
+      )
+      expect(hit200.status).toBe(200)
+      expect(hit200.headers.get("cache-control")).toBe("private, no-cache")
+      expect(mocks.byToken).not.toHaveBeenCalled()
+      expect(r2Get).not.toHaveBeenCalled()
+
+      const hit304 = await app.request(
+        `https://alook.page/p/${validToken}/assets/slide-1.png`,
+        { headers: { "cf-connecting-ip": "203.0.113.9", "If-None-Match": hit200.headers.get("etag")! } },
+        env,
+      )
+      expect(hit304.status).toBe(304)
+      expect(hit304.headers.get("etag")).toBe('"etag_1"')
+      expect(mocks.byToken).not.toHaveBeenCalled()
+      expect(r2Get).not.toHaveBeenCalled()
+
+      // Oversized (>2 MiB) asset streams 200 and skips edge cache put
+      cachePut.mockClear()
+      const hugeRes = await app.request(
+        `https://alook.page/p/${validToken}/assets/huge.png`,
+        { headers: { "cf-connecting-ip": "203.0.113.9" } },
+        env,
+      )
+      expect(hugeRes.status).toBe(200)
+      expect((await hugeRes.arrayBuffer()).byteLength).toBe(oversizedBytes.byteLength)
+      expect(cachePut).not.toHaveBeenCalled()
+
+      // Missing (404) and revoked uncached assets are never cached
+      const missingRes = await app.request(
+        `https://alook.page/p/${validToken}/assets/missing.png`,
+        { headers: { "cf-connecting-ip": "203.0.113.9" } },
+        env,
+      )
+      expect(missingRes.status).toBe(404)
+      expect(cachePut).not.toHaveBeenCalled()
+
+      cacheStore.clear()
+      mocks.byToken.mockResolvedValueOnce(null)
+      const revokedRes = await app.request(
+        `https://alook.page/p/${validToken}/assets/slide-1.png`,
+        { headers: { "cf-connecting-ip": "203.0.113.9" } },
+        env,
+      )
+      expect(revokedRes.status).toBe(404)
+      expect(cachePut).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
