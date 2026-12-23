@@ -4,6 +4,8 @@ import {
   formatCanonicalMessageRef,
   formatHandle,
   formatSeq,
+  PARTICIPANT_SOURCE,
+  WS_EVENTS,
   type CommunityAgentCursor,
   type CommunityCliAckResponse,
 } from "@alook/shared"
@@ -12,6 +14,7 @@ import { flattenError } from "zod"
 import type { ApiWorkThreadMachineActor } from "../types"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { createMessageWithThread } from "./create-channels"
+import { fanOutToUsers } from "./fanout"
 import {
   CLIENT_NONCE_CONFLICT_ERROR,
   createCommunityMessage,
@@ -149,7 +152,13 @@ export async function handleBotSend(
     const coveredTargetCursors: CommunityAgentCursor[] = []
     const unverifiedTargetCursors: CommunityAgentCursor[] = []
     for (const cursor of targetAckCursors) {
-      if (!workThreadActor && !isReplay && committedTargetSeq !== null && cursor.seq < committedTargetSeq) {
+      if (
+        !workThreadActor
+        && !skipOwnerDmAlignment
+        && !isReplay
+        && committedTargetSeq !== null
+        && cursor.seq < committedTargetSeq
+      ) {
         coveredTargetCursors.push({ channel: cursor.channel, channelId, seq: cursor.seq })
       } else {
         unverifiedTargetCursors.push(cursor)
@@ -411,6 +420,69 @@ export async function handleBotSend(
     if (replay) return replay
   }
 
+  const hasDeliverableUnread = (scopeLatestSeq: number) =>
+    scopeLatestSeq > seen
+      ? withD1Retry(
+          () =>
+            target.kind === "thread"
+              ? queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(
+                  db,
+                  botUserId,
+                  channelId,
+                  seen,
+                  { ignoreParticipation: true },
+                )
+              : queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(
+                  db,
+                  botUserId,
+                  channelId,
+                  seen,
+                ),
+          { route: "community/messages:has-unread" },
+        )
+      : Promise.resolve(false)
+
+  const blockUnalignedResponse = async (scopeLatestSeq: number): Promise<Response> => {
+    const replay = await replayResponse()
+    if (replay) return replay
+    if (target.kind === "thread" && resolved.value.prefetchedThreadParticipant !== true) {
+      const joined = await withD1Retry(
+        () =>
+          queries.communityThread.addThreadParticipant(db, {
+            threadChannelId: channelId,
+            userId: botUserId,
+            source: PARTICIPANT_SOURCE.ADDED,
+            floorMode: "zero",
+            initialHasUnread: true,
+          }),
+        { route: "community/messages:thread-alignment-join" },
+      )
+      if (joined) {
+        const event = {
+          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+          relation: "notify",
+          present: true,
+          serverId: target.serverId,
+          channelId,
+          userId: botUserId,
+        } as const
+        const work = queries.communityThread
+          .listThreadParticipantUserIds(db, channelId)
+          .then((recipients) => fanOutToUsers(deps, [...new Set(recipients)], event))
+          .catch((err) =>
+            log.warn("bot_thread_auto_join_fanout_failed", { botUserId, channelId, err: String(err) }),
+          )
+        deps.executionCtx?.waitUntil(work)
+      }
+    }
+    return Response.json({
+      state: "blocked",
+      reason: "unaligned",
+      unreadCount: Math.max(1, scopeLatestSeq - seen),
+      latestSeq: scopeLatestSeq,
+    })
+  }
+
   if (requireAlignment) {
     if (currentLatestSeq === undefined) {
       ;[currentLatestSeq, readState] = await Promise.all([
@@ -418,7 +490,12 @@ export async function handleBotSend(
           route: "community/messages:latest-seq",
         }),
         withD1Retry(
-          () => queries.communityReadState.getReadState(db, { userId: botUserId, ...scopeTarget }),
+          async () => ({
+            lastReadSeq: await queries.communityReadState.getEffectiveWatermarkSeq(db, {
+              userId: botUserId,
+              ...scopeTarget,
+            }),
+          }),
           { route: "community/messages:read-state" },
         ),
       ])
@@ -426,28 +503,8 @@ export async function handleBotSend(
     if (currentLatestSeq !== undefined) {
       latestSeq = currentLatestSeq
       seen = Math.max(readState?.lastReadSeq ?? 0, body.seenUpToSeq ?? 0, targetAckSeq)
-      const hasUnread =
-        latestSeq > seen
-          ? await withD1Retry(
-              () =>
-                queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(
-                  db,
-                  botUserId,
-                  channelId,
-                  seen,
-                ),
-              { route: "community/messages:has-unread" },
-            )
-          : false
-      if (hasUnread) {
-        const replay = await replayResponse()
-        if (replay) return replay
-        return Response.json({
-          state: "blocked",
-          reason: "unaligned",
-          unreadCount: Math.max(0, latestSeq - seen),
-          latestSeq,
-        })
+      if (await hasDeliverableUnread(latestSeq)) {
+        return blockUnalignedResponse(latestSeq)
       }
     }
   }
@@ -469,21 +526,43 @@ export async function handleBotSend(
     pagePublication = prepared
   }
 
+  const retryOrBlockOnSeqConflict = async <
+    T extends { ok: true } | { ok: false; status: number; error: string; code?: string; hint?: string },
+  >(
+    initial: T,
+    retryWithSeq: (expectedSeq: number) => Promise<T>,
+    route: string,
+  ): Promise<{ kind: "result"; value: T } | { kind: "blocked"; response: Response }> => {
+    if (initial.ok || !requireAlignment || initial.status !== 409 || initial.error !== "seq_conflict") {
+      return { kind: "result", value: initial }
+    }
+    const freshLatestSeq = await withD1Retry(
+      () => queries.communityAgentInbox.getLatestSeqForScope(db, channelId),
+      { route },
+    )
+    if (await hasDeliverableUnread(freshLatestSeq)) {
+      return { kind: "blocked", response: await blockUnalignedResponse(freshLatestSeq) }
+    }
+    const retried = await retryWithSeq(freshLatestSeq)
+    if (!retried.ok && retried.status === 409 && retried.error === "seq_conflict") {
+      const blockSeq = await withD1Retry(
+        () => queries.communityAgentInbox.getLatestSeqForScope(db, channelId),
+        { route },
+      )
+      return { kind: "blocked", response: await blockUnalignedResponse(blockSeq) }
+    }
+    return { kind: "result", value: retried }
+  }
+
   if (target.kind === "forum") {
-    const created = await createForumOpener(target.serverId, latestSeq, true)
+    const attempt = await retryOrBlockOnSeqConflict(
+      await createForumOpener(target.serverId, latestSeq, true),
+      (nextSeq) => createForumOpener(target.serverId, nextSeq, true),
+      "community/messages:forum-fresh-latest-seq",
+    )
+    if (attempt.kind === "blocked") return attempt.response
+    const created = attempt.value
     if (!created.ok) {
-      if (requireAlignment && created.status === 409 && created.error === "seq_conflict") {
-        const freshLatestSeq = await withD1Retry(
-          () => queries.communityAgentInbox.getLatestSeqForScope(db, channelId),
-          { route: "community/messages:forum-fresh-latest-seq" },
-        )
-        return Response.json({
-          state: "blocked",
-          reason: "unaligned",
-          unreadCount: Math.max(0, freshLatestSeq - seen),
-          latestSeq: freshLatestSeq,
-        })
-      }
       return Response.json(
         {
           error: created.error,
@@ -579,61 +658,58 @@ export async function handleBotSend(
         ]
       : undefined
 
-  const result = await createCommunityMessage(deps, {
-    authorId: botUserId,
-    authorKind,
-    target,
-    body: { content: effectiveContent, replyToId },
-    source: "cli",
-    deferBroadcast: true,
-    ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
-    ...(resolvedChannel ? { resolvedChannel } : {}),
-    ...(resolvedChannelAccess?.isPrivate !== undefined
-      ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
-      : {}),
-    ...(resolvedChannelAccess?.parentChannel !== undefined
-      ? { resolvedParentChannel: resolvedChannelAccess.parentChannel }
-      : {}),
-    ...(target.kind !== "dm" && resolved.value.canonicalRef
-      ? { resolvedChannelRef: resolved.value.canonicalRef }
-      : {}),
-    ...(resolved.value.dmPeerIsBot !== undefined
-      ? { resolvedDmPeerIsBot: resolved.value.dmPeerIsBot }
-      : {}),
-    ...(resolved.value.prefetchedThreadParticipant
-      ? { authorAlreadyThreadParticipant: true }
-      : {}),
-    ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
-    attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
-    ...(workThreadActor ? { attachmentUploadScope: "work_thread" as const } : {}),
-    clientNonce: body.nonce,
-    skipNoncePrecheck: true,
-    ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
-    ...(preparedQuestion
-      ? {
-          type: preparedQuestion.type,
-          embeds: preparedQuestion.embeds,
-          explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
-        }
-      : targetWorkThread
-        ? { explicitMentionedUserIds: workMentionedBotUserIds ?? [] }
+  const sendMessageOnce = (expectedSeq?: number) =>
+    createCommunityMessage(deps, {
+      authorId: botUserId,
+      authorKind,
+      target,
+      body: { content: effectiveContent, replyToId },
+      source: "cli",
+      deferBroadcast: true,
+      ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
+      ...(resolvedChannel ? { resolvedChannel } : {}),
+      ...(resolvedChannelAccess?.isPrivate !== undefined
+        ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
         : {}),
-    ...(!preparedQuestion && pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
-    ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
-  })
+      ...(resolvedChannelAccess?.parentChannel !== undefined
+        ? { resolvedParentChannel: resolvedChannelAccess.parentChannel }
+        : {}),
+      ...(target.kind !== "dm" && resolved.value.canonicalRef
+        ? { resolvedChannelRef: resolved.value.canonicalRef }
+        : {}),
+      ...(resolved.value.dmPeerIsBot !== undefined
+        ? { resolvedDmPeerIsBot: resolved.value.dmPeerIsBot }
+        : {}),
+      ...(resolved.value.prefetchedThreadParticipant
+        ? { authorAlreadyThreadParticipant: true }
+        : {}),
+      ...(expectedSeq !== undefined ? { expectedSeq } : {}),
+      attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
+      ...(workThreadActor ? { attachmentUploadScope: "work_thread" as const } : {}),
+      clientNonce: body.nonce,
+      skipNoncePrecheck: true,
+      ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
+      ...(preparedQuestion
+        ? {
+            type: preparedQuestion.type,
+            embeds: preparedQuestion.embeds,
+            explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
+          }
+        : targetWorkThread
+          ? { explicitMentionedUserIds: workMentionedBotUserIds ?? [] }
+          : {}),
+      ...(!preparedQuestion && pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
+      ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
+    })
+
+  const sendAttempt = await retryOrBlockOnSeqConflict(
+    await sendMessageOnce(latestSeq),
+    (nextSeq) => sendMessageOnce(nextSeq),
+    "community/messages:fresh-latest-seq",
+  )
+  if (sendAttempt.kind === "blocked") return sendAttempt.response
+  const result = sendAttempt.value
   if (!result.ok) {
-    if (requireAlignment && result.status === 409 && result.error === "seq_conflict") {
-      const freshLatestSeq = await withD1Retry(
-        () => queries.communityAgentInbox.getLatestSeqForScope(db, channelId),
-        { route: "community/messages:fresh-latest-seq" },
-      )
-      return Response.json({
-        state: "blocked",
-        reason: "unaligned",
-        unreadCount: Math.max(0, freshLatestSeq - seen),
-        latestSeq: freshLatestSeq,
-      })
-    }
     return Response.json(
       {
         error: result.error,

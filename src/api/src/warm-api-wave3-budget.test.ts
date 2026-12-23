@@ -702,7 +702,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   const isStandaloneSelectFrom = (sql: string, table: string) =>
-    new RegExp(`^select\\s+[\\w\\s,".\\*]+\\s+from\\s+"${table}"`, "i").test(sql.trim())
+    new RegExp(`^select\\s+[\\w\\s,".\\*()]+\\s+from\\s+"${table}"`, "i").test(sql.trim())
 
   it("3C: POST /channels/resolve/messages (bot reply) batches preflight, skips post-write re-reads, and defers fanout to waitUntil", async () => {
     sqlite

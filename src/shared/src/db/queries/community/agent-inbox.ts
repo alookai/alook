@@ -96,6 +96,11 @@ export { listMessagesBySeq };
 export type RawAgentMessage = RawSeqMessage;
 
 const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') != 'system'`;
+const nonSilentWorkTurn = sql`NOT (
+  ${communityChannel.type} = 'work_thread'
+  AND ${communityMessage.authorRole} = 'work_agent'
+  AND trim(COALESCE(${communityMessage.content}, ''), ' ' || char(9, 10, 13)) IN ('NO_REPLY', '\`NO_REPLY\`')
+)`;
 const channelJoinBaselineGuard = sql`
   ${communityMessage.createdAt} > COALESCE(
     ${communityChannelMember.addedAt},
@@ -598,6 +603,7 @@ const agentUnreadMessageWindow = or(
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
     nonSystemAgentMessage,
+    nonSilentWorkTurn,
     sql`${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
     channelJoinBaselinePostFilter,
   ),
@@ -607,6 +613,7 @@ const agentUnreadMessageWindow = or(
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
     nonSystemAgentMessage,
+    nonSilentWorkTurn,
     sql`+${communityMessage.seq} > 0`,
     channelJoinBaselineGuard,
   ),
@@ -634,7 +641,7 @@ function applyPolicyUnread<T extends { leftJoin: any; crossJoin: any; where: any
     .leftJoin(
       communityChannelMember,
       and(
-        eq(communityChannelMember.channelId, communityChannel.id),
+        sql`${communityChannelMember.channelId} = COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
         eq(communityChannelMember.userId, botUserId),
         eq(communityChannelMember.relation, "access"),
       ),
@@ -682,6 +689,7 @@ function applyPolicyUnread<T extends { leftJoin: any; crossJoin: any; where: any
               gt(communityMessage.seq, explicitSeenSeq),
               isNull(communityMessage.deletedAt),
               nonSystemAgentMessage,
+              nonSilentWorkTurn,
               channelJoinBaselinePostFilter,
             ),
       ),
@@ -769,6 +777,7 @@ export async function hasDeliverableUnreadForAgentScope(
   botUserId: string,
   channelId: string,
   seen: number,
+  opts?: { ignoreParticipation?: boolean },
 ): Promise<boolean> {
   const [typeRows, settings] = await Promise.all([
     db
@@ -778,6 +787,7 @@ export async function hasDeliverableUnreadForAgentScope(
         serverId: communityChannel.serverId,
         parentChannelId: communityChannel.parentChannelId,
         defaultNotificationLevel: communityChannel.defaultNotificationLevel,
+        archived: communityChannel.archived,
       })
       .from(communityChannel)
       .where(eq(communityChannel.id, channelId))
@@ -785,7 +795,7 @@ export async function hasDeliverableUnreadForAgentScope(
     loadUserNotificationSettingLookup(db, botUserId, { includeServerDefaults: true }),
   ]);
   const channel = typeRows[0];
-  if (!channel) return false;
+  if (!channel || channel.archived) return false;
   const level = resolveEffectiveNotificationLevel(settings, channel);
   if (level !== "all" && level !== "mentions") return false;
 
@@ -799,7 +809,9 @@ export async function hasDeliverableUnreadForAgentScope(
     seen,
   ).limit(1);
 
-  if (!reachIsParticipantSet(channel.type)) return (await unreadQuery).length > 0;
+  if (opts?.ignoreParticipation || !reachIsParticipantSet(channel.type)) {
+    return (await unreadQuery).length > 0;
+  }
   const [participating, rows] = await Promise.all([
     listParticipatingThreadIds(db, [channelId], botUserId),
     unreadQuery,

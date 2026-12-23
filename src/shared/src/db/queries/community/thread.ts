@@ -3,7 +3,10 @@ import { communityChannel, communityChannelMember, communityForumPostCount, comm
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatchDynamic } from "../../batch";
-import { upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
+import {
+  upsertParticipatingCursorsBuilder,
+  type ParticipatingCursorFloorMode,
+} from "../../../community/kernel/cursor";
 import { CHANNEL_COLUMNS } from "./channel";
 import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -34,12 +37,21 @@ const NOTIFY_CONFLICT_TARGET = [
 // Returns the inserted row, or null when the participant already existed.
 export async function addThreadParticipant(
   db: Database,
-  data: { threadChannelId: string; userId: string; source: ParticipantSource }
+  data: {
+    threadChannelId: string;
+    userId: string;
+    source: ParticipantSource;
+    floorMode?: ParticipatingCursorFloorMode;
+    initialHasUnread?: boolean;
+  },
 ) {
+  const floorMode: ParticipatingCursorFloorMode =
+    data.floorMode ?? (data.source === "mention" ? "head_minus_one" : "head");
+  const initialHasUnread = data.initialHasUnread ?? data.source === "mention";
   const [, rows] = (await db.batch([
     upsertParticipatingCursorsBuilder(db, data.threadChannelId, [data.userId], {
-      initialHasUnread: data.source === "mention",
-      floorMode: data.source === "mention" ? "head_minus_one" : "head",
+      initialHasUnread,
+      floorMode,
     }),
     db
       .insert(communityChannelMember)

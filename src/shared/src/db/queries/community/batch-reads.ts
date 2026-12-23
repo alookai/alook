@@ -927,7 +927,9 @@ export async function batchBotSendPreflight(
     input.requireAlignment,
     () =>
       db
-        .select({ lastReadSeq: accountChannelCursor.readSeq })
+        .select({
+          lastReadSeq: sql<number>`MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`.as("last_read_seq"),
+        })
         .from(accountChannelCursor)
         .where(and(eq(accountChannelCursor.accountId, input.authorId), eq(accountChannelCursor.channelId, input.channelId)))
         .limit(1),

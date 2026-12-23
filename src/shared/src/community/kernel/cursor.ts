@@ -382,6 +382,8 @@ export function markManyKernelCursorsBuilder(
     });
 }
 
+export type ParticipatingCursorFloorMode = "zero" | "head" | "head_minus_one";
+
 /** Mark accounts as participating in a small-membership channel (zero SQLite triggers). */
 export function upsertParticipatingCursorsBuilder(
   db: Database,
@@ -391,7 +393,7 @@ export function upsertParticipatingCursorsBuilder(
     initialHasUnread?: boolean;
     floorSeq?: number;
     floorToCurrentHead?: boolean;
-    floorMode?: "zero" | "head" | "head_minus_one";
+    floorMode?: ParticipatingCursorFloorMode;
     requireAccessRelation?: boolean;
   },
 ) {
@@ -403,6 +405,7 @@ export function upsertParticipatingCursorsBuilder(
       : floorMode === "head_minus_one"
         ? sql<number>`MAX(COALESCE(${communityChannel.lastSeq}, 0) - 1, 0)`
         : sql<number>`${opts?.floorSeq ?? 0}`;
+  const updateFloorOnRejoin = opts?.floorMode !== undefined || opts?.floorToCurrentHead === true;
   const uidExpr = sql<string>`CAST(k_part_uid.value AS TEXT)`;
   const baseSelect = db
     .select(
@@ -433,14 +436,12 @@ export function upsertParticipatingCursorsBuilder(
           ),
         )
     : baseSelect;
-  const effectiveFloorOnConflict =
-    floorMode !== "zero"
-      ? sql`CASE
-          WHEN ${accountChannelCursor.participating} = 0
-            THEN MAX(${accountChannelCursor.floorSeq}, excluded.floor_seq)
-          ELSE ${accountChannelCursor.floorSeq}
-        END`
-      : accountChannelCursor.floorSeq;
+  const effectiveFloorOnConflict = updateFloorOnRejoin
+    ? sql`CASE
+        WHEN ${accountChannelCursor.participating} = 0 THEN excluded.floor_seq
+        ELSE ${accountChannelCursor.floorSeq}
+      END`
+    : accountChannelCursor.floorSeq;
   return db
     .insert(accountChannelCursor)
     .select(selected)
@@ -448,7 +449,7 @@ export function upsertParticipatingCursorsBuilder(
       target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
       set: {
         participating: 1,
-        ...(floorMode !== "zero" ? { floorSeq: effectiveFloorOnConflict } : {}),
+        ...(updateFloorOnRejoin ? { floorSeq: effectiveFloorOnConflict } : {}),
         hasUnread: opts?.initialHasUnread
           ? sql`
               CASE
@@ -520,6 +521,7 @@ export function buildAuthorCursorStatements(
         .onConflictDoUpdate({
           target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
           set: {
+            ...(ctx.caps.participating ? { participating: 1 } : {}),
             readSeq: ctx.seqExpr,
             readMessageId: ctx.messageId,
             readAt: ctx.now,
@@ -619,7 +621,7 @@ export function buildAuthorCursorStatements(
       .select(selected)
       .onConflictDoUpdate({
         target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
-        set: cursorAdvanceSet(0),
+        set: { ...(ctx.caps.participating ? { participating: 1 } : {}), ...cursorAdvanceSet(0) },
         setWhere: sql`${accountChannelCursor.readSeq} < excluded.read_seq`,
       }),
     ...(cmd.markReplyMentionRead ? [markMessageMentionReadBuilder(db, cmd.authorId, cmd.replyToId)] : []),
