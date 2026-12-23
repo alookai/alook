@@ -7,6 +7,8 @@ import { alookConfig } from './config.mjs'
 
 export const LEGACY_BACKLOG_HARD_CEILING = alookConfig.surfaceInventory.legacyBacklogHardCeiling
 export const PRIMITIVE_WRAPPER_HARD_CEILING = alookConfig.surfaceInventory.primitiveWrapperHardCeiling
+export const UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING =
+  alookConfig.surfaceInventory.unexercisedOverlayBacklogHardCeiling
 
 export function loadSurfaceCoverageManifest(manifestPath = alookConfig.surfaceInventory.manifestPath) {
   return loadGenericSurfaceCoverageManifest(manifestPath)

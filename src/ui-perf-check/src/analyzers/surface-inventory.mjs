@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { DEFAULT_OVERLAY_SYMBOL_PATTERN } from '../config.mjs'
@@ -277,14 +277,45 @@ export function loadSurfaceCoverageManifest(manifestPath) {
   return JSON.parse(readFileSync(manifestPath, 'utf8'))
 }
 
+function loadProbeSourceCorpus(root, probeSourceRoots = [], probeSourceOverride = null) {
+  if (probeSourceOverride) {
+    return Object.entries(probeSourceOverride).map(([file, content]) => ({ file, content }))
+  }
+  const files = []
+  const collect = target => {
+    if (!existsSync(target)) return
+    const st = statSync(target)
+    if (st.isFile()) {
+      files.push(target)
+      return
+    }
+    if (!st.isDirectory()) return
+    for (const entry of readdirSync(target, { withFileTypes: true })) {
+      const full = resolve(target, entry.name)
+      if (entry.isDirectory()) collect(full)
+      else if (entry.isFile() && /\.[cm]?[jt]s$/.test(entry.name) && !/\.(?:test|spec)\.[cm]?[jt]s$/.test(entry.name)) {
+        files.push(full)
+      }
+    }
+  }
+  for (const rel of probeSourceRoots) collect(resolve(root, rel))
+  return [...new Set(files)].sort().map(abs => ({
+    file: relative(root, abs).replaceAll('\\', '/'),
+    content: readFileSync(abs, 'utf8'),
+  }))
+}
+
 export function analyzeSurfaceCoverage(root, options = {}) {
   const {
     manifest = null,
     manifestPath = null,
     manifestDisplayPath = 'surface-coverage-manifest.json',
     runtimeProbeDisplayPath = 'runtime-probe.mjs',
+    probeSourceRoots = [],
+    probeSourceOverride = null,
     legacyBacklogHardCeiling = 0,
     primitiveWrapperHardCeiling = 0,
+    unexercisedOverlayBacklogHardCeiling = null,
     declaredRuntimeSurfaces = [],
     coveredRuntimeSurfaces = null,
     routeModuleTypeName = null,
@@ -299,17 +330,37 @@ export function analyzeSurfaceCoverage(root, options = {}) {
   const runtimeMapped = activeManifest.runtimeMapped ?? {}
   const primitiveWrappers = activeManifest.primitiveWrappers ?? {}
   const legacyBacklog = activeManifest.legacyBacklog ?? {}
+  const runtimeOverlaySelectors = activeManifest.runtimeOverlaySelectors ?? {}
+  const unexercisedOverlayBacklog = activeManifest.unexercisedOverlayBacklog ?? {}
   const maxLegacyBacklogCount = Number(activeManifest.maxLegacyBacklogCount ?? 0)
   const maxPrimitiveWrapperCount = Number(
     activeManifest.maxPrimitiveWrapperCount ?? primitiveWrapperHardCeiling,
   )
   const effectiveLegacyCeiling = Math.min(maxLegacyBacklogCount, legacyBacklogHardCeiling)
   const effectiveWrapperCeiling = Math.min(maxPrimitiveWrapperCount, primitiveWrapperHardCeiling)
+  const enforceOverlayProbeSelectors =
+    unexercisedOverlayBacklogHardCeiling !== null
+    || probeSourceRoots.length > 0
+    || probeSourceOverride !== null
+    || Object.hasOwn(activeManifest, 'runtimeOverlaySelectors')
+    || Object.hasOwn(activeManifest, 'unexercisedOverlayBacklog')
+  const overlayBacklogHardCeiling =
+    unexercisedOverlayBacklogHardCeiling !== null
+      ? Number(unexercisedOverlayBacklogHardCeiling)
+      : Number(activeManifest.maxUnexercisedOverlayBacklogCount ?? 0)
+  const maxUnexercisedOverlayBacklogCount = Number(
+    activeManifest.maxUnexercisedOverlayBacklogCount ?? overlayBacklogHardCeiling,
+  )
+  const effectiveUnexercisedOverlayCeiling = Math.min(
+    maxUnexercisedOverlayBacklogCount,
+    overlayBacklogHardCeiling,
+  )
 
   const hazards = []
   const uncovered = []
   const stale = []
   const unexercised = []
+  const phantomOverlays = []
 
   const allManifestIds = new Map()
   const recordSection = (section, ids) => {
@@ -435,9 +486,116 @@ export function analyzeSurfaceCoverage(root, options = {}) {
     }
   }
 
+  if (enforceOverlayProbeSelectors) {
+    const unexercisedOverlayCount = Object.keys(unexercisedOverlayBacklog).length
+    if (
+      maxUnexercisedOverlayBacklogCount > overlayBacklogHardCeiling
+      || unexercisedOverlayCount > effectiveUnexercisedOverlayCeiling
+    ) {
+      hazards.push({
+        ruleId: 'ts-unexercised-overlay-backlog-growth',
+        category: 'surface-coverage',
+        severity: 'error',
+        file: manifestDisplayPath,
+        line: 1,
+        target: `${unexercisedOverlayCount} > ${effectiveUnexercisedOverlayCeiling}`,
+        reason: `unexercisedOverlayBacklog (${unexercisedOverlayCount}, declared cap ${maxUnexercisedOverlayBacklogCount}) exceeds the frozen ceiling of ${effectiveUnexercisedOverlayCeiling}. New runtimeMapped overlays must exercise a real selector in ${runtimeProbeDisplayPath} and declare it in runtimeOverlaySelectors.`,
+      })
+    }
+
+    for (const id of Object.keys(runtimeOverlaySelectors)) {
+      if (Object.hasOwn(unexercisedOverlayBacklog, id)) {
+        hazards.push({
+          ruleId: 'ts-duplicate-surface-manifest-entry',
+          category: 'surface-coverage',
+          severity: 'error',
+          file: manifestDisplayPath,
+          line: 1,
+          target: id,
+          reason: `Overlay "${id}" is listed in both "runtimeOverlaySelectors" and "unexercisedOverlayBacklog" in ${manifestDisplayPath}.`,
+        })
+      }
+      if (!id.startsWith('overlay:') || !Object.hasOwn(runtimeMapped, id)) {
+        stale.push({ id, section: 'runtimeOverlaySelectors' })
+        hazards.push({
+          ruleId: 'ts-stale-surface-manifest-entry',
+          category: 'surface-coverage',
+          severity: 'error',
+          file: manifestDisplayPath,
+          line: 1,
+          target: id,
+          reason: `runtimeOverlaySelectors entry "${id}" does not match an overlay:* entry in runtimeMapped; remove the stale entry.`,
+        })
+      }
+    }
+
+    for (const id of Object.keys(unexercisedOverlayBacklog)) {
+      if (!id.startsWith('overlay:') || !Object.hasOwn(runtimeMapped, id)) {
+        stale.push({ id, section: 'unexercisedOverlayBacklog' })
+        hazards.push({
+          ruleId: 'ts-stale-surface-manifest-entry',
+          category: 'surface-coverage',
+          severity: 'error',
+          file: manifestDisplayPath,
+          line: 1,
+          target: id,
+          reason: `unexercisedOverlayBacklog entry "${id}" does not match an overlay:* entry in runtimeMapped; remove the stale entry and tighten maxUnexercisedOverlayBacklogCount.`,
+        })
+      }
+    }
+
+    const probeCorpus = loadProbeSourceCorpus(root, probeSourceRoots, probeSourceOverride)
+    for (const id of Object.keys(runtimeMapped)) {
+      if (!id.startsWith('overlay:') || Object.hasOwn(unexercisedOverlayBacklog, id)) continue
+      const rawSelectors = runtimeOverlaySelectors[id]
+      const selectors = typeof rawSelectors === 'string'
+        ? [rawSelectors]
+        : Array.isArray(rawSelectors)
+          ? rawSelectors
+          : []
+      const validSelectors = selectors.filter(s => typeof s === 'string' && s.trim().length > 0)
+      if (validSelectors.length === 0) {
+        phantomOverlays.push({ id, reason: 'missing-selector' })
+        hazards.push({
+          ruleId: 'ts-phantom-runtime-mapped-overlay',
+          category: 'surface-coverage',
+          severity: 'error',
+          file: discoveredById.get(id)?.file ?? manifestDisplayPath,
+          line: discoveredById.get(id)?.line ?? 1,
+          target: id,
+          reason: `runtimeMapped overlay "${id}" has no probe selector in runtimeOverlaySelectors. Exercise the overlay in ${runtimeProbeDisplayPath} and declare its probe selector under runtimeOverlaySelectors.`,
+        })
+        continue
+      }
+      if (probeCorpus.length > 0) {
+        const missingSelectors = validSelectors.filter(
+          sel => !probeCorpus.some(entry => entry.content.includes(sel)),
+        )
+        if (missingSelectors.length > 0) {
+          phantomOverlays.push({ id, missingSelectors })
+          hazards.push({
+            ruleId: 'ts-phantom-runtime-mapped-overlay',
+            category: 'surface-coverage',
+            severity: 'error',
+            file: manifestDisplayPath,
+            line: 1,
+            target: `${id} -> ${missingSelectors.join(', ')}`,
+            reason: `runtimeOverlaySelectors for "${id}" references selector(s) not found in runtime probe sources (${missingSelectors.join(', ')}). Exercise the overlay in ${runtimeProbeDisplayPath} instead of declaring an unverified mapping.`,
+          })
+        }
+      }
+    }
+  }
+
   const runtimeMappedDiscovered = discovered.surfaces.filter(s => Object.hasOwn(runtimeMapped, s.id)).length
   const primitiveWrapperDiscovered = discovered.surfaces.filter(s => Object.hasOwn(primitiveWrappers, s.id)).length
   const legacyBacklogDiscovered = discovered.surfaces.filter(s => Object.hasOwn(legacyBacklog, s.id)).length
+  const runtimeVerifiedOverlaysDiscovered = discovered.overlays.filter(
+    s => Object.hasOwn(runtimeMapped, s.id) && Object.hasOwn(runtimeOverlaySelectors, s.id),
+  ).length
+  const unexercisedOverlayBacklogDiscovered = discovered.overlays.filter(
+    s => Object.hasOwn(runtimeMapped, s.id) && Object.hasOwn(unexercisedOverlayBacklog, s.id),
+  ).length
 
   return {
     discovered,
@@ -445,18 +603,22 @@ export function analyzeSurfaceCoverage(root, options = {}) {
     uncovered,
     stale,
     unexercised,
+    phantomOverlays,
     summary: {
       totalDiscovered: discovered.surfaces.length,
       overlaysDiscovered: discovered.overlays.length,
       routePagesDiscovered: discovered.routePages.length,
       routeModulesDiscovered: discovered.routeModules.length,
       runtimeMapped: runtimeMappedDiscovered,
+      runtimeVerifiedOverlays: runtimeVerifiedOverlaysDiscovered,
+      unexercisedOverlayBacklog: unexercisedOverlayBacklogDiscovered,
       primitiveWrappers: primitiveWrapperDiscovered,
       legacyBacklog: legacyBacklogDiscovered,
       maxLegacyBacklogCount,
       uncoveredCount: uncovered.length,
       staleCount: stale.length,
       unexercisedCount: unexercised.length,
+      phantomOverlayCount: phantomOverlays.length,
     },
   }
 }

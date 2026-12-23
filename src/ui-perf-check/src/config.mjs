@@ -75,8 +75,13 @@ export function defineUiPerfCheckConfig(config) {
     manifestPath: config.surfaceInventory?.manifestPath ?? null,
     manifestDisplayPath: config.surfaceInventory?.manifestDisplayPath ?? 'surface-coverage-manifest.json',
     runtimeProbeDisplayPath: config.surfaceInventory?.runtimeProbeDisplayPath ?? 'runtime-probe.mjs',
+    probeSourceRoots: [...(config.surfaceInventory?.probeSourceRoots ?? [])],
     legacyBacklogHardCeiling: Number(config.surfaceInventory?.legacyBacklogHardCeiling ?? 0),
     primitiveWrapperHardCeiling: Number(config.surfaceInventory?.primitiveWrapperHardCeiling ?? 0),
+    unexercisedOverlayBacklogHardCeiling:
+      config.surfaceInventory?.unexercisedOverlayBacklogHardCeiling != null
+        ? Number(config.surfaceInventory.unexercisedOverlayBacklogHardCeiling)
+        : null,
   }
   const trace = {
     localO1Scenarios: normalizeSet(config.trace?.localO1Scenarios),

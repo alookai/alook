@@ -257,3 +257,87 @@ test('ignores test, story, preview, and non-matching app pages during AST discov
   })
   assert.equal(discovered.surfaces.length, 5)
 })
+
+test('blocks phantom runtimeMapped overlays missing verified probe selectors and blocks unexercisedOverlayBacklog growth', () => {
+  const probeSourceOverride = {
+    'perf/runtime-probe.mjs': `
+      await page.locator('[data-testid="settings-modal"]').waitFor({ state: 'visible' })
+    `,
+  }
+
+  const verifiedManifest = {
+    ...BASE_MANIFEST,
+    maxUnexercisedOverlayBacklogCount: 0,
+    runtimeOverlaySelectors: {
+      'overlay:ui/components/workspace/shell/settings-overlay.tsx': ['[data-testid="settings-modal"]'],
+    },
+    unexercisedOverlayBacklog: {},
+  }
+  const cleanRes = analyzeSurfaceCoverage('/repo', {
+    ...SURFACE_OPTIONS,
+    manifest: verifiedManifest,
+    probeSourceOverride,
+    unexercisedOverlayBacklogHardCeiling: 0,
+    declaredRuntimeSurfaces: ['settings_modal', 'room_message_list', 'room_switch'],
+    coveredRuntimeSurfaces: ['settings_modal', 'room_message_list', 'room_switch'],
+    override: BASE_OVERRIDE,
+  })
+  assert.equal(cleanRes.hazards.length, 0)
+  assert.equal(cleanRes.summary.runtimeVerifiedOverlays, 1)
+  assert.equal(cleanRes.summary.unexercisedOverlayBacklog, 0)
+
+  const missingSelectorRes = analyzeSurfaceCoverage('/repo', {
+    ...SURFACE_OPTIONS,
+    manifest: {
+      ...BASE_MANIFEST,
+      maxUnexercisedOverlayBacklogCount: 0,
+      runtimeOverlaySelectors: {},
+      unexercisedOverlayBacklog: {},
+    },
+    probeSourceOverride,
+    unexercisedOverlayBacklogHardCeiling: 0,
+    declaredRuntimeSurfaces: ['settings_modal', 'room_message_list', 'room_switch'],
+    override: BASE_OVERRIDE,
+  })
+  assert.deepEqual(
+    missingSelectorRes.hazards.map(h => h.ruleId),
+    ['ts-phantom-runtime-mapped-overlay'],
+  )
+
+  const fakeSelectorRes = analyzeSurfaceCoverage('/repo', {
+    ...SURFACE_OPTIONS,
+    manifest: {
+      ...BASE_MANIFEST,
+      maxUnexercisedOverlayBacklogCount: 0,
+      runtimeOverlaySelectors: {
+        'overlay:ui/components/workspace/shell/settings-overlay.tsx': ['[data-testid="never-exercised"]'],
+      },
+      unexercisedOverlayBacklog: {},
+    },
+    probeSourceOverride,
+    unexercisedOverlayBacklogHardCeiling: 0,
+    declaredRuntimeSurfaces: ['settings_modal', 'room_message_list', 'room_switch'],
+    override: BASE_OVERRIDE,
+  })
+  assert.deepEqual(
+    fakeSelectorRes.hazards.map(h => h.ruleId),
+    ['ts-phantom-runtime-mapped-overlay'],
+  )
+
+  const backlogGrowthRes = analyzeSurfaceCoverage('/repo', {
+    ...SURFACE_OPTIONS,
+    manifest: {
+      ...BASE_MANIFEST,
+      maxUnexercisedOverlayBacklogCount: 1,
+      runtimeOverlaySelectors: {},
+      unexercisedOverlayBacklog: {
+        'overlay:ui/components/workspace/shell/settings-overlay.tsx': 'Attempted bypass',
+      },
+    },
+    probeSourceOverride,
+    unexercisedOverlayBacklogHardCeiling: 0,
+    declaredRuntimeSurfaces: ['settings_modal', 'room_message_list', 'room_switch'],
+    override: BASE_OVERRIDE,
+  })
+  assert.ok(backlogGrowthRes.hazards.some(h => h.ruleId === 'ts-unexercised-overlay-backlog-growth'))
+})

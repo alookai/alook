@@ -1,8 +1,9 @@
 {
   "schemaVersion": 1,
-  "policy": "Zero-growth interactive surface coverage ratchet. Every new community Dialog/AlertDialog/Drawer/Popover/Sheet/SwipePopup or /c route entry must map to an executed runtime CDP probe in scripts/ui-perf-check/runtime-probe.mjs under runtimeMapped. legacyBacklog and primitiveWrappers may only shrink.",
+  "policy": "Zero-growth interactive surface coverage ratchet. Every new community Dialog/AlertDialog/Drawer/Popover/Sheet/SwipePopup or /c route entry must map to an executed runtime CDP probe in scripts/ui-perf-check/runtime-probe.mjs under runtimeMapped, and every new runtimeMapped overlay must declare a verified probe selector under runtimeOverlaySelectors. legacyBacklog, primitiveWrappers, and unexercisedOverlayBacklog may only shrink.",
   "maxLegacyBacklogCount": 45,
   "maxPrimitiveWrapperCount": 6,
+  "maxUnexercisedOverlayBacklogCount": 17,
   "runtimeMapped": {
     "overlay:src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": [
       "dm_switch"
@@ -138,6 +139,55 @@
     "route-page:src/web/src/app/c/page.tsx": [
       "channel_message_list"
     ]
+  },
+  "runtimeOverlaySelectors": {
+    "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
+      "[data-testid=\"community-open-artifact-sheet\"]"
+    ],
+    "overlay:src/web/src/components/community/onboarding-tiles/help-gallery-dialog.tsx": [
+      "[data-testid=\"machine-help-gallery\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/community-panel.tsx": [
+      "header button[aria-label=\"Member list\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/quick-switcher-dialog-content.tsx": [
+      "[data-slot=\"quick-switcher-dialog\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
+      "[data-testid=\"community-server-rail-offline-machines-popover\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
+      "[data-testid=\"community-settings-shell\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/user-bar/user-bar.tsx": [
+      "[data-testid=\"community-inbox-trigger\"]",
+      "[data-testid=\"community-inbox-tab-list\"]"
+    ],
+    "overlay:src/web/src/components/community/social/profile-card.tsx": [
+      "[data-testid=\"community-profile-card\"]"
+    ],
+    "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
+      "[data-testid=\"work-add-project-button\"]"
+    ]
+  },
+  "unexercisedOverlayBacklog": {
+    "overlay:src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": "Pre-existing runtimeMapped overlay not yet opened during dm_switch probe",
+    "overlay:src/web/src/components/community/channels/forum/forum-post-item.tsx": "Pre-existing runtimeMapped overlay popover not yet opened during forum_channel probe",
+    "overlay:src/web/src/components/community/machines/machine-runtime-accounts.tsx": "Pre-existing runtimeMapped overlay not yet opened during home_module_routes/mobile_viewport probes",
+    "overlay:src/web/src/components/community/messages/composer/composer-view.tsx": "Pre-existing runtimeMapped composer memes popover not yet opened during composer_typing probe",
+    "overlay:src/web/src/components/community/messages/composer/memes-popover-content.tsx": "Pre-existing runtimeMapped memes popover content not yet opened during composer_typing probe",
+    "overlay:src/web/src/components/community/messages/forward-message-dialog.tsx": "Pre-existing runtimeMapped forward dialog not yet opened during message_click probe",
+    "overlay:src/web/src/components/community/messages/forwarded-messages-sheet.tsx": "Pre-existing runtimeMapped forwarded messages sheet not yet opened during message_click probe",
+    "overlay:src/web/src/components/community/pages/alook-slides-sheet-body.tsx": "Pre-existing runtimeMapped slides sheet popover not yet opened during docs_sheet probe",
+    "overlay:src/web/src/components/community/shell/desktop-onboarding-dialog.tsx": "Pre-existing runtimeMapped onboarding dialog not yet opened during home_module_routes probe",
+    "overlay:src/web/src/components/community/shell/desktop-tabs/desktop-pane-sheet.tsx": "Pre-existing runtimeMapped desktop pane sheet not yet opened during docs_sheet probe",
+    "overlay:src/web/src/components/community/shell/rail/active-sessions-rail-counter.tsx": "Pre-existing runtimeMapped active sessions popover not yet opened during offline_machine_alert probe",
+    "overlay:src/web/src/components/community/shell/rail/daemon-update-rail-alert.tsx": "Pre-existing runtimeMapped daemon update popover not yet opened during offline_machine_alert probe",
+    "overlay:src/web/src/components/community/shell/rail/gentle-reminders-rail-alert.tsx": "Pre-existing runtimeMapped gentle reminders popover not yet opened during offline_machine_alert probe",
+    "overlay:src/web/src/components/community/shell/server-sidebar-slot.tsx": "Pre-existing runtimeMapped server sidebar dialog not yet opened during channel_switch/server_switch probes",
+    "overlay:src/web/src/components/community/shell/web-desktop-download-dialog.tsx": "Pre-existing runtimeMapped download dialog not yet opened during home_module_routes/mobile_viewport probes",
+    "overlay:src/web/src/components/community/social/bot-working-badge.tsx": "Pre-existing runtimeMapped bot working popover not yet opened during dm_switch probe",
+    "overlay:src/web/src/components/community/tasks/task-detail-sheet.tsx": "Pre-existing runtimeMapped task detail sheet not yet opened during channel_message_list/mobile_viewport probes"
   },
   "primitiveWrappers": {
     "overlay:src/web/src/components/community/settings/create-dialog-shell.tsx": "Shared create-dialog shell wrapper",
