@@ -420,7 +420,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
   const stablePeerUserIds = useStableIds(peerUserIds) ?? []
   const profiles = useCollectionQuery("profiles", ({ row }) => inArray(row.id, [...stablePeerUserIds]), true, ["by-ids", stablePeerUserIds.join("\0")]).data
   const livePresence = useSelector(
-    registry?.runtime.ws ?? absentPresence,
+    includePresence && !previewProfiles ? (registry?.runtime.ws ?? absentPresence) : absentPresence,
     (state) => !includePresence || previewProfiles
       ? null
       : stablePeerUserIds.map((id) => [id, state.presenceByUserId.get(id)] as const),

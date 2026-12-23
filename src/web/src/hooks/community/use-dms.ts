@@ -57,8 +57,14 @@ export const dmsProjectedQueryFn = (
   return { ids: data.conversations.map((dm) => dm.id) }
 }
 
-export function useDms(enabled = true, subscribed = enabled): UseQueryResult<{ ids: string[] }> & { dms: DM[]; isDisplayReady: boolean; isInitialError: boolean } {
-  const dbDms = useDmProjection()
+export function useDms(
+  enabled = true,
+  subscribed = enabled,
+  options?: { includePresence?: boolean },
+): UseQueryResult<{ ids: string[] }> & { dms: DM[]; isDisplayReady: boolean; isInitialError: boolean } {
+  const dbDms = useDmProjection(
+    options?.includePresence === undefined ? undefined : { includePresence: options.includePresence },
+  )
   const onlineAccount = useCommunityOnlineAccount()
   const queryClient = useQueryClient()
   const queryFn = useMemo(

@@ -110,3 +110,17 @@ export function findReusableForegroundRun(
   state.runs.delete(key)
   return null
 }
+
+export async function reuseOrRunForegroundTask(
+  queryClient: QueryClient,
+  key: string,
+  scopeKey: string,
+  work: () => Promise<void>,
+): Promise<void> {
+  const reusable = findReusableForegroundRun(queryClient, key, scopeKey)
+  if (reusable) {
+    if (reusable.completedAt === null) await reusable.promise
+    return
+  }
+  await work()
+}

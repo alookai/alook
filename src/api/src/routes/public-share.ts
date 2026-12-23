@@ -7,7 +7,10 @@ import {
   isMarkdownBackedPageType,
   matchesIfNoneMatch,
   matchPublicDocEdgeCache,
+  matchPublicSlideAssetEdgeCache,
+  normalizeDocEtag,
   putPublicDocEdgeCache,
+  putPublicSlideAssetEdgeCache,
   readDocFromR2,
   readPageThemeCssFromR2,
 } from "@alook/shared/doc-storage"
@@ -27,6 +30,7 @@ import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { servePageAssetResponse } from "./pages"
+import { tryGetExecutionCtx } from "./route-helpers"
 
 const PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS = {
   "Content-Type": "text/plain; charset=utf-8",
@@ -188,8 +192,24 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   }
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
+  const cachedAsset = await matchPublicSlideAssetEdgeCache(parsed.data, name)
+  if (cachedAsset) {
+    const cachedEtag = cachedAsset.headers.get("etag")
+    if (cachedEtag && matchesIfNoneMatch(c.req.header("if-none-match"), normalizeDocEtag(cachedEtag))) {
+      await cachedAsset.body?.cancel().catch(() => {})
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "Cache-Control": "private, no-cache",
+          ETag: cachedEtag,
+          "X-Content-Type-Options": "nosniff",
+        },
+      })
+    }
+    return cachedAsset
+  }
   const rateKey = await publicPageOpenRateKey(c.req.raw, isProductionMode(c.env))
-  const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
+  const rate = await checkRateLimit(c.env, "community:publicPageAsset", rateKey)
   if (!rate.allowed) {
     return new Response("Too many requests", {
       status: 429,
@@ -199,7 +219,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const db = getDb(c.env.DB)
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
   if (!page || !page.publicShareToken || page.type !== "slides") return notFound()
-  return servePageAssetResponse(
+  const response = await servePageAssetResponse(
     c.req.raw,
     c.env,
     page.id,
@@ -207,4 +227,12 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     "private, no-cache",
     notFound,
   )
+  const cacheWrite = putPublicSlideAssetEdgeCache(parsed.data, name, response)
+  const executionCtx = tryGetExecutionCtx(c)
+  if (executionCtx) {
+    executionCtx.waitUntil(cacheWrite)
+  } else {
+    await cacheWrite
+  }
+  return response
 })

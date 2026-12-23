@@ -88,6 +88,7 @@ function createMemoryR2() {
       if (!entry) return null;
       return {
         httpMetadata: entry.httpMetadata,
+        size: entry.bytes.byteLength,
         body: new Uint8Array(entry.bytes),
         async arrayBuffer() {
           return entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength);
@@ -1149,5 +1150,215 @@ describe("static HTML page host", () => {
       { method: "GET", url: `https://alook.ai/api/public/pages/${token}/state`, auth: null, ip: "203.0.113.42" },
       { method: "GET", url: `https://alook.ai/api/public/pages/${token}/state`, auth: null, ip: "203.0.113.42" },
     ]);
+  });
+
+  it("reads public.json and asset concurrently, cancels asset stream on revoked public.json, streams >2 MiB assets without arrayBuffer/cache.put, and unpacks Uint8Array ZIP zero-copy", async () => {
+    const rawZip = makeZip([{ name: "site/raw.txt", data: "zero-copy-stored", deflate: false }]);
+    const padded = new Uint8Array(rawZip.byteLength + 16);
+    padded.set(rawZip, 7);
+    const sliceView = padded.subarray(7, 7 + rawZip.byteLength);
+    const { files } = unpackStaticPageZip(sliceView);
+    const stored = files.get("raw.txt");
+    expect(stored.buffer).toBe(padded.buffer);
+    expect(Buffer.from(stored).toString("utf8")).toBe("zero-copy-stored");
+
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_stream123456";
+    const token = "S".repeat(43);
+    const tokenHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    const imp = await (await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+        body: makeZip([
+          { name: "index.html", data: "<h1>Small</h1>" },
+          { name: "small.bin", data: "tiny-payload" },
+        ]),
+      }),
+      env,
+    )).json();
+    await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash, title: "Stream Test" }),
+      }),
+      env,
+    );
+    const openData = await (await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ subject: `public:${tokenHash}` }),
+      }),
+      env,
+    )).json();
+
+    // 1. Parallel R2 fetch + stream cancel on revoked/mismatched public.json
+    const requestedKeys = [];
+    let releasePub;
+    const pubGate = new Promise((resolve) => { releasePub = resolve; });
+    const cancelSpy = vi.fn(async () => {});
+    const origGet = bucket.get.bind(bucket);
+    bucket.get = async (key) => {
+      requestedKeys.push(key);
+      if (key === `pages/${artifactId}/public.json`) {
+        await pubGate;
+        return {
+          httpMetadata: {},
+          size: 2,
+          body: new Uint8Array(),
+          async json() { return { artifactId, tokenHash: "0".repeat(24) }; },
+        };
+      }
+      return {
+        httpMetadata: { contentType: "application/octet-stream" },
+        size: 12,
+        body: { cancel: cancelSpy },
+        async arrayBuffer() { return new ArrayBuffer(12); },
+      };
+    };
+
+    const revokedReq = handleStaticPageHostRequest(
+      new Request(openData.directUrl.replace(/index\.html$/, "small.bin"), {
+        headers: { "sec-fetch-site": "same-origin" },
+      }),
+      env,
+    );
+    await vi.waitFor(() => {
+      expect(requestedKeys).toEqual([
+        `pages/${artifactId}/public.json`,
+        `pages/${artifactId}/${imp.ver}/small.bin`,
+      ]);
+    });
+    releasePub();
+    const revokedRes = await revokedReq;
+    expect(revokedRes.status).toBe(404);
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Oversized (> 2 MiB) public asset streams directly without arrayBuffer() or caches.default.put; <= 2 MiB caches
+    const fakeStore = new Map();
+    const cachePut = vi.fn(async (key, res) => {
+      fakeStore.set(key, { body: new Uint8Array(await res.arrayBuffer()), headers: [...res.headers.entries()] });
+    });
+    const fakeCache = {
+      async match(key) {
+        const item = fakeStore.get(key);
+        return item ? new Response(item.body.slice(), { status: 200, headers: item.headers }) : undefined;
+      },
+      put: cachePut,
+      async delete(key) { return fakeStore.delete(key); },
+    };
+    const prevCaches = globalThis.caches;
+    globalThis.caches = { default: fakeCache };
+    const largeBytes = new Uint8Array(2 * 1024 * 1024 + 1);
+    const largeArrayBufferSpy = vi.fn(async () => { throw new Error("must not call arrayBuffer for >2 MiB asset"); });
+    bucket.get = async (key) => {
+      if (key === `pages/${artifactId}/${imp.ver}/large.bin`) {
+        return {
+          httpMetadata: { contentType: "application/octet-stream" },
+          size: largeBytes.byteLength,
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(largeBytes);
+              controller.close();
+            },
+          }),
+          arrayBuffer: largeArrayBufferSpy,
+        };
+      }
+      return origGet(key);
+    };
+
+    try {
+      const largeUrl = openData.directUrl.replace(/index\.html$/, "large.bin");
+      const largeRes = await handleStaticPageHostRequest(
+        new Request(largeUrl, { headers: { "sec-fetch-site": "same-origin" } }),
+        env,
+      );
+      expect(largeRes.status).toBe(200);
+      expect((await largeRes.arrayBuffer()).byteLength).toBe(largeBytes.byteLength);
+      expect(largeArrayBufferSpy).not.toHaveBeenCalled();
+      expect(cachePut).not.toHaveBeenCalled();
+
+      const smallUrl = openData.directUrl.replace(/index\.html$/, "small.bin");
+      const smallMiss = await handleStaticPageHostRequest(
+        new Request(smallUrl, { headers: { "sec-fetch-site": "same-origin" } }),
+        env,
+      );
+      expect(smallMiss.status).toBe(200);
+      expect(smallMiss.headers.get("x-alook-cache")).toBe("MISS");
+      expect(await smallMiss.text()).toBe("tiny-payload");
+      expect(cachePut).toHaveBeenCalledTimes(1);
+
+      const smallHit = await handleStaticPageHostRequest(
+        new Request(smallUrl, { headers: { "sec-fetch-site": "same-origin" } }),
+        env,
+      );
+      expect(smallHit.status).toBe(200);
+      expect(smallHit.headers.get("x-alook-cache")).toBe("HIT");
+      expect(await smallHit.text()).toBe("tiny-payload");
+
+      // P2-2: Rejecting public.json still cancels fulfilled asset stream, and HEAD cancels hit/object bodies
+      const rejectCancelSpy = vi.fn(async () => {});
+      bucket.get = async (key) => {
+        if (key === `pages/${artifactId}/public.json`) throw new Error("R2 transient error");
+        return {
+          httpMetadata: { contentType: "application/octet-stream" },
+          size: 10,
+          body: { cancel: rejectCancelSpy },
+        };
+      };
+      const errRes = await handleStaticPageHostRequest(
+        new Request(openData.directUrl.replace(/index\.html$/, "err.bin"), {
+          headers: { "sec-fetch-site": "same-origin" },
+        }),
+        env,
+      );
+      expect(errRes.status).toBe(500);
+      expect(rejectCancelSpy).toHaveBeenCalledTimes(1);
+
+      const headHitCancel = vi.fn(async () => {});
+      const headObjCancel = vi.fn(async () => {});
+      globalThis.caches = {
+        default: {
+          async match(key) {
+            if (key.endsWith("/small.bin")) {
+              return { status: 200, headers: new Headers({ "content-type": "application/octet-stream" }), body: { cancel: headHitCancel } };
+            }
+            return undefined;
+          },
+          put: cachePut,
+          delete: async () => false,
+        },
+      };
+      const headHit = await handleStaticPageHostRequest(
+        new Request(smallUrl, { method: "HEAD", headers: { "sec-fetch-site": "same-origin" } }),
+        env,
+      );
+      expect(headHit.status).toBe(200);
+      expect(headHitCancel).toHaveBeenCalledTimes(1);
+
+      bucket.get = async (key) => {
+        if (key === `pages/${artifactId}/public.json`) return origGet(key);
+        return {
+          httpMetadata: { contentType: "application/octet-stream" },
+          size: 10,
+          body: { cancel: headObjCancel },
+        };
+      };
+      const headMiss = await handleStaticPageHostRequest(
+        new Request(openData.directUrl.replace(/index\.html$/, "miss-head.bin"), {
+          method: "HEAD",
+          headers: { "sec-fetch-site": "same-origin" },
+        }),
+        env,
+      );
+      expect(headMiss.status).toBe(200);
+      expect(headObjCancel).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.caches = prevCaches;
+    }
   });
 });

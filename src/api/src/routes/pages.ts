@@ -171,7 +171,17 @@ export async function servePageAssetResponse(
     await asset.body?.cancel().catch(() => {})
     return new Response(null, { status: 304, headers })
   }
-  return new Response(asset.body ?? await asset.arrayBuffer(), { status: 200, headers })
+  if (typeof asset.size === "number") {
+    headers["Content-Length"] = String(asset.size)
+  }
+  if (asset.body) {
+    return new Response(asset.body, { status: 200, headers })
+  }
+  const buffer = await asset.arrayBuffer()
+  if (!headers["Content-Length"]) {
+    headers["Content-Length"] = String(buffer.byteLength)
+  }
+  return new Response(buffer, { status: 200, headers })
 }
 
 const SLIDES_ASSET_REF_RE = /(?:\.\/)?assets\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|webp|gif))/gi

@@ -16,6 +16,7 @@ const VERSION_RE = /^[a-f0-9]{8,32}$/;
 const PRIVATE_TOKEN_TTL_MS = 15 * 60_000;
 const PUBLIC_TOKEN_TTL_MS = 5 * 60_000;
 const PUBLIC_EDGE_CACHE_TTL_S = 15;
+const PUBLIC_EDGE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 const PUBLIC_RESOLVE_NEG_CACHE_TTL_S = 30;
 const R2_WRITE_CONCURRENCY = 6;
 
@@ -756,19 +757,41 @@ async function handleContentHost(request, url, env, ctx, origins) {
       const isHtml = (headers.get("content-type") ?? "").includes("text/html");
       headers.set("cache-control", isHtml ? "private, no-cache" : "private, max-age=31536000, immutable");
       headers.set("x-alook-cache", "HIT");
-      return new Response(request.method === "HEAD" ? null : hit.body, { status: 200, headers });
+      if (request.method === "HEAD") {
+        await Promise.resolve(hit.body?.cancel?.()).catch(() => {});
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(hit.body, { status: 200, headers });
     }
   }
 
   const bucket = env.PAGES_BUCKET;
+  const assetKey = `pages/${artifactId}/${ver}/${normalized}`;
+  let object;
   if (isPublic) {
-    const pub = await readR2Json(bucket, `pages/${artifactId}/public.json`);
+    const [pubResult, assetResult] = await Promise.allSettled([
+      readR2Json(bucket, `pages/${artifactId}/public.json`),
+      bucket.get(assetKey),
+    ]);
+    if (pubResult.status === "rejected") {
+      if (assetResult.status === "fulfilled") {
+        await Promise.resolve(assetResult.value?.body?.cancel?.()).catch(() => {});
+      }
+      throw pubResult.reason;
+    }
+    if (assetResult.status === "rejected") {
+      throw assetResult.reason;
+    }
+    const pub = pubResult.value;
+    const fetched = assetResult.value;
     if (!pub || pub.tokenHash !== tokenHash) {
+      await Promise.resolve(fetched?.body?.cancel?.()).catch(() => {});
       return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
     }
+    object = fetched;
+  } else {
+    object = await bucket.get(assetKey);
   }
-
-  const object = await bucket.get(`pages/${artifactId}/${ver}/${normalized}`);
   if (!object) {
     return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
   }
@@ -799,7 +822,13 @@ async function handleContentHost(request, url, env, ctx, origins) {
     headers.set("content-security-policy", `sandbox; default-src 'none'; frame-ancestors ${origins.join(" ")}`);
   }
 
-  if (cache && cacheKeyUrl && request.method === "GET") {
+  if (
+    cache
+    && cacheKeyUrl
+    && request.method === "GET"
+    && typeof object.size === "number"
+    && object.size <= PUBLIC_EDGE_CACHE_MAX_BYTES
+  ) {
     const bodyBuf = await object.arrayBuffer();
     recordCacheUrl(artifactId, cacheKeyUrl);
     const edgeHeaders = new Headers(headers);
@@ -810,7 +839,11 @@ async function handleContentHost(request, url, env, ctx, origins) {
     return new Response(bodyBuf, { status: 200, headers });
   }
 
-  return new Response(request.method === "HEAD" ? null : object.body, { status: 200, headers });
+  if (request.method === "HEAD") {
+    await Promise.resolve(object.body?.cancel?.()).catch(() => {});
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(object.body, { status: 200, headers });
 }
 
 export async function handleStaticPageHostRequest(request, env, ctx) {

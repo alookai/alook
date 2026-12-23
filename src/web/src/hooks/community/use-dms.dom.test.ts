@@ -400,6 +400,53 @@ describe("useDms / dmsQueryFn", () => {
     expect(latest?.dms).toEqual([])
     await act(async () => renderer.unmount())
   })
+
+  it("skips presence re-renders when includePresence is false while preserving live updates by default", async () => {
+    const conversations = ([{
+      id: "dm_presence",
+      userId: "u_peer_presence",
+      name: "Bob",
+      discriminator: "0002",
+      avatar: "b",
+      status: "offline",
+      preview: "hi",
+    }]).map(dmFacts)
+    const { useDms } = await import("./use-dms")
+    const { client: qc, registry } = await createCommunityQueryOwner()
+    seedDms(qc, { conversations })
+
+    let staticRenders = 0
+    let liveRenders = 0
+    let liveStatus: string | undefined
+    function StaticProbe() {
+      staticRenders += 1
+      useDms(false, true, { includePresence: false })
+      return null
+    }
+    function LiveProbe() {
+      liveRenders += 1
+      liveStatus = useDms(false, true).dms[0]?.status
+      return null
+    }
+
+    const renderer = render(React.createElement(
+      QueryClientProvider,
+      { client: qc },
+      React.createElement(React.Fragment, null, React.createElement(StaticProbe), React.createElement(LiveProbe)),
+    ))
+    const staticBefore = staticRenders
+    const liveBefore = liveRenders
+    expect(liveStatus).toBe("offline")
+
+    await act(async () => {
+      registry.runtime.ws.actions.setPresence("u_peer_presence", "online")
+      await Promise.resolve()
+    })
+    expect(staticRenders).toBe(staticBefore)
+    expect(liveRenders).toBeGreaterThan(liveBefore)
+    expect(liveStatus).toBe("online")
+    await act(async () => renderer.unmount())
+  })
 })
 
 

@@ -29,6 +29,7 @@ import {
   FOREGROUND_RECONCILE_DEDUP_WINDOW_MS,
   noteCommunityWsDisconnect,
   recordForegroundRun,
+  reuseOrRunForegroundTask,
 } from "./foreground-reconcile-runs"
 import {
   type CommunityWsReconcilePolicy,
@@ -471,12 +472,12 @@ async function reconcileForegroundReadState(
   if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
   if (!getCommunityDbRegistry(queryClient)) return
   const attentionCoveredByCoreLists = hasActiveQuery(queryClient, communityKeys.accountAttention())
-  const existing = findReusableForegroundRun(queryClient, "foreground-read-state", "foreground-read-state")
+  const existing = findReusableForegroundRun(queryClient, "cached-read-state", "cached-read-state")
   if (existing && existing.completedAt === null) {
     await existing.promise
     return
   }
-  await recordForegroundRun(queryClient, "foreground-read-state", "foreground-read-state", async () => {
+  await recordForegroundRun(queryClient, "cached-read-state", "cached-read-state", async () => {
     if (!attentionCoveredByCoreLists) {
       await reconcileAccountReadState(queryClient)
       return
@@ -667,15 +668,10 @@ function policyExecutors(
       const settled = await Promise.allSettled(tasks)
       if (settled.some((result) => result.status === "rejected")) throw new Error("focused pins failed")
     },
-    "focused-following-bots": async () => {
-      const scopeKey = focusedScopeKey(sub)
-      const reusable = findReusableForegroundRun(queryClient, "focused-following-bots", scopeKey)
-      if (reusable) {
-        if (reusable.completedAt === null) await reusable.promise
-        return
-      }
-      await reconcileFocusedFollowingBots(queryClient)
-    },
+    "focused-following-bots": () =>
+      reuseOrRunForegroundTask(queryClient, "focused-following-bots", focusedScopeKey(sub), () =>
+        reconcileFocusedFollowingBots(queryClient),
+      ),
     "focused-threads": async () => {
       const { focusedChannelIds, focusedParentIds: resolvedParents } = resolveFocusedAndParentChannelIds(queryClient, sub)
       const focusedParentIds = new Set(resolvedParents)
@@ -709,31 +705,25 @@ function policyExecutors(
       const settled = await Promise.allSettled(tasks)
       if (settled.some((result) => result.status === "rejected")) throw new Error("focused threads failed")
     },
-    "inbox-dms": async () => {
-      const reusable = findReusableForegroundRun(queryClient, "inbox-dms", "inbox-dms")
-      if (reusable) {
-        if (reusable.completedAt === null) await reusable.promise
-        return
-      }
-      await invalidateInboxDms(queryClient)
-    },
+    "inbox-dms": () =>
+      reuseOrRunForegroundTask(queryClient, "inbox-dms", "inbox-dms", () =>
+        invalidateInboxDms(queryClient),
+      ),
     "cached-read-state": async () => {
       const settled = await Promise.allSettled([
-        reconcileAccountReadState(queryClient, { reconcileAttention: false }),
+        reuseOrRunForegroundTask(queryClient, "cached-read-state", "cached-read-state", async () => {
+          await reconcileAccountReadState(queryClient, { reconcileAttention: false })
+        }),
         reconcileNotificationSettings(queryClient),
       ])
       if (settled.some((result) => result.status === "rejected")) {
         throw new Error("cached read-state reconciliation failed")
       }
     },
-    "server-rail": async () => {
-      const reusable = findReusableForegroundRun(queryClient, "server-rail", "server-rail")
-      if (reusable) {
-        if (reusable.completedAt === null) await reusable.promise
-        return
-      }
-      await reconcileCommunityServerRail(queryClient)
-    },
+    "server-rail": () =>
+      reuseOrRunForegroundTask(queryClient, "server-rail", "server-rail", () =>
+        reconcileCommunityServerRail(queryClient),
+      ),
     "all-cached-servers": async () => {
       const serverIds = cachedServerIds(queryKeys)
       const activeServerId = resolveActiveServerId(queryClient)
@@ -864,12 +854,13 @@ function policyExecutors(
         refetchType: "active",
       })
     },
-    "work-threads": async () => {
-      await queryClient.invalidateQueries({
-        queryKey: communityKeys.workThreads(),
-        refetchType: "active",
-      })
-    },
+    "work-threads": () =>
+      reuseOrRunForegroundTask(queryClient, "work-threads", "work-threads", async () => {
+        await queryClient.invalidateQueries({
+          queryKey: communityKeys.workThreads(),
+          refetchType: "active",
+        })
+      }),
   }
 }
 

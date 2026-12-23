@@ -198,12 +198,20 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   let liveBotActivityRevision = 0
   let liveWorkThreadServerUpdatedAt = new Map<string, string>()
   let workThreadTombstones = new Map<string, { deleted: boolean; updatedAt: string | null }>()
+  let liveSeenMessageIds = new Set<string>()
+  let liveSeenDeliveryOperations = new Map<string, DeliveryOperationState>()
   let pendingChanged = new Map<string, CommunityPresence>()
   let presenceFlushScheduled = false
   let presenceFlushEpoch = 0
 
   const store = createStore(
-    { ...initialState(), presenceByUserId: livePresenceByUserId, presenceRevisionsByUserId: livePresenceRevisions },
+    {
+      ...initialState(),
+      presenceByUserId: livePresenceByUserId,
+      presenceRevisionsByUserId: livePresenceRevisions,
+      seenMessageIds: liveSeenMessageIds,
+      seenDeliveryOperations: liveSeenDeliveryOperations,
+    },
     ({ setState, get }): Omit<CommunityWsStoreState, keyof ReturnType<typeof initialState>> => {
   const commitPresenceNow = () => {
     presenceFlushScheduled = false
@@ -477,51 +485,44 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       return true
     },
 
-  hasSeenMessage: (id) => get().seenMessageIds.has(id),
+  hasSeenMessage: (id) => liveSeenMessageIds.has(id),
 
   markSeenMessage: (id) => {
-    const current = get().seenMessageIds
-    if (current.has(id)) return
-    const next = new Set(current)
-    next.add(id)
-    if (next.size > SEEN_MESSAGE_MAX) {
-      // Sliding window: drop the oldest entries so the newest survive.
-      const trimmed = new Set([...next].slice(-SEEN_MESSAGE_TRIM_TO))
-      setState((state) => ({ ...state, ...{ seenMessageIds: trimmed } }))
-      return
+    if (liveSeenMessageIds.has(id)) return
+    liveSeenMessageIds.add(id)
+    if (liveSeenMessageIds.size > SEEN_MESSAGE_MAX) {
+      let excess = liveSeenMessageIds.size - SEEN_MESSAGE_TRIM_TO
+      for (const oldest of liveSeenMessageIds) {
+        liveSeenMessageIds.delete(oldest)
+        excess -= 1
+        if (excess <= 0) break
+      }
     }
-    setState((state) => ({ ...state, ...{ seenMessageIds: next } }))
   },
 
   observeDeliveryOperation: (operationId, operationDigest) => {
-    const current = get().seenDeliveryOperations
-    const observed = current.get(operationId)
+    const observed = liveSeenDeliveryOperations.get(operationId)
     if (observed !== undefined) {
       if (observed.digest !== operationDigest) return "conflict"
       return observed.completed ? "duplicate" : "retryable"
     }
-    const next = new Map(current)
-    next.set(operationId, { digest: operationDigest, completed: false })
-    if (next.size > SEEN_DELIVERY_OPERATION_MAX) {
-      setState((state) => ({ ...state, ...{
-        seenDeliveryOperations: new Map(
-          [...next].slice(-SEEN_DELIVERY_OPERATION_TRIM_TO),
-        ),
-      } }))
-      return "new"
+    liveSeenDeliveryOperations.set(operationId, { digest: operationDigest, completed: false })
+    if (liveSeenDeliveryOperations.size > SEEN_DELIVERY_OPERATION_MAX) {
+      let excess = liveSeenDeliveryOperations.size - SEEN_DELIVERY_OPERATION_TRIM_TO
+      for (const oldestKey of liveSeenDeliveryOperations.keys()) {
+        liveSeenDeliveryOperations.delete(oldestKey)
+        excess -= 1
+        if (excess <= 0) break
+      }
     }
-    setState((state) => ({ ...state, ...{ seenDeliveryOperations: next } }))
     return "new"
   },
 
   completeDeliveryOperation: (operationId, operationDigest) => {
-    const current = get().seenDeliveryOperations
-    const observed = current.get(operationId)
+    const observed = liveSeenDeliveryOperations.get(operationId)
     if (!observed || observed.digest !== operationDigest) return false
     if (observed.completed) return true
-    const next = new Map(current)
-    next.set(operationId, { ...observed, completed: true })
-    setState((state) => ({ ...state, ...{ seenDeliveryOperations: next } }))
+    liveSeenDeliveryOperations.set(operationId, { ...observed, completed: true })
     return true
   },
 
@@ -649,11 +650,15 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       liveBotActivityRevisions = new Map()
       liveWorkThreadServerUpdatedAt = new Map()
       workThreadTombstones = new Map()
+      liveSeenMessageIds = new Set()
+      liveSeenDeliveryOperations = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
         ...initialState(),
         presenceByUserId: livePresenceByUserId,
         presenceRevisionsByUserId: livePresenceRevisions,
+        seenMessageIds: liveSeenMessageIds,
+        seenDeliveryOperations: liveSeenDeliveryOperations,
         profileAccountEpoch: get().profileAccountEpoch + 1,
       } }))
     },

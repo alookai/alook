@@ -385,15 +385,100 @@ export async function putPublicDocEdgeCache(
   }
 }
 
-export async function purgePublicDocEdgeCache(token: string | null | undefined, variant?: string): Promise<void> {
-  if (!token) return
+const PUBLIC_SLIDE_ASSET_EDGE_CACHE_TTL_S = 15
+const PUBLIC_SLIDE_ASSET_EDGE_CACHE_MAX_BYTES = 2 * 1024 * 1024
+const MAX_TRACKED_SLIDE_ASSET_TOKENS = 256
+const MAX_TRACKED_SLIDE_ASSETS_PER_TOKEN = 64
+const trackedSlideAssetsByToken = new Map<string, Set<string>>()
+
+function publicSlideAssetEdgeCacheKey(token: string, name: string): Request {
+  return new Request(
+    `https://alook.internal/public-slide-asset/${encodeURIComponent(token)}/${encodeURIComponent(name)}`,
+    { method: "GET" },
+  )
+}
+
+function recordTrackedSlideAsset(token: string, name: string): void {
+  let names = trackedSlideAssetsByToken.get(token)
+  if (!names) {
+    if (trackedSlideAssetsByToken.size >= MAX_TRACKED_SLIDE_ASSET_TOKENS) {
+      const oldestToken = trackedSlideAssetsByToken.keys().next().value
+      if (oldestToken !== undefined) trackedSlideAssetsByToken.delete(oldestToken)
+    }
+    names = new Set()
+    trackedSlideAssetsByToken.set(token, names)
+  }
+  if (names.size >= MAX_TRACKED_SLIDE_ASSETS_PER_TOKEN && !names.has(name)) {
+    const oldestName = names.values().next().value
+    if (oldestName !== undefined) names.delete(oldestName)
+  }
+  names.add(name)
+}
+
+export async function matchPublicSlideAssetEdgeCache(token: string, name: string): Promise<Response | null> {
+  const cache = getDefaultEdgeCache()
+  if (!cache) return null
+  try {
+    const hit = await cache.match(publicSlideAssetEdgeCacheKey(token, name))
+    if (!hit) return null
+    const headers = new Headers(hit.headers)
+    headers.set("Cache-Control", "private, no-cache")
+    return new Response(hit.body, {
+      status: hit.status,
+      statusText: hit.statusText,
+      headers,
+    })
+  } catch {
+    return null
+  }
+}
+
+export async function putPublicSlideAssetEdgeCache(
+  token: string,
+  name: string,
+  response: Response,
+): Promise<void> {
+  if (response.status !== 200) return
+  const cacheControl = response.headers.get("cache-control") ?? ""
+  if (cacheControl.toLowerCase().includes("no-store")) return
+  const contentLength = Number(response.headers.get("content-length"))
+  if (!Number.isFinite(contentLength) || contentLength <= 0 || contentLength > PUBLIC_SLIDE_ASSET_EDGE_CACHE_MAX_BYTES) {
+    return
+  }
   const cache = getDefaultEdgeCache()
   if (!cache) return
+  let cloned: Response | undefined
   try {
-    await cache.delete(publicDocEdgeCacheKey(token, variant))
+    cloned = response.clone()
+    const headers = new Headers(cloned.headers)
+    headers.set("Cache-Control", `public, max-age=${PUBLIC_SLIDE_ASSET_EDGE_CACHE_TTL_S}`)
+    await cache.put(
+      publicSlideAssetEdgeCacheKey(token, name),
+      new Response(cloned.body, {
+        status: cloned.status,
+        statusText: cloned.statusText,
+        headers,
+      }),
+    )
+    recordTrackedSlideAsset(token, name)
   } catch {
-    // Best-effort edge cache purge
+    await cloned?.body?.cancel().catch(() => {})
   }
+}
+
+export async function purgePublicDocEdgeCache(token: string | null | undefined, variant?: string): Promise<void> {
+  if (!token) return
+  const trackedAssets = trackedSlideAssetsByToken.get(token)
+  if (trackedAssets) trackedSlideAssetsByToken.delete(token)
+  const cache = getDefaultEdgeCache()
+  if (!cache) return
+  const deletes: Promise<unknown>[] = [cache.delete(publicDocEdgeCacheKey(token, variant))]
+  if (trackedAssets) {
+    for (const name of trackedAssets) {
+      deletes.push(cache.delete(publicSlideAssetEdgeCacheKey(token, name)))
+    }
+  }
+  await Promise.allSettled(deletes)
 }
 
 function isForwardedMessageEmbeds(raw: string | null | undefined): boolean {
