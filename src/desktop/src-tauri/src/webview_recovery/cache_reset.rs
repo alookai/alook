@@ -12,7 +12,7 @@ use url::Url;
 
 use super::{
     allow_local_development, development_target_url, is_bootstrap_url, is_recovery_url,
-    matches_path_segment, navigation_allowed, PRODUCTION_TARGET, STARTUP,
+    matches_path_segment, navigation_allowed, STARTUP,
 };
 
 pub const RESET_WEB_CACHE_MENU_ID: &str = "reset-web-cache";
@@ -96,7 +96,7 @@ fn resolve_reset_reload_url(current: Option<&Url>, development: bool) -> Url {
     let fallback_str = if development {
         development_target_url()
     } else {
-        PRODUCTION_TARGET.to_string()
+        crate::app_origin::PRODUCTION_APP_TARGET.to_string()
     };
     let fallback = Url::parse(&fallback_str).expect("default reset target URL must parse");
 
@@ -415,8 +415,8 @@ fn clear_platform_web_cache(
 
 #[cfg(test)]
 mod tests {
-    use super::super::DEVELOPMENT_TARGET;
     use super::*;
+    use crate::app_origin::{DEV_APP_TARGET, PRODUCTION_APP_TARGET};
     use std::sync::atomic::AtomicUsize;
 
     #[test]
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(resolve_reset_reload_url(Some(&dev_room), true), dev_room);
         assert_eq!(
             resolve_reset_reload_url(Some(&dev_room), false).as_str(),
-            PRODUCTION_TARGET
+            PRODUCTION_APP_TARGET
         );
 
         for untrusted in [
@@ -482,18 +482,18 @@ mod tests {
             let parsed = Url::parse(untrusted).unwrap();
             assert_eq!(
                 resolve_reset_reload_url(Some(&parsed), false).as_str(),
-                PRODUCTION_TARGET,
+                PRODUCTION_APP_TARGET,
                 "expected fallback for {untrusted}"
             );
         }
 
         assert_eq!(
             resolve_reset_reload_url(None, false).as_str(),
-            PRODUCTION_TARGET
+            PRODUCTION_APP_TARGET
         );
         assert_eq!(
             resolve_reset_reload_url(None, true).as_str(),
-            DEVELOPMENT_TARGET
+            DEV_APP_TARGET
         );
     }
 

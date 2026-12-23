@@ -193,7 +193,7 @@ fn fallback<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, reason: &'static
                 return;
             }
             let result = super::initial_replace_script(
-                tauri::is_dev(),
+                crate::app_origin::is_dev_mode(),
                 pending.config().build.dev_url.as_ref(),
             )
             .map_err(str::to_owned)
@@ -223,14 +223,10 @@ fn record(phase: &str, data: serde_json::Value) {
 }
 
 fn target<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> Result<Url, String> {
-    super::initial_replace_script(tauri::is_dev(), window.config().build.dev_url.as_ref())
+    let is_dev = crate::app_origin::is_dev_mode();
+    super::initial_replace_script(is_dev, window.config().build.dev_url.as_ref())
         .map_err(str::to_owned)?;
-    Url::parse(if tauri::is_dev() {
-        "http://localhost:3000/c"
-    } else {
-        super::PRODUCTION_TARGET
-    })
-    .map_err(|error| error.to_string())
+    Url::parse(crate::app_origin::app_target(is_dev)).map_err(|error| error.to_string())
 }
 
 pub(super) fn try_deliver<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> bool {
@@ -526,7 +522,8 @@ unsafe fn install_document_probe(
         .installed
         .store(true, Ordering::Release);
     let script = format!(
-        r#"(()=>{{if(location.origin!=='http://localhost:3000')return;window.__qa61DocumentStart={{attempt:{},platform:{},origin:location.origin,path:location.pathname,secure:isSecureContext,tauri:typeof window.__TAURI_INTERNALS__?.invoke==='function',geometryHandler:typeof window.webkit?.messageHandlers?.alookGeometry?.postMessage==='function',runtimeErrorCount:0,errors:[]}};addEventListener('error',e=>{{let t=e.target;if(e.error||e.message)window.__qa61DocumentStart.runtimeErrorCount++;if(t?.src||t?.href){{let a=window.__qa61DocumentStart.errors;if(a.length<32)a.push(new URL(t.src||t.href).pathname)}}}},true)}})()"#,
+        r#"(()=>{{if(location.origin!=='{}')return;window.__qa61DocumentStart={{attempt:{},platform:{},origin:location.origin,path:location.pathname,secure:isSecureContext,tauri:typeof window.__TAURI_INTERNALS__?.invoke==='function',geometryHandler:typeof window.webkit?.messageHandlers?.alookGeometry?.postMessage==='function',runtimeErrorCount:0,errors:[]}};addEventListener('error',e=>{{let t=e.target;if(e.error||e.message)window.__qa61DocumentStart.runtimeErrorCount++;if(t?.src||t?.href){{let a=window.__qa61DocumentStart.errors;if(a.length<32)a.push(new URL(t.src||t.href).pathname)}}}},true)}})()"#,
+        crate::app_origin::DEV_ORIGIN,
         serde_json::to_string(token()).unwrap(),
         serde_json::to_string(std::env::consts::OS).unwrap()
     );

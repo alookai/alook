@@ -1,7 +1,7 @@
 use crate::current_listener::CurrentListener;
 use crate::daemon_commands::{
-    daemon_endpoints_for, daemon_failure_message, resolve_environment,
-    spawn_detached_managed_process, DaemonRuntimeCapability,
+    daemon_failure_message, resolve_environment, spawn_detached_managed_process,
+    DaemonRuntimeCapability,
 };
 use crate::daemon_local_machines::{inspect_local_daemon_machines_in, is_process_alive};
 use crate::daemon_manifest::{
@@ -430,7 +430,7 @@ fn report_native_boot_failure(
         "NativeBootError",
         "native_boot_failed",
         &message,
-        Some("https://alook.ai/c"),
+        Some(crate::app_origin::PRODUCTION_APP_TARGET),
         attempt,
     );
 }
@@ -553,7 +553,7 @@ pub fn spawn_startup_prewarm(app: AppHandle) {
     let force_in_dev = std::env::var(FORCE_STARTUP_PREWARM_ENV)
         .ok()
         .is_some_and(|raw| raw.trim() == "1");
-    if tauri::is_dev() && !force_in_dev {
+    if crate::app_origin::is_dev_mode() && !force_in_dev {
         if let Some(state) = app.try_state::<DaemonCoordinatorState>() {
             state.publish_boot(DesktopRuntimeBootSnapshot {
                 phase: DesktopRuntimeBootPhase::Ready,
@@ -669,8 +669,7 @@ fn resolve_release_base_url() -> (String, bool) {
     if let Ok(raw) = std::env::var(ALOOK_RELEASE_BASE_URL_ENV) {
         let trimmed = raw.trim().trim_end_matches('/');
         if !trimmed.is_empty() {
-            let allow_local = trimmed.starts_with("http://127.0.0.1")
-                || trimmed.starts_with("http://localhost");
+            let allow_local = crate::app_origin::is_localhost_http_url(trimmed);
             return (trimmed.to_string(), allow_local);
         }
     }
@@ -2016,7 +2015,7 @@ pub async fn desktop_runtime_boot_retry(
     let force_in_dev = std::env::var(FORCE_STARTUP_PREWARM_ENV)
         .ok()
         .is_some_and(|raw| raw.trim() == "1");
-    if tauri::is_dev() && !force_in_dev {
+    if crate::app_origin::is_dev_mode() && !force_in_dev {
         let ready = DesktopRuntimeBootSnapshot {
             phase: DesktopRuntimeBootPhase::Ready,
             downloaded_bytes: 0,
@@ -2096,7 +2095,7 @@ pub async fn daemon_auto_pair_eligibility(
         .ok_or_else(|| "active desktop account is required for auto-pair".to_string())?;
     let data_dir = resolve_daemon_data_dir()
         .ok_or_else(|| "Alook local data folder is unavailable.".to_string())?;
-    let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
+    let (server_url, ws_url) = crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
 
     Ok(evaluate_auto_pair_eligibility_in(
         &data_dir,
@@ -2147,7 +2146,7 @@ mod tests {
     #[test]
     fn auto_pair_eligibility_enforces_pair_guard_and_ownership() {
         let dir = make_temp_dir("elig");
-        let (server_url, ws_url) = daemon_endpoints_for(false);
+        let (server_url, ws_url) = crate::app_origin::daemon_endpoints(false);
 
         assert_eq!(
             evaluate_auto_pair_eligibility_in(&dir, "u_alice", server_url, ws_url),

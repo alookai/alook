@@ -178,15 +178,8 @@ pub(crate) fn is_denied_redirect_path(raw_path: &str) -> bool {
 }
 
 pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
-    let expected = if development {
-        "http://localhost:3000"
-    } else {
-        "https://alook.ai"
-    };
     label == "main"
-        && url.origin().ascii_serialization() == expected
-        && url.username().is_empty()
-        && url.password().is_none()
+        && crate::app_origin::is_trusted_app_origin(url, development)
         && !is_denied_content_path(url.path())
 }
 
@@ -207,7 +200,7 @@ pub fn guard(window: &WebviewWindow) -> Result<(), &'static str> {
     if caller_allowed_with_taint(
         window.label(),
         &url,
-        tauri::is_dev(),
+        crate::app_origin::is_dev_mode(),
         is_main_window_tainted(),
     ) {
         Ok(())

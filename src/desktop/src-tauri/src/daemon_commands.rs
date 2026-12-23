@@ -137,7 +137,7 @@ struct DaemonConfig {
 
 #[cfg(desktop)]
 fn daemon_config() -> DaemonConfig {
-    daemon_config_for(tauri::is_dev())
+    daemon_config_for(crate::app_origin::is_dev_mode())
 }
 
 #[cfg(desktop)]
@@ -185,14 +185,7 @@ fn executable(command: &str) -> String {
 
 #[cfg(desktop)]
 pub(crate) fn daemon_endpoints_for(is_debug: bool) -> (&'static str, &'static str) {
-    if is_debug {
-        (
-            "http://localhost:3000",
-            "ws://localhost:8789/api/ws/community-daemon",
-        )
-    } else {
-        ("https://alook.ai", "wss://alook.ai/api/ws/community-daemon")
-    }
+    crate::app_origin::daemon_endpoints(is_debug)
 }
 
 #[cfg(desktop)]
@@ -661,7 +654,7 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
         true,
     )?;
     let expected_team_id = option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("").trim();
-    if !expected_team_id.is_empty() && !tauri::is_dev() {
+    if !expected_team_id.is_empty() && !crate::app_origin::is_dev_mode() {
         let helper_app = contents_dir.join("Helpers").join("Alook Computer Use.app");
         if !verify_macos_helper_codesign(&helper_app, expected_team_id) {
             return None;
@@ -1248,7 +1241,7 @@ pub async fn daemon_runtime_capability(
 ) -> Result<DaemonRuntimeCapability, String> {
     crate::native_command_guard::guard(&window)?;
     if let Some(managed) = resolve_runtime_capability_for_mode(
-        tauri::is_dev(),
+        crate::app_origin::is_dev_mode(),
         crate::daemon_coordinator::managed_runtime_capability_snapshot(),
     ) {
         return Ok(managed);
@@ -1295,8 +1288,11 @@ pub async fn daemon_pair(
     let _pair_guard = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT)
         .ok_or_else(|| "A connection request is already in progress.".to_string())?;
     let machine_key = Zeroizing::new(machine_key);
-    let (stdin_args, stdin_json) =
-        daemon_pair_stdin_args(&machine_key, machine_id.as_deref(), tauri::is_dev())?;
+    let (stdin_args, stdin_json) = daemon_pair_stdin_args(
+        &machine_key,
+        machine_id.as_deref(),
+        crate::app_origin::is_dev_mode(),
+    )?;
     let stdin_json = Zeroizing::new(stdin_json);
 
     let data_dir = crate::local_bridge::resolve_daemon_data_dir();
@@ -1306,7 +1302,7 @@ pub async fn daemon_pair(
             drop(stdin_json);
             return Err("Alook local data folder is unavailable.".to_string());
         };
-        let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
+        let (server_url, ws_url) = daemon_endpoints_for(crate::app_origin::is_dev_mode());
         crate::daemon_local_machines::inspect_reconnect_local_ownership(
             dir, target_id, server_url, ws_url, &owner,
         )?;
@@ -1334,7 +1330,7 @@ pub async fn daemon_pair(
         crate::managed_runtime::ensure_private_daemon_data_dirs(dir)?;
     }
 
-    if !tauri::is_dev() {
+    if !crate::app_origin::is_dev_mode() {
         drop(machine_key);
         let Some(dir) = data_dir.as_deref() else {
             drop(stdin_json);
