@@ -8,7 +8,7 @@ const trackUpgradeRecovery = (target: string, outcome: "ok" | "error" | "timeout
 }
 import {
   BUSINESS_UPDATE_BUDGET_PARAM, BUSINESS_UPDATE_MARKER, MAX_CROSS_BUILD_ATTEMPTS, UPDATE_ATTEMPT_STORAGE_KEY,
-  businessUpdateMarker, businessUpdateUrl, computeNextAttemptRecord, consumeUpdateTimingHandoff,
+  businessUpdateMarker, businessUpdateUrl, clearUpdateTimingHandoff, computeNextAttemptRecord, consumeUpdateTimingHandoff,
   evaluateUpdateAttemptBudget, fetchLiveVersion, getLastVersionProbeFailure, isChunkLoadError,
   isChunkResourceErrorEvent, isCurrentBusinessDocument, isValidReleaseVersion, isValidWebBuildId,
   parseBusinessUpdateBudget, parseBusinessUpdateMarker, parseUpdateAttemptRecord, pickHigherReleaseVersion,
@@ -170,6 +170,7 @@ const evaluateBudget = (marker: string) => evaluateUpdateAttemptBudget(readAttem
 const recordFailedAutoRecovery = (marker: string) => { lastAutoRecovery = computeNextAttemptRecord(lastAutoRecovery, marker) }
 const writeAttemptMarker = (marker: string, minTotal = 0) => writeUpdateAttemptRecord(window.location.href, marker, minTotal)
 const restoreAttemptMarker = restoreUpdateAttemptRecord
+const urlAttemptOf = (href: string, fallback: number) => parseBusinessUpdateMarker(new URL(href).searchParams.get(BUSINESS_UPDATE_MARKER))?.attempt ?? fallback
 
 function clearLocalBudgetForExplicitRetry(clearStorage = false): void {
   lastAutoRecovery = null
@@ -436,26 +437,27 @@ async function applyLiveUpdate(live: LiveWebVersion, explicitRetry: boolean, esc
       layer: "runtime_orchestrator",
       fromBuild: WEB_BUILD_ID,
       toBuild: live.buildId,
-      attempt: nextAttempt,
+      attempt: urlAttemptOf(nextHref, nextAttempt),
       usedSwUnregister: true,
     })
     window.location.replace(nextHref)
     cancelSchemaWatchdog = createNavigationWatchdog(
       () => {
         if (currentAttempt === attempt && startEpoch === lifecycleEpoch && isCurrentBusinessDocument()) {
-          restoreSchemaServiceWorker()
+          clearUpdateTimingHandoff(); restoreSchemaServiceWorker()
           recordFailedAutoRecovery(marker)
           setFailedState(live.schemaVersion, "navigation_stall", live.buildId)
         }
       },
       event => {
         if ((event as PageTransitionEvent).persisted) {
-          applying = false; businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => rest); restoreSchemaServiceWorker(); pauseLoop(); return
+          applying = false; businessSchemaLifecycle.setState(({ ready: _r, ...rest }) => rest); clearUpdateTimingHandoff(); restoreSchemaServiceWorker(); pauseLoop(); return
         }
         stopLoop()
       },
     )
   } catch (err) {
+    clearUpdateTimingHandoff()
     if (currentAttempt === attempt || !applying || !isCurrentBusinessDocument()) restoreSchemaServiceWorker()
     if (currentAttempt === attempt && startEpoch === lifecycleEpoch && isCurrentBusinessDocument()) {
       recordFailedAutoRecovery(marker)
@@ -565,7 +567,7 @@ export function rememberBusinessUpdateAttempt(): boolean {
     || marker === String(BUSINESS_SCHEMA_VERSION)
     || (Number.isSafeInteger(parsed) && parsed > 0 && parsed < BUSINESS_SCHEMA_VERSION)
   if (satisfied) {
-    const timing = consumeUpdateTimingHandoff()
+    const timing = consumeUpdateTimingHandoff(Date.now(), { toBuild: WEB_BUILD_ID, attempt: urlAttempt })
     if (timing) {
       recordClientErrorBreadcrumb(`sw:reload_ok:${timing.handoff.layer}:${timing.handoff.trigger}`)
       trackUpgradeRecovery("reload", "ok", undefined, timing.totalMs)
@@ -577,6 +579,7 @@ export function rememberBusinessUpdateAttempt(): boolean {
     try { window.history?.replaceState?.(window.history.state, "", `${url.pathname}${url.search}${url.hash}`) } catch {}
     return true
   }
+  clearUpdateTimingHandoff()
   const now = Date.now()
   const totalAttempts = Math.max(urlAttempt, parsedBudget ?? urlAttempt)
   try {
@@ -740,7 +743,7 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
         layer: "runtime_orchestrator",
         fromBuild: WEB_BUILD_ID,
         toBuild: buildId,
-        attempt: budget.nextAttempt,
+        attempt: urlAttemptOf(nextHref, budget.nextAttempt),
         usedSwUnregister: needSwUnregisterFallback,
       })
       try { window.location.replace(nextHref) } catch (err) {
@@ -751,7 +754,7 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
           error: err,
         })
         restoreForegroundPhase()
-        restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return
+        clearUpdateTimingHandoff(); restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return
       }
       armed = true
       createNavigationWatchdog(
@@ -762,13 +765,13 @@ function maybeAutoUpdateDocument(mode: AutoUpdateMode): boolean {
             recoveryAttempt: budget.nextAttempt,
           })
           restoreForegroundPhase()
-          restoreAttemptMarker(saved); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker()
+          clearUpdateTimingHandoff(); restoreAttemptMarker(saved); autoUpdateInFlight = false; if (unregistered) reregisterServiceWorker()
         },
         (event) => {
           autoUpdateInFlight = false
           restoreForegroundPhase()
           if ((event as PageTransitionEvent).persisted) {
-            restoreAttemptMarker(saved)
+            clearUpdateTimingHandoff(); restoreAttemptMarker(saved)
             if (unregistered) reregisterServiceWorker()
             return
           }
@@ -951,7 +954,7 @@ export function reloadForLatestDocument(): Promise<boolean> {
         layer: "runtime_orchestrator",
         fromBuild: WEB_BUILD_ID,
         toBuild: live.buildId,
-        attempt: budget.nextAttempt,
+        attempt: urlAttemptOf(nextHref, budget.nextAttempt),
         usedSwUnregister: needSwUnregisterFallback,
       })
       try { window.location.replace(nextHref) } catch (err) {
@@ -961,7 +964,7 @@ export function reloadForLatestDocument(): Promise<boolean> {
           recoveryAttempt: budget.nextAttempt,
           error: err,
         })
-        restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return false
+        clearUpdateTimingHandoff(); restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker(); return false
       }
       createNavigationWatchdog(
         () => {
@@ -970,11 +973,11 @@ export function reloadForLatestDocument(): Promise<boolean> {
             availableBuildId: live.buildId,
             recoveryAttempt: budget.nextAttempt,
           })
-          restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker()
+          clearUpdateTimingHandoff(); restoreAttemptMarker(saved); if (unregistered) reregisterServiceWorker()
         },
         (event) => {
           if ((event as PageTransitionEvent).persisted) {
-            restoreAttemptMarker(saved)
+            clearUpdateTimingHandoff(); restoreAttemptMarker(saved)
             if (unregistered) reregisterServiceWorker()
             return
           }

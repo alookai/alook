@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 import { WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE, probeBusinessIdentity } from "@/lib/service-worker/business-upgrade"
+import { WEB_BUILD_ID } from "@/lib/web-build"
 
 type NavigatorWithConnection = Navigator & {
   connection?: {
@@ -50,7 +51,7 @@ export function useServiceWorkerEntryWarm(): void {
     const pendingCancels = new Set<() => void>()
     const scheduledWorkers = new WeakSet<ServiceWorker>()
 
-    const warmWorkerOnIdle = (worker: ServiceWorker | null | undefined) => {
+    const warmWorkerOnIdle = (worker: ServiceWorker | null | undefined, requireCurrentBuild = false) => {
       if (disposed || !worker || warmedWorkers.has(worker) || scheduledWorkers.has(worker) || isDataSaverEnabled()) return
       scheduledWorkers.add(worker)
       const cancel = scheduleIdleTask(() => {
@@ -59,6 +60,7 @@ export function useServiceWorkerEntryWarm(): void {
         void probeBusinessIdentity(worker, WORKER_VERSION_PROBE)
           .then((identity) => {
             if (disposed || !identity?.buildId || warmedWorkers.has(worker) || isDataSaverEnabled()) return
+            if (requireCurrentBuild && identity.buildId !== WEB_BUILD_ID) return
             warmedWorkers.add(worker)
             try {
               worker.postMessage({ type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: identity.buildId })
@@ -114,7 +116,7 @@ export function useServiceWorkerEntryWarm(): void {
         warmWorkerOnIdle(registration.waiting)
       }
       if (registration.active) {
-        warmWorkerOnIdle(registration.active)
+        warmWorkerOnIdle(registration.active, true)
       }
     }
 

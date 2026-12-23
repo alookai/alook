@@ -96,12 +96,16 @@ export function ServiceWorkerRegistration() {
     if (rememberBusinessUpdateAttempt()) pendingForceRegisterRef.current = true
     if (process.env.NODE_ENV !== "production") return
     let disposed = false
+    let pageFrozen = false
+    let nativeSuspended = false
     let registrationPromise: Promise<void> | null = null
     let periodicTimer: ReturnType<typeof setInterval> | undefined
     let trackedRegistration: ServiceWorkerRegistration | null = null
     let trackedInstalling: ServiceWorker | null = null
     let trackedWaiting: ServiceWorker | null = null
     let waitingStuckTimer: ReturnType<typeof setTimeout> | undefined
+
+    const isWaitingWatchActive = () => !disposed && document.visibilityState !== "hidden" && !pageFrozen && !nativeSuspended
 
     if (isBusinessRoute && isTauri()) {
       armPushActivationLock()
@@ -139,13 +143,17 @@ export function ServiceWorkerRegistration() {
     const watchWaitingWorker = (registration: ServiceWorkerRegistration, worker: ServiceWorker) => {
       if (disposed) return
       try { worker.postMessage?.({ type: "SKIP_WAITING" }) } catch {}
+      if (!isWaitingWatchActive() || worker.state !== "installed") {
+        clearWaitingStuck()
+        return
+      }
       if (trackedWaiting === worker && waitingStuckTimer !== undefined) return
       clearWaitingStuck()
       trackedWaiting = worker
       worker.addEventListener?.("statechange", onWaitingStateChange)
       waitingStuckTimer = setTimeout(() => {
         waitingStuckTimer = undefined
-        const stillStuck = !disposed && registration.waiting === worker && worker.state === "installed"
+        const stillStuck = isWaitingWatchActive() && registration.waiting === worker && worker.state === "installed"
         clearWaitingStuck()
         if (stillStuck && !waitingStuckReported) {
           waitingStuckReported = true
@@ -245,11 +253,11 @@ export function ServiceWorkerRegistration() {
           && !disposed
           && registration
           && !registration.installing
-          && !registration.waiting
           && typeof registration.update === "function"
         ) {
           // Per W3C SW Register Step 6, re-registering an identical scope/scriptURL can resurrect
-          // an uninstalling registration without triggering Update; run an explicit update check.
+          // an uninstalling registration without triggering Update; run an explicit update check
+          // even when a stale waiting worker is present so newer /sw.js can supersede it.
           await Promise.resolve(registration.update()).catch(() => {})
           pokeWaitingWorker(registration)
         }
@@ -311,6 +319,7 @@ export function ServiceWorkerRegistration() {
     const onVisibilityChange = () => {
       syncPeriodicCheck()
       if (document.visibilityState === "hidden") {
+        clearWaitingStuck()
         if (!isBusinessRoute) return
         if (!businessSchemaLifecycle.get().availableBuildId) {
           if (isCurrentBusinessDocument()) void discoverDocumentUpdate()
@@ -320,19 +329,25 @@ export function ServiceWorkerRegistration() {
         return
       }
       if (isBusinessRoute && isTauri()) armPushActivationLock()
+      if (trackedRegistration) pokeWaitingWorker(trackedRegistration)
       check()
     }
 
     const onFreeze = () => {
+      pageFrozen = true
+      clearWaitingStuck()
       clearPeriodicCheck()
       if (isBusinessRoute) notePageLifecycleFreeze()
     }
     const onResume = () => {
+      pageFrozen = false
+      nativeSuspended = false
       syncPeriodicCheck()
       if (isBusinessRoute) {
         if (isTauri()) armPushActivationLock()
         notePageLifecycleResume()
       }
+      if (trackedRegistration) pokeWaitingWorker(trackedRegistration)
       check()
     }
 
@@ -344,11 +359,16 @@ export function ServiceWorkerRegistration() {
     const unlisten = isBusinessRoute
       ? listenNativeWindowLifecycle({
         resumed: () => {
+          nativeSuspended = false
+          pageFrozen = false
           armPushActivationLock()
           noteNativeLifecycleState("resumed")
+          if (trackedRegistration) pokeWaitingWorker(trackedRegistration)
           check()
         },
         suspended: () => {
+          nativeSuspended = true
+          clearWaitingStuck()
           noteNativeLifecycleState("suspended")
         },
       })

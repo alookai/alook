@@ -13,6 +13,7 @@ const MAX_AUTO_ATTEMPTS = 3
 export const MAX_CROSS_BUILD_ATTEMPTS = 5
 export const CROSS_BUILD_BUDGET_WINDOW_MS = 10 * 60 * 1_000
 export const CLOCK_SKEW_TOLERANCE_MS = 60_000
+const UPDATE_TIMING_MAX_NAV_AGE_MS = 2 * 60 * 1_000
 const AUTO_ATTEMPT_BACKOFF_MS = [30_000, 120_000] as const
 
 export type LiveWebVersion = { schemaVersion: number; buildId: string; latestDaemonVersion?: string }
@@ -369,7 +370,14 @@ export function writeUpdateTimingHandoff(handoff: UpdateTimingHandoff): void {
   } catch {}
 }
 
-export function consumeUpdateTimingHandoff(now = Date.now()): {
+export function clearUpdateTimingHandoff(): void {
+  try { sessionStorage.removeItem(UPDATE_TIMING_STORAGE_KEY) } catch {}
+}
+
+export function consumeUpdateTimingHandoff(
+  now = Date.now(),
+  expected?: { toBuild?: string; attempt?: number },
+): {
   handoff: UpdateTimingHandoff
   totalMs: number
   switchMs: number
@@ -395,10 +403,24 @@ export function consumeUpdateTimingHandoff(now = Date.now()): {
       || typeof parsed.trigger !== "string"
       || (parsed.layer !== "inline_boot_guard" && parsed.layer !== "runtime_orchestrator")
       || typeof parsed.attempt !== "number"
+      || !Number.isSafeInteger(parsed.attempt)
+      || parsed.attempt <= 0
     ) {
       return null
     }
-    const clampDuration = (delta: number) => Math.max(0, Math.min(600_000, Math.round(delta)))
+    if (parsed.toBuild !== undefined && !isValidWebBuildId(parsed.toBuild)) return null
+    if (expected?.toBuild !== undefined && parsed.toBuild !== expected.toBuild) return null
+    if (expected?.attempt !== undefined && parsed.attempt !== expected.attempt) return null
+    if (
+      parsed.navAt > now + CLOCK_SKEW_TOLERANCE_MS
+      || parsed.startedAt > now + CLOCK_SKEW_TOLERANCE_MS
+      || parsed.navAt < parsed.startedAt - CLOCK_SKEW_TOLERANCE_MS
+      || now - parsed.navAt > UPDATE_TIMING_MAX_NAV_AGE_MS
+      || now - parsed.startedAt > CROSS_BUILD_BUDGET_WINDOW_MS
+    ) {
+      return null
+    }
+    const clampDuration = (delta: number) => Math.max(0, Math.min(CROSS_BUILD_BUDGET_WINDOW_MS, Math.round(delta)))
     const totalMs = clampDuration(now - parsed.startedAt)
     const switchMs = clampDuration(now - parsed.navAt)
     const readyMs = typeof parsed.readyAt === "number" && Number.isFinite(parsed.readyAt)

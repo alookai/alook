@@ -376,4 +376,98 @@ describe("business-upgrade helpers", () => {
     expect(consumed).toMatchObject({ totalMs: 800, readyMs: 300, switchMs: 200 })
     expect(consumeUpdateTimingHandoff(now)).toBeNull()
   })
+
+  it("validates toBuild, attempt, and freshness window on consumeUpdateTimingHandoff and drops stale attribution cleanly", () => {
+    const now = 2_000_000
+    const store = new Map<string, string>()
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) },
+    })
+
+    // Valid matching toBuild + attempt + fresh timestamps consumes normally
+    writeUpdateTimingHandoff({
+      startedAt: now - 1_200,
+      readyAt: now - 700,
+      navAt: now - 300,
+      trigger: "auto_resume",
+      layer: "runtime_orchestrator",
+      fromBuild: "build-old",
+      toBuild: "build-target",
+      attempt: 2,
+    })
+    expect(consumeUpdateTimingHandoff(now, { toBuild: "build-target", attempt: 2 })).toMatchObject({
+      totalMs: 1_200,
+      readyMs: 500,
+      switchMs: 300,
+      handoff: { toBuild: "build-target", attempt: 2 },
+    })
+    expect(store.size).toBe(0)
+
+    // Mismatched toBuild drops attribution and removes storage key
+    writeUpdateTimingHandoff({
+      startedAt: now - 800,
+      navAt: now - 200,
+      trigger: "auto_hidden",
+      layer: "runtime_orchestrator",
+      fromBuild: "build-old",
+      toBuild: "build-other",
+      attempt: 1,
+    })
+    expect(consumeUpdateTimingHandoff(now, { toBuild: "build-target", attempt: 1 })).toBeNull()
+    expect(store.size).toBe(0)
+
+    // Mismatched attempt drops attribution and removes storage key
+    writeUpdateTimingHandoff({
+      startedAt: now - 800,
+      navAt: now - 200,
+      trigger: "auto_hidden",
+      layer: "runtime_orchestrator",
+      fromBuild: "build-old",
+      toBuild: "build-target",
+      attempt: 1,
+    })
+    expect(consumeUpdateTimingHandoff(now, { toBuild: "build-target", attempt: 2 })).toBeNull()
+    expect(store.size).toBe(0)
+
+    // Expired navAt (> 2m) drops stale attribution
+    writeUpdateTimingHandoff({
+      startedAt: now - 180_000,
+      navAt: now - 121_000,
+      trigger: "auto_resume",
+      layer: "runtime_orchestrator",
+      fromBuild: "build-old",
+      toBuild: "build-target",
+      attempt: 1,
+    })
+    expect(consumeUpdateTimingHandoff(now, { toBuild: "build-target", attempt: 1 })).toBeNull()
+    expect(store.size).toBe(0)
+
+    // Expired startedAt (> 10m) drops stale attribution even with recent navAt
+    writeUpdateTimingHandoff({
+      startedAt: now - CROSS_BUILD_BUDGET_WINDOW_MS - 1,
+      navAt: now - 500,
+      trigger: "schema_mismatch",
+      layer: "runtime_orchestrator",
+      fromBuild: "build-old",
+      toBuild: "build-target",
+      attempt: 1,
+    })
+    expect(consumeUpdateTimingHandoff(now, { toBuild: "build-target", attempt: 1 })).toBeNull()
+    expect(store.size).toBe(0)
+
+    // Future clock skew (> CLOCK_SKEW_TOLERANCE_MS) drops attribution
+    writeUpdateTimingHandoff({
+      startedAt: now - 100,
+      navAt: now + CLOCK_SKEW_TOLERANCE_MS + 1,
+      trigger: "auto_resume",
+      layer: "runtime_orchestrator",
+      fromBuild: "build-old",
+      toBuild: "build-target",
+      attempt: 1,
+    })
+    expect(consumeUpdateTimingHandoff(now, { toBuild: "build-target", attempt: 1 })).toBeNull()
+    expect(store.size).toBe(0)
+  })
 })
