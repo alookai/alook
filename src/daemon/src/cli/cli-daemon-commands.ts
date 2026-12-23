@@ -47,7 +47,7 @@ export function registerDaemonCommands(program: Command): void {
 
   silentCommand(daemon, "start", "start the daemon (connects to server, manages agent lifecycles)")
     .option("--machine-key <key>", "machine key for first-time pairing (or ALOOK_MACHINE_KEY env)")
-    .option("--credential-stdin", "read JSON credential or auto-pair bootstrap payload from stdin")
+    .option("--credential-stdin", "read JSON machine-key credential payload from stdin")
     .option("--id <machineId>", "restart a previously paired machine by id")
     .option("--server-url <url>", "server HTTP URL (or ALOOK_SERVER_URL; defaults to production)")
     .option("--ws-url <url>", "server WebSocket URL (or ALOOK_SERVER_WS_URL; defaults to production)")
@@ -87,26 +87,10 @@ export function registerDaemonCommands(program: Command): void {
       if (credentialStdin) {
         const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
         const stdinPayload = await readCredentialFromStdin();
-        if (stdinPayload.type === "machine-key") {
-          await daemonStart({
-            machineKey: stdinPayload.machineKey,
-            serverUrl: localOpts.serverUrl as string | undefined,
-            wsUrl: localOpts.wsUrl as string | undefined,
-            baseDir: localOpts.baseDir as string | undefined,
-            foreground: localOpts.foreground === true,
-            ...(startupReceiptPath ? { startupReceiptPath } : {}),
-            ...(installSource ? { installSource } : {}),
-          });
-          return;
-        }
         await daemonStart({
-          autoPairBootstrap: {
-            machineId: stdinPayload.machineId,
-            bootstrapToken: stdinPayload.bootstrapToken,
-            deviceFingerprint: stdinPayload.deviceFingerprint,
-          },
-          serverUrl: (localOpts.serverUrl as string | undefined) ?? stdinPayload.serverUrl,
-          wsUrl: (localOpts.wsUrl as string | undefined) ?? stdinPayload.wsUrl,
+          machineKey: stdinPayload.machineKey,
+          serverUrl: localOpts.serverUrl as string | undefined,
+          wsUrl: localOpts.wsUrl as string | undefined,
           baseDir: localOpts.baseDir as string | undefined,
           foreground: localOpts.foreground === true,
           ...(startupReceiptPath ? { startupReceiptPath } : {}),

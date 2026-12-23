@@ -48,7 +48,6 @@ export * as communityBatchSidebarReads from "./queries/community/batch-sidebar-r
 export * as communityBatchResync from "./queries/community/batch-resync";
 export * as communityThreadCreate from "./queries/community/thread-create-preflight";
 export * as communityMachine from "./queries/community/machine";
-export * as communityMachineAutoPair from "./queries/community/machine-auto-pair";
 export * as communityMachineSession from "./queries/community/machine-session-epoch";
 export * as communityBot from "./queries/community/bot";
 export * as communityBotCreation from "./queries/community/bot-creation";

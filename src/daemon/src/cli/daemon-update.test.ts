@@ -1075,4 +1075,59 @@ describe("daemon self-update lifecycle", () => {
     expect(logContent).not.toContain("cmt_tok_4");
     expect(logContent).toContain("[redacted-token]");
   });
+
+  it("refuses npm self-update and daemonReplace when installSource is managed-slot", async () => {
+    const owner = writePid();
+    const statuses: DaemonUpdateStatusEvent[] = [];
+    const spawnProcess = vi.fn(() => fakeChild());
+    const warn = vi.fn();
+    const handle = createDaemonSelfUpdateHandler({
+      machineId,
+      baseDir,
+      pid: owner.pid,
+      startedAt: owner.startedAt,
+      ownerToken: owner.ownerToken,
+      installSource: "managed-slot",
+    }, {
+      spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
+      npmLaunchEnv: { PATH: "" },
+      npmLaunchFileProbe: { isFile: () => false, isExecutable: () => false },
+      onStatus: (status) => statuses.push(status),
+      logger: { info: vi.fn(), warn },
+    });
+
+    handle();
+
+    expect(spawnProcess).not.toHaveBeenCalled();
+    expect(statuses).toEqual([{ phase: "failed", code: "update_failed" }]);
+    expect(warn).toHaveBeenCalledWith(
+      "daemon self-update skipped: managed-slot updates are owned by desktop runtime",
+      expect.objectContaining({ machineId, installSource: "managed-slot" }),
+    );
+    expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+    fs.writeFileSync(
+      path.join(baseDir, "daemons", `${machineId}.credential.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        credential: "cmk_UNIT_TEST_SECRET",
+        machineId,
+        serverUrl: "http://server",
+        wsUrl: "ws://server",
+        daemonVersion: "0.0.1",
+        installSource: "managed-slot",
+      }),
+      { mode: 0o600 },
+    );
+    const requestId = "request_managed_slot_guard";
+    writeIntent(owner, requestId);
+
+    await expect(daemonReplace({ id: machineId, baseDir, requestId })).rejects.toThrow(
+      "daemon replace is not supported for managed-slot daemons",
+    );
+    expect(lifecycleMocks.stopExactDaemonPid).not.toHaveBeenCalled();
+    expect(lifecycleMocks.daemonResume).not.toHaveBeenCalled();
+    expect(lifecycleMocks.spawn).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+  });
 });

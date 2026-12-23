@@ -233,7 +233,7 @@ export interface RunningDaemon {
   installSource: DaemonInstallSource;
   localBridge?: {
     endpoint: string;
-    protocolVersion: 1 | 2;
+    protocolVersion: 1;
     ownerUserId: string | null;
     installSource: DaemonInstallSource;
   } | null;

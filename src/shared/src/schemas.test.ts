@@ -2,8 +2,6 @@ import { describe, it, expect } from "vitest"
 import {
   HostReadyMessageSchema,
   CommunityDaemonActivateRequestSchema,
-  CommunityMachineAutoPairRequestSchema,
-  CommunityMachineAutoPairExchangeRequestSchema,
   CommunityBotCreateRequestSchema,
   CommunityBotPatchRequestSchema,
   CommunityServerOnboardRequestSchema,
@@ -359,53 +357,6 @@ it("validates optional 64-hex lowercase deviceFingerprint on ready and activate 
     expect(CommunityDaemonActivateRequestSchema.safeParse({ hostname: "mac", platform: "darwin", arch: "arm64", deviceFingerprint: invalid }).success, invalid).toBe(false)
   }
 })
-
-it("validates machine auto-pair and bootstrap exchange request schemas", () => {
-  const validFp = "a1b2c3d4".repeat(8)
-  const validProofHash = "f0e1d2c3".repeat(8)
-  const validOp = "op_1234567890abcdef"
-  const validBootstrap = `cmbp_${"a".repeat(32)}`
-
-  expect(
-    CommunityMachineAutoPairRequestSchema.safeParse({
-      operationId: validOp,
-      deviceFingerprint: validFp,
-      recoveryProofHash: validProofHash,
-      name: "Work Mac",
-      platform: "darwin",
-      arch: "arm64",
-    }).success,
-  ).toBe(true)
-  expect(
-    CommunityMachineAutoPairRequestSchema.safeParse({
-      operationId: "short",
-      deviceFingerprint: validFp,
-      recoveryProofHash: validProofHash,
-    }).success,
-  ).toBe(false)
-  expect(
-    CommunityMachineAutoPairRequestSchema.safeParse({
-      operationId: validOp,
-      deviceFingerprint: validFp,
-      recoveryProofHash: "not-sha256",
-    }).success,
-  ).toBe(false)
-  expect(
-    CommunityMachineAutoPairExchangeRequestSchema.safeParse({
-      machineId: "cm_12345678",
-      bootstrapToken: validBootstrap,
-      deviceFingerprint: validFp,
-    }).success,
-  ).toBe(true)
-  expect(
-    CommunityMachineAutoPairExchangeRequestSchema.safeParse({
-      machineId: "cm_12345678",
-      bootstrapToken: `cmk_${"a".repeat(32)}`,
-      deviceFingerprint: validFp,
-    }).success,
-  ).toBe(false)
-})
-
 
 describe("completed text audit payload", () => {
   const frame = (text: string) => ({

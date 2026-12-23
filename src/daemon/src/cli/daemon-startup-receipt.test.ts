@@ -57,8 +57,8 @@ describe("daemon-startup-receipt", () => {
     writer.writePhase("runner_ready");
     writer.writePhase("bridge_up", {
       bridge: {
-        endpoint: "/tmp/bridge.sock",
-        protocolVersion: 2,
+        endpoint: "/tmp/local-bridge.sock",
+        protocolVersion: 1,
         ownerUserId: "u_alice",
         installSource: "managed-slot",
       },
@@ -78,15 +78,15 @@ describe("daemon-startup-receipt", () => {
       daemonVersion: "0.1.113",
       logPath: "/tmp/daemon.log",
       bridge: {
-        endpoint: "/tmp/bridge.sock",
-        protocolVersion: 2,
+        endpoint: "/tmp/local-bridge.sock",
+        protocolVersion: 1,
         ownerUserId: "u_alice",
         installSource: "managed-slot",
       },
     });
   });
 
-  it("redacts cmk_/cmt_/cmbp_ tokens from failed receipt errors", () => {
+  it("redacts cmk_/cmt_ tokens from failed receipt errors", () => {
     const dir = mkTmp();
     const receiptPath = path.join(dir, "failed-receipt.json");
     writeDaemonStartupReceipt(receiptPath, {
@@ -100,14 +100,14 @@ describe("daemon-startup-receipt", () => {
       daemonVersion: "0.1.113",
       error: {
         errorClass: "Error",
-        error: "failed with cmk_secret1 cmt_secret2 cmbp_secret3",
+        error: "failed with cmk_secret1 cmt_secret2",
       },
     });
 
     const parsed = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
     expect(parsed.error).toEqual({
       errorClass: "Error",
-      error: "failed with [redacted-token] [redacted-token] [redacted-token]",
+      error: "failed with [redacted-token] [redacted-token]",
     });
   });
 });
