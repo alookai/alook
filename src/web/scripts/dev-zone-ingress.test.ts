@@ -1,6 +1,9 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   API_ROUTE_PREFIX,
@@ -375,5 +378,87 @@ describe("development zone selection", () => {
       blog: { hostname: "127.0.0.1", port: 3202 },
       api: { hostname: "127.0.0.1", port: 8991 },
     })
+  })
+})
+
+describe("QA upgrade delay fault injection", () => {
+  it("delays /c and /c/... schema-update navigations once per fault id without delaying non-community routes", async () => {
+    const controlDir = mkdtempSync(join(tmpdir(), "alook-dev-zone-ingress-"))
+    closers.push(async () => {
+      rmSync(controlDir, { recursive: true, force: true })
+    })
+
+    const mainPort = await listen(
+      http.createServer((request, response) => {
+        response.writeHead(200, { "content-type": "application/json" })
+        response.end(JSON.stringify({ url: request.url }))
+      }),
+    )
+    const blogPort = await listen(http.createServer())
+    const ingress = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+      },
+      qaFaultControlDir: controlDir,
+    })
+    await ingress.listen()
+    closers.push(() => ingress.close())
+    const ingressPort = (ingress.server.address() as AddressInfo).port
+
+    const writeFaults = (faults: Record<string, unknown>) => {
+      writeFileSync(join(controlDir, "faults.json"), JSON.stringify(faults))
+    }
+    const readReceipt = () =>
+      JSON.parse(readFileSync(join(controlDir, "fault-receipt.json"), "utf8")) as {
+        id: string | null
+        upgradeConsumed: boolean
+        slowUpgradeNavigations: number
+        slowUpgradeDelayMs: number
+      }
+
+    const delayMs = 80
+    writeFaults({ id: "root-c-upgrade", upgradeDelayMs: delayMs })
+
+    const changelogRes = await fetch(`http://127.0.0.1:${ingressPort}/changelog?__alook_schema_update=26:next`)
+    expect(changelogRes.status).toBe(200)
+    await expect(changelogRes.json()).resolves.toEqual({ url: "/changelog?__alook_schema_update=26:next" })
+    expect(readReceipt()).toMatchObject({
+      id: "root-c-upgrade",
+      upgradeConsumed: false,
+      slowUpgradeNavigations: 0,
+      slowUpgradeDelayMs: 0,
+    })
+
+    const rootStartedAt = Date.now()
+    const rootRes = await fetch(`http://127.0.0.1:${ingressPort}/c?__alook_schema_update=26:next`)
+    const rootElapsedMs = Date.now() - rootStartedAt
+    expect(rootRes.status).toBe(200)
+    await expect(rootRes.json()).resolves.toEqual({ url: "/c?__alook_schema_update=26:next" })
+    expect(rootElapsedMs).toBeGreaterThanOrEqual(60)
+    const rootReceipt = readReceipt()
+    expect(rootReceipt.id).toBe("root-c-upgrade")
+    expect(rootReceipt.upgradeConsumed).toBe(true)
+    expect(rootReceipt.slowUpgradeNavigations).toBe(1)
+    expect(rootReceipt.slowUpgradeDelayMs).toBeGreaterThanOrEqual(60)
+
+    const repeatRes = await fetch(`http://127.0.0.1:${ingressPort}/c?__alook_schema_update=26:next`)
+    expect(repeatRes.status).toBe(200)
+    expect(readReceipt().slowUpgradeNavigations).toBe(1)
+
+    writeFaults({ id: "nested-c-upgrade", upgradeDelayMs: delayMs })
+
+    const nestedStartedAt = Date.now()
+    const nestedRes = await fetch(`http://127.0.0.1:${ingressPort}/c/srv/ch?__alook_schema_update=26:next`)
+    const nestedElapsedMs = Date.now() - nestedStartedAt
+    expect(nestedRes.status).toBe(200)
+    await expect(nestedRes.json()).resolves.toEqual({ url: "/c/srv/ch?__alook_schema_update=26:next" })
+    expect(nestedElapsedMs).toBeGreaterThanOrEqual(60)
+    const nestedReceipt = readReceipt()
+    expect(nestedReceipt.id).toBe("nested-c-upgrade")
+    expect(nestedReceipt.upgradeConsumed).toBe(true)
+    expect(nestedReceipt.slowUpgradeNavigations).toBe(1)
+    expect(nestedReceipt.slowUpgradeDelayMs).toBeGreaterThanOrEqual(60)
   })
 })

@@ -46,6 +46,10 @@ function requestHostname(request) {
   }
 }
 
+function isCommunityPath(pathname) {
+  return pathname === "/c" || pathname.startsWith("/c/")
+}
+
 export function selectZone(pathname) {
   if (
     pathname === API_ROUTE_PREFIX
@@ -197,7 +201,7 @@ export function createZoneIngress({
             return
           }
         }
-        if (faults.upgradeDelayMs > 0 && !faultState.upgradeConsumed && url.pathname.startsWith("/c/") && url.searchParams.has("__alook_schema_update")) {
+        if (faults.upgradeDelayMs > 0 && !faultState.upgradeConsumed && isCommunityPath(url.pathname) && url.searchParams.has("__alook_schema_update")) {
           faultState.upgradeConsumed = true
           const startedAt = Date.now()
           await new Promise(resolveDelay => setTimeout(resolveDelay, faults.upgradeDelayMs))
