@@ -220,6 +220,7 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
         resolveDb: () => getPrimaryDb(c.env.DB),
         userId: authUser.userId,
         routeScope: `/api/community/servers/${serverId}/invites`,
+        maxBodyBytes: INVITE_CREATE_BODY_MAX_BYTES,
       },
       async () => {
         const db = getPrimaryDb(c.env.DB)

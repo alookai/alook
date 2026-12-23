@@ -1145,7 +1145,7 @@ describe("pages & public-pages routes", () => {
     expect(await env.COMMUNITY_MEDIA.head(`pages/${pageId}/assets/${firstJson.name}`)).not.toBeNull()
   })
 
-  it("rate-limits all page mutation/upload/share routes (POST /, PUT /:id, DELETE /:id, PUT /:id/doc, PUT /:id/cover, PATCH /:id/share) before reading body or touching DB/R2", async () => {
+  it("rate-limits all page mutation/upload/share/viewer-token routes (POST /, PUT /:id, DELETE /:id, PUT /:id/doc, PUT /:id/cover, PATCH /:id/share, POST /:id/viewer-token) before reading body or touching DB/R2", async () => {
     const botActor = { kind: "bot" as const, actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true } }
     const humanHeaders = {
       Cookie: humanCookie(),
@@ -1175,6 +1175,7 @@ describe("pages & public-pages routes", () => {
       { method: "PUT", path: "/api/community/pages/page_1/doc", policy: "community:pageStateWrite" },
       { method: "PUT", path: "/api/community/pages/page_1/cover", bot: true, policy: "community:upload" },
       { method: "PATCH", path: "/api/community/pages/page_1/share", policy: "community:pageStateWrite" },
+      { method: "POST", path: "/api/community/pages/page_1/viewer-token", policy: "community:pageOpen" },
     ]
 
     for (const tc of cases) {

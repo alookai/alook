@@ -364,4 +364,125 @@ describe("community/servers invites and icon routes", () => {
     )
     expect(emptyRes.status).toBe(201)
   })
+
+  it("bounds Idempotency-Key body reads on POST /:id/invites (413 early abort before claimIdempotencyKey) and supports empty-body create + replay", async () => {
+    q.reliability.claimIdempotencyKey.mockReset()
+    const chunkSize = 4096
+    const totalChunks = 64
+    let pulledBytes = 0
+    let sent = 0
+    const canceled = vi.fn()
+    const oversizedChunked = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent >= totalChunks) {
+            controller.close()
+            return
+          }
+          const chunk = new Uint8Array(chunkSize).fill(0x61)
+          pulledBytes += chunk.byteLength
+          sent += 1
+          controller.enqueue(chunk)
+        },
+        cancel: canceled,
+      },
+      { highWaterMark: 0 },
+    )
+
+    const chunkedRes = await app.request(
+      new Request("https://alook.ai/api/community/servers/srv_1/invites", {
+        method: "POST",
+        headers: cookieHeader({
+          "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem-oversized-chunked",
+        }),
+        body: oversizedChunked,
+        duplex: "half",
+      } as RequestInit),
+      undefined,
+      makeEnv(),
+    )
+    expect(chunkedRes.status).toBe(413)
+    expect(pulledBytes).toBeLessThanOrEqual(4096 * 3)
+    expect(canceled).toHaveBeenCalledOnce()
+    expect(q.reliability.claimIdempotencyKey).not.toHaveBeenCalled()
+    expect(q.communityInvite.createInvite).not.toHaveBeenCalled()
+
+    let declaredPulls = 0
+    const declaredStream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          declaredPulls += 1
+          controller.enqueue(new Uint8Array(10))
+          controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const declaredRes = await app.request(
+      new Request("https://alook.ai/api/community/servers/srv_1/invites", {
+        method: "POST",
+        headers: cookieHeader({
+          "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+          "Content-Length": String(4097),
+          "Idempotency-Key": "idem-oversized-cl",
+        }),
+        body: declaredStream,
+        duplex: "half",
+      } as RequestInit),
+      undefined,
+      makeEnv(),
+    )
+    expect(declaredRes.status).toBe(413)
+    expect(declaredPulls).toBe(0)
+    expect(q.reliability.claimIdempotencyKey).not.toHaveBeenCalled()
+
+    const emptyInvite = {
+      id: "inv_idem_empty",
+      token: "tok_idem_empty",
+      maxUses: null,
+      uses: 0,
+      expiresAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }
+    q.reliability.claimIdempotencyKey.mockResolvedValueOnce({ kind: "claimed" })
+    q.communityInvite.createInvite.mockResolvedValueOnce(emptyInvite)
+    const createdRes = await app.request(
+      "https://alook.ai/api/community/servers/srv_1/invites",
+      {
+        method: "POST",
+        headers: cookieHeader({
+          "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION),
+          "Idempotency-Key": "idem-empty-ok",
+        }),
+      },
+      makeEnv(),
+    )
+    expect(createdRes.status).toBe(201)
+    expect(q.reliability.completeIdempotencyKey).toHaveBeenCalledOnce()
+    const savedPayload = JSON.stringify({ invite: emptyInvite })
+
+    q.reliability.claimIdempotencyKey.mockResolvedValueOnce({
+      kind: "replay",
+      statusCode: 201,
+      responseJson: savedPayload,
+    })
+    const replayRes = await app.request(
+      "https://alook.ai/api/community/servers/srv_1/invites",
+      {
+        method: "POST",
+        headers: cookieHeader({
+          "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION),
+          "Idempotency-Key": "idem-empty-ok",
+        }),
+      },
+      makeEnv(),
+    )
+    expect(replayRes.status).toBe(201)
+    expect(replayRes.headers.get("Idempotency-Replayed")).toBe("true")
+    await expect(replayRes.json()).resolves.toEqual({ invite: emptyInvite })
+    expect(q.communityInvite.createInvite).toHaveBeenCalledTimes(1)
+  })
 })
