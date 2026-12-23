@@ -13,6 +13,8 @@ import {
   describeAllComputerSchemas,
   executeHostComputerOp,
   HOST_COMPUTER_OPS,
+  inlineRemoteScreenshots,
+  materializeRemoteScreenshots,
 } from "./computer-host-ops.js";
 import { CredentialBroker, startCredentialProxy } from "./credential-proxy.js";
 import {
@@ -54,11 +56,14 @@ function makeBlockingPiiProxy(secret: string): PiiProxy {
 }
 
 describe("unified computer host ops + cross-machine E2EE tunnel", () => {
-  it("merges host and GUI schemas and executes all 6 host ops with strict bounds and symlink refusal", async () => {
-    const full = await describeAllComputerSchemas();
-    expect("operations" in full && full.operations.map((o) => o.op)).toEqual(
+  it("merges host and GUI schemas (compact index by default, full on request) and executes all 6 host ops with strict bounds and symlink refusal", async () => {
+    const index = await describeAllComputerSchemas();
+    expect("operations" in index && index.operations.map((o) => o.op)).toEqual(
       expect.arrayContaining([...HOST_COMPUTER_OPS, "observe", "captureDisplay"]),
     );
+    expect("operations" in index && "params" in (index.operations[0] ?? {})).toBe(false);
+    const full = await describeAllComputerSchemas(undefined, { full: true });
+    expect("operations" in full && "params" in (full.operations.find((o) => o.op === "shell") ?? {})).toBe(true);
     expect(await describeAllComputerSchemas("shell")).toMatchObject({ op: "shell", kind: "mutation" });
     expect(await describeAllComputerSchemas("status")).toMatchObject({ op: "status", kind: "read" });
 
@@ -420,6 +425,24 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     });
     expect(retiredChat.status).toBe(400);
     expect(await retiredChat.json()).toMatchObject({ code: "unsupported_operation" });
+
+    for (const [method, fullPath, body] of [
+      ["POST", `${LOCAL_CLONES_PATH}?machine=cm_B`, { purpose: "x" }],
+      ["POST", `${LOCAL_CLONES_PATH}/a%231%232/recover?machine=cm_B`, {}],
+      ["DELETE", `${LOCAL_CLONES_PATH}/a%231%232?machine=cm_B`, undefined],
+      ["POST", "/api/community/users/me/inbox/pull", { ack: "/.local/cm_B" }],
+    ] as const) {
+      const r = await fetch(`${proxy.url}${fullPath}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${mainBot.voucher}`,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      expect(r.status, `${method} ${fullPath}`).toBe(400);
+      expect(await r.json()).toMatchObject({ code: "unsupported_operation" });
+    }
   });
 
   it("supports CLI --machine validation, proxy dispatch, and standalone host ops", async () => {
@@ -493,8 +516,42 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     await expect(executeHostComputerOp("writeFile", { path: dir, content: "ok" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(executeHostComputerOp("listDir", { path: path.join(dir, "missing") })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(await executeHostComputerOp("listDir", { path: dir, maxEntries: 1 })).toMatchObject({ truncated: true });
+    await expect(executeHostComputerOp("listDir", { path: filePath })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(executeHostComputerOp("writeFile", { path: path.join(dir, "missing-dir", "x.txt"), content: "ok" })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(await executeHostComputerOp("stat", { path: "~" })).toMatchObject({ exists: true, kind: "dir" });
+    expect(await executeHostComputerOp("stat", { path: "~/." })).toMatchObject({ exists: true, kind: "dir" });
     expect(await executeHostComputerOp("readFile", { path: filePath, offsetBytes: 99 })).toMatchObject({ bytesRead: 0, truncated: false });
+    const stderrTrunc = await executeHostComputerOp("shell", {
+      command: "node -e \"process.stderr.write('abcdefghij')\"",
+      cwd: dir,
+      maxOutputBytes: 4,
+    }) as Record<string, unknown>;
+    expect(stderrTrunc).toMatchObject({ stderr: "abcd", stderrTruncated: true });
+
+    // Screenshot inlining & cache pruning edge cases (missing file, symlink, stale age + >64 file cap, jpeg ext)
+    const shotCacheDir = path.join(dir, "shot-cache");
+    fs.mkdirSync(shotCacheDir, { mode: 0o700 });
+    const oldShot = path.join(shotCacheDir, "remote-old-1.png");
+    fs.writeFileSync(oldShot, "x");
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000);
+    fs.utimesSync(oldShot, twoHoursAgo, twoHoursAgo);
+    for (let i = 0; i < 66; i += 1) {
+      fs.writeFileSync(path.join(shotCacheDir, `remote-keep-${i}.png`), "x");
+    }
+    const matPayload: Record<string, unknown> = {
+      screenshot: { format: "jpeg", dataBase64: Buffer.from("fakejpg").toString("base64") },
+    };
+    materializeRemoteScreenshots(matPayload, shotCacheDir);
+    expect(fs.existsSync(oldShot)).toBe(false);
+    expect((matPayload.screenshot as { path?: string }).path).toMatch(/\.jpg$/);
+
+    const inlineEdge: Record<string, unknown> = {
+      steps: [
+        { result: { screenshot: { path: path.join(dir, "missing.png") } } },
+      ],
+    };
+    await inlineRemoteScreenshots(inlineEdge, true);
+    expect(((inlineEdge.steps as Array<{ result: { screenshot: { path?: string; dataBase64?: string } } }>)[0]!.result.screenshot)).toEqual({});
 
     // Standalone mixed host + GUI batch (success + stop-on-error)
     const fakeDriver = () => Promise.resolve(createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })));

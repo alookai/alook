@@ -188,7 +188,7 @@ function guidesAndCapabilitiesSection(): string {
     "| Future deadlines, follow-ups, or recurring checks (Home -> Schedule) | `schedule -h` (bind `msg_ref`; `--ack` after runs) |",
     "| Standing specialist role / separate backend (new bot), or project/team outgrowing a DM/channel (Server/Forum) | `platform bot -h` / `platform server -h` (DM card after owner agrees) |",
     "| Blocking sensitive strings from leaving the machine (local PII filters) | `pii -h` |",
-    "| Operating desktop GUI or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE) | `computer schema` / `computer -h` / `platform machine --list` |",
+    "| Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE) | `computer schema` / `computer -h` / `platform machine --list` |",
     "| Parallel topics in a busy channel or a long-lived forum topic | Side thread `/<server>/<channel>/#N` or forum post (`@alook-doc.md`) |",
   ].join("\n");
 }

@@ -139,23 +139,26 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     "  alook computer schema shell",
     "  alook computer schema click",
     "  alook computer exec hostInfo --machine cm_1234",
-    '  alook computer exec shell --machine cm_1234 --json \'{"command":"uname -a && ls -la","cwd":"~"}\'',
     '  alook computer exec readFile --machine cm_1234 --json \'{"path":"~/project/README.md"}\'',
+    "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"node -e \\\"console.log('ok')\\\"\",\"cwd\":\"~/project\"}\n  EOF",
     '  alook computer exec captureDisplay --machine cm_1234 --json \'{"format":"jpeg","maxEdge":1280}\'',
     '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true,"maxElements":50}\'',
     '  printf \'[{"op":"hostInfo"},{"op":"listDir","params":{"path":"~"}}]\' | alook computer exec --machine cm_1234 --stdin',
     "",
     "Notes:",
+    "  Use `--stdin <<'EOF'` for `shell` or `writeFile` payloads with quotes/newlines to avoid shell-escaping errors.",
     "  List online machines with `alook platform machine --list` and target one with `--machine <cm_id>` (zero cloud storage, E2EE).",
     "  Target machines only need a lightweight running daemon (no AI CLI or model keys required); remote screenshots return to a local temp file.",
     "  Standalone CLI exits after each call (use a batch array for multi-step flows); daemon proxy keeps GUI snapshot caches warm for 2m.",
   ].join("\n"));
 
-  silentCommand(computer, "schema [op]", "show static operation schemas (GUI + host shell/fs) without starting any helper")
-    .action(async (op?: string) => {
+  silentCommand(computer, "schema [op]", "show compact op catalog (default), one op's full schema (`schema <op>`), or `--full`")
+    .option("--full", "include full params/returns/examples for every operation")
+    .action(async function (this: Command, op?: string) {
+      const opts = this.opts() as { full?: boolean };
       try {
         const { describeAllComputerSchemas } = await import("../credentials/computer-host-ops.js");
-        printEnvelope({ success: await describeAllComputerSchemas(op) });
+        printEnvelope({ success: await describeAllComputerSchemas(op, { full: opts.full === true }) });
       } catch (error) {
         throw attachEnvelopeError(error);
       }
@@ -169,7 +172,7 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
       "",
       "Examples:",
       '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true}\'',
-      '  alook computer exec shell --machine cm_1234 --json \'{"command":"uname -a","cwd":"~"}\'',
+      "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"uname -a && ls -la\",\"cwd\":\"~\"}\n  EOF",
     ].join("\n"))
     .action(async function (this: Command, op?: string) {
       const opts = this.opts() as { machine?: string; json?: string; stdin?: boolean };

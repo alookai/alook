@@ -129,11 +129,18 @@ export function isHostComputerMutationOp(op: string): boolean {
   return HOST_MUTATION_OPS.has(op);
 }
 
+export interface CompactComputerOperationSummary {
+  op: string;
+  kind: "read" | "mutation";
+  summary: string;
+}
+
 export async function describeAllComputerSchemas(
   op?: string,
+  options?: { full?: boolean },
 ): Promise<
   | (Omit<ComputerSchemaDocument, "operations"> & {
-      operations: readonly (ComputerOperationSchema | HostComputerOperationSchema)[];
+      operations: readonly (ComputerOperationSchema | HostComputerOperationSchema | CompactComputerOperationSummary)[];
     })
   | ComputerOperationSchema
   | HostComputerOperationSchema
@@ -145,13 +152,17 @@ export async function describeAllComputerSchemas(
     return describeComputerSchema(op);
   }
   const base = describeComputerSchema();
+  const allOps = [...base.operations, ...HOST_COMPUTER_OP_SCHEMAS];
   return {
     ...base,
     notes: [
       ...base.notes,
       "Pass `--machine <cm_id>` to `computer exec` (list IDs via `platform machine --list`) to execute host or GUI ops on another online machine over E2EE (zero cloud storage).",
+      "Run `alook computer schema <op>` to inspect full params, returns, and examples for one operation (or pass `--full` for all).",
     ],
-    operations: [...base.operations, ...HOST_COMPUTER_OP_SCHEMAS],
+    operations: options?.full
+      ? allOps
+      : allOps.map(({ op: name, kind, summary }) => ({ op: name, kind, summary })),
   };
 }
 

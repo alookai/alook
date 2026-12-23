@@ -119,6 +119,22 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
     expect(dis.status).toBe(403)
     await expect(dis.json()).resolves.toMatchObject({ code: "REMOTE_MACHINES_DISABLED" })
     expect(mockWsDoFetch).not.toHaveBeenCalled()
+
+    mockGetBotOwnedBy.mockResolvedValueOnce(null)
+    expect((await postTunnel("cm_B")).status).toBe(403)
+
+    const badJsonRes = await makeApp().fetch(
+      new Request("http://localhost/api/community/machines/cm_B/local-clones/tunnel", {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{not-json",
+      }),
+      makeEnv(),
+    )
+    expect(badJsonRes.status).toBe(400)
+    await expect(badJsonRes.json()).resolves.toMatchObject({ code: "INVALID_JSON" })
+
+    const badSchemaRes = await postTunnel("cm_B", { requestId: "bad id!", envelope: SAMPLE_ENV })
+    expect(badSchemaRes.status).toBe(400)
+    await expect(badSchemaRes.json()).resolves.toMatchObject({ code: "INVALID_TUNNEL" })
   })
 
   it("enforces owner isolation (404), offline (503), missing source E2EE key (409), invalid status (502), and uses getPrimaryDb", async () => {
@@ -138,6 +154,15 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
 
     mockWsDoFetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
     expect((await postTunnel("cm_B")).status).toBe(502)
+
+    mockWsDoFetch.mockResolvedValueOnce(new Response("not-json", { status: 200 }))
+    expect((await postTunnel("cm_B")).status).toBe(502)
+
+    mockWsDoFetch.mockRejectedValueOnce(Object.assign(new Error("timed out"), { name: "TimeoutError" }))
+    expect((await postTunnel("cm_B")).status).toBe(504)
+
+    mockWsDoFetch.mockRejectedValueOnce(new Error("socket failed"))
+    expect((await postTunnel("cm_B")).status).toBe(503)
 
     const ok = await postTunnel("cm_B")
     expect(ok.status).toBe(200)
