@@ -657,6 +657,7 @@ export type CommunityLiveSnapshotToken = {
   readonly viewerId: string | null
   readonly accountEpoch: number
   readonly accessEpoch: number
+  readonly disconnectEpoch: number
   readonly channelId?: string
   readonly channelLineage?: Pick<ChannelRow, "parentChannelId">
   readonly channelScopes: ReturnType<ReturnType<typeof getCommunityRuntime>["ws"]["get"]>["channelAccessScopes"]
@@ -744,6 +745,7 @@ export function captureCommunityLiveSnapshotToken(
     viewerId: state.profileViewerId,
     accountEpoch: state.profileAccountEpoch,
     accessEpoch: state.accessEpoch,
+    disconnectEpoch: state.disconnectEpoch,
     channelId,
     channelScopes: state.channelAccessScopes,
     canonicalRevision: canonicalRevisionState(queryClient).revision,

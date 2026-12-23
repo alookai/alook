@@ -148,4 +148,57 @@ describe("native navigation warming and DM consumer mounting", () => {
     } finally { localStorage.clear() }
   })
 
+  it("shares a single entry QueryKey across prefetch and mount with 0 refetches across >5s dwell when WS is live and 0 double-fetch after expiry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const owner = await createCommunityQueryOwner()
+      owner.runtime.ws.actions.markAccessConnected()
+      owner.runtime.ws.actions.setConnectionStatus("connected")
+      const entry = dmConversationEntryFixture()
+      await publishCommunityLiveSnapshot(owner.client, {
+        snapshot: { kind: "dms", data: { conversations: [dmListRowFixture({ id: "c1", userId: "peer", name: "Peer", discriminator: "0042", avatarVersion: 0, avatar: "P", status: "offline", preview: "" })] } },
+        proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
+      })
+      load.mockResolvedValue(entry)
+
+      const navigation = { entryIntent: { href: "/c/me/c1" } }
+      const wrapper = ({ children }: React.PropsWithChildren) => (
+        <QueryClientProvider client={owner.client}>
+          <CommunityDbProvider registry={owner.registry}>
+            <CommunityRouteContext value={{ navigation } as never}>{children}</CommunityRouteContext>
+          </CommunityDbProvider>
+        </QueryClientProvider>
+      )
+
+      // Visit 1: prefetch settles before mount -> single QueryKey, single fetch.
+      await prepareNavigationMetadata(owner.client, "/c/me/c1")
+      const firstMount = renderHook(() => ({ metadata: useChannelMetadata(null, "c1"), messages: useDmMessages("c1") }), { wrapper })
+      await waitFor(() => expect(firstMount.result.current.metadata.canRead).toBe(true))
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") })).toHaveLength(1)
+      firstMount.unmount()
+
+      // Dwell 15s (> 5s old cliff, < 60s WS-live staleTime): prefetch + remount fire 0 requests.
+      vi.advanceTimersByTime(15_000)
+      await prepareNavigationMetadata(owner.client, "/c/me/c1")
+      const warmMount = renderHook(() => ({ metadata: useChannelMetadata(null, "c1"), messages: useDmMessages("c1") }), { wrapper })
+      await waitFor(() => expect(warmMount.result.current.metadata.canRead).toBe(true))
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") })).toHaveLength(1)
+      warmMount.unmount()
+
+      // Dwell past 60s expiry: prefetch refreshes the exact same QueryKey, then mount reuses it (no double fetch).
+      vi.advanceTimersByTime(50_000)
+      await prepareNavigationMetadata(owner.client, "/c/me/c1")
+      expect(load).toHaveBeenCalledTimes(2)
+      const expiredMount = renderHook(() => ({ metadata: useChannelMetadata(null, "c1"), messages: useDmMessages("c1") }), { wrapper })
+      await waitFor(() => expect(expiredMount.result.current.metadata.canRead).toBe(true))
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") })).toHaveLength(1)
+      expiredMount.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
 })

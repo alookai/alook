@@ -166,9 +166,7 @@ function VirtualizedMessageRows({
     deferInitialRowRead: Boolean(resolvedProps.deferColdSwitchMount)
       && !hasExplicitJumpTarget
       && !resolvedProps.workAgentRuntime
-      && !resolvedProps.alignTop
-      && typeof window !== "undefined"
-      && window.innerWidth >= 640,
+      && !resolvedProps.alignTop,
     deferWarmScrollAttach: !hasExplicitJumpTarget
       && !resolvedProps.preserveInitialPresentation
       && resolvedProps.positionDataState !== "pending",

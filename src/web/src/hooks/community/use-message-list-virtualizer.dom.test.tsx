@@ -2404,4 +2404,37 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(calls).toEqual([{ key: "msg:est-0", isInitial: true }, { key: "msg:est-0", isInitial: false }])
     view.unmount()
   })
+
+  it("avoids synchronous window.innerWidth reads in shouldDeferWarmOverscan on warm mobile renders once scroll rect is cached", () => {
+    const scopeKey = "scope-warm-mobile-no-inner-width"
+    recordObservedScrollRect(scopeKey, 390, 736)
+    const items = Array.from({ length: 12 }, (_, idx) => makeMessageItem(`mob-${idx}`, idx + 1))
+    const control = createMockScrollBridgeControl()
+    const view = render(
+      <VirtualListHarness
+        items={items}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        scrollerStyle={{ overflow: "auto", height: 736, width: 390 }}
+      />,
+    )
+    const prevDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth")
+    const innerWidthGetter = vi.fn(() => 390)
+    Object.defineProperty(window, "innerWidth", { configurable: true, get: innerWidthGetter })
+    try {
+      view.rerender(
+        <VirtualListHarness
+          items={[...items, makeMessageItem("mob-12", 13)]}
+          scopeKey={scopeKey}
+          scrollBridgeControl={control}
+          scrollerStyle={{ overflow: "auto", height: 736, width: 390 }}
+        />,
+      )
+      expect(innerWidthGetter).not.toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      if (prevDescriptor) Object.defineProperty(window, "innerWidth", prevDescriptor)
+      else Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 })
+    }
+  })
 })

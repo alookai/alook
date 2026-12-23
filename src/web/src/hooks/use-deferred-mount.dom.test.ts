@@ -194,4 +194,23 @@ describe("useStaggeredMobileBackground", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth })
     }
   })
+
+  it("skips window.matchMedia during render when isNarrowOverride is supplied", () => {
+    const matchMediaSpy = vi.spyOn(window, "matchMedia")
+    const { flush } = stubRaf()
+    function OverrideHarness({ detail, narrow }: { detail: boolean; narrow: boolean }) {
+      const { railHidden, sidebarHidden } = useStaggeredMobileBackground(detail, narrow)
+      return createElement("div", { "data-testid": "bg-override", "data-rail": String(railHidden), "data-sidebar": String(sidebarHidden) })
+    }
+    const view = render(createElement(OverrideHarness, { detail: false, narrow: true }))
+    view.rerender(createElement(OverrideHarness, { detail: true, narrow: true }))
+    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-rail", "false")
+    act(flush)
+    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-rail", "true")
+    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-sidebar", "false")
+    act(flush)
+    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-sidebar", "true")
+    expect(matchMediaSpy).not.toHaveBeenCalled()
+    view.unmount()
+  })
 })

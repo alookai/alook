@@ -67,7 +67,7 @@ export const communityKeys = {
   conversationEntries: (channelId: string) => [...communityKeys.all, "channel", channelId, "entry"] as const,
   conversationEntry: (channelId: string, intent: { serverId?: string | null; anchorMessageId?: string | null; anchorSeq?: number | null; tag?: string | null; preferTail?: boolean; newAfterSeq?: number | null } = {}, qualification?: { accountEpoch: number; accessEpoch: number; channelGeneration: number }) =>
     [...communityKeys.conversationEntries(channelId), {
-      serverId: intent.serverId ?? null, anchorMessageId: intent.anchorMessageId ?? null, ...(intent.anchorSeq != null ? { anchorSeq: intent.anchorSeq } : {}), tag: intent.tag ?? null, preferTail: intent.preferTail !== false, newAfterSeq: intent.newAfterSeq ?? null,
+      serverId: intent.serverId ?? null, anchorMessageId: intent.anchorMessageId ?? null, ...(intent.anchorSeq != null ? { anchorSeq: intent.anchorSeq } : {}), tag: intent.tag ?? null, preferTail: intent.preferTail !== false,
     }, ...(qualification ? [qualification] : [])] as const,
   dmMessages: (dmId: string) =>
     communityKeys.channelMessages(dmId),

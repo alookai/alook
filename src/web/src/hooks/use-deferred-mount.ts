@@ -177,16 +177,21 @@ export const InboxDeckStaggerContext = createContext(false)
 // Stagger mobile background rail/sidebar `inert` + `aria-hidden` in lockstep
 // across frames on narrow viewports so list <-> detail never invalidates rail,
 // sidebar, and main in one frame, while avoiding rapid-toggle flicker.
-export function useStaggeredMobileBackground(isMobileDetail: boolean): {
+export function useStaggeredMobileBackground(
+  isMobileDetail: boolean,
+  isNarrowOverride?: boolean,
+): {
   railHidden: boolean
   sidebarHidden: boolean
 } {
   const [state, setState] = useState({ rail: isMobileDetail, sidebar: isMobileDetail })
-  const isNarrow = typeof window !== "undefined"
+  const isNarrow = isNarrowOverride ?? (
+    typeof window !== "undefined"
     && window.innerWidth > 0
     && window.innerWidth < 640
     && typeof window.matchMedia === "function"
     && window.matchMedia("(max-width: 639px)").matches
+  )
   useEffect(() => {
     if (!isNarrow || (state.rail === isMobileDetail && state.sidebar === isMobileDetail)) return
     const frameId = window.requestAnimationFrame(() => {
