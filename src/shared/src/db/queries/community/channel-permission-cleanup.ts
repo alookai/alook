@@ -20,6 +20,12 @@ export interface RemovedBotFollowRow {
   serverId: string | null;
 }
 
+export interface RemovedMessageMarkRow {
+  userId: string;
+  channelId: string;
+  messageId: string;
+}
+
 export interface ProjectedRemovedBotFollowRow extends RemovedBotFollowRow {
   ownerUserId: string | null;
 }
@@ -144,8 +150,8 @@ export async function cleanupDroppedPermissionState(
   channelId: string,
   userIds: readonly string[],
   opts: { clearFollows: boolean; clearMarks: boolean; clearChildNotify: boolean; clearThreadPins?: boolean },
-) {
-  if (userIds.length === 0) return [] as RemovedBotFollowRow[];
+): Promise<{ removedFollows: RemovedBotFollowRow[]; removedMarks: RemovedMessageMarkRow[] }> {
+  if (userIds.length === 0) return { removedFollows: [], removedMarks: [] };
   const childIds = db
     .select({ id: communityChannel.id })
     .from(communityChannel)
@@ -181,7 +187,9 @@ export async function cleanupDroppedPermissionState(
         }),
     );
   }
+  let marksIdx = -1;
   if (opts.clearMarks) {
+    marksIdx = statements.length;
     statements.push(
       db
         .delete(communityMessageMark)
@@ -193,7 +201,12 @@ export async function cleanupDroppedPermissionState(
               inArray(communityMessageMark.channelId, childIds),
             ),
           ),
-        ),
+        )
+        .returning({
+          userId: communityMessageMark.userId,
+          channelId: communityMessageMark.channelId,
+          messageId: communityMessageMark.messageId,
+        }),
       buildDeleteBotTaskEventsForUsersInChannelTree(db, channelId, childIds, userIds[0]!, userIds, []),
     );
   }
@@ -216,11 +229,34 @@ export async function cleanupDroppedPermissionState(
       buildDeleteChannelPinsForUsersInChannelsStatement(db, userIds, childIds),
     );
   }
-  if (statements.length === 0) return [];
+  if (statements.length === 0) return { removedFollows: [], removedMarks: [] };
   const results = (await db.batch(statements as any)) as any[];
   const directFollows = followsIdx >= 0 ? ((results[followsIdx] as RemovedBotFollowRow[]) ?? []) : [];
   const projectedFollows = projectedFollowsIdx >= 0
     ? ((results[projectedFollowsIdx] as ProjectedRemovedBotFollowRow[]) ?? [])
     : [];
-  return filterAndMergeRemovedBotFollows(db, channelId, directFollows, projectedFollows);
+  const removedMarks = marksIdx >= 0 ? ((results[marksIdx] as RemovedMessageMarkRow[]) ?? []) : [];
+  const removedFollows = await filterAndMergeRemovedBotFollows(db, channelId, directFollows, projectedFollows);
+  return { removedFollows, removedMarks };
+}
+
+export function emptyDroppedPermissionResult() {
+  return {
+    removedFollows: [] as RemovedBotFollowRow[],
+    removedMarks: [] as RemovedMessageMarkRow[],
+  };
+}
+
+export function cleanupDroppedNonePermissionState(
+  db: Database,
+  channelId: string,
+  userIds: string[],
+  clearFollows: boolean,
+) {
+  return cleanupDroppedPermissionState(db, channelId, userIds, {
+    clearFollows,
+    clearMarks: true,
+    clearChildNotify: true,
+    clearThreadPins: true,
+  });
 }

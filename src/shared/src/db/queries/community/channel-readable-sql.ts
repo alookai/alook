@@ -1,5 +1,13 @@
-import { sql, type SQLWrapper } from "drizzle-orm";
-import { communityChannelMember, communityServerMember } from "../../community-schema";
+import { aliasedTable, and, eq, isNull, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import {
+  communityCategory,
+  communityChannel,
+  communityChannelMember,
+  communityServerMember,
+} from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
+import { user } from "../../schema";
 
 /** Shared flat-join server/side-thread readability predicate for `channelReadableSql` & `attachmentReadableSql`. */
 export function buildServerAnchorReadableWhereSql(refs: {
@@ -196,4 +204,106 @@ export function channelReadableSql(
       )
     end
   )`;
+}
+
+type FlatViewerUserRef = {
+  id: SQLWrapper;
+  isBot: SQLWrapper;
+  ownerUserId: SQLWrapper;
+  deletedAt: SQLWrapper;
+};
+
+/**
+ * Flat-join channel readability filter (0 correlated EXISTS, 10-11 PK/UNIQUE LEFT JOINs)
+ * reusing `buildDirectChannelReadableWhereSql` and `buildServerAnchorReadableWhereSql`.
+ */
+export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...args: any[]) => any }>(
+  query: TQuery,
+  prefix: string,
+  userId: string | SQLWrapper,
+  opts?: { viewerUser?: FlatViewerUserRef },
+): { query: TQuery; where: SQL<boolean>; viewerUser: FlatViewerUserRef } {
+  const anchorCh = aliasedTable(communityChannel, `${prefix}_anchor`);
+  const anchorCat = alias(communityCategory, `${prefix}_cat`);
+  const viewerU = opts?.viewerUser ?? alias(user, `${prefix}_u`);
+  const viewerBot = alias(communityBotBinding, `${prefix}_bot`);
+  const selfSm = alias(communityServerMember, `${prefix}_sm`);
+  const botOwnerSm = alias(communityServerMember, `${prefix}_owner_sm`);
+  const selfAccess = alias(communityChannelMember, `${prefix}_access`);
+  const botOwnerAccess = alias(communityChannelMember, `${prefix}_owner_access`);
+  const permNone = alias(communityChannelMember, `${prefix}_pnone`);
+  const permPoster = alias(communityChannelMember, `${prefix}_pposter`);
+  const permRead = alias(communityChannelMember, `${prefix}_pread`);
+  const anchorIdExpr = sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`;
+  const effectiveServerExpr = sql<string | null>`COALESCE(${communityChannel.serverId}, ${anchorCh.serverId})`;
+
+  let joined = query
+    .leftJoin(anchorCh, eq(anchorCh.id, anchorIdExpr))
+    .leftJoin(anchorCat, eq(anchorCat.id, anchorCh.categoryId));
+  if (!opts?.viewerUser) {
+    joined = joined.leftJoin(viewerU, and(eq(viewerU.id, userId), isNull(viewerU.deletedAt)));
+  }
+  joined = joined
+    .leftJoin(viewerBot, eq(viewerBot.userId, viewerU.id))
+    .leftJoin(selfSm, and(eq(selfSm.serverId, effectiveServerExpr), eq(selfSm.userId, userId)))
+    .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorCh.id), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
+    .leftJoin(permNone, and(eq(permNone.channelId, anchorCh.id), eq(permNone.userId, viewerU.id), eq(permNone.relation, "perm_none")))
+    .leftJoin(permPoster, and(eq(permPoster.channelId, anchorCh.id), eq(permPoster.userId, viewerU.id), eq(permPoster.relation, "poster")))
+    .leftJoin(permRead, and(eq(permRead.channelId, anchorCh.id), eq(permRead.userId, viewerU.id), eq(permRead.relation, "perm_read")))
+    .leftJoin(botOwnerSm, and(eq(botOwnerSm.serverId, anchorCh.serverId), eq(botOwnerSm.userId, viewerU.ownerUserId)))
+    .leftJoin(
+      botOwnerAccess,
+      and(
+        eq(botOwnerAccess.channelId, anchorCh.id),
+        eq(botOwnerAccess.userId, viewerU.ownerUserId),
+        eq(botOwnerAccess.relation, "access"),
+      ),
+    ) as TQuery;
+
+  const activeUserGuard = opts?.viewerUser ? sql`AND +${viewerU.deletedAt} IS NULL` : sql``;
+  const where = sql<boolean>`(
+    CASE
+      WHEN ${communityChannel.type} IN ('dm', 'group_dm', 'work_thread') THEN (
+        ${buildDirectChannelReadableWhereSql({
+          channelType: communityChannel.type,
+          channelCreatorId: communityChannel.creatorId,
+          viewerId: viewerU.id,
+          viewerIsBot: viewerU.isBot,
+          viewerOwnerUserId: viewerU.ownerUserId,
+          viewerDeletedAt: viewerU.deletedAt,
+          selfAccessChannelId: selfAccess.channelId,
+          viewerBotIsActive: viewerBot.isActive,
+        })}
+        ${activeUserGuard}
+      )
+      ELSE (
+        ${viewerU.id} IS NOT NULL
+        ${activeUserGuard}
+        AND ${buildServerAnchorReadableWhereSql({
+          channelServerId: effectiveServerExpr,
+          anchorId: anchorCh.id,
+          anchorType: anchorCh.type,
+          anchorServerId: anchorCh.serverId,
+          anchorCreatorId: anchorCh.creatorId,
+          anchorBotDefaultPermission: anchorCh.botDefaultPermission,
+          anchorCategoryPrivate: anchorCat.private,
+          userId,
+          viewerId: viewerU.id,
+          viewerIsBot: viewerU.isBot,
+          viewerOwnerUserId: viewerU.ownerUserId,
+          selfMemberId: selfSm.id,
+          selfMemberRole: selfSm.role,
+          selfAccessId: selfAccess.id,
+          permNoneId: permNone.id,
+          permPosterId: permPoster.id,
+          permReadId: permRead.id,
+          botOwnerHideMyBots: botOwnerSm.hideMyBots,
+          botOwnerAllowInPrivate: botOwnerSm.allowBotInPrivateWithoutOwner,
+          botOwnerAccessId: botOwnerAccess.id,
+        })}
+      )
+    END
+  )`;
+
+  return { query: joined, where, viewerUser: viewerU };
 }

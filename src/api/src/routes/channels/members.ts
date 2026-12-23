@@ -5,7 +5,7 @@ import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { createActorEgress, projectServerCliMembers } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { fanOutBotFollowUnfollowed, fanOutToUsers } from "../../services/fanout"
+import { fanOutDroppedBotState, fanOutToUsers } from "../../services/fanout"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "../../services/group-dm"
 import { parseBoundedInt } from "../../services/member-dto"
 import { readCommunityMembers } from "../../services/member-read"
@@ -479,6 +479,8 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const notifyUsers = [...new Set([...recipients, ...allRemovedUserIds])]
     const updatedAt = new Date().toISOString()
     const removedFollows = result.removedFollows ?? []
+    const removedMarks =
+      removedBotIds.length > 0 || (isSelf && actor.kind === "human") ? [] : (result.removedMarks ?? [])
     for (const removedId of allRemovedUserIds) {
       void fanOutToUsers(
         fanoutDeps,
@@ -486,8 +488,8 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         membershipChangeEvent("access", false, channel.serverId, channelId, removedId),
       )
     }
-    if (removedFollows.length > 0) {
-      void fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, updatedAt)
+    if (removedFollows.length > 0 || removedMarks.length > 0) {
+      void fanOutDroppedBotState(fanoutDeps, { removedFollows, removedMarks }, updatedAt)
     }
 
     if (isGroup && newCreatorId && newCreatorId !== targetUserId && recipients.length > 0) {

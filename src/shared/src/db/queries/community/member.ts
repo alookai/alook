@@ -102,7 +102,12 @@ export function buildMemberRemovalCleanupStatements(
     .where(and(
       inArray(communityMessageMark.channelId, serverChannelIds),
       inArray(communityMessageMark.userId, jsonTextSet(db, removedUserIds)),
-    ));
+    ))
+    .returning({
+      userId: communityMessageMark.userId,
+      channelId: communityMessageMark.channelId,
+      messageId: communityMessageMark.messageId,
+    });
   const cleanupBotTaskEvents = buildDeleteBotTaskEventsForUsersInServerChannels(db, serverChannelIds, removedUserIds);
   const cleanupChannelPins = buildDeleteChannelPinsForUsersInChannelsStatement(
     db,
@@ -168,7 +173,12 @@ export async function removeMemberAndOwnerBots(
     channelId: string;
     serverId: string | null;
   }>) ?? [];
-  return { ...removed, removedBotFollows };
+  const removedMarks = (results[6] as Array<{
+    userId: string;
+    channelId: string;
+    messageId: string;
+  }>) ?? [];
+  return { ...removed, removedBotFollows, removedMarks };
 }
 
 export async function updateRole(db: Database, memberId: string, role: string) {

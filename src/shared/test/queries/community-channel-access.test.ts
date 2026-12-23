@@ -98,6 +98,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
     notifyStatement.where = vi.fn(() => notifyStatement);
     const marksStatement: any = {};
     marksStatement.where = vi.fn(() => marksStatement);
+    marksStatement.returning = vi.fn(() => marksStatement);
     const botFollowsStatement: any = {};
     botFollowsStatement.where = vi.fn(() => botFollowsStatement);
     botFollowsStatement.returning = vi.fn(() => botFollowsStatement);
@@ -123,14 +124,14 @@ describe("deleteChannelMemberAndChildParticipants", () => {
         .mockReturnValueOnce(threadPinsStatement)
         .mockReturnValueOnce(taskEventsStatement),
       select: vi.fn(() => selectStatement),
-      batch: vi.fn().mockResolvedValue([[], [], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, { rowsAffected: 0 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }, { rowsAffected: 0 }, { rowsAffected: 0 }]),
+      batch: vi.fn().mockResolvedValue([[], [], [{ id: "cm1" }], { rowsAffected: 3 }, [], { rowsAffected: 0 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }, { rowsAffected: 0 }, { rowsAffected: 0 }]),
     };
 
     await expect(channelQueries.deleteChannelMemberAndChildParticipants(
       db,
       "c1",
       "u2",
-    )).resolves.toEqual({ status: "removed", removed: { id: "cm1" }, removedFollows: [] });
+    )).resolves.toEqual({ status: "removed", removed: { id: "cm1" }, removedFollows: [], removedMarks: [] });
 
     expect(db.batch).toHaveBeenCalledWith([
       selectStatement,
