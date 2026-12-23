@@ -57,14 +57,17 @@ export async function listHouseholdCreators(
   }))
 }
 
-function toLastExecution(run: StoredScheduleRun | null | undefined): ScheduleLastExecution | null {
+function toLastExecution(
+  run: StoredScheduleRun | null | undefined,
+  redactAckResult = false,
+): ScheduleLastExecution | null {
   if (!run) return null
   return {
     scheduledAt: new Date(run.scheduledAtMs).toISOString(),
     status: run.status,
     lastError: run.lastError,
     ackedAt: run.ackedAtMs !== null ? new Date(run.ackedAtMs).toISOString() : null,
-    ackResult: run.ackResult ?? null,
+    ackResult: redactAckResult ? null : (run.ackResult ?? null),
     updatedAt: new Date(run.updatedAtMs).toISOString(),
   }
 }
@@ -83,8 +86,10 @@ export async function hydrateScheduleEvents(
   storedEvents: readonly StoredScheduleEvent[],
   latestRunByEvent: Readonly<Record<string, StoredScheduleRun | null>>,
   knownCreators: readonly ScheduleActorSummary[],
+  opts?: { callerIsBot?: boolean },
 ): Promise<ScheduleEvent[]> {
   if (storedEvents.length === 0) return []
+  const isBotCaller = opts?.callerIsBot ?? (callerUserId !== ownerUserId)
 
   const creatorMap = new Map<string, ScheduleActorSummary>(
     knownCreators.map((creator) => [creator.id, creator]),
@@ -317,10 +322,13 @@ export async function hydrateScheduleEvents(
       }
     }
 
+    const redactInaccessible =
+      isBotCaller && event.createdByUserId !== callerUserId && !sourceMessage.accessible
+
     return {
       id: event.id,
       title: event.title,
-      description: event.description,
+      description: redactInaccessible ? "" : event.description,
       createdBy: creator,
       startAt: new Date(event.startAtMs).toISOString(),
       durationMinutes: event.durationMinutes,
@@ -328,7 +336,7 @@ export async function hydrateScheduleEvents(
       recurrence: event.recurrence,
       nextRunAt: event.nextRunAtMs !== null ? new Date(event.nextRunAtMs).toISOString() : null,
       sourceMessage,
-      lastExecution: toLastExecution(latestRunByEvent[event.id]),
+      lastExecution: toLastExecution(latestRunByEvent[event.id], redactInaccessible),
       createdAt: new Date(event.createdAtMs).toISOString(),
       updatedAt: new Date(event.updatedAtMs).toISOString(),
     }
@@ -340,17 +348,19 @@ export function buildScheduleOccurrences(
   runsByEvent: Readonly<Record<string, StoredScheduleRun[]>>,
   fromMs: number | null,
   toMs: number | null,
+  redactedEventIds?: ReadonlySet<string>,
 ): ScheduleOccurrence[] {
   if (fromMs === null || toMs === null) return []
   const all: ScheduleOccurrence[] = []
   for (const event of storedEvents) {
     const runs = runsByEvent[event.id] ?? []
+    const redactAck = redactedEventIds?.has(event.id) ?? false
     const runMap = new Map<number, ScheduleOccurrenceRunMeta>()
     for (const run of runs) {
       runMap.set(run.scheduledAtMs, {
         status: run.status,
         ackedAtMs: run.ackedAtMs,
-        ackResult: run.ackResult,
+        ackResult: redactAck ? null : run.ackResult,
       })
     }
     const expanded = expandScheduleOccurrences(

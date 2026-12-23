@@ -42,7 +42,7 @@ async function resolveInteractivePage(c: Context<AppEnv>, db: Database, actor: D
   const src = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
   if (!src.success) return { error: json({ error: "Invalid Page source" }, 400) }
   const access = await resolvePageInteractiveAccess(db, c.req.param("id")!, actor, src.data.sourceMessageId)
-  return access ? { access } : { error: json({ error: "Page not found" }, 404) }
+  return access ? { access, sourceMessageId: src.data.sourceMessageId } : { error: json({ error: "Page not found" }, 404) }
 }
 
 function fanOutPageStateToBrowsers(c: Context<AppEnv>, db: Database, page: { id: string; ownerUserId: string }, row: { version: number; updatedAt: string }) {
@@ -127,6 +127,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
     const actorHandle = actorUser ? `@${formatHandle(actorUser.name, actorUser.discriminator)}` : human.userId
     const enqueued = await queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
       ownerUserId: page.ownerUserId, botUserId: bot.id, sourceKind: "page", sourceId: page.id,
+      sourceRefId: res.sourceMessageId ?? null,
       senderId: human.userId, senderLabel: actorHandle, chatLabel: page.title, eventType: "page.send",
       summary: `${actorHandle}: ${parsed.data.text}`.slice(0, 240), status: "pending", retentionLimit: 100,
       promptText: buildAlookPageNotificationPrompt({

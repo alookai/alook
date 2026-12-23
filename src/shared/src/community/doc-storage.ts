@@ -9,7 +9,7 @@ import { scopeForChannel, type ActorVisibilityScope } from "./actor-egress"
 import { parseRawEmbedsArray } from "./decision-card"
 import { queries, type Database } from "../db/exports"
 import type { ReadablePageRow } from "../db/queries/community/page"
-import { requireMessageSurfaceCommunicationAccess } from "./permissions"
+import { requireMessageSurfaceAccess, requireMessageSurfaceCommunicationAccess } from "./permissions"
 
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
@@ -530,6 +530,11 @@ function pageChannelVisibilityScope(viewerId: string, channel: { serverId?: stri
   return scope.kind === "server" ? { ...scope, revealToOwner: true } : scope
 }
 
+type PageWritableChannel = {
+  channelId: string
+  scope: ActorVisibilityScope
+}
+
 export async function resolvePageDelegation<TPage extends { id: string; ownerUserId: string; botId: string | null }>(
   db: Database,
   page: TPage,
@@ -539,8 +544,12 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
   const viewerId = actor.kind === "work_thread_machine" ? (actor.ownerUserId ?? actor.userId) : actor.userId
   const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId
   const isHousehold = isOwner || ((actor.kind === "bot" || actor.kind === "work_thread_machine") && (actor.ownerUserId ?? actor.userId) === page.ownerUserId)
-  if (isHousehold) return { page, canWrite: true, canManageShare: isOwner, visibilityScopes: [] as ActorVisibilityScope[] }
-  if (!viewerId || actor.kind === "work_thread_machine") return { page, canWrite: false, canManageShare: false, visibilityScopes: [] as ActorVisibilityScope[] }
+  if (isHousehold) {
+    return { page, canWrite: true, canManageShare: isOwner, visibilityScopes: [] as ActorVisibilityScope[], writableChannels: [] as PageWritableChannel[] }
+  }
+  if (!viewerId || actor.kind === "work_thread_machine") {
+    return { page, canWrite: false, canManageShare: false, visibilityScopes: [] as ActorVisibilityScope[], writableChannels: [] as PageWritableChannel[] }
+  }
 
   const candidates = linked
     ? [{ channelId: linked.channelId, serverId: linked.channelServerId, type: linked.channelType, embeds: linked.sourceMessageEmbeds, authorId: linked.sourceAuthorId, authorIsBot: linked.sourceAuthorIsBot, authorOwnerUserId: linked.sourceAuthorOwnerUserId }]
@@ -553,28 +562,38 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
       eligible.set(c.channelId, { serverId: c.serverId, type: c.type })
     }
   }
-  const checks = await Promise.all([...eligible.entries()].map(async ([id, meta]) => ({ meta, ok: (await requireMessageSurfaceCommunicationAccess(db, id, viewerId)).ok })))
-  const writableScopes = checks.filter((c) => c.ok).map((c) => pageChannelVisibilityScope(viewerId, c.meta))
-  return { page, canWrite: writableScopes.length > 0, canManageShare: false, visibilityScopes: writableScopes }
+  const checks = await Promise.all([...eligible.entries()].map(async ([channelId, meta]) => ({ channelId, meta, ok: (await requireMessageSurfaceCommunicationAccess(db, channelId, viewerId)).ok })))
+  const writableChannels = checks.filter((c) => c.ok).map((c) => ({ channelId: c.channelId, scope: pageChannelVisibilityScope(viewerId, c.meta) }))
+  return { page, canWrite: writableChannels.length > 0, canManageShare: false, visibilityScopes: writableChannels.map((c) => c.scope), writableChannels }
 }
 
 export async function resolvePageCreatorBot(
   db: Database,
-  access: { page: { botId: string | null; ownerUserId: string }; canWrite: boolean; visibilityScopes: readonly ActorVisibilityScope[] },
+  access: {
+    page: { botId: string | null; ownerUserId: string; type?: string }
+    canWrite: boolean
+    visibilityScopes: readonly ActorVisibilityScope[]
+    writableChannels?: readonly PageWritableChannel[]
+  },
   viewerId: string,
 ): Promise<{ id: string; name: string } | null> {
-  if (!access.canWrite || !access.page.botId) return null
+  if (!access.canWrite || !access.page.botId || (access.page.type !== undefined && access.page.type !== "page")) return null
   const [bot] = await queries.user.getUsersByIdsInternal(db, [access.page.botId])
   if (!bot || !bot.isBot || bot.deletedAt || bot.ownerUserId !== access.page.ownerUserId) return null
   if (viewerId !== access.page.ownerUserId) {
     if (await queries.communityFriendship.isBlocked(db, viewerId, bot.id)) return null
-    const scopes: readonly ActorVisibilityScope[] = access.visibilityScopes.length > 0
-      ? access.visibilityScopes
-      : [{ kind: "viewer", viewerId, alwaysHideNonFriends: true }]
-    const visible = (await Promise.all(
-      scopes.map(async (scope) => !(await queries.communityUserProfile.resolveHiddenBotIds(db, scope, [bot])).has(bot.id)),
+    const channels = access.writableChannels ?? []
+    if (channels.length === 0) return null
+    const allowed = (await Promise.all(
+      channels.map(async ({ channelId, scope }) => {
+        if ((await queries.communityUserProfile.resolveHiddenBotIds(db, scope, [bot])).has(bot.id)) return false
+        if (scope.kind === "server" && await queries.communityBan.findBannedUserIdInServer(db, scope.serverId, bot.id, access.page.ownerUserId)) {
+          return false
+        }
+        return (await requireMessageSurfaceAccess(db, channelId, bot.id)).ok
+      }),
     )).some(Boolean)
-    if (!visible) return null
+    if (!allowed) return null
   }
   return { id: bot.id, name: bot.name }
 }
@@ -587,7 +606,7 @@ export async function resolvePageInteractiveAccess(
   fallbackDb?: Database,
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
-  if (!resolved) return null
+  if (!resolved || resolved.page.type !== "page") return null
   return resolvePageDelegation(db, resolved.page, resolved.linked, actor)
 }
 

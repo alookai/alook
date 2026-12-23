@@ -60,18 +60,6 @@ export function attachmentReadableSql(
   options?: ReadableAttachmentOptions,
 ) {
   const channelId = options?.channelId;
-  const nonPrivateChannel = and(
-    ne(communityChannel.type, "dm"),
-    ne(communityChannel.type, "group_dm"),
-    ne(communityChannel.type, "work_thread"),
-    or(ne(communityChannel.type, "thread"), isNotNull(communityChannel.serverId)),
-  )!;
-  const dmScopeFilter =
-    options?.excludeDmExceptChannelId === undefined
-      ? []
-      : options.excludeDmExceptChannelId === null
-        ? [nonPrivateChannel]
-        : [or(nonPrivateChannel, eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
   const dmPeer = alias(communityChannelMember, "att_read_dm_peer");
   const blockFwd = alias(communityFriendship, "att_read_bfwd");
   const blockRev = alias(communityFriendship, "att_read_brev");
@@ -84,6 +72,19 @@ export function attachmentReadableSql(
     "att_read",
     userId,
   );
+  const nonPrivateChannel = and(
+    ne(communityChannel.type, "dm"),
+    ne(communityChannel.type, "group_dm"),
+    ne(communityChannel.type, "work_thread"),
+    or(ne(communityChannel.type, "thread"), isNotNull(communityChannel.serverId)),
+    sql`COALESCE(${channelRead.anchorCategory.private}, 0) = 0`,
+  )!;
+  const dmScopeFilter =
+    options?.excludeDmExceptChannelId === undefined
+      ? []
+      : options.excludeDmExceptChannelId === null
+        ? [nonPrivateChannel]
+        : [or(nonPrivateChannel, eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
   const readableMessage = channelRead.query
     .leftJoin(
       dmPeer,

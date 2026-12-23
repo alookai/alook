@@ -45,7 +45,9 @@ vi.mock("../services/bot-webhook-crypto", () => ({
 }))
 
 const mockCommAccess = vi.fn()
+const mockSurfaceAccess = vi.fn()
 vi.mock("@alook/shared/community-permissions", () => ({
+  requireMessageSurfaceAccess: (...args: unknown[]) => mockSurfaceAccess(...args),
   requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mockCommAccess(...args),
 }))
 
@@ -68,6 +70,9 @@ const q = vi.hoisted(() => ({
   },
   communityFriendship: {
     isBlocked: vi.fn(),
+  },
+  communityBan: {
+    findBannedUserIdInServer: vi.fn(),
   },
   communityPage: {
     getOwnedPage: vi.fn(),
@@ -132,6 +137,8 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
     mockFanOutToUsers.mockResolvedValue(undefined)
     mockCommAccess.mockResolvedValue({ ok: true, value: {} })
+    mockSurfaceAccess.mockResolvedValue({ ok: true, value: {} })
+    q.communityBan.findBannedUserIdInServer.mockResolvedValue(null)
     mockTrackLifetime.mockImplementation((_deps: unknown, work: Promise<unknown>) => {
       pendingLifetime.push(work)
     })
@@ -422,6 +429,8 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
 
     // (c) Foreign bot (bot.ownerUserId !== page.ownerUserId) -> 403
     mockCommAccess.mockResolvedValue({ ok: true, value: {} })
+    mockSurfaceAccess.mockResolvedValue({ ok: true, value: {} })
+    q.communityBan.findBannedUserIdInServer.mockResolvedValue(null)
     q.communityPage.getReadablePage.mockResolvedValue(linkedPage({ botId: "foreign_bot" }))
     expect((await app.request("https://alook.ai/api/community/pages/pg_int_1/send?sourceMessageId=msg_1", {
       method: "POST",
@@ -505,5 +514,88 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     const pubBody = (await pubRes.json()) as Record<string, unknown>
     expect(Object.keys(pubBody).sort()).toEqual(["state", "updatedAt", "version"])
     expect(pubBody.updatedBy).toBeUndefined()
+  })
+
+  it("rejects docs/slides on interactive /state, /send, public /state, and viewer-token, and enforces bot surface/ban isolation", async () => {
+    for (const nonPageType of ["docs", "slides"] as const) {
+      q.communityPage.getReadableResource.mockResolvedValue(basePage({ type: nonPageType }))
+      q.communityPage.getReadablePage.mockResolvedValue(linkedPage({ type: nonPageType }))
+      q.communityPage.getPageByPublicShareToken.mockResolvedValue(basePage({ type: nonPageType, publicShareToken: "Q".repeat(43) }))
+
+      expect((await app.request("https://alook.ai/api/community/pages/pg_int_1/state", {
+        headers: contractHeaders({ Cookie: humanCookie() }),
+      }, env)).status).toBe(404)
+      expect((await app.request("https://alook.ai/api/community/pages/pg_int_1/state", {
+        method: "PUT",
+        headers: contractHeaders({ Cookie: humanCookie(), "Content-Type": "application/json" }),
+        body: JSON.stringify({ baseVersion: 0, patch: { a: 1 } }),
+      }, env)).status).toBe(404)
+      expect((await app.request("https://alook.ai/api/community/pages/pg_int_1/send", {
+        method: "POST",
+        headers: contractHeaders({ Cookie: humanCookie(), "Content-Type": "application/json" }),
+        body: JSON.stringify({ text: "wake bot" }),
+      }, env)).status).toBe(404)
+      expect((await app.request(`https://alook.ai/api/public/pages/${"Q".repeat(43)}/state`, {}, env)).status).toBe(404)
+
+      const vt = await app.request("https://alook.ai/api/community/pages/pg_int_1/viewer-token", {
+        method: "POST",
+        headers: contractHeaders({ Cookie: humanCookie(), "Content-Type": "application/json" }),
+        body: JSON.stringify({ sourceMessageId: "msg_1" }),
+      }, env)
+      expect(vt.status).toBe(200)
+      await expect(vt.json()).resolves.toMatchObject({ canWrite: false, canSend: false, botName: null })
+    }
+
+    // External member hitting Page whose creator bot lacks surface access (non-member/kicked/perm_none/private-excluded) or is banned
+    q.session.getSessionWithUserByToken.mockResolvedValue(
+      makeHumanSession({ userId: "member_1", email: "member@example.test" }),
+    )
+    q.communityPage.getReadablePage.mockResolvedValue(linkedPage())
+    mockSurfaceAccess.mockResolvedValue({ ok: false, status: 403, error: "forbidden" })
+    const deniedVt = await app.request("https://alook.ai/api/community/pages/pg_int_1/viewer-token", {
+      method: "POST",
+      headers: contractHeaders({ Cookie: humanCookie("tok_member"), "Content-Type": "application/json" }),
+      body: JSON.stringify({ sourceMessageId: "msg_1" }),
+    }, env)
+    expect(deniedVt.status).toBe(200)
+    await expect(deniedVt.json()).resolves.toMatchObject({ canWrite: true, canSend: false, botName: null })
+    expect((await app.request("https://alook.ai/api/community/pages/pg_int_1/send?sourceMessageId=msg_1", {
+      method: "POST",
+      headers: contractHeaders({ Cookie: humanCookie("tok_member"), "Content-Type": "application/json" }),
+      body: JSON.stringify({ text: "wake private bot" }),
+    }, env)).status).toBe(403)
+
+    // Banned creator bot also denied even if surface access mock returned ok
+    mockSurfaceAccess.mockResolvedValue({ ok: true, value: {} })
+    q.communityBan.findBannedUserIdInServer.mockResolvedValueOnce("bot_1").mockResolvedValueOnce("bot_1")
+    const bannedVt = await app.request("https://alook.ai/api/community/pages/pg_int_1/viewer-token", {
+      method: "POST",
+      headers: contractHeaders({ Cookie: humanCookie("tok_member"), "Content-Type": "application/json" }),
+      body: JSON.stringify({ sourceMessageId: "msg_1" }),
+    }, env)
+    await expect(bannedVt.json()).resolves.toMatchObject({ canWrite: true, canSend: false, botName: null })
+    expect((await app.request("https://alook.ai/api/community/pages/pg_int_1/send?sourceMessageId=msg_1", {
+      method: "POST",
+      headers: contractHeaders({ Cookie: humanCookie("tok_member"), "Content-Type": "application/json" }),
+      body: JSON.stringify({ text: "wake banned bot" }),
+    }, env)).status).toBe(403)
+
+    // Authorized member send persists sourceRefId=msg_1 for offline dispatch re-verification
+    q.communityPage.getPageState.mockResolvedValueOnce(null)
+    q.communityBotPrivateInbox.enqueuePrivateInboxEvent.mockImplementationOnce(async (_db: unknown, input: Record<string, unknown>) => ({
+      inserted: true,
+      event: { id: "bpi_member_1", ...input },
+    }))
+    mockDispatchBotWebhookDelivery.mockResolvedValueOnce({ outcome: "dispatched", delivery: { id: "bpi_member_1" } })
+    const okMember = await app.request("https://alook.ai/api/community/pages/pg_int_1/send?sourceMessageId=msg_1", {
+      method: "POST",
+      headers: contractHeaders({ Cookie: humanCookie("tok_member"), "Content-Type": "application/json" }),
+      body: JSON.stringify({ text: "approved" }),
+    }, env)
+    expect(okMember.status).toBe(200)
+    expect(q.communityBotPrivateInbox.enqueuePrivateInboxEvent).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ sourceKind: "page", sourceId: "pg_int_1", sourceRefId: "msg_1", senderId: "member_1" }),
+    )
   })
 })

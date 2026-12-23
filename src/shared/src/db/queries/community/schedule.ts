@@ -339,6 +339,7 @@ export async function updateScheduleEvent(
   ownerUserId: string,
   eventId: string,
   patch: {
+    createdByUserId?: string
     title?: string
     description?: string
     startAtMs?: number
@@ -354,11 +355,14 @@ export async function updateScheduleEvent(
   },
 ): Promise<
   | { ok: true; event: StoredScheduleEvent; latestRun: StoredScheduleRun | null }
-  | { ok: false; code: "not_found" | "conflict"; error: string }
+  | { ok: false; code: "not_found" | "forbidden" | "conflict"; error: string }
 > {
   const existingFound = await getScheduleEventById(db, ownerUserId, eventId)
   if (!existingFound) {
     return { ok: false, code: "not_found", error: "schedule event not found" }
+  }
+  if (patch.createdByUserId !== undefined && existingFound.event.createdByUserId !== patch.createdByUserId) {
+    return { ok: false, code: "forbidden", error: "only the creator bot can modify this schedule event" }
   }
 
   const existing = existingFound.event
@@ -518,6 +522,9 @@ export async function updateScheduleEvent(
       and(
         eq(communityScheduleEvent.id, eventId),
         eq(communityScheduleEvent.ownerUserId, ownerUserId),
+        ...(patch.createdByUserId !== undefined
+          ? [eq(communityScheduleEvent.createdByUserId, patch.createdByUserId)]
+          : []),
       ),
     )
     .returning()
@@ -534,6 +541,7 @@ export async function deleteScheduleEvent(
   db: Database,
   ownerUserId: string,
   eventId: string,
+  createdByUserId?: string,
 ): Promise<boolean> {
   const deleted = await db
     .delete(communityScheduleEvent)
@@ -541,6 +549,9 @@ export async function deleteScheduleEvent(
       and(
         eq(communityScheduleEvent.id, eventId),
         eq(communityScheduleEvent.ownerUserId, ownerUserId),
+        ...(createdByUserId !== undefined
+          ? [eq(communityScheduleEvent.createdByUserId, createdByUserId)]
+          : []),
       ),
     )
     .returning({ id: communityScheduleEvent.id })

@@ -337,6 +337,116 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
 
     m.deleteScheduleEvent.mockResolvedValue(true)
     expect((await req.bot("DELETE", "/api/community/schedule/events/ev_1", { bearer: "crk_valid", env })).status).toBe(204)
+
+    // Cross-bot isolation: Bot A (b_1) cannot PATCH (title/description/startAt/ack) or DELETE Bot B's (b_2) schedule
+    const otherBotEvent = {
+      ...storedEvent,
+      id: "ev_b2",
+      createdByUserId: "b_2",
+      title: "Private Ops",
+      description: "Secret private prompt instructions",
+      sourceChannelId: "ch_private",
+      sourceMessageId: "msg_private",
+    }
+    const otherBotRun = {
+      id: "run_b2",
+      ownerUserId: "u_owner",
+      eventId: "ev_b2",
+      eventVersion: 1,
+      botUserId: "b_2",
+      scheduledAtMs: storedEvent.startAtMs,
+      sourceMessageId: "msg_private",
+      sourceChannelId: "ch_private",
+      titleSnapshot: "Private Ops",
+      descriptionSnapshot: "Secret private prompt instructions",
+      status: "completed",
+      lastError: null,
+      ackedAtMs: storedEvent.startAtMs + 60_000,
+      ackResult: "Secret execution output",
+      createdAtMs: storedEvent.startAtMs,
+      updatedAtMs: storedEvent.startAtMs + 60_000,
+    }
+    m.getScheduleEventById.mockResolvedValue({ event: otherBotEvent, latestRun: otherBotRun })
+    m.updateScheduleEvent.mockClear()
+    m.deleteScheduleEvent.mockClear()
+
+    for (const payload of [
+      { title: "Hijacked" },
+      { description: "Injected prompt", startAt: "2026-12-20T09:00:00.000Z" },
+      { ack: true, ackResult: "Forged ack" },
+    ]) {
+      const patchCross = await req.bot("PATCH", "/api/community/schedule/events/ev_b2", {
+        bearer: "crk_valid",
+        body: payload,
+        env,
+      })
+      expect(patchCross.status).toBe(403)
+    }
+    expect(m.updateScheduleEvent).not.toHaveBeenCalled()
+
+    const delCross = await req.bot("DELETE", "/api/community/schedule/events/ev_b2", { bearer: "crk_valid", env })
+    expect(delCross.status).toBe(403)
+    expect(m.deleteScheduleEvent).not.toHaveBeenCalled()
+
+    // Cross-bot GET redaction: inaccessible cross-bot event redacts description, lastExecution.ackResult, and occurrences[].ackResult
+    const sharedOtherBotEvent = {
+      ...otherBotEvent,
+      id: "ev_b2_shared",
+      description: "Shared channel instructions",
+      sourceChannelId: "ch_1",
+      sourceMessageId: "msg_1",
+    }
+    const sharedOtherBotRun = { ...otherBotRun, id: "run_b2_shared", eventId: "ev_b2_shared", sourceChannelId: "ch_1", sourceMessageId: "msg_1", ackResult: "Shared output" }
+    const ownEvent = { ...storedEvent, description: "Own bot instructions" }
+    m.getChannel.mockImplementation(async (_db: unknown, id: string) =>
+      id === "ch_1" ? channelRow : { id, type: "text", serverId: "s_priv", parentChannelId: null, parentMessageId: null },
+    )
+    m.getChannelForMember.mockImplementation(async (_db: unknown, id: string) => (id === "ch_1" ? channelRow : null))
+    m.listOwnerScheduleEvents.mockResolvedValue({
+      events: [ownEvent, otherBotEvent, sharedOtherBotEvent],
+      latestRunByEvent: { ev_1: null, ev_b2: otherBotRun, ev_b2_shared: sharedOtherBotRun },
+      runsByEvent: { ev_1: [], ev_b2: [otherBotRun], ev_b2_shared: [sharedOtherBotRun] },
+    })
+
+    const botListRes = await req.bot(
+      "GET",
+      "/api/community/schedule/events?from=2026-12-19T00:00:00.000Z&to=2026-12-22T00:00:00.000Z",
+      { bearer: "crk_valid", env },
+    )
+    expect(botListRes.status).toBe(200)
+    const botListBody = (await botListRes.json()) as {
+      events: Array<{ id: string; description: string; lastExecution: { ackResult: string | null } | null }>
+      occurrences: Array<{ eventId: string; ackResult?: string | null }>
+    }
+    const redactedEv = botListBody.events.find((e) => e.id === "ev_b2")
+    expect(redactedEv?.description).toBe("")
+    expect(redactedEv?.lastExecution?.ackResult).toBeNull()
+    expect(botListBody.occurrences.find((o) => o.eventId === "ev_b2")?.ackResult).toBeUndefined()
+    expect(botListBody.events.find((e) => e.id === "ev_1")?.description).toBe("Own bot instructions")
+    expect(botListBody.events.find((e) => e.id === "ev_b2_shared")?.description).toBe("Shared channel instructions")
+    expect(botListBody.events.find((e) => e.id === "ev_b2_shared")?.lastExecution?.ackResult).toBe("Shared output")
+    expect(botListBody.occurrences.find((o) => o.eventId === "ev_b2_shared")?.ackResult).toBe("Shared output")
+
+    const botGetOneRes = await req.bot("GET", "/api/community/schedule/events/ev_b2", { bearer: "crk_valid", env })
+    expect(botGetOneRes.status).toBe(200)
+    const botGetOneBody = (await botGetOneRes.json()) as { event: { description: string; lastExecution: { ackResult: string | null } | null } }
+    expect(botGetOneBody.event.description).toBe("")
+    expect(botGetOneBody.event.lastExecution?.ackResult).toBeNull()
+
+    // Human owner still sees full description & ackResult even when sourceChannelId is inaccessible
+    const humanListRes = await req.human(
+      "GET",
+      "/api/community/schedule/events?from=2026-12-19T00:00:00.000Z&to=2026-12-22T00:00:00.000Z",
+      { env },
+    )
+    expect(humanListRes.status).toBe(200)
+    const humanListBody = (await humanListRes.json()) as {
+      events: Array<{ id: string; description: string; lastExecution: { ackResult: string | null } | null }>
+      occurrences: Array<{ eventId: string; ackResult?: string | null }>
+    }
+    expect(humanListBody.events.find((e) => e.id === "ev_b2")?.description).toBe("Secret private prompt instructions")
+    expect(humanListBody.events.find((e) => e.id === "ev_b2")?.lastExecution?.ackResult).toBe("Secret execution output")
+    expect(humanListBody.occurrences.find((o) => o.eventId === "ev_b2")?.ackResult).toBe("Secret execution output")
   })
 
   it("handles channel-ref, share-image/avatar SSRF proxy, analytics/funnel-events, diagnostics, and platform/feedback", async () => {
