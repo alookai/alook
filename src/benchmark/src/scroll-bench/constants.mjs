@@ -32,6 +32,7 @@ export const SCROLL_BENCH_BUDGETS = Object.freeze({
     maxBlankFrames: 0,
     maxIframeRemounts: 0,
     maxScrollJumpPx: 8,
+    requireHtmlPreview: true,
   }),
   mobile: Object.freeze({
     maxFrameIntervalP95Ms: 50,
@@ -39,6 +40,7 @@ export const SCROLL_BENCH_BUDGETS = Object.freeze({
     maxBlankFrames: 0,
     maxIframeRemounts: 0,
     maxScrollJumpPx: 8,
+    requireHtmlPreview: true,
   }),
 })
 

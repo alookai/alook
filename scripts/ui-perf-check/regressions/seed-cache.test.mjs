@@ -203,6 +203,12 @@ test('seedDataset idempotently reuses slugified servers and recovers docsPageId 
           return send(200, { conversation: { id: `dm_${body.userId}` } })
         }
         if (req.method === 'PUT' && path.endsWith('/read')) return send(200, { ok: true })
+        if (req.method === 'POST' && path.endsWith('/attachments')) {
+          return send(200, { id: 'att_perf_html_1' })
+        }
+        if (req.method === 'POST' && path.endsWith('/messages')) {
+          return send(201, { message: { id: 'm_html_preview_1' } })
+        }
         if (req.method === 'GET' && path === '/api/community/channels/ch_design/messages') {
           return send(200, { messages: [designMsg] })
         }
@@ -253,6 +259,7 @@ test('seedDataset idempotently reuses slugified servers and recovers docsPageId 
       assert.deepEqual(dataset.railFolder.serverIds, ['srv_fa', 'srv_fb'])
       assert.equal(dataset.offlineMachineId, 'cm_offline_1')
       assert.equal(dataset.serverA.docsPageId, 'page_doc_50kb')
+      assert.equal(dataset.serverA.htmlPreviewAttachmentId, 'att_perf_html_1')
     } finally {
       await new Promise(resolveClose => server.close(resolveClose))
     }

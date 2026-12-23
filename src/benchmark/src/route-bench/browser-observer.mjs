@@ -78,6 +78,8 @@ export function evaluateVisualCommitReady({
     ? String(pathname || '').includes(targetPathFragment)
     : pathname !== initialPath
 
+  if (!pathChanged) return false
+
   const visible = (el) => {
     if (!el) return false
     if (typeof isVisible === 'function') return isVisible(el)
@@ -85,19 +87,28 @@ export function evaluateVisualCommitReady({
     if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0) return false
     if (typeof getComputedStyle === 'function') {
       const style = getComputedStyle(el)
-      if (style.display === 'none' || style.visibility === 'hidden') return false
+      if (
+        style.display === 'none'
+        || style.visibility === 'hidden'
+        || Number.parseFloat(style.opacity || '1') <= 0
+      ) {
+        return false
+      }
     }
     return true
   }
 
   if (surfaceKind === 'forum') {
-    if (!pathChanged) return false
     const list = querySelector('[data-testid="community-forum-post-list"]')
     const surfacePresent = Boolean(list && visible(list))
     if (!surfacePresent) return false
     const ariaBusy = list.getAttribute?.('aria-busy') === 'true'
     const skeletonPresent = Boolean(list.querySelector?.('[data-slot="skeleton"], [data-message-list-skeleton]'))
     if (ariaBusy || skeletonPresent) return false
+    const readyNode = list.getAttribute?.('data-read-position-ready') === 'true'
+      ? list
+      : list.querySelector?.('[data-read-position-ready="true"]')
+    if (!readyNode) return false
     const cards = [...(list.querySelectorAll?.('[data-testid^="community-forum-post-"]') ?? [])]
     return cards.some(visible)
   }
@@ -126,197 +137,185 @@ export function evaluateVisualCommitReady({
   if (ariaBusy || skeletonPresent) return false
 
   if (!scroller || !visible(scroller)) return false
-  const rows = [...(scroller.querySelectorAll?.('[data-msg-id]') ?? [])]
+  const content = scroller.querySelector?.('[data-message-list-content]')
+  if (!content || !visible(content)) return false
+  if (content.getAttribute?.('data-initial-position-phase') !== 'revealed') return false
+  if (content.getAttribute?.('data-read-position-ready') !== 'true') return false
+  const rows = [...(content.querySelectorAll?.('[data-msg-id]') ?? [])]
   return rows.some(visible)
 }
 
-export async function installRouteBenchObserver(page) {
-  await page.addInitScript(() => {
-    const store = {
-      events: [],
-      loafs: [],
-      resources: [],
-      paintObserver: null,
-      firstPaintTs: null,
-      activeClickTs: null,
-    }
+function initRouteBenchObserverInPage(evalVisualCommitReady) {
+  const store = {
+    events: [],
+    loafs: [],
+    resources: [],
+    paintObserver: null,
+    firstPaintTs: null,
+    fcpTs: null,
+    activeClickTs: null,
+  }
 
-    const isTrackedUrl = (url) => (
-      typeof url === 'string' && (
-        url.includes('/api/community/')
-        || url.includes('/api/inbox/')
-        || url.includes('/api/pages/')
-        || url.includes('?_rsc=')
-        || url.includes('&_rsc=')
-        || url.includes('/_next/static/')
-      )
+  const isTrackedUrl = (url) => (
+    typeof url === 'string' && (
+      url.includes('/api/community/')
+      || url.includes('/api/inbox/')
+      || url.includes('/api/pages/')
+      || url.includes('?_rsc=')
+      || url.includes('&_rsc=')
+      || url.includes('/_next/static/')
     )
+  )
 
-    try {
-      new PerformanceObserver((list) => {
-        for (const e of list.getEntries()) {
-          store.events.push({
-            startTime: e.startTime,
-            duration: e.duration ?? 0,
-            name: e.name ?? '',
-            interactionId: e.interactionId ?? 0,
-          })
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (e.name === 'first-contentful-paint' && store.fcpTs === null) {
+          store.fcpTs = e.startTime
         }
-        if (store.events.length > 500) store.events.splice(0, store.events.length - 500)
-      }).observe({ type: 'event', durationThreshold: 0, buffered: false })
-    } catch {}
+      }
+    }).observe({ type: 'paint', buffered: true })
+  } catch {}
 
-    try {
-      new PerformanceObserver((list) => {
-        for (const e of list.getEntries()) {
-          const rawScripts = Array.isArray(e.scripts) ? e.scripts : []
-          const scripts = rawScripts.slice(0, 20).map(s => ({
-            invoker: typeof s?.invoker === 'string' ? s.invoker : '',
-            invokerType: typeof s?.invokerType === 'string' ? s.invokerType : '',
-            sourceURL: typeof s?.sourceURL === 'string' ? s.sourceURL : '',
-            sourceFunctionName: typeof s?.sourceFunctionName === 'string' ? s.sourceFunctionName : '',
-            duration: Number(s?.duration ?? 0),
-            forcedStyleAndLayoutDuration: Number(s?.forcedStyleAndLayoutDuration ?? 0),
-            executionStart: Number(s?.executionStart ?? 0),
-          }))
-          store.loafs.push({
-            startTime: e.startTime,
-            duration: e.duration ?? 0,
-            blockingDuration: e.blockingDuration ?? 0,
-            renderStart: e.renderStart ?? 0,
-            styleAndLayoutStart: e.styleAndLayoutStart ?? 0,
-            firstUIEventTimestamp: e.firstUIEventTimestamp ?? 0,
-            scripts,
-          })
-        }
-        if (store.loafs.length > 300) store.loafs.splice(0, store.loafs.length - 300)
-      }).observe({ type: 'long-animation-frame', buffered: false })
-    } catch {}
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        store.events.push({
+          startTime: e.startTime,
+          duration: e.duration ?? 0,
+          name: e.name ?? '',
+          interactionId: e.interactionId ?? 0,
+        })
+      }
+      if (store.events.length > 500) store.events.splice(0, store.events.length - 500)
+    }).observe({ type: 'event', durationThreshold: 0, buffered: false })
+  } catch {}
 
-    try {
-      new PerformanceObserver((list) => {
-        for (const e of list.getEntries()) {
-          if (!isTrackedUrl(e.name)) continue
-          const serverTiming = Array.isArray(e.serverTiming)
-            ? e.serverTiming.slice(0, 32).map(st => ({
-                name: typeof st?.name === 'string' ? st.name : '',
-                duration: Number(st?.duration ?? 0),
-                description: typeof st?.description === 'string' ? st.description : '',
-              }))
-            : []
-          store.resources.push({
-            name: e.name,
-            startTime: e.startTime,
-            requestStart: e.requestStart ?? 0,
-            responseStart: e.responseStart ?? 0,
-            responseEnd: e.responseEnd ?? 0,
-            transferSize: e.transferSize ?? 0,
-            serverTiming,
-          })
-        }
-        if (store.resources.length > 800) store.resources.splice(0, store.resources.length - 800)
-      }).observe({ type: 'resource', buffered: false })
-    } catch {}
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        const rawScripts = Array.isArray(e.scripts) ? e.scripts : []
+        const scripts = rawScripts.slice(0, 20).map(s => ({
+          invoker: typeof s?.invoker === 'string' ? s.invoker : '',
+          invokerType: typeof s?.invokerType === 'string' ? s.invokerType : '',
+          sourceURL: typeof s?.sourceURL === 'string' ? s.sourceURL : '',
+          sourceFunctionName: typeof s?.sourceFunctionName === 'string' ? s.sourceFunctionName : '',
+          duration: Number(s?.duration ?? 0),
+          forcedStyleAndLayoutDuration: Number(s?.forcedStyleAndLayoutDuration ?? 0),
+          executionStart: Number(s?.executionStart ?? 0),
+        }))
+        store.loafs.push({
+          startTime: e.startTime,
+          duration: e.duration ?? 0,
+          blockingDuration: e.blockingDuration ?? 0,
+          renderStart: e.renderStart ?? 0,
+          styleAndLayoutStart: e.styleAndLayoutStart ?? 0,
+          firstUIEventTimestamp: e.firstUIEventTimestamp ?? 0,
+          scripts,
+        })
+      }
+      if (store.loafs.length > 300) store.loafs.splice(0, store.loafs.length - 300)
+    }).observe({ type: 'long-animation-frame', buffered: false })
+  } catch {}
 
-    const isVisibleEl = (el) => {
-      if (!el) return false
-      if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false
-      if (el.getClientRects().length === 0) return false
-      const style = getComputedStyle(el)
-      return style.display !== 'none' && style.visibility !== 'hidden'
-    }
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (!isTrackedUrl(e.name)) continue
+        const serverTiming = Array.isArray(e.serverTiming)
+          ? e.serverTiming.slice(0, 32).map(st => ({
+              name: typeof st?.name === 'string' ? st.name : '',
+              duration: Number(st?.duration ?? 0),
+              description: typeof st?.description === 'string' ? st.description : '',
+            }))
+          : []
+        store.resources.push({
+          name: e.name,
+          startTime: e.startTime,
+          requestStart: e.requestStart ?? 0,
+          responseStart: e.responseStart ?? 0,
+          responseEnd: e.responseEnd ?? 0,
+          transferSize: e.transferSize ?? 0,
+          serverTiming,
+        })
+      }
+      if (store.resources.length > 800) store.resources.splice(0, store.resources.length - 800)
+    }).observe({ type: 'resource', buffered: true })
+  } catch {}
 
-    window.__ROUTE_BENCH__ = {
-      markSwitchStart({ targetPathFragment, targetChannelId, surfaceKind }) {
-        if (store.paintObserver) {
-          store.paintObserver.disconnect()
-          store.paintObserver = null
-        }
-        const now = performance.now()
-        store.activeClickTs = now
-        store.firstPaintTs = null
-        store.events = store.events.filter(item => item.startTime >= now)
-        store.loafs = store.loafs.filter(item => item.startTime >= now)
-        store.resources = store.resources.filter(item => item.startTime >= now)
+  window.__ROUTE_BENCH__ = {
+    markSwitchStart({ targetPathFragment, targetChannelId, surfaceKind }) {
+      if (store.paintObserver) {
+        store.paintObserver.disconnect()
+        store.paintObserver = null
+      }
+      const now = performance.now()
+      store.activeClickTs = now
+      store.firstPaintTs = null
+      store.events = store.events.filter(item => item.startTime >= now)
+      store.loafs = store.loafs.filter(item => item.startTime >= now)
+      store.resources = store.resources.filter(item => item.startTime >= now)
 
-        const initialPath = location.pathname
-        let paintScheduled = false
-        const checkVisualCommit = () => {
-          if (paintScheduled) return
-          const pathChanged = targetPathFragment
-            ? location.pathname.includes(targetPathFragment)
-            : location.pathname !== initialPath
-
-          let ready = false
-          if (surfaceKind === 'forum') {
-            const list = document.querySelector('[data-testid="community-forum-post-list"]')
-            const surfacePresent = Boolean(pathChanged && list && isVisibleEl(list))
-            const ariaBusy = list?.getAttribute('aria-busy') === 'true'
-            const skeletonPresent = Boolean(list?.querySelector('[data-slot="skeleton"], [data-message-list-skeleton]'))
-            const contentVisible = Boolean(
-              list && [...list.querySelectorAll('[data-testid^="community-forum-post-"]')].some(isVisibleEl),
-            )
-            ready = surfacePresent && !ariaBusy && !skeletonPresent && contentVisible
-          } else {
-            const rootScope = surfaceKind === 'thread'
-              ? document.querySelector('[data-testid="community-thread-split-panel"]')
-              : document
-            const surface = rootScope
-              ? [...rootScope.querySelectorAll('[data-slot="community-conversation-surface"]')]
-                  .find(s =>
-                    (surfaceKind === 'thread' || !s.closest('[data-testid="community-thread-split-panel"]'))
-                    && (!targetChannelId || s.getAttribute('data-channel-id') === targetChannelId)
-                    && isVisibleEl(s),
-                  )
-              : null
-            const surfacePresent = Boolean(surface)
-            const scroller = surface?.querySelector('[data-testid="community-message-scroller"]')
-            const ariaBusy = surface?.getAttribute('aria-busy') === 'true'
-              || scroller?.getAttribute('aria-busy') === 'true'
-            const skeletonPresent = Boolean(
-              surface?.querySelector('[data-slot="skeleton"], [data-message-list-skeleton]'),
-            )
-            const contentVisible = Boolean(
-              scroller
-              && isVisibleEl(scroller)
-              && [...scroller.querySelectorAll('[data-msg-id]')].some(isVisibleEl),
-            )
-            ready = surfacePresent && !ariaBusy && !skeletonPresent && contentVisible
+      const initialPath = location.pathname
+      let paintScheduled = false
+      const checkVisualCommit = () => {
+        if (paintScheduled) return
+        const ready = evalVisualCommitReady({
+          pathname: location.pathname,
+          initialPath,
+          targetPathFragment,
+          targetChannelId,
+          surfaceKind,
+          querySelector: sel => document.querySelector(sel),
+          querySelectorAll: sel => document.querySelectorAll(sel),
+        })
+        if (ready) {
+          paintScheduled = true
+          if (store.paintObserver) {
+            store.paintObserver.disconnect()
+            store.paintObserver = null
           }
-
-          if (ready) {
-            paintScheduled = true
-            if (store.paintObserver) {
-              store.paintObserver.disconnect()
-              store.paintObserver = null
-            }
+          // Double-rAF captures post-paint commit after the browser commits the rendered frame.
+          requestAnimationFrame(() => {
             requestAnimationFrame(() => {
               if (store.firstPaintTs === null) {
                 store.firstPaintTs = performance.now()
               }
             })
-          }
+          })
         }
+      }
 
-        const mo = new MutationObserver(checkVisualCommit)
-        mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true })
-        store.paintObserver = mo
-        return now
-      },
-      collectSince(clickTs) {
-        if (store.paintObserver) {
-          store.paintObserver.disconnect()
-          store.paintObserver = null
-        }
-        return {
-          now: performance.now(),
-          firstPaintTs: store.firstPaintTs,
-          events: store.events.filter(item => item.startTime >= clickTs),
-          loafs: store.loafs.filter(item => item.startTime >= clickTs),
-          resources: store.resources.filter(item => item.startTime >= clickTs),
-        }
-      },
-    }
+      const mo = new MutationObserver(checkVisualCommit)
+      mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true })
+      store.paintObserver = mo
+      return now
+    },
+    collectSince(clickTs) {
+      if (store.paintObserver) {
+        store.paintObserver.disconnect()
+        store.paintObserver = null
+      }
+      let fcpTs = store.fcpTs
+      if (fcpTs === null && typeof performance?.getEntriesByName === 'function') {
+        const fcpEntry = performance.getEntriesByName('first-contentful-paint')[0]
+        if (fcpEntry && Number.isFinite(fcpEntry.startTime)) fcpTs = fcpEntry.startTime
+      }
+      return {
+        now: performance.now(),
+        firstPaintTs: store.firstPaintTs,
+        fcpTs,
+        events: store.events.filter(item => item.startTime >= clickTs),
+        loafs: store.loafs.filter(item => item.startTime >= clickTs),
+        resources: store.resources.filter(item => item.startTime >= clickTs),
+      }
+    },
+  }
+}
+
+export async function installRouteBenchObserver(page) {
+  await page.addInitScript({
+    content: `(${initRouteBenchObserverInPage.toString()})(${evaluateVisualCommitReady.toString()});`,
   })
 }
 

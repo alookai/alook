@@ -1,3 +1,4 @@
+import { seedRichPreviewMessagesViaApi } from '../telemetry/rich-preview-seed.mjs'
 import { runWranglerD1 } from '../route-bench/d1-guard.mjs'
 import {
   buildCommonTeardownChunks,
@@ -527,6 +528,7 @@ export async function seedScrollBench(rawOptions = {}) {
   }
 
   const packed = buildScrollBenchSeedChunks({ topology, accounts, extraMessageIds })
+  let richPreviews = null
   if (!rawOptions.dryRun) {
     await executeSqlChunks(guard, packed.chunks, {
       tmpPrefix: 'alook-scroll-bench',
@@ -535,6 +537,18 @@ export async function seedScrollBench(rawOptions = {}) {
       timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
+    const shouldSeedApiRich = rawOptions.skipApiRichSeed !== true
+      && (typeof rawOptions.seedRichAttachmentsFn === 'function' || !rawOptions.executeWrangler)
+    if (shouldSeedApiRich) {
+      const seedRichFn = rawOptions.seedRichAttachmentsFn ?? seedRichPreviewMessagesViaApi
+      richPreviews = await seedRichFn({
+        baseUrl: baseUrlForSigning,
+        account: accounts[0],
+        channelId: topology.channel.id,
+        noncePrefix: 'lt-scroll-rich',
+        timeoutMs: Math.min(timeoutMs, 30000),
+      })
+    }
   }
 
   return {
@@ -551,6 +565,7 @@ export async function seedScrollBench(rawOptions = {}) {
     statements: packed.statementCount,
     maxStatementBytes: packed.maxStatementBytes,
     counts: topology.summaryCounts,
+    richPreviews,
   }
 }
 

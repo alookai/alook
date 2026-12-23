@@ -48,6 +48,11 @@ on:
         type: boolean
         required: true
         default: false
+      test_pagination:
+        description: Run controlled older-page pagination scroll-jump oracle (fail if jump > 8px)
+        type: boolean
+        required: true
+        default: true
 
 permissions:
   contents: read
@@ -83,6 +88,7 @@ jobs:
           BENCH_MOBILE: ${{ inputs.mobile }}
           BENCH_ENFORCE_BUDGET: ${{ inputs.enforce_budget }}
           BENCH_REQUIRE_TICKER: ${{ inputs.require_ticker }}
+          BENCH_TEST_PAGINATION: ${{ inputs.test_pagination }}
         run: |
           set -euo pipefail
           if ! [[ "$BENCH_PAIRS" =~ ^[0-9]+$ ]] || [ "$BENCH_PAIRS" -lt 1 ] || [ "$BENCH_PAIRS" -gt 15 ]; then
@@ -136,6 +142,13 @@ jobs:
               exit 1
               ;;
           esac
+          case "${BENCH_TEST_PAGINATION:-true}" in
+            true|false) ;;
+            *)
+              echo "Invalid test_pagination (expected true|false): ${BENCH_TEST_PAGINATION:-}" >&2
+              exit 1
+              ;;
+          esac
           if [ "$BENCH_UPLOAD_RAW_TRACE" = "true" ] && [ "$BENCH_PROFILE" != "true" ]; then
             echo "Invalid inputs: upload_raw_trace=true requires profile=true" >&2
             exit 1
@@ -160,6 +173,7 @@ jobs:
           BENCH_MOBILE: ${{ inputs.mobile }}
           BENCH_ENFORCE_BUDGET: ${{ inputs.enforce_budget }}
           BENCH_REQUIRE_TICKER: ${{ inputs.require_ticker }}
+          BENCH_TEST_PAGINATION: ${{ inputs.test_pagination }}
           OUT_DIR: src/benchmark/artifacts/scroll-bench-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
@@ -177,6 +191,9 @@ jobs:
           fi
           if [ "${BENCH_REQUIRE_TICKER:-false}" = "true" ]; then
             EXTRA_ARGS+=(--require-ticker)
+          fi
+          if [ "${BENCH_TEST_PAGINATION:-true}" = "true" ]; then
+            EXTRA_ARGS+=(--test-pagination)
           fi
           pnpm --filter @alook/benchmark exec tsx src/cli.mjs scroll-bench \
             --base-url "$LOADTEST_BASE_URL" \

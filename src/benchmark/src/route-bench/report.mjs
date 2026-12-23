@@ -38,10 +38,12 @@ export function evaluateRouteBenchBudget(byRouteAndMode, {
     ...(budgetOverrides && typeof budgetOverrides === 'object' ? budgetOverrides : {}),
   }
   const violations = []
+  let evaluatedCells = 0
 
   for (const [routeType, modesObj] of Object.entries(byRouteAndMode ?? {})) {
     for (const [mode, cell] of Object.entries(modesObj ?? {})) {
       if (!cell || cell.succeeded === 0) continue
+      evaluatedCells += 1
       const ctiP95 = cell.clickToInteractiveMs?.p95
       const loafP95 = cell.loafMaxMs?.p95
       const dupMax = cell.duplicateRequestCount?.max
@@ -78,10 +80,15 @@ export function evaluateRouteBenchBudget(byRouteAndMode, {
     }
   }
 
+  if (evaluatedCells === 0) {
+    violations.push('No successful samples available to evaluate route-bench performance budget')
+  }
+
   return {
     enforced: enforceBudget === true,
     profile,
     thresholds,
+    evaluatedCells,
     passed: violations.length === 0,
     violations,
   }

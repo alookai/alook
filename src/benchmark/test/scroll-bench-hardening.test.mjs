@@ -54,13 +54,13 @@ test('dispatchTouchSwipes emits touchStart -> touchMove -> touchEnd CDP events w
     deltaY: -120,
     intervalMs: 1,
     moveSubSteps: 2,
+    moveStepDelayMs: 0,
   })
   assert.equal(executed, 2)
-  assert.equal(sent.length, 8) // 2 steps * (1 start + 2 moves + 1 end)
+  assert.equal(sent.length, 8)
   assert.equal(sent[0].method, 'Input.dispatchTouchEvent')
   assert.equal(sent[0].params.type, 'touchStart')
   assert.equal(sent[0].params.touchPoints[0].y, 400)
-  // Scrolling UP (deltaY = -120) drags finger DOWN (+120) -> 460, 520
   assert.equal(sent[1].params.type, 'touchMove')
   assert.equal(sent[1].params.touchPoints[0].y, 460)
   assert.equal(sent[2].params.type, 'touchMove')
@@ -68,7 +68,7 @@ test('dispatchTouchSwipes emits touchStart -> touchMove -> touchEnd CDP events w
   assert.equal(sent[3].params.type, 'touchEnd')
 })
 
-test('blankFrameCount, iframeRemountCount, and measurePaginationScrollJump detect real UX regressions in Chromium', async () => {
+test('viewport-only blanking, iframe remounts, default pagination path, and pagination timeout fail-closed in Chromium', async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(`<!doctype html><html><head><style>
@@ -78,18 +78,35 @@ test('blankFrameCount, iframeRemountCount, and measurePaginationScrollJump detec
     </style></head><body>
       <div data-slot="community-conversation-surface" data-channel-id="${SCROLL_BENCH_CHANNEL_ID}">
         <div class="scroller" data-testid="community-message-scroller">
+          <div id="spacer-top" style="height:0px"></div>
           <div id="rows"></div>
         </div>
       </div>
       <script>
+        const scroller = document.querySelector('[data-testid="community-message-scroller"]')
         const rows = document.getElementById('rows')
-        for (let i = 1; i <= 10; i++) {
+        for (let i = 1; i <= 20; i++) {
           const el = document.createElement('div')
           el.className = 'row'
           el.setAttribute('data-msg-id', 'm_' + i)
-          el.innerHTML = i === 5 ? '<iframe srcdoc="<p>preview</p>"></iframe>' : ('Row ' + i)
+          el.innerHTML = i === 3 ? '<iframe srcdoc="<p>preview</p>"></iframe>' : ('Row ' + i)
           rows.appendChild(el)
         }
+        window.__ALLOW_PAGINATION__ = true
+        let paginated = false
+        scroller.addEventListener('scroll', () => {
+          if (!window.__ALLOW_PAGINATION__ || paginated || scroller.scrollTop > 5) return
+          paginated = true
+          const prevHeight = scroller.scrollHeight
+          for (let i = 0; i < 3; i++) {
+            const el = document.createElement('div')
+            el.className = 'row'
+            el.setAttribute('data-msg-id', 'older_auto_' + i)
+            el.textContent = 'Older auto ' + i
+            rows.prepend(el)
+          }
+          scroller.scrollTop += (scroller.scrollHeight - prevHeight)
+        })
       </script>
     </body></html>`)
   })
@@ -104,74 +121,82 @@ test('blankFrameCount, iframeRemountCount, and measurePaginationScrollJump detec
     await installScrollBenchObserver(page)
     await page.goto(`http://127.0.0.1:${port}/`)
 
-    // 1. Detect blanking frame + iframe remount during scroll leg
+    // 1. Viewport-only blanking (offscreen rows stay connected in DOM while visible viewport is blank!) + iframe remount
+    await page.evaluate(cid => window.__SCROLL_BENCH__.prepareTicker(cid), SCROLL_BENCH_CHANNEL_ID)
     const startTs = await page.evaluate(cid => window.__SCROLL_BENCH__.startLeg(cid), SCROLL_BENCH_CHANNEL_ID)
     await page.evaluate(() => new Promise(resolve => {
-      const rows = document.getElementById('rows')
-      const saved = rows.innerHTML
-      rows.innerHTML = ''
+      // Push all connected rows below the 400px viewport via top spacer -> 0 rows visible in viewport, 20 rows still connected!
+      document.getElementById('spacer-top').style.height = '600px'
+      const frame = document.querySelector('iframe')
+      const parent = frame.parentElement
+      frame.remove()
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        rows.innerHTML = saved
+        parent.appendChild(frame)
+        document.getElementById('spacer-top').style.height = '0px'
         requestAnimationFrame(() => resolve())
       }))
     }))
     const collected = await page.evaluate(ts => window.__SCROLL_BENCH__.stopLeg(ts, { inspectWaapi: false }), startTs)
-    assert.ok(collected.blankFrameCount >= 1, `Expected blankFrameCount >= 1, got ${collected.blankFrameCount}`)
+    assert.ok(collected.blankFrameCount >= 1, `Expected viewport-only blankFrameCount >= 1, got ${collected.blankFrameCount}`)
+    assert.ok(collected.observedIframeCount >= 1, `Expected observedIframeCount >= 1, got ${collected.observedIframeCount}`)
     assert.ok(collected.iframeRemountCount >= 1, `Expected iframeRemountCount >= 1, got ${collected.iframeRemountCount}`)
 
-    // 2. Pagination scroll-jump oracle: compensated prepend stays <= 8px
+    // 2. Default non-custom-trigger pagination path starting from BOTTOM of scroller
     await page.evaluate(() => {
-      document.querySelector('[data-testid="community-message-scroller"]').scrollTop = 200
+      const scroller = document.querySelector('[data-testid="community-message-scroller"]')
+      scroller.scrollTop = scroller.scrollHeight
     })
-    const stableJump = await measurePaginationScrollJump(page, {
+    const autoJump = await measurePaginationScrollJump(page, {
       channelId: SCROLL_BENCH_CHANNEL_ID,
-      triggerPrependFn: () => page.evaluate(() => {
-        const scroller = document.querySelector('[data-testid="community-message-scroller"]')
-        const rows = document.getElementById('rows')
-        const prevHeight = scroller.scrollHeight
-        for (let i = 0; i < 3; i++) {
-          const el = document.createElement('div')
-          el.className = 'row'
-          el.setAttribute('data-msg-id', 'older_ok_' + i)
-          el.textContent = 'Older ' + i
-          rows.prepend(el)
-        }
-        scroller.scrollTop += (scroller.scrollHeight - prevHeight)
-      }),
+      timeoutMs: 3000,
     })
-    assert.equal(stableJump.ok, true)
-    assert.ok(stableJump.scrollJumpPx <= 1, `Expected compensated scrollJumpPx <= 1, got ${stableJump.scrollJumpPx}`)
+    assert.equal(autoJump.ok, true, `Expected default pagination path ok=true, got ${JSON.stringify(autoJump)}`)
+    assert.equal(autoJump.prependedRows, 3)
+    assert.ok(autoJump.scrollJumpPx <= 1, `Expected compensated default pagination jump <= 1px, got ${autoJump.scrollJumpPx}`)
 
-    // 3. Uncompensated prepend jumps by 300px (> 8px budget!)
-    const badJump = await measurePaginationScrollJump(page, {
+    // 3. Timeout with NO prepend must fail closed (reason: pagination-did-not-trigger), never false-green ok:true!
+    await page.evaluate(() => { window.__ALLOW_PAGINATION__ = false })
+    const noPrepend = await measurePaginationScrollJump(page, {
       channelId: SCROLL_BENCH_CHANNEL_ID,
-      triggerPrependFn: () => page.evaluate(() => {
-        const rows = document.getElementById('rows')
-        for (let i = 0; i < 3; i++) {
-          const el = document.createElement('div')
-          el.className = 'row'
-          el.setAttribute('data-msg-id', 'older_bad_' + i)
-          el.textContent = 'Older bad ' + i
-          rows.prepend(el)
-        }
-      }),
+      timeoutMs: 300,
     })
-    assert.equal(badJump.ok, true)
-    assert.ok(badJump.scrollJumpPx > 100, `Expected uncompensated jump > 100px, got ${badJump.scrollJumpPx}`)
+    assert.equal(noPrepend.ok, false)
+    assert.equal(noPrepend.reason, 'pagination-did-not-trigger')
+    assert.equal(noPrepend.scrollJumpPx, null)
 
-    const budgetCheck = evaluateScrollBenchBudget({
+    // 4. Budget fail-closed checks: 0 samples -> fail; 0 observed iframes -> fail; >8px jump -> fail
+    const zeroSamples = evaluateScrollBenchBudget({}, { enforceBudget: true })
+    assert.equal(zeroSamples.passed, false)
+    assert.match(zeroSamples.violations[0], /No successful scroll samples/)
+
+    const zeroIframes = evaluateScrollBenchBudget({
       'scroll-up': {
         control: {
           n: 1,
-          frameIntervalP95Ms: { p95: 18 },
-          loafMaxMs: { max: 40 },
-          blankFrameCount: { max: collected.blankFrameCount },
-          iframeRemountCount: { max: collected.iframeRemountCount },
+          frameIntervalP95Ms: { p95: 16.6 },
+          loafMaxMs: { max: 20 },
+          blankFrameCount: { max: 0 },
+          observedIframeCount: { max: 0 },
+          iframeRemountCount: { max: 0 },
         },
       },
-    }, { paginationJump: badJump, enforceBudget: true })
-    assert.equal(budgetCheck.passed, false)
-    assert.equal(budgetCheck.violations.length, 3)
+    }, { enforceBudget: true })
+    assert.equal(zeroIframes.passed, false)
+    assert.match(zeroIframes.violations[0], /No HTML preview <iframe> was observed/)
+
+    const passingBudget = evaluateScrollBenchBudget({
+      'scroll-up': {
+        control: {
+          n: 1,
+          frameIntervalP95Ms: { p95: 16.6 },
+          loafMaxMs: { max: 20 },
+          blankFrameCount: { max: 0 },
+          observedIframeCount: { max: 1 },
+          iframeRemountCount: { max: 0 },
+        },
+      },
+    }, { paginationJump: autoJump, enforceBudget: true })
+    assert.equal(passingBudget.passed, true)
 
     const report = summarizeScrollBench({
       metadata: {
@@ -181,7 +206,7 @@ test('blankFrameCount, iframeRemountCount, and measurePaginationScrollJump detec
         elapsedMs: 10000,
         pageErrors: 0,
         config: { baseUrl: 'http://127.0.0.1:3000', channelId: SCROLL_BENCH_CHANNEL_ID, pairs: 1, wheelSteps: 20, arrivalIntervalMs: 400, enforceBudget: true },
-        environment: { paginationJump: badJump },
+        environment: { paginationJump: noPrepend },
       },
       samples: [],
     })

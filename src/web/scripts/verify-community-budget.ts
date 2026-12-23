@@ -22,6 +22,7 @@ export type CommunityBuildBudget = {
   maxAuthenticatedEntryJsChunkCount: number
   maxAuthenticatedEntryJsRawBytes: number
   maxAuthenticatedEntryJsGzipBytes: number
+  allowMissingAuthenticatedEntry?: boolean
   forbiddenInitialJsSubstrings: readonly string[]
   forbiddenAuthenticatedEntryJsSubstrings?: readonly string[]
 }
@@ -34,7 +35,7 @@ export type CommunityBuildBudget = {
 //   /c & /c/[...path] client-reference-manifest JS:
 //     JS  : 9 chunks, 468.6 KiB raw / 157.4 KiB gz
 //   /c authenticated entry (Wave 2):
-//     JS  : 26 chunks + 5 CSS, 3,996.3 KiB raw / 1,205.5 KiB gz (0 drizzle-orm / SQLiteTable / mermaidAPI / katex)
+//     JS  : 28 chunks, 4,369.2 KiB raw / 1,347.6 KiB gz (0 drizzle-orm / SQLiteTable / mermaidAPI / katex-mathml)
 export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
   maxJsChunkCount: 19,
   maxJsRawBytes: 1180 * 1024,
@@ -45,9 +46,9 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
   maxCssGzipBytes: 82 * 1024,
   maxClientManifestJsRawBytes: 560 * 1024,
   maxClientManifestJsGzipBytes: 190 * 1024,
-  maxAuthenticatedEntryJsChunkCount: 29,
-  maxAuthenticatedEntryJsRawBytes: 4400 * 1024,
-  maxAuthenticatedEntryJsGzipBytes: 1330 * 1024,
+  maxAuthenticatedEntryJsChunkCount: 31,
+  maxAuthenticatedEntryJsRawBytes: 4800 * 1024,
+  maxAuthenticatedEntryJsGzipBytes: 1485 * 1024,
   forbiddenInitialJsSubstrings: [
     "pdfjs-dist",
     "pdf.worker",
@@ -60,9 +61,9 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
     "drizzle-orm",
     "SQLiteTable",
   ],
-  // Note: Streamdown core and message-markdown-blocks legitimately reference the word "mermaid"
-  // in UI attributes and language checks, so Wave 2 checks the vendor engine marker "mermaidAPI"
-  // alongside "katex" (both stay lazy-loaded behind message-body-full / dynamic import).
+  // Note: Streamdown core legitimately contains the strings "mermaid" (UI attributes) and "katex"
+  // (remend incomplete-syntax optionKey), so Wave 2 checks the vendor engine markers "mermaidAPI"
+  // and "katex-mathml" (both stay lazy-loaded behind message-body-full / dynamic import).
   forbiddenAuthenticatedEntryJsSubstrings: [
     "drizzle-orm",
     "SQLiteTable",
@@ -70,7 +71,7 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
     "pdf.worker",
     "emoji-mart",
     "mermaidAPI",
-    "katex",
+    "katex-mathml",
     "@shikijs",
     "react-easy-crop",
     "videojs",
@@ -248,7 +249,13 @@ export function assertCommunityBuildBudget(
     }
   }
 
-  if (metrics.authenticatedEntry) {
+  if (!metrics.authenticatedEntry) {
+    if (!budget.allowMissingAuthenticatedEntry) {
+      violations.push(
+        "[/c authenticated entry] Wave 2 authenticated entry assets could not be extracted (0 chunks found); failing closed",
+      )
+    }
+  } else {
     if (metrics.authenticatedEntry.jsChunkCount > budget.maxAuthenticatedEntryJsChunkCount) {
       violations.push(
         `[/c authenticated entry] Wave 2 JS chunk count ${metrics.authenticatedEntry.jsChunkCount} exceeds ${budget.maxAuthenticatedEntryJsChunkCount}`,

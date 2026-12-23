@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import { join } from 'node:path'
+import { seedRichPreviewMessagesViaApi } from '../telemetry/rich-preview-seed.mjs'
 import {
   MAX_ROWS_PER_INSERT,
   MAX_SQL_CHUNK_FILE_BYTES,
@@ -27,6 +28,8 @@ export function buildCommonTeardownVerifyTables(globPattern) {
     { table: 'community_channel', predicate: `"id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}'` },
     { table: 'community_channel_member', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}'` },
     { table: 'community_friendship', predicate: `"id" GLOB '${globPattern}' OR "requester_id" GLOB '${globPattern}' OR "addressee_id" GLOB '${globPattern}'` },
+    { table: 'community_message_attachment', predicate: `"message_id" IN (SELECT "id" FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}')` },
+    { table: 'community_attachment', predicate: `"uploader_id" GLOB '${globPattern}'` },
     { table: 'community_message', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}'` },
     { table: 'account_channel_cursor', predicate: `"account_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}'` },
     { table: 'community_read_state_revision', predicate: `"user_id" GLOB '${globPattern}'` },
@@ -491,7 +494,9 @@ export function buildCommonTeardownChunks({
   }
 
   statements.push(
+    `DELETE FROM "community_message_attachment" WHERE "message_id" IN (SELECT "id" FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}');`,
     `DELETE FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}';`,
+    `DELETE FROM "community_attachment" WHERE "uploader_id" GLOB '${globPattern}';`,
     `DELETE FROM "account_channel_cursor" WHERE "account_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}';`,
     `DELETE FROM "community_channel_member" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}';`,
     `DELETE FROM "community_channel" WHERE "parent_channel_id" IS NOT NULL AND ("id" GLOB '${globPattern}' OR "parent_channel_id" GLOB '${globPattern}');`,
@@ -616,6 +621,7 @@ export async function seedRouteBench(rawOptions = {}) {
   })
 
   const packed = buildRouteBenchSeedChunks({ topology, accounts })
+  const richPreviews = []
   if (!rawOptions.dryRun) {
     await executeSqlChunks(guard, packed.chunks, {
       tmpPrefix: 'alook-route-bench',
@@ -624,6 +630,21 @@ export async function seedRouteBench(rawOptions = {}) {
       timeoutMs: rawOptions.timeoutMs ?? 120000,
       executeWrangler: rawOptions.executeWrangler,
     })
+    const shouldSeedApiRich = rawOptions.skipApiRichSeed !== true
+      && (typeof rawOptions.seedRichAttachmentsFn === 'function' || !rawOptions.executeWrangler)
+    if (shouldSeedApiRich) {
+      const seedRichFn = rawOptions.seedRichAttachmentsFn ?? seedRichPreviewMessagesViaApi
+      const hotTextTargets = (topology.hotTargets?.text ?? []).slice(0, 2)
+      for (const target of hotTextTargets) {
+        richPreviews.push(await seedRichFn({
+          baseUrl: baseUrlForSigning,
+          account: accounts[0],
+          channelId: target.channelId,
+          noncePrefix: `lt-scale-rich-${scale}`,
+          timeoutMs: 30000,
+        }))
+      }
+    }
   }
 
   return {
@@ -639,6 +660,7 @@ export async function seedRouteBench(rawOptions = {}) {
     maxStatementBytes: packed.maxStatementBytes,
     counts: topology.summaryCounts,
     hotTargets: topology.hotTargets,
+    richPreviews,
   }
 }
 

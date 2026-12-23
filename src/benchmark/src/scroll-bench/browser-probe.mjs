@@ -189,6 +189,7 @@ export async function executeScrollJourney({
       historyPaginationRequests,
       apiRequestCount: apiRequests.length,
       blankFrameCount: collected.blankFrameCount ?? 0,
+      observedIframeCount: collected.observedIframeCount ?? 0,
       iframeRemountCount: collected.iframeRemountCount ?? 0,
       frameMetrics,
       loafCount: loaf.count,

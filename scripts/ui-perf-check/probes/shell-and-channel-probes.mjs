@@ -32,6 +32,7 @@ import {
   INBOX_ERROR_SELECTOR,
   INBOX_SKELETON_SELECTOR,
   MENTION_OPTION_SELECTOR,
+  RICH_PREVIEW_SKELETON_SELECTOR,
   settleChannelWarmVisit,
   startDomSelectorObserver,
   startIframeRemountObserver,
@@ -47,30 +48,47 @@ export {
   analyzeWarmSwitchFloor,
 }
 
-async function runWarmSwitchWithFloor({ cdp, page, scenario, fn }) {
+export async function runWarmSwitchWithFloor({
+  cdp,
+  page,
+  scenario,
+  fn,
+  expectRichPreview = false,
+  withCdpTraceFn = withAlookCdpTrace,
+}) {
   let latestFloor = null
   let latestRichPreviewFloor = null
-  const { analysis } = await withAlookCdpTrace(cdp, page, scenario, async () => {
+  const { analysis } = await withCdpTraceFn(cdp, page, scenario, async () => {
     const blockingMessageRequests = []
+    const blockingPreviewRequests = []
     const onRequest = req => {
-      if (req.method() !== 'GET') return
       try {
         const parsed = new URL(req.url())
-        if (/^\/api\/community\/channels\/[^/]+\/messages$/.test(parsed.pathname)) {
+        if (req.method() === 'GET' && /^\/api\/community\/channels\/[^/]+\/messages$/.test(parsed.pathname)) {
           blockingMessageRequests.push(`${parsed.pathname}${parsed.search}`)
+        }
+        if (
+          /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+\/preview-token$/.test(parsed.pathname)
+          || /^\/api\/community\/attachments\//.test(parsed.pathname)
+          || parsed.pathname.includes('/html-preview')
+        ) {
+          blockingPreviewRequests.push(`${parsed.pathname}${parsed.search}`)
         }
       } catch {}
     }
     await startDomSelectorObserver(page, `warm-switch:${scenario}`, WARM_SWITCH_SKELETON_SELECTOR)
+    await startDomSelectorObserver(page, `warm-switch-preview-skeleton:${scenario}`, RICH_PREVIEW_SKELETON_SELECTOR)
     await startIframeRemountObserver(page, `warm-switch-iframe:${scenario}`)
     page.on('request', onRequest)
     let skeletonCount = 0
-    let iframeStats = { disconnectedCount: 0, connectedCount: 0, remountCount: 0 }
+    let previewSkeletonCount = 0
+    let iframeStats = { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 0 }
     try {
       await fn()
     } finally {
       page.off('request', onRequest)
       skeletonCount = await stopDomSelectorObserver(page, `warm-switch:${scenario}`)
+      previewSkeletonCount = await stopDomSelectorObserver(page, `warm-switch-preview-skeleton:${scenario}`)
       iframeStats = await stopIframeRemountObserver(page, `warm-switch-iframe:${scenario}`)
     }
     latestFloor = analyzeWarmSwitchFloor({
@@ -78,13 +96,14 @@ async function runWarmSwitchWithFloor({ cdp, page, scenario, fn }) {
       skeletonCount,
       blockingMessageRequests,
     })
-    if (iframeStats.remountCount > 0) {
-      latestRichPreviewFloor = analyzeRichPreviewRevisitFloor({
-        scenario,
-        skeletonCount: 0,
-        iframeRemountCount: iframeStats.remountCount,
-      })
-    }
+    latestRichPreviewFloor = analyzeRichPreviewRevisitFloor({
+      scenario,
+      skeletonCount: previewSkeletonCount,
+      iframeRemountCount: iframeStats.remountCount,
+      blockingPreviewRequests,
+      observedPreviewCount: iframeStats.observedPreviewCount,
+      requireObservedPreview: expectRichPreview,
+    })
   })
   if (latestFloor) {
     analysis.warmSwitchFloor = latestFloor
@@ -234,6 +253,7 @@ export async function runChannelInteractionProbes({
       cdp,
       page,
       scenario: 'warm_channel_switch',
+      expectRichPreview: true,
       fn: async () => {
         await betaRow.click()
         await waitForPainted(page, dataset.serverA.betaCh, 5)

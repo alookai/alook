@@ -11,6 +11,10 @@ export const INBOX_ERROR_SELECTOR =
 export const INBOX_SKELETON_SELECTOR =
   '[data-slot="inbox-pinned-skeleton"], [data-slot="inbox-work-thread-card-skeleton"], [role="dialog"][aria-label="Inbox"] [data-slot="skeleton"]'
 export const MENTION_OPTION_SELECTOR = '[data-testid^="community-mention-option-"]'
+export const RICH_PREVIEW_SKELETON_SELECTOR =
+  '[data-html-preview] [data-slot="skeleton"], [data-html-preview][data-html-preview-status="loading"]'
+export const RICH_PREVIEW_FRAME_SELECTOR =
+  '[data-html-preview], iframe[data-testid^="html-preview-frame-"]'
 
 export function analyzeInboxJumpFloor({
   scenario = 'inbox_channel_jump',
@@ -247,8 +251,20 @@ export function analyzeRichPreviewRevisitFloor({
   skeletonCount = 0,
   iframeRemountCount = 0,
   blockingPreviewRequests = [],
+  observedPreviewCount = 0,
+  requireObservedPreview = false,
 }) {
   const hazards = []
+  if (requireObservedPreview && observedPreviewCount < 1) {
+    hazards.push({
+      ruleId: 'runtime-rich-preview-revisit-not-observed',
+      category: 'rich-preview-revisit-floor',
+      severity: 'error',
+      scenario,
+      observedPreviewCount,
+      reason: `Warm rich-preview revisit "${scenario}" observed 0 preview/iframe nodes; refusing vacuous pass.`,
+    })
+  }
   if (skeletonCount > 0) {
     hazards.push({
       ruleId: 'runtime-rich-preview-revisit-skeleton-flash',
@@ -281,6 +297,7 @@ export function analyzeRichPreviewRevisitFloor({
   }
   return {
     scenario,
+    observedPreviewCount,
     skeletonCount,
     iframeRemountCount,
     blockingPreviewRequests,
@@ -295,16 +312,20 @@ export async function startIframeRemountObserver(page, key) {
     store[observerKey]?.disconnect?.()
     let disconnectedCount = 0
     let connectedCount = 0
-    const countIframes = (node) => {
+    let observedPreviewCount = document.querySelectorAll('[data-html-preview], iframe[data-testid^="html-preview-frame-"]').length
+    const countMatching = (node, selector) => {
       if (!(node instanceof Element)) return 0
-      let n = node.tagName === 'IFRAME' ? 1 : 0
-      if (node.childElementCount > 0) n += node.querySelectorAll('iframe').length
+      let n = node.matches(selector) ? 1 : 0
+      if (node.childElementCount > 0) n += node.querySelectorAll(selector).length
       return n
     }
     const observer = new MutationObserver((records) => {
       for (const rec of records) {
-        for (const removed of rec.removedNodes) disconnectedCount += countIframes(removed)
-        for (const added of rec.addedNodes) connectedCount += countIframes(added)
+        for (const removed of rec.removedNodes) disconnectedCount += countMatching(removed, 'iframe')
+        for (const added of rec.addedNodes) {
+          connectedCount += countMatching(added, 'iframe')
+          observedPreviewCount += countMatching(added, '[data-html-preview], iframe[data-testid^="html-preview-frame-"]')
+        }
       }
     })
     observer.observe(document.documentElement, { childList: true, subtree: true })
@@ -316,6 +337,7 @@ export async function startIframeRemountObserver(page, key) {
           disconnectedCount,
           connectedCount,
           remountCount: Math.min(disconnectedCount, connectedCount),
+          observedPreviewCount,
         }
       },
     }
@@ -324,11 +346,11 @@ export async function startIframeRemountObserver(page, key) {
 
 export async function stopIframeRemountObserver(page, key) {
   if (typeof page?.evaluate !== 'function') {
-    return { disconnectedCount: 0, connectedCount: 0, remountCount: 0 }
+    return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 0 }
   }
   return page.evaluate((observerKey) => {
     const store = window.__uiPerfIframeObservers
-    return store?.[observerKey]?.disconnect?.() ?? { disconnectedCount: 0, connectedCount: 0, remountCount: 0 }
+    return store?.[observerKey]?.disconnect?.() ?? { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 0 }
   }, key)
 }
 

@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import {
   analyzeRichPreviewRevisitFloor,
   MOBILE_CPU_THROTTLE_RATE,
   MOBILE_VIEWPORT_METRICS,
   runMobileViewportNavigation,
 } from '../runtime-probe.mjs'
+import { runWarmSwitchWithFloor } from '../probes/shell-and-channel-probes.mjs'
 
 function makeTraceRecorder(events) {
   return async (_cdp, _page, scenario, fn) => {
@@ -61,6 +63,7 @@ test('runMobileViewportNavigation applies CDP mobile metrics, touch emulation, 4
     waitForPaintedFn: async (_page, channelId, minRows) => { events.push(`waitForPainted:${channelId}:${minRows}`) },
     settleFramesFn: async (_page, frames) => { events.push(`settle:${frames}`) },
     withCdpTraceFn: makeTraceRecorder(events),
+    touchStepDelayMs: 0,
   })
 
   assert.equal(coveredSurfaces.has('mobile_viewport'), true)
@@ -84,7 +87,6 @@ test('runMobileViewportNavigation applies CDP mobile metrics, touch emulation, 4
   assert.ok(touchEvents.some(e => e.params.type === 'touchEnd'))
   assert.equal(events.some(e => e.startsWith('mouse.wheel:')), false, 'must use touch swipe instead of desktop mouse.wheel when CDP is present')
 
-  // Verify clean reset in finally
   const resetSlice = cdpCalls.slice(-3)
   assert.deepEqual(resetSlice, [
     { method: 'Emulation.setCPUThrottlingRate', params: { rate: 1 } },
@@ -116,6 +118,7 @@ test('runMobileViewportNavigation resets CDP emulation and desktop viewport even
       waitForPaintedFn: async () => {},
       settleFramesFn: async () => {},
       withCdpTraceFn: makeTraceRecorder(events),
+      touchStepDelayMs: 0,
     }),
     /simulated mobile nav failure/,
   )
@@ -129,17 +132,28 @@ test('runMobileViewportNavigation resets CDP emulation and desktop viewport even
   assert.equal(events.at(-1), 'viewport:1440x900')
 })
 
-test('analyzeRichPreviewRevisitFloor enforces 0 skeleton flash, 0 iframe remount thrash, and 0 blocking preview requests', () => {
+test('analyzeRichPreviewRevisitFloor enforces observed preview, 0 skeleton flash, 0 iframe remount, and 0 blocking preview requests', () => {
   const clean = analyzeRichPreviewRevisitFloor({
     scenario: 'warm_channel_switch',
+    observedPreviewCount: 1,
+    requireObservedPreview: true,
     skeletonCount: 0,
     iframeRemountCount: 0,
     blockingPreviewRequests: [],
   })
   assert.equal(clean.hazards.length, 0)
 
+  const vacuous = analyzeRichPreviewRevisitFloor({
+    scenario: 'warm_channel_switch',
+    observedPreviewCount: 0,
+    requireObservedPreview: true,
+  })
+  assert.deepEqual(vacuous.hazards.map(h => h.ruleId), ['runtime-rich-preview-revisit-not-observed'])
+
   const regressed = analyzeRichPreviewRevisitFloor({
     scenario: 'warm_channel_switch',
+    observedPreviewCount: 1,
+    requireObservedPreview: true,
     skeletonCount: 2,
     iframeRemountCount: 1,
     blockingPreviewRequests: ['/api/community/attachments/att_1/content'],
@@ -152,4 +166,83 @@ test('analyzeRichPreviewRevisitFloor enforces 0 skeleton flash, 0 iframe remount
       'runtime-rich-preview-revisit-blocking-fetch',
     ],
   )
+})
+
+test('runWarmSwitchWithFloor wires preview skeleton, preview-token requests, iframe remounts, and fail-closed 0-preview check', async () => {
+  const makeInstrumentedPage = ({ previewSkeletonCount = 0, iframeRemountCount = 0, observedPreviewCount = 1 } = {}) => {
+    const emitter = new EventEmitter()
+    emitter.evaluate = async (_fn, arg) => {
+      if (typeof arg === 'string') {
+        if (arg.startsWith('warm-switch-preview-skeleton:')) return previewSkeletonCount
+        if (arg.startsWith('warm-switch-iframe:')) {
+          return {
+            disconnectedCount: iframeRemountCount,
+            connectedCount: iframeRemountCount,
+            remountCount: iframeRemountCount,
+            observedPreviewCount,
+          }
+        }
+        return 0
+      }
+      return undefined
+    }
+    return emitter
+  }
+
+  const withTrace = async (_cdp, _page, scenario, fn) => {
+    await fn()
+    return { result: undefined, analysis: { scenario, metrics: {}, hazards: [] } }
+  }
+
+  // 1. Fail closed when expectRichPreview=true and 0 previews were observed
+  const emptyPage = makeInstrumentedPage({ observedPreviewCount: 0 })
+  const emptyAnalysis = await runWarmSwitchWithFloor({
+    cdp: {},
+    page: emptyPage,
+    scenario: 'warm_channel_switch',
+    expectRichPreview: true,
+    withCdpTraceFn: withTrace,
+    fn: async () => {},
+  })
+  assert.deepEqual(
+    emptyAnalysis.hazards.map(h => h.ruleId),
+    ['runtime-rich-preview-revisit-not-observed'],
+  )
+
+  // 2. Detect preview skeleton flash, iframe remount, and blocking preview-token fetch during warm switch
+  const regressedPage = makeInstrumentedPage({ previewSkeletonCount: 1, iframeRemountCount: 1, observedPreviewCount: 1 })
+  const regressedAnalysis = await runWarmSwitchWithFloor({
+    cdp: {},
+    page: regressedPage,
+    scenario: 'warm_channel_switch',
+    expectRichPreview: true,
+    withCdpTraceFn: withTrace,
+    fn: async () => {
+      regressedPage.emit('request', {
+        method: () => 'POST',
+        url: () => 'http://localhost:3000/api/community/channels/ch_beta/attachments/att_1/preview-token',
+      })
+    },
+  })
+  assert.deepEqual(
+    regressedAnalysis.hazards.map(h => h.ruleId),
+    [
+      'runtime-rich-preview-revisit-skeleton-flash',
+      'runtime-rich-preview-revisit-iframe-remount',
+      'runtime-rich-preview-revisit-blocking-fetch',
+    ],
+  )
+
+  // 3. Clean warm switch with observed preview passes with 0 hazards
+  const cleanPage = makeInstrumentedPage({ previewSkeletonCount: 0, iframeRemountCount: 0, observedPreviewCount: 1 })
+  const cleanAnalysis = await runWarmSwitchWithFloor({
+    cdp: {},
+    page: cleanPage,
+    scenario: 'warm_channel_switch',
+    expectRichPreview: true,
+    withCdpTraceFn: withTrace,
+    fn: async () => {},
+  })
+  assert.equal(cleanAnalysis.hazards.length, 0)
+  assert.equal(cleanAnalysis.richPreviewRevisitFloor.observedPreviewCount, 1)
 })

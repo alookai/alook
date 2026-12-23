@@ -37,7 +37,8 @@ function createMockCommunityNextDir(args: {
   for (const [name, body] of Object.entries(
     args.chunks ?? {
       "community.css": "body{margin:0}",
-      "c-shell.js": "console.log('community')",
+      "c-shell.js": `function boot(a){return a.A(605205).then(m=>m.CommunityAuthenticatedEntry)} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js"].map(b)).then(()=>a(1)))}];`,
+      "w2-clean.js": "console.log('community wave 2')",
     },
   )) {
     writeFileSync(join(dir, "static/chunks", name), body, "utf8")
@@ -204,7 +205,37 @@ describe("verify-community-budget", () => {
     })
     const vendorMetrics = measureCommunityBuildOutput(wave2VendorLeak)
     expect(() => assertCommunityBuildBudget(vendorMetrics)).toThrow(
-      /Forbidden vendor\/server marker "mermaidAPI" leaked into Wave 2 JS chunk w2-vendor\.js[\s\S]*Forbidden vendor\/server marker "katex" leaked into Wave 2 JS chunk w2-vendor\.js/,
+      /Forbidden vendor\/server marker "mermaidAPI" leaked into Wave 2 JS chunk w2-vendor\.js[\s\S]*Forbidden vendor\/server marker "katex-mathml" leaked into Wave 2 JS chunk w2-vendor\.js/,
     )
+
+    // Streamdown remend's benign optionKey:"katex" must not false-positive when katex-mathml is absent
+    const wave2BenignRemend = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": `function boot(a){return a.A(605205).then(m=>m.CommunityAuthenticatedEntry)} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-remend.js"].map(b)).then(()=>a(1)))}];`,
+        "w2-remend.js": `const remend = { optionKey: "katex", name: "inlineKatex" };`,
+      },
+    })
+    expect(() => assertCommunityBuildBudget(measureCommunityBuildOutput(wave2BenignRemend))).not.toThrow()
+  })
+
+  it("fails closed when Wave 2 authenticated entry assets cannot be extracted unless explicitly opted out", () => {
+    const missingWave2 = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": "console.log('renamed entry with no wave 2 loader')",
+      },
+    })
+    const metrics = measureCommunityBuildOutput(missingWave2)
+    expect(metrics.authenticatedEntry).toBeNull()
+    expect(() => assertCommunityBuildBudget(metrics)).toThrow(
+      /Wave 2 authenticated entry assets could not be extracted \(0 chunks found\); failing closed/,
+    )
+    expect(() =>
+      assertCommunityBuildBudget(metrics, {
+        ...COMMUNITY_BUILD_BUDGET,
+        allowMissingAuthenticatedEntry: true,
+      }),
+    ).not.toThrow()
   })
 })

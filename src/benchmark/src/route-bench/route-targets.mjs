@@ -73,6 +73,16 @@ export async function waitForumInteractive(page, { forumId, timeoutMs = 30000 })
   return waitNextPaint(page)
 }
 
+export async function ensureMobileListVisible(page, timeoutMs = 15000) {
+  const backBtn = page.locator('header button[aria-label="Back"]:visible').first()
+  if ((await backBtn.count()) > 0) {
+    await backBtn.click({ timeout: timeoutMs })
+    await waitNextPaint(page)
+    return true
+  }
+  return false
+}
+
 async function scrollToTarget(page, containerSelector, targetSelector, timeoutMs) {
   const locator = page.locator(targetSelector).first()
   await scrollVirtualizedListToTarget(page, {
@@ -84,9 +94,12 @@ async function scrollToTarget(page, containerSelector, targetSelector, timeoutMs
   return locator
 }
 
-async function navigateUntimedToAnchor(session, topology, timeoutMs) {
+async function navigateUntimedToAnchor(session, topology, timeoutMs, mobile = false) {
   const { page } = session
   const anchor = topology.hotTargets.anchor
+  if (mobile) {
+    await ensureMobileListVisible(page, timeoutMs)
+  }
   const serverIcon = await scrollToTarget(
     page,
     VIRTUAL_SCROLL_CONTAINERS.serverRail,
@@ -100,7 +113,7 @@ async function navigateUntimedToAnchor(session, topology, timeoutMs) {
     `[data-testid="community-channel-row-${anchor.channelId}"]`,
     timeoutMs,
   )
-  if (!page.url().includes(anchor.channelId)) {
+  if (!page.url().includes(anchor.channelId) || mobile) {
     await anchorRow.click({ timeout: timeoutMs })
   }
   await waitConversationInteractive(page, {
@@ -110,9 +123,12 @@ async function navigateUntimedToAnchor(session, topology, timeoutMs) {
   })
 }
 
-async function navigateUntimedToHotForum(session, topology, timeoutMs) {
+async function navigateUntimedToHotForum(session, topology, timeoutMs, mobile = false) {
   const { page } = session
   const hotForum = topology.hotTargets.forum[0]
+  if (mobile) {
+    await ensureMobileListVisible(page, timeoutMs)
+  }
   if (!page.url().includes(hotForum.serverId)) {
     const serverIcon = await scrollToTarget(
       page,
@@ -132,8 +148,11 @@ async function navigateUntimedToHotForum(session, topology, timeoutMs) {
   await waitForumInteractive(page, { forumId: hotForum.forumId, timeoutMs })
 }
 
-async function navigateUntimedToDmBaseline(session, topology, timeoutMs) {
+async function navigateUntimedToDmBaseline(session, topology, timeoutMs, mobile = false) {
   const { page } = session
+  if (mobile) {
+    await ensureMobileListVisible(page, timeoutMs)
+  }
   const homeBtn = page.locator('[data-testid="community-home-button"]').first()
   await homeBtn.click({ timeout: timeoutMs })
   const baselineDm = topology.dms[topology.dms.length - 1]
@@ -151,10 +170,11 @@ async function navigateUntimedToDmBaseline(session, topology, timeoutMs) {
   })
 }
 
-export async function prepareRouteSwitchTarget({ session, routeType, target, topology, timeoutMs }) {
+export async function prepareRouteSwitchTarget({ session, routeType, target, topology, timeoutMs, mobile = false }) {
   const { page } = session
   if (routeType === 'server') {
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
+    await navigateUntimedToAnchor(session, topology, timeoutMs, mobile)
+    if (mobile) await ensureMobileListVisible(page, timeoutMs)
     const targetSelector = `[data-testid="community-server-icon-${target.serverId}"]`
     return {
       targetId: target.serverId,
@@ -173,7 +193,8 @@ export async function prepareRouteSwitchTarget({ session, routeType, target, top
   }
 
   if (routeType === 'text') {
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
+    await navigateUntimedToAnchor(session, topology, timeoutMs, mobile)
+    if (mobile) await ensureMobileListVisible(page, timeoutMs)
     const targetSelector = `[data-testid="community-channel-row-${target.channelId}"]`
     return {
       targetId: target.channelId,
@@ -192,7 +213,8 @@ export async function prepareRouteSwitchTarget({ session, routeType, target, top
   }
 
   if (routeType === 'forum') {
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
+    await navigateUntimedToAnchor(session, topology, timeoutMs, mobile)
+    if (mobile) await ensureMobileListVisible(page, timeoutMs)
     const targetSelector = `[data-testid="community-channel-row-${target.forumId}"]`
     return {
       targetId: target.forumId,
@@ -207,7 +229,7 @@ export async function prepareRouteSwitchTarget({ session, routeType, target, top
   }
 
   if (routeType === 'post') {
-    await navigateUntimedToHotForum(session, topology, timeoutMs)
+    await navigateUntimedToHotForum(session, topology, timeoutMs, mobile)
     const targetSelector = `[data-testid="community-forum-post-${target.postId}"]`
     return {
       targetId: target.postId,
@@ -226,7 +248,8 @@ export async function prepareRouteSwitchTarget({ session, routeType, target, top
   }
 
   if (routeType === 'dm') {
-    await navigateUntimedToDmBaseline(session, topology, timeoutMs)
+    await navigateUntimedToDmBaseline(session, topology, timeoutMs, mobile)
+    if (mobile) await ensureMobileListVisible(page, timeoutMs)
     const targetSelector = `[data-testid="community-dm-row-${target.dmId}"]`
     return {
       targetId: target.dmId,
@@ -250,7 +273,7 @@ export async function prepareRouteSwitchTarget({ session, routeType, target, top
       await closeBtn.click({ timeout: timeoutMs })
       await page.locator('[data-testid="community-thread-split-panel"]').waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => {})
     }
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
+    await navigateUntimedToAnchor(session, topology, timeoutMs, mobile)
     const targetSelector = `[data-testid="community-thread-indicator-${target.parentMessageId}"]`
     return {
       targetId: target.threadId,

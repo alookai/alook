@@ -137,10 +137,14 @@ export async function installScrollBenchObserver(page) {
       rafId: null,
       rafTimestamps: [],
       uxTracking: {
+        channelId: null,
         scroller: null,
         observer: null,
+        intersectionObserver: null,
         connectedMsgRows: new Set(),
+        visibleMsgRows: new Set(),
         blankFrameCount: 0,
+        observedIframeCount: 0,
         iframeDisconnectedCount: 0,
         iframeConnectedCount: 0,
       },
@@ -304,26 +308,58 @@ export async function installScrollBenchObserver(page) {
         store.uxTracking.observer.disconnect()
         store.uxTracking.observer = null
       }
+      if (store.uxTracking.intersectionObserver) {
+        store.uxTracking.intersectionObserver.disconnect()
+        store.uxTracking.intersectionObserver = null
+      }
       store.uxTracking.scroller = null
       store.uxTracking.connectedMsgRows.clear()
+      store.uxTracking.visibleMsgRows.clear()
     }
 
     const startUxObserver = (channelId) => {
       stopUxObserver()
+      store.uxTracking.channelId = channelId ?? null
       store.uxTracking.blankFrameCount = 0
+      store.uxTracking.observedIframeCount = 0
       store.uxTracking.iframeDisconnectedCount = 0
       store.uxTracking.iframeConnectedCount = 0
       const scroller = findScroller(channelId)
       if (!scroller) return
       store.uxTracking.scroller = scroller
+      store.uxTracking.observedIframeCount = scroller.querySelectorAll('iframe').length
+
+      const sRect = scroller.getBoundingClientRect()
+      let io = null
+      if (typeof IntersectionObserver === 'function') {
+        io = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting && entry.intersectionRect.height > 0 && entry.intersectionRect.width > 0) {
+              store.uxTracking.visibleMsgRows.add(entry.target)
+            } else {
+              store.uxTracking.visibleMsgRows.delete(entry.target)
+            }
+          }
+        }, { root: scroller, threshold: 0 })
+        store.uxTracking.intersectionObserver = io
+      }
+
       for (const row of scroller.querySelectorAll('[data-msg-id]')) {
         store.uxTracking.connectedMsgRows.add(row)
+        const rRect = row.getBoundingClientRect()
+        if (rRect.height > 0 && rRect.bottom > sRect.top && rRect.top < sRect.bottom) {
+          store.uxTracking.visibleMsgRows.add(row)
+        }
+        if (io) io.observe(row)
       }
+
       const mo = new MutationObserver((records) => {
         for (const rec of records) {
           for (const removed of rec.removedNodes) {
             for (const row of collectElementsInSubtree(removed, '[data-msg-id]')) {
               store.uxTracking.connectedMsgRows.delete(row)
+              store.uxTracking.visibleMsgRows.delete(row)
+              if (io) io.unobserve(row)
             }
             const removedIframes = collectElementsInSubtree(removed, 'iframe')
             if (removedIframes.length > 0) {
@@ -333,10 +369,12 @@ export async function installScrollBenchObserver(page) {
           for (const added of rec.addedNodes) {
             for (const row of collectElementsInSubtree(added, '[data-msg-id]')) {
               store.uxTracking.connectedMsgRows.add(row)
+              if (io) io.observe(row)
             }
             const addedIframes = collectElementsInSubtree(added, 'iframe')
             if (addedIframes.length > 0) {
               store.uxTracking.iframeConnectedCount += addedIframes.length
+              store.uxTracking.observedIframeCount += addedIframes.length
             }
           }
         }
@@ -348,8 +386,16 @@ export async function installScrollBenchObserver(page) {
     const rafTick = (ts) => {
       if (!store.rafActive) return
       store.rafTimestamps.push(ts)
-      if (store.uxTracking.scroller && store.uxTracking.connectedMsgRows.size === 0) {
-        store.uxTracking.blankFrameCount += 1
+      if (store.uxTracking.scroller) {
+        if (!store.uxTracking.scroller.isConnected && store.uxTracking.channelId) {
+          startUxObserver(store.uxTracking.channelId)
+        }
+        const activeCount = store.uxTracking.intersectionObserver
+          ? store.uxTracking.visibleMsgRows.size
+          : store.uxTracking.connectedMsgRows.size
+        if (activeCount === 0) {
+          store.uxTracking.blankFrameCount += 1
+        }
       }
       store.rafId = requestAnimationFrame(rafTick)
     }
@@ -385,6 +431,7 @@ export async function installScrollBenchObserver(page) {
           store.rafId = null
         }
         const blankFrameCount = store.uxTracking.blankFrameCount
+        const observedIframeCount = store.uxTracking.observedIframeCount
         const iframeDisconnectedCount = store.uxTracking.iframeDisconnectedCount
         const iframeConnectedCount = store.uxTracking.iframeConnectedCount
         const iframeRemountCount = Math.min(iframeDisconnectedCount, iframeConnectedCount)
@@ -399,6 +446,7 @@ export async function installScrollBenchObserver(page) {
           loafs: store.loafs.filter(item => item.startTime >= startTs),
           ticker,
           blankFrameCount,
+          observedIframeCount,
           iframeRemountCount,
           iframeDisconnectedCount,
           iframeConnectedCount,

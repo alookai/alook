@@ -336,7 +336,7 @@ export const MOBILE_VIEWPORT_METRICS = Object.freeze({
 
 export const MOBILE_CPU_THROTTLE_RATE = 4
 
-async function dispatchMobileTouchSwipe(cdp, { x, y, deltaY, steps = 4 }) {
+async function dispatchMobileTouchSwipe(cdp, { x, y, deltaY, steps = 4, stepDelayMs = 16 }) {
   const startX = Math.round(x)
   const startY = Math.round(y)
   // Drag finger downward (+distance) to scroll older history upward (deltaY < 0).
@@ -346,6 +346,7 @@ async function dispatchMobileTouchSwipe(cdp, { x, y, deltaY, steps = 4 }) {
     touchPoints: [{ x: startX, y: startY, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
   })
   for (let s = 1; s <= steps; s++) {
+    if (stepDelayMs > 0) await new Promise(r => setTimeout(r, stepDelayMs))
     const curY = Math.round(startY + (fingerDeltaY * s) / steps)
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
@@ -368,6 +369,7 @@ export async function runMobileViewportNavigation({
   waitForPaintedFn = waitForPainted,
   settleFramesFn = settleFrames,
   withCdpTraceFn = withAlookCdpTrace,
+  touchStepDelayMs = 16,
 }) {
   const hasCdpSend = typeof cdp?.send === 'function'
   await page.setViewportSize({ width: MOBILE_VIEWPORT_METRICS.width, height: MOBILE_VIEWPORT_METRICS.height })
@@ -407,7 +409,7 @@ export async function runMobileViewportNavigation({
           const midY = scrollerBox.y + scrollerBox.height / 2
           if (hasCdpSend) {
             for (let i = 0; i < 4; i++) {
-              await dispatchMobileTouchSwipe(cdp, { x: midX, y: midY, deltaY: -240 })
+              await dispatchMobileTouchSwipe(cdp, { x: midX, y: midY, deltaY: -240, stepDelayMs: touchStepDelayMs })
               await settleFramesFn(page, 2)
             }
           } else {

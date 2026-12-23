@@ -339,6 +339,12 @@ export async function measureWarmReloadSample({
     const clickToInteractiveMs = typeof interactiveTs === 'number' && Number.isFinite(interactiveTs) && interactiveTs > 0
       ? round2(interactiveTs)
       : wallDurationMs
+    const rawPaintMs = typeof collected.firstPaintTs === 'number' && Number.isFinite(collected.firstPaintTs) && collected.firstPaintTs > 0
+      ? collected.firstPaintTs
+      : (typeof collected.fcpTs === 'number' && Number.isFinite(collected.fcpTs) && collected.fcpTs > 0
+          ? collected.fcpTs
+          : null)
+    const clickToPaintMs = rawPaintMs !== null ? round2(rawPaintMs) : clickToInteractiveMs
 
     return buildRouteSampleSuccess({
       routeType,
@@ -346,7 +352,7 @@ export async function measureWarmReloadSample({
       sampleIndex,
       targetId,
       mergedRequests,
-      clickToPaintMs: clickToInteractiveMs,
+      clickToPaintMs,
       clickToInteractiveMs,
       inpMs: 0,
       loaf: extractLoafSummary(collected.loafs, 0),
@@ -360,8 +366,8 @@ export async function measureWarmReloadSample({
   }
 }
 
-async function runSingleRouteSample({ session, routeType, mode, sampleIndex, target, topology, timeoutMs }) {
-  const prepared = await prepareRouteSwitchTarget({ session, routeType, target, topology, timeoutMs })
+async function runSingleRouteSample({ session, routeType, mode, sampleIndex, target, topology, timeoutMs, mobile = false }) {
+  const prepared = await prepareRouteSwitchTarget({ session, routeType, target, topology, timeoutMs, mobile })
   return clickMeasured({
     session,
     routeType,
@@ -372,10 +378,10 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
   })
 }
 
-async function runDiagnosticSwitchForRoute({ session, routeType, target, topology, timeoutMs }) {
+async function runDiagnosticSwitchForRoute({ session, routeType, target, topology, timeoutMs, mobile = false }) {
   const fallbackTargetId = targetIdForRoute(routeType, target)
   try {
-    const prepared = await prepareRouteSwitchTarget({ session, routeType, target, topology, timeoutMs })
+    const prepared = await prepareRouteSwitchTarget({ session, routeType, target, topology, timeoutMs, mobile })
     await settleTargetBeforeClick(session.page, {
       locator: prepared.locator,
       targetSelector: prepared.targetSelector,
@@ -610,6 +616,7 @@ export async function runRouteBenchBrowser({
           target: step.target,
           topology,
           timeoutMs,
+          mobile,
         })
         trackMetrics(sample.beforeMetrics)
         trackMetrics(sample.afterMetrics)
@@ -636,6 +643,7 @@ export async function runRouteBenchBrowser({
           target,
           topology,
           timeoutMs,
+          mobile,
         })
         trackMetrics(sample.beforeMetrics)
         trackMetrics(sample.afterMetrics)
@@ -652,6 +660,7 @@ export async function runRouteBenchBrowser({
           target: reloadTarget,
           topology,
           timeoutMs,
+          mobile,
         })
         await settleTargetBeforeClick(session.page, {
           locator: preparedReload.locator,
@@ -690,6 +699,7 @@ export async function runRouteBenchBrowser({
           target: diagTarget,
           topology,
           timeoutMs,
+          mobile,
         })
         emitState({ phase: 'cpu-profile', routeType, mode: 'diagnostic', sampleIndex: 0, targetId: diagTargetId })
       }

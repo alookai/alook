@@ -66,6 +66,7 @@ function summarizeLegForCondition(samples, legName) {
     returnStartDistanceFromEndPx: pick(l => l.returnStartDistanceFromEndPx),
     historyPaginationRequests: pick(l => l.historyPaginationRequests),
     blankFrameCount: pick(l => l.blankFrameCount),
+    observedIframeCount: pick(l => l.observedIframeCount),
     iframeRemountCount: pick(l => l.iframeRemountCount),
   }
 }
@@ -82,15 +83,22 @@ export function evaluateScrollBenchBudget(byLeg, {
     ...(budgetOverrides && typeof budgetOverrides === 'object' ? budgetOverrides : {}),
   }
   const violations = []
+  let evaluatedCells = 0
+  let maxObservedIframes = 0
 
   for (const legName of ['scroll-up', 'scroll-down']) {
     for (const cond of ['control', 'arrivals']) {
       const cell = byLeg?.[legName]?.[cond]
       if (!cell || cell.n === 0) continue
+      evaluatedCells += 1
       const frameP95 = cell.frameIntervalP95Ms?.p95
       const loafMax = cell.loafMaxMs?.max
       const blankMax = cell.blankFrameCount?.max
+      const observedIframes = cell.observedIframeCount?.max ?? 0
       const iframeRemountMax = cell.iframeRemountCount?.max
+      if (typeof observedIframes === 'number' && observedIframes > maxObservedIframes) {
+        maxObservedIframes = observedIframes
+      }
 
       if (typeof thresholds.maxFrameIntervalP95Ms === 'number' && typeof frameP95 === 'number' && frameP95 > thresholds.maxFrameIntervalP95Ms) {
         violations.push(`[${legName}/${cond}] Frame interval P95 ${frameP95.toFixed(1)}ms exceeds ${thresholds.maxFrameIntervalP95Ms}ms`)
@@ -105,6 +113,12 @@ export function evaluateScrollBenchBudget(byLeg, {
         violations.push(`[${legName}/${cond}] Iframe remounts max ${iframeRemountMax} exceeds ${thresholds.maxIframeRemounts}`)
       }
     }
+  }
+
+  if (evaluatedCells === 0) {
+    violations.push('No successful scroll samples available to evaluate performance budget')
+  } else if (thresholds.requireHtmlPreview === true && maxObservedIframes < 1) {
+    violations.push('No HTML preview <iframe> was observed during scroll legs; refusing vacuous iframeRemountCount=0 pass')
   }
 
   if (paginationJump) {
@@ -125,6 +139,8 @@ export function evaluateScrollBenchBudget(byLeg, {
     enforced: enforceBudget === true,
     profile,
     thresholds,
+    evaluatedCells,
+    maxObservedIframes,
     passed: violations.length === 0,
     violations,
   }
