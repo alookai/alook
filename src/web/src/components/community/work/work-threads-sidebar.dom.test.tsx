@@ -1477,4 +1477,14 @@ describe("WorkThreadsSidebar (Route B)", () => {
     expect(storedAfterCommit.seenAt?.ch_wt_unmounted).toBe("2026-12-12T10:00:00.000Z")
     expect(storedAfterCommit.unread?.ch_wt_unmounted).toBeUndefined()
   })
+
+  it("renders the How Workbench works help button in the sidebar header and opens the gallery", async () => {
+    const { view } = renderSidebarWithDnd("ch_default")
+    const helpBtn = view.getByRole("button", { name: "How Workbench works" })
+    fireEvent.click(helpBtn)
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("How Workbench works")
+    })
+    view.unmount()
+  })
 })

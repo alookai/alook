@@ -21,9 +21,12 @@ import {
   isLocalAutoRestartSuppressed,
   suppressLocalAutoRestart,
 } from "@/lib/community/desktop-local-daemon"
-import { ArrowUpRight, Monitor } from "@/components/icons/lucide"
+import { ArrowUpRight, HelpCircle } from "@/components/icons/lucide"
 import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { overlayLoad } from "@/lib/overlay-load"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -75,7 +78,18 @@ import {
 const EMPTY_RUNTIME_VERSIONS: Readonly<Record<string, string | null>> = Object.freeze({})
 const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
 const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-1 flex-col gap-1"
-const MACHINE_LIST_HEADING_ACTION_CLASS = "w-fit shrink-0"
+const MACHINE_LIST_HEADING_ACTION_CLASS = "flex w-fit shrink-0 items-center gap-1"
+
+const MachineHelpGallery = createPreloadableLazy(
+  () => import("@/components/community/onboarding-tiles/machine-help-gallery").then((m) => m.MachineHelpGallery),
+).Component
+Object.assign(MachineHelpGallery, { displayName: "MachineHelpGallery" })
+
+const MachineConnectTile = createPreloadableLazy(
+  () => import("@/components/community/onboarding-tiles/machine-connect-tile").then((m) => m.MachineConnectTile),
+  undefined,
+  { silent: true },
+).Component
 
 export { MachineListSkeleton }
 
@@ -144,6 +158,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const { bots } = useBots()
   const acceptedPairing = useAcceptedMachinePairing()
   const [pairOpen, setPairOpen] = useAtom(useCreateAtom(false))
+  const [helpOpen, setHelpOpen] = useAtom(useCreateAtom(false))
   const [pairMode, setPairMode] = useAtom(useCreateAtom<PairMachineSheetMode>({ kind: "pair" }))
   const [pendingTokenId, setPendingTokenId] = useAtom(useCreateAtom<string | null>(null))
   const [connectedHostname, setConnectedHostname] = useAtom(useCreateAtom<string | null>(null))
@@ -439,28 +454,39 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>Machines</h1>
               {usage}
             </div>
-            {!isEmpty ? (
-              <div
-                data-slot="community-machines-heading-action"
-                data-onboarding-target="connect-machine"
-                className={MACHINE_LIST_HEADING_ACTION_CLASS}
+            <div
+              data-slot="community-machines-heading-action"
+              className={MACHINE_LIST_HEADING_ACTION_CLASS}
+            >
+              <IconButton
+                variant="ghost"
+                size="icon"
+                tooltip="How machines work"
+                aria-label="How machines work"
+                onClick={() => setHelpOpen(true)}
+                className="text-muted-foreground hover:text-foreground"
               >
-                <Button
-                  data-testid={tid.machinePairOpen}
-                  onClick={openPair}
-                  disabled={capacityPending}
-                  title={
-                    isAtCapacity
-                      ? canUpgradeMachines
-                        ? "Machine limit reached — click to upgrade or free a slot"
-                        : "Machine limit reached — remove a machine to free a slot"
-                      : undefined
-                  }
-                >
-                  Connect a machine
-                </Button>
-              </div>
-            ) : null}
+                <HelpCircle className="size-5" />
+              </IconButton>
+              {!isEmpty ? (
+                <div data-onboarding-target="connect-machine" className="w-fit">
+                  <Button
+                    data-testid={tid.machinePairOpen}
+                    onClick={openPair}
+                    disabled={capacityPending}
+                    title={
+                      isAtCapacity
+                        ? canUpgradeMachines
+                          ? "Machine limit reached — click to upgrade or free a slot"
+                          : "Machine limit reached — remove a machine to free a slot"
+                        : undefined
+                    }
+                  >
+                    Connect a machine
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           </header>
 
           {!isEmpty && !isSelfHosted ? <CapacityUpgradeStrip kind="machine" summary={capacity} offers={billing.data?.offers} onUpgrade={viewPlan} testId={tid.machinesCapacityBanner} /> : null}
@@ -498,11 +524,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               data-testid={tid.machinesWebEmptyState}
               className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center"
             >
-              <div
-                data-slot="empty-state-icon"
-                className="grid size-14 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
-              >
-                <Monitor aria-hidden="true" className="size-7" />
+              <div className="w-full max-w-70 overflow-hidden rounded-xl border border-border/60 bg-muted/40">
+                <div className="aspect-200/130 w-full">
+                  <MachineConnectTile />
+                </div>
               </div>
               <div className="flex flex-col items-center gap-1.5">
                 <h2 className="text-lg font-medium tracking-tight text-foreground">
@@ -553,6 +578,11 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         </div>
       </ScrollArea>
       {limitDialog}
+      <MachineHelpGallery
+        loadControl={overlayLoad(() => setHelpOpen(false), helpOpen)}
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+      />
       <PairMachineSheet
         onLimitReached={onLimitReached}
         open={pairOpen}

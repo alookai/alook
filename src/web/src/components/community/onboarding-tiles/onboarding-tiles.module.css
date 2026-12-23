@@ -1,0 +1,655 @@
+/*
+ * Pure-GPU seamless-loop animations for community concept explainer tiles.
+ * Community-only: NEVER import into connect-tile.tsx or tile-defs.tsx so the
+ * public landing page CSS budget stays at +0 B.
+ *
+ * Rules enforced here:
+ * - Animate ONLY transform (translate3d / scale / scaleX / rotate) and opacity.
+ * - Zero filter, box-shadow, width/height, or stroke-dashoffset animation.
+ * - Zero animation-fill-mode: forwards | both (default none on infinite loops).
+ * - Master loop period = 6s with exact 0% === 100% continuity.
+ * - prefers-reduced-motion: reduce renders a complete, calm hero pose.
+ */
+
+.stage {
+  background-color: var(--tn-surface-2, var(--muted));
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--tn-muted, var(--muted-foreground)) 20%, transparent) 1px,
+    transparent 1.2px
+  );
+  background-size: 10px 10px;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--tn-muted, var(--muted-foreground));
+  font-family: var(--font-dm-sans), system-ui, sans-serif;
+}
+
+.surface {
+  fill: var(--tn-surface, var(--card));
+  stroke: var(--tn-line, var(--border));
+  stroke-width: 1.25;
+}
+
+.recessed {
+  fill: var(--tn-surface-2, var(--muted));
+  stroke: var(--tn-line, var(--border));
+  stroke-width: 1.2;
+}
+
+.screen {
+  fill: var(--tn-screen, var(--muted));
+  stroke: var(--tn-line, var(--border));
+  stroke-width: 1;
+}
+
+.track {
+  fill: none;
+  stroke: var(--tn-muted, var(--muted-foreground));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.34;
+}
+
+.trackDashed {
+  fill: none;
+  stroke: var(--tn-muted, var(--muted-foreground));
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-dasharray: 2.5 4.5;
+  opacity: 0.42;
+}
+
+.blueFill { fill: var(--tn-blue, var(--primary)); }
+.blueTint { fill: var(--tn-blue-tint, var(--accent)); }
+.onlineFill { fill: var(--status-online); }
+.offlineFill { fill: var(--status-offline, var(--muted-foreground)); }
+.roseFill { fill: var(--tn-rose, var(--destructive)); }
+.ink { fill: var(--foreground); }
+.mutedInk { fill: var(--muted-foreground); }
+.mono { font-family: var(--font-dm-mono), ui-monospace, monospace; }
+
+.blueStroke,
+.onlineStroke,
+.roseStroke {
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.blueStroke { stroke: var(--tn-blue, var(--primary)); }
+.onlineStroke { stroke: var(--status-online); }
+.roseStroke { stroke: var(--tn-rose, var(--destructive)); }
+
+.originCenter {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.originLeft {
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+/* ==========================================================================
+   Shared pure-GPU loop primitives (phase-shifted via animation-delay)
+   ========================================================================== */
+
+@keyframes ot-ring-pulse {
+  0%, 18%, 100% { transform: scale(0.76); opacity: 0; }
+  4% { transform: scale(0.95); opacity: 0.74; }
+  16% { transform: scale(1.4); opacity: 0; }
+}
+
+@keyframes ot-ring-pulse-double {
+  0%, 18%, 50%, 68%, 100% { transform: scale(0.76); opacity: 0; }
+  4%, 54% { transform: scale(0.95); opacity: 0.72; }
+  16%, 66% { transform: scale(1.4); opacity: 0; }
+}
+
+@keyframes ot-bar-sweep {
+  0%, 6%, 94%, 100% { transform: scaleX(0.08); opacity: 0.4; }
+  12% { transform: scaleX(0.18); opacity: 1; }
+  42%, 78% { transform: scaleX(1); opacity: 1; }
+  88% { transform: scaleX(0.08); opacity: 0.35; }
+}
+
+@keyframes ot-check-pop {
+  0%, 40%, 86%, 100% { opacity: 0; transform: scale(0.65); }
+  46% { opacity: 1; transform: scale(1.1); }
+  52%, 78% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes ot-carousel-card {
+  0%, 27% { opacity: 1; transform: translate3d(0, 0, 0); }
+  33% { opacity: 0; transform: translate3d(0, -6px, 0); }
+  93% { opacity: 0; transform: translate3d(0, 6px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ot-carousel-dot {
+  0%, 28%, 96%, 100% { opacity: 1; transform: scale(1.2); }
+  34%, 92% { opacity: 0.3; transform: scale(1); }
+}
+
+@keyframes ot-cycle-label {
+  0%, 22% { opacity: 1; transform: translate3d(0, 0, 0); }
+  27%, 91% { opacity: 0; transform: translate3d(0, 2px, 0); }
+  96%, 100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ot-bot-sleep {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  22% { opacity: 1; transform: scale(1.045); }
+  42% { opacity: 1; transform: scale(1); }
+  52%, 74% { opacity: 0.36; transform: scale(0.94); }
+  85% { opacity: 1; transform: scale(1.05); }
+  93% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes ot-dot-sleep {
+  0%, 42%, 86%, 100% { opacity: 1; }
+  50%, 76% { opacity: 0; }
+}
+
+/* ==========================================================================
+   Machine Tile 1: Connect to Alook (PC <-> Alook <-> Phone, 6s circuit)
+   ========================================================================== */
+
+.mcDot { animation: mc-circuit 6s ease-in-out infinite; }
+.mcRingHub { animation: ot-ring-pulse-double 6s ease-out -4.74s infinite; }
+.mcRingPhone { animation: ot-ring-pulse 6s ease-out -3.24s infinite; }
+.mcRingPc { animation: ot-ring-pulse 6s ease-out -0.24s infinite; }
+
+@keyframes mc-circuit {
+  0%, 100% { transform: translate3d(63px, 80px, 0) scale(0.75); opacity: 0; }
+  4% { transform: translate3d(66px, 76px, 0) scale(1); opacity: 1; }
+  20% { transform: translate3d(85px, 51.5px, 0) scale(1); opacity: 1; }
+  24% { transform: translate3d(88px, 47.5px, 0) scale(0.75); opacity: 0; }
+  26% { transform: translate3d(112px, 47.5px, 0) scale(0.75); opacity: 0; }
+  30% { transform: translate3d(115px, 51.5px, 0) scale(1); opacity: 1; }
+  46% { transform: translate3d(134px, 76px, 0) scale(1); opacity: 1; }
+  50% { transform: translate3d(137px, 80px, 0) scale(0.75); opacity: 0; }
+  54% { transform: translate3d(134px, 76px, 0) scale(1); opacity: 1; }
+  70% { transform: translate3d(115px, 51.5px, 0) scale(1); opacity: 1; }
+  74% { transform: translate3d(112px, 47.5px, 0) scale(0.75); opacity: 0; }
+  76% { transform: translate3d(88px, 47.5px, 0) scale(0.75); opacity: 0; }
+  80% { transform: translate3d(85px, 51.5px, 0) scale(1); opacity: 1; }
+  96% { transform: translate3d(66px, 76px, 0) scale(1); opacity: 1; }
+}
+
+/* ==========================================================================
+   Machine Tile 2: Private by default (Safe pass / Secret rebound, 6s)
+   ========================================================================== */
+
+.mpSafeChip { animation: mp-safe-pass 6s ease-in-out infinite; }
+.mpSecretChip { animation: mp-secret-block 6s ease-in-out infinite; }
+.mpShieldGreenRing { animation: ot-ring-pulse 6s ease-out -4.8s infinite; }
+.mpShieldRoseRing { animation: ot-ring-pulse 6s ease-out -2.16s infinite; }
+.mpShieldBody { animation: mp-shield-brace 6s ease-in-out infinite; }
+
+@keyframes mp-safe-pass {
+  0%, 48%, 100% { transform: translate3d(58px, 56px, 0) scale(0.85); opacity: 0; }
+  6% { transform: translate3d(62px, 56px, 0) scale(1); opacity: 1; }
+  24% { transform: translate3d(118px, 56px, 0) scale(1); opacity: 1; }
+  40% { transform: translate3d(156px, 56px, 0) scale(1); opacity: 1; }
+  46% { transform: translate3d(164px, 56px, 0) scale(0.82); opacity: 0; }
+}
+
+@keyframes mp-secret-block {
+  0%, 50%, 96%, 100% { transform: translate3d(58px, 56px, 0) scale(0.85); opacity: 0; }
+  56% { transform: translate3d(64px, 56px, 0) scale(1); opacity: 1; }
+  68% { transform: translate3d(97px, 56px, 0) scale(1); opacity: 1; }
+  73% { transform: translate3d(92px, 56px, 0) scale(0.96); opacity: 1; }
+  84% { transform: translate3d(70px, 56px, 0) scale(0.95); opacity: 0.9; }
+  92% { transform: translate3d(62px, 56px, 0) scale(0.82); opacity: 0; }
+}
+
+@keyframes mp-shield-brace {
+  0%, 20%, 30%, 64%, 78%, 100% { transform: scale(1); }
+  24% { transform: scale(1.06); }
+  69% { transform: scale(1.13); }
+}
+
+/* ==========================================================================
+   Machine Tile 3: One machine, many bots (Sleep & wake together, 6s)
+   ========================================================================== */
+
+.mbMachineOnline { animation: mb-machine-online 6s ease-in-out infinite; }
+.mbMachineWakeRing { animation: ot-ring-pulse 6s ease-out -1.5s infinite; }
+.mbBranchActive { animation: mb-branch-active 6s ease-in-out infinite; }
+.mbBotA { animation: ot-bot-sleep 6s ease-in-out 0s infinite; }
+.mbBotB { animation: ot-bot-sleep 6s ease-in-out -5.85s infinite; }
+.mbBotC { animation: ot-bot-sleep 6s ease-in-out -5.7s infinite; }
+.mbBotDotA { animation: ot-dot-sleep 6s ease-in-out 0s infinite; }
+.mbBotDotB { animation: ot-dot-sleep 6s ease-in-out -5.85s infinite; }
+.mbBotDotC { animation: ot-dot-sleep 6s ease-in-out -5.7s infinite; }
+
+@keyframes mb-machine-online {
+  0%, 42%, 82%, 100% { opacity: 1; transform: scale(1); }
+  49%, 73% { opacity: 0; transform: scale(0.8); }
+  79% { opacity: 1; transform: scale(1.22); }
+}
+
+@keyframes mb-branch-active {
+  0%, 42%, 86%, 100% { opacity: 0.85; }
+  50%, 74% { opacity: 0.1; }
+}
+
+/* ==========================================================================
+   Machine Tile 4: Cross-machine control (Home -> E2EE Lock -> Work -> Home)
+   ========================================================================== */
+
+.mxCmdPacket { animation: mx-cmd-packet 6s ease-in-out infinite; }
+.mxAckPacket { animation: mx-ack-packet 6s ease-in-out infinite; }
+.mxLockPulse { animation: mx-lock-pulse 6s ease-in-out infinite; }
+.mxLockRing { animation: ot-ring-pulse-double 6s ease-out -5.16s infinite; }
+.mxCheck { animation: mx-check 6s ease-in-out infinite; }
+.mxBotHalo { animation: ot-ring-pulse 6s ease-out -0.78s infinite; }
+
+@keyframes mx-cmd-packet {
+  0%, 35%, 100% { transform: translate3d(68px, 65px, 0) scale(0.7); opacity: 0; }
+  5% { transform: translate3d(72px, 65px, 0) scale(1); opacity: 1; }
+  18% { transform: translate3d(100px, 65px, 0) scale(1); opacity: 1; }
+  30% { transform: translate3d(130px, 65px, 0) scale(1); opacity: 1; }
+  34% { transform: translate3d(136px, 65px, 0) scale(0.7); opacity: 0; }
+}
+
+@keyframes mx-ack-packet {
+  0%, 58%, 95%, 100% { transform: translate3d(136px, 65px, 0) scale(0.7); opacity: 0; }
+  63% { transform: translate3d(130px, 65px, 0) scale(1); opacity: 1; }
+  76% { transform: translate3d(100px, 65px, 0) scale(1); opacity: 1; }
+  88% { transform: translate3d(72px, 65px, 0) scale(1); opacity: 1; }
+  93% { transform: translate3d(66px, 65px, 0) scale(0.7); opacity: 0; }
+}
+
+@keyframes mx-lock-pulse {
+  0%, 13%, 25%, 71%, 83%, 100% { transform: scale(1); }
+  18%, 76% { transform: scale(1.1); }
+}
+
+@keyframes mx-check {
+  0%, 33%, 68%, 100% { transform: scale(0.65); opacity: 0; }
+  40% { transform: scale(1.08); opacity: 1; }
+  45%, 60% { transform: scale(1); opacity: 1; }
+  66% { transform: scale(0.8); opacity: 0; }
+}
+
+/* ==========================================================================
+   Bot Tile 1: Memory (Synchronized 6s orbit + upright counter-rotation)
+   ========================================================================== */
+
+.memOrbit { animation: mem-orbit 6s ease-in-out infinite; }
+.memCounter { animation: mem-counter 6s ease-in-out infinite; }
+.memLabel0 { animation: ot-cycle-label 6s ease-in-out 0s infinite; }
+.memLabel1 { animation: ot-cycle-label 6s ease-in-out -4s infinite; }
+.memLabel2 { animation: ot-cycle-label 6s ease-in-out -2s infinite; }
+.memBot { animation: mem-bot 6s ease-in-out infinite; }
+.memDot { animation: mem-dot 6s ease-in-out infinite; }
+
+@keyframes mem-orbit {
+  0%, 18% { transform: rotate(0deg); }
+  33%, 51% { transform: rotate(120deg); }
+  66%, 84% { transform: rotate(240deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes mem-counter {
+  0%, 18% { transform: rotate(0deg); }
+  33%, 51% { transform: rotate(-120deg); }
+  66%, 84% { transform: rotate(-240deg); }
+  100% { transform: rotate(-360deg); }
+}
+
+@keyframes mem-bot {
+  0%, 40%, 74%, 100% { opacity: 1; transform: scale(1); }
+  49%, 61% { opacity: 0.34; transform: scale(0.95); }
+  70% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes mem-dot {
+  0%, 40%, 71%, 100% { opacity: 1; }
+  48%, 62% { opacity: 0; }
+}
+
+/* ==========================================================================
+   Bot Tile 2: Works in parallel & Workbench Tile 2: Run any AI agent
+   ========================================================================== */
+
+.bpChat1 { animation: bp-chat-1 6s ease-in-out infinite; }
+.bpChat2 { animation: bp-chat-2 6s ease-in-out infinite; }
+.stepBar1 { animation: ot-bar-sweep 6s ease-in-out 0s infinite; }
+.stepBar2 { animation: ot-bar-sweep 6s ease-in-out -5.16s infinite; }
+.stepCheck1 { animation: ot-check-pop 6s ease-in-out 0s infinite; }
+.stepCheck2 { animation: ot-check-pop 6s ease-in-out -5.16s infinite; }
+
+@keyframes bp-chat-1 {
+  0%, 100% { opacity: 0.9; transform: translate3d(0, 0, 0); }
+  10%, 42% { opacity: 1; transform: translate3d(0, 0, 0); }
+  50% { opacity: 0.4; transform: translate3d(0, 2px, 0); }
+  60%, 92% { opacity: 0.9; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes bp-chat-2 {
+  0%, 26%, 94%, 100% { opacity: 0; transform: translate3d(0, 4px, 0); }
+  34%, 76% { opacity: 1; transform: translate3d(0, 0, 0); }
+  86% { opacity: 0; transform: translate3d(0, -2px, 0); }
+}
+
+/* ==========================================================================
+   Bot Tile 3: Interactive cards, Docs & Pages (3-surface carousel, 6s)
+   ========================================================================== */
+
+.brCard1 { animation: ot-carousel-card 6s ease-in-out 0s infinite; }
+.brCard2 { animation: ot-carousel-card 6s ease-in-out -4s infinite; }
+.brCard3 { animation: ot-carousel-card 6s ease-in-out -2s infinite; }
+.brDot1 { animation: ot-carousel-dot 6s ease-in-out 0s infinite; }
+.brDot2 { animation: ot-carousel-dot 6s ease-in-out -4s infinite; }
+.brDot3 { animation: ot-carousel-dot 6s ease-in-out -2s infinite; }
+
+/* ==========================================================================
+   Bot Tile 4: Schedules & triggers (Clock + Mail -> Bot -> Update, 6s)
+   ========================================================================== */
+
+.bsClockRing { animation: ot-ring-pulse 6s ease-out 0s infinite; }
+.bsMailRing { animation: ot-ring-pulse 6s ease-out -3s infinite; }
+.bsPulseClock { animation: bs-pulse-clock 6s ease-in-out infinite; }
+.bsPulseMail { animation: bs-pulse-mail 6s ease-in-out infinite; }
+.bsBotWake { animation: bs-bot-wake 6s ease-in-out infinite; }
+.bsUpdateCard { animation: bs-update-card 6s ease-in-out infinite; }
+
+@keyframes bs-pulse-clock {
+  0%, 25%, 100% { transform: translate3d(42px, 42px, 0) scale(0.7); opacity: 0; }
+  5% { transform: translate3d(46px, 44px, 0) scale(1); opacity: 1; }
+  19% { transform: translate3d(88px, 60px, 0) scale(1); opacity: 1; }
+  23% { transform: translate3d(96px, 64px, 0) scale(0.7); opacity: 0; }
+}
+
+@keyframes bs-pulse-mail {
+  0%, 50%, 75%, 100% { transform: translate3d(42px, 88px, 0) scale(0.7); opacity: 0; }
+  55% { transform: translate3d(46px, 86px, 0) scale(1); opacity: 1; }
+  69% { transform: translate3d(88px, 70px, 0) scale(1); opacity: 1; }
+  73% { transform: translate3d(96px, 66px, 0) scale(0.7); opacity: 0; }
+}
+
+@keyframes bs-bot-wake {
+  0%, 16%, 30%, 66%, 80%, 100% { transform: scale(1); }
+  22%, 72% { transform: scale(1.07); }
+}
+
+@keyframes bs-update-card {
+  0%, 19%, 47%, 69%, 97%, 100% { opacity: 0.28; transform: translate3d(-4px, 0, 0) scale(0.96); }
+  26%, 41%, 76%, 91% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* ==========================================================================
+   Bot Tile 5: Private & in your control (Hide as member + shield pulse, 6s)
+   ========================================================================== */
+
+.bvCloak { animation: bv-cloak 6s ease-in-out infinite; }
+.bvBotTag { animation: bv-bot-tag 6s ease-in-out infinite; }
+.bvShieldPill { animation: bv-shield-pill 6s ease-in-out infinite; }
+.bvShieldRing { animation: ot-ring-pulse 6s ease-out -4.5s infinite; }
+
+@keyframes bv-cloak {
+  0%, 14%, 84%, 100% { opacity: 0; transform: scale(0.94); }
+  24%, 68% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes bv-bot-tag {
+  0%, 14%, 84%, 100% { opacity: 1; transform: translate3d(0, 0, 0); }
+  24%, 68% { opacity: 0; transform: translate3d(0, 2px, 0); }
+}
+
+@keyframes bv-shield-pill {
+  0%, 14%, 84%, 100% { opacity: 0.52; transform: scale(0.96); }
+  26%, 66% { opacity: 1; transform: scale(1); }
+}
+
+/* ==========================================================================
+   Workbench Tiles 1–3 (Local folder, Agent switcher, @Bot mention, 6s)
+   ========================================================================== */
+
+.wbFolderPulse { animation: wb-folder-pulse 6s ease-in-out infinite; }
+.wbSpark { animation: wb-spark 6s ease-in-out infinite; }
+.wbLockRing { animation: ot-ring-pulse 6s ease-out -4.5s infinite; }
+.wbLine1 { animation: wb-line-1 6s ease-in-out infinite; }
+.wbLine2 { animation: wb-line-2 6s ease-in-out infinite; }
+.wbSwitcherKnob { animation: wb-switcher-knob 6s ease-in-out infinite; }
+.wbMentionPill { animation: wb-mention-pill 6s ease-in-out infinite; }
+.wbBotJoin { animation: wb-bot-join 6s ease-in-out infinite; }
+.wbBotRing { animation: ot-ring-pulse 6s ease-out -4.38s infinite; }
+.wbReplyCard { animation: wb-reply-card 6s ease-in-out infinite; }
+
+@keyframes wb-folder-pulse {
+  0%, 100% { transform: scale(1); }
+  10% { transform: scale(1.04); }
+  20% { transform: scale(1); }
+}
+
+@keyframes wb-spark {
+  0%, 10%, 30%, 100% { transform: translate3d(74px, 65px, 0) scale(0.7); opacity: 0; }
+  14% { transform: translate3d(76px, 65px, 0) scale(1); opacity: 1; }
+  25% { transform: translate3d(88px, 65px, 0) scale(1); opacity: 1; }
+  29% { transform: translate3d(90px, 65px, 0) scale(0.7); opacity: 0; }
+}
+
+@keyframes wb-line-1 {
+  0%, 18%, 94%, 100% { opacity: 0.32; transform: translate3d(0, 2px, 0); }
+  28%, 82% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wb-line-2 {
+  0%, 32%, 90%, 100% { opacity: 0; transform: translate3d(0, 4px, 0); }
+  42%, 78% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wb-switcher-knob {
+  0%, 24%, 100% { transform: translate3d(0, 0, 0); }
+  32%, 58% { transform: translate3d(39px, 0, 0); }
+  66%, 90% { transform: translate3d(78px, 0, 0); }
+}
+
+@keyframes wb-mention-pill {
+  0%, 92%, 100% { opacity: 0.32; transform: translate3d(-4px, 0, 0) scale(0.96); }
+  12%, 80% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes wb-bot-join {
+  0%, 16%, 90%, 100% { opacity: 0.45; transform: translate3d(8px, 0, 0) scale(0.94); }
+  30%, 78% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes wb-reply-card {
+  0%, 34%, 86%, 100% { opacity: 0; transform: translate3d(0, 4px, 0); }
+  44%, 76% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ==========================================================================
+   CreateTile (Empty state for Bots / Privacy, 6s seamless pure-GPU loop)
+   ========================================================================== */
+
+.crPlaceholder { animation: cr-placeholder 6s ease-in-out infinite; }
+.crPlus { animation: cr-plus 6s ease-in-out infinite; }
+.crAvatar { animation: cr-avatar 6s ease-in-out infinite; }
+.crOnlineDot { animation: cr-online-dot 6s ease-in-out infinite; }
+.crMessage { animation: cr-message 6s ease-in-out infinite; }
+
+@keyframes cr-placeholder {
+  0%, 18%, 94%, 100% { opacity: 0.85; transform: scale(1); }
+  26%, 84% { opacity: 0; transform: scale(1.06); }
+}
+
+@keyframes cr-plus {
+  0%, 100% { transform: scale(1); }
+  10% { transform: scale(1.12); }
+  18% { transform: scale(1); }
+}
+
+@keyframes cr-avatar {
+  0%, 19%, 90%, 100% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.9); }
+  27%, 36% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  46%, 76% { opacity: 1; transform: translate3d(-44px, -2px, 0) scale(0.78); }
+  84% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.9); }
+}
+
+@keyframes cr-online-dot {
+  0%, 26%, 84%, 100% { opacity: 0; transform: scale(0.75); }
+  32% { opacity: 1; transform: scale(1.25); }
+  37%, 78% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes cr-message {
+  0%, 42%, 82%, 100% { opacity: 0; transform: translate3d(-6px, 0, 0); }
+  50%, 74% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ==========================================================================
+   Reduced Motion: crisp, complete, calm static hero compositions
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .mcDot,
+  .mcRingHub,
+  .mcRingPhone,
+  .mcRingPc,
+  .mpSafeChip,
+  .mpSecretChip,
+  .mpShieldGreenRing,
+  .mpShieldRoseRing,
+  .mpShieldBody,
+  .mbMachineOnline,
+  .mbMachineWakeRing,
+  .mbBranchActive,
+  .mbBotA,
+  .mbBotB,
+  .mbBotC,
+  .mbBotDotA,
+  .mbBotDotB,
+  .mbBotDotC,
+  .mxCmdPacket,
+  .mxAckPacket,
+  .mxLockPulse,
+  .mxLockRing,
+  .mxCheck,
+  .mxBotHalo,
+  .memOrbit,
+  .memCounter,
+  .memLabel0,
+  .memLabel1,
+  .memLabel2,
+  .memBot,
+  .memDot,
+  .bpChat1,
+  .bpChat2,
+  .stepBar1,
+  .stepBar2,
+  .stepCheck1,
+  .stepCheck2,
+  .brCard1,
+  .brCard2,
+  .brCard3,
+  .brDot1,
+  .brDot2,
+  .brDot3,
+  .bsClockRing,
+  .bsMailRing,
+  .bsPulseClock,
+  .bsPulseMail,
+  .bsBotWake,
+  .bsUpdateCard,
+  .bvCloak,
+  .bvBotTag,
+  .bvShieldPill,
+  .bvShieldRing,
+  .wbFolderPulse,
+  .wbSpark,
+  .wbLockRing,
+  .wbLine1,
+  .wbLine2,
+  .wbSwitcherKnob,
+  .wbMentionPill,
+  .wbBotJoin,
+  .wbBotRing,
+  .wbReplyCard,
+  .crPlaceholder,
+  .crPlus,
+  .crAvatar,
+  .crOnlineDot,
+  .crMessage {
+    animation: none !important;
+  }
+
+  .mcRingHub,
+  .mcRingPhone,
+  .mcRingPc,
+  .mpShieldGreenRing,
+  .mpShieldRoseRing,
+  .mbMachineWakeRing,
+  .mxLockRing,
+  .mxBotHalo,
+  .mxAckPacket,
+  .memLabel1,
+  .memLabel2,
+  .stepCheck2,
+  .brCard2,
+  .brCard3,
+  .bsClockRing,
+  .bsMailRing,
+  .bsPulseMail,
+  .bvShieldRing,
+  .bvBotTag,
+  .wbLockRing,
+  .wbSpark,
+  .wbBotRing,
+  .crPlaceholder {
+    opacity: 0;
+  }
+
+  .mbMachineOnline,
+  .mbBranchActive,
+  .mbBotA,
+  .mbBotB,
+  .mbBotC,
+  .mbBotDotA,
+  .mbBotDotB,
+  .mbBotDotC,
+  .mxCheck,
+  .memLabel0,
+  .memBot,
+  .memDot,
+  .bpChat1,
+  .bpChat2,
+  .stepCheck1,
+  .brCard1,
+  .brDot1,
+  .bsUpdateCard,
+  .bvCloak,
+  .bvShieldPill,
+  .wbFolderPulse,
+  .wbLine1,
+  .wbLine2,
+  .wbSwitcherKnob,
+  .wbMentionPill,
+  .wbBotJoin,
+  .wbReplyCard,
+  .crOnlineDot,
+  .crMessage {
+    opacity: 1;
+    transform: none;
+  }
+
+  .mcDot { opacity: 1; transform: translate3d(76px, 63px, 0); }
+  .mpSafeChip { opacity: 1; transform: translate3d(139px, 56px, 0); }
+  .mpSecretChip { opacity: 1; transform: translate3d(84px, 56px, 0); }
+  .mxCmdPacket { opacity: 1; transform: translate3d(84px, 65px, 0); }
+  .stepBar1 { opacity: 1; transform: scaleX(1); }
+  .stepBar2 { opacity: 1; transform: scaleX(0.66); }
+  .brDot2, .brDot3 { opacity: 0.35; }
+  .bsPulseClock { opacity: 1; transform: translate3d(68px, 52px, 0); }
+  .crAvatar { opacity: 1; transform: translate3d(-44px, -2px, 0) scale(0.78); }
+}

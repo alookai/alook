@@ -2,9 +2,11 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
-import { CircleHelp, Plus, Search, X } from "@/components/icons/lucide"
+import { CircleHelp, HelpCircle, Plus, Search, X } from "@/components/icons/lucide"
 import { CommunityDndProvider, useCommunityDndScrolling } from "@/components/community/community-dnd"
 import { IconButton } from "@/components/ui/icon-button"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { overlayLoad } from "@/lib/overlay-load"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useMachines, type MachineSummary } from "@/hooks/community/use-machines"
@@ -62,6 +64,11 @@ const EMPTY_THREAD_ORDER: Readonly<Record<string, readonly string[]>> = {}
 const SIDEBAR_TITLE_STYLE = { fontSize: "1.75rem" } as const
 const noop = () => {}
 
+const WorkbenchHelpGallery = createPreloadableLazy(
+  () => import("@/components/community/onboarding-tiles/workbench-help-gallery").then((m) => m.WorkbenchHelpGallery),
+).Component
+Object.assign(WorkbenchHelpGallery, { displayName: "WorkbenchHelpGallery" })
+
 function compareThreadsStable(a: WorkThreadSummary, b: WorkThreadSummary): number {
   return (
     b.createdAt.localeCompare(a.createdAt)
@@ -80,7 +87,7 @@ export type WorkThreadsSidebarViewProps = {
   onSelectThread: (channelId: string) => void; onOpenAddProject?: () => void; onNewThread?: (project?: WorkProjectSummary) => void
   onNewScratchThread?: () => void; onDeleteProject?: (projectId: string) => void; onRenameThread?: (channelId: string, title: string) => void
   onTogglePinThread?: (thread: WorkThreadSummary) => void; onToggleArchiveThread?: (thread: WorkThreadSummary) => void
-  onDeleteThread?: (channelId: string) => void; children?: ReactNode
+  onDeleteThread?: (channelId: string) => void; onOpenHelp?: () => void; children?: ReactNode
 }
 
 function WorkThreadsSidebarViewBody({
@@ -89,7 +96,7 @@ function WorkThreadsSidebarViewBody({
   threadOrderByGroup = EMPTY_THREAD_ORDER, isPending = false, isError = false, onRetry = noop,
   onSetProjectCollapsed, onSetProjectOrder: setProjectOrder = noop, onSetThreadGroupOrder: setThreadGroupOrder = noop,
   onSelectThread, onOpenAddProject = noop, onNewThread = noop, onNewScratchThread = noop, onDeleteProject = noop,
-  onRenameThread = noop, onTogglePinThread = noop, onToggleArchiveThread = noop, onDeleteThread = noop, children,
+  onRenameThread = noop, onTogglePinThread = noop, onToggleArchiveThread = noop, onDeleteThread = noop, onOpenHelp, children,
 }: WorkThreadsSidebarViewProps) {
   const [localCollapse, setLocalCollapse] = useState<Record<string, boolean>>({})
   const collapseOverrides = controlledCollapse ?? localCollapse
@@ -348,7 +355,20 @@ function WorkThreadsSidebarViewBody({
             Workbench
           </span>
         </div>
-        <div className="ml-auto shrink-0">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {onOpenHelp ? (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon"
+              tooltip="How Workbench works"
+              aria-label="How Workbench works"
+              className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              onClick={onOpenHelp}
+            >
+              <HelpCircle className="size-4" />
+            </IconButton>
+          ) : null}
           <IconButton
             type="button"
             variant="ghost"
@@ -716,7 +736,9 @@ export function WorkThreadsSidebar({
     })
   }, [activeChannelIdRef, activeThreadsAllRef, deleteThreadRef, onDeletedActiveThreadRef])
 
+  const [helpOpen, setHelpOpen] = useState(false)
   const handleOpenAddProject = useCallback(() => setAddProjectOpen(true), [])
+  const handleOpenHelp = useCallback(() => setHelpOpen(true), [])
   const handleRetry = useCallback(() => { void threadsQuery.refetch() }, [threadsQuery])
 
   return (
@@ -729,8 +751,13 @@ export function WorkThreadsSidebar({
       onSetProjectOrder={setProjectOrder} onSetThreadGroupOrder={setThreadGroupOrder} onSelectThread={handleSelectThread}
       onOpenAddProject={handleOpenAddProject} onNewThread={handleNewThread} onNewScratchThread={handleNewScratchThread}
       onDeleteProject={handleDeleteProject} onRenameThread={handleRenameThread} onTogglePinThread={handleTogglePinThread}
-      onToggleArchiveThread={handleToggleArchiveThread} onDeleteThread={handleDeleteThread}
+      onToggleArchiveThread={handleToggleArchiveThread} onDeleteThread={handleDeleteThread} onOpenHelp={handleOpenHelp}
     >
+      <WorkbenchHelpGallery
+        loadControl={overlayLoad(() => setHelpOpen(false), helpOpen)}
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+      />
       {addProjectOpen && (
         <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={handleNewThread} />
       )}

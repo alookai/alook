@@ -32,6 +32,7 @@ vi.mock("@/contexts/community/module-route", () => ({
 }))
 vi.mock("@/hooks/use-mobile", () => ({
   useBreakpoint: () => mocks.breakpoint,
+  useIsMobile: () => mocks.breakpoint === "mobile",
 }))
 vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => ({ machines: [] }),
@@ -174,5 +175,16 @@ describe("MeWorkThreadsRoute remembered work thread lifecycle", () => {
     expect(view.getByText("Couldn't load threads")).toBeVisible()
     fireEvent.click(view.getByRole("button", { name: "Retry" }))
     expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false })
+  })
+
+  it("shows the How Workbench works help button in empty state and opens WorkbenchHelpGallery", async () => {
+    mocks.threads = []
+    const view = render(<MeWorkThreadsRoute channelId={null} routeCommitted />)
+    const helpBtn = view.getByRole("button", { name: "How Workbench works" })
+    fireEvent.click(helpBtn)
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("How Workbench works")
+    })
+    view.unmount()
   })
 })

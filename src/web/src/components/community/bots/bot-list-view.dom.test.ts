@@ -202,7 +202,7 @@ describe("renderBotListView", () => {
     fireEvent.click(renderer.getByRole("button", { name: "Connect a machine" }))
     expect(openMachines).toHaveBeenCalledOnce()
     await waitFor(() => expect(renderer.container.querySelectorAll("create-tile")).toHaveLength(1))
-    expect(Array.from(renderer.container.querySelectorAll("slot"), slot => slot.name)).toEqual(["create", "billing"])
+    expect(Array.from(renderer.container.querySelectorAll("slot"), slot => slot.name)).toEqual(["help", "create", "billing"])
     expect(mocks.createSheet).not.toHaveBeenCalled()
     expect(mocks.overlays).toHaveBeenCalledWith(state)
     expect(renderer.container.querySelectorAll('slot[name="create"]')).toHaveLength(1)
@@ -254,7 +254,7 @@ describe("renderBotListView", () => {
     expect(renderer.getByRole("button", { name: "Active Bots loading" })).toBeDisabled()
     expect(withExactClass(renderer.container, "flex items-center gap-1")).toHaveLength(1)
     expect(withExactClass(renderer.container, "flex flex-col gap-6")).toHaveLength(1)
-    fireEvent.click(renderer.getByRole("button", { name: "How your agent works" }))
+    fireEvent.click(renderer.getByRole("button", { name: "How bots work" }))
     expect(setHelpOpen).toHaveBeenCalledWith(true)
     fireEvent.click(renderer.getByRole("button", { name: "Create a bot" }))
     expect(openCreate).toHaveBeenCalledOnce()
@@ -408,7 +408,20 @@ it.each([false, true])("uses supplied overlays without constructing another fact
   const state = controller({ bots: populated ? [{ id: "one" }] as BotListController["bots"] : [] })
   const view = render(renderBotListView({}, state, slots))
   expect(mocks.overlays).not.toHaveBeenCalled()
-  expect(Array.from(view.container.querySelectorAll("slot")).map(node => node.getAttribute("name"))).toEqual(populated ? ["create", "billing", "help", "edit", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"] : ["create", "billing"])
+  expect(Array.from(view.container.querySelectorAll("slot")).map(node => node.getAttribute("name"))).toEqual(populated ? ["create", "billing", "help", "edit", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"] : ["help", "create", "billing"])
+})
+
+it.each([false, true])("shows the How bots work help button in populated=%s state and opens help", populated => {
+  const setHelpOpen = vi.fn()
+  const state = controller({
+    bots: populated ? [{ id: "one" }] as BotListController["bots"] : [],
+    setHelpOpen,
+  })
+  const view = render(renderBotListView({}, state))
+  const helpBtn = view.getByRole("button", { name: "How bots work" })
+  fireEvent.click(helpBtn)
+  expect(setHelpOpen).toHaveBeenCalledWith(true)
+  view.unmount()
 })
 
 it("renders a retryable machine check error instead of Connect a machine first when machines fail to load", () => {

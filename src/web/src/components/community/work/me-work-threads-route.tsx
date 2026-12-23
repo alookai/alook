@@ -3,7 +3,10 @@
 import { useCallback, useMemo, useState } from "react"
 import { isPresenceOnline, type WorkThreadSummary } from "@alook/shared"
 import { FolderPlus } from "lucide-react"
-import { Plus, Pointer } from "@/components/icons/lucide"
+import { HelpCircle, Plus, Pointer } from "@/components/icons/lucide"
+import { IconButton } from "@/components/ui/icon-button"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { overlayLoad } from "@/lib/overlay-load"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityRouter } from "@/contexts/community/module-route"
@@ -27,6 +30,11 @@ import { WorkThreadView } from "./work-thread-view"
 
 const EMPTY_THREADS: readonly WorkThreadSummary[] = []
 
+const WorkbenchHelpGallery = createPreloadableLazy(
+  () => import("@/components/community/onboarding-tiles/workbench-help-gallery").then((m) => m.WorkbenchHelpGallery),
+).Component
+Object.assign(WorkbenchHelpGallery, { displayName: "WorkbenchHelpGallery" })
+
 export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = true }: {
   channelId?: string | null; routeCommitted?: boolean
 }) {
@@ -38,6 +46,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   const { data, isPending: threadsPending, isError: threadsError, error: threadsQueryError, isFetching: threadsFetching, refetch: refetchThreads } = useWorkThreads()
   const { machines } = useMachines()
   const [addProjectOpen, setAddProjectOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const defaultMachine = useMemo(() => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0], [machines])
   const threads = data?.threads ?? EMPTY_THREADS
   const activeThreads = useMemo(() => threads.filter((t) => !t.archivedAt), [threads])
@@ -151,6 +160,19 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
             <span className="truncate text-sm font-semibold">Workbench</span>
           </div>
         }
+        actions={
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon"
+            tooltip="How Workbench works"
+            aria-label="How Workbench works"
+            onClick={() => setHelpOpen(true)}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <HelpCircle className="size-5" />
+          </IconButton>
+        }
       />
       {threadsError && !data ? (
         <ConversationResolutionErrorFrame
@@ -194,6 +216,11 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
         </div>
       </div>
       )}
+      <WorkbenchHelpGallery
+        loadControl={overlayLoad(() => setHelpOpen(false), helpOpen)}
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+      />
       {addProjectOpen && (
         <AddWorkProjectDialog
           open
