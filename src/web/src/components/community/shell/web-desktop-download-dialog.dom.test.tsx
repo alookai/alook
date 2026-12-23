@@ -1,7 +1,7 @@
 import React from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
@@ -128,6 +128,7 @@ vi.mock("@/hooks/community/use-dms", () => ({
   useDms: () => mocks.dms,
 }))
 
+import { WEB_DESKTOP_PROMPT_DWELL_MS } from "@/hooks/community/use-web-desktop-download-prompt"
 import {
   WebDesktopDownloadDialog,
   WebDesktopDownloadPrompt,
@@ -156,9 +157,11 @@ function renderPrompt(props?: Partial<React.ComponentProps<typeof WebDesktopDown
 
 describe("WebDesktopDownloadPrompt", () => {
   beforeEach(() => {
+    vi.useFakeTimers()
     clearAccountLocalStorage()
     localStorage.clear()
     vi.clearAllMocks()
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true })
     mocks.tauri = false
     mocks.clientPlatform = "desktop"
     mocks.hydrated = true
@@ -179,6 +182,7 @@ describe("WebDesktopDownloadPrompt", () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     clearAccountLocalStorage()
     localStorage.clear()
   })
@@ -186,12 +190,14 @@ describe("WebDesktopDownloadPrompt", () => {
   it("never opens inside Tauri Desktop or preview mode", () => {
     mocks.tauri = true
     const desktopRun = renderPrompt()
+    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     desktopRun.view.unmount()
 
     mocks.tauri = false
     mocks.preview = true
     renderPrompt()
+    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
   })
 
@@ -262,15 +268,39 @@ describe("WebDesktopDownloadPrompt", () => {
     }
   })
 
-  it("opens on Web PC once settled empty, shows OS-aware CTA, and persists dismissal per account", () => {
+  it("waits 10s of visible page dwell (pausing when hidden), shows empathetic onboarding copy + muted terminal path, and persists dismissal per account", async () => {
     const first = renderPrompt({ accountId: "acct-1", breakpoint: "desktop" })
+
+    // Stays closed before 10s dwell
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS - 4_000) })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+
+    // Switching tab to hidden pauses dwell counting
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true })
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    act(() => { vi.advanceTimersByTime(30_000) })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+
+    // Returning to visible resumes the remaining 4s
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true })
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    act(() => { vi.advanceTimersByTime(3_999) })
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
 
     const dialog = screen.getByTestId(tid.webDesktopDownloadDialog)
     expect(dialog).toBeVisible()
-    expect(screen.getByText("Get Alook for Desktop")).toBeVisible()
+    expect(screen.getByText("Want a smoother start?")).toBeVisible()
+    expect(
+      screen.getByText(
+        "If you'd like an easier onboarding experience, download the desktop app. It guides you through setup step by step.",
+      ),
+    ).toBeVisible()
     const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)
     expect(primary).toHaveTextContent("Download for macOS")
     expect(primary).toHaveAttribute("href", "https://downloads.alook.ai/Alook_0.1.95_aarch64.dmg")
+    expect(screen.getByTestId(tid.webDesktopDownloadUseTerminal)).toHaveTextContent("I know how to use the terminal")
     expect(screen.getByTestId(tid.webDesktopDownloadAllPlatforms)).toHaveAttribute("href", "/download")
     expect(mocks.lastCatalogEnabled).toBe(true)
 
@@ -280,13 +310,24 @@ describe("WebDesktopDownloadPrompt", () => {
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     first.view.unmount()
 
-    // Different account on same browser still sees the modal
+    // Different account on same browser sees the modal after 10s and can switch to terminal pairing
     renderPrompt({ accountId: "acct-2", breakpoint: "desktop" })
+    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
     expect(screen.getByTestId(tid.webDesktopDownloadDialog)).toBeVisible()
+    fireEvent.click(screen.getByTestId(tid.webDesktopDownloadUseTerminal))
+    expect(isWebDesktopDownloadPromptDismissed("acct-2")).toBe(true)
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    vi.useRealTimers()
+    expect(await screen.findByTestId("mock-pair-machine-sheet")).toBeVisible()
+    expect(mocks.pairSheetProps).toMatchObject({ open: true, mode: { kind: "pair" } })
   })
 
-  it("renders the 2-choice Welcome modal on Web Mobile and opens PairMachineSheet when choosing bots", async () => {
+  it("renders Welcome modal on Web Mobile after 10s dwell, guides to Desktop download when choosing bots, and only opens PairMachineSheet via the muted terminal option", async () => {
+    mocks.environment = { platform: "ios", architecture: "unknown" }
     renderPrompt({ accountId: "acct-mobile-1", breakpoint: "mobile" })
+
+    expect(screen.queryByTestId(tid.webMobileWelcomeDialog)).toBeNull()
+    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
 
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     expect(screen.getByTestId(tid.webMobileWelcomeDialog)).toBeVisible()
@@ -295,15 +336,26 @@ describe("WebDesktopDownloadPrompt", () => {
     expect(screen.getByTestId(tid.webMobileWelcomeChat)).toHaveTextContent("I just want to chat")
     expect(mocks.lastCatalogEnabled).toBe(false)
 
+    // Choosing "I want to have bots" transitions to the Desktop download guide instead of opening terminal pairing directly
     fireEvent.click(screen.getByTestId(tid.webMobileWelcomeBots))
-    expect(isWebDesktopDownloadPromptDismissed("acct-mobile-1")).toBe(true)
+    expect(isWebDesktopDownloadPromptDismissed("acct-mobile-1")).toBe(false)
     expect(screen.queryByTestId(tid.webMobileWelcomeDialog)).toBeNull()
+    expect(screen.getByTestId(tid.webDesktopDownloadDialog)).toBeVisible()
+    expect(screen.getByTestId(tid.webDesktopDownloadPrimary)).toHaveTextContent("Download Desktop App")
+    expect(screen.queryByTestId("mock-pair-machine-sheet")).toBeNull()
+
+    // Clicking the muted terminal option opens PairMachineSheet
+    fireEvent.click(screen.getByTestId(tid.webDesktopDownloadUseTerminal))
+    expect(isWebDesktopDownloadPromptDismissed("acct-mobile-1")).toBe(true)
+    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    vi.useRealTimers()
     expect(await screen.findByTestId("mock-pair-machine-sheet")).toBeVisible()
     expect(mocks.pairSheetProps).toMatchObject({ open: true, mode: { kind: "pair" } })
   })
 
   it("dismisses Web Mobile welcome cleanly without mounting PairMachineSheet when choosing chat", () => {
     renderPrompt({ accountId: "acct-mobile-2", breakpoint: "mobile" })
+    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
 
     expect(screen.getByTestId(tid.webMobileWelcomeDialog)).toBeVisible()
     fireEvent.click(screen.getByTestId(tid.webMobileWelcomeChat))
@@ -377,6 +429,7 @@ describe("WebDesktopDownloadPrompt", () => {
     const promptSpy = vi.spyOn(analytics, "trackWebDesktopPromptAction").mockImplementation(() => {})
     try {
       const desktopRun = renderPrompt({ accountId: "acct-analytics-1", breakpoint: "desktop" })
+      act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
       desktopRun.rerender()
       expect(promptSpy).toHaveBeenCalledTimes(1)
       expect(promptSpy).toHaveBeenCalledWith(
@@ -397,6 +450,7 @@ describe("WebDesktopDownloadPrompt", () => {
       downloadSpy.mockClear()
       promptSpy.mockClear()
       const dismissRun = renderPrompt({ accountId: "acct-analytics-2", breakpoint: "desktop" })
+      act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
       fireEvent.click(screen.getByTestId(tid.webDesktopDownloadContinue))
       expect(downloadSpy).not.toHaveBeenCalled()
       expect(promptSpy.mock.calls.map(([arg]) => arg.action)).toEqual(["shown", "dismissed"])
@@ -404,10 +458,13 @@ describe("WebDesktopDownloadPrompt", () => {
 
       promptSpy.mockClear()
       const mobileRun = renderPrompt({ accountId: "acct-analytics-3", breakpoint: "mobile" })
+      act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
       fireEvent.click(screen.getByTestId(tid.webMobileWelcomeBots))
+      fireEvent.click(screen.getByTestId(tid.webDesktopDownloadUseTerminal))
       expect(promptSpy.mock.calls.map(([arg]) => [arg.action, arg.variant])).toEqual([
         ["shown", "mobile_welcome"],
-        ["switched_to_pair", "mobile_welcome"],
+        ["shown", "desktop_download"],
+        ["switched_to_pair", "desktop_download"],
       ])
       mobileRun.view.unmount()
     } finally {

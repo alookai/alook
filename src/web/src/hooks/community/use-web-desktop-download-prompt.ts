@@ -22,7 +22,62 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 
 export const WEB_DESKTOP_DIALOG_MARKER = "web-desktop-download-dialog"
 export const WEB_MOBILE_DIALOG_MARKER = "web-mobile-welcome-dialog"
+export const WEB_DESKTOP_PROMPT_DWELL_MS = 10_000
 const WEB_DIALOG_MARKERS = [WEB_DESKTOP_DIALOG_MARKER, WEB_MOBILE_DIALOG_MARKER] as const
+
+function useVisibleDwellReached(active: boolean, dwellMs: number): boolean {
+  const [reached, setReached] = useState(false)
+  const elapsedRef = useRef(0)
+
+  useEffect(() => {
+    if (!active || reached) return
+
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let startedAt: number | null = null
+
+    const pause = () => {
+      if (startedAt !== null) {
+        elapsedRef.current += Math.max(0, Date.now() - startedAt)
+        startedAt = null
+      }
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const resume = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+      if (startedAt !== null) return
+      const remaining = Math.max(0, dwellMs - elapsedRef.current)
+      startedAt = Date.now()
+      timer = setTimeout(() => {
+        startedAt = null
+        timer = null
+        elapsedRef.current = dwellMs
+        setReached(true)
+      }, remaining)
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") pause()
+      else resume()
+    }
+
+    resume()
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange)
+    }
+    return () => {
+      pause()
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange)
+      }
+    }
+  }, [active, dwellMs, reached])
+
+  return reached
+}
 
 export function useWebDesktopDownloadPrompt({
   accountId,
@@ -36,6 +91,7 @@ export function useWebDesktopDownloadPrompt({
   const queryClient = useQueryClient()
   const registry = useOptionalCommunityDbRegistry()
   const dismissed = useWebDesktopDownloadPromptDismissed(accountId)
+  const [mobileShowDesktopGuide, setMobileShowDesktopGuide] = useState(false)
   const [pairMounted, setPairMounted] = useState(false)
   const [pairOpen, setPairOpen] = useState(false)
   const [pendingTokenId, setPendingTokenId] = useState<string | null>(null)
@@ -68,8 +124,13 @@ export function useWebDesktopDownloadPrompt({
   }, [accountId, dismissed, hasExistingAccountActivity, pairOpen])
 
   const eligible = !dismissed && allSettledEmpty
+  const dwellReached = useVisibleDwellReached(
+    eligible && !pairOpen && !hasActiveShellOverlay,
+    WEB_DESKTOP_PROMPT_DWELL_MS,
+  )
   const open =
     eligible
+    && dwellReached
     && !pairOpen
     && !hasActiveShellOverlay
     && !hasOtherOpenDialogInDocument(WEB_DIALOG_MARKERS)
@@ -90,7 +151,8 @@ export function useWebDesktopDownloadPrompt({
       : null
   const connectedHostname = justConnectedMachine ? (justConnectedMachine.hostname || "machine") : null
 
-  const promptVariant = isMobileExperience ? "mobile_welcome" : "desktop_download"
+  const showMobileWelcome = isMobileExperience && !mobileShowDesktopGuide
+  const promptVariant = showMobileWelcome ? "mobile_welcome" : "desktop_download"
   const analyticsGuard = useCallback(
     () => (registry ? captureAnalyticsOwner(registry.runtime.lifecycle) : undefined),
     [registry],
@@ -106,6 +168,7 @@ export function useWebDesktopDownloadPrompt({
 
   const handleDismiss = useCallback(() => {
     trackWebDesktopPromptAction({ action: "dismissed", variant: promptVariant, platform: environment.platform }, analyticsGuard())
+    setMobileShowDesktopGuide(false)
     dismissWebDesktopDownloadPrompt(accountId)
   }, [accountId, analyticsGuard, environment.platform, promptVariant])
 
@@ -113,17 +176,23 @@ export function useWebDesktopDownloadPrompt({
     const assertCurrent = analyticsGuard()
     trackDesktopDownloadClicked({ surface: "web_prompt", platform: environment.platform, delivery }, assertCurrent)
     trackWebDesktopPromptAction({ action: "download_clicked", variant: "desktop_download", platform: environment.platform }, assertCurrent)
+    setMobileShowDesktopGuide(false)
     dismissWebDesktopDownloadPrompt(accountId)
   }, [accountId, analyticsGuard, environment.platform])
 
   const handleWantBots = useCallback(() => {
-    trackWebDesktopPromptAction({ action: "switched_to_pair", variant: "mobile_welcome", platform: environment.platform }, analyticsGuard())
+    setMobileShowDesktopGuide(true)
+  }, [])
+
+  const handleUseTerminal = useCallback(() => {
+    trackWebDesktopPromptAction({ action: "switched_to_pair", variant: promptVariant, platform: environment.platform }, analyticsGuard())
+    setMobileShowDesktopGuide(false)
     dismissWebDesktopDownloadPrompt(accountId)
     setPendingTokenId(null)
     getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
     setPairMounted(true)
     setPairOpen(true)
-  }, [accountId, analyticsGuard, environment.platform, queryClient])
+  }, [accountId, analyticsGuard, environment.platform, promptVariant, queryClient])
 
   const handlePairOpenChange = useCallback((nextOpen: boolean) => {
     setPairOpen(nextOpen)
@@ -136,6 +205,7 @@ export function useWebDesktopDownloadPrompt({
   return {
     open,
     isMobileExperience,
+    showMobileWelcome,
     environment,
     installers: catalog.installers,
     pairMounted,
@@ -146,6 +216,7 @@ export function useWebDesktopDownloadPrompt({
     handleDismiss,
     handleDownload,
     handleWantBots,
+    handleUseTerminal,
     handlePairOpenChange,
   }
 }
