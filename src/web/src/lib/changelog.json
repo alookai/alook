@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.114",
+    "date": "2026-12-23",
+    "summary": "Messaging Kernel V2.1, Faster Forum & Chat Latency, Multi-Account Login Fixes, and Viewer-Centric Reply Folding",
+    "highlights": [
+      "Unified the backend messaging kernel (V2.1 expand rollout) and collapsed D1/HTTP round trips across conversation loads, message sends, app boot, bot uploads, and forum post creation (4 RTT to 1 RTT with zero follow-up GETs), alongside daemon account/email caching and batched presence, audit, and inbox fanout.",
+      "Fixed multi-account login isolation and automatic OS system proxy injection across Antigravity (`--gemini_dir` / `--app_data_dir`), Codex (`cli_auth_credentials_store=file`), and Claude (`--claudeai`, Keychain hex decoding, HTTP CONNECT quota tunneling), paired with a redesigned multi-account UI and `Verifying…` code submission feedback.",
+      "Simplified message chain folding to a viewer-centric `replyTo`-only model with an expanded muted `Turn off` shortcut to Appearance settings, redesigned Tasks cards and detail timelines with `blockedBy` blocker handles, and filtered departed-bot orphan task marks with real-time revocation updates.",
+      "Hardened cold-entry account confirmation, `MessageList` scroll stability, unified updating overlays, desktop download onboarding prompts, daemon PII schema validation, child `stdin EPIPE` handling, and Workers concurrency limits."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.114"
+  },
+  {
     "version": "v0.1.113",
     "date": "2026-12-22",
     "summary": "Windows-Signed Desktop Release, Interleaved Bot Chain Folding, and Tauri 2.13",
