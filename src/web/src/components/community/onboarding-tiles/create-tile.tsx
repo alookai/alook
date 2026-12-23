@@ -12,7 +12,7 @@ export function CreateTile({ idPrefix = "ot-create" }: { idPrefix?: string }) {
     >
       {(id) => (
         <>
-          <g data-ot-anim="" className={cn(styles.originCenter, styles.crPlaceholder)}>
+          <g data-ot-anim="" data-ot-rm="hide" className={cn(styles.originCenter, styles.crPlaceholder)}>
             <rect className="ot-art" x="74" y="39" width="52" height="52" rx="16" strokeDasharray="7 7" opacity="0.65" />
             <g data-ot-anim="" className={cn(styles.originCenter, styles.crPlus)}>
               <line className="ot-art" x1="100" y1="55" x2="100" y2="75" />

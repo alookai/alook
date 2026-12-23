@@ -30,8 +30,7 @@
       "docs_sheet"
     ],
     "overlay:src/web/src/components/community/onboarding-tiles/help-gallery-dialog.tsx": [
-      "home_module_routes",
-      "work_threads"
+      "home_module_routes"
     ],
     "overlay:src/web/src/components/community/pages/alook-slides-sheet-body.tsx": [
       "docs_sheet"

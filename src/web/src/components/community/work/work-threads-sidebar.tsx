@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
-import { CircleHelp, HelpCircle, Plus, Search, X } from "@/components/icons/lucide"
+import { CircleHelp, Plus, Search, X } from "@/components/icons/lucide"
 import { CommunityDndProvider, useCommunityDndScrolling } from "@/components/community/community-dnd"
 import { IconButton } from "@/components/ui/icon-button"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -366,7 +366,7 @@ function WorkThreadsSidebarViewBody({
               className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               onClick={onOpenHelp}
             >
-              <HelpCircle className="size-4" />
+              <CircleHelp className="size-4" />
             </IconButton>
           ) : null}
           <IconButton

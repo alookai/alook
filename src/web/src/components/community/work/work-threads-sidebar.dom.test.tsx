@@ -1483,7 +1483,9 @@ describe("WorkThreadsSidebar (Route B)", () => {
     const helpBtn = view.getByRole("button", { name: "How Workbench works" })
     fireEvent.click(helpBtn)
     await waitFor(() => {
-      expect(document.body.textContent).toContain("How Workbench works")
+      const dialog = document.querySelector('[data-testid="workbench-help-gallery"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain("Private local workspace")
     })
     view.unmount()
   })

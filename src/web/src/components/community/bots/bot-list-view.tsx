@@ -54,6 +54,18 @@ export function renderBotListView(
   }
 
   const overlays = overlaySlots ?? renderBotListOverlaySlots(controller)
+  const helpButton = (
+    <IconButton
+      variant="ghost"
+      size="icon"
+      tooltip="How bots work"
+      aria-label="How bots work"
+      onClick={() => controller.setHelpOpen(true)}
+      className="text-muted-foreground hover:text-foreground max-sm:after:-inset-1.5"
+    >
+      <HelpCircle className="size-5" />
+    </IconButton>
+  )
 
   if (controller.bots.length === 0) {
     const machinesError = Boolean(controller.machinesError)
@@ -71,16 +83,7 @@ export function renderBotListView(
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>My Bots</h1>
               </div>
-              <IconButton
-                variant="ghost"
-                size="icon"
-                tooltip="How bots work"
-                aria-label="How bots work"
-                onClick={() => controller.setHelpOpen(true)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <HelpCircle className="size-5" />
-              </IconButton>
+              {helpButton}
             </header>
             <div data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center">
               <div className="w-full max-w-70 overflow-hidden rounded-xl">
@@ -146,16 +149,7 @@ export function renderBotListView(
               ) : null}
             </div>
             <div className="flex items-center gap-1">
-              <IconButton
-                variant="ghost"
-                size="icon"
-                tooltip="How bots work"
-                aria-label="How bots work"
-                onClick={() => controller.setHelpOpen(true)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <HelpCircle className="size-5" />
-              </IconButton>
+              {helpButton}
               <div data-onboarding-target="create-bot" className="w-fit">
                 <Button
                   onClick={controller.openCreate}

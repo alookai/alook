@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type ComponentType } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { HelpCircle } from "../../../web/src/components/icons/lucide"
 import { Button } from "../../../web/src/components/ui/button"
@@ -18,6 +18,41 @@ import {
 import type { HelpGallerySlide } from "../../../web/src/components/community/onboarding-tiles/help-gallery-dialog"
 import styles from "../../../web/src/components/community/onboarding-tiles/onboarding-tiles.module.css"
 import { cn } from "../../../web/src/lib/utils"
+
+type GalleryKind = "machines" | "bots" | "workbench"
+
+const GALLERY_META: Record<
+  GalleryKind,
+  {
+    title: string
+    subtitle: string
+    helpLabel: string
+    ctaLabel: string
+    Gallery: ComponentType<{ open: boolean; onOpenChange: (open: boolean) => void }>
+  }
+> = {
+  machines: {
+    title: "Machines",
+    subtitle: "2 of 5 connected",
+    helpLabel: "How machines work",
+    ctaLabel: "Connect a machine",
+    Gallery: MachineHelpGallery,
+  },
+  bots: {
+    title: "My Bots",
+    subtitle: "3 of 10 active",
+    helpLabel: "How bots work",
+    ctaLabel: "Create bot",
+    Gallery: AgentHelpGallery,
+  },
+  workbench: {
+    title: "Workbench",
+    subtitle: "Private local sessions",
+    helpLabel: "How Workbench works",
+    ctaLabel: "New thread",
+    Gallery: WorkbenchHelpGallery,
+  },
+}
 
 function TileGridShowcase({
   heading,
@@ -80,49 +115,36 @@ function InteractiveGalleryHarness({
   kind,
   defaultOpen = true,
 }: {
-  kind: "machines" | "bots" | "workbench"
+  kind: GalleryKind
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
-  const isMachines = kind === "machines"
-  const isWorkbench = kind === "workbench"
+  const { title, subtitle, helpLabel, ctaLabel, Gallery } = GALLERY_META[kind]
 
   return (
     <div className="flex min-h-screen flex-col bg-background p-6 text-foreground">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
         <header className="flex items-center justify-between gap-4 border-b border-border/60 pb-4">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h1 className="text-xl font-medium text-foreground">
-              {isMachines ? "Machines" : isWorkbench ? "Workbench" : "My Bots"}
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              {isMachines ? "2 of 5 connected" : isWorkbench ? "Private local sessions" : "3 of 10 active"}
-            </p>
+            <h1 className="text-xl font-medium text-foreground">{title}</h1>
+            <p className="text-xs text-muted-foreground">{subtitle}</p>
           </div>
           <div className="flex items-center gap-1">
             <IconButton
               variant="ghost"
               size="icon"
-              tooltip={isMachines ? "How machines work" : isWorkbench ? "How Workbench works" : "How bots work"}
-              aria-label={isMachines ? "How machines work" : isWorkbench ? "How Workbench works" : "How bots work"}
+              tooltip={helpLabel}
+              aria-label={helpLabel}
               onClick={() => setOpen(true)}
-              className="text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground max-sm:after:-inset-1.5"
             >
               <HelpCircle className="size-5" />
             </IconButton>
-            <Button size="sm">
-              {isMachines ? "Connect a machine" : isWorkbench ? "New thread" : "Create bot"}
-            </Button>
+            <Button size="sm">{ctaLabel}</Button>
           </div>
         </header>
       </div>
-      {isMachines ? (
-        <MachineHelpGallery open={open} onOpenChange={setOpen} />
-      ) : isWorkbench ? (
-        <WorkbenchHelpGallery open={open} onOpenChange={setOpen} />
-      ) : (
-        <AgentHelpGallery open={open} onOpenChange={setOpen} />
-      )}
+      <Gallery open={open} onOpenChange={setOpen} />
     </div>
   )
 }
@@ -165,17 +187,11 @@ export const BotsTilesGrid: Story = {
 }
 
 export const MachinesHelpDialog: Story = {
-  args: {
-    kind: "machines",
-    defaultOpen: true,
-  },
+  args: { kind: "machines", defaultOpen: true },
 }
 
 export const BotsHelpDialog: Story = {
-  args: {
-    kind: "bots",
-    defaultOpen: true,
-  },
+  args: { kind: "bots", defaultOpen: true },
 }
 
 export const WorkbenchTilesGrid: Story = {
@@ -192,8 +208,5 @@ export const WorkbenchTilesGrid: Story = {
 }
 
 export const WorkbenchHelpDialog: Story = {
-  args: {
-    kind: "workbench",
-    defaultOpen: true,
-  },
+  args: { kind: "workbench", defaultOpen: true },
 }

@@ -168,7 +168,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
             tooltip="How Workbench works"
             aria-label="How Workbench works"
             onClick={() => setHelpOpen(true)}
-            className="text-muted-foreground hover:text-foreground"
+            className="text-muted-foreground hover:text-foreground sm:hidden max-sm:after:-inset-1.5"
           >
             <HelpCircle className="size-5" />
           </IconButton>

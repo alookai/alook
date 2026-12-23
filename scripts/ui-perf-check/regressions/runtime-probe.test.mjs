@@ -224,7 +224,7 @@ test('runOfflineMachineAlertProbe warms up, traces open/close, and runs a 4-cycl
   assert.ok(traced.includes('press:Escape'))
 })
 
-test('runHomeModuleRoutesProbe warms all five /c/me/* module routes before tracing', async () => {
+test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercises MachineHelpGallery before and during tracing', async () => {
   const events = []
   const page = {
     locator(selector) {
@@ -232,7 +232,11 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes before traci
         first() { return this },
         async count() { return 1 },
         async click() { events.push(`click:${selector}`) },
+        async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
       }
+    },
+    keyboard: {
+      async press(key) { events.push(`press:${key}`) },
     },
     async waitForFunction(_fn, expected) {
       events.push(`path:${expected}`)
@@ -259,6 +263,11 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes before traci
   for (const href of HOME_MODULE_ROUTE_PATHS) {
     assert.ok(traced.includes(`path:${href}`))
   }
+  assert.ok(traced.includes('click:button[aria-label="How machines work"]:visible'))
+  assert.ok(traced.includes('waitFor:[data-testid="machine-help-gallery"]:visible'))
+  assert.ok(traced.includes('click:[data-testid="machine-help-gallery"] button:has-text("Next")'))
+  assert.ok(traced.includes('press:Escape'))
+  assert.ok(traced.includes('waitFor:[data-testid="machine-help-gallery"]:hidden'))
 })
 
 test('seedWorkThreads creates 30 projects, 158 threads (narrow/broad/archived/working/pinned), and heavy persisted workTurn idempotently', async () => {

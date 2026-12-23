@@ -12,8 +12,6 @@ export function tileIds(p: string) {
   return {
     disc: `${p}-disc`,
     monitor: `${p}-ic-monitor`,
-    file: `${p}-ic-file`,
-    refresh: `${p}-ic-refresh`,
     book: `${p}-ic-book`,
     layers: `${p}-ic-layers`,
     clock: `${p}-ic-clock`,
@@ -23,7 +21,6 @@ export function tileIds(p: string) {
     check: `${p}-ic-check`,
     mail: `${p}-ic-mail`,
     folderLock: `${p}-ic-folder-lock`,
-    eyeOff: `${p}-ic-eye-off`,
     faceA: `${p}-face-a`,
     faceB: `${p}-face-b`,
     faceC: `${p}-face-c`,
@@ -42,17 +39,6 @@ export function TileDefs({ idPrefix }: { idPrefix: string }) {
         <rect className="ot-art" width="20" height="14" x="2" y="3" rx="2" />
         <line className="ot-art" x1="8" x2="16" y1="21" y2="21" />
         <line className="ot-art" x1="12" x2="12" y1="17" y2="21" />
-      </g>
-      <g id={id.file}>
-        <path className="ot-art" d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
-        <path className="ot-art" d="M14 2v5a1 1 0 0 0 1 1h5" />
-        <path className="ot-art" d="M10 9H8" />
-        <path className="ot-art" d="M16 13H8" />
-        <path className="ot-art" d="M16 17H8" />
-      </g>
-      <g id={id.refresh}>
-        <path className="ot-art" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-        <path className="ot-art" d="M3 3v5h5" />
       </g>
       <g id={id.phone}>
         <rect className="ot-art" width="14" height="20" x="5" y="2" rx="2" ry="2" />
@@ -89,12 +75,6 @@ export function TileDefs({ idPrefix }: { idPrefix: string }) {
         <rect className="ot-art" width="8" height="5" x="14" y="17" rx="1" />
         <path className="ot-art" d="M10 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2.5" />
         <path className="ot-art" d="M20 17v-2a2 2 0 1 0-4 0v2" />
-      </g>
-      <g id={id.eyeOff}>
-        <path className="ot-art" d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
-        <path className="ot-art" d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
-        <path className="ot-art" d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
-        <path className="ot-art" d="m2 2 20 20" />
       </g>
 
       <g id={id.faceA}>

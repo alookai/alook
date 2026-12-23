@@ -974,7 +974,9 @@ describe("machine daemon update UI", () => {
     const helpButton = view.getByRole("button", { name: "How machines work" })
     fireEvent.click(helpButton)
     await waitFor(() => {
-      expect(document.body.textContent).toContain("How machines work")
+      const dialog = document.querySelector('[data-testid="machine-help-gallery"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain("Connect to Alook")
     })
     view.unmount()
   })

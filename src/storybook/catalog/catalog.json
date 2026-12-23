@@ -5704,74 +5704,19 @@
       "source": "src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx",
       "application": "Web",
       "candidates": [
-        "AgentHelpGallery"
+        "AgentHelpGallery",
+        "BotParallelWorkTile",
+        "BotPrivacyTile",
+        "BotRichOutputTile",
+        "BotScheduleTriggerTile",
+        "MemberSilhouette",
+        "MemoryTile"
       ],
       "kind": "composition",
       "examples": [
         {
           "story": "web-business-concept-explainer-gallery--bots-help-dialog",
           "region": "How your bots work dialog with 5 animated pure-GPU explainer slides"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/bot-parallel-work-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "BotParallelWorkTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--bots-tiles-grid",
-          "region": "Works in parallel tile card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/bot-privacy-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "BotPrivacyTile",
-        "MemberSilhouette"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--bots-tiles-grid",
-          "region": "Private & in your control tile card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/bot-rich-output-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "BotRichOutputTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--bots-tiles-grid",
-          "region": "Interactive cards & Docs tile card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/bot-schedule-trigger-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "BotScheduleTriggerTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--bots-tiles-grid",
-          "region": "Schedules & triggers tile card"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -5810,7 +5755,6 @@
       "source": "src/web/src/components/community/onboarding-tiles/help-gallery-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "HelpGalleryBody",
         "HelpGalleryDialog",
         "Tile"
       ],
@@ -5819,21 +5763,6 @@
         {
           "story": "web-business-concept-explainer-gallery--machines-help-dialog",
           "region": "Shared concept explainer gallery dialog shell"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/machine-bots-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "MachineBotsTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--machines-tiles-grid",
-          "region": "One machine, many bots tile card"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -5854,61 +5783,19 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/onboarding-tiles/machine-cross-control-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "MachineCrossControlTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--machines-tiles-grid",
-          "region": "Cross-machine control tile card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/onboarding-tiles/machine-help-gallery.tsx",
       "application": "Web",
       "candidates": [
-        "MachineHelpGallery"
+        "MachineBotsTile",
+        "MachineCrossControlTile",
+        "MachineHelpGallery",
+        "MachinePrivacyTile"
       ],
       "kind": "composition",
       "examples": [
         {
           "story": "web-business-concept-explainer-gallery--machines-help-dialog",
           "region": "How machines work dialog with 4 animated pure-GPU explainer slides"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/machine-privacy-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "MachinePrivacyTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--machines-tiles-grid",
-          "region": "Private by default tile card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/memory-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "MemoryTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--bots-tiles-grid",
-          "region": "Remembers what matters tile card"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -5933,6 +5820,9 @@
       "application": "Web",
       "candidates": [
         "TileAvatar",
+        "TileIcon",
+        "TilePulseDot",
+        "TileStepRow",
         "TileSvg",
         "TileWindow"
       ],
@@ -5946,61 +5836,19 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/onboarding-tiles/workbench-agent-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "WorkbenchAgentTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--workbench-tiles-grid",
-          "region": "Run any AI agent tile card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/onboarding-tiles/workbench-help-gallery.tsx",
       "application": "Web",
       "candidates": [
-        "WorkbenchHelpGallery"
+        "WorkbenchAgentTile",
+        "WorkbenchHelpGallery",
+        "WorkbenchMentionBotTile",
+        "WorkbenchProjectTile"
       ],
       "kind": "composition",
       "examples": [
         {
           "story": "web-business-concept-explainer-gallery--workbench-help-dialog",
           "region": "How Workbench works dialog with 3 animated pure-GPU explainer slides"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/workbench-mention-bot-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "WorkbenchMentionBotTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--workbench-tiles-grid",
-          "region": "Pull in your bots tile card"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding-tiles/workbench-project-tile.tsx",
-      "application": "Web",
-      "candidates": [
-        "WorkbenchProjectTile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-concept-explainer-gallery--workbench-tiles-grid",
-          "region": "Private local workspace tile card"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

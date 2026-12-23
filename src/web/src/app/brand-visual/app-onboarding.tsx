@@ -13,21 +13,27 @@ import type { BillingController } from "@/hooks/community/use-billing"
 import { DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
 import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
 import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
-import { MemoryTile } from "@/components/community/onboarding-tiles/memory-tile"
-import { BotParallelWorkTile } from "@/components/community/onboarding-tiles/bot-parallel-work-tile"
-import { BotRichOutputTile } from "@/components/community/onboarding-tiles/bot-rich-output-tile"
-import { BotScheduleTriggerTile } from "@/components/community/onboarding-tiles/bot-schedule-trigger-tile"
-import { BotPrivacyTile } from "@/components/community/onboarding-tiles/bot-privacy-tile"
 import { MachineConnectTile } from "@/components/community/onboarding-tiles/machine-connect-tile"
-import { MachinePrivacyTile } from "@/components/community/onboarding-tiles/machine-privacy-tile"
-import { MachineBotsTile } from "@/components/community/onboarding-tiles/machine-bots-tile"
-import { MachineCrossControlTile } from "@/components/community/onboarding-tiles/machine-cross-control-tile"
-import { WorkbenchProjectTile } from "@/components/community/onboarding-tiles/workbench-project-tile"
-import { WorkbenchAgentTile } from "@/components/community/onboarding-tiles/workbench-agent-tile"
-import { WorkbenchMentionBotTile } from "@/components/community/onboarding-tiles/workbench-mention-bot-tile"
-import { AgentHelpGallery } from "@/components/community/onboarding-tiles/agent-help-gallery"
-import { MachineHelpGallery } from "@/components/community/onboarding-tiles/machine-help-gallery"
-import { WorkbenchHelpGallery } from "@/components/community/onboarding-tiles/workbench-help-gallery"
+import {
+  AgentHelpGallery,
+  BotParallelWorkTile,
+  BotPrivacyTile,
+  BotRichOutputTile,
+  BotScheduleTriggerTile,
+  MemoryTile,
+} from "@/components/community/onboarding-tiles/agent-help-gallery"
+import {
+  MachineBotsTile,
+  MachineCrossControlTile,
+  MachineHelpGallery,
+  MachinePrivacyTile,
+} from "@/components/community/onboarding-tiles/machine-help-gallery"
+import {
+  WorkbenchAgentTile,
+  WorkbenchHelpGallery,
+  WorkbenchMentionBotTile,
+  WorkbenchProjectTile,
+} from "@/components/community/onboarding-tiles/workbench-help-gallery"
 import { MachineList, MachineListSkeleton, MachineUpdateDialog } from "@/components/community/machines/machine-list"
 import { PairMachineSheet, PairMachineSteps, type PairMachineSheetMode } from "@/components/community/machines/pair-machine-sheet"
 import { MachineCapacityUsage, MachineLimitDialog } from "@/components/community/machines/machine-capacity"
