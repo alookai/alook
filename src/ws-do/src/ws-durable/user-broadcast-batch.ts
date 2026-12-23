@@ -159,17 +159,10 @@ export async function notifyUserDOBatch(
         ? createInternalCommunityUserBroadcastRequest(userId, chunk[0]!)
         : createInternalCommunityUserBatchRequest(userId, chunk)
       const resp = await userStub.fetch(req)
-      if (chunk.length > 1 && resp.status === 426) {
-        void resp.body?.cancel?.()?.catch?.(() => {})
-        for (const body of chunk) {
-          if (opts?.shouldContinue && !opts.shouldContinue()) break
-          if (!(await notifyUserDO(context, userId, null, body))) allOk = false
-        }
-      } else if (!resp.ok) {
+      void resp.body?.cancel?.()?.catch?.(() => {})
+      if (!resp.ok) {
         context.log.warn("notifyUserDOBatch: owner notify non-ok response", { userId, status: resp.status, count: chunk.length })
         allOk = false
-      } else {
-        void resp.body?.cancel?.()?.catch?.(() => {})
       }
     } catch (err) {
       context.log.error("notifyUserDOBatch: owner notify failed", { err: String(err), userId, count: chunk.length })

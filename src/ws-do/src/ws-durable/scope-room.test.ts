@@ -1648,32 +1648,7 @@ describe("scope room coordination", () => {
     }
   })
 
-  it("falls back cleanly to single /community-broadcast on 426 and stays <= 400 subrequests with >400 viewers", async () => {
-    const fallbackDelivered: Array<{ url: string; viewer: string; userId: string }> = []
-    const fallbackEnv = {
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((targetId: string) => ({
-          fetch: vi.fn(async (req: Request) => {
-            if (req.url.endsWith("/community-broadcast-batch")) {
-              return new Response("upgrade required", { status: 426 })
-            }
-            const body = await req.clone().json() as { userId: string }
-            fallbackDelivered.push({ url: req.url, viewer: targetId, userId: body.userId })
-            return Response.json({ sent: 1 })
-          }),
-        })),
-      },
-    } as unknown as Env
-    const { storage: fbStorage } = createMockStorage({
-      backing: new Map<string, unknown>([["scope-room:active-viewers", { "viewer-1": Date.now() }]]),
-    })
-    const fbRoom = createRoomWithStorage(fbStorage, fallbackEnv)
-    const fbRes = await postRoom(fbRoom, "/room/presence-change", { userIds: ["bot-1", "bot-2"], online: true })
-    expect(fbRes.status).toBe(200)
-    await expect(fbRes.json()).resolves.toEqual({ ok: true, notified: 2 })
-    expect(fallbackDelivered.map((d) => d.userId).sort()).toEqual(["bot-1", "bot-2"])
-
+  it("stays <= 399 subrequests per DO with >400 viewers and enforces exact self-exclusion across multi-chunk batches", async () => {
     const createRelayRoomEnv = (
       subrequestsByCaller: Map<string, number>,
       onUserEvent: (targetId: string, userId: string) => void,
@@ -1767,120 +1742,10 @@ describe("scope room coordination", () => {
     }
   })
 
-  it("enforces <= 399 subrequests per DO during rolling-deploy 426 and 400 fallbacks, gates notified on resp.ok, and rejects invalid relay payloads", async () => {
+  it("gates notified on resp.ok and rejects invalid /room/relay-broadcast batch payloads", async () => {
     const now = Date.now()
 
-    // (a) 50 viewers x 25 bots receiving 426 from N-version UserDO: must stay <= 399 subrequests
-    const subreqs426 = new Map<string, number>()
-    const env426 = {
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn(() => ({
-          fetch: vi.fn(async (req: Request) => {
-            subreqs426.set("room:server:u426", (subreqs426.get("room:server:u426") ?? 0) + 1)
-            if (req.url.endsWith("/community-broadcast-batch")) {
-              return new Response("upgrade required", { status: 426 })
-            }
-            return Response.json({ sent: 1 })
-          }),
-        })),
-      },
-    } as unknown as Env
-    const viewers50: Record<string, number> = {}
-    for (let i = 0; i < 50; i += 1) viewers50[`viewer-${i}`] = now
-    const { storage: s426 } = createMockStorage({
-      backing: new Map<string, unknown>([["scope-room:active-viewers", viewers50]]),
-    })
-    const room426 = createRoomWithStorage(s426, env426)
-    const bots25 = Array.from({ length: 25 }, (_, i) => `bot-${i}`)
-    const res426 = await postRoom(room426, "/room/presence-change", { userIds: bots25, online: true })
-    expect(res426.status).toBe(200)
-    expect(subreqs426.get("room:server:u426") ?? 0).toBeLessThanOrEqual(399)
-
-    // (b) 500 viewers x 25 bots receiving 400 from N-1 relay DOs: relay fallbacks must execute & deliver within <= 399 subrequests
-    const subreqs400 = new Map<string, number>()
-    let singleRelayCalls = 0
-    let relayedDeliveries = 0
-    const env400 = {
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((targetId: string) => ({
-          fetch: vi.fn(async (req: Request) => {
-            subreqs400.set("room:server:r400", (subreqs400.get("room:server:r400") ?? 0) + 1)
-            if (targetId.startsWith("room:relay:")) {
-              const body = await req.clone().json() as { payloads?: unknown; recipients?: string[] }
-              if (Array.isArray(body.payloads)) return Response.json({ error: "invalid relay payload" }, { status: 400 })
-              singleRelayCalls += 1
-              const count = body.recipients?.length ?? 0
-              relayedDeliveries += count
-              return Response.json({ ok: true, notified: count })
-            }
-            return Response.json({ sent: 1 })
-          }),
-        })),
-      },
-    } as unknown as Env
-    const viewers500: Record<string, number> = {}
-    for (let i = 0; i < 500; i += 1) viewers500[`viewer-${i}`] = now
-    const { storage: s400 } = createMockStorage({
-      backing: new Map<string, unknown>([["scope-room:active-viewers", viewers500]]),
-    })
-    const room400 = createRoomWithStorage(s400, env400)
-    const res400 = await postRoom(room400, "/room/presence-change", { userIds: bots25, online: true })
-    expect(res400.status).toBe(200)
-    const body400 = await res400.json() as { ok: boolean; notified: number }
-    expect(body400.ok).toBe(true)
-    expect(singleRelayCalls).toBe(25)
-    expect(relayedDeliveries).toBe(102 * 25)
-    expect(body400.notified).toBeGreaterThanOrEqual(102 * 25)
-    expect(subreqs400.get("room:server:r400") ?? 0).toBeLessThanOrEqual(399)
-
-    // (b2) Multi-shard 400 relay fallback: once shard 1 hits 400, shard 2+ skips doomed batch probe
-    const { broadcastRoomPresenceUpdates } = await import("./room-presence-broadcast")
-    let multiBatchRelayProbes = 0
-    let multiSingleRelays = 0
-    let multiSubreqs = 0
-    const multiEnv = {
-      WS_DO: {
-        idFromName: vi.fn((name: string) => name),
-        get: vi.fn((targetId: string) => ({
-          fetch: vi.fn(async (req: Request) => {
-            multiSubreqs += 1
-            if (targetId.startsWith("room:relay:")) {
-              const body = await req.clone().json() as { payloads?: unknown; recipients?: string[] }
-              if (Array.isArray(body.payloads)) {
-                multiBatchRelayProbes += 1
-                return Response.json({ error: "invalid relay payload" }, { status: 400 })
-              }
-              multiSingleRelays += 1
-              return Response.json({ ok: true, notified: body.recipients?.length ?? 0 })
-            }
-            return Response.json({ sent: 1 })
-          }),
-        })),
-      },
-    } as unknown as Env
-    const { ctx: multiCtx } = createMockCtx()
-    const multiContext = {
-      ctx: multiCtx,
-      env: multiEnv,
-      log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
-      typingDedup: new Map(),
-      typingFanoutChains: new Map(),
-      typingDedupMs: 4_000,
-      subrequestBatchSize: 1,
-      channelAccessCache: { invalidateForControlEvent: () => {} },
-      scopeRoom: {},
-    } as never
-    const viewers900 = Array.from({ length: 900 }, (_, i) => `v-${i}`)
-    const bots5 = ["bot-0", "bot-1", "bot-2", "bot-3", "bot-4"]
-    const multiNotified = await broadcastRoomPresenceUpdates(multiContext, viewers900, bots5, true, async () => 0)
-    expect(multiBatchRelayProbes).toBe(1)
-    expect(multiSingleRelays).toBe(10)
-    expect(multiNotified).toBeGreaterThanOrEqual((900 - 397) * 5)
-    expect(multiSubreqs).toBeLessThanOrEqual(399)
-
-    // (c) Non-ok response from UserDO must NOT be counted as notified
+    // Non-ok response from UserDO must NOT be counted as notified
     const env500 = {
       WS_DO: {
         idFromName: vi.fn((name: string) => name),
@@ -1895,7 +1760,7 @@ describe("scope room coordination", () => {
     expect(res500.status).toBe(200)
     await expect(res500.json()).resolves.toEqual({ ok: true, notified: 0 })
 
-    // (d) /room/relay-broadcast rejects empty, invalid, and >200 payloads with 400
+    // /room/relay-broadcast rejects empty, invalid, and >200 payloads with 400
     const relayRoom = createRoomWithStorage(createMockStorage().storage, env500)
     const emptyRelay = await postRoom(relayRoom, "/room/relay-broadcast", { recipients: ["viewer-1"], payloads: [], hop: 1 })
     expect(emptyRelay.status).toBe(400)

@@ -292,16 +292,13 @@ describe("user-broadcast-batch", () => {
     expect(deps.broadcastCommunity).not.toHaveBeenCalled()
   })
 
-  it("handles notifyUserDOBatch invalid payloads, mid-batch shouldContinue, non-200/throw, 426 fallback, and byte chunking", async () => {
+  it("handles notifyUserDOBatch invalid payloads, mid-batch shouldContinue, non-200/throw, and byte chunking", async () => {
     const calls: string[] = []
-    let mode: "ok" | "426" | "500" | "throw" = "ok"
+    let mode: "ok" | "500" | "throw" = "ok"
     const stubFetch = vi.fn(async (req: Request) => {
       const path = new URL(req.url).pathname
       calls.push(path)
       if (mode === "throw") throw new Error("stub unavailable")
-      if (mode === "426" && path === "/community-broadcast-batch") {
-        return new Response("Upgrade Required", { status: 426 })
-      }
       if (mode === "500") return new Response("err", { status: 500 })
       return Response.json({ sent: 1 })
     })
@@ -338,15 +335,8 @@ describe("user-broadcast-batch", () => {
     await expect(notifyUserDOBatch(context, "u_owner", [valid1, { type: "custom:raw", ok: true }])).resolves.toBe(true)
     expect(calls).toEqual(["/community-broadcast", "/broadcast"])
 
-    // 426 Upgrade Required -> falls back sequentially to /community-broadcast for each item in chunk
-    calls.length = 0
-    mode = "426"
-    await expect(notifyUserDOBatch(context, "u_owner", [valid1, valid2])).resolves.toBe(true)
-    expect(calls).toEqual(["/community-broadcast-batch", "/community-broadcast", "/community-broadcast"])
-
     // Mid-batch shouldContinue turning false across 2 chunks (> 128 frames)
     calls.length = 0
-    mode = "ok"
     let chunkChecks = 0
     const many = Array.from({ length: 130 }, (_, i) => ({
       type: WS_EVENTS.UNREAD_BUMP,
@@ -374,9 +364,8 @@ describe("user-broadcast-batch", () => {
     expect(split).toEqual([['{"a":"123456"}'], ['{"b":"123456"}'], ['{"c":"123456"}']])
   })
 
-  it("groups multi-event same-user deliveries in FIFO order and falls back on 426 in handleCommunityDeliveriesBroadcast", async () => {
+  it("groups multi-event same-user deliveries in FIFO order in handleCommunityDeliveriesBroadcast", async () => {
     const stubCalls: Array<{ target: string; pathname: string; count: number; firstChannel?: string }> = []
-    let return426Once = false
     let activeForOwner = 0
     let maxConcurrentForOwner = 0
     const env = {
@@ -391,10 +380,6 @@ describe("user-broadcast-batch", () => {
               maxConcurrentForOwner = Math.max(maxConcurrentForOwner, activeForOwner)
               await new Promise((r) => setTimeout(r, 2))
               activeForOwner -= 1
-            }
-            if (return426Once && url.pathname === "/community-broadcast-batch") {
-              return426Once = false
-              return new Response("Upgrade Required", { status: 426 })
             }
             const count = Array.isArray(body.events) ? body.events.length : 1
             const firstChannel = Array.isArray(body.events) ? body.events[0]?.channelId : body.channelId
@@ -459,18 +444,6 @@ describe("user-broadcast-batch", () => {
         { target: "user:u_single", pathname: "/community-broadcast", count: 1, firstChannel: undefined },
       ]),
     )
-
-    // 426 fallback sends sequential /community-broadcast calls in exact order
-    stubCalls.length = 0
-    return426Once = true
-    const fallbackRes = await sendDeliveries([makeFollow("ch_a"), makeFollow("ch_b"), makeFollow("ch_c")])
-    expect(fallbackRes?.status).toBe(200)
-    await expect(fallbackRes?.json()).resolves.toEqual({ sent: 3 })
-    expect(stubCalls).toEqual([
-      { target: "user:u_owner", pathname: "/community-broadcast", count: 1, firstChannel: "ch_a" },
-      { target: "user:u_owner", pathname: "/community-broadcast", count: 1, firstChannel: "ch_b" },
-      { target: "user:u_owner", pathname: "/community-broadcast", count: 1, firstChannel: "ch_c" },
-    ])
 
     // Multi-chunk same-user deliveries (> 128 items) execute chunks strictly sequentially (FIFO, concurrency = 1 per user)
     stubCalls.length = 0

@@ -453,16 +453,6 @@ export async function handleCommunityDeliveriesBroadcast({ request, env, url, tr
           ? createInternalCommunityUserBroadcastRequest(group.userId, chunk[0]!, group.contract, signal)
           : createInternalCommunityUserBatchRequest(group.userId, chunk, group.contract, signal),
       )
-      if (!res.ok && chunk.length > 1 && res.failureKind === "non-ok" && res.status === 426) {
-        for (const bodyText of chunk) {
-          const fallback = await sendBulkTargetRequest(env, group.userId, (signal) =>
-            createInternalCommunityUserBroadcastRequest(group.userId, bodyText, group.contract, signal),
-          )
-          if (!fallback.ok) return fallback
-          sent += fallback.sent
-        }
-        continue
-      }
       if (!res.ok) return res
       sent += res.sent
     }

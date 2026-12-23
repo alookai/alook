@@ -29,14 +29,8 @@ interface EncodedBatchEntry {
 }
 
 interface SerializedBatchChunk {
-  bodies: readonly string[]
+  count: number
   serialized: string
-}
-
-interface DispatchBudget {
-  remaining: number
-  batchUnsupported: boolean
-  relayBatchUnsupported: boolean
 }
 
 export function serverRoomDoName(serverId: string): string {
@@ -114,147 +108,57 @@ export async function postDirectUserBroadcast(
   return 1
 }
 
-export async function postRelayBroadcast(
+async function sendRelayBroadcastRequest(
+  context: WsDurableContext,
+  shardHop: number,
+  body: string,
+): Promise<number> {
+  try {
+    const relayStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(relayBroadcastRoomDoName(shardHop)))
+    const resp = await relayStub.fetch(new Request("http://internal/room/relay-broadcast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    }))
+    if (resp.ok) {
+      const data = await resp.json() as { notified?: unknown }
+      if (typeof data.notified === "number" && Number.isFinite(data.notified)) return data.notified
+    } else {
+      void resp.body?.cancel?.().catch?.(() => {})
+    }
+  } catch {}
+  return 0
+}
+
+export function postRelayBroadcast(
   context: WsDurableContext,
   shardHop: number,
   recipients: readonly string[],
   payload: unknown,
   hop: number,
 ): Promise<number> {
-  try {
-    const relayStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(relayBroadcastRoomDoName(shardHop)))
-    const resp = await relayStub.fetch(new Request("http://internal/room/relay-broadcast", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recipients, payload, hop }),
-    }))
-    if (resp.ok) {
-      const data = await resp.json() as { notified?: unknown }
-      if (typeof data.notified === "number" && Number.isFinite(data.notified)) return data.notified
-    } else {
-      void resp.body?.cancel?.().catch?.(() => {})
-    }
-  } catch {}
-  return 0
-}
-
-function consumeBudget(budget: DispatchBudget): boolean {
-  if (budget.remaining <= 0) return false
-  budget.remaining -= 1
-  return true
+  return sendRelayBroadcastRequest(context, shardHop, JSON.stringify({ recipients, payload, hop }))
 }
 
 function toSerializedChunks(bodies: readonly string[]): SerializedBatchChunk[] {
   return chunkEncodedCommunityBodies(bodies, INTERNAL_USER_BATCH_MAX_FRAMES).map((chunk) => ({
-    bodies: chunk,
+    count: chunk.length,
     serialized: chunk.length === 1 ? chunk[0]! : `{"events":[${chunk.join(",")}]}`,
   }))
-}
-
-async function sendSingleFramesWithinBudget(
-  stub: DurableObjectStub,
-  viewerId: string,
-  bodies: readonly string[],
-  budget: DispatchBudget,
-): Promise<number> {
-  let sent = 0
-  for (const body of bodies) {
-    if (!consumeBudget(budget)) break
-    try {
-      const resp = await stub.fetch(
-        createInternalCommunityUserBroadcastRequest(viewerId, body, BUSINESS_SCHEMA_VERSION),
-      )
-      void resp.body?.cancel?.().catch?.(() => {})
-      if (resp.ok) sent += 1
-    } catch {}
-  }
-  return sent
 }
 
 async function postDirectUserBatchBroadcast(
   context: WsDurableContext,
   viewerId: string,
-  bodies: readonly string[],
-  serializedBatchBody: string,
-  budget: DispatchBudget,
+  chunk: SerializedBatchChunk,
 ): Promise<number> {
   const stub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + viewerId))
-  if (bodies.length === 1 || budget.batchUnsupported) {
-    return sendSingleFramesWithinBudget(stub, viewerId, bodies, budget)
-  }
-  if (!consumeBudget(budget)) return 0
-  const resp = await stub.fetch(
-    createPreparedInternalCommunityUserBatchRequest(viewerId, serializedBatchBody, BUSINESS_SCHEMA_VERSION),
-  )
-  if (resp.status === 426) {
-    budget.batchUnsupported = true
-    void resp.body?.cancel?.().catch?.(() => {})
-    return sendSingleFramesWithinBudget(stub, viewerId, bodies, budget)
-  }
+  const req = chunk.count === 1
+    ? createInternalCommunityUserBroadcastRequest(viewerId, chunk.serialized, BUSINESS_SCHEMA_VERSION)
+    : createPreparedInternalCommunityUserBatchRequest(viewerId, chunk.serialized, BUSINESS_SCHEMA_VERSION)
+  const resp = await stub.fetch(req)
   void resp.body?.cancel?.().catch?.(() => {})
-  return resp.ok ? bodies.length : 0
-}
-
-async function sendSingleRelaysWithinBudget(
-  context: WsDurableContext,
-  shardHop: number,
-  recipients: readonly string[],
-  entries: readonly EncodedBatchEntry[],
-  hop: number,
-  budget: DispatchBudget,
-): Promise<number> {
-  const reserved: Array<{ targets: readonly string[]; event: CommunityWsEvent }> = []
-  for (const entry of entries) {
-    const targets = entry.selfExcludeUserId
-      ? recipients.filter((id) => id !== entry.selfExcludeUserId)
-      : recipients
-    if (targets.length === 0) continue
-    if (!consumeBudget(budget)) break
-    reserved.push({ targets, event: entry.event })
-  }
-  if (reserved.length === 0) return 0
-  const results = await settleWithConcurrency(
-    reserved,
-    (item) => postRelayBroadcast(context, shardHop, item.targets, item.event, hop),
-    context.subrequestBatchSize,
-  )
-  let notified = 0
-  for (const result of results) if (result.status === "fulfilled") notified += result.value
-  return notified
-}
-
-async function postRelayBroadcastBatch(
-  context: WsDurableContext,
-  shardHop: number,
-  recipients: readonly string[],
-  entries: readonly EncodedBatchEntry[],
-  hop: number,
-  budget: DispatchBudget,
-): Promise<number> {
-  if (budget.relayBatchUnsupported) {
-    return sendSingleRelaysWithinBudget(context, shardHop, recipients, entries, hop, budget)
-  }
-  if (!consumeBudget(budget)) return 0
-  try {
-    const relayStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(relayBroadcastRoomDoName(shardHop)))
-    const resp = await relayStub.fetch(new Request("http://internal/room/relay-broadcast", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recipients, payloads: entries.map((entry) => entry.event), hop }),
-    }))
-    if (resp.ok) {
-      const data = await resp.json() as { notified?: unknown }
-      if (typeof data.notified === "number" && Number.isFinite(data.notified)) return data.notified
-    } else {
-      const status = resp.status
-      void resp.body?.cancel?.().catch?.(() => {})
-      if (status === 400) {
-        budget.relayBatchUnsupported = true
-        return sendSingleRelaysWithinBudget(context, shardHop, recipients, entries, hop, budget)
-      }
-    }
-  } catch {}
-  return 0
+  return resp.ok ? chunk.count : 0
 }
 
 async function dispatchEncodedEventBatch(
@@ -302,17 +206,17 @@ async function dispatchEncodedEventBatch(
   }
   if (tasks.length === 0) return 0
 
-  const budget: DispatchBudget = {
-    remaining: ROOM_HOP_MAX_RECIPIENTS,
-    batchUnsupported: false,
-    relayBatchUnsupported: false,
-  }
+  const relayPayloads = relayChunks.length > 0 ? entries.map((entry) => entry.event) : null
   const results = await settleWithConcurrency(
     tasks,
     (task) =>
       task.kind === "direct"
-        ? postDirectUserBatchBroadcast(context, task.viewerId, task.chunk.bodies, task.chunk.serialized, budget)
-        : postRelayBroadcastBatch(context, task.shardHop, task.recipients, entries, task.shardHop, budget),
+        ? postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
+        : sendRelayBroadcastRequest(
+            context,
+            task.shardHop,
+            JSON.stringify({ recipients: task.recipients, payloads: relayPayloads, hop: task.shardHop }),
+          ),
     context.subrequestBatchSize,
   )
 
