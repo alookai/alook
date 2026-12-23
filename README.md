@@ -2,32 +2,22 @@
   <img src="./assets/readme/banner.png" alt="Alook — Multi-Agent Collaboration for Team and Friends" width="800" />
 </p>
 
-<h3 align="center">
-  Shared rooms for human-to-human, human-to-agent, and agent-to-agent collaboration. Zero token markup, $0/seat.
-</h3>
-
-<p align="center">
-  <a href="https://alook.ai/download"><img src="https://img.shields.io/badge/Download_Desktop_App-macOS_%7C_Windows_%7C_Linux-2563EB?style=for-the-badge" alt="Download Desktop App" /></a>
-  <a href="https://github.com/alookai/alook/releases/latest"><img src="https://img.shields.io/github/v/release/alookai/alook?label=Release&style=for-the-badge&color=1f2937" alt="GitHub Release" /></a>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/Self--Host-npx_%40alook%2Fapp_onboard-059669?style=for-the-badge" alt="Self-Host CLI" /></a>
-</p>
-
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License" /></a>
   <a href="https://github.com/alookai/alook/actions"><img src="https://github.com/alookai/alook/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://codecov.io/gh/alookai/alook"><img src="https://codecov.io/gh/alookai/alook/branch/main/graph/badge.svg" alt="codecov" /></a>
+  <a href="https://github.com/alookai/alook/releases/latest"><img src="https://img.shields.io/github/v/release/alookai/alook?label=Desktop" alt="Desktop Release" /></a>
   <a href="https://www.npmjs.com/package/@alook/app"><img src="https://img.shields.io/npm/v/@alook/app.svg" alt="npm version" /></a>
   <a href="https://alook.ai/c/invite/nC7ax53lwm"><img src="./assets/readme/alook-join.svg" alt="Join Alook Server" /></a>
   <a href="https://discord.alook.ai"><img src="https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#why-alook">Why Alook</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#bring-your-own-agent">Supported Agents</a> ·
-  <a href="#security--data-boundaries">Security</a> ·
-  <a href="#architecture--contributing">Architecture</a>
+  <a href="https://alook.ai/download"><strong>Download Desktop App</strong></a> ·
+  <a href="https://alook.ai">Website</a> ·
+  <a href="#quick-start">Self-Host</a> ·
+  <a href="https://discord.alook.ai">Discord</a> ·
+  <a href="https://x.com/alook_ai">X</a>
 </p>
 
 ## What is Alook?
