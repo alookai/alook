@@ -1,10 +1,8 @@
 #[cfg(desktop)]
-use std::io::ErrorKind;
-#[cfg(desktop)]
 use std::path::Path;
 
 #[cfg(desktop)]
-use crate::daemon_commands::valid_machine_id;
+use crate::daemon_local_machines::{discover_local_daemons_in, LocalDaemonDiscoveryOutcome};
 
 #[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,80 +20,37 @@ pub(crate) enum PairConfirmationPolicy {
 }
 
 #[cfg(desktop)]
-pub(crate) fn discover_existing_paired_daemons_in(base_dir: &Path) -> PairedDaemonDiscovery {
-    let mut known_machine_ids = Vec::new();
-    let mut has_legacy_unidentified_pairing = false;
-    let mut discovery_failed = false;
-
-    let daemons_dir = base_dir.join("daemons");
-    match std::fs::read_dir(&daemons_dir) {
-        Ok(entries) => {
-            for entry_res in entries {
-                let Ok(entry) = entry_res else {
-                    discovery_failed = true;
-                    continue;
-                };
-                let path = entry.path();
-                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                    continue;
-                };
-                if path.is_file() {
-                    if let Some(stem) = name.strip_suffix(".credential.json") {
-                        if valid_machine_id(stem) {
-                            known_machine_ids.push(stem.to_string());
-                        }
-                    } else if let Some(stem) = name.strip_suffix(".pid") {
-                        if valid_machine_id(stem) {
-                            known_machine_ids.push(stem.to_string());
-                        } else {
-                            has_legacy_unidentified_pairing = true;
-                        }
-                    }
-                    continue;
-                }
-                if path.is_dir() && valid_machine_id(&name) {
-                    if path.join("daemon.pid").is_file() || path.join("credential.json").is_file() {
-                        known_machine_ids.push(name);
-                    }
-                }
-            }
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(_) => {
-            discovery_failed = true;
-        }
-    }
-
-    match std::fs::metadata(base_dir.join("machine.key")) {
-        Ok(meta) if meta.is_file() && meta.len() > 0 => {
-            has_legacy_unidentified_pairing = true;
-        }
-        Ok(_) => {}
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(_) => {
-            discovery_failed = true;
-        }
-    }
-
-    known_machine_ids.sort();
-    known_machine_ids.dedup();
-    PairedDaemonDiscovery {
-        known_machine_ids,
-        has_legacy_unidentified_pairing,
-        discovery_failed,
-    }
-}
-
-#[cfg(desktop)]
-pub(crate) fn resolve_existing_paired_daemons(base_dir: Option<&Path>) -> PairedDaemonDiscovery {
-    match base_dir {
-        Some(dir) => discover_existing_paired_daemons_in(dir),
-        None => PairedDaemonDiscovery {
+pub(crate) fn paired_discovery_from_outcome(
+    outcome: &LocalDaemonDiscoveryOutcome,
+) -> PairedDaemonDiscovery {
+    match outcome {
+        LocalDaemonDiscoveryOutcome::Known(discovery) => PairedDaemonDiscovery {
+            known_machine_ids: discovery.known_machine_ids.clone(),
+            has_legacy_unidentified_pairing: discovery.has_legacy_unidentified_pairing,
+            discovery_failed: false,
+        },
+        LocalDaemonDiscoveryOutcome::Unknown { .. } => PairedDaemonDiscovery {
             known_machine_ids: Vec::new(),
             has_legacy_unidentified_pairing: false,
             discovery_failed: true,
         },
     }
+}
+
+#[cfg(all(test, desktop))]
+pub(crate) fn discover_existing_paired_daemons_in(base_dir: &Path) -> PairedDaemonDiscovery {
+    let (server_url, ws_url) =
+        crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
+    let outcome = discover_local_daemons_in(Some(base_dir), server_url, ws_url, false);
+    paired_discovery_from_outcome(&outcome)
+}
+
+#[cfg(desktop)]
+pub(crate) fn resolve_existing_paired_daemons(base_dir: Option<&Path>) -> PairedDaemonDiscovery {
+    let (server_url, ws_url) =
+        crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
+    let outcome = discover_local_daemons_in(base_dir, server_url, ws_url, false);
+    paired_discovery_from_outcome(&outcome)
 }
 
 #[cfg(desktop)]
@@ -243,8 +198,16 @@ mod tests {
         let root = make_temp_dir("multi-daemon");
         std::fs::create_dir_all(root.join("daemons/cm_running001")).unwrap();
         std::fs::write(root.join("daemons/cm_running001/daemon.pid"), "{}").unwrap();
-        std::fs::write(root.join("daemons/cm_running001.credential.json"), "{}").unwrap();
-        std::fs::write(root.join("daemons/cm_stopped002.credential.json"), "{}").unwrap();
+        std::fs::write(
+            root.join("daemons/cm_running001.credential.json"),
+            r#"{"schemaVersion":1,"credential":"cmk_run1","machineId":"cm_running001","serverUrl":"https://alook.ai","wsUrl":"wss://alook.ai/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("daemons/cm_stopped002.credential.json"),
+            r#"{"schemaVersion":1,"credential":"cmk_stop2","machineId":"cm_stopped002","serverUrl":"https://alook.ai","wsUrl":"wss://alook.ai/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+        )
+        .unwrap();
 
         let discovery = discover_existing_paired_daemons_in(&root);
         assert_eq!(

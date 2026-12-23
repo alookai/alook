@@ -244,6 +244,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         daemon_commands::daemon_runtime_capability,
         daemon_local_machines::daemon_local_machines,
         daemon_local_machines::daemon_start_local,
+        daemon_local_machines::daemon_cleanup_deleted_local_machine,
         daemon_commands::daemon_pair,
         daemon_coordinator::desktop_set_active_account,
         daemon_coordinator::daemon_auto_pair_eligibility,

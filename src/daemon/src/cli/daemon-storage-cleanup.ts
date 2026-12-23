@@ -7,8 +7,8 @@ import {
   credentialFilePathByMachineId,
   daemonDirById,
   daemonsDir,
-  isProcessAlive,
   MACHINE_ID_PATTERN,
+  probeRawPidLiveness,
   readPidFile,
   validateMachineId,
 } from "./daemon-state.js";
@@ -45,7 +45,7 @@ function lstatOrNull(filePath: string): fs.Stats | null {
 
 function hasLiveOwnerInDir(
   dirPath: string,
-  isPidAlive: (pid: number) => boolean,
+  isPidAlive?: (pid: number) => boolean,
   ignorePid?: number,
 ): boolean {
   for (const name of LOCK_AND_PID_FILES) {
@@ -59,7 +59,11 @@ function hasLiveOwnerInDir(
     }
     if (!stat.isFile()) return true;
     const record = readPidFile(filePath);
-    if (!record || (record.pid !== ignorePid && isPidAlive(record.pid))) return true;
+    if (!record) return true;
+    if (record.pid !== ignorePid) {
+      const blocking = isPidAlive ? isPidAlive(record.pid) : probeRawPidLiveness(record.pid) !== "dead";
+      if (blocking) return true;
+    }
   }
   return false;
 }
@@ -95,7 +99,7 @@ export function cleanupStaleDaemonLogs(opts: {
     ? Math.floor(opts.retentionDays)
     : DEFAULT_STALE_DAEMON_LOG_TTL_DAYS;
   const cutoffMs = (opts.now ?? Date.now()) - days * MS_PER_DAY;
-  const checkAlive = opts.isPidAlive ?? isProcessAlive;
+  const checkAlive = opts.isPidAlive;
   const currentLower = opts.currentMachineId?.toLowerCase();
 
   let entries: string[];
@@ -202,35 +206,77 @@ export function removeManagedBotDirectory(
   }
 }
 
-export function purgeDeletedMachineStorage(opts: {
+export interface PurgeDeletedMachineStorageResult {
+  status: "cleaned" | "partial_fail" | "skipped_live_or_unknown" | "invalid";
+  failedCount: number;
+}
+
+export function purgeDeletedMachineStorageDetailed(opts: {
   baseDir: string;
   machineId: string;
   deletedBotIds?: readonly string[];
   isPidAlive?: (pid: number) => boolean;
+  preserveLaunchLock?: boolean;
+  lstatCred?: (filePath: string) => fs.Stats;
   log?: Pick<Logger, "warn">;
-}): boolean {
+}): PurgeDeletedMachineStorageResult {
   let validatedId: string;
   try {
     validatedId = validateMachineId(opts.machineId);
   } catch {
-    return false;
+    return { status: "invalid", failedCount: 0 };
   }
 
-  const checkAlive = opts.isPidAlive ?? isProcessAlive;
-  if (!isRealDirectory(daemonsDir(opts.baseDir))) return false;
+  if (!isRealDirectory(daemonsDir(opts.baseDir))) return { status: "invalid", failedCount: 0 };
   const machineDir = daemonDirById(opts.baseDir, validatedId);
-  if (isRealDirectory(machineDir)) {
-    if (hasLiveOwnerInDir(machineDir, checkAlive, process.pid)) return false;
-    try { fs.rmSync(machineDir, RM_RETRY_OPTS); } catch { /* fail-soft */ }
+  const hasMachineDir = isRealDirectory(machineDir);
+  if (hasMachineDir && hasLiveOwnerInDir(machineDir, opts.isPidAlive, process.pid)) {
+    return { status: "skipped_live_or_unknown", failedCount: 0 };
   }
 
   const credPath = credentialFilePathByMachineId(opts.baseDir, validatedId);
-  if (lstatOrNull(credPath)?.isFile()) {
-    try { fs.unlinkSync(credPath); } catch { /* fail-soft */ }
+  const failCred = (): PurgeDeletedMachineStorageResult => {
+    opts.log?.warn("deleted machine storage cleanup partial failure", { machineId: validatedId, failedCount: 1 });
+    return { status: "partial_fail", failedCount: 1 };
+  };
+  let credStat: fs.Stats | null = null;
+  try { credStat = (opts.lstatCred ?? fs.lstatSync)(credPath); }
+  catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") return failCred(); }
+  if (credStat) {
+    if (!credStat.isFile()) return failCred();
+    try { fs.unlinkSync(credPath); }
+    catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") return failCred(); }
   }
-
+  let failedCount = 0;
+  if (hasMachineDir) {
+    if (opts.preserveLaunchLock) {
+      try {
+        for (const name of fs.readdirSync(machineDir)) {
+          if (name === "daemon.launch.lock") continue;
+          try { fs.rmSync(path.join(machineDir, name), RM_RETRY_OPTS); }
+          catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") failedCount += 1; }
+        }
+      } catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") failedCount += 1; }
+    } else {
+      try { fs.rmSync(machineDir, RM_RETRY_OPTS); }
+      catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") failedCount += 1; }
+    }
+  }
   for (const botId of opts.deletedBotIds ?? []) {
-    removeManagedBotDirectory(opts.baseDir, botId, opts.log);
+    const existed = isSafeManagedBotId(botId) && isRealDirectory(path.resolve(opts.baseDir, botId));
+    if (existed && !removeManagedBotDirectory(opts.baseDir, botId, opts.log)) failedCount += 1;
   }
-  return true;
+  if (failedCount > 0) {
+    opts.log?.warn("deleted machine storage cleanup partial failure", { machineId: validatedId, failedCount });
+    return { status: "partial_fail", failedCount };
+  }
+  return { status: "cleaned", failedCount: 0 };
+}
+
+export function purgeDeletedMachineStorage(opts: {
+  baseDir: string; machineId: string; deletedBotIds?: readonly string[];
+  isPidAlive?: (pid: number) => boolean; log?: Pick<Logger, "warn">;
+}): boolean {
+  const result = purgeDeletedMachineStorageDetailed(opts);
+  return result.status === "cleaned" || result.status === "partial_fail";
 }

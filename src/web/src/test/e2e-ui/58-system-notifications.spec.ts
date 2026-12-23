@@ -59,6 +59,51 @@ async function installDesktopNotificationBridge(
         core: {
           Channel,
           invoke: async (command: string, args?: Record<string, unknown>) => {
+            if (command === "desktop_runtime_boot_listen") {
+              return {
+                registrationId: 1,
+                snapshot: {
+                  phase: "ready",
+                  downloadedBytes: 0,
+                  totalBytes: null,
+                  currentAsset: null,
+                  errorMessage: null,
+                  retryable: false,
+                },
+              }
+            }
+            if (command === "desktop_runtime_boot_unlisten") return undefined
+            if (command === "desktop_runtime_boot_status") {
+              return {
+                phase: "ready",
+                downloadedBytes: 0,
+                totalBytes: null,
+                currentAsset: null,
+                errorMessage: null,
+                retryable: false,
+              }
+            }
+            if (command === "desktop_set_active_account") return 1
+            if (command === "daemon_local_bridge_status") {
+              return {
+                available: false,
+                protocolVersion: null,
+                machineId: null,
+                ownerUserId: null,
+              }
+            }
+            if (command === "daemon_local_machines") {
+              return { status: "known", machines: [] }
+            }
+            if (command === "daemon_auto_pair_eligibility") {
+              return {
+                eligible: false,
+                pairGuardBlocked: true,
+                pairInProgress: false,
+                hasOwnedLocalMachine: false,
+                discoveryUnknown: false,
+              }
+            }
             if (command === "desktop_system_notification_listen") {
               state.listener = args?.channel as typeof state.listener
               return 1

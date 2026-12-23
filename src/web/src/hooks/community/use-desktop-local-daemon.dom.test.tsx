@@ -6,7 +6,6 @@ import { renderCommunity } from "@/test/community-owner-harness"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import {
-  AUTO_RESTART_COOLDOWN_MS,
   LOCAL_BOOT_STEP_TIMEOUT_MS,
   useDesktopLocalReconnect,
   useDesktopRuntimeBoot,
@@ -14,16 +13,16 @@ import {
   type LocalReconnectOutcome,
 } from "@/hooks/community/use-desktop-local-daemon"
 import {
+  beginLocalMachineReconnect,
+  cleanupDeletedLocalMachine,
   getAutoPairedMachineIdForAccount,
-  isLocalAutoRestartSuppressed,
   isLocalMachineReconnecting,
   resetDesktopLocalDaemonForTest,
-  suppressLocalAutoRestart,
   type LocalDaemonMachine,
 } from "@/lib/community/desktop-local-daemon"
 import { resetDesktopRuntimeBootForTest } from "@/lib/community/desktop-runtime-boot"
 import { isOutdatedNativeError } from "@/lib/community/native-error"
-import { ApiError } from "@/lib/errors"
+import { ApiError, CommunityApiError } from "@/lib/errors"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
 const mocks = vi.hoisted(() => ({
@@ -204,6 +203,8 @@ function BootHarness({
     <div>
       <span data-testid="blocking">{String(state.blocking)}</span>
       <span data-testid="phase">{state.phase}</span>
+      <span data-testid="connection-outcome">{state.connectionOutcome.kind}</span>
+      <span data-testid="connection-outcome-detail">{JSON.stringify(state.connectionOutcome)}</span>
       <span data-testid="starting-stage">{state.startingStage ?? ""}</span>
       <span data-testid="starting-elapsed">{String(state.startingElapsedMs)}</span>
       <span data-testid="offline">{String(state.offline)}</span>
@@ -288,20 +289,24 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     mocks.onlineAccount.current = true
   })
 
-  it("auto-restarts an offline local machine with no running daemon and clears reconnecting once online", async () => {
+  it("cold-boot auto-starts an offline local machine with no running daemon and clears reconnecting once online", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: false,
+      machineId: null,
+      ownerUserId: null,
+    })
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
       if (cmd === "desktop_runtime_boot_unlisten") return undefined
       if (cmd === "daemon_local_machines") return [makeLocalRecord()]
-      if (cmd === "daemon_runtime_capability") {
-        return { available: true, reason: null, nodeVersion: "v22.14.0" }
-      }
       if (cmd === "daemon_start_local") {
         return { success: true, alreadyRunning: false, message: "Daemon started" }
       }
       throw new Error(`unexpected command ${cmd}`)
     })
 
+    const finishReconnect = beginLocalMachineReconnect("cm_local00001")
+    finishReconnect({ keepUntilOnlineMs: 15_000 })
     const view = renderCommunity(<UnifiedSchedulerHarness />)
     await waitFor(() => {
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_start_local", {
@@ -319,15 +324,18 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     })
   })
 
-  it("skips auto-restart when daemon is running, busy, remote, another owner, or explicitly disconnected", async () => {
+  it("skips cold-boot start when daemon is running, busy, remote, or another owner", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: false,
+      machineId: null,
+      ownerUserId: null,
+    })
     mocks.machines.current = [
       makeMachine({ id: "cm_running01" }),
       makeMachine({ id: "cm_busy00002" }),
       makeMachine({ id: "cm_remote003" }),
       makeMachine({ id: "cm_otheru004" }),
-      makeMachine({ id: "cm_stopped05" }),
     ]
-    suppressLocalAutoRestart("cm_stopped05")
 
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
@@ -337,11 +345,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
           makeLocalRecord({ machineId: "cm_running01", running: true }),
           makeLocalRecord({ machineId: "cm_busy00002", busy: true }),
           makeLocalRecord({ machineId: "cm_otheru004", ownerUserId: "u_bob" }),
-          makeLocalRecord({ machineId: "cm_stopped05" }),
         ]
-      }
-      if (cmd === "daemon_runtime_capability") {
-        return { available: true, reason: null, nodeVersion: "v22.14.0" }
       }
       throw new Error(`should not spawn daemon: ${cmd}`)
     })
@@ -350,65 +354,39 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     await waitFor(() => {
       expect(view.getByTestId("auto-restart-state")).toHaveAttribute(
         "data-local-ids",
-        "cm_running01,cm_busy00002,cm_otheru004,cm_stopped05",
+        "cm_running01,cm_busy00002,cm_otheru004",
       )
     })
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_start_local", expect.anything())
   })
 
-  it("caps auto-restart to 2 attempts with 30s cooldown per offline episode", async () => {
-    let nowMs = 100_000
-    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs)
-
+  it("stays stopped mid-session without background auto-restart fighting manual Stop or window focus", async () => {
+    mocks.machines.current = [makeMachine({ status: "online" })]
+    let localRunning = true
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
       if (cmd === "desktop_runtime_boot_unlisten") return undefined
-      if (cmd === "daemon_local_machines") return [makeLocalRecord()]
-      if (cmd === "daemon_runtime_capability") {
-        return { available: true, reason: null, nodeVersion: "v22.14.0" }
-      }
-      if (cmd === "daemon_start_local") {
-        return { success: false, alreadyRunning: false, message: "network down" }
-      }
-      throw new Error(`unexpected ${cmd}`)
+      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: localRunning })]
+      throw new Error(`should not auto-restart mid-session: ${cmd}`)
     })
 
-    renderCommunity(<UnifiedSchedulerHarness />)
+    const view = renderCommunity(<UnifiedSchedulerHarness />)
     await waitFor(() => {
-      expect(
-        mocks.tauriInvoke.mock.calls.filter(([cmd]) => cmd === "daemon_start_local"),
-      ).toHaveLength(1)
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_local_machines")
     })
 
-    nowMs += 5_000
+    // User stops the daemon mid-session -> machine goes offline and window regains focus.
+    // Desktop stays open and NEVER background auto-restarts!
+    localRunning = false
+    mocks.machines.current = [makeMachine({ status: "offline" })]
+    view.rerender(<UnifiedSchedulerHarness />)
     await act(async () => {
       window.dispatchEvent(new Event("focus"))
       await Promise.resolve()
-    })
-    expect(
-      mocks.tauriInvoke.mock.calls.filter(([cmd]) => cmd === "daemon_start_local"),
-    ).toHaveLength(1)
-
-    nowMs += AUTO_RESTART_COOLDOWN_MS + 1_000
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
       await Promise.resolve()
     })
-    await waitFor(() => {
-      expect(
-        mocks.tauriInvoke.mock.calls.filter(([cmd]) => cmd === "daemon_start_local"),
-      ).toHaveLength(2)
-    })
-
-    nowMs += AUTO_RESTART_COOLDOWN_MS + 5_000
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
-      await Promise.resolve()
-    })
-    expect(
-      mocks.tauriInvoke.mock.calls.filter(([cmd]) => cmd === "daemon_start_local"),
-    ).toHaveLength(2)
-    nowSpy.mockRestore()
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_start_local", expect.anything())
+    view.unmount()
   })
 
   it("auto-connects this local computer on Reconnect without opening manual setup, and falls back for remote/outdated/failure", async () => {
@@ -508,53 +486,24 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
-  it("keeps Disconnect suppression across online refetch and remount, clearing only on offline->online recovery", async () => {
-    mocks.machines.current = [makeMachine({ status: "online" })]
+  it("always auto-starts a previously stopped owned local daemon when Desktop opens (no Stop suppression)", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: false,
+      machineId: null,
+      ownerUserId: null,
+    })
+    mocks.machines.current = [makeMachine({ status: "offline" })]
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
       if (cmd === "desktop_runtime_boot_unlisten") return undefined
-      if (cmd === "daemon_local_machines") return [makeLocalRecord()]
-      if (cmd === "daemon_runtime_capability") {
-        return { available: true, reason: null, nodeVersion: "v22.14.0" }
-      }
+      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false, hasLaunchRecord: true })]
       if (cmd === "daemon_start_local") {
-        return { success: true, alreadyRunning: false, message: "Daemon started" }
+        return { success: true, alreadyRunning: false, busy: false, message: "Daemon started" }
       }
       throw new Error(`unexpected ${cmd}`)
     })
 
-    const view = renderCommunity(<UnifiedSchedulerHarness />)
-    suppressLocalAutoRestart("cm_local00001")
-    expect(isLocalAutoRestartSuppressed("cm_local00001")).toBe(true)
-
-    mocks.machines.current = [makeMachine({ status: "online", updatedAt: "2026-12-19T12:01:00.000Z" })]
-    view.rerender(<UnifiedSchedulerHarness />)
-    expect(isLocalAutoRestartSuppressed("cm_local00001")).toBe(true)
-
-    mocks.machines.current = [makeMachine({ status: "offline" })]
-    view.rerender(<UnifiedSchedulerHarness />)
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
-      await Promise.resolve()
-    })
-    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_start_local", expect.anything())
-
-    view.unmount()
-    const reloaded = renderCommunity(<UnifiedSchedulerHarness />)
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
-      await Promise.resolve()
-    })
-    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_start_local", expect.anything())
-
-    mocks.machines.current = [makeMachine({ status: "online" })]
-    reloaded.rerender(<UnifiedSchedulerHarness />)
-    await waitFor(() => {
-      expect(isLocalAutoRestartSuppressed("cm_local00001")).toBe(false)
-    })
-
-    mocks.machines.current = [makeMachine({ status: "offline" })]
-    reloaded.rerender(<UnifiedSchedulerHarness />)
+    renderCommunity(<UnifiedSchedulerHarness />)
     await waitFor(() => {
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_start_local", {
         machineId: "cm_local00001",
@@ -562,6 +511,218 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
         authGeneration: expect.any(Number),
       })
     })
+  })
+
+  it("R9 #1 & #3: confirms deletion ONLY via primary-D1 GET /api/community/machines/:id 404 (bound to accountId), continues to auto-pair on cleaned, and fail-stops on partial_fail/abort/timeout", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false, machineId: null, ownerUserId: null })
+    const notFoundEnvelope = new CommunityApiError(
+      { code: "not_found", message: "machine not found", retryable: false },
+      404,
+      "machine not found",
+      "/api/community/machines/cm_local00001",
+    )
+
+    // 1) Primary-D1 404 machine-not-found -> passes authenticationAccount on BOTH GET /:id and POST /pair,
+    //    cleans dead local creds, NEVER calls daemon_start_local, and continues cleanly into auto first-pair.
+    mocks.apiFetch
+      .mockRejectedValueOnce(notFoundEnvelope)
+      .mockResolvedValueOnce({ tokenId: `cmt_${"c".repeat(32)}`, expiresAt: "2026-12-24T01:00:00Z" })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "desktop_runtime_boot_unlisten") return undefined
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: true })] }
+      if (cmd === "daemon_cleanup_deleted_local_machine") return { outcome: "cleaned" }
+      if (cmd === "daemon_auto_pair_eligibility") return { eligible: true, pairGuardBlocked: false, pairInProgress: false, hasOwnedLocalMachine: false, discoveryUnknown: false }
+      if (cmd === "daemon_pair") return { success: true, message: "paired", machineId: "cm_new_after_clean" }
+      throw new Error(`unexpected ${cmd}`)
+    })
+
+    const cleanedView = renderBootHarness()
+    await waitFor(() => {
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        "/api/community/machines/cm_local00001",
+        expect.objectContaining({ method: "GET", authenticationAccount: "u_alice", signal: expect.any(AbortSignal) }),
+      )
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        "/api/community/machines/pair",
+        expect.objectContaining({ method: "POST", authenticationAccount: "u_alice" }),
+      )
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_cleanup_deleted_local_machine", {
+        machineId: "cm_local00001", expectedOwnerUserId: "u_alice", authGeneration: expect.any(Number),
+      })
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("cm_new_after_clean")
+    })
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_start_local", expect.anything())
+    cleanedView.unmount()
+
+    // 2) R9 #3 Fail-Stop: partial_fail / skipped_running / IPC error NEVER fall through to daemon_start_local.
+    const rawNotFound = Object.assign(new ApiError("machine not found", 404), { code: "MACHINE_NOT_FOUND" })
+    for (const scenario of [
+      { label: "partial_fail", invoke: async () => ({ outcome: "partial_fail" }), detail: "cleanup_partial_fail" },
+      { label: "skipped_running", invoke: async () => ({ outcome: "skipped_running" }), detail: "cleanup_skipped_running" },
+      { label: "ipc_throw", invoke: async () => { throw new Error("ipc boom") }, detail: "cleanup_error" },
+    ]) {
+      resetDesktopRuntimeBootForTest()
+      resetDesktopLocalDaemonForTest()
+      mocks.apiFetch.mockReset()
+      mocks.tauriInvoke.mockReset()
+      mocks.apiFetch.mockRejectedValueOnce(scenario.label === "partial_fail" ? rawNotFound : notFoundEnvelope)
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+        if (cmd === "desktop_runtime_boot_unlisten") return undefined
+        if (cmd === "daemon_local_machines") return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: true })] }
+        if (cmd === "daemon_cleanup_deleted_local_machine") return await scenario.invoke()
+        throw new Error(`must not call ${cmd} on ${scenario.label}`)
+      })
+      const failStopView = renderBootHarness()
+      await waitFor(() => {
+        expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+        expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent(scenario.detail)
+        expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+      })
+      expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_start_local", expect.anything())
+      failStopView.unmount()
+    }
+
+    // 3) Cookie-switch AbortError on GET /:id and hung GET /:id boot timeout keep credentials intact (zero cleanup/start).
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.apiFetch.mockReset()
+    mocks.tauriInvoke.mockReset()
+    mocks.apiFetch.mockRejectedValueOnce(new DOMException("Request account no longer matches session", "AbortError"))
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "desktop_runtime_boot_unlisten") return undefined
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: true })] }
+      throw new Error(`must not call ${cmd} on account mismatch`)
+    })
+    const mismatchView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("primary_verify_aborted")
+    })
+    mismatchView.unmount()
+
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.apiFetch.mockReset()
+    mocks.tauriInvoke.mockReset()
+    let verifySignal: AbortSignal | undefined
+    mocks.apiFetch.mockImplementationOnce((_path: string, init?: { signal?: AbortSignal }) => {
+      verifySignal = init?.signal
+      return new Promise(() => {})
+    })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "desktop_runtime_boot_unlisten") return undefined
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: true })] }
+      throw new Error(`must not call ${cmd} on timeout`)
+    })
+    const timeoutView = renderBootHarness({ localStepTimeoutMs: 25 })
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("primary_verify_timeout")
+    })
+    expect(verifySignal?.aborted).toBe(true)
+    timeoutView.unmount()
+  })
+
+  it("R9 #1: keeps credentials on 200, 409 MACHINE_OFFLINE, non-machine 404, and 503/network errors (never deletes)", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false, machineId: null, ownerUserId: null })
+    const nonDeleteResponses: Array<{ label: string; setup: () => void }> = [
+      { label: "200_online", setup: () => { mocks.apiFetch.mockResolvedValueOnce({ machineId: "cm_local00001", status: "online" }) } },
+      { label: "409_offline", setup: () => { mocks.apiFetch.mockRejectedValueOnce(new CommunityApiError({ code: "idempotency_conflict", message: "Target machine is offline", retryable: false }, 409)) } },
+      { label: "404_generic", setup: () => { mocks.apiFetch.mockRejectedValueOnce(new ApiError("Not Found", 404)) } },
+      { label: "404_other_resource", setup: () => { mocks.apiFetch.mockRejectedValueOnce(new CommunityApiError({ code: "not_found", message: "channel not found", retryable: false }, 404)) } },
+      { label: "503_transient", setup: () => { mocks.apiFetch.mockRejectedValueOnce(new ApiError("Service Unavailable", 503)) } },
+    ]
+    for (const c of nonDeleteResponses) {
+      resetDesktopRuntimeBootForTest()
+      resetDesktopLocalDaemonForTest()
+      mocks.apiFetch.mockReset()
+      mocks.tauriInvoke.mockReset()
+      c.setup()
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+        if (cmd === "desktop_runtime_boot_unlisten") return undefined
+        if (cmd === "daemon_local_machines") return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: true })] }
+        if (cmd === "daemon_start_local") return { success: true, alreadyRunning: false, busy: false, message: "started" }
+        throw new Error(`unexpected ${cmd} in ${c.label}`)
+      })
+      const view = renderBootHarness()
+      await waitFor(() => {
+        expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_start_local", expect.objectContaining({ machineId: "cm_local00001" }))
+        expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+      })
+      expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_cleanup_deleted_local_machine", expect.anything())
+      view.unmount()
+    }
+    for (const outcome of ["rotated", "unknown_liveness", "partial_fail", "skipped_running", "cleaned"] as const) {
+      mocks.tauriInvoke.mockResolvedValueOnce({ outcome })
+      expect(await cleanupDeletedLocalMachine("cm_local00001")).toEqual({ outcome })
+    }
+    mocks.tauriInvoke.mockRejectedValueOnce(new Error("shell failure"))
+    expect(await cleanupDeletedLocalMachine("cm_local00001")).toEqual({ outcome: "error" })
+  })
+
+  it("normalizes legacy { success: false, alreadyRunning: true } without busy field as busy error on cold boot", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: false,
+      machineId: null,
+      ownerUserId: null,
+    })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "desktop_runtime_boot_unlisten") return undefined
+      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false, hasLaunchRecord: true })]
+      if (cmd === "daemon_start_local") {
+        return { success: false, alreadyRunning: true, message: "already in progress" }
+      }
+      return undefined
+    })
+
+    const view = renderCommunity(<BootHarness />)
+    await waitFor(() => {
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+      expect(screen.getByTestId("phase")).toHaveTextContent("error")
+    })
+    view.unmount()
+  })
+
+  it("treats started.busy=true on Logo boot as retryable error instead of false-ready and recovers cleanly on Retry", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: false,
+      machineId: null,
+      ownerUserId: null,
+    })
+    let startCall = 0
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "desktop_runtime_boot_unlisten") return undefined
+      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false, hasLaunchRecord: true })]
+      if (cmd === "daemon_start_local") {
+        startCall += 1
+        if (startCall === 1) {
+          return { success: false, alreadyRunning: false, busy: true, message: "A connection request is already in progress." }
+        }
+        return { success: true, alreadyRunning: false, busy: false, message: "connected" }
+      }
+      return undefined
+    })
+
+    const bootView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+      expect(screen.getByTestId("phase")).toHaveTextContent("error")
+    })
+    fireEvent.click(screen.getByText("Retry"))
+    await waitFor(() => {
+      expect(startCall).toBe(2)
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+    })
+    bootView.unmount()
   })
 
   it("prevents auto-restart from racing manual Reconnect and maps in-progress errors cleanly without blocking remote machines", async () => {
@@ -801,7 +962,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
       expiresAt: "2026-12-23T01:00:00Z",
     })
 
-    const view = renderCommunity(<UnifiedSchedulerHarness accountId="u_slow" onlineAccount />)
+    const view = renderBootHarness({ accountId: "u_slow", onlineAccount: true })
 
     await act(async () => {
       await Promise.resolve()
@@ -823,10 +984,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     expect(events.indexOf("sync:done:u_slow")).toBeLessThan(events.indexOf("eligibility:1"))
     expect(mocks.apiFetch).not.toHaveBeenCalled()
 
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
-      await Promise.resolve()
-    })
+    fireEvent.click(screen.getByText("Retry"))
     await waitFor(() => {
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_pair", {
         machineKey: pairToken,
@@ -848,7 +1006,7 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
 
   it("defers auto-pair without minting a token or poisoning autoPairAttemptedRef while pairInProgress is true", async () => {
     mocks.machines.current = []
-    mocks.onlineAccount.current = false
+    mocks.onlineAccount.current = true
     mocks.refreshLocalBridgeStatus.mockResolvedValue({
       available: false,
       machineId: null,
@@ -869,7 +1027,6 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
             pairGuardBlocked: false,
             pairInProgress: true,
             hasOwnedLocalMachine: false,
-            manualStopSuppressed: false,
           }
         }
         return {
@@ -877,7 +1034,6 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
           pairGuardBlocked: false,
           pairInProgress: false,
           hasOwnedLocalMachine: false,
-          manualStopSuppressed: false,
         }
       }
       if (cmd === "daemon_pair") {
@@ -890,25 +1046,16 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
       expiresAt: "2026-12-23T01:00:00Z",
     })
 
-    // Boot while offline so Logo boot finishes without pairing, then go online for background scheduler.
-    const view = renderCommunity(<UnifiedSchedulerHarness accountId="u_busy" onlineAccount={false} />)
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    mocks.onlineAccount.current = true
-    view.rerender(<UnifiedSchedulerHarness accountId="u_busy" onlineAccount />)
+    const view = renderBootHarness({ accountId: "u_busy", onlineAccount: true })
     await waitFor(() => {
       expect(eligibilityCalls).toBe(1)
+      expect(screen.getByTestId("phase")).toHaveTextContent("error")
     })
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_pair", expect.anything())
 
-    // Once the in-flight pair finishes, a subsequent wake can auto-pair cleanly.
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"))
-      await Promise.resolve()
-    })
+    // Once the in-flight pair finishes, Retry auto-pairs cleanly.
+    fireEvent.click(screen.getByText("Retry"))
     await waitFor(() => {
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_pair", {
         machineKey: pairToken,
@@ -968,6 +1115,12 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
   it("unblocks immediately when Bridge v1 is already running for the active account", async () => {
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") {
+        return {
+          status: "known",
+          machines: [makeLocalRecord({ machineId: "cm_running01", running: true })],
+        }
+      }
       return undefined
     })
     mocks.refreshLocalBridgeStatus.mockResolvedValue({
@@ -1397,6 +1550,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") {
+        return { status: "known", machines: [makeLocalRecord({ machineId: "cm_sync_ok", running: true })] }
+      }
       return undefined
     })
 
@@ -1577,8 +1733,13 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBeNull()
 
-    // Daemon completes pairing before user clicks Try again; retry discovers the local machine and records it.
+    // Daemon completes pairing before user clicks Try again; retry discovers the local machine and verifies its Bridge.
     attempt = 1
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: true,
+      machineId: "cm_retry_paired01",
+      ownerUserId: "u_alice",
+    })
     fireEvent.click(screen.getByText("Retry"))
     await waitFor(() => {
       expect(screen.getByTestId("blocking")).toHaveTextContent("false")
@@ -1632,8 +1793,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
     renderBootHarness()
     await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
     })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBeNull()
   })
 
@@ -1671,8 +1833,13 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     expect(getAutoPairedMachineIdForAccount("u_alice")).toBeNull()
 
-    // In-flight pair finishes before Retry; Retry discovers the owned local machine and records it for Pick an agent.
+    // In-flight pair finishes before Retry; Retry discovers the owned local machine and verifies its Bridge.
     phase = "completed"
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: true,
+      machineId: "cm_remount_paired01",
+      ownerUserId: "u_alice",
+    })
     fireEvent.click(screen.getByText("Retry"))
     await waitFor(() => {
       expect(screen.getByTestId("blocking")).toHaveTextContent("false")
@@ -1805,6 +1972,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") {
+        return { status: "known", machines: [makeLocalRecord({ machineId: "cm_sync_online", running: true })] }
+      }
       return undefined
     })
 
@@ -1923,6 +2093,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     // 1) Bridge v1 already available for accountId.
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") {
+        return { status: "known", machines: [makeLocalRecord({ machineId: "cm_bridge_off01", running: true })] }
+      }
       return undefined
     })
     mocks.refreshLocalBridgeStatus.mockResolvedValue({
@@ -1937,7 +2110,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     bridgeView.unmount()
 
-    // 2) Owned local machine already running.
+    // 2) Owned local machine reporting running WITHOUT verified Bridge -> discovery_unknown (never fake-ready).
     resetDesktopRuntimeBootForTest()
     resetDesktopLocalDaemonForTest()
     mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false, machineId: null, ownerUserId: null })
@@ -1948,28 +2121,12 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     const runningView = renderBootHarness()
     await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
     })
     runningView.unmount()
 
-    // 3) Owned local machine explicitly disconnected (suppressed).
-    resetDesktopRuntimeBootForTest()
-    resetDesktopLocalDaemonForTest()
-    suppressLocalAutoRestart("cm_local00001")
-    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
-      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false })]
-      return undefined
-    })
-    const suppressedView = renderBootHarness()
-    await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
-      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
-    })
-    suppressedView.unmount()
-
-    // 4) Owned local machine without launch record.
+    // 3) Owned local machine without launch record.
     resetDesktopRuntimeBootForTest()
     resetDesktopLocalDaemonForTest()
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
@@ -1987,6 +2144,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
   it("auto-recovers native boot error on window online without forcing cached slot replacement", async () => {
     Object.defineProperty(navigator, "onLine", { value: false, configurable: true })
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: true,
+      machineId: "cm_local00001",
+      ownerUserId: "u_alice",
+    })
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") {
         return {
@@ -2153,18 +2315,22 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     const busyView = renderBootHarness()
     await waitFor(() => {
-      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+      expect(screen.getByTestId("phase")).toHaveTextContent("error")
     })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
     expect(mocks.reportClientError).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ kind: "boot_timing" }),
     )
     busyView.unmount()
 
-    // 1b) Already-running fast-exit ({ success: true, alreadyRunning: true }) -> settles without emitting fake restart boot_timing telemetry.
+    // 1b) Already-running fast-exit ({ success: true, alreadyRunning: true }) with verified Bridge -> settles without emitting fake restart boot_timing telemetry.
     resetDesktopRuntimeBootForTest()
     resetDesktopLocalDaemonForTest()
     mocks.reportClientError.mockClear()
+    mocks.refreshLocalBridgeStatus
+      .mockResolvedValueOnce({ available: false, machineId: null, ownerUserId: null })
+      .mockResolvedValueOnce({ available: true, machineId: "cm_local00001", ownerUserId: "u_alice" })
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
       if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false })]
@@ -2176,6 +2342,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     const alreadyRunningView = renderBootHarness()
     await waitFor(() => {
       expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
     })
     expect(mocks.reportClientError).not.toHaveBeenCalledWith(
       expect.anything(),
@@ -2293,5 +2460,207 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       }),
     )
     pairView.unmount()
+  })
+
+  it("never produces fake Connected on missing launch record, auth_rejected, unknown discovery, or unready eligibility (Convergence #1 & #2)", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false, machineId: null, ownerUserId: null })
+    const resetCase = () => {
+      resetDesktopRuntimeBootForTest()
+      resetDesktopLocalDaemonForTest()
+      mocks.apiFetch.mockReset()
+    }
+
+    // 1) Missing launch record -> explicit reconnect_required (non-blocking, NEVER connected, NEVER auto-pairs).
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: false })] }
+      return undefined
+    })
+    const missingLaunchView = renderBootHarness()
+    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("reconnect_required") })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("missing_launch_record")
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+    missingLaunchView.unmount()
+
+    // 2) Cold-boot deleted-machine cleanup returning `rotated` -> explicit reconnect_required (NEVER connected).
+    resetCase()
+    mocks.apiFetch.mockRejectedValueOnce(new CommunityApiError({ code: "not_found", message: "machine not found", retryable: false }, 404))
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: true })] }
+      if (cmd === "daemon_cleanup_deleted_local_machine") return { outcome: "rotated" }
+      return undefined
+    })
+    const authRejectedView = renderBootHarness()
+    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("reconnect_required") })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("auth_rejected")
+    authRejectedView.unmount()
+
+    // 3) Native discovery returning { status: "unknown" } -> explicit discovery_unknown (blocking error) & NEVER calls POST /pair!
+    resetCase()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return { status: "unknown", reason: "daemons_dir_unreadable" }
+      return undefined
+    })
+    const unknownDirView = renderBootHarness()
+    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown") })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    expect(screen.getByTestId("phase")).toHaveTextContent("error")
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+    unknownDirView.unmount()
+
+    // 4) daemon_local_machines IPC failure -> explicit discovery_unknown (NEVER collapses to [] / auto-pair!).
+    resetCase()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") throw new Error("permission denied reading daemons dir")
+      return undefined
+    })
+    const ipcErrView = renderBootHarness()
+    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown") })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+    ipcErrView.unmount()
+
+    // 5) daemon_auto_pair_eligibility returning discoveryUnknown -> discovery_unknown (NEVER connected!).
+    resetCase()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [] }
+      if (cmd === "daemon_auto_pair_eligibility") return { eligible: false, pairGuardBlocked: false, hasOwnedLocalMachine: false, discoveryUnknown: true }
+      return undefined
+    })
+    const unreadyEligView = renderBootHarness()
+    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown") })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+    unreadyEligView.unmount()
+
+    // 6) Cookie-switch AbortError on POST /pair -> discovery_unknown (account_mismatch, NEVER pairs under wrong account!).
+    resetCase()
+    mocks.apiFetch.mockRejectedValueOnce(new DOMException("Request account no longer matches session", "AbortError"))
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [] }
+      if (cmd === "daemon_auto_pair_eligibility") return { eligible: true, pairGuardBlocked: false, hasOwnedLocalMachine: false, discoveryUnknown: false }
+      throw new Error(`must not call ${cmd} on pair account mismatch`)
+    })
+    const pairMismatchView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("account_mismatch")
+    })
+    pairMismatchView.unmount()
+
+    // 7) Outdated shell lacking daemon_local_machines -> explicit incompatible_shell (non-blocking, NOT connected).
+    resetCase()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") throw new Error("Command daemon_local_machines not found")
+      return undefined
+    })
+    const outdatedView = renderBootHarness()
+    await waitFor(() => { expect(screen.getByTestId("connection-outcome")).toHaveTextContent("incompatible_shell") })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+    outdatedView.unmount()
+  })
+
+  it("R4 P1 #7: seals remaining fake-ready/non-local leaks (bridge-unavailable running, unverified alreadyRunning, malformed pair token, exit-before-running)", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: false,
+      machineId: null,
+      ownerUserId: null,
+    })
+
+    // 1) Running owned local machine with unavailable Bridge -> discovery_unknown (NEVER no_local_needed or connected!).
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") {
+        return { status: "known", machines: [makeLocalRecord({ running: true, hasLaunchRecord: true })] }
+      }
+      return undefined
+    })
+    const noBridgeView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+    })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("bridge_unavailable")
+    noBridgeView.unmount()
+
+    // 2) startLocalDaemon returning { success: true, alreadyRunning: true } without verified Bridge -> discovery_unknown (NEVER fake connected!).
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") {
+        return { status: "known", machines: [makeLocalRecord({ running: false, hasLaunchRecord: true })] }
+      }
+      if (cmd === "daemon_start_local") {
+        return { success: true, alreadyRunning: true, busy: false, message: "already running" }
+      }
+      return undefined
+    })
+    const unverifiedAlreadyView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+    })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    unverifiedAlreadyView.unmount()
+
+    // 3) Malformed /api/community/machines/pair response (missing cmt_ prefix) -> retryable error (NEVER no_local_needed!).
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.apiFetch.mockReset()
+    mocks.apiFetch.mockResolvedValueOnce({ tokenId: "not_a_valid_token" })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [] }
+      if (cmd === "daemon_auto_pair_eligibility") {
+        return {
+          eligible: true,
+          pairGuardBlocked: false,
+          hasOwnedLocalMachine: false,
+          discoveryUnknown: false,
+        }
+      }
+      return undefined
+    })
+    const badTokenView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("error")
+    })
+    expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    badTokenView.unmount()
+
+    // 4) Re-verifying alreadyRunning rejects a Bridge returning a DIFFERENT machineId for same owner!
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.refreshLocalBridgeStatus
+      .mockResolvedValueOnce({ available: false, machineId: null, ownerUserId: null })
+      .mockResolvedValueOnce({ available: true, machineId: "cm_other_same_owner", ownerUserId: "u_alice" })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") {
+        return {
+          status: "known",
+          machines: [makeLocalRecord({ machineId: "cm_local00001", running: false })],
+        }
+      }
+      if (cmd === "daemon_start_local") {
+        return { success: true, alreadyRunning: true, busy: false, message: "already running" }
+      }
+      return undefined
+    })
+    const wrongMachineView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("discovery_unknown")
+      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("bridge_unavailable")
+    })
+    wrongMachineView.unmount()
   })
 })

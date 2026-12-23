@@ -1,4 +1,4 @@
-import { DEFAULT_BASE_DIR, daemonsDir, daemonDirById, validateMachineId, isDaemonId, pidfilePathById, statusFilePathById, isProcessAlive, readPidFile, removeOwnedFile, removePidFileIfMatches, removeReplacementLockIfMatches, acquireDaemonReplacementLock, acquireCoarseLock, acquireLaunchLock, commitFinalPidfile, reconcileLegacyMachineKeyOwnership, stopExactPid, stopExactDaemonPid, credentialFilePathByMachineId, readCredentialFile, writeCredentialFile, readDaemonLaunchRecord, findExistingCredentialForBearer, daemonProcessArguments } from "./daemon-state.js";
+import { DEFAULT_BASE_DIR, daemonsDir, daemonDirById, validateMachineId, isDaemonId, pidfilePathById, statusFilePathById, probeRawPidLiveness, readPidFile, removeOwnedFile, removePidFileIfMatches, removeReplacementLockIfMatches, acquireDaemonReplacementLock, acquireCoarseLock, acquireLaunchLock, commitFinalPidfile, reconcileLegacyMachineKeyOwnership, stopExactPid, stopExactDaemonPid, credentialFilePathByMachineId, readCredentialFile, writeCredentialFile, readDaemonLaunchRecord, findExistingCredentialForBearer, daemonProcessArguments } from "./daemon-state.js";
 
 import { sameDaemonOwnership } from "./daemon-ownership.js";
 import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
@@ -98,11 +98,9 @@ export function daemonList(opts: DaemonListOpts): DaemonInfo[] {
   const pushRow = (id: string, pidfile: string, statusPath: string | null): void => {
     const data = readPidFile(pidfile);
     if (!data) return;
-    const alive = isProcessAlive(data.pid);
-    if (!alive) {
-
-      removePidFileIfMatches(pidfile, data);
-    }
+    const liveness = probeRawPidLiveness(data.pid);
+    const alive = liveness === "alive";
+    if (liveness === "dead") removePidFileIfMatches(pidfile, data);
 
     let agents: number | null = null;
     let running: number | null = null;
@@ -265,11 +263,9 @@ async function stopByPidfile(pf: string, notFoundHint: string): Promise<void> {
     log.info(notFoundHint);
     return;
   }
-  if (!isProcessAlive(data.pid)) {
-    log.info(`stale pidfile (pid ${data.pid} is not running) — removing`);
-    removePidFileIfMatches(pf, data);
-    return;
-  }
+  const liveness = probeRawPidLiveness(data.pid);
+  if (liveness === "dead") { log.info(`stale pidfile (pid ${data.pid} is not running) — removing`); removePidFileIfMatches(pf, data); return; }
+  if (liveness === "unknown") throw new Error(`cannot verify daemon process liveness (pid ${data.pid}); refusing to stop`);
 
   log.info(`sending SIGTERM to daemon (pid ${data.pid})…`);
   await stopExactPid(data.pid);
@@ -308,6 +304,10 @@ export interface DaemonStartOpts {
   readEnvironment?: typeof readShellEnvironment;
   /** Internal test/DI platform override. */
   platform?: NodeJS.Platform;
+  /** Internal test seam invoked immediately before acquiring launchLock. */
+  onBeforeLaunchLock?: (machineId: string) => void;
+  /** Internal expected ownerUserId when launching from a persisted credential. */
+  expectedOwnerUserId?: string;
 }
 
 export interface DaemonReconnectOpts {
@@ -470,24 +470,28 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
     env: opts.runnerEnv ?? process.env,
   });
   const ownerToken = crypto.randomBytes(24).toString("base64url");
-  const persisted = rawKey.startsWith("cmk_")
-    ? findExistingCredentialForBearer(baseDir, rawKey)
-    : null;
-  const reconnectMachineId = rawKey.startsWith("cmt_")
-    && opts.expectedMachineId
-    && opts.resumeRequestId
-    ? validateMachineId(opts.expectedMachineId)
-    : undefined;
+  const persisted = rawKey.startsWith("cmk_") ? findExistingCredentialForBearer(baseDir, rawKey) : null;
+  const persistedMachineId = rawKey.startsWith("cmk_") && (persisted || opts.expectedMachineId)
+    ? validateMachineId(persisted?.machineId ?? opts.expectedMachineId!) : undefined;
+  const reconnectMachineId = rawKey.startsWith("cmt_") && opts.expectedMachineId && opts.resumeRequestId
+    ? validateMachineId(opts.expectedMachineId) : undefined;
   let coarseLockPath: string | null = null;
   let launchLockPath: string | null = null;
   try {
-    let machineKey = persisted?.credential;
-    let machineId = persisted
-      ? validateMachineId(persisted.machineId)
-      : reconnectMachineId;
-    let ownerUserId = persisted?.ownerUserId;
+    let machineKey = persisted?.credential ?? (persistedMachineId ? rawKey : undefined);
+    let machineId = persistedMachineId ?? reconnectMachineId;
+    let ownerUserId = persisted?.ownerUserId ?? opts.expectedOwnerUserId;
     if (machineId) {
+      opts.onBeforeLaunchLock?.(machineId);
       launchLockPath = acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
+      if (persistedMachineId) {
+        const verified = readCredentialFile(credentialFilePathByMachineId(baseDir, machineId));
+        const expectedOwner = ownerUserId?.trim() || undefined;
+        if (!verified || verified.machineId !== machineId || verified.credential !== rawKey
+          || (expectedOwner && (verified.ownerUserId?.trim() || undefined) !== expectedOwner)) {
+          throw new Error(`daemon '${machineId}' credential was removed or rotated before launch`);
+        }
+      }
     } else {
       coarseLockPath = acquireCoarseLock(baseDir, ownerToken);
       if (rawKey.startsWith("cmk_")) {
@@ -657,10 +661,9 @@ export async function daemonResume(opts: {
     applyManagedComputerHelperEnv(runnerEnv, process.env);
   }
   await daemonStart({
-    machineKey: record.credential,
-    serverUrl: record.serverUrl,
-    wsUrl: record.wsUrl,
-    baseDir,
+    machineKey: record.credential, serverUrl: record.serverUrl, wsUrl: record.wsUrl, baseDir,
+    expectedMachineId: record.machineId,
+    ...(record.ownerUserId ? { expectedOwnerUserId: record.ownerUserId } : {}),
     resumeRequestId: opts.requestId,
     ...(record.installSource ? { installSource: record.installSource } : {}),
     runnerEnv,
@@ -668,20 +671,15 @@ export async function daemonResume(opts: {
 }
 
 export async function daemonStartById(opts: {
-  id: string;
-  baseDir?: string;
-  foreground?: boolean;
-  startupReceiptPath?: string;
-  installSource?: DaemonInstallSource;
+  id: string; baseDir?: string; foreground?: boolean; startupReceiptPath?: string; installSource?: DaemonInstallSource;
 }): Promise<void> {
   consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
   const record = readDaemonLaunchRecord(baseDir, opts.id);
   await daemonStart({
-    machineKey: record.credential,
-    serverUrl: record.serverUrl,
-    wsUrl: record.wsUrl,
-    baseDir,
+    machineKey: record.credential, serverUrl: record.serverUrl, wsUrl: record.wsUrl, baseDir,
+    expectedMachineId: record.machineId,
+    ...(record.ownerUserId ? { expectedOwnerUserId: record.ownerUserId } : {}),
     foreground: opts.foreground,
     ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
     ...(opts.installSource ? { installSource: opts.installSource } : {}),
@@ -724,7 +722,9 @@ export async function daemonReconnect(
     if (!sameDaemonOwnership(before, owned)) {
       throw new Error("daemon ownership changed after reconnect lock acquisition");
     }
-    if (owned && (deps.isProcessAlive ?? isProcessAlive)(owned.pid)) {
+    const ownedLiveness = !owned ? "dead" : deps.isProcessAlive ? (deps.isProcessAlive(owned.pid) ? "alive" : "dead") : probeRawPidLiveness(owned.pid);
+    if (owned && ownedLiveness === "unknown") throw new Error(`cannot verify running daemon liveness for '${machineId}' (pid ${owned.pid})`);
+    if (owned && ownedLiveness === "alive") {
       if (!launch) {
         throw new Error(`cannot safely reconnect a running daemon without its saved credential; run daemon stop ${machineId}, then retry the reconnect command`);
       }

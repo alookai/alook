@@ -51,6 +51,7 @@ fn main() {
             "daemon_runtime_capability",
             "daemon_local_machines",
             "daemon_start_local",
+            "daemon_cleanup_deleted_local_machine",
             "daemon_pair",
             "desktop_set_active_account",
             "daemon_auto_pair_eligibility",

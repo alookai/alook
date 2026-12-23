@@ -1223,4 +1223,173 @@ describe("WsControlChannel — logging", () => {
     });
     ch.close();
   });
+
+  it("handles unexpected-response 401s safely: never exits on 1x 401, drains/terminates once, single-flight verifies at >=2, and drops stale results", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeSocket[] = [];
+      const rejected: unknown[] = [];
+      let resolveVerify!: (v: "valid" | "unauthorized" | "transient") => void;
+      const verifyMachineIdentity = vi.fn(
+        () => new Promise<"valid" | "unauthorized" | "transient">((r) => { resolveVerify = r; }),
+      );
+      const ch = new WsControlChannel({
+        url: "ws://local/test",
+        webSocketFactory: () => {
+          const ws = new FakeSocket();
+          const origTerminate = ws.terminate.bind(ws);
+          ws.terminate = () => {
+            origTerminate();
+            ws.emit("close", 1006, "terminated");
+          };
+          sockets.push(ws);
+          return ws;
+        },
+        reconnect: { baseMs: 10, maxMs: 50 },
+        verifyMachineIdentity,
+        onAuthRejected: (info) => { rejected.push(info); },
+      });
+
+      const makeHttpHandshake = (statusCode: number) => ({
+        req: { destroy: vi.fn() },
+        res: { statusCode, resume: vi.fn(), destroy: vi.fn() },
+      });
+
+      ch.connect();
+      // 1st HTTP 401: drain/destroy response + abort req + terminate once, keep count across error/close, do NOT verify!
+      const first = makeHttpHandshake(401);
+      sockets[0]!.emit("unexpected-response", first.req, first.res);
+      sockets[0]!.emit("error", new Error("Unexpected server response: 401"));
+      expect(first.res.resume).toHaveBeenCalledOnce();
+      expect(first.res.destroy).toHaveBeenCalledOnce();
+      expect(first.req.destroy).toHaveBeenCalledOnce();
+      expect(sockets[0]!.terminated).toBe(true);
+      expect(verifyMachineIdentity).not.toHaveBeenCalled();
+      expect(rejected).toEqual([]);
+
+      // Reconnect fires -> 2nd consecutive 401 triggers single-flight verifyMachineIdentity.
+      await vi.advanceTimersByTimeAsync(15);
+      expect(sockets).toHaveLength(2);
+      const second = makeHttpHandshake(401);
+      sockets[1]!.emit("unexpected-response", second.req, second.res);
+      expect(verifyMachineIdentity).toHaveBeenCalledTimes(1);
+
+      // 3rd consecutive 401 while verify is still in flight stays single-flight (still 1 call).
+      await vi.advanceTimersByTimeAsync(25);
+      expect(sockets).toHaveLength(3);
+      const third = makeHttpHandshake(401);
+      sockets[2]!.emit("unexpected-response", third.req, third.res);
+      expect(verifyMachineIdentity).toHaveBeenCalledTimes(1);
+
+      // Transient result keeps reconnecting and never calls onAuthRejected.
+      resolveVerify("transient");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(rejected).toEqual([]);
+      expect(ch.status).toBe("reconnecting");
+
+      // Next 401 triggers verify again; if socket opens while in-flight, stale unauthorized result is dropped!
+      await vi.advanceTimersByTimeAsync(55);
+      expect(sockets).toHaveLength(4);
+      const fourth = makeHttpHandshake(401);
+      sockets[3]!.emit("unexpected-response", fourth.req, fourth.res);
+      expect(verifyMachineIdentity).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(55);
+      expect(sockets).toHaveLength(5);
+      sockets[4]!.emit("open");
+      resolveVerify("unauthorized");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(rejected).toEqual([]);
+      expect(ch.status).toBe("open");
+
+      // Drop cleanly -> 503 resets counter -> 1x 401 does NOT verify -> 2nd 401 verifies and emits auth_401_verified!
+      sockets[4]!.emit("close", 1006, "drop");
+      await vi.advanceTimersByTimeAsync(55);
+      const fifth = makeHttpHandshake(503);
+      sockets[5]!.emit("unexpected-response", fifth.req, fifth.res);
+      await vi.advanceTimersByTimeAsync(55);
+      const sixth = makeHttpHandshake(401);
+      sockets[6]!.emit("unexpected-response", sixth.req, sixth.res);
+      expect(verifyMachineIdentity).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(55);
+      const seventh = makeHttpHandshake(401);
+      sockets[7]!.emit("unexpected-response", seventh.req, seventh.res);
+      expect(verifyMachineIdentity).toHaveBeenCalledTimes(3);
+      resolveVerify("unauthorized");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(rejected).toEqual([{ reason: "auth_401_verified" }]);
+      expect(ch.status).toBe("closed");
+
+      ch.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a slow in-flight 401 identity check after a non-401 transport disconnect and reconnect", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeSocket[] = [];
+      let resolveVerify!: (outcome: "valid" | "unauthorized" | "transient") => void;
+      const verifyMachineIdentity = vi.fn(
+        () => new Promise<"valid" | "unauthorized" | "transient">((resolve) => { resolveVerify = resolve; }),
+      );
+      const rejected: unknown[] = [];
+
+      const ch = new WsControlChannel({
+        url: "ws://local",
+        webSocketFactory: () => {
+          const ws = new FakeSocket();
+          const origTerminate = ws.terminate.bind(ws);
+          ws.terminate = () => {
+            origTerminate();
+            ws.emit("close", 1006, "terminated");
+          };
+          sockets.push(ws);
+          return ws;
+        },
+        reconnect: { baseMs: 10, maxMs: 50 },
+        verifyMachineIdentity,
+        onAuthRejected: (info) => { rejected.push(info); },
+      });
+
+      const makeHttp401 = () => ({
+        req: { destroy: vi.fn() },
+        res: { statusCode: 401, resume: vi.fn(), destroy: vi.fn() },
+      });
+
+      ch.connect();
+      // 2 consecutive 401s start slow identity verification (epoch E).
+      const h1 = makeHttp401();
+      sockets[0]!.emit("unexpected-response", h1.req, h1.res);
+      await vi.advanceTimersByTimeAsync(15);
+      const h2 = makeHttp401();
+      sockets[1]!.emit("unexpected-response", h2.req, h2.res);
+      expect(verifyMachineIdentity).toHaveBeenCalledTimes(1);
+
+      // Reconnect #3 suffers a non-401 transport disconnect (!sawAuth401) -> bumps identityVerifyEpoch!
+      await vi.advanceTimersByTimeAsync(25);
+      expect(sockets).toHaveLength(3);
+      sockets[2]!.emit("close", 1006, "network blip");
+
+      // Reconnect #4 starts fresh while the slow verify from epoch E finally resolves "unauthorized".
+      await vi.advanceTimersByTimeAsync(55);
+      expect(sockets).toHaveLength(4);
+      resolveVerify("unauthorized");
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Stale epoch result MUST be dropped and NEVER tear down socket #4!
+      expect(rejected).toEqual([]);
+      expect(ch.status).toBe("reconnecting");
+      sockets[3]!.emit("open");
+      expect(ch.status).toBe("open");
+
+      ch.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

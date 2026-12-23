@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { spawn } from "child_process";
 import { daemonStop } from "./daemon-start";
+import { acquireLaunchLock, probeRawPidLiveness, stopExactPid } from "./daemon-state";
+import { purgeDeletedMachineStorage } from "./daemon-storage-cleanup";
 
 /**
  * daemonStop went from spinning (`while (Date.now() - start < 100) {}` busy
@@ -40,7 +42,12 @@ describe("daemonStop — event-loop friendly (no spin loop)", () => {
     // Per-key subdir layout (C0): pidfile is daemons/<id>/daemon.pid.
     fs.mkdirSync(path.join(daemonsDir, id), { recursive: true });
     pidfile = path.join(daemonsDir, id, "daemon.pid");
-    fs.writeFileSync(pidfile, JSON.stringify({ pid: child.pid, key: "cmk_test_key" }));
+    fs.writeFileSync(pidfile, JSON.stringify({
+      pid: child.pid,
+      machineId: id,
+      startedAt: new Date().toISOString(),
+      ownerToken: "tok_stop_1",
+    }));
 
     const stopPromise = daemonStop({ id, baseDir });
     expect(stopPromise).toBeInstanceOf(Promise);
@@ -64,7 +71,11 @@ describe("daemonStop — event-loop friendly (no spin loop)", () => {
     // Per-key subdir (C0): daemons/<id>/daemon.pid — id is the subdir name.
     fs.mkdirSync(path.join(daemonsDir, id), { recursive: true });
     pidfile = path.join(daemonsDir, id, "daemon.pid");
-    fs.writeFileSync(pidfile, JSON.stringify({ pid: child.pid, key: machineKey }));
+    fs.writeFileSync(pidfile, JSON.stringify({
+      pid: child.pid,
+      key: machineKey,
+      startedAt: new Date().toISOString(),
+    }));
 
     // Stop using ONLY the id (what `daemon list` shows) — the credential
     // (machineKey) never enters the call. This is the C3 compose: list shows id,
@@ -88,7 +99,12 @@ describe("daemonStop — event-loop friendly (no spin loop)", () => {
     const dir = path.join(baseDir, "daemons", id);
     fs.mkdirSync(dir, { recursive: true });
     pidfile = path.join(dir, "daemon.pid");
-    fs.writeFileSync(pidfile, JSON.stringify({ pid: child.pid, key: "cmk_test_key" }));
+    fs.writeFileSync(pidfile, JSON.stringify({
+      pid: child.pid,
+      machineId: id,
+      startedAt: new Date().toISOString(),
+      ownerToken: "tok_sigkill_1",
+    }));
 
     await daemonStop({ id, baseDir });
 
@@ -126,5 +142,58 @@ describe("daemonStop — event-loop friendly (no spin loop)", () => {
       child.kill("SIGKILL");
       fs.rmSync(outsideDir, { recursive: true, force: true });
     }
+  });
+
+  it("treats EPERM (unknown liveness) as blocking for stop, lock eviction, SIGKILL escalation, and storage purge", async () => {
+    const id = "cm_unknown_blk01";
+    const daemonsRoot = path.join(baseDir, "daemons");
+    const machineDir = path.join(daemonsRoot, id);
+    fs.mkdirSync(machineDir, { recursive: true });
+    const pidPath = path.join(machineDir, "daemon.pid");
+    const credPath = path.join(daemonsRoot, `${id}.credential.json`);
+    fs.writeFileSync(pidPath, JSON.stringify({
+      pid: 4242, machineId: id, startedAt: new Date().toISOString(), ownerToken: "tok_u",
+    }));
+    fs.writeFileSync(credPath, JSON.stringify({
+      schemaVersion: 1, credential: "cmk_keep_me", machineId: id, ownerUserId: "u_alice",
+      serverUrl: "https://alook.ai", wsUrl: "wss://alook.ai/api/ws/community-daemon", daemonVersion: "0.1.115",
+    }));
+
+    const eperm = Object.assign(new Error("EPERM"), { code: "EPERM" });
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => { throw eperm; });
+    try {
+      expect(probeRawPidLiveness(4242)).toBe("unknown");
+      await expect(daemonStop({ id, baseDir })).rejects.toThrow("refusing to stop");
+      await expect(stopExactPid(4242)).rejects.toThrow("liveness is unknown");
+      expect(() => acquireLaunchLock(baseDir, id, "tok_new")).toThrow("status unknown");
+      expect(purgeDeletedMachineStorage({ baseDir, machineId: id })).toBe(false);
+      expect(fs.existsSync(pidPath)).toBe(true);
+      expect(fs.existsSync(credPath)).toBe(true);
+    } finally {
+      killSpy.mockRestore();
+    }
+  });
+
+  it("refuses to evict malformed lock files younger than 2s before parsing PID, and evicts once aged", () => {
+    const id = "cm_r5_young01";
+    const youngDir = path.join(baseDir, "daemons", id);
+    fs.mkdirSync(youngDir, { recursive: true });
+    const youngLockPath = path.join(youngDir, "daemon.launch.lock");
+    const youngReplacePath = path.join(youngDir, "daemon.replace.lock");
+    fs.writeFileSync(youngLockPath, '{"pid":2147483646');
+    expect(() => acquireLaunchLock(baseDir, id, "tok_young_01")).toThrow(/freshly created/);
+    expect(fs.existsSync(youngLockPath)).toBe(true);
+
+    fs.writeFileSync(youngReplacePath, '{"pid":2147483646');
+    expect(() => acquireLaunchLock(baseDir, id, "tok_young_rep")).toThrow(/freshly created/);
+    expect(fs.existsSync(youngReplacePath)).toBe(true);
+
+    const agedTime = new Date(Date.now() - 5_000);
+    fs.utimesSync(youngLockPath, agedTime, agedTime);
+    fs.utimesSync(youngReplacePath, agedTime, agedTime);
+    const acquired = acquireLaunchLock(baseDir, id, "tok_young_02");
+    expect(fs.existsSync(acquired)).toBe(true);
+    expect(fs.existsSync(youngReplacePath)).toBe(false);
+    fs.unlinkSync(acquired);
   });
 });

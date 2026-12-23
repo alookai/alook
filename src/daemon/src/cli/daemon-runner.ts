@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -5,6 +6,7 @@ import { createDaemonRefreshHandler } from "./daemon-refresh-handler.js";
 import { WebSocket } from "ws";
 import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@alook/shared";
 import { createDaemon } from "../daemon/create-daemon.js";
+import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
 import {
   buildDiagnosticBundle,
   createDiagnosticHttpTransport,
@@ -30,7 +32,14 @@ import {
   removeLastUpdateStatusMarker,
   type DaemonUpdateStatusEvent,
 } from "./daemon-self-update.js";
-import { cleanupOwnStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
+import { cleanupOwnStaleDaemonLogs, purgeDeletedMachineStorageDetailed } from "./daemon-storage-cleanup.js";
+import {
+  acquireLaunchLock,
+  credentialFilePathByMachineId,
+  daemonDirById,
+  readCredentialFile,
+  removeOwnedFile,
+} from "./daemon-state.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 import { createStartupReceiptWriter, type DaemonStartupBootTiming } from "./daemon-startup-receipt.js";
 import { refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
@@ -256,6 +265,64 @@ export function createDaemonProcessLogger(
   return { logger, logPath, sink };
 }
 
+export type AuthRejectedPostStopOutcome =
+  | "purged_deleted" | "purged_deleted_partial_fail" | "kept_auth_401_credentials"
+  | "skipped_rotated_or_mismatched" | "skipped_live_or_unknown" | "skipped_lock_busy" | "noop";
+
+function briefSyncPause(ms: number): void {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {}
+}
+
+export function handleAuthRejectedPostStop(args: {
+  baseDir: string; machineId: string; machineKey: string; ownerUserId?: string;
+  installSource: DaemonInstallSource; pid: number; info?: AuthRejectedInfo;
+  maxLockAttempts?: number; lockRetryDelayMs?: number; log?: Pick<Logger, "warn">;
+}): AuthRejectedPostStopOutcome {
+  const reason = args.info?.reason;
+  if (reason !== "machine_deleted" && reason !== "auth_401_verified") return "noop";
+  const lockOwnerToken = crypto.randomBytes(24).toString("base64url");
+  const maxAttempts = Math.max(1, Math.min(8, args.maxLockAttempts ?? 4));
+  const retryDelayMs = Math.max(0, Math.min(100, args.lockRetryDelayMs ?? 25));
+  let launchLockPath: string | null = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try { launchLockPath = acquireLaunchLock(args.baseDir, args.machineId, lockOwnerToken); break; }
+    catch { if (attempt + 1 < maxAttempts && retryDelayMs > 0) briefSyncPause(retryDelayMs); }
+  }
+  if (!launchLockPath) {
+    args.log?.warn("auth_rejected post-stop skipped because launch lock was busy", { machineId: args.machineId, reason, attempts: maxAttempts });
+    return "skipped_lock_busy";
+  }
+  let shouldRmdirMachineDir = false;
+  try {
+    const onDisk = readCredentialFile(credentialFilePathByMachineId(args.baseDir, args.machineId));
+    if (!onDisk || onDisk.machineId !== args.machineId || onDisk.credential !== args.machineKey
+      || (onDisk.ownerUserId?.trim() || undefined) !== (args.ownerUserId?.trim() || undefined)) {
+      return "skipped_rotated_or_mismatched";
+    }
+    if (reason === "machine_deleted") {
+      const purgeResult = purgeDeletedMachineStorageDetailed({
+        baseDir: args.baseDir, machineId: args.machineId, deletedBotIds: args.info?.deletedBotIds,
+        preserveLaunchLock: true, log: args.log,
+      });
+      if (purgeResult.status === "skipped_live_or_unknown") {
+        args.log?.warn("deleted machine purge skipped due to live or unknown process", { machineId: args.machineId });
+        return "skipped_live_or_unknown";
+      }
+      shouldRmdirMachineDir = true;
+      return purgeResult.status === "partial_fail" ? "purged_deleted_partial_fail" : "purged_deleted";
+    }
+    args.log?.warn("auth_401_verified post-stop kept credentials intact (rotation-safe)", {
+      machineId: args.machineId, installSource: args.installSource, pid: args.pid,
+    });
+    return "kept_auth_401_credentials";
+  } finally {
+    removeOwnedFile(launchLockPath, process.pid, lockOwnerToken);
+    if (shouldRmdirMachineDir) {
+      try { fs.rmdirSync(daemonDirById(args.baseDir, args.machineId)); } catch {}
+    }
+  }
+}
+
 export async function runPreparedDaemon(
   prepared: PreparedDaemon,
   opts: RunPreparedDaemonOptions,
@@ -343,15 +410,17 @@ export async function runPreparedDaemon(
     }
   };
 
+  type DaemonShutdownKind = "stop" | "replace" | "crash" | "self_sleep" | "auth_rejected";
+
   const shutdown = async (
     exitCode: number,
-    options?: { purgeMachine?: boolean; deletedBotIds?: readonly string[] },
+    options: { kind: DaemonShutdownKind; authRejected?: AuthRejectedInfo },
   ): Promise<never> => {
     if (shuttingDown) return await new Promise<never>(() => {});
     shuttingDown = true;
     shutdownAbort.abort();
     clearInterval(keepAlive);
-    log.info("shutting down…");
+    log.info("shutting down…", { kind: options.kind });
     let actualExitCode = exitCode;
     try {
       await testShutdownDelay();
@@ -366,14 +435,20 @@ export async function runPreparedDaemon(
         actualExitCode ||= 1;
         log.error("daemon ownership release failed", safeDaemonError(error));
       } finally {
-        daemonLogSource.close();
-        if (options?.purgeMachine) {
-          purgeDeletedMachineStorage({
-            baseDir: prepared.baseDir,
-            machineId: prepared.machineId,
-            deletedBotIds: options.deletedBotIds,
-          });
+        if (options.kind === "auth_rejected" && options.authRejected) {
+          try {
+            const outcome = handleAuthRejectedPostStop({
+              baseDir: prepared.baseDir, machineId: prepared.machineId, machineKey: prepared.machineKey,
+              ownerUserId: prepared.ownerUserId, installSource, pid: process.pid, info: options.authRejected, log,
+            });
+            if (outcome === "skipped_lock_busy" || outcome === "purged_deleted_partial_fail" || outcome === "skipped_live_or_unknown") {
+              log.warn("auth_rejected post-stop completed with degraded outcome", { machineId: prepared.machineId, outcome });
+            }
+          } catch (error) {
+            log.warn("auth_rejected post-stop handler failed", safeDaemonError(error));
+          }
         }
+        daemonLogSource.close();
         process.exit(actualExitCode);
       }
     }
@@ -381,14 +456,14 @@ export async function runPreparedDaemon(
 
   process.once("uncaughtException", (error) => {
     log.error("uncaught exception", safeDaemonError(error));
-    void shutdown(1);
+    void shutdown(1, { kind: "crash" });
   });
   process.once("unhandledRejection", (reason) => {
     log.error("unhandled rejection", safeDaemonError(reason));
-    void shutdown(1);
+    void shutdown(1, { kind: "crash" });
   });
-  process.once("SIGINT", () => { void shutdown(0); });
-  process.once("SIGTERM", () => { void shutdown(0); });
+  process.once("SIGINT", () => { void shutdown(0, { kind: "replace" }); });
+  process.once("SIGTERM", () => { void shutdown(0, { kind: "replace" }); });
   startupReceipt.writePhase("accepted", { logPath });
   opts.onAccepted?.();
 
@@ -449,7 +524,9 @@ export async function runPreparedDaemon(
         startedAt: prepared.startedAt, ownerToken: prepared.ownerToken,
         installSource: prepared.installSource,
       }),
-      onStopRequested: () => { void shutdown(0); },
+      onStopRequested: () => {
+        void shutdown(0, { kind: "stop" });
+      },
       handleDiagnosticCommand,
       reportDiagnosticFailure,
       onDiagnosticSources: ({ fsmTraceSource, statusFilePath }) => {
@@ -485,16 +562,21 @@ export async function runPreparedDaemon(
       },
       onAuthRejected: (info) => {
         if (info?.reason === "machine_deleted") {
-          log.info("machine deleted by server — removing local machine logs and credentials");
-          void shutdown(1, { purgeMachine: true, deletedBotIds: info.deletedBotIds });
+          log.info("machine deleted by server — verifying local credentials before cleanup");
+          void shutdown(1, { kind: "auth_rejected", authRejected: info });
+          return;
+        }
+        if (info?.reason === "auth_401_verified") {
+          log.warn("persistent auth 401 verified — keeping credentials intact (rotation-safe)");
+          void shutdown(1, { kind: "auth_rejected", authRejected: info });
           return;
         }
         log.error("machine key rejected by server — is it correct / has it expired?");
-        void shutdown(1);
+        void shutdown(1, { kind: "auth_rejected" });
       },
       onSelfSleep: () => {
         log.info("daemon self-sleep threshold reached");
-        void shutdown(0);
+        void shutdown(0, { kind: "self_sleep" });
       },
     });
   } catch (error) {

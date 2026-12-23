@@ -63,9 +63,11 @@ const DEFAULT_RECONNECT_MAX_MS = 30_000;
 const DEFAULT_AUDIT_ACK_RETRY_MS = 5_000;
 
 export interface AuthRejectedInfo {
-  reason?: "machine_deleted";
+  reason?: "machine_deleted" | "auth_401_verified";
   deletedBotIds?: string[];
 }
+
+export type MachineIdentityVerificationResult = "valid" | "unauthorized" | "transient";
 
 export interface WsControlChannelOpts {
   url: string;
@@ -84,12 +86,9 @@ export interface WsControlChannelOpts {
   auditAckRetryMs?: number;
   /** Clears the matching local durable fact; false keeps retrying. */
   onBotAuditEventAck?: (info: { agentId: AgentId; eventId: string }) => boolean;
-  /**
-   * Called when the server explicitly rejects our machine key via an
-   * `AUTH_REJECTED` frame — the SOLE terminal-revocation signal. HTTP 401s
-   * on upgrade are treated as transient (network flake between us and CF
-   * before D1 is reachable, for instance) and reconnect with backoff.
-   */
+  /** Authoritative identity probe invoked after `>= 2` consecutive WS 401 upgrade rejections. */
+  verifyMachineIdentity?: () => Promise<MachineIdentityVerificationResult>;
+  /** Called on explicit `AUTH_REJECTED` frame or confirmed `verifyMachineIdentity()` 401. */
   onAuthRejected?: (info?: AuthRejectedInfo) => void;
   now?: () => number;
   /** Defaults to `createLogger({ header: "@alook/daemon:ws" })`. */
@@ -177,6 +176,9 @@ export class WsControlChannel implements HostControlChannel {
   private resyncHooks: Array<() => void> = [];
   private ws: WebSocketLike | null = null;
   private attempt = 0;
+  private consecutiveAuth401s = 0;
+  private identityVerifyInFlight: Promise<void> | null = null;
+  private identityVerifyEpoch = 0;
   private closedByUser = false;
   private authRejected = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -207,6 +209,8 @@ export class WsControlChannel implements HostControlChannel {
     this.clearReconnect();
     this.clearHeartbeat();
     this.clearAuditRetry();
+    this.identityVerifyEpoch += 1;
+    this.consecutiveAuth401s = 0;
     const previous = this.ws;
     this.ws = null;
     previous?.close();
@@ -217,6 +221,8 @@ export class WsControlChannel implements HostControlChannel {
 
   close(): void {
     this.closedByUser = true;
+    this.identityVerifyEpoch += 1;
+    this.consecutiveAuth401s = 0;
     this.pendingWorkTurnDone.length = 0;
     this.clearReconnect();
     this.clearHeartbeat();
@@ -611,11 +617,17 @@ export class WsControlChannel implements HostControlChannel {
 
   private openSocket(): void {
     this.statusValue = this.attempt === 0 ? "connecting" : "reconnecting";
+    if (this.consecutiveAuth401s === 0) {
+      this.identityVerifyEpoch += 1;
+    }
     const ws = this.opts.webSocketFactory(this.opts.url, this.opts.headers ?? {});
     this.ws = ws;
+    let sawAuth401ThisSocket = false;
 
     ws.on("open", () => {
       if (!this.ownsSocket(ws)) return;
+      this.consecutiveAuth401s = 0;
+      this.identityVerifyEpoch += 1;
       this.statusValue = "open";
       this.log.info("control channel open", { attempt: this.attempt });
       this.startHeartbeat(ws);
@@ -628,11 +640,77 @@ export class WsControlChannel implements HostControlChannel {
       this.pongDeadline = this.now() + (this.opts.heartbeat?.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS);
       this.log.debug("heartbeat pong");
     });
-    ws.on("close", (code?: number, reason?: unknown) => this.onSocketClosed(ws, code, reason));
-
-    ws.on("error", () => {
-
+    ws.on("unexpected-response", (
+      req?: { destroy?: () => void },
+      res?: { statusCode?: number; resume?: () => void; destroy?: () => void },
+    ) => {
+      const owned = this.ownsSocket(ws);
+      const statusCode = typeof res?.statusCode === "number" ? res.statusCode : undefined;
+      if (owned) {
+        if (statusCode === 401) {
+          sawAuth401ThisSocket = true;
+          this.consecutiveAuth401s += 1;
+        } else {
+          this.consecutiveAuth401s = 0;
+          this.identityVerifyEpoch += 1;
+        }
+      }
+      try { res?.resume?.(); } catch {}
+      try { res?.destroy?.(); } catch {}
+      try { req?.destroy?.(); } catch {}
+      try { (ws.terminate ?? ws.close).call(ws); } catch {}
+      if (owned && statusCode === 401 && this.consecutiveAuth401s >= 2 && this.opts.verifyMachineIdentity) {
+        this.triggerIdentityVerification();
+      }
     });
+    ws.on("close", (code?: number, reason?: unknown) => this.onSocketClosed(ws, code, reason, sawAuth401ThisSocket));
+
+    ws.on("error", () => {});
+  }
+
+  private triggerIdentityVerification(): void {
+    const verify = this.opts.verifyMachineIdentity;
+    if (!verify || this.identityVerifyInFlight || this.closedByUser || this.authRejected) return;
+    const epoch = this.identityVerifyEpoch;
+    let verifyPromise: Promise<MachineIdentityVerificationResult>;
+    try {
+      verifyPromise = Promise.resolve(verify());
+    } catch (err) {
+      this.log.warn("machine identity verification probe failed", { err: describeErr(err) });
+      return;
+    }
+    this.identityVerifyInFlight = verifyPromise
+      .then((outcome) => {
+        if (
+          this.closedByUser
+          || this.authRejected
+          || this.identityVerifyEpoch !== epoch
+          || this.statusValue === "open"
+        ) {
+          return;
+        }
+        if (outcome === "unauthorized") {
+          this.authRejected = true;
+          this.pendingWorkTurnDone.length = 0;
+          this.clearReconnect();
+          this.clearHeartbeat();
+          this.clearAuditRetry();
+          const active = this.ws;
+          this.ws = null;
+          this.statusValue = "closed";
+          try { active?.close(); } catch {}
+          this.log.error("machine identity returned 401 after consecutive WS 401s — stopping reconnect");
+          this.opts.onAuthRejected?.({ reason: "auth_401_verified" });
+        } else if (outcome === "valid") {
+          this.consecutiveAuth401s = 0;
+        }
+      })
+      .catch((err: unknown) => {
+        this.log.warn("machine identity verification probe failed", { err: describeErr(err) });
+      })
+      .finally(() => {
+        this.identityVerifyInFlight = null;
+      });
   }
 
   private onMessage(data: unknown): void {
@@ -782,20 +860,26 @@ export class WsControlChannel implements HostControlChannel {
     await this.dispatchListeners(cmd);
   }
 
-  private onSocketClosed(socket: WebSocketLike, code?: number, reason?: unknown): void {
+  private onSocketClosed(
+    socket: WebSocketLike,
+    code?: number,
+    reason?: unknown,
+    sawAuth401 = false,
+  ): void {
     if (this.ws !== socket) return;
     this.log.warn("control channel closed", { code, reason: reason ? String(reason) : "" });
     this.clearHeartbeat();
     this.clearAuditRetry();
     this.ws = null;
+    if (!sawAuth401) {
+      this.consecutiveAuth401s = 0;
+      this.identityVerifyEpoch += 1;
+    }
     if (this.closedByUser) return;
     if (this.authRejected) {
       this.statusValue = "closed";
       return;
     }
-    // HTTP 401 on upgrade → transient. Only an inbound `AUTH_REJECTED` frame
-    // (see onMessage) sets `authRejected`; anything else keeps retrying with
-    // exponential backoff so daemons behind flaky edges survive.
     this.scheduleReconnect();
   }
 
