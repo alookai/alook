@@ -82,6 +82,7 @@ export const CLIENT_ERROR_KINDS = [
   "ui_retry",
   "agent_runtime_error",
   "sync_online_reconciled",
+  "boot_timing",
   "webview_terminated",
   "rust_panic",
   "native_exception",
@@ -92,6 +93,7 @@ export const CLIENT_ERROR_KINDS = [
 export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
   "agent_runtime_error",
   "sync_online_reconciled",
+  "boot_timing",
 ] as const satisfies readonly ClientErrorKind[]
 
 const LOW_SEVERITY_CLIENT_ERROR_KIND_SET = new Set<ClientErrorKind>(LOW_SEVERITY_CLIENT_ERROR_KINDS)
@@ -99,6 +101,29 @@ const LOW_SEVERITY_CLIENT_ERROR_KIND_SET = new Set<ClientErrorKind>(LOW_SEVERITY
 export function isLowSeverityClientErrorKind(kind: ClientErrorKind): boolean {
   return LOW_SEVERITY_CLIENT_ERROR_KIND_SET.has(kind)
 }
+
+export const BOOT_TIMING_KINDS = ["first_pair", "restart"] as const
+export const BOOT_PATH_SOURCES = ["cache", "reg", "powershell", "skipped"] as const
+export const BOOT_PROBE_IDS = [
+  "none",
+  "claude",
+  "codex-app",
+  "codex-cli",
+  "cursor",
+  "devin",
+  "grok",
+  "opencode",
+  "pi",
+  "agy",
+  "qoder",
+  "copilot",
+  "cursor-sdk",
+  "pi-durable",
+] as const
+
+const BOOT_TIMING_KIND_SET = new Set<string>(BOOT_TIMING_KINDS)
+const BOOT_PATH_SOURCE_SET = new Set<string>(BOOT_PATH_SOURCES)
+const BOOT_PROBE_ID_SET = new Set<string>(BOOT_PROBE_IDS)
 
 export const NATIVE_CLIENT_ERROR_KINDS = [
   "webview_terminated",
@@ -208,6 +233,25 @@ export function normalizeClientErrorEvent(
     const endpoint = sanitizeClientErrorEndpoint(rawState.endpoint)
     if (endpoint) state.endpoint = endpoint
     if (typeof rawState.probeReason === "string" && /^[a-z0-9_]{1,24}$/.test(rawState.probeReason)) state.probeReason = rawState.probeReason
+    if (typeof rawState.bootKind === "string" && BOOT_TIMING_KIND_SET.has(rawState.bootKind)) {
+      state.bootKind = rawState.bootKind as (typeof BOOT_TIMING_KINDS)[number]
+    }
+    const pathRefreshMs = clampInt(rawState.pathRefreshMs, 86_400_000)
+    if (pathRefreshMs !== undefined) state.pathRefreshMs = pathRefreshMs
+    if (typeof rawState.pathSource === "string" && BOOT_PATH_SOURCE_SET.has(rawState.pathSource)) {
+      state.pathSource = rawState.pathSource as (typeof BOOT_PATH_SOURCES)[number]
+    }
+    const discoveryTotalMs = clampInt(rawState.discoveryTotalMs, 86_400_000)
+    if (discoveryTotalMs !== undefined) state.discoveryTotalMs = discoveryTotalMs
+    const healthyCount = clampInt(rawState.healthyCount, 128)
+    if (healthyCount !== undefined) state.healthyCount = healthyCount
+    if (typeof rawState.slowestProbeId === "string" && BOOT_PROBE_ID_SET.has(rawState.slowestProbeId)) {
+      state.slowestProbeId = rawState.slowestProbeId
+    }
+    const slowestProbeMs = clampInt(rawState.slowestProbeMs, 86_400_000)
+    if (slowestProbeMs !== undefined) state.slowestProbeMs = slowestProbeMs
+    const bootTotalMs = clampInt(rawState.bootTotalMs, 86_400_000)
+    if (bootTotalMs !== undefined) state.bootTotalMs = bootTotalMs
   }
   const hasState = Object.keys(state).length > 0
   const fingerprint = typeof input.fingerprint === "string" && /^[a-z0-9_-]{4,48}$/.test(input.fingerprint)
@@ -253,7 +297,7 @@ export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): Client
       e.browser || "other",
       e.os || "other",
     ],
-    doubles: [1, e.state?.recoveryAttempt ?? 0],
+    doubles: [1, e.state?.bootTotalMs ?? e.state?.discoveryTotalMs ?? e.state?.recoveryAttempt ?? 0],
   }
 }
 

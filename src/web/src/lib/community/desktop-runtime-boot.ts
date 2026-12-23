@@ -15,7 +15,11 @@ type NativeRuntimeBootPhase =
 
 export type DesktopRuntimeBootPhase = NativeRuntimeBootPhase | "starting"
 
+export type DesktopRuntimeStartingStage = "start_local" | "auto_pair"
+
 type DesktopRuntimeBootAsset = "runtime" | "connector"
+
+export const DESKTOP_RUNTIME_BOOT_STARTING_TICK_MS = 500
 
 export interface DesktopRuntimeBootSnapshot {
   phase: NativeRuntimeBootPhase
@@ -439,32 +443,138 @@ export function reportDesktopBootClientError(
   })
 }
 
+type DaemonStartupBootPathSource = "cache" | "reg" | "powershell" | "skipped"
+
+export interface DesktopBootReceiptTiming {
+  pathRefreshMs: number
+  pathSource: DaemonStartupBootPathSource
+  discoveryTotalMs: number
+  healthyCount: number
+  slowestProbeId: string
+  slowestProbeMs: number
+}
+
+const BOOT_PATH_SOURCE_SET = new Set<string>(["cache", "reg", "powershell", "skipped"])
+const BOOT_PROBE_ID_SET = new Set<string>([
+  "none",
+  "claude",
+  "codex-app",
+  "codex-cli",
+  "cursor",
+  "devin",
+  "grok",
+  "opencode",
+  "pi",
+  "agy",
+  "qoder",
+  "copilot",
+  "cursor-sdk",
+  "pi-durable",
+])
+
+function clampBootTimingInt(value: unknown, max: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.min(max, Math.round(value))
+    : 0
+}
+
+export function sanitizeDaemonStartupBootTiming(raw: unknown): DesktopBootReceiptTiming | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const r = raw as Record<string, unknown>
+  if (typeof r.pathSource !== "string" || !BOOT_PATH_SOURCE_SET.has(r.pathSource)) return undefined
+  const slowestProbeId = typeof r.slowestProbeId === "string" && BOOT_PROBE_ID_SET.has(r.slowestProbeId)
+    ? r.slowestProbeId
+    : "none"
+  return {
+    pathRefreshMs: clampBootTimingInt(r.pathRefreshMs, 86_400_000),
+    pathSource: r.pathSource as DaemonStartupBootPathSource,
+    discoveryTotalMs: clampBootTimingInt(r.discoveryTotalMs, 86_400_000),
+    healthyCount: clampBootTimingInt(r.healthyCount, 128),
+    slowestProbeId,
+    slowestProbeMs: clampBootTimingInt(r.slowestProbeMs, 86_400_000),
+  }
+}
+
+export function reportDesktopBootTiming(params: {
+  bootKind: "first_pair" | "restart"
+  bootTotalMs: number
+  bootTiming?: DesktopBootReceiptTiming
+}): boolean {
+  const bootKind = params.bootKind === "first_pair" ? "first_pair" : "restart"
+  const bootTotalMs = clampBootTimingInt(params.bootTotalMs, 86_400_000)
+  const daemonTiming = sanitizeDaemonStartupBootTiming(params.bootTiming)
+  return reportDesktopBootClientError("Desktop boot completed", {
+    kind: "boot_timing",
+    code: bootKind,
+    force: true,
+    state: {
+      bootKind,
+      bootTotalMs,
+      ...(daemonTiming ?? {}),
+    },
+  })
+}
+
 /**
  * Strictly monotonic progress scale across Logo boot phases:
- * checking (0%) -> downloading (4%..84%) -> verifying (90%) -> starting (96%) -> ready (100%).
+ * checking (0%) -> downloading (4%..72%, 25% indeterminate) -> verifying (76%)
+ * -> starting (asymptotic 80%..95%, strictly < 100%) -> ready (100%).
  */
 export function resolveBootProgressScale(
   phase: DesktopRuntimeBootPhase,
   downloadedBytes: number,
   totalBytes: number | null,
+  startingElapsedMs = 0,
 ): number {
   switch (phase) {
     case "downloading":
       if (totalBytes !== null && Number.isFinite(totalBytes) && totalBytes > 0) {
         const ratio = Math.min(1, Math.max(0, downloadedBytes / totalBytes))
-        return Math.min(0.84, Math.max(0.04, ratio * 0.84))
+        return Math.min(0.72, Math.max(0.04, ratio * 0.72))
       }
       return 0.25
     case "verifying":
-      return 0.9
-    case "starting":
-      return 0.96
+      return 0.76
+    case "starting": {
+      const safeMs = Number.isNaN(startingElapsedMs) ? 0 : Math.max(0, startingElapsedMs)
+      const elapsedSec = Number.isFinite(safeMs) ? safeMs / 1000 : Number.POSITIVE_INFINITY
+      return Math.min(0.95, 0.8 + 0.15 * (1 - Math.exp(-elapsedSec / 12)))
+    }
     case "ready":
       return 1
     case "checking":
     case "error":
       return 0
   }
+}
+
+export function shouldShowBootProgressShimmer(params: {
+  phase: DesktopRuntimeBootPhase
+  totalBytes?: number | null
+  paused?: boolean
+}): boolean {
+  if (params.paused || params.phase === "error") return false
+  if (params.phase === "verifying" || params.phase === "starting") return true
+  if (params.phase === "downloading" && (params.totalBytes === null || params.totalBytes === undefined)) {
+    return true
+  }
+  return false
+}
+
+function resolveStartingDetail(
+  startingStage?: DesktopRuntimeStartingStage | null,
+  startingElapsedMs = 0,
+): string | null {
+  const safeMs = Number.isFinite(startingElapsedMs) && startingElapsedMs > 0 ? startingElapsedMs : 0
+  if (startingStage === "start_local") {
+    return safeMs >= 2_500 ? "Connecting to Alook…" : null
+  }
+  if (startingStage === "auto_pair") {
+    if (safeMs >= 10_000) return "Almost ready — first-time setup can take a moment."
+    if (safeMs >= 3_000) return "Checking installed tools…"
+    return "Setting up this computer…"
+  }
+  return null
 }
 
 function formatByteSize(bytes: number): string {
@@ -492,6 +602,8 @@ export function resolveBootCopy(params: {
   offline?: boolean
   errorMessage?: string | null
   checkingRevealed?: boolean
+  startingStage?: DesktopRuntimeStartingStage | null
+  startingElapsedMs?: number
 }): { title: string | null; detail: string | null } {
   switch (params.phase) {
     case "checking":
@@ -512,7 +624,7 @@ export function resolveBootCopy(params: {
     case "starting":
       return {
         title: "Starting up…",
-        detail: null,
+        detail: resolveStartingDetail(params.startingStage, params.startingElapsedMs),
       }
     case "error":
       return {

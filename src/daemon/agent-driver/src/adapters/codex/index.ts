@@ -15,7 +15,7 @@ import type {
 import { createProcessLane } from "../../controller/process-host.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { CodexEventNormalizer } from "./normalizer.js";
-import { probeCliRuntime, resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
+import { probeCliRuntimeAsync, resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 import { codexAppServerArgs, resolveCodexHomeRootFromEnv } from "./home.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
@@ -251,7 +251,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     // command keeps runtime health tied to what can actually execute.
     const selected = resolveCodexCommand(command, {}, process.platform, this.id);
     if (!selected) return { status: "unhealthy" as const, lastError: "not_installed" };
-    const result = await probeCliRuntime("codex", {}, selected);
+    const result = await probeCliRuntimeAsync("codex", {}, selected);
     if (result.status !== "healthy") return result;
     if (!includeModels) return result;
     return {

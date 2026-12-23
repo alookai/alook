@@ -63,7 +63,7 @@ describe("createAgentDriverSdk", () => {
   });
 
   it("passes installation-only intent while preserving the full default probe", async () => {
-    const probe = vi.spyOn(ClaudeDriver.prototype, "probe").mockReturnValue({ status: "healthy", version: "1.2.3" });
+    const probe = vi.spyOn(ClaudeDriver.prototype, "probe").mockResolvedValue({ status: "healthy", version: "1.2.3" });
     const sdk = createAgentDriverSdk();
     await sdk.probe({ backend: "claude", includeModels: false });
     expect(probe).toHaveBeenLastCalledWith(undefined, false);
@@ -560,7 +560,7 @@ describe("createAgentDriverSdk", () => {
         terminalOwnership: "transport_request",
       },
     });
-    vi.spyOn(adapter, "probe").mockReturnValue({ status: "healthy", version: "7.0.0" });
+    vi.spyOn(adapter, "probe").mockResolvedValue({ status: "healthy", version: "7.0.0" });
     const registry = createAgentDriverRegistry<BuiltinBackendSpecs>([{
       id: "claude",
       contractVersion: 2,

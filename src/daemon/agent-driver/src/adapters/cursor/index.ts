@@ -18,7 +18,7 @@ import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import {
-  probeCliRuntime,
+  probeCliRuntimeAsync,
   resolveSpawnSpec,
 } from "../../internal/probe.js";
 import { CursorAcpLane, type CursorAcpProcessFactory } from "./acp-lane.js";
@@ -46,7 +46,7 @@ export class CursorDriver implements BackendAdapter, CursorAcpProcessFactory {
   ) {}
 
   async probe(command?: string, includeModels = true) {
-    const result = probeCliRuntime("cursor-agent", {}, command);
+    const result = await probeCliRuntimeAsync("cursor-agent", {}, command);
     if (result.status !== "healthy") return result;
     if (!includeModels) return result;
     let reasoning: RuntimeReasoningCatalog | undefined;

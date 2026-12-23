@@ -223,6 +223,34 @@ describe("detectRuntimes", () => {
     });
     expect(probe).toHaveBeenCalledTimes(EXPECTED_RUNTIMES.length);
   });
+
+  it("runs runtime probes concurrently with bounded concurrency (5) and preserves deterministic BUILTIN_BACKEND_IDS order", async () => {
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const ids = drivers.listRuntimeIds();
+
+    vi.spyOn(drivers, "getDriver").mockImplementation((id) => {
+      const idx = ids.indexOf(id as (typeof ids)[number]);
+      // Later runtimes finish faster than earlier ones to verify deterministic index preservation.
+      const delayMs = Math.max(10, (ids.length - idx) * 12);
+      return {
+        probe: async () => {
+          inFlight += 1;
+          peakInFlight = Math.max(peakInFlight, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          inFlight -= 1;
+          return { status: "healthy", version: `v${idx}.0.0` };
+        },
+      } as never;
+    });
+
+    const result = await detectRuntimes();
+
+    expect(peakInFlight).toBeGreaterThan(1);
+    expect(peakInFlight).toBeLessThanOrEqual(5);
+    expect(result.map((r) => r.id)).toEqual(ids);
+    expect(result.map((r) => r.version)).toEqual(ids.map((_, i) => `v${i}.0.0`));
+  });
 });
 
 describe("driver registry", () => {

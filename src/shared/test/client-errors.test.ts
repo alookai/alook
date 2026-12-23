@@ -5,6 +5,7 @@ import {
   CLIENT_ERROR_MAX_INDEX_BYTES,
   CLIENT_ERROR_MAX_STACK_FRAMES,
   LOW_SEVERITY_CLIENT_ERROR_KINDS,
+  NATIVE_CLIENT_ERROR_KINDS,
   buildClientErrorEvent,
   computeClientErrorFingerprint,
   extractSafeErrorFields,
@@ -488,9 +489,12 @@ describe("@alook/shared/client-errors", () => {
   it("classifies low-severity telemetry kinds separately while keeping full WAE normalization", () => {
     expect(CLIENT_ERROR_KINDS).toContain("agent_runtime_error")
     expect(CLIENT_ERROR_KINDS).toContain("sync_online_reconciled")
-    expect(LOW_SEVERITY_CLIENT_ERROR_KINDS).toEqual(["agent_runtime_error", "sync_online_reconciled"])
+    expect(CLIENT_ERROR_KINDS).toContain("boot_timing")
+    expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("boot_timing")
+    expect(LOW_SEVERITY_CLIENT_ERROR_KINDS).toEqual(["agent_runtime_error", "sync_online_reconciled", "boot_timing"])
     expect(isLowSeverityClientErrorKind("agent_runtime_error")).toBe(true)
     expect(isLowSeverityClientErrorKind("sync_online_reconciled")).toBe(true)
+    expect(isLowSeverityClientErrorKind("boot_timing")).toBe(true)
     expect(isLowSeverityClientErrorKind("js_error")).toBe(false)
     expect(isLowSeverityClientErrorKind("ui_load_failed")).toBe(false)
     expect(isLowSeverityClientErrorKind("rust_panic")).toBe(false)
@@ -513,5 +517,54 @@ describe("@alook/shared/client-errors", () => {
     expect(point.indexes[0]).toBe("web:0.1.114:agent_runtime_error")
     expect(point.blobs[5]).toBe("agent_runtime_error")
     expect(point.blobs[9]).toBe("claude")
+
+    // Unified boot_timing preserves strictly allowlisted numeric/enum timing fields and drops non-allowlisted strings/paths.
+    const timingNormalized = normalizeClientErrorEvent({
+      platform: "desktop_windows",
+      kind: "boot_timing",
+      appVersion: "0.1.114",
+      surface: "/c",
+      boundary: "desktop_runtime_boot",
+      code: "first_pair",
+      message: "Desktop boot completed",
+      state: {
+        bootKind: "first_pair",
+        pathRefreshMs: 42,
+        pathSource: "reg",
+        discoveryTotalMs: 610,
+        healthyCount: 2,
+        slowestProbeId: "codex-cli",
+        slowestProbeMs: 580,
+        bootTotalMs: 3250,
+      },
+    })
+    expect(timingNormalized.state).toEqual({
+      bootKind: "first_pair",
+      pathRefreshMs: 42,
+      pathSource: "reg",
+      discoveryTotalMs: 610,
+      healthyCount: 2,
+      slowestProbeId: "codex-cli",
+      slowestProbeMs: 580,
+      bootTotalMs: 3250,
+    })
+
+    const poisonedTiming = normalizeClientErrorEvent({
+      platform: "desktop_windows",
+      kind: "boot_timing",
+      appVersion: "0.1.114",
+      surface: "/c",
+      boundary: "desktop_runtime_boot",
+      code: "first_pair",
+      message: "ok",
+      state: {
+        bootKind: "/Users/alice/secret" as never,
+        pathSource: "C:\\Users\\bob\\bin" as never,
+        slowestProbeId: "cmk_secret_token" as never,
+        pathRefreshMs: -5,
+        discoveryTotalMs: Number.NaN,
+      },
+    })
+    expect(poisonedTiming.state).toBeUndefined()
   })
 })

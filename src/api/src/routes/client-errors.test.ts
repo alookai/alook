@@ -642,4 +642,112 @@ describe("POST /api/client-errors", () => {
     })
     expect(nativeReject.status).toBe(400)
   })
+
+  it("ingests unified Web boot_timing strictly as low-severity client_error_info, rejects native boot_timing, and rejects non-allowlisted timing fields", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {})
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    // Native header path rejects boot_timing (boot_timing is strictly emitted once by Web with receipt metrics).
+    const nativeRes = await req.raw("POST", "/api/client-errors", {
+      headers: {
+        "X-Alook-Client": "native",
+        "Content-Type": "application/json",
+        "User-Agent": "AlookNative/0.1.114 (Windows)",
+      },
+      rawBody: JSON.stringify({
+        events: [
+          {
+            platform: "desktop_windows",
+            kind: "boot_timing",
+            appVersion: "0.1.114",
+            surface: "/other",
+            boundary: "desktop_runtime_boot",
+            code: "first_pair",
+            message: "Desktop boot completed",
+            stack: [],
+            breadcrumbs: [],
+            state: {
+              bootKind: "first_pair",
+              bootTotalMs: 3420,
+            },
+          },
+        ],
+      }),
+    })
+    expect(nativeRes.status).toBe(400)
+
+    const webRes = await req.raw("POST", "/api/client-errors", {
+      headers: SAME_ORIGIN,
+      body: {
+        events: [
+          {
+            platform: "desktop_windows",
+            kind: "boot_timing",
+            appVersion: "0.1.114",
+            webBuildId: "build-1",
+            schemaVersion: 4,
+            surface: "/c",
+            boundary: "desktop_runtime_boot",
+            code: "first_pair",
+            message: "Desktop boot completed",
+            stack: [],
+            breadcrumbs: [],
+            state: {
+              bootKind: "first_pair",
+              bootTotalMs: 3420,
+              pathRefreshMs: 38,
+              pathSource: "reg",
+              discoveryTotalMs: 520,
+              healthyCount: 2,
+              slowestProbeId: "claude",
+              slowestProbeMs: 490,
+            },
+          },
+        ],
+      },
+    })
+    expect(webRes.status).toBe(204)
+
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(infoSpy).toHaveBeenCalledTimes(1)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+
+    const webLog = JSON.parse(String(infoSpy.mock.calls[0]?.[0])) as Record<string, unknown>
+    expect(webLog.event).toBe("client_error_info")
+    expect(webLog.kind).toBe("boot_timing")
+    expect(webLog.boundary).toBe("desktop_runtime_boot")
+    expect(webLog.state).toEqual({
+      bootKind: "first_pair",
+      bootTotalMs: 3420,
+      pathRefreshMs: 38,
+      pathSource: "reg",
+      discoveryTotalMs: 520,
+      healthyCount: 2,
+      slowestProbeId: "claude",
+      slowestProbeMs: 490,
+    })
+    const waePoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(waePoint.blobs[5]).toBe("boot_timing")
+    expect(waePoint.blobs[6]).toBe("desktop_runtime_boot")
+    expect(waePoint.doubles[1]).toBe(3420)
+
+    // Non-allowlisted enum values (paths, usernames, tokens) MUST fail strict schema validation with 400.
+    for (const badState of [
+      { bootKind: "/Users/alice" },
+      { pathSource: "C:\\Users\\bob" },
+      { slowestProbeId: "cmk_secret_token" },
+      { pathRefreshMs: -1 },
+      { healthyCount: 1.5 },
+    ]) {
+      const badRes = await req.raw("POST", "/api/client-errors", {
+        headers: SAME_ORIGIN,
+        body: {
+          events: [{ platform: "desktop_windows", kind: "boot_timing", state: badState }],
+        },
+      })
+      expect(badRes.status, JSON.stringify(badState)).toBe(400)
+    }
+  })
 })

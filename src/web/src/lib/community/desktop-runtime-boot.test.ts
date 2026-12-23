@@ -19,10 +19,12 @@ import {
   getDesktopRuntimeBootSnapshot,
   normalizeBootSnapshot,
   reportDesktopBootClientError,
+  reportDesktopBootTiming,
   resetDesktopRuntimeBootForTest,
   resolveBootCopy,
   resolveBootProgressScale,
   retryDesktopRuntimeBootNative,
+  shouldShowBootProgressShimmer,
   subscribeDesktopRuntimeBoot,
 } from "./desktop-runtime-boot"
 
@@ -67,7 +69,7 @@ describe("desktop-runtime-boot store", () => {
     expect(formatBootByteProgress(0, null)).toBe("")
     expect(formatBootByteProgress(90_000_000, 50_000_000)).toBe("47.7 MB / 47.7 MB")
 
-    // Strictly monotonic scale across all boot phases: checking -> downloading -> verifying -> starting -> ready.
+    // Strictly monotonic scale across all boot phases: checking -> downloading (4..72%) -> verifying (76%) -> starting (80..95%, strictly < 100%) -> ready (100%).
     const sequence = [
       resolveBootProgressScale("checking", 0, 100),
       resolveBootProgressScale("downloading", 0, 100),
@@ -75,15 +77,23 @@ describe("desktop-runtime-boot store", () => {
       resolveBootProgressScale("downloading", 50, 100),
       resolveBootProgressScale("downloading", 100, 100),
       resolveBootProgressScale("verifying", 100, 100),
-      resolveBootProgressScale("starting", 100, 100),
+      resolveBootProgressScale("starting", 100, 100, 0),
+      resolveBootProgressScale("starting", 100, 100, 1_500),
+      resolveBootProgressScale("starting", 100, 100, 9_000),
+      resolveBootProgressScale("starting", 100, 100, 120_000),
       resolveBootProgressScale("ready", 100, 100),
     ]
     for (let i = 1; i < sequence.length; i += 1) {
       expect(sequence[i]).toBeGreaterThan(sequence[i - 1]!)
     }
-    expect(resolveBootProgressScale("downloading", 100, 100)).toBeCloseTo(0.84, 5)
-    expect(resolveBootProgressScale("verifying", 100, 100)).toBe(0.9)
-    expect(resolveBootProgressScale("starting", 100, 100)).toBe(0.96)
+    expect(resolveBootProgressScale("downloading", 0, null)).toBe(0.25)
+    expect(resolveBootProgressScale("downloading", 100, 100)).toBeCloseTo(0.72, 5)
+    expect(resolveBootProgressScale("verifying", 100, 100)).toBe(0.76)
+    expect(resolveBootProgressScale("starting", 100, 100, 0)).toBeCloseTo(0.8, 5)
+    expect(resolveBootProgressScale("starting", 100, 100, 1_500)).toBeCloseTo(0.8176, 3)
+    expect(resolveBootProgressScale("starting", 100, 100, 9_000)).toBeCloseTo(0.8791, 3)
+    expect(resolveBootProgressScale("starting", 100, 100, 600_000)).toBeLessThanOrEqual(0.95)
+    expect(resolveBootProgressScale("starting", 100, 100, 600_000)).toBeLessThan(1)
     expect(resolveBootProgressScale("ready", 100, 100)).toBe(1)
 
     expect(resolveBootCopy({ phase: "checking", checkingRevealed: false })).toEqual({
@@ -106,6 +116,30 @@ describe("desktop-runtime-boot store", () => {
       title: "Starting up…",
       detail: null,
     })
+    expect(resolveBootCopy({ phase: "starting", startingStage: "start_local", startingElapsedMs: 0 })).toEqual({
+      title: "Starting up…",
+      detail: null,
+    })
+    expect(resolveBootCopy({ phase: "starting", startingStage: "start_local", startingElapsedMs: 2_499 })).toEqual({
+      title: "Starting up…",
+      detail: null,
+    })
+    expect(resolveBootCopy({ phase: "starting", startingStage: "start_local", startingElapsedMs: 2_500 })).toEqual({
+      title: "Starting up…",
+      detail: "Connecting to Alook…",
+    })
+    expect(resolveBootCopy({ phase: "starting", startingStage: "auto_pair", startingElapsedMs: 0 })).toEqual({
+      title: "Starting up…",
+      detail: "Setting up this computer…",
+    })
+    expect(resolveBootCopy({ phase: "starting", startingStage: "auto_pair", startingElapsedMs: 3_000 })).toEqual({
+      title: "Starting up…",
+      detail: "Checking installed tools…",
+    })
+    expect(resolveBootCopy({ phase: "starting", startingStage: "auto_pair", startingElapsedMs: 10_000 })).toEqual({
+      title: "Starting up…",
+      detail: "Almost ready — first-time setup can take a moment.",
+    })
     expect(resolveBootCopy({ phase: "error", offline: true })).toEqual({
       title: "Couldn’t finish setup.",
       detail: "You’re offline. Reconnect and try again.",
@@ -114,6 +148,14 @@ describe("desktop-runtime-boot store", () => {
       title: "Couldn’t finish setup.",
       detail: "Check your connection and try again.",
     })
+
+    expect(shouldShowBootProgressShimmer({ phase: "verifying" })).toBe(true)
+    expect(shouldShowBootProgressShimmer({ phase: "starting" })).toBe(true)
+    expect(shouldShowBootProgressShimmer({ phase: "downloading", totalBytes: null })).toBe(true)
+    expect(shouldShowBootProgressShimmer({ phase: "downloading", totalBytes: 50_000_000 })).toBe(false)
+    expect(shouldShowBootProgressShimmer({ phase: "starting", paused: true })).toBe(false)
+    expect(shouldShowBootProgressShimmer({ phase: "error" })).toBe(false)
+    expect(shouldShowBootProgressShimmer({ phase: "ready" })).toBe(false)
   })
 
   it("subscribes via Tauri Channel, collapses stray native starting to ready, streams updates, retries, and unlistens", async () => {
@@ -493,5 +535,65 @@ describe("desktop-runtime-boot store", () => {
     expect(rawBody).not.toContain("cmk_")
     expect(rawBody).not.toContain("SECRET_123")
     expect(rawBody).not.toContain("secret")
+  })
+
+  it("emits ONE unified low-severity boot_timing event with pure numeric/enum bootTotalMs + bootKind + daemon receipt fields and zero breadcrumbs or PII", async () => {
+    const sentBlobs: Blob[] = []
+    vi.stubGlobal("navigator", {
+      userAgent: "AlookDesktop/0.1.115",
+      onLine: true,
+      sendBeacon: (_url: string, data: BodyInit | null | undefined) => {
+        if (data instanceof Blob) sentBlobs.push(data)
+        return true
+      },
+    })
+
+    recordClientErrorBreadcrumb("C:\\Users\\alice\\cmt_SECRET_999")
+
+    const emitted = reportDesktopBootTiming({
+      bootKind: "first_pair",
+      bootTotalMs: 3421.6,
+      bootTiming: {
+        pathRefreshMs: 38.4,
+        pathSource: "reg",
+        discoveryTotalMs: 520.9,
+        healthyCount: 2,
+        slowestProbeId: "codex-cli",
+        slowestProbeMs: 490.2,
+      },
+    })
+    expect(emitted).toBe(true)
+    expect(sentBlobs).toHaveLength(1)
+
+    const rawBody = await sentBlobs[0]!.text()
+    const parsed = JSON.parse(rawBody) as {
+      events: Array<{
+        kind?: string
+        code?: string
+        boundary?: string
+        breadcrumbs?: string[]
+        state?: Record<string, unknown>
+      }>
+    }
+    expect(parsed.events[0]).toMatchObject({
+      kind: "boot_timing",
+      code: "first_pair",
+      boundary: "desktop_runtime_boot",
+      breadcrumbs: [],
+      state: {
+        bootKind: "first_pair",
+        bootTotalMs: 3422,
+        pathRefreshMs: 38,
+        pathSource: "reg",
+        discoveryTotalMs: 521,
+        healthyCount: 2,
+        slowestProbeId: "codex-cli",
+        slowestProbeMs: 490,
+      },
+    })
+    expect(rawBody).not.toContain("alice")
+    expect(rawBody).not.toContain("C:\\")
+    expect(rawBody).not.toContain("cmt_")
+    expect(rawBody).not.toContain("SECRET_999")
   })
 })

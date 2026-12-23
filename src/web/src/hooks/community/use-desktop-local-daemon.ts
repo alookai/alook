@@ -33,11 +33,15 @@ import {
 } from "@/lib/community/desktop-local-daemon"
 import {
   DESKTOP_RUNTIME_BOOT_CHECK_REVEAL_MS,
+  DESKTOP_RUNTIME_BOOT_STARTING_TICK_MS,
   getDesktopRuntimeBootSnapshot,
   reportDesktopBootClientError,
+  reportDesktopBootTiming,
   retryDesktopRuntimeBootNative,
   subscribeDesktopRuntimeBoot,
+  type DesktopBootReceiptTiming,
   type DesktopRuntimeBootPhase,
+  type DesktopRuntimeStartingStage,
 } from "@/lib/community/desktop-runtime-boot"
 import {
   getSyncedDesktopAccountSnapshot,
@@ -73,12 +77,14 @@ export interface DesktopRuntimeBootState {
   offline: boolean
   errorMessage: string | null
   checkingRevealed: boolean
+  startingStage: DesktopRuntimeStartingStage | null
+  startingElapsedMs: number
   onRetry: () => void
 }
 
 type LocalBootStage =
   | { kind: "checking" }
-  | { kind: "starting" }
+  | { kind: "starting"; stage: DesktopRuntimeStartingStage; startedAtMs: number }
   | { kind: "ready" }
   | { kind: "error"; message: string; offline: boolean; retryBypassCachedSlot: boolean }
 
@@ -104,7 +110,7 @@ type UnifiedCmtAutoPairOutcome =
   | { kind: "unready" }
   | { kind: "pair_in_progress" }
   | { kind: "ineligible" }
-  | { kind: "paired"; machineId: string | null }
+  | { kind: "paired"; machineId: string | null; bootTiming?: DesktopBootReceiptTiming }
   | { kind: "pair_failed"; message: string }
   | { kind: "request_failed" }
 
@@ -242,7 +248,7 @@ async function runUnifiedCmtAutoPair({
     if (queryClient) {
       void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
     }
-    return { kind: "paired", machineId: pairedMachineId }
+    return { kind: "paired", machineId: pairedMachineId, ...(paired.bootTiming ? { bootTiming: paired.bootTiming } : {}) }
   } catch (error) {
     if (isCancelled()) return { kind: "unready" }
     if (isPairConflictError(error)) return { kind: "ineligible" }
@@ -292,6 +298,7 @@ export function useDesktopRuntimeBoot({
     stage: desktop ? { kind: "checking" } : { kind: "ready" },
   }))
   const [revealedCheckKey, setRevealedCheckKey] = useState<string | null>(null)
+  const [startingTickNowMs, setStartingTickNowMs] = useState(0)
   const [retryNonce, setRetryNonce] = useState(0)
 
   const localStage: LocalBootStage =
@@ -360,6 +367,22 @@ export function useDesktopRuntimeBoot({
     }, DESKTOP_RUNTIME_BOOT_CHECK_REVEAL_MS)
     return () => clearTimeout(timer)
   }, [checkKey, isCheckingPhase])
+
+  const startingStartedAtMs =
+    desktop && nativeSnapshot.phase === "ready" && localStage.kind === "starting"
+      ? localStage.startedAtMs
+      : null
+
+  useEffect(() => {
+    if (startingStartedAtMs === null) return
+    const timer = setInterval(() => {
+      setStartingTickNowMs(Date.now())
+    }, DESKTOP_RUNTIME_BOOT_STARTING_TICK_MS)
+    return () => clearInterval(timer)
+  }, [startingStartedAtMs])
+
+  const startingElapsedMs =
+    startingStartedAtMs === null ? 0 : Math.max(0, startingTickNowMs - startingStartedAtMs)
 
   // Drive initial Logo-screen fast-check, stopped local start, and first-login silent cmt_ auto-pair
   // strictly after native runtime prep reaches "ready". Every exit path settles to ready or error.
@@ -431,7 +454,8 @@ export function useDesktopRuntimeBoot({
             )
             return
           }
-          setLocalStageForAccount({ kind: "starting" })
+          const startAt = Date.now()
+          setLocalStageForAccount({ kind: "starting", stage: "start_local", startedAtMs: startAt })
           const releaseOp = reserveLocalDaemonOperation()
           try {
             const started = await withBootTimeout(
@@ -444,6 +468,7 @@ export function useDesktopRuntimeBoot({
             )
             if (isStepCancelled()) return
             if (started.success || started.alreadyRunning) {
+              if (started.success && !started.alreadyRunning) reportDesktopBootTiming({ bootKind: "restart", bootTotalMs: Date.now() - startAt, ...(started.bootTiming ? { bootTiming: started.bootTiming } : {}) })
               void refreshLocalBridgeStatus()
               setLocalStageForAccount({ kind: "ready" })
               return
@@ -480,6 +505,7 @@ export function useDesktopRuntimeBoot({
         }
 
         const releaseOp = reserveLocalDaemonOperation()
+        let pairStartAt: number | null = null
         try {
           const outcome = await withBootTimeout(
             runUnifiedCmtAutoPair({
@@ -491,7 +517,8 @@ export function useDesktopRuntimeBoot({
               },
               onStarting: () => {
                 if (!isStepCancelled()) {
-                  setLocalStageForAccount({ kind: "starting" })
+                  pairStartAt = Date.now()
+                  setLocalStageForAccount({ kind: "starting", stage: "auto_pair", startedAtMs: pairStartAt })
                 }
               },
               recordAutoPairResult: true,
@@ -501,6 +528,10 @@ export function useDesktopRuntimeBoot({
             cancelOnTimeout,
           )
           if (isStepCancelled()) return
+
+          if (outcome.kind === "paired" && pairStartAt !== null) {
+            reportDesktopBootTiming({ bootKind: "first_pair", bootTotalMs: Date.now() - pairStartAt, ...(outcome.bootTiming ? { bootTiming: outcome.bootTiming } : {}) })
+          }
 
           if (outcome.kind === "pair_in_progress") {
             setLocalStageForAccount(makeGenericBootErrorStage())
@@ -805,6 +836,8 @@ export function useDesktopRuntimeBoot({
       offline: false,
       errorMessage: null,
       checkingRevealed: false,
+      startingStage: null,
+      startingElapsedMs: 0,
       onRetry,
     }
   }
@@ -825,6 +858,8 @@ export function useDesktopRuntimeBoot({
       offline,
       errorMessage: offline ? OFFLINE_BOOT_ERROR_MESSAGE : nativeSnapshot.errorMessage,
       checkingRevealed,
+      startingStage: null,
+      startingElapsedMs: 0,
       onRetry,
     }
   }
@@ -839,6 +874,8 @@ export function useDesktopRuntimeBoot({
       offline: false,
       errorMessage: null,
       checkingRevealed: false,
+      startingStage: null,
+      startingElapsedMs: 0,
       onRetry,
     }
   }
@@ -852,6 +889,8 @@ export function useDesktopRuntimeBoot({
     offline: isError ? localStage.offline : false,
     errorMessage: isError ? localStage.message : null,
     checkingRevealed,
+    startingStage: localStage.kind === "starting" ? localStage.stage : null,
+    startingElapsedMs: localStage.kind === "starting" ? startingElapsedMs : 0,
     onRetry,
   }
 }

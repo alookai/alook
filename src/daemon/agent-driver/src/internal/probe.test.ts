@@ -16,7 +16,7 @@ import {
   scrubAgentSpawnEnv,
 } from "./probe.js";
 
-vi.mock("child_process", () => ({ execFileSync: vi.fn() }));
+vi.mock("child_process", () => ({ execFileSync: vi.fn(), spawn: vi.fn() }));
 
 /**
  * `resolveSpawnSpec` is what makes Cursor/OpenCode/Codex spawnable on Windows
@@ -155,7 +155,7 @@ describe("resolveClaudeCommand", () => {
 
 /**
  * Regression tests: `probeCommandVersion` — used by every non-Pi driver's
- * `probe()` via `probeCliRuntime`/`probeClaude` — must agree with
+ * `probe()` via `probeCliRuntime`/`probeClaudeAsync` — must agree with
  * `resolveSpawnSpec` about whether a resolved binary needs a shell. Before
  * this fix, a `.cmd`/`.bat` shim spawned fine (via `resolveSpawnSpec`) but
  * still failed its own health probe on Windows (`execFileSync` with no
@@ -374,18 +374,24 @@ describe("probeCommandOutput", () => {
 
 
 describe("Windows npm PATH resolution", () => {
-  it.each(["codex", "opencode", "claude", "cursor-agent", "grok", "pi"])("probes %s via its .cmd instead of the npm POSIX shim", (binary) => {
+  it.each(["codex", "opencode", "claude", "cursor-agent", "grok", "pi"])("probes %s via its .cmd instead of the npm POSIX shim without spawning where.exe", (binary) => {
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
     const root = "C:\\Users\\me\\AppData\\Roaming\\npm";
     const shim = `${root}\\${binary}.cmd`;
+    const deps = {
+      env: { Path: root, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+      existsSync: (candidate: string) =>
+        candidate === `${root}\\${binary}` || candidate === `${root}\\${binary}.ps1` || candidate === shim,
+    };
+    vi.mocked(execFileSync).mockReset();
     vi.mocked(execFileSync).mockImplementation((command) => {
-      if (command === "where") return `${root}\\${binary}\r\n${shim}\r\n`;
       if (command === shim) return "1.2.3\r\n";
       throw Object.assign(new Error("not a Windows executable"), { code: "EINVAL" });
     });
     try {
-      expect(probeCliRuntime(binary)).toEqual({ status: "healthy", version: "1.2.3" });
-      expect(resolveSpawnSpec(binary, ["serve"])).toEqual({ command: shim, args: ["serve"], shell: true });
+      expect(probeCliRuntime(binary, deps)).toEqual({ status: "healthy", version: "1.2.3" });
+      expect(resolveSpawnSpec(binary, ["serve"], undefined, deps, "win32")).toEqual({ command: shim, args: ["serve"], shell: true });
+      expect(vi.mocked(execFileSync)).not.toHaveBeenCalledWith("where", expect.anything(), expect.anything());
     } finally {
       platform.mockRestore();
     }
@@ -394,19 +400,36 @@ describe("Windows npm PATH resolution", () => {
   it.each(["CMD", "bat", "exe", "com"])("keeps the first runnable .%s entry in PATH order", (extension) => {
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
     const first = `C:\\first\\runtime.${extension}`;
-    vi.mocked(execFileSync).mockReturnValue(`\r\nC:\\first\\runtime\r\nC:\\first\\runtime.ps1\r\n${first}\r\nC:\\second\\runtime.cmd\r\n`);
+    const existing = new Set([
+      "C:\\first\\runtime",
+      "C:\\first\\runtime.ps1",
+      first,
+      "C:\\second\\runtime.cmd",
+    ]);
+    vi.mocked(execFileSync).mockReset();
     try {
-      expect(resolveCommandOnPath("runtime")).toBe(first);
+      expect(resolveCommandOnPath("runtime", {
+        env: { PATH: "C:\\first;C:\\second", PATHEXT: `.${extension};.COM;.EXE;.BAT;.CMD` },
+        existsSync: (candidate) => existing.has(candidate),
+      })).toBe(first);
+      expect(vi.mocked(execFileSync)).not.toHaveBeenCalled();
     } finally {
       platform.mockRestore();
     }
   });
 
-  it.each(["", "C:\\npm\\codex\r\nC:\\npm\\codex.ps1\r\n"])("rejects lookup output without a runnable Windows entry: %j", (output) => {
+  it.each([
+    { pathValue: "", existing: [] as string[] },
+    { pathValue: "C:\\npm", existing: ["C:\\npm\\codex", "C:\\npm\\codex.ps1"] },
+  ])("rejects lookup when PATH has no runnable Windows entry: %j", ({ pathValue, existing }) => {
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-    vi.mocked(execFileSync).mockReturnValue(output);
+    vi.mocked(execFileSync).mockReset();
     try {
-      expect(probeCliRuntime("codex")).toEqual({ status: "unhealthy", lastError: "not_on_path" });
+      expect(probeCliRuntime("codex", {
+        env: { PATH: pathValue, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        existsSync: (candidate) => existing.includes(candidate),
+      })).toEqual({ status: "unhealthy", lastError: "not_on_path" });
+      expect(vi.mocked(execFileSync)).not.toHaveBeenCalled();
     } finally {
       platform.mockRestore();
     }

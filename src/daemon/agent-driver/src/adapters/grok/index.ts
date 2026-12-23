@@ -9,7 +9,7 @@ import type {
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { probeCliRuntime, resolveSpawnSpec } from "../../internal/probe.js";
+import { probeCliRuntimeAsync, resolveSpawnSpec } from "../../internal/probe.js";
 import { GrokAcpLane, type GrokAcpProcessFactory } from "./acp-lane.js";
 import { probeGrokAcpCatalog, type GrokAcpProbeResult } from "./catalog-probe.js";
 import { discoverGrokRecentContext } from "./recent-context.js";
@@ -41,7 +41,7 @@ export class GrokDriver implements BackendAdapter, GrokAcpProcessFactory {
   ) {}
 
   async probe(command?: string, includeModels = true) {
-    const result = probeCliRuntime("grok", {}, command);
+    const result = await probeCliRuntimeAsync("grok", {}, command);
     if (result.status !== "healthy") return result;
     let acpProbe: GrokAcpProbeResult;
     try {

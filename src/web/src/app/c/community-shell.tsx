@@ -205,6 +205,8 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
           offline={runtimeBoot.offline}
           errorMessage={runtimeBoot.errorMessage}
           checkingRevealed={runtimeBoot.checkingRevealed}
+          startingStage={runtimeBoot.startingStage}
+          startingElapsedMs={runtimeBoot.startingElapsedMs}
           onRetry={runtimeBoot.onRetry}
         />
       </CommunityAccountPendingFrame>

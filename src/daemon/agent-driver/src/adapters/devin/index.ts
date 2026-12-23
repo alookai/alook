@@ -9,7 +9,7 @@ import type {
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { probeCliRuntime, resolveSpawnSpec } from "../../internal/probe.js";
+import { probeCliRuntimeAsync, resolveSpawnSpec } from "../../internal/probe.js";
 import { DevinAcpLane, type DevinAcpProcessFactory } from "./acp-lane.js";
 import { probeDevinAcpCatalog, type DevinAcpProbeResult } from "./catalog-probe.js";
 
@@ -39,7 +39,7 @@ export class DevinDriver implements BackendAdapter, DevinAcpProcessFactory {
   ) {}
 
   async probe(command?: string, includeModels = true) {
-    const result = probeCliRuntime("devin", {}, command);
+    const result = await probeCliRuntimeAsync("devin", {}, command);
     if (result.status !== "healthy") return result;
     let acpProbe: DevinAcpProbeResult;
     try {

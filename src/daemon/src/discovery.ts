@@ -87,45 +87,113 @@ export interface RuntimeInfo {
   updateCapability?: BackendUpdateCapability;
 }
 
-export async function detectRuntimes(): Promise<RuntimeInfo[]> {
-  const ids = listRuntimeIds();
-  const results: RuntimeInfo[] = [];
-  const nowIso = new Date().toISOString();
+export interface RuntimeDiscoveryMetrics {
+  discoveryTotalMs: number;
+  healthyCount: number;
+  slowestProbeId: RuntimeId | "none";
+  slowestProbeMs: number;
+}
 
-  for (const id of ids) {
-    try {
-      const driver = getDriver(id);
-      const probe = await driver.probe();
-      if (probe.status === "healthy") {
-        results.push({
+const DETECT_RUNTIMES_CONCURRENCY = 5;
+
+async function probeSingleRuntime(id: RuntimeId, nowIso: string): Promise<{ info: RuntimeInfo; elapsedMs: number }> {
+  const startedAt = performance.now();
+  try {
+    const driver = getDriver(id);
+    const probe = await driver.probe();
+    const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
+    if (probe.status === "healthy") {
+      return {
+        info: {
           id,
           status: "healthy",
           version: probe.version,
           reasoning: probe.reasoning,
           ...(probe.installMethod !== undefined ? { installMethod: probe.installMethod } : {}),
           ...(probe.updateCapability !== undefined ? { updateCapability: probe.updateCapability } : {}),
-        });
-      } else {
-        results.push({
-          id,
-          status: "unhealthy",
-          lastError: probe.error.code ?? "probe_failed",
-          lastErrorAt: nowIso,
-          ...(probe.installMethod !== undefined ? { installMethod: probe.installMethod } : {}),
-          ...(probe.updateCapability !== undefined ? { updateCapability: probe.updateCapability } : {}),
-        });
-      }
-    } catch (err) {
-      results.push({
+        },
+        elapsedMs,
+      };
+    }
+    return {
+      info: {
+        id,
+        status: "unhealthy",
+        lastError: probe.error.code ?? "probe_failed",
+        lastErrorAt: nowIso,
+        ...(probe.installMethod !== undefined ? { installMethod: probe.installMethod } : {}),
+        ...(probe.updateCapability !== undefined ? { updateCapability: probe.updateCapability } : {}),
+      },
+      elapsedMs,
+    };
+  } catch (err) {
+    return {
+      info: {
         id,
         status: "unhealthy",
         lastError: (err as { code?: string } | undefined)?.code ?? "probe_threw",
         lastErrorAt: nowIso,
-      });
+      },
+      elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
+    };
+  }
+}
+
+export async function detectRuntimesWithMetrics(): Promise<{
+  runtimes: RuntimeInfo[];
+  metrics: RuntimeDiscoveryMetrics;
+}> {
+  const ids = listRuntimeIds();
+  const results = new Array<RuntimeInfo>(ids.length);
+  const probeDurations = new Array<number>(ids.length).fill(0);
+  const nowIso = new Date().toISOString();
+  const totalStart = performance.now();
+  let nextIndex = 0;
+
+  const workerCount = Math.min(DETECT_RUNTIMES_CONCURRENCY, ids.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < ids.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        const { info, elapsedMs } = await probeSingleRuntime(ids[currentIndex]!, nowIso);
+        results[currentIndex] = info;
+        probeDurations[currentIndex] = elapsedMs;
+      }
+    }),
+  );
+
+  const discoveryTotalMs = Math.max(0, Math.round(performance.now() - totalStart));
+  let healthyCount = 0;
+  let slowestProbeId: RuntimeId | "none" = "none";
+  let slowestProbeMs = -1;
+  for (let i = 0; i < results.length; i += 1) {
+    const info = results[i]!;
+    if (info.status === "healthy") healthyCount += 1;
+    const ms = probeDurations[i] ?? 0;
+    if (ms > slowestProbeMs) {
+      slowestProbeMs = ms;
+      slowestProbeId = info.id;
     }
   }
 
-  return results;
+  return {
+    runtimes: results,
+    metrics: {
+      discoveryTotalMs,
+      healthyCount,
+      slowestProbeId,
+      slowestProbeMs: Math.max(0, slowestProbeMs),
+    },
+  };
+}
+
+export async function detectRuntimes(options?: {
+  onMetrics?: (metrics: RuntimeDiscoveryMetrics) => void;
+}): Promise<RuntimeInfo[]> {
+  const { runtimes, metrics } = await detectRuntimesWithMetrics();
+  options?.onMetrics?.(metrics);
+  return runtimes;
 }
 
 export async function getAvailableRuntimes(): Promise<RuntimeId[]> {

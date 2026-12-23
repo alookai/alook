@@ -32,7 +32,7 @@ import {
 } from "./daemon-self-update.js";
 import { cleanupOwnStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
-import { createStartupReceiptWriter } from "./daemon-startup-receipt.js";
+import { createStartupReceiptWriter, type DaemonStartupBootTiming } from "./daemon-startup-receipt.js";
 import { refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 
 const CAPABILITIES = ["send", "read", "mentions", "tasks", "reactions", "server", "channels", "knowledge", "attach", "friend", "profile"];
@@ -60,6 +60,7 @@ export interface PreparedDaemon {
   daemonVersion: string;
   installSource?: DaemonInstallSource;
   startupReceiptPath?: string;
+  bootTiming?: DaemonStartupBootTiming;
   deviceFingerprint?: string;
   ownerToken: string;
   startedAt: string;
@@ -268,6 +269,7 @@ export async function runPreparedDaemon(
     startedAt: prepared.startedAt,
     installSource,
     daemonVersion: prepared.daemonVersion,
+    ...(prepared.bootTiming ? { bootTiming: prepared.bootTiming } : {}),
   });
 
   let processLogger: ReturnType<typeof createDaemonProcessLogger>;

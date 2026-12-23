@@ -1,5 +1,7 @@
 "use client"
 
+import "./desktop-runtime-boot-screen.css"
+
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { RefreshCw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -7,7 +9,9 @@ import {
   formatBootByteProgress,
   resolveBootCopy,
   resolveBootProgressScale,
+  shouldShowBootProgressShimmer,
   type DesktopRuntimeBootPhase,
+  type DesktopRuntimeStartingStage,
 } from "@/lib/community/desktop-runtime-boot"
 import { cn } from "@/lib/utils"
 
@@ -18,6 +22,8 @@ export interface DesktopRuntimeBootScreenProps {
   offline?: boolean
   errorMessage?: string | null
   checkingRevealed?: boolean
+  startingStage?: DesktopRuntimeStartingStage | null
+  startingElapsedMs?: number
   onRetry?: () => void
   /** Test / brand-visual preview override to freeze the Logo frame cleanly. */
   paused?: boolean
@@ -30,6 +36,8 @@ export function DesktopRuntimeBootScreen({
   offline = false,
   errorMessage = null,
   checkingRevealed = false,
+  startingStage = null,
+  startingElapsedMs = 0,
   onRetry,
   paused,
 }: DesktopRuntimeBootScreenProps) {
@@ -38,11 +46,23 @@ export function DesktopRuntimeBootScreen({
     offline,
     errorMessage,
     checkingRevealed,
+    startingStage,
+    startingElapsedMs,
   })
   const showProgressBar =
     phase === "downloading" || phase === "verifying" || phase === "starting"
-  const progressScale = resolveBootProgressScale(phase, downloadedBytes, totalBytes)
+  const progressScale = resolveBootProgressScale(
+    phase,
+    downloadedBytes,
+    totalBytes,
+    startingElapsedMs,
+  )
   const progressPercent = Math.round(progressScale * 100)
+  const showProgressShimmer = shouldShowBootProgressShimmer({
+    phase,
+    totalBytes,
+    paused,
+  })
   const byteReadout =
     phase === "downloading" ? formatBootByteProgress(downloadedBytes, totalBytes) : ""
   const isError = phase === "error"
@@ -104,9 +124,17 @@ export function DesktopRuntimeBootScreen({
           >
             <div
               data-slot="desktop-runtime-boot-progress-fill"
-              className="h-full w-full origin-left rounded-full bg-primary will-change-transform transition-transform duration-300 ease-out motion-reduce:transition-none"
+              className="relative h-full w-full origin-left overflow-hidden rounded-full bg-primary will-change-transform transition-transform duration-300 ease-out motion-reduce:transition-none"
               style={{ transform: `scaleX(${progressScale})` }}
-            />
+            >
+              {showProgressShimmer ? (
+                <span
+                  aria-hidden="true"
+                  data-slot="desktop-runtime-boot-progress-shimmer"
+                  className="alook-boot-progress-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full will-change-transform motion-reduce:animate-none"
+                />
+              ) : null}
+            </div>
           </div>
 
           <p
@@ -116,7 +144,7 @@ export function DesktopRuntimeBootScreen({
               byteReadout
                 ? "font-mono tabular-nums opacity-100"
                 : detail
-                  ? "-translate-y-2 text-balance opacity-100"
+                  ? cn("text-balance opacity-100", !showProgressBar && "-translate-y-2")
                   : "opacity-0",
             )}
           >

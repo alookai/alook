@@ -8,7 +8,7 @@ import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { buildClaudeProviderIsolationEnv } from "./provider-isolation.js";
 import { buildClaudeArgs } from "./launch.js";
 import { ClaudeEventNormalizer } from "./normalizer.js";
-import { probeClaude, probeCommandVersion, resolveSpawnSpec, resolveClaudeCommand } from "../../internal/probe.js";
+import { probeClaudeAsync, probeCommandVersionAsync, resolveSpawnSpec, resolveClaudeCommand } from "../../internal/probe.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { ClaudeTurnProtocol } from "./turn-protocol.js";
@@ -50,16 +50,16 @@ export class ClaudeDriver implements BackendAdapter {
     return receipt;
   }
 
-  probe(command?: string, includeModels = true): ProbeResult {
+  async probe(command?: string, includeModels = true): Promise<ProbeResult> {
     const explicit = command?.trim();
     const base: ProbeResult = explicit
-      ? (() => {
-          const result = probeCommandVersion(explicit);
+      ? await (async () => {
+          const result = await probeCommandVersionAsync(explicit);
           return result.ok
             ? { status: "healthy", version: result.version }
             : { status: "unhealthy", lastError: result.error };
         })()
-      : probeClaude();
+      : await probeClaudeAsync();
     return base.status === "healthy" && includeModels
       ? { ...base, reasoning: CLAUDE_MODEL_CATALOG }
       : base;

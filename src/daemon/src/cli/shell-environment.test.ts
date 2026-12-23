@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { mergeFreshPathIntoEnv, parseShellEnvironment, readShellEnvironment, refreshProcessPathFromShell, shellEnvironmentCommand } from "./shell-environment";
+import { mergeFreshPathIntoEnv, parseShellEnvironment, readShellEnvironment, readWindowsRegistryPath, refreshProcessPathFromShell, shellEnvironmentCommand } from "./shell-environment";
 
 const directories: string[] = [];
 function fixture() {
@@ -233,5 +233,267 @@ describe("mergeFreshPathIntoEnv and refreshProcessPathFromShell", () => {
     });
     expect(failed).toBe(false);
     expect(unchanged.Path).toBe("C:\\Windows\\System32");
+  });
+
+  it("reads Windows Registry Machine+User PATH via reg.exe fast path with %VAR% expansion, deduplication, and UNC/relative rejection", async () => {
+    const spawnedCalls: Array<{ file: string; args: string[] }> = [];
+    const spawnProcess = ((file: string, args: readonly string[]) => {
+      spawnedCalls.push({ file, args: [...args] });
+      const key = args[1] ?? "";
+      const out = key.startsWith("HKLM\\")
+        ? [
+            "",
+            "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+            "    Path    REG_EXPAND_SZ    %SystemRoot%\\system32;%SystemRoot%;C:\\Program Files\\nodejs\\;relative\\ignored;C:driveRel;\\\\smb\\share;//smb/share",
+            "",
+          ].join("\r\n")
+        : [
+            "",
+            "HKEY_CURRENT_USER\\Environment",
+            "    Path    REG_SZ    %USERPROFILE%\\.local\\bin;C:\\Program Files\\nodejs",
+            "",
+          ].join("\r\n");
+      const child = new EventEmitter() as ReturnType<typeof spawn>;
+      Object.assign(child, { stdout: new EventEmitter() });
+      queueMicrotask(() => {
+        child.stdout!.emit("data", Buffer.from(out, "utf8"));
+        child.emit("close", 0);
+      });
+      return child;
+    }) as typeof spawn;
+
+    const result = await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+      spawnProcess,
+      timeoutMs: 2_000,
+    });
+
+    expect(spawnedCalls).toHaveLength(2);
+    expect(spawnedCalls.every((c) => c.file === "C:\\Windows\\System32\\reg.exe")).toBe(true);
+    expect(result).toBe(
+      "C:\\Windows\\system32;C:\\Windows;C:\\Program Files\\nodejs\\;C:\\Users\\alice\\.local\\bin",
+    );
+  });
+
+  it("falls back cleanly (returns null) from reg.exe on partial hive failure, non-UTF-8 bytes, or unexpanded %VAR%", async () => {
+    const makeRegSpawner = (
+      hklm: { code: number; buf: Buffer },
+      hkcu: { code: number; buf: Buffer },
+    ) => ((_file: string, args: readonly string[]) => {
+      const target = (args[1] ?? "").startsWith("HKLM\\") ? hklm : hkcu;
+      const child = new EventEmitter() as ReturnType<typeof spawn>;
+      Object.assign(child, { stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }) });
+      queueMicrotask(() => {
+        child.stdout!.emit("data", target.buf);
+        child.emit("close", target.code);
+      });
+      return child;
+    }) as typeof spawn;
+
+    const validHklm = Buffer.from(
+      "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment\r\n    Path    REG_SZ    C:\\Windows\\System32\r\n",
+      "utf8",
+    );
+    const validHkcu = Buffer.from(
+      "HKEY_CURRENT_USER\\Environment\r\n    Path    REG_SZ    C:\\Users\\alice\\.local\\bin\r\n",
+      "utf8",
+    );
+
+    // 1) Partial hive failure (HKLM succeeds, HKCU fails) -> null (fallback to PowerShell).
+    expect(await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+      spawnProcess: makeRegSpawner({ code: 0, buf: validHklm }, { code: 1, buf: Buffer.alloc(0) }),
+    })).toBeNull();
+
+    // 2) Invalid non-UTF-8 bytes in reg.exe output -> null (fallback to PowerShell).
+    const invalidUtf8 = Buffer.concat([
+      Buffer.from("HKEY_CURRENT_USER\\Environment\r\n    Path    REG_SZ    C:\\Users\\", "utf8"),
+      Buffer.from([0xff, 0xfe, 0x80]),
+      Buffer.from("\\bin\r\n", "utf8"),
+    ]);
+    expect(await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+      spawnProcess: makeRegSpawner({ code: 0, buf: validHklm }, { code: 0, buf: invalidUtf8 }),
+    })).toBeNull();
+
+    // 3) Unexpanded %CUSTOM_REG_VAR% remaining after expansion -> null (fallback to PowerShell).
+    const unexpanded = Buffer.from(
+      "HKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %CUSTOM_REG_VAR%\\bin\r\n",
+      "utf8",
+    );
+    expect(await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+      spawnProcess: makeRegSpawner({ code: 0, buf: validHklm }, { code: 0, buf: unexpanded }),
+    })).toBeNull();
+
+    // Sanity: both valid -> returns joined path.
+    expect(await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+      spawnProcess: makeRegSpawner({ code: 0, buf: validHklm }, { code: 0, buf: validHkcu }),
+    })).toBe("C:\\Windows\\System32;C:\\Users\\alice\\.local\\bin");
+  });
+
+  it("pins System32\\taskkill.exe, destroys stdio, falls back to child.kill() on non-zero taskkill exit, and settles within teardown grace if close never fires", async () => {
+    const killerCalls: Array<{ file: string; args: readonly string[] }> = [];
+    const stdoutDestroy = vi.fn();
+    const childKill = vi.fn(() => true);
+    const spawnProcess = (() => Object.assign(new EventEmitter(), {
+      pid: 5432,
+      stdout: Object.assign(new EventEmitter(), { destroy: stdoutDestroy }),
+      stderr: { destroy: vi.fn() },
+      stdin: { destroy: vi.fn() },
+      kill: childKill,
+    }) as unknown as ReturnType<typeof spawn>) as typeof spawn;
+    const spawnKiller = ((file: string, args: readonly string[]) => {
+      killerCalls.push({ file, args });
+      const killer = new EventEmitter() as unknown as ReturnType<typeof spawn>;
+      queueMicrotask(() => killer.emit("exit", 1, null));
+      return killer;
+    }) as typeof spawn;
+
+    const started = Date.now();
+    await expect(
+      readShellEnvironment({
+        env: { SystemRoot: "E:\\Win", USERPROFILE: "C:\\Users\\alice" },
+        platform: "win32",
+        timeoutMs: 40,
+        teardownGraceMs: 80,
+        spawnProcess,
+        spawnKiller,
+      }),
+    ).rejects.toThrow(/^environment_unavailable$/);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(killerCalls).toEqual([{
+      file: "E:\\Win\\System32\\taskkill.exe",
+      args: ["/pid", "5432", "/T", "/F"],
+    }]);
+    expect(stdoutDestroy).toHaveBeenCalled();
+    expect(childKill).toHaveBeenCalled();
+  });
+
+  it("skips taskkill when root process already exited and kills a hung taskkill helper after its bounded timeout in shell and registry queries", async () => {
+    // 1) Already-exited root in readShellEnvironment -> skips taskkill completely, destroys stdio, settles via teardown grace.
+    const exitedShellKiller = vi.fn();
+    const exitedShellStdoutDestroy = vi.fn();
+    await expect(
+      readShellEnvironment({
+        env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+        platform: "win32",
+        timeoutMs: 30,
+        teardownGraceMs: 60,
+        spawnProcess: (() => Object.assign(new EventEmitter(), {
+          pid: 7100,
+          exitCode: 0,
+          signalCode: null,
+          stdout: Object.assign(new EventEmitter(), { destroy: exitedShellStdoutDestroy }),
+          stderr: { destroy: vi.fn() },
+          stdin: { destroy: vi.fn() },
+          kill: vi.fn(() => true),
+        }) as unknown as ReturnType<typeof spawn>) as typeof spawn,
+        spawnKiller: exitedShellKiller as unknown as typeof spawn,
+      }),
+    ).rejects.toThrow(/^environment_unavailable$/);
+    expect(exitedShellKiller).not.toHaveBeenCalled();
+    expect(exitedShellStdoutDestroy).toHaveBeenCalled();
+
+    // 2) Hung taskkill helper in readShellEnvironment -> killed by bounded taskkillTimeoutMs + falls back to child.kill().
+    const shellKillerKill = vi.fn(() => true);
+    const shellChildKill = vi.fn(() => true);
+    await expect(
+      readShellEnvironment({
+        env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+        platform: "win32",
+        timeoutMs: 25,
+        teardownGraceMs: 80,
+        taskkillTimeoutMs: 40,
+        spawnProcess: (() => Object.assign(new EventEmitter(), {
+          pid: 7101,
+          exitCode: null,
+          signalCode: null,
+          stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+          stderr: { destroy: vi.fn() },
+          stdin: { destroy: vi.fn() },
+          kill: shellChildKill,
+        }) as unknown as ReturnType<typeof spawn>) as typeof spawn,
+        spawnKiller: (() => Object.assign(new EventEmitter(), {
+          pid: 7102,
+          kill: shellKillerKill,
+        }) as unknown as ReturnType<typeof spawn>) as typeof spawn,
+      }),
+    ).rejects.toThrow(/^environment_unavailable$/);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(shellKillerKill).toHaveBeenCalled();
+    expect(shellChildKill).toHaveBeenCalled();
+
+    // 3) Already-exited root in readWindowsRegistryPath -> skips taskkill completely and returns null.
+    const exitedRegKiller = vi.fn();
+    expect(await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+      timeoutMs: 30,
+      teardownGraceMs: 60,
+      spawnProcess: (() => Object.assign(new EventEmitter(), {
+        pid: 7103,
+        exitCode: 0,
+        signalCode: null,
+        stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stderr: { destroy: vi.fn() },
+        stdin: { destroy: vi.fn() },
+        kill: vi.fn(() => true),
+      }) as unknown as ReturnType<typeof spawn>) as typeof spawn,
+      spawnKiller: exitedRegKiller as unknown as typeof spawn,
+    })).toBeNull();
+    expect(exitedRegKiller).not.toHaveBeenCalled();
+
+    // 4) Hung taskkill helper in readWindowsRegistryPath -> killed by bounded taskkillTimeoutMs.
+    const regKillerKill = vi.fn(() => true);
+    const regChildKill = vi.fn(() => true);
+    expect(await readWindowsRegistryPath({
+      env: { SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\alice" },
+      timeoutMs: 25,
+      teardownGraceMs: 80,
+      taskkillTimeoutMs: 40,
+      spawnProcess: (() => Object.assign(new EventEmitter(), {
+        pid: 7104,
+        exitCode: null,
+        signalCode: null,
+        stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stderr: { destroy: vi.fn() },
+        stdin: { destroy: vi.fn() },
+        kill: regChildKill,
+      }) as unknown as ReturnType<typeof spawn>) as typeof spawn,
+      spawnKiller: (() => Object.assign(new EventEmitter(), {
+        pid: 7105,
+        kill: regKillerKill,
+      }) as unknown as ReturnType<typeof spawn>) as typeof spawn,
+    })).toBeNull();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(regKillerKill).toHaveBeenCalled();
+    expect(regChildKill).toHaveBeenCalled();
+  });
+
+  it("uses reg.exe fast path on win32 before PowerShell and falls back cleanly to PowerShell on error or empty", async () => {
+    const targetEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const readEnvironment = vi.fn(async () => ({ PATH: "C:\\PowerShell\\Bin" }));
+    const fastMerged = await refreshProcessPathFromShell({
+      targetEnv,
+      platform: "win32",
+      readWindowsPath: async () => "C:\\Windows\\System32;C:\\Users\\alice\\AppData\\Roaming\\npm",
+      readEnvironment,
+    });
+    expect(fastMerged).toBe(true);
+    expect(targetEnv.Path).toBe("C:\\Windows\\System32;C:\\Users\\alice\\AppData\\Roaming\\npm");
+    expect(readEnvironment).not.toHaveBeenCalled();
+
+    // When reg.exe returns null/empty or fails, fall back cleanly to readEnvironment (PowerShell).
+    const fallbackEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const fallbackMerged = await refreshProcessPathFromShell({
+      targetEnv: fallbackEnv,
+      platform: "win32",
+      readWindowsPath: async () => null,
+      readEnvironment,
+    });
+    expect(fallbackMerged).toBe(true);
+    expect(fallbackEnv.Path).toBe("C:\\Windows\\System32;C:\\PowerShell\\Bin");
+    expect(readEnvironment).toHaveBeenCalledTimes(1);
   });
 });

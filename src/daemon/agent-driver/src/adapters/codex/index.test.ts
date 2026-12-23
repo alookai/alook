@@ -31,7 +31,7 @@ vi.mock("../../internal/kill-tree.js", async () => {
 
 vi.mock("../../internal/probe.js", async () => {
   const actual = await vi.importActual<typeof import("../../internal/probe.js")>("../../internal/probe.js");
-  return { ...actual, probeCliRuntime: runtimeMocks.probeCliRuntime };
+  return { ...actual, probeCliRuntime: runtimeMocks.probeCliRuntime, probeCliRuntimeAsync: runtimeMocks.probeCliRuntime };
 });
 
 function simpleProcess() {

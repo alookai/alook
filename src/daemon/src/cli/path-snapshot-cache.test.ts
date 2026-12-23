@@ -106,4 +106,51 @@ describe("path-snapshot-cache", () => {
       "/opt/new-tool/bin",
     ]);
   });
+
+  it("uses fast Windows Registry PATH lookup in refreshPathSnapshotInBackground and falls back to PowerShell when empty", async () => {
+    const baseDir = mkTmp();
+    const nowMs = Date.UTC(2026, 11, 23, 0, 0, 0);
+    const targetEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const fallbackRead = vi.fn(async () => ({ PATH: "C:\\Windows\\System32;C:\\PS\\Fallback" }));
+
+    const fast = await refreshPathSnapshotInBackground({
+      baseDir,
+      targetEnv,
+      platform: "win32",
+      nowMs,
+      readWindowsPath: async () => "C:\\Windows\\System32;C:\\Users\\alice\\AppData\\Roaming\\npm",
+      readEnvironment: fallbackRead,
+    });
+    expect(fast).toEqual({ refreshed: true, merged: true });
+    expect(targetEnv.Path).toContain("C:\\Users\\alice\\AppData\\Roaming\\npm");
+    expect(fallbackRead).not.toHaveBeenCalled();
+
+    const fallbackEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const fallback = await refreshPathSnapshotInBackground({
+      baseDir,
+      targetEnv: fallbackEnv,
+      platform: "win32",
+      nowMs: nowMs + 1000,
+      readWindowsPath: async () => null,
+      readEnvironment: fallbackRead,
+    });
+    expect(fallback).toEqual({ refreshed: true, merged: true });
+    expect(fallbackEnv.Path).toContain("C:\\PS\\Fallback");
+    expect(fallbackRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects UNC and drive-relative paths on win32 snapshots", () => {
+    const baseDir = mkTmp();
+    const nowMs = Date.UTC(2026, 11, 23, 0, 0, 0);
+    expect(
+      writePathSnapshot(
+        baseDir,
+        ["C:\\Windows\\System32", "\\\\smb\\share", "//smb/share", "C:relative", ".\\local"],
+        { platform: "win32", nowMs },
+      ),
+    ).toBe(true);
+    expect(readPathSnapshot(baseDir, { platform: "win32", nowMs })?.entries).toEqual([
+      "C:\\Windows\\System32",
+    ]);
+  });
 });

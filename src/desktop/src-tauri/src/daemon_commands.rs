@@ -116,6 +116,8 @@ pub struct CommandResult {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -1320,6 +1322,7 @@ pub async fn daemon_pair(
                 success: false,
                 message: "Connection cancelled.".to_string(),
                 machine_id: None,
+                boot_timing: None,
             });
         }
     }
@@ -1338,6 +1341,7 @@ pub async fn daemon_pair(
                 success: false,
                 message: "Alook local data folder is unavailable.".to_string(),
                 machine_id: None,
+                boot_timing: None,
             });
         };
         let mut full_args = stdin_args;
@@ -1361,6 +1365,7 @@ pub async fn daemon_pair(
                     success: true,
                     message: "This computer is connected.".to_string(),
                     machine_id: Some(receipt.machine_id),
+                    boot_timing: receipt.boot_timing,
                 })
             }
             Err(message) => {
@@ -1369,6 +1374,7 @@ pub async fn daemon_pair(
                     success: false,
                     message,
                     machine_id: None,
+                    boot_timing: None,
                 })
             }
         };
@@ -1388,12 +1394,14 @@ pub async fn daemon_pair(
             success: true,
             message: "This computer is connected.".to_string(),
             machine_id,
+            boot_timing: None,
         })
     } else {
         Ok(CommandResult {
             success: false,
             message: daemon_failure_message(&output.stdout, &output.stderr),
             machine_id: None,
+            boot_timing: None,
         })
     }
 }
@@ -1993,6 +2001,14 @@ mod tests {
             success: true,
             message: "This computer is connected.".to_string(),
             machine_id: Some("cm_receipt01".to_string()),
+            boot_timing: Some(crate::daemon_coordinator::DaemonStartupBootTiming {
+                path_refresh_ms: 38,
+                path_source: crate::daemon_coordinator::DaemonStartupBootPathSource::Reg,
+                discovery_total_ms: 520,
+                healthy_count: 2,
+                slowest_probe_id: crate::daemon_coordinator::DaemonStartupBootProbeId::Claude,
+                slowest_probe_ms: 490,
+            }),
         })
         .unwrap();
         assert_eq!(
@@ -2001,6 +2017,14 @@ mod tests {
                 "success": true,
                 "message": "This computer is connected.",
                 "machineId": "cm_receipt01",
+                "bootTiming": {
+                    "pathRefreshMs": 38,
+                    "pathSource": "reg",
+                    "discoveryTotalMs": 520,
+                    "healthyCount": 2,
+                    "slowestProbeId": "claude",
+                    "slowestProbeMs": 490,
+                },
             })
         );
 
@@ -2008,9 +2032,11 @@ mod tests {
             success: false,
             message: "failed".to_string(),
             machine_id: None,
+            boot_timing: None,
         })
         .unwrap();
         assert!(without_id.get("machineId").is_none());
+        assert!(without_id.get("bootTiming").is_none());
 
         // Production runtime capability ALWAYS returns managed snapshot directly (never probes host Node/npm).
         let unavailable_managed = DaemonRuntimeCapability {

@@ -27,11 +27,32 @@ pub struct LocalDaemonStartResult {
     pub success: bool,
     pub already_running: bool,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
 }
 
 impl LocalDaemonStartResult {
     fn new(success: bool, already_running: bool, message: impl Into<String>) -> Self {
-        Self { success, already_running, message: message.into() }
+        Self {
+            success,
+            already_running,
+            message: message.into(),
+            boot_timing: None,
+        }
+    }
+
+    fn with_boot_timing(
+        success: bool,
+        already_running: bool,
+        message: impl Into<String>,
+        boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
+    ) -> Self {
+        Self {
+            success,
+            already_running,
+            message: message.into(),
+            boot_timing,
+        }
     }
 }
 
@@ -359,10 +380,15 @@ pub async fn daemon_start_local(
         )
         .await
         {
-            Ok(_) => {
+            Ok(receipt) => {
                 crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
                 coordinator.set_phase("running", None);
-                return Ok(LocalDaemonStartResult::new(true, false, "This computer is connected."));
+                return Ok(LocalDaemonStartResult::with_boot_timing(
+                    true,
+                    false,
+                    "This computer is connected.",
+                    receipt.boot_timing,
+                ));
             }
             Err(err) => {
                 coordinator.set_phase("error", Some(err.clone()));
@@ -768,5 +794,42 @@ mod tests {
             assert!(authority.resolve_access(cmd, "other", "other", &production).is_none());
             assert!(authority.resolve_access(cmd, "main", "main", &untrusted).is_none());
         }
+    }
+
+    #[test]
+    fn local_daemon_start_result_serializes_optional_boot_timing() {
+        let without_timing = serde_json::to_value(LocalDaemonStartResult::new(
+            true,
+            true,
+            "This computer is already connected.",
+        ))
+        .unwrap();
+        assert!(without_timing.get("bootTiming").is_none());
+
+        let with_timing = serde_json::to_value(LocalDaemonStartResult::with_boot_timing(
+            true,
+            false,
+            "This computer is connected.",
+            Some(crate::daemon_coordinator::DaemonStartupBootTiming {
+                path_refresh_ms: 14,
+                path_source: crate::daemon_coordinator::DaemonStartupBootPathSource::Cache,
+                discovery_total_ms: 210,
+                healthy_count: 1,
+                slowest_probe_id: crate::daemon_coordinator::DaemonStartupBootProbeId::CodexCli,
+                slowest_probe_ms: 195,
+            }),
+        ))
+        .unwrap();
+        assert_eq!(
+            with_timing["bootTiming"],
+            serde_json::json!({
+                "pathRefreshMs": 14,
+                "pathSource": "cache",
+                "discoveryTotalMs": 210,
+                "healthyCount": 1,
+                "slowestProbeId": "codex-cli",
+                "slowestProbeMs": 195,
+            })
+        );
     }
 }
