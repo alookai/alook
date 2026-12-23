@@ -798,6 +798,16 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/daemon-security-contract.test.ts",
+      "prefixes": [
+        "src/daemon/src/credentials/proxy-local-computer.ts",
+        "src/daemon/src/credentials/remote-transfer.ts",
+        "src/daemon/src/daemon/daemon-bot-sync.ts",
+        "src/daemon/src/daemon/daemon-ws-handlers.ts",
+        "src/daemon/src/im/email/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/db-query-check-boundary-contract.test.ts",
       "prefixes": [
         "src/db-query-check/"
@@ -1091,6 +1101,13 @@
       "file": "scripts/ci/contracts/worker-cron-contract.test.ts",
       "prefixes": [
         "src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/workers-stream-and-r2-contract.test.ts",
+      "prefixes": [
+        "src/api/src/",
+        "src/page-host/src/"
       ]
     },
     {

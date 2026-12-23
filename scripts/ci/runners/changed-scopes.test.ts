@@ -1762,6 +1762,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "rate-limit-policy-contract",
         "web-api-import-boundary-contract",
         "work-thread-machine-route-contract",
+        "workers-stream-and-r2-contract",
       ),
     ],
     [

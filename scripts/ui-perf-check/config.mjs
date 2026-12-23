@@ -260,8 +260,13 @@ export const alookConfig = defineUiPerfCheckConfig({
     manifestPath: fileURLToPath(new URL('./surface-coverage-manifest.json', import.meta.url)),
     manifestDisplayPath: 'scripts/ui-perf-check/surface-coverage-manifest.json',
     runtimeProbeDisplayPath: 'scripts/ui-perf-check/runtime-probe.mjs',
+    probeSourceRoots: [
+      'scripts/ui-perf-check/runtime-probe.mjs',
+      'scripts/ui-perf-check/probes',
+    ],
     legacyBacklogHardCeiling: 47,
     primitiveWrapperHardCeiling: 6,
+    unexercisedOverlayBacklogHardCeiling: 17,
   },
   trace: {
     localO1Scenarios: [

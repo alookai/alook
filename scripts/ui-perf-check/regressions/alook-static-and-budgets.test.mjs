@@ -34,6 +34,7 @@ import {
   analyzeSurfaceCoverage,
   LEGACY_BACKLOG_HARD_CEILING,
   PRIMITIVE_WRAPPER_HARD_CEILING,
+  UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING,
 } from '../surface-inventory.mjs'
 import { analyzeDocsSheetProbe } from '../probes/docs-sheet-probe.mjs'
 
@@ -145,6 +146,7 @@ test('Alook surface-inventory enforces community overlays, /c routes, and frozen
   assert.equal(ALL_DECLARED_SURFACES.length, 24)
   assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
+  assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 17)
 
   const override = {
     'src/web/src/components/community/shell/settings-overlay.tsx': `
@@ -170,12 +172,19 @@ type CommunityModuleRoute =
     schemaVersion: 1,
     maxLegacyBacklogCount: 0,
     maxPrimitiveWrapperCount: 1,
+    maxUnexercisedOverlayBacklogCount: 0,
     runtimeMapped: {
       'overlay:src/web/src/components/community/shell/settings-overlay.tsx': ['settings_modal'],
       'route-page:src/web/src/app/c/page.tsx': ['channel_message_list'],
       'route-module:community-root-redirect': ['channel_message_list'],
       'route-module:server-detail': ['channel_switch'],
     },
+    runtimeOverlaySelectors: {
+      'overlay:src/web/src/components/community/shell/settings-overlay.tsx': [
+        '[data-testid="community-settings-shell"]',
+      ],
+    },
+    unexercisedOverlayBacklog: {},
     primitiveWrappers: {
       'overlay:src/web/src/components/community/shell/community-sheet.tsx': 'Shared wrapper',
     },
@@ -189,6 +198,21 @@ type CommunityModuleRoute =
   })
   assert.equal(res.hazards.length, 0)
   assert.equal(res.summary.totalDiscovered, 5)
+  assert.equal(res.summary.runtimeVerifiedOverlays, 1)
+
+  const phantomRes = analyzeSurfaceCoverage(alookConfig.root, {
+    manifest: {
+      ...manifest,
+      runtimeOverlaySelectors: {},
+    },
+    declaredRuntimeSurfaces: ALL_DECLARED_SURFACES,
+    coveredRuntimeSurfaces: ['settings_modal', 'channel_message_list', 'channel_switch'],
+    override,
+  })
+  assert.deepEqual(
+    phantomRes.hazards.map(h => h.ruleId),
+    ['ts-phantom-runtime-mapped-overlay'],
+  )
 })
 
 test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* or /api/work/* fetches', () => {
