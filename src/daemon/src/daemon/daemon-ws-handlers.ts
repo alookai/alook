@@ -186,6 +186,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
 
   channel.onCommand((command) => {
     if (command.type === "local_clones:teardown_remote") {
+      botSync.revokeRemoteBot?.(command.agentId);
       try {
         resolvePinStore()?.clear(command.agentId);
       } catch (err) {
@@ -203,6 +204,10 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       piiProxy: localPiiStore,
       serverBaseUrl: opts.serverUrl,
       hasLocalBot: botSync.hasBot,
+      isAllowedRemoteBot: (agentId) => botSync.isAllowedRemoteBot(agentId),
+      ...(botSync.isAllowedPeerMachine
+        ? { isAllowedPeerMachine: (machineId: string) => botSync.isAllowedPeerMachine!(machineId) }
+        : {}),
       logWarn: (msg, fields) => log.warn(msg, fields),
     }).then(
       (res) => channel.reportMachineTunnelRes(res),

@@ -174,6 +174,11 @@ export class PiiStore {
     return this.read(botId).plugins.some((plugin) => plugin.enabled);
   }
 
+  hasConfiguredPipeline(botId: string): boolean {
+    if (!BOT_ID_SEGMENT_RE.test(botId)) return false;
+    return this.pipelines.has(botId) || existsSync(join(this.directory, botId, "pii"));
+  }
+
   policyRevision(botId: string): string {
     if (botId === WORK_THREADS_PII_ID) {
       const base = this.readOwn(WORK_THREADS_PII_ID, false);

@@ -356,4 +356,150 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     await expect(blockedRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
     expect(localExternalSend).toHaveBeenCalledTimes(1);
   });
+
+  it("enforces attachment-reference PII gate across cloud external-send, channels.messages.send, and JSON pages with O(1) selfUploads fast-path and stale-policy re-scan", async () => {
+    const piiDir = mkdtempSync(join(tmpdir(), "pii-cloud-att-ref-"));
+    const store = new PiiStore(piiDir);
+    cleanups.push(async () => {
+      await store.close();
+      rmSync(piiDir, { recursive: true, force: true });
+    });
+
+    const attFetches: string[] = [];
+    const forwardedWrites: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.method === "POST" && url.pathname === "/api/community/channels/resolve/attachments") {
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "att_bot_fresh", filename: "memo.txt", contentType: "text/plain" }));
+        });
+        return;
+      }
+      const getMatch = /^\/api\/community\/channels\/resolve\/attachments\/([^/]+)$/.exec(url.pathname);
+      if (req.method === "GET" && getMatch) {
+        const id = decodeURIComponent(getMatch[1]!);
+        attFetches.push(url.pathname + url.search);
+        if (id === "att_human_secret") {
+          res.writeHead(200, { "content-type": "text/plain", "x-alook-filename": "human.txt" });
+          res.end("Owner email: owner-leak@example.com");
+          return;
+        }
+        if (id === "att_human_clean") {
+          res.writeHead(200, { "content-type": "text/plain", "x-alook-filename": "public.txt" });
+          res.end("Public release notes");
+          return;
+        }
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "not found" }));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = chunks.length ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>) : {};
+        forwardedWrites.push({ method: req.method ?? "POST", url: url.pathname, body });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "sent", id: "page_1" }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
+    const port = (server.address() as { port: number }).port;
+
+    const selfUploads = new LocalSelfUploadCache();
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}` });
+    const reg = broker.mint("bot_cloud_1", "launch_c1", ["send", "attach"], "crk_bot_cloud_1");
+    const proxy = await startCredentialProxy(broker, {
+      pii: store,
+      localServices: { selfUploads } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    const postJson = (path: string, body: Record<string, unknown>, method: "POST" | "PUT" = "POST") =>
+      fetch(`${proxy.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    // 1. Unscanned human upload with PII is blocked 422 PII_BLOCKED across cloud external-send, channels.messages.send, and JSON POST/PUT pages
+    for (const [method, path, body] of [
+      ["POST", "/api/community/messages/external-send", { externalRef: "ext_tg_99", text: "see file", attachments: ["att_human_secret"] }],
+      ["POST", "/api/community/channels/resolve/messages", { channel: "/team#1234/general", content: { text: "see file" }, attachments: ["att_human_secret"] }],
+      ["POST", "/api/community/pages", { title: "Leak Page", archiveAttachmentId: "att_human_secret" }],
+      ["PUT", "/api/community/pages/page_1", { title: "Leak Page v2", archiveAttachmentId: "att_human_secret" }],
+    ] as const) {
+      const r = await postJson(path, body, method);
+      expect(r.status, `${method} ${path}`).toBe(422);
+      await expect(r.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+    expect(forwardedWrites).toHaveLength(0);
+    expect(attFetches[0]).toBe("/api/community/channels/resolve/attachments/att_human_secret?purpose=external_send");
+
+    // 2. Upstream fetch failure (404) fails closed 422 PII_UNAVAILABLE when PII is enabled
+    const missingRes = await postJson("/api/community/channels/resolve/messages", {
+      channel: "/team#1234/general",
+      content: { text: "missing" },
+      attachments: ["att_does_not_exist"],
+    });
+    expect(missingRes.status).toBe(422);
+    await expect(missingRes.json()).resolves.toMatchObject({ code: "PII_UNAVAILABLE" });
+    expect(forwardedWrites).toHaveLength(0);
+
+    // 3. Clean human upload passes after upstream fetch + scan
+    const cleanHumanRes = await postJson("/api/community/channels/resolve/messages", {
+      channel: "/team#1234/general",
+      content: { text: "ok" },
+      attachments: ["att_human_clean"],
+    });
+    expect(cleanHumanRes.status).toBe(200);
+    expect(forwardedWrites).toHaveLength(1);
+
+    // 4. Bot's own fresh upload hits O(1) selfUploads fast-path with ZERO upstream attachment refetches across all 4 routes
+    const boundary = "----AlookCloudFastPathBoundary";
+    const multipart = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="memo.txt"\r\n`
+      + `Content-Type: text/plain\r\n\r\nProject codename: PROJECT_VEGA_SECRET\r\n--${boundary}--\r\n`,
+      "utf8",
+    );
+    const upRes = await fetch(`${proxy.url}/api/community/channels/resolve/attachments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: multipart,
+    });
+    expect(upRes.status).toBe(200);
+    const fetchesBeforeFastPath = attFetches.length;
+
+    for (const [method, path, body] of [
+      ["POST", "/api/community/messages/external-send", { externalRef: "ext_tg_99", text: "memo", attachments: ["att_bot_fresh"] }],
+      ["POST", "/api/community/channels/resolve/messages", { channel: "/team#1234/general", content: { text: "memo" }, attachments: ["att_bot_fresh"] }],
+      ["POST", "/api/community/pages", { title: "Vega Page", archiveAttachmentId: "att_bot_fresh" }],
+      ["PUT", "/api/community/pages/page_1", { title: "Vega Page v2", archiveAttachmentId: "att_bot_fresh" }],
+    ] as const) {
+      const r = await postJson(path, body, method);
+      expect(r.status, `${method} ${path}`).toBe(200);
+    }
+    expect(attFetches.length).toBe(fetchesBeforeFastPath);
+
+    // 5. After owner adds a new PII rule (bumping policyRevision), stale selfUploads entry is re-scanned locally (0 fetches) and blocked 422 PII_BLOCKED!
+    await store.local("bot_cloud_1", {
+      action: "add",
+      name: "BlockVega",
+      description: "Block Vega codename",
+      source: "export default (text) => text.includes('PROJECT_VEGA_SECRET');",
+    });
+    for (const [method, path, body] of [
+      ["POST", "/api/community/messages/external-send", { externalRef: "ext_tg_99", text: "memo", attachments: ["att_bot_fresh"] }],
+      ["POST", "/api/community/channels/resolve/messages", { channel: "/team#1234/general", content: { text: "memo" }, attachments: ["att_bot_fresh"] }],
+      ["POST", "/api/community/pages", { title: "Vega Page", archiveAttachmentId: "att_bot_fresh" }],
+      ["PUT", "/api/community/pages/page_1", { title: "Vega Page v2", archiveAttachmentId: "att_bot_fresh" }],
+    ] as const) {
+      const r = await postJson(path, body, method);
+      expect(r.status, `stale ${method} ${path}`).toBe(422);
+      await expect(r.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+    expect(attFetches.length).toBe(fetchesBeforeFastPath);
+  });
 });

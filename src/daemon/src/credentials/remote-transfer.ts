@@ -193,7 +193,13 @@ export const mapTransferFsError = (op: string, target: string, err: unknown): Er
   return transferError(code === "EACCES" || code === "EPERM" ? "permission_denied" : "invalid_argument", `${op}: cannot access ${target} (${code ?? "error"}).`);
 };
 
-export async function readBinaryFileForTransfer(sourceRaw: unknown, field: string, opLabel: string, maxBytes = REMOTE_TRANSFER_MAX_BYTES, pii?: { proxy: PiiProxy; subjectId: string }): Promise<{ path: string; bytes: Buffer; sha256: string }> {
+export async function readBinaryFileForTransfer(
+  sourceRaw: unknown,
+  field: string,
+  opLabel: string,
+  maxBytes = REMOTE_TRANSFER_MAX_BYTES,
+  pii?: { proxy: PiiProxy; subjectId?: string; subjectIds?: readonly string[] },
+): Promise<{ path: string; bytes: Buffer; sha256: string }> {
   const resolved = expandTransferPath(sourceRaw, field);
   const noFollow = fs.constants.O_NOFOLLOW ?? 0;
   if (!noFollow) {
@@ -233,7 +239,13 @@ export async function readBinaryFileForTransfer(sourceRaw: unknown, field: strin
   } finally {
     await fh.close().catch(() => undefined);
   }
-  if (pii) await scanAttachmentForPii(pii.proxy, pii.subjectId, { bytes, filename: path.basename(resolved) });
+  if (pii) {
+    const subjects = pii.subjectIds ?? (pii.subjectId ? [pii.subjectId] : []);
+    const attachment = { bytes, filename: path.basename(resolved) };
+    for (const subjectId of subjects) {
+      await scanAttachmentForPii(pii.proxy, subjectId, attachment);
+    }
+  }
   return { path: resolved, bytes, sha256: sha256Hex(bytes) };
 }
 

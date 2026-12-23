@@ -21,6 +21,11 @@ async function fixture(
   cleanup.push(() => rmSync(directory, { force: true, recursive: true }));
   const seen: { body: Record<string, unknown>; headers: Record<string, unknown>; path: string }[] = [];
   const upstream = createServer(async (req, res) => {
+    if (req.method === "GET" && req.url?.startsWith("/api/community/channels/resolve/attachments/")) {
+      res.writeHead(200, { "content-type": "text/plain", "x-alook-filename": "clean.txt" });
+      res.end("clean attachment body");
+      return;
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     seen.push({ body: JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>, headers: req.headers, path: req.url! });

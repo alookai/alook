@@ -77,13 +77,14 @@ export async function prepareRequestBodyAndAckState(params: {
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
   const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
-  const isWorkThreadPageArchive = Boolean(
-    reg.workThread && isWorkThreadPageArchiveWrite(matched?.spec.id, req.method),
-  );
+  const isPageArchiveWrite = isWorkThreadPageArchiveWrite(matched?.spec.id, req.method);
+  const isWorkThreadPageArchive = Boolean(reg.workThread && isPageArchiveWrite);
   const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
   const extractAttachmentIds = (rawAttachments: unknown): string[] =>
     Array.isArray(rawAttachments)
-      ? rawAttachments.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      ? rawAttachments
+          .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+          .map((id) => id.trim())
       : [];
 
   let requestHasAckCursors = false;
@@ -171,7 +172,7 @@ export async function prepareRequestBodyAndAckState(params: {
         filteredBody = filtered.body;
         piiTriggeredFilters = filtered.triggeredFilters;
         if (
-          isWorkThreadPageArchive
+          isPageArchiveWrite
           && typeof filtered.bodyObj.archiveAttachmentId === "string"
           && filtered.bodyObj.archiveAttachmentId.trim()
         ) {

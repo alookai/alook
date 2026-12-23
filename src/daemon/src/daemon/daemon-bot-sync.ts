@@ -11,6 +11,8 @@ import type { DaemonBot } from "./daemon-types.js";
 // Cold-start warmup backoff schedule (ms).
 const WARMUP_BACKOFF_MS = [250, 500, 1000, 2000, 4000] as const;
 const WARMUP_CEILING_MS = 30_000;
+const REMOTE_BOT_REFRESH_COOLDOWN_MS = 5_000;
+const REMOTE_BOT_CACHE_TTL_MS = 60_000;
 
 export interface DaemonBotSyncDeps {
   serverUrl: string;
@@ -34,6 +36,9 @@ export interface DaemonBotSyncController {
   listBotIds: () => string[];
   botCount: () => number;
   isBotCacheReady: () => boolean;
+  isAllowedRemoteBot: (agentId: string) => Promise<boolean>;
+  isAllowedPeerMachine?: (machineId: string) => Promise<boolean>;
+  revokeRemoteBot: (agentId: string) => void;
   getEnrolledKey: (agentId: string) => string | undefined;
   listMyBotsHttp: (includeInactive?: boolean) => Promise<DaemonBot[]>;
   replaceBotCache: (bots: DaemonBot[]) => void;
@@ -59,12 +64,47 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   // Note: `cmk_`-rotation-implies-re-pair is documented as an assumption;
   // runtime code doesn't handle rotation.
   const botsById = new Map<string, Omit<DaemonBot, "id">>();
+  const allowedRemoteBotIds = new Set<string>();
+  const allowedPeerMachineIds = new Set<string>();
   let botCacheReady = false;
+  let remoteBotAuthReady = false;
+  let peerMachineAuthReady = false;
+  let remoteAuthEpoch = 0;
+  let lastRemoteBotSyncMs = 0;
+  let lastRemoteBotRefreshMs = 0;
+  let inFlightRemoteBotRefresh: Promise<void> | null = null;
+
+  function replaceAllowedRemoteAuth(
+    botIds: readonly string[] | undefined,
+    peerMachineIds: readonly string[] | undefined,
+  ): void {
+    if (botIds !== undefined) {
+      allowedRemoteBotIds.clear();
+      for (const id of botIds) allowedRemoteBotIds.add(id);
+      remoteBotAuthReady = true;
+    }
+    if (peerMachineIds !== undefined) {
+      allowedPeerMachineIds.clear();
+      for (const id of peerMachineIds) allowedPeerMachineIds.add(id);
+      peerMachineAuthReady = true;
+    }
+    if (botIds !== undefined || peerMachineIds !== undefined) {
+      lastRemoteBotSyncMs = Date.now();
+    }
+  }
+
+  function revokeRemoteBot(agentId: string): void {
+    remoteAuthEpoch += 1;
+    allowedRemoteBotIds.delete(agentId);
+    lastRemoteBotRefreshMs = Date.now();
+  }
 
   async function fetchMyBotsPayload(
     includeInactive = false,
   ): Promise<{
     bots: DaemonBot[];
+    allowedRemoteBotIds?: string[];
+    allowedPeerMachineIds?: string[];
     hasActiveSchedules?: boolean;
   }> {
     const query = includeInactive ? "?includeInactive=true" : "";
@@ -76,14 +116,80 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     if (!res.ok) throw new Error(`listMyBots ${res.status}`);
     const json = (await res.json()) as {
       bots?: DaemonBot[];
+      allowedRemoteBotIds?: unknown;
+      allowedPeerMachineIds?: unknown;
       hasActiveSchedules?: unknown;
     };
+    const fetchedRemoteBotIds = Array.isArray(json.allowedRemoteBotIds)
+      ? json.allowedRemoteBotIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : undefined;
+    const fetchedPeerMachineIds = Array.isArray(json.allowedPeerMachineIds)
+      ? json.allowedPeerMachineIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : undefined;
     const hasActiveSchedules =
       typeof json.hasActiveSchedules === "boolean" ? json.hasActiveSchedules : undefined;
     return {
       bots: json.bots ?? [],
+      ...(fetchedRemoteBotIds !== undefined ? { allowedRemoteBotIds: fetchedRemoteBotIds } : {}),
+      ...(fetchedPeerMachineIds !== undefined ? { allowedPeerMachineIds: fetchedPeerMachineIds } : {}),
       ...(hasActiveSchedules !== undefined ? { hasActiveSchedules } : {}),
     };
+  }
+
+  async function refreshRemoteBotAuth(): Promise<void> {
+    if (deps.isStopping()) return;
+    if (inFlightRemoteBotRefresh) {
+      await inFlightRemoteBotRefresh;
+      return;
+    }
+    const now = Date.now();
+    if (now - lastRemoteBotRefreshMs < REMOTE_BOT_REFRESH_COOLDOWN_MS) return;
+    lastRemoteBotRefreshMs = now;
+    const epoch = remoteAuthEpoch;
+    const promise = (async () => {
+      try {
+        const { allowedRemoteBotIds: fetchedBots, allowedPeerMachineIds: fetchedPeers } = await fetchMyBotsPayload();
+        if (!deps.isStopping() && remoteAuthEpoch === epoch) {
+          replaceAllowedRemoteAuth(fetchedBots, fetchedPeers);
+        }
+      } catch {
+        // Fail closed until a subsequent refresh succeeds.
+      }
+    })();
+    inFlightRemoteBotRefresh = promise;
+    try {
+      await promise;
+    } finally {
+      if (inFlightRemoteBotRefresh === promise) inFlightRemoteBotRefresh = null;
+    }
+  }
+
+  async function isAllowedRemoteBot(agentId: string): Promise<boolean> {
+    if (!agentId) return false;
+    if (
+      remoteBotAuthReady
+      && allowedRemoteBotIds.has(agentId)
+      && Date.now() - lastRemoteBotSyncMs < REMOTE_BOT_CACHE_TTL_MS
+    ) {
+      return true;
+    }
+    await refreshRemoteBotAuth();
+    return remoteBotAuthReady && allowedRemoteBotIds.has(agentId);
+  }
+
+  async function isAllowedPeerMachine(machineId: string): Promise<boolean> {
+    if (!machineId) return false;
+    if (
+      peerMachineAuthReady
+      && allowedPeerMachineIds.has(machineId)
+      && Date.now() - lastRemoteBotSyncMs < REMOTE_BOT_CACHE_TTL_MS
+    ) {
+      return true;
+    }
+    if (peerMachineAuthReady || !remoteBotAuthReady) {
+      await refreshRemoteBotAuth();
+    }
+    return peerMachineAuthReady ? allowedPeerMachineIds.has(machineId) : remoteBotAuthReady;
   }
 
   const listMyBotsHttp = async (includeInactive = false): Promise<DaemonBot[]> =>
@@ -129,10 +235,22 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     let attempt = 0;
     while (!deps.isStopping() && Date.now() - start < WARMUP_CEILING_MS) {
       try {
-        const { bots, hasActiveSchedules } = await fetchMyBotsPayload();
+        const epoch = remoteAuthEpoch;
+        const {
+          bots,
+          allowedRemoteBotIds: fetchedRemoteBotIds,
+          allowedPeerMachineIds: fetchedPeerMachineIds,
+          hasActiveSchedules,
+        } = await fetchMyBotsPayload();
         if (deps.isStopping()) return false;
 
         replaceBotCache(bots);
+        if (remoteAuthEpoch === epoch) {
+          replaceAllowedRemoteAuth(fetchedRemoteBotIds, fetchedPeerMachineIds);
+          if (fetchedRemoteBotIds !== undefined || fetchedPeerMachineIds !== undefined) {
+            lastRemoteBotRefreshMs = Date.now();
+          }
+        }
         if (hasActiveSchedules !== undefined) {
           deps.onSchedulesStatus?.(hasActiveSchedules);
         }
@@ -259,6 +377,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       case "bot:removed": {
         const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(cmd.botId, "removed"));
         botsById.delete(cmd.botId);
+        revokeRemoteBot(cmd.botId);
         enrolledKeys.delete(cmd.botId);
         inFlightEnrollments.delete(cmd.botId);
         const removedEpoch = (enrollEpochs.get(cmd.botId) ?? 0) + 1;
@@ -298,6 +417,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     listBotIds: () => [...botsById.keys()],
     botCount: () => botsById.size,
     isBotCacheReady: () => botCacheReady,
+    isAllowedRemoteBot,
+    isAllowedPeerMachine,
+    revokeRemoteBot,
     getEnrolledKey: (agentId) => enrolledKeys.get(agentId),
     listMyBotsHttp,
     replaceBotCache,

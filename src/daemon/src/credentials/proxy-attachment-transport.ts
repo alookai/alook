@@ -1,8 +1,12 @@
+import { WORK_THREAD_HEADER } from "@alook/shared/community-cli-contract";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
+import { scanAttachmentForPii } from "../pii/attachment-filter.js";
+import type { PiiProxy } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import {
   decodeAttachmentHeaderFilename,
@@ -98,7 +102,9 @@ export function fetchUpstreamAttachmentViaPool(
         path: joinPath(upstream.pathname, pathname),
         headers: {
           authorization: `Bearer ${reg.runnerKey}`,
-          [broker.headerNames.agentId.toLowerCase()]: reg.agentId,
+          ...(reg.workThread
+            ? { [WORK_THREAD_HEADER.toLowerCase()]: reg.workThread.channelId }
+            : { [broker.headerNames.agentId.toLowerCase()]: reg.agentId }),
           [broker.headerNames.client.toLowerCase()]: broker.clientLabel,
           [broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
           connection: "keep-alive",
@@ -210,6 +216,116 @@ export function fetchUpstreamAttachmentViaPool(
     });
     upstreamReq.end();
   });
+}
+
+export type ReferencedAttachmentsGateResult =
+  | { ok: true; attachments: LocalExternalSendAttachment[] }
+  | { ok: false; kind: "pii"; error: unknown }
+  | { ok: false; kind: "fetch"; status: number; error: string; code?: string; hint?: string };
+
+export async function resolveAndScanReferencedAttachments(params: {
+  attachmentIds: readonly string[];
+  needBytes: boolean;
+  upstream: URL;
+  upstreamClient: typeof http | typeof https;
+  upstreamAgent: http.Agent;
+  broker: CredentialBroker;
+  reg: InternalRegistration;
+  timeoutMs: number;
+  purpose?: "external_send";
+  selfUploads?: DaemonLocalServices["selfUploads"];
+  piiProxy?: PiiProxy;
+}): Promise<ReferencedAttachmentsGateResult> {
+  const {
+    attachmentIds,
+    needBytes,
+    upstream,
+    upstreamClient,
+    upstreamAgent,
+    broker,
+    reg,
+    timeoutMs,
+    purpose,
+    selfUploads,
+    piiProxy,
+  } = params;
+  if (attachmentIds.length === 0) return { ok: true, attachments: [] };
+
+  const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
+  let piiActive = Boolean(piiProxy);
+  if (piiProxy?.hasEnabledFilters) {
+    try {
+      piiActive = piiProxy.hasEnabledFilters(piiSubjectId);
+    } catch (error) {
+      return { ok: false, kind: "pii", error };
+    }
+  }
+  if (!needBytes && !piiActive) return { ok: true, attachments: [] };
+
+  let currentPiiRevision: string | undefined;
+  if (piiActive && piiProxy?.policyRevision) {
+    try {
+      currentPiiRevision = piiProxy.policyRevision(piiSubjectId);
+    } catch (error) {
+      return { ok: false, kind: "pii", error };
+    }
+  }
+
+  const resolved: LocalExternalSendAttachment[] = [];
+  const seen = new Map<string, LocalExternalSendAttachment | null>();
+  for (const attachmentId of attachmentIds) {
+    if (seen.has(attachmentId)) {
+      const prev = seen.get(attachmentId);
+      if (needBytes && prev) resolved.push(prev);
+      continue;
+    }
+    const cached = selfUploads?.get(reg.agentId, attachmentId) ?? null;
+    if (cached) {
+      if (piiActive && piiProxy && (currentPiiRevision === undefined || cached.piiPolicyRevision !== currentPiiRevision)) {
+        try {
+          await scanAttachmentForPii(piiProxy, piiSubjectId, cached);
+        } catch (error) {
+          return { ok: false, kind: "pii", error };
+        }
+        if (currentPiiRevision !== undefined) {
+          selfUploads?.set(reg.agentId, attachmentId, { ...cached, piiPolicyRevision: currentPiiRevision });
+        }
+      }
+      seen.set(attachmentId, cached);
+      if (needBytes) resolved.push(cached);
+      continue;
+    }
+    const fetched = await fetchUpstreamAttachmentViaPool(
+      upstream,
+      upstreamClient,
+      upstreamAgent,
+      broker,
+      reg,
+      attachmentId,
+      timeoutMs,
+      purpose ? { purpose } : undefined,
+    );
+    if (!fetched.ok) {
+      return {
+        ok: false,
+        kind: "fetch",
+        status: fetched.status,
+        error: fetched.error,
+        ...(fetched.code ? { code: fetched.code } : {}),
+        ...(fetched.hint ? { hint: fetched.hint } : {}),
+      };
+    }
+    if (piiActive && piiProxy) {
+      try {
+        await scanAttachmentForPii(piiProxy, piiSubjectId, fetched.attachment);
+      } catch (error) {
+        return { ok: false, kind: "pii", error };
+      }
+    }
+    seen.set(attachmentId, fetched.attachment);
+    if (needBytes) resolved.push(fetched.attachment);
+  }
+  return { ok: true, attachments: resolved };
 }
 
 export function createSelfUploadCapture(

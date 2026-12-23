@@ -25,9 +25,19 @@ function clampParticipant(p: EmailParticipant): EmailParticipant {
   return name ? { address: p.address, name } : { address: p.address };
 }
 
+export interface EmailAuthResults {
+  raw: string;
+  authservId?: string;
+  dmarc?: { result: string; headerFrom?: string };
+  dkim: Array<{ result: string; domain?: string }>;
+  spf: Array<{ result: string; domain?: string }>;
+}
+
 export interface ParsedEmailHeaders {
   from: EmailParticipant;
   rawFrom: string;
+  duplicateFrom: boolean;
+  authResult?: EmailAuthResults;
   replyTo?: EmailParticipant;
   rawReplyTo?: string;
   to: EmailParticipant[];
@@ -174,10 +184,116 @@ function walkMimePart(
   else if (mimeType === "text/html") out.html.push(text);
 }
 
+function stripRfc5322Comments(value: string): string {
+  let out = "";
+  let depth = 0;
+  let inQuote = false;
+  let escaped = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]!;
+    if (inQuote) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inQuote = false;
+      continue;
+    }
+    if (depth > 0) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === "(") depth += 1;
+      else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) out += " ";
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuote = true;
+      out += ch;
+    } else if (ch === "(") {
+      depth = 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function normalizeAuthDomain(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  let clean = raw.trim().replace(/^"+|"+$/g, "").replace(/^<|>$/g, "").trim().toLowerCase();
+  const at = clean.lastIndexOf("@");
+  if (at >= 0) clean = clean.slice(at + 1);
+  clean = clean.replace(/^\.+|\.+$/g, "");
+  return clean || undefined;
+}
+
+function splitOutsideQuotes(value: string, delimiter: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let inQuote = false;
+  let escaped = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]!;
+    if (inQuote) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inQuote = false;
+    } else if (ch === '"') {
+      inQuote = true;
+    } else if (ch === delimiter) {
+      parts.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(value.slice(start));
+  return parts;
+}
+
+function parseAuthenticationResults(raw: string): EmailAuthResults {
+  const stripped = stripRfc5322Comments(raw);
+  const parts = splitOutsideQuotes(stripped, ";");
+  const rawAuthserv = parts[0]?.trim().split(/\s+/, 1)[0]?.replace(/^"+|"+$/g, "").trim().toLowerCase().replace(/\.+$/, "") ?? "";
+  const authservId = rawAuthserv && !rawAuthserv.includes("@") ? rawAuthserv : undefined;
+  const segments = parts.slice(1);
+  const out: EmailAuthResults = { raw, ...(authservId ? { authservId } : {}), dkim: [], spf: [] };
+  const propRe = /([a-z0-9_-]+)\.([a-z0-9_-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"(@[^\s;]+)?|([^\s;]+))/gi;
+  for (const seg of segments) {
+    const clause = seg.trim();
+    const head = /^([a-z0-9_-]+)(?:\/\d+)?\s*=\s*([a-z0-9_-]+)\b/i.exec(clause);
+    if (!head) continue;
+    const method = head[1]!.toLowerCase();
+    const result = head[2]!.toLowerCase();
+    const props = new Map<string, string>();
+    const rest = clause.slice(head[0].length);
+    for (const match of rest.matchAll(propRe)) {
+      const key = `${match[1]!.toLowerCase()}.${match[2]!.toLowerCase()}`;
+      const val = (match[3] !== undefined ? `${match[3]}${match[4] ?? ""}` : (match[5] ?? "")).trim();
+      if (!props.has(key)) props.set(key, val);
+    }
+    if (method === "dmarc" && (!out.dmarc || result === "fail")) {
+      const headerFrom = normalizeAuthDomain(props.get("header.from"));
+      out.dmarc = { result, ...(headerFrom ? { headerFrom } : {}) };
+    } else if (method === "dkim") {
+      const domain = normalizeAuthDomain(props.get("header.d")) ?? normalizeAuthDomain(props.get("header.i"));
+      out.dkim.push({ result, ...(domain ? { domain } : {}) });
+    } else if (method === "spf") {
+      const domain = normalizeAuthDomain(props.get("smtp.mailfrom")) ?? normalizeAuthDomain(props.get("smtp.helo"));
+      out.spf.push({ result, ...(domain ? { domain } : {}) });
+    }
+  }
+  return out;
+}
+
 export function parseEmailHeaderBlock(rawHeaderBlock: string): ParsedEmailHeaders {
   const h = parseHeadersMap(rawHeaderBlock);
   const first = (k: string) => h.get(k)?.[0]?.trim();
-  const rawFrom = h.get("from")?.[0] ?? "";
+  const fromHeaders = h.get("from") ?? [];
+  const rawFrom = fromHeaders[0] ?? "";
+  const duplicateFrom = fromHeaders.length > 1;
+  const rawAuthResults = first("authentication-results");
+  const authResult = rawAuthResults !== undefined ? parseAuthenticationResults(rawAuthResults) : undefined;
   const rawReplyTo = h.get("reply-to")?.[0];
   const from = clampParticipant(parseMailboxHeader(decodeRfc2047(rawFrom)) ?? { address: "unknown@invalid.test" });
   const rawReplyParsed = rawReplyTo ? parseMailboxHeader(decodeRfc2047(rawReplyTo)) : null;
@@ -204,6 +320,8 @@ export function parseEmailHeaderBlock(rawHeaderBlock: string): ParsedEmailHeader
   return {
     from,
     rawFrom,
+    duplicateFrom,
+    ...(authResult ? { authResult } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(rawReplyTo ? { rawReplyTo } : {}),
     to: parseParticipants(h.get("to")?.join(", ")),

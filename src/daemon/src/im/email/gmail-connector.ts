@@ -72,6 +72,38 @@ function isAutoOrLoopMessage(parsed: ParsedEmailHeaders, store: EmailStore): boo
   );
 }
 
+const AUTHSERV_HOST_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/;
+
+function isGoogleAuthservId(authservId?: string): boolean {
+  return Boolean(
+    authservId
+    && AUTHSERV_HOST_RE.test(authservId)
+    && (authservId === "google.com" || authservId.endsWith(".google.com")),
+  );
+}
+
+function isAuthenticatedAllowedSender(
+  parsed: ParsedEmailHeaders,
+  allowedSenders: readonly string[],
+  ownAccountEmail?: string | null,
+): boolean {
+  if (parsed.duplicateFrom) return false;
+  if (!isEmailSenderAllowed(parsed.rawFrom, allowedSenders)) return false;
+  const fromAddress = parsed.from.address.toLowerCase();
+  const normalizedOwn = ownAccountEmail?.trim().toLowerCase() ?? "";
+  if (!parsed.authResult && normalizedOwn && fromAddress === normalizedOwn) return true;
+  const fromDomain = fromAddress.split("@")[1] ?? "";
+  const auth = parsed.authResult;
+  if (!fromDomain || !auth || !isGoogleAuthservId(auth.authservId)) return false;
+  if (auth.dmarc) {
+    if (auth.dmarc.result === "fail") return false;
+    if (auth.dmarc.result === "pass" && auth.dmarc.headerFrom === fromDomain) return true;
+  }
+  if (auth.dkim.some((entry) => entry.result === "pass" && entry.domain === fromDomain)) return true;
+  if (auth.spf.some((entry) => entry.result === "pass" && entry.domain === fromDomain)) return true;
+  return false;
+}
+
 export class GmailConnector {
   readonly store: EmailStore;
   private config: DaemonImTriggerConfig;
@@ -276,6 +308,19 @@ export class GmailConnector {
         let pendingSkippedUid: number | null = null;
         let loopFailed = false;
         const folderScope = this.isFolderScope();
+        const ownAccountEmail = this.getAccountEmail();
+        const blockEmail = async (parsed: ParsedEmailHeaders, deliveryId: string, uid: number): Promise<void> => {
+          await this.opts.onBlockedEmail({
+            trigger: this.config,
+            senderAddress: parsed.from.address,
+            senderLabel: parsed.from.name || parsed.from.address,
+            subject: parsed.subject,
+            externalDeliveryId: deliveryId,
+          });
+          blocked += 1;
+          this.advanceCursor(info.uidValidity, uid);
+          pendingSkippedUid = null;
+        };
 
         try {
           for (const hdr of headers) {
@@ -292,17 +337,8 @@ export class GmailConnector {
               pendingSkippedUid = hdr.uid;
               continue;
             }
-            if (!folderScope && !isEmailSenderAllowed(parsedHdr.rawFrom, this.config.allowedSenders)) {
-              await this.opts.onBlockedEmail({
-                trigger: this.config,
-                senderAddress: parsedHdr.from.address,
-                senderLabel: parsedHdr.from.name || parsedHdr.from.address,
-                subject: parsedHdr.subject,
-                externalDeliveryId: deliveryId,
-              });
-              blocked += 1;
-              this.advanceCursor(info.uidValidity, hdr.uid);
-              pendingSkippedUid = null;
+            if (!folderScope && !isAuthenticatedAllowedSender(parsedHdr, this.config.allowedSenders, ownAccountEmail)) {
+              await blockEmail(parsedHdr, deliveryId, hdr.uid);
               continue;
             }
             if (hdr.size > IMAP_MAX_LITERAL_BYTES) {
@@ -317,8 +353,14 @@ export class GmailConnector {
             }
             let wakeupLine: string;
             let payload: EmailWakeupPayload;
+            let blockedAfterBodyFetch = false;
             try {
               const parsed = parseRawEmail(fetched.raw);
+              if (!folderScope && !isAuthenticatedAllowedSender(parsed, this.config.allowedSenders, ownAccountEmail)) {
+                blockedAfterBodyFetch = true;
+                await blockEmail(parsed, deliveryId, hdr.uid);
+                continue;
+              }
               const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, fetched.threadId ?? hdr.threadId);
               payload = {
                 kind: "email",
@@ -339,7 +381,8 @@ export class GmailConnector {
                 ...(this.config.instruction.trim() ? { instruction: this.config.instruction.trim() } : {}),
               };
               wakeupLine = buildEmailWakeupLine(payload);
-            } catch {
+            } catch (err) {
+              if (blockedAfterBodyFetch) throw err;
               this.opts.logger?.warn("skipping unparseable inbound email poison pill", { triggerId: this.config.triggerId, uid: hdr.uid });
               pendingSkippedUid = hdr.uid;
               continue;
@@ -405,7 +448,7 @@ export class GmailConnector {
             for (const hdr of fetched) {
               lowestScannedUid = hdr.uid;
               const parsed = parseEmailHeaderBlock(hdr.rawHeaders);
-              if (!folderScope && !isEmailSenderAllowed(parsed.rawFrom, this.config.allowedSenders)) continue;
+              if (!folderScope && !isAuthenticatedAllowedSender(parsed, this.config.allowedSenders, this.getAccountEmail())) continue;
               if (needle) {
                 const hay = [parsed.from.address, parsed.from.name ?? "", parsed.subject, ...parsed.to.map((p) => p.address), ...parsed.cc.map((p) => p.address)].join(" ").toLowerCase();
                 if (!hay.includes(needle)) continue;
@@ -444,6 +487,7 @@ export class GmailConnector {
       const fetched = await client.fetchMessage(ref.uid);
       if (!fetched) return null;
       const parsed = parseRawEmail(fetched.raw);
+      if (!this.isFolderScope() && !isAuthenticatedAllowedSender(parsed, this.config.allowedSenders, this.getAccountEmail())) return null;
       return {
         mailRef: ref.ref,
         externalRef: ref.ref,

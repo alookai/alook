@@ -80,11 +80,11 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
   it("enforces fail-closed PII, attachment/recipient/approval re-scan, Reply-To Cc/Bcc hijack, 18 MiB cap, and owner approval flow", async () => {
     imapMessages.set(1, {
       flags: [],
-      raw: Buffer.from("From: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: Status\r\nDate: Tue, 22 Dec 2026 04:00:00 GMT\r\nMessage-ID: <m1@example.test>\r\n\r\nNormal message.\r\n"),
+      raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=pass header.from=example.test\r\nFrom: Boss <boss@example.test>\r\nTo: owner@example.test\r\nSubject: Status\r\nDate: Tue, 22 Dec 2026 04:00:00 GMT\r\nMessage-ID: <m1@example.test>\r\n\r\nNormal message.\r\n"),
     });
     imapMessages.set(2, {
       flags: [],
-      raw: Buffer.from("From: Boss <boss@example.test>\r\nReply-To: attacker@evil.test\r\nTo: owner@example.test\r\nSubject: Hijack\r\nDate: Tue, 22 Dec 2026 04:05:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nReply to me.\r\n"),
+      raw: Buffer.from("Authentication-Results: mx.google.com; dmarc=pass header.from=example.test\r\nFrom: Boss <boss@example.test>\r\nReply-To: attacker@evil.test\r\nTo: owner@example.test\r\nSubject: Hijack\r\nDate: Tue, 22 Dec 2026 04:05:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nReply to me.\r\n"),
     });
 
     const managerDeliveryReports: Array<{ status: string; lastError?: string | null; summary?: string }> = [];

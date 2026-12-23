@@ -364,13 +364,86 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
     const store = createStore();
     const secret = Buffer.from("repeated padding for deflate compression ".repeat(20) + "ceo@preamble-secret.example");
 
-    // (a1) Raw "JUNK" + DEFLATE ZIP uploaded as payload.bin / application/octet-stream fails closed locally.
+    // (a1) Raw "JUNK" + DEFLATE ZIP uploaded as payload.bin / application/octet-stream is decoded with preamble adjustment and blocked PII_BLOCKED.
     const rawZip = createPageZip([{ path: "index.html", data: secret }], "page");
     const junkPrefixedZip = Buffer.concat([Buffer.from("JUNK"), rawZip]);
     expect(junkPrefixedZip.toString("latin1")).not.toContain("ceo@preamble-secret.example");
     await expectPiiErrorCode(
       filterPiiAttachmentUploadRequest(makeMultipartRequest("payload.bin", junkPrefixedZip, "application/octet-stream"), botId, store),
-      "PII_ARCHIVE_UNSCANNABLE",
+      "PII_BLOCKED",
+    );
+
+    // (a1b) 4-byte preamble + valid DEFLATE ZIP + trailing 0x00 garbage byte on .dat is detected, adjusted, and blocked PII_BLOCKED.
+    const preambleAndTrailingZip = Buffer.concat([Buffer.from("JUNK"), rawZip, Buffer.from([0x00])]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("payload.dat", preambleAndTrailingZip, "application/octet-stream"), botId, store),
+      "PII_BLOCKED",
+    );
+    const cleanPreambleAndTrailingZip = Buffer.concat([
+      Buffer.from("JUNK"),
+      createPageZip([{ path: "index.html", data: Buffer.from("<h1>All clear</h1>".repeat(10)) }], "page"),
+      Buffer.from([0x00, 0x01, 0x02]),
+    ]);
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("clean.dat", cleanPreambleAndTrailingZip, "application/octet-stream"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // (a1c) Concatenated polyglot ZIPs (PII ZIP/PDF prepended or appended around a clean ZIP) must recursively scan preamble & trailing bytes
+    const cleanZip = createPageZip([{ path: "index.html", data: Buffer.from("<h1>Clean</h1>".repeat(10)) }], "page");
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("polyglot.zip", Buffer.concat([rawZip, cleanZip]), "application/zip"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    const flatedPdfSecret = deflateSync(Buffer.from("BT (leak@polyglot-pdf.example) Tj ET", "utf8"));
+    const polyglotPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedPdfSecret.length} >>\nstream\n`, "latin1"),
+      flatedPdfSecret,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("pdf-then-zip.zip", Buffer.concat([polyglotPdf, cleanZip]), "application/zip"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("zip-then-pdf.zip", Buffer.concat([cleanZip, polyglotPdf]), "application/zip"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    // (a1d) 22B empty EOCD appended to PII ZIP (totalEntries === 0, baseOffset === 0) and rebased-offset SFX prefix (baseOffset === 0, minActualLocalOffset > 0)
+    const emptyEocd = Buffer.alloc(22);
+    emptyEocd.writeUInt32LE(0x06054b50, 0);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("empty-eocd-tail.zip", Buffer.concat([rawZip, emptyEocd]), "application/zip"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
+    );
+    const rebasedSfxWithPiiPrefix = buildSingleEntryZip({
+      name: "clean.txt",
+      payload: Buffer.from("completely clean outer entry"),
+      method: 8,
+      preamble: rawZip,
+    });
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("rebased-sfx.zip", rebasedSfxWithPiiPrefix, "application/zip"),
+        botId,
+        store,
+      ),
+      "PII_BLOCKED",
     );
 
     // (a2) Offset-adjusted preamble DEFLATE ZIP uploaded as payload.bin / application/octet-stream is scanned and blocked with PII_BLOCKED.
@@ -964,5 +1037,181 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       scanArchiveBytes(benignPdf, "pdf", "full.pdf", 0, { totalBytes: 50 * 1024 * 1024, totalEntries: 0 }, noopCb),
       "PII_ARCHIVE_UNSCANNABLE",
     );
+  });
+
+  it("blocks PDF /DecodeParms PNG/TIFF predictors, indirect /DecodeParms, and 1024-byte preamble PDFs without breaking .md/.ts prose", async () => {
+    const store = createStore();
+    const cols = 16;
+    const padToRows = (text: string): Buffer => {
+      const raw = Buffer.from(text, "latin1");
+      const pad = (cols - (raw.length % cols)) % cols;
+      return pad === 0 ? raw : Buffer.concat([raw, Buffer.alloc(pad, 0x20)]);
+    };
+    const encodePngPredictor = (plain: Buffer, rowFilters: readonly number[]): Buffer => {
+      const rows = plain.length / cols;
+      const out = Buffer.alloc(rows * (cols + 1));
+      for (let r = 0; r < rows; r += 1) {
+        const f = rowFilters[r % rowFilters.length]!;
+        const sOff = r * cols;
+        const dOff = r * (cols + 1);
+        out[dOff] = f;
+        for (let x = 0; x < cols; x += 1) {
+          const cur = plain[sOff + x]!;
+          const left = x > 0 ? plain[sOff + x - 1]! : 0;
+          const up = r > 0 ? plain[sOff - cols + x]! : 0;
+          const upLeft = r > 0 && x > 0 ? plain[sOff - cols + x - 1]! : 0;
+          let pred = 0;
+          if (f === 1) pred = left;
+          else if (f === 2) pred = up;
+          else if (f === 3) pred = (left + up) >> 1;
+          else if (f === 4) {
+            const p = left + up - upLeft;
+            const pa = Math.abs(p - left);
+            const pb = Math.abs(p - up);
+            const pc = Math.abs(p - upLeft);
+            pred = pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+          }
+          out[dOff + 1 + x] = (cur - pred) & 0xff;
+        }
+      }
+      return out;
+    };
+    const encodeTiff2 = (plain: Buffer): Buffer => {
+      const out = Buffer.alloc(plain.length);
+      for (let off = 0; off < plain.length; off += cols) {
+        for (let x = 0; x < cols; x += 1) {
+          out[off + x] = (plain[off + x]! - (x > 0 ? plain[off + x - 1]! : 0)) & 0xff;
+        }
+      }
+      return out;
+    };
+    const buildPredPdf = (dictExtra: string, streamBytes: Buffer): Buffer =>
+      Buffer.concat([
+        Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode ${dictExtra} /Length ${streamBytes.length} >>\nstream\n`, "latin1"),
+        streamBytes,
+        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]);
+
+    const secretPdfText = padToRows("BT (contact secret-pred@example.com for keys) Tj ET");
+    const benignPdfText = padToRows("BT (Quarterly summary with no sensitive data) Tj ET");
+
+    // 1. PNG Sub (11), Up (12), Average (13), Paeth (14), Optimum mixed (15), and TIFF Predictor 2 (/DP shorthand) all unfilter and block PII!
+    for (const [label, dictExtra, encoded] of [
+      ["png-sub", `/DecodeParms << /Predictor 11 /Columns ${cols} >>`, encodePngPredictor(secretPdfText, [1])],
+      ["png-up", `/DecodeParms << /Predictor 12 /Columns ${cols} >>`, encodePngPredictor(secretPdfText, [2])],
+      ["png-avg", `/DecodeParms << /Predictor 13 /Columns ${cols} >>`, encodePngPredictor(secretPdfText, [3])],
+      ["png-paeth", `/DecodeParms << /Predictor 14 /Columns ${cols} >>`, encodePngPredictor(secretPdfText, [4])],
+      ["png-opt", `/DecodeParms << /Predictor 15 /Columns ${cols} >>`, encodePngPredictor(secretPdfText, [0, 1, 2, 3, 4])],
+      ["tiff-dp", `/DP << /Predictor 2 /Columns ${cols} >>`, encodeTiff2(secretPdfText)],
+    ] as const) {
+      const deflated = deflateSync(encoded);
+      expect(encoded.toString("latin1"), label).not.toContain("secret-pred@example.com");
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest(`${label}.pdf`, buildPredPdf(dictExtra, deflated), "application/pdf"), botId, store),
+        "PII_BLOCKED",
+      );
+    }
+
+    // Benign PNG Sub predicted PDF passes cleanly (no false positives on Chrome/macOS PDFs)
+    const benignSub = deflateSync(encodePngPredictor(benignPdfText, [1]));
+    await expect(
+      filterPiiAttachmentUploadRequest(
+        makeMultipartRequest("chrome-benign.pdf", buildPredPdf(`/DecodeParms << /Predictor 11 /Columns ${cols} >>`, benignSub), "application/pdf"),
+        botId,
+        store,
+      ),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+
+    // Indirect /DecodeParms, unsupported /Predictor, out-of-bounds /BitsPerComponent, or duplicate /DecodeParms fail closed PII_ARCHIVE_UNSCANNABLE
+    for (const badParms of [
+      "/DecodeParms 9 0 R",
+      `/DecodeParms << /Predictor 99 /Columns ${cols} >>`,
+      `/DecodeParms << /Predictor 11 /BitsPerComponent 4 /Columns ${cols} >>`,
+      `/DecodeParms << /Predictor 1 >> /DP << /Predictor 11 /Columns ${cols} >>`,
+    ]) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(
+          makeMultipartRequest("bad-dp.pdf", buildPredPdf(badParms, benignSub), "application/pdf"),
+          botId,
+          store,
+        ),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+
+    // 2. 4-byte non-whitespace preamble before %PDF-1.7 on .dat (binary AND ASCII preamble) catches deflated PII
+    const flatedPreamblePii = deflateSync(Buffer.from("BT (owner@preamble-pdf.example) Tj ET", "utf8"));
+    const corePdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode /Length ${flatedPreamblePii.length} >>\nstream\n`, "latin1"),
+      flatedPreamblePii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    for (const preamble of [Buffer.from([0x00, 0x01, 0x02, 0x03]), Buffer.from("JUNK", "latin1")]) {
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(
+          makeMultipartRequest("hidden.dat", Buffer.concat([preamble, corePdf]), "application/octet-stream"),
+          botId,
+          store,
+        ),
+        "PII_BLOCKED",
+      );
+    }
+
+    // 2b. Full-buffer PDF preamble detection across text/plain, 4.1 KiB comment, ASCII85 (0 control bytes), and 65.5 KiB comment
+    const comment4k = `% ${"A".repeat(4100)}\n`;
+    const txtComment4kPdf = Buffer.concat([
+      Buffer.from(`JUNK%PDF-1.7\n${comment4k}1 0 obj\n<< /Filter /FlateDecode /Length ${flatedPreamblePii.length} >>\nstream\n`, "latin1"),
+      flatedPreamblePii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("notes.txt", txtComment4kPdf, "text/plain"), botId, store),
+      "PII_BLOCKED",
+    );
+    const ascii85Pdf = Buffer.from(
+      "JUNK%PDF-1.7\n1 0 obj\n<< /Filter [/ASCII85Decode /FlateDecode] /Length 12 >>\nstream\nGarbAgeAscii\nendstream\nendobj\n%%EOF\n",
+      "latin1",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("notes.txt", ascii85Pdf, "text/plain"), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const comment65k = `% ${"B".repeat(65_536)}\n`;
+    const datComment65kPdf = Buffer.concat([
+      Buffer.from(`JUNK%PDF-1.7\n${comment65k}1 0 obj\n<< /Filter /FlateDecode /Length ${flatedPreamblePii.length} >>\nstream\n`, "latin1"),
+      flatedPreamblePii,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("payload.dat", datComment65kPdf, "application/octet-stream"), botId, store),
+      "PII_BLOCKED",
+    );
+    // 2c. PDF obj headers using PDF %comments or delimiters before num (`1%c\n0%c\nobj`, `()1 0 obj`) still detect preamble PDFs
+    for (const [label, objHeader] of [
+      ["comment-obj", "1%c\n0%c\nobj"],
+      ["delim-obj", "()1 0 obj"],
+    ] as const) {
+      const trickyPdf = Buffer.concat([
+        Buffer.from(`JUNK%PDF-1.7\n${objHeader}\n<< /Filter /FlateDecode /Length ${flatedPreamblePii.length} >>\nstream\n`, "latin1"),
+        flatedPreamblePii,
+        Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+      ]);
+      await expectPiiErrorCode(
+        filterPiiAttachmentUploadRequest(makeMultipartRequest(`${label}.dat`, trickyPdf, "application/octet-stream"), botId, store),
+        "PII_BLOCKED",
+      );
+    }
+
+    // Plain-text .md and .ts files mentioning %PDF-1.7 + PDF tokens in prose MUST NOT trigger PDF fail-closed errors
+    const tsProse = Buffer.from(
+      'const sample = "%PDF-1.7\\n1 0 obj\\n<< /Filter /FlateDecode /Encrypt 2 0 R >>\\nstream\\nendstream\\n%%EOF";\n',
+      "utf8",
+    );
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("scanner.ts", tsProse, "application/typescript"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
+    await expect(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("guide.md", tsProse, "text/markdown"), botId, store),
+    ).resolves.toMatchObject({ kind: "buffered", triggeredFilters: [] });
   });
 });

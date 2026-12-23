@@ -1344,10 +1344,11 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       text: "hello clean",
     });
 
-    // Attachment-only cloud external-send passes attachments through without requiring non-empty text.
+    // Attachment-only cloud external-send verifies referenced attachments for PII and passes them through without requiring non-empty text.
     const tgAttRes = await sendExternal(reg.voucher, { externalRef: "ext_tg_123", text: "", attachments: ["att_99"] });
     expect(tgAttRes.status).toBe(200);
-    expect(JSON.parse(upstream.seen[1]?.body ?? "{}")).toEqual({
+    expect(upstream.seen[1]?.path).toBe("/api/community/channels/resolve/attachments/att_99?purpose=external_send");
+    expect(JSON.parse(upstream.seen[2]?.body ?? "{}")).toEqual({
       externalRef: "ext_tg_123",
       text: "",
       attachments: ["att_99"],
