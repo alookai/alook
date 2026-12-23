@@ -21,7 +21,9 @@ import {
 } from "../services/html-preview-token"
 import { getConditionalR2Object } from "../services/r2-conditional-media"
 import { withR2Retry } from "../services/r2-retry"
+import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
+import { rateLimitExceededResponse } from "./route-helpers"
 
 const downloadLog = createLogger({ service: "community-attachments-download" })
 const thumbnailLog = createLogger({ service: "community-attachment-thumbnail-download" })
@@ -176,10 +178,8 @@ export const attachmentsRoutes = new Hono<AppEnv>()
           }
           const expectedLength = parsedRange?.length ?? knownSize ?? row.size ?? obj.size
           const shouldBuffer =
-            actor.kind === "bot"
-            || actor.kind === "work_thread_machine"
-            || (typeof expectedLength === "number"
-              && expectedLength <= API_BUFFERED_ATTACHMENT_MAX_BYTES)
+            typeof expectedLength === "number"
+            && expectedLength <= API_BUFFERED_ATTACHMENT_MAX_BYTES
           if (shouldBuffer) {
             const buffer = await obj.arrayBuffer()
             return { kind: "body", obj, buffer, etag }
@@ -232,7 +232,15 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         if (isHead) {
           return new Response(null, { headers })
         }
-        return new Response(buffer ?? (await obj.arrayBuffer()), { headers })
+        if (buffer !== null) {
+          return new Response(buffer, { headers })
+        }
+        if (signal?.aborted) {
+          await obj.body?.cancel?.().catch(() => undefined)
+          return new Response(null, { status: 499 })
+        }
+        const body = obj.body ? createAbortableStream(obj.body, signal) : null
+        return new Response(body, { headers })
       }
 
       const isImage = isInlineAttachmentContentType(contentType)
@@ -389,6 +397,12 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       const attachmentId = c.req.param("attachmentId")
       if (!channelId || !attachmentId) {
         return c.json({ error: "attachment not found" }, 404)
+      }
+      const rate = await checkRateLimit(c.env, "community:pageOpen", actor.userId)
+      if (!rate.allowed) {
+        return rateLimitExceededResponse(rate.retryAfterSec, "Too many preview requests", {
+          "Cache-Control": "private, no-store",
+        })
       }
       try {
         const db = getPrimaryDb(c.env.DB)

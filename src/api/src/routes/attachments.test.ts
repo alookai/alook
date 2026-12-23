@@ -452,4 +452,92 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
     expect(m.r2Get).toHaveBeenCalledTimes(2)
   })
+
+  it("streams attachments over API_BUFFERED_ATTACHMENT_MAX_BYTES for bot and work_thread_machine without calling obj.arrayBuffer(), while buffering small ones", async () => {
+    const largeSize = 25 * 1024 * 1024
+    const chunk = new Uint8Array([9, 8, 7, 6])
+
+    const botCancel = vi.fn()
+    const botArrayBuffer = vi.fn(async () => {
+      throw new Error("must not buffer oversized bot attachment")
+    })
+    m.getReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ filename: "huge.bin", contentType: "application/octet-stream", size: largeSize }),
+    )
+    m.r2Get.mockResolvedValueOnce(
+      r2Object({
+        size: largeSize,
+        httpEtag: '"etag-bot-large"',
+        body: new ReadableStream({
+          start(controller) { controller.enqueue(chunk) },
+          cancel: botCancel,
+        }),
+        arrayBuffer: botArrayBuffer,
+      }),
+    )
+
+    const botAc = new AbortController()
+    const botRes = await reqAttachment("c1/attachments/att_large", {
+      headers: { Authorization: "Bearer crk_abc" },
+      signal: botAc.signal,
+    })
+    expect(botRes.status).toBe(200)
+    expect(botRes.headers.get("Content-Length")).toBe(String(largeSize))
+    expect(botRes.headers.get("X-Alook-Filename")).toBe("huge.bin")
+    expect(botRes.headers.get("ETag")).toBe('"etag-bot-large"')
+    expect(botRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(botArrayBuffer).not.toHaveBeenCalled()
+    const botReader = botRes.body!.getReader()
+    expect((await botReader.read()).value).toEqual(chunk)
+    botAc.abort()
+    expect((await botReader.read()).done).toBe(true)
+    expect(botCancel).toHaveBeenCalledOnce()
+
+    m.findActiveCredentialByBearer.mockResolvedValueOnce({ userId: "u1", machineId: "m_1" })
+    m.getWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "u1", machineId: "m_1" })
+    const wtCancel = vi.fn()
+    const wtArrayBuffer = vi.fn(async () => {
+      throw new Error("must not buffer oversized work_thread attachment")
+    })
+    m.getReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ id: "att_wt_large", filename: "archive.tar", contentType: "application/x-tar", size: largeSize }),
+    )
+    m.r2Get.mockResolvedValueOnce(
+      r2Object({
+        size: largeSize,
+        httpEtag: '"etag-wt-large"',
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(chunk)
+            controller.close()
+          },
+          cancel: wtCancel,
+        }),
+        arrayBuffer: wtArrayBuffer,
+      }),
+    )
+
+    const wtRes = await reqAttachment("wt_1/attachments/att_wt_large", {
+      headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
+    })
+    expect(wtRes.status).toBe(200)
+    expect(wtRes.headers.get("Content-Length")).toBe(String(largeSize))
+    expect(wtRes.headers.get("X-Alook-Filename")).toBe("archive.tar")
+    expect(wtRes.headers.get("ETag")).toBe('"etag-wt-large"')
+    expect(wtArrayBuffer).not.toHaveBeenCalled()
+    expect(new Uint8Array(await wtRes.arrayBuffer())).toEqual(chunk)
+
+    const smallBytes = new Uint8Array([1, 2, 3, 4])
+    const smallArrayBuffer = vi.fn(async () => smallBytes.slice().buffer)
+    m.getReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ id: "att_small", filename: "small.bin", contentType: "application/octet-stream", size: 4 }),
+    )
+    m.r2Get.mockResolvedValueOnce(r2Object({ size: 4, arrayBuffer: smallArrayBuffer }, smallBytes))
+    const smallRes = await reqAttachment("c1/attachments/att_small", {
+      headers: { Authorization: "Bearer crk_abc" },
+    })
+    expect(smallRes.status).toBe(200)
+    expect(smallArrayBuffer).toHaveBeenCalledOnce()
+    expect(new Uint8Array(await smallRes.arrayBuffer())).toEqual(smallBytes)
+  })
 })

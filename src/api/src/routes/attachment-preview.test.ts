@@ -44,6 +44,14 @@ const makeEnv = (over: Partial<ApiEnv> = {}): ApiEnv =>
   ({
     DB: {} as D1Database,
     COMMUNITY_MEDIA: { get: mocks.r2Get } as unknown as R2Bucket,
+    WS_DO_WORKER: {
+      fetch: vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        return url.includes("/rate-limit/check")
+          ? Response.json({ allowed: true })
+          : Response.json({ sent: 1 })
+      }),
+    } as unknown as Fetcher,
     BETTER_AUTH_SECRET: SECRET,
     ALOOK_HTML_PREVIEW_ORIGIN: "https://preview.alook.page",
     ...over,
@@ -487,5 +495,22 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
       makeEnv(),
     )
     expect(prodSpoofed.status).toBe(404)
+  })
+
+  it("rate-limits POST preview-token with 429 + Retry-After before querying DB or minting token", async () => {
+    const rateLimitedEnv = makeEnv({
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 17 })),
+      } as unknown as Fetcher,
+    })
+    const res = await app.request(
+      PREVIEW_TOKEN_URL,
+      { method: "POST", headers: CONTRACT_HEADER },
+      rateLimitedEnv,
+    )
+    expect(res.status).toBe(429)
+    expect(res.headers.get("Retry-After")).toBe("17")
+    expect(res.headers.get("Cache-Control")).toContain("private, no-store")
+    expect(mocks.getReadableAttachmentById).not.toHaveBeenCalled()
   })
 })

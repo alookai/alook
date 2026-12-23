@@ -1,4 +1,4 @@
-import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
+import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, readBoundedJsonRequest, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
 import { isRetryableD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -24,12 +24,13 @@ import {
 } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
+import { checkRateLimit } from "../../services/rate-limit"
 import {
   buildClearSessionDataCookies,
   maybeBuildAnalyticsUidSetCookie,
 } from "../../services/session-auth"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, parseJsonBody, rateLimitExceededResponse, tryGetExecutionCtx } from "../route-helpers"
 
 const avatarReadLog = createLogger({ service: "api-community-user-avatar" })
 const selfAvatarLog = createLogger({ service: "api-community-self-avatar" })
@@ -348,6 +349,11 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   })
   .post("/me/avatar", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
+    const ownerRateKey = actor.kind === "human" ? actor.userId : actor.ownerUserId
+    const rate = await checkRateLimit(c.env, "community:upload", ownerRateKey)
+    if (!rate.allowed) {
+      return rateLimitExceededResponse(rate.retryAfterSec, "Upload limit reached. Try again shortly.")
+    }
     const userId = actor.userId
     const db = getPrimaryDb(c.env.DB)
     const executionCtx = tryGetExecutionCtx(c)
@@ -453,19 +459,14 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   })
   .patch("/me/server-rail", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
-    const rawBody = await c.req.raw.text()
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_SERVER_RAIL_REQUEST_BYTES) {
-      return c.json({ error: "request body too large" }, 413)
+    const raw = await readBoundedJsonRequest(c.req.raw, MAX_SERVER_RAIL_REQUEST_BYTES)
+    if (!raw.ok) {
+      return raw.reason === "oversized"
+        ? c.json({ error: "request body too large" }, 413)
+        : c.json({ error: "invalid request body" }, 400)
     }
 
-    let parsedBody: unknown
-    try {
-      parsedBody = JSON.parse(rawBody)
-    } catch {
-      return c.json({ error: "invalid request body" }, 400)
-    }
-
-    const request = serverRailCommitRequestSchema.safeParse(parsedBody)
+    const request = serverRailCommitRequestSchema.safeParse(raw.value)
     if (!request.success) return c.json({ error: "invalid server rail commands" }, 400)
 
     const db = getPrimaryDb(c.env.DB)

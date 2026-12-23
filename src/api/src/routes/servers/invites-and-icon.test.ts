@@ -235,7 +235,9 @@ describe("community/servers invites and icon routes", () => {
 
     // POST /:id/invites fans out INVITE_CREATE ONLY to admins + creator (not regular members)
     const deliveredUsers: string[] = []
-    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.includes("/rate-limit/check")) return Response.json({ allowed: true })
       const parsed = JSON.parse(String(init?.body ?? "{}")) as { userIds?: string[] }
       if (Array.isArray(parsed.userIds)) deliveredUsers.push(...parsed.userIds)
       return Response.json({ sent: 1 })
@@ -264,5 +266,102 @@ describe("community/servers invites and icon routes", () => {
     expect(q.communityMember.listMemberUserIds).not.toHaveBeenCalled()
     expect(deliveredUsers.sort()).toEqual(["admin_1", "human_1", "owner_1"])
     expect(deliveredUsers).not.toContain("bystander_1")
+  })
+
+  it("rate-limits POST /:id/icon and POST /:id/invites with 429 + Retry-After before DB or body reads", async () => {
+    const rateLimitedEnv = makeEnv({
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 41 })),
+      } as unknown as Fetcher,
+    })
+
+    for (const path of ["/api/community/servers/srv_1/icon", "/api/community/servers/srv_1/invites"]) {
+      let bodyPulls = 0
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            bodyPulls += 1
+            controller.enqueue(new TextEncoder().encode("{}"))
+            controller.close()
+          },
+        },
+        { highWaterMark: 0 },
+      )
+      const res = await app.request(
+        new Request(`https://alook.ai${path}`, {
+          method: "POST",
+          headers: cookieHeader({
+            "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION),
+            "Content-Type": path.endsWith("/icon") ? "multipart/form-data; boundary=---b" : "application/json",
+          }),
+          body: stream,
+          duplex: "half",
+        } as RequestInit),
+        undefined,
+        rateLimitedEnv,
+      )
+      expect(res.status, path).toBe(429)
+      expect(res.headers.get("Retry-After")).toBe("41")
+      expect(bodyPulls, path).toBe(0)
+    }
+    expect(q.communityMember.getMember).not.toHaveBeenCalled()
+    expect(q.communityInvite.createInvite).not.toHaveBeenCalled()
+  })
+
+  it("aborts oversized chunked POST /:id/invites body early with 413 while preserving empty-body 201", async () => {
+    const chunkSize = 4096
+    const totalChunks = 64 // 256 KiB if fully read
+    let pulledBytes = 0
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent >= totalChunks) {
+            controller.close()
+            return
+          }
+          const chunk = new Uint8Array(chunkSize).fill(0x61)
+          pulledBytes += chunk.byteLength
+          sent += 1
+          controller.enqueue(chunk)
+        },
+      },
+      { highWaterMark: 0 },
+    )
+
+    const oversizedRes = await app.request(
+      new Request("https://alook.ai/api/community/servers/srv_1/invites", {
+        method: "POST",
+        headers: cookieHeader({
+          "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        }),
+        body,
+        duplex: "half",
+      } as RequestInit),
+      undefined,
+      makeEnv(),
+    )
+    expect(oversizedRes.status).toBe(413)
+    expect(pulledBytes).toBeLessThanOrEqual(4096 * 2)
+    expect(q.communityInvite.createInvite).not.toHaveBeenCalled()
+
+    q.communityInvite.createInvite.mockResolvedValueOnce({
+      id: "inv_empty",
+      token: "tok_empty",
+      maxUses: null,
+      uses: 0,
+      expiresAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+    const emptyRes = await app.request(
+      "https://alook.ai/api/community/servers/srv_1/invites",
+      {
+        method: "POST",
+        headers: cookieHeader({ "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION) }),
+      },
+      makeEnv(),
+    )
+    expect(emptyRes.status).toBe(201)
   })
 })
