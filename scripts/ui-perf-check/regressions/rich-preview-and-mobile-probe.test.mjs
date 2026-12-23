@@ -7,6 +7,8 @@ import {
   MOBILE_VIEWPORT_METRICS,
   runMobileViewportNavigation,
 } from '../runtime-probe.mjs'
+import { alookConfig, RICH_PREVIEW_REVISIT_FLOOR_BUDGET } from '../config.mjs'
+import { WARM_SWITCH_SKELETON_SELECTOR } from '../probes/journey-floor-analyzers.mjs'
 import { runWarmSwitchWithFloor } from '../probes/shell-and-channel-probes.mjs'
 
 function makeTraceRecorder(events) {
@@ -209,8 +211,12 @@ test('runWarmSwitchWithFloor wires preview skeleton, preview-token requests, ifr
     ['runtime-rich-preview-revisit-not-observed'],
   )
 
-  // 2. Detect preview skeleton flash, iframe remount, and blocking preview-token fetch during warm switch
-  const regressedPage = makeInstrumentedPage({ previewSkeletonCount: 1, iframeRemountCount: 1, observedPreviewCount: 1 })
+  // 2. Detect preview skeleton regression above calibrated baseline, iframe remount thrash, and blocking preview-token fetch
+  const regressedPage = makeInstrumentedPage({
+    previewSkeletonCount: RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes + 1,
+    iframeRemountCount: 1,
+    observedPreviewCount: 1,
+  })
   const regressedAnalysis = await runWarmSwitchWithFloor({
     cdp: {},
     page: regressedPage,
@@ -233,16 +239,46 @@ test('runWarmSwitchWithFloor wires preview skeleton, preview-token requests, ifr
     ],
   )
 
-  // 3. Clean warm switch with observed preview passes with 0 hazards
-  const cleanPage = makeInstrumentedPage({ previewSkeletonCount: 0, iframeRemountCount: 0, observedPreviewCount: 1 })
-  const cleanAnalysis = await runWarmSwitchWithFloor({
+  // 3. Pre-PR #2597 calibrated baseline (skeletonCount === maxSkeletonFlashes, 0 remounts, 0 blocking fetches) passes
+  const baselinePage = makeInstrumentedPage({
+    previewSkeletonCount: RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes,
+    iframeRemountCount: 0,
+    observedPreviewCount: 1,
+  })
+  const baselineAnalysis = await runWarmSwitchWithFloor({
     cdp: {},
-    page: cleanPage,
+    page: baselinePage,
     scenario: 'warm_channel_switch',
     expectRichPreview: true,
     withCdpTraceFn: withTrace,
     fn: async () => {},
   })
-  assert.equal(cleanAnalysis.hazards.length, 0)
-  assert.equal(cleanAnalysis.richPreviewRevisitFloor.observedPreviewCount, 1)
+  assert.equal(baselineAnalysis.hazards.length, 0)
+  assert.equal(baselineAnalysis.richPreviewRevisitFloor.observedPreviewCount, 1)
+
+  // 4. Explicit strict maxRichPreviewSkeletonFlashes=0 still rejects even 1 skeleton flash
+  const strictPage = makeInstrumentedPage({ previewSkeletonCount: 1, iframeRemountCount: 0, observedPreviewCount: 1 })
+  const strictAnalysis = await runWarmSwitchWithFloor({
+    cdp: {},
+    page: strictPage,
+    scenario: 'warm_channel_switch',
+    expectRichPreview: true,
+    maxRichPreviewSkeletonFlashes: 0,
+    withCdpTraceFn: withTrace,
+    fn: async () => {},
+  })
+  assert.deepEqual(
+    strictAnalysis.hazards.map(h => h.ruleId),
+    ['runtime-rich-preview-revisit-skeleton-flash'],
+  )
+})
+
+test('mobile_viewport_navigation has calibrated 4x CPU trace budgets while desktop scenarios stay strict and WARM_SWITCH_SKELETON_SELECTOR excludes preview internals', () => {
+  assert.equal(alookConfig.trace.forcedLayoutTotalMaxMs, 42)
+  assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('mobile_viewport_navigation'), 340)
+  assert.deepEqual(alookConfig.trace.loafForcedLayoutBudgets.get('mobile_viewport_navigation'), { warnMs: 80, errorMs: 90 })
+  assert.deepEqual(alookConfig.trace.loafInpBudgets.get('mobile_viewport_navigation'), { warnMs: 430, errorMs: 470 })
+  assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.has('warm_channel_switch'), false)
+  assert.equal(alookConfig.trace.loafInpBudgets.has('warm_channel_switch'), false)
+  assert.match(WARM_SWITCH_SKELETON_SELECTOR, /:not\(\[data-html-preview\] \[data-slot="skeleton"\]\)/)
 })

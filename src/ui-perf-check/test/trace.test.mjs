@@ -572,3 +572,67 @@ test('formats enriched CLS shifted-node descriptors with ancestor slot/testid, t
   assert.equal(clsHazard.shiftedNodes[3], 'legacy-div[data-slot=legacy]')
   assert.match(clsHazard.reason, /section\[data-slot=scroll-area-viewport\] > div\.flex\.flex\.col|section\[data-slot=scroll-area-viewport\] > div\.flex\.flex-col\.gap-2/)
 })
+
+test('supports per-scenario loafForcedLayoutBudgets and loafInpBudgets without weakening other scenarios', () => {
+  const opts = {
+    loafForcedLayoutBudgets: {
+      mobile_viewport_navigation: { warnMs: 80, errorMs: 90 },
+    },
+    loafInpBudgets: {
+      mobile_viewport_navigation: { warnMs: 430, errorMs: 470 },
+    },
+  }
+  const sampleLoaf = [{
+    duration: 393.5,
+    blockingDuration: 342.6,
+    scripts: [{
+      invoker: '#document.onclick',
+      invokerType: 'event-listener',
+      sourceURL: '/_next/static/chunks/app.js',
+      sourceFunctionName: 'clickHandler',
+      duration: 280.4,
+      forcedStyleAndLayoutDuration: 70.1,
+    }],
+  }]
+
+  const mobileClean = analyzeScenarioTrace({
+    scenario: 'mobile_viewport_navigation',
+    totalDomNodes: 1400,
+    options: opts,
+    loafEntries: sampleLoaf,
+  })
+  assert.equal(mobileClean.hazards.length, 0)
+
+  const mobileBreach = analyzeScenarioTrace({
+    scenario: 'mobile_viewport_navigation',
+    totalDomNodes: 1400,
+    options: opts,
+    loafEntries: [{
+      duration: 480,
+      blockingDuration: 420,
+      scripts: [{
+        invoker: '#document.onclick',
+        invokerType: 'event-listener',
+        sourceURL: '/_next/static/chunks/app.js',
+        sourceFunctionName: 'clickHandler',
+        duration: 400,
+        forcedStyleAndLayoutDuration: 95,
+      }],
+    }],
+  })
+  assert.deepEqual(mobileBreach.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-loaf-forced-layout-stall', 'error'],
+    ['runtime-loaf-inp-breach', 'error'],
+  ])
+
+  const desktopStillStrict = analyzeScenarioTrace({
+    scenario: 'warm_channel_switch',
+    totalDomNodes: 1400,
+    options: opts,
+    loafEntries: sampleLoaf,
+  })
+  assert.deepEqual(desktopStillStrict.hazards.map(h => [h.ruleId, h.severity]), [
+    ['runtime-loaf-forced-layout-stall', 'error'],
+    ['runtime-loaf-inp-breach', 'error'],
+  ])
+})

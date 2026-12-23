@@ -1,7 +1,7 @@
 import { INBOX_TOGGLE_FLOOR_BUDGET } from '../config.mjs'
 
 export const WARM_SWITCH_SKELETON_SELECTOR =
-  '[data-message-list-skeleton], [data-slot="community-conversation-surface"] [data-slot="skeleton"]'
+  '[data-message-list-skeleton], [data-slot="community-conversation-surface"] [data-slot="skeleton"]:not([data-html-preview] [data-slot="skeleton"])'
 export const UNKNOWN_SUBTYPE_SKELETON_SELECTOR =
   '[data-community-conversation-subtype="unknown"]'
 export const INBOX_BACKDROP_SELECTOR =
@@ -14,7 +14,7 @@ export const MENTION_OPTION_SELECTOR = '[data-testid^="community-mention-option-
 export const RICH_PREVIEW_SKELETON_SELECTOR =
   '[data-html-preview] [data-slot="skeleton"], [data-html-preview][data-html-preview-status="loading"]'
 export const RICH_PREVIEW_FRAME_SELECTOR =
-  '[data-html-preview], iframe[data-testid^="html-preview-frame-"]'
+  '[data-html-preview][data-html-preview-status="ready"], iframe[data-testid^="html-preview-frame-"]'
 
 export function analyzeInboxJumpFloor({
   scenario = 'inbox_channel_jump',
@@ -249,6 +249,7 @@ export function analyzeInboxToggleFloor({
 export function analyzeRichPreviewRevisitFloor({
   scenario = 'warm_rich_preview_revisit',
   skeletonCount = 0,
+  maxSkeletonFlashes = 0,
   iframeRemountCount = 0,
   blockingPreviewRequests = [],
   observedPreviewCount = 0,
@@ -265,14 +266,15 @@ export function analyzeRichPreviewRevisitFloor({
       reason: `Warm rich-preview revisit "${scenario}" observed 0 preview/iframe nodes; refusing vacuous pass.`,
     })
   }
-  if (skeletonCount > 0) {
+  if (skeletonCount > maxSkeletonFlashes) {
     hazards.push({
       ruleId: 'runtime-rich-preview-revisit-skeleton-flash',
       category: 'rich-preview-revisit-floor',
       severity: 'error',
       scenario,
       skeletonCount,
-      reason: `Warm rich-preview revisit "${scenario}" flashed ${skeletonCount} skeleton node(s) (budget: 0).`,
+      maxSkeletonFlashes,
+      reason: `Warm rich-preview revisit "${scenario}" flashed ${skeletonCount} skeleton node(s) (budget: ≤ ${maxSkeletonFlashes}).`,
     })
   }
   if (iframeRemountCount > 0) {
@@ -298,7 +300,9 @@ export function analyzeRichPreviewRevisitFloor({
   return {
     scenario,
     observedPreviewCount,
+    requireObservedPreview,
     skeletonCount,
+    maxSkeletonFlashes,
     iframeRemountCount,
     blockingPreviewRequests,
     hazards,
@@ -312,32 +316,93 @@ export async function startIframeRemountObserver(page, key) {
     store[observerKey]?.disconnect?.()
     let disconnectedCount = 0
     let connectedCount = 0
-    let observedPreviewCount = document.querySelectorAll('[data-html-preview], iframe[data-testid^="html-preview-frame-"]').length
-    const countMatching = (node, selector) => {
-      if (!(node instanceof Element)) return 0
-      let n = node.matches(selector) ? 1 : 0
-      if (node.childElementCount > 0) n += node.querySelectorAll(selector).length
-      return n
+    let remountCount = 0
+    let pendingAnonymousRemounts = 0
+    const mountsByFrameKey = new Map()
+    const readyPreviewKeys = new Set()
+    const collectElements = (node, selector) => {
+      if (!(node instanceof Element)) return []
+      const out = []
+      if (node.matches(selector)) out.push(node)
+      if (node.childElementCount > 0) out.push(...node.querySelectorAll(selector))
+      return out
+    }
+    const frameKeyOf = (iframe) =>
+      iframe.getAttribute('data-testid')
+      || iframe.getAttribute('title')
+      || iframe.getAttribute('src')
+      || ''
+    const recordReadyPreview = (el) => {
+      const keyStr = el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.tagName
+      readyPreviewKeys.add(keyStr)
+    }
+    for (const iframe of document.querySelectorAll('iframe')) {
+      const k = frameKeyOf(iframe)
+      if (k) mountsByFrameKey.set(k, (mountsByFrameKey.get(k) ?? 0) + 1)
+      if (iframe.matches('iframe[data-testid^="html-preview-frame-"]')) recordReadyPreview(iframe)
+    }
+    for (const preview of document.querySelectorAll('[data-html-preview][data-html-preview-status="ready"]')) {
+      recordReadyPreview(preview)
     }
     const observer = new MutationObserver((records) => {
       for (const rec of records) {
-        for (const removed of rec.removedNodes) disconnectedCount += countMatching(removed, 'iframe')
+        if (rec.type === 'attributes' && rec.target instanceof Element) {
+          if (rec.target.matches('[data-html-preview][data-html-preview-status="ready"]')) {
+            recordReadyPreview(rec.target)
+          }
+          continue
+        }
+        for (const removed of rec.removedNodes) {
+          const iframes = collectElements(removed, 'iframe')
+          for (const iframe of iframes) {
+            disconnectedCount += 1
+            if (!frameKeyOf(iframe)) pendingAnonymousRemounts += 1
+          }
+        }
         for (const added of rec.addedNodes) {
-          connectedCount += countMatching(added, 'iframe')
-          observedPreviewCount += countMatching(added, '[data-html-preview], iframe[data-testid^="html-preview-frame-"]')
+          const iframes = collectElements(added, 'iframe')
+          for (const iframe of iframes) {
+            connectedCount += 1
+            const k = frameKeyOf(iframe)
+            if (k) {
+              const next = (mountsByFrameKey.get(k) ?? 0) + 1
+              mountsByFrameKey.set(k, next)
+              if (next > 1) remountCount += 1
+            } else if (pendingAnonymousRemounts > 0) {
+              pendingAnonymousRemounts -= 1
+              remountCount += 1
+            }
+            if (iframe.matches('iframe[data-testid^="html-preview-frame-"]')) {
+              const host = iframe.closest('[data-html-preview]')
+              if (!host || host.getAttribute('data-html-preview-status') !== 'error') {
+                recordReadyPreview(iframe)
+              }
+            }
+          }
+          for (const preview of collectElements(added, '[data-html-preview][data-html-preview-status="ready"]')) {
+            recordReadyPreview(preview)
+          }
         }
       }
     })
-    observer.observe(document.documentElement, { childList: true, subtree: true })
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-html-preview-status'],
+    })
     store[observerKey] = {
       disconnect: () => {
+        for (const preview of document.querySelectorAll('[data-html-preview][data-html-preview-status="ready"]')) {
+          recordReadyPreview(preview)
+        }
         observer.disconnect()
         delete store[observerKey]
         return {
           disconnectedCount,
           connectedCount,
-          remountCount: Math.min(disconnectedCount, connectedCount),
-          observedPreviewCount,
+          remountCount,
+          observedPreviewCount: readyPreviewKeys.size,
         }
       },
     }

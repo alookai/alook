@@ -22,6 +22,7 @@ import {
   COMMUNITY_LIVE_ROOT_HAS_PATTERN,
   COMMUNITY_UNRELATED_CONTAINER_PATTERN,
   LEAK_PROBE_STEADY_BUDGET,
+  RICH_PREVIEW_REVISIT_FLOOR_BUDGET,
 } from '../config.mjs'
 import {
   analyzeComposerAutocompleteFloor,
@@ -54,6 +55,7 @@ export async function runWarmSwitchWithFloor({
   scenario,
   fn,
   expectRichPreview = false,
+  maxRichPreviewSkeletonFlashes = RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes,
   withCdpTraceFn = withAlookCdpTrace,
 }) {
   let latestFloor = null
@@ -99,6 +101,7 @@ export async function runWarmSwitchWithFloor({
     latestRichPreviewFloor = analyzeRichPreviewRevisitFloor({
       scenario,
       skeletonCount: previewSkeletonCount,
+      maxSkeletonFlashes: maxRichPreviewSkeletonFlashes,
       iframeRemountCount: iframeStats.remountCount,
       blockingPreviewRequests,
       observedPreviewCount: iframeStats.observedPreviewCount,

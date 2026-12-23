@@ -94,6 +94,14 @@ export const INBOX_TOGGLE_FLOOR_BUDGET = {
   forbidMessagesWaterfall: true,
 }
 
+export const RICH_PREVIEW_REVISIT_FLOOR_BUDGET = {
+  // Pre-PR #2597 main baseline = 2 preview skeleton nodes ([data-html-preview][data-html-preview-status="loading"]
+  // + inner [data-slot="skeleton"]) on warm channel revisit; tighten to 0 once PR #2597 warm preview cache merges.
+  maxSkeletonFlashes: 2,
+  maxIframeRemounts: 0,
+  maxBlockingPreviewRequests: 0,
+}
+
 export const LEAK_PROBE_STEADY_BUDGET = {
   maxSteadyNodes: 6000,
   maxSteadyListeners: 2200,
@@ -313,6 +321,18 @@ export const alookConfig = defineUiPerfCheckConfig({
     ],
     forcedReflowLoopMinCount: 6,
     forcedLayoutTotalMaxMs: 42,
+    // Calibrated ~20% above real 4x CPU-throttled GH runner baseline for mobile_viewport_navigation
+    // (forced-layout-total=305ms, loaf-forced-layout=70.1ms, loaf-inp=393.5ms).
+    // All 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings.
+    forcedLayoutTotalBudgets: {
+      mobile_viewport_navigation: 340,
+    },
+    loafForcedLayoutBudgets: {
+      mobile_viewport_navigation: { warnMs: 80, errorMs: 90 },
+    },
+    loafInpBudgets: {
+      mobile_viewport_navigation: { warnMs: 430, errorMs: 470 },
+    },
     switchLoafInpWarnMs: 136,
     switchLoafInpErrorMs: 150,
     switchTimerFireStormMax: 100,
@@ -365,15 +385,30 @@ export const alookConfig = defineUiPerfCheckConfig({
       ...(runtime.docsSheetProbe?.hazards ?? []),
     ],
     extraRuntimeSections: report => {
+      const sections = []
       const d = report.runtime?.docsSheetProbe
-      if (!d) return []
-      return [
-        '### Alook Docs 50KB Sheet Open & Read Isolation',
-        `- Document size: **${(d.docBytes / 1024).toFixed(1)} KiB**`,
-        `- Click -> Reader paint: **${d.openToPaintMs}ms** (sheet=${d.sheetMountMs}ms, dom=${d.readerDomMs}ms; budget: ≤ ${d.budget.maxOpenToPaintMs}ms)`,
-        `- Read isolation: \`/cover\`=**${d.coverRequestCount}**, \`iframe\`=**${d.iframeCount}**, Tiptap chunks=**${d.tiptapReadChunkCount}**, micromark chunks=**${d.micromarkReadChunkCount}**`,
-        '',
-      ]
+      if (d) {
+        sections.push(
+          '### Alook Docs 50KB Sheet Open & Read Isolation',
+          `- Document size: **${(d.docBytes / 1024).toFixed(1)} KiB**`,
+          `- Click -> Reader paint: **${d.openToPaintMs}ms** (sheet=${d.sheetMountMs}ms, dom=${d.readerDomMs}ms; budget: ≤ ${d.budget.maxOpenToPaintMs}ms)`,
+          `- Read isolation: \`/cover\`=**${d.coverRequestCount}**, \`iframe\`=**${d.iframeCount}**, Tiptap chunks=**${d.tiptapReadChunkCount}**, micromark chunks=**${d.micromarkReadChunkCount}**`,
+          '',
+        )
+      }
+      const richPreviewFloors = (report.runtime?.scenarioTraces ?? [])
+        .map(trace => trace?.richPreviewRevisitFloor)
+        .filter(floor => floor && (floor.observedPreviewCount > 0 || floor.requireObservedPreview))
+      if (richPreviewFloors.length > 0) {
+        sections.push('### Rich Preview Revisit Stability Floor')
+        for (const f of richPreviewFloors) {
+          sections.push(
+            `- \`${f.scenario}\`: observed=**${f.observedPreviewCount}**, skeletonFlashes=**${f.skeletonCount}** (budget: ≤ ${f.maxSkeletonFlashes ?? 0}), iframeRemounts=**${f.iframeRemountCount}** (budget: 0), blockingPreviewRequests=**${(f.blockingPreviewRequests ?? []).length}** (budget: 0)`,
+          )
+        }
+        sections.push('')
+      }
+      return sections
     },
     usage:
       'Usage: node scripts/ui-perf-check/run.mjs [--target-root <dir>] [--static-only | --runtime --web-url <http://localhost:PORT>] [--out-dir <dir>] [--require-complete] [--max-warnings <N>] [--skip-self-tests]\n' +

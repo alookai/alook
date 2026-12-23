@@ -317,17 +317,22 @@ export async function installScrollBenchObserver(page) {
       store.uxTracking.visibleMsgRows.clear()
     }
 
-    const startUxObserver = (channelId) => {
+    const startUxObserver = (channelId, { preserveCounts = false } = {}) => {
       stopUxObserver()
       store.uxTracking.channelId = channelId ?? null
-      store.uxTracking.blankFrameCount = 0
-      store.uxTracking.observedIframeCount = 0
-      store.uxTracking.iframeDisconnectedCount = 0
-      store.uxTracking.iframeConnectedCount = 0
+      if (!preserveCounts) {
+        store.uxTracking.blankFrameCount = 0
+        store.uxTracking.observedIframeCount = 0
+        store.uxTracking.iframeDisconnectedCount = 0
+        store.uxTracking.iframeConnectedCount = 0
+      }
       const scroller = findScroller(channelId)
       if (!scroller) return
       store.uxTracking.scroller = scroller
-      store.uxTracking.observedIframeCount = scroller.querySelectorAll('iframe').length
+      const liveIframes = scroller.querySelectorAll('iframe').length
+      store.uxTracking.observedIframeCount = preserveCounts
+        ? Math.max(store.uxTracking.observedIframeCount, liveIframes)
+        : liveIframes
 
       const sRect = scroller.getBoundingClientRect()
       let io = null
@@ -388,7 +393,7 @@ export async function installScrollBenchObserver(page) {
       store.rafTimestamps.push(ts)
       if (store.uxTracking.scroller) {
         if (!store.uxTracking.scroller.isConnected && store.uxTracking.channelId) {
-          startUxObserver(store.uxTracking.channelId)
+          startUxObserver(store.uxTracking.channelId, { preserveCounts: true })
         }
         const activeCount = store.uxTracking.intersectionObserver
           ? store.uxTracking.visibleMsgRows.size

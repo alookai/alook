@@ -62,22 +62,25 @@ async function readAnchorSnapshot(page, channelId, anchorId) {
 export async function measurePaginationScrollJump(page, {
   channelId,
   timeoutMs = 15000,
+  prefetchViewportMultiplier = 2.25,
   triggerPrependFn = null,
 }) {
-  // When using the default older-page trigger, position near the top-band boundary FIRST
-  // so `before.anchor` is captured from the top-band visible rows rather than teleporting
-  // from the bottom of a long virtualized list.
+  // When using the default older-page trigger, position strictly OUTSIDE Alook's top
+  // prefetch lookahead band (scrollTop > clientHeight * 2.25) FIRST so positioning never
+  // triggers pagination prematurely before `before.anchor` is captured.
   if (typeof triggerPrependFn !== 'function') {
-    await page.evaluate((cid) => {
+    await page.evaluate(({ cid, mult }) => {
       const surface = [...document.querySelectorAll('[data-slot="community-conversation-surface"]')]
         .find(s => s.getAttribute('data-channel-id') === cid && !s.closest('[data-testid="community-thread-split-panel"]'))
       const scroller = surface?.querySelector('[data-testid="community-message-scroller"]')
       if (!scroller) return
-      const topBandTarget = Math.max(120, Math.min(scroller.scrollTop, Math.round(scroller.clientHeight * 0.5)))
-      if (scroller.scrollTop > topBandTarget) {
-        scroller.scrollTop = topBandTarget
-      }
-    }, channelId)
+      const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+      const safeAbovePrefetchTop = Math.min(
+        maxScrollTop,
+        Math.ceil(scroller.clientHeight * mult) + 60,
+      )
+      scroller.scrollTop = safeAbovePrefetchTop
+    }, { cid: channelId, mult: prefetchViewportMultiplier })
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
   }
 
@@ -115,15 +118,19 @@ export async function measurePaginationScrollJump(page, {
   if (typeof triggerPrependFn === 'function') {
     await triggerPrependFn()
   } else {
-    triggerScrollDeltaPx = await page.evaluate((cid) => {
+    // Cross cleanly into the top prefetch zone by a controlled delta (~140px) so
+    // `before.anchor` remains visible in the viewport while triggering older-page load.
+    triggerScrollDeltaPx = await page.evaluate(({ cid, mult }) => {
       const surface = [...document.querySelectorAll('[data-slot="community-conversation-surface"]')]
         .find(s => s.getAttribute('data-channel-id') === cid && !s.closest('[data-testid="community-thread-split-panel"]'))
       const scroller = surface?.querySelector('[data-testid="community-message-scroller"]')
       if (!scroller) return 0
       const prevTop = scroller.scrollTop
-      scroller.scrollTop = 0
+      const prefetchZoneTarget = Math.max(0, Math.floor(scroller.clientHeight * mult) - 80)
+      const nextTop = Math.max(0, Math.min(prevTop - 140, prefetchZoneTarget))
+      scroller.scrollTop = nextTop
       return prevTop - scroller.scrollTop
-    }, channelId)
+    }, { cid: channelId, mult: prefetchViewportMultiplier })
   }
 
   const deadline = performance.now() + Math.min(timeoutMs, 10000)
@@ -139,7 +146,16 @@ export async function measurePaginationScrollJump(page, {
       break
     }
     if (typeof triggerPrependFn !== 'function' && performance.now() - lastNudgeAt >= 500) {
-      await page.mouse.wheel(0, -120).catch(() => {})
+      const nudgeDelta = await page.evaluate((cid) => {
+        const surface = [...document.querySelectorAll('[data-slot="community-conversation-surface"]')]
+          .find(s => s.getAttribute('data-channel-id') === cid && !s.closest('[data-testid="community-thread-split-panel"]'))
+        const scroller = surface?.querySelector('[data-testid="community-message-scroller"]')
+        if (!scroller || scroller.scrollTop <= 0) return 0
+        const prev = scroller.scrollTop
+        scroller.scrollTop = Math.max(0, prev - 60)
+        return prev - scroller.scrollTop
+      }, channelId)
+      triggerScrollDeltaPx += nudgeDelta
       lastNudgeAt = performance.now()
     }
     await sleep(40)
@@ -170,6 +186,7 @@ export async function measurePaginationScrollJump(page, {
   return {
     ok: true,
     anchorMessageId: before.anchor.messageId,
+    beforeScrollTop: Math.round(before.scrollTop),
     beforeTopPx: Math.round(expectedRelTopPx * 100) / 100,
     afterTopPx: Math.round(after.relTopPx * 100) / 100,
     scrollJumpPx,

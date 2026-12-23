@@ -500,6 +500,151 @@ export function buildScrollTeardownVerifySql() {
   return buildTeardownVerifySqlFor(SCROLL_TEARDOWN_VERIFY_TABLES)
 }
 
+export const SCROLL_BENCH_RICH_PREVIEW_INSERT_AFTER_SEQ = 320
+
+export function buildScrollBenchSplitSeedPlan({
+  topology,
+  accounts,
+  extraMessageIds = [],
+  insertAfterSeq = SCROLL_BENCH_RICH_PREVIEW_INSERT_AFTER_SEQ,
+  nowIso = new Date().toISOString(),
+}) {
+  if (!accounts || accounts.length < topology.users.length) {
+    throw new Error(`Expected at least ${topology.users.length} scroll-bench accounts, got ${accounts?.length ?? 0}`)
+  }
+
+  const nowLit = sqlLit(nowIso)
+  const srv = topology.server
+  const cat = topology.category
+  const ch = topology.channel
+  const preStatements = []
+
+  // 0. Batched FTS5-safe cleanup of accumulated live-arrival messages from prior runs.
+  preStatements.push(...buildScrollBenchResetDeleteStatements(extraMessageIds))
+
+  // 1-2. Users + Sessions (viewer + 3 peer senders)
+  preStatements.push(...buildUserAndSessionSeedStatements(
+    accounts.slice(0, topology.users.length),
+    nowLit,
+    assertScrollPrefixId,
+  ))
+
+  // 3-6. Server, memberships, category, primary rich text channel
+  const memberRows = topology.users.map((user, idx) => {
+    const memberId = assertScrollPrefixId(`${SCROLL_PREFIX}sm_${pad(idx + 1)}`, 'serverMemberId')
+    return `(${sqlLit(memberId)}, ${sqlLit(srv.id)}, ${sqlLit(user.id)}, ${sqlLit(user.role)}, ${sqlLit(srv.createdAt)})`
+  })
+  const preMessages = topology.messages.filter(m => m.seq <= insertAfterSeq)
+  const lastPreMsg = preMessages[preMessages.length - 1]
+  preStatements.push(...buildCommunityCoreSeedStatements({
+    servers: [`(${sqlLit(srv.id)}, ${sqlLit(srv.name)}, ${sqlLit(srv.discriminator)}, ${sqlLit(srv.description)}, 0, ${sqlLit(srv.ownerId)}, ${sqlLit(srv.createdAt)}, 'everyone', 'everyone', 'all')`],
+    serverMembers: memberRows,
+    categories: [`(${sqlLit(cat.id)}, ${sqlLit(cat.serverId)}, ${sqlLit(cat.name)}, ${sqlLit(cat.position)}, ${sqlLit(cat.isPrivate)}, ${sqlLit(cat.creatorId)})`],
+    channels: [`(${sqlLit(ch.id)}, ${sqlLit(ch.serverId)}, ${sqlLit(ch.categoryId)}, ${sqlLit(ch.name)}, ${sqlLit(ch.type)}, ${sqlLit(ch.topic)}, ${sqlLit(ch.position)}, NULL, ${sqlLit(ch.creatorId)}, ${sqlLit(preMessages.length)}, 0, NULL, ${sqlLit(lastPreMsg.createdAt)}, ${sqlLit(ch.createdAt)}, 'everyone', 'write', NULL)`],
+  }))
+
+  const preMessageRows = preMessages.map(msg =>
+    `(${sqlLit(msg.id)}, ${sqlLit(msg.authorId)}, ${sqlLit(msg.content)}, ${sqlLit(msg.type ?? 'default')}, ${sqlLit(msg.replyToId)}, ${sqlLit(msg.embedsJson)}, ${sqlLit(msg.createdAt)}, ${sqlLit(ch.id)}, ${sqlLit(msg.seq)}, NULL)`,
+  )
+  preStatements.push(...buildInsertStatements(
+    'INSERT INTO "community_message" ("id", "author_id", "content", "type", "reply_to_id", "embeds", "created_at", "channel_id", "seq", "deleted_at") VALUES',
+    preMessageRows,
+    'ON CONFLICT("id") DO UPDATE SET\n  "author_id" = excluded."author_id",\n  "content" = excluded."content",\n  "type" = excluded."type",\n  "reply_to_id" = excluded."reply_to_id",\n  "embeds" = excluded."embeds",\n  "created_at" = excluded."created_at",\n  "deleted_at" = NULL;',
+  ))
+  preStatements.push(...buildCommunityCoreSeedStatements({
+    channelHeads: [[ch.id, lastPreMsg.seq]],
+  }))
+
+  const buildPostRichChunks = ({ apiInsertedCount = 0, postBaseMs = Date.now() + 2000 } = {}) => {
+    const startPostSeq = insertAfterSeq + apiInsertedCount + 1
+    const postMessages = topology.messages
+      .filter(m => m.seq >= startPostSeq)
+      .map((msg, idx) => ({
+        ...msg,
+        createdAt: new Date(postBaseMs + (idx + 1) * 1000).toISOString(),
+      }))
+    const postStatements = []
+    const lastPostMsg = postMessages[postMessages.length - 1] ?? lastPreMsg
+
+    if (postMessages.length > 0) {
+      const postMessageRows = postMessages.map(msg =>
+        `(${sqlLit(msg.id)}, ${sqlLit(msg.authorId)}, ${sqlLit(msg.content)}, ${sqlLit(msg.type ?? 'default')}, ${sqlLit(msg.replyToId)}, ${sqlLit(msg.embedsJson)}, ${sqlLit(msg.createdAt)}, ${sqlLit(ch.id)}, ${sqlLit(msg.seq)}, NULL)`,
+      )
+      postStatements.push(...buildInsertStatements(
+        'INSERT INTO "community_message" ("id", "author_id", "content", "type", "reply_to_id", "embeds", "created_at", "channel_id", "seq", "deleted_at") VALUES',
+        postMessageRows,
+        'ON CONFLICT("id") DO UPDATE SET\n  "author_id" = excluded."author_id",\n  "content" = excluded."content",\n  "type" = excluded."type",\n  "reply_to_id" = excluded."reply_to_id",\n  "embeds" = excluded."embeds",\n  "created_at" = excluded."created_at",\n  "deleted_at" = NULL;',
+      ))
+    }
+
+    // Side threads + replies
+    const threadChannelRows = topology.threads.map(th =>
+      `(${sqlLit(th.id)}, ${sqlLit(th.serverId)}, NULL, ${sqlLit(th.name)}, 'thread', '', 0, ${sqlLit(th.parentChannelId)}, ${sqlLit(th.creatorId)}, ${sqlLit(th.messageCount)}, 0, ${sqlLit(th.parentMessageId)}, ${sqlLit(th.lastMessageAt)}, ${sqlLit(th.createdAt)}, 'everyone', 'write', NULL)`,
+    )
+    const threadNotifyRows = topology.threads.map((th, idx) => {
+      const rowId = assertScrollPrefixId(`${SCROLL_PREFIX}cm_th_${pad(idx + 1)}`, 'channelMemberId')
+      return `(${sqlLit(rowId)}, ${sqlLit(th.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(th.createdAt)})`
+    })
+    postStatements.push(...buildCommunityCoreSeedStatements({
+      channels: threadChannelRows,
+      channelMembers: threadNotifyRows,
+    }))
+
+    const threadReplyRows = topology.threads.flatMap(th =>
+      th.replies.map(r =>
+        `(${sqlLit(r.id)}, ${sqlLit(r.authorId)}, ${sqlLit(r.content)}, 'default', NULL, NULL, ${sqlLit(r.createdAt)}, ${sqlLit(r.channelId)}, ${sqlLit(r.seq)}, NULL)`,
+      ),
+    )
+    postStatements.push(...buildInsertStatements(
+      'INSERT INTO "community_message" ("id", "author_id", "content", "type", "reply_to_id", "embeds", "created_at", "channel_id", "seq", "deleted_at") VALUES',
+      threadReplyRows,
+      'ON CONFLICT("id") DO UPDATE SET "content" = excluded."content", "deleted_at" = NULL;',
+    ))
+
+    const existingSqlMessageIds = new Set([...preMessages, ...postMessages].map(m => m.id))
+    const reactionRows = topology.reactions
+      .filter(rx => existingSqlMessageIds.has(rx.messageId))
+      .map(rx => `(${sqlLit(rx.id)}, ${sqlLit(rx.messageId)}, ${sqlLit(rx.userId)}, ${sqlLit(rx.emoji)}, ${sqlLit(rx.createdAt)})`)
+    if (reactionRows.length > 0) {
+      postStatements.push(...buildInsertStatements(
+        'INSERT INTO "community_reaction" ("id", "message_id", "user_id", "emoji", "created_at") VALUES',
+        reactionRows,
+        'ON CONFLICT("message_id", "user_id", "emoji") DO UPDATE SET "created_at" = excluded."created_at";',
+      ))
+    }
+
+    const totalCount = preMessages.length + apiInsertedCount + postMessages.length
+    postStatements.push(
+      `UPDATE "community_channel" SET "message_count" = ${sqlLit(totalCount)}, "last_message_at" = ${sqlLit(lastPostMsg.createdAt)} WHERE "id" = ${sqlLit(ch.id)};`,
+    )
+    const channelHeads = [
+      [ch.id, lastPostMsg.seq],
+      ...topology.threads.map(th => [th.id, th.messageCount]),
+    ]
+    const cursorRows = topology.users.map((user) =>
+      `(${sqlLit(user.id)}, ${sqlLit(ch.id)}, 0, 0, ${sqlLit(lastPostMsg.seq)}, ${sqlLit(lastPostMsg.id)}, ${sqlLit(lastPostMsg.createdAt)}, 0, 0)`,
+    )
+    topology.threads.forEach((th) => {
+      const lastReply = th.replies[th.replies.length - 1]
+      cursorRows.push(
+        `(${sqlLit(topology.viewer.id)}, ${sqlLit(th.id)}, 1, 0, ${sqlLit(lastReply.seq)}, ${sqlLit(lastReply.id)}, ${sqlLit(lastReply.createdAt)}, 0, 0)`,
+      )
+    })
+    postStatements.push(...buildCommunityCoreSeedStatements({
+      channelHeads,
+      accountCursors: cursorRows,
+    }))
+
+    return packSqlChunks(postStatements)
+  }
+
+  return {
+    insertAfterSeq,
+    preRich: packSqlChunks(preStatements),
+    buildPostRichChunks,
+  }
+}
+
 export async function seedScrollBench(rawOptions = {}) {
   const guard = resolveD1TargetGuard(rawOptions)
   const topology = buildScrollBenchTopology()
@@ -527,28 +672,68 @@ export async function seedScrollBench(rawOptions = {}) {
       .filter(id => typeof id === 'string')
   }
 
-  const packed = buildScrollBenchSeedChunks({ topology, accounts, extraMessageIds })
+  const shouldSeedApiRich = !rawOptions.dryRun
+    && rawOptions.skipApiRichSeed !== true
+    && (typeof rawOptions.seedRichAttachmentsFn === 'function' || !rawOptions.executeWrangler)
+
   let richPreviews = null
-  if (!rawOptions.dryRun) {
-    await executeSqlChunks(guard, packed.chunks, {
+  let totalChunks = 0
+  let totalStatements = 0
+  let maxStatementBytes = 0
+
+  if (shouldSeedApiRich) {
+    // Seed SQL 1..320 -> API HTML/GenUI previews at seq 321..322 -> SQL 323..400
+    // so live HTML preview <iframe>s land inside the active scroll-up / scroll-down sweep band.
+    const splitPlan = buildScrollBenchSplitSeedPlan({ topology, accounts, extraMessageIds })
+    await executeSqlChunks(guard, splitPlan.preRich.chunks, {
       tmpPrefix: 'alook-scroll-bench',
-      prefix: 'seed',
+      prefix: 'seed-pre',
       wranglerBin: rawOptions.wranglerBin,
       timeoutMs,
       executeWrangler: rawOptions.executeWrangler,
     })
-    const shouldSeedApiRich = rawOptions.skipApiRichSeed !== true
-      && (typeof rawOptions.seedRichAttachmentsFn === 'function' || !rawOptions.executeWrangler)
-    if (shouldSeedApiRich) {
-      const seedRichFn = rawOptions.seedRichAttachmentsFn ?? seedRichPreviewMessagesViaApi
-      richPreviews = await seedRichFn({
-        baseUrl: baseUrlForSigning,
-        account: accounts[0],
-        channelId: topology.channel.id,
-        noncePrefix: 'lt-scroll-rich',
-        timeoutMs: Math.min(timeoutMs, 30000),
+    const seedRichFn = rawOptions.seedRichAttachmentsFn ?? seedRichPreviewMessagesViaApi
+    richPreviews = await seedRichFn({
+      baseUrl: baseUrlForSigning,
+      account: accounts[0],
+      channelId: topology.channel.id,
+      noncePrefix: 'lt-scroll-rich',
+      timeoutMs: Math.min(timeoutMs, 30000),
+    })
+    const apiInsertedCount = (richPreviews?.htmlMessageId ? 1 : 0) + (richPreviews?.genUiMessageId ? 1 : 0)
+    richPreviews = {
+      ...richPreviews,
+      htmlMessageSeq: richPreviews?.htmlMessageId ? splitPlan.insertAfterSeq + 1 : null,
+      genUiMessageSeq: richPreviews?.genUiMessageId ? splitPlan.insertAfterSeq + 2 : null,
+    }
+    const postRich = splitPlan.buildPostRichChunks({
+      apiInsertedCount,
+      postBaseMs: Date.now() + 2000,
+    })
+    await executeSqlChunks(guard, postRich.chunks, {
+      tmpPrefix: 'alook-scroll-bench',
+      prefix: 'seed-post',
+      wranglerBin: rawOptions.wranglerBin,
+      timeoutMs,
+      executeWrangler: rawOptions.executeWrangler,
+    })
+    totalChunks = splitPlan.preRich.chunks.length + postRich.chunks.length
+    totalStatements = splitPlan.preRich.statementCount + postRich.statementCount
+    maxStatementBytes = Math.max(splitPlan.preRich.maxStatementBytes, postRich.maxStatementBytes)
+  } else {
+    const packed = buildScrollBenchSeedChunks({ topology, accounts, extraMessageIds })
+    if (!rawOptions.dryRun) {
+      await executeSqlChunks(guard, packed.chunks, {
+        tmpPrefix: 'alook-scroll-bench',
+        prefix: 'seed',
+        wranglerBin: rawOptions.wranglerBin,
+        timeoutMs,
+        executeWrangler: rawOptions.executeWrangler,
       })
     }
+    totalChunks = packed.chunks.length
+    totalStatements = packed.statementCount
+    maxStatementBytes = packed.maxStatementBytes
   }
 
   return {
@@ -561,9 +746,9 @@ export async function seedScrollBench(rawOptions = {}) {
     serverId: topology.server.id,
     channelId: topology.channel.id,
     purgedExtraMessages: extraMessageIds.length,
-    chunks: packed.chunks.length,
-    statements: packed.statementCount,
-    maxStatementBytes: packed.maxStatementBytes,
+    chunks: totalChunks,
+    statements: totalStatements,
+    maxStatementBytes,
     counts: topology.summaryCounts,
     richPreviews,
   }

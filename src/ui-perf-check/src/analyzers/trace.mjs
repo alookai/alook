@@ -69,18 +69,51 @@ function resolveForcedLayoutTotalBudget(scenario, defaultMaxMs, perScenarioMap) 
   }
 }
 
-function resolveLoafInpThresholds(scenario, switchSet, switchWarnMs, switchErrorMs) {
+function resolveWarnErrorBudget(raw) {
+  if (typeof raw === 'number') {
+    const warnMs = toOptionalPositiveNumber(raw)
+    if (warnMs === null) return null
+    return { warnMs, errorMs: Math.round(warnMs * (1 + TIMING_JITTER_BUFFER_RATIO)) }
+  }
+  if (raw && typeof raw === 'object') {
+    const resolvedWarn = toOptionalPositiveNumber(raw.warnMs)
+    const resolvedError = toOptionalPositiveNumber(raw.errorMs)
+    if (resolvedWarn === null && resolvedError === null) return null
+    const warnMs = resolvedWarn ?? Math.round(resolvedError / (1 + TIMING_JITTER_BUFFER_RATIO))
+    const errorMs = resolvedError ?? Math.round(warnMs * (1 + TIMING_JITTER_BUFFER_RATIO))
+    return { warnMs, errorMs }
+  }
+  return null
+}
+
+function resolveLoafForcedLayoutThresholds(scenario, perScenarioMap) {
+  if (perScenarioMap.has(scenario)) {
+    const custom = resolveWarnErrorBudget(perScenarioMap.get(scenario))
+    if (custom) return { ...custom, isScenarioOverride: true }
+  }
+  return {
+    warnMs: LOAF_FORCED_LAYOUT_WARN_MS,
+    errorMs: LOAF_FORCED_LAYOUT_ERROR_MS,
+    isScenarioOverride: false,
+  }
+}
+
+function resolveLoafInpThresholds(scenario, switchSet, switchWarnMs, switchErrorMs, perScenarioMap) {
+  if (perScenarioMap.has(scenario)) {
+    const custom = resolveWarnErrorBudget(perScenarioMap.get(scenario))
+    if (custom) return { ...custom, isSwitchOverride: false, isScenarioOverride: true }
+  }
   if (!switchSet.has(scenario)) {
-    return { warnMs: LOAF_INP_WARN_MS, errorMs: LOAF_INP_ERROR_MS, isSwitchOverride: false }
+    return { warnMs: LOAF_INP_WARN_MS, errorMs: LOAF_INP_ERROR_MS, isSwitchOverride: false, isScenarioOverride: false }
   }
   const resolvedWarn = toOptionalPositiveNumber(switchWarnMs)
   const resolvedError = toOptionalPositiveNumber(switchErrorMs)
   if (resolvedWarn === null && resolvedError === null) {
-    return { warnMs: LOAF_INP_WARN_MS, errorMs: LOAF_INP_ERROR_MS, isSwitchOverride: false }
+    return { warnMs: LOAF_INP_WARN_MS, errorMs: LOAF_INP_ERROR_MS, isSwitchOverride: false, isScenarioOverride: false }
   }
   const warnMs = resolvedWarn ?? Math.round(resolvedError / (1 + TIMING_JITTER_BUFFER_RATIO))
   const errorMs = resolvedError ?? Math.round(warnMs * (1 + TIMING_JITTER_BUFFER_RATIO))
-  return { warnMs, errorMs, isSwitchOverride: true }
+  return { warnMs, errorMs, isSwitchOverride: true, isScenarioOverride: false }
 }
 
 function round2(n) {
@@ -215,6 +248,8 @@ export function analyzeScenarioTrace({
   forcedReflowLoopWindowMs = null,
   forcedLayoutTotalMaxMs = null,
   forcedLayoutTotalBudgets = null,
+  loafForcedLayoutBudgets = null,
+  loafInpBudgets = null,
   switchLoafInpWarnMs = null,
   switchLoafInpErrorMs = null,
   switchTimerFireStormMax = null,
@@ -238,11 +273,16 @@ export function analyzeScenarioTrace({
     forcedLayoutTotalMaxMs ?? options?.forcedLayoutTotalMaxMs,
     toScenarioMap(forcedLayoutTotalBudgets ?? options?.forcedLayoutTotalBudgets),
   )
+  const loafForcedLayoutThresholds = resolveLoafForcedLayoutThresholds(
+    scenario,
+    toScenarioMap(loafForcedLayoutBudgets ?? options?.loafForcedLayoutBudgets),
+  )
   const inpThresholds = resolveLoafInpThresholds(
     scenario,
     switchSet,
     switchLoafInpWarnMs ?? options?.switchLoafInpWarnMs,
     switchLoafInpErrorMs ?? options?.switchLoafInpErrorMs,
+    toScenarioMap(loafInpBudgets ?? options?.loafInpBudgets),
   )
   const timerFireStormMax = Number(
     switchTimerFireStormMax ?? options?.switchTimerFireStormMax ?? DEFAULT_SWITCH_TIMER_FIRE_STORM_MAX,
@@ -514,8 +554,11 @@ export function analyzeScenarioTrace({
       scripts: scripts.slice(0, 5),
     })
 
-    if (totalForcedLayoutMs > LOAF_FORCED_LAYOUT_WARN_MS) {
-      const severity = totalForcedLayoutMs > LOAF_FORCED_LAYOUT_ERROR_MS ? 'error' : 'warning'
+    if (totalForcedLayoutMs > loafForcedLayoutThresholds.warnMs) {
+      const severity = totalForcedLayoutMs > loafForcedLayoutThresholds.errorMs ? 'error' : 'warning'
+      const forcedBaselineLabel = loafForcedLayoutThresholds.isScenarioOverride
+        ? `${loafForcedLayoutThresholds.warnMs}ms scenario forced-layout baseline`
+        : `${LOAF_FORCED_LAYOUT_WARN_MS}ms W3C Long Task baseline`
       hazards.push({
         ruleId: 'runtime-loaf-forced-layout-stall',
         category: 'forced-reflow',
@@ -523,21 +566,23 @@ export function analyzeScenarioTrace({
         scenario,
         frameDurationMs: duration,
         forcedStyleAndLayoutMs: totalForcedLayoutMs,
-        warnThresholdMs: LOAF_FORCED_LAYOUT_WARN_MS,
-        errorThresholdMs: LOAF_FORCED_LAYOUT_ERROR_MS,
+        warnThresholdMs: loafForcedLayoutThresholds.warnMs,
+        errorThresholdMs: loafForcedLayoutThresholds.errorMs,
         topScript,
         reason:
           severity === 'error'
-            ? `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (> ${LOAF_FORCED_LAYOUT_ERROR_MS}ms error ceiling; ${LOAF_FORCED_LAYOUT_WARN_MS}ms W3C Long Task baseline + 10% jitter buffer) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`
-            : `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (in ${LOAF_FORCED_LAYOUT_WARN_MS}–${LOAF_FORCED_LAYOUT_ERROR_MS}ms +10% jitter buffer band above W3C Long Task baseline) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`,
+            ? `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (> ${loafForcedLayoutThresholds.errorMs}ms error ceiling; ${forcedBaselineLabel} + 10% jitter buffer) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`
+            : `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (in ${loafForcedLayoutThresholds.warnMs}–${loafForcedLayoutThresholds.errorMs}ms +10% jitter buffer band above ${forcedBaselineLabel}) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`,
       })
     }
 
     if (duration > inpThresholds.warnMs) {
       const severity = duration > inpThresholds.errorMs ? 'error' : 'warning'
-      const baselineLabel = inpThresholds.isSwitchOverride
-        ? `${inpThresholds.warnMs}ms warm-switch INP baseline`
-        : `${LOAF_INP_WARN_MS}ms Google Web Vitals INP baseline`
+      const baselineLabel = inpThresholds.isScenarioOverride
+        ? `${inpThresholds.warnMs}ms scenario INP baseline`
+        : inpThresholds.isSwitchOverride
+          ? `${inpThresholds.warnMs}ms warm-switch INP baseline`
+          : `${LOAF_INP_WARN_MS}ms Google Web Vitals INP baseline`
       hazards.push({
         ruleId: 'runtime-loaf-inp-breach',
         category: 'main-thread-blocking',

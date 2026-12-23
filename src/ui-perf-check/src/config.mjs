@@ -89,6 +89,8 @@ export function defineUiPerfCheckConfig(config) {
     forcedLayoutTotalMaxMs:
       config.trace?.forcedLayoutTotalMaxMs != null ? Number(config.trace.forcedLayoutTotalMaxMs) : null,
     forcedLayoutTotalBudgets: normalizeMap(config.trace?.forcedLayoutTotalBudgets),
+    loafForcedLayoutBudgets: normalizeMap(config.trace?.loafForcedLayoutBudgets),
+    loafInpBudgets: normalizeMap(config.trace?.loafInpBudgets),
     switchLoafInpWarnMs:
       config.trace?.switchLoafInpWarnMs != null ? Number(config.trace.switchLoafInpWarnMs) : null,
     switchLoafInpErrorMs:
