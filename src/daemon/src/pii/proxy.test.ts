@@ -143,9 +143,19 @@ it("blocks failures, non-boolean results, and oversized input before any upstrea
   expect(seen[2]!.body.content).toMatchObject({ text: expect.stringContaining("timed out") });
   expect(JSON.stringify(seen[2]!.body)).not.toContain("timeout-secret");
 
-  // Normal PII_BLOCKED and oversized PII_INVALID_REQUEST must NOT trigger broken-filter owner DMs
+  // Normal PII_BLOCKED, oversized, and schema-invalid PII_INVALID_REQUEST must NOT trigger broken-filter owner DMs
   expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "alice@example.com" } })).status).toBe(422);
   expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "x".repeat(70_000) } })).status).toBe(422);
+  for (const invalidBody of [
+    { channel: "/test#1234/general", content: { text: "hi" }, attachments: [""] },
+    { channel: "/test#1234/general", content: { text: "non-bool" }, attachments: [""] },
+    { channel: "/test#1234/general", content: { text: "" } },
+    { content: { text: "hi" } },
+  ]) {
+    const invalidRes = await request("/api/community/channels/resolve/messages", invalidBody);
+    expect(invalidRes.status).toBe(422);
+    expect(await invalidRes.json()).toEqual({ error: "PII_INVALID_REQUEST", code: "PII_INVALID_REQUEST" });
+  }
   await new Promise((r) => setTimeout(r, 30));
   expect(seen).toHaveLength(3);
 });
@@ -169,11 +179,24 @@ it("rejects unsupported encodings and malformed JSON before contacting upstream"
   expect(seen).toEqual([]);
 });
 
-it("rejects invalid message content but permits an attachment without text", async () => {
-  const { request, seen } = await fixture();
+it("rejects invalid message content and schema payloads before PII filtering while permitting an attachment without text", async () => {
+  const { request, seen, store } = await fixture();
+  const filterSpy = vi.spyOn(store, "filterWithResult");
   for (const content of [undefined, null, [], "PRIVATE_BODY", { text: 17 }]) {
-    expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content })).status).toBe(422);
+    const res = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "PII_INVALID_REQUEST", code: "PII_INVALID_REQUEST" });
   }
+  for (const payload of [
+    { channel: "/test#1234/general", content: { text: "hi" }, attachments: [""] },
+    { channel: "/test#1234/general", content: { text: "" } },
+    { content: { text: "hi" } },
+  ]) {
+    const res = await request("/api/community/channels/resolve/messages", payload);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "PII_INVALID_REQUEST", code: "PII_INVALID_REQUEST" });
+  }
+  expect(filterSpy).not.toHaveBeenCalled();
   expect(seen).toEqual([]);
   expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: {}, attachments: ["file"] })).status).toBe(200);
   expect(seen[0]!.body.content).toEqual({ text: "" });
@@ -314,6 +337,7 @@ it("blocks PII across all visible decision card fields and deduplicates triggere
     },
   });
   expect(bad.status).toBe(422);
+  expect(await bad.json()).toEqual({ error: "PII_INVALID_REQUEST", code: "PII_INVALID_REQUEST" });
   expect(seen).toHaveLength(0);
 
   // Rejects question payloads missing required summary before upstream.
@@ -325,6 +349,7 @@ it("blocks PII across all visible decision card fields and deduplicates triggere
     },
   });
   expect(missingSummary.status).toBe(422);
+  expect(await missingSummary.json()).toEqual({ error: "PII_INVALID_REQUEST", code: "PII_INVALID_REQUEST" });
   expect(seen).toHaveLength(0);
 });
 

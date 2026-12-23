@@ -2195,6 +2195,22 @@ describe("message send — required bounded stdin body contract", () => {
     expect(sendSpy).not.toHaveBeenCalled();
   });
 
+  it.each(["", "   "])("rejects empty or whitespace --attachment %j before calling send or externalSend", async (badId) => {
+    const sendSpy = vi.fn();
+    const externalSendSpy = vi.fn();
+    const targetEnv = await runStdin([...sendArgs, "-a", badId], "hi", { send: sendSpy });
+    expect(targetEnv.error).toContain("--attachment <id> must be a non-empty attachment id");
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    const extEnv = await runStdin(
+      ["message", "send", "--external-ref", "ext_tg_att", "-a", badId, "--stdin"],
+      "hi",
+      { externalSend: externalSendSpy },
+    );
+    expect(extEnv.error).toContain("--attachment <id> must be a non-empty attachment id");
+    expect(externalSendSpy).not.toHaveBeenCalled();
+  });
+
   it("documents required bounded stdin and removes file/text body inputs from send help", async () => {
     const { out: help } = await runHelp(["message", "send", "-h"]);
     expect(help).toContain("--stdin");

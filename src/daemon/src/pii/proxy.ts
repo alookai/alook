@@ -3,7 +3,6 @@ import {
   ALOOK_DOC_MAX_BYTES,
   AlookDocUpdateSchema,
   CommunityAgentSendRequestSchema,
-  DecisionCardInputSchema,
   ExternalSendRequestSchema,
   isEmailReplyRef,
   PiiLocalRequestSchema,
@@ -182,11 +181,9 @@ export async function checkTextsForPii(pii: PiiProxy, botId: string, texts: read
   if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
 }
 
-async function filterQuestionPii(rawQuestion: unknown, botId: string, pii: PiiProxy): Promise<DecisionCardInput> {
-  const parsed = DecisionCardInputSchema.safeParse(rawQuestion);
-  if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-  const fields: string[] = [parsed.data.summary];
-  for (const question of parsed.data.questions) {
+async function filterQuestionPii(questionCard: DecisionCardInput, botId: string, pii: PiiProxy): Promise<void> {
+  const fields: string[] = [questionCard.summary];
+  for (const question of questionCard.questions) {
     if (question.header !== undefined) fields.push(question.header);
     fields.push(question.question);
     for (const option of question.options) {
@@ -195,7 +192,6 @@ async function filterQuestionPii(rawQuestion: unknown, botId: string, pii: PiiPr
     }
   }
   await checkTextsForPii(pii, botId, fields);
-  return parsed.data;
 }
 
 export async function filterPiiRequest(
@@ -214,23 +210,18 @@ export async function filterPiiRequest(
   delete body.ackCursors;
   delete body.piiSpans;
   delete body.skipAlignment;
-  const channel = typeof body.channel === "string" && body.channel.trim().length > 0 ? body.channel : undefined;
-  const content = body.content;
-  if (!content || typeof content !== "object" || Array.isArray(content)
-    || ((content as { text?: unknown }).text !== undefined && typeof (content as { text?: unknown }).text !== "string")) {
-    throw new PiiError("PII_INVALID_REQUEST");
-  }
-  if (body.question !== undefined) {
-    if (((content as { text?: string }).text ?? "").trim().length > 0) throw new PiiError("PII_INVALID_REQUEST");
-    body.question = await filterQuestionPii(body.question, botId, pii);
-    body.content = { ...content, text: "" };
+  const parsed = CommunityAgentSendRequestSchema.safeParse(body);
+  if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
+  const channel = parsed.data.channel.trim().length > 0 ? parsed.data.channel : undefined;
+  if (parsed.data.question !== undefined) {
+    await filterQuestionPii(parsed.data.question, botId, pii);
+    body.question = parsed.data.question;
+    body.content = { ...parsed.data.content, text: "" };
   } else {
-    const text = (content as { text?: string }).text ?? "";
-    const { triggeredFilters } = await pii.filterWithResult(botId, text);
+    const { triggeredFilters } = await pii.filterWithResult(botId, parsed.data.content.text);
     if (triggeredFilters.length > 0) throw createPiiBlockedError(triggeredFilters);
-    body.content = { ...content, text };
+    body.content = parsed.data.content;
   }
-  if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
   return { bodyObj: body, rawAck, triggeredFilters: [], ...(channel ? { channel } : {}) };
 }
 
