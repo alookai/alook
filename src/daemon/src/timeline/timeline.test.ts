@@ -661,6 +661,46 @@ describe("timeline convergence filesystem boundaries", () => {
       kind: "none", stalledSessionId: null, fencedSessionId: null,
     });
   });
+
+  it("scopes sweeping strictly to allowedAgentIds and never touches sibling machine timelines under a shared root", async () => {
+    const base = mkDir();
+    const ownDir = path.join(base, "bot_owned", ".context_timeline");
+    const siblingDir = path.join(base, "bot_sibling_machine", ".context_timeline");
+    const daemonsSiblingDir = path.join(base, "daemons", ".context_timeline");
+    fs.mkdirSync(ownDir, { recursive: true });
+    fs.mkdirSync(siblingDir, { recursive: true });
+    fs.mkdirSync(daemonsSiblingDir, { recursive: true });
+
+    const now = new Date(2026, 11, 18, 15, 0, 0);
+    const expiredName = filenameForDate(new Date(2026, 0, 1, 12, 0, 0));
+    const row = `${JSON.stringify(createTimelineEntry({ messages: [msg("expired")] }))}\n`;
+    const ownFile = path.join(ownDir, expiredName);
+    const siblingFile = path.join(siblingDir, expiredName);
+    const daemonsFile = path.join(daemonsSiblingDir, expiredName);
+    fs.writeFileSync(ownFile, row);
+    fs.writeFileSync(siblingFile, row);
+    fs.writeFileSync(daemonsFile, row);
+
+    // Callback returning undefined defers sweep completely (zero sibling scans/deletes).
+    await sweepTimelineHistory(base, {
+      now,
+      allowedAgentIds: () => undefined,
+      yieldAfterFile: async () => {},
+    });
+    expect(fs.existsSync(ownFile)).toBe(true);
+    expect(fs.existsSync(siblingFile)).toBe(true);
+    expect(fs.existsSync(daemonsFile)).toBe(true);
+
+    // Scoped sweep deletes only owned agent's expired file and ignores traversal / daemons entries.
+    await sweepTimelineHistory(base, {
+      now,
+      allowedAgentIds: () => ["bot_owned", "../bot_sibling_machine", "daemons"],
+      yieldAfterFile: async () => {},
+    });
+    expect(fs.existsSync(ownFile)).toBe(false);
+    expect(fs.existsSync(siblingFile)).toBe(true);
+    expect(fs.existsSync(daemonsFile)).toBe(true);
+  });
 });
 
 describe("findResumableSession", () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -15,10 +16,10 @@ afterEach(() => {
 });
 
 describe("writeCliLink (POSIX symlink)", () => {
-  it("creates a symlink bin/<cliName> -> hostCliPath that resolves through", () => {
+  it("creates a symlink bin/<cliName> -> hostCliPath for native non-JS binaries", () => {
     const stateDir = mkTmp();
-    const host = path.join(stateDir, "real-cli.js");
-    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    const host = path.join(stateDir, "real-cli");
+    fs.writeFileSync(host, "#!/bin/sh\n", { mode: 0o755 });
 
     const binDir = writeCliLink(stateDir, "alook", host, "linux");
     const link = path.join(binDir, "alook");
@@ -29,12 +30,38 @@ describe("writeCliLink (POSIX symlink)", () => {
 
   it("is idempotent (unlink-then-link) across repeated launches", () => {
     const stateDir = mkTmp();
-    const host = path.join(stateDir, "cli.js");
-    fs.writeFileSync(host, "x");
+    const host = path.join(stateDir, "real-cli");
+    fs.writeFileSync(host, "#!/bin/sh\n", { mode: 0o755 });
 
     const binDir = writeCliLink(stateDir, "alook", host, "linux");
     expect(() => writeCliLink(stateDir, "alook", host, "linux")).not.toThrow();
     expect(fs.lstatSync(path.join(binDir, "alook")).isSymbolicLink()).toBe(true);
+  });
+
+  it("wraps JS entrypoints on POSIX via process.execPath even without proxyConfigPath", () => {
+    const stateDir = mkTmp();
+    const hostDir = path.join(stateDir, "slot 'no-proxy' dir");
+    fs.mkdirSync(hostDir, { recursive: true });
+    const host = path.join(hostDir, "index.mjs");
+    fs.writeFileSync(
+      host,
+      "#!/usr/bin/env node\nconsole.log(JSON.stringify({ ok: true, args: process.argv.slice(2) }));\n",
+      { mode: 0o755 },
+    );
+
+    const binDir = writeCliLink(stateDir, "alook", host, "linux");
+    const wrapper = path.join(binDir, "alook");
+    expect(fs.lstatSync(wrapper).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(
+      `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${host.replaceAll("'", "'\\''")}' "$@"\n`,
+    );
+    if (process.platform !== "win32") {
+      expect(fs.statSync(wrapper).mode & 0o777).toBe(0o755);
+      const emptyBin = path.join(stateDir, "empty-bin");
+      fs.mkdirSync(emptyBin, { recursive: true });
+      const out = execFileSync("/usr/bin/env", ["-i", `PATH=${emptyBin}`, wrapper, "--version"], { encoding: "utf8" }).trim();
+      expect(JSON.parse(out)).toEqual({ ok: true, args: ["--version"] });
+    }
   });
 
   it("creates no link in mock mode (no hostCliPath), only the bin dir", () => {
@@ -92,20 +119,51 @@ describe("writeCliLink (Windows .cmd shim)", () => {
 describe("writeCliLink (proxyConfigPath wrapper)", () => {
   it("writes a 0o755 POSIX wrapper replacing prior symlinks and quoting spaces/quotes", () => {
     const stateDir = mkTmp();
+    const priorNative = path.join(stateDir, "prior-native-cli");
     const host = path.join(stateDir, "host's cli.js");
     const cfg = path.join(stateDir, "cfg's dir", "proxy-config.json");
+    fs.writeFileSync(priorNative, "#!/bin/sh\n", { mode: 0o755 });
     fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
 
-    writeCliLink(stateDir, "house", host, "linux");
+    writeCliLink(stateDir, "house", priorNative, "linux");
     expect(fs.lstatSync(path.join(stateDir, "bin", "house")).isSymbolicLink()).toBe(true);
 
     const binDir = writeCliLink(stateDir, "house", host, "linux", { proxyConfigPath: cfg, envPrefix: "HOUSE" });
     const wrapper = path.join(binDir, "house");
     expect(fs.lstatSync(wrapper).isSymbolicLink()).toBe(false);
     expect(fs.readFileSync(wrapper, "utf8")).toBe(
-      `#!/bin/sh\nHOUSE_PROXY_CONFIG='${cfg.replaceAll("'", "'\\''")}' exec '${host.replaceAll("'", "'\\''")}' "$@"\n`,
+      `#!/bin/sh\nHOUSE_PROXY_CONFIG='${cfg.replaceAll("'", "'\\''")}' exec '${process.execPath.replaceAll("'", "'\\''")}' '${host.replaceAll("'", "'\\''")}' "$@"\n`,
     );
     if (process.platform !== "win32") expect(fs.statSync(wrapper).mode & 0o777).toBe(0o755);
+
+    const nativeHost = path.join(stateDir, "native-bin");
+    fs.writeFileSync(nativeHost, "#!/bin/sh\n", { mode: 0o755 });
+    const nativeBinDir = writeCliLink(stateDir, "native", nativeHost, "linux", { proxyConfigPath: cfg, envPrefix: "HOUSE" });
+    expect(fs.readFileSync(path.join(nativeBinDir, "native"), "utf8")).toBe(
+      `#!/bin/sh\nHOUSE_PROXY_CONFIG='${cfg.replaceAll("'", "'\\''")}' exec '${nativeHost.replaceAll("'", "'\\''")}' "$@"\n`,
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("executes POSIX JS wrapper via process.execPath without node on PATH while preserving proxy env", () => {
+    const stateDir = mkTmp();
+    const hostDir = path.join(stateDir, "slot 'with' spaces");
+    fs.mkdirSync(hostDir, { recursive: true });
+    const host = path.join(hostDir, "index.mjs");
+    const cfg = path.join(stateDir, "cfg dir", "proxy-config.json");
+    fs.mkdirSync(path.dirname(cfg), { recursive: true });
+    fs.writeFileSync(cfg, JSON.stringify({ proxyUrl: "http://127.0.0.1:9" }), "utf8");
+    fs.writeFileSync(
+      host,
+      "#!/usr/bin/env node\nconsole.log(JSON.stringify({ cfg: process.env.ALOOK_PROXY_CONFIG, args: process.argv.slice(2) }));\n",
+      { mode: 0o755 },
+    );
+
+    const binDir = writeCliLink(stateDir, "alook", host, process.platform, { proxyConfigPath: cfg, envPrefix: "ALOOK" });
+    const wrapper = path.join(binDir, "alook");
+    const emptyBin = path.join(stateDir, "empty-bin");
+    fs.mkdirSync(emptyBin, { recursive: true });
+    const out = execFileSync("/usr/bin/env", ["-i", `PATH=${emptyBin}`, wrapper, "status", "--json"], { encoding: "utf8" }).trim();
+    expect(JSON.parse(out)).toEqual({ cfg, args: ["status", "--json"] });
   });
 
   it("writes Windows .cmd with OEM-safe %~dp0 relative path inside stateDir, % escaping outside stateDir and in hostCliPath, and Git Bash launcher", () => {
@@ -152,9 +210,9 @@ describe("writeCliLink (proxyConfigPath wrapper)", () => {
 
   it("replaces wrapper and symlink atomically across repeated calls without EEXIST", () => {
     const stateDir = mkTmp();
-    const host = path.join(stateDir, "host.js");
+    const host = path.join(stateDir, "host-bin");
     const cfg = path.join(stateDir, "proxy-config.json");
-    fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
+    fs.writeFileSync(host, "#!/bin/sh\n", { mode: 0o755 });
     for (let i = 0; i < 10; i++) {
       const binDir = writeCliLink(stateDir, "alook", host, "linux", i % 2 === 0 ? { proxyConfigPath: cfg } : undefined);
       const entry = path.join(binDir, "alook");

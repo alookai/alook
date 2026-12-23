@@ -286,6 +286,66 @@ describe("daemon command contract", () => {
     });
   });
 
+  it("reconnects via --credential-stdin with --install-source and --startup-receipt and rejects invalid combinations", async () => {
+    const receiptPath = "/tmp/alook-daemon/run/start-receipt-1.json";
+    const stdinJson = JSON.stringify({ type: "machine-key", machineKey: "cmt_stdin_reconnect_key" });
+    await mainWithStdin(
+      [
+        "daemon",
+        "reconnect",
+        "--id",
+        "cm_saved_machine",
+        "--credential-stdin",
+        "--install-source",
+        "managed-slot",
+        "--startup-receipt",
+        receiptPath,
+        "--base-dir",
+        "/tmp/alook-daemon",
+      ],
+      stdinJson,
+    );
+    expect(mockDaemonReconnect).toHaveBeenLastCalledWith({
+      id: "cm_saved_machine",
+      machineKey: "cmt_stdin_reconnect_key",
+      baseDir: "/tmp/alook-daemon",
+      serverUrl: undefined,
+      wsUrl: undefined,
+      installSource: "managed-slot",
+      startupReceiptPath: receiptPath,
+    });
+
+    expect(
+      await runStdin(
+        ["daemon", "reconnect", "--id", "cm_saved_machine", "--machine-key", "cmt_x", "--credential-stdin"],
+        stdinJson,
+      ),
+    ).toEqual(expect.objectContaining({ error: expect.stringContaining("cannot combine") }));
+
+    expect(
+      await runStdin(
+        ["daemon", "reconnect", "--id", "cm_saved_machine", "--credential-stdin"],
+        JSON.stringify({
+          type: "unsupported-credential",
+          machineKey: "cmt_ignored_123456",
+        }),
+      ),
+    ).toEqual(expect.objectContaining({ error: expect.stringContaining("unsupported stdin credential payload type") }));
+
+    expect(
+      await runCli([
+        "daemon",
+        "reconnect",
+        "--id",
+        "cm_saved_machine",
+        "--machine-key",
+        "cmt_x",
+        "--install-source",
+        "invalid-source",
+      ]),
+    ).toEqual(expect.objectContaining({ error: expect.stringContaining("invalid --install-source") }));
+  });
+
   it("keeps missing and unknown arguments in the canonical Commander parser", async () => {
     expect(await runCli(["daemon", "start"])).toEqual(expect.objectContaining({ error: expect.stringContaining("exactly one") }));
     expect(await runCli(["daemon", "start", "--machine-key", "cmk_test", "--id", "cm_saved_machine"])).toEqual(

@@ -85,7 +85,7 @@ function buildProgram(stdin: CliInputStream): Command {
   registerPageCommands(program, stdin);
   registerCommunityCommands(program);
   registerSettingCommands(program, stdin);
-  registerDaemonCommands(program);
+  registerDaemonCommands(program, stdin);
   registerComputerCommands(program, stdin);
   registerMailCommands(program, stdin);
 

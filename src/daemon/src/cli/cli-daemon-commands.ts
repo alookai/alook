@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import type { DaemonInfo } from "./daemon-start.js";
 import { parseDaemonInstallSource } from "./daemon-install-source.js";
 import { silentCommand } from "./command-helpers.js";
-import { CliError, printEnvelope } from "./cli-runtime.js";
+import { CliError, type CliInputStream, printEnvelope } from "./cli-runtime.js";
 import { consumeEnvVarCaseInsensitive } from "@alook/shared/child-env";
 
 function relTime(ms: number | null, nowMs: number): string {
@@ -38,7 +38,7 @@ export function renderDaemonList(daemons: DaemonInfo[], nowMs: number = Date.now
   return [fmt(header), ...rows.map(fmt)].join("\n");
 }
 
-export function registerDaemonCommands(program: Command): void {
+export function registerDaemonCommands(program: Command, stdin?: CliInputStream): void {
   const daemon = silentCommand(
     program,
     "daemon",
@@ -86,7 +86,7 @@ export function registerDaemonCommands(program: Command): void {
       }
       if (credentialStdin) {
         const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
-        const stdinPayload = await readCredentialFromStdin();
+        const stdinPayload = await readCredentialFromStdin(stdin as NodeJS.ReadableStream | undefined);
         await daemonStart({
           machineKey: stdinPayload.machineKey,
           serverUrl: localOpts.serverUrl as string | undefined,
@@ -121,15 +121,38 @@ export function registerDaemonCommands(program: Command): void {
   silentCommand(daemon, "reconnect", "rotate and reconnect one previously paired machine")
     .requiredOption("--id <machineId>", "machine id shown by daemon list")
     .option("--machine-key <key>", "cmt_ reconnect token (or ALOOK_MACHINE_KEY env)")
+    .option("--credential-stdin", "read JSON reconnect credential payload from stdin")
     .option("--server-url <url>", "server HTTP URL (defaults to the saved launch record)")
     .option("--ws-url <url>", "server WebSocket URL (defaults to the saved launch record)")
     .option("--base-dir <path>", "data directory for agent workspaces and pidfile")
+    .option("--startup-receipt <path>", "write versioned private startup milestone receipt JSON to path")
+    .option("--install-source <source>", "daemon install source (npm or managed-slot)")
     .action(async function (this: Command) {
       const localOpts = this.opts();
+      const explicitMachineKey = localOpts.machineKey as string | undefined;
+      const credentialStdin = localOpts.credentialStdin === true;
       const envMachineKey = consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
-      const machineKey = (localOpts.machineKey as string | undefined) ?? envMachineKey;
+      const startupReceiptPath = localOpts.startupReceipt as string | undefined;
+      const rawInstallSource = localOpts.installSource as string | undefined;
+      const installSource = rawInstallSource !== undefined
+        ? parseDaemonInstallSource(rawInstallSource)
+        : undefined;
+      if (rawInstallSource !== undefined && !installSource) {
+        throw new CliError("invalid --install-source value; expected 'npm' or 'managed-slot'");
+      }
+      if (explicitMachineKey && credentialStdin) {
+        throw new CliError("daemon reconnect cannot combine --machine-key with --credential-stdin");
+      }
+      let machineKey: string | undefined;
+      if (credentialStdin) {
+        const { readCredentialFromStdin } = await import("./daemon-bootstrap-exchange.js");
+        const stdinPayload = await readCredentialFromStdin(stdin as NodeJS.ReadableStream | undefined);
+        machineKey = stdinPayload.machineKey;
+      } else {
+        machineKey = explicitMachineKey ?? envMachineKey;
+      }
       if (!machineKey) {
-        throw new CliError("daemon reconnect requires --machine-key <key> or ALOOK_MACHINE_KEY env");
+        throw new CliError("daemon reconnect requires --machine-key <key>, --credential-stdin, or ALOOK_MACHINE_KEY env");
       }
       const { daemonReconnect } = await import("./daemon-start.js");
       await daemonReconnect({
@@ -138,6 +161,8 @@ export function registerDaemonCommands(program: Command): void {
         serverUrl: localOpts.serverUrl as string | undefined,
         wsUrl: localOpts.wsUrl as string | undefined,
         baseDir: localOpts.baseDir as string | undefined,
+        ...(startupReceiptPath ? { startupReceiptPath } : {}),
+        ...(installSource ? { installSource } : {}),
       });
     });
 

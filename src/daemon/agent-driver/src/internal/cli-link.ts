@@ -4,9 +4,11 @@
  * The agent always invokes a stable `cliName` (e.g. `alook`) from a per-launch
  * `bin` dir prepended to PATH:
  *
- *   - POSIX: when `proxyConfigPath` is set, writes a `0o755` `/bin/sh` wrapper
- *     injecting `<PREFIX>_PROXY_CONFIG` only into the exec'd `hostCliPath`;
- *     otherwise creates a symlink `bin/<cliName> -> hostCliPath`.
+ *   - POSIX: when `proxyConfigPath` is set or `hostCliPath` is a JS entrypoint,
+ *     writes a `0o755` `/bin/sh` wrapper injecting `<PREFIX>_PROXY_CONFIG` (if
+ *     configured) and explicitly exec'ing `process.execPath` for JS entrypoints
+ *     (never relying on `#!/usr/bin/env node`); otherwise creates a symlink
+ *     `bin/<cliName> -> hostCliPath`.
  *   - Windows: writes a `.cmd` shim for cmd/PowerShell (using `%~dp0..\<file>`
  *     when `proxyConfigPath` sits directly in `stateDir` for OEM codepage
  *     safety) and a POSIX launcher for Git Bash with `MSYS2_ARG_CONV_EXCL='*'`.
@@ -156,8 +158,13 @@ export function writeCliLink(
   }
 
   const linkPath = path.join(binDir, cliName);
-  if (proxyConfig) {
-    writeFileAtomicNoFollow(linkPath, `#!/bin/sh\n${proxyConfig.envKey}=${shellQuote(proxyConfig.path)} exec ${shellQuote(hostCliPath)} "$@"\n`, 0o755, true);
+  const isJsHost = /\.(?:c|m)?js$/i.test(hostCliPath);
+  if (proxyConfig || isJsHost) {
+    const posixExec = isJsHost
+      ? `${shellQuote(process.execPath)} ${shellQuote(hostCliPath)}`
+      : shellQuote(hostCliPath);
+    const prefix = proxyConfig ? `${proxyConfig.envKey}=${shellQuote(proxyConfig.path)} ` : "";
+    writeFileAtomicNoFollow(linkPath, `#!/bin/sh\n${prefix}exec ${posixExec} "$@"\n`, 0o755, true);
     return binDir;
   }
   const tmpLink = path.join(binDir, `.${cliName}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);

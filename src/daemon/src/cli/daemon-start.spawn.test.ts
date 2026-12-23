@@ -9,7 +9,7 @@ const boundary = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", async (original) => ({ ...await original<typeof import("node:child_process")>(), spawn: boundary.spawn }));
 vi.mock("../discovery.js", async (original) => ({ ...await original<typeof import("../discovery.js")>(),
   detectRuntimes: vi.fn(async () => []), resolveAlookCliPathWithFallback: vi.fn(() => undefined) }));
-import { daemonResume, daemonStart } from "./daemon-start";
+import { daemonResume, daemonStart, daemonStartById } from "./daemon-start";
 import { writePathSnapshot } from "./path-snapshot-cache";
 import { detectRuntimes } from "../discovery.js";
 import { readDaemonVersion } from "../version";
@@ -383,4 +383,53 @@ it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, a
     credential: "cmk_activated_live_1",
     installSource: "managed-slot",
   });
+});
+
+it("daemonStartById uses actual invocation installSource instead of inheriting stale managed-slot from disk", async () => {
+  const machineId = "cm_start_by_id_source";
+  const machineDir = join(baseDir, "daemons", machineId);
+  mkdirSync(machineDir, { recursive: true });
+  const recordPath = join(baseDir, "daemons", `${machineId}.credential.json`);
+  writeFileSync(
+    recordPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      credential: "cmk_start_by_id_source",
+      machineId,
+      ownerUserId: "u_alice",
+      serverUrl: "http://fixture.invalid",
+      wsUrl: "ws://fixture.invalid",
+      daemonVersion: readDaemonVersion(),
+      installSource: "managed-slot",
+    }),
+    { mode: 0o600 },
+  );
+
+  let preparedInstallSource: string | undefined;
+  const child = new EventEmitter() as ChildProcess;
+  Object.assign(child, {
+    pid: 424261,
+    exitCode: null,
+    signalCode: null,
+    unref: vi.fn(),
+    kill: vi.fn(),
+    send: vi.fn((message, callback) => {
+      preparedInstallSource = message.prepared.installSource;
+      callback();
+      queueMicrotask(() => child.emit("message", {
+        pid: child.pid,
+        machineId,
+        startedAt: message.prepared.startedAt,
+        logPath: "fixture.log",
+      }));
+    }),
+  });
+  boundary.spawn.mockReturnValue(child);
+  vi.stubEnv("ALOOK_INSTALL_SOURCE", "");
+
+  await daemonStartById({ id: machineId, baseDir });
+
+  expect(preparedInstallSource).toBe("npm");
+  const updatedCred = JSON.parse(readFileSync(recordPath, "utf8"));
+  expect(updatedCred.installSource).toBeUndefined();
 });

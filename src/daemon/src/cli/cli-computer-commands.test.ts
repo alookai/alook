@@ -350,6 +350,18 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     expect(
       resolveDaemonMacosHelperPath({ ALOOK_COMPUTER_MACOS_HELPER: "/custom/helper" }, { platform: "darwin", searchRoots: [root] }),
     ).toBe("/custom/helper");
+    expect(
+      resolveDaemonMacosHelperPath(
+        { ALOOK_COMPUTER_HELPER_DISABLED: "1", ALOOK_COMPUTER_MACOS_HELPER: "/custom/helper" },
+        { platform: "darwin", searchRoots: [root] },
+      ),
+    ).toBeUndefined();
+    expect(
+      resolveDaemonMacosHelperPath(
+        { alook_computer_helper_disabled: "true" },
+        { platform: "darwin", searchRoots: [root] },
+      ),
+    ).toBeUndefined();
 
     // Leaf symlink rejected
     const outside = join(root, "outside");

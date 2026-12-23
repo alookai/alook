@@ -44,10 +44,20 @@ function walkTrustedSegments(root: string, segments: readonly string[], requireE
   }
 }
 
+function isComputerHelperDisabled(env: NodeJS.ProcessEnv): boolean {
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() !== "ALOOK_COMPUTER_HELPER_DISABLED") continue;
+    const normalized = value?.trim().toLowerCase();
+    if (normalized === "1" || normalized === "true") return true;
+  }
+  return false;
+}
+
 export function resolveDaemonMacosHelperPath(
   env: NodeJS.ProcessEnv = process.env,
   options: { platform?: NodeJS.Platform; searchRoots?: readonly string[] } = {},
 ): string | undefined {
+  if (isComputerHelperDisabled(env)) return undefined;
   const explicit = env.ALOOK_COMPUTER_MACOS_HELPER?.trim();
   if (explicit) return explicit;
   if ((options.platform ?? process.platform) !== "darwin") return undefined;

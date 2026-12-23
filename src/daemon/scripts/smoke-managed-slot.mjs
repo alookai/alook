@@ -68,6 +68,17 @@ export function runManagedSlotSmoke({ tarball, expectedVersion, requireMacosHelp
   assert(cliEntryMeta, "dist/cli/index.js missing from tarball");
   assert.equal(cliEntryMeta.mode & 0o777, 0o755, "dist/cli/index.js must be mode 0755 in tar header");
 
+  const requiredComputerUseAssets = [
+    "dist/assets/computer-driver/windows/runtime.ps1",
+    "dist/assets/computer-driver/windows/primitives.cs",
+    "dist/assets/computer-driver/linux/runtime.py",
+    "dist/assets/computer-driver/linux/primitives.py",
+  ];
+  for (const relPath of requiredComputerUseAssets) {
+    const assetMeta = fileEntries.find((e) => e.path === relPath);
+    assert(assetMeta && assetMeta.size > 0, `Missing or empty Computer Use asset in tarball: ${relPath}`);
+  }
+
   const macosHelperMeta = fileEntries.find((e) => e.path === "dist/assets/computer-driver/macos/alook-computer-macos");
   if (requireMacosHelper) {
     assert(macosHelperMeta, "Expected alook-computer-macos helper in managed slot tarball");
@@ -103,6 +114,12 @@ export function runManagedSlotSmoke({ tarball, expectedVersion, requireMacosHelp
 
     const quickJsPkg = JSON.parse(readFileSync(join(isolatedRoot, "dist/assets/quickjs/package.json"), "utf8"));
     assert.equal(quickJsPkg.type, "commonjs");
+
+    for (const relPath of requiredComputerUseAssets) {
+      const diskPath = join(isolatedRoot, relPath);
+      const st = lstatSync(diskPath);
+      assert(st.isFile() && !st.isSymbolicLink() && st.size > 0, `Computer Use asset missing or empty on disk: ${relPath}`);
+    }
 
     if (macosHelperMeta && process.platform !== "win32") {
       const helperDiskPath = join(isolatedRoot, "dist/assets/computer-driver/macos/alook-computer-macos");

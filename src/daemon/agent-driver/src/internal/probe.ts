@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { homedir } from "os";
 import type { ProbeResult } from "./adapter.js";
+import { appendFallbackPathDir } from "./spawn-env.js";
 
 /**
  * Wall-clock cap for every `--version`/`where`/`which` probe. Kept short on
@@ -45,6 +46,25 @@ function scanPosixPath(command: string, pathValue: string | undefined): string |
     if (isRunnablePosixFile(candidate)) return candidate;
   }
   return null;
+}
+
+function mergeProbePathOverrides(
+  overrides?: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = { ...process.env };
+  if (overrides) {
+    for (const [key, value] of Object.entries(overrides)) {
+      const upper = key.toUpperCase();
+      for (const existing of Object.keys(merged)) {
+        if (existing.toUpperCase() === upper) delete merged[existing];
+      }
+      if (value !== undefined) merged[key] = value;
+    }
+  }
+  const withFallback = appendFallbackPathDir(merged, path.dirname(process.execPath), platform);
+  const pathKey = Object.keys(withFallback).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  return { ...overrides, ...(withFallback[pathKey] !== undefined ? { [pathKey]: withFallback[pathKey] } : {}) };
 }
 
 export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): string | null {
@@ -154,7 +174,7 @@ export function probeCommandVersion(
       shell,
       input: "",
       windowsHide: true,
-      env: scrubbedProbeEnv(deps.env),
+      env: scrubbedProbeEnv(mergeProbePathOverrides(deps.env, platform)),
     });
     const line = out.split("\n")[0]?.trim();
     if (!line) return { ok: false, error: "empty_version_output" };
@@ -185,7 +205,7 @@ export function probeCommandOutput(
       stdio: ["pipe", "pipe", "ignore"],
       input: "",
       windowsHide: true,
-      env: scrubbedProbeEnv(),
+      env: scrubbedProbeEnv(mergeProbePathOverrides(undefined, platform)),
     });
     return { ok: true, output };
   } catch (err) {

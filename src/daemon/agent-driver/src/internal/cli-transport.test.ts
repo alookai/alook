@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 import { prepareCliTransport, type CliTransportConfig } from "./cli-transport.js";
+import { appendFallbackPathDir } from "./spawn-env.js";
 import type { ClaudeConfig } from "../contract.js";
 import type { AdapterLaunchContext } from "./adapter.js";
 import { fakeLaunchContext, fakePrepared } from "../testing/adapter-fixture.js";
@@ -72,7 +73,7 @@ describe("prepareCliTransport", () => {
     expect(spawnEnv.MSYS2_ARG_CONV_EXCL).toBe("--existing=");
   });
 
-  it("preserves the POSIX CLI contract when the prepared host is a JS entrypoint", async () => {
+  it("wraps POSIX JS entrypoints via process.execPath and points ALOOK_CLI at the wrapper even without proxy creds", async () => {
     const wd = mkTmp();
     const host = path.join(wd, "index.js");
     const ctx = baseCtx(wd, {
@@ -81,8 +82,13 @@ describe("prepareCliTransport", () => {
         executablePath: host,
       },
     });
-    const { spawnEnv } = await prepareCliTransport(ctx, {}, undefined, "linux");
-    expect(spawnEnv.ALOOK_CLI).toBe(host);
+    const { stateDir, spawnEnv } = await prepareCliTransport(ctx, {}, undefined, "linux");
+    const wrapperPath = path.join(stateDir, "bin", "alook");
+    expect(spawnEnv.ALOOK_CLI).toBe(wrapperPath);
+    expect(fs.lstatSync(wrapperPath).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(wrapperPath, "utf8")).toBe(
+      `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${host.replaceAll("'", "'\\''")}' "$@"\n`,
+    );
     expect(spawnEnv.BASH_ENV).toBeUndefined();
   });
 
@@ -173,10 +179,13 @@ describe("prepareCliTransport", () => {
       expect(env).not.toHaveProperty("ALOOK_PROXY_CONFIG");
     }
 
+    const nativeHost = path.join(wd, "real-bin");
+    fs.writeFileSync(nativeHost, "#!/bin/sh\n", { mode: 0o755 });
+    const nativeCli: CliTransportConfig = { cliName: "alook", envPrefix: "ALOOK", stateDirName: ".alook", hostCliPath: nativeHost };
     const withoutCreds = await prepareCliTransport(
       baseCtx(wd, { prepared: fakePrepared({ base: { ALOOK_PROXY_CONFIG: "/stale.json", alook_proxy_config: "/stale2.json" } }) }),
       {},
-      cli,
+      nativeCli,
       "linux",
     );
     expect(fs.lstatSync(path.join(withoutCreds.stateDir, "bin", "alook")).isSymbolicLink()).toBe(true);
@@ -405,7 +414,9 @@ describe("prepareCliTransport", () => {
     fs.writeFileSync(host, "#!/usr/bin/env node\n", { mode: 0o755 });
     const ctx = baseCtx(wd, { prepared: { ...fakePrepared(), executablePath: host } });
     const { stateDir } = await prepareCliTransport(ctx, {}, undefined, "linux");
-    expect(fs.realpathSync(path.join(stateDir, "bin", "alook"))).toBe(fs.realpathSync(host));
+    const wrapperPath = path.join(stateDir, "bin", "alook");
+    expect(fs.lstatSync(wrapperPath).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(wrapperPath, "utf8")).toContain(`exec '${process.execPath}' '${host}' "$@"`);
   });
 
   it("does not write AGENTS.md for empty instructions", async () => {
@@ -435,6 +446,11 @@ describe("prepareCliTransport", () => {
       }),
     });
     const { stateDir, injectedEnv } = await prepareCliTransport(ctx, { DRIVER_ONLY: "driver" }, undefined, "linux");
+    const expectedPosixPath = appendFallbackPathDir(
+      { PATH: `${path.join(stateDir, "bin")}:/host/bin` },
+      path.dirname(process.execPath),
+      "linux",
+    ).PATH!;
     expect(injectedEnv).toEqual({
       GIT_AUTHOR_NAME: "Claudette",
       ALOOK_ID: "agent_1",
@@ -443,7 +459,7 @@ describe("prepareCliTransport", () => {
       NO_COLOR: "1",
       ALOOK_SERVER_ID: "srv_1",
       NO_PROXY: "127.0.0.1,localhost",
-      PATH: `${path.join(stateDir, "bin")}:/host/bin`,
+      PATH: expectedPosixPath,
       ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
       ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
     });
@@ -483,7 +499,11 @@ describe("prepareCliTransport", () => {
       }),
     });
     const { stateDir, spawnEnv, injectedEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
-    const expectedPath = `${path.join(stateDir, "bin")};${winBasePath}`;
+    const expectedPath = appendFallbackPathDir(
+      { PATH: `${path.join(stateDir, "bin")};${winBasePath}` },
+      path.dirname(process.execPath),
+      "win32",
+    ).PATH!;
     expect(spawnEnv.PATH).toBe(expectedPath);
     expect(injectedEnv.PATH).toBe(expectedPath);
     expect(spawnEnv).not.toHaveProperty("Path");

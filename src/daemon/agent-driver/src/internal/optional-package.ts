@@ -3,9 +3,22 @@ import { realpathSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveCommandOnPath } from "./probe.js";
 
-function installationLocations(): readonly string[] {
+function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value?.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+export function installationLocations(options?: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+}): readonly string[] {
+  const env = options?.env ?? process.env;
+  const platform = options?.platform ?? process.platform;
   const bases = [import.meta.url];
-  for (const binary of [process.execPath, resolveCommandOnPath("npm")]) {
+  for (const binary of [process.execPath, resolveCommandOnPath("npm", { env })]) {
     if (!binary) continue;
     bases.push(binary);
     try {
@@ -16,8 +29,14 @@ function installationLocations(): readonly string[] {
     const directory = dirname(executable);
     bases.push(join(directory, "__alook_sdk_loader__.cjs"), join(directory, "..", "lib", "__alook_sdk_loader__.cjs"));
   }
-  const prefix = process.env.npm_config_prefix ?? process.env.NPM_CONFIG_PREFIX;
+  const prefix = env.npm_config_prefix ?? env.NPM_CONFIG_PREFIX;
   if (prefix) bases.push(join(prefix, "__alook_sdk_loader__.cjs"), join(prefix, "lib", "__alook_sdk_loader__.cjs"));
+  if (platform === "win32") {
+    const appData = readEnvCaseInsensitive(env, "APPDATA");
+    if (appData) {
+      bases.push(join(appData, "npm", "__alook_sdk_loader__.cjs"));
+    }
+  }
   return [...new Set(bases)];
 }
 

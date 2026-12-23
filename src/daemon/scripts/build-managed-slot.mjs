@@ -25,6 +25,13 @@ const EXECUTABLE_PATHS = new Set([
   "dist/assets/computer-driver/macos/alook-computer-macos",
 ]);
 
+const COMPUTER_DRIVER_SCRIPT_ASSETS = [
+  "windows/runtime.ps1",
+  "windows/primitives.cs",
+  "linux/runtime.py",
+  "linux/primitives.py",
+];
+
 const JSQUASH_WASM_SPECIFIERS = [
   "@jsquash/png/codec/pkg/squoosh_png_bg.wasm",
   "@jsquash/jpeg/codec/dec/mozjpeg_dec.wasm",
@@ -303,6 +310,20 @@ export function buildManagedSlot(options = {}) {
 
     const caveatFontSrc = resolve(DAEMON_ROOT, "../web/public/fonts/caveat-latin.woff2");
     copyFileSync(caveatFontSrc, join(assetsDir, "caveat-latin.woff2"));
+
+    for (const rel of COMPUTER_DRIVER_SCRIPT_ASSETS) {
+      const candidates = [
+        join(DAEMON_ROOT, "computer-driver", "assets", rel),
+        join(DAEMON_ROOT, "dist", "assets", "computer-driver", rel),
+      ];
+      const srcPath = candidates.find((candidate) => existsSync(candidate));
+      if (!srcPath) {
+        throw new Error(`Missing required Computer Use asset for managed slot: ${rel}`);
+      }
+      const destPath = join(assetsDir, "computer-driver", rel);
+      mkdirSync(dirname(destPath), { recursive: true });
+      copyFileSync(srcPath, destPath);
+    }
 
     const macosHelperCandidates = [
       join(DAEMON_ROOT, "computer-driver", "assets", "macos", "alook-computer-macos"),
