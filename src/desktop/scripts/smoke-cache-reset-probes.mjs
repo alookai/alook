@@ -185,6 +185,7 @@ export function buildClickAppUpdateReloadScript() {
     return;
   }
   // Phase 2 PrevRelease removed AppUpdatePanel; trigger the real zero-click resume/reopen path.
+  window.dispatchEvent(new Event("pagehide"));
   window.dispatchEvent(new Event("pageshow"));
   window.dispatchEvent(new Event("online"));
   await fetch("/__smoke/report", {

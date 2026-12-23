@@ -3529,7 +3529,7 @@ describe("Release upgrade gate contract", () => {
       reloadText: "Reload",
     }])
 
-    // Phase 2 PrevRelease era: when AppUpdatePanel is absent, triggers zero-click resume/reopen (pageshow + online)
+    // Phase 2 PrevRelease era: when AppUpdatePanel is absent, triggers zero-click resume/reopen (pagehide -> pageshow + online)
     const phase2Reports: Array<Record<string, unknown>> = []
     const dispatchedEvents: string[] = []
     await vm.runInNewContext(probes.buildClickAppUpdateReloadScript(), {
@@ -3557,7 +3557,7 @@ describe("Release upgrade gate contract", () => {
         return { ok: true }
       },
     })
-    expect(dispatchedEvents).toEqual(["pageshow", "online"])
+    expect(dispatchedEvents).toEqual(["pagehide", "pageshow", "online"])
     expect(phase2Reports).toEqual([{
       event: "probe",
       probeId: "action:click-app-update-reload",
