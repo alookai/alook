@@ -6,6 +6,7 @@ const mockGetMachineByIdForUser = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
 const mockGetWorkThreadByChannelId = vi.fn()
 const mockWsDoFetch = vi.fn()
+const mockCheckRateLimit = vi.fn<(...args: unknown[]) => Promise<{ allowed: boolean; retryAfterSec?: number }>>(async () => ({ allowed: true, retryAfterSec: 0 }))
 const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({}))
 const mockGetDb = vi.fn((..._args: unknown[]) => ({}))
 
@@ -34,6 +35,7 @@ vi.mock("../../services/db", () => ({
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
 vi.mock("../../services/ws-do-client", () => ({ wsDoFetch: (...args: unknown[]) => mockWsDoFetch(...args) }))
+vi.mock("../../services/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args) }))
 
 import { machineRemoteClonesRoutes } from "./remote-clones"
 
@@ -202,5 +204,396 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
       envelope: SAMPLE_ENV,
     })
     expect(forwarded.mainBot).toBeUndefined()
+  })
+})
+
+function makeFakeR2Bucket() {
+  const store = new Map<string, { bytes: Uint8Array; customMetadata?: Record<string, string> }>()
+  return {
+    store,
+    head: vi.fn(async (key: string) => {
+      const entry = store.get(key)
+      return entry ? { key, size: entry.bytes.byteLength, customMetadata: entry.customMetadata } : null
+    }),
+    put: vi.fn(async (key: string, value: Uint8Array, opts?: { onlyIf?: { etagDoesNotMatch?: string }; customMetadata?: Record<string, string> }) => {
+      if (opts?.onlyIf?.etagDoesNotMatch === "*" && store.has(key)) return null
+      const bytes = new Uint8Array(value)
+      store.set(key, { bytes, customMetadata: opts?.customMetadata })
+      return { key, size: bytes.byteLength }
+    }),
+    get: vi.fn(async (key: string) => {
+      const entry = store.get(key)
+      if (!entry) return null
+      const bytes = new Uint8Array(entry.bytes)
+      return {
+        key,
+        size: bytes.byteLength,
+        customMetadata: entry.customMetadata,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes)
+            controller.close()
+          },
+        }),
+      }
+    }),
+    delete: vi.fn(async (key: string) => {
+      store.delete(key)
+    }),
+  }
+}
+
+describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
+  const SECRET = "test-remote-transfer-secret-32-bytes"
+  let bucket: ReturnType<typeof makeFakeR2Bucket>
+
+  const makeTransferEnv = (overrides?: Record<string, unknown>) =>
+    ({ DB: {}, COMMUNITY_MEDIA: bucket, BETTER_AUTH_SECRET: SECRET, ...overrides }) as any
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    bucket = makeFakeR2Bucket()
+    currentActor = { kind: "bot", userId: "bot_1", ownerUserId: "owner_1", machineId: "cm_A", isActive: true }
+    currentDaemonAuth = { userId: "owner_1", machineId: "cm_A" }
+    mockGetMachineByIdForUser.mockImplementation(async (_db: unknown, _owner: string, id: string) =>
+      id === "cm_A"
+        ? { id: "cm_A", status: "online", metadata: JSON.stringify({ e2eePubKey: PUB_A, hostFingerprint: "a".repeat(64) }) }
+        : id === "cm_B"
+          ? { id: "cm_B", status: "online", metadata: JSON.stringify({ e2eePubKey: "B".repeat(43), hostFingerprint: "b".repeat(64) }) }
+          : null,
+    )
+    mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Elwira", discriminator: "8700", isActive: true, allowRemoteMachines: true, machineId: "cm_A" })
+    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "owner_1", machineId: "cm_A" })
+  })
+
+  it("mints bot & work-thread transfer tickets, enforces single-write PUT, delete-on-read GET, and DELETE cleanup", async () => {
+    const app = makeApp()
+    const env = makeTransferEnv()
+
+    const ticketRes = await app.fetch(
+      new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+      env,
+    )
+    expect(ticketRes.status).toBe(200)
+    const ticket = (await ticketRes.json()) as {
+      transferId: string
+      uploadToken: string
+      downloadToken: string
+      maxBytes: number
+      expiresAt: string
+    }
+    expect(ticket.transferId).toMatch(/^tr_[a-f0-9]{32}$/)
+    expect(ticket.maxBytes).toBe(25 * 1024 * 1024)
+
+    // Work-thread ticket works too
+    const wtTicketRes = await app.fetch(
+      new Request("http://localhost/api/community/machines/cm_B/work-transfer-ticket", {
+        method: "POST",
+        headers: { "x-work-thread-id": "wt_1" },
+      }),
+      env,
+    )
+    expect(wtTicketRes.status).toBe(200)
+
+    const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 42, 99])
+
+    // Wrong token purpose rejected (download token cannot PUT)
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ticket.downloadToken}`, "Content-Length": String(payload.byteLength) },
+          body: payload,
+        }),
+        env,
+      )).status,
+    ).toBe(401)
+
+    // Missing Content-Length -> 411; oversized -> 413; zero length -> 400
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ticket.uploadToken}` },
+          body: payload,
+        }),
+        env,
+      )).status,
+    ).toBe(411)
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ticket.uploadToken}`, "Content-Length": String(26 * 1024 * 1024) },
+          body: payload,
+        }),
+        env,
+      )).status,
+    ).toBe(413)
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ticket.uploadToken}`, "Content-Length": "0" },
+        }),
+        env,
+      )).status,
+    ).toBe(400)
+
+    // Valid PUT succeeds and stores under ephemeral-transfer/<transferId>
+    const putRes = await app.fetch(
+      new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${ticket.uploadToken}`, "Content-Length": String(payload.byteLength) },
+        body: payload,
+      }),
+      env,
+    )
+    expect(putRes.status).toBe(200)
+    expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(true)
+
+    // Second PUT to same transferId rejected with 409 (no overwrite)
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ticket.uploadToken}`, "Content-Length": String(payload.byteLength) },
+          body: payload,
+        }),
+        env,
+      )).status,
+    ).toBe(409)
+
+    // Upload token cannot GET
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${ticket.uploadToken}` },
+        }),
+        env,
+      )).status,
+    ).toBe(401)
+
+    // Valid GET returns exact bytes with Cache-Control: private, no-store + nosniff and deletes from R2 on stream completion
+    const getRes = await app.fetch(
+      new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${ticket.downloadToken}` },
+      }),
+      env,
+    )
+    expect(getRes.status).toBe(200)
+    expect(getRes.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(getRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(payload)
+    expect(bucket.delete).toHaveBeenCalledWith(`ephemeral-transfer/${ticket.transferId}`)
+    expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(false)
+
+    // Second GET returns 404 (already consumed)
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${ticket.downloadToken}` },
+        }),
+        env,
+      )).status,
+    ).toBe(404)
+
+    // Explicit DELETE works with uploadToken or downloadToken
+    bucket.store.set(`ephemeral-transfer/${ticket.transferId}`, { bytes: payload })
+    const delRes = await app.fetch(
+      new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${ticket.uploadToken}` },
+      }),
+      env,
+    )
+    expect(delRes.status).toBe(200)
+    expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(false)
+  })
+
+  it("rejects unavailable storage/secret (503), invalid transfer IDs (400), expired/tampered tokens (401), and expired R2 blobs (404)", async () => {
+    const app = makeApp()
+    expect(
+      (await app.fetch(
+        new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+        makeTransferEnv({ COMMUNITY_MEDIA: undefined }),
+      )).status,
+    ).toBe(503)
+
+    const env = makeTransferEnv()
+    const badId = "tr_not_hex"
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${badId}`, { method: "GET" }),
+        env,
+      )).status,
+    ).toBe(400)
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/tr_${"a".repeat(32)}`, { method: "GET" }),
+        env,
+      )).status,
+    ).toBe(401)
+
+    const ticket = (await (await app.fetch(
+      new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+      env,
+    )).json()) as { transferId: string; downloadToken: string; uploadToken: string }
+
+    // Tampered token rejected
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${ticket.downloadToken.slice(0, -2)}AA` },
+        }),
+        env,
+      )).status,
+    ).toBe(401)
+
+    // Expired R2 object returns 404 and triggers delete
+    bucket.store.set(`ephemeral-transfer/${ticket.transferId}`, {
+      bytes: new Uint8Array([1, 2, 3]),
+      customMetadata: { expiresAt: String(Date.now() - 1000) },
+    })
+    const expiredRes = await app.fetch(
+      new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${ticket.downloadToken}` },
+      }),
+      env,
+    )
+    expect(expiredRes.status).toBe(404)
+    expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(false)
+
+    // Cross-transferId token replay rejected with 401
+    const otherId = `tr_${"b".repeat(32)}`
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${otherId}`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${ticket.downloadToken}` },
+        }),
+        env,
+      )).status,
+    ).toBe(401)
+
+    // Content-Length body mismatch rejected with 400
+    expect(
+      (await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ticket.uploadToken}`, "Content-Length": "10" },
+          body: new Uint8Array([1, 2, 3]),
+        }),
+        env,
+      )).status,
+    ).toBe(400)
+
+    // Rate-limited transfer-ticket uses dedicated community:transferTicket bucket and returns 429 + Retry-After
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 42 })
+    const rlRes = await app.fetch(
+      new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+      env,
+    )
+    expect(rlRes.status).toBe(429)
+    expect(rlRes.headers.get("Retry-After")).toBe("42")
+    expect(mockCheckRateLimit).toHaveBeenLastCalledWith(env, "community:transferTicket", "owner_1")
+
+    // Expired HMAC token rejected with 401 after TTL elapses
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(Date.now() + 200_000)
+      expect(
+        (await app.fetch(
+          new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${ticket.downloadToken}` },
+          }),
+          env,
+        )).status,
+      ).toBe(401)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // Workers FixedLengthStream streaming PUT path (zero 25 MiB buffer allocation) + mismatch rejection
+    class FakeFixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
+      constructor(public readonly expectedLength: number) {
+        super()
+      }
+    }
+    const prevFixed = (globalThis as Record<string, unknown>).FixedLengthStream
+    ;(globalThis as Record<string, unknown>).FixedLengthStream = FakeFixedLengthStream
+    try {
+      const streamTicket = (await (await app.fetch(
+        new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+        env,
+      )).json()) as { transferId: string; uploadToken: string }
+      const streamBucket = makeFakeR2Bucket()
+      streamBucket.put = vi.fn(async (key: string, value: ReadableStream<Uint8Array> | Uint8Array) => {
+        const chunks: Uint8Array[] = []
+        if (value instanceof Uint8Array) {
+          chunks.push(value)
+        } else {
+          for await (const c of value as AsyncIterable<Uint8Array>) chunks.push(c)
+        }
+        const joined = Buffer.concat(chunks)
+        streamBucket.store.set(key, { bytes: joined })
+        return { key, size: joined.byteLength }
+      }) as typeof streamBucket.put
+      const streamEnv = makeTransferEnv({ COMMUNITY_MEDIA: streamBucket })
+      const data = new Uint8Array([9, 8, 7, 6, 5])
+      const okStream = await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${streamTicket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${streamTicket.uploadToken}`, "Content-Length": String(data.byteLength) },
+          body: data,
+        }),
+        streamEnv,
+      )
+      expect(okStream.status).toBe(200)
+      expect(new Uint8Array(streamBucket.store.get(`ephemeral-transfer/${streamTicket.transferId}`)!.bytes)).toEqual(data)
+
+      const mismatchTicket = (await (await app.fetch(
+        new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+        streamEnv,
+      )).json()) as { transferId: string; uploadToken: string }
+      const badStream = await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${mismatchTicket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${mismatchTicket.uploadToken}`, "Content-Length": "10" },
+          body: new Uint8Array([1, 2]),
+        }),
+        streamEnv,
+      )
+      expect(badStream.status).toBe(400)
+
+      // Streaming FixedLengthStream PUT must NOT retry a single-use ReadableStream on R2 10001 error
+      const noRetryTicket = (await (await app.fetch(
+        new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+        streamEnv,
+      )).json()) as { transferId: string; uploadToken: string }
+      const failOnceBucket = makeFakeR2Bucket()
+      failOnceBucket.put = vi.fn(async () => {
+        throw new Error("R2 internal error (10001)")
+      }) as typeof failOnceBucket.put
+      const failRes = await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${noRetryTicket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${noRetryTicket.uploadToken}`, "Content-Length": "3" },
+          body: new Uint8Array([1, 2, 3]),
+        }),
+        makeTransferEnv({ COMMUNITY_MEDIA: failOnceBucket }),
+      )
+      expect(failRes.status).toBe(500)
+      expect(failOnceBucket.put).toHaveBeenCalledTimes(1)
+    } finally {
+      if (prevFixed === undefined) delete (globalThis as Record<string, unknown>).FixedLengthStream
+      else (globalThis as Record<string, unknown>).FixedLengthStream = prevFixed
+    }
   })
 })

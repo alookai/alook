@@ -56,6 +56,7 @@ export const RATE_LIMITS = {
   "community:serverCreate": { windowMs: 3_600_000, max: 5, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
   "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
   "community:upload": { windowMs: 60_000, max: 30, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
+  "community:transferTicket": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:machine_accounts": { windowMs: 60_000, max: 30, failClosed: false, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:pageOpen": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },
   "community:pageStateWrite": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded" },

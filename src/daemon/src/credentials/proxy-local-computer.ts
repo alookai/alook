@@ -18,6 +18,9 @@ import { writePiiError, type PiiProxy } from "../pii/proxy.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   isValidLocalMachineId,
+  REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES,
+  REMOTE_TRANSFER_MAX_BYTES,
+  REMOTE_TRANSFER_MAX_CIPHER_BYTES,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
 } from "../server/contract.js";
@@ -25,14 +28,30 @@ import {
   checkComputerPii,
   collectComputerPiiTexts,
   executeHostComputerOp,
+  finalizeLocalScreenshot,
   inlineRemoteScreenshots,
   isHostComputerMutationOp,
   isHostComputerOp,
-  materializeRemoteScreenshots,
+  materializeRemoteScreenshotsAsync,
 } from "./computer-host-ops.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import { readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
 import type { RemoteTunnelClient } from "./proxy-remote-tunnel.js";
+import {
+  atomicWriteBinaryFile,
+  deleteTransferBlobBestEffort,
+  downloadAndOpenBlob,
+  generateTransferKey,
+  parseBlobSpec,
+  readBinaryFileForTransfer,
+  resolveTransferDestination,
+  sanitizeTransferFilename,
+  sealAndUploadBlob,
+  sha256Hex,
+  transferError,
+  type RemoteBlobDownloadSpec,
+  type RemoteBlobUploadSpec,
+} from "./remote-transfer.js";
 
 const LOCAL_COMPUTER_BODY_MAX_BYTES = 1024 * 1024;
 const MAX_ACTORS = 8;
@@ -161,6 +180,12 @@ type ValidatedComputerPayload =
   | { ok: true; isBatch: true; steps: readonly ComputerStepPayload[] }
   | { ok: false; result: ComputerHttpResult };
 
+function stepRequiresWriteCapability(step: ComputerStepPayload, isMutationOp: (op: string) => boolean): boolean {
+  if (isMutationOp(step.op)) return true;
+  const p = isPlainObject(step.params) ? step.params : undefined;
+  return (step.op === "readFile" || step.op === "captureDisplay") && p?.saveTo !== undefined;
+}
+
 async function validateComputerPayload(
   parsed: unknown,
   allowMutations: boolean,
@@ -178,12 +203,8 @@ async function validateComputerPayload(
       return { ok: false, result: { status: 400, body: { error: `${label} must be a JSON object with a non-empty string \`op\`.`, code: "invalid_argument" } } };
     }
     const op = typeof entry.op === "string" ? entry.op.trim() : "";
-    if (!op) {
-      return { ok: false, result: { status: 400, body: { error: `${label} requires a non-empty string \`op\`.`, code: "invalid_argument" } } };
-    }
-    if (!isKnownOp(op)) {
-      return { ok: false, result: { status: 400, body: { error: `Unknown computer operation "${op}".`, code: "unsupported_operation" } } };
-    }
+    if (!op) return { ok: false, result: { status: 400, body: { error: `${label} requires a non-empty string \`op\`.`, code: "invalid_argument" } } };
+    if (!isKnownOp(op)) return { ok: false, result: { status: 400, body: { error: `Unknown computer operation "${op}".`, code: "unsupported_operation" } } };
     return { ok: true, step: entry.params !== undefined ? { op, params: entry.params } : { op } };
   };
 
@@ -201,16 +222,17 @@ async function validateComputerPayload(
       if (!checked.ok) return checked;
       steps.push(checked.step);
     }
-    const deniedMutation = !allowMutations ? steps.find((s) => isMutationOp(s.op)) : undefined;
-    if (deniedMutation) {
-      return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${deniedMutation.op}".`);
+    const denied = !allowMutations ? steps.find((s) => stepRequiresWriteCapability(s, isMutationOp)) : undefined;
+    if (denied) return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${denied.op}".`);
+    if (steps.some(isBatchDisallowedTransferStep)) {
+      return fail(400, "invalid_argument", 'Binary/file transfer ("saveTo"/"fromPath") must run as a standalone `computer exec` call, not inside a batch.');
     }
     return { ok: true, isBatch: true, steps };
   }
 
   const checked = validateStep(parsed, "Computer command");
   if (!checked.ok) return checked;
-  if (isMutationOp(checked.step.op) && !allowMutations) {
+  if (!allowMutations && stepRequiresWriteCapability(checked.step, isMutationOp)) {
     return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${checked.step.op}".`);
   }
   return { ok: true, isBatch: false, step: checked.step, steps: [checked.step] };
@@ -224,14 +246,27 @@ function batchFailureResult(batch: Extract<ComputerBatchResult, { ok: false }>):
       error: batch.error.message,
       code,
       ...(batch.error.hint ? { hint: batch.error.hint } : {}),
-      details: {
-        stoppedAt: batch.stoppedAt,
-        completed: batch.completed,
-        total: batch.total,
-        steps: batch.steps,
-      },
+      details: { stoppedAt: batch.stoppedAt, completed: batch.completed, total: batch.total, steps: batch.steps },
     },
   };
+}
+
+function extractCaptureDisplaySaveTo(
+  step: ComputerStepPayload,
+): { step: ComputerStepPayload; saveTo?: { path: unknown; mkdirp: boolean } } {
+  if (step.op !== "captureDisplay" || !isPlainObject(step.params)) return { step };
+  if (step.params.saveTo === undefined && step.params.mkdirp === undefined) return { step };
+  if (step.params.mkdirp !== undefined && typeof step.params.mkdirp !== "boolean") {
+    throw transferError("invalid_argument", "captureDisplay: mkdirp must be a boolean.");
+  }
+  if (step.params.saveTo === undefined) {
+    throw transferError("invalid_argument", "captureDisplay: mkdirp is only valid with saveTo.");
+  }
+  const rest = { ...step.params };
+  const saveTo = { path: rest.saveTo, mkdirp: rest.mkdirp === true };
+  delete rest.saveTo;
+  delete rest.mkdirp;
+  return { step: Object.keys(rest).length > 0 ? { op: step.op, params: rest } : { op: step.op }, saveTo };
 }
 
 export async function executeComputerPayload(
@@ -243,16 +278,20 @@ export async function executeComputerPayload(
 
   try {
     if (!validated.isBatch) {
-      const step = validated.step;
+      const { step, saveTo } = extractCaptureDisplaySaveTo(validated.step);
+      if (saveTo) {
+        const ext = isPlainObject(step.params) && step.params.format === "jpeg" ? "jpg" : "png";
+        await resolveTransferDestination(saveTo.path, "saveTo", "captureDisplay", { sourceFilename: `screenshot.${ext}`, mkdirp: saveTo.mkdirp });
+      }
       const result = isHostComputerOp(step.op)
         ? await executeHostComputerOp(step.op, step.params)
         : await opts.controller.execute(opts.actorKey, step);
+      await finalizeLocalScreenshot(result, saveTo);
       return { status: 200, body: { success: result } };
     }
 
     const { steps } = validated;
-    const hasHostStep = steps.some((s) => isHostComputerOp(s.op));
-    if (!hasHostStep) {
+    if (!steps.some((s) => isHostComputerOp(s.op))) {
       const batch = await opts.controller.executeBatch(opts.actorKey, steps);
       return batch.ok ? { status: 200, body: { success: batch } } : batchFailureResult(batch);
     }
@@ -279,29 +318,168 @@ export async function executeComputerPayload(
             error: stepError.message,
             code: stepError.code,
             ...(stepError.hint ? { hint: stepError.hint } : {}),
-            details: {
-              stoppedAt: i,
-              completed: i,
-              total: steps.length,
-              steps: completedSteps,
-            },
+            details: { stoppedAt: i, completed: i, total: steps.length, steps: completedSteps },
           },
         };
       }
     }
-    return {
-      status: 200,
-      body: {
-        success: {
-          ok: true,
-          completed: steps.length,
-          total: steps.length,
-          steps: completedSteps,
-        },
-      },
-    };
+    return { status: 200, body: { success: { ok: true, completed: steps.length, total: steps.length, steps: completedSteps } } };
   } catch (error) {
     return errorToHttpResult(error);
+  }
+}
+
+function mightCaptureScreenshot(steps: readonly ComputerStepPayload[]): boolean {
+  return steps.some((step) => {
+    const p = isPlainObject(step.params) ? step.params : undefined;
+    if (step.op === "captureDisplay") return p?.noScreenshot !== true;
+    return step.op === "observe" && p?.noScreenshot !== true && p?.textOnly !== true && p?.screenshotFormat !== "jpeg";
+  });
+}
+
+function isBinaryTransferStep(step: ComputerStepPayload): "pull" | "push" | null {
+  const p = isPlainObject(step.params) ? step.params : undefined;
+  if (step.op === "readFile" && p?.saveTo !== undefined) return "pull";
+  if (step.op === "writeFile" && p?.fromPath !== undefined) return "push";
+  return null;
+}
+
+function isBatchDisallowedTransferStep(step: ComputerStepPayload): boolean {
+  const p = isPlainObject(step.params) ? step.params : undefined;
+  if (!p) return false;
+  return isBinaryTransferStep(step) !== null
+    || (step.op === "captureDisplay" && (p.saveTo !== undefined || p.mkdirp !== undefined));
+}
+
+function normalizeTransferRpcError(rpcRes: { status: number; body: unknown }, fallback: string, remoteMachineId: string): ComputerHttpResult {
+  const body: Record<string, unknown> = isPlainObject(rpcRes.body) ? { ...rpcRes.body } : { error: fallback, code: "helper_unavailable" };
+  if (rpcRes.status === 400 && body.code === "unsupported_operation") {
+    body.hint = `Target machine daemon does not support binary file transfer yet; update daemon on ${remoteMachineId}.`;
+  }
+  return { status: rpcRes.status, body };
+}
+
+function validateRemoteTransferCommon(
+  op: "readFile" | "writeFile",
+  stepParams: Record<string, unknown>,
+  serverBaseUrl?: string,
+): { ok: true; serverBaseUrl: string; remotePath: string; mkdirp: boolean } | { ok: false; result: ComputerHttpResult } {
+  if (!serverBaseUrl) {
+    return { ok: false, result: { status: 503, body: { error: "transfer server URL is not configured", code: "helper_unavailable" } } };
+  }
+  if (op === "readFile" && (stepParams.offsetBytes !== undefined || stepParams.maxBytes !== undefined)) {
+    return { ok: false, result: { status: 400, body: { error: "readFile: offsetBytes and maxBytes cannot be combined with saveTo.", code: "invalid_argument" } } };
+  }
+  if (op === "writeFile" && stepParams.content !== undefined) {
+    return { ok: false, result: { status: 400, body: { error: "writeFile: content and fromPath are mutually exclusive.", code: "invalid_argument" } } };
+  }
+  if (stepParams.mkdirp !== undefined && typeof stepParams.mkdirp !== "boolean") {
+    return { ok: false, result: { status: 400, body: { error: `${op}: mkdirp must be a boolean.`, code: "invalid_argument" } } };
+  }
+  const remotePath = typeof stepParams.path === "string" ? stepParams.path.trim() : "";
+  if (!remotePath || remotePath.includes("\0")) {
+    return { ok: false, result: { status: 400, body: { error: `${op}: path must be a valid non-empty string.`, code: "invalid_argument" } } };
+  }
+  return { ok: true, serverBaseUrl, remotePath, mkdirp: stepParams.mkdirp === true };
+}
+
+async function handleRemoteBinaryTransfer(params: {
+  mode: "pull" | "push";
+  remoteMachineId: string;
+  stepParams: Record<string, unknown>;
+  reg: InternalRegistration;
+  remoteTunnel: RemoteTunnelClient;
+  piiProxy?: PiiProxy;
+  serverBaseUrl?: string;
+  fetchBlob?: typeof fetch;
+}): Promise<ComputerHttpResult> {
+  const { mode, remoteMachineId, stepParams, reg, remoteTunnel, piiProxy, fetchBlob } = params;
+  const op = mode === "pull" ? "readFile" : "writeFile";
+  const common = validateRemoteTransferCommon(op, stepParams, params.serverBaseUrl);
+  if (!common.ok) return common.result;
+
+  if (mode === "pull") {
+    try {
+      await resolveTransferDestination(stepParams.saveTo, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(common.remotePath), mkdirp: common.mkdirp });
+    } catch (err) {
+      return errorToHttpResult(err);
+    }
+    const ticketRes = await remoteTunnel.requestTransferTicket(remoteMachineId, reg);
+    if (!ticketRes.ok) return normalizeTransferRpcError(ticketRes, "transfer ticket unavailable", remoteMachineId);
+    const { ticket } = ticketRes;
+    const keyMat = generateTransferKey();
+    const rpcRes = await remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
+      kind: "file_pull",
+      path: common.remotePath,
+      transfer: { transferId: ticket.transferId, uploadToken: ticket.uploadToken, ...keyMat, maxBytes: ticket.maxBytes },
+    });
+    if (rpcRes.status !== 200) {
+      void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      return normalizeTransferRpcError(rpcRes, "remote file pull failed", remoteMachineId);
+    }
+    const s = isPlainObject(rpcRes.body) && isPlainObject(rpcRes.body.success) ? rpcRes.body.success : null;
+    if (!s || typeof s.path !== "string" || typeof s.bytes !== "number" || !Number.isInteger(s.bytes) || s.bytes < 0 || typeof s.sha256 !== "string") {
+      void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      return { status: 502, body: { error: "remote machine returned invalid file pull metadata", code: "verification_failed" } };
+    }
+    try {
+      let plaintext: Buffer;
+      if (s.inlineEmpty === true && s.bytes === 0) {
+        plaintext = Buffer.alloc(0);
+        if (sha256Hex(plaintext) !== s.sha256) throw transferError("verification_failed", "Empty file SHA-256 mismatch.");
+      } else {
+        plaintext = await downloadAndOpenBlob(
+          common.serverBaseUrl,
+          { transferId: ticket.transferId, downloadToken: ticket.downloadToken, ...keyMat },
+          { bytes: s.bytes, sha256: s.sha256, maxCipherBytes: ticket.maxBytes + REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES },
+          fetchBlob,
+        );
+      }
+      const written = await atomicWriteBinaryFile(stepParams.saveTo, plaintext, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(s.path), mkdirp: common.mkdirp, defaultMode: 0o600 });
+      return { status: 200, body: { success: { path: s.path, savedTo: written.path, bytes: written.bytesWritten, sha256: s.sha256 } } };
+    } catch (err) {
+      void deleteTransferBlobBestEffort(common.serverBaseUrl, ticket.transferId, ticket.downloadToken, fetchBlob);
+      return errorToHttpResult(err);
+    }
+  }
+
+  let src: { path: string; bytes: Buffer; sha256: string };
+  try {
+    src = await readBinaryFileForTransfer(stepParams.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, piiProxy ? { proxy: piiProxy, subjectId: reg.workThread ? WORK_THREADS_PII_ID : reg.agentId } : undefined);
+  } catch (err) {
+    return errorToHttpResult(err);
+  }
+  let uploaded: { transferId: string; uploadToken: string } | undefined;
+  let transfer: RemoteBlobDownloadSpec | undefined;
+  try {
+    if (src.bytes.byteLength > 0) {
+      const ticketRes = await remoteTunnel.requestTransferTicket(remoteMachineId, reg);
+      if (!ticketRes.ok) return normalizeTransferRpcError(ticketRes, "transfer ticket unavailable", remoteMachineId);
+      const { ticket } = ticketRes;
+      if (src.bytes.byteLength > ticket.maxBytes) return { status: 400, body: { error: `writeFile: file size (${src.bytes.byteLength} bytes) exceeds ${ticket.maxBytes} byte transfer limit.`, code: "invalid_argument" } };
+      const keyMat = generateTransferKey();
+      await sealAndUploadBlob(common.serverBaseUrl, { transferId: ticket.transferId, uploadToken: ticket.uploadToken, ...keyMat, maxBytes: ticket.maxBytes }, src.bytes, fetchBlob);
+      uploaded = { transferId: ticket.transferId, uploadToken: ticket.uploadToken };
+      transfer = { transferId: ticket.transferId, downloadToken: ticket.downloadToken, ...keyMat };
+    }
+    const rpcRes = await remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
+      kind: "file_push",
+      path: common.remotePath,
+      sourceFilename: sanitizeTransferFilename(src.path),
+      mkdirp: common.mkdirp,
+      bytes: src.bytes.byteLength,
+      sha256: src.sha256,
+      ...(transfer ? { transfer } : {}),
+    });
+    if (rpcRes.status !== 200) {
+      if (uploaded) void deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
+      return normalizeTransferRpcError(rpcRes, "remote file push failed", remoteMachineId);
+    }
+    const s = isPlainObject(rpcRes.body) && isPlainObject(rpcRes.body.success) ? rpcRes.body.success : null;
+    return { status: 200, body: { success: { path: typeof s?.path === "string" ? s.path : common.remotePath, fromPath: src.path, bytesWritten: src.bytes.byteLength, sha256: src.sha256 } } };
+  } catch (err) {
+    if (uploaded) void deleteTransferBlobBestEffort(common.serverBaseUrl, uploaded.transferId, uploaded.uploadToken, fetchBlob);
+    return errorToHttpResult(err);
   }
 }
 
@@ -315,6 +493,8 @@ export async function handleLocalComputerRoute(
     selfMachineId?: string;
     remoteTunnel?: RemoteTunnelClient;
     piiProxy?: PiiProxy;
+    serverBaseUrl?: string;
+    fetchBlob?: typeof fetch;
   },
 ): Promise<void> {
   const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) =>
@@ -330,8 +510,7 @@ export async function handleLocalComputerRoute(
     req.resume();
     return fail(400, "invalid_machine", '--machine must be "self" or a valid machine ID (cm_<id>)');
   }
-  const remoteMachineId =
-    rawMachine && rawMachine !== "self" && rawMachine !== deps?.selfMachineId ? rawMachine : null;
+  const remoteMachineId = rawMachine && rawMachine !== "self" && rawMachine !== deps?.selfMachineId ? rawMachine : null;
 
   const raw = await readBoundedRawBody(req, LOCAL_COMPUTER_BODY_MAX_BYTES);
   if (res.destroyed || res.writableEnded) return;
@@ -350,6 +529,7 @@ export async function handleLocalComputerRoute(
   if (remoteMachineId) {
     const validated = await validateComputerPayload(parsed, allowMutations);
     if (!validated.ok) return writeJson(res, validated.result.status, validated.result.body);
+
     if (deps?.piiProxy) {
       const piiTexts = collectComputerPiiTexts(validated.steps.map((s) => s.params));
       if (piiTexts.length > 0) {
@@ -361,24 +541,89 @@ export async function handleLocalComputerRoute(
         }
       }
     }
-    if (!deps?.remoteTunnel) {
-      return fail(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
+    if (!deps?.remoteTunnel) return fail(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
+
+    if (!validated.isBatch && isBinaryTransferStep(validated.step) !== null) {
+      const result = await handleRemoteBinaryTransfer({
+        mode: isBinaryTransferStep(validated.step)!,
+        remoteMachineId,
+        stepParams: isPlainObject(validated.step.params) ? validated.step.params : {},
+        reg,
+        remoteTunnel: deps.remoteTunnel,
+        piiProxy: deps.piiProxy,
+        serverBaseUrl: deps.serverBaseUrl,
+        fetchBlob: deps.fetchBlob,
+      });
+      if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
+      return;
     }
+
+    let captureSaveTo: { path: unknown; mkdirp: boolean } | undefined;
+    let forwardPayload: unknown = validated.isBatch ? validated.steps : validated.step;
+    if (!validated.isBatch) {
+      try {
+        const extracted = extractCaptureDisplaySaveTo(validated.step);
+        if (extracted.saveTo) {
+          const ext = isPlainObject(extracted.step.params) && extracted.step.params.format === "jpeg" ? "jpg" : "png";
+          await resolveTransferDestination(extracted.saveTo.path, "saveTo", "captureDisplay", { sourceFilename: `screenshot.${ext}`, mkdirp: extracted.saveTo.mkdirp });
+          captureSaveTo = extracted.saveTo;
+          forwardPayload = extracted.step;
+        }
+      } catch (err) {
+        const mapped = errorToHttpResult(err);
+        if (!res.destroyed && !res.writableEnded) writeJson(res, mapped.status, mapped.body);
+        return;
+      }
+    }
+
+    let screenshotTransfer: RemoteBlobUploadSpec | undefined;
+    let screenshotDownload: (RemoteBlobDownloadSpec & { maxBytes: number }) | undefined;
+    if (deps.serverBaseUrl && mightCaptureScreenshot(validated.steps)) {
+      const ticketRes = await deps.remoteTunnel.requestTransferTicket(remoteMachineId, reg);
+      if (ticketRes.ok) {
+        const keyMat = generateTransferKey();
+        screenshotTransfer = { transferId: ticketRes.ticket.transferId, uploadToken: ticketRes.ticket.uploadToken, ...keyMat, maxBytes: ticketRes.ticket.maxBytes };
+        screenshotDownload = { transferId: ticketRes.ticket.transferId, downloadToken: ticketRes.ticket.downloadToken, ...keyMat, maxBytes: ticketRes.ticket.maxBytes };
+      }
+    }
+
     const out = await deps.remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
       kind: "computer",
-      payload: validated.isBatch ? validated.steps : validated.step,
+      payload: forwardPayload,
+      ...(screenshotTransfer ? { screenshotTransfer } : {}),
     });
-    if (res.destroyed || res.writableEnded) return;
+    if (res.destroyed || res.writableEnded) {
+      if (screenshotDownload && deps.serverBaseUrl) {
+        void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
+      }
+      return;
+    }
     if (out.status === 200) {
       try {
-        materializeRemoteScreenshots(out.body);
+        await materializeRemoteScreenshotsAsync(out.body, {
+          ...(captureSaveTo ? { saveTo: captureSaveTo } : {}),
+          ...(screenshotDownload && deps.serverBaseUrl
+            ? {
+                downloadOverflow: async (meta) => {
+                  if (meta.transferId !== screenshotDownload!.transferId) throw transferError("verification_failed", "Unexpected screenshot transfer ID.");
+                  return downloadAndOpenBlob(
+                    deps.serverBaseUrl!,
+                    screenshotDownload!,
+                    { bytes: meta.bytes, sha256: meta.sha256, maxCipherBytes: screenshotDownload!.maxBytes + REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES },
+                    deps.fetchBlob,
+                  );
+                },
+              }
+            : {}),
+        });
       } catch (err) {
-        return fail(
-          500,
-          "screenshot_failed",
-          `Failed to save remote screenshot locally (${err instanceof Error ? err.message : "disk error"}).`,
-        );
+        if (screenshotDownload && deps.serverBaseUrl) {
+          void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
+        }
+        return fail(500, "screenshot_failed", `Failed to save remote screenshot locally (${err instanceof Error ? err.message : "disk error"}).`);
       }
+    } else if (screenshotDownload && deps.serverBaseUrl) {
+      void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
     }
     writeJson(res, out.status, out.body as Record<string, unknown>);
     return;
@@ -402,50 +647,96 @@ export async function handleRemoteComputerTunnelReq(
     replayGuard?: TunnelReplayGuard;
     computerController: ComputerProxyController;
     piiProxy?: PiiProxy;
+    serverBaseUrl?: string;
+    fetchBlob?: typeof fetch;
     hasLocalBot: (agentId: string) => boolean;
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
-  if (cmd.kind !== "rpc") {
-    return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
-  }
+  if (cmd.kind !== "rpc") return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
   if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
     return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
   }
   const { peerKeyPinStore, replayGuard } = deps;
-  if (!peerKeyPinStore || !replayGuard) {
-    return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
-  }
+  if (!peerKeyPinStore || !replayGuard) return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
   const isWork = cmd.agentId.startsWith("work:");
   const pinAgentId = isWork ? WORK_THREADS_PII_ID : cmd.agentId;
   const singleHost = !isWork;
   try {
     if (!peerKeyPinStore.check(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost).ok) {
-      deps.logWarn?.("rejected remote computer tunnel RPC due to E2EE key pin mismatch", {
-        agentId: cmd.agentId,
-        sourceMachineId: cmd.sourceMachineId,
-      });
+      deps.logWarn?.("rejected remote computer tunnel RPC due to E2EE key pin mismatch", { agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId });
       return tunnelErrFrame(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
     }
   } catch (err) {
-    deps.logWarn?.("rejected remote computer tunnel RPC due to unreadable E2EE pin store", {
-      agentId: cmd.agentId,
-      sourceMachineId: cmd.sourceMachineId,
-      error: String(err),
-    });
+    deps.logWarn?.("rejected remote computer tunnel RPC due to unreadable E2EE pin store", { agentId: cmd.agentId, sourceMachineId: cmd.sourceMachineId, error: String(err) });
     return err instanceof E2eeTrustStoreError
       ? tunnelErrFrame(cmd.requestId, 503, err.code, err.message)
       : tunnelErrFrame(cmd.requestId, 503, E2EE_PIN_STORE_CORRUPT_CODE, E2EE_PIN_STORE_CORRUPT_ERROR);
   }
 
-  return openAndSealTunnel<{ kind?: unknown; payload?: unknown }, { status: number; body: unknown }>({
+  return openAndSealTunnel<Record<string, unknown>, { status: number; body: unknown }>({
     cmd,
     selfMachineId: deps.selfMachineId,
     e2eeKey: deps.e2eeKey,
     replayGuard,
     handle: async (inner) => {
       peerKeyPinStore.pin(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost);
-      if (!isPlainObject(inner) || inner.kind !== "computer" || inner.payload === undefined) {
+      if (!isPlainObject(inner)) {
+        return { status: 400, body: { error: "unsupported remote tunnel payload", code: "unsupported_operation" } };
+      }
+
+      if (inner.kind === "file_pull") {
+        const spec = parseBlobSpec(inner.transfer, "upload");
+        if (!spec || typeof inner.path !== "string") return { status: 400, body: { error: "invalid file_pull transfer request", code: "invalid_argument" } };
+        if (!deps.serverBaseUrl) return { status: 503, body: { error: "transfer server URL is not configured on target machine", code: "helper_unavailable" } };
+        try {
+          if (deps.piiProxy) await checkComputerPii(deps.piiProxy, WORK_THREADS_PII_ID, [inner.path]);
+          const src = await readBinaryFileForTransfer(
+            inner.path,
+            "path",
+            "readFile",
+            Math.min(spec.maxBytes, REMOTE_TRANSFER_MAX_BYTES),
+            deps.piiProxy ? { proxy: deps.piiProxy, subjectId: WORK_THREADS_PII_ID } : undefined,
+          );
+          if (src.bytes.byteLength === 0) {
+            return { status: 200, body: { success: { path: src.path, bytes: 0, sha256: src.sha256, inlineEmpty: true } } };
+          }
+          await sealAndUploadBlob(deps.serverBaseUrl, spec, src.bytes, deps.fetchBlob);
+          return { status: 200, body: { success: { path: src.path, bytes: src.bytes.byteLength, sha256: src.sha256 } } };
+        } catch (err) {
+          return errorToHttpResult(err);
+        }
+      }
+
+      if (inner.kind === "file_push") {
+        const bytes = inner.bytes;
+        const expectedSha = inner.sha256;
+        if (typeof inner.path !== "string" || typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 0 || bytes > REMOTE_TRANSFER_MAX_BYTES || typeof expectedSha !== "string") {
+          return { status: 400, body: { error: "invalid file_push transfer request", code: "invalid_argument" } };
+        }
+        try {
+          let plaintext: Buffer;
+          if (bytes === 0) {
+            plaintext = Buffer.alloc(0);
+            if (sha256Hex(plaintext) !== expectedSha) throw transferError("verification_failed", "Empty file SHA-256 mismatch.");
+          } else {
+            const spec = parseBlobSpec(inner.transfer, "download");
+            if (!spec) return { status: 400, body: { error: "missing file_push transfer ticket", code: "invalid_argument" } };
+            if (!deps.serverBaseUrl) return { status: 503, body: { error: "transfer server URL is not configured on target machine", code: "helper_unavailable" } };
+            plaintext = await downloadAndOpenBlob(deps.serverBaseUrl, spec, { bytes, sha256: expectedSha, maxCipherBytes: REMOTE_TRANSFER_MAX_CIPHER_BYTES }, deps.fetchBlob);
+          }
+          const written = await atomicWriteBinaryFile(inner.path, plaintext, "path", "writeFile", {
+            sourceFilename: typeof inner.sourceFilename === "string" ? sanitizeTransferFilename(inner.sourceFilename) : undefined,
+            mkdirp: inner.mkdirp === true,
+            defaultMode: 0o600,
+          });
+          return { status: 200, body: { success: { path: written.path, bytesWritten: written.bytesWritten, sha256: expectedSha } } };
+        } catch (err) {
+          return errorToHttpResult(err);
+        }
+      }
+
+      if (inner.kind !== "computer" || inner.payload === undefined) {
         return {
           status: 400,
           body: {
@@ -470,7 +761,17 @@ export async function handleRemoteComputerTunnelReq(
           }
         }
       }
-      await inlineRemoteScreenshots(out.body, out.status === 200);
+      const overflowSpec = deps.serverBaseUrl ? parseBlobSpec(inner.screenshotTransfer, "upload") : null;
+      await inlineRemoteScreenshots(
+        out.body,
+        out.status === 200,
+        overflowSpec
+          ? {
+              maxBytes: overflowSpec.maxBytes,
+              upload: (bytes) => sealAndUploadBlob(deps.serverBaseUrl!, overflowSpec, bytes, deps.fetchBlob),
+            }
+          : undefined,
+      );
       return out;
     },
   });

@@ -400,6 +400,41 @@ describe("maintainAccounts archived work-thread 15-day TTL auto-purge", () => {
       ["att/o1.png", "att/o1-thumb.png"],
     )
   })
+
+  it("purges expired ephemeral-transfer R2 blobs across paginated list pages while preserving active ones", async () => {
+    vi.clearAllMocks()
+    mocks.deleteCommunityMediaObjects.mockResolvedValue(undefined)
+    mocks.listPendingAccountDeletions.mockResolvedValue([])
+    mocks.listBillingRecoveryPage.mockResolvedValue([])
+    mocks.listExpiredArchivedWorkThreads.mockResolvedValue([])
+    mocks.listDuePendingMediaCleanup.mockResolvedValue([])
+    mocks.listAttachmentGcPage.mockResolvedValue([])
+    const now = Date.now()
+    const env = makeEnv()
+    const listMock = vi.fn()
+      .mockResolvedValueOnce({
+        objects: [
+          { key: "ephemeral-transfer/tr_expired_p1", uploaded: new Date(now), customMetadata: { expiresAt: String(now - 1000) } },
+          { key: "ephemeral-transfer/tr_active_p1", uploaded: new Date(now), customMetadata: { expiresAt: String(now + 60_000) } },
+        ],
+        truncated: true,
+        cursor: "page_2_cursor",
+      })
+      .mockResolvedValueOnce({
+        objects: [
+          { key: "ephemeral-transfer/tr_old_p2", uploaded: new Date(now - 15 * 60_000) },
+        ],
+        truncated: false,
+      })
+    ;(env.COMMUNITY_MEDIA as unknown as { list: ReturnType<typeof vi.fn> }).list = listMock
+
+    await maintainAccounts(env, undefined)
+
+    expect(listMock).toHaveBeenCalledTimes(2)
+    expect(listMock).toHaveBeenNthCalledWith(2, expect.objectContaining({ cursor: "page_2_cursor" }))
+    expect(mocks.deleteCommunityMediaObjects).toHaveBeenNthCalledWith(1, env.COMMUNITY_MEDIA, ["ephemeral-transfer/tr_expired_p1"])
+    expect(mocks.deleteCommunityMediaObjects).toHaveBeenNthCalledWith(2, env.COMMUNITY_MEDIA, ["ephemeral-transfer/tr_old_p2"])
+  })
 })
 
 describe("maintainAccounts inactive work-thread 48-hour auto-archive", () => {

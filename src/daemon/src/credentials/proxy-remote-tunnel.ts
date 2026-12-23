@@ -20,11 +20,28 @@ import {
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
+import type { RemoteBlobDownloadSpec, RemoteBlobUploadSpec, RemoteTransferTicket } from "./remote-transfer.js";
 
-export interface RemoteComputerTunnelRequest {
-  kind: "computer";
-  payload: unknown;
-}
+export type RemoteComputerTunnelRequest =
+  | {
+      kind: "computer";
+      payload: unknown;
+      screenshotTransfer?: RemoteBlobUploadSpec;
+    }
+  | {
+      kind: "file_pull";
+      path: string;
+      transfer: RemoteBlobUploadSpec;
+    }
+  | {
+      kind: "file_push";
+      path: string;
+      sourceFilename?: string;
+      mkdirp?: boolean;
+      bytes: number;
+      sha256: string;
+      transfer?: RemoteBlobDownloadSpec;
+    };
 
 export interface RemoteTunnelClient {
   sendTunnelRpc(
@@ -32,6 +49,10 @@ export interface RemoteTunnelClient {
     reg: InternalRegistration,
     inner: RemoteComputerTunnelRequest,
   ): Promise<{ status: number; body: unknown }>;
+  requestTransferTicket(
+    targetMachineId: string,
+    reg: InternalRegistration,
+  ): Promise<{ ok: true; ticket: RemoteTransferTicket } | { ok: false; status: number; body: unknown }>;
 }
 
 interface CachedPeerInfo {
@@ -73,6 +94,16 @@ export function createRemoteTunnelClient(deps: {
     status,
     body: { error, code, ...(hint ? { hint } : {}) },
   });
+
+  const classifyRpcError = (err: unknown, label: string): { status: number; body: Record<string, unknown> } => {
+    if (err instanceof E2eeTrustStoreError) return tunnelErr(503, err.code, err.message);
+    const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    return tunnelErr(
+      timeout ? 504 : 502,
+      timeout ? "RPC_TIMEOUT" : "rpc_failed",
+      timeout ? `${label} timed out` : err instanceof Error ? err.message : `${label} failed`,
+    );
+  };
 
   const pinNamespaceFor = (reg: InternalRegistration): string =>
     reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
@@ -142,6 +173,56 @@ export function createRemoteTunnelClient(deps: {
   };
 
   return {
+    async requestTransferTicket(targetMachineId, reg) {
+      if (!deps.selfMachineId || !deps.e2eeKey) {
+        return { ok: false, ...tunnelErr(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable") };
+      }
+      try {
+        const ticketPath = reg.workThread
+          ? `/api/community/machines/${encodeURIComponent(targetMachineId)}/work-transfer-ticket`
+          : `/api/community/machines/${encodeURIComponent(targetMachineId)}/transfer-ticket`;
+        const up = await deps.fetchUpstream(ticketPath, {
+          method: "POST",
+          headers: botHeaders(reg, { "content-type": "application/json" }),
+          body: "{}",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const json = (await up.json().catch(() => null)) as Partial<RemoteTransferTicket> & {
+          error?: string;
+          code?: string;
+          hint?: string;
+        } | null;
+        if (!up.ok) {
+          return {
+            ok: false,
+            status: up.status || 502,
+            body: json ?? { error: "failed to obtain remote transfer ticket", code: "TRANSFER_UNAVAILABLE" },
+          };
+        }
+        if (
+          typeof json?.transferId !== "string"
+          || typeof json.uploadToken !== "string"
+          || typeof json.downloadToken !== "string"
+          || typeof json.maxBytes !== "number"
+          || typeof json.expiresAt !== "string"
+        ) {
+          return { ok: false, ...tunnelErr(502, "invalid_upstream_response", "server returned invalid transfer ticket") };
+        }
+        return {
+          ok: true,
+          ticket: {
+            transferId: json.transferId,
+            uploadToken: json.uploadToken,
+            downloadToken: json.downloadToken,
+            maxBytes: json.maxBytes,
+            expiresAt: json.expiresAt,
+          },
+        };
+      } catch (err) {
+        return { ok: false, ...classifyRpcError(err, "remote transfer ticket request") };
+      }
+    },
+
     async sendTunnelRpc(targetMachineId, reg, inner) {
       if (!deps.selfMachineId || !deps.e2eeKey) {
         return tunnelErr(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
@@ -226,17 +307,7 @@ export function createRemoteTunnelClient(deps: {
         peerCache.set(`${pinAgentId}\0${targetMachineId}`, resolved.peer);
         return { status: decrypted.status, body: decrypted.body };
       } catch (err) {
-        if (err instanceof E2eeTrustStoreError) return tunnelErr(503, err.code, err.message);
-        const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-        return tunnelErr(
-          timeout ? 504 : 502,
-          timeout ? "RPC_TIMEOUT" : "rpc_failed",
-          timeout
-            ? "remote tunnel timed out"
-            : err instanceof Error
-              ? err.message
-              : "remote tunnel failed",
-        );
+        return classifyRpcError(err, "remote tunnel");
       }
     },
   };

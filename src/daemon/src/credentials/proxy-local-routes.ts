@@ -203,6 +203,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         selfMachineId,
         remoteTunnel,
         piiProxy,
+        serverBaseUrl: broker.upstreamBaseUrl,
       });
       return;
     case "mailLocal":

@@ -280,14 +280,16 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   captureDisplay: {
     kind: "read",
     summary: "Capture a full-screen screenshot of a display (desktop-level read snapshot; refuses if a blocked password manager or OS security prompt is visible).",
-    returns: "{ ok: true, displays: Array<{ index, id, width, height, scale, isPrimary }>, displayIndex, screenshot: { captureId?, path, format, width?, height?, scale? } }",
+    returns: "{ ok: true, displays: Array<{ index, id, width, height, scale, isPrimary }>, displayIndex, screenshot: { captureId?, path, format, width?, height?, scale?, bytes?, sha256? } }",
     params: {
       displayIndex: "int >= 0? (default 0, primary display)",
       format: '"png" | "jpeg"? (default "png")',
       maxEdge: "int >= 1? (default 1280)",
       scale: "number > 0?",
+      saveTo: "string? — local destination file or directory path for the screenshot (instead of temp cache)",
+      mkdirp: "boolean? (default false) — create parent directories when saveTo is set",
     },
-    example: { displayIndex: 0, format: "png", maxEdge: 1280 },
+    example: { displayIndex: 0, format: "png", maxEdge: 1280, saveTo: "./screen.png" },
   },
 };
 

@@ -14,7 +14,7 @@ import {
   executeHostComputerOp,
   HOST_COMPUTER_OPS,
   inlineRemoteScreenshots,
-  materializeRemoteScreenshots,
+  materializeRemoteScreenshotsAsync,
 } from "./computer-host-ops.js";
 import { CredentialBroker, startCredentialProxy } from "./credential-proxy.js";
 import {
@@ -551,7 +551,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const matPayload: Record<string, unknown> = {
       screenshot: { format: "jpeg", dataBase64: Buffer.from("fakejpg").toString("base64") },
     };
-    materializeRemoteScreenshots(matPayload, shotCacheDir);
+    await materializeRemoteScreenshotsAsync(matPayload, { tempDir: shotCacheDir });
     expect(fs.existsSync(oldShot)).toBe(false);
     expect((matPayload.screenshot as { path?: string }).path).toMatch(/\.jpg$/);
 
@@ -779,5 +779,509 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       status: 403,
       body: { code: "E2EE_KEY_PIN_MISMATCH" },
     });
+  });
+
+  it("transfers binary files (pull/push/0-byte/dir-join) and >320 KiB screenshots over E2EE ephemeral blobs with dual-side PII & tamper protection", async () => {
+    const dirA = mkTmp("alook-bin-a-");
+    const dirB = mkTmp("alook-bin-b-");
+    const keyA = loadOrCreateMachineE2eeKey(path.join(dirA, "e2ee.json"));
+    const keyB = loadOrCreateMachineE2eeKey(path.join(dirB, "e2ee.json"));
+    const pinStoreA = new PeerKeyPinStore(path.join(dirA, "pins.json"));
+    const pinStoreB = new PeerKeyPinStore(path.join(dirB, "pins.json"));
+    const replayGuardB = new TunnelReplayGuard();
+
+    // 500 KiB deterministic binary PNG-like payload (>320 KiB inline screenshot limit)
+    const bigShotBytes = Buffer.alloc(500 * 1024);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bigShotBytes, 0);
+    for (let i = 8; i < bigShotBytes.length; i += 1) bigShotBytes[i] = (i * 31) & 0xff;
+    const bigShotPathB = path.join(dirB, "retina-500k.png");
+    fs.writeFileSync(bigShotPathB, bigShotBytes);
+
+    const controllerB = createLazyComputerDriverController(() => {
+      const base = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+      return {
+        ...base,
+        execute: async (cmd) => {
+          if (cmd.op === "captureDisplay") {
+            return {
+              ok: true,
+              displays: [{ index: 0, id: "d0", width: 2560, height: 1600, scale: 2, isPrimary: true }],
+              displayIndex: 0,
+              screenshot: { path: bigShotPathB, format: "png", width: 2560, height: 1600 },
+            };
+          }
+          return base.execute(cmd);
+        },
+      };
+    });
+    cleanups.push(() => controllerB.dispose());
+
+    const blobStore = new Map<string, Buffer>();
+    const observedBlobs: Buffer[] = [];
+    let tamperNextDownload = false;
+    let ticketCounter = 0;
+    let piiB: PiiProxy | undefined;
+    let serverBaseUrl = "";
+
+    const relayServer = http.createServer((req, res) => {
+      void (async () => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        if (req.method === "GET" && url.pathname === "/api/community/machines/cm_B") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ e2eePubKey: keyB.pubKeyB64Url, hostFingerprint: "b".repeat(64) }));
+          return;
+        }
+        if (
+          req.method === "POST"
+          && (url.pathname === "/api/community/machines/cm_B/transfer-ticket"
+            || url.pathname === "/api/community/machines/cm_B/work-transfer-ticket")
+        ) {
+          ticketCounter += 1;
+          const transferId = `tr_${ticketCounter.toString(16).padStart(32, "0")}`;
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            transferId,
+            uploadToken: `put_${transferId}`,
+            downloadToken: `get_${transferId}`,
+            maxBytes: 25 * 1024 * 1024,
+            expiresAt: new Date(Date.now() + 180_000).toISOString(),
+          }));
+          return;
+        }
+        const blobMatch = /^\/api\/community\/machines\/transfer-blobs\/(tr_[a-f0-9]{32})$/.exec(url.pathname);
+        if (blobMatch) {
+          const transferId = blobMatch[1]!;
+          if (req.method === "PUT") {
+            const chunks: Buffer[] = [];
+            for await (const c of req) chunks.push(c as Buffer);
+            const buf = Buffer.concat(chunks);
+            blobStore.set(transferId, buf);
+            observedBlobs.push(buf);
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true, transferId, bytes: buf.byteLength }));
+            return;
+          }
+          if (req.method === "GET") {
+            const stored = blobStore.get(transferId);
+            if (!stored) {
+              res.writeHead(404, { "content-type": "application/json" });
+              res.end(JSON.stringify({ error: "not found" }));
+              return;
+            }
+            blobStore.delete(transferId);
+            const out = tamperNextDownload ? Buffer.concat([Buffer.from([stored[0]! ^ 0xff]), stored.subarray(1)]) : stored;
+            tamperNextDownload = false;
+            res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(out.byteLength) });
+            res.end(out);
+            return;
+          }
+          if (req.method === "DELETE") {
+            blobStore.delete(transferId);
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+        }
+        if (
+          req.method === "POST"
+          && (url.pathname === "/api/community/machines/cm_B/local-clones/tunnel"
+            || url.pathname === "/api/community/machines/cm_B/work-tunnel")
+        ) {
+          const chunks: Buffer[] = [];
+          for await (const c of req) chunks.push(c as Buffer);
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { requestId: string; envelope: E2eeEnvelope };
+          const isWork = url.pathname.endsWith("/work-tunnel");
+          const wtId = String(req.headers["x-work-thread-id"] ?? "");
+          const agentId = isWork ? `work:${wtId}` : String(req.headers["x-agent-id"] ?? "bot_1");
+          const frameRes = await handleRemoteComputerTunnelReq(
+            {
+              type: "machine:tunnel_req",
+              requestId: parsed.requestId,
+              kind: "rpc",
+              agentId,
+              sourceMachineId: "cm_A",
+              sourcePubKey: keyA.pubKeyB64Url,
+              envelope: parsed.envelope,
+            },
+            {
+              selfMachineId: "cm_B",
+              e2eeKey: keyB,
+              peerKeyPinStore: pinStoreB,
+              replayGuard: replayGuardB,
+              computerController: controllerB,
+              piiProxy: piiB,
+              serverBaseUrl,
+              hasLocalBot: () => false,
+            },
+          );
+          res.writeHead(frameRes.status, { "content-type": "application/json" });
+          res.end(JSON.stringify(frameRes));
+          return;
+        }
+        res.writeHead(404);
+        res.end("{}");
+      })();
+    });
+    await new Promise<void>((resolve) => relayServer.listen(0, "127.0.0.1", () => resolve()));
+    const relayPort = (relayServer.address() as { port: number }).port;
+    serverBaseUrl = `http://127.0.0.1:${relayPort}`;
+    cleanups.push(() => new Promise<void>((resolve) => relayServer.close(() => resolve())));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: serverBaseUrl, voucherDir: path.join(dirA, "vouchers") });
+    const mainBot = broker.mint("bot_1", "l1", ["read", "send"], "crk_bot1");
+    const roBot = broker.mint("bot_ro", "l2", ["read"], "crk_botro");
+    const work = broker.mintWorkThread("wt_99", "cmk_machine_a");
+
+    const localShotPathA = path.join(dirA, "local-screen.png");
+    fs.writeFileSync(localShotPathA, bigShotBytes);
+    const proxy = await startCredentialProxy(broker, {
+      localServices: {
+        machineId: "cm_A",
+        hostFingerprint: "a".repeat(64),
+        e2eeKey: keyA,
+        peerKeyPinStore: pinStoreA,
+        pii: makeBlockingPiiProxy("SUPER_SECRET_A"),
+      },
+      computerDriverFactory: () => {
+        const base = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+        return {
+          ...base,
+          execute: async (cmd) => {
+            if (cmd.op === "captureDisplay") {
+              return {
+                ok: true,
+                displays: [{ index: 0, id: "d0", width: 2560, height: 1600, scale: 2, isPrimary: true }],
+                displayIndex: 0,
+                screenshot: { path: localShotPathA, format: "png", width: 2560, height: 1600 },
+              };
+            }
+            return base.execute(cmd);
+          },
+        };
+      },
+    });
+    cleanups.push(() => proxy.close());
+
+    const post = (voucher: string, body: unknown, machine?: string) =>
+      fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}${machine ? `?machine=${encodeURIComponent(machine)}` : ""}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    // 1. Remote binary pull (400 KiB with NUL bytes & distinctive marker — verifies E2EE confidentiality + delete-on-read)
+    const pullSourceB = path.join(dirB, "artifact.bin");
+    const pullBytes = Buffer.alloc(400 * 1024);
+    Buffer.from("UNIQUE_BINARY_PULL_MARKER_9981\0\xff\xfe", "latin1").copy(pullBytes, 0);
+    for (let i = 64; i < pullBytes.length; i += 1) pullBytes[i] = (i * 17 + 3) & 0xff;
+    fs.writeFileSync(pullSourceB, pullBytes);
+
+    const pullDestA = path.join(dirA, "pulled", "artifact.bin");
+    const pullRes = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: pullSourceB, saveTo: pullDestA, mkdirp: true } },
+      "cm_B",
+    );
+    expect(pullRes.status).toBe(200);
+    const pullJson = (await pullRes.json()) as { success: { savedTo: string; bytes: number; sha256: string } };
+    expect(pullJson.success.savedTo).toBe(pullDestA);
+    expect(pullJson.success.bytes).toBe(pullBytes.byteLength);
+    expect(fs.readFileSync(pullDestA)).toEqual(pullBytes);
+    expect(blobStore.size).toBe(0);
+    expect(observedBlobs.at(-1)!.toString("latin1")).not.toContain("UNIQUE_BINARY_PULL_MARKER_9981");
+
+    // 2. Remote binary push (380 KiB into existing directory on B -> auto-joins basename)
+    const pushSourceA = path.join(dirA, "bundle.bin");
+    const pushBytes = Buffer.alloc(380 * 1024);
+    Buffer.from("UNIQUE_BINARY_PUSH_MARKER_7742\0\x00\xab", "latin1").copy(pushBytes, 0);
+    for (let i = 64; i < pushBytes.length; i += 1) pushBytes[i] = (i * 13 + 7) & 0xff;
+    fs.writeFileSync(pushSourceA, pushBytes);
+
+    const pushDirB = path.join(dirB, "uploads");
+    fs.mkdirSync(pushDirB);
+    const pushRes = await post(
+      work.voucher,
+      { op: "writeFile", params: { path: pushDirB, fromPath: pushSourceA } },
+      "cm_B",
+    );
+    expect(pushRes.status).toBe(200);
+    const pushJson = (await pushRes.json()) as { success: { path: string; bytesWritten: number } };
+    expect(pushJson.success.path).toBe(path.join(pushDirB, "bundle.bin"));
+    expect(pushJson.success.bytesWritten).toBe(pushBytes.byteLength);
+    expect(fs.readFileSync(path.join(pushDirB, "bundle.bin"))).toEqual(pushBytes);
+    expect(blobStore.size).toBe(0);
+    expect(observedBlobs.at(-1)!.toString("latin1")).not.toContain("UNIQUE_BINARY_PUSH_MARKER_7742");
+
+    // 3. 0-byte empty file pull & push (zero R2 blob uploads)
+    const blobsBeforeEmpty = observedBlobs.length;
+    const emptyB = path.join(dirB, "empty.bin");
+    fs.writeFileSync(emptyB, Buffer.alloc(0));
+    const emptyPullA = path.join(dirA, "empty-pulled.bin");
+    expect((await post(mainBot.voucher, { op: "readFile", params: { path: emptyB, saveTo: emptyPullA } }, "cm_B")).status).toBe(200);
+    expect(fs.readFileSync(emptyPullA).byteLength).toBe(0);
+    const emptyPushB = path.join(dirB, "empty-pushed.bin");
+    expect((await post(mainBot.voucher, { op: "writeFile", params: { path: emptyPushB, fromPath: emptyPullA } }, "cm_B")).status).toBe(200);
+    expect(fs.readFileSync(emptyPushB).byteLength).toBe(0);
+    expect(observedBlobs.length).toBe(blobsBeforeEmpty);
+
+    // 4. Oversized >320 KiB remote screenshot transfers transparently through E2EE blob with bytes + sha256, and supports saveTo identically to local
+    const bigShotRes = await post(mainBot.voucher, { op: "captureDisplay" }, "cm_B");
+    expect(bigShotRes.status).toBe(200);
+    const bigShotJson = (await bigShotRes.json()) as {
+      success: { screenshot: { path?: string; bytes?: number; sha256?: string; hint?: string; transferBlob?: unknown } };
+    };
+    expect(bigShotJson.success.screenshot.hint).toBeUndefined();
+    expect(bigShotJson.success.screenshot.transferBlob).toBeUndefined();
+    expect(bigShotJson.success.screenshot.path).toBeTruthy();
+    expect(bigShotJson.success.screenshot.bytes).toBe(bigShotBytes.byteLength);
+    expect(bigShotJson.success.screenshot.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(fs.readFileSync(bigShotJson.success.screenshot.path!)).toEqual(bigShotBytes);
+    cleanups.push(() => fs.rmSync(bigShotJson.success.screenshot.path!, { force: true }));
+    expect(blobStore.size).toBe(0);
+
+    const savedShotPath = path.join(dirA, "captures", "screen-b.png");
+    const savedShotRes = await post(
+      mainBot.voucher,
+      { op: "captureDisplay", params: { format: "png", maxEdge: 2560, saveTo: savedShotPath, mkdirp: true } },
+      "cm_B",
+    );
+    expect(savedShotRes.status).toBe(200);
+    const savedShotJson = (await savedShotRes.json()) as { success: { screenshot: { path?: string; bytes?: number; sha256?: string } } };
+    expect(savedShotJson.success.screenshot.path).toBe(savedShotPath);
+    expect(savedShotJson.success.screenshot.bytes).toBe(bigShotBytes.byteLength);
+    expect(savedShotJson.success.screenshot.sha256).toBe(bigShotJson.success.screenshot.sha256);
+    expect(fs.readFileSync(savedShotPath)).toEqual(bigShotBytes);
+    expect(blobStore.size).toBe(0);
+
+    // Schema readFile / writeFile expose binaryExample for self-contained discovery
+    const readSchema = await describeAllComputerSchemas("readFile");
+    const writeSchema = await describeAllComputerSchemas("writeFile");
+    expect((readSchema as { binaryExample?: unknown }).binaryExample).toEqual({ path: "~/shot.png", saveTo: "./shot.png" });
+    expect((writeSchema as { binaryExample?: unknown }).binaryExample).toEqual({ path: "~/app.zip", fromPath: "./app.zip", mkdirp: true });
+
+    // 5. Dual-side binary + path/filename PII protection (Machine A blocks secret push & secret path; Machine B blocks secret pull & filename)
+    const blobsBeforePii = observedBlobs.length;
+    const secretPushA = path.join(dirA, "leak.env");
+    fs.writeFileSync(secretPushA, "API_KEY=SUPER_SECRET_A\n");
+    const blockedPush = await post(
+      mainBot.voucher,
+      { op: "writeFile", params: { path: path.join(dirB, "leak.env"), fromPath: secretPushA } },
+      "cm_B",
+    );
+    expect(blockedPush.status).toBe(422);
+    expect(await blockedPush.json()).toMatchObject({ code: "PII_BLOCKED" });
+
+    // Machine A PII blocks sensitive remote path BEFORE calling Machine B
+    const blockedPullPathA = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: path.join(dirB, "SUPER_SECRET_A.bin"), saveTo: path.join(dirA, "out.bin") } },
+      "cm_B",
+    );
+    expect(blockedPullPathA.status).toBe(422);
+    expect(await blockedPullPathA.json()).toMatchObject({ code: "PII_BLOCKED" });
+
+    piiB = makeBlockingPiiProxy("TARGET_SECRET_B");
+    const secretPullB = path.join(dirB, "secret-b.env");
+    fs.writeFileSync(secretPullB, "TOKEN=TARGET_SECRET_B\n");
+    const blockedPull = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: secretPullB, saveTo: path.join(dirA, "nope.env") } },
+      "cm_B",
+    );
+    expect(blockedPull.status).toBe(422);
+    expect(await blockedPull.json()).toMatchObject({ code: "PII_BLOCKED" });
+
+    // Filename-only PII on Machine B (clean file body, secret filename) is also blocked!
+    const secretNameB = path.join(dirB, "TARGET_SECRET_B.bin");
+    fs.writeFileSync(secretNameB, Buffer.from([1, 2, 3, 4]));
+    const blockedNamePull = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: secretNameB, saveTo: path.join(dirA, "nope2.bin") } },
+      "cm_B",
+    );
+    expect(blockedNamePull.status).toBe(422);
+    expect(await blockedNamePull.json()).toMatchObject({ code: "PII_BLOCKED" });
+    expect(observedBlobs.length).toBe(blobsBeforePii);
+    piiB = undefined;
+
+    // 6. Tampered ciphertext rejected fail-closed by GCM tag (destination not written)
+    tamperNextDownload = true;
+    const tamperedDest = path.join(dirA, "tampered.bin");
+    const tamperedRes = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: pullSourceB, saveTo: tamperedDest } },
+      "cm_B",
+    );
+    expect(tamperedRes.status).toBe(500);
+    expect(await tamperedRes.json()).toMatchObject({ code: "verification_failed" });
+    expect(fs.existsSync(tamperedDest)).toBe(false);
+
+    // 7. Validation & security guards: read-only voucher 403 (writeFile, readFile saveTo, captureDisplay saveTo — local & remote),
+    //    source & dest symlink refusal 403 (O_NOFOLLOW), batch 400, conflicting flags 400
+    expect((await post(roBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "x.bin"), fromPath: pushSourceA } }, "cm_B")).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "ro.bin") } }, "cm_B")).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "readFile", params: { path: pushSourceA, saveTo: path.join(dirA, "ro-local.bin") } })).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "captureDisplay", params: { saveTo: path.join(dirA, "ro-shot.png") } }, "cm_B")).status).toBe(403);
+    expect((await post(roBot.voucher, { op: "captureDisplay", params: { saveTo: path.join(dirA, "ro-shot-local.png") } })).status).toBe(403);
+    const symA = path.join(dirA, "sym-dest");
+    fs.symlinkSync(pullDestA, symA);
+    expect((await post(mainBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: symA } }, "cm_B")).status).toBe(403);
+    // Source symlink refused (O_NOFOLLOW) on both push fromPath and pull path
+    expect((await post(mainBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "sym-push.bin"), fromPath: symA } }, "cm_B")).status).toBe(403);
+    const symB = path.join(dirB, "sym-src");
+    fs.symlinkSync(pullSourceB, symB);
+    expect((await post(mainBot.voucher, { op: "readFile", params: { path: symB, saveTo: path.join(dirA, "sym-pull.bin") } }, "cm_B")).status).toBe(403);
+    expect((await post(mainBot.voucher, [{ op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "b.bin") } }], "cm_B")).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "readFile", params: { path: pushSourceA, saveTo: path.join(dirA, "b-local.bin") } }])).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "captureDisplay", params: { saveTo: path.join(dirA, "b-shot.png") } }], "cm_B")).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "captureDisplay", params: { saveTo: path.join(dirA, "b-shot-local.png") } }])).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "captureDisplay", params: { mkdirp: true } }])).status).toBe(400);
+    expect((await post(mainBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "c.bin"), maxBytes: 10 } }, "cm_B")).status).toBe(400);
+    expect((await post(mainBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "d.bin"), content: "x", fromPath: pushSourceA } }, "cm_B")).status).toBe(400);
+
+    // High-frequency GUI ops & JPEG observe skip transfer-ticket pre-mint (preserve 1-RTT fast path & rate limit budget)
+    const ticketsBeforeGui = ticketCounter;
+    expect((await post(mainBot.voucher, { op: "observe", params: { app: "Notes", screenshotFormat: "jpeg" } }, "cm_B")).status).toBe(200);
+    expect((await post(mainBot.voucher, { op: "status" }, "cm_B")).status).toBe(200);
+    expect(ticketCounter).toBe(ticketsBeforeGui);
+
+    // 8. Local readFile(saveTo), writeFile(fromPath), and captureDisplay(saveTo) share the exact same unified contract
+    const localCopyA = path.join(dirA, "local-copied.bin");
+    expect((await post(mainBot.voucher, { op: "readFile", params: { path: pushSourceA, saveTo: localCopyA } })).status).toBe(200);
+    expect(fs.readFileSync(localCopyA)).toEqual(pushBytes);
+    const localWriteA = path.join(dirA, "local-written.bin");
+    expect((await post(mainBot.voucher, { op: "writeFile", params: { path: localWriteA, fromPath: localCopyA } })).status).toBe(200);
+    expect(fs.readFileSync(localWriteA)).toEqual(pushBytes);
+    const localSavedShotA = path.join(dirA, "local-caps", "screen-a.png");
+    const localShotRes = await post(
+      mainBot.voucher,
+      { op: "captureDisplay", params: { format: "png", saveTo: localSavedShotA, mkdirp: true } },
+    );
+    expect(localShotRes.status).toBe(200);
+    const localShotJson = (await localShotRes.json()) as { success: { screenshot: { path?: string; bytes?: number; sha256?: string } } };
+    expect(localShotJson.success.screenshot.path).toBe(localSavedShotA);
+    expect(localShotJson.success.screenshot.bytes).toBe(bigShotBytes.byteLength);
+    expect(localShotJson.success.screenshot.sha256).toBe(bigShotJson.success.screenshot.sha256);
+    expect(fs.readFileSync(localSavedShotA)).toEqual(bigShotBytes);
+    expect((await post(mainBot.voucher, { op: "captureDisplay", params: { mkdirp: true } })).status).toBe(400);
+    expect((await post(mainBot.voucher, { op: "captureDisplay", params: { saveTo: localSavedShotA, mkdirp: "yes" } })).status).toBe(400);
+  });
+
+  it("covers remote-transfer crypto/HTTP/fs edge cases, requestTransferTicket errors, and old-daemon unsupported_operation hints", async () => {
+    const {
+      decryptTransferBlob,
+      deleteTransferBlobBestEffort,
+      downloadTransferBlob,
+      encryptTransferBlob,
+      expandTransferPath,
+      generateTransferKey,
+      uploadTransferBlob,
+    } = await import("./remote-transfer.js");
+    const { createRemoteTunnelClient } = await import("./proxy-remote-tunnel.js");
+
+    const tid = `tr_${"a".repeat(32)}`;
+    const k = generateTransferKey();
+    const { ciphertextWithTag, sha256 } = encryptTransferBlob(Buffer.from("hello"), k.keyBase64, k.ivBase64, tid);
+    expect(decryptTransferBlob(ciphertextWithTag, k.keyBase64, k.ivBase64, tid, sha256).toString("utf8")).toBe("hello");
+
+    expect(() => encryptTransferBlob(Buffer.from("x"), k.keyBase64, k.ivBase64, "bad_id")).toThrow(/Invalid transfer ID/);
+    expect(() => encryptTransferBlob(Buffer.from("x"), "c2hvcnQ=", k.ivBase64, tid)).toThrow(/Invalid E2EE transfer key/);
+    expect(() => decryptTransferBlob(Buffer.alloc(4), k.keyBase64, k.ivBase64, tid)).toThrow(/truncated/);
+    expect(() => decryptTransferBlob(ciphertextWithTag, k.keyBase64, k.ivBase64, tid, "0".repeat(64))).toThrow(/SHA-256/);
+    // AAD mismatch (different transferId) rejected fail-closed
+    expect(() => decryptTransferBlob(ciphertextWithTag, k.keyBase64, k.ivBase64, `tr_${"b".repeat(32)}`, sha256)).toThrow(/decrypt/);
+    // Overflow screenshot upload failure produces actionable hint instead of empty object
+    const bigTmp = path.join(mkTmp("alook-overflow-fail-"), "big.png");
+    fs.writeFileSync(bigTmp, Buffer.alloc(350 * 1024, 1));
+    const failShotPayload = { screenshot: { path: bigTmp, format: "png" } };
+    await inlineRemoteScreenshots(failShotPayload, true, {
+      maxBytes: 1024 * 1024,
+      upload: async () => { throw new Error("r2 unavailable"); },
+    });
+    expect((failShotPayload.screenshot as { hint?: string }).hint).toContain("ephemeral upload failed");
+    // sanitizeTransferFilename strips Windows separators and rejects traversal
+    const { sanitizeTransferFilename } = await import("./remote-transfer.js");
+    expect(sanitizeTransferFilename("D:\\tmp\\sub\\pic.png")).toBe("pic.png");
+    expect(sanitizeTransferFilename("..")).toBeUndefined();
+    expect(sanitizeTransferFilename("a\0b.png")).toBeUndefined();
+    expect(() => expandTransferPath("   ", "path")).toThrow(/valid non-empty/);
+    expect(expandTransferPath("~", "path")).toBe(os.homedir());
+    expect(expandTransferPath("~/sub/a.bin", "path")).toBe(path.join(os.homedir(), "sub", "a.bin"));
+
+    // HTTP upload / download / delete error paths
+    await expect(uploadTransferBlob("", tid, "tok", ciphertextWithTag)).rejects.toThrow(/not configured/);
+    await expect(
+      uploadTransferBlob("http://127.0.0.1:1", tid, "tok", ciphertextWithTag, (async () => Response.json({ error: "too big" }, { status: 413 })) as typeof fetch),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      downloadTransferBlob("http://127.0.0.1:1", tid, "tok", 1024, (async () => Response.json({ error: "gone" }, { status: 404 })) as typeof fetch),
+    ).rejects.toMatchObject({ code: "helper_unavailable" });
+    await expect(
+      downloadTransferBlob(
+        "http://127.0.0.1:1",
+        tid,
+        "tok",
+        4,
+        (async () => new Response(new Uint8Array([1, 2, 3, 4, 5, 6]), { status: 200 })) as typeof fetch,
+      ),
+    ).rejects.toMatchObject({ code: "verification_failed" });
+    await deleteTransferBlobBestEffort("http://127.0.0.1:1", tid, "tok", (async () => {
+      throw new Error("network down");
+    }) as typeof fetch);
+
+    // requestTransferTicket error & invalid payload paths
+    const dir = mkTmp("alook-ticket-err-");
+    const kA = loadOrCreateMachineE2eeKey(path.join(dir, "a.json"));
+    const kB = loadOrCreateMachineE2eeKey(path.join(dir, "b.json"));
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(dir, "v") });
+    const botReg = { agentId: "bot_1", launchId: "l1", capabilities: new Set(["read", "send"] as const), runnerKey: "crk_1" };
+
+    const noKeyClient = createRemoteTunnelClient({ broker, fetchUpstream: async () => new Response("{}") });
+    expect(await noKeyClient.requestTransferTicket("cm_B", botReg)).toMatchObject({ ok: false, status: 503 });
+
+    let nextTicketResp: () => Promise<Response> = async () => Response.json({ error: "offline", code: "MACHINE_OFFLINE" }, { status: 503 });
+    const client = createRemoteTunnelClient({
+      broker,
+      selfMachineId: "cm_A",
+      e2eeKey: kA,
+      peerKeyPinStore: new PeerKeyPinStore(),
+      fetchUpstream: async () => nextTicketResp(),
+    });
+    expect(await client.requestTransferTicket("cm_B", botReg)).toMatchObject({ ok: false, status: 503 });
+    nextTicketResp = async () => Response.json({ transferId: "incomplete" }, { status: 200 });
+    expect(await client.requestTransferTicket("cm_B", botReg)).toMatchObject({ ok: false, status: 502 });
+    nextTicketResp = async () => {
+      const err = new Error("timed out");
+      err.name = "TimeoutError";
+      throw err;
+    };
+    expect(await client.requestTransferTicket("cm_B", botReg)).toMatchObject({ ok: false, status: 504 });
+
+    // Target machine rejects invalid file_pull / file_push inner payloads cleanly
+    const ctrl = createLazyComputerDriverController(() =>
+      createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
+    );
+    cleanups.push(() => ctrl.dispose());
+    const pinB = new PeerKeyPinStore(path.join(dir, "pins-b.json"));
+    const replayB = new TunnelReplayGuard();
+    const { sealTunnelReq, openTunnelRes } = await import("../clones/e2ee.js");
+    const callB = async (reqId: string, inner: unknown, serverBaseUrl?: string) => {
+      const aad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: reqId, kind: "rpc" as const };
+      const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, inner);
+      const res = await handleRemoteComputerTunnelReq(
+        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
+        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, serverBaseUrl, hasLocalBot: () => false },
+      );
+      return openTunnelRes<{ status: number; body: Record<string, unknown> }>(resKey, aad, res.envelope!);
+    };
+    expect((await callB("r_pull_bad", { kind: "file_pull", path: 123 })).status).toBe(400);
+    expect((await callB("r_pull_nosrv", { kind: "file_pull", path: "/tmp/x", transfer: { transferId: tid, uploadToken: "t", ...k, maxBytes: 1024 } })).status).toBe(503);
+    expect((await callB("r_push_bad", { kind: "file_push", path: "/tmp/x", bytes: -1, sha256: "0" })).status).toBe(400);
+    expect((await callB("r_push_notk", { kind: "file_push", path: "/tmp/x", bytes: 5, sha256: "0".repeat(64) })).status).toBe(400);
+    expect((await callB("r_push_nosrv", { kind: "file_push", path: "/tmp/x", bytes: 5, sha256: "0".repeat(64), transfer: { transferId: tid, downloadToken: "t", ...k } })).status).toBe(503);
+    expect((await callB("r_push_badempty", { kind: "file_push", path: "/tmp/x", bytes: 0, sha256: "0".repeat(64) })).status).toBe(500);
+    const unknownKind = await callB("r_unknown_kind", { kind: "future_op" });
+    expect(unknownKind.status).toBe(400);
+    expect(unknownKind.body).toMatchObject({ code: "unsupported_operation" });
   });
 });
