@@ -4,7 +4,6 @@ const LOCAL_REF_PREFIX_RE = /^\/+\.local(?:\/|#|$)/i;
 const POS_INT_RE = /^[1-9]\d*$/;
 export const LOCAL_MACHINE_ID_RE = /^cm_[A-Za-z0-9_-]{1,64}$/;
 export const LOCAL_BEACON_RE = /^l[0-9a-f]{3}$/i;
-export const REMOTE_BEACON_RE = /^(cm_[A-Za-z0-9_-]{1,64}):([rR][0-9a-fA-F]{3})$/;
 
 export interface ParsedLocalClonesTarget {
   machineId: string | null;
@@ -16,16 +15,6 @@ export interface ParsedLocalClonesTarget {
 export const isLocalRef = (rawRef: string): boolean => LOCAL_REF_PREFIX_RE.test(rawRef.trim());
 export const isValidLocalMachineId = (raw: string): boolean => LOCAL_MACHINE_ID_RE.test(raw);
 export const isLocalBeaconSyntax = (raw: string): boolean => LOCAL_BEACON_RE.test(raw.trim());
-
-export function parseRemoteBeacon(raw: string): { machineId: string; shortId: string } | null {
-  const m = REMOTE_BEACON_RE.exec(raw.trim());
-  return m ? { machineId: m[1]!, shortId: m[2]!.toLowerCase() } : null;
-}
-
-export function formatLocalClonesBase(machineId?: string | null): string {
-  const clean = machineId?.trim();
-  return clean && isValidLocalMachineId(clean) ? `/${LOCAL_SERVER}/${clean}` : LOCAL_CLONES_REF;
-}
 
 function parseSeqToken(token: string, strict: boolean): number | null {
   if (strict) {

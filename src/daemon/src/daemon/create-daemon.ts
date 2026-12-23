@@ -806,7 +806,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
             if (result.status === "rejected") failures.push(result.reason);
           }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
-          try { await computerController.dispose(); } catch (error) { failures.push(error); }
+          try {
+            await computerController.dispose();
+          } catch (error) {
+            failures.push(error);
+          }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }
         } finally {

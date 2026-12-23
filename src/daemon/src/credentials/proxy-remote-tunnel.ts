@@ -17,6 +17,7 @@ import {
   sameHostForbiddenBody,
   type MachineTunnelResFrame,
 } from "../server/contract.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
 
@@ -37,6 +38,9 @@ interface CachedPeerInfo {
   pubKey: string;
   hostFingerprint?: string;
 }
+
+const WORK_THREAD_KEY_MISMATCH_ERROR =
+  "Target machine's E2EE key changed (reinstalled or rotated). Remove the stale peer pin or re-pair the target machine to trust the new key.";
 
 export function createRemoteTunnelClient(deps: {
   fetchUpstream: (pathname: string, init: UpstreamFetchInit) => Promise<UpstreamFetchResponse>;
@@ -70,14 +74,21 @@ export function createRemoteTunnelClient(deps: {
     body: { error, code, ...(hint ? { hint } : {}) },
   });
 
+  const pinNamespaceFor = (reg: InternalRegistration): string =>
+    reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
+
+  const keyMismatchMsg = (reg: InternalRegistration): string =>
+    reg.workThread ? WORK_THREAD_KEY_MISMATCH_ERROR : E2EE_KEY_MISMATCH_ACTIONABLE_ERROR;
+
   const resolvePeerInfo = async (
     targetMachineId: string,
     reg: InternalRegistration,
   ): Promise<{ ok: true; peer: CachedPeerInfo } | { ok: false; status: number; body: unknown }> => {
-    const cacheKey = `${reg.agentId}\0${targetMachineId}`;
+    const pinAgentId = pinNamespaceFor(reg);
+    const cacheKey = `${pinAgentId}\0${targetMachineId}`;
     let pinned: string | undefined;
     try {
-      pinned = peerKeyPinStore.get(reg.agentId, targetMachineId);
+      pinned = peerKeyPinStore.get(pinAgentId, targetMachineId);
     } catch (err) {
       return {
         ok: false,
@@ -91,7 +102,7 @@ export function createRemoteTunnelClient(deps: {
       if (!pinned) {
         peerCache.delete(cacheKey);
       } else if (cached.pubKey !== pinned) {
-        return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR) };
+        return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg)) };
       } else {
         return { ok: true, peer: cached };
       }
@@ -117,7 +128,7 @@ export function createRemoteTunnelClient(deps: {
       return { ok: false, ...tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR) };
     }
     if (pinned && json.e2eePubKey !== pinned) {
-      return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR) };
+      return { ok: false, ...tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg)) };
     }
     return {
       ok: true,
@@ -175,10 +186,10 @@ export function createRemoteTunnelClient(deps: {
           return tunnelErr(426, E2EE_UPGRADE_REQUIRED_CODE, E2EE_UPGRADE_REQUIRED_ERROR);
         }
         if (up.status === 409 && wire.code === "E2EE_KEY_MISMATCH") {
-          return tunnelErr(409, "E2EE_KEY_MISMATCH", E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+          return tunnelErr(409, "E2EE_KEY_MISMATCH", keyMismatchMsg(reg));
         }
         if (up.status === 403 && wire.code === E2EE_KEY_PIN_MISMATCH_CODE) {
-          return tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+          return tunnelErr(403, E2EE_KEY_PIN_MISMATCH_CODE, keyMismatchMsg(reg));
         }
         if (up.status !== 200 || !wire.envelope) {
           return tunnelErr(
@@ -210,8 +221,9 @@ export function createRemoteTunnelClient(deps: {
         ) {
           return tunnelErr(502, "invalid_upstream_response", "remote machine returned invalid tunnel response");
         }
-        peerKeyPinStore.pin(reg.agentId, targetMachineId, resolved.peer.pubKey);
-        peerCache.set(`${reg.agentId}\0${targetMachineId}`, resolved.peer);
+        const pinAgentId = pinNamespaceFor(reg);
+        peerKeyPinStore.pin(pinAgentId, targetMachineId, resolved.peer.pubKey);
+        peerCache.set(`${pinAgentId}\0${targetMachineId}`, resolved.peer);
         return { status: decrypted.status, body: decrypted.body };
       } catch (err) {
         if (err instanceof E2eeTrustStoreError) return tunnelErr(503, err.code, err.message);

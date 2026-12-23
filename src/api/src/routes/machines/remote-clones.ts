@@ -1,7 +1,6 @@
 import {
   E2eeEnvelopeSchema,
   extractMachineE2eePubKey,
-  formatHandle,
   isSamePhysicalHost,
   isValidLocalMachineId,
   readBoundedJsonRequest,
@@ -42,7 +41,6 @@ async function relayEncryptedTunnel(
     sourceMachineId: string
     targetId: string
     agentId: string
-    mainBot?: { botId: string; handle: string; name: string; authorizedAt: number; ownerHandle?: string }
   },
 ) {
   if (!isValidLocalMachineId(input.targetId)) {
@@ -89,7 +87,6 @@ async function relayEncryptedTunnel(
     sourceMachineId: input.sourceMachineId,
     sourcePubKey,
     envelope: parsed.data.envelope,
-    ...(input.mainBot ? { mainBot: input.mainBot } : {}),
   }
   try {
     const res = await wsDoFetch(
@@ -145,10 +142,7 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
       return jsonError(c, 400, "cannot tunnel to bot's own machine", "SELF_MACHINE_FORBIDDEN")
     }
     const db = getPrimaryDb(c.env.DB)
-    const [bot, owner] = await Promise.all([
-      queries.communityBot.getBotOwnedBy(db, actor.userId, actor.ownerUserId),
-      queries.user.getUserPublic(db, actor.ownerUserId),
-    ])
+    const bot = await queries.communityBot.getBotOwnedBy(db, actor.userId, actor.ownerUserId)
     if (!bot || !bot.isActive) {
       return jsonError(c, 403, "bot not found or inactive", "BOT_NOT_FOUND")
     }
@@ -165,13 +159,6 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
       sourceMachineId: actor.machineId,
       targetId,
       agentId: bot.id,
-      mainBot: {
-        botId: bot.id,
-        handle: formatHandle(bot.name, bot.discriminator),
-        name: bot.name,
-        authorizedAt: Date.now(),
-        ...(owner ? { ownerHandle: formatHandle(owner.name, owner.discriminator) } : {}),
-      },
     })
   })
   .post("/:id/work-tunnel", requireDaemonAuth(), async (c) => {

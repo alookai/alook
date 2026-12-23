@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 import { Command } from "commander";
-import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
+import { loadOrCreateMachineE2eeKey, openAndSealTunnel } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { dispatchComputerPayload, registerComputerCommands } from "../cli/cli-computer-commands.js";
 import { LOCAL_CLONES_PATH, LOCAL_COMPUTER_PATH } from "./local-paths.js";
@@ -20,6 +20,7 @@ import {
   handleRemoteComputerTunnelReq,
 } from "./proxy-local-computer.js";
 import type { PiiProxy } from "../pii/proxy.js";
+import { PiiError } from "../pii/evaluator.js";
 import type { E2eeEnvelope } from "@alook/shared";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -304,28 +305,97 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     cleanups.push(() => fs.rmSync(shotJson.success.screenshot.path, { force: true }));
     expect(driverBFactoryCalls).toBe(1);
 
-    // Oversized screenshot (>384 KiB) degrades cleanly with actionable hint
+    // Oversized screenshot (>320 KiB) degrades cleanly with actionable hint
     const bigShotRes = await post(mainBot.voucher, { op: "captureDisplay", params: { maxEdge: 9999 } }, "cm_B");
     expect(bigShotRes.status).toBe(200);
     const bigJson = (await bigShotRes.json()) as { success: { screenshot: { path?: string; hint?: string } } };
     expect(bigJson.success.screenshot.path).toBeUndefined();
-    expect(bigJson.success.screenshot.hint).toContain("384 KiB");
+    expect(bigJson.success.screenshot.hint).toContain("320 KiB");
 
-    // 6. Machine A outgoing PII filter blocks sensitive command before reaching relay
+    // 6. Machine A outgoing PII filter blocks sensitive command AND path/cwd before reaching relay
     const relayCountBeforePii = observedRelayPayloads.length;
     const piiARes = await post(mainBot.voucher, { op: "shell", params: { command: "echo SUPER_SECRET_A" } }, "cm_B");
     expect(piiARes.status).toBe(422);
     expect(await piiARes.json()).toMatchObject({ code: "PII_BLOCKED" });
+    const piiAPathRes = await post(
+      mainBot.voucher,
+      { op: "readFile", params: { path: path.join(dirB, "SUPER_SECRET_A.txt") } },
+      "cm_B",
+    );
+    expect(piiAPathRes.status).toBe(422);
+    expect(await piiAPathRes.json()).toMatchObject({ code: "PII_BLOCKED" });
     expect(observedRelayPayloads.length).toBe(relayCountBeforePii);
 
-    // 7. Machine B target PII filter blocks sensitive file content before leaving Machine B
+    // 7. Machine B target PII filter blocks sensitive file content on 200, non-200 partial batch, >16 KiB output, and fail-closed config errors
     piiB = makeBlockingPiiProxy("TARGET_SECRET_B");
     const secretFileB = path.join(dirB, "secret.txt");
     fs.writeFileSync(secretFileB, "token=TARGET_SECRET_B");
     const piiBRes = await post(mainBot.voucher, { op: "readFile", params: { path: secretFileB } }, "cm_B");
     expect(piiBRes.status).toBe(422);
     expect(await piiBRes.json()).toMatchObject({ code: "PII_BLOCKED" });
+
+    // Partial batch [readFile(secret), failingOp] would normally return 400 with details.steps[0] — PII MUST still block 422!
+    const partialPiiRes = await post(
+      mainBot.voucher,
+      [
+        { op: "readFile", params: { path: secretFileB } },
+        { op: "readFile", params: { path: path.join(dirB, "does-not-exist") } },
+      ],
+      "cm_B",
+    );
+    expect(partialPiiRes.status).toBe(422);
+    const partialPiiText = await partialPiiRes.text();
+    expect(partialPiiText).not.toContain("TARGET_SECRET_B");
+    expect(JSON.parse(partialPiiText)).toMatchObject({ code: "PII_BLOCKED" });
+
+    // Chunked PII scanning catches secrets past the 16 KiB single-item cap
+    const largeSecretFileB = path.join(dirB, "large-secret.txt");
+    fs.writeFileSync(largeSecretFileB, `${"a".repeat(20_000)}TARGET_SECRET_B`);
+    const largePiiRes = await post(mainBot.voucher, { op: "readFile", params: { path: largeSecretFileB } }, "cm_B");
+    expect(largePiiRes.status).toBe(422);
+    expect(await largePiiRes.json()).toMatchObject({ code: "PII_BLOCKED" });
+
+    // Corrupt target PII config fails closed as encrypted 422 PII_CONFIG_UNAVAILABLE (not 500)
+    piiB = {
+      hasEnabledFilters: () => { throw new PiiError("PII_CONFIG_UNAVAILABLE", "corrupt pipelines.json"); },
+      filterWithResult: async () => { throw new PiiError("PII_CONFIG_UNAVAILABLE", "corrupt pipelines.json"); },
+      filterBatchWithResult: async () => { throw new PiiError("PII_CONFIG_UNAVAILABLE", "corrupt pipelines.json"); },
+      local: async () => ({ revision: 1, plugins: [] }),
+    };
+    const corruptPiiRes = await post(mainBot.voucher, { op: "hostInfo" }, "cm_B");
+    expect(corruptPiiRes.status).toBe(422);
+    expect(await corruptPiiRes.json()).toMatchObject({ code: "PII_CONFIG_UNAVAILABLE" });
     piiB = undefined;
+
+    // Non-200 partial batch strips target screenshot.path without leaking host paths
+    const partialShotRes = await post(
+      mainBot.voucher,
+      [
+        { op: "captureDisplay" },
+        { op: "readFile", params: { path: path.join(dirB, "does-not-exist") } },
+      ],
+      "cm_B",
+    );
+    expect(partialShotRes.status).toBe(400);
+    const partialShotJson = (await partialShotRes.json()) as {
+      details: { steps: Array<{ result?: { screenshot?: { path?: string; dataBase64?: string } } }> };
+    };
+    expect(partialShotJson.details.steps[0]?.result?.screenshot?.path).toBeUndefined();
+    expect(partialShotJson.details.steps[0]?.result?.screenshot?.dataBase64).toBeUndefined();
+
+    // Multiple Workbench threads share a single bounded TOFU pin namespace ("work_threads")
+    const work2 = broker.mintWorkThread("wt_99", "cmk_machine_a");
+    expect((await post(work2.voucher, { op: "hostInfo" }, "cm_B")).status).toBe(200);
+    const persistedPinsA = JSON.parse(fs.readFileSync(path.join(dirA, "pins.json"), "utf8")) as {
+      pins: Record<string, Record<string, unknown>>;
+    };
+    expect(persistedPinsA.pins.work_threads?.cm_B).toBeDefined();
+    expect(Object.keys(persistedPinsA.pins).some((k) => k.startsWith("work:"))).toBe(false);
+    const persistedPinsB = JSON.parse(fs.readFileSync(path.join(dirB, "pins.json"), "utf8")) as {
+      pins: Record<string, Record<string, unknown>>;
+    };
+    expect(persistedPinsB.pins.work_threads?.cm_A).toBeDefined();
+    expect(Object.keys(persistedPinsB.pins).some((k) => k.startsWith("work:"))).toBe(false);
 
     // 8. Same physical host rejected 400 SAME_HOST_FORBIDDEN
     const sameHostRes = await post(mainBot.voucher, { op: "hostInfo" }, "cm_SAME");
@@ -466,7 +536,22 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(badMachine.status).toBe(400);
     expect(await badMachine.json()).toMatchObject({ code: "invalid_machine" });
 
-    // Target daemon rejects self-hosted bot (400 SELF_MACHINE_FORBIDDEN) and legacy non-computer payloads (400 unsupported_operation)
+    const dupMachine = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}?machine=cm_B&machine=cm_C`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bot.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ op: "hostInfo" }),
+    });
+    expect(dupMachine.status).toBe(400);
+    expect(await dupMachine.json()).toMatchObject({ code: "invalid_machine" });
+
+    if (process.platform !== "win32") {
+      const modeFile = path.join(dir, "private.txt");
+      fs.writeFileSync(modeFile, "v1", { mode: 0o600 });
+      await executeHostComputerOp("writeFile", { path: modeFile, content: "v2" });
+      expect(fs.statSync(modeFile).mode & 0o777).toBe(0o600);
+    }
+
+    // Target daemon rejects self-hosted bot, same sourceMachineId, oversized encrypted responses, and legacy non-computer payloads
     const kA = loadOrCreateMachineE2eeKey();
     const kB = loadOrCreateMachineE2eeKey();
     const pinStoreB = new PeerKeyPinStore();
@@ -483,6 +568,26 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       ),
     ).toMatchObject({ status: 400, code: "SELF_MACHINE_FORBIDDEN" });
 
+    const sameSrcAad = { src: "cm_B", dst: "cm_B", agentId: "bot_1", requestId: "req_same_src", kind: "rpc" as const };
+    const { envelope: sameSrcEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, sameSrcAad, { kind: "computer", payload: { op: "hostInfo" } });
+    expect(
+      await handleRemoteComputerTunnelReq(
+        { type: "machine:tunnel_req", requestId: "req_same_src", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_B", sourcePubKey: kA.pubKeyB64Url, envelope: sameSrcEnv },
+        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: ctrl, hasLocalBot: () => false },
+      ),
+    ).toMatchObject({ status: 400, code: "SELF_MACHINE_FORBIDDEN" });
+
+    const bigAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "req_big_res", kind: "rpc" as const };
+    const { envelope: bigReqEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, bigAad, { ok: true });
+    expect(
+      await openAndSealTunnel({
+        cmd: { type: "machine:tunnel_req", requestId: "req_big_res", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: bigReqEnv },
+        selfMachineId: "cm_B",
+        e2eeKey: kB,
+        handle: async () => ({ huge: "x".repeat(600 * 1024) }),
+      }),
+    ).toMatchObject({ status: 413, code: "PAYLOAD_TOO_LARGE" });
+
     const legacyAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "req_legacy", kind: "rpc" as const };
     const { envelope: legacyEnv, resKey: legacyResKey } = sealTunnelReq(kA, kB.pubKeyB64Url, legacyAad, { method: "GET", pathname: "/__alook/local/clones" });
     const legacyRes = await handleRemoteComputerTunnelReq(
@@ -493,6 +598,99 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(openTunnelRes(legacyResKey, legacyAad, legacyRes.envelope!)).toMatchObject({
       status: 400,
       body: { code: "unsupported_operation" },
+    });
+  });
+
+  it("handles remote tunnel client failure modes (unavailable, missing key, TOFU mismatch, upstream errors, timeout)", async () => {
+    const { createRemoteTunnelClient } = await import("./proxy-remote-tunnel.js");
+    const kA = loadOrCreateMachineE2eeKey();
+    const kB1 = loadOrCreateMachineE2eeKey();
+    const kB2 = loadOrCreateMachineE2eeKey();
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: mkTmp() });
+    const botReg = {
+      voucher: "v1",
+      agentId: "bot_1",
+      launchId: "l1",
+      capabilities: new Set(["read", "send"]),
+      runnerKey: "crk_1",
+    };
+    const wtReg = {
+      voucher: "v2",
+      agentId: "work:wt_1",
+      launchId: "l2",
+      capabilities: new Set(["read", "send"]),
+      runnerKey: "cmk_1",
+      workThread: { channelId: "wt_1" },
+    };
+
+    const noKeyClient = createRemoteTunnelClient({
+      broker,
+      fetchUpstream: async () => new Response("{}"),
+    });
+    expect(await noKeyClient.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+      status: 503,
+      body: { code: "tunnel_unavailable" },
+    });
+
+    let getResp: () => Promise<Response> = async () => Response.json({ error: "not found" }, { status: 404 });
+    let postResp: () => Promise<Response> = async () => new Response("not-json", { status: 502 });
+    const pinStore = new PeerKeyPinStore();
+    const client = createRemoteTunnelClient({
+      broker,
+      selfMachineId: "cm_A",
+      e2eeKey: kA,
+      peerKeyPinStore: pinStore,
+      fetchUpstream: async (pathname) => (pathname.endsWith("/tunnel") || pathname.endsWith("/work-tunnel") ? postResp() : getResp()),
+    });
+
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({ status: 404 });
+
+    getResp = async () => Response.json({ e2eePubKey: "bad" });
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+      status: 426,
+      body: { code: "E2EE_UPGRADE_REQUIRED" },
+    });
+
+    getResp = async () => Response.json({ e2eePubKey: kB1.pubKeyB64Url });
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+      status: 502,
+      body: { code: "invalid_upstream_response" },
+    });
+
+    postResp = async () => Response.json({ code: "E2EE_UPGRADE_REQUIRED" }, { status: 426 });
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({ status: 426 });
+
+    postResp = async () => Response.json({ code: "E2EE_KEY_MISMATCH" }, { status: 409 });
+    expect(await client.sendTunnelRpc("cm_B", wtReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("re-pair") },
+    });
+
+    postResp = async () => Response.json({ code: "E2EE_KEY_PIN_MISMATCH" }, { status: 403 });
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({ status: 403 });
+
+    postResp = async () => Response.json({ error: "offline", code: "MACHINE_OFFLINE", hint: "start daemon" }, { status: 503 });
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+      status: 503,
+      body: { code: "MACHINE_OFFLINE", hint: "start daemon" },
+    });
+
+    postResp = async () => {
+      const err = new Error("timed out");
+      err.name = "TimeoutError";
+      throw err;
+    };
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+      status: 504,
+      body: { code: "RPC_TIMEOUT" },
+    });
+
+    // TOFU pin mismatch when peer rotates key
+    pinStore.pin("bot_1", "cm_B", kB1.pubKeyB64Url);
+    getResp = async () => Response.json({ e2eePubKey: kB2.pubKeyB64Url });
+    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+      status: 403,
+      body: { code: "E2EE_KEY_PIN_MISMATCH" },
     });
   });
 });

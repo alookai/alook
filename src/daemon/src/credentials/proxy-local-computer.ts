@@ -14,7 +14,7 @@ import {
 } from "../clones/e2ee-trust.js";
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
 import { PiiError } from "../pii/evaluator.js";
-import { checkTextsForPii, writePiiError, type PiiProxy } from "../pii/proxy.js";
+import { writePiiError, type PiiProxy } from "../pii/proxy.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import {
   isValidLocalMachineId,
@@ -22,8 +22,8 @@ import {
   type MachineTunnelResFrame,
 } from "../server/contract.js";
 import {
-  collectComputerInputPiiTexts,
-  collectComputerOutputPiiTexts,
+  checkComputerPii,
+  collectComputerPiiTexts,
   executeHostComputerOp,
   inlineRemoteScreenshots,
   isHostComputerMutationOp,
@@ -129,7 +129,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-interface ComputerHttpResult {
+export interface ComputerHttpResult {
   status: number;
   body: Record<string, unknown>;
 }
@@ -320,16 +320,12 @@ export async function handleLocalComputerRoute(
   const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) =>
     writeJson(res, status, { error, code, ...extra });
 
-  const searchParams = deps?.requestUrl?.searchParams;
-  if (searchParams) {
-    for (const key of searchParams.keys()) {
-      if (key !== "machine") {
-        req.resume();
-        return fail(405, "method_not_allowed", "method not allowed");
-      }
-    }
+  const machineValues = deps?.requestUrl?.searchParams.getAll("machine") ?? [];
+  if (machineValues.length > 1) {
+    req.resume();
+    return fail(400, "invalid_machine", "duplicate --machine query parameter");
   }
-  const rawMachine = searchParams?.get("machine")?.trim();
+  const rawMachine = machineValues[0]?.trim();
   if (rawMachine !== undefined && rawMachine !== "self" && !isValidLocalMachineId(rawMachine)) {
     req.resume();
     return fail(400, "invalid_machine", '--machine must be "self" or a valid machine ID (cm_<id>)');
@@ -355,10 +351,10 @@ export async function handleLocalComputerRoute(
     const validated = await validateComputerPayload(parsed, allowMutations);
     if (!validated.ok) return writeJson(res, validated.result.status, validated.result.body);
     if (deps?.piiProxy) {
-      const piiTexts = collectComputerInputPiiTexts(validated.steps);
+      const piiTexts = collectComputerPiiTexts(validated.steps.map((s) => s.params));
       if (piiTexts.length > 0) {
         try {
-          await checkTextsForPii(deps.piiProxy, reg.workThread ? WORK_THREADS_PII_ID : reg.agentId, piiTexts);
+          await checkComputerPii(deps.piiProxy, reg.workThread ? WORK_THREADS_PII_ID : reg.agentId, piiTexts);
         } catch (err) {
           writePiiError(res, err);
           return;
@@ -373,7 +369,17 @@ export async function handleLocalComputerRoute(
       payload: validated.isBatch ? validated.steps : validated.step,
     });
     if (res.destroyed || res.writableEnded) return;
-    if (out.status === 200) materializeRemoteScreenshots(out.body);
+    if (out.status === 200) {
+      try {
+        materializeRemoteScreenshots(out.body);
+      } catch (err) {
+        return fail(
+          500,
+          "screenshot_failed",
+          `Failed to save remote screenshot locally (${err instanceof Error ? err.message : "disk error"}).`,
+        );
+      }
+    }
     writeJson(res, out.status, out.body as Record<string, unknown>);
     return;
   }
@@ -403,15 +409,16 @@ export async function handleRemoteComputerTunnelReq(
   if (cmd.kind !== "rpc") {
     return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
   }
-  if (deps.hasLocalBot(cmd.agentId)) {
+  if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
     return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
   }
   const { peerKeyPinStore, replayGuard } = deps;
   if (!peerKeyPinStore || !replayGuard) {
     return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
   }
+  const pinAgentId = cmd.agentId.startsWith("work:") ? WORK_THREADS_PII_ID : cmd.agentId;
   try {
-    if (!peerKeyPinStore.check(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true).ok) {
+    if (!peerKeyPinStore.check(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, true).ok) {
       deps.logWarn?.("rejected remote computer tunnel RPC due to E2EE key pin mismatch", {
         agentId: cmd.agentId,
         sourceMachineId: cmd.sourceMachineId,
@@ -435,13 +442,7 @@ export async function handleRemoteComputerTunnelReq(
     e2eeKey: deps.e2eeKey,
     replayGuard,
     handle: async (inner) => {
-      if (deps.hasLocalBot(cmd.agentId)) {
-        return {
-          status: 400,
-          body: { error: "cannot tunnel to bot's own machine", code: "SELF_MACHINE_FORBIDDEN" },
-        };
-      }
-      peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
+      peerKeyPinStore.pin(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
       if (!isPlainObject(inner) || inner.kind !== "computer" || inner.payload === undefined) {
         return {
           status: 400,
@@ -457,24 +458,17 @@ export async function handleRemoteComputerTunnelReq(
         allowMutations: true,
         controller: deps.computerController,
       });
-      if (out.status === 200 && deps.piiProxy) {
-        const hasFilters = deps.piiProxy.hasEnabledFilters
-          ? deps.piiProxy.hasEnabledFilters(WORK_THREADS_PII_ID)
-          : true;
-        if (hasFilters) {
-          const texts = collectComputerOutputPiiTexts(out.body);
-          if (texts.length > 0) {
-            try {
-              await checkTextsForPii(deps.piiProxy, WORK_THREADS_PII_ID, texts);
-            } catch (err) {
-              return errorToHttpResult(err);
-            }
+      if (deps.piiProxy) {
+        const texts = collectComputerPiiTexts(out.body);
+        if (texts.length > 0) {
+          try {
+            await checkComputerPii(deps.piiProxy, WORK_THREADS_PII_ID, texts);
+          } catch (err) {
+            return errorToHttpResult(err);
           }
         }
       }
-      if (out.status === 200) {
-        await inlineRemoteScreenshots(out.body);
-      }
+      await inlineRemoteScreenshots(out.body, out.status === 200);
       return out;
     },
   });

@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LOCAL_CLONES_MAX_TEXT_BYTES, LOCAL_CLONES_REF, parseLocalClonesTarget, type AgentAttachmentRef, type Cursor, type Message, type Page, type ServerMember } from "../server/contract.js";
+import { LOCAL_CLONES_MAX_TEXT_BYTES, LOCAL_CLONES_REF, type AgentAttachmentRef, type Cursor, type Message, type Page, type ServerMember } from "../server/contract.js";
 import {
   LocalClonesError, MAX_BEACONS_PER_MEMBER, ackLocalBeaconInMap, allocateLocalBeacon, hasLocalBeaconInMap,
   pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry, type LocalClonesErrorOptions,
@@ -814,9 +814,7 @@ export class LocalClonesStore {
 
     const autoAck = options.autoAck === true;
     const channelBase = this.channelBaseFor(agentId);
-    const remoteMachineId = options.isMain ? parseLocalClonesTarget(channelBase)?.machineId : null;
-    const beaconPrefix = remoteMachineId ? `${remoteMachineId}:r` : "l";
-    const ackBeaconId = autoAck ? null : allocateLocalBeacon(state.beacons, mKey, maxSeqByThread, beaconPrefix, MAX_BEACONS_PER_MEMBER);
+    const ackBeaconId = autoAck ? null : allocateLocalBeacon(state.beacons, mKey, maxSeqByThread, "l", MAX_BEACONS_PER_MEMBER);
     const prevDelivered = new Map<string, number>();
     const prevCursors = new Map<string, number>();
     let committed = false;

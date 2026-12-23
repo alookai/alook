@@ -65,8 +65,6 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     includeInactive = false,
   ): Promise<{
     bots: DaemonBot[];
-    allowedRemoteBotIds?: string[];
-    serverTimeMs?: number;
     hasActiveSchedules?: boolean;
   }> {
     const query = includeInactive ? "?includeInactive=true" : "";
@@ -78,23 +76,12 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     if (!res.ok) throw new Error(`listMyBots ${res.status}`);
     const json = (await res.json()) as {
       bots?: DaemonBot[];
-      allowedRemoteBotIds?: unknown;
-      serverTimeMs?: unknown;
       hasActiveSchedules?: unknown;
     };
-    const allowedRemoteBotIds = Array.isArray(json.allowedRemoteBotIds)
-      ? json.allowedRemoteBotIds.filter((id): id is string => typeof id === "string")
-      : undefined;
-    const serverTimeMs =
-      typeof json.serverTimeMs === "number" && Number.isFinite(json.serverTimeMs)
-        ? json.serverTimeMs
-        : undefined;
     const hasActiveSchedules =
       typeof json.hasActiveSchedules === "boolean" ? json.hasActiveSchedules : undefined;
     return {
       bots: json.bots ?? [],
-      ...(allowedRemoteBotIds !== undefined ? { allowedRemoteBotIds } : {}),
-      ...(serverTimeMs !== undefined ? { serverTimeMs } : {}),
       ...(hasActiveSchedules !== undefined ? { hasActiveSchedules } : {}),
     };
   }

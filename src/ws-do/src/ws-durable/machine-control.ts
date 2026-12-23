@@ -22,6 +22,7 @@ import {
   PiiCommandSchema,
   DiagnosticCollectCommandSchema,
   REMOTE_TUNNEL_INTERNAL_MAX_BYTES,
+  REMOTE_TUNNEL_MAX_BYTES,
   REMOTE_TUNNEL_TIMEOUT_MS,
   RuntimeModelDiscoveryCommandSchema,
   RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
@@ -504,7 +505,7 @@ type MachineForwardCapability =
   | "accountsReactive"
   | "imConnector"
   | "emailConnector"
-  | "remoteClones"
+  | "remoteComputer"
 
 function forwardToCommunityMachine(
   context: WsDurableContext,
@@ -609,7 +610,7 @@ async function dispatchMachineTunnel(
     const { sent, unsupported } = forwardToCommunityMachine(
       context,
       JSON.stringify(frame),
-      "remoteClones",
+      "remoteComputer",
     )
     if (sent === 0) {
       pending.delete(frame.requestId)
@@ -619,7 +620,7 @@ async function dispatchMachineTunnel(
           ? tunnelErr(
               frame.requestId,
               409,
-              "target machine daemon requires upgrade for remote clones",
+              "target machine daemon requires upgrade for remote computer execution",
               "UPGRADE_REQUIRED",
             )
           : tunnelErr(frame.requestId, 503, "target machine is offline", "MACHINE_OFFLINE"),
@@ -682,16 +683,29 @@ export async function relayTunnelToMachine(
 export async function handleMachineTunnelUplinkFrame(
   context: WsDurableContext,
   parsed: unknown,
-  _identity: CommunityMachineIdentity,
-  _ws: WebSocket,
 ): Promise<void> {
-  const frameType = (parsed as { type?: unknown })?.type
-  if (frameType !== "machine:tunnel_res") return
+  if (!parsed || typeof parsed !== "object" || (parsed as { type?: unknown }).type !== "machine:tunnel_res") {
+    return
+  }
   const res = MachineTunnelResFrameSchema.safeParse(parsed)
-  const entry = res.success ? context.pendingTunnels?.get(res.data.requestId) : undefined
-  if (res.success && entry) {
+  if (res.success) {
+    const entry = context.pendingTunnels?.get(res.data.requestId)
+    if (!entry) return
     context.pendingTunnels?.delete(res.data.requestId)
     clearTimeout(entry.timer)
     entry.resolve(res.data)
+    return
   }
+  const raw = parsed as { requestId?: unknown; envelope?: { ct?: unknown } }
+  const requestId = typeof raw.requestId === "string" ? raw.requestId : ""
+  const entry = requestId ? context.pendingTunnels?.get(requestId) : undefined
+  if (!entry) return
+  context.pendingTunnels?.delete(requestId)
+  clearTimeout(entry.timer)
+  const oversized = typeof raw.envelope?.ct === "string" && raw.envelope.ct.length > REMOTE_TUNNEL_MAX_BYTES
+  entry.resolve(
+    oversized
+      ? tunnelErr(requestId, 413, "remote response exceeds tunnel size limit", "PAYLOAD_TOO_LARGE")
+      : tunnelErr(requestId, 502, "remote machine returned invalid tunnel frame", "INVALID_UPSTREAM_RESPONSE"),
+  )
 }

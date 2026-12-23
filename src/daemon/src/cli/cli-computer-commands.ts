@@ -1,10 +1,5 @@
 import type { Command } from "commander";
-import type { ComputerBatchResult, ComputerDriver } from "@alook/computer-driver";
-import {
-  describeAllComputerSchemas,
-  executeHostComputerOp,
-  isHostComputerOp,
-} from "../credentials/computer-host-ops.js";
+import type { ComputerDriver } from "@alook/computer-driver";
 import { LOCAL_COMPUTER_PATH } from "../credentials/local-paths.js";
 import { isValidLocalMachineId } from "../server/contract.js";
 import { silentCommand } from "./command-helpers.js";
@@ -53,20 +48,6 @@ function attachEnvelopeError(error: unknown): Error {
     out.platformDetails = err.platformDetails;
   }
   return out;
-}
-
-function batchFailureToEnvelope(batch: Extract<ComputerBatchResult, { ok: false }>): Error {
-  return attachEnvelopeError({
-    error: batch.error.message,
-    code: batch.error.code,
-    hint: batch.error.hint,
-    details: {
-      stoppedAt: batch.stoppedAt,
-      completed: batch.completed,
-      total: batch.total,
-      steps: batch.steps,
-    },
-  });
 }
 
 function resolveMachineOption(raw?: string): { query: string; isRemote: boolean } {
@@ -122,92 +103,27 @@ export async function dispatchComputerPayload(
   if (target.isRemote) {
     throw new CliError(
       "computer exec --machine <cm_id> requires the running bot's local daemon proxy",
-      "Run from a daemon-managed bot/clone session, or omit --machine to run on this machine.",
+      "Run from a daemon-managed bot/clone/workbench session, or omit --machine to run on this machine.",
     );
   }
 
-  const { COMPUTER_BATCH_MAX_STEPS, ComputerError, isKnownComputerOp } = await import("@alook/computer-driver");
-  const isBatch = Array.isArray(payload) || (isPlainObject(payload) && "steps" in payload);
-
-  if (!isBatch) {
-    const cmd = isPlainObject(payload) ? payload : null;
-    const op = typeof cmd?.op === "string" ? cmd.op.trim() : "";
-    if (!op) throw new CliError('computer exec: payload must contain a non-empty string "op"');
-    if (isHostComputerOp(op)) {
-      try {
-        return await executeHostComputerOp(op, cmd?.params);
-      } catch (error) {
-        throw attachEnvelopeError(error);
-      }
-    }
-    if (!isKnownComputerOp(op)) {
-      throw attachEnvelopeError(
-        new ComputerError("unsupported_operation", `Unknown computer operation "${op}".`, "Run `alook computer schema` to list supported operations."),
-      );
-    }
-    const standaloneCommand = "params" in cmd! ? { op, params: cmd!.params } : { op };
-    const driver = await (runtime.createDriver ?? (() => createDaemonComputerDriver(env)))();
-    try {
-      return await driver.execute(standaloneCommand);
-    } catch (error) {
-      throw attachEnvelopeError(error);
-    } finally {
-      await driver.dispose();
-    }
-  }
-
-  const steps = Array.isArray(payload) ? payload : (payload as { steps: unknown }).steps;
-  if (!Array.isArray(steps) || steps.length < 1 || steps.length > COMPUTER_BATCH_MAX_STEPS) {
-    throw attachEnvelopeError(
-      new ComputerError("invalid_argument", `Computer batch must contain between 1 and ${COMPUTER_BATCH_MAX_STEPS} steps.`),
-    );
-  }
-  const hasHostStep = steps.some((s) => isPlainObject(s) && typeof s.op === "string" && isHostComputerOp(s.op.trim()));
-  if (!hasHostStep) {
-    const driver = await (runtime.createDriver ?? (() => createDaemonComputerDriver(env)))();
-    try {
-      const batch = await driver.executeBatch(steps as readonly { op: string; params?: unknown }[]);
-      if (!batch.ok) throw batchFailureToEnvelope(batch);
-      return batch;
-    } catch (error) {
-      throw attachEnvelopeError(error);
-    } finally {
-      await driver.dispose();
-    }
-  }
-
-  let driver: ComputerDriver | null = null;
+  const { createLazyComputerDriverController, executeComputerPayload } = await import(
+    "../credentials/proxy-local-computer.js"
+  );
+  const controller = createLazyComputerDriverController(
+    runtime.createDriver ?? (() => createDaemonComputerDriver(env)),
+    1,
+  );
   try {
-    const completedSteps: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < steps.length; i += 1) {
-      const rawStep = steps[i];
-      const op = isPlainObject(rawStep) && typeof rawStep.op === "string" ? rawStep.op.trim() : "";
-      const params = isPlainObject(rawStep) ? rawStep.params : undefined;
-      try {
-        let result: unknown;
-        if (isHostComputerOp(op)) {
-          result = await executeHostComputerOp(op, params);
-        } else if (isKnownComputerOp(op)) {
-          driver ??= await (runtime.createDriver ?? (() => createDaemonComputerDriver(env)))();
-          result = await driver.execute(params !== undefined ? { op, params } : { op });
-        } else {
-          throw new ComputerError("unsupported_operation", `Unknown computer operation "${op}".`);
-        }
-        completedSteps.push({ index: i, op, ok: true, result });
-      } catch (error) {
-        const mapped = attachEnvelopeError(error) as Error & { code?: string; hint?: string };
-        completedSteps.push({ index: i, op, ok: false, error: { code: mapped.code ?? "accessibility_error", message: mapped.message } });
-        throw attachEnvelopeError({
-          error: mapped.message,
-          code: mapped.code ?? "accessibility_error",
-          hint: mapped.hint,
-          details: { stoppedAt: i, completed: i, total: steps.length, steps: completedSteps },
-        });
-      }
-    }
-    return { ok: true, completed: steps.length, total: steps.length, steps: completedSteps };
+    const result = await executeComputerPayload(payload, {
+      actorKey: "standalone",
+      allowMutations: true,
+      controller,
+    });
+    if (result.status !== 200) throw attachEnvelopeError(result.body);
+    return result.body.success;
   } finally {
-    await driver?.dispose();
+    await controller.dispose();
   }
 }
 
@@ -238,6 +154,7 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
   silentCommand(computer, "schema [op]", "show static operation schemas (GUI + host shell/fs) without starting any helper")
     .action(async (op?: string) => {
       try {
+        const { describeAllComputerSchemas } = await import("../credentials/computer-host-ops.js");
         printEnvelope({ success: await describeAllComputerSchemas(op) });
       } catch (error) {
         throw attachEnvelopeError(error);
@@ -248,6 +165,12 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     .option("--machine <id>", 'target online machine ID ("self" or "cm_<id>"; list via `platform machine --list`)')
     .option("--json <payload>", "JSON params (with <op>) or full command/batch payload (without <op>)")
     .option("--stdin", "read JSON payload from piped stdin (mutually exclusive with --json)")
+    .addHelpText("after", [
+      "",
+      "Examples:",
+      '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true}\'',
+      '  alook computer exec shell --machine cm_1234 --json \'{"command":"uname -a","cwd":"~"}\'',
+    ].join("\n"))
     .action(async function (this: Command, op?: string) {
       const opts = this.opts() as { machine?: string; json?: string; stdin?: boolean };
       const hasJson = opts.json !== undefined;

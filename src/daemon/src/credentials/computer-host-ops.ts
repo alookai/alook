@@ -4,7 +4,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ComputerOperationSchema, ComputerSchemaDocument } from "@alook/computer-driver";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { sanitizeChildEnv } from "@alook/shared";
+import { ensurePrivateDir } from "../cli/private-json-file.js";
+import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanTextForPii } from "../pii/attachment-filter.js";
+import { checkTextsForPii, type PiiProxy } from "../pii/proxy.js";
 
 export const HOST_COMPUTER_OPS = [
   "hostInfo",
@@ -35,12 +38,16 @@ const SHELL_DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024;
 const SHELL_MAX_OUTPUT_BYTES = 128 * 1024;
 const SHELL_MAX_COMMAND_BYTES = 64 * 1024;
 const SHELL_KILL_GRACE_MS = 1_500;
+const SHELL_POST_KILL_SETTLE_MS = 300;
 const READ_DEFAULT_MAX_BYTES = 64 * 1024;
 const FILE_MAX_BYTES = 256 * 1024;
 const LIST_DIR_DEFAULT_ENTRIES = 200;
 const LIST_DIR_MAX_ENTRIES = 500;
-const INLINE_SCREENSHOT_MAX_BYTES = 384 * 1024;
-const INLINE_SCREENSHOT_TOTAL_BUDGET = 400 * 1024;
+const INLINE_SCREENSHOT_MAX_BYTES = 320 * 1024;
+const INLINE_SCREENSHOT_TOTAL_BUDGET = 350 * 1024;
+const REMOTE_SCREENSHOT_MAX_AGE_MS = 60 * 60_000;
+const REMOTE_SCREENSHOT_MAX_FILES = 64;
+const PII_LARGE_TEXT_THRESHOLD_CHARS = 16_384;
 
 export const HOST_COMPUTER_OP_SCHEMAS: readonly HostComputerOperationSchema[] = [
   {
@@ -150,6 +157,14 @@ export async function describeAllComputerSchemas(
 
 function hostOpError(code: "invalid_argument" | "permission_denied" | "action_timeout", message: string): Error {
   return Object.assign(new Error(message), { code });
+}
+
+function mapFsError(op: string, target: string, err: unknown): Error {
+  const code = (err as NodeJS.ErrnoException).code;
+  return hostOpError(
+    code === "EACCES" || code === "EPERM" ? "permission_denied" : "invalid_argument",
+    `${op}: cannot access ${target} (${code ?? "error"}).`,
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -264,6 +279,7 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
     let timedOut = false;
     let settled = false;
     let killEscalationTimer: ReturnType<typeof setTimeout> | undefined;
+    let postKillSettleTimer: ReturnType<typeof setTimeout> | undefined;
 
     const appendChunk = (chunk: Buffer, target: Buffer[], current: number): { next: number; truncated: boolean } => {
       if (current >= maxOutputBytes) return { next: current, truncated: true };
@@ -287,21 +303,12 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
       if (res.truncated) stderrTruncated = true;
     });
 
-    const timeoutTimer = setTimeout(() => {
-      timedOut = true;
-      killShellTree(child, "SIGTERM");
-      killEscalationTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) killShellTree(child, "SIGKILL");
-      }, SHELL_KILL_GRACE_MS);
-      killEscalationTimer.unref?.();
-    }, timeoutMs);
-    timeoutTimer.unref?.();
-
     const finish = (err: Error | null, exitCode?: number | null, signal?: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutTimer);
       if (killEscalationTimer) clearTimeout(killEscalationTimer);
+      if (postKillSettleTimer) clearTimeout(postKillSettleTimer);
       if (err) {
         reject(hostOpError("invalid_argument", `shell: failed to execute command (${err.message}).`));
         return;
@@ -318,6 +325,24 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
       });
     };
 
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      killShellTree(child, "SIGTERM");
+      killEscalationTimer = setTimeout(() => {
+        if (settled) return;
+        killShellTree(child, "SIGKILL");
+        postKillSettleTimer = setTimeout(() => {
+          if (settled) return;
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish(null, child.exitCode, child.signalCode ?? "SIGKILL");
+        }, SHELL_POST_KILL_SETTLE_MS);
+        postKillSettleTimer.unref?.();
+      }, SHELL_KILL_GRACE_MS);
+      killEscalationTimer.unref?.();
+    }, timeoutMs);
+    timeoutTimer.unref?.();
+
     child.once("error", (err) => finish(err));
     child.once("close", (code, sig) => finish(null, code, sig));
   });
@@ -331,22 +356,25 @@ async function execReadFile(params: Record<string, unknown>): Promise<Record<str
   try {
     st = await fs.promises.stat(resolved);
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    throw hostOpError(code === "EACCES" ? "permission_denied" : "invalid_argument", `readFile: cannot access ${resolved} (${code ?? "error"}).`);
+    throw mapFsError("readFile", resolved, err);
   }
   if (!st.isFile()) throw hostOpError("invalid_argument", `readFile: path is not a regular file: ${resolved}`);
   const toRead = offsetBytes >= st.size ? 0 : Math.min(maxBytes, st.size - offsetBytes);
   let content = "";
   let bytesRead = 0;
   if (toRead > 0) {
-    const handle = await fs.promises.open(resolved, "r");
     try {
-      const buf = Buffer.allocUnsafe(toRead);
-      const res = await handle.read(buf, 0, toRead, offsetBytes);
-      bytesRead = res.bytesRead;
-      content = buf.subarray(0, bytesRead).toString("utf8");
-    } finally {
-      await handle.close();
+      const handle = await fs.promises.open(resolved, "r");
+      try {
+        const buf = Buffer.allocUnsafe(toRead);
+        const res = await handle.read(buf, 0, toRead, offsetBytes);
+        bytesRead = res.bytesRead;
+        content = buf.subarray(0, bytesRead).toString("utf8");
+      } finally {
+        await handle.close();
+      }
+    } catch (err) {
+      throw mapFsError("readFile", resolved, err);
     }
   }
   return {
@@ -371,24 +399,33 @@ async function execWriteFile(params: Record<string, unknown>): Promise<Record<st
   if (params.mkdirp !== undefined && typeof params.mkdirp !== "boolean") {
     throw hostOpError("invalid_argument", "writeFile: mkdirp must be a boolean.");
   }
+  let existingMode: number | undefined;
   try {
     const st = await fs.promises.lstat(resolved);
     if (st.isSymbolicLink()) throw hostOpError("permission_denied", `writeFile: refusing to overwrite symlink: ${resolved}`);
-    if (st.isDirectory()) throw hostOpError("invalid_argument", `writeFile: path is a directory: ${resolved}`);
+    if (!st.isFile()) throw hostOpError("invalid_argument", `writeFile: target is not a regular file: ${resolved}`);
+    existingMode = st.mode & 0o777;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    if ((err as { code?: unknown })?.code === "permission_denied" || (err as { code?: unknown })?.code === "invalid_argument") throw err;
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw mapFsError("writeFile", resolved, err);
   }
   if (params.mkdirp === true) {
-    await fs.promises.mkdir(path.dirname(resolved), { recursive: true });
+    try {
+      await fs.promises.mkdir(path.dirname(resolved), { recursive: true });
+    } catch (err) {
+      throw mapFsError("writeFile", path.dirname(resolved), err);
+    }
   }
   const tmp = `${resolved}.alook-tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
   try {
-    await fs.promises.writeFile(tmp, bytes, { flag: "wx" });
+    await fs.promises.writeFile(tmp, bytes, { flag: "wx", ...(existingMode !== undefined ? { mode: existingMode } : {}) });
+    if (existingMode !== undefined && process.platform !== "win32") {
+      await fs.promises.chmod(tmp, existingMode);
+    }
     await fs.promises.rename(tmp, resolved);
   } catch (err) {
     await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
-    const code = (err as NodeJS.ErrnoException).code;
-    throw hostOpError(code === "EACCES" ? "permission_denied" : "invalid_argument", `writeFile: failed to write ${resolved} (${code ?? "error"}).`);
+    throw mapFsError("writeFile", resolved, err);
   }
   return { path: resolved, bytesWritten: bytes.byteLength };
 }
@@ -400,8 +437,7 @@ async function execListDir(params: Record<string, unknown>): Promise<Record<stri
   try {
     dirents = await fs.promises.readdir(resolved, { withFileTypes: true });
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    throw hostOpError(code === "EACCES" ? "permission_denied" : "invalid_argument", `listDir: cannot read ${resolved} (${code ?? "error"}).`);
+    throw mapFsError("listDir", resolved, err);
   }
   dirents.sort((a, b) => a.name.localeCompare(b.name));
   const truncated = dirents.length > maxEntries;
@@ -422,8 +458,7 @@ async function execStat(params: Record<string, unknown>): Promise<Record<string,
     };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { path: resolved, exists: false };
-    const code = (err as NodeJS.ErrnoException).code;
-    throw hostOpError(code === "EACCES" ? "permission_denied" : "invalid_argument", `stat: cannot inspect ${resolved} (${code ?? "error"}).`);
+    throw mapFsError("stat", resolved, err);
   }
 }
 
@@ -453,38 +488,41 @@ export async function executeHostComputerOp(op: HostComputerOp, rawParams?: unkn
   }
 }
 
-export function collectComputerInputPiiTexts(steps: readonly { op: string; params?: unknown }[]): string[] {
-  const out: string[] = [];
-  for (const step of steps) {
-    if (!isPlainObject(step.params)) continue;
-    const field =
-      step.op === "shell" ? step.params.command
-        : step.op === "writeFile" ? step.params.content
-          : step.op === "typeText" || step.op === "writeClipboard" ? step.params.text
-            : step.op === "setValue" ? step.params.value
-              : undefined;
-    if (typeof field === "string" && field.length > 0) out.push(field);
-  }
-  return out;
-}
-
-export function collectComputerOutputPiiTexts(value: unknown, out: string[] = [], depth = 0): string[] {
+export function collectComputerPiiTexts(value: unknown, out: string[] = [], depth = 0): string[] {
   if (depth > 24 || value === null || value === undefined) return out;
   if (typeof value === "string") {
     if (value.length > 0) out.push(value);
     return out;
   }
   if (Array.isArray(value)) {
-    for (const item of value) collectComputerOutputPiiTexts(item, out, depth + 1);
+    for (const item of value) collectComputerPiiTexts(item, out, depth + 1);
     return out;
   }
   if (typeof value === "object") {
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
       if (key === "dataBase64") continue;
-      collectComputerOutputPiiTexts(entry, out, depth + 1);
+      collectComputerPiiTexts(entry, out, depth + 1);
     }
   }
   return out;
+}
+
+export async function checkComputerPii(
+  piiProxy: PiiProxy,
+  subjectId: string,
+  texts: readonly string[],
+): Promise<void> {
+  if (texts.length === 0) return;
+  const small: string[] = [];
+  const large: string[] = [];
+  for (const text of texts) {
+    if (text.length > PII_LARGE_TEXT_THRESHOLD_CHARS) large.push(text);
+    else small.push(text);
+  }
+  if (small.length > 0) await checkTextsForPii(piiProxy, subjectId, small);
+  for (const text of large) {
+    await scanTextForPii(piiProxy, subjectId, text, Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS);
+  }
 }
 
 function visitScreenshotObjects(value: unknown, visit: (shot: Record<string, unknown>) => void, depth = 0): void {
@@ -500,48 +538,75 @@ function visitScreenshotObjects(value: unknown, visit: (shot: Record<string, unk
   }
 }
 
-export async function inlineRemoteScreenshots(value: unknown): Promise<void> {
+export async function inlineRemoteScreenshots(value: unknown, allowInline = true): Promise<void> {
   const shots: Record<string, unknown>[] = [];
   visitScreenshotObjects(value, (shot) => shots.push(shot));
   let usedBytes = 0;
   for (const shot of shots) {
     if (typeof shot.path !== "string" || !shot.path) continue;
+    const targetPath = shot.path;
+    delete shot.path;
+    if (!allowInline) continue;
     try {
-      const st = await fs.promises.lstat(shot.path);
+      const st = await fs.promises.lstat(targetPath);
       if (!st.isFile() || st.isSymbolicLink()) continue;
       if (st.size > INLINE_SCREENSHOT_MAX_BYTES || usedBytes + st.size > INLINE_SCREENSHOT_TOTAL_BUDGET) {
-        delete shot.path;
-        shot.hint = 'Screenshot exceeded 384 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
+        shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
         continue;
       }
-      const bytes = await fs.promises.readFile(shot.path);
+      const bytes = await fs.promises.readFile(targetPath);
       if (bytes.byteLength > INLINE_SCREENSHOT_MAX_BYTES || usedBytes + bytes.byteLength > INLINE_SCREENSHOT_TOTAL_BUDGET) {
-        delete shot.path;
-        shot.hint = 'Screenshot exceeded 384 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
+        shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
         continue;
       }
       usedBytes += bytes.byteLength;
       shot.dataBase64 = bytes.toString("base64");
-      delete shot.path;
     } catch {
-      delete shot.path;
+      // Unreadable screenshot file — path already stripped.
     }
   }
 }
 
-export function materializeRemoteScreenshots(value: unknown, tempDir = path.join(os.tmpdir(), "alook-remote-computer")): void {
+function pruneStaleRemoteScreenshots(dir: string, nowMs = Date.now()): void {
+  try {
+    const files: Array<{ name: string; mtimeMs: number }> = [];
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^remote-[A-Za-z0-9-]+\.(?:png|jpg)$/.test(name)) continue;
+      try {
+        const st = fs.lstatSync(path.join(dir, name));
+        if (!st.isFile() || st.isSymbolicLink()) continue;
+        if (nowMs - st.mtimeMs > REMOTE_SCREENSHOT_MAX_AGE_MS) {
+          fs.rmSync(path.join(dir, name), { force: true });
+        } else {
+          files.push({ name, mtimeMs: st.mtimeMs });
+        }
+      } catch {}
+    }
+    if (files.length > REMOTE_SCREENSHOT_MAX_FILES) {
+      files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const stale of files.slice(0, files.length - REMOTE_SCREENSHOT_MAX_FILES)) {
+        try { fs.rmSync(path.join(dir, stale.name), { force: true }); } catch {}
+      }
+    }
+  } catch {}
+}
+
+export function materializeRemoteScreenshots(
+  value: unknown,
+  tempDir = path.join(os.homedir(), ".alook", "cache", "remote-computer"),
+): void {
   let dirReady = false;
+  let usedBytes = 0;
   visitScreenshotObjects(value, (shot) => {
     if (typeof shot.dataBase64 !== "string" || !shot.dataBase64) return;
     const rawBase64 = shot.dataBase64;
     delete shot.dataBase64;
     const buf = Buffer.from(rawBase64, "base64");
-    if (buf.byteLength === 0 || buf.byteLength > INLINE_SCREENSHOT_TOTAL_BUDGET) return;
+    if (buf.byteLength === 0 || usedBytes + buf.byteLength > INLINE_SCREENSHOT_TOTAL_BUDGET) return;
+    usedBytes += buf.byteLength;
     if (!dirReady) {
-      fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 });
-      if (process.platform !== "win32") {
-        try { fs.chmodSync(tempDir, 0o700); } catch {}
-      }
+      ensurePrivateDir(tempDir, { label: "remote screenshot cache", rejectWritable: true });
+      pruneStaleRemoteScreenshots(tempDir);
       dirReady = true;
     }
     const ext = shot.format === "jpeg" ? "jpg" : "png";

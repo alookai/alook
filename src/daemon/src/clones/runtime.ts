@@ -15,7 +15,6 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
   LOCAL_CLONES_REF,
-  parseLocalClonesTarget,
   type AgentAttachmentRef,
   type ChannelMemberResult,
   type Message,
@@ -745,12 +744,9 @@ export class LocalCloneRuntime {
 
     const alignment = this.store.checkAlignment(agentId, senderHandle, input.threadSeq, sender.isMain);
     if (alignment.blocked) {
-      const isRemoteMain = sender.isMain && parseLocalClonesTarget(alignment.channel)?.machineId !== null;
-      const ackFlag = isRemoteMain
-        ? ` --ack ${alignment.channel}`
-        : acked === null && typeof input.ack === "string" && input.ack.trim().length > 0
-          ? ` --ack ${input.ack.trim()}`
-          : "";
+      const ackFlag = acked === null && typeof input.ack === "string" && input.ack.trim().length > 0
+        ? ` --ack ${input.ack.trim()}`
+        : "";
       const hint =
         `Run \`alook inbox pull${ackFlag}\` and READ the new messages `
         + "before deciding whether to resend, adjust, or skip your message.";

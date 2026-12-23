@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { CONTROL_HEARTBEAT_CAPABILITY, REMOTE_CLONES_CAPABILITY, type MachineTunnelResFrame } from "@alook/shared"
+import { CONTROL_HEARTBEAT_CAPABILITY, REMOTE_COMPUTER_CAPABILITY, REMOTE_TUNNEL_MAX_BYTES, type MachineTunnelResFrame } from "@alook/shared"
 
 const mockGetBotOwnedBy = vi.fn()
 const mockGetMachineByIdForUser = vi.fn()
@@ -83,26 +83,46 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
     mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", isActive: true, allowRemoteMachines: true, machineId: "cm_A" })
   })
 
-  it("gates POST /tunnel on remoteClones capability (409), offline (503), concurrency cap (64), duplicate id (409), close fast-fail, and roundtrips", async () => {
+  it("gates POST /tunnel on remoteComputer capability (409), offline (503), concurrency cap (64), duplicate id (409), malformed/oversized uplink fast-fail, close fast-fail, and roundtrips", async () => {
     const makeReq = (requestId: string) => new Request("http://internal/tunnel", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ type: "machine:tunnel_req", requestId, kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: PUB_A, envelope: ENV }),
     })
 
-    const oldWs = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteClones: false })
+    const oldWs = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteComputer: false })
     expect((await handleMachineControlFetch(makeContext([oldWs]), makeReq("r1"), new URL("http://internal/tunnel"), hooks))?.status).toBe(409)
     expect((await handleMachineControlFetch(makeContext([]), makeReq("r2"), new URL("http://internal/tunnel"), hooks))?.status).toBe(503)
 
-    const ws = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteClones: true })
+    const ws = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteComputer: true })
     const ctx = makeContext([ws])
     const p1 = handleMachineControlFetch(ctx, makeReq("r_ok"), new URL("http://internal/tunnel"), hooks)
     await new Promise((r) => setTimeout(r, 10))
     // Duplicate requestId rejected 409
     expect((await handleMachineControlFetch(ctx, makeReq("r_ok"), new URL("http://internal/tunnel"), hooks))?.status).toBe(409)
-    await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "r_ok", status: 200, envelope: ENV }, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
+    await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "r_ok", status: 200, envelope: ENV })
     const rOk = await p1
     expect(rOk?.status).toBe(200)
     await expect(rOk?.json()).resolves.toMatchObject({ status: 200, envelope: ENV })
+
+    // Oversized or malformed uplink machine:tunnel_res fast-fails pending tunnel (no 30s hang)
+    const pOversized = handleMachineControlFetch(ctx, makeReq("r_big"), new URL("http://internal/tunnel"), hooks)
+    await new Promise((r) => setTimeout(r, 10))
+    await handleMachineTunnelUplinkFrame(ctx, {
+      type: "machine:tunnel_res",
+      requestId: "r_big",
+      status: 200,
+      envelope: { ...ENV, ct: "x".repeat(REMOTE_TUNNEL_MAX_BYTES + 1) },
+    })
+    const rBig = await pOversized
+    expect(rBig?.status).toBe(413)
+    await expect(rBig?.json()).resolves.toMatchObject({ code: "PAYLOAD_TOO_LARGE" })
+
+    const pBad = handleMachineControlFetch(ctx, makeReq("r_bad"), new URL("http://internal/tunnel"), hooks)
+    await new Promise((r) => setTimeout(r, 10))
+    await handleMachineTunnelUplinkFrame(ctx, { type: "machine:tunnel_res", requestId: "r_bad", status: 204 })
+    const rBad = await pBad
+    expect(rBad?.status).toBe(502)
+    await expect(rBad?.json()).resolves.toMatchObject({ code: "INVALID_UPSTREAM_RESPONSE" })
 
     // Close fast-fail via clearLocalMachineLifecycle and unconditional /force-close (no stored identity)
     const pClose = handleMachineControlFetch(ctx, makeReq("r_close"), new URL("http://internal/tunnel"), hooks)
@@ -198,7 +218,7 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
     })
     const fp = "f".repeat(64)
     await handleReadyFrame(ctx, {
-      type: "ready", runtimeReport: [], capabilities: [CONTROL_HEARTBEAT_CAPABILITY, REMOTE_CLONES_CAPABILITY],
+      type: "ready", runtimeReport: [], capabilities: [CONTROL_HEARTBEAT_CAPABILITY, REMOTE_COMPUTER_CAPABILITY],
       runningAgents: [], e2eePubKey: PUB_B, hostFingerprint: fp,
     }, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
     expect(mockTransitionEpoch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -208,7 +228,7 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
   })
 
   it("fast-fails pendingTunnels on stale_epoch ready rejection and webSocketError", async () => {
-    const ws1 = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteClones: true })
+    const ws1 = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteComputer: true })
     const ctx1 = makeContext([ws1])
     const p1 = handleMachineControlFetch(ctx1, new Request("http://internal/tunnel", {
       method: "POST",
@@ -217,12 +237,12 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
     await new Promise((r) => setTimeout(r, 10))
     mockTransitionEpoch.mockResolvedValueOnce({ type: "stale_epoch" })
     await handleReadyFrame(ctx1, {
-      type: "ready", runtimeReport: [], capabilities: [CONTROL_HEARTBEAT_CAPABILITY, REMOTE_CLONES_CAPABILITY],
+      type: "ready", runtimeReport: [], capabilities: [CONTROL_HEARTBEAT_CAPABILITY, REMOTE_COMPUTER_CAPABILITY],
       runningAgents: [], e2eePubKey: PUB_B,
     }, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws1 as any)
     expect((await p1)!.status).toBe(503)
 
-    const ws2 = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteClones: true })
+    const ws2 = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteComputer: true })
     const ctx2 = makeContext([ws2])
     const p2 = handleMachineControlFetch(ctx2, new Request("http://internal/tunnel", {
       method: "POST",

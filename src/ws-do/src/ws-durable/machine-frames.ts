@@ -109,9 +109,8 @@ export async function handleCommunityMachineMessage(
     case "work:list_dirs_result":
       await handleWorkUplinkFrame(context, parsed, identity, ws)
       return
-    case "machine:tunnel_req":
     case "machine:tunnel_res":
-      await handleMachineTunnelUplinkFrame(context, parsed, identity, ws)
+      await handleMachineTunnelUplinkFrame(context, parsed)
       return
     case "ready":
       await handleReadyFrame(context, parsed, identity, ws)

@@ -4,7 +4,6 @@ import type { AppEnv } from "../../types"
 
 const mockGetMachineByIdForUser = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
-const mockGetUserPublic = vi.fn()
 const mockGetWorkThreadByChannelId = vi.fn()
 const mockWsDoFetch = vi.fn()
 const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({}))
@@ -17,7 +16,6 @@ vi.mock("@alook/shared/db", () => ({
   queries: {
     communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args) },
     communityBot: { getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args) },
-    user: { getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args) },
     communityWorkThread: { getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args) },
   },
 }))
@@ -93,7 +91,6 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
             : null,
     )
     mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Elwira", discriminator: "8700", isActive: true, allowRemoteMachines: true, machineId: "cm_A" })
-    mockGetUserPublic.mockResolvedValue({ id: "owner_1", name: "gus", discriminator: "1813" })
     mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "owner_1", machineId: "cm_A" })
     mockWsDoFetch.mockResolvedValue(Response.json({ type: "machine:tunnel_res", requestId: "req_1", status: 200, envelope: SAMPLE_ENV }, { status: 200 }))
   })
@@ -148,9 +145,8 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", (
     expect(forwarded).toMatchObject({
       type: "machine:tunnel_req", requestId: "req_1", kind: "rpc", agentId: "bot_1",
       sourceMachineId: "cm_A", sourcePubKey: PUB_A, envelope: SAMPLE_ENV,
-      mainBot: { botId: "bot_1", handle: "Elwira#8700", name: "Elwira", ownerHandle: "gus#1813" },
     })
-    expect(typeof forwarded.mainBot.authorizedAt).toBe("number")
+    expect(forwarded.mainBot).toBeUndefined()
   })
 
   it("authorizes work-tunnel via daemon auth + bound work thread and enforces owner/same-host isolation", async () => {

@@ -329,7 +329,6 @@ export async function handleAttachmentUpload(
 
 export interface AttachmentUploadProvenance {
   uploadScope?: AttachmentUploadScope
-  remoteMachineId?: string | null
 }
 
 async function attachBuiltinMeme(
@@ -371,7 +370,6 @@ async function attachBuiltinMeme(
     height: builtin.height,
     displayMode: ATTACHMENT_DISPLAY_MODE_STICKER,
     ...(provenance?.uploadScope ? { uploadScope: provenance.uploadScope } : {}),
-    ...(provenance?.remoteMachineId !== undefined ? { remoteMachineId: provenance.remoteMachineId } : {}),
   })
   return Response.json({
     id: row.id,
@@ -409,7 +407,6 @@ export async function uploadAndPersistAttachment(
     height: result.height,
     ...(result.displayMode ? { displayMode: result.displayMode } : {}),
     ...(provenance?.uploadScope ? { uploadScope: provenance.uploadScope } : {}),
-    ...(provenance?.remoteMachineId !== undefined ? { remoteMachineId: provenance.remoteMachineId } : {}),
   })
   return Response.json({
     id: row.id,

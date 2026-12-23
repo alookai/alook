@@ -6,6 +6,7 @@ import {
   E2EE_IV_RE,
   E2EE_PUBKEY_RE,
   E2EE_TAG_RE,
+  REMOTE_TUNNEL_MAX_BYTES,
   type E2eeEnvelope,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
@@ -243,7 +244,7 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
   const { cmd, selfMachineId, e2eeKey, replayGuard, handle } = params;
   const now = params.now ?? Date.now;
   if (!selfMachineId || !e2eeKey) {
-    return tunnelErrFrame(cmd.requestId, 503, "clones_unavailable", "remote local clones E2EE unavailable");
+    return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
   }
   const replayKey = replayGuard ? tunnelReplayKey(cmd) : null;
   if (replayGuard && replayKey && replayGuard.isDuplicate(replayKey, now())) {
@@ -281,10 +282,19 @@ export async function openAndSealTunnel<TReq, TRes>(params: {
     }
   }
   const result = await handle(payload, issuedAt);
+  const envelope = sealTunnelRes(resKey, e2eeKey.pubKeyB64Url, aadCtx, result, now);
+  if (envelope.ct.length > REMOTE_TUNNEL_MAX_BYTES) {
+    return tunnelErrFrame(
+      cmd.requestId,
+      413,
+      "PAYLOAD_TOO_LARGE",
+      "encrypted remote response exceeds tunnel limit",
+    );
+  }
   return {
     type: "machine:tunnel_res",
     requestId: cmd.requestId,
     status: 200,
-    envelope: sealTunnelRes(resKey, e2eeKey.pubKeyB64Url, aadCtx, result, now),
+    envelope,
   };
 }
