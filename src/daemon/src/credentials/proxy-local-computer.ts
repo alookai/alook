@@ -416,9 +416,11 @@ export async function handleRemoteComputerTunnelReq(
   if (!peerKeyPinStore || !replayGuard) {
     return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
   }
-  const pinAgentId = cmd.agentId.startsWith("work:") ? WORK_THREADS_PII_ID : cmd.agentId;
+  const isWork = cmd.agentId.startsWith("work:");
+  const pinAgentId = isWork ? WORK_THREADS_PII_ID : cmd.agentId;
+  const singleHost = !isWork;
   try {
-    if (!peerKeyPinStore.check(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, true).ok) {
+    if (!peerKeyPinStore.check(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost).ok) {
       deps.logWarn?.("rejected remote computer tunnel RPC due to E2EE key pin mismatch", {
         agentId: cmd.agentId,
         sourceMachineId: cmd.sourceMachineId,
@@ -442,7 +444,7 @@ export async function handleRemoteComputerTunnelReq(
     e2eeKey: deps.e2eeKey,
     replayGuard,
     handle: async (inner) => {
-      peerKeyPinStore.pin(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
+      peerKeyPinStore.pin(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost);
       if (!isPlainObject(inner) || inner.kind !== "computer" || inner.payload === undefined) {
         return {
           status: 400,

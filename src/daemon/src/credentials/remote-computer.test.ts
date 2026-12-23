@@ -588,6 +588,26 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       }),
     ).toMatchObject({ status: 413, code: "PAYLOAD_TOO_LARGE" });
 
+    // Multi-machine Workbench TOFU: cm_A and cm_C can both target cm_B under shared work_threads namespace, while forged key for cm_A is rejected 403
+    const kC = loadOrCreateMachineE2eeKey();
+    const kForged = loadOrCreateMachineE2eeKey();
+    const wtPinStoreB = new PeerKeyPinStore();
+    const wtReplayB = new TunnelReplayGuard();
+    const sendWtFrom = async (src: string, key: ReturnType<typeof loadOrCreateMachineE2eeKey>, reqId: string, threadId: string) => {
+      const aad = { src, dst: "cm_B", agentId: `work:${threadId}`, requestId: reqId, kind: "rpc" as const };
+      const { envelope } = sealTunnelReq(key, kB.pubKeyB64Url, aad, { kind: "computer", payload: { op: "hostInfo" } });
+      return handleRemoteComputerTunnelReq(
+        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId: `work:${threadId}`, sourceMachineId: src, sourcePubKey: key.pubKeyB64Url, envelope },
+        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: wtPinStoreB, replayGuard: wtReplayB, computerController: ctrl, hasLocalBot: () => false },
+      );
+    };
+    expect((await sendWtFrom("cm_A", kA, "wt_r1", "wt_1")).status).toBe(200);
+    expect((await sendWtFrom("cm_C", kC, "wt_r2", "wt_2")).status).toBe(200);
+    expect(await sendWtFrom("cm_A", kForged, "wt_r3", "wt_3")).toMatchObject({
+      status: 403,
+      code: "E2EE_KEY_PIN_MISMATCH",
+    });
+
     const legacyAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "req_legacy", kind: "rpc" as const };
     const { envelope: legacyEnv, resKey: legacyResKey } = sealTunnelReq(kA, kB.pubKeyB64Url, legacyAad, { method: "GET", pathname: "/__alook/local/clones" });
     const legacyRes = await handleRemoteComputerTunnelReq(
