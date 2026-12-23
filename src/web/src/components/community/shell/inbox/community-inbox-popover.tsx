@@ -104,7 +104,73 @@ const EMPTY_WORK_THREADS: UnreadWorkThread[] = []
 export type InboxTab = "unreads" | "pinned" | "marked"
 
 const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
+const NOOP = () => {}
 const cardActionClassName = "size-11 shrink-0 sm:size-8"
+
+const INITIAL_UNREAD_SELECTION = {
+  key: null as string | null,
+  fallbackIndex: 0,
+  promotedKey: null as string | null,
+  seenErrorKeys: [] as readonly string[],
+  userSelected: false,
+}
+
+type InboxUnreadPassthroughProps = {
+  triage?: InboxTriageProps
+  loading?: boolean
+  onOpenFriendRequests?: () => void
+  onAcceptFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
+  onRejectFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
+  onRetryFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
+  onOpenChannel?: (server: UnreadServer, channel: UnreadChannel, directUnreadVisible: boolean) => void
+  onOpenThread?: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
+  onOpenDm?: (dm: UnreadDm) => void
+  onOpenWorkThread?: (workThread: UnreadWorkThread) => void
+  onOpenTodo?: (todo: InboxTodo) => void
+  onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onDismissTodo?: (todo: InboxTodo) => void
+  onSendWorkTurn?: (channelId: string, content: string, nonce: string) => Promise<unknown>
+  onRespondWorkInput?: (channelId: string, payload: InboxWorkThreadRespondPayload) => Promise<unknown>
+  onOpenProfile?: OpenProfile
+  renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
+  liveUnreadMessages?: boolean
+  onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
+  onReplyChannel?: (channelId: string, content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
+  onToggleReactionMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
+  onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
+  onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
+  channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
+}
+
+type InboxUnreadSharedProps = {
+  mentions: Mention[]
+  viewerUserId?: string | null
+  onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
+  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+}
+
+function resolveIsPrivateChannel(directory: InboxCardDirectory, channelId: string): boolean | null {
+  const row = directory.channels.get(channelId)
+  if (!row) return null
+  return row.categoryId ? (directory.categories.get(row.categoryId)?.private ?? null) : false
+}
+
+function useLatchedAsyncHandler<Args extends unknown[], Result>(
+  latch: () => void,
+  handler: ((...args: Args) => Promise<Result>) | undefined,
+) {
+  return useMemo(() => {
+    if (!handler) return undefined
+    return (...args: Args) => {
+      latch()
+      return handler(...args)
+    }
+  }, [handler, latch])
+}
 
 function InboxIconAction({ children, className, compact, ...props }:
   Omit<ComponentProps<typeof IconButton>, "className" | "size" | "variant"> & { className?: string; compact?: boolean }
@@ -358,7 +424,7 @@ function UnreadsTab({
   onRejectFriendRequest,
   onRetryFriendRequest,
   onOpenChannel,
-  onOpenThread,
+  onOpenThread = NOOP,
   onOpenDm,
   onOpenWorkThread,
   onOpenTodo,
@@ -387,70 +453,19 @@ function UnreadsTab({
   directory,
   getScrollOffset,
   onScrollOffsetChange,
-}: {
+}: InboxUnreadPassthroughProps & InboxUnreadSharedProps & {
   friendRequests: Array<ActionableFriendRequest<InboxFriendRequest>>
   unreadEntries: readonly UnreadRowEntry[]
-  triage?: InboxTriageProps
   todosByMessageId: ReadonlyMap<string, InboxTodo>
-  loading?: boolean
   error?: boolean
   retrying?: boolean
   onRetry?: () => void
-  onOpenFriendRequests?: () => void
-  onAcceptFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
-  onRejectFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
-  onRetryFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
-  onOpenChannel?: (
-    server: UnreadServer,
-    channel: UnreadChannel,
-    directUnreadVisible: boolean,
-  ) => void
-  onOpenThread: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
-  onOpenDm?: (dm: UnreadDm) => void
-  onOpenWorkThread?: (workThread: UnreadWorkThread) => void
-  onOpenTodo?: (todo: InboxTodo) => void
-  onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
-  onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onDismissTodo?: (todo: InboxTodo) => void
-  onSendWorkTurn?: (channelId: string, content: string, nonce: string) => Promise<unknown>
-  onRespondWorkInput?: (channelId: string, payload: InboxWorkThreadRespondPayload) => Promise<unknown>
-  onOpenProfile?: OpenProfile
-  renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
-  liveUnreadMessages?: boolean
-  onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
-  onReplyChannel?: (
-    channelId: string,
-    content: string, nonce: string, options?: InboxChannelReplyOptions,
-  ) => Promise<unknown>
-  onToggleReactionMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
-  onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
-  onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
-  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onPreviewImage?: (image: ImagePreview) => void
-  onPreviewAttachment?: (attachment: FileAttachment) => void
-  onOpenPage?: (page: AlookPageOpenTarget) => void
-  viewerUserId?: string | null
-  channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
-  mentions: Mention[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   directory: InboxCardDirectory
   getScrollOffset?: (cardKey?: string) => number
   onScrollOffsetChange?: (scrollTop: number, cardKey?: string) => void
 }) {
-  const [selection, setSelection] = useState<{
-    key: string | null
-    fallbackIndex: number
-    promotedKey: string | null
-    seenErrorKeys: readonly string[]
-    userSelected: boolean
-  }>({
-    key: null,
-    fallbackIndex: 0,
-    promotedKey: null,
-    seenErrorKeys: [],
-    userSelected: false,
-  })
+  const [selection, setSelection] = useState(INITIAL_UNREAD_SELECTION)
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
   const copyMessageHandler = onCopyMessage ?? copyInboxMessageText
@@ -557,27 +572,21 @@ function UnreadsTab({
           ? matchedIndex
           : Math.max(0, Math.min(selection.fallbackIndex, deckEntries.length - 1))
   const activeEntry = deckEntries[activeIndex] ?? null
-  if (deckEntries.length === 0) {
-    if (
-      selection.key !== null
-      || selection.fallbackIndex !== 0
-      || selection.promotedKey !== null
-      || selection.seenErrorKeys.length > 0
-      || selection.userSelected
-    ) {
-      setSelection({ key: null, fallbackIndex: 0, promotedKey: null, seenErrorKeys: [], userSelected: false })
-    }
-  } else if (activeEntry) {
-    if (rollbackIndex !== -1) {
-      setSelection({ key: activeEntry.key, fallbackIndex: rollbackIndex, promotedKey: null, seenErrorKeys: errorKeys, userSelected: selection.userSelected })
-    } else if (promoteTriage || selection.key === null) {
-      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex, promotedKey: null, seenErrorKeys: errorKeys, userSelected: false })
-    } else if (matchedIndex === -1) {
-      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex, promotedKey: activeEntry.key, seenErrorKeys: errorKeys, userSelected: selection.userSelected })
-    } else if (selection.fallbackIndex !== matchedIndex || seenErrorKeysChanged) {
-      setSelection({ key: activeEntry.key, fallbackIndex: matchedIndex, promotedKey: selection.promotedKey, seenErrorKeys: errorKeys, userSelected: selection.userSelected })
-    }
-  }
+  const resetSelection = rollbackIndex === -1 && (promoteTriage || selection.key === null)
+  const nextSelection = deckEntries.length === 0
+    ? (selection.key !== null || selection.fallbackIndex !== 0 || selection.promotedKey !== null || selection.seenErrorKeys.length > 0 || selection.userSelected
+      ? INITIAL_UNREAD_SELECTION
+      : null)
+    : activeEntry && (rollbackIndex !== -1 || resetSelection || matchedIndex === -1 || selection.fallbackIndex !== matchedIndex || seenErrorKeysChanged)
+      ? {
+          key: activeEntry.key,
+          fallbackIndex: activeIndex,
+          promotedKey: rollbackIndex !== -1 || resetSelection ? null : matchedIndex === -1 ? activeEntry.key : selection.promotedKey,
+          seenErrorKeys: errorKeys,
+          userSelected: resetSelection ? false : selection.userSelected,
+        }
+      : null
+  if (nextSelection) setSelection(nextSelection)
   const promotedKey = activeEntry && selection.promotedKey === activeEntry.key
     ? activeEntry.key
     : null
@@ -600,46 +609,13 @@ function UnreadsTab({
   }, [deckEntries, handleActiveIndexChange])
 
   const latchActiveSelection = useCallback(() => {
-    if (activeEntry) {
-      setSelection((current) => ({
-        key: activeEntry.key,
-        fallbackIndex: activeIndex,
-        promotedKey: null,
-        seenErrorKeys: current.seenErrorKeys,
-        userSelected: true,
-      }))
-    }
-  }, [activeEntry, activeIndex])
+    if (activeEntry) handleActiveIndexChange(activeIndex)
+  }, [activeEntry, activeIndex, handleActiveIndexChange])
 
-  const handleMarkChannelRead = useCallback((channelId: string, throughSeq: number) => {
-    latchActiveSelection()
-    return onMarkChannelRead
-      ? onMarkChannelRead(channelId, throughSeq)
-      : Promise.resolve(undefined)
-  }, [latchActiveSelection, onMarkChannelRead])
-
-  const handleReplyChannel = useCallback((
-    channelId: string,
-    content: string,
-    nonce: string,
-    options?: InboxChannelReplyOptions,
-  ) => {
-    latchActiveSelection()
-    if (!onReplyChannel) return Promise.resolve(undefined)
-    return options
-      ? onReplyChannel(channelId, content, nonce, options)
-      : onReplyChannel(channelId, content, nonce)
-  }, [latchActiveSelection, onReplyChannel])
-
-  const handleSendWorkTurn = useCallback((channelId: string, content: string, nonce: string) => {
-    latchActiveSelection()
-    return onSendWorkTurn ? onSendWorkTurn(channelId, content, nonce) : Promise.resolve(undefined)
-  }, [latchActiveSelection, onSendWorkTurn])
-
-  const handleRespondWorkInput = useCallback((channelId: string, payload: InboxWorkThreadRespondPayload) => {
-    latchActiveSelection()
-    return onRespondWorkInput ? onRespondWorkInput(channelId, payload) : Promise.resolve(undefined)
-  }, [latchActiveSelection, onRespondWorkInput])
+  const handleMarkChannelRead = useLatchedAsyncHandler(latchActiveSelection, onMarkChannelRead)
+  const handleReplyChannel = useLatchedAsyncHandler(latchActiveSelection, onReplyChannel)
+  const handleSendWorkTurn = useLatchedAsyncHandler(latchActiveSelection, onSendWorkTurn)
+  const handleRespondWorkInput = useLatchedAsyncHandler(latchActiveSelection, onRespondWorkInput)
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
   const isMobile = useIsMobile()
@@ -658,7 +634,7 @@ function UnreadsTab({
   })
 
   const activeSwipeUpAction = useMemo(() => {
-    if (!isMobile || !onMarkChannelRead) return null
+    if (!isMobile || !handleMarkChannelRead) return null
     const target = resolveMarkableUnreadTarget(activeEntry)
     if (
       !target
@@ -676,7 +652,7 @@ function UnreadsTab({
         }
       })
     }
-  }, [activeEntry, channelReadActions, handleMarkChannelRead, isMobile, onMarkChannelRead])
+  }, [activeEntry, channelReadActions, handleMarkChannelRead, isMobile])
 
   const renderCardMessages = (
     input: InboxUnreadMessagesInput,
@@ -692,6 +668,110 @@ function UnreadsTab({
     onSelectTodo: handleSelectTodo,
     ...extra,
   })
+
+  const renderConversationCard = (
+    entry: Extract<UnreadRowEntry, { kind: "dm" | "channel" | "child" }>,
+    meta: { isActive: boolean; isPreviewOnly: boolean },
+  ) => {
+    const isDm = entry.kind === "dm"
+    const item = isDm ? entry.dm : entry.kind === "channel" ? entry.channel : entry.child
+    const serverId = isDm ? undefined : entry.server.serverId
+    const mentionsOnlyExtra = item.mentionsOnly ? { mentionsOnly: true } : undefined
+    const spec = entry.kind === "dm" ? (() => {
+      const { dm } = entry
+      const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
+      const isGroupDm = dm.kind === "group_dm" || isGroupDmThread
+      const peer = isGroupDm ? peersByChannel.get(dm.parentChannelId ?? dm.channelId) : undefined
+      const profile = isGroupDm ? null : readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
+      const parentName = isGroupDm ? (peer?.name || dm.otherUserName) : profile!.name
+      const name = isGroupDmThread ? `${parentName} · ${dm.threadName || "Thread"}` : parentName
+      return {
+        name,
+        channelType: (isGroupDmThread ? "thread" : isGroupDm ? "group_dm" : "dm") as CommunityChannelResource["type"],
+        mentionContext: (isGroupDm ? "channel" : "dm") as MentionContext,
+        identityTestId: tid.inboxUnreadDm(dm.channelId),
+        identityHref: dmHref(dm.channelId),
+        onOpen: () => onOpenDm?.(dm),
+        messageExtra: { continuation: !isGroupDm, ...mentionsOnlyExtra },
+        replyPlaceholder: isGroupDm ? `Reply in ${name}…` : `Reply to ${name}…`,
+        canReply: true,
+        identity: (
+          <InboxDmCardIdentity name={name} avatar={profile?.avatar ?? dm.otherUserAvatar} userId={dm.otherUserId}
+            discriminator={profile?.discriminator} groupMembers={isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined} showJumpCue />
+        ),
+      }
+    })() : entry.kind === "channel" ? (() => {
+      const { server, channel } = entry
+      const href = channelHref(server.serverId, channel.channelId)
+      const channelType: CommunityChannelResource["type"] = channel.type === "forum" ? "forum" : channel.type === "thread" ? "thread" : "text"
+      return {
+        isPrivateChannel: resolveIsPrivateChannel(directory, channel.channelId),
+        name: channel.channelName,
+        channelType,
+        mentionContext: "channel" as MentionContext,
+        identityTestId: tid.inboxUnreadChannel(channel.channelId),
+        identityHref: href,
+        onIntent: () => warmInboxLinkTarget(registry, { href, channelId: channel.channelId, serverId: server.serverId, channelType }),
+        onOpen: () => onOpenChannel?.(server, channel, true),
+        messageExtra: { ...mentionsOnlyExtra, ...buildForumUnreadOpeners(server, channel, onOpenThread) },
+        canReply: channel.type !== "forum",
+        identity: (
+          <InboxServerCardIdentity server={server} name={channel.channelName} kind={channel.type}
+            location={resolveInboxChannelLocation(directory, channel.channelId)} showJumpCue />
+        ),
+      }
+    })() : (() => {
+      const { server, channel, child } = entry
+      const parentChannelId = child.parentChannelId ?? channel.channelId
+      const href = channelHref(server.serverId, child.channelId)
+      return {
+        parentChannelId,
+        isPrivateChannel: resolveIsPrivateChannel(directory, parentChannelId),
+        name: child.channelName,
+        channelType: "thread" as CommunityChannelResource["type"],
+        mentionContext: "channel" as MentionContext,
+        identityTestId: tid.inboxUnreadChild(child.channelId),
+        identityHref: href,
+        onIntent: () => warmInboxLinkTarget(registry, { href, channelId: child.channelId, serverId: server.serverId, parentChannelId, channelType: "thread" }),
+        onOpen: () => onOpenThread(server, channel, child),
+        messageExtra: mentionsOnlyExtra,
+        canReply: true,
+        identity: (
+          <InboxServerCardIdentity server={server} name={child.channelName} kind={child.type} location={channel.channelName} showJumpCue />
+        ),
+      }
+    })()
+
+    const { identity, messageExtra, onOpen, canReply, ...cardProps } = spec
+    return (
+      <UnreadDeckCard
+        {...cardProps}
+        channelId={item.channelId}
+        serverId={serverId}
+        viewerUserId={viewerUserId}
+        throughSeq={item.lastUnreadSeq}
+        unreadCount={item.unreadCount}
+        onOpen={() => { suppressExitRef.current = true; onOpen() }}
+        mentions={mentionsByChannel.get(item.channelId) ?? EMPTY_MENTIONS}
+        isActive={meta.isActive}
+        isPreviewOnly={meta.isPreviewOnly}
+        renderUnreadMessages={(input) => renderCardMessages(input, messageExtra)}
+        onMarkChannelRead={handleMarkChannelRead}
+        onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(item.channelId, isDm, messageId, emoji) : undefined}
+        onReact={onReactMessage ? (messageId, emoji) => onReactMessage(item.channelId, isDm, messageId, emoji) : undefined}
+        onCopyMessage={copyMessageHandler}
+        onOpenReplyTarget={onOpenReplyTarget ? (messageId) => onOpenReplyTarget({ channelId: item.channelId, serverId: serverId ?? null, messageId }) : undefined}
+        read={channelReadActions?.get(item.channelId)}
+        onReply={handleReplyChannel && canReply
+          ? (content, nonce, options) => (options ? handleReplyChannel(item.channelId, content, nonce, options) : handleReplyChannel(item.channelId, content, nonce))
+          : undefined}
+        getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
+        onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
+      >
+        {identity}
+      </UnreadDeckCard>
+    )
+  }
 
   const renderUnreadEntry = (
     entry: UnreadDeckEntry,
@@ -716,9 +796,9 @@ function UnreadsTab({
         mentions={mentionsByChannel.get(entry.workThread.channelId) ?? EMPTY_MENTIONS}
         renderUnreadMessages={renderMessages}
         onOpen={onOpenWorkThread}
-        onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
-        onSendWorkTurn={onSendWorkTurn ? handleSendWorkTurn : undefined}
-        onRespondWorkInput={onRespondWorkInput ? handleRespondWorkInput : undefined}
+        onMarkChannelRead={handleMarkChannelRead}
+        onSendWorkTurn={handleSendWorkTurn}
+        onRespondWorkInput={handleRespondWorkInput}
         onCopyMessage={copyMessageHandler}
         onPreviewImage={onPreviewImage}
         onPreviewAttachment={onPreviewAttachment}
@@ -900,155 +980,7 @@ function UnreadsTab({
           )}
         </article>
       )
-    })() : entry.kind === "dm" ? (() => {
-      const dm = entry.dm
-      const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
-      const isGroupDm = dm.kind === "group_dm" || isGroupDmThread
-      const peer = isGroupDm ? peersByChannel.get(dm.parentChannelId ?? dm.channelId) : undefined
-      const profile = isGroupDm ? null : readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
-      const parentName = isGroupDm ? (peer?.name || dm.otherUserName) : profile!.name
-      const displayName = isGroupDmThread
-        ? `${parentName} · ${dm.threadName || "Thread"}`
-        : parentName
-      const groupMembers = isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined
-      return (
-        <UnreadDeckCard
-          channelId={dm.channelId}
-          viewerUserId={viewerUserId}
-          name={displayName}
-          channelType={isGroupDmThread ? "thread" : isGroupDm ? "group_dm" : "dm"}
-          mentionContext={isGroupDm ? "channel" : "dm"}
-          throughSeq={dm.lastUnreadSeq}
-          unreadCount={dm.unreadCount}
-          identityTestId={tid.inboxUnreadDm(dm.channelId)}
-          identityHref={dmHref(dm.channelId)}
-          onOpen={() => { suppressExitRef.current = true; onOpenDm?.(dm) }}
-          mentions={mentionsByChannel.get(dm.channelId) ?? EMPTY_MENTIONS}
-          isActive={meta.isActive}
-          isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderCardMessages(input, {
-            continuation: !isGroupDm,
-            ...(dm.mentionsOnly ? { mentionsOnly: true } : {}),
-          })}
-          onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
-          onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(dm.channelId, true, messageId, emoji) : undefined}
-          onReact={onReactMessage ? (messageId, emoji) => onReactMessage(dm.channelId, true, messageId, emoji) : undefined}
-          onCopyMessage={copyMessageHandler}
-          onOpenReplyTarget={onOpenReplyTarget
-            ? (messageId) => onOpenReplyTarget({ channelId: dm.channelId, serverId: null, messageId })
-            : undefined}
-          read={channelReadActions?.get(dm.channelId)}
-          replyPlaceholder={isGroupDm ? `Reply in ${displayName}…` : `Reply to ${displayName}…`}
-          onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(dm.channelId, content, nonce, options) : undefined}
-          getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
-          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
-        >
-          <InboxDmCardIdentity
-            name={displayName}
-            avatar={profile?.avatar ?? dm.otherUserAvatar}
-            userId={dm.otherUserId}
-            discriminator={profile?.discriminator}
-            groupMembers={groupMembers}
-            showJumpCue
-          />
-        </UnreadDeckCard>
-      )
-    })() : entry.kind === "channel" ? (() => {
-      const { server, channel } = entry
-      const channelRow = directory.channels.get(channel.channelId)
-      const isPrivateChannel = channelRow ? (channelRow.categoryId ? (directory.categories.get(channelRow.categoryId)?.private ?? null) : false) : null
-      const chHref = channelHref(server.serverId, channel.channelId)
-      const resolvedChType = channel.type === "forum" ? "forum" : channel.type === "thread" ? "thread" : "text"
-      return (
-        <UnreadDeckCard
-          channelId={channel.channelId}
-          serverId={server.serverId}
-          isPrivateChannel={isPrivateChannel}
-          viewerUserId={viewerUserId}
-          name={channel.channelName}
-          channelType={resolvedChType}
-          mentionContext="channel"
-          throughSeq={channel.lastUnreadSeq}
-          unreadCount={channel.unreadCount}
-          identityTestId={tid.inboxUnreadChannel(channel.channelId)}
-          identityHref={chHref}
-          onIntent={() => warmInboxLinkTarget(registry, {
-            href: chHref,
-            channelId: channel.channelId,
-            serverId: server.serverId,
-            channelType: resolvedChType,
-          })}
-          onOpen={() => { suppressExitRef.current = true; onOpenChannel?.(server, channel, true) }}
-          mentions={mentionsByChannel.get(channel.channelId) ?? EMPTY_MENTIONS}
-          isActive={meta.isActive}
-          isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderCardMessages(input, {
-            ...(channel.mentionsOnly ? { mentionsOnly: true } : {}),
-            ...buildForumUnreadOpeners(server, channel, onOpenThread),
-          })}
-          onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
-          onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(channel.channelId, false, messageId, emoji) : undefined}
-          onReact={onReactMessage ? (messageId, emoji) => onReactMessage(channel.channelId, false, messageId, emoji) : undefined}
-          onCopyMessage={copyMessageHandler}
-          onOpenReplyTarget={onOpenReplyTarget
-            ? (messageId) => onOpenReplyTarget({ channelId: channel.channelId, serverId: server.serverId, messageId })
-            : undefined}
-          read={channelReadActions?.get(channel.channelId)}
-          replyPlaceholder={`Reply in /${channel.channelName}…`}
-          onReply={onReplyChannel && channel.type !== "forum" ? (content, nonce, options) => handleReplyChannel(channel.channelId, content, nonce, options) : undefined}
-          getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
-          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
-        >
-          <InboxServerCardIdentity server={server} name={channel.channelName} kind={channel.type}
-            location={resolveInboxChannelLocation(directory, channel.channelId)} showJumpCue />
-        </UnreadDeckCard>
-      )
-    })() : (() => {
-      const { server, channel, child } = entry
-      const parentId = child.parentChannelId ?? channel.channelId
-      const parentRow = directory.channels.get(parentId)
-      const isPrivateChannel = parentRow ? (parentRow.categoryId ? (directory.categories.get(parentRow.categoryId)?.private ?? null) : false) : null
-      const childHref = channelHref(server.serverId, child.channelId)
-      return (
-        <UnreadDeckCard
-          channelId={child.channelId}
-          serverId={server.serverId}
-          parentChannelId={parentId}
-          isPrivateChannel={isPrivateChannel}
-          viewerUserId={viewerUserId}
-          name={child.channelName}
-          channelType="thread"
-          mentionContext="channel"
-          throughSeq={child.lastUnreadSeq}
-          unreadCount={child.unreadCount}
-          identityTestId={tid.inboxUnreadChild(child.channelId)}
-          identityHref={childHref}
-          onIntent={() => warmInboxLinkTarget(registry, {
-            href: childHref, channelId: child.channelId, serverId: server.serverId,
-            parentChannelId: parentId, channelType: "thread",
-          })}
-          onOpen={() => { suppressExitRef.current = true; onOpenThread(server, channel, child) }}
-          mentions={mentionsByChannel.get(child.channelId) ?? EMPTY_MENTIONS}
-          isActive={meta.isActive}
-          isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderCardMessages(input, child.mentionsOnly ? { mentionsOnly: true } : undefined)}
-          onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
-          onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(child.channelId, false, messageId, emoji) : undefined}
-          onReact={onReactMessage ? (messageId, emoji) => onReactMessage(child.channelId, false, messageId, emoji) : undefined}
-          onCopyMessage={copyMessageHandler}
-          onOpenReplyTarget={onOpenReplyTarget
-            ? (messageId) => onOpenReplyTarget({ channelId: child.channelId, serverId: server.serverId, messageId })
-            : undefined}
-          read={channelReadActions?.get(child.channelId)}
-          replyPlaceholder={`Reply in /${child.channelName}…`}
-          onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(child.channelId, content, nonce, options) : undefined}
-          getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
-          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
-        >
-          <InboxServerCardIdentity server={server} name={child.channelName} kind={child.type} location={channel.channelName} showJumpCue />
-        </UnreadDeckCard>
-      )
-    })()
+    })() : renderConversationCard(entry, meta)
   )
 
   return (
@@ -1157,10 +1089,7 @@ function UnreadsTab({
           leadingCardOffset={leadingCardOffset}
           activeSlotRef={bindActiveUnreadSlot}
           onSwipeUpAction={activeSwipeUpAction}
-          renderCard={(entry, meta) => renderUnreadEntry(entry, {
-            isActive: meta.isActive,
-            isPreviewOnly: meta.isPreviewOnly,
-          })}
+          renderCard={renderUnreadEntry}
         />
       )}
     </div>
@@ -1185,7 +1114,6 @@ export const InboxPopover = memo(function InboxPopover({
   markedError,
   markedRetrying,
   onRetryMarked,
-  loading,
   attentionError,
   attentionRetrying,
   onRetryAttention,
@@ -1194,23 +1122,8 @@ export const InboxPopover = memo(function InboxPopover({
   hasProjectedMentions,
   hasOutstandingFriendRequest = friendRequests.length > 0,
   viewerUserId,
-  onOpenFriendRequests,
-  onAcceptFriendRequest,
-  onRejectFriendRequest,
-  onRetryFriendRequest,
-  onOpenChannel,
-  onOpenThread,
-  onOpenDm,
   onOpenPinnedDm,
   onUnpinDm,
-  onOpenWorkThread,
-  onOpenTodo,
-  onSubmitTodo,
-  onReplyTodo,
-  onDismissTodo,
-  onSendWorkTurn,
-  onRespondWorkInput,
-  onOpenProfile,
   onOpenMarked,
   onOpenReplyTarget,
   onUnmark,
@@ -1221,28 +1134,19 @@ export const InboxPopover = memo(function InboxPopover({
   onActiveTabChange,
   getScrollOffset,
   onScrollOffsetChange,
-  renderUnreadMessages,
-  liveUnreadMessages,
-  onMarkChannelRead,
-  onReplyChannel,
-  onToggleReactionMessage,
-  onReactMessage,
-  onCopyMessage,
   onSubmitDecisionCard,
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
-  channelReadActions,
-  triage,
   surface = "desktop",
   showBackdrop = true,
   showHeaderTitle = true,
-}: {
+  ...unreadPassthrough
+}: InboxUnreadPassthroughProps & InboxUnreadSharedProps & {
   friendRequests?: Array<ActionableFriendRequest<InboxFriendRequest>>
   unreads: UnreadServer[]
   unreadDms: UnreadDm[]
   unreadWorkThreads?: UnreadWorkThread[]
-  mentions: Mention[]
   todos?: InboxTodo[]
   todosTruncated?: boolean
   pinnedDms?: InboxPinnedDm[]
@@ -1255,7 +1159,6 @@ export const InboxPopover = memo(function InboxPopover({
   markedError?: boolean
   markedRetrying?: boolean
   onRetryMarked?: () => void
-  loading?: boolean
   attentionError?: boolean
   attentionRetrying?: boolean
   onRetryAttention?: () => void
@@ -1263,30 +1166,9 @@ export const InboxPopover = memo(function InboxPopover({
   hasMarkableUnreads?: boolean
   hasProjectedMentions: boolean
   hasOutstandingFriendRequest?: boolean
-  viewerUserId?: string | null
-  onOpenFriendRequests?: () => void
-  onAcceptFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
-  onRejectFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
-  onRetryFriendRequest?: (request: ActionableFriendRequest<InboxFriendRequest>) => void
-  onOpenChannel?: (
-    server: UnreadServer,
-    channel: UnreadChannel,
-    directUnreadVisible: boolean,
-  ) => void
-  onOpenThread?: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
-  onOpenDm?: (dm: UnreadDm) => void
   onOpenPinnedDm?: (dm: InboxPinnedDm) => void
   onUnpinDm?: (channelId: string) => void
-  onOpenWorkThread?: (workThread: UnreadWorkThread) => void
-  onOpenTodo?: (todo: InboxTodo) => void
-  onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onDismissTodo?: (todo: InboxTodo) => void
-  onSendWorkTurn?: (channelId: string, content: string, nonce: string) => Promise<unknown>
-  onRespondWorkInput?: (channelId: string, payload: InboxWorkThreadRespondPayload) => Promise<unknown>
-  onOpenProfile?: OpenProfile
   onOpenMarked?: (m: Marked) => void
-  onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onUnmark?: (messageId: string) => void
   onPinnedTabSelected?: () => void
   onMarkedTabSelected?: () => void
@@ -1295,19 +1177,6 @@ export const InboxPopover = memo(function InboxPopover({
   onActiveTabChange?: (tab: InboxTab) => void
   getScrollOffset?: (tab: InboxTab, cardKey?: string) => number
   onScrollOffsetChange?: (tab: InboxTab, scrollTop: number, cardKey?: string) => void
-  renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
-  liveUnreadMessages?: boolean
-  onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
-  onReplyChannel?: (channelId: string, content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
-  onToggleReactionMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
-  onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
-  onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
-  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onPreviewImage?: (image: ImagePreview) => void
-  onPreviewAttachment?: (attachment: FileAttachment) => void
-  onOpenPage?: (page: AlookPageOpenTarget) => void
-  channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
-  triage?: InboxTriageProps
   surface?: "desktop" | "mobile" | "extension"
   showBackdrop?: boolean
   showHeaderTitle?: boolean
@@ -1361,6 +1230,14 @@ export const InboxPopover = memo(function InboxPopover({
     if (tab === "marked") onMarkedTabSelected?.()
   }, [activeTab, onActiveTabChange, onMarkedTabSelected, onPinnedTabSelected])
   const popoverRegistry = useOptionalCommunityDbRegistry()
+  const sharedCardProps = {
+    viewerUserId,
+    onOpenReplyTarget,
+    onSubmitDecisionCard,
+    onPreviewImage,
+    onPreviewAttachment,
+    onOpenPage,
+  }
   return (
     <Tabs
       value={currentTab}
@@ -1377,44 +1254,15 @@ export const InboxPopover = memo(function InboxPopover({
       )}
       <TabsContent value="unreads" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
         <UnreadsTab
+          {...unreadPassthrough}
+          {...sharedCardProps}
           friendRequests={friendRequests}
           unreadEntries={unreadEntries}
-          triage={triage}
           todosByMessageId={todosByMessageId}
           mentions={mentions}
-          renderUnreadMessages={renderUnreadMessages}
-          liveUnreadMessages={liveUnreadMessages}
-          onMarkChannelRead={onMarkChannelRead}
-          onReplyChannel={onReplyChannel}
-          onSendWorkTurn={onSendWorkTurn}
-          onRespondWorkInput={onRespondWorkInput}
-          onToggleReactionMessage={onToggleReactionMessage}
-          onReactMessage={onReactMessage}
-          onCopyMessage={onCopyMessage}
-          onSubmitDecisionCard={onSubmitDecisionCard}
-          onPreviewImage={onPreviewImage}
-          onPreviewAttachment={onPreviewAttachment}
-          onOpenPage={onOpenPage}
-          onOpenTodo={onOpenTodo}
-          onOpenWorkThread={onOpenWorkThread}
-          onOpenReplyTarget={onOpenReplyTarget}
-          onSubmitTodo={onSubmitTodo}
-          onReplyTodo={onReplyTodo}
-          onDismissTodo={onDismissTodo}
-          onOpenProfile={onOpenProfile}
-          viewerUserId={viewerUserId}
-          channelReadActions={channelReadActions}
-          loading={loading}
           error={attentionError}
           retrying={attentionRetrying}
           onRetry={onRetryAttention}
-          onOpenFriendRequests={onOpenFriendRequests}
-          onAcceptFriendRequest={onAcceptFriendRequest}
-          onRejectFriendRequest={onRejectFriendRequest}
-          onRetryFriendRequest={onRetryFriendRequest}
-          onOpenChannel={onOpenChannel}
-          onOpenThread={onOpenThread ?? (() => {})}
-          onOpenDm={onOpenDm}
           profilesByUserId={profilesByUserId}
           directory={directory}
           getScrollOffset={getScrollOffset ? (cardKey) => getScrollOffset("unreads", cardKey) : undefined}
@@ -1436,6 +1284,7 @@ export const InboxPopover = memo(function InboxPopover({
       </TabsContent>
       <TabsContent value="marked" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
         <InboxMarkedTab
+          {...sharedCardProps}
           marked={marked}
           loading={markedLoading}
           error={markedError}
@@ -1443,13 +1292,7 @@ export const InboxPopover = memo(function InboxPopover({
           onRetry={onRetryMarked}
           onOpenMarked={onOpenMarked}
           onWarmTarget={(target) => warmInboxLinkTarget(popoverRegistry, target)}
-          onOpenReplyTarget={onOpenReplyTarget}
           onUnmark={onUnmark}
-          viewerUserId={viewerUserId}
-          onSubmitDecisionCard={onSubmitDecisionCard}
-          onPreviewImage={onPreviewImage}
-          onPreviewAttachment={onPreviewAttachment}
-          onOpenPage={onOpenPage}
           directory={directory}
           getScrollOffset={getScrollOffset ? (cardKey) => getScrollOffset("marked", cardKey) : undefined}
           onScrollOffsetChange={onScrollOffsetChange ? (scrollTop, cardKey) => onScrollOffsetChange("marked", scrollTop, cardKey) : undefined}
