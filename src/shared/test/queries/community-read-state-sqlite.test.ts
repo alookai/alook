@@ -40,6 +40,13 @@ describe("community read-state SQLite monotonicity", () => {
         seq INTEGER NOT NULL,
         deleted_at TEXT
       );
+      CREATE TABLE community_message_attachment (
+        message_id TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY(message_id, attachment_id),
+        UNIQUE(message_id, position)
+      );
       INSERT INTO community_channel (id, type, last_seq, last_visible_seq) VALUES ('c1', 'text', 6, 6), ('c2', 'text', 2, 2);
       CREATE TABLE account_channel_cursor (
         account_id TEXT NOT NULL,

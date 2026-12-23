@@ -9,7 +9,7 @@ import { ServerSetupPayloadSchema } from "./server-setup"
 import { PiiAttachmentFiltersSchema } from "./pii-redactions"
 import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { LocalWakesArraySchema } from "./cli-contract"
-import { hasWorkTurnEmbed } from "./work-turn-embed"
+import { isWorkThreadOwnerUnreadCandidate } from "./work-threads"
 
 const id = z.string().min(1)
 const nullableId = id.nullable()
@@ -113,6 +113,7 @@ export const CommunityMessageResourceSchema = z.object({
   channelId: id,
   seq: z.number().int().nonnegative(),
   authorId: id,
+  authorRole: z.enum(["member", "work_agent"]).optional(),
   createdAt: z.string(),
   deletedAt: z.string().nullable().optional(),
   type: z.enum(["chat", "system", "question"]),
@@ -359,11 +360,11 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
     const message = entry.messages.find(message => message.id === target.id)
     const allowedWorkThreadAssistantTarget =
       entry.channel.type === "work_thread"
-      && (message ? hasWorkTurnEmbed(message.embeds) : true)
+      && (message ? isWorkThreadOwnerUnreadCandidate(message) : true)
     if (entry.channel.type === "forum" || target.channelId !== entry.channelId
       || (target.authorId === entry.viewerId && !allowedWorkThreadAssistantTarget)
       || target.seq <= entry.newBoundary.afterSeq || target.seq > entry.page.latestSeq
-      || message && (message.seq !== target.seq || message.authorId !== target.authorId)) {
+      || message && (message.seq !== target.seq || message.authorId !== target.authorId || message.type === "system")) {
       ctx.addIssue({ code: "custom", path: ["newBoundary", "target"], message: "Conversation New target mismatch" })
     }
   }

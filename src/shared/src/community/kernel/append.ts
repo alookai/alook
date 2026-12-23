@@ -3,7 +3,11 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MENTION_KIND } from "../../constants/community";
 import { DECISION_CARD_MESSAGE_TYPE } from "../decision-card";
-import { WORK_TURN_NONCE_PREFIX } from "../work-threads";
+import {
+  hasWorkTurnEmbed,
+  isWorkThreadApprovalCardType,
+  WORK_TURN_NONCE_PREFIX,
+} from "../work-threads";
 import { isStoredChannelType, type StoredChannelType } from "../../lib/community-roles";
 import type { Database } from "../../db";
 import { runAtomicBatch } from "../../db/batch";
@@ -36,14 +40,6 @@ import type {
   KernelAppendMessageResult,
   KernelMessageRecord,
 } from "./types";
-
-function isWorkThreadApprovalCardType(messageType: string | null | undefined): boolean {
-  return (
-    messageType === "bot_creation_request"
-    || messageType === "server_setup_request"
-    || messageType === "bot_trigger_request"
-  );
-}
 
 const KERNEL_MESSAGE_COLUMNS = {
   id: communityMessage.id,
@@ -81,12 +77,7 @@ function isWorkTurnEmbed(embeds: string | null | undefined): boolean {
   if (!embeds || !embeds.includes('"work_turn"')) return false;
   try {
     const parsed: unknown = JSON.parse(embeds);
-    return (
-      Array.isArray(parsed)
-      && typeof parsed[0] === "object"
-      && parsed[0] !== null
-      && (parsed[0] as { kind?: unknown }).kind === "work_turn"
-    );
+    return Array.isArray(parsed) && hasWorkTurnEmbed(parsed);
   } catch {
     return false;
   }
@@ -111,9 +102,14 @@ function isSilentNoReplyWorkTurn(
   channelType: StoredChannelType,
   authorRole: MessageAuthorRole,
   content: string,
+  msgType: string,
+  attachmentCount: number,
 ): boolean {
   if (channelType !== "work_thread" || authorRole !== "work_agent") return false;
-  const trimmed = content.trim();
+  if (isWorkThreadApprovalCardType(msgType) || msgType === DECISION_CARD_MESSAGE_TYPE || attachmentCount > 0) {
+    return false;
+  }
+  const trimmed = content.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
   return trimmed === "NO_REPLY" || trimmed === "`NO_REPLY`";
 }
 
@@ -449,7 +445,7 @@ async function commitAppendBatch(
     !isSystem &&
     !channelArchived &&
     !cmd.isArchivedForumPost &&
-    !isSilentNoReplyWorkTurn(channelType, authorRole, cmd.content)
+    !isSilentNoReplyWorkTurn(channelType, authorRole, cmd.content, msgType, attachmentIds.length)
   ) {
     const includeSelfInWorkThread =
       caps.supportsWorkAgentRole &&

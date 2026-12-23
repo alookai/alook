@@ -1,8 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { WS_EVENTS } from "@alook/shared"
 import { render, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 
@@ -297,6 +299,171 @@ describe("WorkThreadView timeline read observer", () => {
         messageId: "msg-approval-3",
         seq: 3,
       }),
+    )
+
+    scrollRoot.remove()
+  })
+
+  it("submits read intent for live WS non-embed work_agent turns and email bot_trigger_request embeds while skipping owner system messages", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+
+    const viewerProfile = {
+      id: "viewer",
+      name: "Owner",
+      discriminator: "0001",
+      avatar: null,
+      avatarVersion: 0,
+    }
+    const nonEmbedAgentMsg = {
+      id: "msg-agent-live-4",
+      channelId: "wt-1",
+      authorId: "viewer",
+      authorName: "Owner",
+      authorAvatar: null,
+      authorAvatarVersion: 0,
+      authorRole: "work_agent" as const,
+      content: "Completed without work_turn embed",
+      type: "chat" as const,
+      seq: 4,
+      replyToId: null,
+      clientNonce: null,
+      attachments: [],
+      createdAt: "2026-12-14T10:03:00.000Z",
+    }
+    const emailTriggerMsg = {
+      id: "msg-email-trigger-5",
+      channelId: "wt-1",
+      authorId: "viewer",
+      authorName: "Owner",
+      authorAvatar: null,
+      authorAvatarVersion: 0,
+      content: "Request to watch inbox",
+      type: "chat" as const,
+      seq: 5,
+      replyToId: null,
+      clientNonce: null,
+      attachments: [],
+      createdAt: "2026-12-14T10:04:00.000Z",
+      embeds: [
+        {
+          kind: "bot_trigger_request",
+          payload: {
+            requestId: "req-email-5",
+            status: "pending",
+            requesterId: "viewer",
+            ownerUserId: "viewer",
+            createdAt: "2026-12-14T10:04:00.000Z",
+            resolvedAt: null,
+            action: "create",
+            provider: "gmail",
+            category: "email",
+            transport: "daemon_poll",
+            targetTriggerId: null,
+            targetName: "Inbox",
+            reason: "Watch mail",
+          },
+        },
+      ],
+    }
+    const ownerSystemMsg = {
+      id: "msg-owner-sys-6",
+      channelId: "wt-1",
+      authorId: "viewer",
+      authorName: "Owner",
+      authorAvatar: null,
+      authorAvatarVersion: 0,
+      authorRole: "work_agent" as const,
+      content: "System log",
+      type: "system" as const,
+      seq: 6,
+      replyToId: null,
+      clientNonce: null,
+      attachments: [],
+      createdAt: "2026-12-14T10:05:00.000Z",
+    }
+
+    for (const msg of [nonEmbedAgentMsg, emailTriggerMsg, ownerSystemMsg]) {
+      projectCommunityWsEventToDb(client, {
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: "wt-1",
+        message: msg,
+        profiles: [viewerProfile],
+      })
+    }
+    expect(registry.collections.messages.get("msg-agent-live-4")?.authorRole).toBe("work_agent")
+
+    const scrollRoot = document.createElement("div")
+    const nodes = [nonEmbedAgentMsg, emailTriggerMsg, ownerSystemMsg].map((msg) => {
+      const el = document.createElement("div")
+      el.dataset.msgId = msg.id
+      scrollRoot.appendChild(el)
+      return el
+    })
+    document.body.appendChild(scrollRoot)
+
+    function Harness() {
+      useTimelineReadObserver({
+        channelId: "wt-1",
+        messages: [nonEmbedAgentMsg, emailTriggerMsg, ownerSystemMsg],
+        scrollRootEl: scrollRoot,
+        snapshotStatus: "ready",
+        feedStatus: "ready",
+        tailAttached: true,
+        confirmedSeq: 3,
+        catchUp: async () => undefined,
+        includeOwnWorkTurns: true,
+      })
+      return null
+    }
+
+    render(
+      <QueryClientProvider client={client}>
+        <CommunityDbProvider registry={registry}>
+          <CurrentUserProvider
+            initialUser={{
+              id: "viewer",
+              email: "owner@example.test",
+              name: "Owner",
+              discriminator: "0001",
+              avatar: "O",
+            }}
+          >
+            <Harness />
+          </CurrentUserProvider>
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(observerCallback).not.toBeNull()
+      expect(observedNodes.has(nodes[0]!)).toBe(true)
+      expect(observedNodes.has(nodes[1]!)).toBe(true)
+      expect(observedNodes.has(nodes[2]!)).toBe(true)
+    })
+
+    observerCallback!(
+      nodes.map((target, index) => ({
+        target,
+        isIntersecting: true,
+        intersectionRatio: 1,
+        boundingClientRect: new DOMRect(0, index * 60, 300, 50),
+        intersectionRect: new DOMRect(0, index * 60, 300, 50),
+        rootBounds: new DOMRect(0, 0, 300, 600),
+        time: 100,
+      })),
+      {} as IntersectionObserver,
+    )
+
+    expect(submitReadIntentMock).toHaveBeenCalledTimes(2)
+    expect(submitReadIntentMock).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.objectContaining({ channelId: "wt-1", messageId: "msg-agent-live-4", seq: 4 }),
+    )
+    expect(submitReadIntentMock).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.objectContaining({ channelId: "wt-1", messageId: "msg-email-trigger-5", seq: 5 }),
     )
 
     scrollRoot.remove()

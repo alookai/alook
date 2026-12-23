@@ -873,7 +873,7 @@ export async function resolveChannelRefsBatch(
 function buildNonceReplayQuery(db: Database, authorId: string, clientNonce: string) {
   return db
     .select({
-      id: communityMessage.id, authorId: communityMessage.authorId, content: communityMessage.content,
+      id: communityMessage.id, authorId: communityMessage.authorId, authorRole: communityMessage.authorRole, content: communityMessage.content,
       type: communityMessage.type, mentionType: communityMessage.mentionType, replyToId: communityMessage.replyToId,
       embeds: communityMessage.embeds, createdAt: communityMessage.createdAt, deletedAt: communityMessage.deletedAt,
       channelId: communityMessage.channelId, authorName: user.name, authorImage: user.image,

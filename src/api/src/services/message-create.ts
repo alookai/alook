@@ -668,6 +668,7 @@ export async function createCommunityMessage(
     return {
       id: created.id,
       authorId: created.authorId,
+      authorRole: created.authorRole,
       content: created.content,
       type: created.type,
       mentionType: created.mentionType,

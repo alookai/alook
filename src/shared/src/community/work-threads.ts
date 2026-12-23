@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { extractBotTriggerRequestEmbed } from "./bot-trigger-request";
 import {
+  hasWorkTurnEmbed,
   WorkSessionUsageSchema,
   WorkToolCallBlockSchema,
   WorkTurnBlockSchema,
@@ -16,6 +18,91 @@ export const WORK_THREAD_HEADER = "X-Work-Thread-Id" as const;
 export const WORK_LOCAL_MACHINE_HEADER = "x-alook-local-machine-id" as const;
 export const WORK_TURN_ID_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
 export const WORK_TURN_NONCE_PREFIX = "srv:work-turn:" as const;
+export const WORK_THREAD_APPROVAL_CARD_TYPES = [
+  "bot_creation_request",
+  "server_setup_request",
+  "bot_trigger_request",
+] as const;
+export type WorkThreadApprovalCardType = (typeof WORK_THREAD_APPROVAL_CARD_TYPES)[number];
+
+export function isWorkThreadApprovalCardType(
+  type: string | null | undefined,
+): type is WorkThreadApprovalCardType {
+  return (
+    type === "bot_creation_request"
+    || type === "server_setup_request"
+    || type === "bot_trigger_request"
+  );
+}
+
+export interface WorkThreadUnreadCandidateLike {
+  type?: string | null;
+  authorRole?: string | null;
+  embeds?: readonly unknown[] | null;
+  botCreation?: unknown;
+  serverSetup?: unknown;
+  botTrigger?: unknown;
+}
+
+export function isWorkThreadOwnerUnreadCandidate(
+  message: WorkThreadUnreadCandidateLike | null | undefined,
+): boolean {
+  if (!message || message.type === "system") return false;
+  return (
+    message.authorRole === "work_agent"
+    || isWorkThreadApprovalCardType(message.type)
+    || hasWorkTurnEmbed(message.embeds ?? undefined)
+    || Boolean(message.botCreation || message.serverSetup || message.botTrigger)
+    || extractBotTriggerRequestEmbed(message.embeds ?? undefined) !== null
+  );
+}
+
+export interface WorkThreadUnreadTargetLike extends WorkThreadUnreadCandidateLike {
+  authorId?: string | null;
+  content?: string | null;
+  deletedAt?: string | null;
+  attachments?: readonly unknown[] | null;
+}
+
+function trimWorkThreadAsciiWhitespace(content: string | null | undefined): string {
+  return (content ?? "").replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+}
+
+function isSilentWorkThreadTurnMessage(message: WorkThreadUnreadTargetLike): boolean {
+  const isWorkAgent =
+    message.authorRole === "work_agent"
+    || hasWorkTurnEmbed(message.embeds ?? undefined);
+  if (!isWorkAgent) return false;
+  const trimmed = trimWorkThreadAsciiWhitespace(message.content);
+  return trimmed === "NO_REPLY" || trimmed === "`NO_REPLY`";
+}
+
+function isVisibleWorkThreadUnreadMessage(message: WorkThreadUnreadTargetLike): boolean {
+  if (
+    isWorkThreadApprovalCardType(message.type)
+    || Boolean(message.botCreation || message.serverSetup || message.botTrigger)
+    || extractBotTriggerRequestEmbed(message.embeds ?? undefined) !== null
+    || message.type === "question"
+    || (message.attachments?.length ?? 0) > 0
+  ) {
+    return true;
+  }
+  if (isSilentWorkThreadTurnMessage(message)) return false;
+  const trimmed = trimWorkThreadAsciiWhitespace(message.content);
+  return trimmed.length > 0 || (message.embeds?.length ?? 0) > 0;
+}
+
+export function isWorkThreadUnreadTarget(
+  message: WorkThreadUnreadTargetLike | null | undefined,
+  viewerId: string,
+): boolean {
+  if (!message || message.deletedAt || message.type === "system") return false;
+  if (!isVisibleWorkThreadUnreadMessage(message)) return false;
+  return (
+    (Boolean(message.authorId) && message.authorId !== viewerId)
+    || isWorkThreadOwnerUnreadCandidate(message)
+  );
+}
 export const WORK_COMMAND_MAX_BYTES = 262_144;
 export const WORK_STREAM_PATCH_MAX_BYTES = 16_384;
 export const WORK_TOOL_DIFF_PREVIEW_MAX_BYTES = 2_048;

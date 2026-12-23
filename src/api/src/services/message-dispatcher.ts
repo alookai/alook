@@ -69,8 +69,9 @@ type CommittedDispatchHandle = ApiInFlightCommittedDispatch<
   ApiCommittedMessageRow
 >
 
-type ApiWakeCommandMessage = Omit<ApiCommittedMessageCore["message"], "friendshipId"> & {
+type ApiWakeCommandMessage = Omit<ApiCommittedMessageCore["message"], "friendshipId" | "authorRole"> & {
   friendshipId?: string | null
+  authorRole?: ApiCommittedMessageCore["message"]["authorRole"] | null
 }
 
 async function buildWakeCommandsForCandidates(
