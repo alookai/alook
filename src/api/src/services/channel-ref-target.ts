@@ -129,10 +129,23 @@ async function resolveChannelRefTargetsBatch(
     string,
     { serverName: string; discriminator: string; channelNames: Set<string> }
   >()
+  const serverThreadSeqs = new Map<
+    string,
+    { serverName: string; discriminator: string; channelName: string; seqs: Set<number> }
+  >()
   const groupIds = new Set<string>()
+  const groupThreadSeqs = new Map<string, Set<number>>()
   for (const destination of destinations.values()) {
     if (destination.isGroup) {
       groupIds.add(destination.channel)
+      if (destination.threadRootSeq !== undefined && destination.threadRootSeq > 0) {
+        let seqs = groupThreadSeqs.get(destination.channel)
+        if (!seqs) {
+          seqs = new Set()
+          groupThreadSeqs.set(destination.channel, seqs)
+        }
+        seqs.add(destination.threadRootSeq)
+      }
       continue
     }
     let lookup = serverLookupsByHandle.get(destination.server)
@@ -146,6 +159,20 @@ async function resolveChannelRefTargetsBatch(
       serverLookupsByHandle.set(destination.server, lookup)
     }
     lookup.channelNames.add(destination.channel)
+    if (destination.threadRootSeq !== undefined && destination.threadRootSeq > 0) {
+      const key = `${destination.server}\0${destination.channel}`
+      let entry = serverThreadSeqs.get(key)
+      if (!entry) {
+        entry = {
+          serverName: lookup.serverName,
+          discriminator: lookup.discriminator,
+          channelName: destination.channel,
+          seqs: new Set(),
+        }
+        serverThreadSeqs.set(key, entry)
+      }
+      entry.seqs.add(destination.threadRootSeq)
+    }
   }
 
   const wave1 = await withD1Retry(
@@ -158,6 +185,24 @@ async function resolveChannelRefTargetsBatch(
           channelNames: [...entry.channelNames],
         })),
         groupIds: [...groupIds],
+        ...(serverThreadSeqs.size > 0
+          ? {
+              serverThreadLookups: [...serverThreadSeqs.values()].map((entry) => ({
+                serverName: entry.serverName,
+                discriminator: entry.discriminator,
+                channelName: entry.channelName,
+                seqs: [...entry.seqs],
+              })),
+            }
+          : {}),
+        ...(groupThreadSeqs.size > 0
+          ? {
+              groupThreadLookups: [...groupThreadSeqs.entries()].map(([groupId, seqs]) => ({
+                groupId,
+                seqs: [...seqs],
+              })),
+            }
+          : {}),
       }),
     { route: "community/messages:refs-containers-channels" },
   )
@@ -287,17 +332,20 @@ async function resolveChannelRefTargetsBatch(
   }
 
   if (pendingThreads.length > 0) {
-    const threadRows = await withD1Retry(
-      () =>
-        queries.communityBatchRefReads.batchResolveThreadChannelsByRootSeqs(
-          db,
-          [...seqsByParentChannelId.entries()].map(([parentChannelId, seqs]) => ({
-            parentChannelId,
-            seqs: [...seqs],
-          })),
-        ),
-      { route: "community/messages:refs-threads" },
-    )
+    const threadRows =
+      wave1.threadChannels !== undefined
+        ? wave1.threadChannels
+        : await withD1Retry(
+            () =>
+              queries.communityBatchRefReads.batchResolveThreadChannelsByRootSeqs(
+                db,
+                [...seqsByParentChannelId.entries()].map(([parentChannelId, seqs]) => ({
+                  parentChannelId,
+                  seqs: [...seqs],
+                })),
+              ),
+            { route: "community/messages:refs-threads" },
+          )
     const threadByParentAndSeq = new Map<string, ParentAccessEntry["channel"]>()
     for (const row of threadRows) {
       const { rootSeq, ...thread } = row

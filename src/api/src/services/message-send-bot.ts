@@ -17,6 +17,7 @@ import {
   createCommunityMessage,
   getCommunityMessageReplay,
 } from "./message-create"
+import { buildLocalWakePrefetch, prefetchLocalMachineBotIds } from "./message-dispatcher"
 import {
   autoWakeWorkThreadForBotMessage,
   prepareBotDecisionCard,
@@ -57,6 +58,19 @@ export async function handleBotSend(
     )
   }
   const body = parsed.data
+
+  const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
+  const localBotsPromise = prefetchLocalMachineBotIds(db, {
+    machineId: options.localMachineId,
+    ownerUserId: authorKind === "human" ? botUserId : undefined,
+    excludeUserId: botUserId,
+    enabled:
+      authorKind === "human"
+      || Boolean(
+        options.verifiedBotBinding?.isActive
+          && options.verifiedBotBinding.machineId === options.localMachineId,
+      ),
+  })
 
   const descriptor: ApiMessageTargetDescriptor = {
     ref: body.channel,
@@ -305,7 +319,6 @@ export async function handleBotSend(
   }
 
   const scopeTarget = { channelId }
-  const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
   const canBatchPreflight =
     isRealDb
     && typeof (db as unknown as { $client?: { batch?: unknown } })?.$client?.batch === "function"
@@ -329,8 +342,9 @@ export async function handleBotSend(
     let initialReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
     let replyTargetRow: typeof prefetchedReplyTarget
     const canReuseKernelPreflight =
-      body.nonce === undefined
-      && !shouldPrefetchReply
+      !shouldPrefetchReply
+      && body.question === undefined
+      && body.page === undefined
       && resolved.value.prefetchedSeq !== undefined
       && (!requireAlignment || resolved.value.prefetchedReadSeq !== undefined)
 
@@ -567,7 +581,7 @@ export async function handleBotSend(
     target,
     body: { content: effectiveContent, replyToId },
     source: "cli",
-    deferBroadcast: !options.localMachineId,
+    deferBroadcast: true,
     ...(workThreadActor || skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
     ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
@@ -667,6 +681,14 @@ export async function handleBotSend(
     result.deduped ? undefined : result.authorResourceProfile,
     prefetchedReplyRef,
   )
+  const prefetchedLocalBots = await localBotsPromise
+  const localWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, resolvedChannel, {
+    message: result.row,
+    attentionIds: result.attentionIds,
+    dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
+    channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
+    authorResourceProfile: result.authorResourceProfile,
+  })
   const [message, localWakes, piggybackAck] = await Promise.all([
     queries.communityAgentInbox.toAgentMessage(
       db,
@@ -685,6 +707,7 @@ export async function handleBotSend(
           options.localMachineId,
           options.verifiedBotBinding,
           authorKind,
+          localWakePrefetch,
         ),
     applyPiggybackedAcks(result.row.seq ?? null, result.deduped === true),
   ])

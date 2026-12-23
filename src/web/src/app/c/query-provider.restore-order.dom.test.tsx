@@ -393,4 +393,82 @@ describe("QueryProvider real DbClient Strict Mode ownership", () => {
       expect(revoke).toHaveBeenCalledWith("blob:strict-preview")
     } finally { URL.revokeObjectURL = originalRevoke; vi.unstubAllGlobals() }
   })
+
+  it("overlaps profile HTTP fetch with pending IndexedDB restore while still gating collection write on registry.ready and aborting cleanly on unmount", async () => {
+    session.viewer = "overlap-viewer"
+    let resolveRestore!: (client: PersistedClient | undefined) => void
+    persister.restoreClient.mockReturnValue(new Promise((resolve) => { resolveRestore = resolve }))
+    let fetchStartedBeforeRestore = false
+    let restoreResolved = false
+    const fetch = vi.fn(() => {
+      fetchStartedBeforeRestore = !restoreResolved
+      return Promise.resolve(new Response(JSON.stringify({
+        id: "overlap-peer",
+        name: "Overlap response",
+        discriminator: "0042",
+        image: null,
+        avatarVersion: 0,
+        aboutMe: "",
+        bannerColor: null,
+        kind: "human",
+        mutualServers: 0,
+        statusEmoji: null,
+        statusText: null,
+      }), { status: 200, headers: { "content-type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } }))
+    })
+    vi.stubGlobal("fetch", fetch)
+    let registry!: NonNullable<ReturnType<typeof getCommunityDbRegistry>>
+    function Probe() {
+      registry = useOptionalCommunityDbRegistry()!
+      return null
+    }
+    try {
+      const renderer = render(<QueryProvider userId="overlap-viewer"><Probe /></QueryProvider>)
+      await waitFor(() => expect(registry).toBeDefined())
+      let settled = false
+      const req = apiFetchProfiles<UserProfile>(
+        "/api/community/users/overlap-peer/profile",
+        (profile) => [communityUserProfilePatch(profile.id, { name: profile.name, discriminator: profile.discriminator, avatar: profile.image, avatarVersion: profile.avatarVersion })],
+        undefined,
+        registry,
+      ).then((data) => { settled = true; return data })
+      await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+      expect(fetchStartedBeforeRestore).toBe(true)
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(settled).toBe(false)
+      expect(registry.collections.profiles.get("overlap-peer")).toBeUndefined()
+
+      restoreResolved = true
+      await act(async () => resolveRestore(undefined))
+      const data = await req
+      expect(data.name).toBe("Overlap response")
+      expect(registry.collections.profiles.get("overlap-peer")?.name).toBe("Overlap response")
+
+      // Account unmount while restore is pending aborts cleanly without writing
+      let resolveRestore2!: (client: PersistedClient | undefined) => void
+      persister.restoreClient.mockReturnValue(new Promise((resolve) => { resolveRestore2 = resolve }))
+      act(() => renderer.unmount())
+      await waitFor(() => expect(registry.collections.messages.status).toBe("cleaned-up"))
+      let registry2!: NonNullable<ReturnType<typeof getCommunityDbRegistry>>
+      function Probe2() {
+        registry2 = useOptionalCommunityDbRegistry()!
+        return null
+      }
+      const renderer2 = render(<QueryProvider userId="overlap-viewer"><Probe2 /></QueryProvider>)
+      await waitFor(() => expect(registry2).toBeDefined())
+      const abortedReq = apiFetchProfiles<UserProfile>(
+        "/api/community/users/overlap-peer/profile",
+        (profile) => [communityUserProfilePatch(profile.id, { name: profile.name, discriminator: profile.discriminator, avatar: profile.image, avatarVersion: profile.avatarVersion })],
+        undefined,
+        registry2,
+      ).catch((error: unknown) => error)
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+      act(() => renderer2.unmount())
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await act(async () => resolveRestore2(undefined))
+      expect(await abortedReq).toMatchObject({ name: "AbortError" })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

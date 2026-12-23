@@ -12,7 +12,7 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { channelRowFromKernelHead, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
-import { resolveMessagePageRefs } from "./channel-ref-target"
+import { mergeIncrementalMessagePageRefs, resolveMessagePageRefs } from "./channel-ref-target"
 import {
   readCommunityForumRows,
   readCommunityThreadsResource,
@@ -512,17 +512,23 @@ export async function readCommunityConversationEntry(
       selection = { reason: anchorId ? "read_pointer" : "tail", anchorMessageId: anchorId ?? null }
     }
 
+    const hasPrefetchedAnchor =
+      mode.kind === "anchor_id"
+      || mode.kind === "anchor_seq"
+      || (mode.kind === "read_pointer" && Boolean(anchorId) && core.readPointerAnchor !== undefined)
+    const prefetchedAnchor =
+      mode.kind === "read_pointer" ? (core.readPointerAnchor ?? null) : (core.anchorRow ?? null)
+
     let result = await readCommunityMessageWindow(db, {
       viewerId,
       target,
       window: { ...window, anchorId },
       contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
       tag,
+      includeRefs: input.includeRefs,
       readProfiles,
       ...(mode.kind === "tail" ? { prefetchedTailRows: core.tailRows } : {}),
-      ...(mode.kind === "anchor_id" || mode.kind === "anchor_seq"
-        ? { hasPrefetchedAnchor: true, prefetchedAnchor: core.anchorRow ?? null }
-        : {}),
+      ...(hasPrefetchedAnchor ? { hasPrefetchedAnchor: true, prefetchedAnchor } : {}),
       entryBatch,
     })
     if (!result.ok && !hasExplicitAnchor && anchorId) {
@@ -533,6 +539,7 @@ export async function readCommunityConversationEntry(
         window: { ...window, anchorId: undefined, anchorSeq: undefined },
         contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
         tag,
+        includeRefs: input.includeRefs,
         readProfiles,
         entryBatch,
       })
@@ -688,15 +695,25 @@ export async function readCommunityConversationEntry(
   const rootMessageIds = new Set(
     read.page.messages.map((root) => (root as { id: string }).id),
   )
-  const refMessages = input.includeRefs
-    ? [
-        ...(read.page.messages as Array<{ content?: string | null }>),
-        ...(read.page.relatedMessages ?? []),
-        ...(opener ? [opener.message, ...opener.relatedMessages] : []),
-        ...("forumFeed" in read && read.forumFeed ? read.forumFeed.included.messages : []),
-      ]
-    : []
-  const refs = input.includeRefs ? await resolveMessagePageRefs(db, viewerId, refMessages) : undefined
+  const pageRefs = "refs" in read.page ? read.page.refs : undefined
+  const refs = input.includeRefs
+    ? pageRefs
+      ? await mergeIncrementalMessagePageRefs(
+          db,
+          viewerId,
+          pageRefs,
+          [
+            ...(opener ? [opener.message, ...opener.relatedMessages] : []),
+            ...("forumFeed" in read && read.forumFeed ? read.forumFeed.included.messages : []),
+          ],
+        )
+      : await resolveMessagePageRefs(db, viewerId, [
+          ...(read.page.messages as Array<{ content?: string | null }>),
+          ...(read.page.relatedMessages ?? []),
+          ...(opener ? [opener.message, ...opener.relatedMessages] : []),
+          ...("forumFeed" in read && read.forumFeed ? read.forumFeed.included.messages : []),
+        ])
+    : undefined
   return {
     ok: true,
     entry: CommunityConversationEntryReadSchema.parse({

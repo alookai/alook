@@ -47,6 +47,7 @@ export type ApiCreateMessageResult =
       row: FullMessageRow
       attachments: ApiCreatedAttachment[]
       authorResourceProfile?: CommunityResourceProfile
+      attentionIds?: string[]
       broadcast?: () => Promise<void>
       deduped?: boolean
     }
@@ -887,6 +888,7 @@ export async function createCommunityMessage(
       ok: true,
       row: postedRow,
       attachments,
+      attentionIds: committedAttentionIds,
       ...(authorResourceProfile ? { authorResourceProfile } : {}),
       broadcast: runBroadcastAndSideEffects,
     }
@@ -895,6 +897,7 @@ export async function createCommunityMessage(
     ok: true,
     row: postedRow,
     attachments,
+    attentionIds: committedAttentionIds,
     ...(authorResourceProfile ? { authorResourceProfile } : {}),
   }
 }

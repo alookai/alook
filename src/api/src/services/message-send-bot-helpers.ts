@@ -6,6 +6,7 @@ import { generateApiId } from "./member-dto"
 import {
   buildLocalMachineWakeCommands,
   type ApiDispatchDeps,
+  type ApiLocalWakeContext,
 } from "./message-dispatcher"
 import { readCommunityResourceProfiles } from "./message-payload"
 import type { ApiRateLimitEnv } from "./rate-limit"
@@ -207,9 +208,21 @@ export async function resolveBotLocalWakes(
   localMachineId?: string,
   verifiedBotBinding?: { machineId: string; isActive: boolean },
   authorKind: "bot" | "human" = "bot",
+  prefetched?: {
+    candidateBotIds: readonly string[]
+    context: Omit<ApiLocalWakeContext, "candidateBotIds">
+  },
 ): Promise<AgentWakeCommand[] | undefined> {
   if (!localMachineId) return undefined
   try {
+    if (prefetched) {
+      if (prefetched.candidateBotIds.length === 0) return undefined
+      const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId, {
+        ...prefetched.context,
+        candidateBotIds: prefetched.candidateBotIds,
+      })
+      return wakes.length > 0 ? wakes : undefined
+    }
     if (authorKind === "human") {
       const owned = await queries.communityMachine.getMachineByIdForUser(db, botUserId, localMachineId)
       if (!owned) return undefined

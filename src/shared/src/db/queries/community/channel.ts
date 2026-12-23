@@ -47,7 +47,7 @@ import { channelReadableSql } from "./channel-readable-sql";
 export { channelReadableSql } from "./channel-readable-sql";
 import type { ChannelCategoryMove } from "../../../community/channel-order";
 
-function channelColumns<T extends typeof communityChannel>(table: T) {
+export function channelColumns<T extends typeof communityChannel>(table: T) {
   return {
     id: table.id,
     serverId: table.serverId,

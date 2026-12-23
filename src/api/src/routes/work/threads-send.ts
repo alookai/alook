@@ -42,6 +42,10 @@ type ResolvedWorkUserMessage = {
     contentType: string | null
     size: number | null
   }>
+  authorResourceProfile?: {
+    name?: string | null
+    discriminator?: string | null
+  }
   deduped?: boolean
 }
 
@@ -141,8 +145,36 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
     const dispatchDeps = makeDispatchDeps(c, db)
-    let thread = await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
+    const loadWorkThread = async () => {
+      if (
+        typeof (db as unknown as { select?: unknown })?.select === "function"
+        && typeof queries.communityWorkThread?.getWorkThreadForOwnerWithMachine === "function"
+      ) {
+        const joined = await queries.communityWorkThread.getWorkThreadForOwnerWithMachine(db, userId, channelId)
+        return { thread: joined?.thread ?? null, machine: joined ? joined.machine : undefined }
+      }
+      return {
+        thread: await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId),
+        machine: undefined as { id: string; status: string } | null | undefined,
+      }
+    }
+    const initialLoad = await loadWorkThread()
+    let thread = initialLoad.thread
+    let prefetchedMachine = initialLoad.machine
     if (!thread) return c.json({ error: "work thread not found" }, 404)
+
+    const deferWorkBroadcast = (work: () => Promise<unknown>) => {
+      const execCtx = tryGetExecutionCtx(c)
+      if (execCtx) {
+        execCtx.waitUntil(
+          Promise.resolve().then(work).catch((err) => {
+            log.warn("work_thread_broadcast_failed", { channelId, err: String(err) })
+          }),
+        )
+        return Promise.resolve()
+      }
+      return work()
+    }
 
     const mode = parsed.data.mode ?? "send"
     const prepareOwnerBotMentionEnrollment = async () => {
@@ -165,8 +197,14 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           }),
       }
     }
-    const resolveOwnerSenderContext = async (): Promise<{ ownerSender?: WorkTurnSender; ownerHandle?: string }> => {
-      const ownerSelf = queries.user?.getUserSelf ? await queries.user.getUserSelf(db, userId).catch(() => null) : null
+    const resolveOwnerSenderContext = async (
+      prefetchedProfile?: { name?: string | null; discriminator?: string | null },
+    ): Promise<{ ownerSender?: WorkTurnSender; ownerHandle?: string }> => {
+      const ownerSelf = prefetchedProfile?.name
+        ? prefetchedProfile
+        : queries.user?.getUserSelf
+          ? await queries.user.getUserSelf(db, userId).catch(() => null)
+          : null
       const ownerHandle = formatWorkActorHandle(ownerSelf)
       const ownerSender: WorkTurnSender | undefined = ownerHandle
         ? { role: "owner", handle: ownerHandle, ...(ownerSelf?.name ? { displayName: ownerSelf.name } : {}) }
@@ -224,17 +262,14 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       })
       if (!queued.ok) {
         if (queued.reason === "not_busy") {
-          const refreshed = await queries.communityWorkThread.getWorkThreadForOwner(
-            db,
-            userId,
-            channelId,
-          )
-          if (!refreshed) return c.json({ error: "work thread not found" }, 404)
-          if (!refreshed.machineId) {
+          const refreshed = await loadWorkThread()
+          if (!refreshed.thread) return c.json({ error: "work thread not found" }, 404)
+          if (!refreshed.thread.machineId) {
             return c.json({ error: "Work thread has no bound machine" }, 409)
           }
-          thread = refreshed
-          machineId = refreshed.machineId
+          thread = refreshed.thread
+          machineId = refreshed.thread.machineId
+          prefetchedMachine = refreshed.machine
           if (rejectsRuntimeSwitch(thread)) {
             return c.json({ error: "Cannot change agent after a thread has started" }, 400)
           }
@@ -334,7 +369,10 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     })
 
     if (mode === "steer") {
-      const machine = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
+      const machine =
+        prefetchedMachine !== undefined
+          ? prefetchedMachine
+          : await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
       if (!machine) return c.json({ error: "machine not found" }, 404)
       const isVerifiedLocalDispatch =
         parsed.data.localDispatched === true && localMachineHeader === machine.id
@@ -392,7 +430,9 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
             clientNonce: effectiveClientNonce,
           })
         : Promise.resolve(null),
-      queries.communityMachine.getMachineByIdForUser(db, userId, machineId),
+      prefetchedMachine !== undefined
+        ? Promise.resolve(prefetchedMachine)
+        : queries.communityMachine.getMachineByIdForUser(db, userId, machineId),
       parsed.data.localDispatched && parsed.data.turnId
         ? getCommunityMessageReplay({
             db,
@@ -542,13 +582,15 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       }
 
       const updated = await applyBestEffortAutoTitle(claimed.thread, msgResult.row.content)
-      const { ownerSender, ownerHandle } = await resolveOwnerSenderContext()
+      const { ownerSender, ownerHandle } = await resolveOwnerSenderContext(msgResult.authorResourceProfile)
       await Promise.all([
-        broadcastToUserSafe(fanoutDeps, userId, {
-          type: WS_EVENTS.WORK_THREAD_UPDATED,
-          channelId,
-          thread: queries.communityWorkThread.toWorkThreadSummary(updated),
-        }),
+        deferWorkBroadcast(() =>
+          broadcastToUserSafe(fanoutDeps, userId, {
+            type: WS_EVENTS.WORK_THREAD_UPDATED,
+            channelId,
+            thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+          }),
+        ),
         dispatchWorkCommand(
           c.env,
           machine.id,
@@ -649,10 +691,10 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
 
     const updated = await applyBestEffortAutoTitle(claimed.thread, msgResult.row.content)
     const attachments = toWorkAttachmentRefs(msgResult.attachments)
-    const { ownerSender, ownerHandle } = await resolveOwnerSenderContext()
+    const { ownerSender, ownerHandle } = await resolveOwnerSenderContext(msgResult.authorResourceProfile)
 
     const [, dispatched] = await Promise.all([
-      broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, updated),
+      deferWorkBroadcast(() => broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, updated)),
       dispatchWorkCommand(
         c.env,
         machine.id,

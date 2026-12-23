@@ -28,6 +28,7 @@ import {
   buildWorkTurnSettlementMetaUpdate,
   createAssistantWorkMessageWithAttachmentFallback,
   getWorkThreadForOwner,
+  getWorkThreadForOwnerWithMachine,
   getWorkThreadMessageForRetry,
   listFailedWorkTurnMessagesAfterSeq,
   parseQueuedPrompts,
@@ -115,6 +116,7 @@ export async function listWorkThreadsForOwner(
 
 export {
   getWorkThreadForOwner,
+  getWorkThreadForOwnerWithMachine,
   getWorkThreadMessageForRetry,
   listFailedWorkTurnMessagesAfterSeq,
   startWorkTurn,

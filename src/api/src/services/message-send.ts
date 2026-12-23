@@ -7,7 +7,12 @@ import {
   type ApiCreateMessageResult,
   type ApiMessageTarget,
 } from "./message-create"
-import { buildLocalMachineWakeCommands } from "./message-dispatcher"
+import {
+  buildLocalMachineWakeCommands,
+  buildLocalWakePrefetch,
+  prefetchLocalMachineBotIds,
+  type ApiLocalWakeContext,
+} from "./message-dispatcher"
 import {
   mapPostedMessageForApi,
   readCommunityMessageProfiles,
@@ -29,9 +34,21 @@ async function resolveHumanLocalWakes(
   userId: string,
   messageId: string,
   localMachineId?: string,
+  prefetched?: {
+    candidateBotIds: readonly string[]
+    context: Omit<ApiLocalWakeContext, "candidateBotIds">
+  },
 ): Promise<AgentWakeCommand[] | undefined> {
   if (!localMachineId) return undefined
   try {
+    if (prefetched) {
+      if (prefetched.candidateBotIds.length === 0) return undefined
+      const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId, {
+        ...prefetched.context,
+        candidateBotIds: prefetched.candidateBotIds,
+      })
+      return wakes.length > 0 ? wakes : undefined
+    }
     const owned = await queries.communityMachine.getMachineByIdForUser(db, userId, localMachineId)
     if (!owned) return undefined
     const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
@@ -126,6 +143,11 @@ export async function handleHumanSend(
     settledRateLimit ? toRateLimitBlocked(settledRateLimit) : null
   const checkSettledRateLimitResponse = (): Response | null =>
     settledRateLimit ? toRateLimitResponse(settledRateLimit) : null
+
+  const localBotsPromise = prefetchLocalMachineBotIds(db, {
+    machineId: options.localMachineId,
+    ownerUserId: userId,
+  })
 
   let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
   let prefetchedReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
@@ -274,7 +296,7 @@ export async function handleHumanSend(
     source: "web",
     clientNonce,
     skipNoncePrecheck: true,
-    deferBroadcast: !options.localMachineId,
+    deferBroadcast: true,
     ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
       ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
@@ -306,13 +328,21 @@ export async function handleHumanSend(
     }
     return Response.json({ error: result.error }, { status: result.status })
   }
+  const prefetchedLocalBots = await localBotsPromise
+  const localWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, resolvedChannel, {
+    message: result.row,
+    attentionIds: result.attentionIds,
+    dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
+    channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
+    authorResourceProfile: result.authorResourceProfile,
+  })
   const [mapped, localWakes] = await Promise.all([
     mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract, {
       hasAttachments: result.deduped === true || attachmentIds.length > 0,
     }),
     result.deduped
       ? Promise.resolve(undefined)
-      : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId),
+      : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId, localWakePrefetch),
   ])
   const response = await humanMessageConfirmation(
     db,
