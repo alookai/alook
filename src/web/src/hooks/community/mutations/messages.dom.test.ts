@@ -66,7 +66,7 @@ const DEFAULT_SEND_AUTHOR = { id: "u_me", name: "me", avatar: "M" }
 function makeSendArgs(
   channelId: string,
   content: string,
-  nonce: string,
+  nonce?: string,
   extra: Record<string, unknown> = {},
 ) {
   return { serverId: "s1", channelId, content, nonce, author: DEFAULT_SEND_AUTHOR, ...extra }
@@ -386,7 +386,7 @@ describe("useSendMessage — happy path", () => {
     await seedCanonicalSidebar()
     mountHook(() => mod.useSendMessage())
 
-    await runMutation(makeSendArgs("post_1", "hi", undefined as unknown as string, { forumParentChannelId: "forum_1" }))
+    await runMutation(makeSendArgs("post_1", "hi", undefined, { forumParentChannelId: "forum_1" }))
 
     expect((await canonicalSidebar()).threads[0]).toMatchObject({
       activityAt: "2026-08-07T10:00:00.000Z",
@@ -403,7 +403,7 @@ describe("useSendMessage — happy path", () => {
     await seedCanonicalParent("forum")
     mountHook(() => mod.useSendMessage())
 
-    await runMutation(makeSendArgs("post_new", "hi", undefined as unknown as string, { forumParentChannelId: "forum_1" }))
+    await runMutation(makeSendArgs("post_new", "hi", undefined, { forumParentChannelId: "forum_1" }))
 
     await vi.waitFor(() => {
       expect(capturedQc.getQueryState(sidebarKey)?.isInvalidated).toBe(true)
@@ -424,7 +424,7 @@ describe("useSendMessage — happy path", () => {
     const mod = await loadMod()
     mountHook(() => mod.useSendMessage())
 
-    await runMutation(makeSendArgs("text_thread", "hi", undefined as unknown as string, { forumParentChannelId: "text_parent" }))
+    await runMutation(makeSendArgs("text_thread", "hi", undefined, { forumParentChannelId: "text_parent" }))
 
     expect(capturedQc.getQueryState(baseKey)?.isInvalidated).toBe(true)
     expect([

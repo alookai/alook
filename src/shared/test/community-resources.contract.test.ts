@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, communityChannelResourceFromStorage, CommunityMessageAttachmentSchema, CommunityResourceProfileSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema } from "../src"
 import { communityResourceChannelFixture, communityResourceMessageFixture } from "./community-ws-events.fixtures"
 import { COMMUNITY_CONTRACT_HEADER, requestsCommunityContract } from "../src/community/contract"
-import { CommunityMessageResourcesSchema, CommunityMessageReadSchema, CommunityMessagePostedSchema, communityMessageProfileIds, CommunityConversationEntryReadSchema, communityReadSchemas, type CommunityChannelResource } from "../src/community/resources"
+import { CommunityMessageResourcesSchema, CommunityMessageReadSchema, CommunityMessagePostedSchema, communityMessageProfileIds, CommunityConversationEntryReadSchema, communityReadSchemas, type CommunityChannelResource, parseChannelRefDestination, parsePositiveSeqParam, parseCommunityMessageWindow, buildSinceResponse, groupAttachmentsWithUrls } from "../src/community/resources"
 
 describe("current community resources", () => {
   it("accepts only the exact current read contract", () => {
@@ -373,5 +373,53 @@ describe("complete message author dependency graphs", () => {
     const result = CommunityConversationEntryReadSchema.safeParse({ ...value, profiles: [] })
     expect(result.success).toBe(false)
     if (!result.success) expect(result.error.issues).toContainEqual(expect.objectContaining({ code: "custom", path: ["profiles"], message: "Message profile missing or duplicated in resource graph" }))
+  })
+})
+
+describe("message-window-helpers", () => {
+  it("parses channel/group destinations and rejects dm, work, local, and malformed refs", () => {
+    for (const bad of ["not-a-ref", "/.dm/alice#0001", "/.work/wt_1", "/.local/clones", "/.group/bad"]) {
+      expect(parseChannelRefDestination(bad)).toBeNull()
+    }
+    expect(parseChannelRefDestination("/.group/abcd1234/#5#6")).toEqual({
+      ref: "/.group/abcd1234/#5", server: ".group", serverName: "", channel: "abcd1234", threadRootSeq: 5, messageSeq: 6, isGroup: true,
+    })
+    expect(parseChannelRefDestination("/Alook#5620/gen/#2#9")).toEqual({
+      ref: "/alook#5620/gen/#2", server: "alook#5620", serverName: "Alook", channel: "gen", threadRootSeq: 2, messageSeq: 9, isGroup: false,
+    })
+  })
+
+  it("validates positive seq params, message windows, since responses, and attachment grouping", () => {
+    expect([null, undefined, "0", "-3", "abc", "999999999999999999999"].map(parsePositiveSeqParam)).toEqual(Array(6).fill(undefined))
+    expect(parsePositiveSeqParam(" 42 ")).toBe(42)
+    expect(parseCommunityMessageWindow(new URLSearchParams("anchorSeq=5&limit=10"))).toMatchObject({ anchorSeq: 5, pageSize: 10 })
+    expect(parseCommunityMessageWindow(new URLSearchParams("since=2026-01-01T00:00:00Z|m1"))).toMatchObject({ since: { createdAt: "2026-01-01T00:00:00Z", id: "m1" } })
+    for (const [q, msg] of [
+      ["window=bogus", "invalid message window"],
+      ["cursor=a|b&since=a|b", "invalid message window"],
+      ["anchorSeq=0", "invalid anchorSeq"],
+      ["window=around", "invalid message window inputs"],
+      ["before=5", "seq windows require community contract v1"],
+      ["cursor=bad", "invalid message cursor"],
+      ["cursor=not-a-date|m1", "invalid message cursor"],
+      ["limit=0", "invalid message limit"],
+    ] as const) expect(() => parseCommunityMessageWindow(new URLSearchParams(q))).toThrow(msg)
+
+    const rows = [{ createdAt: "2026-01-01T00:00:00Z", id: "m1" }, { createdAt: "2026-01-01T00:00:01Z", id: "m2" }]
+    expect(buildSinceResponse([], 1)).toEqual({ items: [], hasMoreNewer: false, newerCursor: undefined, hasMoreOlder: false, olderCursor: undefined })
+    expect(buildSinceResponse(rows, 1)).toEqual({ items: [rows[0]], hasMoreNewer: true, newerCursor: "2026-01-01T00:00:00Z|m1", hasMoreOlder: true, olderCursor: "2026-01-01T00:00:00Z|m1" })
+    expect(buildSinceResponse(rows, 5).hasMoreNewer).toBe(false)
+
+    const grouped = groupAttachmentsWithUrls(
+      [
+        { id: "skip", messageId: null, targetId: "c1", filename: "x.png", r2Key: "k0", contentType: "image/png", size: 1 },
+        { id: "a1", messageId: "m1", targetId: "c1", filename: "a.png", r2Key: "k1", thumbnailR2Key: "t1", contentType: "image/png", size: 10, width: 1, height: 2 },
+        { id: "a2", messageId: "m1", targetId: "c1", filename: "s.webp", r2Key: "k2", contentType: "image/webp", size: 20, displayMode: "sticker" },
+      ],
+      (t, id) => `/att/${t}/${id}`,
+      (t, id) => `/thumb/${t}/${id}`,
+    )
+    expect(Object.keys(grouped)).toEqual(["m1"])
+    expect(grouped.m1).toMatchObject([{ id: "a1", url: "/att/c1/a1", thumbnailUrl: "/thumb/c1/a1" }, { id: "a2", displayMode: "sticker" }])
   })
 })

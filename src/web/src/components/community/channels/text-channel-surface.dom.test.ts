@@ -621,7 +621,7 @@ it("renders solo private-channel welcome hero with role-gated Add members CTA an
   view.rerender(React.createElement(TextChannelSurface, {
     ...baseProps,
     isPrivate: false,
-    memberPanelProps: { members: [testMember("viewer_1", "Viewer")], memberActionsEnabled: true, onAddMember },
+    memberPanelProps: { ...panelBase, members: [testMember("viewer_1", "Viewer")], memberActionsEnabled: true },
   }))
   expect(mockedMessageList.mock.calls.at(-1)?.[0]?.hero).toBeUndefined()
   view.unmount()

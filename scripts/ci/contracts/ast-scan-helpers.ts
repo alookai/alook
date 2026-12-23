@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { relative, resolve, sep } from "node:path"
+import { extname, relative, resolve, sep } from "node:path"
 import ts from "typescript"
 
 export const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
@@ -45,9 +45,10 @@ export function walkRepoFiles(
 }
 
 export function scriptKindFor(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX
-  if (filePath.endsWith(".jsx")) return ts.ScriptKind.JSX
-  if (/\.[cm]?js$/.test(filePath)) return ts.ScriptKind.JS
+  const ext = extname(filePath).toLowerCase()
+  if (ext === ".tsx") return ts.ScriptKind.TSX
+  if (ext === ".jsx") return ts.ScriptKind.JSX
+  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") return ts.ScriptKind.JS
   return ts.ScriptKind.TS
 }
 

@@ -8,6 +8,7 @@ import {
   defaultCacheDir,
   ensureOwnedPrivateDir,
   isValidExternalPid,
+  NdjsonSerializedHostBase,
   resolveNativeAssetPath,
   resolvePrebuiltHelperPath,
   sanitizeChildEnv,
@@ -202,5 +203,41 @@ describe("NdjsonProcessHost and env/asset helpers", () => {
     expect(host.isRunning).toBe(false);
     await expect(host.call({ op: "echo", value: "after-dispose" })).rejects.toMatchObject({ code: "helper_unavailable" });
     expect(host.isRunning).toBe(false);
+  });
+
+  it("handles write errors, disabled idle timers, and replayable retry in NdjsonSerializedHostBase", async () => {
+    class FakeWritableHost extends NdjsonSerializedHostBase {
+      mode: "cb-err" | "sync-throw" | "retry-once" | "ok" = "cb-err";
+      constructor() { super({ requestTimeoutMs: 500, idleTimeoutMs: 0 }); }
+      get isRunning(): boolean { return true; }
+      protected onIdleTimeout(): void {}
+      protected sendSerializedPayload(payload: string, timeoutMs: number, replayable: boolean): Promise<unknown> {
+        return this.writeActiveRequest(
+          {
+            write: (_data, _enc, cb) => {
+              if (this.mode === "sync-throw") throw new Error("sync-boom");
+              if (this.mode === "cb-err") { cb(new Error("cb-boom")); return; }
+              if (this.mode === "retry-once") { this.mode = "ok"; cb(new Error("transient")); return; }
+              cb(null);
+              this.processNdjsonChunk(Buffer.alloc(0), Buffer.from('{"ok":true}\n'), () => {});
+            },
+          },
+          payload, timeoutMs, replayable, () => {}, (msg) => this.settleActive("reject", new ComputerError("helper_unavailable", msg)),
+        );
+      }
+    }
+    const fake = new FakeWritableHost();
+    await expect(fake.call({ op: "a" })).rejects.toMatchObject({ code: "helper_unavailable", message: "cb-boom" });
+    fake.mode = "sync-throw";
+    await expect(fake.call({ op: "b" })).rejects.toMatchObject({ code: "helper_unavailable", message: "sync-boom" });
+    fake.mode = "retry-once";
+    await expect(fake.call({ op: "c" }, { replayable: true })).resolves.toEqual({ ok: true });
+    const retryHost = createFixtureHost({ idleTimeoutMs: 0 });
+    try {
+      await expect(retryHost.call({ op: "echo", value: "pid" })).resolves.toMatchObject({ ok: true });
+      expect(retryHost.pid).toBeGreaterThan(1);
+    } finally {
+      await retryHost.dispose();
+    }
   });
 });

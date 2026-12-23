@@ -233,12 +233,12 @@ const stripeZeroDecimalChargeCurrencies = new Set([
   "xpf",
 ])
 
-const iso4217Currencies = new Set(Intl.supportedValuesOf("currency"))
+let iso4217Currencies: ReadonlySet<string> | undefined
 
 export function stripeAmountToMajorUnit(amount: number, currency: string): number | null {
+  if (!Number.isSafeInteger(amount) || amount < 0) return null
   const normalizedCurrency = currency.toUpperCase()
-  if (!Number.isSafeInteger(amount) || amount < 0 || !iso4217Currencies.has(normalizedCurrency)) {
-    return null
-  }
+  iso4217Currencies ??= new Set(Intl.supportedValuesOf("currency"))
+  if (!iso4217Currencies.has(normalizedCurrency)) return null
   return amount / (stripeZeroDecimalChargeCurrencies.has(normalizedCurrency.toLowerCase()) ? 1 : 100)
 }
