@@ -21,10 +21,20 @@ import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message
 import { recoverActiveConversationEntries } from "@/lib/community/navigation/conversation-entry"
 import { isNonRetriableCommunityReadError } from "@/lib/community/navigation/conversation-read"
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
+import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
+import {
+  consumeReconnectBoundaryForegroundRuns,
+  findReusableForegroundRun,
+  FOREGROUND_RECONCILE_DEDUP_WINDOW_MS,
+  noteCommunityWsDisconnect,
+  recordForegroundRun,
+} from "./foreground-reconcile-runs"
 import {
   type CommunityWsReconcilePolicy,
 } from "@/lib/community/ws/ws-connection-types"
+
+export { FOREGROUND_RECONCILE_DEDUP_WINDOW_MS, noteCommunityWsDisconnect }
 
 const RESET_POLICIES = new Set<CommunityWsReconcilePolicy>([
   "ephemeral-typing",
@@ -48,104 +58,6 @@ const VISIBLE_LIST_POLICIES = new Set<CommunityWsReconcilePolicy>([
 
 const BACKGROUND_RECONCILE_CONCURRENCY = 3
 const DEFAULT_RECONNECT_BACKGROUND_JITTER_MAX_MS = 1500
-export const FOREGROUND_RECONCILE_DEDUP_WINDOW_MS = 3_000
-
-type ForegroundPolicyRun = {
-  scopeKey: string
-  startedAt: number
-  completedAt: number | null
-  promise: Promise<void>
-}
-
-type ForegroundReconcileState = {
-  accountId: string | null
-  lifecycleGeneration: number
-  runs: Map<string, ForegroundPolicyRun>
-}
-
-const foregroundReconcileByClient = new WeakMap<QueryClient, ForegroundReconcileState>()
-
-function currentLifecycleIdentity(queryClient: QueryClient) {
-  const registry = getCommunityDbRegistry(queryClient)
-  return {
-    accountId: registry?.accountId ?? null,
-    lifecycleGeneration: registry?.runtime.lifecycle.get().generation ?? 0,
-  }
-}
-
-function getForegroundReconcileState(queryClient: QueryClient, create = false): ForegroundReconcileState | null {
-  const identity = currentLifecycleIdentity(queryClient)
-  const existing = foregroundReconcileByClient.get(queryClient)
-  if (
-    existing
-    && existing.accountId === identity.accountId
-    && existing.lifecycleGeneration === identity.lifecycleGeneration
-  ) {
-    return existing
-  }
-  if (!create) {
-    if (existing) foregroundReconcileByClient.delete(queryClient)
-    return null
-  }
-  const fresh: ForegroundReconcileState = {
-    accountId: identity.accountId,
-    lifecycleGeneration: identity.lifecycleGeneration,
-    runs: new Map(),
-  }
-  foregroundReconcileByClient.set(queryClient, fresh)
-  return fresh
-}
-
-export function noteCommunityWsDisconnect(queryClient: QueryClient) {
-  const state = getForegroundReconcileState(queryClient)
-  if (!state) return
-  for (const [key, run] of state.runs) {
-    if (run.completedAt !== null) state.runs.delete(key)
-  }
-}
-
-function recordForegroundRun(
-  queryClient: QueryClient,
-  key: string,
-  scopeKey: string,
-  work: () => Promise<void>,
-): Promise<void> {
-  const state = getForegroundReconcileState(queryClient, true)!
-  const startedAt = Date.now()
-  const run: ForegroundPolicyRun = {
-    scopeKey,
-    startedAt,
-    completedAt: null,
-    promise: Promise.resolve(),
-  }
-  const promise = work().then(
-    () => {
-      if (state.runs.get(key) === run) run.completedAt = Date.now()
-    },
-    (error: unknown) => {
-      if (state.runs.get(key) === run) state.runs.delete(key)
-      throw error
-    },
-  )
-  run.promise = promise
-  state.runs.set(key, run)
-  return promise
-}
-
-function findReusableForegroundRun(
-  queryClient: QueryClient,
-  key: string,
-  scopeKey: string,
-): ForegroundPolicyRun | null {
-  const state = getForegroundReconcileState(queryClient)
-  if (!state) return null
-  const run = state.runs.get(key)
-  if (!run || run.scopeKey !== scopeKey) return null
-  if (run.completedAt === null) return run
-  if (Date.now() - run.startedAt <= FOREGROUND_RECONCILE_DEDUP_WINDOW_MS) return run
-  state.runs.delete(key)
-  return null
-}
 
 function hasActiveQuery(queryClient: QueryClient, queryKey: QueryKey, exact = false) {
   return queryClient.getQueryCache().findAll({ queryKey, exact, type: "active" }).length > 0
@@ -380,41 +292,43 @@ export async function reconcileFocusedCommunityMessages(
   queryClient: QueryClient,
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
   initialMode?: "newest",
+  options?: { forceFresh?: boolean },
 ) {
+  const forceFresh = options?.forceFresh === true
   const isDirectScope = (id: string) => {
     const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(id)
     return channel ? channel.serverId === null : false
   }
+  const reconcileScope = async (kind: "channel" | "dm", scopeId: string) => {
+    if (forceFresh) {
+      let entryError: unknown = null
+      let entryFailed = false
+      try {
+        await recoverActiveConversationEntries(queryClient, scopeId)
+      } catch (error) {
+        entryFailed = true
+        entryError = error
+      }
+      await reconcileFocusedMessageQueries(queryClient, kind, scopeId, undefined, initialMode, true)
+      if (entryFailed) throw entryError
+      return
+    }
+    const settled = await Promise.allSettled([
+      recoverActiveConversationEntries(queryClient, scopeId),
+      reconcileFocusedMessageQueries(queryClient, kind, scopeId, undefined, initialMode),
+    ])
+    const rejected = settled.find((result) => result.status === "rejected")
+    if (rejected && rejected.status === "rejected") throw rejected.reason
+  }
   const operations: Promise<unknown>[] = []
   if (sub.channelId) {
-    operations.push(recoverActiveConversationEntries(queryClient, sub.channelId))
-    operations.push(reconcileFocusedMessageQueries(
-      queryClient,
-      isDirectScope(sub.channelId) ? "dm" : "channel",
-      sub.channelId,
-      undefined,
-      initialMode,
-    ))
+    operations.push(reconcileScope(isDirectScope(sub.channelId) ? "dm" : "channel", sub.channelId))
   }
   if (sub.secondaryChannelId) {
-    operations.push(recoverActiveConversationEntries(queryClient, sub.secondaryChannelId))
-    operations.push(reconcileFocusedMessageQueries(
-      queryClient,
-      isDirectScope(sub.secondaryChannelId) ? "dm" : "channel",
-      sub.secondaryChannelId,
-      undefined,
-      initialMode,
-    ))
+    operations.push(reconcileScope(isDirectScope(sub.secondaryChannelId) ? "dm" : "channel", sub.secondaryChannelId))
   }
   if (sub.dmConversationId) {
-    operations.push(recoverActiveConversationEntries(queryClient, sub.dmConversationId))
-    operations.push(reconcileFocusedMessageQueries(
-      queryClient,
-      "dm",
-      sub.dmConversationId,
-      undefined,
-      initialMode,
-    ))
+    operations.push(reconcileScope("dm", sub.dmConversationId))
   }
   const settled = await Promise.allSettled(operations)
   if (settled.some((result) => result.status === "rejected")) throw new Error("focused messages failed")
@@ -516,6 +430,70 @@ export async function recoverErroredActiveCommunityQueries(queryClient: QueryCli
   })
 }
 
+async function reconcileForegroundForumFeeds(
+  queryClient: QueryClient,
+  sub: {
+    channelId?: string | null
+    secondaryChannelId?: string | null
+    dmConversationId?: string | null
+  },
+) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
+  const { focusedParentIds } = resolveFocusedAndParentChannelIds(queryClient, sub)
+  const activeForumIds = focusedParentIds.filter((channelId) =>
+    hasActiveQuery(queryClient, communityKeys.forumFeeds(channelId), false),
+  )
+  if (activeForumIds.length === 0) return
+  const scopeKey = activeForumIds.join(",")
+  const existing = findReusableForegroundRun(queryClient, "focused-forum-feeds", scopeKey)
+  if (existing && existing.completedAt === null) {
+    await existing.promise
+    return
+  }
+  await recordForegroundRun(queryClient, "focused-forum-feeds", scopeKey, async () => {
+    await Promise.allSettled(
+      activeForumIds.map((channelId) =>
+        queryClient.invalidateQueries({
+          queryKey: communityKeys.forumFeeds(channelId),
+          refetchType: "active",
+        }),
+      ),
+    )
+  })
+}
+
+async function reconcileForegroundReadState(
+  queryClient: QueryClient,
+  coreListsPromise: Promise<void>,
+) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  if (!getCommunityRuntime(queryClient).lifecycle.get().active) return
+  if (!getCommunityDbRegistry(queryClient)) return
+  const attentionCoveredByCoreLists = hasActiveQuery(queryClient, communityKeys.accountAttention())
+  const existing = findReusableForegroundRun(queryClient, "foreground-read-state", "foreground-read-state")
+  if (existing && existing.completedAt === null) {
+    await existing.promise
+    return
+  }
+  await recordForegroundRun(queryClient, "foreground-read-state", "foreground-read-state", async () => {
+    if (!attentionCoveredByCoreLists) {
+      await reconcileAccountReadState(queryClient)
+      return
+    }
+    await reconcileAccountReadState(queryClient, { reconcileAttention: false })
+    await coreListsPromise.catch(() => undefined)
+    const registry = getCommunityDbRegistry(queryClient)
+    if (
+      registry
+      && registry.runtime.lifecycle.get().active
+      && !accountAttentionMatchesReadState(registry)
+    ) {
+      await reconcileAccountAttention(registry)
+    }
+  })
+}
+
 export async function reconcileCommunityForeground(
   queryClient: QueryClient,
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
@@ -537,8 +515,17 @@ export async function reconcileCommunityForeground(
     scopeKey,
     () => reconcileFocusedFollowingBots(queryClient),
   )
+  const forumFeedsPromise = reconcileForegroundForumFeeds(queryClient, sub)
   const coreListsPromise = reconcileForegroundCoreLists(queryClient)
-  const [focusedResult] = await Promise.allSettled([focusedPromise, followingBotsPromise, coreListsPromise, recoverErroredActiveCommunityQueries(queryClient)])
+  const readStatePromise = reconcileForegroundReadState(queryClient, coreListsPromise)
+  const [focusedResult] = await Promise.allSettled([
+    focusedPromise,
+    followingBotsPromise,
+    forumFeedsPromise,
+    coreListsPromise,
+    readStatePromise,
+    recoverErroredActiveCommunityQueries(queryClient),
+  ])
   if (focusedResult.status === "rejected") throw focusedResult.reason
 }
 
@@ -581,6 +568,29 @@ function resolveFocusedParentChannelIds(
   return [...parentIds]
 }
 
+function resolveFocusedAndParentChannelIds(
+  queryClient: QueryClient,
+  sub: {
+    channelId?: string | null
+    secondaryChannelId?: string | null
+    dmConversationId?: string | null
+  },
+) {
+  const focusedChannelIds = [
+    ...new Set(
+      [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
+        .filter((channelId): channelId is string => !!channelId),
+    ),
+  ]
+  const focusedParentIds = [
+    ...new Set([
+      ...focusedChannelIds,
+      ...resolveFocusedParentChannelIds(queryClient, focusedChannelIds),
+    ]),
+  ]
+  return { focusedChannelIds, focusedParentIds }
+}
+
 function policyExecutors(
   queryClient: QueryClient,
   viewerUserId?: string | null,
@@ -589,15 +599,7 @@ function policyExecutors(
   const queryKeys = queryClient.getQueryCache().getAll().map((query) => query.queryKey)
   return {
     "focused-messages": async () => {
-      const scopeKey = focusedScopeKey(sub)
-      if (scopeKey !== "||") {
-        const reusable = findReusableForegroundRun(queryClient, "focused-messages", scopeKey)
-        if (reusable) {
-          if (reusable.completedAt === null) await reusable.promise
-          return
-        }
-      }
-      await reconcileFocusedCommunityMessages(queryClient, sub)
+      await reconcileFocusedCommunityMessages(queryClient, sub, undefined, { forceFresh: true })
     },
     "focused-opener": async () => {
       const parentMessageId = readCurrentCommunityChannelMeta(queryClient)?.parentMessageId
@@ -675,16 +677,8 @@ function policyExecutors(
       await reconcileFocusedFollowingBots(queryClient)
     },
     "focused-threads": async () => {
-      const focusedChannelIds = [
-        ...new Set(
-          [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-            .filter((channelId): channelId is string => !!channelId),
-        ),
-      ]
-      const focusedParentIds = new Set([
-        ...focusedChannelIds,
-        ...resolveFocusedParentChannelIds(queryClient, focusedChannelIds),
-      ])
+      const { focusedChannelIds, focusedParentIds: resolvedParents } = resolveFocusedAndParentChannelIds(queryClient, sub)
+      const focusedParentIds = new Set(resolvedParents)
       const inactiveCachedThreadChannelIds = new Set<string>()
       const inactiveCachedForumTagIds = new Set<string>()
       for (const key of queryKeys) {
@@ -942,8 +936,12 @@ export async function reconcileCommunityWsReconnect(
   options: CommunityWsReconnectOptions = {},
 ): Promise<CommunityWsReconcileSummary> {
   const startedAt = Date.now()
-  const executors = policyExecutors(queryClient, options.viewerUserId)
   const excludedPolicies = new Set(options.excludePolicies ?? [])
+  const boundaryKeys: string[] = []
+  if (!excludedPolicies.has("focused-messages")) boundaryKeys.push("focused-messages")
+  if (!excludedPolicies.has("inbox-dms")) boundaryKeys.push("inbox-dms")
+  if (boundaryKeys.length > 0) consumeReconnectBoundaryForegroundRuns(queryClient, boundaryKeys)
+  const executors = policyExecutors(queryClient, options.viewerUserId)
   const policies = communityWsReconnectPolicies.filter((policy) => !excludedPolicies.has(policy))
   const resetPolicies = policies.filter((policy) => RESET_POLICIES.has(policy))
   const focusedMessagePolicies = policies.filter((policy) => policy === "focused-messages")

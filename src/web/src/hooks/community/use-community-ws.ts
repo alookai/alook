@@ -439,6 +439,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
         schemaVersion: COMMUNITY_CONTRACT_VERSION,
       } satisfies CommunityBotRuntimeResyncFrame)
     }
+    recordClientErrorBreadcrumb("ws:reconcile")
     return reconcileCommunityForeground(queryClient)
   }, [isCurrentActiveViewer, queryClient])
   const { send, reconnectNow } = useUserWs(handleMessage, {
@@ -474,21 +475,6 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     window.addEventListener(ANALYTICS_CONSENT_CHANGE_EVENT, drain)
     return () => window.removeEventListener(ANALYTICS_CONSENT_CHANGE_EVENT, drain)
   }, [runtime.lifecycle])
-
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof window === "undefined") return
-    const reconcileVisible = () => {
-      if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active || document.visibilityState !== "visible") return
-      recordClientErrorBreadcrumb("ws:reconcile")
-      void reconcileAccountReadState(queryClient).catch(() => undefined)
-    }
-    document.addEventListener("visibilitychange", reconcileVisible)
-    window.addEventListener("pageshow", reconcileVisible)
-    return () => {
-      document.removeEventListener("visibilitychange", reconcileVisible)
-      window.removeEventListener("pageshow", reconcileVisible)
-    }
-  }, [queryClient, runtime.lifecycle, viewToken])
 
   useEffect(() => bindCommunityTransport(runtime, (message) => {
     try { getCommunityDbRegistry(queryClient)!.assertOnlineAccount() } catch { return }

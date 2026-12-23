@@ -506,22 +506,63 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
   })
 }
 
-export function reconcileWindow(queryClient: QueryClient, scope: GapRepairScope, key: QueryKey, target = 0, landing?: { page: MessagesReadPage; param: MessagesPageParam }, owner?: MessageRepairOwner, awaitOlder = false) {
+export async function reconcileWindow(
+  queryClient: QueryClient,
+  scope: GapRepairScope,
+  key: QueryKey,
+  target = 0,
+  landing?: { page: MessagesReadPage; param: MessagesPageParam },
+  owner?: MessageRepairOwner,
+  awaitOlder = false,
+  forceFresh = false,
+): Promise<void> {
   const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
-  if (!query) return Promise.resolve()
-  queryClient.setQueryData<number>(targetKey(key), (current) => Math.max(current ?? 0, target))
-  if (!isMessageCache(query.state.data)) return query.fetch().then(() => undefined)
+  if (!query) return
+  const preservedTarget = Math.max(target, queryClient.getQueryData<number>(targetKey(key)) ?? 0)
+  queryClient.setQueryData<number>(targetKey(key), (current) => Math.max(current ?? 0, preservedTarget))
+  if (!isMessageCache(query.state.data)) {
+    const wasFetching = query.state.fetchStatus === "fetching"
+    await query.fetch().catch((error: unknown) => {
+      if (!forceFresh || !wasFetching) throw error
+    })
+    if (!forceFresh || !wasFetching) return
+    if (queryClient.getQueryCache().find({ queryKey: key, exact: true }) !== query || !query.isActive()) return
+    if (!isMessageCache(query.state.data)) {
+      await query.fetch()
+      return
+    }
+  }
   const repairKey = [...key, "reconcile"]
   const repair = queryClient.getQueryCache().find({ queryKey: repairKey, exact: true })
   const receipt = repair && repairReceipt(repair)
   if (receipt) {
     let current = receipt.window === query
-    try { assertRepairCurrent(queryClient, receipt) } catch { current = false }
-    if (!current) queryClient.removeQueries({ queryKey: repairKey, exact: true })
-    else if (repair.state.fetchStatus !== "idle" && repair.promise) {
-      return repair.promise.then(() => undefined).catch((error: unknown) => {
-        if (!isAbortError(error) && !(error instanceof CancelledError)) throw error
-      })
+    try {
+      assertRepairCurrent(queryClient, receipt)
+    } catch {
+      current = false
+    }
+    if (!current) {
+      queryClient.removeQueries({ queryKey: repairKey, exact: true })
+    } else if (repair.state.fetchStatus !== "idle" && repair.promise) {
+      if (!forceFresh) {
+        try {
+          await repair.promise
+        } catch (error: unknown) {
+          if (!isAbortError(error) && !(error instanceof CancelledError)) throw error
+        }
+        return
+      }
+      const targetBeforeCancel = Math.max(preservedTarget, queryClient.getQueryData<number>(targetKey(key)) ?? 0)
+      await repair.cancel()
+      if (
+        queryClient.getQueryCache().find({ queryKey: key, exact: true }) !== query
+        || !query.isActive()
+        || !isMessageCache(query.state.data)
+      ) {
+        return
+      }
+      queryClient.setQueryData<number>(targetKey(key), (current) => Math.max(current ?? 0, targetBeforeCancel))
     }
   }
   const options = messageReconcileOptions(queryClient, scope, key, landing, owner, awaitOlder)
@@ -532,19 +573,23 @@ export function reconcileWindow(queryClient: QueryClient, scope: GapRepairScope,
     }
   }
   owner?.signal.addEventListener("abort", cancelRetiredOwner, { once: true })
-  const unsubscribe = owner?.lifetime === "query" ? queryClient.getQueryCache().subscribe(event => {
-    if (event.type === "removed" && event.query === owner.query) cancelRetiredOwner()
-  }) : undefined
-  return queryClient.query({ ...options, select: undefined }).then(() => undefined).catch((error: unknown) => {
+  const unsubscribe = owner?.lifetime === "query"
+    ? queryClient.getQueryCache().subscribe(event => {
+        if (event.type === "removed" && event.query === owner.query) cancelRetiredOwner()
+      })
+    : undefined
+  try {
+    await queryClient.query({ ...options, select: undefined })
+  } catch (error: unknown) {
     if (!isAbortError(error) && !(error instanceof CancelledError)) throw error
-  }).finally(() => {
+  } finally {
     owner?.signal.removeEventListener("abort", cancelRetiredOwner)
     unsubscribe?.()
     const current = queryClient.getQueryCache().find({ queryKey: repairKey, exact: true })
     if (current?.meta?.communityMessageRepair === options.meta?.communityMessageRepair && current?.state.status !== "error") {
       queryClient.removeQueries({ queryKey: targetKey(key), exact: true })
     }
-  })
+  }
 }
 
 export function reconcileConversationLanding(queryClient: QueryClient, scope: GapRepairScope, key: QueryKey, page: MessagesReadPage, param: MessagesPageParam, owner: MessageRepairOwner) {
@@ -572,13 +617,13 @@ function hasPendingConversationEntry(queryClient: QueryClient, scopeId: string) 
     .some((query) => query.state.fetchStatus === "fetching")
 }
 
-function reconcile(queryClient: QueryClient, scope: GapRepairScope, target = 0, initialMode?: "newest") {
+function reconcile(queryClient: QueryClient, scope: GapRepairScope, target = 0, initialMode?: "newest", forceFresh = false) {
   const pendingEntry = initialMode === "newest" && hasPendingConversationEntry(queryClient, scope.scopeId)
   const queries = queryClient.getQueryCache().findAll({ queryKey: messagesKey(scope), type: "active" }).filter((query) => (
     isWindowKey(query.queryKey, initialMode)
     && !(pendingEntry && isMessageCache(query.state.data) && query.state.data.pages[0]?.hasMoreNewer === true)
   ))
-  return Promise.all(queries.map(query => reconcileWindow(queryClient, scope, query.queryKey, target, undefined, undefined, initialMode === "newest"))).then(() => undefined)
+  return Promise.all(queries.map(query => reconcileWindow(queryClient, scope, query.queryKey, target, undefined, undefined, initialMode === "newest", forceFresh))).then(() => undefined)
 }
 
 export function scheduleFocusedMessageGapRepair(queryClient: QueryClient, scope: GapRepairScope, incomingSeq: number): Promise<void> | null {
@@ -813,6 +858,6 @@ export function mergeContiguousTailMessagesIntoPage(
   }
 }
 
-export function reconcileFocusedMessageQueries(queryClient: QueryClient, kind: "channel" | "dm", scopeId: string, serverId?: string, initialMode?: "newest"): Promise<void> {
-  return reconcile(queryClient, { kind, scopeId, serverId }, 0, initialMode)
+export function reconcileFocusedMessageQueries(queryClient: QueryClient, kind: "channel" | "dm", scopeId: string, serverId?: string, initialMode?: "newest", forceFresh = false): Promise<void> {
+  return reconcile(queryClient, { kind, scopeId, serverId }, 0, initialMode, forceFresh)
 }

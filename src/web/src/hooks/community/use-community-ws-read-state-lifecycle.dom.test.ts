@@ -93,15 +93,71 @@ describe("community read-state lifecycle reconciliation", () => {
     await mountHook()
     flushEffects()
     await act(async () => {
+      // Standalone DOM listeners are folded into the unified foreground recovery path;
+      // raw DOM events do not duplicate fetches on top of onForeground().
       if (eventType === "visibilitychange") document.dispatchEvent(new Event(eventType))
       else window.dispatchEvent(new PageTransitionEvent(eventType, { persisted: false }))
+      await capturedUseUserWsOptions!.onForeground!()
       await vi.advanceTimersByTimeAsync(1_000)
     })
     await vi.waitFor(() => expect(capturedQueryClient.getQueryData(communityKeys.accountReadStateSnapshot())).toEqual({ revision: 0 }))
     await vi.waitFor(() => expect(capturedQueryClient.getQueryState(communityKeys.accountAttention())?.status).toBe("success"))
-    expect(attentionCalls().length).toBeGreaterThan(0)
+    expect(attentionCalls()).toHaveLength(1)
     expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
     expect(canonicalRegistry!.collections.readStateClock.get("account")?.revision).toBe(0)
+  })
+
+  it("avoids double-fetching /me/attention on foreground when core lists cover active attention and still repairs revision mismatch", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    flushEffects()
+
+    // Test harness mounts active useAccountAttention(); align read-state clock to 0 so revisions match.
+    let readStateRevision = 0
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/read-state")) {
+        return { revision: readStateRevision, readStates: [] }
+      }
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) {
+        return emptyAttention
+      }
+      throw new Error(`unexpected API fetch: ${String(path)}`)
+    })
+
+    // First foreground aligns clock at revision 0 -> exactly 1 read-state + 1 attention request.
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/read-state"))).toHaveLength(1)
+    expect(attentionCalls()).toHaveLength(1)
+
+    // Matching revision on next foreground: still exactly 1 read-state + 1 attention request (no double fetch).
+    getCommunityApiFetchMock().mockClear()
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/read-state"))).toHaveLength(1)
+    expect(attentionCalls()).toHaveLength(1)
+
+    // Revision mismatch: read-state advances to revision 2 AFTER attention settles at revision 0 -> repair fetches attention again.
+    getCommunityApiFetchMock().mockClear()
+    readStateRevision = 2
+    let releaseReadState!: (value: unknown) => void
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/read-state")) {
+        return new Promise((resolve) => { releaseReadState = resolve })
+      }
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) {
+        return emptyAttention
+      }
+      throw new Error(`unexpected API fetch: ${String(path)}`)
+    })
+    let foreground!: void | Promise<void>
+    act(() => { foreground = capturedUseUserWsOptions!.onForeground!() })
+    await vi.waitFor(() => expect(attentionCalls()).toHaveLength(1))
+    await vi.waitFor(() => expect(releaseReadState).toBeTypeOf("function"))
+    await act(async () => {
+      releaseReadState({ revision: readStateRevision, readStates: [] })
+      await foreground
+    })
+    expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => typeof path === "string" && path.startsWith("/api/community/users/me/read-state"))).toHaveLength(1)
+    expect(attentionCalls()).toHaveLength(2)
+    expect(canonicalRegistry!.collections.readStateClock.get("account")?.revision).toBe(2)
   })
 
   it("contains a visible read-state failure while healthy attention still converges", async () => {
@@ -109,8 +165,19 @@ describe("community read-state lifecycle reconciliation", () => {
     await mountHook()
     flushEffects()
     seedCommunityAttentionScope(capturedQueryClient, { channelId: "c1", seq: 4 })
-    getCommunityApiFetchMock().mockRejectedValueOnce(new Error("snapshot unavailable"))
-    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(0) })
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/read-state")) {
+        throw new Error("snapshot unavailable")
+      }
+      if (typeof path === "string" && path.startsWith("/api/community/users/me/attention")) {
+        return emptyAttention
+      }
+      throw new Error(`unexpected API fetch: ${String(path)}`)
+    })
+    await act(async () => {
+      await capturedUseUserWsOptions!.onForeground!()
+      await vi.advanceTimersByTimeAsync(0)
+    })
     await vi.waitFor(() => expect(capturedQueryClient.getQueryState(communityKeys.accountReadStateSnapshot())?.error).toMatchObject({ message: "snapshot unavailable" }))
     await vi.waitFor(() => expect(attentionCalls()).toHaveLength(1))
     expect(canonicalRegistry!.collections.attentionScopes.size).toBe(0)

@@ -769,6 +769,9 @@ async function deliverCommunityBundle(
       enqueued += 1
     } catch {
       failed += 1
+      try {
+        ws.close(4000, "Delivery failed")
+      } catch {}
     }
   }
   return jsonResponse(createCommunityDeliveryReceipt({
