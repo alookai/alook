@@ -144,6 +144,8 @@ describe("genui-parser & validator", () => {
     expect(isSafeSvgAttrValue("url('#cap-1')")).toBe(true)
     expect(isSafeSvgAttrValue("var(--primary)")).toBe(true)
     expect(isSafeSvgAttrValue("url(https://evil.test/#g)")).toBe(false)
+    expect(isSafeSvgAttrValue("url(#unclosed")).toBe(false)
+    expect(isSafeSvgAttrValue(`url(${" ".repeat(10_000)}`)).toBe(false)
     expect(isSafeSvgAttrValue("javascript:alert(1)")).toBe(false)
     expect(isSafeSvgAttrValue("data:image/svg+xml,<svg/>")).toBe(false)
   })

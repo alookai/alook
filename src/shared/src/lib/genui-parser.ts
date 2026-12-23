@@ -68,14 +68,24 @@ const DISALLOWED_LOOP_TYPES = new Set([
   "WhileStatement", "ForStatement", "ForOfStatement", "ForInStatement", "DoWhileStatement",
 ])
 
-const URL_FUNC_RE = /url\s*\(\s*([^)]*)\)/gi
 const LOCAL_SVG_ID_RE = /^['"]?#[A-Za-z_][A-Za-z0-9_.:-]*['"]?$/
 
 export function isSafeSvgAttrValue(value: string): boolean {
-  URL_FUNC_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = URL_FUNC_RE.exec(value)) !== null) {
-    if (!LOCAL_SVG_ID_RE.test((match[1] ?? "").trim())) return false
+  const lower = value.toLowerCase()
+  let pos = 0
+  while (pos < lower.length) {
+    const idx = lower.indexOf("url", pos)
+    if (idx === -1) break
+    let open = idx + 3
+    while (open < lower.length && /\s/.test(lower[open]!)) open += 1
+    if (lower[open] === "(") {
+      const close = value.indexOf(")", open + 1)
+      if (close === -1) return false
+      if (!LOCAL_SVG_ID_RE.test(value.slice(open + 1, close).trim())) return false
+      pos = close + 1
+      continue
+    }
+    pos = idx + 3
   }
   return !/(?:javascript|data|https?):/i.test(value)
 }
