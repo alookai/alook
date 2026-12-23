@@ -143,6 +143,10 @@ async function readUploadFormDataWithMeta(
 }
 
 const ALLOWED_COMMUNITY_IMAGE_FIELDS = new Set(["file", "thumbnail", "width", "height"])
+const COMMUNITY_IMAGE_MULTIPART_MAX_BYTES =
+  MAX_SERVER_ICON_SIZE_BYTES
+  + MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES
+  + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES
 
 export async function uploadCommunityImageFile(
   req: Request,
@@ -156,6 +160,7 @@ export async function uploadCommunityImageFile(
 ): Promise<ApiServerIconUploadResult> {
   const uploaded = await readMultipartFileUpload(req, {
     allowedFields: ALLOWED_COMMUNITY_IMAGE_FIELDS,
+    maxBytes: COMMUNITY_IMAGE_MULTIPART_MAX_BYTES,
     parseErrorMessage: "could not read uploaded file — try saving it locally and uploading again",
     onParseError: (error) => {
       log.warn("server_icon_multipart_parse_failed", {

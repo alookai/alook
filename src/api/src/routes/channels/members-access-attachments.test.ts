@@ -1,5 +1,5 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
-import { WORK_THREAD_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, WORK_THREAD_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -7,6 +7,7 @@ import {
   makeChannelSurfaceContext,
   makeHumanSession,
   makeRunnerKeyAuth,
+  makeSignedSessionCookie,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -467,6 +468,46 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       env,
     })
     expect(invalidJsonRes.status).toBe(400)
+
+    const chunkSize = 4096
+    const totalChunks = 64 // 256 KiB if fully read
+    let pulledBytes = 0
+    let sent = 0
+    const oversizedJsonStream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent >= totalChunks) {
+            controller.close()
+            return
+          }
+          const chunk = new Uint8Array(chunkSize).fill(0x61)
+          pulledBytes += chunk.byteLength
+          sent += 1
+          controller.enqueue(chunk)
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    r2Head.mockClear()
+    q.communityAttachment.createAttachment.mockClear()
+    const oversizedJsonRes = await app.request(
+      new Request("https://alook.ai/api/community/channels/ch_1/attachments", {
+        method: "POST",
+        headers: {
+          Cookie: makeSignedSessionCookie(SECRET, "tok_mem"),
+          "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: oversizedJsonStream,
+        duplex: "half",
+      } as RequestInit),
+      undefined,
+      env,
+    )
+    expect(oversizedJsonRes.status).toBe(413)
+    expect(pulledBytes).toBeLessThanOrEqual(4096 * 2)
+    expect(r2Head).not.toHaveBeenCalled()
+    expect(q.communityAttachment.createAttachment).not.toHaveBeenCalled()
 
     r2Head.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     const missingStorageRes = await req.human("POST", "/api/community/channels/ch_1/attachments", {

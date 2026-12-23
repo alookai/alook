@@ -1030,7 +1030,7 @@ describe("pages & public-pages routes", () => {
     })
   })
 
-  it("enforces rate limit (429) and per-page asset cap (409) on POST /api/community/pages/:id/assets while allowing idempotent re-uploads", async () => {
+  it("enforces pre-body rate limit (429) and per-page asset cap (409) on POST /api/community/pages/:id/assets while allowing idempotent re-uploads", async () => {
     const pageId = "page_slides_cap"
     q.communityPage.getReadableResource.mockResolvedValue({
       id: pageId,
@@ -1058,19 +1058,49 @@ describe("pages & public-pages routes", () => {
         env,
       )
 
+    let bodyPulls = 0
+    const unconsumedBody = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          bodyPulls += 1
+          controller.enqueue(png1)
+          controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const headSpy = vi.spyOn(env.COMMUNITY_MEDIA, "head")
     mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 23 })
-    const rlRes = await postAsset(png1)
+    const rlRes = await app.request(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/assets`, {
+        method: "POST",
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "image/png",
+        },
+        body: unconsumedBody,
+        duplex: "half",
+      } as RequestInit),
+      undefined,
+      env,
+    )
     expect(rlRes.status).toBe(429)
     expect(rlRes.headers.get("Retry-After")).toBe("23")
     expect(mockCheckRateLimit).toHaveBeenCalledWith(env, "community:upload", "owner_1")
+    expect(bodyPulls).toBe(0)
+    expect(headSpy).not.toHaveBeenCalled()
+    expect(q.communityPage.getReadableResource).not.toHaveBeenCalled()
 
     const firstRes = await postAsset(png1)
     expect(firstRes.status).toBe(201)
     const firstJson = (await firstRes.json()) as { name: string }
 
-    // Idempotent re-upload of an existing asset bypasses rate limit and R2 write amplification
-    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 19 })
+    // Idempotent re-upload of an existing asset skips R2 list/put write amplification when within rate limit
+    const putSpy = vi.spyOn(env.COMMUNITY_MEDIA, "put")
+    putSpy.mockClear()
     expect((await postAsset(png1)).status).toBe(201)
+    expect(putSpy).not.toHaveBeenCalled()
     mockCheckRateLimit.mockReset()
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
 
@@ -1113,5 +1143,64 @@ describe("pages & public-pages routes", () => {
     expect((await postAsset(png2)).status).toBe(201)
     expect(await env.COMMUNITY_MEDIA.head(`pages/${pageId}/assets/existing_0.png`)).toBeNull()
     expect(await env.COMMUNITY_MEDIA.head(`pages/${pageId}/assets/${firstJson.name}`)).not.toBeNull()
+  })
+
+  it("rate-limits all page mutation/upload/share/viewer-token routes (POST /, PUT /:id, DELETE /:id, PUT /:id/doc, PUT /:id/cover, PATCH /:id/share, POST /:id/viewer-token) before reading body or touching DB/R2", async () => {
+    const botActor = { kind: "bot" as const, actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true } }
+    const humanHeaders = {
+      Cookie: humanCookie(),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      "Content-Type": "application/json",
+    }
+    const botHeaders = { Authorization: "Bearer crk_bot_rl", "Content-Type": "application/json" }
+    const makeTrackedStream = () => {
+      let pulls = 0
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pulls += 1
+            controller.enqueue(new TextEncoder().encode("{}"))
+            controller.close()
+          },
+        },
+        { highWaterMark: 0 },
+      )
+      return { stream, getPulls: () => pulls }
+    }
+
+    const cases: Array<{ method: string; path: string; bot?: boolean; policy: string }> = [
+      { method: "POST", path: "/api/community/pages", bot: true, policy: "community:upload" },
+      { method: "PUT", path: "/api/community/pages/page_1", bot: true, policy: "community:upload" },
+      { method: "DELETE", path: "/api/community/pages/page_1", policy: "community:pageStateWrite" },
+      { method: "PUT", path: "/api/community/pages/page_1/doc", policy: "community:pageStateWrite" },
+      { method: "PUT", path: "/api/community/pages/page_1/cover", bot: true, policy: "community:upload" },
+      { method: "PATCH", path: "/api/community/pages/page_1/share", policy: "community:pageStateWrite" },
+      { method: "POST", path: "/api/community/pages/page_1/viewer-token", policy: "community:pageOpen" },
+    ]
+
+    for (const tc of cases) {
+      vi.clearAllMocks()
+      q.session.getSessionWithUserByToken.mockResolvedValue(
+        makeHumanSession({ userId: "owner_1", email: "owner@example.test" }),
+      )
+      if (tc.bot) mockResolveBotActor.mockResolvedValueOnce(botActor)
+      mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 11 })
+      const tracked = makeTrackedStream()
+      const init: RequestInit = tc.method === "DELETE"
+        ? { method: tc.method, headers: tc.bot ? botHeaders : humanHeaders }
+        : ({
+            method: tc.method,
+            headers: tc.bot ? botHeaders : humanHeaders,
+            body: tracked.stream,
+            duplex: "half",
+          } as RequestInit)
+      const res = await app.request(new Request(`https://alook.ai${tc.path}`, init), undefined, env)
+      expect(res.status, `${tc.method} ${tc.path}`).toBe(429)
+      expect(res.headers.get("Retry-After")).toBe("11")
+      expect(mockCheckRateLimit).toHaveBeenCalledWith(env, tc.policy, "owner_1")
+      expect(tracked.getPulls(), `${tc.method} ${tc.path} body not read`).toBe(0)
+      expect(q.communityPage.getOwnedPage).not.toHaveBeenCalled()
+      expect(q.communityPage.getReadableResource).not.toHaveBeenCalled()
+    }
   })
 })

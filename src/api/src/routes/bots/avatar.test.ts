@@ -119,7 +119,14 @@ describe("community bots avatar routes", () => {
     const env = {
       DB: {} as D1Database,
       COMMUNITY_MEDIA: bucket,
-      WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ sent: 1 })) } as unknown as Fetcher,
+      WS_DO_WORKER: {
+        fetch: vi.fn(async (input: string | URL | Request) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          return url.includes("/rate-limit/check")
+            ? Response.json({ allowed: true })
+            : Response.json({ sent: 1 })
+        }),
+      } as unknown as Fetcher,
       BETTER_AUTH_SECRET: SECRET,
     } as ApiEnv
 
@@ -170,5 +177,47 @@ describe("community bots avatar routes", () => {
       url: "/api/community/users/bot-1/avatar?v=1",
       avatarVersion: 1,
     })
+  })
+
+  it("rate-limits POST /:id/avatar with 429 + Retry-After before DB lookup or multipart read", async () => {
+    const { bucket, put } = makeBucket()
+    const env = {
+      DB: {} as D1Database,
+      COMMUNITY_MEDIA: bucket,
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 29 })),
+      } as unknown as Fetcher,
+      BETTER_AUTH_SECRET: SECRET,
+    } as ApiEnv
+    let bodyPulls = 0
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          bodyPulls += 1
+          controller.enqueue(new Uint8Array([1, 2, 3]))
+          controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const res = await app.request(
+      new Request("https://alook.ai/api/community/bots/bot-1/avatar", {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "multipart/form-data; boundary=---test",
+        },
+        body,
+        duplex: "half",
+      } as RequestInit),
+      undefined,
+      env,
+    )
+    expect(res.status).toBe(429)
+    expect(res.headers.get("Retry-After")).toBe("29")
+    expect(bodyPulls).toBe(0)
+    expect(q.communityBot.getBotOwnedBy).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
   })
 })

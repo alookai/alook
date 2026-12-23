@@ -87,7 +87,12 @@ import { app } from "../../app"
 const SECRET = "machines-routes-secret"
 const makeEnv = (overrides?: { wsFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>; mediaDelete?: ReturnType<typeof vi.fn> }) =>
   makeApiEnv(SECRET, {
-    wsFetch: overrides?.wsFetch ?? (async () => Response.json({ sent: 1, unsupported: 0 })),
+    wsFetch: overrides?.wsFetch ?? (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      return url.includes("/rate-limit/check")
+        ? Response.json({ allowed: true })
+        : Response.json({ sent: 1, unsupported: 0 })
+    }),
     ...(overrides?.mediaDelete
       ? { overrides: { COMMUNITY_MEDIA: { delete: overrides.mediaDelete } as unknown as R2Bucket } }
       : {}),
@@ -253,6 +258,9 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     const fingerprint = await fingerprintRuntimeModelCatalog(catalog)
     const wsFetch = vi.fn(async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.includes("/rate-limit/check")) {
+        return Response.json({ allowed: true })
+      }
       if (url.includes("/discover-models?wait=1&cache=1")) {
         return Response.json({
           sent: 0,
@@ -474,5 +482,32 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
         blobs: expect.arrayContaining(["operation", "machine.enroll", "u_owner", "api", "server", "paywall", "free", "error", "machine_limit_reached"]),
       })
     }
+  })
+
+  it("rate-limits POST /machines/pair and POST /machines/:id/discover-models with 429 + Retry-After before DB or WS-DO work", async () => {
+    const wsFetch = vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 37 }))
+    const env = makeEnv({ wsFetch })
+
+    const pairRes = await req.human("POST", "/api/community/machines/pair", { env })
+    expect(pairRes.status).toBe(429)
+    expect(pairRes.headers.get("Retry-After")).toBe("37")
+    expect(m.createPairingToken).not.toHaveBeenCalled()
+
+    const discoverHumanRes = await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "codex", requestId: "req_rl" },
+      env,
+    })
+    expect(discoverHumanRes.status).toBe(429)
+    expect(discoverHumanRes.headers.get("Retry-After")).toBe("37")
+
+    const discoverBotRes = await req.raw("POST", "/api/community/machines/m_1/discover-models", {
+      headers: { Authorization: "Bearer crk_bot" },
+      body: { runtimeId: "codex", requestId: "req_rl_bot" },
+      env,
+    })
+    expect(discoverBotRes.status).toBe(429)
+    expect(discoverBotRes.headers.get("Retry-After")).toBe("37")
+    expect(m.getMachineByIdForUser).not.toHaveBeenCalled()
+    expect(wsFetch).toHaveBeenCalledTimes(3)
   })
 })

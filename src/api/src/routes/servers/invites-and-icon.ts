@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, canManageServer, CommunityInvitesReadSchema, createLogger, MAX_ACTIVE_INVITES_PER_SERVER, MAX_INVITE_EXPIRY_DAYS, MAX_INVITE_MAX_USES, MIN_INVITE_MAX_USES, WS_EVENTS, type CommunityInviteCreate } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, canManageServer, CommunityInvitesReadSchema, createLogger, MAX_ACTIVE_INVITES_PER_SERVER, MAX_INVITE_EXPIRY_DAYS, MAX_INVITE_MAX_USES, MIN_INVITE_MAX_USES, readBoundedJsonRequest, WS_EVENTS, type CommunityInviteCreate } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -19,11 +19,13 @@ import {
   requireServerMember,
 } from "../../services/permissions"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
+import { checkRateLimit } from "../../services/rate-limit"
 import { handleServerIconUpload } from "../../services/server-icon-upload"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, resolveServerAdminPrimary, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, rateLimitExceededResponse, resolveServerAdminPrimary, tryGetExecutionCtx } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-server-icon" })
+const INVITE_CREATE_BODY_MAX_BYTES = 4096
 
 async function compensateServerIcon(
   bucket: Pick<R2Bucket, "delete">,
@@ -80,6 +82,10 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
     return response ?? c.json({ error: "not found" }, 404)
   })
   .post("/:id/icon", requireHumanAuth(), async (c) => {
+    const rate = await checkRateLimit(c.env, "community:upload", c.get("humanAuth")!.userId)
+    if (!rate.allowed) {
+      return rateLimitExceededResponse(rate.retryAfterSec, "Upload limit reached. Try again shortly.")
+    }
     const [ctx, err] = await resolveServerAdminPrimary(c)
     if (err) return err
     const { serverId, db } = ctx
@@ -203,6 +209,10 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
     const serverId = c.req.param("id")
     if (!serverId) return c.json({ error: "server id is required" }, 400)
     const authUser = c.get("humanAuth")!
+    const rate = await checkRateLimit(c.env, "community:inviteCreate", authUser.userId)
+    if (!rate.allowed) {
+      return rateLimitExceededResponse(rate.retryAfterSec, "Too many invite requests")
+    }
 
     return withIdempotency(
       c.req.raw,
@@ -210,6 +220,7 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
         resolveDb: () => getPrimaryDb(c.env.DB),
         userId: authUser.userId,
         routeScope: `/api/community/servers/${serverId}/invites`,
+        maxBodyBytes: INVITE_CREATE_BODY_MAX_BYTES,
       },
       async () => {
         const db = getPrimaryDb(c.env.DB)
@@ -222,10 +233,13 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
         if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
 
         let body: { maxUses?: unknown; expiresAt?: unknown } = {}
-        try {
-          body = (await c.req.raw.json()) as { maxUses?: unknown; expiresAt?: unknown }
-        } catch {
-          // Empty body is valid when all fields are optional
+        const raw = await readBoundedJsonRequest(c.req.raw, INVITE_CREATE_BODY_MAX_BYTES)
+        if (!raw.ok) {
+          if (raw.reason === "oversized") {
+            return Response.json({ error: "request body too large" }, { status: 413 })
+          }
+        } else if (raw.value && typeof raw.value === "object" && !Array.isArray(raw.value)) {
+          body = raw.value as { maxUses?: unknown; expiresAt?: unknown }
         }
 
         if (body.maxUses !== undefined) {

@@ -23,8 +23,9 @@ import {
   isOwnedBotAvatarObjectKey,
   scheduleCommunityMediaCleanup,
 } from "../../services/media-cleanup"
+import { checkRateLimit } from "../../services/rate-limit"
 import type { ApiEnv, AppEnv } from "../../types"
-import { makeFanoutDeps, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, rateLimitExceededResponse, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
 
 export function buildMachinePairPayload(
   token: { tokenId: string; expiresAt: string },
@@ -64,6 +65,10 @@ export const machineCoreRoutes = new Hono<AppEnv>()
   })
   .post("/pair", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
+    const rate = await checkRateLimit(c.env, "community:machinePair", human.userId)
+    if (!rate.allowed) {
+      return rateLimitExceededResponse(rate.retryAfterSec, "Too many pairing requests")
+    }
     const db = getPrimaryDb(c.env.DB)
     try {
       const token = await queries.communityMachine.createPairingToken(db, human.userId)
@@ -267,6 +272,11 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       const targetMachineId = c.req.param("id")
       if (actor.kind === "work_thread_machine" && actor.machineId !== targetMachineId) {
         return c.json({ error: "forbidden: machine mismatch", code: "MACHINE_MISMATCH" }, 403)
+      }
+      const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
+      const rate = await checkRateLimit(c.env, "community:discoverModels", ownerId)
+      if (!rate.allowed) {
+        return rateLimitExceededResponse(rate.retryAfterSec, "Too many model discovery requests")
       }
       return discoverModels(c.req.raw, {
         env: c.env,

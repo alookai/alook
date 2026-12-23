@@ -16,6 +16,7 @@ import {
   MAX_USER_MEMES,
   parseJpegDimensions,
   PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
+  readBoundedJsonRequest,
   sniffStickerImage,
   validateMemeThumbnailBytes,
   type AttachmentDisplayMode,
@@ -71,6 +72,7 @@ const ALLOWED_ATTACHMENT_UPLOAD_FIELDS = new Set([
 const ALLOWED_MEME_UPLOAD_FIELDS = new Set(["file", "thumbnail", "width", "height"])
 const MEME_MULTIPART_MAX_BYTES =
   MAX_MEME_SIZE_BYTES + MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES
+const BUILTIN_MEME_BODY_MAX_BYTES = 4096
 const MEME_MIME_EXT: Readonly<Record<string, string>> = {
   "image/webp": "webp",
   "image/gif": "gif",
@@ -338,13 +340,13 @@ async function attachBuiltinMeme(
   uploaderId: string,
   provenance?: AttachmentUploadProvenance,
 ): Promise<Response> {
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return Response.json({ error: "invalid JSON body" }, { status: 400 })
+  const raw = await readBoundedJsonRequest(req, BUILTIN_MEME_BODY_MAX_BYTES)
+  if (!raw.ok) {
+    return raw.reason === "oversized"
+      ? Response.json({ error: "request body too large" }, { status: 413 })
+      : Response.json({ error: "invalid JSON body" }, { status: 400 })
   }
-  const parsed = AttachBuiltinMemeBodySchema.safeParse(body)
+  const parsed = AttachBuiltinMemeBodySchema.safeParse(raw.value)
   if (!parsed.success) return Response.json({ error: "invalid builtin meme payload" }, { status: 400 })
   const builtin = findBuiltinMemeBySlug(parsed.data.builtinMemeSlug)
   if (!builtin) return Response.json({ error: "builtin meme not found" }, { status: 400 })

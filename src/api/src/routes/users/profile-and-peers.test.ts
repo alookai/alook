@@ -1,4 +1,4 @@
-import { MAX_SERVER_RAIL_REQUEST_BYTES, WS_EVENTS } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, MAX_SERVER_RAIL_REQUEST_BYTES, WS_EVENTS } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
 import {
@@ -430,5 +430,146 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     )
     expect(mediaRes?.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(mediaRes?.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
+  })
+
+  it("rate-limits POST /users/me/avatar (human & bot) with 429 + Retry-After before reading multipart body or touching R2", async () => {
+    const { bucket, put } = makeFakeR2Bucket()
+    const env = makeEnv({
+      COMMUNITY_MEDIA: bucket,
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 31 })),
+      } as unknown as Fetcher,
+    })
+
+    for (const kind of ["human", "bot"] as const) {
+      let bodyPulls = 0
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            bodyPulls += 1
+            controller.enqueue(PNG_MAGIC)
+            controller.close()
+          },
+        },
+        { highWaterMark: 0 },
+      )
+      const res = kind === "human"
+        ? await app.request(
+            new Request("https://alook.ai/api/community/users/me/avatar", {
+              method: "POST",
+              headers: {
+                Cookie: makeSignedSessionCookie(SECRET, "tok_user"),
+                [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+                "Content-Type": "multipart/form-data; boundary=---test",
+              },
+              body: stream,
+              duplex: "half",
+            } as RequestInit),
+            undefined,
+            env,
+          )
+        : await app.request(
+            new Request("https://alook.ai/api/community/users/me/avatar", {
+              method: "POST",
+              headers: {
+                Authorization: "Bearer crk_bot_tok",
+                "Content-Type": "multipart/form-data; boundary=---test",
+              },
+              body: stream,
+              duplex: "half",
+            } as RequestInit),
+            undefined,
+            env,
+          )
+      expect(res.status, kind).toBe(429)
+      expect(res.headers.get("Retry-After")).toBe("31")
+      expect(bodyPulls, kind).toBe(0)
+    }
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it("aborts oversized (>2 MiB) multipart stream early with 413 in uploadCommunityImageFile without buffering 25 MiB", async () => {
+    const putMock = vi.fn(async () => {})
+    const boundary = "----alook-bound-test"
+    const header = new TextEncoder().encode(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="huge.png"\r\nContent-Type: image/png\r\n\r\n`,
+    )
+    const chunkSize = 256 * 1024
+    const totalChunks = 100 // ~25 MiB if fully read
+    let pulledBytes = 0
+    let chunkIndex = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (chunkIndex === 0) {
+          pulledBytes += header.byteLength
+          controller.enqueue(header)
+          chunkIndex += 1
+          return
+        }
+        if (chunkIndex <= totalChunks) {
+          const chunk = new Uint8Array(chunkSize)
+          pulledBytes += chunk.byteLength
+          controller.enqueue(chunk)
+          chunkIndex += 1
+          return
+        }
+        controller.close()
+      },
+    })
+
+    const res = await uploadCommunityImageFile(
+      new Request("https://alook.ai/api/community/users/me/avatar", {
+        method: "POST",
+        headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+        body,
+        duplex: "half",
+      } as RequestInit),
+      { put: putMock } as unknown as R2Bucket,
+      { id: "f1", key: "user-avatar/u1/f1", url: "/api/community/users/u1/avatar", label: "avatar" },
+    )
+    expect(res).toMatchObject({ ok: false, status: 413 })
+    expect(putMock).not.toHaveBeenCalled()
+    expect(pulledBytes).toBeLessThan(2 * 1024 * 1024)
+  })
+
+  it("aborts oversized chunked PATCH /users/me/server-rail stream early with 413 without reading past MAX_SERVER_RAIL_REQUEST_BYTES", async () => {
+    const env = makeEnv()
+    const chunkSize = 64 * 1024
+    const totalChunks = 32 // 2 MiB if fully read
+    let pulledBytes = 0
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent >= totalChunks) {
+            controller.close()
+            return
+          }
+          const chunk = new Uint8Array(chunkSize).fill(0x78)
+          pulledBytes += chunk.byteLength
+          sent += 1
+          controller.enqueue(chunk)
+        },
+      },
+      { highWaterMark: 0 },
+    )
+
+    const res = await app.request(
+      new Request("https://alook.ai/api/community/users/me/server-rail", {
+        method: "PATCH",
+        headers: {
+          Cookie: makeSignedSessionCookie(SECRET, "tok_user"),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body,
+        duplex: "half",
+      } as RequestInit),
+      undefined,
+      env,
+    )
+    expect(res.status).toBe(413)
+    expect(pulledBytes).toBeLessThanOrEqual(MAX_SERVER_RAIL_REQUEST_BYTES + chunkSize)
+    expect(q.communityServerRail.applyServerRailProjection).not.toHaveBeenCalled()
   })
 })

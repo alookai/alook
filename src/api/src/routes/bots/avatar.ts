@@ -7,8 +7,9 @@ import { resolveAvatarMediaDelivery, uploadAndPublishBotAvatar } from "../../ser
 import { fanOutBotIdentityUpdate } from "../../services/bot-fanout"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
+import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, rateLimitExceededResponse, tryGetExecutionCtx } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-bot-avatar-route" })
 
@@ -62,6 +63,10 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const botId = c.req.param("id")
     if (!botId) return c.json({ error: "missing bot id" }, 400)
+    const rate = await checkRateLimit(c.env, "community:upload", authUser.userId)
+    if (!rate.allowed) {
+      return rateLimitExceededResponse(rate.retryAfterSec, "Upload limit reached. Try again shortly.")
+    }
 
     const db = getPrimaryDb(c.env.DB)
     return uploadAndPublishBotAvatar(

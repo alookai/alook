@@ -51,7 +51,7 @@ import { checkRateLimit } from "../services/rate-limit"
 import { emitWorkThreadSystemEvent } from "../services/work-thread-system-event"
 import type { ApiCommunityActor, AppEnv } from "../types"
 import { pagesInteractiveRoutes } from "./pages-interactive"
-import { makeDispatchDeps, requireBotOrWorkThreadActor } from "./route-helpers"
+import { makeDispatchDeps, rateLimitExceededResponse, requireBotOrWorkThreadActor } from "./route-helpers"
 
 function parsePageQuery<T>(
   reqUrl: string,
@@ -260,6 +260,8 @@ export const pagesRoutes = new Hono<AppEnv>()
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor
+    const rate = await checkRateLimit(c.env, "community:upload", agent.ownerUserId)
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", PRIVATE_NO_STORE_HEADERS)
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, createPageBodySchema, "Invalid Page archive")
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
@@ -306,6 +308,8 @@ export const pagesRoutes = new Hono<AppEnv>()
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor
+    const rate = await checkRateLimit(c.env, "community:upload", agent.ownerUserId)
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", PRIVATE_NO_STORE_HEADERS)
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, updatePageBodySchema, "Invalid Page archive", PRIVATE_NO_STORE_HEADERS)
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
@@ -370,6 +374,8 @@ export const pagesRoutes = new Hono<AppEnv>()
     }
     const pageId = c.req.param("id")
     const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const rate = await checkRateLimit(c.env, "community:pageStateWrite", ownerUserId)
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", PRIVATE_NO_STORE_HEADERS)
     const db = getPrimaryDb(c.env.DB)
     const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
     if (!page) {
@@ -504,6 +510,9 @@ export const pagesRoutes = new Hono<AppEnv>()
   })
   .put("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
+    const ownerRateKey = actor.kind === "human" ? actor.userId : actor.ownerUserId
+    const rate = await checkRateLimit(c.env, "community:pageStateWrite", ownerRateKey)
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", DOC_NO_CACHE_HEADERS)
     const pageId = c.req.param("id")
     const [source, sourceErr] = parsePageQuery(c.req.url, AlookPageSourceSchema, "Invalid Doc source", DOC_NO_CACHE_HEADERS)
     if (sourceErr) return sourceErr
@@ -643,6 +652,9 @@ export const pagesRoutes = new Hono<AppEnv>()
   })
   .post("/:id/assets", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
+    const ownerRateKey = actor.kind === "human" ? actor.userId : actor.ownerUserId
+    const rate = await checkRateLimit(c.env, "community:upload", ownerRateKey)
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", DOC_NO_CACHE_HEADERS)
     const pageId = c.req.param("id")
     const [source, sourceErr] = parsePageQuery(c.req.url, AlookPageSourceSchema, "Invalid Page source", DOC_NO_CACHE_HEADERS)
     if (sourceErr) return sourceErr
@@ -659,13 +671,6 @@ export const pagesRoutes = new Hono<AppEnv>()
     const name = `${hash}.${ASSET_EXT_BY_MIME[sniffed.contentType] ?? "png"}`
     const existing = await c.env.COMMUNITY_MEDIA.head(pageAssetKey(access.page.id, name))
     if (!existing) {
-      const rate = await checkRateLimit(c.env, "community:upload", actor.userId)
-      if (!rate.allowed) {
-        return Response.json(
-          { error: "rate limited" },
-          { status: 429, headers: { ...DOC_NO_CACHE_HEADERS, "Retry-After": String(rate.retryAfterSec) } },
-        )
-      }
       const assetPrefix = `pages/${access.page.id}/assets/`
       const listed = await c.env.COMMUNITY_MEDIA.list({ prefix: assetPrefix, limit: SLIDES_MAX_ASSETS })
       if (listed.objects.length >= SLIDES_MAX_ASSETS || listed.truncated) {
@@ -749,6 +754,8 @@ export const pagesRoutes = new Hono<AppEnv>()
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor
+    const rate = await checkRateLimit(c.env, "community:upload", agent.ownerUserId)
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", DOC_NO_CACHE_HEADERS)
     const pageId = c.req.param("id")
     const failure = (status: number, error: string) =>
       Response.json({ error }, { status, headers: DOC_NO_CACHE_HEADERS })
@@ -798,6 +805,8 @@ export const pagesRoutes = new Hono<AppEnv>()
   })
   .patch("/:id/share", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
+    const rate = await checkRateLimit(c.env, "community:pageStateWrite", human.userId)
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, "rate limited", PRIVATE_NO_STORE_HEADERS)
     const pageId = c.req.param("id")
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 1024, AlookPageSharePatchSchema, "Invalid Page share setting", PRIVATE_NO_STORE_HEADERS)
     if (bodyErr) return bodyErr
@@ -862,16 +871,11 @@ export const pagesRoutes = new Hono<AppEnv>()
     ) {
       return Response.json({ error: "Page host unavailable" }, { status: 503 })
     }
-    const [rate, raw] = await Promise.all([
-      checkRateLimit(c.env, "community:pageOpen", human.userId),
-      readBoundedJsonRequest(c.req.raw, 2048),
-    ])
+    const rate = await checkRateLimit(c.env, "community:pageOpen", human.userId)
     if (!rate.allowed) {
-      return Response.json(
-        { error: "Too many Page opens" },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
-      )
+      return rateLimitExceededResponse(rate.retryAfterSec, "Too many Page opens")
     }
+    const raw = await readBoundedJsonRequest(c.req.raw, 2048)
     const body = AlookPageSourceSchema.safeParse(raw.ok ? raw.value : null)
     if (!body.success) {
       return Response.json({ error: "Invalid Page source" }, { status: 400 })

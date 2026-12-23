@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger, readBoundedTextRequest } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 
 const log = createLogger({ service: "api-idempotency" })
@@ -6,6 +6,7 @@ const log = createLogger({ service: "api-idempotency" })
 const IDEMPOTENCY_KEY_HEADER = "idempotency-key"
 export const API_IDEMPOTENCY_REPLAYED_HEADER = "Idempotency-Replayed"
 const VALID_IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/
+const DEFAULT_IDEMPOTENCY_MAX_BODY_BYTES = 256 * 1024
 
 async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value)
@@ -28,6 +29,7 @@ export async function withIdempotency(
     resolveDb: () => Database
     userId: string
     routeScope: string
+    maxBodyBytes?: number
   },
   execute: () => Promise<Response>,
 ): Promise<Response> {
@@ -43,7 +45,27 @@ export async function withIdempotency(
     )
   }
 
-  const rawBody = await req.clone().text()
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_IDEMPOTENCY_MAX_BODY_BYTES
+  const declaredLength = Number(req.headers.get("content-length"))
+  if (Number.isSafeInteger(declaredLength) && declaredLength > maxBodyBytes) {
+    await req.body?.cancel?.().catch(() => undefined)
+    return Response.json({ error: "request body too large" }, { status: 413 })
+  }
+  let rawBody = ""
+  if (req.body !== null) {
+    const cloned = req.clone()
+    const read = await readBoundedTextRequest(cloned, maxBodyBytes)
+    if (!read.ok) {
+      await Promise.allSettled([
+        cloned.body?.cancel?.().catch(() => undefined),
+        req.body.cancel().catch(() => undefined),
+      ])
+      return read.reason === "oversized"
+        ? Response.json({ error: "request body too large" }, { status: 413 })
+        : Response.json({ error: "invalid request body" }, { status: 400 })
+    }
+    rawBody = read.text
+  }
   const requestHash = await sha256Hex(rawBody)
   const scopeKey = buildIdempotencyScopeKey({
     userId: options.userId,
