@@ -2064,7 +2064,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       expect(createSyncRpcs).toBeLessThanOrEqual(10)
       await flushWaitUntil()
 
-      // 2) Idempotent retry deduplicates both opener and initialReply cleanly
+      // 2) Idempotent retry deduplicates both opener and initialReply cleanly without regressing newer thread.lastMessageAt
+      const newerActivityAt = "2099-01-01T00:00:00.000Z"
+      sqlite.prepare(`UPDATE community_channel SET last_message_at = ? WHERE id = ?`).run(newerActivityAt, body.threadId)
       const replayRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
         method: "POST",
         headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
@@ -2081,6 +2083,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       const replayBody = (await replayRes.json()) as typeof body & { deduped: boolean }
       expect(replayBody.deduped).toBe(true)
       expect(replayBody.threadId).toBe(body.threadId)
+      expect(replayBody.thread?.lastMessageAt).toBe(newerActivityAt)
       expect(replayBody.initialReply?.deduped).toBe(true)
       expect(replayBody.initialReply?.message.id).toBe(body.initialReply?.message.id)
 
@@ -2161,6 +2164,45 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       } finally {
         noticeChannelSpy.mockRestore()
       }
+
+      // 6) Thrown error during initialReply degrades to 201 + thread (omitting initialReply) AND still broadcasts opener
+      const origCreateMessage = queries.communityMessage.createMessage
+      let createMessageCallCount = 0
+      const createMsgSpy = vi.spyOn(queries.communityMessage, "createMessage").mockImplementation((...args) => {
+        createMessageCallCount += 1
+        if (createMessageCallCount === 2) {
+          return Promise.reject(new Error("simulated D1 timeout during initialReply"))
+        }
+        return origCreateMessage(...args)
+      })
+      const broadcastCallsBefore = wsDoCompleted
+      try {
+        const thrownRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
+          method: "POST",
+          headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+          body: JSON.stringify({
+            content: "Opener survives reply throw",
+            nonce: "w3-forum-throw:opener",
+            initialReply: {
+              content: "Will throw on insert",
+              nonce: "w3-forum-throw:reply",
+            },
+          }),
+        })
+        expect(thrownRes.status).toBe(201)
+        const thrownBody = (await thrownRes.json()) as typeof body
+        createdThreadIds.push(thrownBody.threadId)
+        expect(thrownBody.thread).toMatchObject({
+          id: thrownBody.threadId,
+          parentChannelId: "ch-forum-w3",
+          messageCount: 0,
+        })
+        expect(thrownBody.initialReply).toBeUndefined()
+        await flushWaitUntil()
+        expect(wsDoCompleted).toBeGreaterThan(broadcastCallsBefore)
+      } finally {
+        createMsgSpy.mockRestore()
+      }
     } finally {
       threadLookupSpy.mockRestore()
       for (const tid of createdThreadIds) {
@@ -2218,6 +2260,31 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         body: formDenied,
       })
       expect(deniedRes.status).toBe(404)
+
+      // Read-only bot channel target returns 403 "This channel is read-only"
+      sqlite.prepare(
+        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-alice'`,
+      ).run()
+      sqlite.prepare(
+        `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission)
+         VALUES ('ch-readonly-bot', 'srv-1', 'cat-pub', 'announcements-ro', 'text', '', 99, NULL, 'u-alice', 0, 0, NULL, NULL, ?, 'everyone', 'read')`,
+      ).run(oldIso)
+      try {
+        const formRo = new FormData()
+        formRo.append("file", new File(["nope"], "ro.txt", { type: "text/plain" }))
+        const roRes = await callApi("/api/community/channels/resolve/attachments?target=%2Fstudio%230042%2Fannouncements-ro", {
+          method: "POST",
+          headers: { authorization: `Bearer ${botBearer}` },
+          body: formRo,
+        })
+        expect(roRes.status).toBe(403)
+        expect(await roRes.json()).toEqual({ error: "This channel is read-only" })
+      } finally {
+        sqlite.prepare(`DELETE FROM community_channel WHERE id = 'ch-readonly-bot'`).run()
+        sqlite.prepare(
+          `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'u-alice'`,
+        ).run()
+      }
     } finally {
       env.COMMUNITY_MEDIA = prevBucket
     }

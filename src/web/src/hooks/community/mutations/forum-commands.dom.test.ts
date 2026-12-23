@@ -151,6 +151,32 @@ describe("Native forum creation", () => {
     expect(view.registry.collections.messages.get(reply.id)).toMatchObject({ channelId: "p_fast", content: "Fast body", seq: 1 })
     expect(view.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("p_fast") }).length).toBeGreaterThanOrEqual(2)
   })
+  it("skips seeding conversationEntry on deduped forum creation replay so concurrent replies are never hidden", async () => {
+    const view = await setup()
+    const opener = messageResourceFixture({ id: "created-opener-dedup", channelId: "forum_1", seq: 42, content: "Retry title", authorId: "viewer", authorName: "Viewer", authorAvatarVersion: 0, clientNonce: "dedup_1:opener" })
+    const child = channelResourceFixture({ id: "p_dedup", serverId: "server_1", type: "thread", parentChannelId: "forum_1", parentMessageId: opener.id, name: "Retry title", messageCount: 1, lastMessageAt: "2026-10-09T01:00:00.000Z" })
+    const reply = messageResourceFixture({ id: "created-reply-dedup", channelId: child.id, seq: 1, content: "Retry body", authorId: "viewer", authorName: "Viewer", authorAvatarVersion: 0, clientNonce: "dedup_1:reply", createdAt: "2026-10-09T01:00:00.000Z" })
+    const response = new Response(null, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
+    const posted = decodeCommunityReadResponse("/api/community/channels/forum_1/messages", "POST", response, {
+      profiles: messageProfilesFixture([opener]),
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      channelId: "forum_1",
+      message: opener,
+      deduped: true,
+      threadId: child.id,
+      thread: child,
+      initialReply: {
+        message: reply,
+        profiles: messageProfilesFixture([reply]),
+        deduped: true,
+      },
+    })
+    mocks.api.mockResolvedValueOnce(posted)
+    await act(async () => {
+      await view.view.result.current.create.mutateAsync({ nonce: "dedup_1", channelId: "forum_1", name: "Retry title", content: "Retry body" })
+    })
+    expect(view.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("p_dedup") })).toHaveLength(0)
+  })
   it("publishes the actual returned opener and linked child before the reply settles", async () => {
     const view = await setup(), held = deferred()
     const { opener, replied } = mockForumCreation("create_1", "New post", "Body", held)

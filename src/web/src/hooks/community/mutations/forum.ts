@@ -69,7 +69,7 @@ export function useCreateForumThread() {
       const attachmentIds = attachments?.map((a) => a.id)
       const structure = await measureAnalyticsOperation(
         "message.send",
-        () => origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "thread" | "initialReply">>(token,
+        () => origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "deduped" | "thread" | "initialReply">>(token,
           `/api/community/channels/${channelId}/messages`,
           {
             method: "POST", signal: assertActive?.signal, assertActive,
@@ -105,7 +105,7 @@ export function useCreateForumThread() {
       }
       assert()
       const reply = structure.initialReply
-        ?? await origin.request<Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages">>(token, `/api/community/channels/${structure.threadId}/messages`, {
+        ?? await origin.request<Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "deduped">>(token, `/api/community/channels/${structure.threadId}/messages`, {
           method: "POST", signal: assertActive?.signal, assertActive,
           body: JSON.stringify({ content, attachments: attachmentIds, nonce: `${nonce}:reply` }),
         })
@@ -113,17 +113,13 @@ export function useCreateForumThread() {
       if (reply.message) {
         const projectedReply = projectPostedMessage(reply.message, `${nonce}:reply`, structure.threadId)
         await publishCommunityMessages(queryClient, { channelId: structure.threadId, profiles: reply.profiles, relatedMessages: reply.relatedMessages, messages: [projectedReply], proof })
-        if (publishedChild && structure.message) {
+        if (publishedChild && structure.message && !structure.deduped && !reply.deduped) {
           const seededChild: CommunityChannelResource = {
             ...publishedChild,
             messageCount: Math.max(publishedChild.messageCount, 1),
             lastMessageAt: reply.message.createdAt,
           }
-          await seedCreatedThreadEntry(queryClient, seededChild, structure.message.id, proof, {
-            message: reply.message,
-            profiles: reply.profiles,
-            relatedMessages: reply.relatedMessages,
-          })
+          await seedCreatedThreadEntry(queryClient, seededChild, structure.message.id, proof, reply.message)
         }
       }
       for (const query of resources) if (queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true }) === query) void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false }).catch(() => undefined)

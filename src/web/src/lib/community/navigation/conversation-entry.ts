@@ -3,7 +3,7 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { isFailedMessageRepair, isMessageWindowRetained, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource, type CommunityResourceProfile } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
@@ -201,23 +201,23 @@ export async function seedCreatedThreadEntry(
   channel: CommunityChannelResource,
   openerMessageId: string,
   proof: CommunityFreshQueryProof,
-  initialMessage?: {
-    message: CommunityMessageResource
-    profiles: CommunityResourceProfile[]
-    relatedMessages?: CommunityMessageResource[]
-  },
+  initialMessage?: CommunityMessageResource,
 ): Promise<void> {
   if (channel.type !== "thread") return
-  if (!initialMessage && (channel.messageCount !== 0 || channel.lastMessageAt != null)) return
+  if (initialMessage) {
+    if (initialMessage.channelId !== channel.id || initialMessage.seq !== 1 || channel.messageCount !== 1) return
+  } else if (channel.messageCount !== 0 || channel.lastMessageAt != null) {
+    return
+  }
   assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal)
   const registry = proof.token.registry
   if (!registry?.accountId) return
-  const initialSeq = initialMessage ? Math.max(0, initialMessage.message.seq) : 0
+  const initialSeq = initialMessage ? initialMessage.seq : 0
   const readState: CommunityReadStateResource = initialMessage
     ? {
         channelId: channel.id,
-        lastReadMessageId: initialMessage.message.id,
-        lastReadAt: initialMessage.message.createdAt,
+        lastReadMessageId: initialMessage.id,
+        lastReadAt: initialMessage.createdAt,
         lastReadSeq: initialSeq,
       }
     : {
@@ -240,9 +240,8 @@ export async function seedCreatedThreadEntry(
   const initialWindow: InitialMessageWindow = { mode: "newest" }
   const windowKey = communityKeys.channelMessagesWindow(channel.id, initialWindow, null)
   const seededPage = messageWindowPage({
-    messages: initialMessage ? [initialMessage.message] : [],
-    relatedMessages: initialMessage?.relatedMessages,
-    profiles: initialMessage ? initialMessage.profiles : [],
+    messages: initialMessage ? [initialMessage] : [],
+    profiles: [],
     hasMore: false,
     hasMoreOlder: false,
     hasMoreNewer: false,
@@ -285,7 +284,7 @@ export async function seedCreatedThreadEntry(
     if (client.getQueryData<MessageWindowData>(windowKey) !== undefined) return
     if (knownConversationLatestSeq(client, channel.id) > initialSeq) return
     for (const msg of registry.collections.messages.values()) {
-      if (msg.channelId === channel.id && msg.id !== initialMessage?.message.id) return
+      if (msg.channelId === channel.id && msg.id !== initialMessage?.id) return
     }
     client.setQueryData<MessageWindowData>(windowKey, { pages: [seededPage], pageParams: [initialWindow as MessagesPageParam] })
     client.setQueryData<ConversationEntryResource>(entryKey, entryResource)
@@ -295,15 +294,6 @@ export async function seedCreatedThreadEntry(
       client.setQueryData(communityKeys.message(openerMessageId), openerMessageId)
     }
   })
-}
-
-export function seedEmptyCreatedThreadEntry(
-  client: QueryClient,
-  channel: CommunityChannelResource,
-  openerMessageId: string,
-  proof: CommunityFreshQueryProof,
-): Promise<void> {
-  return seedCreatedThreadEntry(client, channel, openerMessageId, proof)
 }
 
 export function getQualifiedConversationEntry(client: QueryClient, channelId: string) {

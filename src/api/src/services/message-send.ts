@@ -245,37 +245,50 @@ export async function handleHumanSend(
     }
     let replyResult: Extract<ApiCreateMessageResult, { ok: true }> | undefined
     if (hasInitialReply) {
-      const attempted = await createCommunityMessage(deps, {
-        authorId: userId,
-        authorKind: "human",
-        target: {
-          kind: "thread",
-          channelId: created.thread.id,
-          parentChannelId: target.channelId,
-          serverId: target.serverId,
-        },
-        body: { content: replyContent },
-        attachmentIds: replyAttachmentIds.length > 0 ? replyAttachmentIds : undefined,
-        clientNonce: replyNonce,
-        skipNoncePrecheck: !created.deduped,
-        deferBroadcast: true,
-        resolvedChannel: created.thread,
-        resolvedParentChannel: resolvedForumChannel,
-        ...(resolvedForumAccess?.isPrivate !== undefined
-          ? { resolvedChannelIsPrivate: resolvedForumAccess.isPrivate }
-          : {}),
-        authorAlreadyThreadParticipant: true,
-        ...(created.deduped ? {} : { initialSeq: 0 }),
-        source: "web",
-      })
-      if (attempted.ok) replyResult = attempted
+      try {
+        const attempted = await createCommunityMessage(deps, {
+          authorId: userId,
+          authorKind: "human",
+          target: {
+            kind: "thread",
+            channelId: created.thread.id,
+            parentChannelId: target.channelId,
+            serverId: target.serverId,
+          },
+          body: { content: replyContent },
+          attachmentIds: replyAttachmentIds.length > 0 ? replyAttachmentIds : undefined,
+          clientNonce: replyNonce,
+          skipNoncePrecheck: !created.deduped,
+          deferBroadcast: true,
+          resolvedChannel: created.thread,
+          resolvedParentChannel: resolvedForumChannel,
+          ...(resolvedForumAccess?.isPrivate !== undefined
+            ? { resolvedChannelIsPrivate: resolvedForumAccess.isPrivate }
+            : {}),
+          authorAlreadyThreadParticipant: true,
+          ...(created.deduped ? {} : { initialSeq: 0 }),
+          source: "web",
+        })
+        if (attempted.ok) replyResult = attempted
+      } catch (err) {
+        log.warn("forum_initial_reply_failed", {
+          channelId: target.channelId,
+          threadId: created.thread.id,
+          openerMessageId: created.message.id,
+          err: String(err),
+        })
+      }
     }
 
+    const nextLastMessageAt =
+      replyResult && (!created.thread.lastMessageAt || replyResult.row.createdAt > created.thread.lastMessageAt)
+        ? replyResult.row.createdAt
+        : created.thread.lastMessageAt
     const threadRow = replyResult
       ? {
           ...created.thread,
           messageCount: Math.max(created.thread.messageCount, 1),
-          lastMessageAt: replyResult.row.createdAt,
+          lastMessageAt: nextLastMessageAt,
         }
       : created.thread
     const threadResource = communityChannelResourceFromStorage(threadRow)
@@ -297,8 +310,13 @@ export async function handleHumanSend(
           authorResourceProfile: replyResult.authorResourceProfile ?? created.authorResourceProfile,
         })
       : undefined
-    const verifyHumanMachine = async () =>
-      Boolean(await queries.communityMachine.getMachineByIdForUser(db, userId, options.localMachineId!))
+    let verifyHumanMachinePromise: Promise<boolean> | undefined
+    const verifyHumanMachine = () => {
+      verifyHumanMachinePromise ??= queries.communityMachine
+        .getMachineByIdForUser(db, userId, options.localMachineId!)
+        .then(Boolean)
+      return verifyHumanMachinePromise
+    }
     const [mapped, localWakes, replyMapped, replyLocalWakes] = await Promise.all([
       mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract, {
         hasAttachments: created.deduped === true,
