@@ -6,35 +6,50 @@ import {
   type KernelHarness,
   type QueryPlanAudit,
 } from "./kernel-fixture.harness"
+import {
+  createRealD1BenchHarness,
+  type RealD1Meta,
+  type RealD1QueryHotspot,
+  type RealD1SampleMetrics,
+} from "./real-d1-bench.harness"
 
 export type KernelBenchPreset = "ci" | "bench"
 
 interface BenchmarkMetricRow {
   id: string
-  category: "hot-path" | "scale-stress"
+  category: "real-d1-http" | "hot-path" | "scale-stress"
   label: string
   iterations: number
   syncSqlCount: number
   syncBatches: number
   syncD1Waves: number
+  bgD1Waves: number
+  syncRowsRead: number | null
+  bgRowsRead: number | null
   syncRowsWritten: number
   syncDoRpcs: number
   totalSqlCount: number
   totalBatches: number
   totalD1Waves: number
+  totalRowsRead: number | null
   totalRowsWritten: number
   totalDoRpcs: number
+  payloadBytes: number
   eqpTableScans: number
   eqpTempBTrees: number
   eqpScanTables: string[]
   p50Ms: number
   p95Ms: number
+  totalP50Ms?: number
+  totalP95Ms?: number
+  topQueries?: RealD1QueryHotspot[]
   extra?: Record<string, number | string>
 }
 
 interface KernelBenchmarkReport {
   preset: KernelBenchPreset
   generatedAt: string
+  realD1Meta: RealD1Meta
   rows: BenchmarkMetricRow[]
 }
 
@@ -56,7 +71,7 @@ async function measureScenario(
     label: string
     iterations: number
     beforeEach?: (iter: number) => Promise<void> | void
-    run: (iter: number) => Promise<void>
+    run: (iter: number) => Promise<number | void>
     extra?: () => Record<string, number | string> | undefined
   },
 ): Promise<BenchmarkMetricRow> {
@@ -71,6 +86,7 @@ async function measureScenario(
   const totalWaves: number[] = []
   const totalRows: number[] = []
   const totalDos: number[] = []
+  const payloads: number[] = []
   let lastAudit: QueryPlanAudit = { uniqueStatements: 0, businessTableScans: [], tempBTrees: [] }
 
   for (let i = 0; i < opts.iterations; i += 1) {
@@ -79,9 +95,10 @@ async function measureScenario(
     h.resetCounters()
 
     const t0 = performance.now()
-    await opts.run(i)
+    const bytes = await opts.run(i)
     const elapsed = performance.now() - t0
     times.push(elapsed)
+    payloads.push(typeof bytes === "number" ? bytes : 0)
 
     syncSqls.push(h.counters.d1Queries)
     syncBatches.push(h.counters.d1Batches)
@@ -103,6 +120,8 @@ async function measureScenario(
   }
 
   const sortedTimes = [...times].sort((a, b) => a - b)
+  const medSyncWaves = median(syncWaves)
+  const medTotalWaves = median(totalWaves)
   return {
     id: opts.id,
     category: opts.category,
@@ -110,14 +129,19 @@ async function measureScenario(
     iterations: opts.iterations,
     syncSqlCount: median(syncSqls),
     syncBatches: median(syncBatches),
-    syncD1Waves: median(syncWaves),
+    syncD1Waves: medSyncWaves,
+    bgD1Waves: Math.max(0, medTotalWaves - medSyncWaves),
+    syncRowsRead: null,
+    bgRowsRead: null,
     syncRowsWritten: median(syncRows),
     syncDoRpcs: median(syncDos),
     totalSqlCount: median(totalSqls),
     totalBatches: median(totalBatches),
-    totalD1Waves: median(totalWaves),
+    totalD1Waves: medTotalWaves,
+    totalRowsRead: null,
     totalRowsWritten: median(totalRows),
     totalDoRpcs: median(totalDos),
+    payloadBytes: median(payloads),
     eqpTableScans: lastAudit.businessTableScans.length,
     eqpTempBTrees: lastAudit.tempBTrees.length,
     eqpScanTables: [...new Set(lastAudit.businessTableScans.map((s) => s.table))],
@@ -609,13 +633,18 @@ async function runConcurrentSendContentionStress(concurrency: number): Promise<B
       syncSqlCount,
       syncBatches,
       syncD1Waves,
+      bgD1Waves: Math.max(0, h.counters.d1Waves - syncD1Waves),
+      syncRowsRead: null,
+      bgRowsRead: null,
       syncRowsWritten,
       syncDoRpcs,
       totalSqlCount: h.counters.d1Queries,
       totalBatches: h.counters.d1Batches,
       totalD1Waves: h.counters.d1Waves,
+      totalRowsRead: null,
       totalRowsWritten: h.counters.rowsWritten,
       totalDoRpcs: h.counters.wsDoRpcs.length,
+      payloadBytes: 0,
       eqpTableScans: audit.businessTableScans.length,
       eqpTempBTrees: audit.tempBTrees.length,
       eqpScanTables: [...new Set(audit.businessTableScans.map((s) => s.table))],
@@ -632,6 +661,232 @@ async function runConcurrentSendContentionStress(concurrency: number): Promise<B
   }
 }
 
+function foldRealD1Row(
+  id: string,
+  label: string,
+  metricsSample: RealD1SampleMetrics,
+  timingSamples: readonly RealD1SampleMetrics[],
+): BenchmarkMetricRow {
+  const syncTimes = timingSamples.map((s) => s.syncWallMs).sort((a, b) => a - b)
+  const totalTimes = timingSamples.map((s) => s.totalWallMs).sort((a, b) => a - b)
+  const topMap = new Map<string, RealD1QueryHotspot>()
+  for (const q of metricsSample.queryCosts) {
+    const key = `${q.phase}:${q.sql}`
+    const prev = topMap.get(key)
+    if (prev) {
+      prev.count += 1
+      prev.rowsRead += q.rowsRead
+      prev.rowsWritten += q.rowsWritten
+    } else {
+      topMap.set(key, { phase: q.phase, count: 1, rowsRead: q.rowsRead, rowsWritten: q.rowsWritten, sql: q.sql })
+    }
+  }
+  const topQueries = [...topMap.values()]
+    .sort((a, b) => b.rowsRead - a.rowsRead || b.rowsWritten - a.rowsWritten)
+    .slice(0, 3)
+
+  return {
+    id,
+    category: "real-d1-http",
+    label,
+    iterations: timingSamples.length,
+    syncSqlCount: metricsSample.syncSql,
+    syncBatches: metricsSample.syncBatches,
+    syncD1Waves: metricsSample.syncWaves,
+    bgD1Waves: metricsSample.bgWaves,
+    syncRowsRead: metricsSample.syncRowsRead,
+    bgRowsRead: metricsSample.bgRowsRead,
+    syncRowsWritten: metricsSample.syncRowsWritten,
+    syncDoRpcs: metricsSample.syncDoRpcs,
+    totalSqlCount: metricsSample.totalSql,
+    totalBatches: metricsSample.totalBatches,
+    totalD1Waves: metricsSample.totalWaves,
+    totalRowsRead: metricsSample.totalRowsRead,
+    totalRowsWritten: metricsSample.totalRowsWritten,
+    totalDoRpcs: metricsSample.totalDoRpcs,
+    payloadBytes: metricsSample.payloadBytes,
+    eqpTableScans: 0,
+    eqpTempBTrees: 0,
+    eqpScanTables: [],
+    p50Ms: percentile(syncTimes, 50),
+    p95Ms: percentile(syncTimes, 95),
+    totalP50Ms: percentile(totalTimes, 50),
+    totalP95Ms: percentile(totalTimes, 95),
+    topQueries,
+  }
+}
+
+async function runRealD1HttpBenchmarks(
+  preset: KernelBenchPreset,
+): Promise<{ meta: RealD1Meta; rows: BenchmarkMetricRow[] }> {
+  const isBench = preset === "bench"
+  const iterations = isBench ? 5 : 2
+  const h = await createRealD1BenchHarness()
+  try {
+    const fixture = await h.seedDataset(
+      isBench
+        ? {
+            busyMessages: 50_000,
+            smallChannelMembers: 30,
+            largeChannelMembers: 80,
+            extraServers: 6,
+            channelsPerExtraServer: 4,
+            dms: 8,
+            threads: 6,
+          }
+        : {
+            busyMessages: 400,
+            smallChannelMembers: 12,
+            largeChannelMembers: 30,
+            extraServers: 2,
+            channelsPerExtraServer: 2,
+            dms: 3,
+            threads: 2,
+          },
+    )
+
+    const origin = "http://localhost:3000"
+    const humanHdrs = h.humanHeaders(fixture.viewerCookie)
+    const singleBotHdrs = h.botHeaders(fixture.singleBotBearer)
+    const multiBotHdrs = h.botHeaders(fixture.multiBotBearer)
+    const noncePrefix = `rd1-${Date.now()}`
+
+    const scenarios: Array<{
+      id: string
+      label: string
+      beforeEach?: () => Promise<void>
+      run: (iter: number, captureMetrics: boolean) => Promise<RealD1SampleMetrics>
+    }> = [
+      {
+        id: "real_d1_post_messages_30m",
+        label: `POST /channels/:id/messages (${fixture.smallChannelMembers} members, ${fixture.smallOnlineUserIds.length} online)`,
+        run: (idx, captureMetrics) =>
+          h.executeSample(
+            () =>
+              new Request(`${origin}/api/community/channels/${fixture.ch30Id}/messages`, {
+                method: "POST",
+                headers: humanHdrs,
+                body: JSON.stringify({ content: `RealD1 30m #${idx}`, clientNonce: `${noncePrefix}-30-${idx}` }),
+              }),
+            { onlineUserIds: fixture.smallOnlineUserIds, captureMetrics },
+          ),
+      },
+      {
+        id: "real_d1_post_messages_80m",
+        label: `POST /channels/:id/messages (${fixture.largeChannelMembers} members, ${fixture.largeOnlineUserIds.length} online)`,
+        run: (idx, captureMetrics) =>
+          h.executeSample(
+            () =>
+              new Request(`${origin}/api/community/channels/${fixture.chBusyId}/messages`, {
+                method: "POST",
+                headers: humanHdrs,
+                body: JSON.stringify({ content: `RealD1 80m #${idx}`, clientNonce: `${noncePrefix}-80-${idx}` }),
+              }),
+            { onlineUserIds: fixture.largeOnlineUserIds, captureMetrics },
+          ),
+      },
+      {
+        id: "real_d1_get_messages_50k",
+        label: `GET /channels/:id/messages?entry=1 (${fixture.busyMessages.toLocaleString()} msgs)`,
+        run: (_idx, captureMetrics) =>
+          h.executeSample(
+            () =>
+              new Request(`${origin}/api/community/channels/${fixture.chBusyId}/messages?entry=1&limit=50`, {
+                method: "GET",
+                headers: humanHdrs,
+              }),
+            { captureMetrics },
+          ),
+      },
+      {
+        id: "real_d1_inbox_pull_single_50k",
+        label: `POST /users/me/inbox/pull (single-ch, ${fixture.busyMessages.toLocaleString()} msgs, tail)`,
+        beforeEach: () => h.resetBotTail(fixture, fixture.singleBotId, false),
+        run: (_idx, captureMetrics) =>
+          h.executeSample(
+            () =>
+              new Request(`${origin}/api/community/users/me/inbox/pull`, {
+                method: "POST",
+                headers: singleBotHdrs,
+                body: JSON.stringify({ max: 50, ackPulled: true }),
+              }),
+            { captureMetrics },
+          ),
+      },
+      {
+        id: "real_d1_inbox_pull_multi_50k",
+        label: `POST /users/me/inbox/pull (multi-ch ${fixture.multiChannelCount}ch, ${fixture.busyMessages.toLocaleString()} msgs, tail)`,
+        beforeEach: () => h.resetBotTail(fixture, fixture.multiBotId, true),
+        run: (_idx, captureMetrics) =>
+          h.executeSample(
+            () =>
+              new Request(`${origin}/api/community/users/me/inbox/pull`, {
+                method: "POST",
+                headers: multiBotHdrs,
+                body: JSON.stringify({ max: 50, ackPulled: true }),
+              }),
+            { captureMetrics },
+          ),
+      },
+      {
+        id: "real_d1_get_attention",
+        label: "GET /users/me/attention?includeReadState=1",
+        run: (_idx, captureMetrics) =>
+          h.executeSample(
+            () =>
+              new Request(`${origin}/api/community/users/me/attention?includeReadState=1`, {
+                method: "GET",
+                headers: humanHdrs,
+              }),
+            { captureMetrics },
+          ),
+      },
+      {
+        id: "real_d1_get_recent_channels",
+        label: "GET /servers/channels?view=recent&limit=30",
+        run: (_idx, captureMetrics) =>
+          h.executeSample(
+            () =>
+              new Request(`${origin}/api/community/servers/channels?view=recent&limit=30`, {
+                method: "GET",
+                headers: multiBotHdrs,
+              }),
+            { captureMetrics },
+          ),
+      },
+    ]
+
+    const rows: BenchmarkMetricRow[] = []
+    for (const sc of scenarios) {
+      if (sc.beforeEach) await sc.beforeEach()
+      const warmup = await sc.run(0, false)
+      if (warmup.status < 200 || warmup.status >= 300) {
+        throw new Error(`Real D1 warmup failed for ${sc.id}: HTTP ${warmup.status}`)
+      }
+      // Dedicated inline metrics capture pass (exact pre-mutation meta.rows_read/rows_written, zero timing distortion).
+      if (sc.beforeEach) await sc.beforeEach()
+      const metricsSample = await sc.run(1, true)
+      if (metricsSample.status < 200 || metricsSample.status >= 300) {
+        throw new Error(`Real D1 metrics pass failed for ${sc.id}: HTTP ${metricsSample.status}`)
+      }
+      const timed: RealD1SampleMetrics[] = []
+      for (let i = 1; i <= iterations; i += 1) {
+        if (sc.beforeEach) await sc.beforeEach()
+        const sample = await sc.run(i + 1, false)
+        if (sample.status < 200 || sample.status >= 300) {
+          throw new Error(`Real D1 scenario ${sc.id} failed: HTTP ${sample.status}`)
+        }
+        timed.push(sample)
+      }
+      rows.push(foldRealD1Row(sc.id, sc.label, metricsSample, timed))
+    }
+
+    return { meta: h.meta, rows }
+  } finally {
+    await h.close()
+  }
+}
+
 export async function runKernelBenchmarks(preset: KernelBenchPreset): Promise<KernelBenchmarkReport> {
   const isBench = preset === "bench"
   const hotIterations = isBench ? 9 : 2
@@ -640,7 +895,8 @@ export async function runKernelBenchmarks(preset: KernelBenchPreset): Promise<Ke
   const threadCount = isBench ? 10_000 : 200
   const concurrency = isBench ? 20 : 8
 
-  const rows: BenchmarkMetricRow[] = []
+  const realD1 = await runRealD1HttpBenchmarks(preset)
+  const rows: BenchmarkMetricRow[] = [...realD1.rows]
   rows.push(...(await runHotPathBenchmarks(hotIterations)))
   for (const members of memberSweep) {
     rows.push(await runLargePublicChannelWriteStress(members, scaleIterations))
@@ -651,20 +907,46 @@ export async function runKernelBenchmarks(preset: KernelBenchPreset): Promise<Ke
   return {
     preset,
     generatedAt: new Date().toISOString(),
+    realD1Meta: realD1.meta,
     rows,
   }
 }
 
 export function formatKernelBenchmarkMarkdown(report: KernelBenchmarkReport): string {
+  const realRows = report.rows.filter((r) => r.category === "real-d1-http")
+  const otherRows = report.rows.filter((r) => r.category !== "real-d1-http")
+  const fmtOpt = (v: number | null | undefined) => (typeof v === "number" ? v.toLocaleString("en-US") : "n/a")
   const lines: string[] = [
     `# Messaging Kernel V2 — Quantitative Benchmark Scoreboard (${report.preset})`,
     "",
     `Generated: ${report.generatedAt}`,
+    `Real D1 Runtime: \`${report.realD1Meta.runtime}\` | Migrations: \`${report.realD1Meta.migrationCount}\` (latest \`${report.realD1Meta.latestMigration}\`) | Live Triggers: \`${report.realD1Meta.triggerCount}\` | ANALYZE/STAT4: \`${report.realD1Meta.hasStatTables ? "PRESENT (INVALID)" : "NONE (verified)"}\``,
+    "",
+    "## Real Miniflare D1 Full-HTTP Route Scoreboard (Exact `meta.rows_read`, Sync vs `waitUntil`)",
+    "",
+    "| Route | Sync Waves | Bg Waves | Total Waves | Sync SQL | Total SQL | Sync RowsR | Bg RowsR | Total RowsR | Total RowsW | Payload (B) | DO RPCs | Sync P50/P95 (ms) | Total P50/P95 (ms) |",
+    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+  ]
+  for (const r of realRows) {
+    lines.push(
+      `| ${r.label} | ${r.syncD1Waves} | ${r.bgD1Waves} | ${r.totalD1Waves} | ${r.syncSqlCount} | ${r.totalSqlCount} | ${fmtOpt(r.syncRowsRead)} | ${fmtOpt(r.bgRowsRead)} | ${fmtOpt(r.totalRowsRead)} | ${r.totalRowsWritten} | ${r.payloadBytes.toLocaleString("en-US")} | ${r.totalDoRpcs} | ${r.p50Ms} / ${r.p95Ms} | ${r.totalP50Ms ?? r.p50Ms} / ${r.totalP95Ms ?? r.p95Ms} |`,
+    )
+  }
+  lines.push("", "### Top SQL Hotspots by `rows_read` (Real Miniflare D1)", "")
+  for (const r of realRows) {
+    lines.push(`- **${r.label}**`)
+    for (const q of r.topQueries ?? []) {
+      lines.push(`  - \`[${q.phase}]\` \`rows_read=${q.rowsRead.toLocaleString("en-US")}\` \`rows_written=${q.rowsWritten}\` (x${q.count}): \`${q.sql}\``)
+    }
+  }
+  lines.push(
+    "",
+    "## Legacy In-Process SQLite Micro/Scale Matrix (`node:sqlite` — EQP & High-N Stress)",
     "",
     "| Scenario | Sync SQL | Sync Batches | Sync Waves | Sync RowsW | Total SQL | Total Waves | Total DO RPCs | EQP SCAN | EQP Temp B-Tree | P50 (ms) | P95 (ms) | Notes |",
     "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
-  ]
-  for (const r of report.rows) {
+  )
+  for (const r of otherRows) {
     const notesParts: string[] = []
     if (r.eqpScanTables.length > 0) notesParts.push(`SCAN: ${r.eqpScanTables.join(",")}`)
     if (r.extra) {
