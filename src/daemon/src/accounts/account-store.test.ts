@@ -261,4 +261,31 @@ describe("AccountStore", () => {
     expect(freshStore.getState("codex").activeAccountId).toBeNull();
     expect(freshStore.getState("codex").activeAccountId).toBe("acc_transient");
   });
+
+  it("does not cache missing paths in verifiedHomeCache and bounds cache size", () => {
+    const root = makeTmp();
+    mkdirSync(join(root, ".alook", "accounts"), { recursive: true });
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    // First call when account home does not exist yet must not populate verifiedHomeCache
+    expect(store.accountHomeDir("codex", "acc_future")).toBe(join(root, ".alook", "accounts", "codex", "acc_future", "home"));
+    const cache = (store as unknown as { verifiedHomeCache: Map<string, string> }).verifiedHomeCache;
+    expect(cache.size).toBe(0);
+
+    if (process.platform !== "win32") {
+      // Native dir symlink pointing at accountsDir while account home is still missing must trigger UNSAFE_PATH
+      symlinkSync(join(root, ".alook", "accounts"), join(root, ".codex"), "dir");
+      expect(() => store.accountHomeDir("codex", "acc_future")).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
+    }
+
+    // Populate >256 existing homes and verify bounded cache remains functional without throwing
+    const capRoot = makeTmp();
+    const capStore = new AccountStore({ alookHome: join(capRoot, ".alook"), hostHomeDir: capRoot });
+    for (let i = 0; i < 270; i += 1) {
+      const id = `acc_cap_${i}`;
+      mkdirSync(join(capRoot, ".alook", "accounts", "codex", id, "home"), { recursive: true });
+      expect(capStore.accountHomeDir("codex", id)).toBe(join(capRoot, ".alook", "accounts", "codex", id, "home"));
+    }
+    const cacheMap = (capStore as unknown as { verifiedHomeCache: Map<string, string> }).verifiedHomeCache;
+    expect(cacheMap.size).toBeLessThanOrEqual(256);
+  });
 });

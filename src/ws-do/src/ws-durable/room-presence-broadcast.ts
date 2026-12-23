@@ -12,6 +12,7 @@ import {
   createInternalCommunityUserBroadcastRequest,
   createPreparedInternalCommunityUserBatchRequest,
   createPreparedInternalBrowserBroadcastRequest,
+  INTERNAL_USER_BATCH_MAX_FRAMES,
   prepareInternalBrowserBroadcastPayload,
 } from "../internal-user-broadcast"
 import { settleWithConcurrency } from "../settle-in-batches"
@@ -20,7 +21,6 @@ import type { WsDurableContext } from "./internal"
 export const ROOM_HOP_MAX_RECIPIENTS = 399
 export const MAX_RELAY_HOPS = 25
 const MAX_PRESENCE_BATCH_USER_IDS = 200
-const PRESENCE_BATCH_MAX_FRAMES = 128
 
 interface EncodedBatchEntry {
   event: CommunityWsEvent
@@ -36,6 +36,7 @@ interface SerializedBatchChunk {
 interface DispatchBudget {
   remaining: number
   batchUnsupported: boolean
+  relayBatchUnsupported: boolean
 }
 
 export function serverRoomDoName(serverId: string): string {
@@ -144,7 +145,7 @@ function consumeBudget(budget: DispatchBudget): boolean {
 }
 
 function toSerializedChunks(bodies: readonly string[]): SerializedBatchChunk[] {
-  return chunkEncodedCommunityBodies(bodies, PRESENCE_BATCH_MAX_FRAMES).map((chunk) => ({
+  return chunkEncodedCommunityBodies(bodies, INTERNAL_USER_BATCH_MAX_FRAMES).map((chunk) => ({
     bodies: chunk,
     serialized: chunk.length === 1 ? chunk[0]! : `{"events":[${chunk.join(",")}]}`,
   }))
@@ -194,6 +195,34 @@ async function postDirectUserBatchBroadcast(
   return resp.ok ? bodies.length : 0
 }
 
+async function sendSingleRelaysWithinBudget(
+  context: WsDurableContext,
+  shardHop: number,
+  recipients: readonly string[],
+  entries: readonly EncodedBatchEntry[],
+  hop: number,
+  budget: DispatchBudget,
+): Promise<number> {
+  const reserved: Array<{ targets: readonly string[]; event: CommunityWsEvent }> = []
+  for (const entry of entries) {
+    const targets = entry.selfExcludeUserId
+      ? recipients.filter((id) => id !== entry.selfExcludeUserId)
+      : recipients
+    if (targets.length === 0) continue
+    if (!consumeBudget(budget)) break
+    reserved.push({ targets, event: entry.event })
+  }
+  if (reserved.length === 0) return 0
+  const results = await settleWithConcurrency(
+    reserved,
+    (item) => postRelayBroadcast(context, shardHop, item.targets, item.event, hop),
+    context.subrequestBatchSize,
+  )
+  let notified = 0
+  for (const result of results) if (result.status === "fulfilled") notified += result.value
+  return notified
+}
+
 async function postRelayBroadcastBatch(
   context: WsDurableContext,
   shardHop: number,
@@ -202,6 +231,9 @@ async function postRelayBroadcastBatch(
   hop: number,
   budget: DispatchBudget,
 ): Promise<number> {
+  if (budget.relayBatchUnsupported) {
+    return sendSingleRelaysWithinBudget(context, shardHop, recipients, entries, hop, budget)
+  }
   if (!consumeBudget(budget)) return 0
   try {
     const relayStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(relayBroadcastRoomDoName(shardHop)))
@@ -217,16 +249,8 @@ async function postRelayBroadcastBatch(
       const status = resp.status
       void resp.body?.cancel?.().catch?.(() => {})
       if (status === 400) {
-        let notified = 0
-        for (const entry of entries) {
-          const targets = entry.selfExcludeUserId
-            ? recipients.filter((id) => id !== entry.selfExcludeUserId)
-            : recipients
-          if (targets.length === 0) continue
-          if (!consumeBudget(budget)) break
-          notified += await postRelayBroadcast(context, shardHop, targets, entry.event, hop)
-        }
-        return notified
+        budget.relayBatchUnsupported = true
+        return sendSingleRelaysWithinBudget(context, shardHop, recipients, entries, hop, budget)
       }
     }
   } catch {}
@@ -260,6 +284,9 @@ async function dispatchEncodedEventBatch(
     | { kind: "relay"; shardHop: number; recipients: readonly string[] }
 
   const tasks: DeliveryTask[] = []
+  for (const slice of relayChunks) {
+    tasks.push({ kind: "relay", shardHop: slice.hop, recipients: slice.items })
+  }
   for (const viewerId of direct) {
     if (!selfExcludeIds.has(viewerId)) {
       for (const chunk of sharedChunks) tasks.push({ kind: "direct", viewerId, chunk })
@@ -273,12 +300,13 @@ async function dispatchEncodedEventBatch(
       tasks.push({ kind: "direct", viewerId, chunk })
     }
   }
-  for (const slice of relayChunks) {
-    tasks.push({ kind: "relay", shardHop: slice.hop, recipients: slice.items })
-  }
   if (tasks.length === 0) return 0
 
-  const budget: DispatchBudget = { remaining: ROOM_HOP_MAX_RECIPIENTS, batchUnsupported: false }
+  const budget: DispatchBudget = {
+    remaining: ROOM_HOP_MAX_RECIPIENTS,
+    batchUnsupported: false,
+    relayBatchUnsupported: false,
+  }
   const results = await settleWithConcurrency(
     tasks,
     (task) =>

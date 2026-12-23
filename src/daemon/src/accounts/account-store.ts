@@ -15,6 +15,7 @@ const RESERVED_WIN_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 const MARKER_FILE = ".alook-account";
 export const MAX_ACCOUNTS = 32;
 const MAX_LABEL_LEN = 64;
+const MAX_VERIFIED_HOME_CACHE = 256;
 
 export type AccountPool = MachineAccountPoolId;
 export const ACCOUNT_POOLS: readonly AccountPool[] = ["claude", "codex", "agy", "devin", "opencode"] as const;
@@ -237,10 +238,16 @@ export class AccountStore {
     const dir = join(poolDir, accountId);
     const home = join(dir, "home");
     const sig = pathChainSignature([this.accountsDir, poolDir, dir, home]);
-    if (sig && this.verifiedHomeCache.get(home) === sig) return home;
+    if (sig && !sig.includes("missing") && this.verifiedHomeCache.get(home) === sig) return home;
     this.assertSafePath(this.accountsDir, dir);
     this.assertSafePath(this.accountsDir, home);
-    if (sig) this.verifiedHomeCache.set(home, sig);
+    if (sig && !sig.includes("missing")) {
+      if (!this.verifiedHomeCache.has(home) && this.verifiedHomeCache.size >= MAX_VERIFIED_HOME_CACHE) {
+        const oldest = this.verifiedHomeCache.keys().next().value;
+        if (oldest !== undefined) this.verifiedHomeCache.delete(oldest);
+      }
+      this.verifiedHomeCache.set(home, sig);
+    }
     return home;
   }
 
@@ -288,7 +295,10 @@ export class AccountStore {
   getState(pool: AccountPool): PersistedPoolState {
     const poolDir = join(this.accountsDir, pool);
     const filePath = join(poolDir, "state.json");
-    const sig = pathChainSignature([this.accountsDir, poolDir, filePath]);
+    const baseSig = pathChainSignature([this.accountsDir, poolDir]);
+    const fileStat = lstatBigIntIfExists(filePath);
+    const fileSig = statSignature(fileStat);
+    const sig = baseSig && fileSig ? `${baseSig}|${fileSig}` : null;
     if (sig) {
       const cached = this.stateCache.get(pool);
       if (cached && cached.sig === sig) return clonePoolState(cached.state);
@@ -298,7 +308,7 @@ export class AccountStore {
       if (sig) this.stateCache.set(pool, { sig, state });
       return clonePoolState(state);
     };
-    if (!lstatIfExists(filePath)) return cacheAndReturn(defaultState());
+    if (!fileStat) return cacheAndReturn(defaultState());
     let parsed: z.infer<typeof RawStateSchema>;
     try {
       const res = RawStateSchema.safeParse(JSON.parse(readFileSync(filePath, "utf8")));

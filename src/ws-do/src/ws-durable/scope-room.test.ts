@@ -1797,8 +1797,10 @@ describe("scope room coordination", () => {
     expect(res426.status).toBe(200)
     expect(subreqs426.get("room:server:u426") ?? 0).toBeLessThanOrEqual(399)
 
-    // (b) 500 viewers x 25 bots receiving 400 from N-version relay DOs: must stay <= 399 subrequests
+    // (b) 500 viewers x 25 bots receiving 400 from N-1 relay DOs: relay fallbacks must execute & deliver within <= 399 subrequests
     const subreqs400 = new Map<string, number>()
+    let singleRelayCalls = 0
+    let relayedDeliveries = 0
     const env400 = {
       WS_DO: {
         idFromName: vi.fn((name: string) => name),
@@ -1806,9 +1808,12 @@ describe("scope room coordination", () => {
           fetch: vi.fn(async (req: Request) => {
             subreqs400.set("room:server:r400", (subreqs400.get("room:server:r400") ?? 0) + 1)
             if (targetId.startsWith("room:relay:")) {
-              const body = await req.clone().json() as { payloads?: unknown }
+              const body = await req.clone().json() as { payloads?: unknown; recipients?: string[] }
               if (Array.isArray(body.payloads)) return Response.json({ error: "invalid relay payload" }, { status: 400 })
-              return Response.json({ ok: true, notified: 1 })
+              singleRelayCalls += 1
+              const count = body.recipients?.length ?? 0
+              relayedDeliveries += count
+              return Response.json({ ok: true, notified: count })
             }
             return Response.json({ sent: 1 })
           }),
@@ -1823,7 +1828,57 @@ describe("scope room coordination", () => {
     const room400 = createRoomWithStorage(s400, env400)
     const res400 = await postRoom(room400, "/room/presence-change", { userIds: bots25, online: true })
     expect(res400.status).toBe(200)
+    const body400 = await res400.json() as { ok: boolean; notified: number }
+    expect(body400.ok).toBe(true)
+    expect(singleRelayCalls).toBe(25)
+    expect(relayedDeliveries).toBe(102 * 25)
+    expect(body400.notified).toBeGreaterThanOrEqual(102 * 25)
     expect(subreqs400.get("room:server:r400") ?? 0).toBeLessThanOrEqual(399)
+
+    // (b2) Multi-shard 400 relay fallback: once shard 1 hits 400, shard 2+ skips doomed batch probe
+    const { broadcastRoomPresenceUpdates } = await import("./room-presence-broadcast")
+    let multiBatchRelayProbes = 0
+    let multiSingleRelays = 0
+    let multiSubreqs = 0
+    const multiEnv = {
+      WS_DO: {
+        idFromName: vi.fn((name: string) => name),
+        get: vi.fn((targetId: string) => ({
+          fetch: vi.fn(async (req: Request) => {
+            multiSubreqs += 1
+            if (targetId.startsWith("room:relay:")) {
+              const body = await req.clone().json() as { payloads?: unknown; recipients?: string[] }
+              if (Array.isArray(body.payloads)) {
+                multiBatchRelayProbes += 1
+                return Response.json({ error: "invalid relay payload" }, { status: 400 })
+              }
+              multiSingleRelays += 1
+              return Response.json({ ok: true, notified: body.recipients?.length ?? 0 })
+            }
+            return Response.json({ sent: 1 })
+          }),
+        })),
+      },
+    } as unknown as Env
+    const { ctx: multiCtx } = createMockCtx()
+    const multiContext = {
+      ctx: multiCtx,
+      env: multiEnv,
+      log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+      typingDedup: new Map(),
+      typingFanoutChains: new Map(),
+      typingDedupMs: 4_000,
+      subrequestBatchSize: 1,
+      channelAccessCache: { invalidateForControlEvent: () => {} },
+      scopeRoom: {},
+    } as never
+    const viewers900 = Array.from({ length: 900 }, (_, i) => `v-${i}`)
+    const bots5 = ["bot-0", "bot-1", "bot-2", "bot-3", "bot-4"]
+    const multiNotified = await broadcastRoomPresenceUpdates(multiContext, viewers900, bots5, true, async () => 0)
+    expect(multiBatchRelayProbes).toBe(1)
+    expect(multiSingleRelays).toBe(10)
+    expect(multiNotified).toBeGreaterThanOrEqual((900 - 397) * 5)
+    expect(multiSubreqs).toBeLessThanOrEqual(399)
 
     // (c) Non-ok response from UserDO must NOT be counted as notified
     const env500 = {

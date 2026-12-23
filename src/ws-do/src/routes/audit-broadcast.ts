@@ -8,6 +8,7 @@ import {
   chunkEncodedCommunityBodies,
   createInternalCommunityUserBatchRequest,
   createInternalCommunityUserBroadcastRequest,
+  INTERNAL_USER_BATCH_MAX_FRAMES,
 } from "../internal-user-broadcast"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { fetchStubWithTimeout, StubFetchTimeoutError } from "../stub-fetch"
@@ -25,7 +26,6 @@ const AUDIT_KINDS = [
 
 const MAX_AUDIT_BROADCAST_BATCH = 100
 const AUDIT_BROADCAST_CONCURRENCY = 6
-const AUDIT_BATCH_MAX_FRAMES = 128
 
 interface ValidatedAuditBroadcast {
   botId: string
@@ -138,7 +138,7 @@ async function deliverAuditBroadcastGroup(
   if (items.length === 1) return deliverAuditBroadcast(stub, items[0]!, log)
   const chunks = chunkEncodedCommunityBodies(
     items.map((item) => item.encodedBody),
-    AUDIT_BATCH_MAX_FRAMES,
+    INTERNAL_USER_BATCH_MAX_FRAMES,
   )
   let itemOffset = 0
   let allOk = true

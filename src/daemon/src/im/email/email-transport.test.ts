@@ -886,4 +886,59 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     const recreated = evictStore.createReplyRef("gmail", { ...refInput, uid: 1 }, { deferPersist: true });
     expect(recreated.ref).not.toBe(oldest.ref);
   });
+
+  it("pollOnce does not mask upstream delivery errors if finally cursor flush fails", async () => {
+    const stateDir = path.join(tmpDir, "poll-no-mask-test");
+    const imapState: MockImapState = {
+      uidValidity: 4004,
+      uidNext: 4,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n") }],
+        [2, { flags: [], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAuto\r\n") }],
+        [3, { flags: [], threadId: "thr-3", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Real\r\nDate: Tue, 22 Dec 2026 07:00:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody\r\n") }],
+      ]),
+      appendedDrafts: [],
+      loginLiterals: [],
+      searchCommands: [],
+      fullBodyFetchedUids: [],
+      headerFetchedUids: [],
+      selectedMailboxes: [],
+    };
+    const imaps = await startMockImapsServer(certPair, imapState);
+    try {
+      const connector = new GmailConnector(
+        stateDir,
+        {
+          triggerId: "bwh_mask",
+          botId: "bot_mask",
+          provider: "gmail",
+          name: "Mask Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async () => {
+            throw new Error("primary upstream failure");
+          },
+          onBlockedEmail: async () => {},
+          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+          disableBackgroundLoop: true,
+        },
+      );
+      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      connector.store.saveCursor({ uidValidity: 4004, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+      vi.spyOn(connector.store, "saveCursor").mockImplementation(() => {
+        throw new Error("disk full on cursor.json");
+      });
+
+      await expect(connector.pollOnce()).rejects.toThrow("primary upstream failure");
+    } finally {
+      await imaps.close();
+    }
+  });
 });

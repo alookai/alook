@@ -274,6 +274,7 @@ export class GmailConnector {
         let delivered = 0;
         let blocked = 0;
         let pendingSkippedUid: number | null = null;
+        let loopFailed = false;
         const folderScope = this.isFolderScope();
 
         try {
@@ -348,8 +349,17 @@ export class GmailConnector {
             this.advanceCursor(info.uidValidity, hdr.uid);
             pendingSkippedUid = null;
           }
+        } catch (err) {
+          loopFailed = true;
+          throw err;
         } finally {
-          if (pendingSkippedUid !== null) this.advanceCursor(info.uidValidity, pendingSkippedUid);
+          if (pendingSkippedUid !== null) {
+            if (loopFailed) {
+              try { this.advanceCursor(info.uidValidity, pendingSkippedUid); } catch { /* keep primary error */ }
+            } else {
+              this.advanceCursor(info.uidValidity, pendingSkippedUid);
+            }
+          }
         }
         this.lastError = null;
         return { reanchored: false, delivered, blocked };

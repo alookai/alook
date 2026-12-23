@@ -9,6 +9,7 @@ import {
 } from "@alook/shared"
 
 export const INTERNAL_USER_TARGET_HEADER = "x-alook-internal-user-target"
+export const INTERNAL_USER_BATCH_MAX_FRAMES = 128
 
 export function createInternalUserBroadcastRequest(
   targetUserId: string,
