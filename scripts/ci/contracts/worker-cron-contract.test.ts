@@ -27,12 +27,13 @@ function writeFixture(rootDir: string, relPath: string, content: string): string
 }
 
 describe("repo-wide Worker wrangler triggers.crons ↔ scheduled() contract", () => {
-  it("discovers all 9 Workers with zero whitelist and verifies triggers.crons matches scheduled()", () => {
+  it("discovers all 10 Workers with zero whitelist and verifies triggers.crons matches scheduled()", () => {
     expect(discoverWranglerConfigs(root)).toEqual([
       "src/api/wrangler.toml",
       "src/email-worker/wrangler.toml",
       "src/page-host/wrangler.jsonc",
       "src/queue-worker/wrangler.toml",
+      "src/release-host/wrangler.jsonc",
       "src/web/auth/wrangler.toml",
       "src/web/blog/wrangler.toml",
       "src/web/discord/wrangler.toml",

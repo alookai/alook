@@ -15,6 +15,7 @@ export const GUARDED_PRODUCTION_ROOTS = [
   "src/queue-worker",
   "src/email-worker",
   "src/page-host",
+  "src/release-host",
   "src/app",
   "src/storybook",
   "scripts",

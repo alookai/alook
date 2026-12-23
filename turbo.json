@@ -793,6 +793,18 @@
       "outputs": [],
       "cache": false
     },
+    "@alook/release-host#test:runtime": {
+      "dependsOn": [
+        "^source"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts"
+      ],
+      "outputs": [],
+      "cache": false
+    },
     "@alook/api#test:runtime": {
       "dependsOn": [
         "^source"

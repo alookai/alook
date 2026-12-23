@@ -58,6 +58,7 @@ const WORKERS_CONCURRENCY_PREFIXES = [
   "src/page-host/src/",
   "src/queue-worker/src/",
   "src/email-worker/src/",
+  "src/release-host/src/",
 ] as const
 const MAX_WORKERS_OUTBOUND_CONCURRENCY = 6
 const CONCURRENCY_NAME_RE = /concurrency/i

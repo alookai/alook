@@ -196,6 +196,22 @@
       "app_artifact": true
     },
     {
+      "name": "@alook/release-host",
+      "root": "src/release-host",
+      "static": true,
+      "build": true,
+      "knip": true,
+      "unit_root": "src/release-host",
+      "coverage_roots": [
+        "src/release-host/**/*.{ts,tsx,js,jsx}"
+      ],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": false
+    },
+    {
       "name": "@alook/shared",
       "root": "src/shared",
       "static": true,
@@ -1097,6 +1113,8 @@
         "src/email-worker/wrangler.toml",
         "src/queue-worker/vitest",
         "src/queue-worker/wrangler.toml",
+        "src/release-host/vitest",
+        "src/release-host/wrangler.jsonc",
         "src/api/vitest",
         "src/api/wrangler.toml",
         "src/daemon/vitest.config.mts",
@@ -1107,7 +1125,8 @@
         "src/api/package.json",
         "src/ws-do/package.json",
         "src/email-worker/package.json",
-        "src/queue-worker/package.json"
+        "src/queue-worker/package.json",
+        "src/release-host/package.json"
       ]
     }
   ],
@@ -1231,6 +1250,17 @@
     "@alook/queue-worker#test:runtime": {
       "projects": [
         "queue-worker-runtime"
+      ],
+      "selection": "project"
+    },
+    "@alook/release-host#test": {
+      "projects": [
+        "release-host-node"
+      ]
+    },
+    "@alook/release-host#test:runtime": {
+      "projects": [
+        "release-host-runtime"
       ],
       "selection": "project"
     },

@@ -1,0 +1,25 @@
+{
+  "name": "@alook/release-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8796 --persist-to .state",
+    "deploy": "wrangler deploy",
+    "knip": "knip",
+    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src test-runtime",
+    "test": "vitest run --config vitest.config.mts",
+    "typecheck": "tsc --noEmit",
+    "test:runtime": "vitest run --config vitest.runtime.config.mts",
+    "build": "wrangler deploy --dry-run --outdir dist"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "@types/node": "^25.9.4",
+    "knip": "^6.32.2",
+    "typescript": "^6.0.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.176.0"
+  }
+}

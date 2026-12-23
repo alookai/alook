@@ -2744,6 +2744,9 @@ describe("alook-api Wrangler route contract", () => {
     const pageHostPackageJson = JSON.parse(readFileSync(resolve(repositoryRoot, "src/page-host/package.json"), "utf8")) as {
       scripts: Record<string, string>
     }
+    const releaseHostPackageJson = JSON.parse(readFileSync(resolve(repositoryRoot, "src/release-host/package.json"), "utf8")) as {
+      scripts: Record<string, string>
+    }
 
     const assertGatedOrder = (
       label: string,
@@ -2800,6 +2803,7 @@ describe("alook-api Wrangler route contract", () => {
     expect(webPackageJson.scripts["upload:blog"]).not.toContain("wait-for-backend-ready.mjs")
     expect(webPackageJson.scripts["upload:auth"]).not.toContain("wait-for-backend-ready.mjs")
     expect(pageHostPackageJson.scripts["deploy"]).toBe("wrangler deploy")
+    expect(releaseHostPackageJson.scripts["deploy"]).toBe("wrangler deploy")
     expect(rootPackageJson.scripts["deploy:api"]).not.toContain("wait-for-backend-ready.mjs")
     expect(rootPackageJson.scripts["deploy:api:staging"]).not.toContain("wait-for-backend-ready.mjs")
     expect(rootPackageJson.scripts["deploy:ws-do"]).not.toContain("wait-for-backend-ready.mjs")

@@ -11,6 +11,7 @@ packages:
   - "src/ws-do"
   - "src/page-host"
   - "src/queue-worker"
+  - "src/release-host"
   - "src/app"
   - "src/desktop"
   - "tests/utils"
