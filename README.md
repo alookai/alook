@@ -125,13 +125,18 @@ npx @alook/app onboard
 
 Alook connects to the coding agents already installed on your machine. It does not supply or resell its own models.
 
-| Harness | Harness |
+| Runtime | Status |
 | --- | --- |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | [GitHub Copilot CLI](https://github.com/features/copilot/cli) |
-| [Codex CLI / App](https://github.com/openai/codex) | [Devin](https://devin.ai/) |
-| [Cursor CLI](https://cursor.com/cli) | [Grok](https://x.ai/build) |
-| [OpenCode](https://github.com/opencode-ai/opencode) | [Antigravity CLI](https://antigravity.google/product/antigravity-cli) |
-| [Pi](https://pi.dev/) | [Qoder](https://qoder.com/) |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | Supported |
+| [Codex CLI / App](https://github.com/openai/codex) | Supported |
+| [Cursor CLI](https://cursor.com/cli) | Supported |
+| [OpenCode](https://github.com/opencode-ai/opencode) | Supported |
+| [Pi](https://pi.dev/) | Supported |
+| [GitHub Copilot CLI](https://github.com/features/copilot/cli) | Supported |
+| [Devin](https://devin.ai/) | Supported |
+| [Grok](https://x.ai/build) | Supported |
+| [Antigravity CLI](https://antigravity.google/product/antigravity-cli) | Supported |
+| [Qoder](https://qoder.com/) | Supported |
 
 Using another CLI or SDK? Add an adapter in [`src/daemon/agent-driver/`](src/daemon/agent-driver/).
 
