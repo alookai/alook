@@ -50,6 +50,7 @@ import {
 import { checkRateLimit } from "../services/rate-limit"
 import { emitWorkThreadSystemEvent } from "../services/work-thread-system-event"
 import type { ApiCommunityActor, AppEnv } from "../types"
+import { pagesInteractiveRoutes } from "./pages-interactive"
 import { makeDispatchDeps, requireBotOrWorkThreadActor } from "./route-helpers"
 
 function parsePageQuery<T>(
@@ -383,6 +384,7 @@ export const pagesRoutes = new Hono<AppEnv>()
           await deletePageAssetsFromR2(c.env, page.id)
         }
         await purgePublicDocEdgeCache(page.publicShareToken)
+        await queries.communityBotPrivateInbox.deletePendingPrivateInboxEventsForSource(db, "page", page.id)
         await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
         await emitPageReceipt(c, db, actor, `Deleted Doc "${page.title}"`)
         return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
@@ -423,6 +425,7 @@ export const pagesRoutes = new Hono<AppEnv>()
         return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
       }
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
+      await queries.communityBotPrivateInbox.deletePendingPrivateInboxEventsForSource(db, "page", page.id)
       await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
       await emitPageReceipt(c, db, actor, `Deleted Page "${page.title}"`)
@@ -837,6 +840,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       { headers: PRIVATE_NO_STORE_HEADERS },
     )
   })
+  .route("/", pagesInteractiveRoutes)
   .post("/:id/viewer-token", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
     const pageId = c.req.param("id")

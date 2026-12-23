@@ -41,6 +41,7 @@ export const APPROVED_WORK_THREAD_POST_ROUTES: Readonly<Record<string, string>> 
   "PUT /api/community/pages/:id": "Update owner static HTML Page archive with work-thread system event",
   "PUT /api/community/pages/:id/cover": "Update owner Page cover with work-thread system event",
   "PUT /api/community/pages/:id/doc": "Update owner Doc markdown with work-thread system event",
+  "PUT /api/community/pages/:id/state": "Update owner interactive Page shared JSON state (CAS-locked, 0 bot wakes)",
 }
 
 export interface ExtractedWorkThreadApiRoute {

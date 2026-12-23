@@ -1,6 +1,6 @@
 import { aliasedTable, and, asc, count, desc, eq, exists, getTableColumns, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Database } from "../..";
-import { communityMessagePage, communityPage } from "../../page-schema";
+import { communityMessagePage, communityPage, communityPageState } from "../../page-schema";
 import { communityChannel, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
 import { jsonTextSet } from "../json-set";
@@ -110,7 +110,7 @@ export function pageBindingStatement(db: Database, data: { id: string; messageId
 
 const pageAuthor = aliasedTable(user, "page_author");
 
-type ReadablePageRow = typeof communityPage.$inferSelect & {
+export type ReadablePageRow = typeof communityPage.$inferSelect & {
   messageId: string;
   sourceBotId: string;
   sourceAuthorId: string;
@@ -119,11 +119,13 @@ type ReadablePageRow = typeof communityPage.$inferSelect & {
   sourceMessageEmbeds: string | null;
   channelId: string;
   channelType: string;
+  channelServerId: string | null;
 };
 
 type ReadablePageChannelRow = {
   channelId: string;
   channelType: string;
+  channelServerId: string | null;
   messageEmbeds: string | null;
   authorId: string;
   authorIsBot: boolean | null;
@@ -141,6 +143,7 @@ function readablePageQuery(db: Database, key: "id" | "artifactId", value: string
     sourceMessageEmbeds: communityMessage.embeds,
     channelId: communityMessage.channelId,
     channelType: communityChannel.type,
+    channelServerId: communityChannel.serverId,
   })
     .from(user)
     .innerJoin(communityPage, eq(communityPage[key], value))
@@ -271,6 +274,7 @@ export async function listReadablePageChannels(db: Database, id: string, readerI
   return (await db.select({
     channelId: communityMessage.channelId,
     channelType: communityChannel.type,
+    channelServerId: communityChannel.serverId,
     messageEmbeds: communityMessage.embeds,
     authorId: communityMessage.authorId,
     authorIsBot: pageAuthor.isBot,
@@ -316,4 +320,36 @@ export async function setPagePublicShareToken(db: Database, id: string, ownerUse
       publicShareToken: communityPage.publicShareToken,
     });
   return row ?? null;
+}
+
+export async function getPageState(db: Database, pageId: string) {
+  const [row] = await db.select().from(communityPageState).where(eq(communityPageState.pageId, pageId)).limit(1);
+  return row ?? null;
+}
+
+export async function writePageStateCas(
+  db: Database,
+  data: { pageId: string; baseVersion: number; stateJson: string; updatedAt: string; updatedBy: string },
+) {
+  if (data.baseVersion === 0) {
+    const [inserted] = await db.insert(communityPageState)
+      .values({ pageId: data.pageId, stateJson: data.stateJson, version: 1, updatedAt: data.updatedAt, updatedBy: data.updatedBy })
+      .onConflictDoNothing({ target: communityPageState.pageId })
+      .returning();
+    if (inserted) return inserted;
+  }
+  const [updated] = await db.update(communityPageState)
+    .set({ stateJson: data.stateJson, version: sql`${communityPageState.version} + 1`, updatedAt: data.updatedAt, updatedBy: data.updatedBy })
+    .where(and(eq(communityPageState.pageId, data.pageId), eq(communityPageState.version, data.baseVersion)))
+    .returning();
+  return updated ?? null;
+}
+
+export async function listPageLinkedChannelIds(db: Database, pageId: string, limit = 20): Promise<string[]> {
+  const rows = await db.selectDistinct({ channelId: communityMessage.channelId })
+    .from(communityMessagePage)
+    .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
+    .where(and(eq(communityMessagePage.pageId, pageId), isNull(communityMessage.deletedAt)))
+    .limit(limit);
+  return rows.map((row) => row.channelId);
 }

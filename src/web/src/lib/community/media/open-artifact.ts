@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { AlookPageEmbed } from "@alook/shared"
+import type { AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { apiFetch } from "@/lib/api/client"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
@@ -114,6 +114,9 @@ const PageViewerTokenResponseSchema = z.object({
   allowedOrigins: z.array(z.string()),
   expiresAt: z.string().trim().min(1),
   canManageShare: z.boolean().optional(),
+  canWrite: z.boolean().optional(),
+  canSend: z.boolean().optional(),
+  botName: z.string().nullable().optional(),
 })
 
 export type PageViewerTokenResponse = z.infer<typeof PageViewerTokenResponseSchema>
@@ -203,6 +206,20 @@ export async function updatePageShareState(
     },
   )
   return PageShareStateSchema.parse(data)
+}
+
+type PageStateEvent = Extract<CommunityWsEvent, { type: "community:page.state_updated" }>
+const pageStateListeners = new Set<(event: PageStateEvent | null) => void>()
+
+export function subscribePageStateUpdated(listener: (event: PageStateEvent | null) => void): () => void {
+  pageStateListeners.add(listener)
+  return () => { pageStateListeners.delete(listener) }
+}
+
+export function emitPageStateUpdated(event: PageStateEvent | null): void {
+  pageStateListeners.forEach((fn) => {
+    try { fn(event) } catch {}
+  })
 }
 
 export type PageViewerErrorKind = "unauthenticated" | "revoked" | "unavailable" | "error"

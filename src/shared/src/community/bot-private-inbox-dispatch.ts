@@ -266,7 +266,9 @@ async function dispatchBotPrivateInboxEventInternal(
           }),
         { route: "bot-private-inbox:update-dispatched" },
       ),
-      getCachedBotWebhook(db, event.ownerUserId, event.botUserId, event.sourceId, cache),
+      event.sourceKind === "page"
+        ? Promise.resolve(null)
+        : getCachedBotWebhook(db, event.ownerUserId, event.botUserId, event.sourceId, cache),
     ])
     const updated = updatedRow ?? {
       ...event,
@@ -274,8 +276,12 @@ async function dispatchBotPrivateInboxEventInternal(
       lastError: null,
       dispatchedAtMs: nowMs,
     }
-    const triggerName = (webhook?.name.trim() || "Trigger").slice(0, 120)
-    const provider = (webhook?.provider || "generic").slice(0, 64)
+    const triggerName = (
+      event.sourceKind === "page"
+        ? event.chatLabel?.trim() || "Alook Page"
+        : webhook?.name.trim() || "Trigger"
+    ).slice(0, 120)
+    const provider = (event.sourceKind === "page" ? "alook-page" : webhook?.provider || "generic").slice(0, 64)
     const eventType = (event.eventType.trim() || "event").slice(0, 120)
     const summary = (event.summary.trim() || eventType || "Trigger event").slice(0, 240)
     const imPlatform =

@@ -154,7 +154,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       // without this the owner-mismatch hint never leaves this file (see
       // plan's "Hint propagation" note).
       if (json?.hint !== undefined) (e as { hint?: string }).hint = json.hint;
-      const safeFields = ["requestId", "machineId", "backendId", "itemIndex", "field", "required", "available", "status", "allowedValues"];
+      const safeFields = ["requestId", "machineId", "backendId", "itemIndex", "field", "required", "available", "status", "allowedValues", "current"];
       (e as Error & { platformDetails?: Record<string, unknown> }).platformDetails = Object.fromEntries(Object.entries(json ?? {}).filter(([key]) => safeFields.includes(key)));
       throw e;
     }
@@ -822,6 +822,13 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       });
       return parseJsonResponse<{ path: string; name: string; contentType: string; size: number; url: string }>(response, "pageAssetUpload");
     },
+    pageStateGet: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/state`, "GET") as ReturnType<NonNullable<ServerApi["pageStateGet"]>>,
+    pageStateSet: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/state`, "PUT", {
+      baseVersion: req.baseVersion,
+      ...(req.patch !== undefined ? { patch: req.patch } : {}),
+      ...(req.state !== undefined ? { state: req.state } : {}),
+      ...(req.replace ? { replace: true } : {}),
+    }) as ReturnType<NonNullable<ServerApi["pageStateSet"]>>,
     read: callRead,
     resolve: callResolve,
     listMembers: callListMembers,

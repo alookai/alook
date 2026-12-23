@@ -5,8 +5,10 @@ import {
   extractDocExcerpt,
   extractForwardedMessageFromEmbeds,
 } from "../index"
+import { scopeForChannel, type ActorVisibilityScope } from "./actor-egress"
 import { parseRawEmbedsArray } from "./decision-card"
 import { queries, type Database } from "../db/exports"
+import type { ReadablePageRow } from "../db/queries/community/page"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 
 import { isSafeSlideAssetName } from "./slide-markdown"
@@ -409,7 +411,7 @@ function isOwnerHouseholdAuthor(
     || (Boolean(authorIsBot) && authorOwnerUserId === pageOwnerUserId)
 }
 
-export async function resolveDocAccess(
+async function findReadablePageForActor(
   db: Database,
   pageId: string,
   actor: DocAccessActor,
@@ -421,86 +423,98 @@ export async function resolveDocAccess(
   const find = async (targetDb: Database) => {
     if (sourceMessageId) {
       const linked = await queries.communityPage.getReadablePage(targetDb, pageId, viewerId, sourceMessageId)
-      if (linked) {
-        return {
-          page: linked,
-          linkedChannel: {
-            channelId: linked.channelId,
-            channelType: linked.channelType,
-            canDelegateEdit:
-              !isForwardedMessageEmbeds(linked.sourceMessageEmbeds)
-              && isOwnerHouseholdAuthor(
-                linked.ownerUserId,
-                linked.sourceAuthorId,
-                linked.sourceAuthorIsBot,
-                linked.sourceAuthorOwnerUserId,
-              ),
-          },
-        }
-      }
-      return null
+      return linked ? { page: linked, linked } : null
     }
     const resource = await queries.communityPage.getReadableResource(targetDb, pageId, viewerId)
-    if (!resource) return null
-    return { page: resource, linkedChannel: null }
+    return resource ? { page: resource, linked: null } : null
   }
-
   let resolved = await find(db)
   if (!resolved && fallbackDb && fallbackDb !== db) {
     resolved = await find(fallbackDb)
   }
-  if (!resolved || !isMarkdownBackedPageType(resolved.page.type)) return null
-
-  const { page, linkedChannel } = resolved
-  const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId
+  if (!resolved) return null
+  const isOwner = actor.kind === "human" && resolved.page.ownerUserId === actor.userId
   const isHouseholdAgent =
     (actor.kind === "bot" || actor.kind === "work_thread_machine")
-    && (actor.ownerUserId ?? actor.userId) === page.ownerUserId
-  if (isOwner || isHouseholdAgent) {
-    return {
-      page,
-      canEdit: true,
-      canManageShare: isOwner,
-    }
-  }
-  if (actor.kind === "work_thread_machine") {
-    return { page, canEdit: false, canManageShare: false }
-  }
+    && (actor.ownerUserId ?? actor.userId) === resolved.page.ownerUserId
+  return { ...resolved, viewerId, isOwner, isHousehold: isOwner || isHouseholdAgent }
+}
 
-  if (linkedChannel) {
-    if (!linkedChannel.canDelegateEdit) {
-      return { page, canEdit: false, canManageShare: false }
-    }
-    const commAccess = await requireMessageSurfaceCommunicationAccess(db, linkedChannel.channelId, viewerId)
-    return { page, canEdit: commAccess.ok, canManageShare: false }
-  }
+function pageChannelVisibilityScope(viewerId: string, channel: { serverId?: string | null; type?: string | null }): ActorVisibilityScope {
+  const scope = scopeForChannel(viewerId, channel)
+  return scope.kind === "server" ? { ...scope, revealToOwner: true } : scope
+}
 
-  const channels = await queries.communityPage.listReadablePageChannels(db, page.id, viewerId)
-  const uniqueChannelIds = [
-    ...new Set(
-      channels
-        .filter(
-          (entry) =>
-            !isForwardedMessageEmbeds(entry.messageEmbeds)
-            && isOwnerHouseholdAuthor(
-              page.ownerUserId,
-              entry.authorId,
-              entry.authorIsBot,
-              entry.authorOwnerUserId,
-            ),
-        )
-        .map((entry) => entry.channelId),
-    ),
-  ]
-  if (uniqueChannelIds.length > 0) {
-    const accessResults = await Promise.all(
-      uniqueChannelIds.map((channelId) =>
-        requireMessageSurfaceCommunicationAccess(db, channelId, viewerId),
-      ),
-    )
-    if (accessResults.some((result) => result.ok)) {
-      return { page, canEdit: true, canManageShare: false }
+export async function resolvePageDelegation<TPage extends { id: string; ownerUserId: string; botId: string | null }>(
+  db: Database,
+  page: TPage,
+  linked: ReadablePageRow | null,
+  actor: DocAccessActor,
+) {
+  const viewerId = actor.kind === "work_thread_machine" ? (actor.ownerUserId ?? actor.userId) : actor.userId
+  const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId
+  const isHousehold = isOwner || ((actor.kind === "bot" || actor.kind === "work_thread_machine") && (actor.ownerUserId ?? actor.userId) === page.ownerUserId)
+  if (isHousehold) return { page, canWrite: true, canManageShare: isOwner, visibilityScopes: [] as ActorVisibilityScope[] }
+  if (!viewerId || actor.kind === "work_thread_machine") return { page, canWrite: false, canManageShare: false, visibilityScopes: [] as ActorVisibilityScope[] }
+
+  const candidates = linked
+    ? [{ channelId: linked.channelId, serverId: linked.channelServerId, type: linked.channelType, embeds: linked.sourceMessageEmbeds, authorId: linked.sourceAuthorId, authorIsBot: linked.sourceAuthorIsBot, authorOwnerUserId: linked.sourceAuthorOwnerUserId }]
+    : (await queries.communityPage.listReadablePageChannels(db, page.id, viewerId)).map((e) => ({
+        channelId: e.channelId, serverId: e.channelServerId, type: e.channelType, embeds: e.messageEmbeds, authorId: e.authorId, authorIsBot: e.authorIsBot, authorOwnerUserId: e.authorOwnerUserId,
+      }))
+  const eligible = new Map<string, { serverId: string | null; type: string }>()
+  for (const c of candidates) {
+    if (!isForwardedMessageEmbeds(c.embeds) && isOwnerHouseholdAuthor(page.ownerUserId, c.authorId, c.authorIsBot, c.authorOwnerUserId)) {
+      eligible.set(c.channelId, { serverId: c.serverId, type: c.type })
     }
   }
-  return { page, canEdit: false, canManageShare: false }
+  const checks = await Promise.all([...eligible.entries()].map(async ([id, meta]) => ({ meta, ok: (await requireMessageSurfaceCommunicationAccess(db, id, viewerId)).ok })))
+  const writableScopes = checks.filter((c) => c.ok).map((c) => pageChannelVisibilityScope(viewerId, c.meta))
+  return { page, canWrite: writableScopes.length > 0, canManageShare: false, visibilityScopes: writableScopes }
+}
+
+export async function resolvePageCreatorBot(
+  db: Database,
+  access: { page: { botId: string | null; ownerUserId: string }; canWrite: boolean; visibilityScopes: readonly ActorVisibilityScope[] },
+  viewerId: string,
+): Promise<{ id: string; name: string } | null> {
+  if (!access.canWrite || !access.page.botId) return null
+  const [bot] = await queries.user.getUsersByIdsInternal(db, [access.page.botId])
+  if (!bot || !bot.isBot || bot.deletedAt || bot.ownerUserId !== access.page.ownerUserId) return null
+  if (viewerId !== access.page.ownerUserId) {
+    if (await queries.communityFriendship.isBlocked(db, viewerId, bot.id)) return null
+    const scopes: readonly ActorVisibilityScope[] = access.visibilityScopes.length > 0
+      ? access.visibilityScopes
+      : [{ kind: "viewer", viewerId, alwaysHideNonFriends: true }]
+    const visible = (await Promise.all(
+      scopes.map(async (scope) => !(await queries.communityUserProfile.resolveHiddenBotIds(db, scope, [bot])).has(bot.id)),
+    )).some(Boolean)
+    if (!visible) return null
+  }
+  return { id: bot.id, name: bot.name }
+}
+
+export async function resolvePageInteractiveAccess(
+  db: Database,
+  pageId: string,
+  actor: DocAccessActor,
+  sourceMessageId?: string,
+  fallbackDb?: Database,
+) {
+  const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
+  if (!resolved) return null
+  return resolvePageDelegation(db, resolved.page, resolved.linked, actor)
+}
+
+export async function resolveDocAccess(
+  db: Database,
+  pageId: string,
+  actor: DocAccessActor,
+  sourceMessageId?: string,
+  fallbackDb?: Database,
+) {
+  const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
+  if (!resolved || !isMarkdownBackedPageType(resolved.page.type)) return null
+  const access = await resolvePageDelegation(db, resolved.page, resolved.linked, actor)
+  return { page: access.page, canEdit: access.canWrite, canManageShare: access.canManageShare }
 }

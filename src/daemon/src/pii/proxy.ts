@@ -295,7 +295,10 @@ function collectJsonStrings(value: unknown, out: string[], depth = 0): void {
     return;
   }
   if (value && typeof value === "object") {
-    for (const entry of Object.values(value as Record<string, unknown>)) collectJsonStrings(entry, out, depth + 1);
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (key.length > 0) out.push(key);
+      collectJsonStrings(entry, out, depth + 1);
+    }
   }
 }
 

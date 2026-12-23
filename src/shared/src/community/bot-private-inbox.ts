@@ -1,4 +1,4 @@
-export const BOT_PRIVATE_INBOX_SOURCE_KINDS = ["webhook", "schedule"] as const
+export const BOT_PRIVATE_INBOX_SOURCE_KINDS = ["webhook", "schedule", "page"] as const
 export type BotPrivateInboxSourceKind = (typeof BOT_PRIVATE_INBOX_SOURCE_KINDS)[number]
 
 export const BOT_PRIVATE_INBOX_STATUSES = ["pending", "dispatched", "blocked", "ignored", "failed"] as const

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { communityAttachment, communityMessage } from "./community-schema";
 import { user } from "./schema";
 
@@ -25,3 +25,11 @@ export const communityMessagePage = sqliteTable("community_message_page", {
   messageId: text("message_id").notNull().references(() => communityMessage.id, { onDelete: "cascade" }),
   pageId: text("page_id").notNull().references(() => communityPage.id, { onDelete: "cascade" }),
 }, (t) => [primaryKey({ columns: [t.messageId, t.pageId] }), index("idx_community_message_page_page").on(t.pageId, t.messageId)]);
+
+export const communityPageState = sqliteTable("community_page_state", {
+  pageId: text("page_id").primaryKey().references(() => communityPage.id, { onDelete: "cascade" }),
+  stateJson: text("state_json").notNull().default("{}"),
+  version: integer("version").notNull().default(0),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by"),
+});

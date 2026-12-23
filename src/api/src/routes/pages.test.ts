@@ -45,6 +45,15 @@ const q = vi.hoisted(() => ({
     getOwnedAttachmentById: vi.fn(),
     getBotAttachableAttachmentById: vi.fn(),
   },
+  communityBotPrivateInbox: {
+    deletePendingPrivateInboxEventsForSource: vi.fn(),
+  },
+  communityUserProfile: {
+    resolveHiddenBotIds: vi.fn(),
+  },
+  communityFriendship: {
+    isBlocked: vi.fn(),
+  },
 }))
 
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))

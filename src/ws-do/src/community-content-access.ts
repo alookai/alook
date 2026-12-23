@@ -68,6 +68,7 @@ export const communityContentAccessKinds = {
   "community:channel_pin.changed": "control",
   "community:work.stream": "control",
   "community:work_thread.updated": "control",
+  "community:page.state_updated": "control",
 } as const satisfies Record<CommunityWsEvent["type"], AccessKind>
 
 type Scope = { id: string; serverId?: string | null; parentChannelId?: string }

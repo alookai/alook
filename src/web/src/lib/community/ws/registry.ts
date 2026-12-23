@@ -4,6 +4,7 @@ import { handleMachineAccounts } from "./machine-accounts-events"
 import { handleMachineUpdateStatus } from "./machine-update-status-events"
 import { handleScheduleChanged } from "./schedule-events"
 import { handleServerRailChanged } from "./server-rail-reconciliation"
+import { emitPageStateUpdated } from "@/lib/community/media/open-artifact"
 
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -314,6 +315,7 @@ export const communityWsRegistry = {
   "community:work.stream": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },
   "community:work_thread.updated": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },
   "community:bot_task.update": { handler: handleBotTaskUpdate, reconnectPolicies: ["bot-tasks"] },
+  "community:page.state_updated": { handler: (event) => { emitPageStateUpdated(event) }, reconnectPolicies: ["ephemeral-typing"] },
 } satisfies CommunityWsRegistry
 
 export function dispatchCommunityWsEvent(

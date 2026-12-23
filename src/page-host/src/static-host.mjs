@@ -6,6 +6,7 @@ import {
   renderPublicSharePageResponse,
   renderPublicShareUnavailableResponse,
 } from "./public-shell.mjs";
+import { ALOOK_PAGE_SDK_JS } from "./page-sdk.mjs";
 import { isAllowedStaticPagePath, PAGE_ZIP_LIMITS, StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
 const ARTIFACT_ID_RE = /^art_[a-z0-9]{10,40}$/;
@@ -315,18 +316,19 @@ async function readR2Json(bucket, key) {
   try { return await obj.json(); } catch { return null; }
 }
 
-function webFetch(env, path, body) {
+function webFetch(env, path, body, method = "POST", extraHeaders = {}, withServiceAuth = true) {
   const webOrigin = typeof env?.ALOOK_WEB_ORIGIN === "string" && env.ALOOK_WEB_ORIGIN.trim()
     ? env.ALOOK_WEB_ORIGIN.trim()
     : "https://alook.ai";
   const target = new URL(path, webOrigin);
   const init = {
-    method: "POST",
+    method,
     headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
+      ...extraHeaders,
+      ...(method === "POST" ? { "content-type": "application/json" } : {}),
+      ...(withServiceAuth ? { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}` } : {}),
     },
-    body: JSON.stringify(body),
+    ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(10_000),
   };
   if (env.ALOOK_WEB?.fetch) return env.ALOOK_WEB.fetch(new Request(target.href, init));
@@ -609,6 +611,17 @@ async function handlePublicShareHost(request, url, env, ctx) {
     return pub;
   };
 
+  const publicStateMatch = /^\/api\/public\/pages\/([A-Za-z0-9_-]{43})\/state$/.exec(url.pathname);
+  if (publicStateMatch && request.method === "GET") {
+    const ip = request.headers.get("cf-connecting-ip");
+    const upstream = await webFetch(env, `/api/public/pages/${encodeURIComponent(publicStateMatch[1])}/state`, undefined, "GET", ip ? { "cf-connecting-ip": ip } : {}, false);
+    const retryAfter = upstream.headers.get("retry-after");
+    return new Response(await upstream.text(), {
+      status: upstream.status,
+      headers: { ...PRIVATE_HEADERS, "content-type": upstream.headers.get("content-type") ?? "application/json; charset=utf-8", ...(retryAfter ? { "retry-after": retryAfter } : {}) },
+    });
+  }
+
   const viewerTokenMatch = /^\/api\/public\/pages\/([A-Za-z0-9_-]{43})\/viewer-token$/.exec(url.pathname);
   if (viewerTokenMatch && request.method === "POST") {
     const token = viewerTokenMatch[1];
@@ -688,6 +701,12 @@ async function handleContentHost(request, url, env, ctx, origins) {
 
   if (url.pathname === "/favicon.ico") {
     return faviconResponse(request.method);
+  }
+  if (url.pathname === "/_alook/sdk.js") {
+    return new Response(request.method === "HEAD" ? null : ALOOK_PAGE_SDK_JS, {
+      status: 200,
+      headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=300", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'" },
+    });
   }
 
   if (!isAllowedDirectFrameRequest(request, origins, url.origin)) {

@@ -62,6 +62,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { LazyAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { LazyAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
+import { usePageInteractiveBridge } from "@/hooks/community/use-page-interactive-bridge"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
@@ -405,6 +406,7 @@ function OpenArtifactSheetSurface({
   const owner = useApplicationOwner()
   const { mode: scopedMode } = useThemeScope()
   const [retryNonce, setRetryNonce] = useState(0)
+  const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const themeScheme: OpenArtifactThemeScheme = scopedMode === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type)
@@ -490,6 +492,12 @@ function OpenArtifactSheetSurface({
     void tokenQuery.refetch()
   }, [clearPrefetch, resetFrameReveal, tokenQuery])
 
+  const botName = tokenQuery.data?.botName ?? null
+  const { pendingSend, sending, confirmSend, cancelSend } = usePageInteractiveBridge({
+    iframeRef, allowedOrigin: verifiedEmbed?.ok ? verifiedEmbed.origin : null, pageId: page?.id ?? null, sourceMessageId,
+    canWrite: tokenQuery.data?.canWrite ?? false, canSend: tokenQuery.data?.canSend ?? false, botName, enabled: open && Boolean(themedFrameUrl && page),
+  })
+
   return (
     <>
       <SheetTitle className="sr-only">{page?.title ?? "Page"}</SheetTitle>
@@ -552,6 +560,7 @@ function OpenArtifactSheetSurface({
               />
             )}
             <iframe
+              ref={iframeRef}
               key={frameResetKey}
               title={page.title}
               data-testid={tid.openArtifactFrame}
@@ -566,6 +575,22 @@ function OpenArtifactSheetSurface({
                 contentVisible ? "opacity-100" : "opacity-0",
               )}
             />
+            {pendingSend && (
+              <div role="region" aria-label="Confirm message" data-testid={tid.openArtifactSendBar} className="flex flex-col gap-2.5 border-t border-border bg-card/95 px-4 py-3 backdrop-blur-xs">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-foreground">{botName ? `Notify ${botName} from this page` : "Send update from this page"}</p>
+                  <ScrollArea className="mt-0.5 max-h-32">
+                    <p className="whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground">&ldquo;{pendingSend.text}&rdquo;</p>
+                  </ScrollArea>
+                </div>
+                <div className="flex shrink-0 items-center justify-end gap-2">
+                  <Button type="button" size="sm" variant="ghost" data-testid={tid.openArtifactSendCancel} disabled={sending} onClick={cancelSend}>Cancel</Button>
+                  <Button type="button" size="sm" data-testid={tid.openArtifactSendConfirm} disabled={sending} onClick={() => void confirmSend(pendingSend.reqId)}>
+                    {sending ? "Sending…" : "Send"}
+                  </Button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>
