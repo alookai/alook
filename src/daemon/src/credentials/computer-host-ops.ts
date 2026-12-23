@@ -9,7 +9,7 @@ import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, scanTextForPii } from "../pii/attachment-filter.js";
 import { checkTextsForPii, type PiiProxy } from "../pii/proxy.js";
 import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
-import { atomicWriteBinaryFile, readBinaryFileForTransfer } from "./remote-transfer.js";
+import { atomicWriteBinaryFile, readBinaryFileForTransfer, sha256Hex } from "./remote-transfer.js";
 
 export const HOST_COMPUTER_OPS = [
   "hostInfo",
@@ -29,6 +29,7 @@ export interface HostComputerOperationSchema {
   returns: string;
   params: Readonly<Record<string, string>>;
   example?: Readonly<Record<string, unknown>>;
+  binaryExample?: Readonly<Record<string, unknown>>;
 }
 
 const HOST_OP_SET = new Set<string>(HOST_COMPUTER_OPS);
@@ -85,6 +86,7 @@ export const HOST_COMPUTER_OP_SCHEMAS: readonly HostComputerOperationSchema[] = 
       mkdirp: "boolean? (default false — create local parent directories when `saveTo` is set)",
     },
     example: { path: "~/project/README.md", maxBytes: 16384 },
+    binaryExample: { path: "~/shot.png", saveTo: "./shot.png" },
   },
   {
     op: "writeFile",
@@ -98,6 +100,7 @@ export const HOST_COMPUTER_OP_SCHEMAS: readonly HostComputerOperationSchema[] = 
       mkdirp: "boolean? (default false — create parent directories if missing)",
     },
     example: { path: "~/notes/status.txt", content: "ready\n", mkdirp: true },
+    binaryExample: { path: "~/app.zip", fromPath: "./app.zip", mkdirp: true },
   },
   {
     op: "listDir",
@@ -659,6 +662,34 @@ function writeScreenshotTempFile(
   return dest;
 }
 
+export async function finalizeLocalScreenshot(
+  value: unknown,
+  saveTo?: { path: unknown; mkdirp?: boolean },
+): Promise<void> {
+  const shots: Record<string, unknown>[] = [];
+  visitScreenshotObjects(value, (shot) => shots.push(shot));
+  for (const shot of shots) {
+    if (typeof shot.path !== "string" || !shot.path) continue;
+    let bytes: Buffer;
+    try {
+      bytes = await fs.promises.readFile(shot.path);
+    } catch (err) {
+      if (saveTo) throw err;
+      continue;
+    }
+    shot.bytes = bytes.byteLength;
+    shot.sha256 = sha256Hex(bytes);
+    if (saveTo) {
+      const ext = shot.format === "jpeg" ? "jpg" : "png";
+      const written = await atomicWriteBinaryFile(saveTo.path, bytes, "saveTo", "captureDisplay", {
+        sourceFilename: `screenshot.${ext}`,
+        mkdirp: saveTo.mkdirp === true,
+      });
+      shot.path = written.path;
+    }
+  }
+}
+
 export function materializeRemoteScreenshots(
   value: unknown,
   tempDir = path.join(os.homedir(), ".alook", "cache", "remote-computer"),
@@ -673,25 +704,54 @@ export function materializeRemoteScreenshots(
     if (buf.byteLength === 0 || usedBytes + buf.byteLength > INLINE_SCREENSHOT_TOTAL_BUDGET) return;
     usedBytes += buf.byteLength;
     shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
+    shot.bytes = buf.byteLength;
+    shot.sha256 = sha256Hex(buf);
   });
 }
 
 export async function materializeRemoteScreenshotsAsync(
   value: unknown,
-  opts?: { tempDir?: string; downloadOverflow?: RemoteScreenshotOverflowDownloader },
+  opts?: {
+    tempDir?: string;
+    saveTo?: { path: unknown; mkdirp?: boolean };
+    downloadOverflow?: RemoteScreenshotOverflowDownloader;
+  },
 ): Promise<void> {
   const tempDir = opts?.tempDir ?? path.join(os.homedir(), ".alook", "cache", "remote-computer");
-  materializeRemoteScreenshots(value, tempDir);
   const dirState = { ready: false };
   const shots: Record<string, unknown>[] = [];
   visitScreenshotObjects(value, (shot) => shots.push(shot));
+  let usedInlineBytes = 0;
   for (const shot of shots) {
-    if (!isPlainObject(shot.transferBlob)) continue;
-    const raw = shot.transferBlob;
-    delete shot.transferBlob;
-    if (opts?.downloadOverflow && typeof raw.transferId === "string" && typeof raw.bytes === "number" && typeof raw.sha256 === "string") {
-      const buf = await opts.downloadOverflow({ transferId: raw.transferId, bytes: raw.bytes, sha256: raw.sha256 });
-      if (buf.byteLength > 0) shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
+    let buf: Buffer | null = null;
+    if (typeof shot.dataBase64 === "string" && shot.dataBase64) {
+      const rawBase64 = shot.dataBase64;
+      delete shot.dataBase64;
+      const decoded = Buffer.from(rawBase64, "base64");
+      if (decoded.byteLength > 0 && usedInlineBytes + decoded.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
+        usedInlineBytes += decoded.byteLength;
+        buf = decoded;
+      }
+    } else if (isPlainObject(shot.transferBlob)) {
+      const raw = shot.transferBlob;
+      delete shot.transferBlob;
+      if (opts?.downloadOverflow && typeof raw.transferId === "string" && typeof raw.bytes === "number" && typeof raw.sha256 === "string") {
+        const downloaded = await opts.downloadOverflow({ transferId: raw.transferId, bytes: raw.bytes, sha256: raw.sha256 });
+        if (downloaded.byteLength > 0) buf = downloaded;
+      }
+    }
+    if (!buf) continue;
+    shot.bytes = buf.byteLength;
+    shot.sha256 = sha256Hex(buf);
+    if (opts?.saveTo) {
+      const ext = shot.format === "jpeg" ? "jpg" : "png";
+      const written = await atomicWriteBinaryFile(opts.saveTo.path, buf, "saveTo", "captureDisplay", {
+        sourceFilename: `screenshot.${ext}`,
+        mkdirp: opts.saveTo.mkdirp === true,
+      });
+      shot.path = written.path;
+    } else {
+      shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
     }
   }
 }

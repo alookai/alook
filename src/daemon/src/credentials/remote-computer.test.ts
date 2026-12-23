@@ -932,6 +932,8 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const roBot = broker.mint("bot_ro", "l2", ["read"], "crk_botro");
     const work = broker.mintWorkThread("wt_99", "cmk_machine_a");
 
+    const localShotPathA = path.join(dirA, "local-screen.png");
+    fs.writeFileSync(localShotPathA, bigShotBytes);
     const proxy = await startCredentialProxy(broker, {
       localServices: {
         machineId: "cm_A",
@@ -939,6 +941,23 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
         e2eeKey: keyA,
         peerKeyPinStore: pinStoreA,
         pii: makeBlockingPiiProxy("SUPER_SECRET_A"),
+      },
+      computerDriverFactory: () => {
+        const base = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+        return {
+          ...base,
+          execute: async (cmd) => {
+            if (cmd.op === "captureDisplay") {
+              return {
+                ok: true,
+                displays: [{ index: 0, id: "d0", width: 2560, height: 1600, scale: 2, isPrimary: true }],
+                displayIndex: 0,
+                screenshot: { path: localShotPathA, format: "png", width: 2560, height: 1600 },
+              };
+            }
+            return base.execute(cmd);
+          },
+        };
       },
     });
     cleanups.push(() => proxy.close());
@@ -1005,16 +1024,40 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(fs.readFileSync(emptyPushB).byteLength).toBe(0);
     expect(observedBlobs.length).toBe(blobsBeforeEmpty);
 
-    // 4. Oversized >320 KiB remote screenshot transfers transparently through E2EE blob into local 0o600 temp file
+    // 4. Oversized >320 KiB remote screenshot transfers transparently through E2EE blob with bytes + sha256, and supports saveTo identically to local
     const bigShotRes = await post(mainBot.voucher, { op: "captureDisplay" }, "cm_B");
     expect(bigShotRes.status).toBe(200);
-    const bigShotJson = (await bigShotRes.json()) as { success: { screenshot: { path?: string; hint?: string; transferBlob?: unknown } } };
+    const bigShotJson = (await bigShotRes.json()) as {
+      success: { screenshot: { path?: string; bytes?: number; sha256?: string; hint?: string; transferBlob?: unknown } };
+    };
     expect(bigShotJson.success.screenshot.hint).toBeUndefined();
     expect(bigShotJson.success.screenshot.transferBlob).toBeUndefined();
     expect(bigShotJson.success.screenshot.path).toBeTruthy();
+    expect(bigShotJson.success.screenshot.bytes).toBe(bigShotBytes.byteLength);
+    expect(bigShotJson.success.screenshot.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(fs.readFileSync(bigShotJson.success.screenshot.path!)).toEqual(bigShotBytes);
     cleanups.push(() => fs.rmSync(bigShotJson.success.screenshot.path!, { force: true }));
     expect(blobStore.size).toBe(0);
+
+    const savedShotPath = path.join(dirA, "captures", "screen-b.png");
+    const savedShotRes = await post(
+      mainBot.voucher,
+      { op: "captureDisplay", params: { format: "png", maxEdge: 2560, saveTo: savedShotPath, mkdirp: true } },
+      "cm_B",
+    );
+    expect(savedShotRes.status).toBe(200);
+    const savedShotJson = (await savedShotRes.json()) as { success: { screenshot: { path?: string; bytes?: number; sha256?: string } } };
+    expect(savedShotJson.success.screenshot.path).toBe(savedShotPath);
+    expect(savedShotJson.success.screenshot.bytes).toBe(bigShotBytes.byteLength);
+    expect(savedShotJson.success.screenshot.sha256).toBe(bigShotJson.success.screenshot.sha256);
+    expect(fs.readFileSync(savedShotPath)).toEqual(bigShotBytes);
+    expect(blobStore.size).toBe(0);
+
+    // Schema readFile / writeFile expose binaryExample for self-contained discovery
+    const readSchema = await describeAllComputerSchemas("readFile");
+    const writeSchema = await describeAllComputerSchemas("writeFile");
+    expect((readSchema as { binaryExample?: unknown }).binaryExample).toEqual({ path: "~/shot.png", saveTo: "./shot.png" });
+    expect((writeSchema as { binaryExample?: unknown }).binaryExample).toEqual({ path: "~/app.zip", fromPath: "./app.zip", mkdirp: true });
 
     // 5. Dual-side binary PII protection (Machine A blocks secret push; Machine B blocks secret pull)
     const blobsBeforePii = observedBlobs.length;
@@ -1062,13 +1105,26 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect((await post(mainBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "c.bin"), maxBytes: 10 } }, "cm_B")).status).toBe(400);
     expect((await post(mainBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "d.bin"), content: "x", fromPath: pushSourceA } }, "cm_B")).status).toBe(400);
 
-    // 8. Local readFile(saveTo) and writeFile(fromPath) share the exact same unified contract
+    // 8. Local readFile(saveTo), writeFile(fromPath), and captureDisplay(saveTo) share the exact same unified contract
     const localCopyA = path.join(dirA, "local-copied.bin");
     expect((await post(mainBot.voucher, { op: "readFile", params: { path: pushSourceA, saveTo: localCopyA } })).status).toBe(200);
     expect(fs.readFileSync(localCopyA)).toEqual(pushBytes);
     const localWriteA = path.join(dirA, "local-written.bin");
     expect((await post(mainBot.voucher, { op: "writeFile", params: { path: localWriteA, fromPath: localCopyA } })).status).toBe(200);
     expect(fs.readFileSync(localWriteA)).toEqual(pushBytes);
+    const localSavedShotA = path.join(dirA, "local-caps", "screen-a.png");
+    const localShotRes = await post(
+      mainBot.voucher,
+      { op: "captureDisplay", params: { format: "png", saveTo: localSavedShotA, mkdirp: true } },
+    );
+    expect(localShotRes.status).toBe(200);
+    const localShotJson = (await localShotRes.json()) as { success: { screenshot: { path?: string; bytes?: number; sha256?: string } } };
+    expect(localShotJson.success.screenshot.path).toBe(localSavedShotA);
+    expect(localShotJson.success.screenshot.bytes).toBe(bigShotBytes.byteLength);
+    expect(localShotJson.success.screenshot.sha256).toBe(bigShotJson.success.screenshot.sha256);
+    expect(fs.readFileSync(localSavedShotA)).toEqual(bigShotBytes);
+    expect((await post(mainBot.voucher, { op: "captureDisplay", params: { mkdirp: true } })).status).toBe(400);
+    expect((await post(mainBot.voucher, { op: "captureDisplay", params: { saveTo: localSavedShotA, mkdirp: "yes" } })).status).toBe(400);
   });
 
   it("covers remote-transfer crypto/HTTP/fs edge cases, requestTransferTicket errors, and old-daemon unsupported_operation hints", async () => {

@@ -101,7 +101,8 @@ export function decryptTransferBlob(
 
 function buildTransferBlobUrl(serverBaseUrl: string, transferId: string): string {
   if (!REMOTE_TRANSFER_ID_RE.test(transferId)) throw transferError("invalid_argument", "Invalid transfer ID.");
-  const trimmed = serverBaseUrl.trim().replace(/\/+$/, "");
+  let trimmed = serverBaseUrl.trim();
+  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
   if (!trimmed) throw transferError("helper_unavailable", "Transfer server URL is not configured.");
   return `${trimmed}/api/community/machines/transfer-blobs/${encodeURIComponent(transferId)}`;
 }

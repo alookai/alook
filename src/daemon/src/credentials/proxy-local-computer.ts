@@ -30,6 +30,7 @@ import {
   checkComputerPii,
   collectComputerPiiTexts,
   executeHostComputerOp,
+  finalizeLocalScreenshot,
   inlineRemoteScreenshots,
   isHostComputerMutationOp,
   isHostComputerOp,
@@ -254,6 +255,28 @@ function batchFailureResult(batch: Extract<ComputerBatchResult, { ok: false }>):
   };
 }
 
+function extractCaptureDisplaySaveTo(
+  step: ComputerStepPayload,
+): { step: ComputerStepPayload; saveTo?: { path: unknown; mkdirp: boolean } } {
+  if (step.op !== "captureDisplay" || !isPlainObject(step.params)) return { step };
+  if (step.params.saveTo === undefined && step.params.mkdirp === undefined) return { step };
+  if (step.params.mkdirp !== undefined && typeof step.params.mkdirp !== "boolean") {
+    throw transferError("invalid_argument", "captureDisplay: mkdirp must be a boolean.");
+  }
+  if (step.params.saveTo === undefined) {
+    throw transferError("invalid_argument", "captureDisplay: mkdirp is only valid with saveTo.");
+  }
+  const rest = { ...step.params };
+  const saveToPath = rest.saveTo;
+  const mkdirp = rest.mkdirp === true;
+  delete rest.saveTo;
+  delete rest.mkdirp;
+  return {
+    step: Object.keys(rest).length > 0 ? { op: step.op, params: rest } : { op: step.op },
+    saveTo: { path: saveToPath, mkdirp },
+  };
+}
+
 export async function executeComputerPayload(
   parsed: unknown,
   opts: { actorKey: string; allowMutations: boolean; controller: ComputerProxyController },
@@ -263,10 +286,15 @@ export async function executeComputerPayload(
 
   try {
     if (!validated.isBatch) {
-      const step = validated.step;
+      const { step, saveTo } = extractCaptureDisplaySaveTo(validated.step);
+      if (saveTo) {
+        const ext = isPlainObject(step.params) && step.params.format === "jpeg" ? "jpg" : "png";
+        await resolveTransferDestination(saveTo.path, "saveTo", "captureDisplay", { sourceFilename: `screenshot.${ext}`, mkdirp: saveTo.mkdirp });
+      }
       const result = isHostComputerOp(step.op)
         ? await executeHostComputerOp(step.op, step.params)
         : await opts.controller.execute(opts.actorKey, step);
+      if (step.op === "captureDisplay") await finalizeLocalScreenshot(result, saveTo);
       return { status: 200, body: { success: result } };
     }
 
@@ -638,15 +666,37 @@ export async function handleLocalComputerRoute(
       }
     }
 
+    let captureSaveTo: { path: unknown; mkdirp: boolean } | undefined;
+    let forwardPayload: unknown = validated.isBatch ? validated.steps : validated.step;
+    if (!validated.isBatch) {
+      try {
+        const extracted = extractCaptureDisplaySaveTo(validated.step);
+        if (extracted.saveTo) {
+          const ext = isPlainObject(extracted.step.params) && extracted.step.params.format === "jpeg" ? "jpg" : "png";
+          await resolveTransferDestination(extracted.saveTo.path, "saveTo", "captureDisplay", {
+            sourceFilename: `screenshot.${ext}`,
+            mkdirp: extracted.saveTo.mkdirp,
+          });
+          captureSaveTo = extracted.saveTo;
+          forwardPayload = extracted.step;
+        }
+      } catch (err) {
+        const mapped = errorToHttpResult(err);
+        if (!res.destroyed && !res.writableEnded) writeJson(res, mapped.status, mapped.body);
+        return;
+      }
+    }
+
     const out = await deps.remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
       kind: "computer",
-      payload: validated.isBatch ? validated.steps : validated.step,
+      payload: forwardPayload,
       ...(screenshotTransfer ? { screenshotTransfer } : {}),
     });
     if (res.destroyed || res.writableEnded) return;
     if (out.status === 200) {
       try {
         await materializeRemoteScreenshotsAsync(out.body, {
+          ...(captureSaveTo ? { saveTo: captureSaveTo } : {}),
           ...(screenshotDownload && deps.serverBaseUrl
             ? {
                 downloadOverflow: async (meta) => {

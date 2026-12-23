@@ -441,6 +441,7 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     await runCli(["computer", "exec", "readFile", "--machine", "cm_B", "--json", '{"path":"~/remote.png","saveTo":"./local.png"}']);
     await runCli(["computer", "exec", "writeFile", "--machine", "cm_B", "--json", '{"path":"~/dest.zip","fromPath":"sub/src.zip"}']);
     await runCli(["computer", "exec", "readFile", "--machine", "cm_B", "--json", '{"path":"~/remote.png","saveTo":"~/keep-tilde.png"}']);
+    await runCli(["computer", "exec", "captureDisplay", "--machine", "cm_B", "--json", '{"format":"png","saveTo":"./screen.png"}']);
 
     expect(seenBodies[0]).toEqual({
       op: "readFile",
@@ -453,6 +454,10 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
     expect(seenBodies[2]).toEqual({
       op: "readFile",
       params: { path: "~/remote.png", saveTo: "~/keep-tilde.png" },
+    });
+    expect(seenBodies[3]).toEqual({
+      op: "captureDisplay",
+      params: { format: "png", saveTo: join(process.cwd(), "screen.png") },
     });
   });
 });

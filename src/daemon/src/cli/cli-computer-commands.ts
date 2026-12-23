@@ -75,7 +75,7 @@ function resolveCliLocalPath(raw: unknown): unknown {
 function resolveLocalTransferPathsInPayload(payload: unknown): unknown {
   if (!isPlainObject(payload) || !isPlainObject(payload.params)) return payload;
   const op = typeof payload.op === "string" ? payload.op.trim() : "";
-  if (op === "readFile" && payload.params.saveTo !== undefined) {
+  if ((op === "readFile" || op === "captureDisplay") && payload.params.saveTo !== undefined) {
     return { ...payload, params: { ...payload.params, saveTo: resolveCliLocalPath(payload.params.saveTo) } };
   }
   if (op === "writeFile" && payload.params.fromPath !== undefined) {
@@ -166,7 +166,7 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     '  alook computer exec readFile --machine cm_1234 --json \'{"path":"~/shot.png","saveTo":"./shot.png"}\'',
     '  alook computer exec writeFile --machine cm_1234 --json \'{"path":"~/app.zip","fromPath":"./app.zip","mkdirp":true}\'',
     "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"node -e \\\"console.log('ok')\\\"\",\"cwd\":\"~/project\"}\n  EOF",
-    '  alook computer exec captureDisplay --machine cm_1234 --json \'{"format":"jpeg","maxEdge":1280}\'',
+    '  alook computer exec captureDisplay --machine cm_1234 --json \'{"format":"png","maxEdge":1280,"saveTo":"./screen.png"}\'',
     '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true,"maxElements":50}\'',
     '  printf \'[{"op":"hostInfo"},{"op":"listDir","params":{"path":"~"}}]\' | alook computer exec --machine cm_1234 --stdin',
     "",
@@ -174,7 +174,7 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     "  Use `--stdin <<'EOF'` for `shell` or `writeFile` payloads with quotes/newlines to avoid shell-escaping errors.",
     "  Use `readFile` with `saveTo` / `writeFile` with `fromPath` to transfer binary or large files (up to 25 MiB) over E2EE without flooding stdout.",
     "  List online machines with `alook platform machine --list` and target one with `--machine <cm_id>` (zero cloud plaintext, E2EE).",
-    "  Target machines only need a lightweight running daemon (no AI CLI or model keys required); remote screenshots (including >320 KiB PNGs) return to a local temp file.",
+    "  Target machines only need a lightweight running daemon (no AI CLI or model keys required); screenshots save to a local temp file (or `saveTo`) identically locally and remotely.",
     "  Standalone CLI exits after each call (use a batch array for multi-step flows); daemon proxy keeps GUI snapshot caches warm for 2m.",
   ].join("\n"));
 
