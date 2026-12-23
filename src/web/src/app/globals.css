@@ -2140,3 +2140,17 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
     transition: none !important;
   }
 }
+
+@layer components {
+  @media (width < 40rem) {
+    .alook-btn-touch::after,
+    .alook-icon-touch::after {
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+
+    .alook-btn-touch::after,
+    [data-slot="button-group"] .alook-icon-touch::after {
+      inset-inline: 0;
+    }
+  }
+}

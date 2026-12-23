@@ -18,6 +18,13 @@ import {
 import * as heightCache from "@/lib/community/media/html-preview-height-cache"
 import { useHtmlPreviewHeight } from "./use-html-preview-height"
 
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
 function Harness({
   owner,
   attachmentId,
@@ -64,18 +71,20 @@ describe("useHtmlPreviewHeight", () => {
     writeHtmlPreviewMemoryHeight(warmOwner.queryClient, "att-1", 612)
     const warmView = render(<Harness owner={warmOwner} attachmentId="att-1" attachmentUrl={url} />)
     expect(warmView.getByTestId("height").textContent).toBe("612")
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await flushMicrotasks()
     expect(readSpy).not.toHaveBeenCalled()
     warmView.unmount()
     persister.stopPersisting()
   })
 
-  it("persists recorded heights for qualified channel attachments, blocks retired owners, and keeps non-channel URLs memory-only", async () => {
+  it("reuses captured owner across repeated recordHeight writes, blocks retired owners, and keeps non-channel URLs memory-only", async () => {
     const channelUrl = "/api/community/channels/ch-1/attachments/att-live"
     const persister = createIdbPersister("viewer")
     expect(await persister.isCurrent()).toBe(true)
     await persister.rememberAccountIdentity({ id: "viewer", email: "viewer@example.test" }, () => {})
 
+    const captureSpy = vi.spyOn(heightCache, "captureHtmlPreviewHeightOwner")
+    const saveSpy = vi.spyOn(heightCache, "saveHtmlPreviewHeight")
     const owner = createApplicationOwner("viewer")
     let recordChannel!: (height: number) => void
     const channelView = render(
@@ -86,19 +95,31 @@ describe("useHtmlPreviewHeight", () => {
         onReady={(fn) => { recordChannel = fn }}
       />,
     )
+    await waitFor(() => expect(captureSpy).toHaveBeenCalledTimes(1))
+
     act(() => { recordChannel(475.2) })
     expect(channelView.getByTestId("height").textContent).toBe("476")
-
     const persistedOwner = await captureHtmlPreviewHeightOwner("viewer", channelUrl)
     await waitFor(async () => {
       expect(await readHtmlPreviewHeight(persistedOwner!, "att-live", channelUrl)).toBe(476)
     })
 
-    // Retire the application owner -> subsequent recordHeight must not write to IDB
+    // Repeated recordHeight reuses cached persistedOwner without redundant IDB readonly capture
+    captureSpy.mockClear()
+    act(() => { recordChannel(520) })
+    await waitFor(async () => {
+      expect(await readHtmlPreviewHeight(persistedOwner!, "att-live", channelUrl)).toBe(520)
+    })
+    expect(captureSpy).not.toHaveBeenCalled()
+
+    // Retire the application owner -> subsequent recordHeight must not capture or write to IDB
+    saveSpy.mockClear()
     retireApplicationOwner(owner)
     act(() => { recordChannel(900) })
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(await readHtmlPreviewHeight(persistedOwner!, "att-live", channelUrl)).toBe(476)
+    await flushMicrotasks()
+    expect(captureSpy).not.toHaveBeenCalled()
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(await readHtmlPreviewHeight(persistedOwner!, "att-live", channelUrl)).toBe(520)
     channelView.unmount()
 
     // Non-channel / static fixture URL updates memory only and never writes empty `::` keys to IDB
@@ -115,7 +136,7 @@ describe("useHtmlPreviewHeight", () => {
     act(() => { recordFixture(388) })
     expect(fixtureView.getByTestId("height").textContent).toBe("388")
     expect(readHtmlPreviewMemoryHeight(fixtureOwner.queryClient, "att-fixture")).toBe(388)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await flushMicrotasks()
     expect((await keys(storage.cacheStore)).filter((key) => isHtmlPreviewHeightCacheKey(key) && String(key).includes("::"))).toHaveLength(0)
     fixtureView.unmount()
     persister.stopPersisting()

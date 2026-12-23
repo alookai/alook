@@ -21,8 +21,9 @@ export function useHtmlPreviewHeight(
   attachmentId: string,
   attachmentUrl: string,
 ) {
-  const cachedSync = readHtmlPreviewMemoryHeight(owner.queryClient, attachmentId)
-  const [height, setHeight] = useState<number>(() => cachedSync ?? DEFAULT_HTML_PREVIEW_HEIGHT)
+  const [height, setHeight] = useState<number>(
+    () => readHtmlPreviewMemoryHeight(owner.queryClient, attachmentId) ?? DEFAULT_HTML_PREVIEW_HEIGHT,
+  )
   const measuredLiveRef = useRef(false)
   const persistedOwnerRef = useRef<HtmlPreviewHeightOwner | null>(null)
   const persistedOwnerPendingRef = useRef<Promise<HtmlPreviewHeightOwner | null> | null>(null)
@@ -46,9 +47,10 @@ export function useHtmlPreviewHeight(
   useEffect(() => {
     persistedOwnerRef.current = null
     persistedOwnerPendingRef.current = null
-    if (cachedSync !== undefined || !owner.userId) return
+    if (!owner.userId || readHtmlPreviewMemoryHeight(owner.queryClient, attachmentId) !== undefined) return
     let active = true
     const token = captureApplicationOwner(owner)
+    if (!isOwnerCurrent(token)) return
     void resolvePersistedOwner(token).then(async (persistedOwner) => {
       if (!active || !persistedOwner || !isOwnerCurrent(token) || measuredLiveRef.current) return
       const persisted = await readHtmlPreviewHeight(persistedOwner, attachmentId, attachmentUrl)
@@ -57,13 +59,14 @@ export function useHtmlPreviewHeight(
       setHeight(clamped)
     })
     return () => { active = false }
-  }, [attachmentId, attachmentUrl, cachedSync, owner, resolvePersistedOwner])
+  }, [attachmentId, attachmentUrl, owner, resolvePersistedOwner])
 
   const recordHeight = useCallback((rawHeight: number) => {
     measuredLiveRef.current = true
     const clamped = writeHtmlPreviewMemoryHeight(owner.queryClient, attachmentId, rawHeight)
     setHeight(clamped)
     const token = captureApplicationOwner(owner)
+    if (!isOwnerCurrent(token)) return
     void resolvePersistedOwner(token).then((persistedOwner) => {
       if (!persistedOwner || !isOwnerCurrent(token)) return
       return saveHtmlPreviewHeight(persistedOwner, attachmentId, attachmentUrl, clamped)

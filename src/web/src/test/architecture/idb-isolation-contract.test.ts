@@ -1,7 +1,7 @@
 import path from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { findConstInit, parseTs, parseTsFixture, resolveRelativeModule, SRC_ROOT, walkProductionTs } from "./ts-scan-utils"
+import { findConstInit, parseTs, parseTsFixture, resolveRelativeModule, SRC_ROOT, unwrapTsExpression, walkProductionTs } from "./ts-scan-utils"
 
 const CORE_PERSISTER_INFRA = new Set([
   "lib/query-cache-store.ts",
@@ -13,16 +13,56 @@ const CORE_PERSISTER_INFRA = new Set([
   "lib/community/media/preview-cache-utils.ts",
 ])
 
+const IDB_KEYVAL_WRITES = new Set(["set", "setMany", "update"])
+const IDB_KEYVAL_READS = new Set(["get", "getMany", "entries", "values", "keys"])
+const STORE_WRITE_METHODS = new Set(["put", "add"])
+const STORE_READ_METHODS = new Set(["get", "getAll", "openCursor", "openKeyCursor"])
+
 interface CallSummary {
   calls: Set<string>
-  hasPut: boolean
+  hasStoreWrite: boolean
+  hasStoreRead: boolean
   hasEmptyChannelFallback: boolean
 }
 
-function summarizeNode(node: ts.Node): CallSummary {
+function isAttachmentChannelCall(expr: ts.Expression): boolean {
+  const unwrapped = unwrapTsExpression(expr)
+  return (
+    ts.isCallExpression(unwrapped)
+    && ts.isIdentifier(unwrapped.expression)
+    && unwrapped.expression.text === "attachmentChannelIdFromUrl"
+  )
+}
+
+function isEmptyStringLiteral(expr: ts.Expression): boolean {
+  const unwrapped = unwrapTsExpression(expr)
+  return (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) && unwrapped.text === ""
+}
+
+function collectChannelVarNames(root: ts.Node): Set<string> {
+  const vars = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (isAttachmentChannelCall(node.initializer)) {
+        vars.add(node.name.text)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(root)
+  return vars
+}
+
+function summarizeNode(node: ts.Node, channelVars = collectChannelVarNames(node)): CallSummary {
   const calls = new Set<string>()
-  let hasPut = false
+  let hasStoreWrite = false
+  let hasStoreRead = false
   let hasEmptyChannelFallback = false
+
+  const isChannelExpr = (expr: ts.Expression): boolean => {
+    const unwrapped = unwrapTsExpression(expr)
+    return isAttachmentChannelCall(unwrapped) || (ts.isIdentifier(unwrapped) && channelVars.has(unwrapped.text))
+  }
 
   const visit = (current: ts.Node): void => {
     if (ts.isCallExpression(current)) {
@@ -31,7 +71,8 @@ function summarizeNode(node: ts.Node): CallSummary {
       } else if (ts.isPropertyAccessExpression(current.expression)) {
         const name = current.expression.name.text
         calls.add(name)
-        if (name === "put") hasPut = true
+        if (STORE_WRITE_METHODS.has(name)) hasStoreWrite = true
+        if (STORE_READ_METHODS.has(name)) hasStoreRead = true
       }
     }
     if (
@@ -40,11 +81,15 @@ function summarizeNode(node: ts.Node): CallSummary {
         current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
         || current.operatorToken.kind === ts.SyntaxKind.BarBarToken
       )
-      && ts.isStringLiteral(current.right)
-      && current.right.text === ""
-      && ts.isCallExpression(current.left)
-      && ts.isIdentifier(current.left.expression)
-      && current.left.expression.text === "attachmentChannelIdFromUrl"
+      && isEmptyStringLiteral(current.right)
+      && isChannelExpr(current.left)
+    ) {
+      hasEmptyChannelFallback = true
+    }
+    if (
+      ts.isConditionalExpression(current)
+      && isChannelExpr(current.condition)
+      && isEmptyStringLiteral(current.whenFalse)
     ) {
       hasEmptyChannelFallback = true
     }
@@ -52,7 +97,7 @@ function summarizeNode(node: ts.Node): CallSummary {
   }
 
   visit(node)
-  return { calls, hasPut, hasEmptyChannelFallback }
+  return { calls, hasStoreWrite, hasStoreRead, hasEmptyChannelFallback }
 }
 
 function collectFunctionBodies(sf: ts.SourceFile): Map<string, ts.Node> {
@@ -87,6 +132,30 @@ function collectRelativeImports(sf: ts.SourceFile, fileRel: string | null): Map<
     }
   }
   return imports
+}
+
+function collectIdbKeyvalLocalAliases(sf: ts.SourceFile): { writes: Set<string>; reads: Set<string> } {
+  const writes = new Set<string>()
+  const reads = new Set<string>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    if (stmt.moduleSpecifier.text !== "idb-keyval") continue
+    const bindings = stmt.importClause?.namedBindings
+    if (!bindings || !ts.isNamedImports(bindings)) continue
+    for (const el of bindings.elements) {
+      const exported = el.propertyName ? el.propertyName.text : el.name.text
+      if (IDB_KEYVAL_WRITES.has(exported)) writes.add(el.name.text)
+      if (IDB_KEYVAL_READS.has(exported)) reads.add(el.name.text)
+    }
+  }
+  return { writes, reads }
+}
+
+function resolveCallbackNode(sf: ts.SourceFile, callback: ts.Expression): ts.Node {
+  const unwrapped = unwrapTsExpression(callback)
+  if (!ts.isIdentifier(unwrapped)) return unwrapped
+  const localFns = collectFunctionBodies(sf)
+  return findConstInit(unwrapped.text, unwrapped)?.init ?? localFns.get(unwrapped.text) ?? unwrapped
 }
 
 function expandTransitiveCalls(
@@ -134,8 +203,10 @@ function expandTransitiveCalls(
 }
 
 function isIdbCacheModule(sf: ts.SourceFile): boolean {
+  const keyval = collectIdbKeyvalLocalAliases(sf)
   let usesIdb = false
-  let writesIdb = false
+  let accessesIdbData = false
+
   const visit = (node: ts.Node): void => {
     if (
       ts.isImportDeclaration(node)
@@ -144,30 +215,41 @@ function isIdbCacheModule(sf: ts.SourceFile): boolean {
     ) {
       usesIdb = true
     }
-    if (ts.isIdentifier(node) && node.text === "indexedDB") usesIdb = true
-    if (
-      ts.isCallExpression(node)
-      && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.name.text === "put"
-    ) {
-      writesIdb = true
+    if (ts.isIdentifier(node) && (node.text === "indexedDB" || node.text === "openKeyValueDb")) {
+      usesIdb = true
+      accessesIdbData = true
+    }
+    if (ts.isCallExpression(node)) {
+      if (ts.isIdentifier(node.expression)) {
+        const name = node.expression.text
+        if (name === "cacheTransaction" || name === "openKeyValueDb" || keyval.writes.has(name) || keyval.reads.has(name)) {
+          usesIdb = true
+          accessesIdbData = true
+        }
+      } else if (ts.isPropertyAccessExpression(node.expression)) {
+        const name = node.expression.name.text
+        if (STORE_WRITE_METHODS.has(name) || STORE_READ_METHODS.has(name)) {
+          accessesIdbData = true
+        }
+      }
     }
     ts.forEachChild(node, visit)
   }
+
   visit(sf)
-  return usesIdb && writesIdb
+  return usesIdb && accessesIdbData
 }
 
 interface IdbIsolationReport {
   hasAccountResetListener: boolean
   hasEmptyChannelFallback: boolean
-  putTransactions: Array<{
+  writeOperations: Array<{
     enclosingFunction: string
     hasAccountClaim: boolean
     hasChannelFence: boolean
     hasChannelGuard: boolean
   }>
-  readPaths: Array<{
+  readOperations: Array<{
     enclosingFunction: string
     hasAccountClaim: boolean
     hasChannelFence: boolean
@@ -175,9 +257,12 @@ interface IdbIsolationReport {
 }
 
 function analyzeIdbCacheModule(sf: ts.SourceFile, fileRel: string | null): IdbIsolationReport {
-  const moduleSummary = summarizeNode(sf)
-  const putTransactions: IdbIsolationReport["putTransactions"] = []
-  const readPaths: IdbIsolationReport["readPaths"] = []
+  const channelVars = collectChannelVarNames(sf)
+  const moduleSummary = summarizeNode(sf, channelVars)
+  const keyval = collectIdbKeyvalLocalAliases(sf)
+  const localFns = collectFunctionBodies(sf)
+  const writeOperations: IdbIsolationReport["writeOperations"] = []
+  const readOperations: IdbIsolationReport["readOperations"] = []
 
   const enclosingFunctionName = (node: ts.Node): string => {
     let cur: ts.Node | undefined = node.parent
@@ -198,11 +283,11 @@ function analyzeIdbCacheModule(sf: ts.SourceFile, fileRel: string | null): IdbIs
       && ts.isStringLiteral(node.arguments[0]!)
     ) {
       const mode = node.arguments[0]!.text
-      const callback = node.arguments[1]!
-      const cbSummary = summarizeNode(callback)
+      const resolvedCb = resolveCallbackNode(sf, node.arguments[1]!)
+      const cbSummary = summarizeNode(resolvedCb, channelVars)
       const fnName = enclosingFunctionName(node)
-      const fnBody = collectFunctionBodies(sf).get(fnName)
-      const txCalls = expandTransitiveCalls(sf, fileRel, callback)
+      const fnBody = localFns.get(fnName)
+      const txCalls = expandTransitiveCalls(sf, fileRel, resolvedCb)
       const fnCalls = fnBody ? expandTransitiveCalls(sf, fileRel, fnBody) : txCalls
 
       const hasAccountClaim = txCalls.has("readPersistedAccountClaim")
@@ -211,15 +296,39 @@ function analyzeIdbCacheModule(sf: ts.SourceFile, fileRel: string | null): IdbIs
         (fnCalls.has("attachmentChannelIdFromUrl") || txCalls.has("attachmentChannelIdFromUrl"))
         && !moduleSummary.hasEmptyChannelFallback
 
-      if (cbSummary.hasPut) {
-        putTransactions.push({
+      if (cbSummary.hasStoreWrite) {
+        writeOperations.push({
           enclosingFunction: fnName,
           hasAccountClaim,
           hasChannelFence,
           hasChannelGuard,
         })
-      } else if (mode === "readonly") {
-        readPaths.push({
+      } else if (mode === "readonly" || cbSummary.hasStoreRead) {
+        readOperations.push({
+          enclosingFunction: fnName,
+          hasAccountClaim,
+          hasChannelFence,
+        })
+      }
+    } else if (
+      ts.isCallExpression(node)
+      && ts.isIdentifier(node.expression)
+      && (keyval.writes.has(node.expression.text) || keyval.reads.has(node.expression.text))
+    ) {
+      const fnName = enclosingFunctionName(node)
+      const fnBody = localFns.get(fnName)
+      const fnCalls = fnBody ? expandTransitiveCalls(sf, fileRel, fnBody) : new Set<string>()
+      const hasAccountClaim = fnCalls.has("readPersistedAccountClaim")
+      const hasChannelFence = fnCalls.has("channelFenceKey") && fnCalls.has("isPersistedChannelFences")
+      if (keyval.writes.has(node.expression.text)) {
+        writeOperations.push({
+          enclosingFunction: fnName,
+          hasAccountClaim,
+          hasChannelFence,
+          hasChannelGuard: fnCalls.has("attachmentChannelIdFromUrl") && !moduleSummary.hasEmptyChannelFallback,
+        })
+      } else {
+        readOperations.push({
           enclosingFunction: fnName,
           hasAccountClaim,
           hasChannelFence,
@@ -233,8 +342,8 @@ function analyzeIdbCacheModule(sf: ts.SourceFile, fileRel: string | null): IdbIs
   return {
     hasAccountResetListener: moduleSummary.calls.has("registerAccountStorageResetListener"),
     hasEmptyChannelFallback: moduleSummary.hasEmptyChannelFallback,
-    putTransactions,
-    readPaths,
+    writeOperations,
+    readOperations,
   }
 }
 
@@ -246,26 +355,26 @@ function collectViolations(fileLabel: string, report: IdbIsolationReport): strin
   if (report.hasEmptyChannelFallback) {
     violations.push(`${fileLabel}: forbidden empty-channel fallback (attachmentChannelIdFromUrl(...) ?? "")`)
   }
-  if (report.putTransactions.length === 0) {
-    violations.push(`${fileLabel}: expected at least one cacheTransaction(..., put) write path`)
+  if (report.writeOperations.length === 0 && report.readOperations.length === 0) {
+    violations.push(`${fileLabel}: IDB module has uninspected storage access outside cacheTransaction`)
   }
-  for (const tx of report.putTransactions) {
+  for (const tx of report.writeOperations) {
     if (!tx.hasAccountClaim) {
-      violations.push(`${fileLabel}:${tx.enclosingFunction}: write transaction missing readPersistedAccountClaim`)
+      violations.push(`${fileLabel}:${tx.enclosingFunction}: write operation missing readPersistedAccountClaim`)
     }
     if (!tx.hasChannelFence) {
-      violations.push(`${fileLabel}:${tx.enclosingFunction}: write transaction missing channelFenceKey + isPersistedChannelFences`)
+      violations.push(`${fileLabel}:${tx.enclosingFunction}: write operation missing channelFenceKey + isPersistedChannelFences`)
     }
     if (!tx.hasChannelGuard) {
-      violations.push(`${fileLabel}:${tx.enclosingFunction}: write transaction missing non-empty channelId guard`)
+      violations.push(`${fileLabel}:${tx.enclosingFunction}: write operation missing non-empty channelId guard`)
     }
   }
-  for (const read of report.readPaths) {
+  for (const read of report.readOperations) {
     if (!read.hasAccountClaim) {
-      violations.push(`${fileLabel}:${read.enclosingFunction}: readonly transaction missing readPersistedAccountClaim`)
+      violations.push(`${fileLabel}:${read.enclosingFunction}: read operation missing readPersistedAccountClaim`)
     }
     if (!read.hasChannelFence) {
-      violations.push(`${fileLabel}:${read.enclosingFunction}: readonly transaction missing channelFenceKey + isPersistedChannelFences`)
+      violations.push(`${fileLabel}:${read.enclosingFunction}: read operation missing channelFenceKey + isPersistedChannelFences`)
     }
   }
   return violations
@@ -293,26 +402,55 @@ describe("IndexedDB account isolation contract", () => {
     expect(violations).toEqual([])
   })
 
-  it("rejects synthetic IDB caches missing claim, fence, non-empty channelId guard, or reset listener", () => {
-    const broken = parseTsFixture(`
+  it("rejects synthetic IDB caches across put/add/idb-keyval writes, named callbacks, variable-indirected empty channels, and broken readonly warmups", () => {
+    const brokenWrite = parseTsFixture(`
       import { cacheTransaction } from "@/lib/query-cache-store"
       import { attachmentChannelIdFromUrl } from "./preview-cache-utils"
       function keyFor(accountId: string, url: string) {
-        const channel = attachmentChannelIdFromUrl(url) ?? ""
-        return accountId + ":" + channel
+        const ch = attachmentChannelIdFromUrl(url)
+        const seg = ch ?? ""
+        return accountId + ":" + seg
       }
-      export async function saveBroken(accountId: string, url: string) {
-        return cacheTransaction("readwrite", async (store) => {
-          store.put({ v: 1 }, keyFor(accountId, url))
-          return true
-        })
+      function writeRow(store: IDBObjectStore) {
+        store.add({ v: 1 }, keyFor("a", "/x"))
       }
-    `, "broken-cache.ts")
-    const brokenViolations = collectViolations("broken-cache.ts", analyzeIdbCacheModule(broken, null))
-    expect(brokenViolations.some((v) => v.includes("registerAccountStorageResetListener"))).toBe(true)
-    expect(brokenViolations.some((v) => v.includes("empty-channel fallback"))).toBe(true)
-    expect(brokenViolations.some((v) => v.includes("readPersistedAccountClaim"))).toBe(true)
-    expect(brokenViolations.some((v) => v.includes("channelFenceKey"))).toBe(true)
+      export async function saveBroken() {
+        return cacheTransaction("readwrite", writeRow)
+      }
+    `, "broken-write-cache.ts")
+    expect(isIdbCacheModule(brokenWrite)).toBe(true)
+    const writeViolations = collectViolations("broken-write-cache.ts", analyzeIdbCacheModule(brokenWrite, null))
+    expect(writeViolations.some((v) => v.includes("registerAccountStorageResetListener"))).toBe(true)
+    expect(writeViolations.some((v) => v.includes("empty-channel fallback"))).toBe(true)
+    expect(writeViolations.some((v) => v.includes("readPersistedAccountClaim"))).toBe(true)
+    expect(writeViolations.some((v) => v.includes("channelFenceKey"))).toBe(true)
+
+    const brokenKeyval = parseTsFixture(`
+      import { set } from "idb-keyval"
+      export async function writeDirect(key: string, val: unknown) {
+        await set(key, val)
+      }
+    `, "broken-keyval.ts")
+    expect(isIdbCacheModule(brokenKeyval)).toBe(true)
+    const keyvalViolations = collectViolations("broken-keyval.ts", analyzeIdbCacheModule(brokenKeyval, null))
+    expect(keyvalViolations.some((v) => v.includes("write operation missing readPersistedAccountClaim"))).toBe(true)
+
+    const brokenReadonlyWarmup = parseTsFixture(`
+      import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+      import { cacheTransaction } from "@/lib/query-cache-store"
+      registerAccountStorageResetListener(() => {})
+      export async function warmBroken(accountId: string) {
+        const run = async (store: IDBObjectStore) => {
+          store.openCursor()
+          return accountId
+        }
+        return cacheTransaction("readonly", run)
+      }
+    `, "broken-warmup.ts")
+    expect(isIdbCacheModule(brokenReadonlyWarmup)).toBe(true)
+    const warmViolations = collectViolations("broken-warmup.ts", analyzeIdbCacheModule(brokenReadonlyWarmup, null))
+    expect(warmViolations.some((v) => v.includes("read operation missing readPersistedAccountClaim"))).toBe(true)
+    expect(warmViolations.some((v) => v.includes("read operation missing channelFenceKey"))).toBe(true)
 
     const compliant = parseTsFixture(`
       import { promisifyRequest } from "idb-keyval"

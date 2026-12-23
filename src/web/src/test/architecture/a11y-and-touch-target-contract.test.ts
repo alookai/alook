@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { findConstInit, parseTs, parseTsFixture, SRC_ROOT, unwrapTsExpression, walkProductionTs } from "./ts-scan-utils"
+import {
+  collectReturnExprs,
+  findConstInit,
+  parseTs,
+  parseTsFixture,
+  SRC_ROOT,
+  unwrapTsExpression,
+  walkProductionTs,
+} from "./ts-scan-utils"
 
 const TAILWIND_UNIT_PX = 4
 const MIN_MOBILE_TOUCH_TARGET_PX = 44
@@ -76,45 +86,71 @@ function parseButtonVariantClasses(sf: ts.SourceFile): { base: string; sizes: Re
   return { base, sizes }
 }
 
-function computeMobileIconHitBox(baseClasses: string, variantClasses: string): { widthPx: number; heightPx: number; conflictingInsetX0: boolean } {
+/**
+ * Computes mobile ::after hit-box dimensions using CSS padding-box geometry:
+ * `position: absolute` inset resolves against the padding box (`borderBox - 2 * borderPx`).
+ */
+function computeMobileIconHitBox(
+  baseClasses: string,
+  variantClasses: string,
+  options?: { hasDynamicTouchRule?: boolean; overrideVisualPx?: number },
+): { widthPx: number; heightPx: number; protrusionXPx: number; conflictingInsetX0: boolean } {
   const tokens = `${baseClasses} ${variantClasses}`.split(/\s+/).filter(Boolean)
   const hasPseudoHost = tokens.includes("relative")
     && tokens.includes("max-sm:after:absolute")
     && tokens.includes("max-sm:after:content-['']")
-  let visualWidthPx = 0
-  let visualHeightPx = 0
-  let insetXPx = 0
-  let insetYPx = 0
+  const borderPx = tokens.includes("border") ? 1 : 0
+  let visualWidthPx = options?.overrideVisualPx ?? 0
+  let visualHeightPx = options?.overrideVisualPx ?? 0
   const conflictingInsetX0 = tokens.includes("max-sm:after:inset-x-0")
 
-  for (const token of tokens) {
-    const sizeMatch = /^size-(\d+(?:\.\d+)?)$/.exec(token)
-    if (sizeMatch) {
-      visualWidthPx = Number(sizeMatch[1]) * TAILWIND_UNIT_PX
-      visualHeightPx = visualWidthPx
+  if (!options?.overrideVisualPx) {
+    for (const token of tokens) {
+      const sizeMatch = /^size-(\d+(?:\.\d+)?)$/.exec(token)
+      if (sizeMatch) {
+        visualWidthPx = Number(sizeMatch[1]) * TAILWIND_UNIT_PX
+        visualHeightPx = visualWidthPx
+      }
+      const wMatch = /^w-(\d+(?:\.\d+)?)$/.exec(token)
+      if (wMatch) visualWidthPx = Number(wMatch[1]) * TAILWIND_UNIT_PX
+      const hMatch = /^h-(\d+(?:\.\d+)?)$/.exec(token)
+      if (hMatch) visualHeightPx = Number(hMatch[1]) * TAILWIND_UNIT_PX
     }
-    const wMatch = /^w-(\d+(?:\.\d+)?)$/.exec(token)
-    if (wMatch) visualWidthPx = Number(wMatch[1]) * TAILWIND_UNIT_PX
-    const hMatch = /^h-(\d+(?:\.\d+)?)$/.exec(token)
-    if (hMatch) visualHeightPx = Number(hMatch[1]) * TAILWIND_UNIT_PX
-
-    if (!hasPseudoHost) continue
-    const bothInset = /^max-sm:after:-inset-(\d+(?:\.\d+)?)$/.exec(token)
-    if (bothInset) {
-      insetXPx = Number(bothInset[1]) * TAILWIND_UNIT_PX
-      insetYPx = insetXPx
-    }
-    const xInset = /^max-sm:after:-inset-x-(\d+(?:\.\d+)?)$/.exec(token)
-    if (xInset) insetXPx = Number(xInset[1]) * TAILWIND_UNIT_PX
-    const yInset = /^max-sm:after:-inset-y-(\d+(?:\.\d+)?)$/.exec(token)
-    if (yInset) insetYPx = Number(yInset[1]) * TAILWIND_UNIT_PX
   }
 
-  return {
-    widthPx: visualWidthPx + (conflictingInsetX0 ? 0 : insetXPx * 2),
-    heightPx: visualHeightPx + insetYPx * 2,
-    conflictingInsetX0,
+  const paddingWidthPx = Math.max(0, visualWidthPx - borderPx * 2)
+  const paddingHeightPx = Math.max(0, visualHeightPx - borderPx * 2)
+
+  if (hasPseudoHost && options?.hasDynamicTouchRule && tokens.includes("alook-icon-touch")) {
+    const insetX = conflictingInsetX0 ? 0 : Math.min(0, (paddingWidthPx - MIN_MOBILE_TOUCH_TARGET_PX) / 2)
+    const insetY = Math.min(0, (paddingHeightPx - MIN_MOBILE_TOUCH_TARGET_PX) / 2)
+    const widthPx = paddingWidthPx - insetX * 2
+    const heightPx = paddingHeightPx - insetY * 2
+    const protrusionXPx = Math.max(0, -insetX - borderPx)
+    return { widthPx, heightPx, protrusionXPx, conflictingInsetX0 }
   }
+
+  let insetXPx = 0
+  let insetYPx = 0
+  if (hasPseudoHost) {
+    for (const token of tokens) {
+      const bothInset = /^max-sm:after:-inset-(\d+(?:\.\d+)?)$/.exec(token)
+      if (bothInset) {
+        insetXPx = Number(bothInset[1]) * TAILWIND_UNIT_PX
+        insetYPx = insetXPx
+      }
+      const xInset = /^max-sm:after:-inset-x-(\d+(?:\.\d+)?)$/.exec(token)
+      if (xInset) insetXPx = Number(xInset[1]) * TAILWIND_UNIT_PX
+      const yInset = /^max-sm:after:-inset-y-(\d+(?:\.\d+)?)$/.exec(token)
+      if (yInset) insetYPx = Number(yInset[1]) * TAILWIND_UNIT_PX
+    }
+  }
+
+  const effectiveInsetX = conflictingInsetX0 ? 0 : insetXPx
+  const widthPx = effectiveInsetX > 0 ? paddingWidthPx + effectiveInsetX * 2 : visualWidthPx
+  const heightPx = insetYPx > 0 ? paddingHeightPx + insetYPx * 2 : visualHeightPx
+  const protrusionXPx = Math.max(0, effectiveInsetX - borderPx)
+  return { widthPx, heightPx, protrusionXPx, conflictingInsetX0 }
 }
 
 function findIconButtonTriggerViolations(sf: ts.SourceFile, fileLabel: string): string[] {
@@ -152,6 +188,9 @@ function findIconButtonTriggerViolations(sf: ts.SourceFile, fileLabel: string): 
           return containsIconButtonInRenderExpr(nestedRender.initializer.expression, seen)
         }
       }
+    }
+    if (ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)) {
+      return collectReturnExprs(unwrapped.body).some((ret) => containsIconButtonInRenderExpr(ret, seen))
     }
     if (ts.isIdentifier(unwrapped) && !seen.has(unwrapped.text)) {
       seen.add(unwrapped.text)
@@ -265,29 +304,51 @@ function auditTablistPairing(sf: ts.SourceFile, fileLabel: string): TablistAudit
 }
 
 describe("a11y and mobile touch-target contracts", () => {
-  it("expands every Button icon* variant to >= 44x44px mobile hit target on BOTH axes without inset-x-0 conflict", () => {
+  it("expands every Button icon* variant to true >= 44x44px padding-box mobile hit target without inset-x-0 conflict or size-11 double expansion", () => {
     const { base, sizes } = parseButtonVariantClasses(parseTs("components/ui/button.tsx"))
+    const globalsCss = readFileSync(path.join(SRC_ROOT, "app/globals.css"), "utf8")
+    const hasDynamicTouchRule =
+      /@media\s*\(width\s*<\s*40rem\)/.test(globalsCss)
+      && /\.alook-icon-touch::after\s*\{\s*inset:\s*min\(0px,\s*calc\(\(100%\s*-\s*44px\)\s*\/\s*2\)\);/.test(globalsCss)
+      && /\[data-slot="button-group"\]\s+\.alook-icon-touch::after\s*\{\s*inset-inline:\s*0;/.test(globalsCss)
+
     expect(base).toContain("max-sm:after:absolute")
     expect(base).not.toContain("max-sm:after:inset-x-0")
+    expect(hasDynamicTouchRule).toBe(true)
 
     for (const sizeKey of ICON_BUTTON_SIZES) {
       const classes = sizes[sizeKey]
       expect(classes, `missing buttonVariants size "${sizeKey}"`).toBeDefined()
-      const hitBox = computeMobileIconHitBox(base, classes!)
+      const hitBox = computeMobileIconHitBox(base, classes!, { hasDynamicTouchRule })
       expect(hitBox.conflictingInsetX0, `size="${sizeKey}" must not carry max-sm:after:inset-x-0`).toBe(false)
       expect(hitBox.widthPx, `size="${sizeKey}" mobile hit width must be >= 44px`).toBeGreaterThanOrEqual(MIN_MOBILE_TOUCH_TARGET_PX)
       expect(hitBox.heightPx, `size="${sizeKey}" mobile hit height must be >= 44px`).toBeGreaterThanOrEqual(MIN_MOBILE_TOUCH_TARGET_PX)
+
+      // When callers already pass size-11 (44px) on mobile, ::after must NOT double-expand or protrude past border-box
+      const sized44 = computeMobileIconHitBox(base, classes!, { hasDynamicTouchRule, overrideVisualPx: 44 })
+      expect(sized44.widthPx).toBe(44)
+      expect(sized44.heightPx).toBe(44)
+      expect(sized44.protrusionXPx).toBe(0)
     }
   })
 
-  it("rejects synthetic Button icon variants that only expand vertically", () => {
+  it("rejects synthetic Button icon variants that only expand vertically or under-expand due to 1px border padding-box math", () => {
     const verticalOnly = computeMobileIconHitBox(
-      "relative max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:content-['']",
+      "relative border max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:content-['']",
       "size-8 max-sm:after:-inset-y-1.5",
     )
-    expect(verticalOnly.heightPx).toBe(44)
     expect(verticalOnly.widthPx).toBe(32)
+    expect(verticalOnly.heightPx).toBe(42)
     expect(verticalOnly.widthPx).toBeLessThan(MIN_MOBILE_TOUCH_TARGET_PX)
+    expect(verticalOnly.heightPx).toBeLessThan(MIN_MOBILE_TOUCH_TARGET_PX)
+
+    const bordered42x42 = computeMobileIconHitBox(
+      "relative border max-sm:after:absolute max-sm:after:content-['']",
+      "size-8 max-sm:after:-inset-1.5",
+    )
+    expect(bordered42x42.widthPx).toBe(42)
+    expect(bordered42x42.heightPx).toBe(42)
+    expect(bordered42x42.widthPx).toBeLessThan(MIN_MOBILE_TOUCH_TARGET_PX)
   })
 
   it("forbids <PopoverTrigger render={<IconButton ... />} /> and all composite trigger double-trigger nesting across src/web/src", () => {
@@ -299,7 +360,7 @@ describe("a11y and mobile touch-target contracts", () => {
     expect(violations).toEqual([])
   })
 
-  it("catches direct, aliased, const-ref, and nested IconButton trigger violations in synthetic fixtures", () => {
+  it("catches direct, aliased, const-ref, nested, and render-function IconButton trigger violations in synthetic fixtures", () => {
     const broken = parseTsFixture(`
       import { IconButton as TipBtn } from "@/components/ui/icon-button"
       export function Broken() {
@@ -309,12 +370,15 @@ describe("a11y and mobile touch-target contracts", () => {
             <PopoverTrigger render={<TipBtn tooltip="Direct" />} />
             <PopoverTrigger render={localTrigger} />
             <PopoverTrigger render={<TooltipTrigger render={<TipBtn tooltip="Nested" />} />} />
+            <PopoverTrigger render={(props) => <TipBtn {...props} tooltip="ArrowExpr" />} />
+            <DropdownMenuTrigger render={(props) => { return <TipBtn {...props} tooltip="ArrowBlock" /> }} />
             <PopoverTrigger render={<TooltipTrigger render={<Button size="icon" aria-label="Safe" />} />} />
+            <PopoverTrigger render={(props) => <Button {...props} size="icon" aria-label="SafeArrow" />} />
           </>
         )
       }
     `, "broken-trigger.tsx")
-    expect(findIconButtonTriggerViolations(broken, "broken-trigger.tsx")).toHaveLength(3)
+    expect(findIconButtonTriggerViolations(broken, "broken-trigger.tsx")).toHaveLength(5)
   })
 
   it("enforces role=tablist <-> role=tabpanel and aria-controls pairing across src/web/src", () => {

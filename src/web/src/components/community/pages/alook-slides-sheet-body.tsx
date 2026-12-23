@@ -168,7 +168,7 @@ export function AlookSlidesSheetSurface({
             {editing && <span className={cn("size-1.5 shrink-0 rounded-full", isDirty ? "bg-warning" : "bg-primary")} aria-hidden="true" />}
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card px-1.5 py-1 text-foreground shadow-sm">
+          <div className="flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-1.5 py-1 text-foreground shadow-sm sm:gap-0.5">
             <Button type="button" variant={showGrid ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesGridTrigger} onClick={() => setShowGrid((v) => !v)} className="hidden h-8 px-2 text-xs font-medium sm:inline-flex">Grid</Button>
             <Button type="button" variant={showMd ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesMdTrigger} onClick={() => setShowMd((v) => !v)} className="h-8 gap-1 px-2 text-xs font-medium">
               <Code2Icon className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">MD</span>
@@ -224,7 +224,7 @@ export function AlookSlidesSheetSurface({
             )}
 
             <Popover>
-              <PopoverTrigger render={<button type="button" aria-label="Deck and slide style" data-testid={tid.slidesStyleTrigger} onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }} className="relative inline-flex size-8 items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:-inset-1.5 max-sm:after:content-['']" />}>
+              <PopoverTrigger render={<button type="button" aria-label="Deck and slide style" data-testid={tid.slidesStyleTrigger} onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }} className="relative inline-flex size-8 items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch" />}>
                 <span className="size-4 rounded-full border border-border" style={{ background: currentSlide.accent ?? deck.accent ?? "#3D67A8" }} />
               </PopoverTrigger>
               <PopoverContent align="end" className="w-64 p-3">
@@ -258,8 +258,8 @@ export function AlookSlidesSheetSurface({
                   </div>
                   <div>
                     <p className="mb-1.5 text-xs font-medium text-foreground">Accent</p>
-                    <div className="flex items-center gap-1.5">
-                      {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("relative size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:-inset-2.5 max-sm:after:content-['']", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
+                    <div className="grid grid-cols-3 justify-items-center gap-y-6 py-2 sm:flex sm:items-center sm:gap-1.5 sm:py-0">
+                      {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("relative size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
                     </div>
                     <div className="mt-2 flex gap-1.5">
                       <input type="text" value={customHex} onChange={(e) => setCustomHex(e.target.value)} placeholder="#3D67A8" aria-label="Custom slide accent hex" className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs" />

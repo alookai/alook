@@ -330,7 +330,7 @@ export function ComposerView({
       data-send-active={!sendDisabled ? "true" : undefined}
       disabled={memesDisabled} aria-label="Open memes"
       onPointerEnter={warmMemesPicker} onPointerDown={warmMemesPicker} onFocus={warmMemesPicker}
-      className="community-composer-memes absolute right-12 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:right-11"
+      className="community-composer-memes alook-btn-touch absolute right-12 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:right-11"
     >
       <Sticker className="size-5" />
     </Button>
@@ -358,7 +358,7 @@ export function ComposerView({
       type="button"
       data-testid={attachTestId ?? tid.composerAttach}
       aria-label="Add file"
-      className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      className="alook-btn-touch absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
       onMouseDown={preserveEditorFocusOnMouseDown}
     />
   )
@@ -577,7 +577,7 @@ export function ComposerView({
             <IconButton variant="ghost" size="icon"
               type="button"
               data-testid={attachTestId ?? tid.composerAttach}
-              className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="alook-btn-touch absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
               tooltip="Add file"
               onPointerDown={preserveEditorFocusOnPointerDown}
               onMouseDown={preserveEditorFocusOnMouseDown}
