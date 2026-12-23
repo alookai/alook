@@ -21,10 +21,11 @@ const MIN_HTML_PREVIEW_HEIGHT = 80
 const MAX_HTML_PREVIEW_HEIGHT = 2000
 const SCROLL_IDLE_HIDE_MS = 800
 const THEME_REVEAL_FALLBACK_MS = 280
+const WARM_LOADING_SPINNER_DELAY_MS = 300
 const TRACK_PADDING_PX = 2
 const MIN_THUMB_HEIGHT_PX = 24
 const OVERFLOW_EPSILON_PX = 1
-const HTML_PREVIEW_VISIBILITY_MARGIN = "600px 0px"
+const HTML_PREVIEW_VISIBILITY_MARGIN = "1200px 0px"
 
 type SharedResizeEntry = {
   observer: ResizeObserver
@@ -510,8 +511,11 @@ export function useHtmlPreviewBridge({
   resolvedTheme,
   themeRevisionKey,
   fontSheet,
+  warm = false,
   recordHeight,
   reportScrollMetrics,
+  onReady,
+  onError,
   onSelectionChange,
   onSelectionClear,
 }: {
@@ -521,52 +525,72 @@ export function useHtmlPreviewBridge({
   resolvedTheme: string | undefined
   themeRevisionKey?: string
   fontSheet: string | undefined
-  recordHeight: (height: number) => void
+  warm?: boolean
+  recordHeight: (height: number, naturalHeight?: number) => void
   reportScrollMetrics: (metrics: HtmlPreviewScrollMetrics) => void
+  onReady?: () => void
+  onError?: () => void
   onSelectionChange?: (report: IframeSelectionReport) => void
   onSelectionClear?: (frame: HTMLIFrameElement) => void
 }) {
   const active = mounted && Boolean(frameUrl)
-  const [prevActive, setPrevActive] = useState(active)
+  const [prevSession, setPrevSession] = useState({ active, frameUrl })
   const [bridgeState, setBridgeState] = useState<{
     attempt: number
     status: "loading" | "ready" | "error"
     themeApplied: boolean
+    warmOnLoad: boolean
+    warmLoadingElapsed: boolean
     frameColorScheme: HtmlPreviewColorScheme | null
-  }>({ attempt: 0, status: "loading", themeApplied: false, frameColorScheme: null })
-  if (prevActive !== active) {
-    setPrevActive(active)
+  }>(() => ({
+    attempt: 0,
+    status: "loading",
+    themeApplied: false,
+    warmOnLoad: warm,
+    warmLoadingElapsed: false,
+    frameColorScheme: null,
+  }))
+  if (prevSession.active !== active || prevSession.frameUrl !== frameUrl) {
+    setPrevSession({ active, frameUrl })
     setBridgeState((prev) => ({
       ...prev,
       status: "loading",
       themeApplied: false,
+      warmOnLoad: warm,
+      warmLoadingElapsed: false,
       frameColorScheme: null,
     }))
   }
 
-  const { attempt, status, themeApplied, frameColorScheme } = bridgeState
+  const { attempt, status, themeApplied, warmOnLoad, warmLoadingElapsed, frameColorScheme } = bridgeState
   const readyRef = useRef(false)
   const themeAppliedRef = useRef(false)
   const frameListeningRef = useRef(false)
   const sentFontSheetRef = useRef<string | undefined>(undefined)
+  const warmOnLoadRef = useRef(warmOnLoad)
   const latestRef = useRef({
     resolvedTheme,
     fontSheet,
     recordHeight,
     reportScrollMetrics,
+    onReady,
+    onError,
     onSelectionChange,
     onSelectionClear,
   })
   useLayoutEffect(() => {
+    warmOnLoadRef.current = warmOnLoad
     latestRef.current = {
       resolvedTheme,
       fontSheet,
       recordHeight,
       reportScrollMetrics,
+      onReady,
+      onError,
       onSelectionChange,
       onSelectionClear,
     }
-  }, [resolvedTheme, fontSheet, recordHeight, reportScrollMetrics, onSelectionChange, onSelectionClear])
+  }, [warmOnLoad, resolvedTheme, fontSheet, recordHeight, reportScrollMetrics, onReady, onError, onSelectionChange, onSelectionClear])
 
   const postTheme = useCallback(() => {
     const contentWindow = frameRef.current?.contentWindow
@@ -605,6 +629,24 @@ export function useHtmlPreviewBridge({
     let timedOut = false
     let lastFrame: HTMLIFrameElement | null = frameRef.current
     let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null
+    let warmSpinnerTimer: ReturnType<typeof setTimeout> | null = warmOnLoadRef.current
+      ? setTimeout(() => {
+          warmSpinnerTimer = null
+          if (!readyRef.current && !timedOut) {
+            setBridgeState((prev) => (
+              prev.attempt === attempt && !prev.warmLoadingElapsed
+                ? { ...prev, warmLoadingElapsed: true }
+                : prev
+            ))
+          }
+        }, WARM_LOADING_SPINNER_DELAY_MS)
+      : null
+    const clearWarmSpinnerTimer = () => {
+      if (warmSpinnerTimer !== null) {
+        clearTimeout(warmSpinnerTimer)
+        warmSpinnerTimer = null
+      }
+    }
     const clearRevealFallback = () => {
       if (revealFallbackTimer !== null) {
         clearTimeout(revealFallbackTimer)
@@ -618,8 +660,10 @@ export function useHtmlPreviewBridge({
     const timeout = setTimeout(() => {
       if (!readyRef.current) {
         timedOut = true
+        clearWarmSpinnerTimer()
         clearRevealFallback()
         clearHostedSelection()
+        latestRef.current.onError?.()
         setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
       }
     }, 15_000)
@@ -657,8 +701,10 @@ export function useHtmlPreviewBridge({
       }
       if (data.type === "alook-html-ready") {
         clearTimeout(timeout)
+        clearWarmSpinnerTimer()
         readyRef.current = true
         frameListeningRef.current = true
+        latestRef.current.onReady?.()
         setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "ready" } : prev))
         postTheme()
         if (!themeAppliedRef.current && revealFallbackTimer === null) {
@@ -676,7 +722,12 @@ export function useHtmlPreviewBridge({
       }
       if (data.type === "alook-html-height"
         && typeof data.height === "number" && Number.isFinite(data.height) && data.height > 0) {
-        latestRef.current.recordHeight(data.height)
+        const naturalHeight = typeof data.naturalHeight === "number"
+          && Number.isFinite(data.naturalHeight)
+          && data.naturalHeight > 0
+          ? data.naturalHeight
+          : undefined
+        latestRef.current.recordHeight(data.height, naturalHeight)
       }
       if (
         data.type === "alook-html-scroll"
@@ -718,6 +769,7 @@ export function useHtmlPreviewBridge({
       frameListeningRef.current = false
       sentFontSheetRef.current = undefined
       clearTimeout(timeout)
+      clearWarmSpinnerTimer()
       clearRevealFallback()
       clearHostedSelection()
       cancelAnimationFrame(themeFrame)
@@ -748,15 +800,19 @@ export function useHtmlPreviewBridge({
       attempt: prev.attempt + 1,
       status: "loading",
       themeApplied: false,
+      warmOnLoad: false,
+      warmLoadingElapsed: false,
       frameColorScheme: null,
     }))
   }, [])
 
   const effectiveStatus = active ? status : "loading"
   const error = effectiveStatus === "error"
+  const showLoadingSpinner = effectiveStatus === "loading" && (!warmOnLoad || (active && warmLoadingElapsed))
   return {
     attempt,
     status: effectiveStatus,
+    showLoadingSpinner,
     themeApplied: active && themeApplied,
     frameColorScheme: active ? frameColorScheme : null,
     handleFrameLoad,

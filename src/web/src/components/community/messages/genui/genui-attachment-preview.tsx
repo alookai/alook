@@ -7,9 +7,18 @@ import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
+import {
+  captureGenUiSourceOwner,
+  readGenUiMemorySource,
+  readGenUiSource,
+  saveGenUiSource,
+  writeGenUiMemorySource,
+} from "@/lib/community/media/genui-source-cache"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { FileAttachment } from "@/lib/community/models/message"
 import type { DecisionCardSubmitHandler } from "../decision-card"
+
+const GENUI_SOURCE_GC_TIME_MS = 30 * 60_000
 
 function GenUiLoadingFallback({ filename }: { filename?: string }) {
   return (
@@ -53,18 +62,37 @@ export function GenUiAttachmentPreview({
 }) {
   const owner = useApplicationOwner()
   const shareMode = useIsShareImage()
+  const memorySource = !shareMode && inlineSource === undefined
+    ? readGenUiMemorySource(owner.queryClient, attachment.id)
+    : undefined
 
   const query = useQuery({
     queryKey: applicationKey(owner, "genui-source", attachment.id, attachment.url),
     enabled: !shareMode && inlineSource === undefined && Boolean(attachment.url),
     staleTime: Infinity,
+    gcTime: GENUI_SOURCE_GC_TIME_MS,
     retry: false,
+    initialData: memorySource,
     queryFn: async ({ signal }) => {
       void lazyGenUiRenderer.preload()
       const token = captureApplicationOwner(owner)
       assertApplicationOwner(token, signal)
+      const persistedOwner = await captureGenUiSourceOwner(owner.userId, attachment.url)
+      assertApplicationOwner(token, signal)
+      if (persistedOwner) {
+        const persisted = await readGenUiSource(persistedOwner, attachment.id, attachment.url)
+        assertApplicationOwner(token, signal)
+        if (persisted !== null) {
+          writeGenUiMemorySource(owner.queryClient, attachment.id, persisted)
+          return persisted
+        }
+      }
       const text = await fetchGenUiSource(attachment.url, signal)
       assertApplicationOwner(token, signal)
+      writeGenUiMemorySource(owner.queryClient, attachment.id, text)
+      if (persistedOwner) {
+        void saveGenUiSource(persistedOwner, attachment.id, attachment.url, text)
+      }
       return text
     },
   }, owner.queryClient)

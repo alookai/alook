@@ -575,7 +575,13 @@ describe("alook-api Phase 3 workerd runtime", () => {
     expect(previewRes.headers.get("content-security-policy")).toContain("frame-ancestors https://alook.ai")
     expect(previewRes.headers.get("content-security-policy")).not.toContain("allow-forms")
     expect(previewRes.headers.get("content-security-policy")).not.toContain("https://alook.page")
-    expect(previewRes.headers.get("cache-control")).toBe("private, no-store")
+    const previewCacheControl = previewRes.headers.get("cache-control") ?? ""
+    const previewMaxAge = /^private, max-age=(\d+)$/.exec(previewCacheControl)
+    expect(previewMaxAge).not.toBeNull()
+    expect(Number(previewMaxAge![1])).toBeGreaterThanOrEqual(1)
+    expect(Number(previewMaxAge![1])).toBeLessThanOrEqual(900)
+    expect(previewRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(previewRes.headers.get("referrer-policy")).toBe("no-referrer")
     expect(previewRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
     expect(previewRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(previewRes.headers.get("set-cookie")).toBeNull()
@@ -593,10 +599,25 @@ describe("alook-api Phase 3 workerd runtime", () => {
       }),
     )
     expect(previewHeadRes.status).toBe(200)
-    expect(previewHeadRes.headers.get("cache-control")).toBe("private, no-store")
+    const previewHeadMaxAge = /^private, max-age=(\d+)$/.exec(previewHeadRes.headers.get("cache-control") ?? "")
+    expect(previewHeadMaxAge).not.toBeNull()
+    expect(Number(previewHeadMaxAge![1])).toBeGreaterThanOrEqual(1)
+    expect(Number(previewHeadMaxAge![1])).toBeLessThanOrEqual(900)
     expect(previewHeadRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
     expect(previewHeadRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(await previewHeadRes.text()).toBe("")
+
+    const invalidTokenRes = await worker.fetch(
+      new Request("https://preview.alook.page/_att/invalid.token", {
+        headers: {
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "cross-site",
+        },
+      }),
+    )
+    expect(invalidTokenRes.status).toBe(403)
+    expect(invalidTokenRes.headers.get("cache-control")).toBe("private, no-store")
 
     const mintedTokenRes = await worker.fetch(
       new Request(`https://alook.ai/api/community/channels/ch-any/attachments/${previewAttachment.id}/preview-token?v=2`, {

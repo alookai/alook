@@ -8,6 +8,7 @@ export { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
 
 const MAX_SELECTION_QUOTE_CHARS = 1_000
 const HTML_PREVIEW_CACHE_CONTROL = "private, no-store"
+const HTML_PREVIEW_MAX_CACHE_AGE_SEC = 900
 
 export class HtmlPreviewValidationError extends Error {}
 
@@ -82,7 +83,10 @@ const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
   const BLOCK_OVERFLOW_DISPLAY = { block: 1, "flow-root": 1, flex: 1, "inline-flex": 1, grid: 1, "inline-grid": 1, "list-item": 1 };
   const SKIP_CONTAINER_TAG = { TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TD: 1, TH: 1, CAPTION: 1, COLGROUP: 1, COL: 1, SVG: 1, IMG: 1, CANVAS: 1, VIDEO: 1, AUDIO: 1, IFRAME: 1, SCRIPT: 1, STYLE: 1, INPUT: 1, TEXTAREA: 1, SELECT: 1, BUTTON: 1 };
   const overflowNeededWidths = typeof WeakMap === "function" ? new WeakMap() : null;
+  const MAX_INLINE_HEIGHT = 2000;
+  const MAX_FULLSCREEN_HEIGHT = 20000;
   let lastHeight = 0;
+  let lastNaturalHeight = 0;
   let lastScrollTop = -1;
   let lastScrollHeight = -1;
   let lastClientHeight = -1;
@@ -434,10 +438,12 @@ const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
     const root = document.documentElement;
     const rootRect = root.getBoundingClientRect().height;
     const measured = Math.ceil(root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, rootRect) : Math.max(rootRect, document.body.scrollHeight));
-    const height = Math.max(80, Math.min(2000, measured));
-    if (height !== lastHeight) {
+    const height = Math.max(80, Math.min(MAX_INLINE_HEIGHT, measured));
+    const naturalHeight = Math.max(80, Math.min(MAX_FULLSCREEN_HEIGHT, measured));
+    if (height !== lastHeight || naturalHeight !== lastNaturalHeight) {
       lastHeight = height;
-      send("alook-html-height", { height });
+      lastNaturalHeight = naturalHeight;
+      send("alook-html-height", naturalHeight > MAX_INLINE_HEIGHT ? { height, naturalHeight } : { height });
     }
     reportScroll();
   }
@@ -545,6 +551,15 @@ export interface HtmlPreviewServeOptions {
   allowCrossSite?: boolean
   frameAncestors?: readonly string[]
   parentOrigin?: string
+  cacheMaxAgeSec?: number
+}
+
+function resolveHtmlPreviewCacheControl(cacheMaxAgeSec?: number): string {
+  if (typeof cacheMaxAgeSec !== "number" || !Number.isFinite(cacheMaxAgeSec)) {
+    return HTML_PREVIEW_CACHE_CONTROL
+  }
+  const maxAge = Math.min(HTML_PREVIEW_MAX_CACHE_AGE_SEC, Math.floor(cacheMaxAgeSec))
+  return maxAge > 0 ? `private, max-age=${maxAge}` : HTML_PREVIEW_CACHE_CONTROL
 }
 
 export function prepareHtmlPreview(
@@ -614,10 +629,16 @@ export async function serveSandboxedHtmlPreview(
     return htmlPreviewIframeRequiredResponse(options)
   }
   if (!isHtmlPreviewFile(row.filename, row.contentType)) {
-    return Response.json({ error: "HTML preview unavailable" }, { status: 415 })
+    return Response.json(
+      { error: "HTML preview unavailable" },
+      { status: 415, headers: { "Cache-Control": HTML_PREVIEW_CACHE_CONTROL } },
+    )
   }
   if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
-    return Response.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
+    return Response.json(
+      { error: "HTML exceeds the preview limit" },
+      { status: 422, headers: { "Cache-Control": HTML_PREVIEW_CACHE_CONTROL } },
+    )
   }
   try {
     const rawHtml = await withR2Retry(
@@ -629,7 +650,10 @@ export async function serveSandboxedHtmlPreview(
       { op: "get", retryNetworkLoss: true, signal: req.signal },
     )
     if (rawHtml === null) {
-      return Response.json({ error: "attachment storage unavailable" }, { status: 502 })
+      return Response.json(
+        { error: "attachment storage unavailable" },
+        { status: 502, headers: { "Cache-Control": HTML_PREVIEW_CACHE_CONTROL } },
+      )
     }
     const html = prepareHtmlPreview(rawHtml, { parentOrigin: options?.parentOrigin })
     return new Response(html, {
@@ -637,7 +661,7 @@ export async function serveSandboxedHtmlPreview(
         "Content-Type": "text/html; charset=utf-8",
         "Content-Disposition": contentDisposition("inline", row.filename),
         "Content-Security-Policy": buildHtmlPreviewCsp(options?.frameAncestors),
-        "Cache-Control": HTML_PREVIEW_CACHE_CONTROL,
+        "Cache-Control": resolveHtmlPreviewCacheControl(options?.cacheMaxAgeSec),
         "Vary": htmlPreviewVaryHeader(options?.allowCrossSite),
         "X-Content-Type-Options": "nosniff",
         "X-DNS-Prefetch-Control": "off",
@@ -646,7 +670,10 @@ export async function serveSandboxedHtmlPreview(
     })
   } catch (error) {
     if (error instanceof HtmlPreviewValidationError) {
-      return Response.json({ error: error.message }, { status: 422 })
+      return Response.json(
+        { error: error.message },
+        { status: 422, headers: { "Cache-Control": HTML_PREVIEW_CACHE_CONTROL } },
+      )
     }
     throw error
   }

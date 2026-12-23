@@ -1,5 +1,7 @@
 import { z } from "zod"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { apiFetch } from "@/lib/api/client"
+import { createEpochScopedLruCache } from "./preview-cache-utils"
 
 export { MAX_HTML_PREVIEW_BYTES, isHtmlPreviewFile } from "@alook/shared/html-preview"
 export { EMBED_THEME_VARIABLES as HTML_PREVIEW_THEME_VARIABLES } from "@/lib/theme/embed-theme"
@@ -7,6 +9,27 @@ export { HTML_PREVIEW_SANDBOX } from "@alook/shared/html-preview-csp"
 
 export const HTML_PREVIEW_TOKEN_STALE_TIME_MS = 10 * 60_000
 export const HTML_PREVIEW_TOKEN_GC_TIME_MS = 12 * 60_000
+
+const MAX_KNOWN_LOADED_HTML_PREVIEW_URLS = 256
+const knownLoadedPreviewUrls = createEpochScopedLruCache<true>(MAX_KNOWN_LOADED_HTML_PREVIEW_URLS)
+
+export function isKnownLoadedHtmlPreviewUrl(scope: object, url: string | null | undefined): boolean {
+  return Boolean(url && knownLoadedPreviewUrls.read(scope, url))
+}
+
+export function markKnownLoadedHtmlPreviewUrl(scope: object, url: string | null | undefined): void {
+  if (url) knownLoadedPreviewUrls.write(scope, url, true)
+}
+
+export function forgetKnownLoadedHtmlPreviewUrl(scope: object, url: string | null | undefined): void {
+  if (url) knownLoadedPreviewUrls.delete(scope, url)
+}
+
+export function clearKnownLoadedHtmlPreviewUrls(): void {
+  knownLoadedPreviewUrls.invalidate()
+}
+
+registerAccountStorageResetListener(clearKnownLoadedHtmlPreviewUrls)
 
 const CHANNEL_ATTACHMENT_TARGET_RE = /^\/api\/community\/channels\/([^/]+)\/attachments\/([^/]+)$/
 const STATIC_FIXTURE_PREVIEW_RE = /^\/preview\/[A-Za-z0-9._-]+\.html$/

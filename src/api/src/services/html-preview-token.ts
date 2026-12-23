@@ -405,6 +405,7 @@ export async function handleHtmlPreviewHost(
       return jsonNoStoreError({ error: "attachment not found" }, 404)
     }
 
+    const remainingTokenSec = Math.floor(verified.exp - Date.now() / 1000)
     const response = await serveSandboxedHtmlPreview(
       { signal: request.signal, headers: sanitizedHeaders },
       env,
@@ -413,6 +414,7 @@ export async function handleHtmlPreviewHost(
         allowCrossSite: true,
         frameAncestors: embed.frameAncestors,
         parentOrigin: embed.parentOrigin,
+        cacheMaxAgeSec: remainingTokenSec,
       },
     )
     const headers = new Headers(response.headers)

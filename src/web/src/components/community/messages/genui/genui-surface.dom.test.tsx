@@ -1,14 +1,26 @@
+import "fake-indexeddb/auto"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import * as genUiParserMod from "@alook/shared/genui-parser"
+import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
+import { keys } from "idb-keyval"
 import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
+import {
+  invalidateGenUiSourceMemoryCache,
+  isGenUiSourceCacheKey,
+  readGenUiMemorySource,
+} from "@/lib/community/media/genui-source-cache"
+import * as storage from "@/lib/query-cache-store"
+import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister } from "@/lib/query-persister"
 import * as evaluatorMod from "@/lib/community/genui/evaluator"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
 import { Message } from "../message"
 import { ShareCard } from "../share-card"
 import { InboxMessagePreview } from "../../shell/inbox/inbox-message-preview"
 import { GenUiAttachmentPreview } from "./genui-attachment-preview"
-import { GenUiSurfaceRenderer } from "./genui-surface-renderer"
+import { clearParsedGenUiProgramCache, GenUiSurfaceRenderer } from "./genui-surface-renderer"
 
 const toastMocks = vi.hoisted(() => ({
   info: vi.fn(),
@@ -99,8 +111,11 @@ function CustomNote({ text }) {
 </Card>
 `
 
-afterEach(() => {
+afterEach(async () => {
   window.localStorage.clear()
+  clearParsedGenUiProgramCache()
+  invalidateGenUiSourceMemoryCache()
+  await clearAllPersistedCaches()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   toastMocks.info.mockReset()
@@ -498,5 +513,129 @@ describe("GenUI catalog, renderer & message integration", () => {
     fireEvent.click(retryView.getByText("RetryBtn"))
     await waitFor(() => expect(retryView.getByText("Replied: Confirm deploy")).toBeInTheDocument())
     expect(retrySubmit).toHaveBeenCalledTimes(3)
+  })
+
+  it("caches GenUI source across remounts and cold-memory IDB read-through with zero fetch/spinner, and caches parsed ASTs in a bounded 64-entry LRU", async () => {
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_genui_cache",
+      kind: "file",
+      name: "cached-card.jsx",
+      url: "/api/community/channels/c1/attachments/att_genui_cache",
+      contentType: "text/jsx",
+      sizeBytes: 96,
+      size: "96 B",
+    }
+    const source = `<Card title="Cached GenUI Card"><Text>Zero Spinner</Text></Card>`
+    const fetchMock = vi.fn(async () => new Response(source, { status: 200 }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    // 1. Cold load with a qualified persisted account fetches once, seeds memory LRU + IndexedDB
+    const persister = createIdbPersister("cache-viewer")
+    expect(await persister.isCurrent()).toBe(true)
+    await persister.rememberAccountIdentity({ id: "cache-viewer", email: "cache-viewer@example.test" }, () => {})
+    const owner = createApplicationOwner("cache-viewer")
+    const first = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-cache-1" />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(first.getByText("Cached GenUI Card")).toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(readGenUiMemorySource(owner.queryClient, attachment.id)).toBe(source)
+    await waitFor(async () => {
+      expect((await keys(storage.cacheStore)).some((key) => isGenUiSourceCacheKey(key, "cache-viewer"))).toBe(true)
+    })
+    first.unmount()
+
+    // 2. Warm remount on same owner renders synchronously with 0 fetch and 0 loading skeleton
+    fetchMock.mockClear()
+    const warm = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-cache-1" />
+      </ApplicationOwnerProvider>,
+    )
+    expect(warm.queryByRole("status", { name: "Loading interactive card" })).toBeNull()
+    expect(warm.getByText("Cached GenUI Card")).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    warm.unmount()
+
+    // 3. Cold memory LRU (new QueryClient) reads through from the IndexedDB entry saved in step 1 with 0 network fetch
+    invalidateGenUiSourceMemoryCache()
+    const freshOwner = createApplicationOwner("cache-viewer")
+    const idbRead = render(
+      <ApplicationOwnerProvider owner={freshOwner}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-cache-1" />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(idbRead.getByText("Cached GenUI Card")).toBeInTheDocument())
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(readGenUiMemorySource(freshOwner.queryClient, attachment.id)).toBe(source)
+    idbRead.unmount()
+
+    // 3b. Fenced/retired channel does not read stale IDB entry; non-channel URL never writes empty-channel IDB key
+    await persister.retireChannels(["c1"], true)
+    invalidateGenUiSourceMemoryCache()
+    const fencedOwner = createApplicationOwner("cache-viewer")
+    const fencedView = render(
+      <ApplicationOwnerProvider owner={fencedOwner}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-cache-fenced" />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(fencedView.getByText("Cached GenUI Card")).toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    fencedView.unmount()
+    persister.stopPersisting()
+
+    fetchMock.mockClear()
+    const staticAttachment: FileAttachment & { id: string } = {
+      ...attachment,
+      id: "att_genui_static",
+      url: "/preview/demo.jsx",
+    }
+    const staticOwner = createApplicationOwner("cache-viewer")
+    const staticView = render(
+      <ApplicationOwnerProvider owner={staticOwner}>
+        <GenUiAttachmentPreview attachment={staticAttachment} messageId="m-cache-static" />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(staticView.getByText("Cached GenUI Card")).toBeInTheDocument())
+    expect((await keys(storage.cacheStore)).filter((key) => isGenUiSourceCacheKey(key))).toHaveLength(0)
+    staticView.unmount()
+
+    // 4. Bounded 64-entry AST LRU skips re-parsing on remount, skips oversized inputs, evicts past 64, and clears on cache clear
+    clearParsedGenUiProgramCache()
+    const parseSpy = vi.spyOn(genUiParserMod, "validateGenUiSource")
+    const src0 = `<Card title="AST 0"><Text>zero</Text></Card>`
+    const a = render(<GenUiSurfaceRenderer surfaceKey="ast-0" source={src0} />)
+    expect(parseSpy).toHaveBeenCalledTimes(1)
+    a.unmount()
+
+    const b = render(<GenUiSurfaceRenderer surfaceKey="ast-0-again" source={src0} />)
+    expect(parseSpy).toHaveBeenCalledTimes(1)
+    b.unmount()
+
+    // Oversized input (> MAX_GENUI_BYTES) must NOT be inserted into parsedProgramCache
+    const oversizedSrc = `<Text>${"x".repeat(MAX_GENUI_BYTES)}</Text>`
+    const overA = render(<GenUiSurfaceRenderer surfaceKey="ast-over-1" source={oversizedSrc} />)
+    overA.unmount()
+    const overB = render(<GenUiSurfaceRenderer surfaceKey="ast-over-2" source={oversizedSrc} />)
+    overB.unmount()
+    expect(parseSpy).toHaveBeenCalledTimes(3)
+
+    // Fill 64 distinct entries to evict src0 (LRU capacity = 64)
+    for (let i = 1; i <= 64; i += 1) {
+      const v = render(<GenUiSurfaceRenderer surfaceKey={`ast-${i}`} source={`<Text>item-${i}</Text>`} />)
+      v.unmount()
+    }
+    expect(parseSpy).toHaveBeenCalledTimes(67)
+    const evicted = render(<GenUiSurfaceRenderer surfaceKey="ast-0-evicted" source={src0} />)
+    expect(parseSpy).toHaveBeenCalledTimes(68)
+    evicted.unmount()
+
+    // clearPersistedCache clears parsedProgramCache via storage reset listener
+    await clearPersistedCache("cache-viewer")
+    const afterClear = render(<GenUiSurfaceRenderer surfaceKey="ast-0-clear" source={src0} />)
+    expect(parseSpy).toHaveBeenCalledTimes(69)
+    afterClear.unmount()
   })
 })

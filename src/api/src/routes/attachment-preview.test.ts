@@ -124,7 +124,12 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(isolatedRes.headers.get("content-security-policy")).not.toContain("allow-forms")
     expect(isolatedRes.headers.get("content-security-policy")).not.toContain("allow-same-origin")
     expect(isolatedRes.headers.get("content-security-policy")).not.toContain("https://alook.page")
-    expect(isolatedRes.headers.get("cache-control")).toBe("private, no-store")
+    const cacheControl = isolatedRes.headers.get("cache-control") ?? ""
+    const maxAgeMatch = /^private, max-age=(\d+)$/.exec(cacheControl)
+    expect(maxAgeMatch, `expected bounded private max-age, got: ${cacheControl}`).not.toBeNull()
+    expect(Number(maxAgeMatch![1])).toBeGreaterThan(0)
+    expect(Number(maxAgeMatch![1])).toBeLessThanOrEqual(900)
+    expect(cacheControl).not.toContain("public")
     expect(isolatedRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
     expect(isolatedRes.headers.get("set-cookie")).toBeNull()
     expect(isolatedRes.headers.get("referrer-policy")).toBe("no-referrer")
@@ -137,7 +142,11 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body><p>Hello head</p></body></html>"))
     const headRes = await fetchIsolated(location, { method: "HEAD", headers: IFRAME_CROSS_SITE })
     expect(headRes.status).toBe(200)
-    expect(headRes.headers.get("cache-control")).toBe("private, no-store")
+    const headCacheControl = headRes.headers.get("cache-control") ?? ""
+    const headMaxAgeMatch = /^private, max-age=(\d+)$/.exec(headCacheControl)
+    expect(headMaxAgeMatch, `expected bounded private max-age on HEAD, got: ${headCacheControl}`).not.toBeNull()
+    expect(Number(headMaxAgeMatch![1])).toBeGreaterThan(0)
+    expect(Number(headMaxAgeMatch![1])).toBeLessThanOrEqual(900)
     expect(headRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
     expect(headRes.headers.get("x-dns-prefetch-control")).toBe("off")
     expect(await headRes.text()).toBe("")
@@ -347,11 +356,68 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     const validToken = signHtmlPreviewToken(SECRET, { attachmentId: "att_1", channelId: "c1", userId: "u1" })
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
     mocks.r2Get.mockResolvedValueOnce(r2Body("<style>body{height:100vh}</style>"))
-    expect((await fetchIsolated(`https://preview.alook.page/_att/${validToken.token}`, { headers: IFRAME_CROSS_SITE })).status).toBe(422)
+    const invalidHtmlRes = await fetchIsolated(`https://preview.alook.page/_att/${validToken.token}`, { headers: IFRAME_CROSS_SITE })
+    expect(invalidHtmlRes.status).toBe(422)
+    expect(invalidHtmlRes.headers.get("cache-control")).toBe("private, no-store")
 
     mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
     mocks.r2Get.mockResolvedValueOnce(null)
-    expect((await fetchIsolated(`https://preview.alook.page/_att/${validToken.token}`, { headers: IFRAME_CROSS_SITE })).status).toBe(502)
+    const missingR2Res = await fetchIsolated(`https://preview.alook.page/_att/${validToken.token}`, { headers: IFRAME_CROSS_SITE })
+    expect(missingR2Res.status).toBe(502)
+    expect(missingR2Res.headers.get("cache-control")).toBe("private, no-store")
+  })
+
+  it("bounds isolated HTML preview Cache-Control to remaining token TTL [0, 900] and falls back to private, no-store below 1s", async () => {
+    const nowMs = Date.now()
+
+    const shortToken = signHtmlPreviewToken(SECRET, {
+      attachmentId: "att_1",
+      channelId: "c1",
+      userId: "u1",
+      nowMs,
+      ttlSec: 180,
+    })
+    mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
+    mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body>Short TTL</body></html>"))
+    const shortRes = await fetchIsolated(`https://preview.alook.page/_att/${shortToken.token}`, { headers: IFRAME_CROSS_SITE })
+    expect(shortRes.status).toBe(200)
+    const shortMatch = /^private, max-age=(\d+)$/.exec(shortRes.headers.get("cache-control") ?? "")
+    expect(shortMatch).not.toBeNull()
+    expect(Number(shortMatch![1])).toBeGreaterThan(0)
+    expect(Number(shortMatch![1])).toBeLessThanOrEqual(180)
+
+    const longToken = signHtmlPreviewToken(SECRET, {
+      attachmentId: "att_1",
+      channelId: "c1",
+      userId: "u1",
+      nowMs,
+      ttlSec: 3600,
+    })
+    mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
+    mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body>Long TTL clamped</body></html>"))
+    const longRes = await fetchIsolated(`https://preview.alook.page/_att/${longToken.token}`, { headers: IFRAME_CROSS_SITE })
+    expect(longRes.status).toBe(200)
+    expect(longRes.headers.get("cache-control")).toBe("private, max-age=900")
+
+    // Sub-second remaining TTL floors to 0 and must fall back to private, no-store
+    const subSecondNowMs = Math.floor(nowMs / 1000) * 1000 + 500
+    vi.spyOn(Date, "now").mockReturnValue(subSecondNowMs)
+    const almostExpired = signHtmlPreviewToken(SECRET, {
+      attachmentId: "att_1",
+      channelId: "c1",
+      userId: "u1",
+      nowMs: subSecondNowMs,
+      ttlSec: 1,
+    })
+    mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
+    mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body>Almost expired</body></html>"))
+    const almostExpiredRes = await fetchIsolated(
+      `https://preview.alook.page/_att/${almostExpired.token}`,
+      { headers: IFRAME_CROSS_SITE },
+    )
+    expect(almostExpiredRes.status).toBe(200)
+    expect(almostExpiredRes.headers.get("cache-control")).toBe("private, no-store")
+    vi.restoreAllMocks()
   })
 
   it("mints and serves proxied loopback /_att/* HTML previews on the web port while prod ignores X-Forwarded-Host", async () => {

@@ -9,19 +9,28 @@ import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
 import { useThemeScope } from "@/lib/theme/theme-scope"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
 import {
   fetchHtmlPreviewToken,
+  forgetKnownLoadedHtmlPreviewUrl,
   HTML_PREVIEW_SANDBOX,
   HTML_PREVIEW_TOKEN_GC_TIME_MS,
   HTML_PREVIEW_TOKEN_STALE_TIME_MS,
+  isKnownLoadedHtmlPreviewUrl,
   isStaticFixtureHtmlPreviewUrl,
+  markKnownLoadedHtmlPreviewUrl,
   resolveHtmlPreviewPreconnectOrigin,
   staticFixtureHtmlPreviewUrl,
 } from "@/lib/community/media/html-preview-policy"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
-import { useHtmlPreviewBridge, useHtmlPreviewViewport, useHtmlPreviewVisibility } from "@/hooks/community/use-html-preview-viewport"
+import {
+  useHtmlPreviewBridge,
+  useHtmlPreviewViewport,
+  useHtmlPreviewVisibility,
+  type HtmlPreviewScrollMetrics,
+} from "@/hooks/community/use-html-preview-viewport"
 import { useMessageSelectionQuoteHost } from "@/hooks/community/use-message-selection-quote"
 import { usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { buildHtmlPreviewBlockQuote } from "@/lib/community/messages/message-selection-quote"
@@ -36,8 +45,10 @@ import {
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { MessageBlockFullscreenModal } from "../markdown/message-block-fullscreen-modal"
 
-const noopHeight = () => {}
-const noopMetrics = () => {}
+const MAX_FULLSCREEN_HTML_PREVIEW_HEIGHT = 20_000
+const MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT = 80
+const FULLSCREEN_GROWTH_LOOP_WINDOW_MS = 250
+const FULLSCREEN_MAX_CONSECUTIVE_GROWTHS = 4
 
 function HtmlPreviewFullscreenFrame({
   name,
@@ -56,20 +67,81 @@ function HtmlPreviewFullscreenFrame({
   themeRevisionKey: string
   fontSheet: string | undefined
 }) {
+  const owner = useApplicationOwner()
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const { attempt, status: bridgeStatus, themeApplied, frameColorScheme, handleFrameLoad, error: bridgeError, retry: retryBridge } = useHtmlPreviewBridge({
+  const [heightEpoch, setHeightEpoch] = useState(0)
+  const [heightState, setHeightState] = useState<{ key: string; height: number | null }>({ key: "", height: null })
+  const growthGuardRef = useRef({ key: "", width: 0, height: 0, lastGrowAt: 0, streak: 0 })
+  const heightKey = `${heightEpoch}:${url ?? ""}`
+  const warm = isKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
+  const applyMeasuredHeight = (rawHeight: number, key: string) => {
+    const next = Math.max(
+      MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT,
+      Math.min(MAX_FULLSCREEN_HTML_PREVIEW_HEIGHT, Math.ceil(rawHeight)),
+    )
+    const width = frameRef.current?.clientWidth ?? 0
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now()
+    const guard = growthGuardRef.current
+    if (guard.key !== key || Math.abs(guard.width - width) > 1) {
+      guard.key = key
+      guard.width = width
+      guard.height = next
+      guard.lastGrowAt = 0
+      guard.streak = 0
+    } else if (next > guard.height) {
+      if (guard.lastGrowAt > 0 && now - guard.lastGrowAt < FULLSCREEN_GROWTH_LOOP_WINDOW_MS) {
+        guard.streak += 1
+        if (guard.streak > FULLSCREEN_MAX_CONSECUTIVE_GROWTHS) return
+      } else {
+        guard.streak = 1
+      }
+      guard.height = next
+      guard.lastGrowAt = now
+    } else if (next < guard.height) {
+      guard.height = next
+      guard.lastGrowAt = 0
+      guard.streak = 0
+    }
+    setHeightState((prev) => (prev.key === key && prev.height === next ? prev : { key, height: next }))
+  }
+  const recordFullscreenHeight = (height: number, naturalHeight?: number) => {
+    applyMeasuredHeight(naturalHeight ?? height, heightKey)
+  }
+  const reportFullscreenScroll = (metrics: HtmlPreviewScrollMetrics) => {
+    const currentHeight = growthGuardRef.current.key === heightKey ? growthGuardRef.current.height : 0
+    if (metrics.scrollHeight > metrics.clientHeight + 2 && metrics.scrollHeight > currentHeight) {
+      applyMeasuredHeight(metrics.scrollHeight, heightKey)
+    }
+  }
+  const {
+    attempt,
+    status: bridgeStatus,
+    showLoadingSpinner,
+    themeApplied,
+    frameColorScheme,
+    handleFrameLoad,
+    error: bridgeError,
+    retry: retryBridge,
+  } = useHtmlPreviewBridge({
     mounted: true,
     frameUrl: url,
     frameRef,
     resolvedTheme,
     themeRevisionKey,
     fontSheet,
-    recordHeight: noopHeight,
-    reportScrollMetrics: noopMetrics,
+    warm,
+    recordHeight: recordFullscreenHeight,
+    reportScrollMetrics: reportFullscreenScroll,
+    onReady: () => markKnownLoadedHtmlPreviewUrl(owner.queryClient, url),
+    onError: () => forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, url),
   })
+  const frameKey = `${attempt}:${url ?? ""}`
+  const contentHeight = heightState.key === heightKey ? heightState.height : null
   const error = bridgeError || tokenError
   const status = error ? "error" : bridgeStatus
   const retry = () => {
+    forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
+    setHeightEpoch((prev) => prev + 1)
     onRetry()
     retryBridge()
   }
@@ -80,9 +152,9 @@ function HtmlPreviewFullscreenFrame({
   const frameReadyToReveal = status === "ready" && themeApplied
 
   return (
-    <div className="relative size-full min-h-0 flex-1 overflow-hidden bg-transparent">
-      {status === "loading" && (
-        <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground">
+    <div className="relative flex size-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+      {showLoadingSpinner && !error && (
+        <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
         </div>
       )}
@@ -94,21 +166,30 @@ function HtmlPreviewFullscreenFrame({
           </Button>
         </div>
       ) : url ? (
-        <iframe
-          key={`${attempt}:${url}`}
-          ref={frameRef}
-          title={name}
-          src={url}
-          sandbox={HTML_PREVIEW_SANDBOX}
-          referrerPolicy="no-referrer"
-          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-          onLoad={handleFrameLoad}
-          className={cn(
-            "block size-full border-0 bg-transparent",
-            !frameReadyToReveal && "pointer-events-none opacity-0",
-          )}
-          style={{ colorScheme: iframeColorScheme }}
-        />
+        <ScrollArea
+          className="size-full min-h-0 flex-1 bg-transparent"
+          viewportClassName="overscroll-y-contain [-webkit-overflow-scrolling:touch]"
+          contentClassName="flex min-h-full w-full flex-col bg-transparent"
+        >
+          <iframe
+            key={frameKey}
+            ref={frameRef}
+            title={name}
+            src={url}
+            sandbox={HTML_PREVIEW_SANDBOX}
+            referrerPolicy="no-referrer"
+            allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+            onLoad={handleFrameLoad}
+            className={cn(
+              "block w-full shrink-0 grow border-0 bg-transparent",
+              !frameReadyToReveal && "pointer-events-none opacity-0",
+            )}
+            style={{
+              height: contentHeight !== null ? contentHeight : undefined,
+              colorScheme: iframeColorScheme,
+            }}
+          />
+        </ScrollArea>
       ) : null}
     </div>
   )
@@ -219,21 +300,35 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight, expanded })
   const mounted = useHtmlPreviewVisibility({ rootRef: root, container })
   const { resolvedTheme, themeRevisionKey, fontSheet, url, refresh, tokenError, ensureFresh } = usePreviewSource(attachment, mounted)
-  const { attempt, status: bridgeStatus, themeApplied, frameColorScheme, handleFrameLoad, error: bridgeError, retry: retryBridge } = useHtmlPreviewBridge({
+  const warm = isKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
+  const {
+    attempt,
+    status: bridgeStatus,
+    showLoadingSpinner,
+    themeApplied,
+    frameColorScheme,
+    handleFrameLoad,
+    error: bridgeError,
+    retry: retryBridge,
+  } = useHtmlPreviewBridge({
     mounted,
     frameUrl: url,
     frameRef: frame,
     resolvedTheme,
     themeRevisionKey,
     fontSheet,
+    warm,
     recordHeight,
     reportScrollMetrics,
+    onReady: () => markKnownLoadedHtmlPreviewUrl(owner.queryClient, url),
+    onError: () => forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, url),
     onSelectionChange: selectionQuoteHost?.reportIframeSelection,
     onSelectionClear: selectionQuoteHost?.clearIframeSelection,
   })
   const error = bridgeError || tokenError
   const status = error ? "error" : bridgeStatus
   const retry = () => {
+    forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
     refresh()
     retryBridge()
   }
@@ -301,7 +396,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           </MessageBlockActionButton>
         </MessageBlockActionBar>
       )}
-      {status === "loading" && (
+      {showLoadingSpinner && !error && (
         <Skeleton
           role="status"
           aria-label="Loading preview"

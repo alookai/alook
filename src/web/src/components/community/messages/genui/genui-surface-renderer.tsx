@@ -4,15 +4,46 @@ import { useId, useMemo, useState } from "react"
 import { Check, LoaderCircle, OctagonAlert } from "lucide-react"
 import { toast } from "sonner"
 import { validateGenUiSource } from "@alook/shared/genui-parser"
+import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
+import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+import { registerAccountCacheResetHook } from "@/lib/community/account-cache-lifecycle"
 import { evaluateGenUiProgram, type GenUiHostCapabilities } from "@/lib/community/genui/evaluator"
 import { useGenUiSurfaceState } from "@/lib/community/genui/state"
 import type { DecisionCardSubmitHandler } from "../decision-card"
 import { renderGenUiNode } from "./genui-catalog"
 
 const MAX_REPLY_CHARS = 1_000
+const MAX_PARSED_GENUI_PROGRAMS = 64
 const SENT_REPLY_PREFIX = "alook:genui-reply:"
 const inFlightReplies = new Set<string>()
 const pendingNonces = new Map<string, { text: string; nonce: string }>()
+const parsedProgramCache = new Map<string, ReturnType<typeof validateGenUiSource>>()
+const parsedProgramEncoder = new TextEncoder()
+
+function getCachedValidatedGenUiSource(source: string): ReturnType<typeof validateGenUiSource> {
+  const cached = parsedProgramCache.get(source)
+  if (cached !== undefined) {
+    parsedProgramCache.delete(source)
+    parsedProgramCache.set(source, cached)
+    return cached
+  }
+  const result = validateGenUiSource(source)
+  if (source.length <= MAX_GENUI_BYTES && parsedProgramEncoder.encode(source).byteLength <= MAX_GENUI_BYTES) {
+    parsedProgramCache.set(source, result)
+    if (parsedProgramCache.size > MAX_PARSED_GENUI_PROGRAMS) {
+      const oldest = parsedProgramCache.keys().next().value
+      if (oldest !== undefined) parsedProgramCache.delete(oldest)
+    }
+  }
+  return result
+}
+
+export function clearParsedGenUiProgramCache(): void {
+  parsedProgramCache.clear()
+}
+
+registerAccountCacheResetHook(clearParsedGenUiProgramCache)
+registerAccountStorageResetListener(clearParsedGenUiProgramCache)
 
 function generateReplyNonce(): string {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -87,7 +118,7 @@ export function GenUiSurfaceRenderer({
   })
   const [eventError, setEventError] = useState<string | null>(null)
   const { surfaceState, revision } = useGenUiSurfaceState(surfaceKey)
-  const validated = useMemo(() => validateGenUiSource(source), [source])
+  const validated = useMemo(() => getCachedValidatedGenUiSource(source), [source])
 
   const capabilities = useMemo<GenUiHostCapabilities>(() => ({
     sendReply: (rawText: string) => {

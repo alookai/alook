@@ -177,8 +177,9 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(modal).not.toBeNull()
     expect(modal).toHaveAttribute("data-message-block-backdrop", "opaque")
     expect(modal.className).toContain("inset-0")
-    expect(modal.className).toContain("h-dvh")
-    expect(modal.className).toContain("w-screen")
+    expect(modal.className).toContain("size-full")
+    expect(modal.className).not.toContain("h-dvh")
+    expect(modal.className).not.toContain("w-screen")
     expect(modal.className).toContain("max-w-none")
     expect(modal.className).toContain("rounded-none")
     expect(modal.className).toContain("border-0")
@@ -353,6 +354,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
     const fullscreenIframe = modal.querySelector("iframe")!
     expect(fullscreenIframe.parentElement?.className).toContain("bg-transparent")
     expect(fullscreenIframe.parentElement?.className).not.toContain("bg-background")
+    const fullscreenScroller = modal.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    expect(fullscreenScroller).not.toBeNull()
+    expect(fullscreenScroller.className).toContain("overflow-y-auto")
+    expect(fullscreenScroller.className).toContain("overscroll-y-contain")
+    expect(fullscreenScroller.className).toContain("[-webkit-overflow-scrolling:touch]")
     const modalToolbar = modal.querySelector('[role="toolbar"]')!
     expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
 

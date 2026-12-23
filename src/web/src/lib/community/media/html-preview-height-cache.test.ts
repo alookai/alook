@@ -101,6 +101,22 @@ describe("html-preview-height-cache", () => {
     const corruptFenceClient = new QueryClient()
     expect(await warmHtmlPreviewMemoryHeights(corruptFenceClient, "viewer")).toBe(0)
     expect(readHtmlPreviewMemoryHeight(corruptFenceClient, "att-1")).toBeUndefined()
+    expect(await readHtmlPreviewHeight("viewer", "att-1", "/api/community/channels/ch-1/attachments/att-1")).toBeNull()
+
+    await set(
+      channelFenceKey("viewer"),
+      new Map([["ch-1", { epoch: crypto.randomUUID(), deleted: true }]]),
+      storage.cacheStore,
+    )
+    expect(await readHtmlPreviewHeight("viewer", "att-1", "/api/community/channels/ch-1/attachments/att-1")).toBeNull()
+
+    await set(channelFenceKey("viewer"), new Map(), storage.cacheStore)
+    await set(
+      "alook:html-preview-height:v1:viewer:ch-1:att-1",
+      { version: 1, height: 420, channelId: "ch-other", savedAt: Date.now() },
+      storage.cacheStore,
+    )
+    expect(await readHtmlPreviewHeight("viewer", "att-1", "/api/community/channels/ch-1/attachments/att-1")).toBeNull()
 
     vi.spyOn(storage, "cacheTransaction").mockRejectedValue(new DOMException("Blocked", "SecurityError"))
     const errorClient = new QueryClient()

@@ -118,6 +118,12 @@ export function isHtmlPreviewHeightCacheKey(key: IDBValidKey, accountId?: string
   return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
 }
 
+export function isGenUiSourceCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
+  if (typeof key !== "string") return false
+  const match = /^alook:genui-source:v\d+:([^:]+):([^:]*):(.+)$/.exec(key)
+  return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
+}
+
 export type PersistedAccountEligibility = {
   device: string
   scope: string
@@ -192,7 +198,14 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
     request.onsuccess = () => {
       const cursor = request.result
       if (!cursor) { resolve(); return }
-      if (!legacyOnly && (isVideoPreviewCacheKey(cursor.key, userId) || isHtmlPreviewHeightCacheKey(cursor.key, userId))) {
+      if (
+        !legacyOnly
+        && (
+          isVideoPreviewCacheKey(cursor.key, userId)
+          || isHtmlPreviewHeightCacheKey(cursor.key, userId)
+          || isGenUiSourceCacheKey(cursor.key, userId)
+        )
+      ) {
         store.delete(cursor.primaryKey)
       }
       const match = typeof cursor.key === "string"
