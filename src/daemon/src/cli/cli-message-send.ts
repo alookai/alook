@@ -103,7 +103,17 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   const api = getApi();
   const channel = opts.target as string | undefined;
   const externalRef = (opts.externalRef as string | undefined)?.trim();
-  const attachmentIds = Array.isArray(opts.attachment) ? (opts.attachment as string[]) : [];
+  const rawAttachments = Array.isArray(opts.attachment) ? (opts.attachment as unknown[]) : [];
+  const attachmentIds = rawAttachments.map((value) => {
+    const id = String(value).trim();
+    if (!id) {
+      throw new CliError(
+        "message send: --attachment <id> must be a non-empty attachment id",
+        "Upload a file first with `alook message attachment upload --file <path>` and pass the returned id to `-a <id>`.",
+      );
+    }
+    return id;
+  });
   const ack = parseAckBeaconOption(opts.ack, "message send");
 
   if (externalRef && channel) {
