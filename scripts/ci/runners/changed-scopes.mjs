@@ -48,7 +48,7 @@ const FRONTEND_ONLY_WEB_DIRECTORIES = [
 ]
 const DB_QUERY_SKIP_DIRECTORIES = [
   "src/app", "src/daemon", "src/desktop",
-  "src/page-host", "src/ui-perf-check",
+  "src/page-host", "src/release-host", "src/ui-perf-check",
   "src/videos", "src/web/blog",
   "src/web/src/test/e2e",
   "scripts/ui-perf-check",

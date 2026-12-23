@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { expect, it } from "vitest"
@@ -12,7 +12,7 @@ it("bumps the manifest cohort including Storybook while retaining independent pa
   const read = (file: string) => readFileSync(resolve(root, file), "utf8")
   const roots = workspacePackageRoots(repository)
   const env = isolatedRepositoryGitEnvironment()
-  expect(roots).toEqual(["src/shared", "src/db-query-check", "src/ui-perf-check", "src/daemon", "src/daemon/agent-driver", "src/daemon/computer-driver", "src/web", "src/api", "src/email-worker", "src/ws-do", "src/page-host", "src/queue-worker", "src/app", "src/desktop", "tests/utils", "src/storybook", "src/benchmark"])
+  expect(roots).toEqual(["src/shared", "src/db-query-check", "src/ui-perf-check", "src/daemon", "src/daemon/agent-driver", "src/daemon/computer-driver", "src/web", "src/api", "src/email-worker", "src/ws-do", "src/page-host", "src/queue-worker", "src/release-host", "src/app", "src/desktop", "tests/utils", "src/storybook", "src/benchmark"])
   try {
     write("pnpm-workspace.yaml", readFileSync(resolve(repository, "pnpm-workspace.yaml"), "utf8"))
     for (const name of ["bump-version.mjs", "bump-version-lib.mjs", "workspace-packages.mjs"]) write(`scripts/${name}`, readFileSync(resolve(repository, "scripts", name), "utf8"))
@@ -32,9 +32,10 @@ it("bumps the manifest cohort including Storybook while retaining independent pa
     git("config", "user.email", "fixture@example.test")
     git("config", "commit.gpgsign", "false")
     execFileSync(process.execPath, [resolve(root, "scripts/bump-version.mjs"), "patch", "--notes", "# Cohort release\n- Bumped workspace cohort.", "--date", "2026-12-16"], { cwd: root, env, stdio: "pipe", timeout: 15_000 })
-    for (const directory of roots) expect(JSON.parse(read(`${directory}/package.json`)).version).toBe(["tests/utils", "src/benchmark"].includes(directory) ? "0.0.2" : "0.1.10")
+    for (const directory of roots) expect(JSON.parse(read(`${directory}/package.json`)).version).toBe(["tests/utils", "src/benchmark", "src/release-host"].includes(directory) ? "0.0.2" : "0.1.10")
     for (const directory of ["src/videos/gtm"]) expect(JSON.parse(read(`${directory}/package.json`)).version).toBe("0.0.2")
     for (const directory of ["src/web", "src/api", "src/email-worker", "src/ws-do", "src/queue-worker"]) expect(read(`${directory}/.deploy-version`)).toBe("0.1.10\n")
+    expect(existsSync(resolve(root, "src/release-host/.deploy-version"))).toBe(false)
     expect(JSON.parse(read("src/desktop/src-tauri/tauri.conf.json")).version).toBe("0.1.10")
     expect(read("src/desktop/src-tauri/gen/apple/project.yml")).toContain("CFBundleShortVersionString: 0.1.10")
     expect(read("src/desktop/.deploy-version")).toBe("keep-desktop\n")

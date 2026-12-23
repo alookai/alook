@@ -14,6 +14,7 @@ export const WORKERD_RUNTIME_PROJECTS = new Set([
   "ws-do-runtime",
   "queue-worker-runtime",
   "email-worker-runtime",
+  "release-host-runtime",
   "auth-runtime",
   "api-runtime",
 ])
@@ -53,6 +54,8 @@ const PROJECT_FILE_WEIGHTS = {
   "ws-do-runtime": 5.0,
   "queue-worker-runtime": 10.0,
   "email-worker-runtime": 10.0,
+  "release-host-runtime": 5.0,
+  "release-host-node": 1.0,
   "api-runtime": 10.0,
   "api-node": 1.0,
   "ci-scripts": 3.5,

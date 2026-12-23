@@ -13,7 +13,7 @@ import {
 } from "./bump-version-lib.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const INDEPENDENT_VERSION_ROOTS = new Set(["tests/utils", "src/benchmark"]);
+const INDEPENDENT_VERSION_ROOTS = new Set(["tests/utils", "src/benchmark", "src/release-host"]);
 const WORKSPACE_DIRS = workspacePackageRoots(ROOT).filter((root) => !INDEPENDENT_VERSION_ROOTS.has(root));
 const DEPLOY_TRIGGER_DIRS = ["src/web", "src/api", "src/email-worker", "src/ws-do", "src/queue-worker"];
 const MIN_CLI_TOMLS = ["src/api/wrangler.toml"];

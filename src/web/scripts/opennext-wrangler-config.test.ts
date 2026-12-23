@@ -278,6 +278,8 @@ describe("Wrangler and Workers configuration", () => {
       '"alook-blog"',
       '"alook-email-worker"',
       '"alook-page-host"',
+      '"alook-release-host"',
+      '"alook-releases"',
     ] as const
 
     it("blocks production IDs, buckets, queues, and service names from leaking into [env.staging]", () => {
