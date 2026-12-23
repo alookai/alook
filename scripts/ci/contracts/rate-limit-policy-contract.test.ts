@@ -232,22 +232,10 @@ const BODY_OR_STORAGE_CALLEES = new Set([
  * ZERO new entries are allowed. Delete each entry as Track 2 adds `checkRateLimit`
  * before body/storage work, and tighten `LEGACY_UNPROTECTED_MUTATING_ROUTES_CEILING`.
  */
-const LEGACY_UNPROTECTED_MUTATING_ROUTES_CEILING = 14
+const LEGACY_UNPROTECTED_MUTATING_ROUTES_CEILING = 2
 const LEGACY_UNPROTECTED_MUTATING_ROUTES = new Set<string>([
-  "src/api/src/routes/attachments.ts:POST /:id/attachments/:attachmentId/preview-token",
   "src/api/src/routes/automation/operations.ts:POST /machines/:id/discover-models",
   "src/api/src/routes/automation/operations.ts:POST /servers/:id/invites",
-  "src/api/src/routes/bots/avatar.ts:POST /:id/avatar",
-  "src/api/src/routes/machines/core.ts:POST /pair",
-  "src/api/src/routes/machines/core.ts:POST /:id/discover-models",
-  "src/api/src/routes/pages.ts:POST /",
-  "src/api/src/routes/pages.ts:PUT /:id",
-  "src/api/src/routes/pages.ts:PUT /:id/doc",
-  "src/api/src/routes/pages.ts:POST /:id/assets",
-  "src/api/src/routes/pages.ts:PUT /:id/cover",
-  "src/api/src/routes/servers/invites-and-icon.ts:POST /:id/icon",
-  "src/api/src/routes/servers/invites-and-icon.ts:POST /:id/invites",
-  "src/api/src/routes/users/profile-and-peers.ts:POST /me/avatar",
 ])
 
 type MutatingRouteRateLimitIssue = {

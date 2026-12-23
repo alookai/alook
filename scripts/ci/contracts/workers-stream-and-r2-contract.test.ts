@@ -40,17 +40,15 @@ export interface WorkersStreamAndR2Violation {
  * ZERO new entries are allowed. Delete each entry as Track 2 converts it to
  * `readBoundedJsonRequest` / `readBoundedTextRequest` until this reaches 0.
  */
-const LEGACY_UNBOUNDED_REQUEST_READ_CEILING = 9
+const LEGACY_UNBOUNDED_REQUEST_READ_CEILING = 7
 const LEGACY_UNBOUNDED_REQUEST_READ_SITES = new Set<string>([
   "src/api/src/routes/bots/session.ts:c.req.raw.json()",
   "src/api/src/routes/channels/create.ts:c.req.raw.json()",
   "src/api/src/routes/channels/item.ts:c.req.raw.json()",
   "src/api/src/routes/channels/participants-batch.ts:c.req.raw.json()",
   "src/api/src/routes/notifications-devices.ts:c.req.raw.text()",
-  "src/api/src/routes/servers/invites-and-icon.ts:c.req.raw.json()",
   "src/api/src/routes/users/account-deletion.ts:c.req.raw.json()",
   "src/api/src/routes/users/inbox.ts:c.req.raw.text()",
-  "src/api/src/routes/users/profile-and-peers.ts:c.req.raw.text()",
 ])
 
 const SYNC_SUBPROCESS_CALLEES = new Set(["execFileSync", "spawnSync"])
