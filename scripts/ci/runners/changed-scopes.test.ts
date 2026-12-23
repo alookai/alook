@@ -1992,6 +1992,32 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/oxlint-tsc-config.test.ts")
   })
 
+  it.each([
+    ["src/web/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
+    ["src/api/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
+    ["src/email-worker/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
+    ["src/queue-worker/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
+    ["src/web/src/app/favicon.ico", "scripts/ci/contracts/generate-readme-badges.test.ts", "scripts/ci/contracts/predev.test.ts"],
+  ])("selects root script contract in affected mode for %s", (path, expectedContract, unrelatedContract) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.jobs.test_linux).toBe(true)
+    expect(result.suites.ci_contracts).toContain(expectedContract)
+    expect(result.suites.ci_contracts).not.toContain(unrelatedContract)
+  })
+
+  it.each([
+    "scripts/ci/contracts/predev.test.ts",
+    "scripts/ci/contracts/generate-readme-badges.test.ts",
+  ])("scopes direct edits to %s incrementally without db_query_check", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.jobs.test_linux).toBe(true)
+    expect(result.jobs.db_query_check).toBe(false)
+    expect(result.suites.ci_contracts).toEqual([path])
+    expect(projectPlan(result).ci_contract_tests).toBe(JSON.stringify([path]))
+  })
+
   it("drops incremental CI contract tests on main smoke and rejects tampered contract lists", () => {
     const communityView = plan(["src/web/src/components/community/messages/example.tsx"])
     const mainSmoke = plan(["src/web/src/components/community/messages/example.tsx"], { mainSmoke: true })

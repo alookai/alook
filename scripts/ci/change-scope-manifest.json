@@ -868,6 +868,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/generate-readme-badges.test.ts",
+      "prefixes": [
+        "src/web/src/app/favicon.ico"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/html-preview-csp-parity-contract.test.ts",
       "prefixes": [
         "src/shared/src/lib/html-preview-csp.ts",
@@ -906,6 +912,15 @@
       "prefixes": [
         "src/",
         "tests/utils/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/predev.test.ts",
+      "prefixes": [
+        "src/web/.dev.vars.example",
+        "src/api/.dev.vars.example",
+        "src/email-worker/.dev.vars.example",
+        "src/queue-worker/.dev.vars.example"
       ]
     },
     {
