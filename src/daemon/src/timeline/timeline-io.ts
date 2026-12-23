@@ -377,6 +377,39 @@ export interface TimelineSweepOptions {
   now?: Date;
   retentionDays?: number;
   signal?: AbortSignal;
+  /**
+   * Optional allowlist of agent directory names owned by this machine.
+   * When provided, only listed direct-child directories are swept (never
+   * scanning or deleting sibling machines' directories under a shared root).
+   * Returning `undefined` from a callback defers sweeping until ownership is known.
+   */
+  allowedAgentIds?: readonly string[] | (() => readonly string[] | undefined);
+}
+
+const SAFE_TIMELINE_AGENT_DIR_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+function resolveSweepAgentNames(
+  workingDirectoryBase: string,
+  allowedAgentIds: TimelineSweepOptions["allowedAgentIds"],
+): string[] | null {
+  if (allowedAgentIds !== undefined) {
+    const resolved = typeof allowedAgentIds === "function" ? allowedAgentIds() : allowedAgentIds;
+    if (resolved === undefined) return null;
+    const valid = new Set<string>();
+    for (const raw of resolved) {
+      if (typeof raw !== "string") continue;
+      if (!SAFE_TIMELINE_AGENT_DIR_RE.test(raw) || /^\.+$/.test(raw) || raw === "daemons") continue;
+      valid.add(raw);
+    }
+    return [...valid].sort();
+  }
+  try {
+    return fs.readdirSync(workingDirectoryBase)
+      .filter((name) => name !== "daemons")
+      .sort();
+  } catch {
+    return null;
+  }
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -397,12 +430,8 @@ export async function sweepTimelineHistory(
     opts.now ?? new Date(),
   );
 
-  let agentNames: string[];
-  try {
-    agentNames = fs.readdirSync(workingDirectoryBase).sort();
-  } catch {
-    return;
-  }
+  const agentNames = resolveSweepAgentNames(workingDirectoryBase, opts.allowedAgentIds);
+  if (!agentNames || agentNames.length === 0) return;
   for (const agentName of agentNames) {
     if (opts.signal?.aborted) return;
     const agentDir = join(workingDirectoryBase, agentName);

@@ -315,6 +315,8 @@ export interface DaemonReconnectOpts {
   serverUrl?: string;
   wsUrl?: string;
   baseDir?: string;
+  startupReceiptPath?: string;
+  installSource?: DaemonInstallSource;
 }
 
 export interface DaemonReconnectDeps {
@@ -657,7 +659,7 @@ export async function daemonStartById(opts: {
     baseDir,
     foreground: opts.foreground,
     ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
-    ...(opts.installSource ?? record.installSource ? { installSource: opts.installSource ?? record.installSource } : {}),
+    ...(opts.installSource ? { installSource: opts.installSource } : {}),
   });
 }
 
@@ -716,6 +718,8 @@ export async function daemonReconnect(
         baseDir,
         resumeRequestId: requestId,
         expectedMachineId: machineId,
+        ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
+        ...(opts.installSource ? { installSource: opts.installSource } : {}),
         onActivationAttempt: () => { activationAttempted = true; },
       });
     } catch (error) {

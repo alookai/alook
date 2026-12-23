@@ -1,6 +1,6 @@
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { execFileSync } from "child_process";
 import {
@@ -283,6 +283,20 @@ describe("probeCommandVersion — version validation + non-interactive spawn", (
     const omitted = scrubAgentSpawnEnv();
     vi.unstubAllEnvs();
     expect(omitted).not.toHaveProperty("ALOOK_PROXY_CONFIG");
+  });
+
+  it("appends dirname(process.execPath) as a trailing PATH fallback during command probes while letting host PATH win", () => {
+    vi.mocked(execFileSync).mockReturnValue("codex 1.2.3\n");
+    const nodeDir = dirname(process.execPath);
+    const delimiter = process.platform === "win32" ? ";" : ":";
+    const hostDir = process.platform === "win32" ? "C:\\HostNode" : "/custom/host-node/bin";
+    const res = probeCommandVersion("codex", [], { env: { PATH: hostDir } }, process.platform);
+    expect(res).toEqual({ ok: true, version: "codex 1.2.3" });
+    const env = (vi.mocked(execFileSync).mock.lastCall?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env ?? {};
+    const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    const parts = (env[pathKey] ?? "").split(delimiter);
+    expect(parts[0]).toBe(hostDir);
+    expect(parts.at(-1)).toBe(nodeDir);
   });
 });
 

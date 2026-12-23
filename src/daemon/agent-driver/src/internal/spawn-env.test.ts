@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mergeEnvLayers, type EnvLayer } from "./spawn-env.js";
+import { appendFallbackPathDir, mergeEnvLayers, type EnvLayer } from "./spawn-env.js";
 
 describe("mergeEnvLayers", () => {
   it("applies non-sensitive layers in ascending precedence (higher wins)", () => {
@@ -37,4 +37,39 @@ describe("mergeEnvLayers", () => {
     expect(env.TOKEN).toBe("real");
   });
 
+});
+
+describe("appendFallbackPathDir", () => {
+  it("appends fallback dir at the trailing end on POSIX so host PATH entries win and avoids duplicates", () => {
+    const withHost = appendFallbackPathDir({ PATH: "/usr/local/bin:/usr/bin" }, "/opt/alook/node/bin", "linux");
+    expect(withHost.PATH).toBe("/usr/local/bin:/usr/bin:/opt/alook/node/bin");
+
+    const alreadyPresent = appendFallbackPathDir({ PATH: "/opt/alook/node/bin/:/usr/bin" }, "/opt/alook/node/bin", "linux");
+    expect(alreadyPresent.PATH).toBe("/opt/alook/node/bin/:/usr/bin");
+
+    const emptyPath = appendFallbackPathDir({}, "/opt/alook/node/bin", "linux");
+    expect(emptyPath.PATH).toBe("/opt/alook/node/bin");
+  });
+
+  it("handles Windows Path casing, semicolon delimiter, case-insensitive deduplication, and ignores foreign POSIX fallback dirs", () => {
+    const withMixedCase = appendFallbackPathDir(
+      { Path: "C:\\Program Files\\nodejs;C:\\Windows\\System32" },
+      "C:\\Users\\alice\\AppData\\Local\\Alook\\runtime\\node",
+      "win32",
+    );
+    expect(withMixedCase.Path).toBe(
+      "C:\\Program Files\\nodejs;C:\\Windows\\System32;C:\\Users\\alice\\AppData\\Local\\Alook\\runtime\\node",
+    );
+    expect(withMixedCase.PATH).toBeUndefined();
+
+    const dedup = appendFallbackPathDir(
+      { Path: "c:\\users\\alice\\appdata\\local\\alook\\runtime\\node\\;C:\\Windows\\System32" },
+      "C:\\Users\\alice\\AppData\\Local\\Alook\\runtime\\node",
+      "win32",
+    );
+    expect(dedup.Path).toBe("c:\\users\\alice\\appdata\\local\\alook\\runtime\\node\\;C:\\Windows\\System32");
+
+    const foreignDir = appendFallbackPathDir({ Path: "C:\\Windows\\System32" }, "/opt/homebrew/bin", "win32");
+    expect(foreignDir.Path).toBe("C:\\Windows\\System32");
+  });
 });

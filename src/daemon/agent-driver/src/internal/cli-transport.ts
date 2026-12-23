@@ -9,7 +9,7 @@ import * as path from "path";
 import type { AdapterLaunchContext } from "./adapter.js";
 import { resolveLaunchFieldsOrDefault } from "./config.js";
 import { assertNonSymlinkDir, writeCliLink, writeFileAtomicNoFollow, writeWindowsBashEnv } from "./cli-link.js";
-import { mergeEnvLayers, type EnvLayer } from "./spawn-env.js";
+import { appendFallbackPathDir, mergeEnvLayers, type EnvLayer } from "./spawn-env.js";
 
 interface PreparedCliTransport {
   /** Per-launch state directory created under the working directory. */
@@ -137,17 +137,22 @@ export async function prepareCliTransport(
   const pathParts = [binDir];
   if (networkPath) pathParts.push(networkPath);
   if (basePath && basePath !== networkPath) pathParts.push(basePath);
-  const pathValue = pathParts.join(pathDelimiter);
+  const pathValue = appendFallbackPathDir(
+    { PATH: pathParts.join(pathDelimiter) },
+    path.dirname(process.execPath),
+    platform,
+  ).PATH!;
   const networkVars: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(resource.networkProtected)) {
     if (key.toUpperCase() === "PATH") continue;
     networkVars[key] = value;
   }
   networkVars.PATH = pathValue;
+  const isJsHost = Boolean(hostCliPath && /\.(?:c|m)?js$/i.test(hostCliPath));
   const cliWrapperPath = hostCliPath
     ? platform === "win32"
       ? path.join(binDir, `${cli.cliName}.cmd`).replaceAll("\\", "/")
-      : useProxyConfig ? path.join(binDir, cli.cliName) : undefined
+      : (useProxyConfig || isJsHost) ? path.join(binDir, cli.cliName) : undefined
     : undefined;
   const cliWrapperOverride = cliWrapperPath ? { [`${cli.envPrefix}_CLI`]: cliWrapperPath } : {};
   const layers: EnvLayer[] = [

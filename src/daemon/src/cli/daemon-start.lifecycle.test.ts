@@ -96,6 +96,37 @@ describe("daemon lifecycle ownership cleanup", () => {
     expect(fs.existsSync(path.join(daemonDir, "daemon.replace.lock"))).toBe(false);
   });
 
+  it("forwards startupReceiptPath and installSource through daemonReconnect into daemonStart", async () => {
+    const { machineId } = writeReconnectState();
+    const start = vi.fn(async () => {});
+    const receiptPath = path.join(baseDir, "run", "start-receipt-reconnect.json");
+
+    await daemonReconnect(
+      {
+        id: machineId,
+        machineKey: "cmt_reconnect_managed",
+        baseDir,
+        startupReceiptPath: receiptPath,
+        installSource: "managed-slot",
+      },
+      {
+        isProcessAlive: () => false,
+        stopExactDaemonPid: vi.fn(async () => {}),
+        start,
+      },
+    );
+
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: "cmt_reconnect_managed",
+        baseDir,
+        expectedMachineId: machineId,
+        startupReceiptPath: receiptPath,
+        installSource: "managed-slot",
+      }),
+    );
+  });
+
   it("preserves a live daemon when its saved credential is missing", async () => {
     const { machineId, daemonDir } = writeReconnectState();
     fs.rmSync(path.join(baseDir, "daemons", `${machineId}.credential.json`));

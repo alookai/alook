@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveOptionalPackage } from "./optional-package.js";
+import { installationLocations, resolveOptionalPackage } from "./optional-package.js";
 import { OptionalSdkDriver } from "./optional-sdk-driver.js";
 import { qoderWorker } from "../adapters/qoder/worker.js";
 
@@ -41,6 +41,18 @@ describe("optional SDK installation discovery", () => {
     mkdirSync(join(lib, "node_modules", "npm", "bin"), { recursive: true });
     writeFileSync(npm, "");
     expect(resolveOptionalPackage("@fixture/sdk", [npm])).toEqual({ entry, version: "global" });
+  });
+
+  it("includes %APPDATA%/npm/__alook_sdk_loader__.cjs on win32 and resolves global npm SDKs from it", () => {
+    const appDataRoot = installation();
+    const npmRoot = join(appDataRoot, "npm");
+    const entry = sdk(npmRoot, "win-appdata");
+    const winLocations = installationLocations({ env: { appdata: appDataRoot }, platform: "win32" });
+    expect(winLocations).toContain(join(appDataRoot, "npm", "__alook_sdk_loader__.cjs"));
+    expect(resolveOptionalPackage("@fixture/sdk", winLocations)).toEqual({ entry, version: "win-appdata" });
+
+    const posixLocations = installationLocations({ env: { APPDATA: appDataRoot }, platform: "linux" });
+    expect(posixLocations).not.toContain(join(appDataRoot, "npm", "__alook_sdk_loader__.cjs"));
   });
 
   it("returns unavailable for an absent or invalid installation", () => {
