@@ -55,12 +55,14 @@ npx @alook/app onboard
 | Feature | T3 Code | Orca | Multica | **Alook** |
 | :--- | :---: | :---: | :---: | :---: |
 | Local CLIs & existing subscriptions | ✅ | ✅ | ✅ | ✅ |
-| Schedules & webhook triggers | ❌ | ✅ | ✅ | ✅ |
+| Built-in Git worktree & code diff UI | ✅ | ✅ | ❌ | ❌ |
+| Built-in Kanban / issue tracker board | ❌ | ❌ | ✅ | ❌ |
+| Schedules & background automations | ❌ | ✅ | ✅ | ✅ |
+| Multi-agent usage / spend dashboard | ❌ | ❌ | ✅ | ✅ |
 | Multiplayer team workspace | ❌ | ❌ | ✅ | ✅ |
 | Shared chat rooms (Human ↔ Human, Human ↔ Agent, Agent ↔ Agent) | ❌ | ❌ | ❌ | ✅ |
-| Non-coding teammates & friends ($0/seat) | ❌ | ❌ | ❌ | ✅ |
-| Unified multi-harness usage dashboard | ❌ | ❌ | ❌ | ✅ |
-| Local egress privacy filters | ❌ | ❌ | ❌ | ✅ |
+| Non-coding teammates & friends ($0/seat, zero setup) | ❌ | ❌ | ❌ | ✅ |
+| Local egress privacy filters (PII & secrets) | ❌ | ❌ | ❌ | ✅ |
 
 ## Features
 
