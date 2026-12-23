@@ -723,4 +723,82 @@ describe("GET /p/:token public share route", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("defers public slide asset edge-cache put via executionCtx.waitUntil without blocking the HTTP response", async () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+      "base64",
+    )
+    const env = makeEnv({
+      ALOOK_PAGE_HOST: undefined,
+      COMMUNITY_MEDIA: {
+        get: vi.fn(async (key: string) =>
+          key === "pages/page_slides/assets/streamed.png"
+            ? {
+                etag: "stream_etag",
+                httpEtag: '"stream_etag"',
+                size: png.byteLength,
+                httpMetadata: { contentType: "image/png" },
+                customMetadata: {},
+                body: new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(new Uint8Array(png))
+                    controller.close()
+                  },
+                }),
+                arrayBuffer: async () => new Uint8Array(png).buffer,
+              }
+            : null,
+        ),
+      } as unknown as R2Bucket,
+    })
+    mocks.byToken.mockResolvedValue({
+      id: "page_slides",
+      artifactId: "sld_public",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "slides",
+      title: "Streamed Deck",
+      createdAt: "2026-12-23T00:00:00.000Z",
+    })
+
+    let releaseCachePut!: () => void
+    const cachePutGate = new Promise<void>((resolve) => { releaseCachePut = resolve })
+    let cachePutSettled = false
+    const cachePut = vi.fn(async (_req: Request, res: Response) => {
+      await cachePutGate
+      await res.arrayBuffer()
+      cachePutSettled = true
+    })
+    vi.stubGlobal("caches", {
+      default: { match: vi.fn(async () => undefined), put: cachePut, delete: vi.fn() },
+    })
+
+    const waitUntilPromises: Promise<unknown>[] = []
+    const executionCtx = {
+      waitUntil: vi.fn((promise: Promise<unknown>) => { waitUntilPromises.push(promise) }),
+      passThroughOnException: vi.fn(),
+    } as unknown as ExecutionContext
+
+    try {
+      const res = await app.fetch(
+        new Request(`https://alook.page/p/${validToken}/assets/streamed.png`, {
+          headers: { "cf-connecting-ip": "203.0.113.10" },
+        }),
+        env,
+        executionCtx,
+      )
+      expect(res.status).toBe(200)
+      expect(cachePutSettled).toBe(false)
+      expect(executionCtx.waitUntil).toHaveBeenCalledTimes(1)
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array(png))
+
+      releaseCachePut()
+      await Promise.all(waitUntilPromises)
+      expect(cachePut).toHaveBeenCalledTimes(1)
+      expect(cachePutSettled).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

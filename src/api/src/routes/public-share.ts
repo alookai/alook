@@ -30,6 +30,7 @@ import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { servePageAssetResponse } from "./pages"
+import { tryGetExecutionCtx } from "./route-helpers"
 
 const PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS = {
   "Content-Type": "text/plain; charset=utf-8",
@@ -226,6 +227,12 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     "private, no-cache",
     notFound,
   )
-  await putPublicSlideAssetEdgeCache(parsed.data, name, response)
+  const cacheWrite = putPublicSlideAssetEdgeCache(parsed.data, name, response)
+  const executionCtx = tryGetExecutionCtx(c)
+  if (executionCtx) {
+    executionCtx.waitUntil(cacheWrite)
+  } else {
+    await cacheWrite
+  }
   return response
 })
