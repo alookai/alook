@@ -63,7 +63,6 @@ npx @alook/app onboard
 | Multi-agent usage / spend dashboard | ❌ | ❌ | ✅ | ✅ |
 | Multiplayer team workspace | ❌ | ❌ | ✅ | ✅ |
 | Shared chat rooms (Human ↔ Human, Human ↔ Agent, Agent ↔ Agent) | ❌ | ❌ | ❌ | ✅ |
-| Non-coding teammates & friends ($0/seat, zero setup) | ❌ | ❌ | ❌ | ✅ |
 | Local egress privacy filters (PII & secrets) | ❌ | ❌ | ❌ | ✅ |
 
 ## Features
