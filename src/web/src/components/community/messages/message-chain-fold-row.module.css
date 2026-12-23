@@ -18,6 +18,14 @@
 .chevron { color: color-mix(in oklab, var(--foreground) 65%, transparent); }
 .chevronExpanded { color: var(--primary); }
 
+@media (max-width: 639.98px) {
+  .turnOff::before {
+    content: "";
+    position: absolute;
+    inset: -6px -6px -10px -6px;
+  }
+}
+
 @media (hover: hover) {
   .trigger:hover .surface {
     border-color: color-mix(in oklab, var(--foreground) 25%, transparent);

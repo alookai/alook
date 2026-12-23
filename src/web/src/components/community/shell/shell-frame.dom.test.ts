@@ -646,6 +646,7 @@ describe("ShellFrame orchestration", () => {
       "navigatePath",
       "openPage",
       "openProfile",
+      "openUserSettings",
       "previewAttachment",
       "previewForwardedMessages",
       "previewImage",

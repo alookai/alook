@@ -1300,25 +1300,16 @@ describe("MessageList virtualized scroll integration", () => {
   it("keeps clicked MessageChainFoldRow pixel-locked on expand, collapse, and simultaneous above-viewport accordion collapse, and re-attaches to following at tail", () => {
     const at = (sec: number) => new Date(Date.UTC(2026, 11, 22, 10, 0, 0) + sec * 1000).toISOString()
     const messages: Msg[] = [
-      // Leading replyTo chain A (opener a0 + 5 folded replies a1..a5 + conclusion a6)
-      {
-        id: "a0",
-        type: "chat" as const,
-        seq: 1,
-        authorId: "human-gus",
-        authorName: "Viewer",
-        content: "Chain A opener",
-        createdAt: at(0),
-      },
+      // Leading replyTo chain A (off-window opener + 5 folded replies a1..a5 + conclusion a6)
       ...Array.from({ length: 6 }, (_, i) => ({
         id: `a${i + 1}`,
         type: "chat" as const,
-        seq: i + 2,
+        seq: i + 1,
         authorId: "member-a",
         authorName: "Alex",
-        replyTo: { id: i === 0 ? "a0" : `a${i}`, authorId: i === 0 ? "human-gus" : "member-a", authorName: i === 0 ? "Viewer" : "Alex", text: `Chain A step ${i}` },
+        replyTo: { id: i === 0 ? "a0-off-window" : `a${i}`, authorId: i === 0 ? "human-gus" : "member-a", authorName: i === 0 ? "Viewer" : "Alex", text: `Chain A step ${i}` },
         content: `Chain A step ${i + 1}`,
-        createdAt: at((i + 1) * 10),
+        createdAt: at(i * 10),
       })),
       // Viewer spacer messages so Chain A sits above the viewport when viewing Chain B
       ...Array.from({ length: 10 }, (_, i) => ({

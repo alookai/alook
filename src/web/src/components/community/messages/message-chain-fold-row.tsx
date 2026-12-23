@@ -191,7 +191,10 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
               data-slot="message-chain-fold-turn-off"
               aria-label="Turn off in Appearance settings"
               onClick={onOpenFoldSettings}
-              className="relative inline-flex h-7 shrink-0 cursor-pointer items-center rounded whitespace-nowrap text-xs font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring before:absolute before:-top-1.5 before:-bottom-2.5 before:-inset-x-1.5 before:content-[''] sm:before:hidden"
+              className={cn(
+                styles.turnOff,
+                "relative inline-flex h-7 shrink-0 cursor-pointer items-center rounded whitespace-nowrap text-xs font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              )}
             >
               Turn off
             </button>
