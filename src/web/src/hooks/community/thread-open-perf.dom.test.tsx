@@ -9,12 +9,13 @@ import { conversationEntryFixture, seedConversationEntry } from "@/test/conversa
 import { channelResourceFixture, messageProfilesFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { captureCommunityLiveSnapshotToken, publishCommunityChannelMetadata, publishCommunityMessages } from "@/lib/community-db/sync"
-import { conversationEntryOptions, seedEmptyCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
+import { conversationEntryOptions, seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
 import { cachedConversationNavigationHref, prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
 import { communityKeys } from "@/lib/query-keys"
 import { messageWindowPage, type MessagesPageParam } from "@/lib/community/models/message"
 import type { MessageWindowData } from "@/lib/community/messages/message-window"
 import { useCreateThread } from "@/hooks/community/mutations/messages"
+import { useCreateForumThread } from "@/hooks/community/mutations/forum"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import { useMessage } from "@/hooks/community/use-message"
@@ -274,7 +275,7 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
     expect(taggedData).toBeUndefined()
   })
 
-  it("P1-3: seedEmptyCreatedThreadEntry guards deleted-message threads, concurrent WS replies, and sets group-DM isPrivate=true", async () => {
+  it("P1-3: seedCreatedThreadEntry guards deleted-message threads, concurrent WS replies, initialMessage invariants, and sets group-DM isPrivate=true", async () => {
     const owner = await createCommunityQueryOwner()
     await seedConversationEntry(owner.client, conversationEntryFixture())
 
@@ -289,7 +290,7 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
       messageCount: 0,
       lastMessageAt: "2026-10-02T00:05:00.000Z",
     })
-    await seedEmptyCreatedThreadEntry(owner.client, deletedMsgsThread, "m1", {
+    await seedCreatedThreadEntry(owner.client, deletedMsgsThread, "m1", {
       token: captureCommunityLiveSnapshotToken(owner.client, "thr_deleted_msgs"),
     })
     expect(owner.client.getQueryData(communityKeys.channelMessagesWindow("thr_deleted_msgs", { mode: "newest" }, null))).toBeUndefined()
@@ -309,7 +310,7 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
     const raceWindowKey = communityKeys.channelMessagesWindow("thr_ws_race", { mode: "newest" }, null)
     const wsPage = messageWindowPage({ messages: [wsReply], profiles: messageProfilesFixture([wsReply]), hasMore: false, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 1 })
     owner.client.setQueryData<MessageWindowData>(raceWindowKey, { pages: [wsPage], pageParams: [{ mode: "newest" } as MessagesPageParam] })
-    await seedEmptyCreatedThreadEntry(owner.client, raceThread, "m1", {
+    await seedCreatedThreadEntry(owner.client, raceThread, "m1", {
       token: captureCommunityLiveSnapshotToken(owner.client, "thr_ws_race"),
     })
     const preserved = owner.client.getQueryData<MessageWindowData>(raceWindowKey)
@@ -326,11 +327,69 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
       messageCount: 0,
       lastMessageAt: null,
     })
-    await seedEmptyCreatedThreadEntry(owner.client, gdmThread, "m_gdm_1", {
+    await seedCreatedThreadEntry(owner.client, gdmThread, "m_gdm_1", {
       token: captureCommunityLiveSnapshotToken(owner.client, "thr_gdm_private"),
     })
     const gdmEntry = owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("thr_gdm_private") })[0]?.state.data as { access?: { isPrivate?: boolean } } | undefined
     expect(gdmEntry?.access?.isPrivate).toBe(true)
+
+    // 4) Initial-message guards abort on seq !== 1, messageCount !== 1, or channelId mismatch (never hide concurrent replies)
+    const badSeqThread = channelResourceFixture({
+      id: "thr_bad_seq",
+      serverId: "s1",
+      type: "thread",
+      parentChannelId: "c1",
+      parentMessageId: "m1",
+      name: "Seq 2 thread",
+      messageCount: 1,
+      lastMessageAt: "2026-10-02T00:05:00.000Z",
+    })
+    await seedCreatedThreadEntry(
+      owner.client,
+      badSeqThread,
+      "m1",
+      { token: captureCommunityLiveSnapshotToken(owner.client, "thr_bad_seq") },
+      messageResourceFixture({ id: "m_seq2", channelId: "thr_bad_seq", seq: 2, content: "Second message" }),
+    )
+    expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("thr_bad_seq") })).toHaveLength(0)
+
+    const multiMsgThread = channelResourceFixture({
+      id: "thr_multi_msg",
+      serverId: "s1",
+      type: "thread",
+      parentChannelId: "c1",
+      parentMessageId: "m1",
+      name: "Multi-message thread",
+      messageCount: 2,
+      lastMessageAt: "2026-10-02T00:06:00.000Z",
+    })
+    await seedCreatedThreadEntry(
+      owner.client,
+      multiMsgThread,
+      "m1",
+      { token: captureCommunityLiveSnapshotToken(owner.client, "thr_multi_msg") },
+      messageResourceFixture({ id: "m_seq1_multi", channelId: "thr_multi_msg", seq: 1, content: "First message" }),
+    )
+    expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("thr_multi_msg") })).toHaveLength(0)
+
+    const wrongChannelThread = channelResourceFixture({
+      id: "thr_wrong_ch",
+      serverId: "s1",
+      type: "thread",
+      parentChannelId: "c1",
+      parentMessageId: "m1",
+      name: "Wrong channel thread",
+      messageCount: 1,
+      lastMessageAt: "2026-10-02T00:06:00.000Z",
+    })
+    await seedCreatedThreadEntry(
+      owner.client,
+      wrongChannelThread,
+      "m1",
+      { token: captureCommunityLiveSnapshotToken(owner.client, "thr_wrong_ch") },
+      messageResourceFixture({ id: "m_foreign", channelId: "thr_other", seq: 1, content: "Foreign channel" }),
+    )
+    expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("thr_wrong_ch") })).toHaveLength(0)
   })
 
   it("P2-5: sync-messages does not regress newer real-time archived=true or higher messageCount on stale paginated responses", async () => {
@@ -377,5 +436,122 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
     expect(merged?.archived).toBe(true)
     expect(merged?.messageCount).toBe(5)
     expect(merged?.lastMessageAt).toBe("2026-10-02T01:00:00.000Z")
+  })
+
+  it("mounts a newly created forum post in 1 total POST RTT with 0 GET /channels/:id, 0 GET /messages?entry=1, 0 GET /pins, 0 GET /messages/:id calls", async () => {
+    const owner = await createCommunityQueryOwner()
+    const forumChannel = channelResourceFixture({
+      id: "forum_1",
+      serverId: "s1",
+      type: "forum",
+      name: "Ideas",
+    })
+    await publishCommunityChannelMetadata(owner.client, {
+      metadata: forumChannel,
+      proof: { token: captureCommunityLiveSnapshotToken(owner.client, "forum_1") },
+    })
+
+    const opener = messageResourceFixture({
+      id: "m_forum_opener",
+      channelId: "forum_1",
+      seq: 1,
+      content: "Zero-RTT forum post",
+      authorId: "viewer",
+      authorName: "Viewer",
+      authorAvatarVersion: 0,
+      clientNonce: "fp_1:opener",
+    })
+    const createdThread = channelResourceFixture({
+      id: "thr_forum_1rtt",
+      serverId: "s1",
+      type: "thread",
+      parentChannelId: "forum_1",
+      parentMessageId: opener.id,
+      name: "Zero-RTT forum post",
+      messageCount: 1,
+      lastMessageAt: "2026-10-09T01:00:00.000Z",
+      creatorId: "viewer",
+    })
+    const initialReply = messageResourceFixture({
+      id: "m_forum_reply_1",
+      channelId: createdThread.id,
+      seq: 1,
+      content: "Initial forum body",
+      authorId: "viewer",
+      authorName: "Viewer",
+      authorAvatarVersion: 0,
+      clientNonce: "fp_1:reply",
+      createdAt: "2026-10-09T01:00:00.000Z",
+    })
+    apiFetchMock.mockResolvedValueOnce({
+      profiles: messageProfilesFixture([opener]),
+      message: opener,
+      deduped: false,
+      threadId: createdThread.id,
+      thread: createdThread,
+      initialReply: {
+        message: initialReply,
+        profiles: messageProfilesFixture([initialReply]),
+        deduped: false,
+      },
+    })
+
+    const wrapper = ({ children }: React.PropsWithChildren) => (
+      <QueryClientProvider client={owner.client}>
+        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+          <CommunityDbProvider registry={owner.registry}>
+            <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.com", name: "Viewer", discriminator: "0001", avatar: "V" }}>
+              {children}
+            </CurrentUserProvider>
+          </CommunityDbProvider>
+        </CommunityRuntimeProvider>
+      </QueryClientProvider>
+    )
+
+    const createHook = renderHook(() => useCreateForumThread(), { wrapper })
+    await act(async () => {
+      const created = await createHook.result.current.mutateAsync({
+        nonce: "fp_1",
+        channelId: "forum_1",
+        name: "Zero-RTT forum post",
+        content: "Initial forum body",
+      })
+      expect(created.threadId).toBe("thr_forum_1rtt")
+    })
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    expect(apiFetchMock.mock.calls[0]?.[0]).toBe("/api/community/channels/forum_1/messages")
+    apiFetchMock.mockClear()
+
+    await prepareNavigationMetadata(owner.client, "/c/channels/s1/thr_forum_1rtt")
+
+    const surfaceHook = renderHook(() => {
+      const metadata = useChannelMetadata("s1", "thr_forum_1rtt")
+      const feed = useChannelMessageFeed({
+        channelId: "thr_forum_1rtt",
+        serverId: "s1",
+        viewerUserId: "viewer",
+      })
+      const openerState = useMessage(opener.id, { channelId: "forum_1", serverId: "s1" })
+      return { metadata, feed, opener: openerState }
+    }, { wrapper })
+
+    expect(surfaceHook.result.current.metadata.canRead).toBe(true)
+    expect(surfaceHook.result.current.metadata.windowReady).toBe(true)
+    expect(surfaceHook.result.current.feed.isLoading).toBe(false)
+    expect(surfaceHook.result.current.feed.navigationBlocked).toBe(false)
+    expect(surfaceHook.result.current.feed.messages.map((m) => m.content)).toEqual(["Initial forum body"])
+    expect(surfaceHook.result.current.opener.message).toMatchObject({ id: opener.id, content: "Zero-RTT forum post" })
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const getPaths = apiFetchMock.mock.calls
+      .filter(([, options]) => !options?.method || options.method === "GET")
+      .map(([path]) => String(path))
+    expect(getPaths).toEqual([])
+
+    surfaceHook.unmount()
+    createHook.unmount()
   })
 })

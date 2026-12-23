@@ -105,16 +105,77 @@ function mockForumCreation(nonce: string, title: string, content: string, held?:
 }
 
 describe("Native forum creation", () => {
-  it("POSTs opener and reply with exact nonce suffixes and optional fields omitted", async () => {
+  it("POSTs opener and reply with exact nonce suffixes and falls back to legacy 3-RTT when server omits inline thread/initialReply", async () => {
     const view = await setup()
     mockForumCreation("command_1", "hi", "body")
     await act(async () => { await view.view.result.current.create.mutateAsync({ nonce: "command_1", channelId: "forum_1", name: "hi", content: "body" }) })
     expect(mocks.api).toHaveBeenCalledTimes(3)
     expect(mocks.api.mock.calls[1][0]).toBe("/api/community/channels/p_new")
     expect(mocks.api.mock.calls[0][0]).toBe("/api/community/channels/forum_1/messages")
-    expect(JSON.parse(mocks.api.mock.calls[0][1].body)).toEqual({ content: "hi", nonce: "command_1:opener" })
+    expect(JSON.parse(mocks.api.mock.calls[0][1].body)).toEqual({
+      content: "hi",
+      nonce: "command_1:opener",
+      initialReply: { content: "body", nonce: "command_1:reply" },
+    })
     expect(mocks.api.mock.calls[2][0]).toBe("/api/community/channels/p_new/messages")
     expect(JSON.parse(mocks.api.mock.calls[2][1].body)).toEqual({ content: "body", nonce: "command_1:reply" })
+  })
+  it("completes in 1 HTTP RTT and seeds opener, child, reply, and conversationEntry when server returns inline thread + initialReply", async () => {
+    const view = await setup()
+    const opener = messageResourceFixture({ id: "created-opener-1rtt", channelId: "forum_1", seq: 41, content: "Fast title", authorId: "viewer", authorName: "Viewer", authorAvatarVersion: 0, clientNonce: "fast_1:opener" })
+    const child = channelResourceFixture({ id: "p_fast", serverId: "server_1", type: "thread", parentChannelId: "forum_1", parentMessageId: opener.id, name: "Fast title", messageCount: 1, lastMessageAt: "2026-10-09T01:00:00.000Z" })
+    const reply = messageResourceFixture({ id: "created-reply-1rtt", channelId: child.id, seq: 1, content: "Fast body", authorId: "viewer", authorName: "Viewer", authorAvatarVersion: 0, clientNonce: "fast_1:reply", createdAt: "2026-10-09T01:00:00.000Z" })
+    const response = new Response(null, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
+    const posted = decodeCommunityReadResponse("/api/community/channels/forum_1/messages", "POST", response, {
+      profiles: messageProfilesFixture([opener]),
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      channelId: "forum_1",
+      message: opener,
+      deduped: false,
+      threadId: child.id,
+      thread: child,
+      initialReply: {
+        message: reply,
+        profiles: messageProfilesFixture([reply]),
+        deduped: false,
+      },
+    })
+    mocks.api.mockResolvedValueOnce(posted)
+    await act(async () => {
+      const result = await view.view.result.current.create.mutateAsync({ nonce: "fast_1", channelId: "forum_1", name: "Fast title", content: "Fast body" })
+      expect(result.threadId).toBe("p_fast")
+    })
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+    expect(mocks.api.mock.calls[0][0]).toBe("/api/community/channels/forum_1/messages")
+    expect(view.registry.collections.channels.get("p_fast")).toMatchObject({ id: "p_fast", parentChannelId: "forum_1", parentMessageId: opener.id, messageCount: 1 })
+    expect(view.registry.collections.messages.get(reply.id)).toMatchObject({ channelId: "p_fast", content: "Fast body", seq: 1 })
+    expect(view.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("p_fast") }).length).toBeGreaterThanOrEqual(2)
+  })
+  it("skips seeding conversationEntry on deduped forum creation replay so concurrent replies are never hidden", async () => {
+    const view = await setup()
+    const opener = messageResourceFixture({ id: "created-opener-dedup", channelId: "forum_1", seq: 42, content: "Retry title", authorId: "viewer", authorName: "Viewer", authorAvatarVersion: 0, clientNonce: "dedup_1:opener" })
+    const child = channelResourceFixture({ id: "p_dedup", serverId: "server_1", type: "thread", parentChannelId: "forum_1", parentMessageId: opener.id, name: "Retry title", messageCount: 1, lastMessageAt: "2026-10-09T01:00:00.000Z" })
+    const reply = messageResourceFixture({ id: "created-reply-dedup", channelId: child.id, seq: 1, content: "Retry body", authorId: "viewer", authorName: "Viewer", authorAvatarVersion: 0, clientNonce: "dedup_1:reply", createdAt: "2026-10-09T01:00:00.000Z" })
+    const response = new Response(null, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
+    const posted = decodeCommunityReadResponse("/api/community/channels/forum_1/messages", "POST", response, {
+      profiles: messageProfilesFixture([opener]),
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      channelId: "forum_1",
+      message: opener,
+      deduped: true,
+      threadId: child.id,
+      thread: child,
+      initialReply: {
+        message: reply,
+        profiles: messageProfilesFixture([reply]),
+        deduped: true,
+      },
+    })
+    mocks.api.mockResolvedValueOnce(posted)
+    await act(async () => {
+      await view.view.result.current.create.mutateAsync({ nonce: "dedup_1", channelId: "forum_1", name: "Retry title", content: "Retry body" })
+    })
+    expect(view.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("p_dedup") })).toHaveLength(0)
   })
   it("publishes the actual returned opener and linked child before the reply settles", async () => {
     const view = await setup(), held = deferred()
@@ -131,7 +192,13 @@ describe("Native forum creation", () => {
     const view = await setup(), attachments = [{ id: "att_1", filename: "abc.png", contentType: "image/png", size: 100, width: 10, height: 10 }]
     mockForumCreation("command_1", "heads up", "Heads up @everyone")
     await act(async () => { await view.view.result.current.create.mutateAsync({ nonce: "command_1", channelId: "forum_1", name: "heads up", content: "Heads up @everyone", attachments, mentionType: "everyone" }) })
-    expect(JSON.parse(mocks.api.mock.calls[0][1].body)).toEqual({ content: "heads up", attachments: ["att_1"], mentionType: "everyone", nonce: "command_1:opener" })
+    expect(JSON.parse(mocks.api.mock.calls[0][1].body)).toEqual({
+      content: "heads up",
+      attachments: ["att_1"],
+      mentionType: "everyone",
+      nonce: "command_1:opener",
+      initialReply: { content: "Heads up @everyone", attachments: ["att_1"], nonce: "command_1:reply" },
+    })
     expect(JSON.parse(mocks.api.mock.calls[2][1].body).attachments).toEqual(["att_1"])
   })
   it("invalidates the original composed forum list on success", async () => {

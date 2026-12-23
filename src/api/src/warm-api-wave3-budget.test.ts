@@ -2011,4 +2011,282 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       sqlite.prepare(`DELETE FROM community_channel_member WHERE id = 'cm-gdm-bmain'`).run()
     }
   })
+
+  it("WAE Wave 3: forum single-RTT create returns thread + initialReply with 0 getThreadChannelByParentMessage read-backs, idempotent replay, and partial-failure fallback", async () => {
+    sqlite.prepare(
+      `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission)
+       VALUES ('ch-forum-w3', 'srv-1', NULL, 'ideas', 'forum', '', 9, NULL, 'u-alice', 0, 0, NULL, NULL, ?, 'everyone', 'write')`,
+    ).run(oldIso)
+
+    const threadLookupSpy = vi.spyOn(queries.communityChannel, "getThreadChannelByParentMessage")
+    const createdThreadIds: string[] = []
+    try {
+      // 1) Fresh single-RTT forum post create (opener + thread + initialReply in 1 HTTP POST, 0 thread read-backs!)
+      budgeted.reset()
+      const res = await callApi("/api/community/channels/ch-forum-w3/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          content: "Launch checklist",
+          nonce: "w3-forum-1:opener",
+          initialReply: {
+            content: "First post body",
+            nonce: "w3-forum-1:reply",
+          },
+        }),
+      })
+      const createSyncWaves = budgeted.counters.d1Waves
+      const createSyncRpcs = budgeted.counters.d1Rpcs
+      expect(res.status).toBe(201)
+      const body = (await res.json()) as {
+        message: { id: string; content: string }
+        threadId: string
+        thread?: { id: string; parentChannelId: string; parentMessageId: string; messageCount: number; lastMessageAt: string | null }
+        initialReply?: { message: { id: string; channelId: string; seq: number; content: string; createdAt: string }; profiles: Array<{ id: string }>; deduped: boolean }
+      }
+      createdThreadIds.push(body.threadId)
+      expect(body.thread).toMatchObject({
+        id: body.threadId,
+        parentChannelId: "ch-forum-w3",
+        parentMessageId: body.message.id,
+        messageCount: 1,
+      })
+      expect(body.initialReply?.message).toMatchObject({
+        channelId: body.threadId,
+        seq: 1,
+        content: "First post body",
+      })
+      expect(body.initialReply?.deduped).toBe(false)
+      expect(body.initialReply?.profiles.some((p) => p.id === "u-alice")).toBe(true)
+      expect(body.thread?.lastMessageAt).toBe(body.initialReply?.message.createdAt)
+      expect(threadLookupSpy).not.toHaveBeenCalled()
+      expect(createSyncWaves).toBeLessThanOrEqual(7)
+      expect(createSyncRpcs).toBeLessThanOrEqual(10)
+      await flushWaitUntil()
+
+      // 2) Idempotent retry deduplicates both opener and initialReply cleanly without regressing newer thread.lastMessageAt
+      const newerActivityAt = "2099-01-01T00:00:00.000Z"
+      sqlite.prepare(`UPDATE community_channel SET last_message_at = ? WHERE id = ?`).run(newerActivityAt, body.threadId)
+      const replayRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          content: "Launch checklist",
+          nonce: "w3-forum-1:opener",
+          initialReply: {
+            content: "First post body",
+            nonce: "w3-forum-1:reply",
+          },
+        }),
+      })
+      expect(replayRes.status).toBe(200)
+      const replayBody = (await replayRes.json()) as typeof body & { deduped: boolean }
+      expect(replayBody.deduped).toBe(true)
+      expect(replayBody.threadId).toBe(body.threadId)
+      expect(replayBody.thread?.lastMessageAt).toBe(newerActivityAt)
+      expect(replayBody.initialReply?.deduped).toBe(true)
+      expect(replayBody.initialReply?.message.id).toBe(body.initialReply?.message.id)
+
+      // 3) Partial initialReply failure (missing attachment) still returns 201 + thread without initialReply so client falls back
+      const partialRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          content: "Partial post",
+          nonce: "w3-forum-partial:opener",
+          initialReply: {
+            content: "Body with bad attachment",
+            attachments: ["att-does-not-exist"],
+            nonce: "w3-forum-partial:reply",
+          },
+        }),
+      })
+      expect(partialRes.status).toBe(201)
+      const partialBody = (await partialRes.json()) as typeof body
+      createdThreadIds.push(partialBody.threadId)
+      expect(partialBody.thread).toMatchObject({
+        id: partialBody.threadId,
+        parentChannelId: "ch-forum-w3",
+        messageCount: 0,
+      })
+      expect(partialBody.initialReply).toBeUndefined()
+      await flushWaitUntil()
+
+      // 4) Invalid srv: nonce on initialReply rejected with 400 before creating opener
+      const badNonceRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          content: "Bad reply nonce",
+          nonce: "w3-forum-bad:opener",
+          initialReply: { content: "body", nonce: "srv:reserved" },
+        }),
+      })
+      expect(badNonceRes.status).toBe(400)
+
+      // 5) Desktop local bot @mentioned in initialReply surfaces in top-level body.localWakes (with canonical thread ref)
+      const noticeChannelSpy = vi.spyOn(queries.communityAgentInbox, "resolveUnreadNoticeChannel")
+      try {
+        const wakeRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
+          method: "POST",
+          headers: humanHeaders("tok-alice", {
+            "content-type": "application/json",
+            [LOCAL_MACHINE_ID_HEADER]: "mach-1",
+          }),
+          body: JSON.stringify({
+            content: "Review request",
+            nonce: "w3-forum-wake:opener",
+            initialReply: {
+              content: "Please check this @mainbot#2001",
+              nonce: "w3-forum-wake:reply",
+            },
+          }),
+        })
+        expect(wakeRes.status).toBe(201)
+        const wakeBody = (await wakeRes.json()) as typeof body & {
+          message: { id: string; seq: number }
+          localWakes?: Array<{ agentId: string; unreadNotice: { channel: string; channelId?: string; latestSeq: number } }>
+          initialReply?: Record<string, unknown>
+        }
+        createdThreadIds.push(wakeBody.threadId)
+        expect(wakeBody.initialReply).toBeDefined()
+        expect("localWakes" in (wakeBody.initialReply ?? {})).toBe(false)
+        const replyWake = (wakeBody.localWakes ?? []).find(
+          (w) => w.agentId === "b-main" && w.unreadNotice.channelId === wakeBody.threadId,
+        )
+        expect(replyWake).toBeDefined()
+        expect(replyWake?.unreadNotice.channel).toBe(`/studio#0042/ideas/#${wakeBody.message.seq}`)
+        expect(replyWake?.unreadNotice.latestSeq).toBe(1)
+        expect(
+          noticeChannelSpy.mock.calls.filter((call) => call[1]?.channelId === wakeBody.threadId),
+        ).toHaveLength(0)
+        await flushWaitUntil()
+      } finally {
+        noticeChannelSpy.mockRestore()
+      }
+
+      // 6) Thrown error during initialReply degrades to 201 + thread (omitting initialReply) AND still broadcasts opener
+      const origCreateMessage = queries.communityMessage.createMessage
+      let createMessageCallCount = 0
+      const createMsgSpy = vi.spyOn(queries.communityMessage, "createMessage").mockImplementation((...args) => {
+        createMessageCallCount += 1
+        if (createMessageCallCount === 2) {
+          return Promise.reject(new Error("simulated D1 timeout during initialReply"))
+        }
+        return origCreateMessage(...args)
+      })
+      const broadcastCallsBefore = wsDoCompleted
+      try {
+        const thrownRes = await callApi("/api/community/channels/ch-forum-w3/messages", {
+          method: "POST",
+          headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+          body: JSON.stringify({
+            content: "Opener survives reply throw",
+            nonce: "w3-forum-throw:opener",
+            initialReply: {
+              content: "Will throw on insert",
+              nonce: "w3-forum-throw:reply",
+            },
+          }),
+        })
+        expect(thrownRes.status).toBe(201)
+        const thrownBody = (await thrownRes.json()) as typeof body
+        createdThreadIds.push(thrownBody.threadId)
+        expect(thrownBody.thread).toMatchObject({
+          id: thrownBody.threadId,
+          parentChannelId: "ch-forum-w3",
+          messageCount: 0,
+        })
+        expect(thrownBody.initialReply).toBeUndefined()
+        await flushWaitUntil()
+        expect(wsDoCompleted).toBeGreaterThan(broadcastCallsBefore)
+      } finally {
+        createMsgSpy.mockRestore()
+      }
+    } finally {
+      threadLookupSpy.mockRestore()
+      for (const tid of createdThreadIds) {
+        sqlite.prepare(`DELETE FROM community_message WHERE channel_id = ?`).run(tid)
+        sqlite.prepare(`DELETE FROM community_channel_member WHERE channel_id = ?`).run(tid)
+        sqlite.prepare(`DELETE FROM account_channel_cursor WHERE channel_id = ?`).run(tid)
+        sqlite.prepare(`DELETE FROM community_channel WHERE id = ?`).run(tid)
+      }
+      sqlite.prepare(`DELETE FROM community_message WHERE channel_id = 'ch-forum-w3'`).run()
+      sqlite.prepare(`DELETE FROM community_channel WHERE id = 'ch-forum-w3'`).run()
+    }
+  })
+
+  it("WAE Wave 3: bot POST /channels/resolve/attachments?target=... collapses target authz to single resolveMessageTarget wave while preserving 403/404", async () => {
+    const prevBucket = env.COMMUNITY_MEDIA
+    const storedObjects = new Map<string, { size: number; sha256: Uint8Array }>()
+    env.COMMUNITY_MEDIA = {
+      put: vi.fn(async (key: string, body: unknown, opts?: { sha256?: string }) => {
+        const size = body instanceof Blob ? body.size : body instanceof Uint8Array ? body.byteLength : 0
+        const sha256 = Buffer.from(opts?.sha256 ?? "", "hex")
+        storedObjects.set(key, { size, sha256 })
+        return { key, size, checksums: { sha256 } }
+      }),
+      head: vi.fn(async (key: string) => {
+        const item = storedObjects.get(key)
+        return item ? { key, size: item.size, checksums: { sha256: item.sha256 } } : null
+      }),
+    } as unknown as R2Bucket
+
+    try {
+      const form = new FormData()
+      form.append("file", new File(["hello attachment"], "note.txt", { type: "text/plain" }))
+      budgeted.reset()
+      const res = await callApi("/api/community/channels/resolve/attachments?target=%2Fstudio%230042%2Fgeneral", {
+        method: "POST",
+        headers: { authorization: `Bearer ${botBearer}` },
+        body: form,
+      })
+      const uploadWaves = budgeted.counters.d1Waves
+      const uploadRpcs = budgeted.counters.d1Rpcs
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { id: string; filename: string }
+      expect(body.id).toBeTruthy()
+      expect(body.filename).toBe("note.txt")
+      expect(uploadWaves).toBeLessThanOrEqual(4)
+      expect(uploadRpcs).toBeLessThanOrEqual(4)
+      sqlite.prepare(`DELETE FROM community_attachment WHERE id = ?`).run(body.id)
+
+      // Forbidden private channel target returns 404 (not leaked)
+      const formDenied = new FormData()
+      formDenied.append("file", new File(["nope"], "nope.txt", { type: "text/plain" }))
+      const deniedRes = await callApi("/api/community/channels/resolve/attachments?target=%2Fstudio%230042%2Fsecret", {
+        method: "POST",
+        headers: { authorization: `Bearer ${botBearer}` },
+        body: formDenied,
+      })
+      expect(deniedRes.status).toBe(404)
+
+      // Read-only bot channel target returns 403 "This channel is read-only"
+      sqlite.prepare(
+        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-alice'`,
+      ).run()
+      sqlite.prepare(
+        `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission)
+         VALUES ('ch-readonly-bot', 'srv-1', 'cat-pub', 'announcements-ro', 'text', '', 99, NULL, 'u-alice', 0, 0, NULL, NULL, ?, 'everyone', 'read')`,
+      ).run(oldIso)
+      try {
+        const formRo = new FormData()
+        formRo.append("file", new File(["nope"], "ro.txt", { type: "text/plain" }))
+        const roRes = await callApi("/api/community/channels/resolve/attachments?target=%2Fstudio%230042%2Fannouncements-ro", {
+          method: "POST",
+          headers: { authorization: `Bearer ${botBearer}` },
+          body: formRo,
+        })
+        expect(roRes.status).toBe(403)
+        expect(await roRes.json()).toEqual({ error: "This channel is read-only" })
+      } finally {
+        sqlite.prepare(`DELETE FROM community_channel WHERE id = 'ch-readonly-bot'`).run()
+        sqlite.prepare(
+          `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'u-alice'`,
+        ).run()
+      }
+    } finally {
+      env.COMMUNITY_MEDIA = prevBucket
+    }
+  })
 })

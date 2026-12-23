@@ -407,7 +407,19 @@ export const CommunityMessageReadSchema = z.object({ ...envelope,
   if (read.message.channelId !== read.channelId) ctx.addIssue({ code: "custom", path: ["message", "channelId"], message: "Message resource scope mismatch" })
   validateRelatedMessageGraph({ messages: [read.message], relatedMessages: read.relatedMessages, profiles: read.profiles }, ctx)
 })
-export const CommunityMessagePostedSchema = CommunityMessageReadSchema.safeExtend({ deduped: z.boolean(), threadId: id.optional(), localWakes: LocalWakesArraySchema.optional() })
+export const CommunityMessagePostedReplySchema = z.object({
+  message: CommunityMessageResourceSchema,
+  relatedMessages: z.array(CommunityMessageResourceSchema).optional(),
+  profiles: CommunityMessageResourcesSchema.shape.profiles,
+  deduped: z.boolean(),
+})
+export const CommunityMessagePostedSchema = CommunityMessageReadSchema.safeExtend({
+  deduped: z.boolean(),
+  threadId: id.optional(),
+  thread: CommunityChannelResourceSchema.optional(),
+  initialReply: CommunityMessagePostedReplySchema.optional(),
+  localWakes: LocalWakesArraySchema.optional(),
+})
 export const CommunityMembersReadSchema = z.object({
   ...envelope,
   relation: z.enum(["access", "notify"]),
@@ -450,6 +462,7 @@ export type CommunityAccessDecision = z.infer<typeof CommunityAccessDecisionSche
 export type CommunityResourceProfile = z.infer<typeof CommunityResourceProfileSchema>
 export type CommunityMessageAttachment = z.infer<typeof CommunityMessageAttachmentSchema>
 export type CommunityMessageRead = z.infer<typeof CommunityMessageReadSchema>
+export type CommunityMessagePostedReply = z.infer<typeof CommunityMessagePostedReplySchema>
 export type CommunityMessagePosted = z.infer<typeof CommunityMessagePostedSchema>
 export type CommunityMessageResources = z.infer<typeof CommunityMessageResourcesSchema>
 export type CommunityMessagesRead = z.infer<typeof CommunityMessagesReadSchema>

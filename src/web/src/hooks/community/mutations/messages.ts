@@ -23,7 +23,7 @@ import { toastApiError } from "@/lib/api/client"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { applySoftDeletedMessageToDb, captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
-import { seedEmptyCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
+import { seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
 import { applyChildThreadDeleteClientEffects } from "@/lib/community/ws/channel-scope-projection"
 import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import {
@@ -681,7 +681,7 @@ export function useCreateThread() {
       if (channel.type !== "thread" || channel.serverId !== args.serverId || channel.parentChannelId !== args.channelId || channel.parentMessageId !== args.messageId) throw new Error("Created thread scope mismatch")
       const proof = { token, signal: args.assertActive?.signal }
       await completeCommunityPublication(queryClient, () => publishCommunityCreatedChannel(queryClient, { ...channel, pending: false }, proof))
-      await seedEmptyCreatedThreadEntry(queryClient, channel, args.messageId, proof)
+      await seedCreatedThreadEntry(queryClient, channel, args.messageId, proof)
       if (args.resource && queryClient.getQueryCache().find({ queryKey: communityKeys.threads(args.channelId), exact: true }) === args.resource) void queryClient.invalidateQueries({ queryKey: communityKeys.threads(args.channelId), exact: true }, { cancelRefetch: false }).catch(() => undefined)
       return data
     },

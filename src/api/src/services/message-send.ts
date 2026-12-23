@@ -1,4 +1,20 @@
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, scopeForChannel, type ActorVisibilityScope, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
+import {
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  CommunityMessagePostedSchema,
+  MAX_LOCAL_WAKE_FRAMES,
+  communityChannelResourceFromStorage,
+  communityMessageProfileIds,
+  createLogger,
+  scopeForChannel,
+  type ActorVisibilityScope,
+  type AgentWakeCommand,
+  type CommunityChannelResource,
+  type CommunityContract,
+  type CommunityMessagePostedReply,
+  type CommunityMessageResource,
+  type CommunityResourceProfile,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { createMessageWithThread } from "./create-channels"
 import {
@@ -27,6 +43,22 @@ import {
 export { handleBotSend } from "./message-send-bot"
 export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
 
+const log = createLogger({ service: "api-community-message-send" })
+
+async function resolveConfirmationProfiles(
+  db: Database,
+  allMessages: readonly CommunityMessageResource[],
+  profileScope: ActorVisibilityScope,
+  prefetchedAuthorProfile?: CommunityResourceProfile,
+): Promise<CommunityResourceProfile[]> {
+  const requiredProfileIds = communityMessageProfileIds(allMessages)
+  return prefetchedAuthorProfile
+    && requiredProfileIds.length === 1
+    && requiredProfileIds[0] === prefetchedAuthorProfile.id
+    ? [prefetchedAuthorProfile]
+    : readCommunityMessageProfiles(db, allMessages, profileScope)
+}
+
 async function humanMessageConfirmation(
   db: Database,
   contract: CommunityContract,
@@ -36,6 +68,8 @@ async function humanMessageConfirmation(
     relatedMessages?: CommunityMessageResource[]
     deduped?: boolean
     threadId?: string
+    thread?: CommunityChannelResource
+    initialReply?: CommunityMessagePostedReply
     localWakes?: AgentWakeCommand[]
   },
   status: number,
@@ -44,13 +78,7 @@ async function humanMessageConfirmation(
 ): Promise<Response> {
   const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
   const allMessages = [message, ...(payload.relatedMessages ?? [])]
-  const requiredProfileIds = communityMessageProfileIds(allMessages)
-  const profiles =
-    prefetchedAuthorProfile
-    && requiredProfileIds.length === 1
-    && requiredProfileIds[0] === prefetchedAuthorProfile.id
-      ? [prefetchedAuthorProfile]
-      : await readCommunityMessageProfiles(db, allMessages, profileScope)
+  const profiles = await resolveConfirmationProfiles(db, allMessages, profileScope, prefetchedAuthorProfile)
   return Response.json(
     CommunityMessagePostedSchema.parse({
       contractVersion: contract,
@@ -164,15 +192,33 @@ export async function handleHumanSend(
     : []
 
   if (target.kind === "forum") {
-    const forumBody = raw as { content?: unknown; mentionType?: unknown }
+    const forumBody = raw as { content?: unknown; mentionType?: unknown; initialReply?: unknown }
     const content = typeof forumBody.content === "string" ? forumBody.content : ""
     if (!content.trim()) {
       const rateLimited = await ensureRateLimitAllowed()
       if (rateLimited) return rateLimited
       return Response.json({ error: "content is required" }, { status: 400 })
     }
+    const rawReply =
+      forumBody.initialReply && typeof forumBody.initialReply === "object"
+        ? (forumBody.initialReply as { content?: unknown; attachments?: unknown; nonce?: unknown })
+        : undefined
+    const replyNonce = typeof rawReply?.nonce === "string" ? rawReply.nonce : undefined
+    if (replyNonce?.startsWith("srv:")) {
+      const rateLimited = await ensureRateLimitAllowed()
+      if (rateLimited) return rateLimited
+      return Response.json({ error: "invalid clientNonce" }, { status: 400 })
+    }
+    const replyContent = typeof rawReply?.content === "string" ? rawReply.content : ""
+    const replyAttachmentIds = Array.isArray(rawReply?.attachments)
+      ? rawReply.attachments.filter((x): x is string => typeof x === "string")
+      : []
+    const hasInitialReply = Boolean(rawReply && (replyContent.trim() || replyAttachmentIds.length > 0))
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited
+    const resolvedForumChannel = resolved.value.access.channel
+    const resolvedForumAccess =
+      resolved.value.access.surface === "channel" ? resolved.value.access : undefined
     const created = await createMessageWithThread(deps, {
       authorId: userId,
       authorKind: "human",
@@ -180,11 +226,98 @@ export async function handleHumanSend(
       serverId: target.serverId,
       body: { content, mentionType: forumBody.mentionType },
       clientNonce,
+      ...(isDirectChannelId && !prefetchedReplay ? { skipNoncePrecheck: true } : {}),
+      deferBroadcast: true,
+      ...(resolvedForumChannel ? { resolvedChannel: resolvedForumChannel } : {}),
+      ...(resolvedForumAccess?.isPrivate !== undefined
+        ? { resolvedChannelIsPrivate: resolvedForumAccess.isPrivate }
+        : {}),
       ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
       source: "web",
     })
     if (!created.ok) return Response.json({ error: created.error }, { status: created.status })
-    const [mapped, localWakes] = await Promise.all([
+
+    const prefetchedLocalBots = await localBotsPromise
+    const forumProfileScope: ActorVisibilityScope = {
+      kind: "server",
+      serverId: target.serverId,
+      viewerId: userId,
+    }
+    let replyResult: Extract<ApiCreateMessageResult, { ok: true }> | undefined
+    if (hasInitialReply) {
+      try {
+        const attempted = await createCommunityMessage(deps, {
+          authorId: userId,
+          authorKind: "human",
+          target: {
+            kind: "thread",
+            channelId: created.thread.id,
+            parentChannelId: target.channelId,
+            serverId: target.serverId,
+          },
+          body: { content: replyContent },
+          attachmentIds: replyAttachmentIds.length > 0 ? replyAttachmentIds : undefined,
+          clientNonce: replyNonce,
+          skipNoncePrecheck: !created.deduped,
+          deferBroadcast: true,
+          resolvedChannel: created.thread,
+          resolvedParentChannel: resolvedForumChannel,
+          ...(resolvedForumAccess?.isPrivate !== undefined
+            ? { resolvedChannelIsPrivate: resolvedForumAccess.isPrivate }
+            : {}),
+          authorAlreadyThreadParticipant: true,
+          ...(created.deduped ? {} : { initialSeq: 0 }),
+          source: "web",
+        })
+        if (attempted.ok) replyResult = attempted
+      } catch (err) {
+        log.warn("forum_initial_reply_failed", {
+          channelId: target.channelId,
+          threadId: created.thread.id,
+          openerMessageId: created.message.id,
+          err: String(err),
+        })
+      }
+    }
+
+    const nextLastMessageAt =
+      replyResult && (!created.thread.lastMessageAt || replyResult.row.createdAt > created.thread.lastMessageAt)
+        ? replyResult.row.createdAt
+        : created.thread.lastMessageAt
+    const threadRow = replyResult
+      ? {
+          ...created.thread,
+          messageCount: Math.max(created.thread.messageCount, 1),
+          lastMessageAt: nextLastMessageAt,
+        }
+      : created.thread
+    const threadResource = communityChannelResourceFromStorage(threadRow)
+    const openerWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, resolvedForumChannel, {
+      message: created.message,
+      attentionIds: created.attentionIds,
+      channelRef: resolved.value.canonicalRef,
+      authorResourceProfile: created.authorResourceProfile,
+    })
+    const replyChannelRef =
+      resolved.value.canonicalRef && created.message.seq
+        ? `${resolved.value.canonicalRef}/#${created.message.seq}`
+        : undefined
+    const replyWakePrefetch = replyResult
+      ? buildLocalWakePrefetch(prefetchedLocalBots, threadRow, {
+          message: replyResult.row,
+          attentionIds: replyResult.attentionIds,
+          channelRef: replyChannelRef,
+          authorResourceProfile: replyResult.authorResourceProfile ?? created.authorResourceProfile,
+        })
+      : undefined
+    let verifyHumanMachinePromise: Promise<boolean> | undefined
+    const verifyHumanMachine = () => {
+      verifyHumanMachinePromise ??= queries.communityMachine
+        .getMachineByIdForUser(db, userId, options.localMachineId!)
+        .then(Boolean)
+      return verifyHumanMachinePromise
+    }
+    const [mapped, localWakes, replyMapped, replyLocalWakes] = await Promise.all([
       mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract, {
         hasAttachments: created.deduped === true,
       }),
@@ -194,25 +327,97 @@ export async function handleHumanSend(
             db,
             created.message.id,
             options.localMachineId,
-            undefined,
-            async () => Boolean(await queries.communityMachine.getMachineByIdForUser(db, userId, options.localMachineId!)),
+            openerWakePrefetch,
+            verifyHumanMachine,
             "human_local_wakes_failed",
           ),
+      replyResult
+        ? mapPostedMessageForApi(
+            db,
+            created.thread.id,
+            { ...replyResult.row, clientNonce: replyNonce },
+            contract,
+            { hasAttachments: replyResult.deduped === true || replyAttachmentIds.length > 0 },
+          )
+        : Promise.resolve(undefined),
+      replyResult && !replyResult.deduped
+        ? resolvePrefetchedLocalWakes(
+            db,
+            replyResult.row.id,
+            options.localMachineId,
+            replyWakePrefetch,
+            verifyHumanMachine,
+            "human_local_wakes_failed",
+          )
+        : Promise.resolve(undefined),
     ])
-    return humanMessageConfirmation(
+    let initialReplyPayload: CommunityMessagePostedReply | undefined
+    if (replyResult && replyMapped) {
+      const parsedReplyMessage = CommunityMessagePostedSchema.shape.message.parse(replyMapped.message)
+      const replyProfiles = await resolveConfirmationProfiles(
+        db,
+        [parsedReplyMessage, ...(replyMapped.relatedMessages ?? [])],
+        forumProfileScope,
+        replyResult.deduped ? undefined : (replyResult.authorResourceProfile ?? created.authorResourceProfile),
+      )
+      initialReplyPayload = {
+        message: parsedReplyMessage,
+        ...(replyMapped.relatedMessages ? { relatedMessages: replyMapped.relatedMessages } : {}),
+        profiles: replyProfiles,
+        deduped: replyResult.deduped === true,
+      }
+    }
+    const mergedLocalWakes = [...(localWakes ?? []), ...(replyLocalWakes ?? [])].slice(
+      0,
+      MAX_LOCAL_WAKE_FRAMES,
+    )
+    const response = await humanMessageConfirmation(
       db,
       contract,
       target.channelId,
       {
         ...mapped,
         threadId: created.thread.id,
+        thread: threadResource,
+        ...(initialReplyPayload ? { initialReply: initialReplyPayload } : {}),
         deduped: created.deduped,
-        ...(localWakes ? { localWakes } : {}),
+        ...(mergedLocalWakes.length > 0 ? { localWakes: mergedLocalWakes } : {}),
       },
       created.deduped ? 200 : 201,
-      { kind: "server", serverId: target.serverId, viewerId: userId },
+      forumProfileScope,
       created.deduped ? undefined : created.authorResourceProfile,
     )
+    const combinedBroadcast =
+      created.broadcast || replyResult?.broadcast
+        ? async () => {
+            if (created.broadcast) {
+              try {
+                await created.broadcast()
+              } catch (err) {
+                log.warn("forum_opener_broadcast_failed", {
+                  channelId: target.channelId,
+                  threadId: created.thread.id,
+                  messageId: created.message.id,
+                  err: String(err),
+                })
+              }
+            }
+            if (replyResult?.broadcast) {
+              try {
+                await replyResult.broadcast()
+              } catch (err) {
+                log.warn("forum_reply_broadcast_failed", {
+                  channelId: target.channelId,
+                  threadId: created.thread.id,
+                  messageId: replyResult.row.id,
+                  err: String(err),
+                })
+              }
+            }
+          }
+        : undefined
+    await scheduleDeferredBroadcast(deps.executionCtx, created.message.id, combinedBroadcast)
+    return response
   }
 
   if (!isDirectChannelId && clientNonce !== undefined) {

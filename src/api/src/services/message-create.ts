@@ -40,6 +40,7 @@ export interface ApiCreatedAttachment {
 type FullMessageRow = NonNullable<
   Awaited<ReturnType<typeof queries.communityMessage.getMessageByAuthorAndNonce>>
 >
+type CreatedThreadRow = NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
 
 export type ApiCreateMessageResult =
   | {
@@ -48,6 +49,7 @@ export type ApiCreateMessageResult =
       attachments: ApiCreatedAttachment[]
       authorResourceProfile?: CommunityResourceProfile
       attentionIds?: string[]
+      createdThread?: CreatedThreadRow
       broadcast?: () => Promise<void>
       deduped?: boolean
     }
@@ -725,6 +727,29 @@ export async function createCommunityMessage(
   const readStateRevision = (created as typeof created & { readStateRevision?: number })
     .readStateRevision
 
+  const createdThreadRow: CreatedThreadRow | undefined =
+    created.createdThread && params.forumThread
+      ? {
+          id: created.createdThread.id,
+          serverId: params.forumThread.serverId,
+          categoryId: null,
+          name: created.createdThread.name,
+          type: "thread",
+          topic: "",
+          position: 0,
+          parentChannelId: target.channelId,
+          creatorId: authorId,
+          messageCount: 0,
+          archived: false,
+          postingPolicy: "everyone",
+          botDefaultPermission: "write",
+          defaultNotificationLevel: null,
+          parentMessageId: created.id,
+          lastMessageAt: null,
+          createdAt: created.createdThread.createdAt,
+        }
+      : undefined
+
   const doBroadcast = async (): Promise<void> => {
     const structuralOutcome = {
       ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds } : {}),
@@ -767,11 +792,13 @@ export async function createCommunityMessage(
       )
     }
     if (created.createdThread) {
-      const child = await queries.communityChannel.getThreadChannelByParentMessage(
-        db,
-        target.channelId,
-        created.id,
-      )
+      const child =
+        createdThreadRow
+        ?? (await queries.communityChannel.getThreadChannelByParentMessage(
+          db,
+          target.channelId,
+          created.id,
+        ))
       const event = {
         type: WS_EVENTS.CHILD_CHANNEL_CREATE,
         parentChannelId: target.channelId,
@@ -890,6 +917,7 @@ export async function createCommunityMessage(
       attachments,
       attentionIds: committedAttentionIds,
       ...(authorResourceProfile ? { authorResourceProfile } : {}),
+      ...(createdThreadRow ? { createdThread: createdThreadRow } : {}),
       broadcast: runBroadcastAndSideEffects,
     }
   }
@@ -899,6 +927,7 @@ export async function createCommunityMessage(
     attachments,
     attentionIds: committedAttentionIds,
     ...(authorResourceProfile ? { authorResourceProfile } : {}),
+    ...(createdThreadRow ? { createdThread: createdThreadRow } : {}),
   }
 }
 

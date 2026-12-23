@@ -8,13 +8,8 @@ import {
   uploadAndPersistAttachment,
 } from "../../services/attachment-upload"
 import { getPrimaryDb } from "../../services/db"
-import {
-  canCommunicateInServerChannel,
-  requireChannelMember,
-  requireDMCommunicationAccess,
-} from "../../services/permissions"
 import { checkRateLimit } from "../../services/rate-limit"
-import { resolveTargetForMember } from "../../services/resolve-ref"
+import { resolveMessageTarget } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
 
 const log = createLogger({ service: "api-community-attachments-upload" })
@@ -31,23 +26,12 @@ async function authorizeBotUploadTarget(
   botUserId: string,
   target: string,
 ): Promise<Response | null> {
-  const resolved = await resolveTargetForMember(db, botUserId, target)
-  if ("error" in resolved) {
+  const resolved = await resolveMessageTarget(db, botUserId, { ref: target }, "bot", "communicate")
+  if (!resolved.ok) {
     return Response.json(
-      { error: resolved.message, ...(resolved.hint ? { hint: resolved.hint } : {}) },
-      { status: resolved.error },
+      { error: resolved.error, ...(resolved.hint ? { hint: resolved.hint } : {}) },
+      { status: resolved.status },
     )
-  }
-  if (resolved.kind === "dm") {
-    const gate = await requireDMCommunicationAccess(db, resolved.channelId, botUserId)
-    if (!gate.ok) return Response.json({ error: gate.error }, { status: gate.status })
-    return null
-  }
-  const gate = await requireChannelMember(db, resolved.channelId, botUserId)
-  if (!gate.ok) return Response.json({ error: gate.error }, { status: gate.status })
-  if (gate.value.serverId) {
-    const canWrite = await canCommunicateInServerChannel(db, gate.value, botUserId)
-    if (!canWrite) return Response.json({ error: "This channel is read-only" }, { status: 403 })
   }
   return null
 }

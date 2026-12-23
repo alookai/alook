@@ -158,7 +158,7 @@ describe("human account read-state writer contract", () => {
     expect(route).toContain("workThreadActor: actor")
     expect(route).toContain("return handleHumanSend(")
     const humanSender = source("src/api/src/services/message-send.ts")
-    expect(humanSender.match(/authorKind: "human"/g)).toHaveLength(3)
+    expect(humanSender.match(/authorKind: "human"/g)).toHaveLength(4)
     const botSender = source("src/api/src/services/message-send-bot.ts")
     expect(botSender).toContain('const authorKind = options.authorKind ?? "bot"')
     expect(botSender.match(/authorId: botUserId,\s+authorKind,/g)).toHaveLength(2)
