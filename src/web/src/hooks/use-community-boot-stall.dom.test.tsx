@@ -249,5 +249,18 @@ describe("useCommunityBootStallMonitor (>10s foreground-visible boot_stall)", ()
     } finally {
       chunkFail.remove()
     }
+
+    resetCommunityBootStallForTests()
+    const desktopBoot = document.createElement("div")
+    desktopBoot.setAttribute("data-testid", "desktop-runtime-boot")
+    document.body.appendChild(desktopBoot)
+    try {
+      const view3 = render(<BootHarness stage="profile_bootstrap" />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(sendBeaconMock).not.toHaveBeenCalled()
+      view3.unmount()
+    } finally {
+      desktopBoot.remove()
+    }
   })
 })

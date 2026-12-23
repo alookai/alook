@@ -246,6 +246,10 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         daemon_commands::daemon_pair,
         daemon_coordinator::desktop_set_active_account,
         daemon_coordinator::daemon_auto_pair_eligibility,
+        daemon_coordinator::desktop_runtime_boot_listen,
+        daemon_coordinator::desktop_runtime_boot_unlisten,
+        daemon_coordinator::desktop_runtime_boot_status,
+        daemon_coordinator::desktop_runtime_boot_retry,
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,
         local_bridge::daemon_local_bridge_work_command,
@@ -337,6 +341,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         zoom::restore(app)?;
         commands::setup_tray(app)?;
         updater::auto_check_updates(app.handle().clone());
+        daemon_coordinator::spawn_startup_prewarm(app.handle().clone());
         #[cfg(target_os = "macos")]
         macos_app_install::schedule_dmg_auto_eject(app.handle());
 
@@ -357,6 +362,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             serde_json::json!({ "window": if main.is_some() { "present" } else { "absent" } }),
         );
         if let Some(window) = main {
+            #[cfg(windows)]
+            windows_startup::clamp_main_window_to_work_area(&window);
             webview_recovery::finish_native_creation(&window);
         }
 
@@ -379,6 +386,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             file_save_runtime::retire(webview.app_handle());
             system_notifications::retire_listener(webview.app_handle());
             local_bridge_work::retire_work_subscription(webview.app_handle());
+            daemon_coordinator::retire_boot_listener(webview.app_handle());
             desktop_chrome::retire_page_state(webview.app_handle());
             window_lifecycle::retire_listener(webview.app_handle());
         }
@@ -436,6 +444,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             file_save_runtime::retire(window.app_handle());
             system_notifications::retire_listener(window.app_handle());
             local_bridge_work::retire_work_subscription(window.app_handle());
+            daemon_coordinator::retire_boot_listener(window.app_handle());
             desktop_chrome::retire_page_state(window.app_handle());
             window_lifecycle::retire_listener(window.app_handle());
         }
@@ -556,6 +565,7 @@ pub(crate) fn finish_windows_main_creation(window: &tauri::WebviewWindow) -> tau
     webview_recovery::set_foreground(window.is_focused().unwrap_or(false));
     webview_recovery::watch_bootstrap(window);
     zoom::apply_restored(window)?;
+    windows_startup::clamp_main_window_to_work_area(window);
     let dark = window
         .theme()
         .map(|theme| theme == tauri::Theme::Dark)

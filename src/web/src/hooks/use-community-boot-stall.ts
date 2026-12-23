@@ -40,7 +40,7 @@ function hasActiveErrorOrLazyFailureSurface(): boolean {
   try {
     return Boolean(
       document.querySelector?.(
-        '[data-slot="community-chunk-load-error"], [data-slot="lazy-feedback-error"], [data-testid="business-schema-update"]',
+        '[data-slot="community-chunk-load-error"], [data-slot="lazy-feedback-error"], [data-testid="business-schema-update"], [data-testid="desktop-runtime-boot"]',
       ),
     )
   } catch {

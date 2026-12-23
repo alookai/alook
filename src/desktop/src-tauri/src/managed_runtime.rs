@@ -1278,6 +1278,19 @@ pub(crate) async fn download_verified_file(
     client: &reqwest::Client,
     spec: &VerifiedDownloadSpec<'_>,
 ) -> Result<NamedTempFile, String> {
+    download_verified_file_with_progress(client, spec, &mut |_, _| {}).await
+}
+
+/// Download a verified file and emit cumulative per-attempt written bytes plus optional
+/// `Content-Length` through `on_progress`. Resets to `0` before any fallback URL attempt.
+pub(crate) async fn download_verified_file_with_progress<F>(
+    client: &reqwest::Client,
+    spec: &VerifiedDownloadSpec<'_>,
+    on_progress: &mut F,
+) -> Result<NamedTempFile, String>
+where
+    F: FnMut(u64, Option<u64>) + Send,
+{
     if !is_valid_sha256_hex(spec.expected_sha256) {
         return Err("expected_sha256 must be 64 lowercase hex characters".to_string());
     }
@@ -1289,8 +1302,11 @@ pub(crate) async fn download_verified_file(
     }
 
     let mut last_err = String::from("no download URLs provided");
-    for url in urls {
-        match download_single_verified_url(client, url, spec).await {
+    for (attempt_idx, url) in urls.into_iter().enumerate() {
+        if attempt_idx > 0 {
+            on_progress(0, None);
+        }
+        match download_single_verified_url(client, url, spec, on_progress).await {
             Ok(file) => return Ok(file),
             Err(err) => {
                 last_err = err;
@@ -1300,11 +1316,15 @@ pub(crate) async fn download_verified_file(
     Err(last_err)
 }
 
-async fn download_single_verified_url(
+async fn download_single_verified_url<F>(
     client: &reqwest::Client,
     initial_url: &str,
     spec: &VerifiedDownloadSpec<'_>,
-) -> Result<NamedTempFile, String> {
+    on_progress: &mut F,
+) -> Result<NamedTempFile, String>
+where
+    F: FnMut(u64, Option<u64>) + Send,
+{
     let mut current_url =
         validate_allowed_release_url(initial_url, spec.allow_localhost_http)?;
     let mut response = None;
@@ -1343,7 +1363,8 @@ async fn download_single_verified_url(
     }
 
     let mut resp = response.ok_or_else(|| "redirect loop exhausted".to_string())?;
-    if let Some(len) = resp.content_length() {
+    let content_length = resp.content_length();
+    if let Some(len) = content_length {
         if len > spec.max_bytes {
             return Err(format!(
                 "download Content-Length ({len}) exceeds byte cap ({})",
@@ -1378,6 +1399,8 @@ async fn download_single_verified_url(
         }
         temp.write_all(&chunk)
             .map_err(|err| format!("failed writing download chunk: {err}"))?;
+        let reported_total = content_length.map(|len| len.max(written));
+        on_progress(written, reported_total);
     }
     temp.as_file()
         .sync_all()
@@ -2318,6 +2341,73 @@ mod tests {
         symlink(&real_target, leaf_home.join(".alook/daemon")).unwrap();
         assert!(ensure_private_daemon_data_dirs(&leaf_home.join(".alook/daemon")).is_err());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn download_verified_file_with_progress_streams_bytes_and_resets_on_fallback() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let root = make_temp_root("dl-progress");
+        let payload = vec![b'A'; 4096];
+        let mut sha = Sha256::new();
+        sha.update(&payload);
+        let expected_sha: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_payload = payload.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 512];
+                let _ = sock.read(&mut req_buf).await;
+                if attempt == 0 {
+                    // Primary sends partial body with wrong hash so download falls back.
+                    let bad = vec![b'B'; 1024];
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bad.len()
+                    );
+                    sock.write_all(hdr.as_bytes()).await.unwrap();
+                    sock.write_all(&bad).await.unwrap();
+                } else {
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        server_payload.len()
+                    );
+                    sock.write_all(hdr.as_bytes()).await.unwrap();
+                    sock.write_all(&server_payload).await.unwrap();
+                }
+            }
+        });
+
+        let client = build_no_redirect_http_client().unwrap();
+        let primary = format!("http://{addr}/primary.bin");
+        let fallback = format!("http://{addr}/fallback.bin");
+        let mut events = Vec::<(u64, Option<u64>)>::new();
+        let file = download_verified_file_with_progress(
+            &client,
+            &VerifiedDownloadSpec {
+                primary_url: &primary,
+                fallback_url: Some(&fallback),
+                dest_dir: &root,
+                max_bytes: 1024 * 1024,
+                expected_sha256: &expected_sha,
+                minisign: None,
+                allow_localhost_http: true,
+            },
+            &mut |written, total| events.push((written, total)),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(fs::read(file.path()).unwrap(), payload);
+        // Must have recorded the reset to (0, None) before fallback and final 4096 bytes.
+        assert!(events.contains(&(0, None)));
+        assert_eq!(events.last(), Some(&(4096, Some(4096))));
         let _ = fs::remove_dir_all(&root);
     }
 }

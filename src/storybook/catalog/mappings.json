@@ -3956,6 +3956,16 @@
     ],
     "reason": "The authored story directly mounts DesktopOnboardingDialog across all four view states. Runtime verification is tracked separately."
   },
+  "src/web/src/components/community/shell/desktop-runtime-boot-screen.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--onboarding-machines-and-billing",
+        "region": "Logo launch boot specimen mounting DesktopRuntimeBootScreen across baseline, downloading, and retry states"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component via LogoBootSpecimen in AppOnboardingSpecimens. Runtime Tauri channel streaming and retry interactions are verified separately in DOM unit tests."
+  },
   "src/web/src/components/community/shell/web-desktop-download-dialog.tsx": {
     "kind": "direct",
     "examples": [

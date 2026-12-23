@@ -2,19 +2,14 @@
 
 import { overlayLoad } from "@/lib/overlay-load"
 import { useCallback, useId, useState, type ReactNode } from "react"
-import { isDesktop, isTauri } from "@alook/shared"
 import { toast } from "sonner"
 import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
-import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
-import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
-import { useDesktopLocalDaemonAutoRestart } from "@/hooks/community/use-desktop-local-daemon"
 import { DesktopOnboardingPrompt } from "./desktop-onboarding-dialog"
 import { WebDesktopDownloadPrompt } from "./web-desktop-download-dialog"
 import { LazyOpenArtifactSheet as OpenArtifactSheet } from "../messages/media/open-artifact-lazy"
@@ -46,19 +41,6 @@ const ImageCropDialog = createPreloadableLazy(
 ).Component
 
 type ProfileController = ReturnType<typeof useShellProfileController>
-
-function DesktopLocalDaemonAutoRestartLive({ accountId }: { accountId: string }) {
-  useDesktopLocalDaemonAutoRestart({ accountId })
-  return null
-}
-
-function DesktopLocalDaemonAutoRestart({ accountId }: { accountId: string }) {
-  const hydratedClient = useHydratedClient()
-  const isPreview = useCommunityPreviewNavigation()
-  const registry = useOptionalCommunityDbRegistry()
-  if (!hydratedClient || isPreview || !registry || !isTauri() || !isDesktop()) return null
-  return <DesktopLocalDaemonAutoRestartLive key={accountId} accountId={accountId} />
-}
 
 export function ShellFrameOverlays({
   controller,
@@ -199,7 +181,6 @@ export function ShellFrameOverlays({
         breakpoint={breakpoint}
         hasActiveShellOverlay={hasActiveShellOverlay}
       />
-      <DesktopLocalDaemonAutoRestart accountId={currentUser.id} />
       <DesktopOnboardingPrompt
         accountId={currentUser.id}
         hasActiveShellOverlay={hasActiveShellOverlay}

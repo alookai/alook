@@ -122,6 +122,90 @@ pub(crate) fn decode_locale_name(buffer: &[u16], written: i32) -> Option<String>
     Some(String::from_utf16_lossy(&slice[..len]))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PhysicalWorkArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClampedStartupWindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub min_width: Option<u32>,
+    pub min_height: Option<u32>,
+}
+
+/// Clamp a Windows startup window's outer physical size, minimum size, and centered
+/// position strictly inside `work_area` so frameless caption controls never clip
+/// off-screen on small or high-DPI displays.
+pub(crate) fn clamp_startup_window_to_work_area(
+    desired_logical_width: f64,
+    desired_logical_height: f64,
+    min_logical_width: Option<f64>,
+    min_logical_height: Option<f64>,
+    scale_factor: f64,
+    work_area: PhysicalWorkArea,
+) -> Option<ClampedStartupWindowGeometry> {
+    if work_area.width == 0
+        || work_area.height == 0
+        || !scale_factor.is_finite()
+        || scale_factor <= 0.0
+        || !desired_logical_width.is_finite()
+        || !desired_logical_height.is_finite()
+        || desired_logical_width <= 0.0
+        || desired_logical_height <= 0.0
+    {
+        return None;
+    }
+
+    let to_physical = |logical: f64| -> u32 {
+        let scaled = (logical * scale_factor).round();
+        if !scaled.is_finite() || scaled < 1.0 {
+            1
+        } else if scaled >= u32::MAX as f64 {
+            u32::MAX
+        } else {
+            scaled as u32
+        }
+    };
+
+    let desired_w = to_physical(desired_logical_width);
+    let desired_h = to_physical(desired_logical_height);
+
+    let min_width = min_logical_width
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| to_physical(value).min(work_area.width));
+    let min_height = min_logical_height
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| to_physical(value).min(work_area.height));
+
+    let width = desired_w.min(work_area.width).max(min_width.unwrap_or(1));
+    let height = desired_h.min(work_area.height).max(min_height.unwrap_or(1));
+
+    let slack_x = work_area.width.saturating_sub(width) / 2;
+    let slack_y = work_area.height.saturating_sub(height) / 2;
+    let x = work_area
+        .x
+        .saturating_add(i32::try_from(slack_x).unwrap_or(i32::MAX));
+    let y = work_area
+        .y
+        .saturating_add(i32::try_from(slack_y).unwrap_or(i32::MAX));
+
+    Some(ClampedStartupWindowGeometry {
+        x,
+        y,
+        width,
+        height,
+        min_width,
+        min_height,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +305,204 @@ mod tests {
         assert_eq!(decode_locale_name(&buffer, 0), None);
         assert_eq!(decode_locale_name(&buffer, -1), None);
         assert_eq!(decode_locale_name(&[0u16; 8], 1), None);
+    }
+
+    #[test]
+    fn clamp_startup_window_fits_inside_small_high_dpi_and_offset_work_areas() {
+        // 1024x768 @ 100% with 40px bottom taskbar -> work_area 1024x728.
+        let small = clamp_startup_window_to_work_area(
+            1200.0,
+            800.0,
+            Some(800.0),
+            Some(600.0),
+            1.0,
+            PhysicalWorkArea {
+                x: 0,
+                y: 0,
+                width: 1024,
+                height: 728,
+            },
+        )
+        .expect("1024x768 clamp");
+        assert_eq!(
+            small,
+            ClampedStartupWindowGeometry {
+                x: 0,
+                y: 0,
+                width: 1024,
+                height: 728,
+                min_width: Some(800),
+                min_height: Some(600),
+            }
+        );
+
+        // 1280x720 @ 100% with 40px bottom taskbar -> work_area 1280x680.
+        let hd = clamp_startup_window_to_work_area(
+            1200.0,
+            800.0,
+            Some(800.0),
+            Some(600.0),
+            1.0,
+            PhysicalWorkArea {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 680,
+            },
+        )
+        .expect("1280x720 clamp");
+        assert_eq!(
+            hd,
+            ClampedStartupWindowGeometry {
+                x: 40,
+                y: 0,
+                width: 1200,
+                height: 680,
+                min_width: Some(800),
+                min_height: Some(600),
+            }
+        );
+
+        // 1920x1080 @ 100% with 48px bottom taskbar -> work_area 1920x1032 (unchanged 1200x800).
+        let fhd = clamp_startup_window_to_work_area(
+            1200.0,
+            800.0,
+            Some(800.0),
+            Some(600.0),
+            1.0,
+            PhysicalWorkArea {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1032,
+            },
+        )
+        .expect("1920x1080 clamp");
+        assert_eq!(
+            fhd,
+            ClampedStartupWindowGeometry {
+                x: 360,
+                y: 116,
+                width: 1200,
+                height: 800,
+                min_width: Some(800),
+                min_height: Some(600),
+            }
+        );
+
+        // 1920x1080 @ 150% DPI with 72px physical taskbar -> work_area 1920x1008 (logical 1280x672).
+        let dpi_150 = clamp_startup_window_to_work_area(
+            1200.0,
+            800.0,
+            Some(800.0),
+            Some(600.0),
+            1.5,
+            PhysicalWorkArea {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1008,
+            },
+        )
+        .expect("1920x1080@150% clamp");
+        assert_eq!(
+            dpi_150,
+            ClampedStartupWindowGeometry {
+                x: 60,
+                y: 0,
+                width: 1800,
+                height: 1008,
+                min_width: Some(1200),
+                min_height: Some(900),
+            }
+        );
+
+        // 1920x1080 @ 175% DPI with 84px physical taskbar -> work_area 1920x996 (min_height 1050 capped to 996).
+        let dpi_175 = clamp_startup_window_to_work_area(
+            1200.0,
+            800.0,
+            Some(800.0),
+            Some(600.0),
+            1.75,
+            PhysicalWorkArea {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 996,
+            },
+        )
+        .expect("1920x1080@175% clamp");
+        assert_eq!(
+            dpi_175,
+            ClampedStartupWindowGeometry {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 996,
+                min_width: Some(1400),
+                min_height: Some(996),
+            }
+        );
+
+        // Non-zero work_area origin (top & left docked taskbars or secondary monitor offset).
+        let offset = clamp_startup_window_to_work_area(
+            1200.0,
+            800.0,
+            Some(800.0),
+            Some(600.0),
+            1.0,
+            PhysicalWorkArea {
+                x: 64,
+                y: 40,
+                width: 1216,
+                height: 680,
+            },
+        )
+        .expect("offset work_area clamp");
+        assert_eq!(
+            offset,
+            ClampedStartupWindowGeometry {
+                x: 72,
+                y: 40,
+                width: 1200,
+                height: 680,
+                min_width: Some(800),
+                min_height: Some(600),
+            }
+        );
+
+        // Zero or non-finite inputs return None.
+        assert_eq!(
+            clamp_startup_window_to_work_area(
+                1200.0,
+                800.0,
+                Some(800.0),
+                Some(600.0),
+                1.0,
+                PhysicalWorkArea {
+                    x: 0,
+                    y: 0,
+                    width: 0,
+                    height: 768,
+                },
+            ),
+            None
+        );
+        assert_eq!(
+            clamp_startup_window_to_work_area(
+                1200.0,
+                800.0,
+                None,
+                None,
+                0.0,
+                PhysicalWorkArea {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
+            ),
+            None
+        );
     }
 }

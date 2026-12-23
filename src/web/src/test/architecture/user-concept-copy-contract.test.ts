@@ -32,6 +32,7 @@ const GLOBAL_USER_FACING_BANNED_PHRASES: readonly BannedPhraseRule[] = [
 const DESKTOP_RUST_TARGETS = [
   "src/desktop/src-tauri/src/daemon_pair_guard.rs",
   "src/desktop/src-tauri/src/daemon_commands.rs",
+  "src/desktop/src-tauri/src/daemon_coordinator.rs",
   "src/desktop/src-tauri/src/daemon_local_machines.rs",
   "src/desktop/src-tauri/src/updater.rs",
 ] as const

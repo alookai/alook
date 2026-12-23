@@ -1,3 +1,4 @@
+use crate::current_listener::CurrentListener;
 use crate::daemon_commands::{
     daemon_endpoints_for, daemon_failure_message, resolve_environment,
     spawn_detached_managed_process, DaemonRuntimeCapability,
@@ -18,16 +19,16 @@ use crate::local_bridge::{
 };
 use crate::local_bridge_work::LocalBridgeWorkState;
 use crate::managed_runtime::{
-    build_no_redirect_http_client, detect_windows_arm64_host, download_verified_file,
-    ensure_private_daemon_data_dirs, ensure_private_dir, extract_managed_slot_targz_to_staging,
-    extract_minimal_node_targz_to_staging, extract_minimal_node_zip_to_staging, fetch_small_text,
-    managed_node_args_for_entry, managed_node_dir, managed_slot_dir, managed_staging_dir,
-    publish_staged_managed_node, publish_staged_managed_slot, read_managed_current_pointer,
-    resolve_default_managed_root, resolve_short_path_if_available, sanitize_managed_daemon_env,
-    with_managed_current_lock, write_managed_current_pointer, ManagedCurrentPointer,
-    VerifiedDownloadSpec, ALOOK_DAEMON_SLOT_ID_ENV, ALOOK_MANAGED_ROOT_ENV,
-    ALOOK_RELEASE_BASE_URL_ENV, ALOOK_RELEASE_CHANNEL_ENV, NODE_MAX_COMPRESSED_BYTES,
-    SLOT_MAX_COMPRESSED_BYTES,
+    build_no_redirect_http_client, detect_windows_arm64_host,
+    download_verified_file_with_progress, ensure_private_daemon_data_dirs, ensure_private_dir,
+    extract_managed_slot_targz_to_staging, extract_minimal_node_targz_to_staging,
+    extract_minimal_node_zip_to_staging, fetch_small_text, managed_node_args_for_entry,
+    managed_node_dir, managed_slot_dir, managed_staging_dir, publish_staged_managed_node,
+    publish_staged_managed_slot, read_managed_current_pointer, resolve_default_managed_root,
+    resolve_short_path_if_available, sanitize_managed_daemon_env, with_managed_current_lock,
+    write_managed_current_pointer, ManagedCurrentPointer, VerifiedDownloadSpec,
+    ALOOK_DAEMON_SLOT_ID_ENV, ALOOK_MANAGED_ROOT_ENV, ALOOK_RELEASE_BASE_URL_ENV,
+    ALOOK_RELEASE_CHANNEL_ENV, NODE_MAX_COMPRESSED_BYTES, SLOT_MAX_COMPRESSED_BYTES,
 };
 #[cfg(windows)]
 use crate::managed_runtime::install_and_verify_windows_cli_shim;
@@ -38,9 +39,14 @@ use std::cmp::Ordering as CmpOrdering;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{ipc::Channel, AppHandle, Manager, State, WebviewWindow};
+
+const BOOT_PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(60);
+const BOOT_PROGRESS_THROTTLE_BYTES: u64 = 64 * 1024;
+const FORCE_STARTUP_PREWARM_ENV: &str = "ALOOK_FORCE_STARTUP_PREWARM";
 
 const RECEIPT_POLL_TIMEOUT: Duration = Duration::from_secs(12);
 const RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -101,6 +107,334 @@ pub(crate) struct ManagedLaunchPaths {
     pub(crate) from_cache: bool,
 }
 
+/// Native boot stream strictly owns managed runtime preparation (`checking`, `downloading`,
+/// `verifying`, `ready`, `error`). Daemon start / auto-pair lifecycle is driven deterministically
+/// by the Web shell so launch failures can never hang the native boot stream in a `starting` state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopRuntimeBootPhase {
+    Checking,
+    Downloading,
+    Verifying,
+    Ready,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopRuntimeBootAsset {
+    Runtime,
+    Connector,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopRuntimeBootSnapshot {
+    pub phase: DesktopRuntimeBootPhase,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub current_asset: Option<DesktopRuntimeBootAsset>,
+    pub error_message: Option<String>,
+    pub retryable: bool,
+}
+
+impl Default for DesktopRuntimeBootSnapshot {
+    fn default() -> Self {
+        Self {
+            phase: DesktopRuntimeBootPhase::Checking,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            current_asset: None,
+            error_message: None,
+            retryable: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopRuntimeBootListenResult {
+    pub registration_id: u64,
+    pub snapshot: DesktopRuntimeBootSnapshot,
+}
+
+struct BootStreamCore<T> {
+    snapshot: DesktopRuntimeBootSnapshot,
+    peak_downloaded_bytes: u64,
+    listeners: CurrentListener<T>,
+}
+
+impl<T> Default for BootStreamCore<T> {
+    fn default() -> Self {
+        Self {
+            snapshot: DesktopRuntimeBootSnapshot::default(),
+            peak_downloaded_bytes: 0,
+            listeners: CurrentListener::default(),
+        }
+    }
+}
+
+impl<T> BootStreamCore<T> {
+    fn listen(&mut self, channel: T) -> DesktopRuntimeBootListenResult {
+        let registration_id = self.listeners.install(channel);
+        DesktopRuntimeBootListenResult {
+            registration_id,
+            snapshot: self.snapshot.clone(),
+        }
+    }
+
+    fn unlisten(&mut self, registration_id: u64) {
+        self.listeners.remove(registration_id);
+    }
+
+    fn retire(&mut self) {
+        self.listeners.retire();
+    }
+
+    fn publish(
+        &mut self,
+        mut next: DesktopRuntimeBootSnapshot,
+        send: impl FnOnce(&T, &DesktopRuntimeBootSnapshot) -> bool,
+    ) {
+        match next.phase {
+            DesktopRuntimeBootPhase::Checking | DesktopRuntimeBootPhase::Error => {
+                // New boot attempt or error state resets the monotonic high-water mark cleanly.
+                self.peak_downloaded_bytes = 0;
+            }
+            DesktopRuntimeBootPhase::Downloading => {
+                if self.snapshot.phase == DesktopRuntimeBootPhase::Verifying {
+                    next.phase = DesktopRuntimeBootPhase::Verifying;
+                }
+                let clamped = next.downloaded_bytes.max(self.peak_downloaded_bytes);
+                next.downloaded_bytes = next.total_bytes.map_or(clamped, |t| clamped.min(t));
+                self.peak_downloaded_bytes = next.downloaded_bytes;
+            }
+            DesktopRuntimeBootPhase::Verifying | DesktopRuntimeBootPhase::Ready => {
+                let clamped = next.downloaded_bytes.max(self.peak_downloaded_bytes);
+                next.downloaded_bytes = next.total_bytes.map_or(clamped, |t| clamped.min(t));
+                self.peak_downloaded_bytes = next.downloaded_bytes;
+            }
+        }
+        if self.snapshot == next {
+            return;
+        }
+        self.snapshot = next;
+        let snapshot_ref = &self.snapshot;
+        self.listeners.notify(|channel| send(channel, snapshot_ref));
+    }
+}
+
+pub(crate) fn compute_combined_download_bytes(
+    node_bytes: Option<u64>,
+    slot_bytes: Option<u64>,
+) -> Option<u64> {
+    let mut total = 0u64;
+    let mut any = false;
+    for item in [node_bytes, slot_bytes].into_iter().flatten() {
+        if item == 0 {
+            return None;
+        }
+        total = total.checked_add(item)?;
+        any = true;
+    }
+    any.then_some(total)
+}
+
+pub(crate) fn should_emit_boot_progress(
+    last_emit_at: Option<Instant>,
+    last_emit_bytes: u64,
+    now: Instant,
+    next_bytes: u64,
+    total_bytes: Option<u64>,
+) -> bool {
+    let Some(prev_at) = last_emit_at else {
+        return true;
+    };
+    if next_bytes < last_emit_bytes {
+        return false;
+    }
+    if total_bytes.is_some_and(|total| total > 0 && next_bytes >= total) {
+        return true;
+    }
+    now.saturating_duration_since(prev_at) >= BOOT_PROGRESS_THROTTLE_INTERVAL
+        || next_bytes.saturating_sub(last_emit_bytes) >= BOOT_PROGRESS_THROTTLE_BYTES
+}
+
+pub(crate) fn sanitize_boot_error_message(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("dns")
+        || lower.contains("connection refused")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("network")
+        || lower.contains("error sending request")
+        || lower.contains("offline")
+        || lower.contains("connect")
+    {
+        return "Check your connection and try again.".to_string();
+    }
+    "Couldn't finish setup. Check your connection and try again.".to_string()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeBootFailureStage {
+    ManifestFetch,
+    RuntimeDownload,
+    ConnectorDownload,
+    Verification,
+    ArchiveExtract,
+    DaemonStart,
+}
+
+impl NativeBootFailureStage {
+    pub(crate) fn as_code(self) -> &'static str {
+        match self {
+            Self::ManifestFetch => "manifest_fetch_failed",
+            Self::RuntimeDownload => "runtime_download_failed",
+            Self::ConnectorDownload => "connector_download_failed",
+            Self::Verification => "artifact_verify_failed",
+            Self::ArchiveExtract => "archive_extract_failed",
+            Self::DaemonStart => "daemon_start_failed",
+        }
+    }
+}
+
+struct BootProvisionFailure {
+    stage: NativeBootFailureStage,
+    host_url: Option<String>,
+    raw_error: String,
+}
+
+impl BootProvisionFailure {
+    fn new(
+        stage: NativeBootFailureStage,
+        host_url: Option<String>,
+        raw_error: impl Into<String>,
+    ) -> Self {
+        Self {
+            stage,
+            host_url,
+            raw_error: raw_error.into(),
+        }
+    }
+}
+
+pub(crate) fn classify_boot_telemetry_host(url: Option<&str>) -> Option<&'static str> {
+    let raw = url?.trim();
+    let parsed = url::Url::parse(raw).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    match host.as_str() {
+        "releases.alook.ai" => Some("primary:releases.alook.ai"),
+        "github.com" | "release-assets.githubusercontent.com" | "objects.githubusercontent.com" => {
+            Some("fallback:github")
+        }
+        "nodejs.org" => Some("fallback:nodejs.org"),
+        _ => Some("unknown"),
+    }
+}
+
+fn select_failed_download_host_url(
+    raw_error: &str,
+    primary_url: &str,
+    fallback_url: Option<&str>,
+) -> String {
+    if let Some(fb) = fallback_url {
+        if let Ok(parsed) = url::Url::parse(fb) {
+            if let Some(host) = parsed.host_str() {
+                if raw_error.contains(host) {
+                    return fb.to_string();
+                }
+            }
+        }
+    }
+    primary_url.to_string()
+}
+
+pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
+    let lower = raw_error.to_ascii_lowercase();
+    if lower.contains("sha-256 mismatch") || lower.contains("sha256") {
+        return "sha256_mismatch";
+    }
+    if lower.contains("minisign") || lower.contains("signature") {
+        return "minisign_failed";
+    }
+    if lower.contains("timed out") || lower.contains("timeout") {
+        return "timeout";
+    }
+    if lower.contains("dns")
+        || lower.contains("connection refused")
+        || lower.contains("error sending request")
+        || lower.contains("network")
+        || lower.contains("offline")
+    {
+        return "dns_or_network";
+    }
+    if lower.contains("http 5") {
+        return "http_5xx";
+    }
+    if lower.contains("http 4") {
+        return "http_4xx";
+    }
+    if lower.contains("http ") {
+        return "http_error";
+    }
+    if lower.contains("byte cap") || lower.contains("exceeded") {
+        return "size_cap";
+    }
+    if lower.contains("manifest") {
+        return "manifest_invalid";
+    }
+    if lower.contains("receipt") {
+        return "receipt_failed";
+    }
+    if lower.contains("extract")
+        || lower.contains("archive")
+        || lower.contains("zip")
+        || lower.contains("tar")
+    {
+        return "extract_failed";
+    }
+    "unknown"
+}
+
+pub(crate) fn format_boot_telemetry_message(
+    stage: NativeBootFailureStage,
+    host_url: Option<&str>,
+    raw_error: &str,
+) -> String {
+    let stage_code = stage.as_code();
+    let reason = classify_boot_error_reason(raw_error);
+    match classify_boot_telemetry_host(host_url) {
+        Some(host_role) => format!("stage={stage_code} host={host_role} reason={reason}"),
+        None => format!("stage={stage_code} reason={reason}"),
+    }
+}
+
+fn report_native_boot_failure(
+    coordinator: Option<&DaemonCoordinatorState>,
+    stage: NativeBootFailureStage,
+    host_url: Option<&str>,
+    raw_error: &str,
+) {
+    let attempt = match coordinator {
+        Some(state) => match state.claim_boot_telemetry_slot() {
+            Some(attempt) => Some(attempt),
+            None => return,
+        },
+        None => None,
+    };
+    let message = format_boot_telemetry_message(stage, host_url, raw_error);
+    crate::native_telemetry::report_non_fatal(
+        "native_boot_failed",
+        "desktop_runtime_boot",
+        "NativeBootError",
+        "native_boot_failed",
+        &message,
+        Some("https://alook.ai/c"),
+        attempt,
+    );
+}
+
 #[derive(Default)]
 struct CoordinatorRuntimeInner {
     phase: String,
@@ -109,7 +443,10 @@ struct CoordinatorRuntimeInner {
 
 pub struct DaemonCoordinatorState {
     inner: Mutex<CoordinatorRuntimeInner>,
-    background_upgrade_lock: Arc<tokio::sync::Mutex<()>>,
+    boot: Mutex<BootStreamCore<Channel<DesktopRuntimeBootSnapshot>>>,
+    provision_lock: Arc<tokio::sync::Mutex<()>>,
+    boot_attempt: AtomicU32,
+    boot_telemetry_reported_attempt: Mutex<u32>,
 }
 
 impl Default for DaemonCoordinatorState {
@@ -119,12 +456,34 @@ impl Default for DaemonCoordinatorState {
                 phase: "idle".to_string(),
                 last_error: None,
             }),
-            background_upgrade_lock: Arc::new(tokio::sync::Mutex::new(())),
+            boot: Mutex::new(BootStreamCore::default()),
+            provision_lock: Arc::new(tokio::sync::Mutex::new(())),
+            boot_attempt: AtomicU32::new(1),
+            boot_telemetry_reported_attempt: Mutex::new(0),
         }
     }
 }
 
 impl DaemonCoordinatorState {
+    pub(crate) fn begin_next_boot_attempt(&self) -> u32 {
+        self.boot_attempt
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1)
+    }
+
+    pub(crate) fn claim_boot_telemetry_slot(&self) -> Option<u32> {
+        let current = self.boot_attempt.load(Ordering::SeqCst);
+        let mut reported = self
+            .boot_telemetry_reported_attempt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *reported == current {
+            return None;
+        }
+        *reported = current;
+        Some(current)
+    }
+
     pub(crate) fn set_phase(&self, phase: &str, last_error: Option<String>) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.phase = phase.to_string();
@@ -132,15 +491,121 @@ impl DaemonCoordinatorState {
         }
     }
 
-    pub(crate) fn background_upgrade_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
-        self.background_upgrade_lock.clone()
+    pub(crate) fn provision_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        self.provision_lock.clone()
+    }
+
+    pub(crate) fn publish_boot(&self, next: DesktopRuntimeBootSnapshot) {
+        if let Ok(mut guard) = self.boot.lock() {
+            guard.publish(next, |channel, snapshot| channel.send(snapshot.clone()).is_ok());
+        }
+    }
+
+    pub(crate) fn boot_snapshot(&self) -> DesktopRuntimeBootSnapshot {
+        self.boot
+            .lock()
+            .map(|guard| guard.snapshot.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn listen_boot(
+        &self,
+        channel: Channel<DesktopRuntimeBootSnapshot>,
+    ) -> Result<DesktopRuntimeBootListenResult, String> {
+        let mut guard = self
+            .boot
+            .lock()
+            .map_err(|_| "runtime boot state lock poisoned".to_string())?;
+        Ok(guard.listen(channel))
+    }
+
+    pub(crate) fn unlisten_boot(&self, registration_id: u64) -> Result<(), String> {
+        let mut guard = self
+            .boot
+            .lock()
+            .map_err(|_| "runtime boot state lock poisoned".to_string())?;
+        guard.unlisten(registration_id);
+        Ok(())
+    }
+
+    pub(crate) fn retire_boot(&self) {
+        if let Ok(mut guard) = self.boot.lock() {
+            guard.retire();
+        }
     }
 }
 
-fn fallback_background_upgrade_lock() -> Arc<tokio::sync::Mutex<()>> {
+fn fallback_provision_lock() -> Arc<tokio::sync::Mutex<()>> {
     static LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
     LOCK.get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
         .clone()
+}
+
+pub fn retire_boot_listener(app: &AppHandle) {
+    if let Some(state) = app.try_state::<DaemonCoordinatorState>() {
+        state.retire_boot();
+    }
+}
+
+/// Immediately pre-warm the managed Node 22 + connector slot in the background on Desktop launch
+/// so downloads start before the WebView even finishes hydrating.
+pub fn spawn_startup_prewarm(app: AppHandle) {
+    let force_in_dev = std::env::var(FORCE_STARTUP_PREWARM_ENV)
+        .ok()
+        .is_some_and(|raw| raw.trim() == "1");
+    if tauri::is_dev() && !force_in_dev {
+        if let Some(state) = app.try_state::<DaemonCoordinatorState>() {
+            state.publish_boot(DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Ready,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                current_asset: None,
+                error_message: None,
+                retryable: false,
+            });
+        }
+        return;
+    }
+
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app.try_state::<DaemonCoordinatorState>() else {
+            return;
+        };
+        let Some(managed_root) = resolve_default_managed_root() else {
+            report_native_boot_failure(
+                Some(&state),
+                NativeBootFailureStage::ManifestFetch,
+                None,
+                "managed_root_unavailable",
+            );
+            state.publish_boot(DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Error,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                current_asset: None,
+                error_message: Some(
+                    "Couldn't finish setup. Check your connection and try again.".to_string(),
+                ),
+                retryable: true,
+            });
+            return;
+        };
+
+        if resolve_existing_managed_launch(&managed_root).is_some() {
+            state.publish_boot(DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Ready,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                current_asset: None,
+                error_message: None,
+                retryable: false,
+            });
+            spawn_background_slot_upgrade_check(managed_root, state.provision_lock());
+            return;
+        }
+
+        let _ = ensure_managed_runtime_ready(&managed_root, Some(&state)).await;
+    });
 }
 
 fn random_hex(num_bytes: usize) -> String {
@@ -335,7 +800,6 @@ pub(crate) fn should_apply_slot_upgrade(
     current: &ManagedCurrentPointer,
     manifest: &SignedDaemonManifest,
 ) -> bool {
-    // Mandatory security floor upgrade if active slot fell below the new minSecurityVersion.
     if !slot_meets_security_floor(&current.current_slot, &manifest.daemon.min_security_version) {
         return true;
     }
@@ -592,10 +1056,18 @@ async fn provision_or_upgrade_managed_runtime(
     coordinator: Option<&DaemonCoordinatorState>,
     force_replace: bool,
     background_upgrade_only: bool,
-) -> Result<Option<ManagedLaunchPaths>, String> {
+) -> Result<Option<ManagedLaunchPaths>, BootProvisionFailure> {
     if !background_upgrade_only {
         if let Some(c) = coordinator {
             c.set_phase("provisioning", None);
+            c.publish_boot(DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Checking,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                current_asset: None,
+                error_message: None,
+                retryable: false,
+            });
         }
     }
 
@@ -605,18 +1077,38 @@ async fn provision_or_upgrade_managed_runtime(
     let manifest_url = format!("{base_url}/daemon/{manifest_file}");
     let sig_url = format!("{manifest_url}.minisig");
 
-    let client = build_no_redirect_http_client()?;
+    let client = build_no_redirect_http_client()
+        .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::ManifestFetch, None, err))?;
     let manifest_bytes =
-        fetch_small_text(&client, &manifest_url, MANIFEST_MAX_BYTES, allow_local).await?;
-    let sig_bytes = fetch_small_text(&client, &sig_url, MINISIG_MAX_BYTES, allow_local).await?;
-    let sig_text = String::from_utf8(sig_bytes)
-        .map_err(|_| "manifest signature is not valid UTF-8".to_string())?;
+        fetch_small_text(&client, &manifest_url, MANIFEST_MAX_BYTES, allow_local)
+            .await
+            .map_err(|err| {
+                BootProvisionFailure::new(
+                    NativeBootFailureStage::ManifestFetch,
+                    Some(manifest_url.clone()),
+                    err,
+                )
+            })?;
+    let sig_bytes = fetch_small_text(&client, &sig_url, MINISIG_MAX_BYTES, allow_local)
+        .await
+        .map_err(|err| {
+            BootProvisionFailure::new(
+                NativeBootFailureStage::ManifestFetch,
+                Some(sig_url.clone()),
+                err,
+            )
+        })?;
+    let sig_text = String::from_utf8(sig_bytes).map_err(|_| {
+        BootProvisionFailure::new(
+            NativeBootFailureStage::Verification,
+            Some(sig_url.clone()),
+            "manifest signature is not valid UTF-8",
+        )
+    })?;
 
     let prev_ptr = read_managed_current_pointer(managed_root).ok().flatten();
     let min_ts = prev_ptr.as_ref().map(|p| p.highest_manifest_timestamp);
-    let min_sec = prev_ptr
-        .as_ref()
-        .map(|p| p.min_security_version.as_str());
+    let min_sec = prev_ptr.as_ref().map(|p| p.min_security_version.as_str());
 
     let verified = verify_signed_daemon_manifest(
         &manifest_bytes,
@@ -626,7 +1118,14 @@ async fn provision_or_upgrade_managed_runtime(
         min_ts,
         min_sec,
         allow_local,
-    )?;
+    )
+    .map_err(|err| {
+        BootProvisionFailure::new(
+            NativeBootFailureStage::Verification,
+            Some(manifest_url.clone()),
+            err,
+        )
+    })?;
 
     if background_upgrade_only {
         let Some(current) = prev_ptr.as_ref() else {
@@ -643,31 +1142,45 @@ async fn provision_or_upgrade_managed_runtime(
                     &verified.manifest.daemon.min_security_version,
                     verified.trusted.timestamp,
                     &verified.manifest.published_at,
-                )?;
+                )
+                .map_err(|err| {
+                    BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err)
+                })?;
             }
             return Ok(None);
         }
     }
 
-    let node_rt = verified
-        .manifest
-        .node_runtime
-        .as_ref()
-        .ok_or_else(|| "signed manifest missing nodeRuntime metadata".to_string())?;
+    let node_rt = verified.manifest.node_runtime.as_ref().ok_or_else(|| {
+        BootProvisionFailure::new(
+            NativeBootFailureStage::Verification,
+            Some(manifest_url.clone()),
+            "signed manifest missing nodeRuntime metadata",
+        )
+    })?;
     let is_win_arm64 = detect_windows_arm64_host();
     let (_target_key, node_target) = select_node_runtime_target(
         node_rt,
         std::env::consts::OS,
         std::env::consts::ARCH,
         is_win_arm64,
-    )?;
+    )
+    .map_err(|err| {
+        BootProvisionFailure::new(
+            NativeBootFailureStage::Verification,
+            Some(manifest_url.clone()),
+            err,
+        )
+    })?;
 
     let staging = managed_staging_dir(managed_root);
-    ensure_private_dir(&staging)?;
+    ensure_private_dir(&staging)
+        .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err))?;
 
     // 1. Ensure Node 22 runtime binary is present and healthy (repairing corrupted Node on force_replace).
     let node_version = node_rt.version.clone();
-    let node_dir = managed_node_dir(managed_root, &node_version)?;
+    let node_dir = managed_node_dir(managed_root, &node_version)
+        .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::Verification, None, err))?;
     let is_win_node_archive = cfg!(windows) || node_target.url.ends_with(".zip");
     let expected_node_bin = if is_win_node_archive {
         node_dir.join("node.exe")
@@ -679,10 +1192,80 @@ async fn provision_or_upgrade_managed_runtime(
             || verify_node_binary_health(&expected_node_bin, &node_version)
                 .await
                 .is_ok());
-    let node_bin = if node_healthy {
+    let need_node = !node_healthy;
+
+    let daemon = &verified.manifest.daemon;
+    let slot_dir = managed_slot_dir(managed_root, &daemon.version)
+        .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::Verification, None, err))?;
+    let cli_entry = slot_dir.join("dist").join("cli").join("index.js");
+    let need_slot = force_replace || !is_regular_non_symlink_file(&cli_entry);
+
+    let combined_total_bytes = compute_combined_download_bytes(
+        need_node.then_some(node_target.size_bytes),
+        need_slot.then_some(daemon.size_bytes),
+    );
+    let mut completed_bytes: u64 = 0;
+
+    // 1. Ensure Node 22 runtime binary is present & verified (with live monotonic byte progress).
+    let node_bin = if !need_node {
         expected_node_bin
     } else {
-        let node_archive = download_verified_file(
+        let mut last_emit_at: Option<Instant> = None;
+        let mut last_emit_bytes: u64 = 0;
+        let mut active_total = combined_total_bytes;
+        if !background_upgrade_only {
+            if let Some(c) = coordinator {
+                c.publish_boot(DesktopRuntimeBootSnapshot {
+                    phase: DesktopRuntimeBootPhase::Downloading,
+                    downloaded_bytes: 0,
+                    total_bytes: active_total,
+                    current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+                    error_message: None,
+                    retryable: false,
+                });
+                last_emit_at = Some(Instant::now());
+            }
+        }
+        let mut on_node_progress = |written: u64, content_len: Option<u64>| {
+            if background_upgrade_only {
+                return;
+            }
+            if active_total.is_none() {
+                if let Some(len) = content_len {
+                    let slot_part = need_slot.then_some(daemon.size_bytes).filter(|v| *v > 0);
+                    active_total = match (need_slot, slot_part) {
+                        (false, _) => Some(len),
+                        (true, Some(s)) => len.checked_add(s),
+                        (true, None) => None,
+                    };
+                }
+            }
+            let overall = completed_bytes.saturating_add(written);
+            let monotonic = overall.max(last_emit_bytes);
+            let clamped = active_total.map_or(monotonic, |t| monotonic.min(t));
+            let now = Instant::now();
+            if should_emit_boot_progress(
+                last_emit_at,
+                last_emit_bytes,
+                now,
+                clamped,
+                active_total,
+            ) {
+                last_emit_at = Some(now);
+                last_emit_bytes = clamped;
+                if let Some(c) = coordinator {
+                    c.publish_boot(DesktopRuntimeBootSnapshot {
+                        phase: DesktopRuntimeBootPhase::Downloading,
+                        downloaded_bytes: clamped,
+                        total_bytes: active_total,
+                        current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+                        error_message: None,
+                        retryable: false,
+                    });
+                }
+            }
+        };
+        let node_archive = download_verified_file_with_progress(
             &client,
             &VerifiedDownloadSpec {
                 primary_url: &node_target.url,
@@ -693,13 +1276,50 @@ async fn provision_or_upgrade_managed_runtime(
                 minisign: None,
                 allow_localhost_http: allow_local,
             },
+            &mut on_node_progress,
         )
-        .await?;
+        .await
+        .map_err(|err| {
+            let host = select_failed_download_host_url(
+                &err,
+                &node_target.url,
+                node_target.fallback_url.as_deref(),
+            );
+            let stage = if err.contains("SHA-256 mismatch") {
+                NativeBootFailureStage::Verification
+            } else {
+                NativeBootFailureStage::RuntimeDownload
+            };
+            BootProvisionFailure::new(stage, Some(host), err)
+        })?;
+        let actual_node_size = fs::metadata(node_archive.path())
+            .map(|m| m.len())
+            .unwrap_or(node_target.size_bytes);
+        completed_bytes = completed_bytes.saturating_add(actual_node_size);
+
+        // Enter Verifying (90%) only on final verification; during dual Node+slot downloads stay
+        // in Downloading so progress stays strictly monotonic into the slot download.
+        if !background_upgrade_only && !need_slot {
+            if let Some(c) = coordinator {
+                c.publish_boot(DesktopRuntimeBootSnapshot {
+                    phase: DesktopRuntimeBootPhase::Verifying,
+                    downloaded_bytes: active_total
+                        .map_or(completed_bytes, |t| completed_bytes.min(t)),
+                    total_bytes: active_total,
+                    current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+                    error_message: None,
+                    retryable: false,
+                });
+            }
+        }
         let staged_node_dir = if is_win_node_archive {
-            extract_minimal_node_zip_to_staging(node_archive.path(), managed_root, &node_version)?
+            extract_minimal_node_zip_to_staging(node_archive.path(), managed_root, &node_version)
         } else {
-            extract_minimal_node_targz_to_staging(node_archive.path(), managed_root, &node_version)?
-        };
+            extract_minimal_node_targz_to_staging(node_archive.path(), managed_root, &node_version)
+        }
+        .map_err(|err| {
+            BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err)
+        })?;
         let staged_node_bin = if is_win_node_archive {
             staged_node_dir.join("node.exe")
         } else {
@@ -707,7 +1327,11 @@ async fn provision_or_upgrade_managed_runtime(
         };
         if let Err(err) = verify_node_binary_health(&staged_node_bin, &node_version).await {
             let _ = fs::remove_dir_all(&staged_node_dir);
-            return Err(err);
+            return Err(BootProvisionFailure::new(
+                NativeBootFailureStage::Verification,
+                None,
+                err,
+            ));
         }
         publish_staged_managed_node(
             &staged_node_dir,
@@ -715,36 +1339,113 @@ async fn provision_or_upgrade_managed_runtime(
             &node_version,
             is_win_node_archive,
             force_replace,
-        )?
+        )
+        .map_err(|err| {
+            BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err)
+        })?
     };
 
     // 2. Stage and health-probe daemon slot inside private 0700 staging dir BEFORE replacing
     // any existing slot directory so a failing health probe leaves the existing slot untouched.
-    let daemon = &verified.manifest.daemon;
-    let slot_dir = managed_slot_dir(managed_root, &daemon.version)?;
-    let cli_entry = slot_dir.join("dist").join("cli").join("index.js");
-    if force_replace || !is_regular_non_symlink_file(&cli_entry) {
-        let tarball_sig_bytes =
+    if need_slot {
+        let (tarball_sig_bytes, tarball_sig_url) =
             match fetch_small_text(&client, &daemon.sig_url, MINISIG_MAX_BYTES, allow_local).await {
-                Ok(bytes) => bytes,
+                Ok(bytes) => (bytes, daemon.sig_url.clone()),
                 Err(primary_err) => {
                     if let Some(fb_sig) = daemon.fallback_sig_url.as_deref() {
-                        fetch_small_text(&client, fb_sig, MINISIG_MAX_BYTES, allow_local).await?
+                        let bytes = fetch_small_text(&client, fb_sig, MINISIG_MAX_BYTES, allow_local)
+                            .await
+                            .map_err(|err| {
+                                BootProvisionFailure::new(
+                                    NativeBootFailureStage::ConnectorDownload,
+                                    Some(fb_sig.to_string()),
+                                    err,
+                                )
+                            })?;
+                        (bytes, fb_sig.to_string())
                     } else {
-                        return Err(primary_err);
+                        return Err(BootProvisionFailure::new(
+                            NativeBootFailureStage::ConnectorDownload,
+                            Some(daemon.sig_url.clone()),
+                            primary_err,
+                        ));
                     }
                 }
             };
-        let tarball_sig_text = String::from_utf8(tarball_sig_bytes)
-            .map_err(|_| "tarball signature is not valid UTF-8".to_string())?;
+        let tarball_sig_text = String::from_utf8(tarball_sig_bytes).map_err(|_| {
+            BootProvisionFailure::new(
+                NativeBootFailureStage::Verification,
+                Some(tarball_sig_url.clone()),
+                "tarball signature is not valid UTF-8",
+            )
+        })?;
         let tarball_name = format!("alook-daemon-{}.tar.gz", daemon.version);
         let stream_verifier = PreparedStreamVerifier::new(
             &tarball_sig_text,
             DAEMON_MINISIGN_PUBLIC_KEYS,
             Some(&tarball_name),
             Some(&daemon.version),
-        )?;
-        let tarball_file = download_verified_file(
+        )
+        .map_err(|err| {
+            BootProvisionFailure::new(
+                NativeBootFailureStage::Verification,
+                Some(tarball_sig_url),
+                err,
+            )
+        })?;
+
+        let mut last_emit_at: Option<Instant> = None;
+        let mut last_emit_bytes: u64 = completed_bytes;
+        let mut active_total = combined_total_bytes;
+        if !background_upgrade_only {
+            if let Some(c) = coordinator {
+                c.publish_boot(DesktopRuntimeBootSnapshot {
+                    phase: DesktopRuntimeBootPhase::Downloading,
+                    downloaded_bytes: active_total
+                        .map_or(completed_bytes, |t| completed_bytes.min(t)),
+                    total_bytes: active_total,
+                    current_asset: Some(DesktopRuntimeBootAsset::Connector),
+                    error_message: None,
+                    retryable: false,
+                });
+                last_emit_at = Some(Instant::now());
+            }
+        }
+        let mut on_slot_progress = |written: u64, content_len: Option<u64>| {
+            if background_upgrade_only {
+                return;
+            }
+            if active_total.is_none() {
+                if let Some(len) = content_len {
+                    active_total = completed_bytes.checked_add(len);
+                }
+            }
+            let overall = completed_bytes.saturating_add(written);
+            let monotonic = overall.max(last_emit_bytes);
+            let clamped = active_total.map_or(monotonic, |t| monotonic.min(t));
+            let now = Instant::now();
+            if should_emit_boot_progress(
+                last_emit_at,
+                last_emit_bytes,
+                now,
+                clamped,
+                active_total,
+            ) {
+                last_emit_at = Some(now);
+                last_emit_bytes = clamped;
+                if let Some(c) = coordinator {
+                    c.publish_boot(DesktopRuntimeBootSnapshot {
+                        phase: DesktopRuntimeBootPhase::Downloading,
+                        downloaded_bytes: clamped,
+                        total_bytes: active_total,
+                        current_asset: Some(DesktopRuntimeBootAsset::Connector),
+                        error_message: None,
+                        retryable: false,
+                    });
+                }
+            }
+        };
+        let tarball_file = download_verified_file_with_progress(
             &client,
             &VerifiedDownloadSpec {
                 primary_url: &daemon.url,
@@ -755,20 +1456,66 @@ async fn provision_or_upgrade_managed_runtime(
                 minisign: Some(&stream_verifier),
                 allow_localhost_http: allow_local,
             },
+            &mut on_slot_progress,
         )
-        .await?;
+        .await
+        .map_err(|err| {
+            let host = select_failed_download_host_url(
+                &err,
+                &daemon.url,
+                daemon.fallback_url.as_deref(),
+            );
+            let stage = if err.contains("SHA-256 mismatch") || err.contains("Minisign") {
+                NativeBootFailureStage::Verification
+            } else {
+                NativeBootFailureStage::ConnectorDownload
+            };
+            BootProvisionFailure::new(stage, Some(host), err)
+        })?;
+        let actual_slot_size = fs::metadata(tarball_file.path())
+            .map(|m| m.len())
+            .unwrap_or(daemon.size_bytes);
+        completed_bytes = completed_bytes.saturating_add(actual_slot_size);
+
+        if !background_upgrade_only {
+            if let Some(c) = coordinator {
+                c.publish_boot(DesktopRuntimeBootSnapshot {
+                    phase: DesktopRuntimeBootPhase::Verifying,
+                    downloaded_bytes: active_total
+                        .map_or(completed_bytes, |t| completed_bytes.min(t)),
+                    total_bytes: active_total,
+                    current_asset: Some(DesktopRuntimeBootAsset::Connector),
+                    error_message: None,
+                    retryable: false,
+                });
+            }
+        }
         let staged_slot_dir =
-            extract_managed_slot_targz_to_staging(tarball_file.path(), managed_root, &daemon.version)?;
+            extract_managed_slot_targz_to_staging(tarball_file.path(), managed_root, &daemon.version)
+                .map_err(|err| {
+                    BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err)
+                })?;
         let staged_cli_entry = staged_slot_dir.join("dist").join("cli").join("index.js");
         if let Err(err) =
             verify_staged_slot_health(&node_bin, &staged_cli_entry, &daemon.version).await
         {
             let _ = fs::remove_dir_all(&staged_slot_dir);
-            return Err(err);
+            return Err(BootProvisionFailure::new(
+                NativeBootFailureStage::Verification,
+                None,
+                err,
+            ));
         }
-        publish_staged_managed_slot(&staged_slot_dir, managed_root, &daemon.version, force_replace)?;
+        publish_staged_managed_slot(&staged_slot_dir, managed_root, &daemon.version, force_replace)
+            .map_err(|err| {
+                BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err)
+            })?;
     } else {
-        verify_staged_slot_health(&node_bin, &cli_entry, &daemon.version).await?;
+        verify_staged_slot_health(&node_bin, &cli_entry, &daemon.version)
+            .await
+            .map_err(|err| {
+                BootProvisionFailure::new(NativeBootFailureStage::Verification, None, err)
+            })?;
     }
 
     // 3. Atomically commit current.json under current.lock (automatic slot GC stays disabled
@@ -782,12 +1529,22 @@ async fn provision_or_upgrade_managed_runtime(
         verified.trusted.timestamp,
         &verified.manifest.published_at,
         || Ok(()),
-    )?;
+    )
+    .map_err(|err| BootProvisionFailure::new(NativeBootFailureStage::ArchiveExtract, None, err))?;
 
     let alook_cli = ensure_cli_wrapper_path(managed_root).ok();
     if !background_upgrade_only {
         if let Some(c) = coordinator {
             c.set_phase("ready", None);
+            c.publish_boot(DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Ready,
+                downloaded_bytes: combined_total_bytes
+                    .map_or(completed_bytes, |t| completed_bytes.min(t)),
+                total_bytes: combined_total_bytes,
+                current_asset: None,
+                error_message: None,
+                retryable: false,
+            });
         }
     }
     Ok(Some(ManagedLaunchPaths {
@@ -821,26 +1578,71 @@ pub(crate) async fn ensure_managed_runtime_ready_with_options(
 ) -> Result<ManagedLaunchPaths, String> {
     if let Some(existing) = resolve_existing_managed_launch_checked(managed_root, bypass_cached_slot)
     {
+        if let Some(c) = coordinator {
+            c.publish_boot(DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Ready,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                current_asset: None,
+                error_message: None,
+                retryable: false,
+            });
+        }
         let lock = coordinator
-            .map(DaemonCoordinatorState::background_upgrade_lock)
-            .unwrap_or_else(fallback_background_upgrade_lock);
+            .map(DaemonCoordinatorState::provision_lock)
+            .unwrap_or_else(fallback_provision_lock);
         spawn_background_slot_upgrade_check(managed_root.to_path_buf(), lock);
         return Ok(existing);
     }
 
     let lock = coordinator
-        .map(DaemonCoordinatorState::background_upgrade_lock)
-        .unwrap_or_else(fallback_background_upgrade_lock);
+        .map(DaemonCoordinatorState::provision_lock)
+        .unwrap_or_else(fallback_provision_lock);
     let _guard = lock.lock().await;
+
     if !bypass_cached_slot {
         if let Some(existing) = resolve_existing_managed_launch(managed_root) {
+            if let Some(c) = coordinator {
+                c.publish_boot(DesktopRuntimeBootSnapshot {
+                    phase: DesktopRuntimeBootPhase::Ready,
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    current_asset: None,
+                    error_message: None,
+                    retryable: false,
+                });
+            }
             return Ok(existing);
         }
     }
 
-    provision_or_upgrade_managed_runtime(managed_root, coordinator, bypass_cached_slot, false)
-        .await?
-        .ok_or_else(|| "managed runtime provisioning produced no launchable slot".to_string())
+    match provision_or_upgrade_managed_runtime(managed_root, coordinator, bypass_cached_slot, false)
+        .await
+    {
+        Ok(Some(paths)) => Ok(paths),
+        Ok(None) => Err("managed runtime provisioning produced no launchable slot".to_string()),
+        Err(failure) => {
+            report_native_boot_failure(
+                coordinator,
+                failure.stage,
+                failure.host_url.as_deref(),
+                &failure.raw_error,
+            );
+            if let Some(c) = coordinator {
+                c.set_phase("error", Some(sanitize_boot_error_message(&failure.raw_error)));
+                let prev = c.boot_snapshot();
+                c.publish_boot(DesktopRuntimeBootSnapshot {
+                    phase: DesktopRuntimeBootPhase::Error,
+                    downloaded_bytes: prev.downloaded_bytes,
+                    total_bytes: prev.total_bytes,
+                    current_asset: prev.current_asset,
+                    error_message: Some(sanitize_boot_error_message(&failure.raw_error)),
+                    retryable: true,
+                });
+            }
+            Err(failure.raw_error)
+        }
+    }
 }
 
 pub(crate) async fn ensure_managed_runtime_ready(
@@ -859,7 +1661,6 @@ pub(crate) fn managed_runtime_capability_snapshot() -> DaemonRuntimeCapability {
                 node_version: Some(format!("v{}", existing.node_version)),
             };
         }
-        // Managed runtime can be provisioned on demand without host Node/npm.
         return DaemonRuntimeCapability {
             available: true,
             reason: None,
@@ -1122,7 +1923,7 @@ pub(crate) async fn run_managed_daemon_command(
         .ok_or_else(|| "Alook managed runtime folder is unavailable.".to_string())?;
     let launch = ensure_managed_runtime_ready(&managed_root, coordinator).await?;
 
-    match run_managed_daemon_command_once(
+    let result = match run_managed_daemon_command_once(
         &launch,
         extra_args,
         stdin_payload.clone(),
@@ -1151,7 +1952,12 @@ pub(crate) async fn run_managed_daemon_command(
             .map_err(|(err, _)| err)
         }
         Err((err, false)) => Err(err),
+    };
+
+    if let Err(err) = &result {
+        report_native_boot_failure(coordinator, NativeBootFailureStage::DaemonStart, None, err);
     }
+    result
 }
 
 #[tauri::command]
@@ -1168,6 +1974,117 @@ pub async fn desktop_set_active_account(
     }
     coordinator.set_phase("idle", None);
     Ok(generation)
+}
+
+#[tauri::command]
+pub fn desktop_runtime_boot_listen(
+    window: WebviewWindow,
+    channel: Channel<DesktopRuntimeBootSnapshot>,
+    coordinator: State<'_, DaemonCoordinatorState>,
+) -> Result<DesktopRuntimeBootListenResult, String> {
+    crate::native_command_guard::guard(&window)?;
+    coordinator.listen_boot(channel)
+}
+
+#[tauri::command]
+pub fn desktop_runtime_boot_unlisten(
+    window: WebviewWindow,
+    registration_id: u64,
+    coordinator: State<'_, DaemonCoordinatorState>,
+) -> Result<(), String> {
+    crate::native_command_guard::guard(&window)?;
+    coordinator.unlisten_boot(registration_id)
+}
+
+#[tauri::command]
+pub fn desktop_runtime_boot_status(
+    window: WebviewWindow,
+    coordinator: State<'_, DaemonCoordinatorState>,
+) -> Result<DesktopRuntimeBootSnapshot, String> {
+    crate::native_command_guard::guard(&window)?;
+    Ok(coordinator.boot_snapshot())
+}
+
+#[tauri::command]
+pub async fn desktop_runtime_boot_retry(
+    window: WebviewWindow,
+    app: AppHandle,
+    bypass_cached_slot: Option<bool>,
+    coordinator: State<'_, DaemonCoordinatorState>,
+) -> Result<DesktopRuntimeBootSnapshot, String> {
+    crate::native_command_guard::guard(&window)?;
+    let force_in_dev = std::env::var(FORCE_STARTUP_PREWARM_ENV)
+        .ok()
+        .is_some_and(|raw| raw.trim() == "1");
+    if tauri::is_dev() && !force_in_dev {
+        let ready = DesktopRuntimeBootSnapshot {
+            phase: DesktopRuntimeBootPhase::Ready,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            current_asset: None,
+            error_message: None,
+            retryable: false,
+        };
+        coordinator.publish_boot(ready.clone());
+        return Ok(ready);
+    }
+
+    let Some(managed_root) = resolve_default_managed_root() else {
+        let failed = DesktopRuntimeBootSnapshot {
+            phase: DesktopRuntimeBootPhase::Error,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            current_asset: None,
+            error_message: Some(
+                "Couldn't finish setup. Check your connection and try again.".to_string(),
+            ),
+            retryable: true,
+        };
+        coordinator.publish_boot(failed.clone());
+        return Ok(failed);
+    };
+
+    let force_reprovision = bypass_cached_slot.unwrap_or(true);
+    if !force_reprovision && resolve_existing_managed_launch(&managed_root).is_some() {
+        let ready = DesktopRuntimeBootSnapshot {
+            phase: DesktopRuntimeBootPhase::Ready,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            current_asset: None,
+            error_message: None,
+            retryable: false,
+        };
+        coordinator.publish_boot(ready.clone());
+        return Ok(ready);
+    }
+
+    let current = coordinator.boot_snapshot();
+    if matches!(
+        current.phase,
+        DesktopRuntimeBootPhase::Downloading | DesktopRuntimeBootPhase::Verifying
+    ) {
+        return Ok(current);
+    }
+
+    let _attempt = coordinator.begin_next_boot_attempt();
+    let checking = DesktopRuntimeBootSnapshot {
+        phase: DesktopRuntimeBootPhase::Checking,
+        downloaded_bytes: 0,
+        total_bytes: None,
+        current_asset: None,
+        error_message: None,
+        retryable: false,
+    };
+    coordinator.publish_boot(checking.clone());
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(state) = app_clone.try_state::<DaemonCoordinatorState>() {
+            let _ =
+                ensure_managed_runtime_ready_with_options(&managed_root, Some(&state), force_reprovision)
+                    .await;
+        }
+    });
+    Ok(checking)
 }
 
 #[tauri::command]
@@ -1232,7 +2149,6 @@ mod tests {
         let dir = make_temp_dir("elig");
         let (server_url, ws_url) = daemon_endpoints_for(false);
 
-        // Clean empty state is eligible.
         assert_eq!(
             evaluate_auto_pair_eligibility_in(&dir, "u_alice", server_url, ws_url),
             AutoPairEligibility {
@@ -1273,7 +2189,6 @@ mod tests {
             }
         );
 
-        // Foreign-account local machine blocks via pair_guard.
         fs::create_dir_all(dir.join("daemons")).unwrap();
         fs::write(
             dir.join("daemons/cm_foreign1.credential.json"),
@@ -1291,7 +2206,6 @@ mod tests {
             }
         );
 
-        // Owned local machine marks has_owned_local_machine and pair_guard_blocked.
         assert_eq!(
             evaluate_auto_pair_eligibility_in(&dir, "u_bob", server_url, ws_url),
             AutoPairEligibility {
@@ -1303,7 +2217,6 @@ mod tests {
             }
         );
 
-        // Legacy machine.key fails closed via pair_guard.
         fs::remove_dir_all(dir.join("daemons")).unwrap();
         fs::write(dir.join("machine.key"), "cmk_legacy_secret").unwrap();
         assert_eq!(
@@ -1346,7 +2259,6 @@ mod tests {
             ),
         ];
 
-        // macOS with failed verification -> strips external vars and sets ALOOK_COMPUTER_HELPER_DISABLED=1.
         apply_managed_computer_helper_env(&mut env_unverified, true, None);
         assert_eq!(
             env_unverified,
@@ -1356,7 +2268,6 @@ mod tests {
             ]
         );
 
-        // macOS with Team-ID-verified helper -> sets ALOOK_COMPUTER_MACOS_HELPER only.
         let mut env_verified = vec![
             ("PATH".to_string(), "/usr/bin".to_string()),
             (
@@ -1371,7 +2282,9 @@ mod tests {
         apply_managed_computer_helper_env(
             &mut env_verified,
             true,
-            Some(Path::new("/Applications/Alook.app/Contents/Helpers/Alook Computer Use.app/Contents/MacOS/Alook Computer Use")),
+            Some(Path::new(
+                "/Applications/Alook.app/Contents/Helpers/Alook Computer Use.app/Contents/MacOS/Alook Computer Use",
+            )),
         );
         assert_eq!(
             env_verified,
@@ -1384,7 +2297,6 @@ mod tests {
             ]
         );
 
-        // Non-macOS strips external helper overrides cleanly without adding macOS disable flag.
         let mut env_non_macos = vec![
             ("PATH".to_string(), "/usr/bin".to_string()),
             (
@@ -1393,7 +2305,10 @@ mod tests {
             ),
         ];
         apply_managed_computer_helper_env(&mut env_non_macos, false, None);
-        assert_eq!(env_non_macos, vec![("PATH".to_string(), "/usr/bin".to_string())]);
+        assert_eq!(
+            env_non_macos,
+            vec![("PATH".to_string(), "/usr/bin".to_string())]
+        );
     }
 
     #[test]
@@ -1401,7 +2316,6 @@ mod tests {
         let managed = make_temp_dir("minsec");
         write_fake_node_and_slot(&managed, "22.24.0", Some("0.1.114"));
 
-        // current_slot missing, previous_slot (0.1.114) < min_security_version (0.1.115) -> REJECTED.
         let insecure_prev_ptr = ManagedCurrentPointer {
             schema_version: 1,
             node_version: Some("22.24.0".to_string()),
@@ -1414,7 +2328,6 @@ mod tests {
         write_managed_current_pointer(&managed, &insecure_prev_ptr).unwrap();
         assert!(resolve_existing_managed_launch_checked(&managed, false).is_none());
 
-        // previous_slot (0.1.116) >= min_security_version (0.1.115) -> ALLOWED fallback when current is missing.
         write_fake_node_and_slot(&managed, "22.24.0", Some("0.1.116"));
         let safe_prev_ptr = ManagedCurrentPointer {
             previous_slot: Some("0.1.116".to_string()),
@@ -1425,7 +2338,6 @@ mod tests {
         assert_eq!(fallback.slot_id, "0.1.116");
         assert!(fallback.from_cache);
 
-        // Bypassing broken cached entrypoint returns None even when files exist on disk.
         write_fake_node_and_slot(&managed, "22.24.0", Some("0.1.120"));
         let active = resolve_existing_managed_launch_checked(&managed, false).unwrap();
         assert_eq!(active.slot_id, "0.1.120");
@@ -1486,7 +2398,6 @@ mod tests {
             &make_manifest("0.1.120", "0.1.121", "22.24.0")
         ));
 
-        // Failed health check leaves current.json untouched.
         let err = commit_managed_slot_pointer_with_health(
             &managed,
             Some(&base_ptr),
@@ -1504,7 +2415,6 @@ mod tests {
             base_ptr
         );
 
-        // Healthy upgrade preserves previous_slot when >= new min_security_version.
         let committed = commit_managed_slot_pointer_with_health(
             &managed,
             Some(&base_ptr),
@@ -1519,7 +2429,6 @@ mod tests {
         assert_eq!(committed.current_slot, "0.1.121");
         assert_eq!(committed.previous_slot.as_deref(), Some("0.1.120"));
 
-        // Healthy security-floor bump drops insecure previous_slot (< min_security_version).
         let security_bump = commit_managed_slot_pointer_with_health(
             &managed,
             Some(&committed),
@@ -1649,7 +2558,6 @@ mod tests {
         let dir = make_temp_dir("receipt");
         let path = dir.join("receipt.json");
 
-        // Intermediate accepted phase returns Ok(None) (keep polling).
         fs::write(
             &path,
             r#"{"schemaVersion":1,"phase":"accepted","machineId":"cm_12345678","ownerUserId":"u_alice","pid":4242,"installSource":"managed-slot","daemonVersion":"0.1.115"}"#,
@@ -1661,7 +2569,6 @@ mod tests {
             None
         );
 
-        // bridge_up with matching machine/owner + alive PID succeeds.
         fs::write(
             &path,
             r#"{"schemaVersion":1,"phase":"bridge_up","machineId":"cm_12345678","ownerUserId":"u_alice","pid":4242,"installSource":"managed-slot","daemonVersion":"0.1.115"}"#,
@@ -1674,7 +2581,6 @@ mod tests {
         .unwrap();
         assert_eq!(ok.phase, "bridge_up");
 
-        // Mismatched owner or dead PID fails closed.
         assert!(validate_startup_receipt_at(&path, Some("cm_12345678"), Some("u_bob"), |_| true)
             .is_err());
         assert!(
@@ -1682,7 +2588,6 @@ mod tests {
                 .is_err()
         );
 
-        // failed phase surfaces structured error.
         fs::write(
             &path,
             r#"{"schemaVersion":1,"phase":"failed","machineId":"cm_12345678","ownerUserId":"u_alice","pid":4242,"installSource":"managed-slot","daemonVersion":"0.1.115","error":{"errorClass":"AuthError","error":"pairing token expired"}}"#,
@@ -1819,5 +2724,287 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn combined_download_bytes_and_throttle_handle_monotonic_and_fallback_resets() {
+        assert_eq!(
+            compute_combined_download_bytes(Some(45_000_000), Some(7_800_000)),
+            Some(52_800_000)
+        );
+        assert_eq!(compute_combined_download_bytes(None, Some(7_800_000)), Some(7_800_000));
+        assert_eq!(compute_combined_download_bytes(Some(0), Some(7_800_000)), None);
+        assert_eq!(compute_combined_download_bytes(None, None), None);
+
+        let t0 = Instant::now();
+        assert!(should_emit_boot_progress(None, 0, t0, 1024, Some(1_000_000)));
+        assert!(!should_emit_boot_progress(
+            Some(t0),
+            1024,
+            t0 + Duration::from_millis(10),
+            2048,
+            Some(1_000_000)
+        ));
+        assert!(should_emit_boot_progress(
+            Some(t0),
+            1024,
+            t0 + Duration::from_millis(65),
+            2048,
+            Some(1_000_000)
+        ));
+        assert!(should_emit_boot_progress(
+            Some(t0),
+            1024,
+            t0 + Duration::from_millis(5),
+            1024 + BOOT_PROGRESS_THROTTLE_BYTES,
+            Some(1_000_000)
+        ));
+        // Fallback drop below last emitted bytes must NOT trigger a regressing emission.
+        assert!(!should_emit_boot_progress(
+            Some(t0),
+            50_000,
+            t0 + Duration::from_millis(5),
+            0,
+            Some(1_000_000)
+        ));
+        assert!(should_emit_boot_progress(
+            Some(t0),
+            999_000,
+            t0 + Duration::from_millis(5),
+            1_000_000,
+            Some(1_000_000)
+        ));
+    }
+
+    #[test]
+    fn boot_stream_core_enforces_monotonic_progress_across_fallback_and_dual_downloads() {
+        let mut core = BootStreamCore::<usize>::default();
+        let mut emitted: Vec<DesktopRuntimeBootSnapshot> = Vec::new();
+        let _ = core.listen(1);
+
+        fn push_snap(
+            core: &mut BootStreamCore<usize>,
+            emitted: &mut Vec<DesktopRuntimeBootSnapshot>,
+            snap: DesktopRuntimeBootSnapshot,
+        ) {
+            core.publish(snap, |_, s| {
+                emitted.push(s.clone());
+                true
+            });
+        }
+
+        // Node download reaches 30_000 / 50_000.
+        push_snap(
+            &mut core,
+            &mut emitted,
+            DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Downloading,
+                downloaded_bytes: 30_000,
+                total_bytes: Some(50_000),
+                current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+                error_message: None,
+                retryable: false,
+            },
+        );
+        // Mirror fallback restarts written counter at 5_000 -> clamped monotonically to 30_000 (no drop!).
+        push_snap(
+            &mut core,
+            &mut emitted,
+            DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Downloading,
+                downloaded_bytes: 5_000,
+                total_bytes: Some(50_000),
+                current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+                error_message: None,
+                retryable: false,
+            },
+        );
+        // Dual download transitions to connector slot at 42_000 / 50_000, then final Verifying.
+        push_snap(
+            &mut core,
+            &mut emitted,
+            DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Downloading,
+                downloaded_bytes: 42_000,
+                total_bytes: Some(50_000),
+                current_asset: Some(DesktopRuntimeBootAsset::Connector),
+                error_message: None,
+                retryable: false,
+            },
+        );
+        push_snap(
+            &mut core,
+            &mut emitted,
+            DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Verifying,
+                downloaded_bytes: 50_000,
+                total_bytes: Some(50_000),
+                current_asset: Some(DesktopRuntimeBootAsset::Connector),
+                error_message: None,
+                retryable: false,
+            },
+        );
+        // Stray Downloading after Verifying cannot regress phase back to Downloading.
+        push_snap(
+            &mut core,
+            &mut emitted,
+            DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Downloading,
+                downloaded_bytes: 10_000,
+                total_bytes: Some(50_000),
+                current_asset: Some(DesktopRuntimeBootAsset::Connector),
+                error_message: None,
+                retryable: false,
+            },
+        );
+        assert_eq!(emitted.len(), 3);
+        assert_eq!(emitted[0].downloaded_bytes, 30_000);
+        assert_eq!(emitted[1].downloaded_bytes, 42_000);
+        assert_eq!(emitted[2].phase, DesktopRuntimeBootPhase::Verifying);
+        assert_eq!(emitted[2].downloaded_bytes, 50_000);
+
+        // Explicit Retry (Checking) resets the monotonic high-water mark cleanly to 0.
+        push_snap(&mut core, &mut emitted, DesktopRuntimeBootSnapshot::default());
+        push_snap(
+            &mut core,
+            &mut emitted,
+            DesktopRuntimeBootSnapshot {
+                phase: DesktopRuntimeBootPhase::Downloading,
+                downloaded_bytes: 4_000,
+                total_bytes: Some(50_000),
+                current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+                error_message: None,
+                retryable: false,
+            },
+        );
+        assert_eq!(emitted.last().unwrap().downloaded_bytes, 4_000);
+    }
+
+    #[test]
+    fn boot_stream_core_delivers_late_mount_snapshot_retires_cleanly_and_sanitizes_errors() {
+        let mut core = BootStreamCore::<usize>::default();
+        let mut received: Vec<(usize, DesktopRuntimeBootSnapshot)> = Vec::new();
+
+        let err_snapshot = DesktopRuntimeBootSnapshot {
+            phase: DesktopRuntimeBootPhase::Error,
+            downloaded_bytes: 12_345,
+            total_bytes: Some(50_000),
+            current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+            error_message: Some(sanitize_boot_error_message("DNS lookup timed out")),
+            retryable: true,
+        };
+        core.publish(err_snapshot.clone(), |id, snap| {
+            received.push((*id, snap.clone()));
+            true
+        });
+        assert!(received.is_empty());
+
+        let first = core.listen(1);
+        assert_eq!(first.snapshot, err_snapshot);
+        assert_eq!(
+            first.snapshot.error_message.as_deref(),
+            Some("Check your connection and try again.")
+        );
+
+        let dl = DesktopRuntimeBootSnapshot {
+            phase: DesktopRuntimeBootPhase::Downloading,
+            downloaded_bytes: 25_000,
+            total_bytes: Some(50_000),
+            current_asset: Some(DesktopRuntimeBootAsset::Connector),
+            error_message: None,
+            retryable: false,
+        };
+        core.publish(dl.clone(), |id, snap| {
+            received.push((*id, snap.clone()));
+            true
+        });
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0], (1, dl));
+
+        core.retire();
+        let ready = DesktopRuntimeBootSnapshot {
+            phase: DesktopRuntimeBootPhase::Ready,
+            downloaded_bytes: 50_000,
+            total_bytes: Some(50_000),
+            current_asset: None,
+            error_message: None,
+            retryable: false,
+        };
+        core.publish(ready, |id, snap| {
+            received.push((*id, snap.clone()));
+            true
+        });
+        assert_eq!(received.len(), 1);
+
+        let sanitized = sanitize_boot_error_message(
+            "failed extracting daemon node tarball for machine cm_123: bad gzip",
+        );
+        assert!(!sanitized.to_ascii_lowercase().contains("daemon"));
+        assert!(!sanitized.to_ascii_lowercase().contains("machine"));
+        assert!(!sanitized.to_ascii_lowercase().contains("node"));
+    }
+
+    #[test]
+    fn boot_telemetry_sanitizes_pii_classifies_hosts_and_dedupes_per_attempt() {
+        assert_eq!(
+            classify_boot_telemetry_host(Some("https://releases.alook.ai/daemon/manifest.json")),
+            Some("primary:releases.alook.ai")
+        );
+        assert_eq!(
+            classify_boot_telemetry_host(Some(
+                "https://github.com/alookai/alook/releases/download/daemon-v0.1.115/alook.tar.gz"
+            )),
+            Some("fallback:github")
+        );
+        assert_eq!(
+            classify_boot_telemetry_host(Some(
+                "https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz"
+            )),
+            Some("fallback:nodejs.org")
+        );
+        assert_eq!(
+            classify_boot_telemetry_host(Some("https://192.168.1.5/evil?x=1")),
+            Some("unknown")
+        );
+        assert_eq!(classify_boot_telemetry_host(None), None);
+
+        let noisy_raw = "download failed for https://nodejs.org/dist/v22.24.0/node.tar.gz?sig=cmk_secret123456: HTTP 503 writing /Users/alice/private C:\\Users\\bob\\AppData email=alice@example.com cmt_token999999 10.0.0.4";
+        let formatted = format_boot_telemetry_message(
+            NativeBootFailureStage::RuntimeDownload,
+            Some("https://nodejs.org/dist/v22.24.0/node.tar.gz?sig=cmk_secret123456"),
+            noisy_raw,
+        );
+        assert_eq!(
+            formatted,
+            "stage=runtime_download_failed host=fallback:nodejs.org reason=http_5xx"
+        );
+        for leaked in [
+            "/Users/",
+            "alice",
+            "C:\\Users",
+            "bob",
+            "cmk_",
+            "cmt_",
+            "example.com",
+            "10.0.0.4",
+            "sig=",
+        ] {
+            assert!(!formatted.contains(leaked), "leaked `{leaked}` in `{formatted}`");
+        }
+
+        let receipt_msg = format_boot_telemetry_message(
+            NativeBootFailureStage::DaemonStart,
+            None,
+            "Timed out waiting for startup receipt at /Users/alice/.alook/run/start-receipt.json",
+        );
+        assert_eq!(receipt_msg, "stage=daemon_start_failed reason=timeout");
+        assert!(!receipt_msg.contains("/Users/"));
+
+        let state = DaemonCoordinatorState::default();
+        assert_eq!(state.claim_boot_telemetry_slot(), Some(1));
+        assert_eq!(state.claim_boot_telemetry_slot(), None);
+        assert_eq!(state.begin_next_boot_attempt(), 2);
+        assert_eq!(state.claim_boot_telemetry_slot(), Some(2));
+        assert_eq!(state.claim_boot_telemetry_slot(), None);
     }
 }

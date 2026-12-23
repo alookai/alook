@@ -59,6 +59,7 @@ export interface ReportClientErrorOptions {
   componentStack?: string | readonly string[] | null
   noStack?: boolean
   fallbackFrame?: string
+  breadcrumbs?: string[]
   state?: ClientErrorState
   force?: boolean
 }
@@ -91,7 +92,7 @@ export function reportClientError(error: unknown, options?: ReportClientErrorOpt
       webBuildId: process.env.NEXT_PUBLIC_WEB_BUILD_ID || "development",
       schemaVersion: BUSINESS_SCHEMA_VERSION,
       pathname: win?.location?.pathname,
-      breadcrumbs: cs[0],
+      breadcrumbs: options?.breadcrumbs ?? cs[0],
       state: {
         swState,
         online: nav?.onLine,
