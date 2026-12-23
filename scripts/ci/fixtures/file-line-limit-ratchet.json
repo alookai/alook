@@ -9,7 +9,7 @@
     "src/shared/src/db/queries/community/friendship.ts": 1137,
     "src/web/eslint.config.mjs": 1467,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1424,
-    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1510,
+    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1353,
     "src/web/src/components/home/landing-shell-motion.tsx": 1613,
     "src/web/src/hooks/community/use-conversation-scroll.ts": 1436,
     "src/web/src/hooks/use-user-ws.ts": 1098,
