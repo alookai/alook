@@ -6764,7 +6764,7 @@
       "examples": [
         {
           "story": "web-business-product-compositions--onboarding-machines-and-billing",
-          "region": "Logo launch boot specimen mounting DesktopRuntimeBootScreen across baseline, downloading, and retry states"
+          "region": "Logo launch boot specimen mounting DesktopRuntimeBootScreen across baseline, downloading, starting up, and retry states"
         }
       ],
       "reason": "The authored story mounts the original visual component via LogoBootSpecimen in AppOnboardingSpecimens. Runtime Tauri channel streaming and retry interactions are verified separately in DOM unit tests."

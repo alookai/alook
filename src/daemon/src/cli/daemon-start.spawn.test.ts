@@ -319,6 +319,7 @@ it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, a
 
   let preparedInstallSource: string | undefined;
   let preparedReceiptPath: string | undefined;
+  let preparedBootTiming: Record<string, unknown> | undefined;
   const child = new EventEmitter() as ChildProcess;
   Object.assign(child, {
     pid: 424260,
@@ -329,6 +330,7 @@ it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, a
     send: vi.fn((message, callback) => {
       preparedInstallSource = message.prepared.installSource;
       preparedReceiptPath = message.prepared.startupReceiptPath;
+      preparedBootTiming = message.prepared.bootTiming;
       callback();
       queueMicrotask(() => child.emit("message", {
         pid: child.pid,
@@ -371,6 +373,16 @@ it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, a
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(preparedInstallSource).toBe("managed-slot");
   expect(preparedReceiptPath).toBe(receiptPath);
+  expect(preparedBootTiming).toEqual({
+    pathRefreshMs: expect.any(Number),
+    pathSource: "cache",
+    discoveryTotalMs: expect.any(Number),
+    healthyCount: expect.any(Number),
+    slowestProbeId: expect.any(String),
+    slowestProbeMs: expect.any(Number),
+  });
+  expect(JSON.stringify(preparedBootTiming)).not.toContain("alice");
+  expect(JSON.stringify(preparedBootTiming)).not.toContain("C:\\");
   expect(boundary.spawn).toHaveBeenCalledWith(
     process.execPath,
     expect.any(Array),

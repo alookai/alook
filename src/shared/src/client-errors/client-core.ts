@@ -17,6 +17,7 @@ export type ClientErrorKind =
   | "ui_retry"
   | "agent_runtime_error"
   | "sync_online_reconciled"
+  | "boot_timing"
   | "webview_terminated"
   | "rust_panic"
   | "native_exception"
@@ -50,6 +51,14 @@ export interface ClientErrorState {
   httpStatus?: number
   endpoint?: string
   probeReason?: string
+  bootKind?: "first_pair" | "restart"
+  pathRefreshMs?: number
+  pathSource?: "cache" | "reg" | "powershell" | "skipped"
+  discoveryTotalMs?: number
+  healthyCount?: number
+  slowestProbeId?: string
+  slowestProbeMs?: number
+  bootTotalMs?: number
 }
 
 export interface ClientErrorEventInput {

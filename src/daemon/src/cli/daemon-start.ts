@@ -5,7 +5,7 @@ import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
 import { type readShellEnvironment } from "./shell-environment.js";
 import { applyManagedComputerHelperEnv } from "./computer-driver-factory.js";
 import { ALOOK_INSTALL_SOURCE_ENV, resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
-import { writeDaemonStartupReceipt } from "./daemon-startup-receipt.js";
+import { sanitizeReceiptBootTiming, writeDaemonStartupReceipt, type DaemonStartupBootPathSource } from "./daemon-startup-receipt.js";
 import { applyCachedPathSnapshot, refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 /**
  * `alook daemon start|stop|list` — daemon lifecycle commands.
@@ -19,7 +19,7 @@ import * as crypto from "crypto";
 import * as os from "os";
 
 import type { DaemonStatusSnapshot } from "../util/status-file.js";
-import { resolveAlookCliPathWithFallback, detectRuntimes, type RuntimeInfo } from "../discovery.js";
+import { resolveAlookCliPathWithFallback, detectRuntimes, type RuntimeDiscoveryMetrics, type RuntimeInfo } from "../discovery.js";
 import { createLogger } from "../logger.js";
 import { readDaemonVersion } from "../version.js";
 import { readDeviceFingerprint } from "../util/device-fingerprint.js";
@@ -496,12 +496,14 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
     }
     const platform = opts.platform ?? process.platform;
     const runnerEnv = opts.runnerEnv ? { ...opts.runnerEnv } : undefined;
+    const pathStart = performance.now();
     const cachedPath = applyCachedPathSnapshot({
       baseDir,
       targetEnv: process.env,
       extraTargetEnv: runnerEnv,
       platform,
     });
+    let pathSource: DaemonStartupBootPathSource = cachedPath.hit ? "cache" : "skipped";
     if (!cachedPath.hit && platform === "win32" && (opts.readEnvironment || process.env.NODE_ENV !== "test")) {
       await refreshPathSnapshotInBackground({
         baseDir,
@@ -509,9 +511,26 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         extraTargetEnv: runnerEnv,
         platform,
         readEnvironment: opts.readEnvironment,
+        onSource: (source) => { pathSource = source; },
       });
     }
-    const runtimeReport: RuntimeInfo[] = await detectRuntimes();
+    const pathRefreshMs = Math.max(0, Math.round(performance.now() - pathStart));
+    let discoveryMetrics: RuntimeDiscoveryMetrics | undefined;
+    const discoveryStart = performance.now();
+    const runtimeReport: RuntimeInfo[] = await detectRuntimes({
+      onMetrics: (metrics) => { discoveryMetrics = metrics; },
+    });
+    const finalDiscoveryMetrics: RuntimeDiscoveryMetrics = discoveryMetrics ?? {
+      discoveryTotalMs: Math.max(0, Math.round(performance.now() - discoveryStart)),
+      healthyCount: runtimeReport.filter((r) => r.status === "healthy").length,
+      slowestProbeId: "none",
+      slowestProbeMs: 0,
+    };
+    const bootTiming = sanitizeReceiptBootTiming({
+      pathRefreshMs,
+      pathSource,
+      ...finalDiscoveryMetrics,
+    });
     const deviceFingerprint = readDeviceFingerprint();
     const healthyRuntimeIds = runtimeReport
       .filter((runtime) => runtime.status === "healthy")
@@ -602,6 +621,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         daemonVersion,
         installSource,
         ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
+        bootTiming,
         ...(deviceFingerprint ? { deviceFingerprint } : {}),
         ownerToken,
         startedAt,
@@ -908,6 +928,7 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
           updatedAt: new Date().toISOString(),
           installSource: prepared.installSource ?? "npm",
           daemonVersion: prepared.daemonVersion,
+          ...(prepared.bootTiming ? { bootTiming: prepared.bootTiming } : {}),
           error: { errorClass: safeErr.errorClass, error: safeErr.error },
         });
       } catch {}

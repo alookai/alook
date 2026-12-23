@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { readPathEnv } from "@alook/shared/child-env";
 import { readBoundedRegularFileUtf8 } from "../util/security.js";
 import { writePrivateJsonAtomic } from "./private-json-file.js";
-import { mergeFreshPathIntoEnv, readShellEnvironment } from "./shell-environment.js";
+import { mergeFreshPathIntoEnv, readFreshPathEnvironment, type readShellEnvironment, type readWindowsRegistryPath } from "./shell-environment.js";
 
 export const PATH_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 export const PATH_SNAPSHOT_DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -25,8 +25,11 @@ function isValidAbsolutePathEntry(entry: string, platform: NodeJS.Platform): boo
   if (!entry || entry.includes("\0") || /[\r\n]/.test(entry)) return false;
   const unquoted = entry.trim().replace(/^"(.*)"$/, "$1");
   if (!unquoted) return false;
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-  return pathApi.isAbsolute(unquoted);
+  if (platform === "win32") {
+    if (unquoted.startsWith("\\\\") || unquoted.startsWith("//")) return false;
+    return /^[A-Za-z]:[\\/]/.test(unquoted);
+  }
+  return path.posix.isAbsolute(unquoted);
 }
 
 export function sanitizeAbsolutePathEntries(
@@ -151,15 +154,19 @@ export async function refreshPathSnapshotInBackground(options: {
   timeoutMs?: number;
   nowMs?: number;
   readEnvironment?: typeof readShellEnvironment;
+  readWindowsPath?: typeof readWindowsRegistryPath;
+  onSource?: (source: "reg" | "powershell") => void;
 }): Promise<{ refreshed: boolean; merged: boolean }> {
   const targetEnv = options.targetEnv ?? process.env;
   const platform = options.platform ?? process.platform;
   try {
-    const readEnv = options.readEnvironment ?? readShellEnvironment;
-    const freshEnv = await readEnv({
+    const freshEnv = await readFreshPathEnvironment({
       env: targetEnv,
       platform,
       timeoutMs: options.timeoutMs ?? 5_000,
+      readEnvironment: options.readEnvironment,
+      readWindowsPath: options.readWindowsPath,
+      onSource: options.onSource,
     });
     const entries = extractAbsolutePathEntriesFromEnv(freshEnv, platform);
     if (entries.length === 0) return { refreshed: false, merged: false };

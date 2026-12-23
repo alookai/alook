@@ -73,6 +73,57 @@ pub struct AutoPairEligibility {
     pub manual_stop_suppressed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DaemonStartupBootPathSource {
+    Cache,
+    Reg,
+    Powershell,
+    #[serde(other)]
+    Skipped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DaemonStartupBootProbeId {
+    Claude,
+    CodexApp,
+    CodexCli,
+    Cursor,
+    Devin,
+    Grok,
+    Opencode,
+    Pi,
+    Agy,
+    Qoder,
+    Copilot,
+    CursorSdk,
+    PiDurable,
+    #[serde(other)]
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonStartupBootTiming {
+    pub path_refresh_ms: u64,
+    pub path_source: DaemonStartupBootPathSource,
+    pub discovery_total_ms: u64,
+    pub healthy_count: u32,
+    pub slowest_probe_id: DaemonStartupBootProbeId,
+    pub slowest_probe_ms: u64,
+}
+
+fn deserialize_optional_boot_timing<'de, D>(
+    deserializer: D,
+) -> Result<Option<DaemonStartupBootTiming>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(raw.and_then(|value| serde_json::from_value::<DaemonStartupBootTiming>(value).ok()))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DaemonStartupReceipt {
@@ -86,6 +137,12 @@ pub(crate) struct DaemonStartupReceipt {
     pub(crate) daemon_version: String,
     #[serde(default)]
     pub(crate) error: Option<DaemonStartupReceiptError>,
+    #[serde(
+        default,
+        rename = "bootTiming",
+        deserialize_with = "deserialize_optional_boot_timing"
+    )]
+    pub(crate) boot_timing: Option<DaemonStartupBootTiming>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -2579,6 +2636,48 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(ok.phase, "bridge_up");
+        assert_eq!(ok.boot_timing, None);
+
+        fs::write(
+            &path,
+            r#"{"schemaVersion":1,"phase":"bridge_up","machineId":"cm_12345678","ownerUserId":"u_alice","pid":4242,"installSource":"managed-slot","daemonVersion":"0.1.115","bootTiming":{"pathRefreshMs":38,"pathSource":"reg","discoveryTotalMs":520,"healthyCount":2,"slowestProbeId":"codex-cli","slowestProbeMs":490}}"#,
+        )
+        .unwrap();
+        let with_timing = validate_startup_receipt_at(
+            &path,
+            Some("cm_12345678"),
+            Some("u_alice"),
+            |pid| pid == 4242,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            with_timing.boot_timing,
+            Some(DaemonStartupBootTiming {
+                path_refresh_ms: 38,
+                path_source: DaemonStartupBootPathSource::Reg,
+                discovery_total_ms: 520,
+                healthy_count: 2,
+                slowest_probe_id: DaemonStartupBootProbeId::CodexCli,
+                slowest_probe_ms: 490,
+            })
+        );
+
+        // Malformed bootTiming must never fail receipt validation or block startup.
+        fs::write(
+            &path,
+            r#"{"schemaVersion":1,"phase":"bridge_up","machineId":"cm_12345678","ownerUserId":"u_alice","pid":4242,"installSource":"managed-slot","daemonVersion":"0.1.115","bootTiming":{"pathRefreshMs":-1}}"#,
+        )
+        .unwrap();
+        let malformed_timing = validate_startup_receipt_at(
+            &path,
+            Some("cm_12345678"),
+            Some("u_alice"),
+            |pid| pid == 4242,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(malformed_timing.boot_timing, None);
 
         assert!(validate_startup_receipt_at(&path, Some("cm_12345678"), Some("u_bob"), |_| true)
             .is_err());

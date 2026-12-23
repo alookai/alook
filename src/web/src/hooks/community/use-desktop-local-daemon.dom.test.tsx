@@ -204,6 +204,8 @@ function BootHarness({
     <div>
       <span data-testid="blocking">{String(state.blocking)}</span>
       <span data-testid="phase">{state.phase}</span>
+      <span data-testid="starting-stage">{state.startingStage ?? ""}</span>
+      <span data-testid="starting-elapsed">{String(state.startingElapsedMs)}</span>
       <span data-testid="offline">{String(state.offline)}</span>
       <span data-testid="error-message">{state.errorMessage ?? ""}</span>
       <span data-testid="bytes">{`${state.downloadedBytes}/${state.totalBytes ?? "null"}`}</span>
@@ -420,7 +422,19 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
         return { available: true, reason: null, nodeVersion: "v22.14.0" }
       }
       if (cmd === "daemon_pair") {
-        return { success: true, message: "Daemon paired and started", machineId: "cm_local00001" }
+        return {
+          success: true,
+          message: "Daemon paired and started",
+          machineId: "cm_local00001",
+          bootTiming: {
+            pathRefreshMs: 10,
+            pathSource: "cache",
+            discoveryTotalMs: 120,
+            healthyCount: 1,
+            slowestProbeId: "claude",
+            slowestProbeMs: 100,
+          },
+        }
       }
       throw new Error(`unexpected ${cmd}`)
     })
@@ -448,6 +462,11 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
       authGeneration: expect.any(Number),
     })
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Reconnecting machine…")
+    // Reconnect cmt_ must NEVER emit boot_timing with first_pair.
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "boot_timing" }),
+    )
 
     outcomes.length = 0
     view.rerender(
@@ -568,7 +587,19 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
         return { available: true, reason: null, nodeVersion: "v22.14.0" }
       }
       if (cmd === "daemon_pair") {
-        return { success: true, message: "Daemon paired and started", machineId: "cm_local00001" }
+        return {
+          success: true,
+          message: "Daemon paired and started",
+          machineId: "cm_local00001",
+          bootTiming: {
+            pathRefreshMs: 10,
+            pathSource: "cache",
+            discoveryTotalMs: 120,
+            healthyCount: 1,
+            slowestProbeId: "claude",
+            slowestProbeMs: 100,
+          },
+        }
       }
       throw new Error(`unexpected ${cmd}`)
     })
@@ -2002,5 +2033,265 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry", {
       bypassCachedSlot: false,
     })
+  })
+
+  it("tracks truthful startingStage (start_local vs auto_pair) and advances startingElapsedMs without silently skipping", async () => {
+    vi.useFakeTimers()
+    try {
+      // 1) start_local sub-stage advances elapsed time from 0 -> >= 2500ms while staying blocked until start finishes.
+      let resolveStart!: (value: { success: boolean; alreadyRunning: boolean; message: string }) => void
+      mocks.tauriInvoke.mockImplementation((cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") return Promise.resolve(READY_LISTEN_RESULT)
+        if (cmd === "daemon_local_machines") return Promise.resolve([makeLocalRecord({ running: false })])
+        if (cmd === "daemon_start_local") {
+          return new Promise((resolve) => {
+            resolveStart = resolve
+          })
+        }
+        return Promise.resolve(undefined)
+      })
+
+      const localView = renderBootHarness()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId("phase")).toHaveTextContent("starting")
+      expect(screen.getByTestId("starting-stage")).toHaveTextContent("start_local")
+      expect(Number(screen.getByTestId("starting-elapsed").textContent)).toBe(0)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000)
+      })
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+      expect(Number(screen.getByTestId("starting-elapsed").textContent)).toBeGreaterThanOrEqual(2_500)
+
+      await act(async () => {
+        resolveStart({ success: true, alreadyRunning: false, message: "started" })
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+      localView.unmount()
+
+      // 2) auto_pair sub-stage advances elapsed time through 3s and 10s thresholds while staying blocked until pair finishes.
+      resetDesktopRuntimeBootForTest()
+      resetDesktopLocalDaemonForTest()
+      let resolvePair!: (value: { success: boolean; message: string; machineId: string }) => void
+      mocks.apiFetch.mockResolvedValueOnce({
+        tokenId: `cmt_${"d".repeat(32)}`,
+        expiresAt: "2026-12-23T01:00:00Z",
+      })
+      mocks.tauriInvoke.mockImplementation((cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") return Promise.resolve(READY_LISTEN_RESULT)
+        if (cmd === "daemon_local_machines") return Promise.resolve([])
+        if (cmd === "daemon_auto_pair_eligibility") {
+          return Promise.resolve({
+            eligible: true,
+            pairGuardBlocked: false,
+            pairInProgress: false,
+            hasOwnedLocalMachine: false,
+            manualStopSuppressed: false,
+          })
+        }
+        if (cmd === "daemon_pair") {
+          return new Promise((resolve) => {
+            resolvePair = resolve
+          })
+        }
+        return Promise.resolve(undefined)
+      })
+
+      const pairView = renderBootHarness()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId("phase")).toHaveTextContent("starting")
+      expect(screen.getByTestId("starting-stage")).toHaveTextContent("auto_pair")
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_500)
+      })
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+      expect(Number(screen.getByTestId("starting-elapsed").textContent)).toBeGreaterThanOrEqual(3_000)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7_000)
+      })
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+      expect(Number(screen.getByTestId("starting-elapsed").textContent)).toBeGreaterThanOrEqual(10_000)
+
+      await act(async () => {
+        resolvePair({ success: true, message: "connected", machineId: "cm_stage_ap01" })
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+      pairView.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not emit boot_timing restart telemetry when daemon_start_local returns busy (success: false, alreadyRunning: true) or failed", async () => {
+    // 1) Busy startLocalDaemon -> settles without emitting boot_timing restart telemetry.
+    mocks.reportClientError.mockClear()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false })]
+      if (cmd === "daemon_start_local") {
+        return { success: false, alreadyRunning: true, message: "A connection request is already in progress." }
+      }
+      return undefined
+    })
+    const busyView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    })
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "boot_timing" }),
+    )
+    busyView.unmount()
+
+    // 1b) Already-running fast-exit ({ success: true, alreadyRunning: true }) -> settles without emitting fake restart boot_timing telemetry.
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.reportClientError.mockClear()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false })]
+      if (cmd === "daemon_start_local") {
+        return { success: true, alreadyRunning: true, message: "This computer is already connected." }
+      }
+      return undefined
+    })
+    const alreadyRunningView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    })
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "boot_timing" }),
+    )
+    alreadyRunningView.unmount()
+
+    // 2) Genuine successful restart -> emits ONE unified boot_timing event with boundary desktop_runtime_boot, bootKind restart, and daemon receipt fields.
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.reportClientError.mockClear()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false })]
+      if (cmd === "daemon_start_local") {
+        return {
+          success: true,
+          alreadyRunning: false,
+          message: "This computer is connected.",
+          bootTiming: {
+            pathRefreshMs: 12,
+            pathSource: "cache",
+            discoveryTotalMs: 240,
+            healthyCount: 1,
+            slowestProbeId: "claude",
+            slowestProbeMs: 210,
+          },
+        }
+      }
+      return undefined
+    })
+    const okView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    })
+    expect(mocks.reportClientError).toHaveBeenCalledTimes(1)
+    expect(mocks.reportClientError).toHaveBeenCalledWith(
+      "Desktop boot completed",
+      expect.objectContaining({
+        kind: "boot_timing",
+        boundary: "desktop_runtime_boot",
+        code: "restart",
+        breadcrumbs: [],
+        state: expect.objectContaining({
+          bootKind: "restart",
+          pathRefreshMs: 12,
+          pathSource: "cache",
+          discoveryTotalMs: 240,
+          healthyCount: 1,
+          slowestProbeId: "claude",
+          slowestProbeMs: 210,
+        }),
+      }),
+    )
+    okView.unmount()
+
+    // 3) Brand-new auto-pair -> emits ONE unified boot_timing event with bootKind first_pair + all 6 daemon receipt fields (zero PII).
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.reportClientError.mockClear()
+    mocks.apiFetch.mockResolvedValueOnce({
+      tokenId: `cmt_${"e".repeat(32)}`,
+      expiresAt: "2026-12-23T01:00:00Z",
+    })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "daemon_local_machines") return []
+      if (cmd === "daemon_auto_pair_eligibility") {
+        return {
+          eligible: true,
+          pairGuardBlocked: false,
+          pairInProgress: false,
+          hasOwnedLocalMachine: false,
+          manualStopSuppressed: false,
+        }
+      }
+      if (cmd === "daemon_pair") {
+        return {
+          success: true,
+          message: "This computer is connected.",
+          machineId: "cm_unified_01",
+          bootTiming: {
+            pathRefreshMs: 38,
+            pathSource: "reg",
+            discoveryTotalMs: 520,
+            healthyCount: 2,
+            slowestProbeId: "codex-cli",
+            slowestProbeMs: 490,
+          },
+        }
+      }
+      return undefined
+    })
+    const pairView = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    })
+    expect(mocks.reportClientError).toHaveBeenCalledTimes(1)
+    expect(mocks.reportClientError).toHaveBeenCalledWith(
+      "Desktop boot completed",
+      expect.objectContaining({
+        kind: "boot_timing",
+        boundary: "desktop_runtime_boot",
+        code: "first_pair",
+        breadcrumbs: [],
+        state: expect.objectContaining({
+          bootKind: "first_pair",
+          pathRefreshMs: 38,
+          pathSource: "reg",
+          discoveryTotalMs: 520,
+          healthyCount: 2,
+          slowestProbeId: "codex-cli",
+          slowestProbeMs: 490,
+        }),
+      }),
+    )
+    pairView.unmount()
   })
 })

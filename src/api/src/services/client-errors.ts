@@ -1,4 +1,7 @@
 import {
+  BOOT_PATH_SOURCES,
+  BOOT_PROBE_IDS,
+  BOOT_TIMING_KINDS,
   CLIENT_ERROR_KINDS,
   CLIENT_ERROR_MAX_ASSET_PATH_LENGTH,
   CLIENT_ERROR_MAX_BATCH_EVENTS,
@@ -51,6 +54,14 @@ const clientErrorStateSchema = z.strictObject({
     { error: "invalid endpoint" },
   ).optional(),
   probeReason: z.string().regex(/^[a-z0-9_]{1,24}$/).optional(),
+  bootKind: z.enum(BOOT_TIMING_KINDS).optional(),
+  pathRefreshMs: z.number().int().min(0).max(86_400_000).optional(),
+  pathSource: z.enum(BOOT_PATH_SOURCES).optional(),
+  discoveryTotalMs: z.number().int().min(0).max(86_400_000).optional(),
+  healthyCount: z.number().int().min(0).max(128).optional(),
+  slowestProbeId: z.enum(BOOT_PROBE_IDS).optional(),
+  slowestProbeMs: z.number().int().min(0).max(86_400_000).optional(),
+  bootTotalMs: z.number().int().min(0).max(86_400_000).optional(),
 })
 
 const clientErrorEventSchema = z.strictObject({

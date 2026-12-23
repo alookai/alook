@@ -17,6 +17,7 @@ vi.mock("../../internal/kill-tree.js", async () => ({
 vi.mock("../../internal/probe.js", async () => ({
   ...(await vi.importActual<typeof import("../../internal/probe.js")>("../../internal/probe.js")),
   probeClaude,
+  probeClaudeAsync: async () => probeClaude(),
 }));
 
 const directories: string[] = [];
@@ -27,24 +28,24 @@ afterEach(() => {
 });
 
 describe("ClaudeDriver", () => {
-  it("reports an explicit missing command as unhealthy", () => {
-    expect(new ClaudeDriver().probe("/definitely/missing/alook-claude")).toMatchObject({
+  it("reports an explicit missing command as unhealthy", async () => {
+    expect(await new ClaudeDriver().probe("/definitely/missing/alook-claude")).toMatchObject({
       status: "unhealthy",
       lastError: expect.any(String),
     });
   });
 
-  it("does not publish model aliases during installation-only probing", () => {
+  it("does not publish model aliases during installation-only probing", async () => {
     probeClaude.mockReturnValue({ status: "healthy", version: "1.2.3" });
-    expect(new ClaudeDriver().probe(undefined, false)).toMatchObject({ status: "healthy", version: "1.2.3" });
-    expect(new ClaudeDriver().probe(undefined, false).reasoning).toBeUndefined();
+    expect(await new ClaudeDriver().probe(undefined, false)).toMatchObject({ status: "healthy", version: "1.2.3" });
+    expect((await new ClaudeDriver().probe(undefined, false)).reasoning).toBeUndefined();
     expect(spawnAgentProcess).not.toHaveBeenCalled();
   });
 
-  it("reports only the three stable Claude aliases after a healthy probe", () => {
+  it("reports only the three stable Claude aliases after a healthy probe", async () => {
     probeClaude.mockReturnValue({ status: "healthy", version: "1.2.3" });
 
-    expect(new ClaudeDriver().probe()).toEqual({
+    expect(await new ClaudeDriver().probe()).toEqual({
       status: "healthy",
       version: "1.2.3",
       reasoning: {
@@ -58,10 +59,10 @@ describe("ClaudeDriver", () => {
     });
   });
 
-  it("keeps an unhealthy default Claude probe unchanged without adding a catalog", () => {
+  it("keeps an unhealthy default Claude probe unchanged without adding a catalog", async () => {
     probeClaude.mockReturnValue({ status: "unhealthy", lastError: "not_on_path" });
 
-    expect(new ClaudeDriver().probe()).toEqual({
+    expect(await new ClaudeDriver().probe()).toEqual({
       status: "unhealthy",
       lastError: "not_on_path",
     });

@@ -10,7 +10,7 @@ import {
 } from "../../internal/model-catalog.js";
 import type { ProbeResult, SpawnedProcessHandle } from "../../internal/adapter.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { probeCommandVersion, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
+import { probeCommandVersionAsync, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
 import { asRecord } from "../../internal/utils.js";
 import { isAgyVersionAtLeast, MIN_AGY_VERSION, resolveAlookClientInfo } from "./execution.js";
 
@@ -254,7 +254,7 @@ async function probeAgyModelsViaAcp(
 
 export async function probeAgy(command?: string, includeModels = false): Promise<ProbeResult> {
   const spec = agySpawnSpec(command);
-  const version = probeCommandVersion(spec.command, spec.args, { env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
+  const version = await probeCommandVersionAsync(spec.command, spec.args, { env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
   if (!version.ok) return { status: "unhealthy", lastError: version.error };
   if (!isAgyVersionAtLeast(version.version, MIN_AGY_VERSION)) {
     return { status: "unhealthy", version: version.version, lastError: "agy_version_unsupported" };

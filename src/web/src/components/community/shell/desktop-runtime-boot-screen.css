@@ -1,0 +1,35 @@
+:root {
+  --boot-progress-shimmer: oklch(1 0.003 80 / 38%);
+}
+
+[data-theme-mode="dark"],
+.dark {
+  --boot-progress-shimmer: oklch(1 0.003 80 / 32%);
+}
+
+@keyframes alook-boot-progress-shimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+
+  100% {
+    transform: translate3d(200%, 0, 0);
+  }
+}
+
+.alook-boot-progress-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--boot-progress-shimmer) 50%,
+    transparent 100%
+  );
+  animation: alook-boot-progress-shimmer 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alook-boot-progress-shimmer {
+    display: none;
+    animation: none;
+  }
+}

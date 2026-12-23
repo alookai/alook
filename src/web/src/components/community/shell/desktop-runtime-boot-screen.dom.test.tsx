@@ -18,7 +18,7 @@ describe("DesktopRuntimeBootScreen", () => {
     expect(screen.queryByRole("button", { name: /Try again/i })).toBeNull()
   })
 
-  it("renders Downloading components… with strictly monotonic scaleX progress bar and tabular byte readout", () => {
+  it("renders Downloading components… with strictly monotonic scaleX progress bar, tabular byte readout, and truthful starting hints", () => {
     const view = render(
       <DesktopRuntimeBootScreen
         phase="downloading"
@@ -29,13 +29,43 @@ describe("DesktopRuntimeBootScreen", () => {
     expect(screen.getByText("Downloading components…")).toBeVisible()
     expect(screen.getByText("24.6 MB / 52.8 MB")).toBeVisible()
     const progressbar = screen.getByRole("progressbar", { name: "Setup progress" })
-    expect(progressbar).toHaveAttribute("aria-valuenow", "39")
+    expect(progressbar).toHaveAttribute("aria-valuenow", "34")
+    expect(view.container.querySelector('[data-slot="desktop-runtime-boot-progress-shimmer"]')).toBeNull()
+
+    // Indeterminate download renders GPU-composited shimmer with motion-reduce guard.
+    view.rerender(<DesktopRuntimeBootScreen phase="downloading" downloadedBytes={1024} totalBytes={null} />)
+    const indeterminateShimmer = view.container.querySelector('[data-slot="desktop-runtime-boot-progress-shimmer"]')
+    expect(indeterminateShimmer).not.toBeNull()
+    expect(indeterminateShimmer?.className).toContain("alook-boot-progress-shimmer")
+    expect(indeterminateShimmer?.className).toContain("motion-reduce:animate-none")
 
     view.rerender(<DesktopRuntimeBootScreen phase="verifying" />)
-    expect(screen.getByRole("progressbar", { name: "Setup progress" })).toHaveAttribute("aria-valuenow", "90")
+    expect(screen.getByRole("progressbar", { name: "Setup progress" })).toHaveAttribute("aria-valuenow", "76")
+    expect(view.container.querySelector('[data-slot="desktop-runtime-boot-progress-shimmer"]')).not.toBeNull()
 
-    view.rerender(<DesktopRuntimeBootScreen phase="starting" />)
-    expect(screen.getByRole("progressbar", { name: "Setup progress" })).toHaveAttribute("aria-valuenow", "96")
+    view.rerender(
+      <DesktopRuntimeBootScreen phase="starting" startingStage="auto_pair" startingElapsedMs={1_500} />,
+    )
+    expect(screen.getByText("Starting up…")).toBeVisible()
+    expect(screen.getByText("Setting up this computer…")).toBeVisible()
+    expect(screen.getByRole("progressbar", { name: "Setup progress" })).toHaveAttribute("aria-valuenow", "82")
+    const startingShimmer = view.container.querySelector('[data-slot="desktop-runtime-boot-progress-shimmer"]')
+    expect(startingShimmer).not.toBeNull()
+    expect(startingShimmer?.className).toContain("motion-reduce:animate-none")
+    const meta = view.container.querySelector('[data-slot="desktop-runtime-boot-meta"]')
+    expect(meta?.className).not.toContain("-translate-y-2")
+
+    view.rerender(
+      <DesktopRuntimeBootScreen phase="starting" startingStage="auto_pair" startingElapsedMs={9_000} />,
+    )
+    expect(screen.getByText("Checking installed tools…")).toBeVisible()
+    expect(screen.getByRole("progressbar", { name: "Setup progress" })).toHaveAttribute("aria-valuenow", "88")
+
+    // Paused disables shimmer cleanly.
+    view.rerender(
+      <DesktopRuntimeBootScreen phase="starting" startingStage="auto_pair" startingElapsedMs={9_000} paused />,
+    )
+    expect(view.container.querySelector('[data-slot="desktop-runtime-boot-progress-shimmer"]')).toBeNull()
   })
 
   it("renders only a single Try again button on offline and online errors with Logo paused and zero Continue offline button", () => {

@@ -227,17 +227,19 @@ function FailedConnection({ children }: { children: ReactNode }) {
   return <CommunityWsReconnectBoundary>{children}</CommunityWsReconnectBoundary>
 }
 
-type LogoBootPreviewKind = "baseline" | "downloading" | "retry"
+type LogoBootPreviewKind = "baseline" | "downloading" | "starting-setup" | "starting-tools" | "retry"
 
 function LogoBootSpecimen() {
   const [kind, setKind] = useState<LogoBootPreviewKind>("downloading")
   return (
-    <Specimen label="Logo launch boot" note="DesktopRuntimeBootScreen — Baseline, Downloading, and Try again">
+    <Specimen label="Logo launch boot" note="DesktopRuntimeBootScreen — Baseline, Downloading, Starting up, and Try again">
       <Pad>
         <div style={row}>
           {([
             ["baseline", "Baseline"],
             ["downloading", "Downloading"],
+            ["starting-setup", "Starting (setup)"],
+            ["starting-tools", "Starting (tools)"],
             ["retry", "Try again"],
           ] as const).map(([key, label]) => (
             <Button key={key} size="sm" variant={kind === key ? "default" : "outline"} onClick={() => setKind(key)}>
@@ -254,6 +256,20 @@ function LogoBootSpecimen() {
             phase="downloading"
             downloadedBytes={Math.round(24.6 * 1024 * 1024)}
             totalBytes={Math.round(52.8 * 1024 * 1024)}
+            paused
+          />
+        ) : kind === "starting-setup" ? (
+          <DesktopRuntimeBootScreen
+            phase="starting"
+            startingStage="auto_pair"
+            startingElapsedMs={1_500}
+            paused
+          />
+        ) : kind === "starting-tools" ? (
+          <DesktopRuntimeBootScreen
+            phase="starting"
+            startingStage="auto_pair"
+            startingElapsedMs={9_000}
             paused
           />
         ) : (

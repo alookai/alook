@@ -1,4 +1,8 @@
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
+import {
+  sanitizeDaemonStartupBootTiming,
+  type DesktopBootReceiptTiming,
+} from "./desktop-runtime-boot"
 import { isOutdatedNativeError } from "./native-error"
 import { getSyncedDesktopAccountSnapshot } from "./notifications/desktop-local-bridge"
 
@@ -20,6 +24,7 @@ export type LocalDaemonStartResult = {
   success: boolean
   alreadyRunning: boolean
   message: string
+  bootTiming?: DesktopBootReceiptTiming
 }
 
 export type AutoPairEligibility = {
@@ -197,17 +202,24 @@ export async function startLocalDaemon(
     return { success: false, alreadyRunning: false, message: "Local reconnection is unavailable on this client." }
   }
   try {
-    const result = await tauriInvoke<{ success?: unknown; alreadyRunning?: unknown; message?: unknown }>(
+    const result = await tauriInvoke<{
+      success?: unknown
+      alreadyRunning?: unknown
+      message?: unknown
+      bootTiming?: unknown
+    }>(
       "daemon_start_local",
       {
         machineId,
         ...resolveOwnerInvocationArgs(ownerContext),
       },
     )
+    const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
     return {
       success: result?.success === true,
       alreadyRunning: result?.alreadyRunning === true,
       message: typeof result?.message === "string" ? result.message : "",
+      ...(bootTiming ? { bootTiming } : {}),
     }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true
@@ -230,7 +242,7 @@ export async function pairLocalDaemon(
   machineKey: string,
   machineId: string | null = null,
   ownerContext?: DesktopDaemonOwnerContext,
-): Promise<{ success: boolean; message: string; machineId: string | null }> {
+): Promise<{ success: boolean; message: string; machineId: string | null; bootTiming?: DesktopBootReceiptTiming }> {
   if (!isDesktopLocalDaemonSupported()) {
     return { success: false, message: "Local pairing is unavailable on this client.", machineId: null }
   }
@@ -239,7 +251,12 @@ export async function pairLocalDaemon(
     return { success: false, message: "Invalid pairing token.", machineId: null }
   }
   try {
-    const result = await tauriInvoke<{ success?: unknown; message?: unknown; machineId?: unknown }>("daemon_pair", {
+    const result = await tauriInvoke<{
+      success?: unknown
+      message?: unknown
+      machineId?: unknown
+      bootTiming?: unknown
+    }>("daemon_pair", {
       machineKey: trimmedKey,
       machineId,
       ...resolveOwnerInvocationArgs(ownerContext),
@@ -248,10 +265,12 @@ export async function pairLocalDaemon(
       typeof result?.machineId === "string" && result.machineId.trim().length > 0
         ? result.machineId.trim()
         : null
+    const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
     return {
       success: result?.success === true,
       message: typeof result?.message === "string" ? result.message : "",
       machineId: pairedMachineId,
+      ...(bootTiming ? { bootTiming } : {}),
     }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true

@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import type {
   AdapterLaunchContext,
   BackendAdapter,
+  ProbeResult,
   RuntimeLane,
   RuntimeLaneOpenOptions,
   SpawnedProcess,
@@ -17,10 +18,11 @@ import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import {
-  probeCliRuntime,
-  probeCommandOutput,
+  probeCliRuntimeAsync,
+  probeCommandOutputAsync,
   resolveSpawnSpec,
   type CommandOutputProbeResult,
+  type ProbeDeps,
 } from "../../internal/probe.js";
 import { parseOpenCodeModelCatalog } from "../../internal/model-catalog.js";
 import {
@@ -48,19 +50,19 @@ export class OpenCodeDriver implements BackendAdapter, OpenCodeServiceProcessFac
   } as const;
 
   constructor(
-    private readonly outputProbe: (command: string, args: string[]) => CommandOutputProbeResult = probeCommandOutput,
-    private readonly versionProbe: typeof probeCliRuntime = probeCliRuntime,
+    private readonly outputProbe: (command: string, args: string[]) => CommandOutputProbeResult | Promise<CommandOutputProbeResult> = probeCommandOutputAsync,
+    private readonly versionProbe: (binary: string, deps?: ProbeDeps, override?: string) => ProbeResult | Promise<ProbeResult> = probeCliRuntimeAsync,
   ) {}
 
-  discoverRecentContext(request: Parameters<typeof discoverOpenCodeRecentContext>[0]) {
+  async discoverRecentContext(request: Parameters<typeof discoverOpenCodeRecentContext>[0]) {
     if (request.recentProjectsTopK === 0) return discoverOpenCodeRecentContext(request);
-    const result = this.versionProbe("opencode", {}, request.command);
+    const result = await this.versionProbe("opencode", {}, request.command);
     if (result.status !== "healthy") throw new Error("Installed OpenCode CLI could not report its version");
     return discoverOpenCodeRecentContext(request, { compatibility: resolveOpenCodeCompatibility(result.version) });
   }
 
-  probe(command?: string, includeModels = true) {
-    const result = this.versionProbe("opencode", {}, command);
+  async probe(command?: string, includeModels = true): Promise<ProbeResult> {
+    const result = await this.versionProbe("opencode", {}, command);
     if (result.status !== "healthy") return result;
     let compatibility: OpenCodeCompatibility;
     try {
@@ -70,7 +72,7 @@ export class OpenCodeDriver implements BackendAdapter, OpenCodeServiceProcessFac
     }
     if (!includeModels) return result;
     const spec = resolveSpawnSpec("opencode", [...compatibility.modelArgs], command);
-    const output = this.outputProbe(spec.command, spec.args);
+    const output = await this.outputProbe(spec.command, spec.args);
     return {
       ...result,
       reasoning: output.ok ? parseOpenCodeModelCatalog(output.output) : undefined,
@@ -83,7 +85,7 @@ export class OpenCodeDriver implements BackendAdapter, OpenCodeServiceProcessFac
 
   async openLane(ctx: AdapterLaunchContext, options?: RuntimeLaneOpenOptions): Promise<RuntimeLane> {
     const command = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command;
-    const result = this.versionProbe("opencode", {}, command);
+    const result = await this.versionProbe("opencode", {}, command);
     if (result.status !== "healthy") throw new Error("Installed OpenCode CLI could not report its version");
     const compatibility = resolveOpenCodeCompatibility(result.version);
     const factory: OpenCodeServiceProcessFactory = {

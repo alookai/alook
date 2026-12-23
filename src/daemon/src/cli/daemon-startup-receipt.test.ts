@@ -110,4 +110,81 @@ describe("daemon-startup-receipt", () => {
       error: "failed with [redacted-token] [redacted-token]",
     });
   });
+
+  it("writes sanitized numeric/enum bootTiming into startup receipts and strips paths or PII", () => {
+    const dir = mkTmp();
+    const receiptPath = path.join(dir, "daemons", "cm_bt", "startup-receipt.json");
+    const writer = createStartupReceiptWriter({
+      receiptPath,
+      machineId: "cm_bt",
+      ownerUserId: "u_alice",
+      pid: 4242,
+      startedAt: "2026-12-23T00:00:00.000Z",
+      installSource: "managed-slot",
+      daemonVersion: "0.1.114",
+      now: () => "2026-12-23T00:00:01.000Z",
+      bootTiming: {
+        pathRefreshMs: 38.4,
+        pathSource: "reg",
+        discoveryTotalMs: 520.9,
+        healthyCount: 2,
+        slowestProbeId: "claude",
+        slowestProbeMs: 490,
+      },
+    });
+
+    writer.writePhase("bridge_up", {
+      bridge: {
+        endpoint: "/tmp/local-bridge.sock",
+        protocolVersion: 1,
+        ownerUserId: "u_alice",
+        installSource: "managed-slot",
+      },
+    });
+
+    const parsed = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+    expect(parsed.bootTiming).toEqual({
+      pathRefreshMs: 38,
+      pathSource: "reg",
+      discoveryTotalMs: 521,
+      healthyCount: 2,
+      slowestProbeId: "claude",
+      slowestProbeMs: 490,
+    });
+
+    // Poisoned path/token strings and negative numbers are sanitized to safe allowlisted defaults.
+    const poisonedPath = path.join(dir, "poisoned-receipt.json");
+    writeDaemonStartupReceipt(poisonedPath, {
+      schemaVersion: 1,
+      phase: "bridge_up",
+      machineId: "cm_bt",
+      pid: 4242,
+      startedAt: "2026-12-23T00:00:00.000Z",
+      updatedAt: "2026-12-23T00:00:01.000Z",
+      installSource: "managed-slot",
+      daemonVersion: "0.1.114",
+      bootTiming: {
+        pathRefreshMs: -12,
+        pathSource: "C:\\Users\\alice\\bin" as never,
+        discoveryTotalMs: Number.NaN,
+        healthyCount: 999,
+        slowestProbeId: "/Users/alice/cmk_secret",
+        slowestProbeMs: -5,
+        ...({ extraSecret: "alice@example.com" } as Record<string, unknown>),
+      },
+    });
+    const raw = fs.readFileSync(poisonedPath, "utf8");
+    const poisoned = JSON.parse(raw);
+    expect(poisoned.bootTiming).toEqual({
+      pathRefreshMs: 0,
+      pathSource: "skipped",
+      discoveryTotalMs: 0,
+      healthyCount: 128,
+      slowestProbeId: "none",
+      slowestProbeMs: 0,
+    });
+    expect(raw).not.toContain("alice");
+    expect(raw).not.toContain("cmk_secret");
+    expect(raw).not.toContain("C:\\");
+  });
 });

@@ -39,8 +39,8 @@ describe("OpenCodeDriver persistent v2 service", () => {
       sessionFiles: { capability: "unavailable", items: [] }, recentProjects: [],
     });
     expect(version).not.toHaveBeenCalled();
-    expect(driver.probe()).toMatchObject({ status: "unhealthy", lastError: "not_found" });
-    expect(() => driver.discoverRecentContext({ recentSessionFilesTopK: 0, recentProjectsTopK: 1 })).toThrow("could not report its version");
+    expect(await driver.probe()).toMatchObject({ status: "unhealthy", lastError: "not_found" });
+    await expect(driver.discoverRecentContext({ recentSessionFilesTopK: 0, recentProjectsTopK: 1 })).rejects.toThrow("could not report its version");
     await expect(driver.openLane(fakeLaunchContext("opencode", "/tmp"))).rejects.toThrow("could not report its version");
   });
 
@@ -54,19 +54,19 @@ describe("OpenCodeDriver persistent v2 service", () => {
     expect(discover).toHaveBeenCalledWith(request, { compatibility: resolveOpenCodeCompatibility("2.0.28") });
   });
 
-  it("checks native compatibility without querying models", () => {
+  it("checks native compatibility without querying models", async () => {
     const output = vi.fn();
-    expect(new OpenCodeDriver(output, () => ({ status: "healthy", version: "2.0.28" })).probe("native", false)).toMatchObject({ status: "healthy", version: "2.0.28" });
+    expect(await new OpenCodeDriver(output, () => ({ status: "healthy", version: "2.0.28" })).probe("native", false)).toMatchObject({ status: "healthy", version: "2.0.28" });
     expect(output).not.toHaveBeenCalled();
-    expect(new OpenCodeDriver(output, () => ({ status: "healthy", version: "9.0.0" })).probe("native", false)).toMatchObject({ status: "unhealthy", lastError: "unsupported_opencode_cli_version" });
+    expect(await new OpenCodeDriver(output, () => ({ status: "healthy", version: "9.0.0" })).probe("native", false)).toMatchObject({ status: "unhealthy", lastError: "unsupported_opencode_cli_version" });
   });
 
-  it("uses models --pure output for a non-fatal startup catalog", () => {
+  it("uses models --pure output for a non-fatal startup catalog", async () => {
     const outputProbe = vi.fn(() => ({
       ok: true as const,
       output: "openai/gpt-5\nanthropic/claude-sonnet\n",
     }));
-    const result = new OpenCodeDriver(outputProbe, () => ({ status: "healthy", version: "1.18.35" })).probe(process.execPath);
+    const result = await new OpenCodeDriver(outputProbe, () => ({ status: "healthy", version: "1.18.35" })).probe(process.execPath);
 
     expect(outputProbe).toHaveBeenCalledWith(process.execPath, ["models", "--pure"]);
     expect(result).toMatchObject({
@@ -80,10 +80,10 @@ describe("OpenCodeDriver persistent v2 service", () => {
     });
   });
 
-  it("probes the configured CLI major and uses its model catalog arguments", () => {
+  it("probes the configured CLI major and uses its model catalog arguments", async () => {
     const output = vi.fn(() => ({ ok: true as const, output: "opencode/space-bunny-free\n" }));
     const version = vi.fn(() => ({ status: "healthy" as const, version: "opencode v2.0.28" }));
-    const result = new OpenCodeDriver(output, version).probe("opencode-v2-custom");
+    const result = await new OpenCodeDriver(output, version).probe("opencode-v2-custom");
     expect(version).toHaveBeenCalledWith("opencode", {}, "opencode-v2-custom");
     expect(output).toHaveBeenCalledWith("opencode-v2-custom", ["models", "--standalone"]);
     expect(result.status).toBe("healthy");
@@ -92,7 +92,7 @@ describe("OpenCodeDriver persistent v2 service", () => {
   it("rejects an unknown CLI major before catalog or service startup", async () => {
     const output = vi.fn();
     const unknown = new OpenCodeDriver(output, () => ({ status: "healthy", version: "3.0.0" }));
-    expect(unknown.probe()).toMatchObject({ status: "unhealthy", lastError: "unsupported_opencode_cli_version" });
+    expect(await unknown.probe()).toMatchObject({ status: "unhealthy", lastError: "unsupported_opencode_cli_version" });
     await expect(unknown.openLane(fakeLaunchContext("opencode", "/tmp"))).rejects.toThrow("unsupported major");
     expect(output).not.toHaveBeenCalled();
     expect(spawnAgentProcess).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe("OpenCodeDriver persistent v2 service", () => {
     const driver = new OpenCodeDriver(() => ({ ok: false, error: "unavailable" }), version);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ version: "3.0.0", pid: 42_999 })));
     const lane = await driver.openLane(fakeLaunchContext("opencode", "/tmp"));
-    driver.probe();
+    await driver.probe();
     spawnAgentProcess.mockReturnValue(Object.assign(new EventEmitter(), { pid: 42_999, stdout: null, stderr: null, stdin: null, exitCode: null, signalCode: null, kill: vi.fn() }));
     expect(await lane.start({ text: "one", terminalOwner: "msg_root" })).toMatchObject({ ok: false, reason: "incompatible_configuration" });
     expect(spawnAgentProcess.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(["serve", "--hostname"]));
@@ -129,8 +129,8 @@ describe("OpenCodeDriver persistent v2 service", () => {
     expect(JSON.stringify(args)).not.toContain("session-secret");
   });
 
-  it("keeps runtime health healthy when models --pure fails", () => {
-    expect(new OpenCodeDriver(() => ({ ok: false, error: "ETIMEDOUT" }), () => ({ status: "healthy", version: "1.18.35" })).probe(process.execPath))
+  it("keeps runtime health healthy when models --pure fails", async () => {
+    expect(await new OpenCodeDriver(() => ({ ok: false, error: "ETIMEDOUT" }), () => ({ status: "healthy", version: "1.18.35" })).probe(process.execPath))
       .toMatchObject({ status: "healthy", reasoning: undefined });
   });
 
