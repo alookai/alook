@@ -32,6 +32,8 @@ import {
 } from "./daemon-self-update.js";
 import { cleanupOwnStaleDaemonLogs, purgeDeletedMachineStorage } from "./daemon-storage-cleanup.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
+import { removeManagedSlotLease, resolveDefaultManagedRoot, writeManagedSlotLease } from "./managed-slot-store.js";
+import type { ManagedReleaseChannel } from "./managed-slot-verify.js";
 import { createStartupReceiptWriter } from "./daemon-startup-receipt.js";
 import { refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 
@@ -59,6 +61,8 @@ export interface PreparedDaemon {
   osRelease: string;
   daemonVersion: string;
   installSource?: DaemonInstallSource;
+  managedRoot?: string;
+  releaseChannel?: ManagedReleaseChannel;
   startupReceiptPath?: string;
   deviceFingerprint?: string;
   ownerToken: string;
@@ -260,6 +264,20 @@ export async function runPreparedDaemon(
   opts: RunPreparedDaemonOptions,
 ): Promise<never> {
   const installSource = resolveDaemonInstallSource({ explicit: prepared.installSource });
+  const managedRoot = installSource === "managed-slot"
+    ? (prepared.managedRoot ?? resolveDefaultManagedRoot())
+    : undefined;
+  if (managedRoot) {
+    try {
+      writeManagedSlotLease(managedRoot, {
+        pid: process.pid,
+        slotId: prepared.daemonVersion,
+        startedAt: prepared.startedAt,
+      });
+    } catch {
+      // Lease creation is best-effort for slot GC and must not block daemon startup.
+    }
+  }
   const startupReceipt = createStartupReceiptWriter({
     receiptPath: prepared.startupReceiptPath,
     machineId: prepared.machineId,
@@ -365,6 +383,9 @@ export async function runPreparedDaemon(
         log.error("daemon ownership release failed", safeDaemonError(error));
       } finally {
         daemonLogSource.close();
+        if (managedRoot) {
+          removeManagedSlotLease(managedRoot, process.pid);
+        }
         if (options?.purgeMachine) {
           purgeDeletedMachineStorage({
             baseDir: prepared.baseDir,
@@ -401,6 +422,9 @@ export async function runPreparedDaemon(
       pid: process.pid,
       startedAt: prepared.startedAt,
       ownerToken: prepared.ownerToken,
+      installSource,
+      ...(managedRoot ? { managedRoot } : {}),
+      ...(prepared.releaseChannel ? { releaseChannel: prepared.releaseChannel } : {}),
     }, {
       logger: log,
       stopSignal: shutdownAbort.signal,

@@ -15,3 +15,11 @@ export {
   getAvailableRuntimes,
   type RuntimeInfo,
 } from "./discovery.js";
+export { PiiRunner, compilePiiSource } from "./pii/evaluator.js";
+export {
+  decodeRasterImage,
+  encodeRasterJpeg,
+  encodeRasterPng,
+  encodeRasterWebp,
+  resizeRasterImage,
+} from "./cli/raster-image.js";

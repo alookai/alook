@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { detectRasterImageMime } from "@alook/shared";
 
 export type RasterFormat = "png" | "jpeg" | "webp" | "gif";
@@ -63,7 +64,34 @@ function getWebAssembly(): WasmGlobal {
   return wasm;
 }
 
+const STAGED_JSQUASH_WASM_BASENAMES: Readonly<Record<string, string>> = {
+  "@jsquash/png/codec/pkg/squoosh_png_bg.wasm": "squoosh_png_bg.wasm",
+  "@jsquash/jpeg/codec/dec/mozjpeg_dec.wasm": "mozjpeg_dec.wasm",
+  "@jsquash/jpeg/codec/enc/mozjpeg_enc.wasm": "mozjpeg_enc.wasm",
+  "@jsquash/webp/codec/dec/webp_dec.wasm": "webp_dec.wasm",
+  "@jsquash/webp/codec/enc/webp_enc.wasm": "webp_enc.wasm",
+  "@jsquash/webp/codec/enc/webp_enc_simd.wasm": "webp_enc_simd.wasm",
+  "@jsquash/resize/lib/resize/pkg/squoosh_resize_bg.wasm": "squoosh_resize_bg.wasm",
+};
+
 async function compileWasm(specifier: string): Promise<WasmModule> {
+  const stagedBasename = STAGED_JSQUASH_WASM_BASENAMES[specifier];
+  if (stagedBasename) {
+    const candidates = [
+      new URL(`../assets/jsquash/${stagedBasename}`, import.meta.url),
+      new URL(`./assets/jsquash/${stagedBasename}`, import.meta.url),
+    ];
+    for (const candidate of candidates) {
+      try {
+        const candidatePath = fileURLToPath(candidate);
+        if (existsSync(candidatePath)) {
+          return getWebAssembly().compile(readFileSync(candidatePath));
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
   const wasmPath = requireFromHere.resolve(specifier);
   return getWebAssembly().compile(readFileSync(wasmPath));
 }
