@@ -156,7 +156,7 @@ If your Codex CLI runs on an Ubuntu dev server, WSL box, or headless Mac mini wh
 
 - **Experimental CLI commands:** Newer Codex builds expose `codex remote-control start` (launching the local app server with remote control enabled) and `codex remote-control pair` (printing a short-lived pairing code).
 - **`tmux` + Tailscale + Blink Shell / Termius:** Start Codex inside a named `tmux` session (`tmux new -s codex`), connect over your private [Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh) mesh from a mobile SSH app, and attach (`tmux attach -t codex`). It is rock-solid on Linux, though reading wide diffs and typing long multi-line prompts on a phone keyboard inside raw `tmux` gets tiring fast.
-- **Solo third-party mobile relays:** Independent tools and wrappers stream live terminal tokens and `y/n` prompts to a phone screen. They solve quick solo checks, yet they still keep each developer isolated in a single-user wrapper—and you end up juggling one app for Claude Code and a second app for Codex.
+- **Solo third-party mobile relays:** Independent tools and wrappers stream live terminal tokens and `y/n` prompts to a phone screen. They solve quick solo checks, yet they still keep each developer isolated in a single-user wrapper—and you end up juggling one app for Claude Code and a second app for Codex. For a side-by-side look at multi-CLI control planes with mobile diff apps (including T3 Code, Orca, Paradev, and RunPane), read our [6 best T3 Code alternatives](/blog/t3-code-alternatives) guide.
 
 ## Part 3: Control both Claude Code and Codex from one phone—and bring teammates in
 
