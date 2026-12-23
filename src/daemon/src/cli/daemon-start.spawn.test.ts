@@ -17,7 +17,7 @@ import { readPathEnv } from "@alook/shared/child-env";
 
 let baseDir: string;
 beforeEach(() => { baseDir = mkdtempSync(join(tmpdir(), "alook-resume-spawn-")); boundary.spawn.mockReset(); });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); rmSync(baseDir, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); rmSync(baseDir, { recursive: true, force: true }); });
 
 it.each(["0", "1"])("resumes with the current executable and an owned startup receipt, wrapper=%s", async (wrapper) => {
   const machineId = "cm_resume_spawn_fixture";
@@ -312,8 +312,8 @@ it("fails open on Windows PATH refresh error and skips shell refresh on non-win3
   expect(boundary.spawn).toHaveBeenCalledTimes(2);
 });
 
-it("exchanges auto-pair bootstrap token, passes windowsHide/installSource/startupReceiptPath, and uses cached PATH snapshot on warm start", async () => {
-  const machineId = "cm_autopair_spawn_1";
+it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, and uses cached PATH snapshot on warm start", async () => {
+  const machineId = "cm_cmt_spawn_1";
   const receiptPath = join(baseDir, "daemons", machineId, "startup-receipt.json");
   writePathSnapshot(baseDir, ["C:\\Users\\alice\\AppData\\Local\\tool\\bin"], { platform: "win32" });
 
@@ -341,26 +341,22 @@ it("exchanges auto-pair bootstrap token, passes windowsHide/installSource/startu
   boundary.spawn.mockReturnValue(child);
 
   const readEnvironment = vi.fn(async () => ({ PATH: "C:\\Unused" }));
-  const fetchImpl = vi.fn(async () =>
+  const fetchMock = vi.fn(async () =>
     new Response(
       JSON.stringify({
         machineId,
         ownerUserId: "u_alice",
-        machineKey: "cmk_exchanged_live_1",
-        credential: "cmk_exchanged_live_1",
+        credential: "cmk_activated_live_1",
         expiresAt: null,
         sessionOutcome: "committed",
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
   );
+  vi.stubGlobal("fetch", fetchMock);
 
   await daemonStart({
-    autoPairBootstrap: {
-      machineId,
-      bootstrapToken: "cmbp_bootstrap_spawn_1",
-      deviceFingerprint: "a".repeat(64),
-    },
+    machineKey: "cmt_pair_spawn_1",
     serverUrl: "http://fixture.invalid",
     wsUrl: "ws://fixture.invalid",
     baseDir,
@@ -368,12 +364,11 @@ it("exchanges auto-pair bootstrap token, passes windowsHide/installSource/startu
     installSource: "managed-slot",
     startupReceiptPath: receiptPath,
     readEnvironment,
-    fetchImpl: fetchImpl as unknown as typeof fetch,
   });
 
   // Warm cached PATH snapshot avoids synchronous shell/registry spawn.
   expect(readEnvironment).not.toHaveBeenCalled();
-  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(preparedInstallSource).toBe("managed-slot");
   expect(preparedReceiptPath).toBe(receiptPath);
   expect(boundary.spawn).toHaveBeenCalledWith(
@@ -385,6 +380,7 @@ it("exchanges auto-pair bootstrap token, passes windowsHide/installSource/startu
   expect(savedCred).toMatchObject({
     machineId,
     ownerUserId: "u_alice",
-    credential: "cmk_exchanged_live_1",
+    credential: "cmk_activated_live_1",
+    installSource: "managed-slot",
   });
 });

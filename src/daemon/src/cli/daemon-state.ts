@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { parseReleaseVersion } from "@alook/shared";
 import { ensurePrivateDir, writePrivateJsonAtomic, writePrivateJsonExclusive } from "./private-json-file.js";
 import { parseDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
-import type { ManagedReleaseChannel } from "./managed-slot-verify.js";
 import { sameDaemonOwnership, type DaemonOwnerContext } from "./daemon-ownership.js";
 
 /**
@@ -442,8 +441,6 @@ export interface DaemonLaunchRecord {
   wsUrl: string;
   daemonVersion: string;
   installSource?: DaemonInstallSource;
-  managedRoot?: string;
-  releaseChannel?: ManagedReleaseChannel;
 }
 
 /**
@@ -493,12 +490,6 @@ export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { cr
         && typeof content.daemonVersion === "string"
       ) {
         const installSource = parseDaemonInstallSource(content.installSource) ?? undefined;
-        const managedRoot = typeof content.managedRoot === "string" && content.managedRoot.trim().length > 0
-          ? content.managedRoot.trim()
-          : undefined;
-        const releaseChannel = content.releaseChannel === "stable" || content.releaseChannel === "prerelease"
-          ? content.releaseChannel
-          : undefined;
         return {
           schemaVersion: 1,
           credential: content.credential,
@@ -508,8 +499,6 @@ export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { cr
           wsUrl: content.wsUrl,
           daemonVersion: content.daemonVersion,
           ...(installSource ? { installSource } : {}),
-          ...(managedRoot ? { managedRoot } : {}),
-          ...(releaseChannel ? { releaseChannel } : {}),
         };
       }
       return { credential: content.credential, machineId: content.machineId, ...(ownerUserId ? { ownerUserId } : {}) };

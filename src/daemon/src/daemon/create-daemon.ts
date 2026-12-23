@@ -19,7 +19,7 @@ import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { readHostFingerprint } from "../util/device-fingerprint.js";
 import { resolveDaemonInstallSource } from "../cli/daemon-install-source.js";
-import { resolveLocalBridgePath, resolvePerMachineLocalBridgePaths } from "../credentials/local-paths.js";
+import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
 import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../manager/index.js";
@@ -549,29 +549,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   );
   localClones.setProxyUrl(proxy.url);
 
-  const usePerMachineBridge =
-    installSource === "managed-slot" && !opts.localBridgePath && Boolean(opts.daemonDir);
-  const perMachineBridgePaths = usePerMachineBridge && opts.daemonDir
-    ? resolvePerMachineLocalBridgePaths({ daemonDir: opts.daemonDir })
+  const bridgePath = opts.machineId
+    ? resolveLocalBridgePath({
+      explicitPath: opts.localBridgePath,
+      daemonDataDir: opts.daemonDataDir,
+    })
     : null;
-  const bridgePath = perMachineBridgePaths
-    ? perMachineBridgePaths.socketPath
-    : opts.machineId
-      ? resolveLocalBridgePath({
-        explicitPath: opts.localBridgePath,
-        daemonDataDir: opts.daemonDataDir,
-      })
-      : null;
   const localBridge: RunningLocalBridge | null = bridgePath
     ? await startLocalBridgeServer({
       socketPath: bridgePath,
       daemonDataDir: opts.daemonDataDir,
-      ...(perMachineBridgePaths
-        ? {
-          authTokenPath: perMachineBridgePaths.tokenPath,
-          descriptorPath: perMachineBridgePaths.descriptorPath,
-        }
-        : {}),
       installSource,
       localServices,
       logger: log.child("local-bridge"),

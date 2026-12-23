@@ -3,9 +3,7 @@ import { DEFAULT_BASE_DIR, daemonsDir, daemonDirById, validateMachineId, isDaemo
 import { sameDaemonOwnership } from "./daemon-ownership.js";
 import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
 import { type readShellEnvironment } from "./shell-environment.js";
-import { exchangeAutoPairBootstrap } from "./daemon-bootstrap-exchange.js";
-import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
-import { applyManagedResumeEnv, resolveManagedLaunchFields } from "./managed-slot-update.js";
+import { ALOOK_INSTALL_SOURCE_ENV, resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 import { writeDaemonStartupReceipt } from "./daemon-startup-receipt.js";
 import { applyCachedPathSnapshot, refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
 /**
@@ -290,12 +288,7 @@ export async function daemonStop(opts: DaemonStopOpts): Promise<void> {
 }
 
 export interface DaemonStartOpts {
-  machineKey?: string;
-  autoPairBootstrap?: {
-    machineId: string;
-    bootstrapToken: string;
-    deviceFingerprint: string;
-  };
+  machineKey: string;
   serverUrl?: string;
   wsUrl?: string;
   baseDir?: string;
@@ -314,8 +307,6 @@ export interface DaemonStartOpts {
   readEnvironment?: typeof readShellEnvironment;
   /** Internal test/DI platform override. */
   platform?: NodeJS.Platform;
-  /** Internal test/DI fetch override for bootstrap exchange. */
-  fetchImpl?: typeof fetch;
 }
 
 export interface DaemonReconnectOpts {
@@ -464,9 +455,8 @@ interface PreparedStart {
 async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart> {
   const serverUrl = opts.serverUrl || process.env.ALOOK_SERVER_URL || DEFAULT_SERVER_URL;
   const wsUrl = opts.wsUrl || process.env.ALOOK_SERVER_WS_URL || DEFAULT_WS_URL;
-  const bootstrap = opts.autoPairBootstrap;
-  const rawKey = opts.machineKey ?? "";
-  if (!bootstrap && !rawKey.startsWith("cmt_") && !rawKey.startsWith("cmk_")) {
+  const rawKey = opts.machineKey;
+  if (!rawKey.startsWith("cmt_") && !rawKey.startsWith("cmk_")) {
     throw new Error("invalid machine key format — expected `cmt_` or `cmk_`");
   }
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
@@ -477,11 +467,10 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
     env: opts.runnerEnv ?? process.env,
   });
   const ownerToken = crypto.randomBytes(24).toString("base64url");
-  const persisted = !bootstrap && rawKey.startsWith("cmk_")
+  const persisted = rawKey.startsWith("cmk_")
     ? findExistingCredentialForBearer(baseDir, rawKey)
     : null;
-  const reconnectMachineId = !bootstrap
-    && rawKey.startsWith("cmt_")
+  const reconnectMachineId = rawKey.startsWith("cmt_")
     && opts.expectedMachineId
     && opts.resumeRequestId
     ? validateMachineId(opts.expectedMachineId)
@@ -490,11 +479,9 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
   let launchLockPath: string | null = null;
   try {
     let machineKey = persisted?.credential;
-    let machineId = bootstrap
-      ? validateMachineId(bootstrap.machineId)
-      : persisted
-        ? validateMachineId(persisted.machineId)
-        : reconnectMachineId;
+    let machineId = persisted
+      ? validateMachineId(persisted.machineId)
+      : reconnectMachineId;
     let ownerUserId = persisted?.ownerUserId;
     if (machineId) {
       launchLockPath = acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
@@ -522,28 +509,11 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       });
     }
     const runtimeReport: RuntimeInfo[] = await detectRuntimes();
-    const deviceFingerprint = bootstrap?.deviceFingerprint || readDeviceFingerprint();
+    const deviceFingerprint = readDeviceFingerprint();
     const healthyRuntimeIds = runtimeReport
       .filter((runtime) => runtime.status === "healthy")
       .map((runtime) => runtime.id);
-    if (bootstrap) {
-      const exchanged = await exchangeAutoPairBootstrap({
-        serverUrl,
-        machineId: bootstrap.machineId,
-        bootstrapToken: bootstrap.bootstrapToken,
-        deviceFingerprint: bootstrap.deviceFingerprint,
-        hostname: os.hostname(),
-        platform: process.platform,
-        arch: process.arch,
-        osRelease: os.release(),
-        daemonVersion,
-        runtimeReport,
-        fetchImpl: opts.fetchImpl,
-      });
-      machineKey = exchanged.credential;
-      machineId = validateMachineId(exchanged.machineId);
-      ownerUserId = exchanged.ownerUserId;
-    } else if (rawKey.startsWith("cmt_")) {
+    if (rawKey.startsWith("cmt_")) {
       opts.onActivationAttempt?.();
       const activated = await activatePairingToken(
         serverUrl,
@@ -587,12 +557,6 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         }
       }
     }
-    const managedFields = resolveManagedLaunchFields({
-      installSource,
-      persisted,
-      env: runnerEnv ?? process.env,
-      daemonVersion,
-    });
     launchLockPath ??= acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
     writeCredentialFile(credentialFilePathByMachineId(baseDir, machineId), {
       schemaVersion: 1,
@@ -602,7 +566,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       serverUrl,
       wsUrl,
       daemonVersion,
-      ...(installSource === "managed-slot" ? { installSource, ...managedFields } : {}),
+      ...(installSource === "managed-slot" ? { installSource } : {}),
     });
     if (
       process.env.NODE_ENV === "test" &&
@@ -634,7 +598,6 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         osRelease: os.release(),
         daemonVersion,
         installSource,
-        ...managedFields,
         ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
         ...(deviceFingerprint ? { deviceFingerprint } : {}),
         ownerToken,
@@ -662,6 +625,10 @@ export async function daemonResume(opts: {
   ) {
     throw new Error("test-gated daemon resume failure");
   }
+  const runnerEnv = stripSelfUpdateInheritedEnv(process.env);
+  if (record.installSource === "managed-slot") {
+    runnerEnv[ALOOK_INSTALL_SOURCE_ENV] = "managed-slot";
+  }
   await daemonStart({
     machineKey: record.credential,
     serverUrl: record.serverUrl,
@@ -669,7 +636,7 @@ export async function daemonResume(opts: {
     baseDir,
     resumeRequestId: opts.requestId,
     ...(record.installSource ? { installSource: record.installSource } : {}),
-    runnerEnv: applyManagedResumeEnv(stripSelfUpdateInheritedEnv(process.env), record),
+    runnerEnv,
   });
 }
 

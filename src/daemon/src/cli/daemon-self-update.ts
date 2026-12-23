@@ -16,20 +16,7 @@ import type { Logger } from "../logger.js";
 import { daemonDirById, isValidExternalPid, pidfilePathById, readPidFile } from "./daemon-state.js";
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
 import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
-import { readDaemonVersion } from "../version.js";
-import { ALOOK_INSTALL_SOURCE_ENV, resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
-import {
-  ALOOK_DAEMON_SLOT_ID_ENV,
-  ALOOK_MANAGED_ROOT_ENV,
-  ALOOK_RELEASE_CHANNEL_ENV,
-  resolveDefaultManagedRoot,
-} from "./managed-slot-store.js";
-import {
-  prepareManagedSlotReplacement,
-  resolveManagedReleaseChannel,
-  type ManagedSlotFetchFn,
-} from "./managed-slot-update.js";
-import type { ManagedReleaseChannel } from "./managed-slot-verify.js";
+import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 
 const UPDATE_INTENT_SCHEMA_VERSION = 1;
 
@@ -106,16 +93,10 @@ export interface DaemonUpdateStatusEvent {
 export interface DaemonUpdateIntent extends DaemonOwnership {
   schemaVersion: 1;
   requestId: string;
-  managedRoot?: string;
-  minSecurityVersion?: string;
-  manifestTimestamp?: number;
 }
 
 export interface DaemonSelfUpdateContext extends DaemonOwnerContext {
   installSource?: DaemonInstallSource;
-  managedRoot?: string;
-  releaseChannel?: ManagedReleaseChannel;
-  currentVersion?: string;
 }
 
 export interface SelfUpdateDeps {
@@ -125,9 +106,6 @@ export interface SelfUpdateDeps {
   npmLaunchPlatform?: NodeJS.Platform;
   npmLaunchNodePath?: string;
   npmLaunchFileProbe?: NpmLaunchFileProbe;
-  managedReleaseBaseUrl?: string;
-  managedPublicKeys?: readonly string[];
-  managedFetchFn?: ManagedSlotFetchFn;
   detectSystemProxy?: (
     platform: NodeJS.Platform,
     options?: { signal?: AbortSignal },
@@ -763,109 +741,6 @@ export function createDaemonSelfUpdateHandler(
     }
   };
 
-  const spawnManagedAttempt = (
-    attempt: number,
-    platform: NodeJS.Platform,
-    nodePath: string,
-    cliEntryPath: string,
-    slotVersion: string,
-    managedRoot: string,
-    channel: ManagedReleaseChannel,
-    requestId: string,
-  ): void => {
-    if (deps.stopSignal?.aborted) {
-      removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-      return;
-    }
-    const baseEnv = deps.npmLaunchEnv ?? process.env;
-    const childEnv = sanitizeChildEnv(baseEnv, {
-      NODE_OPTIONS: undefined,
-      NODE_PATH: undefined,
-      [ALOOK_INSTALL_SOURCE_ENV]: "managed-slot",
-      [ALOOK_MANAGED_ROOT_ENV]: managedRoot,
-      [ALOOK_DAEMON_SLOT_ID_ENV]: slotVersion,
-      [ALOOK_RELEASE_CHANNEL_ENV]: channel,
-    });
-    const spawnFn = deps.spawnProcess ?? spawn;
-    const logFd = openUpdateLog(context.baseDir, context.machineId);
-    const logStartOffset = fs.fstatSync(logFd).size;
-    try {
-      const child = spawnFn(nodePath, [
-        cliEntryPath,
-        "daemon",
-        "replace",
-        "--id",
-        context.machineId,
-        "--base-dir",
-        context.baseDir,
-        "--request-id",
-        requestId,
-      ], {
-        env: childEnv,
-        detached: true,
-        shell: false,
-        windowsHide: true,
-        stdio: ["ignore", logFd, logFd],
-      });
-      updateInFlight = child;
-      let settled = false;
-      clearTimeoutWatchdog();
-      watchdogOwner = child;
-      timeoutTimer = setTimeout(() => {
-        timeoutTimer = null;
-        if (settled || deps.stopSignal?.aborted) return;
-        settled = true;
-        if (updateInFlight === child) updateInFlight = null;
-        removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-        signalHelperProcess(child, platform, platform === "win32" ? "SIGKILL" : "SIGTERM", spawnFn);
-        appendUpdateLog(context.baseDir, context.machineId, "helper_timeout", {
-          attempt,
-          timeoutMs: helperTimeoutMs,
-        });
-        emitStatus({ phase: "failed", code: "helper_timeout" });
-      }, helperTimeoutMs);
-      timeoutTimer.unref?.();
-
-      const finish = (
-        event: string,
-        fields: Record<string, unknown>,
-        failureOverride?: { code: DaemonUpdateStatusCode },
-      ): void => {
-        if (watchdogOwner === child) clearTimeoutWatchdog();
-        if (settled) return;
-        settled = true;
-        const attemptOutput = readAttemptLogTail(context.baseDir, context.machineId, logStartOffset);
-        appendUpdateLog(context.baseDir, context.machineId, event, fields);
-        if (updateInFlight === child) updateInFlight = null;
-        removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-        if (deps.stopSignal?.aborted) return;
-        if (failureOverride) {
-          emitStatus({ phase: "failed", code: failureOverride.code });
-          return;
-        }
-        const exitCode = typeof fields.code === "number" ? fields.code : null;
-        const signal = fields.signal ?? null;
-        if (signal !== null || exitCode !== 0 || attemptOutput.includes('"event":"replacement_not_newer"')) {
-          emitStatus({ phase: "failed", code: classifyExitOutput(attemptOutput) });
-        }
-      };
-      child.once("exit", (code, signal) => finish("helper_exited", { code, signal }));
-      child.once("error", (error) => finish(
-        "helper_process_error",
-        { error },
-        { code: classifySpawnOrProcessError(error) },
-      ));
-      child.unref();
-      if (attempt === 0) emitStatus({ phase: "started", code: "helper_started" });
-      deps.logger?.info("managed daemon self-update helper launched", {
-        machineId: context.machineId,
-        slotVersion,
-      });
-    } finally {
-      fs.closeSync(logFd);
-    }
-  };
-
   const launchAttempt = (attempt: number): void => {
     if (deps.stopSignal?.aborted || hasActiveHelper()) return;
     let requestId = "";
@@ -884,57 +759,14 @@ export function createDaemonSelfUpdateHandler(
         env: deps.npmLaunchEnv ?? process.env,
       });
       if (installSource === "managed-slot") {
-        const managedRoot = context.managedRoot ?? resolveDefaultManagedRoot(deps.npmLaunchEnv ?? process.env, platform);
-        const currentVersion = context.currentVersion ?? readDaemonVersion();
-        const channel = resolveManagedReleaseChannel({
-          explicit: context.releaseChannel,
-          env: deps.npmLaunchEnv ?? process.env,
-          currentVersion,
+        appendUpdateLog(context.baseDir, context.machineId, "self_update_managed_externally", {
+          installSource,
         });
-        const nodePath = deps.npmLaunchNodePath ?? process.execPath;
-        preparingLaunch = true;
-        void prepareManagedSlotReplacement({
-          managedRoot,
-          currentVersion,
-          channel,
-          releaseBaseUrl: deps.managedReleaseBaseUrl,
-          publicKeys: deps.managedPublicKeys,
-          fetchFn: deps.managedFetchFn,
-        }).then((preparedSlot) => {
-          preparingLaunch = false;
-          if (deps.stopSignal?.aborted) return;
-          if (preparedSlot.status === "up_to_date") {
-            appendUpdateLog(context.baseDir, context.machineId, "replacement_not_newer", {
-              currentVersion,
-              candidateVersion: preparedSlot.version,
-            });
-            emitStatus({ phase: "failed", code: "not_newer" });
-            return;
-          }
-          requestId = crypto.randomUUID();
-          const intent: DaemonUpdateIntent = {
-            schemaVersion: UPDATE_INTENT_SCHEMA_VERSION,
-            requestId,
-            managedRoot,
-            minSecurityVersion: preparedSlot.minSecurityVersion,
-            manifestTimestamp: preparedSlot.manifestTimestamp,
-            ...current,
-          };
-          writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
-          spawnManagedAttempt(
-            attempt,
-            platform,
-            nodePath,
-            preparedSlot.cliEntryPath,
-            preparedSlot.version,
-            managedRoot,
-            channel,
-            requestId,
-          );
-        }).catch((error: unknown) => {
-          preparingLaunch = false;
-          handleLaunchError(error);
+        deps.logger?.warn("daemon self-update skipped: managed-slot updates are owned by desktop runtime", {
+          machineId: context.machineId,
+          installSource,
         });
+        emitStatus({ phase: "failed", code: "update_failed" });
         return;
       }
       const npmLaunch = resolveNpmLaunchCommand({

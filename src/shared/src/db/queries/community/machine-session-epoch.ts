@@ -4,7 +4,6 @@ import {
   communityBotBinding,
   communityMachine,
   communityMachineCredential,
-  communityMachineDeviceClaim,
   communityMachineToken,
 } from "../../community-machine-schema";
 import type { Database } from "../..";
@@ -402,24 +401,6 @@ async function rotateMachineSessionEpoch(
       await restoreClaimedToken(db, command.tokenId);
       if (isMachineLimitConstraint(error)) throw new MachineLimitReachedError(await getMachineCapacitySummary(db, token.userId));
       throw error;
-    }
-    if (incomingFingerprint) {
-      const claimNowMs = Date.now();
-      try {
-        await db
-          .insert(communityMachineDeviceClaim)
-          .values({
-            userId: token.userId,
-            deviceFingerprint: incomingFingerprint,
-            machineId: machine.id,
-            operationId: null,
-            createdAt: claimNowMs,
-            updatedAt: claimNowMs,
-          })
-          .onConflictDoNothing();
-      } catch {
-        // Best-effort device claim registration must never block legacy activation.
-      }
     }
     return {
       type: "rotated",

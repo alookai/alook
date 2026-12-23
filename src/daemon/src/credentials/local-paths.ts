@@ -11,32 +11,7 @@ export const LOCAL_BRIDGE_PATH_ENV = "ALOOK_LOCAL_BRIDGE_PATH";
 const LOCAL_BRIDGE_TOKEN_PATH_ENV = "ALOOK_LOCAL_BRIDGE_TOKEN_PATH";
 const LOCAL_BRIDGE_SOCKET_FILENAME = "local-bridge.sock";
 const LOCAL_BRIDGE_TOKEN_FILENAME = "local-bridge.token";
-const PER_MACHINE_BRIDGE_SOCKET_FILENAME = "bridge.sock";
-const PER_MACHINE_BRIDGE_TOKEN_FILENAME = "bridge.token";
-const PER_MACHINE_BRIDGE_DESCRIPTOR_FILENAME = "bridge.json";
 const WINDOWS_LOCAL_BRIDGE_PIPE_PREFIX = "\\\\.\\pipe\\alook-daemon-bridge-";
-
-export interface PerMachineLocalBridgePaths {
-  socketPath: string;
-  tokenPath: string;
-  descriptorPath: string;
-}
-
-export function resolvePerMachineLocalBridgePaths(options: {
-  daemonDir: string;
-  platform?: NodeJS.Platform;
-}): PerMachineLocalBridgePaths {
-  const dir = options.daemonDir.trim();
-  const platform = options.platform ?? process.platform;
-  const socketPath = platform === "win32"
-    ? `${WINDOWS_LOCAL_BRIDGE_PIPE_PREFIX}${createHash("sha256").update(dir, "utf8").digest("hex").slice(0, 16)}`
-    : path.join(dir, PER_MACHINE_BRIDGE_SOCKET_FILENAME);
-  return {
-    socketPath,
-    tokenPath: path.join(dir, PER_MACHINE_BRIDGE_TOKEN_FILENAME),
-    descriptorPath: path.join(dir, PER_MACHINE_BRIDGE_DESCRIPTOR_FILENAME),
-  };
-}
 
 export function resolveLocalBridgePath(options?: {
   explicitPath?: string;

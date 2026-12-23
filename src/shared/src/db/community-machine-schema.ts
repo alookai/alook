@@ -232,42 +232,6 @@ export const communityMachineCredential = sqliteTable(
   ]
 );
 
-// community_machine_device_claim — unique (user_id, device_fingerprint)
-// reservation backing idempotent Desktop auto-pair and single-use bootstrap
-// exchange. Historical rows are backfilled with operation_id = NULL so
-// create-if-absent conflicts cleanly without rotating live machines.
-export const communityMachineDeviceClaim = sqliteTable(
-  "community_machine_device_claim",
-  {
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    deviceFingerprint: text("device_fingerprint").notNull(),
-    machineId: text("machine_id")
-      .notNull()
-      .references(() => communityMachine.id, { onDelete: "cascade" }),
-    operationId: text("operation_id"),
-    recoveryProofHash: text("recovery_proof_hash"),
-    recoveryExpiresAt: integer("recovery_expires_at"),
-    recoveredAt: integer("recovered_at"),
-    bootstrapTokenHash: text("bootstrap_token_hash"),
-    bootstrapExpiresAt: integer("bootstrap_expires_at"),
-    bootstrapConsumedAt: integer("bootstrap_consumed_at"),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.userId, t.deviceFingerprint] }),
-    index("idx_community_machine_device_claim_machine_id").on(t.machineId),
-    uniqueIndex("uq_community_machine_device_claim_user_op")
-      .on(t.userId, t.operationId)
-      .where(sql`operation_id IS NOT NULL`),
-    uniqueIndex("uq_community_machine_device_claim_bootstrap_hash")
-      .on(t.bootstrapTokenHash)
-      .where(sql`bootstrap_token_hash IS NOT NULL`),
-  ]
-);
-
 // community_bot_binding — per-bot (userId is a bot's user row) machine +
 // runtime pairing. One row per live bot. `machineId` is RESTRICT so a raw
 // DB delete of a machine with bots errors; application layer cascades UX-side.
