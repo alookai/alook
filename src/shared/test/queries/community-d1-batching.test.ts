@@ -32,6 +32,10 @@ import {
   listServerChannelsForServerMember,
 } from "../../src/db/queries/community/batch-sidebar-reads";
 import {
+  discoverAgentInboxPull,
+  toAgentMessages,
+} from "../../src/db/queries/community/agent-inbox";
+import {
   listServerChannelsForViewer,
 } from "../../src/db/queries/community/channel";
 import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
@@ -859,5 +863,128 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       )
       .all("ch-pub", 1, 2) as Array<{ detail: string }>;
     expect(refThreadJoinPlan.every((row) => !/\bSCAN\b/.test(row.detail))).toBe(true);
+  });
+
+  it("batchReadEntryCore readPointerAround matches listMessagesAround at start, middle, tail, null cursor, and tag filter", async () => {
+    await seedUsers(db, [
+      { id: "alice", name: "Alice" },
+      { id: "bob", name: "Bob" },
+    ]);
+    await seedServers(db, [{ id: "srv-rp", ownerId: "alice" }]);
+    await seedServerMembers(db, [
+      { id: "sm-rp-1", serverId: "srv-rp", userId: "alice", role: "owner" },
+      { id: "sm-rp-2", serverId: "srv-rp", userId: "bob", role: "member" },
+    ]);
+    await seedChannels(db, [{ id: "ch-rp", serverId: "srv-rp", name: "timeline", type: "text" }]);
+    const msgTimes = Array.from({ length: 10 }, (_, i) => `2026-02-01T00:00:${String(i + 1).padStart(2, "0")}.000Z`);
+    await seedMessages(
+      db,
+      msgTimes.map((createdAt, i) => ({
+        id: `rp-m${i + 1}`,
+        channelId: "ch-rp",
+        authorId: i % 2 === 0 ? "alice" : "bob",
+        content: `msg ${i + 1}`,
+        seq: i + 1,
+        createdAt,
+      })),
+    );
+    await db.insert(communityMessageTag).values([
+      { id: "rp-tag-2", messageId: "rp-m2", channelId: "ch-rp", tag: "bug" },
+      { id: "rp-tag-5", messageId: "rp-m5", channelId: "ch-rp", tag: "bug" },
+      { id: "rp-tag-8", messageId: "rp-m8", channelId: "ch-rp", tag: "bug" },
+    ]);
+
+    // 1. Null cursor (first visit): readPointerAround must be undefined
+    const firstVisit = await batchReadEntryCore(db, { viewerId: "alice", channelId: "ch-rp", mode: { kind: "read_pointer", pageSize: 4 } });
+    expect(firstVisit.readState).toBeNull();
+    expect(firstVisit.readPointerAnchor).toBeUndefined();
+    expect(firstVisit.readPointerAround).toBeUndefined();
+
+    // 2. Start (m1), middle (m5), tail (m10), and tagged middle (m5 + tag:"bug")
+    for (const c of [{ seq: 1 }, { seq: 5 }, { seq: 10 }, { seq: 5, tag: "bug" }] as Array<{ seq: number; tag?: string }>) {
+      const anchorId = `rp-m${c.seq}`;
+      const anchorCreatedAt = msgTimes[c.seq - 1]!;
+      sqlite
+        .prepare(
+          `INSERT OR REPLACE INTO account_channel_cursor
+           (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+           VALUES ('alice', 'ch-rp', 0, 0, ?, ?, ?, 0, 0)`,
+        )
+        .run(c.seq, anchorId, anchorCreatedAt);
+      const core = await batchReadEntryCore(db, {
+        viewerId: "alice",
+        channelId: "ch-rp",
+        mode: { kind: "read_pointer", pageSize: 4, ...(c.tag ? { tag: c.tag } : {}) },
+      });
+      const expected = await listMessagesAround(db, {
+        channelId: "ch-rp",
+        anchor: { id: anchorId, createdAt: anchorCreatedAt },
+        limit: 4,
+        ...(c.tag ? { tag: c.tag } : {}),
+      });
+      expect(core.readPointerAnchor).toEqual({ id: anchorId, createdAt: anchorCreatedAt });
+      expect(core.readPointerAround).toEqual(expected);
+    }
+  });
+
+  it("discoverAgentInboxPull prefetches thread opener seq refs so toAgentMessages avoids extra channel/server queries", async () => {
+    const loggedSql: string[] = [];
+    const loggedHandle = createMigratedDb({ foreignKeys: false, logQuery: (s) => loggedSql.push(s) });
+    try {
+      const ldb = loggedHandle.db;
+      await seedUsers(ldb, [
+        { id: "alice", name: "Alice", discriminator: "0001" },
+        { id: "bot-1", name: "Maia", discriminator: "6751", isBot: true, ownerUserId: "alice" },
+      ]);
+      await seedServers(ldb, [{ id: "srv-t", name: "alook", discriminator: "5620", ownerId: "alice" }]);
+      await seedServerMembers(ldb, [
+        { id: "sm-t1", serverId: "srv-t", userId: "alice", role: "owner" },
+        { id: "sm-t2", serverId: "srv-t", userId: "bot-1", role: "member" },
+      ]);
+      await seedChannels(ldb, [
+        { id: "ch-gen", serverId: "srv-t", name: "general", type: "text" },
+        { id: "th-side", serverId: "srv-t", name: "Side", type: "thread", parentChannelId: "ch-gen", parentMessageId: "op-42" },
+      ]);
+      await seedMessages(ldb, [
+        { id: "op-42", channelId: "ch-gen", authorId: "alice", content: "Root", seq: 42, createdAt: "2026-02-01T00:00:01.000Z" },
+        { id: "th-m1", channelId: "th-side", authorId: "alice", content: "Reply in thread", seq: 1, createdAt: "2026-02-01T00:00:02.000Z" },
+      ]);
+      await ldb.insert(accountChannelCursor).values({
+        accountId: "bot-1",
+        channelId: "th-side",
+        participating: 1,
+        floorSeq: 0,
+        readSeq: 0,
+        readMessageId: null,
+        readAt: null,
+        hasUnread: 1,
+        updatedRev: 0,
+      });
+
+      const discovered = await discoverAgentInboxPull(ldb, "bot-1");
+      expect(discovered.prefetchedScopeRefs.get("th-side")).toEqual({
+        ref: "/alook#5620/general/#42",
+        isThread: true,
+        isDm: false,
+        isForum: false,
+      });
+
+      loggedSql.length = 0;
+      const hydrated = await toAgentMessages(
+        ldb,
+        [{ id: "th-m1", channelId: "th-side", authorId: "alice", content: "Reply in thread", seq: 1, createdAt: "2026-02-01T00:00:02.000Z", replyToId: null }],
+        "bot-1",
+        undefined,
+        {
+          prefetchedChannels: discovered.resolvedChannels,
+          prefetchedScopeRefs: discovered.prefetchedScopeRefs,
+          prefetchedUsers: new Map([["alice", { id: "alice", name: "Alice", discriminator: "0001" }]]),
+        },
+      );
+      expect(hydrated[0]?.channel).toBe("/alook#5620/general/#42");
+      expect(loggedSql).toHaveLength(0);
+    } finally {
+      loggedHandle.sqlite.close();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Database } from "../../db";
 import { createBatchPlan } from "../../db/batch";
@@ -9,6 +9,7 @@ import {
   communityChannel,
   communityChannelMember,
   communityFriendship,
+  communityMessage,
   communityNotificationSetting,
   communityServer,
   communityServerMember,
@@ -20,6 +21,7 @@ import { isChannelDefaultNotificationLevel } from "../notification-level";
 import {
   buildUserChannelAccessAndOverridesQuery,
   CHANNEL_COLUMNS,
+  VIEWER_BOT_OWNER_MEMBER,
   VIEWER_BOT_VISIBILITY_COLUMNS,
   foldUserChannelAccessAndOverrides,
   joinViewerBotVisibility,
@@ -31,10 +33,11 @@ import type { NotificationSettingLookup } from "../../db/queries/community/notif
 import type { ParticipatingCandidateThread } from "../../db/queries/community/inbox-unread-helpers";
 
 /**
- * Shared Wave-2 account discovery queries for `GET /users/me/attention`
- * and `POST /users/me/inbox/pull` (0 SCAN, 0 TEMP B-TREE, unique batch aliases).
+ * Shared Wave-2 account discovery queries for `GET /users/me/attention`,
+ * `POST /users/me/inbox/pull`, and `GET /servers/channels?view=recent`
+ * (0 SCAN, 0 TEMP B-TREE, unique batch aliases).
  */
-function buildAccountTopLevelChannelsWithMetaQuery(
+export function buildAccountTopLevelChannelsWithMetaQuery(
   db: Database,
   userId: string,
   serverIds?: readonly string[],
@@ -60,8 +63,18 @@ function buildAccountTopLevelChannelsWithMetaQuery(
           "srv_default_notification_level",
         ),
       })
-      .from(communityServerMember)
+      .from(user)
+      .crossJoin(communityServerMember)
       .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
+      .leftJoin(
+        VIEWER_BOT_OWNER_MEMBER,
+        and(
+          sql`+${user.isBot} = 1`,
+          isNotNull(user.ownerUserId),
+          eq(VIEWER_BOT_OWNER_MEMBER.serverId, communityServerMember.serverId),
+          eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId),
+        ),
+      )
       .leftJoin(
         communityChannel,
         and(
@@ -71,6 +84,7 @@ function buildAccountTopLevelChannelsWithMetaQuery(
       ),
     userId,
     communityServerMember.serverId,
+    { userPrejoined: true, ownerMemberPrejoined: true },
   )
     .leftJoin(
       accountChannelCursor,
@@ -82,10 +96,11 @@ function buildAccountTopLevelChannelsWithMetaQuery(
     .where(
       serverIds && serverIds.length > 0
         ? and(
-            eq(communityServerMember.userId, userId),
+            eq(user.id, userId),
+            eq(communityServerMember.userId, user.id),
             inArray(communityServerMember.serverId, jsonTextSet(db, serverIds)),
           )
-        : eq(communityServerMember.userId, userId),
+        : and(eq(user.id, userId), eq(communityServerMember.userId, user.id)),
     );
 }
 
@@ -125,7 +140,7 @@ export function buildAccountFriendshipAttentionQuery(db: Database, userId: strin
     );
 }
 
-function buildAccountBlockedPeerIdsQuery(db: Database, userId: string) {
+export function buildAccountBlockedPeerIdsQuery(db: Database, userId: string) {
   return db
     .select({
       requesterId: communityFriendship.requesterId,
@@ -135,7 +150,7 @@ function buildAccountBlockedPeerIdsQuery(db: Database, userId: string) {
     .where(isBlockedWhere(userId));
 }
 
-function buildAccountHomeChannelsWithCursorQuery(
+export function buildAccountHomeChannelsWithCursorQuery(
   db: Database,
   userId: string,
   opts?: { includeWorkThreads?: boolean },
@@ -233,22 +248,31 @@ function buildAccountHomeChannelsWithCursorQuery(
 function buildParticipatingUnreadThreadsWithChannelQuery(
   db: Database,
   userId: string,
-  opts?: { unarchivedOnly?: boolean },
+  opts?: { unarchivedOnly?: boolean; includeOpenerSeq?: boolean },
 ) {
-  return db
-    .select(CHANNEL_COLUMNS)
+  const openerMsg = alias(communityMessage, "unread_thread_opener_msg");
+  const base = db
+    .select({
+      ...CHANNEL_COLUMNS,
+      parentMessageSeq: opts?.includeOpenerSeq
+        ? sql<number | null>`${openerMsg.seq}`.as("thread_parent_msg_seq")
+        : sql<number | null>`NULL`.as("thread_parent_msg_seq"),
+    })
     .from(accountChannelCursor)
-    .crossJoin(communityChannel)
-    .where(
-      and(
-        eq(accountChannelCursor.accountId, userId),
-        sql`${accountChannelCursor.participating} = 1`,
-        sql`${accountChannelCursor.hasUnread} = 1`,
-        eq(communityChannel.id, accountChannelCursor.channelId),
-        eq(communityChannel.type, "thread"),
-        ...(opts?.unarchivedOnly ? [eq(communityChannel.archived, 0)] : []),
-      ),
-    );
+    .crossJoin(communityChannel);
+  const joined = opts?.includeOpenerSeq
+    ? base.leftJoin(openerMsg, eq(openerMsg.id, communityChannel.parentMessageId))
+    : base;
+  return joined.where(
+    and(
+      eq(accountChannelCursor.accountId, userId),
+      sql`${accountChannelCursor.participating} = 1`,
+      sql`${accountChannelCursor.hasUnread} = 1`,
+      eq(communityChannel.id, accountChannelCursor.channelId),
+      eq(communityChannel.type, "thread"),
+      ...(opts?.unarchivedOnly ? [eq(communityChannel.archived, 0)] : []),
+    ),
+  );
 }
 
 function buildUserNotificationSettingsQuery(db: Database, userId: string) {
@@ -278,12 +302,12 @@ function hasPotentialUnread(row: {
   return row.lastMessageAt !== null || (row.messageCount ?? 0) > 0;
 }
 
-function foldAccountDiscovery(
+export function foldAccountDiscovery(
   userId: string,
   topLevelRows: ReadonlyArray<Awaited<ReturnType<typeof buildAccountTopLevelChannelsWithMetaQuery>>[number]>,
-  memberRows: ReadonlyArray<{ channelId: string; relation: string }>,
+  memberRows: ReadonlyArray<{ channelId: string; relation: string; source?: string | null }>,
   homeRows: ReadonlyArray<Awaited<ReturnType<typeof buildAccountHomeChannelsWithCursorQuery>>[number]>,
-  threadRows: readonly CommunityChannelRow[],
+  threadRows: ReadonlyArray<CommunityChannelRow & { parentMessageSeq?: number | null }>,
   settingRows: ReadonlyArray<{ serverId: string | null; channelId: string | null; level: string }>,
   blockedRows: ReadonlyArray<{ requesterId: string; addresseeId: string }> = [],
 ) {
@@ -291,7 +315,13 @@ function foldAccountDiscovery(
     blockedRows.map((b) => (b.requesterId === userId ? b.addresseeId : b.requesterId)),
   );
   const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
+  const accessMemberships = memberRows.flatMap((row) =>
+    row.relation === "access"
+      ? [{ channelId: row.channelId, userId, relation: "access" as const, source: row.source ?? "added" }]
+      : [],
+  );
   const visibleTopLevelChannels: VisibleTopLevelChannel[] = [];
+  const privateTopLevelChannelIds = new Set<string>();
   const candidateTopLevelIds: string[] = [];
   const channelById = new Map<string, CommunityChannelRow>();
   const serverSummaryById = new Map<string, { id: string; name: string; discriminator: string }>();
@@ -327,6 +357,7 @@ function foldAccountDiscovery(
     );
     if (permission === "none") continue;
     channelById.set(r.id, r);
+    if (r.categoryId !== null && r.categoryPrivate === 1) privateTopLevelChannelIds.add(r.id);
     visibleTopLevelChannels.push({
       id: r.id,
       name: r.name,
@@ -400,9 +431,13 @@ function foldAccountDiscovery(
   ]);
   const candidateServerThreads: ParticipatingCandidateThread[] = [];
   const candidateGroupDmThreads: ParticipatingCandidateThread[] = [];
+  const parentMessageSeqByThreadId = new Map<string, number>();
   for (const th of threadRows) {
     if (!th.parentChannelId || !visibleParentIdSet.has(th.parentChannelId)) continue;
     channelById.set(th.id, th);
+    if (typeof th.parentMessageSeq === "number" && th.parentMessageSeq > 0) {
+      parentMessageSeqByThreadId.set(th.id, th.parentMessageSeq);
+    }
     (th.serverId !== null ? candidateServerThreads : candidateGroupDmThreads).push(th);
   }
 
@@ -416,6 +451,8 @@ function foldAccountDiscovery(
 
   return {
     visibleTopLevelChannels,
+    privateTopLevelChannelIds,
+    accessMemberships,
     candidateTopLevelIds,
     dmChannelIds,
     candidateDmIds,
@@ -426,6 +463,7 @@ function foldAccountDiscovery(
     candidateWorkThreadIds,
     candidateServerThreads,
     candidateGroupDmThreads,
+    parentMessageSeqByThreadId,
     channelById,
     serverSummaryById,
     notificationSettings,
@@ -436,7 +474,7 @@ export function addAccountDiscoverySlots(
   plan: ReturnType<typeof createBatchPlan>,
   db: Database,
   userId: string,
-  opts?: { includeWorkThreads?: boolean; includeFriendships?: boolean },
+  opts?: { includeWorkThreads?: boolean; includeFriendships?: boolean; includeThreadOpenerSeq?: boolean },
 ) {
   const topSlot = plan.add(buildAccountTopLevelChannelsWithMetaQuery(db, userId));
   const memSlot = plan.add(buildUserChannelAccessAndOverridesQuery(db, userId));
@@ -456,7 +494,10 @@ export function addAccountDiscoverySlots(
     [],
   );
   const threadSlot = plan.add(
-    buildParticipatingUnreadThreadsWithChannelQuery(db, userId, { unarchivedOnly: true }),
+    buildParticipatingUnreadThreadsWithChannelQuery(db, userId, {
+      unarchivedOnly: true,
+      includeOpenerSeq: opts?.includeThreadOpenerSeq === true,
+    }),
   );
   const notifSlot = plan.add(buildUserNotificationSettingsQuery(db, userId));
   return (res: Awaited<ReturnType<typeof plan.execute>>) => {

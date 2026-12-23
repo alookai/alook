@@ -4,8 +4,8 @@
   "maxLines": 1000,
   "maxLinesByFile": {
     "src/shared/src/community/cli-contract.ts": 1638,
-    "src/shared/src/db/queries/community/bot.ts": 1211,
-    "src/shared/src/db/queries/community/channel.ts": 1637,
+    "src/shared/src/db/queries/community/bot.ts": 1203,
+    "src/shared/src/db/queries/community/channel.ts": 1619,
     "src/shared/src/db/queries/community/friendship.ts": 1137,
     "src/web/eslint.config.mjs": 1467,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1424,

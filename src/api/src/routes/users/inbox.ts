@@ -110,6 +110,9 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           result.prefetchedChannels,
           {
             preloadedViewerServerIds: result.viewerServerIds,
+            ...(result.accessMemberships
+              ? { preloadedAccessMemberships: result.accessMemberships }
+              : {}),
             readState: result.readState,
           },
         )

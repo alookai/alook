@@ -393,9 +393,6 @@
     "key": "src/shared/src/db/queries/community/bot.ts:activationCursorCatchupBuilder:notInArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/bot.ts:buildWakeCandidatesQuery:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/bot.ts:getBotWakeContexts:inArray:1"
   },
   {
@@ -816,16 +813,10 @@
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:batchResolveLocalMachineWakeCandidates:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:buildNotificationEligibilityQuery:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:matchUser:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/page.ts:listOwnedPages:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/push-device.ts:buildActivePushTargetsQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/push-device.ts:listActivePushDevicesForUsers:inArray:1"

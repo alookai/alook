@@ -64,6 +64,12 @@ export const MAX_ATTENTION_TODO_LIMIT = 50;
 export type AccountAttentionProjectionWithChannels = {
   projection: AccountAttentionProjection;
   prefetchedChannels: CommunityChannelRow[];
+  accessMemberships?: Array<{
+    channelId: string;
+    userId: string;
+    relation: "access";
+    source: string;
+  }>;
   viewerServerIds?: string[];
   readState?: AccountReadStateSnapshot;
 };
@@ -222,7 +228,11 @@ export async function getAccountAttentionProjectionWithChannels(
   const readServerUnread = addUnreadBucketSlots(
     w3,
     serverBuckets,
-    (ids, mode) => buildServerUnreadQuery(db, userId, ids, mode, { skipAttentionStats: true }),
+    (ids, mode) =>
+      buildServerUnreadQuery(db, userId, ids, mode, {
+        skipAttentionStats: true,
+        skipServerName: true,
+      }),
     mapServerUnreadRows,
   );
   const readDmUnread = addUnreadBucketSlots(
@@ -808,6 +818,7 @@ export async function getAccountAttentionProjectionWithChannels(
       },
     },
     prefetchedChannels,
+    accessMemberships: discovery.accessMemberships,
     ...(notificationSettings.viewerServerIds
       ? { viewerServerIds: notificationSettings.viewerServerIds }
       : {}),

@@ -422,7 +422,7 @@ export async function readCommunityConversationEntry(
           ? ({ kind: "anchor_id", anchorId: window.anchorId } as const)
           : window.anchorSeq !== undefined
             ? ({ kind: "anchor_seq", anchorSeq: window.anchorSeq } as const)
-            : ({ kind: "read_pointer" } as const)
+            : ({ kind: "read_pointer", pageSize: window.pageSize, ...(tag ? { tag } : {}) } as const)
     const needsOpenerFetch = Boolean(
       !archivedPost && channel.parentChannelId && channel.parentMessageId,
     )
@@ -491,6 +491,9 @@ export async function readCommunityConversationEntry(
         ? { openerReplyTo: { parentChannelId: openerRow.channelId, replyToId: openerRow.replyToId } }
         : {}),
       ...(target.access.channel.type !== "forum"
+        && (target.prefetchedSeq === undefined
+          || target.prefetchedSeq === 0
+          || boundarySeq < target.prefetchedSeq)
         ? {
             newBoundary: {
               afterSeq: boundarySeq,
@@ -529,6 +532,9 @@ export async function readCommunityConversationEntry(
       readProfiles,
       ...(mode.kind === "tail" ? { prefetchedTailRows: core.tailRows } : {}),
       ...(hasPrefetchedAnchor ? { hasPrefetchedAnchor: true, prefetchedAnchor } : {}),
+      ...(mode.kind === "read_pointer" && core.readPointerAround
+        ? { prefetchedAround: core.readPointerAround }
+        : {}),
       entryBatch,
     })
     if (!result.ok && !hasExplicitAnchor && anchorId) {

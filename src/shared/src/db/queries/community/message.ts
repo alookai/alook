@@ -1,4 +1,4 @@
-import { eq, ne, and, asc, desc, gt, gte, isNull, lt, lte, or, sql, inArray, type GetColumnData } from "drizzle-orm";
+import { eq, ne, and, asc, desc, gt, gte, isNull, lt, lte, or, sql, inArray, type GetColumnData, type SQLWrapper } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
@@ -149,7 +149,10 @@ function selectListedMessages(db: Database, tag?: string) {
     : base;
 }
 
-function messageCursorCondition(cursor: { createdAt: string; id: string }, dir: "lt" | "gt" | "gte") {
+export function messageCursorCondition(
+  cursor: { createdAt: string | SQLWrapper; id: string | SQLWrapper },
+  dir: "lt" | "gt" | "gte",
+) {
   const isOlder = dir === "lt";
   const idCmp = dir === "lt"
     ? lt(communityMessage.id, cursor.id)

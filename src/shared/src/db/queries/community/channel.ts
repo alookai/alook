@@ -1096,32 +1096,22 @@ function filterViewerServerChannelRows(
   return out;
 }
 
-export function joinViewerBotVisibility<
-  T extends { leftJoin: (table: never, on: never) => unknown },
->(
-  q: T,
-  userId: string,
-  serverIdCol: SQLWrapper,
+export function joinViewerBotVisibility<T extends { leftJoin: (table: never, on: never) => unknown }>(
+  q: T, userId: string, serverIdCol: SQLWrapper, opts?: { userPrejoined?: boolean; ownerMemberPrejoined?: boolean },
 ): T {
   type JoinChain = { leftJoin: (table: unknown, on: unknown) => JoinChain };
-  return (q as unknown as JoinChain)
-    .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-    .leftJoin(user, eq(user.id, userId))
-    .leftJoin(
+  let chain = (q as unknown as JoinChain).leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId));
+  if (!opts?.userPrejoined) chain = chain.leftJoin(user, eq(user.id, userId));
+  if (!opts?.ownerMemberPrejoined) {
+    chain = chain.leftJoin(
       VIEWER_BOT_OWNER_MEMBER,
-      and(
-        eq(VIEWER_BOT_OWNER_MEMBER.serverId, serverIdCol),
-        eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId),
-      ),
-    )
-    .leftJoin(
-      VIEWER_BOT_OWNER_ACCESS,
-      and(
-        eq(VIEWER_BOT_OWNER_ACCESS.channelId, communityChannel.id),
-        eq(VIEWER_BOT_OWNER_ACCESS.userId, user.ownerUserId),
-        eq(VIEWER_BOT_OWNER_ACCESS.relation, "access"),
-      ),
-    ) as unknown as T;
+      and(sql`+${user.isBot} = 1`, isNotNull(user.ownerUserId), eq(VIEWER_BOT_OWNER_MEMBER.serverId, serverIdCol), eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId)),
+    );
+  }
+  return chain.leftJoin(
+    VIEWER_BOT_OWNER_ACCESS,
+    and(sql`+${user.isBot} = 1`, isNotNull(user.ownerUserId), eq(communityCategory.private, 1), eq(VIEWER_BOT_OWNER_ACCESS.channelId, communityChannel.id), eq(VIEWER_BOT_OWNER_ACCESS.userId, user.ownerUserId), eq(VIEWER_BOT_OWNER_ACCESS.relation, "access")),
+  ) as unknown as T;
 }
 
 export async function listServerChannelsForViewer(db: Database, serverId: string, userId: string) {
@@ -1271,17 +1261,9 @@ export type VisibleTopLevelChannel = {
 
 export function buildUserChannelAccessAndOverridesQuery(db: Database, userId: string) {
   return db
-    .select({
-      channelId: communityChannelMember.channelId,
-      relation: communityChannelMember.relation,
-    })
+    .select({ channelId: communityChannelMember.channelId, relation: communityChannelMember.relation, source: communityChannelMember.source })
     .from(communityChannelMember)
-    .where(
-      and(
-        eq(communityChannelMember.userId, userId),
-        inArray(communityChannelMember.relation, ["access", ...CHANNEL_PERMISSION_OVERRIDE_RELATIONS]),
-      ),
-    );
+    .where(and(eq(communityChannelMember.userId, userId), inArray(communityChannelMember.relation, ["access", ...CHANNEL_PERMISSION_OVERRIDE_RELATIONS])));
 }
 
 export function foldUserChannelAccessAndOverrides(

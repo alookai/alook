@@ -395,7 +395,10 @@ export const listAccessVisibleAnchorScopeForUser = (
 
 export async function discoverAgentInboxPull(db: Database, botUserId: string) {
   const plan = createBatchPlan();
-  const readDiscovery = addAccountDiscoverySlots(plan, db, botUserId, { includeWorkThreads: true });
+  const readDiscovery = addAccountDiscoverySlots(plan, db, botUserId, {
+    includeWorkThreads: true,
+    includeThreadOpenerSeq: true,
+  });
   const marksSlot = plan.add(buildUserMarkAnchorsQuery(db, botUserId));
   const res = await plan.execute(db);
   const { discovery } = readDiscovery(res);
@@ -421,7 +424,19 @@ export async function discoverAgentInboxPull(db: Database, botUserId: string) {
       parentChannelId: ch.parentChannelId,
       parentMessageId: ch.parentMessageId,
     });
-    if (ch.parentChannelId) continue;
+    if (ch.parentChannelId) {
+      const parent = discovery.channelById.get(ch.parentChannelId);
+      const rootSeq = discovery.parentMessageSeqByThreadId.get(id);
+      if (parent && rootSeq !== undefined) {
+        const info = buildScopeInfo(ch, {
+          parent: { id: parent.id, name: parent.name, type: parent.type },
+          rootSeq,
+          serverHandle: ch.serverId ? serverHandleById.get(ch.serverId) : undefined,
+        });
+        if (info) prefetchedScopeRefs.set(id, info);
+      }
+      continue;
+    }
     const peer = ch.type === "dm" ? discovery.dmPeerByChannelId.get(id) : undefined;
     const info = buildScopeInfo(ch, {
       peerSegment: peer ? formatHandle(peer.otherUserName, peer.otherUserDiscriminator) : undefined,

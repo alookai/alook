@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   accountChannelCursor,
+  communityCategory,
   communityChannel,
   communityChannelMember,
   communityFriendship,
@@ -10,6 +11,7 @@ import {
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
+import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
 import { user } from "../../src/db/schema";
 import { resolveNotificationEligibilityForUsers } from "../../src/db/queries/community/notification-eligibility";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -115,6 +117,140 @@ describe("resolveNotificationEligibilityForUsers", () => {
       expect((await resolveNotificationEligibilityForUsers(db, ["blocked_by_sender"], "m_blocked_out")).get("blocked_by_sender")?.isReadable).toBe(false);
       expect((await resolveNotificationEligibilityForUsers(db, ["blocker_of_sender"], "m_blocked_in")).get("blocker_of_sender")?.isReadable).toBe(false);
       expect((await resolveNotificationEligibilityForUsers(db, ["deleted_user"], "m_deleted")).has("deleted_user")).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves exact flat-join parity across Hide My Bots, private categories, side threads, work threads, group DMs, and 7-tier notification precedence", async () => {
+    const queries: string[] = [];
+    const { db, sqlite } = createMigratedDb({ logQuery: (sql) => queries.push(sql) });
+    try {
+      await db.insert(user).values([
+        { id: "owner", name: "Owner", email: "owner@example.test", isBot: false },
+        { id: "admin", name: "Admin", email: "admin@example.test", isBot: false },
+        { id: "member", name: "Member", email: "member@example.test", isBot: false },
+        { id: "hidden_owner", name: "HiddenOwner", email: "ho@example.test", isBot: false },
+        { id: "public_owner", name: "PublicOwner", email: "po@example.test", isBot: false },
+        { id: "bot_hidden", name: "BotHidden", email: "bh@example.test", isBot: true, ownerUserId: "hidden_owner" },
+        { id: "bot_visible", name: "BotVisible", email: "bv@example.test", isBot: true, ownerUserId: "public_owner" },
+        { id: "bot_visible_grant", name: "BotGrant", email: "bg@example.test", isBot: true, ownerUserId: "public_owner" },
+        { id: "bot_inactive", name: "BotInactive", email: "bi@example.test", isBot: true, ownerUserId: "owner" },
+      ]).run();
+      await db.insert(communityMachine).values({
+        id: "mach_1", userId: "owner", displayName: "M1", status: "online",
+      }).run();
+      await db.insert(communityBotBinding).values([
+        { userId: "bot_hidden", machineId: "mach_1", runtime: "claude", isActive: true },
+        { userId: "bot_visible", machineId: "mach_1", runtime: "claude", isActive: true },
+        { userId: "bot_visible_grant", machineId: "mach_1", runtime: "claude", isActive: true },
+        { userId: "bot_inactive", machineId: "mach_1", runtime: "claude", isActive: false },
+      ]).run();
+      await db.insert(communityServer).values({
+        id: "srv_p", name: "Parity", ownerId: "owner", defaultNotificationLevel: "mentions",
+      }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_o", serverId: "srv_p", userId: "owner", role: "owner", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        { id: "sm_a", serverId: "srv_p", userId: "admin", role: "admin", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        { id: "sm_m", serverId: "srv_p", userId: "member", role: "member", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        { id: "sm_ho", serverId: "srv_p", userId: "hidden_owner", role: "member", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        { id: "sm_po", serverId: "srv_p", userId: "public_owner", role: "member", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+        { id: "sm_bh", serverId: "srv_p", userId: "bot_hidden", role: "member" },
+        { id: "sm_bv", serverId: "srv_p", userId: "bot_visible", role: "member" },
+        { id: "sm_bg", serverId: "srv_p", userId: "bot_visible_grant", role: "member" },
+      ]).run();
+      await db.insert(communityCategory).values({
+        id: "cat_priv", serverId: "srv_p", name: "Secret", private: 1, creatorId: "owner",
+      }).run();
+      await db.insert(communityChannel).values([
+        { id: "ch_bot_none", serverId: "srv_p", name: "humans-only", type: "text", botDefaultPermission: "none" },
+        { id: "ch_priv", serverId: "srv_p", categoryId: "cat_priv", name: "vault", type: "text", creatorId: "owner", defaultNotificationLevel: "all" },
+        { id: "th_priv", serverId: "srv_p", name: "vault-thread", type: "thread", parentChannelId: "ch_priv", creatorId: "owner" },
+        { id: "gdm_1", name: "Group", type: "group_dm", creatorId: "owner" },
+        { id: "wt_1", name: "Work", type: "work_thread", creatorId: "owner" },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        // perm_none on ch_bot_none for admin (human admin bypasses!) and member (blocked!)
+        { id: "cm_1", channelId: "ch_bot_none", userId: "admin", relation: "perm_none" },
+        { id: "cm_2", channelId: "ch_bot_none", userId: "member", relation: "perm_none" },
+        { id: "cm_3", channelId: "ch_bot_none", userId: "bot_visible_grant", relation: "perm_read" },
+        // Private vault access: bot_hidden has access but hidden_owner does NOT (unattended -> blocked!);
+        // bot_visible has access and public_owner allows unattended private bots -> readable!
+        { id: "cm_4", channelId: "ch_priv", userId: "member", relation: "access" },
+        { id: "cm_5", channelId: "ch_priv", userId: "bot_hidden", relation: "access" },
+        { id: "cm_6", channelId: "ch_priv", userId: "bot_visible", relation: "access" },
+        // Group DM & work thread access
+        { id: "cm_7", channelId: "gdm_1", userId: "owner", relation: "access" },
+        { id: "cm_8", channelId: "gdm_1", userId: "member", relation: "access" },
+        { id: "cm_9", channelId: "wt_1", userId: "owner", relation: "access" },
+        { id: "cm_10", channelId: "wt_1", userId: "bot_inactive", relation: "access" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "m_bn", channelId: "ch_bot_none", authorId: "owner", content: "hi", seq: 2 },
+        { id: "m_th", channelId: "th_priv", authorId: "owner", content: "thread msg", seq: 3 },
+        { id: "m_sys", channelId: "th_priv", authorId: "owner", content: "sys", type: "system", seq: 4 },
+        { id: "m_gdm", channelId: "gdm_1", authorId: "owner", content: "group hi", seq: 1 },
+        { id: "m_wt", channelId: "wt_1", authorId: "owner", content: "work hi", seq: 1 },
+      ]).run();
+      await db.insert(communityNotificationSetting).values([
+        { id: "ns_s", userId: "member", serverId: "srv_p", level: "nothing" },
+        { id: "ns_p", userId: "admin", channelId: "ch_priv", level: "mentions" },
+        { id: "ns_t", userId: "owner", channelId: "th_priv", level: "nothing" },
+      ]).run();
+      await db.insert(accountChannelCursor).values([
+        { accountId: "bot_visible", channelId: "th_priv", participating: 1, floorSeq: 3, readSeq: 0, readMessageId: null, readAt: null, hasUnread: 0, updatedRev: 0 },
+      ]).run();
+
+      queries.length = 0;
+      const bnRes = await resolveNotificationEligibilityForUsers(
+        db,
+        ["admin", "member", "bot_hidden", "bot_visible", "bot_visible_grant"],
+        "m_bn",
+      );
+      expect(queries).toHaveLength(1);
+      // Verify flattened SQL uses flat LEFT JOINs (zero correlated notification_setting/channel subqueries).
+      expect(queries[0]).not.toMatch(/select\s+"community_notification_setting"\."level"/i);
+      expect(queries[0]).not.toMatch(/exists\s*\(\s*select\s+1\s+from\s+community_channel\s+as\s+readable_anchor/i);
+      expect(bnRes.get("admin")).toMatchObject({ isReadable: true, currentLevel: "mentions" });
+      expect(bnRes.get("member")).toMatchObject({ isReadable: false, currentLevel: "nothing" });
+      expect(bnRes.get("bot_hidden")).toMatchObject({ isReadable: true, isBot: true });
+      expect(bnRes.get("bot_visible")).toMatchObject({ isReadable: false, isBot: true });
+      expect(bnRes.get("bot_visible_grant")).toMatchObject({ isReadable: true, isBot: true });
+
+      // Private side thread: unattended hidden bot blocked, allowed unattended visible bot readable (and floorSeq=3 => isUnread:false).
+      // Notification precedence: owner(thread=nothing) > admin(parent=mentions) > member(server=nothing) > bot_visible(parent default=all).
+      const thRes = await resolveNotificationEligibilityForUsers(
+        db,
+        ["owner", "admin", "member", "bot_hidden", "bot_visible"],
+        "m_th",
+      );
+      expect(thRes.get("owner")).toMatchObject({ isReadable: true, currentLevel: "nothing", isUnread: true });
+      expect(thRes.get("admin")).toMatchObject({ isReadable: false, currentLevel: "mentions" });
+      expect(thRes.get("member")).toMatchObject({ isReadable: true, currentLevel: "nothing", isUnread: true });
+      expect(thRes.get("bot_hidden")).toMatchObject({ isReadable: false });
+      expect(thRes.get("bot_visible")).toMatchObject({ isReadable: true, currentLevel: "all", isUnread: false });
+
+      // Positive P2-3 parity: once hidden_owner is granted private channel access, bot_hidden becomes readable (exercises eq(anchorCat.private, 1) guard).
+      await db.insert(communityChannelMember).values({
+        id: "cm_ho_priv", channelId: "ch_priv", userId: "hidden_owner", relation: "access",
+      }).run();
+      const thWithOwnerRes = await resolveNotificationEligibilityForUsers(db, ["bot_hidden"], "m_th");
+      expect(thWithOwnerRes.get("bot_hidden")).toMatchObject({ isReadable: true, currentLevel: "all", isUnread: true });
+
+      // System message is never unread.
+      const sysRes = await resolveNotificationEligibilityForUsers(db, ["member"], "m_sys");
+      expect(sysRes.get("member")?.isUnread).toBe(false);
+
+      // Group DM: access members readable, non-members unreadable.
+      const gdmRes = await resolveNotificationEligibilityForUsers(db, ["member", "admin"], "m_gdm");
+      expect(gdmRes.get("member")?.isReadable).toBe(true);
+      expect(gdmRes.get("admin")?.isReadable).toBe(false);
+
+      // Work thread: owner readable with default 'mentions'; inactive owner bot unreadable.
+      const wtRes = await resolveNotificationEligibilityForUsers(db, ["owner", "bot_inactive", "member"], "m_wt");
+      expect(wtRes.get("owner")).toMatchObject({ isReadable: true, currentLevel: "mentions" });
+      expect(wtRes.get("bot_inactive")).toMatchObject({ isReadable: false });
+      expect(wtRes.get("member")).toMatchObject({ isReadable: false });
     } finally {
       sqlite.close();
     }

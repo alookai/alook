@@ -396,6 +396,7 @@ export async function batchReadResourceBundle(
     profileServerId?: string | null;
     alwaysHideNonFriendBots?: boolean;
     profileScope?: ActorVisibilityScope;
+    skipMemberships?: boolean;
   },
 ) {
   const uniqueAllowedIds = dedupNonEmptyIds(input.allowedChannelIds);
@@ -423,7 +424,7 @@ export async function batchReadResourceBundle(
     () => buildServerRailSnapshotStatements(db, input.viewerId),
   );
   const membershipSlot = plan.addIf(
-    uniqueAllowedIds.length > 0,
+    !input.skipMemberships && uniqueAllowedIds.length > 0,
     () =>
       db
         .select({
