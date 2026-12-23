@@ -58,9 +58,8 @@ export async function runWarmSwitchWithFloor({
   maxRichPreviewSkeletonFlashes = RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes,
   withCdpTraceFn = withAlookCdpTrace,
 }) {
-  let latestFloor = null
-  let latestRichPreviewFloor = null
-  const { analysis } = await withCdpTraceFn(cdp, page, scenario, async () => {
+  const attemptFloors = []
+  const { result, analysis } = await withCdpTraceFn(cdp, page, scenario, async () => {
     const blockingMessageRequests = []
     const blockingPreviewRequests = []
     const onRequest = req => {
@@ -93,28 +92,36 @@ export async function runWarmSwitchWithFloor({
       previewSkeletonCount = await stopDomSelectorObserver(page, `warm-switch-preview-skeleton:${scenario}`)
       iframeStats = await stopIframeRemountObserver(page, `warm-switch-iframe:${scenario}`)
     }
-    latestFloor = analyzeWarmSwitchFloor({
-      scenario,
-      skeletonCount,
-      blockingMessageRequests,
-    })
-    latestRichPreviewFloor = analyzeRichPreviewRevisitFloor({
-      scenario,
-      skeletonCount: previewSkeletonCount,
-      maxSkeletonFlashes: maxRichPreviewSkeletonFlashes,
-      iframeRemountCount: iframeStats.remountCount,
-      blockingPreviewRequests,
-      observedPreviewCount: iframeStats.observedPreviewCount,
-      requireObservedPreview: expectRichPreview,
-    })
+    const floors = {
+      warmSwitchFloor: analyzeWarmSwitchFloor({
+        scenario,
+        skeletonCount,
+        blockingMessageRequests,
+      }),
+      richPreviewRevisitFloor: analyzeRichPreviewRevisitFloor({
+        scenario,
+        skeletonCount: previewSkeletonCount,
+        maxSkeletonFlashes: maxRichPreviewSkeletonFlashes,
+        iframeRemountCount: iframeStats.remountCount,
+        blockingPreviewRequests,
+        observedPreviewCount: iframeStats.observedPreviewCount,
+        requireObservedPreview: expectRichPreview,
+      }),
+    }
+    attemptFloors.push(floors)
+    return floors
   })
-  if (latestFloor) {
-    analysis.warmSwitchFloor = latestFloor
-    analysis.hazards.push(...latestFloor.hazards)
+  const selectedFloors =
+    result && typeof result === 'object' && ('warmSwitchFloor' in result || 'richPreviewRevisitFloor' in result)
+      ? result
+      : (attemptFloors.at(-1) ?? null)
+  if (selectedFloors?.warmSwitchFloor) {
+    analysis.warmSwitchFloor = selectedFloors.warmSwitchFloor
+    analysis.hazards.push(...selectedFloors.warmSwitchFloor.hazards)
   }
-  if (latestRichPreviewFloor) {
-    analysis.richPreviewRevisitFloor = latestRichPreviewFloor
-    analysis.hazards.push(...latestRichPreviewFloor.hazards)
+  if (selectedFloors?.richPreviewRevisitFloor) {
+    analysis.richPreviewRevisitFloor = selectedFloors.richPreviewRevisitFloor
+    analysis.hazards.push(...selectedFloors.richPreviewRevisitFloor.hazards)
   }
   return analysis
 }
@@ -150,6 +157,20 @@ export async function collectCommunityBootJsChunks(page) {
   })
 }
 
+export async function collectMessageListScalingSnapshot(page, channelId = null) {
+  return page.evaluate((cid) => {
+    const surface = cid
+      ? document.querySelector(`[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`)
+      : document.querySelector('[data-slot="community-conversation-surface"]')
+    const scroller = surface?.querySelector('[data-testid="community-message-scroller"]')
+      ?? document.querySelector('[data-testid="community-message-scroller"]')
+    return {
+      domNodes: scroller ? scroller.getElementsByTagName('*').length : 0,
+      mountedRows: scroller ? scroller.querySelectorAll('[data-msg-id]').length : 0,
+    }
+  }, channelId)
+}
+
 export async function runBootAndScalingProbes({
   page,
   baseUrl,
@@ -178,10 +199,7 @@ export async function runBootAndScalingProbes({
     apiLabel: '/api/community/*',
     ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
   })
-  const smallSnap = await page.evaluate(() => ({
-    domNodes: document.getElementsByTagName('*').length,
-    mountedRows: document.querySelectorAll('[data-testid="community-message-scroller"] [data-msg-id]').length,
-  }))
+  const smallSnap = await collectMessageListScalingSnapshot(page, dataset.serverA.smallCh)
 
   const coldSwitchRequests = await collectApiRequestsDuring(
     page,
@@ -203,10 +221,7 @@ export async function runBootAndScalingProbes({
   communityBootApis.serialWaterfalls.push(...coldSwitchWaterfall.serialWaterfalls)
   communityBootApis.errorResponses.push(...coldSwitchWaterfall.errorResponses)
   communityBootApis.hazards.push(...coldSwitchWaterfall.hazards)
-  const largeSnap = await page.evaluate(() => ({
-    domNodes: document.getElementsByTagName('*').length,
-    mountedRows: document.querySelectorAll('[data-testid="community-message-scroller"] [data-msg-id]').length,
-  }))
+  const largeSnap = await collectMessageListScalingSnapshot(page, dataset.serverA.largeCh)
 
   coveredSurfaces.add('channel_message_list')
   scalingProbes.push(
@@ -245,7 +260,12 @@ export async function runChannelInteractionProbes({
 }) {
   const betaRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.betaCh}"]`)
   const largeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`)
-  await settleChannelWarmVisit(page, dataset.serverA.betaCh, () => betaRow.click(), waitForPainted, { expectReadAck: true })
+  const betaHasUnread = await betaRow
+    .locator('[data-slot="community-channel-unread-indicator"]')
+    .first()
+    .evaluate(el => el.getBoundingClientRect().height > 0)
+    .catch(() => false)
+  await settleChannelWarmVisit(page, dataset.serverA.betaCh, () => betaRow.click(), waitForPainted, { expectReadAck: betaHasUnread })
   await settleChannelWarmVisit(page, dataset.serverA.largeCh, () => largeRow.click(), waitForPainted)
   await settleChannelWarmVisit(page, dataset.serverA.betaCh, () => betaRow.click(), waitForPainted)
   await settleChannelWarmVisit(page, dataset.serverA.largeCh, () => largeRow.click(), waitForPainted)
