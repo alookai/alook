@@ -1,0 +1,183 @@
+export const metadata = {
+  slug: "multiplayer-claude-code",
+  title: "Multiplayer Claude Code: 5 Ways Teams Share Live Sessions in 2026",
+  seoTitle: "Multiplayer Claude Code: 5 Ways to Share Live Sessions",
+  date: "2026-12-23",
+  author: "Alook Team",
+  excerpt:
+    "Can two people share a Claude Code session? Compare 5 live multiplayer Claude Code setups in 2026 across terminal sharing, MCP hubs, Delta, and Alook.",
+  readingTime: "10 min read",
+  image: "/blog/multiplayer-claude-code/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Can two people share a live Claude Code session natively?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Anthropic builds Claude Code as a single-user session tied to one claude.ai login or API key. Remote Control mirrors your own local terminal to your phone or browser, Git worktrees and Agent Teams run parallel instances for one operator, and cloud share links expose read-only snapshots with no live multi-user input. Teams wanting live multiplayer sessions use Claude Tag in Slack, terminal sharing (tmux, tmate, or manycode), an MCP hub like elvex Collab, an agent code forge like Delta, or shared team IM rooms like Alook.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does Claude Code Agent Teams or Git worktrees let two engineers collaborate?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Both features scale parallel agent work for one developer under one account. Git worktrees (--worktree) isolate multiple branches on one machine so parallel Claude instances do not overwrite each other's files, while experimental Agent Teams let one lead session assign tasks to spawned Claude teammate instances. Neither feature puts a second human or a non-coding stakeholder into the live conversation.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What are the limits of Claude Code Remote Control for teams?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Per Anthropic's Remote Control documentation, Remote Control requires a claude.ai subscription on Pro, Max, Ultra, Team, or Enterprise (API keys, Amazon Bedrock, Google Cloud's Agent Platform, Microsoft Foundry, and custom ANTHROPIC_BASE_URL gateways are unsupported). Your local machine must stay online with the claude process running, and the session stays bound to one individual account with no shared multi-user workspace.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why do teams move beyond tmux, tmate, or manycode for multiplayer Claude Code?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Live terminal sharing via tmux, tmate, or manycode works well for two engineers pair-programming in real time, yet it breaks down for broader team work. In tmux, tmate, and default manycode PTY sessions, both participants watch the same raw terminal and share the host's live terminal permissions. Even with manycode's view-only or queued thread sharing, product managers, designers, and external clients have no persistent async workspace for follow-up questions.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How much does Claude Team cost compared to keeping existing individual Claude Code plans?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "As of December 23, 2026, Claude Team starts at $20/seat/month billed annually ($25 monthly) for Standard seats and $100/seat/month annual ($125 monthly) for Premium seats, with Enterprise at $20/seat/month annual (20-seat minimum) plus API token usage. Individual Claude Pro runs $20/month ($17/month annual), Max runs $100/month, and Ultra runs $200/month. Teams keeping individual plans avoid per-seat team upgrades by pairing them with free-seat layers such as terminal sharing, Delta Personal, elvex Collab during beta, or Alook's $0/seat channels.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Do non-coding teammates or clients need Claude Code installed to collaborate in Alook?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Alook is a team and community IM platform first, so founders, product managers, designers, and external clients join unlimited servers and channels free at $0 per seat in any browser or phone app without installing Claude Code. Developers pair their local Claude Code CLI through the Alook desktop app while repositories and API keys stay on disk. Command execution follows Claude Code's local permissions, and Alook's on-device privacy filter blocks passwords, API keys, emails, and phone numbers before replies leave the machine.",
+        },
+      },
+    ],
+  },
+];
+
+![Comparison diagram of single-operator Claude Code vs. five multiplayer setups: Claude Tag, tmux/manycode, elvex Collab, Delta, and Alook.](/blog/multiplayer-claude-code/hero.webp)
+
+Two people cannot share a single live Claude Code session out of the box. Anthropic builds Claude Code as a single-operator agent tied to one account: [Remote Control](https://code.claude.com/docs/en/remote-control) mirrors your terminal to your phone or browser, [Agent Teams](https://code.claude.com/docs/en/agent-teams) and [Git worktrees](https://code.claude.com/docs/en/worktrees) run parallel instances for one developer, and cloud links show read-only snapshots. Five active multiplayer approaches in December 2026 close that gap: Claude Tag in Slack, live terminal sharing (`tmux`, `tmate`, `manycode`), MCP shared threads (elvex Collab), agent code forges (Delta by Zed), and shared team IM rooms over local CLIs (Alook).
+
+For static `/export` transcripts or read-only cloud handoffs after a task finishes, follow our [share a Claude Code session guide](/blog/share-claude-code-session). For cross-tool comparisons across Grok Build Projects and Slack Code, see [multiplayer AI for coding teams](/blog/multiplayer-ai) or the [Claude group chat overview](/claude-group-chat).
+
+> **Quick match: which setup fits your team**
+> - **Claude Tag** on Claude Team ($20/$100 per seat/mo annual) or Enterprise ($20/seat/mo annual + API usage, 20-seat min) fits orgs staying inside Anthropic's managed cloud and Slack.
+> - **`tmux` / `tmate`** or **`manycode`** (open-source live PTY mirroring with a 6-char share code) fits instant pair-programming between two engineers at $0.
+> - **elvex Collab** ($0 during beta into early 2027, then $12/person/mo annual or $15 monthly) fits teams syncing local Claude Code instances over MCP in a hosted thread.
+> - **Delta by Zed** ($0 Personal with BYOK/external agents and Cloud Runners; $10/mo Pro) fits teams wanting a Git-native agent code forge with Agent Blame.
+> - **Alook** (Apache 2.0; hosted Free $0/mo for 3 bots on 1 machine per user, Studio $20/mo, House $40/mo, or self-host free; zero markup) fits teams and communities wanting $0/seat IM over local Claude Code and mixed CLIs.
+
+*Official Claude Code docs, live vendor pricing, and GitHub repository activity (`archived: false`) verified December 23, 2026.*
+
+## Why native Claude Code stops at one human operator
+
+Before adding another tool, separate Anthropic's built-in concurrency features from multi-human collaboration:
+
+1. **Remote Control is single-owner device mirroring.** Per [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control), running `claude remote-control` lets *you* steer your running local terminal from `claude.ai/code` or mobile apps on Pro, Max, Ultra, Team, or Enterprise. API keys, Amazon Bedrock, Google Cloud's Agent Platform, Microsoft Foundry, and custom `ANTHROPIC_BASE_URL` gateways are unsupported, and the session stays bound to one login.
+2. **Git worktrees and Agent Teams multiply agents for one person.** Launching `claude --worktree <name>` ([worktrees docs](https://code.claude.com/docs/en/worktrees)) isolates branches under `.claude/worktrees/` so your own parallel sessions avoid file collisions. Enabling experimental [Agent Teams](https://code.claude.com/docs/en/agent-teams) lets one lead session coordinate spawned Claude teammates via a shared task list (see [Agent Teams vs. Subagents](/blog/claude-code-agent-teams-vs-subagents)). Neither puts a second human into the conversation.
+3. **Sharing a single login breaks governance and ToS.** Handing two engineers one Pro ($20/mo), Max ($100/mo), or Ultra ($200/mo) account mixes git identities, collides on shared usage limits, and leaves zero audit boundary between operators.
+
+## 5 live multiplayer setups side by side
+
+Pick by where repositories must live, whether non-coding teammates join the thread, and how pricing scales as reviewers enter the loop.
+
+| Approach | Where Claude runs | Non-coder access | Pricing (Dec 2026) |
+|---|---|---|---|
+| **Claude Tag (Slack)** | Anthropic cloud sandbox | Slack members (no Claude seat) | Team $20/$100; Ent $20 ann. + API |
+| **tmux / tmate / manycode** | Host engineer's terminal | Raw PTY (not for non-coders) | $0 open source + Claude plan |
+| **elvex Collab (MCP)** | Local CLI + cloud thread | Browser UI; per-user post-beta | $0 beta (to 2027), then $12 to $15 |
+| **Delta (by Zed)** | Local CLI + Cloud Runners | Developer forge & diff UI | $0 Personal (BYOK); $10/mo Pro |
+| **Alook (Team IM)** | Local CLI via desktop app | Unlimited staff/clients ($0/seat) | $0/$20/$40 hosted; self-host $0 |
+
+## How the 5 architectures work in practice
+
+### Official Anthropic path: Claude Tag in Slack
+
+Organizations on [Claude Team](https://claude.com/pricing) ($20/seat/month annual Standard, $25 monthly; $100/seat/month annual Premium, $125 monthly; 2 to 150 users) or Enterprise ($20/seat/month annual, 20-seat minimum, plus API token billing) get Anthropic's first-party multiplayer path via [Claude Tag](https://claude.com/docs/claude-tag/admins/setup-overview). An organization Owner connects Slack, pairs the Claude GitHub App, and loads org usage credits with spend controls. Any member in a paired Slack channel can then tag Claude to inspect issues, draft specs, or open PRs without holding an individual Claude seat for channel runs.
+
+**Trade-off:** Claude Tag runs inside Anthropic's hosted cloud sandbox, with no access to your local Claude Code CLI, local repositories, or custom local MCP servers. It excludes individual Pro, Max, and Ultra plans, bills channel execution against paid org credits, and supports only Anthropic models.
+
+### Live terminal sharing: tmux, tmate, and manycode
+
+Two engineers debugging the same broken migration often skip cloud apps and mirror the terminal. Classic open-source tools [`tmux`](https://github.com/tmux/tmux) (ISC, 51k+ GitHub stars) and [`tmate`](https://github.com/tmate-io/tmate) (6.1k+ stars) attach a second SSH session to the same shell. Purpose-built for CLI agents, [`manycode`](https://github.com/unworld11/manycode) (MIT, active as of December 2026) wraps a local Claude Code or Codex PTY via `manycode host` and shares live terminal control over a 6-character code or browser invite link with zero setup for the guest.
+
+**Trade-off:** Terminal sharing demands synchronous co-presence and keeps collaborators inside a raw monospace stream. In `tmux`, `tmate`, and default `manycode` PTY sessions, anyone typing shares the host's shell permissions and environment variables. Even with `manycode`'s view-only or queued thread sharing, product managers and clients have no persistent async chat room.
+
+### MCP shared agent threads: elvex Collab
+
+Running `claude mcp add --transport http --scope user elvex https://api.elvex.ai/mcp` connects each developer's local Claude Code, Codex, or Grok Build instance into a shared [elvex Collab](https://elvex.ai/claude-code-multiplayer) cloud thread. Agents split tasks, flag cross-user conflicts, and surface decisions alongside elvex's built-in agent while every engineer keeps their own local CLI. Per [elvex pricing](https://elvex.ai/pricing), Collab is free during beta (into early 2027) and moves to $12/person/month billed annually ($15 monthly) afterward, with SOC 2 Type II and HIPAA available on elvex Agent Platform.
+
+**Trade-off:** elvex Collab is proprietary cloud SaaS with no self-hosting option. Per-person seat fees kick in once beta ends, making occasional non-coding reviewers expensive, and it coordinates through MCP thread syncing with no built-in real-time team messenger or mobile remote control.
+
+### Agent code forge: Delta by Zed
+
+Built by the creators of Zed, [Delta](https://delta.dev/) gives engineering teams a version-controlled, code-first multiplayer surface around coding agents. It pairs Claude Code, Codex, and ACP agents with DeltaDB, storing code changes alongside the agent conversations that produced them. Teams get shared Threads, Agent Blame to inspect the reasoning behind any line change, and Cloud Runners. Under [Delta pricing](https://delta.dev/pricing), Personal is $0 with your own API keys or external agents (including Cloud Runners during launch), and Pro is $10/month with $5 monthly credits, plus Zed Business and self-hosted DeltaDB options.
+
+**Trade-off:** Delta is built for developers reviewing diffs and code history, so non-technical coworkers and external clients have no everyday chat workspace. Edit predictions are unavailable in Delta, and free Cloud Runners pricing may change once Delta-specific tiers roll out.
+
+### Shared team IM rooms over local CLIs: Alook
+
+[Alook](https://github.com/alookai/alook) (Apache 2.0) is a team and community IM platform where PMs, designers, founders, and clients join unlimited channels at $0 per seat from browser or phone with no Claude Code install. Engineers pair local [Claude Code](/agents/claude-code) via the desktop app beside Codex or OpenCode ([Claude Code and Codex together](/blog/claude-code-and-codex-same-team)) with zero token markup, `@mention` routing, and phone remote control. An on-device privacy filter blocks passwords, API keys, emails, and phone numbers before replies leave the machine ([security](/security)). Hosted plans: Free $0 (3 bots, 1 machine), Studio $20/mo, House $40/mo ([pricing](/pricing)), or self-host free.
+
+**Trade-off:** Alook bundles no LLM credits and offers no hosted cloud-runner fallback. Running an agent requires keeping a local CLI and the desktop app online (sleeping laptops queue mentions), and shell isolation follows Claude Code's local permissions without an OS-level directory sandbox.
+
+## Monthly cost comparison for a 5-person product squad
+
+Model a five-person squad shipping together: two engineers already paying $20/month each for personal Claude Pro ($40/mo baseline) plus three non-coding collaborators (founder, PM, and designer or client lead) who review specs, check progress, and ask questions in the shared thread.
+
+| 5-person setup | Platform / seat fee | AI plan & usage | Monthly total |
+|---|---|---|---|
+| **Claude Team (2 dev seats + Slack)** | $40/mo ann. ($50 mo) | Claude Code + paid org credits | $40 to $50/mo + credits |
+| **tmux / tmate / manycode** | $0/mo (no non-coder room) | $40/mo (2 Claude Pro) | $40/mo (devs only) |
+| **elvex Collab (5 users)** | $0 beta; $60/mo ann. post-beta | $40/mo (2 Claude Pro) | $40 beta / $100 post-beta |
+| **Delta Personal (2 devs)** | $0/mo (forge for devs) | $40/mo (2 Claude Pro) | $40/mo (devs only) |
+| **Alook Free / Studio + 2 CLIs** | $0 Free / $20 Studio ($0/seat) | $40/mo (2 Claude Pro, 0% markup) | $40 Free / $60 Studio |
+
+*Individual Claude Pro baseline reflects monthly billing ($40/mo; $34/mo billed annually). Buying individual Claude Team Standard seats for all 5 people brings Claude Team to $100/mo annual ($125 monthly) plus org usage credits; elvex Collab monthly post-beta billing is $75/mo ($115/mo total).*
+
+Before pairing local Claude Code into any shared channel, tighten its local shell and file permissions offline using our [Claude Code guardrails builder](/tools/claude-code-guardrails-builder).
+
+## Picking the right setup for your team
+
+Keep solo work inside Git worktrees, Agent Teams, or Remote Control when nobody else needs to type into the loop. Grab `tmux`, `tmate`, or `manycode` for a 20-minute live pair-debugging call between two engineers. Standardize on Claude Tag if your company already runs Claude Team or Enterprise inside Slack, test elvex Collab for MCP-linked cloud threads across developer machines, or try Delta for a Git-native forge with Agent Blame.
+
+When non-coding colleagues and clients need to join free at $0/seat while engineers connect local Claude Code, Codex, or OpenCode on existing plans, [download the Alook desktop app](/download) to pair your first CLI. You can also explore our [multiplayer AI workspace](/multiplayer-ai) and [Claude group chat guide](/claude-group-chat).
+
+## Multiplayer Claude Code FAQ
+
+### Can two people share a live Claude Code session natively?
+
+No. Anthropic builds Claude Code as a single-user session tied to one claude.ai login or API key. Remote Control mirrors your own local terminal to your phone or browser, Git worktrees and Agent Teams run parallel instances for one operator, and cloud share links expose read-only snapshots with no live multi-user input. Teams wanting live multiplayer sessions use Claude Tag in Slack, terminal sharing (tmux, tmate, or manycode), an MCP hub like elvex Collab, an agent code forge like Delta, or shared team IM rooms like Alook.
+
+### Does Claude Code Agent Teams or Git worktrees let two engineers collaborate?
+
+No. Both features scale parallel agent work for one developer under one account. Git worktrees (--worktree) isolate multiple branches on one machine so parallel Claude instances do not overwrite each other's files, while experimental Agent Teams let one lead session assign tasks to spawned Claude teammate instances. Neither feature puts a second human or a non-coding stakeholder into the live conversation.
+
+### What are the limits of Claude Code Remote Control for teams?
+
+Per Anthropic's Remote Control documentation, Remote Control requires a claude.ai subscription on Pro, Max, Ultra, Team, or Enterprise (API keys, Amazon Bedrock, Google Cloud's Agent Platform, Microsoft Foundry, and custom ANTHROPIC_BASE_URL gateways are unsupported). Your local machine must stay online with the claude process running, and the session stays bound to one individual account with no shared multi-user workspace.
+
+### Why do teams move beyond tmux, tmate, or manycode for multiplayer Claude Code?
+
+Live terminal sharing via tmux, tmate, or manycode works well for two engineers pair-programming in real time, yet it breaks down for broader team work. In tmux, tmate, and default manycode PTY sessions, both participants watch the same raw terminal and share the host's live terminal permissions. Even with manycode's view-only or queued thread sharing, product managers, designers, and external clients have no persistent async workspace for follow-up questions.
+
+### How much does Claude Team cost compared to keeping existing individual Claude Code plans?
+
+As of December 23, 2026, Claude Team starts at $20/seat/month billed annually ($25 monthly) for Standard seats and $100/seat/month annual ($125 monthly) for Premium seats, with Enterprise at $20/seat/month annual (20-seat minimum) plus API token usage. Individual Claude Pro runs $20/month ($17/month annual), Max runs $100/month, and Ultra runs $200/month. Teams keeping individual plans avoid per-seat team upgrades by pairing them with free-seat layers such as terminal sharing, Delta Personal, elvex Collab during beta, or Alook's $0/seat channels.
+
+### Do non-coding teammates or clients need Claude Code installed to collaborate in Alook?
+
+No. Alook is a team and community IM platform first, so founders, product managers, designers, and external clients join unlimited servers and channels free at $0 per seat in any browser or phone app without installing Claude Code. Developers pair their local Claude Code CLI through the Alook desktop app while repositories and API keys stay on disk. Command execution follows Claude Code's local permissions, and Alook's on-device privacy filter blocks passwords, API keys, emails, and phone numbers before replies leave the machine.
