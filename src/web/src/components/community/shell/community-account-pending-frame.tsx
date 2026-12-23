@@ -5,17 +5,25 @@ import { tid } from "@/lib/community/testids"
 import { Shell } from "./shell"
 import { UnresolvedMainSkeleton } from "./unresolved-main-skeleton"
 
-export function CommunityAccountPendingFrame({ pathname, children }: { pathname: string; children?: ReactNode }) {
+export function CommunityAccountPendingFrame({
+  pathname,
+  children,
+  startupSurface = children == null,
+}: {
+  pathname: string
+  children?: ReactNode
+  startupSurface?: boolean
+}) {
   return <Shell
-    fullViewport={children == null}
+    fullViewport={startupSurface}
     data-testid={tid.initialFrame}
-    data-community-startup-frame={children == null ? "" : undefined}
+    data-community-startup-frame={startupSurface ? "" : undefined}
     data-community-route-kind={resolveCommunityModulePlan(pathname).route}
     aria-busy="true"
     aria-label="Loading community"
     style={{
       "--community-pending-background": "transparent",
-      ...(children == null ? { "--app-frame": "var(--app-startup-background)" } : {}),
+      ...(startupSurface ? { "--app-frame": "var(--app-startup-background)" } : {}),
     } as CSSProperties}
   >
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">

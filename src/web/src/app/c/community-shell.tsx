@@ -39,7 +39,10 @@ import { CommunityWsReconnectBoundary } from "@/components/community/shell/commu
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { OwnerServerDeleteRouteGuard } from "@/components/community/shell/owner-server-delete-route-guard"
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
+import { CommunityAccountPendingFrame } from "@/components/community/shell/community-account-pending-frame"
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
+import { DesktopRuntimeBootScreen } from "@/components/community/shell/desktop-runtime-boot-screen"
+import { useDesktopRuntimeBoot } from "@/hooks/community/use-desktop-local-daemon"
 
 const canonicalSelfProfileSchema = CommunitySelfProfileReadSchema.strip()
 const SELF_PROFILE_FETCH_TIMEOUT_MS = 15_000
@@ -105,6 +108,10 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const selfReady = projection.isReady && !projection.isError && projectedSelf.success && projectedSelf.data.id === viewerId
   const canonicalSelf = canonicalSelfProfileSchema.safeParse(registry?.collections.profiles.get(viewerId))
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
+  const runtimeBoot = useDesktopRuntimeBoot({
+    accountId: viewerId,
+    onlineAccount,
+  })
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredRef = useRef(false)
   const { isSuccess, isFetching, isError, error: selfProfileError, fetchStatus, refetch } = useQuery({
@@ -187,6 +194,22 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       void refetch()
     }
   }, [projection.isReady, projection.isError, hasCanonicalSelf, isSuccess, isFetching, refetch])
+
+  if (runtimeBoot.blocking) {
+    return (
+      <CommunityAccountPendingFrame pathname={pathname} startupSurface>
+        <DesktopRuntimeBootScreen
+          phase={runtimeBoot.phase}
+          downloadedBytes={runtimeBoot.downloadedBytes}
+          totalBytes={runtimeBoot.totalBytes}
+          offline={runtimeBoot.offline}
+          errorMessage={runtimeBoot.errorMessage}
+          checkingRevealed={runtimeBoot.checkingRevealed}
+          onRetry={runtimeBoot.onRetry}
+        />
+      </CommunityAccountPendingFrame>
+    )
+  }
 
   if (!selfReady) {
     const failed = bootstrapFailed

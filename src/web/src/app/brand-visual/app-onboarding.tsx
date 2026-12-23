@@ -23,6 +23,7 @@ import { MachineCapacityUsage, MachineLimitDialog } from "@/components/community
 import { MachinePairMessageDiagram } from "@/components/community/machines/machine-pair-message-diagram"
 import { UnresolvedMainSkeleton } from "@/components/community/shell/unresolved-main-skeleton"
 import { CommunityConnectingIndicator } from "@/components/community/shell/community-connecting-indicator"
+import { DesktopRuntimeBootScreen } from "@/components/community/shell/desktop-runtime-boot-screen"
 import { CommunityWsReconnectBoundary } from "@/components/community/shell/community-ws-reconnect-overlay"
 import { BillingContent, BillingSheet } from "@/components/community/billing/billing-sheet"
 import { FounderPlanChangeDialog } from "@/components/community/billing/founder-plan-change-dialog"
@@ -226,12 +227,55 @@ function FailedConnection({ children }: { children: ReactNode }) {
   return <CommunityWsReconnectBoundary>{children}</CommunityWsReconnectBoundary>
 }
 
+type LogoBootPreviewKind = "baseline" | "downloading" | "retry"
+
+function LogoBootSpecimen() {
+  const [kind, setKind] = useState<LogoBootPreviewKind>("downloading")
+  return (
+    <Specimen label="Logo launch boot" note="DesktopRuntimeBootScreen — Baseline, Downloading, and Try again">
+      <Pad>
+        <div style={row}>
+          {([
+            ["baseline", "Baseline"],
+            ["downloading", "Downloading"],
+            ["retry", "Try again"],
+          ] as const).map(([key, label]) => (
+            <Button key={key} size="sm" variant={kind === key ? "default" : "outline"} onClick={() => setKind(key)}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      </Pad>
+      <div style={contained(420)} data-testid="brand-visual-logo-boot-stage">
+        {kind === "baseline" ? (
+          <DesktopRuntimeBootScreen phase="checking" checkingRevealed={false} paused />
+        ) : kind === "downloading" ? (
+          <DesktopRuntimeBootScreen
+            phase="downloading"
+            downloadedBytes={Math.round(24.6 * 1024 * 1024)}
+            totalBytes={Math.round(52.8 * 1024 * 1024)}
+            paused
+          />
+        ) : (
+          <DesktopRuntimeBootScreen
+            phase="error"
+            offline
+            onRetry={noop}
+            paused
+          />
+        )}
+      </div>
+    </Specimen>
+  )
+}
+
 function ShellSpecimens() {
   return (
     <div style={grid}>
       <Specimen label="Connecting" note="UnresolvedMainSkeleton with CommunityConnectingIndicator">
         <div style={contained(280)}><UnresolvedMainSkeleton /></div>
       </Specimen>
+      <LogoBootSpecimen />
       <Specimen label="Connecting indicator" note="Bare indicator">
         <Pad><div className="grid place-items-center"><CommunityConnectingIndicator /></div></Pad>
       </Specimen>

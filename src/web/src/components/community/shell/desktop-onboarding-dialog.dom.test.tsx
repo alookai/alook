@@ -15,6 +15,10 @@ import {
   isDesktopOnboardingCompleted,
   markDesktopOnboardingCompleted,
 } from "@/lib/community/desktop-onboarding"
+import {
+  recordAutoPairedLocalMachine,
+  resetDesktopLocalDaemonForTest,
+} from "@/lib/community/desktop-local-daemon"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
 import type { MachineSummary } from "@/hooks/community/use-machines"
@@ -963,6 +967,55 @@ describe("DesktopOnboardingPrompt", () => {
       clearDesktopOnboardingSetupTurns()
       trackSpy.mockRestore()
       firstHumanSpy.mockRestore()
+    }
+  })
+
+  it("skips connecting and lands straight on pick-agent or no-agents for brand-new accounts auto-paired on the Logo screen, while existing accounts skip onboarding", () => {
+    try {
+      // Brand-new empty account whose local connector just auto-paired on the Logo screen -> pick-agent directly, zero connect() call.
+      recordAutoPairedLocalMachine("acct-logo-new", "cm_logo_auto01")
+      mocks.machines.machines = [
+        machineResourceFixture({
+          id: "cm_logo_auto01",
+          status: "online",
+          availableRuntimes: [{ id: "claude", status: "healthy" }],
+        }),
+      ]
+      const pickView = renderPrompt({ accountId: "acct-logo-new" })
+      expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "pick-agent")
+      expect(mocks.pair.connect).not.toHaveBeenCalled()
+      pickView.view.unmount()
+
+      // Brand-new empty account with 0 detected local agents -> no-agents directly, zero connecting spinner.
+      recordAutoPairedLocalMachine("acct-logo-empty", "cm_logo_auto02")
+      mocks.machines.machines = [
+        machineResourceFixture({
+          id: "cm_logo_auto02",
+          status: "online",
+          availableRuntimes: [],
+        }),
+      ]
+      const noAgentView = renderPrompt({ accountId: "acct-logo-empty" })
+      expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "no-agents")
+      expect(mocks.pair.connect).not.toHaveBeenCalled()
+      noAgentView.view.unmount()
+
+      // Existing account (already has a server) -> enters /c directly with zero onboarding dialog.
+      recordAutoPairedLocalMachine("acct-logo-existing", "cm_logo_auto03")
+      mocks.machines.machines = [
+        machineResourceFixture({
+          id: "cm_logo_auto03",
+          status: "online",
+          availableRuntimes: [{ id: "claude", status: "healthy" }],
+        }),
+      ]
+      mocks.servers.servers = [{ id: "srv-existing" }]
+      mocks.servers.data = ["srv-existing"]
+      const existingView = renderPrompt({ accountId: "acct-logo-existing" })
+      expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+      existingView.view.unmount()
+    } finally {
+      resetDesktopLocalDaemonForTest()
     }
   })
 })

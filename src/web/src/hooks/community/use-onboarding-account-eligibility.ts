@@ -25,11 +25,13 @@ export function useOnboardingAccountEligibility({
   keepMachinesEnabled,
   machinesRefetchInterval = false,
   inspectSecondaryAllowed,
+  ignoreMachineId,
 }: {
   shouldInspect: boolean
   keepMachinesEnabled: boolean
   machinesRefetchInterval?: number | false
   inspectSecondaryAllowed: boolean
+  ignoreMachineId?: string | null
 }) {
   const machinesQuery = useMachines({
     enabled: shouldInspect || keepMachinesEnabled,
@@ -37,7 +39,10 @@ export function useOnboardingAccountEligibility({
   })
   const serversQuery = useServers()
 
-  const machines = queryActivityState(machinesQuery, machinesQuery.machines.length > 0, true)
+  const otherMachines = ignoreMachineId
+    ? machinesQuery.machines.filter((machine) => machine.id !== ignoreMachineId)
+    : machinesQuery.machines
+  const machines = queryActivityState(machinesQuery, otherMachines.length > 0, true)
   const servers = queryActivityState(
     serversQuery,
     serversQuery.servers.length > 0 || (serversQuery.data?.length ?? 0) > 0,

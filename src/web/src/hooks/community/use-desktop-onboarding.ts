@@ -30,6 +30,7 @@ import {
   type DesktopOnboardingAgent,
   type DesktopOnboardingViewState,
 } from "@/lib/community/desktop-onboarding"
+import { getAutoPairedMachineIdForAccount } from "@/lib/community/desktop-local-daemon"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
@@ -87,6 +88,8 @@ export function useDesktopOnboarding({
   const acceptedPairing = useAcceptedMachinePairing()
   const createThread = useCreateWorkThread()
 
+  const logoAutoPairedMachineId = getAutoPairedMachineIdForAccount(accountId)
+
   const {
     machinesQuery,
     allSettledEmpty,
@@ -96,6 +99,7 @@ export function useDesktopOnboarding({
     keepMachinesEnabled: sessionStarted,
     machinesRefetchInterval: !completed && sessionStarted ? 2_000 : false,
     inspectSecondaryAllowed: !completed && !sessionStarted,
+    ignoreMachineId: logoAutoPairedMachineId,
   })
 
   useEffect(() => {
@@ -104,7 +108,17 @@ export function useDesktopOnboarding({
     }
   }, [accountId, completed, hasExistingAccountActivity, sessionStarted])
 
-  const eligible = !completed && allSettledEmpty
+  const logoAutoPairedOnlineMachine = logoAutoPairedMachineId
+    ? (machinesQuery.machines.find(
+      (machine) =>
+        machine.id === logoAutoPairedMachineId
+        && isPresenceOnline(machine.status),
+    ) ?? null)
+    : null
+  const eligible =
+    !completed
+    && allSettledEmpty
+    && (!logoAutoPairedMachineId || Boolean(logoAutoPairedOnlineMachine))
 
   const canStartSession =
     eligible
@@ -122,6 +136,7 @@ export function useDesktopOnboarding({
 
   const connectedMachine = useMemo(() => {
     if (!sessionActive) return null
+    if (logoAutoPairedOnlineMachine) return logoAutoPairedOnlineMachine
     if (activeSession?.tokenId && acceptedPairing?.tokenId === activeSession.tokenId) {
       return (
         machinesQuery.machines.find(
@@ -134,7 +149,7 @@ export function useDesktopOnboarding({
     return (
       machinesQuery.machines.find((machine) => isPresenceOnline(machine.status)) ?? null
     )
-  }, [acceptedPairing, activeSession, machinesQuery.machines, sessionActive])
+  }, [acceptedPairing, activeSession, logoAutoPairedOnlineMachine, machinesQuery.machines, sessionActive])
 
   const connectedHostname = connectedMachine
     ? connectedMachine.hostname || connectedMachine.displayName || "This computer"
@@ -244,6 +259,7 @@ export function useDesktopOnboarding({
   useEffect(() => {
     if (
       !sessionActive
+      || Boolean(logoAutoPairedMachineId)
       || !source.online
       || checkingRuntime
       || !runtimeCapability?.available
@@ -268,6 +284,7 @@ export function useDesktopOnboarding({
     connecting,
     hadConnectedMachine,
     launchError,
+    logoAutoPairedMachineId,
     runConnect,
     runtimeCapability?.available,
     sessionActive,

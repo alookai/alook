@@ -372,6 +372,53 @@ fn finish_main(window: WebviewWindow, navigation_ok: bool) {
     }
 }
 
+pub(crate) fn clamp_main_window_to_work_area(window: &WebviewWindow) {
+    let Some(config) = main_config(window.app_handle()) else {
+        return;
+    };
+    let Some(monitor) = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+    else {
+        return;
+    };
+    let area = monitor.work_area();
+    let scale_factor = window
+        .scale_factor()
+        .ok()
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .unwrap_or_else(|| monitor.scale_factor());
+    let Some(clamped) = crate::windows_startup_state::clamp_startup_window_to_work_area(
+        config.width,
+        config.height,
+        config.min_width,
+        config.min_height,
+        scale_factor,
+        crate::windows_startup_state::PhysicalWorkArea {
+            x: area.position.x,
+            y: area.position.y,
+            width: area.size.width,
+            height: area.size.height,
+        },
+    ) else {
+        return;
+    };
+    if let (Some(min_w), Some(min_h)) = (clamped.min_width, clamped.min_height) {
+        let _ = window.set_min_size(Some(tauri::Size::Physical(tauri::PhysicalSize::new(
+            min_w, min_h,
+        ))));
+    }
+    let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+        clamped.width,
+        clamped.height,
+    )));
+    let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+        clamped.x, clamped.y,
+    )));
+}
+
 fn fail(app: &AppHandle) {
     if CANCELLED.swap(true, Ordering::AcqRel) {
         return;

@@ -33,6 +33,7 @@ export type AutoPairEligibility = {
 export type LocalDaemonStateSnapshot = {
   localMachines: readonly LocalDaemonMachine[]
   reconnectingMachineIds: ReadonlySet<string>
+  autoPairedMachine: { accountId: string; machineId: string } | null
 }
 
 export const LOCAL_RECONNECT_SETTLE_MS = 15_000
@@ -43,6 +44,7 @@ const EMPTY_MACHINES: readonly LocalDaemonMachine[] = Object.freeze([])
 let outdatedBinary = false
 let coordinatorOutdated = false
 let localMachinesCache: readonly LocalDaemonMachine[] = EMPTY_MACHINES
+let autoPairedMachineCache: { accountId: string; machineId: string } | null = null
 let reconnectingIds = new Set<string>()
 let suppressedIds = new Set<string>()
 let reservedManualOps = 0
@@ -52,12 +54,14 @@ const stateListeners = new Set<() => void>()
 let stateSnapshot: LocalDaemonStateSnapshot = Object.freeze({
   localMachines: EMPTY_MACHINES,
   reconnectingMachineIds: new Set<string>(),
+  autoPairedMachine: null,
 })
 
 function emitState(): void {
   stateSnapshot = Object.freeze({
     localMachines: localMachinesCache,
     reconnectingMachineIds: new Set(reconnectingIds),
+    autoPairedMachine: autoPairedMachineCache,
   })
   for (const listener of stateListeners) listener()
 }
@@ -319,6 +323,29 @@ export function suppressLocalAutoRestart(machineId: string): void {
   if (reconnectingIds.delete(machineId)) emitState()
 }
 
+export function recordAutoPairedLocalMachine(accountId: string, machineId: string | null): void {
+  const trimmedAccount = accountId.trim()
+  const trimmedMachine = typeof machineId === "string" ? machineId.trim() : ""
+  const next =
+    trimmedAccount && trimmedMachine
+      ? Object.freeze({ accountId: trimmedAccount, machineId: trimmedMachine })
+      : null
+  if (
+    autoPairedMachineCache?.accountId === next?.accountId
+    && autoPairedMachineCache?.machineId === next?.machineId
+  ) {
+    return
+  }
+  autoPairedMachineCache = next
+  emitState()
+}
+
+export function getAutoPairedMachineIdForAccount(accountId: string): string | null {
+  const trimmedAccount = accountId.trim()
+  if (!trimmedAccount || autoPairedMachineCache?.accountId !== trimmedAccount) return null
+  return autoPairedMachineCache.machineId
+}
+
 export function resetDesktopLocalDaemonForTest(): void {
   for (const timer of settleTimers.values()) clearTimeout(timer)
   settleTimers.clear()
@@ -336,6 +363,7 @@ export function resetDesktopLocalDaemonForTest(): void {
   coordinatorOutdated = false
   reservedManualOps = 0
   localMachinesCache = EMPTY_MACHINES
+  autoPairedMachineCache = null
   reconnectingIds = new Set<string>()
   suppressedIds = new Set<string>()
   emitState()
