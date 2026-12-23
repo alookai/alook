@@ -1,4 +1,6 @@
-import { cursorReplacements, indexCursorOpens } from './correlated-exists.mjs'
+import { cursorReplacements, findIndexLoops, findSubroutineRanges, indexCursorOpens, insideNestedSubroutine } from './correlated-exists.mjs'
+import { SQLITE_STOREP2_FLAG, writtenRegisters } from './flattened-exists-taint.mjs'
+import { defaultOrderedStreamColumn, propagateRegisterTaint } from './seek-risks.mjs'
 
 function literalNullRegister(bytecode, before, register) {
   for (let index = before - 1; index >= 0; index--) {
@@ -331,6 +333,217 @@ export function rangeScanCorrelatedExistsRisks(db, plan, schema, getForeignKeys)
         reason: `range scan on ${outer.table} (${outer.index}) filtered by correlated EXISTS on ${child.table} (${child.index}) scans O(parent_range); drive from ${child.table} via composite index ${drivingIndex.name} instead`,
       })
     }
+  }
+  return risks
+}
+
+export function uncorrelatedVirtualTableJoinRisks(db, bytecode, roots, params, recordBound, boundedIndexWork) {
+  const ranges = findSubroutineRanges(bytecode)
+  const containingSubroutine = offset => ranges.findLast(r => offset > r.start && offset < r.end) ?? null
+  const loops = findIndexLoops(db, bytecode, roots, new Map()).filter(loop => !loop.uniqueExact)
+  if (!loops.length) return []
+
+  const vfilters = []
+  for (let i = 0; i < bytecode.length; i++) {
+    const op = bytecode[i]
+    if (op.opcode !== 'VFilter') continue
+    const hasVNext = bytecode.slice(i + 1).some(next => next.addr > 0 && next.opcode === 'VNext' && next.p1 === op.p1 && next.p2 === op.addr + 1)
+    if (hasVNext) vfilters.push({ offset: i, op, sub: containingSubroutine(i) })
+  }
+  if (!vfilters.length) return []
+
+  const risks = []
+  const reported = new Set()
+  for (const vf of vfilters) {
+    const enclosing = loops.filter(outer =>
+      outer.offset < vf.offset && outer.stepOffset > vf.offset && containingSubroutine(outer.offset) === vf.sub
+    )
+    if (!enclosing.length) continue
+    const outerCursors = new Set()
+    for (const outer of enclosing) {
+      outerCursors.add(outer.cursor)
+      if (outer.companionTableCursor !== undefined) outerCursors.add(outer.companionTableCursor)
+    }
+    const outermostStart = Math.min(...enclosing.map(o => o.offset))
+    const outerTainted = new Set()
+    const constInts = new Map()
+    for (let i = outermostStart + 1; i < vf.offset; i++) {
+      if (insideNestedSubroutine(i, outermostStart, vf.offset, ranges)) continue
+      const op = bytecode[i]
+      if (op.opcode === 'Integer') {
+        constInts.set(op.p2, op.p1)
+        outerTainted.delete(op.p2)
+        continue
+      }
+      if (op.opcode === 'DeferredSeek' && outerCursors.has(op.p1)) {
+        outerCursors.add(op.p3)
+        continue
+      }
+      if (['Column', 'VColumn'].includes(op.opcode)) {
+        constInts.delete(op.p3)
+        if (outerCursors.has(op.p1)) outerTainted.add(op.p3)
+        else outerTainted.delete(op.p3)
+        continue
+      }
+      if (['Rowid', 'IdxRowid'].includes(op.opcode)) {
+        constInts.delete(op.p2)
+        if (outerCursors.has(op.p1)) outerTainted.add(op.p2)
+        else outerTainted.delete(op.p2)
+        continue
+      }
+      if (propagateRegisterTaint(op, outerTainted)) {
+        for (const reg of writtenRegisters(op)) constInts.delete(reg)
+      } else {
+        for (const reg of writtenRegisters(op)) {
+          outerTainted.delete(reg)
+          constInts.delete(reg)
+        }
+      }
+    }
+    const argc = constInts.get(vf.op.p3 + 1) ?? 1
+    let bindsOuter = false
+    for (let slot = 0; slot < Math.max(1, argc); slot++) {
+      if (outerTainted.has(vf.op.p3 + 2 + slot)) bindsOuter = true
+    }
+    if (bindsOuter) continue
+    const outer = enclosing[enclosing.length - 1]
+    const seek = { offset: outer.offset, openOffset: outer.openOffset }
+    const location = { cursor: outer.cursor, opcode: outer.opcode, address: outer.addr }
+    if (recordBound(outer.source, boundedIndexWork(bytecode, outer.source.rootpage, params, seek), location)) continue
+    const key = `${outer.offset}:${vf.offset}`
+    if (reported.has(key)) continue
+    reported.add(key)
+    risks.push({
+      table: outer.source.tbl_name,
+      index: outer.source.name,
+      ...location,
+      detail: `VFilter at bytecode address ${vf.op.addr} nested inside ${outer.opcode} on index ${outer.source.name} (address ${outer.addr})`,
+      reason: `virtual table scan nested inside non-unique index loop on ${outer.source.tbl_name} (${outer.source.name}) binds no outer column; drive from the virtual table with CROSS JOIN instead`,
+    })
+  }
+  return risks
+}
+
+export function orCollapsedStreamSeekRisks(
+  db,
+  bytecode,
+  roots,
+  schema,
+  params,
+  recordBound,
+  boundedIndexWork,
+  orderedStreamColumn = defaultOrderedStreamColumn,
+) {
+  const ranges = findSubroutineRanges(bytecode)
+  const loops = findIndexLoops(db, bytecode, roots, new Map()).filter(loop => !loop.uniqueExact && !loop.exactEquality && loop.boundCols >= 2)
+  if (!loops.length) return []
+
+  const indexColsCache = new Map()
+  const getIndexCols = name => {
+    if (!indexColsCache.has(name)) {
+      indexColsCache.set(name, db.prepare('SELECT seqno, cid, name FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno').all(name))
+    }
+    return indexColsCache.get(name)
+  }
+  const tableColsCache = new Map()
+  const getTableCols = table => {
+    if (!tableColsCache.has(table)) {
+      tableColsCache.set(table, db.prepare(`PRAGMA table_info("${table.replaceAll('"', '""')}")`).all())
+    }
+    return tableColsCache.get(table)
+  }
+
+  const risks = []
+  const reported = new Set()
+  for (const loop of loops) {
+    if (loop.companionTableCursor === undefined) continue
+    const idxCols = getIndexCols(loop.source.name)
+    const seekStreamCol = idxCols[loop.boundCols - 1]
+    if (!seekStreamCol?.name || !orderedStreamColumn(seekStreamCol.name)) continue
+    const prefixNames = idxCols.slice(0, loop.boundCols - 1).map(c => c.name)
+
+    let usesRowSet = false
+    for (let i = loop.offset + 1; i < loop.stepOffset; i++) {
+      if (bytecode[i].opcode === 'RowSetAdd') {
+        usesRowSet = true
+        break
+      }
+    }
+    if (usesRowSet) continue
+
+    const tableCols = getTableCols(loop.source.tbl_name)
+    const altStreamCols = new Map()
+    for (const item of schema) {
+      if (item.type !== 'index' || item.tbl_name !== loop.source.tbl_name || item.name === loop.source.name) continue
+      const cols = getIndexCols(item.name)
+      if (cols.length < prefixNames.length + 1) continue
+      if (prefixNames.some((name, idx) => cols[idx]?.name !== name)) continue
+      const alt = cols[prefixNames.length]
+      if (!alt?.name || alt.name === seekStreamCol.name || !orderedStreamColumn(alt.name)) continue
+      const tblCol = tableCols.find(c => c.name === alt.name)
+      if (tblCol) altStreamCols.set(tblCol.cid, { name: alt.name, indexName: item.name })
+    }
+    if (!altStreamCols.size) continue
+
+    const stepAddr = bytecode[loop.stepOffset].addr
+    const regToAlt = new Map()
+    const literalRegs = new Set()
+    let hit = null
+    for (let i = loop.offset + 2; i < loop.stepOffset; i++) {
+      if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
+      const op = bytecode[i]
+      if (op.opcode === 'Column') {
+        literalRegs.delete(op.p3)
+        if (op.p1 === loop.companionTableCursor && altStreamCols.has(op.p2)) regToAlt.set(op.p3, altStreamCols.get(op.p2))
+        else regToAlt.delete(op.p3)
+        continue
+      }
+      if (['Integer', 'Int64', 'Real', 'String8', 'String', 'Blob', 'Null'].includes(op.opcode)) {
+        literalRegs.add(op.p2)
+        regToAlt.delete(op.p2)
+        continue
+      }
+      if (op.opcode === 'Copy' || op.opcode === 'SCopy') {
+        const count = op.opcode === 'Copy' ? (op.p3 ?? 0) + 1 : 1
+        for (let slot = 0; slot < count; slot++) {
+          if (regToAlt.has(op.p1 + slot)) regToAlt.set(op.p2 + slot, regToAlt.get(op.p1 + slot))
+          else regToAlt.delete(op.p2 + slot)
+          if (literalRegs.has(op.p1 + slot)) literalRegs.add(op.p2 + slot)
+          else literalRegs.delete(op.p2 + slot)
+        }
+        continue
+      }
+      if (['Lt', 'Le', 'Gt', 'Ge'].includes(op.opcode) && (op.p5 & SQLITE_STOREP2_FLAG) === 0 && op.p2 > op.addr && op.p2 < stepAddr) {
+        if (regToAlt.has(op.p3) && !literalRegs.has(op.p1)) {
+          hit = regToAlt.get(op.p3)
+          break
+        }
+        if (regToAlt.has(op.p1) && !literalRegs.has(op.p3)) {
+          hit = regToAlt.get(op.p1)
+          break
+        }
+      }
+      for (const reg of writtenRegisters(op)) {
+        regToAlt.delete(reg)
+        literalRegs.delete(reg)
+      }
+    }
+    if (!hit) continue
+    const seek = { offset: loop.offset, openOffset: loop.openOffset }
+    const location = { cursor: loop.cursor, opcode: loop.opcode, address: loop.addr }
+    if (recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) continue
+    const key = `${loop.offset}:${hit.name}`
+    if (reported.has(key)) continue
+    reported.add(key)
+    risks.push({
+      table: loop.source.tbl_name,
+      index: loop.source.name,
+      columns: [...prefixNames, seekStreamCol.name],
+      unboundedColumn: hit.name,
+      ...location,
+      detail: `${loop.opcode} on index ${loop.source.name} at bytecode address ${loop.addr}, cursor ${loop.cursor}`,
+      reason: `range seek on ${loop.source.name} (${[...prefixNames, seekStreamCol.name].join(', ')}) collapses an OR branch that range-filters indexed stream column ${hit.name} post-seek; prevent stream-column factoring so SQLite uses MULTI-INDEX OR or seeks ${hit.indexName}`,
+    })
   }
   return risks
 }

@@ -418,14 +418,15 @@ export function upsertParticipatingCursorsBuilder(
     .from(sql`json_each(${encoded}) AS k_part_uid`)
     .innerJoin(communityChannel, eq(communityChannel.id, channelId));
   const selected = opts?.requireAccessRelation
-    ? baseSelect.innerJoin(
-        communityChannelMember,
-        and(
-          eq(communityChannelMember.channelId, channelId),
-          eq(communityChannelMember.userId, uidExpr),
-          eq(communityChannelMember.relation, "access"),
-        ),
-      )
+    ? baseSelect
+        .crossJoin(communityChannelMember)
+        .where(
+          and(
+            eq(communityChannelMember.channelId, channelId),
+            eq(communityChannelMember.userId, uidExpr),
+            eq(communityChannelMember.relation, "access"),
+          ),
+        )
     : baseSelect;
   return db
     .insert(accountChannelCursor)
