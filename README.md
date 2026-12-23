@@ -52,6 +52,8 @@ npx @alook/app onboard
 
 ## Why Alook?
 
+**T3 Code** and **Orca** are built for one developer orchestrating multiple local agents. **Multica** centers on a multiplayer Kanban and issue view. **Alook** is built for multiple humans and multiple agents collaborating side by side in shared chat rooms.
+
 | Feature | T3 Code | Orca | Multica | **Alook** |
 | :--- | :---: | :---: | :---: | :---: |
 | Local CLIs & existing subscriptions | ✅ | ✅ | ✅ | ✅ |
