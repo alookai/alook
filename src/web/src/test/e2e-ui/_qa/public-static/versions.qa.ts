@@ -833,6 +833,8 @@ test("@update-gate @update-webkit real previous published release upgrades clean
     await expect(editable).toBeVisible({ timeout: 15_000 })
     await editable.click()
     await page.keyboard.type(draftText)
+    await editable.evaluate(el => (el as HTMLElement).blur())
+    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute("contenteditable") ?? null)).not.toBe("true")
     await expect.poll(() => page.evaluate(key => localStorage.getItem(key), gate.draftKey)).toContain(draftText)
     persistedDraft = await page.evaluate(key => localStorage.getItem(key), gate.draftKey)
   } else {
@@ -878,8 +880,8 @@ test("@update-gate @update-webkit real previous published release upgrades clean
         })
       }
     } else if (!(await onTargetBuild())) {
-      await page.goto(gate.channelUrl(1))
       await page.evaluate(() => {
+        window.dispatchEvent(new Event("pagehide"))
         window.dispatchEvent(new Event("pageshow"))
         window.dispatchEvent(new Event("online"))
       }).catch(() => {})
