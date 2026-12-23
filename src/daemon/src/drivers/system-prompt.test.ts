@@ -197,9 +197,10 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).not.toMatch(/Use inline HTML only when/i);
     expect(mainRendered).toContain("`.md` attachment (`message attachment upload` + `-a <id>`)");
-    expect(mainRendered).toContain("Prefer **Interactive UI (`--ui`)**");
+    expect(mainRendered).toContain("Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables");
     expect(mainRendered).toContain("**Inline HTML** for custom SVG/canvas");
-    expect(mainRendered).toContain("reserve **Alook Page** for living boards, full-screen/Slides/shareable URLs, or collaborative Docs");
+    expect(mainRendered).toContain("for trade-offs or tuning numbers, prefer `--ui <file.jsx>` with `alook.sendReply`");
+    expect(mainRendered).toContain("reserve **Alook Page** for living boards, Slides/shareable URLs, or Docs");
   });
 
   it("surfaces parallel clone orchestration, owner-requested backend/model switching, cross-machine execution, and Workbench owner-proxy in Guides & capabilities without nudging multi-backend unprompted", () => {
