@@ -1,4 +1,8 @@
 import {
+  DOM_REGION_NAMES,
+  DOM_REGION_SELECTORS,
+} from '../telemetry/dom-regions.mjs'
+import {
   finiteNumbers,
   round2,
   sanitizeAttributionText,
@@ -6,73 +10,10 @@ import {
 } from './attribution-sanitize.mjs'
 import { ROUTE_TYPES } from './constants.mjs'
 
-export const DOM_REGION_NAMES = Object.freeze([
-  'ServerRail',
-  'ChannelSidebar',
-  'DmSidebar',
-  'ForumPostList',
-  'MessageList',
-  'Composer',
-  'Overlays',
-])
-
-export const DOM_REGION_SELECTORS = Object.freeze({
-  ServerRail: Object.freeze([
-    '[data-alook="server-rail"]',
-    '[data-testid="community-server-rail-scroll"]',
-  ]),
-  ChannelSidebar: Object.freeze([
-    '[data-alook="channel-sidebar"]',
-    '[data-testid="community-channel-sidebar-scroll"]',
-  ]),
-  DmSidebar: Object.freeze([
-    'aside:has([data-slot="dm-sidebar-list"])',
-    '[data-slot="dm-sidebar-list"]',
-  ]),
-  ForumPostList: Object.freeze([
-    '[data-testid="community-forum-post-list"]',
-    '[data-community-conversation-subtype="forum"]',
-  ]),
-  MessageList: Object.freeze([
-    '[data-alook="message-stream"]',
-    '[data-testid="community-message-scroller"]',
-  ]),
-  Composer: Object.freeze([
-    '[data-testid="community-composer-shell"]',
-    '[data-slot="community-conversation-footer"]',
-    '[data-slot="community-composer-base"]',
-  ]),
-  Overlays: Object.freeze([
-    '[data-slot="dialog-portal"]',
-    '[data-slot="alert-dialog-portal"]',
-    '[data-slot="sheet-portal"]',
-    '[data-slot="popover-portal"]',
-    '[data-slot="dropdown-menu-portal"]',
-    '[data-slot="context-menu-portal"]',
-    '[data-slot="message-notification-portal"]',
-    '[data-base-ui-portal]',
-    '[data-slot="dialog-overlay"]',
-    '[data-slot="alert-dialog-overlay"]',
-    '[data-slot="sheet-overlay"]',
-    '[data-slot="popover-backdrop"]',
-    '[data-slot="context-menu-backdrop"]',
-    '[data-slot="popover-positioner"]',
-    '[data-slot="dialog-content"]',
-    '[data-slot="alert-dialog-content"]',
-    '[data-slot="sheet-content"]',
-    '[data-slot="popover-content"]',
-    '[data-slot="dropdown-menu-content"]',
-    '[data-slot="dropdown-menu-sub-content"]',
-    '[data-slot="context-menu-content"]',
-    '[data-slot="context-menu-sub-content"]',
-    '[data-slot="select-content"]',
-    '[data-slot="tooltip-content"]',
-    '[role="dialog"]',
-    '[role="alertdialog"]',
-    '[role="tooltip"]',
-    '[role="menu"]',
-  ]),
-})
+export {
+  DOM_REGION_NAMES,
+  DOM_REGION_SELECTORS,
+}
 
 export function collectDomBreakdownInPage({ regionSelectors, topN = 8, maxScanCandidates = 800 } = {}) {
   const safeQueryAll = (selector) => {

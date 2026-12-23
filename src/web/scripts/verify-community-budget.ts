@@ -19,19 +19,22 @@ export type CommunityBuildBudget = {
   maxCssGzipBytes: number
   maxClientManifestJsRawBytes: number
   maxClientManifestJsGzipBytes: number
+  maxAuthenticatedEntryJsChunkCount: number
+  maxAuthenticatedEntryJsRawBytes: number
+  maxAuthenticatedEntryJsGzipBytes: number
   forbiddenInitialJsSubstrings: readonly string[]
   forbiddenAuthenticatedEntryJsSubstrings?: readonly string[]
 }
 
-// Calibrated to the optimized `main` baseline with realistic headroom so routine
-// edits never flake while eager vendor leaks or shell chunk bloat fail builds:
+// Calibrated to the optimized `main` baseline with realistic headroom (~10% on Wave 2) so routine
+// edits never flake while eager vendor leaks or shell/Wave-2 chunk bloat fail builds:
 //   /c, /c/me, /c/me/bots, /c/me/machines initial SSR scripts (Wave 1):
 //     JS  : 13 chunks, 1,007.2 KiB raw / 323.4 KiB gz (max single chunk 228.5 KiB raw)
 //     CSS : 3 files, 514.8 KiB raw
 //   /c & /c/[...path] client-reference-manifest JS:
 //     JS  : 9 chunks, 468.6 KiB raw / 157.4 KiB gz
 //   /c authenticated entry (Wave 2):
-//     JS  : 26 chunks + 5 CSS, 3,996.3 KiB raw / 1,205.5 KiB gz (0 drizzle-orm / SQLiteTable)
+//     JS  : 26 chunks + 5 CSS, 3,996.3 KiB raw / 1,205.5 KiB gz (0 drizzle-orm / SQLiteTable / mermaidAPI / katex)
 export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
   maxJsChunkCount: 19,
   maxJsRawBytes: 1180 * 1024,
@@ -42,6 +45,9 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
   maxCssGzipBytes: 82 * 1024,
   maxClientManifestJsRawBytes: 560 * 1024,
   maxClientManifestJsGzipBytes: 190 * 1024,
+  maxAuthenticatedEntryJsChunkCount: 29,
+  maxAuthenticatedEntryJsRawBytes: 4400 * 1024,
+  maxAuthenticatedEntryJsGzipBytes: 1330 * 1024,
   forbiddenInitialJsSubstrings: [
     "pdfjs-dist",
     "pdf.worker",
@@ -54,12 +60,17 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
     "drizzle-orm",
     "SQLiteTable",
   ],
+  // Note: Streamdown core and message-markdown-blocks legitimately reference the word "mermaid"
+  // in UI attributes and language checks, so Wave 2 checks the vendor engine marker "mermaidAPI"
+  // alongside "katex" (both stay lazy-loaded behind message-body-full / dynamic import).
   forbiddenAuthenticatedEntryJsSubstrings: [
     "drizzle-orm",
     "SQLiteTable",
     "pdfjs-dist",
     "pdf.worker",
     "emoji-mart",
+    "mermaidAPI",
+    "katex",
     "@shikijs",
     "react-easy-crop",
     "videojs",
@@ -238,6 +249,21 @@ export function assertCommunityBuildBudget(
   }
 
   if (metrics.authenticatedEntry) {
+    if (metrics.authenticatedEntry.jsChunkCount > budget.maxAuthenticatedEntryJsChunkCount) {
+      violations.push(
+        `[/c authenticated entry] Wave 2 JS chunk count ${metrics.authenticatedEntry.jsChunkCount} exceeds ${budget.maxAuthenticatedEntryJsChunkCount}`,
+      )
+    }
+    if (metrics.authenticatedEntry.jsRawBytes > budget.maxAuthenticatedEntryJsRawBytes) {
+      violations.push(
+        `[/c authenticated entry] Wave 2 JS raw size ${formatKiB(metrics.authenticatedEntry.jsRawBytes)} exceeds ${formatKiB(budget.maxAuthenticatedEntryJsRawBytes)}`,
+      )
+    }
+    if (metrics.authenticatedEntry.jsGzipBytes > budget.maxAuthenticatedEntryJsGzipBytes) {
+      violations.push(
+        `[/c authenticated entry] Wave 2 JS gzip size ${formatKiB(metrics.authenticatedEntry.jsGzipBytes)} exceeds ${formatKiB(budget.maxAuthenticatedEntryJsGzipBytes)}`,
+      )
+    }
     for (const hit of metrics.authenticatedEntry.forbiddenJsHits) {
       violations.push(
         `[/c authenticated entry] Forbidden vendor/server marker "${hit.marker}" leaked into Wave 2 JS chunk ${hit.chunk}`,

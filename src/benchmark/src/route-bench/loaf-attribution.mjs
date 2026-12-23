@@ -1,3 +1,4 @@
+import { computeLoafPhaseBreakdown } from '../telemetry/loaf.mjs'
 import {
   round2,
   sanitizeAttributionText,
@@ -9,13 +10,6 @@ import { ROUTE_TYPES } from './constants.mjs'
 function nonNegativeFinite(value) {
   const num = Number(value)
   return Number.isFinite(num) && num >= 0 ? num : 0
-}
-
-function clamp(value, min, max) {
-  if (!Number.isFinite(value)) return min
-  if (value < min) return min
-  if (value > max) return max
-  return value
 }
 
 export function sanitizeLoafScript(script) {
@@ -42,58 +36,19 @@ export function sanitizeLoafScript(script) {
 }
 
 export function computeLoafPhases(entry) {
-  const startTime = nonNegativeFinite(entry?.startTime)
-  const duration = nonNegativeFinite(entry?.duration)
-  const blockingDuration = nonNegativeFinite(entry?.blockingDuration)
-  const renderStart = nonNegativeFinite(entry?.renderStart)
-  const styleAndLayoutStart = nonNegativeFinite(entry?.styleAndLayoutStart)
-  const firstUIEventTimestamp = nonNegativeFinite(entry?.firstUIEventTimestamp)
-  const frameEnd = startTime + duration
-
-  const hasRender = renderStart > 0 && renderStart >= startTime && renderStart <= frameEnd
-  let scriptMs = 0
-  let preLayoutRenderMs = 0
-  let styleAndLayoutMs = 0
-
-  if (hasRender) {
-    scriptMs = clamp(renderStart - startTime, 0, duration)
-    const hasStyleAndLayout = (
-      styleAndLayoutStart > 0
-      && styleAndLayoutStart >= renderStart
-      && styleAndLayoutStart <= frameEnd
-    )
-    if (hasStyleAndLayout) {
-      preLayoutRenderMs = clamp(styleAndLayoutStart - renderStart, 0, frameEnd - renderStart)
-      styleAndLayoutMs = clamp(frameEnd - styleAndLayoutStart, 0, frameEnd - styleAndLayoutStart)
-    } else {
-      preLayoutRenderMs = clamp(frameEnd - renderStart, 0, duration - scriptMs)
-      styleAndLayoutMs = 0
-    }
-  } else {
-    scriptMs = duration
-    preLayoutRenderMs = 0
-    styleAndLayoutMs = 0
-  }
-
-  let forcedStyleAndLayoutMs = 0
-  if (Array.isArray(entry?.scripts)) {
-    for (const s of entry.scripts) {
-      forcedStyleAndLayoutMs += nonNegativeFinite(s?.forcedStyleAndLayoutDuration)
-    }
-  }
-
+  const breakdown = computeLoafPhaseBreakdown(entry)
   return {
-    startTime: round2(startTime),
-    duration: round2(duration),
-    blockingDuration: round2(blockingDuration),
-    renderStart: round2(renderStart),
-    styleAndLayoutStart: round2(styleAndLayoutStart),
-    firstUIEventTimestamp: round2(firstUIEventTimestamp),
-    hasRender,
-    scriptMs: round2(scriptMs),
-    styleAndLayoutMs: round2(styleAndLayoutMs),
-    preLayoutRenderMs: round2(preLayoutRenderMs),
-    forcedStyleAndLayoutMs: round2(forcedStyleAndLayoutMs),
+    startTime: breakdown.startTime,
+    duration: breakdown.duration,
+    blockingDuration: breakdown.blockingDuration,
+    renderStart: breakdown.renderStart,
+    styleAndLayoutStart: breakdown.styleAndLayoutStart,
+    firstUIEventTimestamp: breakdown.firstUIEventTimestamp,
+    hasRender: breakdown.hasRender,
+    scriptMs: round2(breakdown.scriptMs),
+    styleAndLayoutMs: round2(breakdown.styleAndLayoutMs),
+    preLayoutRenderMs: round2(breakdown.preLayoutRenderMs),
+    forcedStyleAndLayoutMs: round2(breakdown.forcedStyleAndLayoutMs),
   }
 }
 

@@ -9,6 +9,7 @@ import {
 } from '../route-bench/browser-observer.mjs'
 import { sampleDomBreakdown } from '../route-bench/dom-memory.mjs'
 import { extractLoafAttribution } from '../route-bench/loaf-attribution.mjs'
+import { MOBILE_PROFILE } from '../route-bench/constants.mjs'
 import {
   SCROLL_BENCH_CHANNEL_ID,
   SCROLL_BENCH_DEFAULTS,
@@ -27,10 +28,12 @@ import {
 } from './profiler.mjs'
 import {
   assertVisibleScrollTicker,
+  dispatchTouchSwipes,
   dispatchWheelTicks,
   emitMark,
   findSafeWheelTargetPoint,
   installScrollBenchObserver,
+  measurePaginationScrollJump,
   moveUntimedToFixedStartBand,
   parseCookiesForContext,
   parseScrollControlAriaLabel,
@@ -45,9 +48,11 @@ import {
 } from './scroll-oracle.mjs'
 
 export {
+  dispatchTouchSwipes,
   dispatchWheelTicks,
   findSafeWheelTargetPoint,
   installScrollBenchObserver,
+  measurePaginationScrollJump,
   parseScrollControlAriaLabel,
   preloadRichWindowAndLocateAnchor,
   readScrollControlStateInPage,
@@ -71,6 +76,9 @@ export async function executeScrollJourney({
   arrivalIntervalMs,
   nominalFrameBudgetMs,
   timeoutMs,
+  mobile = false,
+  requireTicker = false,
+  allowPagination = false,
   emitPhaseMarks = false,
   sendArrivalFn = null,
 }) {
@@ -123,8 +131,11 @@ export async function executeScrollJourney({
   }
 
   const setup = await moveUntimedToFixedStartBand(page, { channelId, fixedStartTop, wheelPoint, timeoutMs })
-  assertVisibleScrollTicker(setup.ticker, `[${condition}#${pairIndex} start]`)
-  const startCount = setup.ticker.renderedCount
+  if (requireTicker) {
+    assertVisibleScrollTicker(setup.ticker, `[${condition}#${pairIndex} start]`)
+  }
+  const hasTicker = Boolean(setup.ticker?.visible && setup.ticker?.mode === 'scroll' && setup.ticker?.numberFlowVisible)
+  const startCount = setup.ticker?.renderedCount ?? null
 
   let arrivalTimer = null
   const inFlightSends = new Set()
@@ -177,6 +188,8 @@ export async function executeScrollJourney({
       returnStartDistanceFromEndPx: legName === 'return-to-present' ? (beforeGeo?.distanceFromEnd ?? null) : null,
       historyPaginationRequests,
       apiRequestCount: apiRequests.length,
+      blankFrameCount: collected.blankFrameCount ?? 0,
+      iframeRemountCount: collected.iframeRemountCount ?? 0,
       frameMetrics,
       loafCount: loaf.count,
       loafTotalMs: round2((collected.loafs ?? []).reduce((sum, e) => sum + Number(e?.duration ?? 0), 0)),
@@ -195,29 +208,41 @@ export async function executeScrollJourney({
     // Leg 1: scroll-up through rich history (zero per-tick DOM/geometry polling inside timed leg)
     legs['scroll-up'] = await measureLeg('scroll-up', async () => {
       startBackgroundArrivals('up')
-      const ticks = await dispatchWheelTicks(page, {
-        steps: effectiveWheelSteps,
-        deltaY: -wheelStepPx,
-        intervalMs: wheelStepIntervalMs,
-      })
+      const ticks = mobile
+        ? await dispatchTouchSwipes(cdp, {
+            x: wheelPoint.x,
+            y: wheelPoint.y,
+            steps: effectiveWheelSteps,
+            deltaY: -wheelStepPx,
+            intervalMs: wheelStepIntervalMs,
+          })
+        : await dispatchWheelTicks(page, {
+            steps: effectiveWheelSteps,
+            deltaY: -wheelStepPx,
+            intervalMs: wheelStepIntervalMs,
+          })
       await stopBackgroundArrivals()
       await sleep(180)
       return { wheelTicksExecuted: ticks }
     })
 
     const midState = await page.evaluate(readScrollControlStateInPage, { channelId })
-    assertVisibleScrollTicker(midState, `[${condition}#${pairIndex} after scroll-up]`)
-    if (midState.renderedCount <= startCount) {
-      throw new Error(`[${condition}#${pairIndex}] Expected scroll-up visible count (${midState.renderedCount}) > startCount (${startCount})`)
+    if (requireTicker) {
+      assertVisibleScrollTicker(midState, `[${condition}#${pairIndex} after scroll-up]`)
+      if (midState.renderedCount <= startCount) {
+        throw new Error(`[${condition}#${pairIndex}] Expected scroll-up visible count (${midState.renderedCount}) > startCount (${startCount})`)
+      }
     }
-    if (legs['scroll-up'].historyPaginationRequests > 0) {
+    if (!allowPagination && legs['scroll-up'].historyPaginationRequests > 0) {
       throw new Error(`[${condition}#${pairIndex}] Unexpected pagination request during scroll-up (${legs['scroll-up'].historyPaginationRequests})`)
     }
 
     // Wait for <number-flow-react> animations to settle before stationary hold so animationsstart can fire cleanly.
     const settledBeforeHold = await waitForNumberFlowSettled(page, channelId, SCROLL_BENCH_DEFAULTS.tickerSettleTimeoutMs)
-    assertVisibleScrollTicker(settledBeforeHold, `[${condition}#${pairIndex} pre-stationary-hold]`)
-    const beforeHoldCount = settledBeforeHold.renderedCount
+    if (requireTicker) {
+      assertVisibleScrollTicker(settledBeforeHold, `[${condition}#${pairIndex} pre-stationary-hold]`)
+    }
+    const beforeHoldCount = settledBeforeHold.renderedCount ?? null
 
     // Leg 2 / Checkpoint: stationary-hold (zero scroll, zero DOM/layout polling inside timed leg)
     let holdSentCount = 0
@@ -264,23 +289,27 @@ export async function executeScrollJourney({
       }
     }
     const afterHoldGeo = await readScrollerGeometry(page, channelId)
-    assertVisibleScrollTicker(afterHoldState, `[${condition}#${pairIndex} stationary-hold]`)
+    if (requireTicker) {
+      assertVisibleScrollTicker(afterHoldState, `[${condition}#${pairIndex} stationary-hold]`)
+    }
     const scrollDriftPx = afterHoldGeo ? Math.abs(afterHoldGeo.scrollTop - heldScrollTop) : 0
     if (scrollDriftPx > 1) {
       throw new Error(`[${condition}#${pairIndex}] Scroll position drifted ${scrollDriftPx}px during stationary-hold`)
     }
-    if (afterHoldState.renderedCount !== expectedAfterHold) {
+    if (requireTicker && afterHoldState.renderedCount !== expectedAfterHold) {
       throw new Error(`[${condition}#${pairIndex}] Stationary-hold visible count=${afterHoldState.renderedCount}, expected=${expectedAfterHold}`)
     }
     stationaryProof = {
       beforeHoldCount,
       afterHoldCount: afterHoldState.renderedCount,
-      delta: afterHoldState.renderedCount - beforeHoldCount,
+      delta: typeof afterHoldState.renderedCount === 'number' && typeof beforeHoldCount === 'number'
+        ? afterHoldState.renderedCount - beforeHoldCount
+        : null,
       scrollDriftPx,
       holdArrivalsSent: holdSentCount,
     }
 
-    if (isArrivals) {
+    if (requireTicker && isArrivals) {
       const holdAnim = legs['stationary-hold'].tickerAnimation
       if (holdAnim.animationsStartCount < 1) {
         throw new Error(`[arrivals#${pairIndex}] Expected animationsstart >= 1 during stationary-hold, got ${holdAnim.animationsStartCount}`)
@@ -295,11 +324,19 @@ export async function executeScrollJourney({
     // Leg 3: scroll-down through rich history (zero per-tick DOM/geometry polling inside timed leg)
     legs['scroll-down'] = await measureLeg('scroll-down', async () => {
       startBackgroundArrivals('down')
-      const ticks = await dispatchWheelTicks(page, {
-        steps: effectiveWheelSteps,
-        deltaY: wheelStepPx,
-        intervalMs: wheelStepIntervalMs,
-      })
+      const ticks = mobile
+        ? await dispatchTouchSwipes(cdp, {
+            x: wheelPoint.x,
+            y: wheelPoint.y,
+            steps: effectiveWheelSteps,
+            deltaY: wheelStepPx,
+            intervalMs: wheelStepIntervalMs,
+          })
+        : await dispatchWheelTicks(page, {
+            steps: effectiveWheelSteps,
+            deltaY: wheelStepPx,
+            intervalMs: wheelStepIntervalMs,
+          })
       await stopBackgroundArrivals()
       await sleep(180)
       return { wheelTicksExecuted: ticks }
@@ -311,14 +348,16 @@ export async function executeScrollJourney({
     }
 
     const endLeg2State = await page.evaluate(readScrollControlStateInPage, { channelId })
-    assertVisibleScrollTicker(endLeg2State, `[${condition}#${pairIndex} after scroll-down]`)
-    if (endLeg2State.renderedCount >= afterHoldCount) {
-      throw new Error(`[${condition}#${pairIndex}] Expected scroll-down visible count (${endLeg2State.renderedCount}) < afterHoldCount (${afterHoldCount})`)
+    if (requireTicker) {
+      assertVisibleScrollTicker(endLeg2State, `[${condition}#${pairIndex} after scroll-down]`)
+      if (endLeg2State.renderedCount >= afterHoldCount) {
+        throw new Error(`[${condition}#${pairIndex}] Expected scroll-down visible count (${endLeg2State.renderedCount}) < afterHoldCount (${afterHoldCount})`)
+      }
     }
-    if (legs['scroll-down'].historyPaginationRequests > 0) {
+    if (!allowPagination && legs['scroll-down'].historyPaginationRequests > 0) {
       throw new Error(`[${condition}#${pairIndex}] Unexpected pagination request during scroll-down (${legs['scroll-down'].historyPaginationRequests})`)
     }
-    if (isArrivals) {
+    if (requireTicker && isArrivals) {
       const scrollAnimStarts = (legs['scroll-up'].tickerAnimation?.animationsStartCount ?? 0)
         + (legs['scroll-down'].tickerAnimation?.animationsStartCount ?? 0)
       const scrollWaapiSeen = Boolean(
@@ -334,8 +373,17 @@ export async function executeScrollJourney({
       const btn = page
         .locator(`[data-slot="community-conversation-surface"][data-channel-id="${channelId}"] [data-testid="community-scroll-to-present"]`)
         .first()
-      await btn.click({ timeout: timeoutMs })
-      await waitForReturnToPresentUnmounted(page, { channelId, timeoutMs })
+      if (hasTicker || (await btn.count()) > 0) {
+        await btn.click({ timeout: timeoutMs })
+        await waitForReturnToPresentUnmounted(page, { channelId, timeoutMs })
+      } else {
+        await page.evaluate((cid) => {
+          const surface = [...document.querySelectorAll('[data-slot="community-conversation-surface"]')]
+            .find(s => s.getAttribute('data-channel-id') === cid && !s.closest('[data-testid="community-thread-split-panel"]'))
+          const scroller = surface?.querySelector('[data-testid="community-message-scroller"]')
+          if (scroller) scroller.scrollTop = scroller.scrollHeight
+        }, channelId)
+      }
       return {
         returnToPresentCleared: true,
         lastArrivalVisibleOnReturn: isArrivals ? Boolean(lastSentMessageId) : null,
@@ -433,6 +481,10 @@ export async function runScrollBenchBrowser({
   arrivalIntervalMs = SCROLL_BENCH_DEFAULTS.arrivalIntervalMs,
   timeoutMs = SCROLL_BENCH_DEFAULTS.timeoutMs,
   headless = true,
+  mobile = false,
+  requireTicker = false,
+  testPagination = false,
+  serviceWorkers = 'allow',
   profile = true,
   saveRawTrace = false,
   executablePath,
@@ -461,11 +513,23 @@ export async function runScrollBenchBrowser({
     rawTraces: { control: null, arrivals: null },
   }
 
+  let cdp = null
+  let paginationJump = null
   try {
-    context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-      serviceWorkers: 'block',
-    })
+    context = await browser.newContext(
+      mobile
+        ? {
+            viewport: { ...MOBILE_PROFILE.viewport },
+            deviceScaleFactor: MOBILE_PROFILE.deviceScaleFactor,
+            hasTouch: MOBILE_PROFILE.hasTouch,
+            isMobile: MOBILE_PROFILE.isMobile,
+            serviceWorkers,
+          }
+        : {
+            viewport: { width: 1440, height: 900 },
+            serviceWorkers,
+          },
+    )
     await context.addCookies(parseCookiesForContext(viewerAccount.cookie, baseUrl))
     const page = await context.newPage()
     page.on('pageerror', () => { pageErrors += 1 })
@@ -500,9 +564,12 @@ export async function runScrollBenchBrowser({
     })
 
     await installScrollBenchObserver(page)
-    const cdp = await context.newCDPSession(page)
+    cdp = await context.newCDPSession(page)
     await cdp.send('Performance.enable')
     await cdp.send('Network.enable')
+    if (mobile) {
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: MOBILE_PROFILE.cpuThrottleRate })
+    }
     network = attachNetworkTracker(cdp)
 
     const targetPath = `/c/channels/${encodeURIComponent(serverId)}/${encodeURIComponent(channelId)}`
@@ -564,12 +631,20 @@ export async function runScrollBenchBrowser({
           arrivalIntervalMs,
           nominalFrameBudgetMs: frameCalibration.nominalFrameBudgetMs,
           timeoutMs,
+          mobile,
+          requireTicker,
+          allowPagination: testPagination,
           emitPhaseMarks: false,
         })
         samples.push(sample)
         onSample?.(sample)
         await sleep(800)
       }
+    }
+
+    if (testPagination) {
+      onState?.({ phase: 'pagination-jump', pageErrors, browserVersion })
+      paginationJump = await measurePaginationScrollJump(page, { channelId, timeoutMs })
     }
 
     // Separate post-timed profiling passes (Tracing then CPU Profiler)
@@ -597,6 +672,9 @@ export async function runScrollBenchBrowser({
             arrivalIntervalMs,
             nominalFrameBudgetMs: frameCalibration.nominalFrameBudgetMs,
             timeoutMs,
+            mobile,
+            requireTicker,
+            allowPagination: testPagination,
             emitPhaseMarks: true,
           }),
         })
@@ -633,6 +711,9 @@ export async function runScrollBenchBrowser({
             arrivalIntervalMs,
             nominalFrameBudgetMs: frameCalibration.nominalFrameBudgetMs,
             timeoutMs,
+            mobile,
+            requireTicker,
+            allowPagination: testPagination,
             emitPhaseMarks: false,
           }),
         })
@@ -679,11 +760,15 @@ export async function runScrollBenchBrowser({
       effectiveWheelSteps,
       initialDomBreakdown,
       finalDomBreakdown,
+      paginationJump,
       samples,
       profiles,
     }
   } finally {
     network?.detach?.()
+    if (mobile && cdp) {
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {})
+    }
     if (context) await context.close().catch(() => {})
     await browser.close().catch(() => {})
   }

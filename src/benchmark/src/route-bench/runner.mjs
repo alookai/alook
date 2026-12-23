@@ -52,7 +52,7 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
   const outDir = resolve(options.outDir ?? `artifacts/route-bench-${options.scale}-${runId.slice(0, 8)}`)
   await prepareRunDirectory(outDir)
 
-  const expectedSamples = options.routes.length * (options.coldSamples + options.warmSamples)
+  const expectedSamples = options.routes.length * (options.coldSamples + options.warmSamples + (options.warmReloadSamples ?? 0))
   const startedMs = performance.now()
   const startedAt = new Date().toISOString()
 
@@ -95,8 +95,11 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
       routes: options.routes,
       coldSamples: options.coldSamples,
       warmSamples: options.warmSamples,
+      warmReloadSamples: options.warmReloadSamples,
       timeoutMs: options.timeoutMs,
       headless: options.headless,
+      mobile: options.mobile,
+      networkProfile: options.networkProfile,
       cpuProfile: options.cpuProfile,
       executablePath: options.executablePath ?? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       onSample: (sample) => {
@@ -157,8 +160,13 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
         routes: options.routes,
         coldSamples: options.coldSamples,
         warmSamples: options.warmSamples,
+        warmReloadSamples: options.warmReloadSamples,
         expectedSamples,
         timeoutMs: options.timeoutMs,
+        mobile: options.mobile,
+        networkProfile: options.networkProfile,
+        enforceBudget: options.enforceBudget,
+        budgetOverrides: options.budgetOverrides,
         cpuProfile: options.cpuProfile,
         viewerUserId: viewerAccount.userId,
       },

@@ -327,6 +327,37 @@ export async function runMemberProfileCardProbe({
   }
 }
 
+export const MOBILE_VIEWPORT_METRICS = Object.freeze({
+  width: 390,
+  height: 844,
+  deviceScaleFactor: 2,
+  mobile: true,
+})
+
+export const MOBILE_CPU_THROTTLE_RATE = 4
+
+async function dispatchMobileTouchSwipe(cdp, { x, y, deltaY, steps = 4 }) {
+  const startX = Math.round(x)
+  const startY = Math.round(y)
+  // Drag finger downward (+distance) to scroll older history upward (deltaY < 0).
+  const fingerDeltaY = -deltaY
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: startX, y: startY, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+  })
+  for (let s = 1; s <= steps; s++) {
+    const curY = Math.round(startY + (fingerDeltaY * s) / steps)
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: startX, y: curY, radiusX: 6, radiusY: 6, force: 1, id: 1 }],
+    })
+  }
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  })
+}
+
 export async function runMobileViewportNavigation({
   page,
   cdp,
@@ -338,7 +369,13 @@ export async function runMobileViewportNavigation({
   settleFramesFn = settleFrames,
   withCdpTraceFn = withAlookCdpTrace,
 }) {
-  await page.setViewportSize({ width: 390, height: 844 })
+  const hasCdpSend = typeof cdp?.send === 'function'
+  await page.setViewportSize({ width: MOBILE_VIEWPORT_METRICS.width, height: MOBILE_VIEWPORT_METRICS.height })
+  if (hasCdpSend) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...MOBILE_VIEWPORT_METRICS })
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: MOBILE_CPU_THROTTLE_RATE })
+  }
   try {
     await page.goto(`${baseUrl}/c/channels/${dataset.serverA.id}/${dataset.serverA.largeCh}`, { waitUntil: 'domcontentloaded', timeout: 60000 })
     await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
@@ -366,10 +403,19 @@ export async function runMobileViewportNavigation({
       const { analysis } = await withCdpTraceFn(cdp, page, 'mobile_viewport_navigation', async () => {
         const scrollerBox = await page.locator('[data-slot="community-conversation-surface"]:visible [data-testid="community-message-scroller"]').first().boundingBox()
         if (scrollerBox) {
-          await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
-          for (let i = 0; i < 4; i++) {
-            await page.mouse.wheel(0, -240)
-            await settleFramesFn(page, 2)
+          const midX = scrollerBox.x + scrollerBox.width / 2
+          const midY = scrollerBox.y + scrollerBox.height / 2
+          if (hasCdpSend) {
+            for (let i = 0; i < 4; i++) {
+              await dispatchMobileTouchSwipe(cdp, { x: midX, y: midY, deltaY: -240 })
+              await settleFramesFn(page, 2)
+            }
+          } else {
+            await page.mouse.move(midX, midY)
+            for (let i = 0; i < 4; i++) {
+              await page.mouse.wheel(0, -240)
+              await settleFramesFn(page, 2)
+            }
           }
         }
         await backBtn.click()
@@ -381,6 +427,11 @@ export async function runMobileViewportNavigation({
       scenarioTraces.push(analysis)
     }
   } finally {
+    if (hasCdpSend) {
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {})
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {})
+      await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+    }
     await page.setViewportSize({ width: 1440, height: 900 })
   }
 }

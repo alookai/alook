@@ -172,4 +172,39 @@ describe("verify-community-budget", () => {
     expect(cleanMetrics.authenticatedEntry?.jsChunkCount).toBe(1)
     expect(() => assertCommunityBuildBudget(cleanMetrics)).not.toThrow()
   })
+
+  it("rejects oversized Wave 2 JS chunk count, raw size, gzip size, and mermaidAPI/katex leaks", () => {
+    const wave2Oversized = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": `function boot(a){return a.A(605205).then(m=>m.CommunityAuthenticatedEntry)} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-a.js","static/chunks/w2-b.js"].map(b)).then(()=>a(1)))}];`,
+        "w2-a.js": `export const a = "${Array.from({ length: 120 }, (_, i) => `k${i}_${(i * 7919) % 997}`).join("")}";`,
+        "w2-b.js": "export const b = 'ok';",
+      },
+    })
+    const oversizedMetrics = measureCommunityBuildOutput(wave2Oversized)
+    expect(oversizedMetrics.authenticatedEntry?.jsChunkCount).toBe(2)
+    expect(() =>
+      assertCommunityBuildBudget(oversizedMetrics, {
+        ...COMMUNITY_BUILD_BUDGET,
+        maxAuthenticatedEntryJsChunkCount: 1,
+        maxAuthenticatedEntryJsRawBytes: 200,
+        maxAuthenticatedEntryJsGzipBytes: 100,
+      }),
+    ).toThrow(
+      /Wave 2 JS chunk count 2 exceeds 1[\s\S]*Wave 2 JS raw size[\s\S]*Wave 2 JS gzip size/,
+    )
+
+    const wave2VendorLeak = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": `function boot(a){return a.A(605205).then(m=>m.CommunityAuthenticatedEntry)} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-vendor.js"].map(b)).then(()=>a(1)))}];`,
+        "w2-vendor.js": "const m = globalThis.mermaidAPI; const k = 'katex-mathml';",
+      },
+    })
+    const vendorMetrics = measureCommunityBuildOutput(wave2VendorLeak)
+    expect(() => assertCommunityBuildBudget(vendorMetrics)).toThrow(
+      /Forbidden vendor\/server marker "mermaidAPI" leaked into Wave 2 JS chunk w2-vendor\.js[\s\S]*Forbidden vendor\/server marker "katex" leaked into Wave 2 JS chunk w2-vendor\.js/,
+    )
+  })
 })

@@ -26,6 +26,7 @@ import {
 import {
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
+  analyzeRichPreviewRevisitFloor,
   analyzeWarmSwitchFloor,
   collectApiRequestsDuring,
   INBOX_ERROR_SELECTOR,
@@ -33,18 +34,22 @@ import {
   MENTION_OPTION_SELECTOR,
   settleChannelWarmVisit,
   startDomSelectorObserver,
+  startIframeRemountObserver,
   stopDomSelectorObserver,
+  stopIframeRemountObserver,
   WARM_SWITCH_SKELETON_SELECTOR,
 } from './journey-floor-analyzers.mjs'
 
 export {
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
+  analyzeRichPreviewRevisitFloor,
   analyzeWarmSwitchFloor,
 }
 
 async function runWarmSwitchWithFloor({ cdp, page, scenario, fn }) {
   let latestFloor = null
+  let latestRichPreviewFloor = null
   const { analysis } = await withAlookCdpTrace(cdp, page, scenario, async () => {
     const blockingMessageRequests = []
     const onRequest = req => {
@@ -57,23 +62,37 @@ async function runWarmSwitchWithFloor({ cdp, page, scenario, fn }) {
       } catch {}
     }
     await startDomSelectorObserver(page, `warm-switch:${scenario}`, WARM_SWITCH_SKELETON_SELECTOR)
+    await startIframeRemountObserver(page, `warm-switch-iframe:${scenario}`)
     page.on('request', onRequest)
     let skeletonCount = 0
+    let iframeStats = { disconnectedCount: 0, connectedCount: 0, remountCount: 0 }
     try {
       await fn()
     } finally {
       page.off('request', onRequest)
       skeletonCount = await stopDomSelectorObserver(page, `warm-switch:${scenario}`)
+      iframeStats = await stopIframeRemountObserver(page, `warm-switch-iframe:${scenario}`)
     }
     latestFloor = analyzeWarmSwitchFloor({
       scenario,
       skeletonCount,
       blockingMessageRequests,
     })
+    if (iframeStats.remountCount > 0) {
+      latestRichPreviewFloor = analyzeRichPreviewRevisitFloor({
+        scenario,
+        skeletonCount: 0,
+        iframeRemountCount: iframeStats.remountCount,
+      })
+    }
   })
   if (latestFloor) {
     analysis.warmSwitchFloor = latestFloor
     analysis.hazards.push(...latestFloor.hazards)
+  }
+  if (latestRichPreviewFloor) {
+    analysis.richPreviewRevisitFloor = latestRichPreviewFloor
+    analysis.hazards.push(...latestRichPreviewFloor.hazards)
   }
   return analysis
 }

@@ -62,6 +62,7 @@ function buildRichMessageSpec(seq, users) {
   let authorId = seq % 4 === 0 ? users[0].id : users[peerIdx].id
   let replyToId = null
   let embeds = null
+  let type = 'default'
   let content = ''
 
   if (archetype === 0) {
@@ -77,8 +78,19 @@ function buildRichMessageSpec(seq, users) {
       `2. Verify rolling indicator remains crisp during rapid wheel input`,
     ].join('\n')
   } else if (archetype === 2) {
-    const lang = seq % 3 === 0 ? 'sql' : seq % 2 === 0 ? 'json' : 'typescript'
-    if (lang === 'typescript') {
+    const langSlot = Math.floor((seq - 1) / 10) % 4
+    const lang = langSlot === 0 ? 'html' : langSlot === 1 ? 'typescript' : langSlot === 2 ? 'json' : 'sql'
+    if (lang === 'html') {
+      content = [
+        `Inline HTML card layout sample for sequence ${seq}:`,
+        '```html',
+        `<article data-scroll-card="${seq}" style="padding:12px;border-radius:8px">`,
+        `  <h4>Scroll Frame Telemetry #${seq}</h4>`,
+        '  <p>Verifying HTML/rich block height stability and zero blank frames during rapid scroll.</p>',
+        '</article>',
+        '```',
+      ].join('\n')
+    } else if (lang === 'typescript') {
       content = [
         `Code review snippet for sequence ${seq}:`,
         '```typescript',
@@ -170,27 +182,54 @@ function buildRichMessageSpec(seq, users) {
       '- Recorded scroll indicator transitions across detached history sweeps',
     ].join('\n')
   } else {
-    content = [
-      `> Mixed digest #${seq} with \`compact_thumbnail\` embed and inline formatting.`,
-      '',
-      `Confirming consistent text wrapping and thumbnail rasterization at seq \`${seq}\`.`,
-    ].join('\n')
-    embeds = [
-      {
-        title: `Digest Card #${seq}`,
-        provider: 'Staging Notes',
-        desc: 'Compact card with thumbnail for varied row aspect ratios.',
-        color: '#10b981',
-        thumbnail: { url: SCROLL_BENCH_EMBED_THUMBNAIL_URL },
-        footer: { text: `Digest #${seq}` },
-      },
-    ]
+    if (seq % 20 === 0) {
+      type = 'question'
+      content = `Interactive decision checkpoint #${seq}: confirm scroll performance gate.`
+      embeds = [
+        {
+          kind: 'decision_card',
+          version: 1,
+          summary: `Scroll perf checkpoint #${seq}`,
+          assignees: [{ userId: users[0].id, handle: `${users[0].name}#${users[0].discriminator}` }],
+          questions: [
+            {
+              id: 'q1',
+              header: 'Scroll Gate',
+              question: `Keep zero-blanking & <= 8px pagination jump budget for row #${seq}?`,
+              multiSelect: false,
+              allowOther: false,
+              options: [
+                { id: 'o1', label: 'Enforce strict budget', description: 'Fail on blank frames or jump > 8px', recommended: true },
+                { id: 'o2', label: 'Observe only', description: 'Record metrics without failing' },
+              ],
+            },
+          ],
+        },
+      ]
+    } else {
+      content = [
+        `> Mixed digest #${seq} with \`compact_thumbnail\` embed and inline formatting.`,
+        '',
+        `Confirming consistent text wrapping and thumbnail rasterization at seq \`${seq}\`.`,
+      ].join('\n')
+      embeds = [
+        {
+          title: `Digest Card #${seq}`,
+          provider: 'Staging Notes',
+          desc: 'Compact card with thumbnail for varied row aspect ratios.',
+          color: '#10b981',
+          thumbnail: { url: SCROLL_BENCH_EMBED_THUMBNAIL_URL },
+          footer: { text: `Digest #${seq}` },
+        },
+      ]
+    }
   }
 
   return {
     id: msgId,
     seq,
     archetype,
+    type,
     authorId,
     content,
     replyToId,
@@ -379,12 +418,12 @@ export function buildScrollBenchSeedChunks({
 
   // 7. 400 rich text messages FIRST (before side threads so parent_message_id FK exists)
   const messageRows = topology.messages.map(msg =>
-    `(${sqlLit(msg.id)}, ${sqlLit(msg.authorId)}, ${sqlLit(msg.content)}, 'default', ${sqlLit(msg.replyToId)}, ${sqlLit(msg.embedsJson)}, ${sqlLit(msg.createdAt)}, ${sqlLit(ch.id)}, ${sqlLit(msg.seq)}, NULL)`,
+    `(${sqlLit(msg.id)}, ${sqlLit(msg.authorId)}, ${sqlLit(msg.content)}, ${sqlLit(msg.type ?? 'default')}, ${sqlLit(msg.replyToId)}, ${sqlLit(msg.embedsJson)}, ${sqlLit(msg.createdAt)}, ${sqlLit(ch.id)}, ${sqlLit(msg.seq)}, NULL)`,
   )
   statements.push(...buildInsertStatements(
     'INSERT INTO "community_message" ("id", "author_id", "content", "type", "reply_to_id", "embeds", "created_at", "channel_id", "seq", "deleted_at") VALUES',
     messageRows,
-    'ON CONFLICT("id") DO UPDATE SET\n  "author_id" = excluded."author_id",\n  "content" = excluded."content",\n  "reply_to_id" = excluded."reply_to_id",\n  "embeds" = excluded."embeds",\n  "created_at" = excluded."created_at",\n  "deleted_at" = NULL;',
+    'ON CONFLICT("id") DO UPDATE SET\n  "author_id" = excluded."author_id",\n  "content" = excluded."content",\n  "type" = excluded."type",\n  "reply_to_id" = excluded."reply_to_id",\n  "embeds" = excluded."embeds",\n  "created_at" = excluded."created_at",\n  "deleted_at" = NULL;',
   ))
 
   // 8. 8 mid-history side threads + notify memberships + thread replies

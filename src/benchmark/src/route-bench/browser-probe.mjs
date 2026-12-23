@@ -5,26 +5,35 @@ import { round2, sanitizeAttributionText } from './attribution-sanitize.mjs'
 import { parseCookiesForContext } from './auth.mjs'
 import {
   attachNetworkTracker,
+  evaluateVisualCommitReady,
   extractInpMs,
   extractLoafSummary,
   filterEntriesSince,
   installRouteBenchObserver,
   mergeApiRequests,
+  summarizeSwitchNetwork,
 } from './browser-observer.mjs'
+import { MOBILE_PROFILE, NETWORK_PROFILES } from './constants.mjs'
 import { runDiagnosticCpuProfile } from './cpu-profile.mjs'
 import { sampleDomBreakdown } from './dom-memory.mjs'
 import { extractLoafAttribution } from './loaf-attribution.mjs'
 import {
   VIRTUAL_SCROLL_CONTAINERS,
-  messageScrollerSelector,
   scrollVirtualizedListToTarget,
 } from './virtual-scroll.mjs'
+import {
+  prepareRouteSwitchTarget,
+  waitConversationInteractive,
+  waitNextPaint,
+} from './route-targets.mjs'
 
 export {
   attachNetworkTracker,
+  evaluateVisualCommitReady,
   extractInpMs,
   extractLoafSummary,
   filterEntriesSince,
+  summarizeSwitchNetwork,
 }
 
 async function samplePageResources(cdp, page, { includeDomBreakdown = false } = {}) {
@@ -47,75 +56,6 @@ async function samplePageResources(cdp, page, { includeDomBreakdown = false } = 
   }
 }
 
-async function waitNextPaint(page) {
-  return page.evaluate(() => new Promise(resolve => {
-    requestAnimationFrame(() => resolve(performance.now()))
-  }))
-}
-
-async function waitConversationInteractive(page, { channelId, pathFragment, splitPanel = false, timeoutMs = 30000 }) {
-  await page.waitForFunction(
-    ({ targetChannelId, expectedPath, inSplit }) => {
-      if (expectedPath && !location.pathname.includes(expectedPath)) return false
-      const isVisible = (el) => {
-        if (!el) return false
-        const style = getComputedStyle(el)
-        return (
-          !el.closest('[hidden], [inert], [aria-hidden="true"]')
-          && el.getClientRects().length > 0
-          && style.display !== 'none'
-          && style.visibility !== 'hidden'
-        )
-      }
-      const rootScope = inSplit
-        ? document.querySelector('[data-testid="community-thread-split-panel"]')
-        : document
-      if (!rootScope) return false
-      const surfaces = [...rootScope.querySelectorAll('[data-slot="community-conversation-surface"]')]
-        .filter(s => s.getAttribute('data-channel-id') === targetChannelId && isVisible(s))
-      if (surfaces.length === 0) return false
-      const surface = surfaces[0]
-      if (surface.getAttribute('aria-busy') === 'true') return false
-      const scroller = surface.querySelector('[data-testid="community-message-scroller"]')
-      if (!scroller || !isVisible(scroller) || scroller.getAttribute('aria-busy') === 'true') return false
-      if (scroller.querySelector('[data-slot="skeleton"]')) return false
-      const content = scroller.querySelector('[data-message-list-content]')
-      if (!content || !isVisible(content)) return false
-      if (content.getAttribute('data-initial-position-phase') !== 'revealed') return false
-      if (content.getAttribute('data-read-position-ready') !== 'true') return false
-      const rows = [...content.querySelectorAll('[data-msg-id]')]
-      if (!rows.some(r => isVisible(r))) return false
-      const composer = surface.querySelector('[data-testid="community-composer-input"] [contenteditable="true"]')
-      if (!composer || !isVisible(composer)) return false
-      return true
-    },
-    { targetChannelId: channelId, expectedPath: pathFragment, inSplit: splitPanel },
-    { timeout: timeoutMs },
-  )
-  return waitNextPaint(page)
-}
-
-async function waitForumInteractive(page, { forumId, timeoutMs = 30000 }) {
-  await page.waitForFunction(
-    ({ targetForumId }) => {
-      if (!location.pathname.includes(targetForumId)) return false
-      const list = document.querySelector('[data-testid="community-forum-post-list"]')
-      if (!list) return false
-      const style = getComputedStyle(list)
-      if (list.getClientRects().length === 0 || style.display === 'none' || style.visibility === 'hidden') return false
-      const readyNode = list.getAttribute('data-read-position-ready') === 'true'
-        ? list
-        : list.querySelector('[data-read-position-ready="true"]')
-      if (!readyNode) return false
-      const cards = [...list.querySelectorAll('[data-testid^="community-forum-post-"]')]
-      return cards.some(card => card.getClientRects().length > 0)
-    },
-    { targetForumId: forumId },
-    { timeout: timeoutMs },
-  )
-  return waitNextPaint(page)
-}
-
 export async function verifyFixturePresent({ baseUrl, viewerAccount, topology, timeoutMs = 15000 }) {
   const res = await api(baseUrl, viewerAccount, '/api/community/servers', {
     communityContractVersion: COMMUNITY_CONTRACT_VERSION,
@@ -135,11 +75,29 @@ export async function verifyFixturePresent({ baseUrl, viewerAccount, topology, t
   return { serverCount: res.data.servers.length }
 }
 
-async function openFreshBenchSession({ browser, baseUrl, viewerAccount, topology, timeoutMs }) {
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-    serviceWorkers: 'block',
-  })
+async function openFreshBenchSession({
+  browser,
+  baseUrl,
+  viewerAccount,
+  topology,
+  timeoutMs,
+  mobile = false,
+  networkProfile = 'none',
+  serviceWorkers = 'allow',
+}) {
+  const contextOptions = mobile
+    ? {
+        viewport: { ...MOBILE_PROFILE.viewport },
+        deviceScaleFactor: MOBILE_PROFILE.deviceScaleFactor,
+        hasTouch: MOBILE_PROFILE.hasTouch,
+        isMobile: MOBILE_PROFILE.isMobile,
+        serviceWorkers,
+      }
+    : {
+        viewport: { width: 1440, height: 900 },
+        serviceWorkers,
+      }
+  const context = await browser.newContext(contextOptions)
   await context.addCookies(parseCookiesForContext(viewerAccount.cookie, baseUrl))
   const page = await context.newPage()
   const pageErrors = []
@@ -149,6 +107,13 @@ async function openFreshBenchSession({ browser, baseUrl, viewerAccount, topology
   const cdp = await context.newCDPSession(page)
   await cdp.send('Performance.enable')
   await cdp.send('Network.enable')
+  if (mobile) {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: MOBILE_PROFILE.cpuThrottleRate })
+  }
+  const netPreset = NETWORK_PROFILES[networkProfile] ?? null
+  if (netPreset) {
+    await cdp.send('Network.emulateNetworkConditions', netPreset)
+  }
   const network = attachNetworkTracker(cdp)
 
   const anchor = topology.hotTargets.anchor
@@ -156,13 +121,15 @@ async function openFreshBenchSession({ browser, baseUrl, viewerAccount, topology
     waitUntil: 'domcontentloaded',
     timeout: timeoutMs,
   })
-  const anchorServerSelector = `[data-testid="community-server-icon-${anchor.serverId}"]`
-  await scrollVirtualizedListToTarget(page, {
-    containerSelector: VIRTUAL_SCROLL_CONTAINERS.serverRail,
-    targetSelector: anchorServerSelector,
-    targetLocator: page.locator(anchorServerSelector).first(),
-    timeoutMs,
-  })
+  if (!mobile) {
+    const anchorServerSelector = `[data-testid="community-server-icon-${anchor.serverId}"]`
+    await scrollVirtualizedListToTarget(page, {
+      containerSelector: VIRTUAL_SCROLL_CONTAINERS.serverRail,
+      targetSelector: anchorServerSelector,
+      targetLocator: page.locator(anchorServerSelector).first(),
+      timeoutMs,
+    })
+  }
   await waitConversationInteractive(page, {
     channelId: anchor.channelId,
     pathFragment: `/c/channels/${anchor.serverId}/${anchor.channelId}`,
@@ -177,6 +144,17 @@ async function openFreshBenchSession({ browser, baseUrl, viewerAccount, topology
     pageErrors,
     async close() {
       network.detach()
+      if (mobile) {
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {})
+      }
+      if (netPreset) {
+        await cdp.send('Network.emulateNetworkConditions', {
+          offline: false,
+          latency: 0,
+          downloadThroughput: -1,
+          uploadThroughput: -1,
+        }).catch(() => {})
+      }
       await context.close()
     },
   }
@@ -195,6 +173,85 @@ async function settleTargetBeforeClick(page, { locator, targetSelector, scrollCo
     await locator.scrollIntoViewIfNeeded({ timeout: timeoutMs })
   }
   await waitNextPaint(page)
+}
+
+function buildRouteSampleSuccess({
+  routeType,
+  mode,
+  sampleIndex,
+  targetId,
+  mergedRequests,
+  clickToPaintMs,
+  clickToInteractiveMs,
+  inpMs,
+  loaf,
+  loafAttribution,
+  beforeMetrics,
+  afterMetrics,
+}) {
+  const networkSummary = summarizeSwitchNetwork(mergedRequests)
+  const apiOnlyRequests = mergedRequests.filter(r => r.category !== 'static')
+  const ttfbValues = apiOnlyRequests.map(r => r.ttfbMs).filter(v => typeof v === 'number' && Number.isFinite(v))
+  return {
+    ok: true,
+    routeType,
+    mode,
+    sampleIndex,
+    targetId,
+    apiTtfbMaxMs: ttfbValues.length > 0 ? Math.max(...ttfbValues) : null,
+    apiRequests: mergedRequests,
+    apiRequestCount: networkSummary.apiRequestCount,
+    staticAssetCount: networkSummary.staticAssetCount,
+    duplicateRequestCount: networkSummary.duplicateRequestCount,
+    duplicateRequests: networkSummary.duplicateRequests,
+    sequentialWaterfallMs: networkSummary.sequentialWaterfallMs,
+    d1RowsRead: networkSummary.d1RowsRead,
+    clickToPaintMs,
+    inpMs,
+    loafCount: loaf.count,
+    loafMaxMs: round2(loaf.maxMs),
+    loafBlockingMs: round2(loaf.blockingMs),
+    loafAttribution,
+    clickToInteractiveMs,
+    beforeMetrics,
+    afterMetrics,
+    heapDeltaMb: round2(afterMetrics.jsHeapUsedMb - beforeMetrics.jsHeapUsedMb),
+    domNodesDelta: afterMetrics.domNodes - beforeMetrics.domNodes,
+    cdpNodesDelta: afterMetrics.cdpNodes - beforeMetrics.cdpNodes,
+    jsEventListenersDelta: afterMetrics.jsEventListeners - beforeMetrics.jsEventListeners,
+  }
+}
+
+function buildRouteSampleFailure({ routeType, mode, sampleIndex, targetId, error, beforeMetrics }) {
+  return {
+    ok: false,
+    routeType,
+    mode,
+    sampleIndex,
+    targetId,
+    error: error instanceof Error ? error.message : String(error),
+    apiTtfbMaxMs: null,
+    apiRequests: [],
+    apiRequestCount: 0,
+    staticAssetCount: 0,
+    duplicateRequestCount: 0,
+    duplicateRequests: [],
+    sequentialWaterfallMs: null,
+    d1RowsRead: null,
+    clickToPaintMs: null,
+    inpMs: null,
+    loafCount: 0,
+    loafMaxMs: null,
+    loafBlockingMs: null,
+    loafAttribution: null,
+    clickToInteractiveMs: null,
+    beforeMetrics,
+    afterMetrics: null,
+    heapDeltaMb: null,
+    domNodesDelta: null,
+    cdpNodesDelta: null,
+    jsEventListenersDelta: null,
+  }
 }
 
 async function clickMeasured({
@@ -231,267 +288,76 @@ async function clickMeasured({
     }))
     const collected = await page.evaluate(ts => window.__ROUTE_BENCH__.collectSince(ts), clickTs)
     const afterMetrics = await samplePageResources(cdp, page, { includeDomBreakdown: true })
-    const cdpRequests = network.drain()
-    const mergedRequests = mergeApiRequests(cdpRequests, collected.resources, clickTs)
-
-    const ttfbValues = mergedRequests.map(r => r.ttfbMs).filter(v => typeof v === 'number' && Number.isFinite(v))
-    const apiTtfbMaxMs = ttfbValues.length > 0 ? Math.max(...ttfbValues) : null
+    const mergedRequests = mergeApiRequests(network.drain(), collected.resources, clickTs)
     const paintTs = typeof collected.firstPaintTs === 'number' && collected.firstPaintTs >= clickTs
       ? collected.firstPaintTs
       : interactiveTs
-    const clickToPaintMs = round2(Math.max(0, paintTs - clickTs))
-    const clickToInteractiveMs = round2(Math.max(0, interactiveTs - clickTs))
-    const inpMs = round2(extractInpMs(collected.events, clickTs))
-    const loaf = extractLoafSummary(collected.loafs, clickTs)
-    const loafAttribution = extractLoafAttribution(collected.loafs, clickTs)
 
-    return {
-      ok: true,
+    return buildRouteSampleSuccess({
       routeType,
       mode,
       sampleIndex,
       targetId,
-      apiTtfbMaxMs,
-      apiRequests: mergedRequests,
-      clickToPaintMs,
-      inpMs,
-      loafCount: loaf.count,
-      loafMaxMs: round2(loaf.maxMs),
-      loafBlockingMs: round2(loaf.blockingMs),
-      loafAttribution,
-      clickToInteractiveMs,
+      mergedRequests,
+      clickToPaintMs: round2(Math.max(0, paintTs - clickTs)),
+      clickToInteractiveMs: round2(Math.max(0, interactiveTs - clickTs)),
+      inpMs: round2(extractInpMs(collected.events, clickTs)),
+      loaf: extractLoafSummary(collected.loafs, clickTs),
+      loafAttribution: extractLoafAttribution(collected.loafs, clickTs),
       beforeMetrics,
       afterMetrics,
-      heapDeltaMb: round2(afterMetrics.jsHeapUsedMb - beforeMetrics.jsHeapUsedMb),
-      domNodesDelta: afterMetrics.domNodes - beforeMetrics.domNodes,
-      cdpNodesDelta: afterMetrics.cdpNodes - beforeMetrics.cdpNodes,
-      jsEventListenersDelta: afterMetrics.jsEventListeners - beforeMetrics.jsEventListeners,
-    }
+    })
   } catch (error) {
     network.drain()
-    return {
-      ok: false,
+    return buildRouteSampleFailure({ routeType, mode, sampleIndex, targetId, error, beforeMetrics })
+  }
+}
+
+export async function measureWarmReloadSample({
+  session,
+  routeType,
+  sampleIndex,
+  targetId,
+  waitReady,
+  timeoutMs,
+}) {
+  const { page, cdp, network } = session
+  const beforeMetrics = await samplePageResources(cdp, page, { includeDomBreakdown: false })
+  network.reset(beforeMetrics.cdpTimestampSec)
+  const navStartWall = performance.now()
+
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: timeoutMs })
+    const interactiveTs = await waitReady()
+    await page.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => setTimeout(resolve, 20))
+    }))
+    const collected = await page.evaluate(() => window.__ROUTE_BENCH__.collectSince(0))
+    const afterMetrics = await samplePageResources(cdp, page, { includeDomBreakdown: true })
+    const mergedRequests = mergeApiRequests(network.drain(), collected.resources, 0)
+    const wallDurationMs = round2(Math.max(0, performance.now() - navStartWall))
+    const clickToInteractiveMs = typeof interactiveTs === 'number' && Number.isFinite(interactiveTs) && interactiveTs > 0
+      ? round2(interactiveTs)
+      : wallDurationMs
+
+    return buildRouteSampleSuccess({
       routeType,
-      mode,
+      mode: 'warm-reload',
       sampleIndex,
       targetId,
-      error: error instanceof Error ? error.message : String(error),
-      apiTtfbMaxMs: null,
-      apiRequests: [],
-      clickToPaintMs: null,
-      inpMs: null,
-      loafCount: 0,
-      loafMaxMs: null,
-      loafBlockingMs: null,
-      loafAttribution: null,
-      clickToInteractiveMs: null,
+      mergedRequests,
+      clickToPaintMs: clickToInteractiveMs,
+      clickToInteractiveMs,
+      inpMs: 0,
+      loaf: extractLoafSummary(collected.loafs, 0),
+      loafAttribution: extractLoafAttribution(collected.loafs, 0),
       beforeMetrics,
-      afterMetrics: null,
-      heapDeltaMb: null,
-      domNodesDelta: null,
-      cdpNodesDelta: null,
-      jsEventListenersDelta: null,
-    }
+      afterMetrics,
+    })
+  } catch (error) {
+    network.drain()
+    return buildRouteSampleFailure({ routeType, mode: 'warm-reload', sampleIndex, targetId, error, beforeMetrics })
   }
-}
-
-async function scrollToTarget(page, containerSelector, targetSelector, timeoutMs) {
-  const locator = page.locator(targetSelector).first()
-  await scrollVirtualizedListToTarget(page, {
-    containerSelector,
-    targetSelector,
-    targetLocator: locator,
-    timeoutMs,
-  })
-  return locator
-}
-
-async function navigateUntimedToAnchor(session, topology, timeoutMs) {
-  const { page } = session
-  const anchor = topology.hotTargets.anchor
-  const serverIcon = await scrollToTarget(
-    page,
-    VIRTUAL_SCROLL_CONTAINERS.serverRail,
-    `[data-testid="community-server-icon-${anchor.serverId}"]`,
-    timeoutMs,
-  )
-  await serverIcon.click({ timeout: timeoutMs })
-  const anchorRow = await scrollToTarget(
-    page,
-    VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
-    `[data-testid="community-channel-row-${anchor.channelId}"]`,
-    timeoutMs,
-  )
-  if (!page.url().includes(anchor.channelId)) {
-    await anchorRow.click({ timeout: timeoutMs })
-  }
-  await waitConversationInteractive(page, {
-    channelId: anchor.channelId,
-    pathFragment: `/c/channels/${anchor.serverId}/${anchor.channelId}`,
-    timeoutMs,
-  })
-}
-
-async function navigateUntimedToHotForum(session, topology, timeoutMs) {
-  const { page } = session
-  const hotForum = topology.hotTargets.forum[0]
-  if (!page.url().includes(hotForum.serverId)) {
-    const serverIcon = await scrollToTarget(
-      page,
-      VIRTUAL_SCROLL_CONTAINERS.serverRail,
-      `[data-testid="community-server-icon-${hotForum.serverId}"]`,
-      timeoutMs,
-    )
-    await serverIcon.click({ timeout: timeoutMs })
-  }
-  const forumRow = await scrollToTarget(
-    page,
-    VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
-    `[data-testid="community-channel-row-${hotForum.forumId}"]`,
-    timeoutMs,
-  )
-  await forumRow.click({ timeout: timeoutMs })
-  await waitForumInteractive(page, { forumId: hotForum.forumId, timeoutMs })
-}
-
-async function navigateUntimedToDmBaseline(session, topology, timeoutMs) {
-  const { page } = session
-  const homeBtn = page.locator('[data-testid="community-home-button"]').first()
-  await homeBtn.click({ timeout: timeoutMs })
-  const baselineDm = topology.dms[topology.dms.length - 1]
-  const baselineRow = await scrollToTarget(
-    page,
-    VIRTUAL_SCROLL_CONTAINERS.dmList,
-    `[data-testid="community-dm-row-${baselineDm.id}"]`,
-    timeoutMs,
-  )
-  await baselineRow.click({ timeout: timeoutMs })
-  await waitConversationInteractive(page, {
-    channelId: baselineDm.id,
-    pathFragment: `/c/me/${baselineDm.id}`,
-    timeoutMs,
-  })
-}
-
-async function prepareRouteSwitchTarget({ session, routeType, target, topology, timeoutMs }) {
-  const { page } = session
-  if (routeType === 'server') {
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const targetSelector = `[data-testid="community-server-icon-${target.serverId}"]`
-    return {
-      targetId: target.serverId,
-      locator: page.locator(targetSelector).first(),
-      targetSelector,
-      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.serverRail,
-      targetPathFragment: `/c/channels/${target.serverId}`,
-      targetChannelId: target.landingChannelId,
-      surfaceKind: 'conversation',
-      waitReady: () => waitConversationInteractive(page, {
-        channelId: target.landingChannelId,
-        pathFragment: `/c/channels/${target.serverId}/${target.landingChannelId}`,
-        timeoutMs,
-      }),
-    }
-  }
-
-  if (routeType === 'text') {
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const targetSelector = `[data-testid="community-channel-row-${target.channelId}"]`
-    return {
-      targetId: target.channelId,
-      locator: page.locator(targetSelector).first(),
-      targetSelector,
-      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
-      targetPathFragment: `/c/channels/${target.serverId}/${target.channelId}`,
-      targetChannelId: target.channelId,
-      surfaceKind: 'conversation',
-      waitReady: () => waitConversationInteractive(page, {
-        channelId: target.channelId,
-        pathFragment: `/c/channels/${target.serverId}/${target.channelId}`,
-        timeoutMs,
-      }),
-    }
-  }
-
-  if (routeType === 'forum') {
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const targetSelector = `[data-testid="community-channel-row-${target.forumId}"]`
-    return {
-      targetId: target.forumId,
-      locator: page.locator(targetSelector).first(),
-      targetSelector,
-      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
-      targetPathFragment: `/c/channels/${target.serverId}/${target.forumId}`,
-      targetChannelId: target.forumId,
-      surfaceKind: 'forum',
-      waitReady: () => waitForumInteractive(page, { forumId: target.forumId, timeoutMs }),
-    }
-  }
-
-  if (routeType === 'post') {
-    await navigateUntimedToHotForum(session, topology, timeoutMs)
-    const targetSelector = `[data-testid="community-forum-post-${target.postId}"]`
-    return {
-      targetId: target.postId,
-      locator: page.locator(targetSelector).first(),
-      targetSelector,
-      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.forumPostList,
-      targetPathFragment: `/c/channels/${target.serverId}/${target.postId}`,
-      targetChannelId: target.postId,
-      surfaceKind: 'conversation',
-      waitReady: () => waitConversationInteractive(page, {
-        channelId: target.postId,
-        pathFragment: `/c/channels/${target.serverId}/${target.postId}`,
-        timeoutMs,
-      }),
-    }
-  }
-
-  if (routeType === 'dm') {
-    await navigateUntimedToDmBaseline(session, topology, timeoutMs)
-    const targetSelector = `[data-testid="community-dm-row-${target.dmId}"]`
-    return {
-      targetId: target.dmId,
-      locator: page.locator(targetSelector).first(),
-      targetSelector,
-      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.dmList,
-      targetPathFragment: `/c/me/${target.dmId}`,
-      targetChannelId: target.dmId,
-      surfaceKind: 'conversation',
-      waitReady: () => waitConversationInteractive(page, {
-        channelId: target.dmId,
-        pathFragment: `/c/me/${target.dmId}`,
-        timeoutMs,
-      }),
-    }
-  }
-
-  if (routeType === 'thread') {
-    const closeBtn = page.locator('button[aria-label="Back"]').first()
-    if (await closeBtn.isVisible().catch(() => false)) {
-      await closeBtn.click({ timeout: timeoutMs })
-      await page.locator('[data-testid="community-thread-split-panel"]').waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => {})
-    }
-    await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const targetSelector = `[data-testid="community-thread-indicator-${target.parentMessageId}"]`
-    return {
-      targetId: target.threadId,
-      locator: page.locator(targetSelector).first(),
-      targetSelector,
-      scrollContainerSelector: messageScrollerSelector(target.parentChannelId),
-      targetPathFragment: `/c/channels/${target.serverId}/${target.threadId}`,
-      targetChannelId: target.threadId,
-      surfaceKind: 'thread',
-      waitReady: () => waitConversationInteractive(page, {
-        channelId: target.threadId,
-        pathFragment: `/c/channels/${target.serverId}/${target.threadId}`,
-        splitPanel: true,
-        timeoutMs,
-      }),
-    }
-  }
-
-  throw new Error(`Unsupported routeType: ${routeType}`)
 }
 
 async function runSingleRouteSample({ session, routeType, mode, sampleIndex, target, topology, timeoutMs }) {
@@ -606,8 +472,12 @@ export async function runRouteBenchBrowser({
   routes,
   coldSamples,
   warmSamples,
+  warmReloadSamples = 0,
   timeoutMs = 30000,
   headless = true,
+  mobile = false,
+  networkProfile = 'none',
+  serviceWorkers = 'allow',
   cpuProfile = true,
   executablePath,
   onSample,
@@ -686,15 +556,36 @@ export async function runRouteBenchBrowser({
   }
 
   try {
+    const openSession = () => openFreshBenchSession({
+      browser,
+      baseUrl,
+      viewerAccount,
+      topology,
+      timeoutMs,
+      mobile,
+      networkProfile,
+      serviceWorkers,
+    })
+
     emitState({ phase: 'open-session', routeType: null, mode: null, sampleIndex: null, targetId: null })
-    session = await openFreshBenchSession({ browser, baseUrl, viewerAccount, topology, timeoutMs })
+    session = await openSession()
     trackMetrics(await samplePageResources(session.cdp, session.page, { includeDomBreakdown: true }))
     emitState({ phase: 'session-ready', routeType: null, mode: null, sampleIndex: null, targetId: null })
 
-    for (const routeType of routes) {
+    for (let routeIdx = 0; routeIdx < routes.length; routeIdx++) {
+      const routeType = routes[routeIdx]
       const targets = topology.hotTargets[routeType]
       if (!Array.isArray(targets) || targets.length === 0) {
         throw new Error(`No hot targets defined for routeType "${routeType}"`)
+      }
+
+      // Recycle browser context between route types so every route's cold samples start genuinely cold.
+      if (routeIdx > 0 && session) {
+        totalPageErrors += session.pageErrors.length
+        await session.close()
+        session = null
+        emitState({ phase: 'recycle-session', routeType, mode: 'cold', sampleIndex: 0, targetId: null })
+        session = await openSession()
       }
 
       const plan = planRouteBenchTargetSequence({ targets, coldSamples, warmSamples })
@@ -707,7 +598,7 @@ export async function runRouteBenchBrowser({
           await session.close()
           session = null
           emitState({ phase: 'recycle-session', routeType, mode: 'cold', sampleIndex: step.sampleIndex, targetId })
-          session = await openFreshBenchSession({ browser, baseUrl, viewerAccount, topology, timeoutMs })
+          session = await openSession()
           hydratedTargetsInCurrentContext.length = 0
         }
         emitState({ phase: 'route-sample', routeType, mode: 'cold', sampleIndex: step.sampleIndex, targetId })
@@ -751,6 +642,42 @@ export async function runRouteBenchBrowser({
         samples.push(sample)
         onSample?.(sample)
         emitState({ phase: 'route-sample', routeType, mode: 'warm', sampleIndex: i, targetId })
+      }
+
+      if (warmReloadSamples > 0) {
+        const reloadTarget = warmTargets[0]
+        const preparedReload = await prepareRouteSwitchTarget({
+          session,
+          routeType,
+          target: reloadTarget,
+          topology,
+          timeoutMs,
+        })
+        await settleTargetBeforeClick(session.page, {
+          locator: preparedReload.locator,
+          targetSelector: preparedReload.targetSelector,
+          scrollContainerSelector: preparedReload.scrollContainerSelector,
+          timeoutMs,
+        })
+        await preparedReload.locator.click({ timeout: timeoutMs })
+        await preparedReload.waitReady()
+
+        for (let i = 0; i < warmReloadSamples; i++) {
+          emitState({ phase: 'route-sample', routeType, mode: 'warm-reload', sampleIndex: i, targetId: preparedReload.targetId })
+          const sample = await measureWarmReloadSample({
+            session,
+            routeType,
+            sampleIndex: i,
+            targetId: preparedReload.targetId,
+            waitReady: preparedReload.waitReady,
+            timeoutMs,
+          })
+          trackMetrics(sample.beforeMetrics)
+          trackMetrics(sample.afterMetrics)
+          samples.push(sample)
+          onSample?.(sample)
+          emitState({ phase: 'route-sample', routeType, mode: 'warm-reload', sampleIndex: i, targetId: preparedReload.targetId })
+        }
       }
 
       if (cpuProfile !== false) {

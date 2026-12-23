@@ -9,6 +9,7 @@ import {
 import { ALL_DECLARED_SURFACES } from './config.mjs'
 import { BENCH_PASSWORD, OWNER_EMAIL, seedDataset } from './probes/dataset-seeder.mjs'
 import {
+  analyzeRichPreviewRevisitFloor,
   collectCommunityBootJsChunks,
   runBootAndScalingProbes,
   runChannelInteractionProbes,
@@ -18,6 +19,8 @@ import {
 } from './probes/shell-and-channel-probes.mjs'
 import {
   HOME_MODULE_ROUTE_PATHS,
+  MOBILE_CPU_THROTTLE_RATE,
+  MOBILE_VIEWPORT_METRICS,
   runHomeModuleRoutesProbe,
   runMemberProfileCardProbe,
   runMobileViewportNavigation,
@@ -32,9 +35,12 @@ import { runWorkThreadsProbe } from './probes/work-threads-probe.mjs'
 export {
   ALL_DECLARED_SURFACES,
   analyzeDocsSheetProbe,
+  analyzeRichPreviewRevisitFloor,
   collectCommunityBootJsChunks,
   DOCS_SHEET_BUDGET,
   HOME_MODULE_ROUTE_PATHS,
+  MOBILE_CPU_THROTTLE_RATE,
+  MOBILE_VIEWPORT_METRICS,
   runDocsSheetProbe,
   runHomeModuleRoutesProbe,
   runMemberProfileCardProbe,

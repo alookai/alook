@@ -35,6 +35,21 @@ on:
         type: number
         required: true
         default: 10
+      warm_reload_samples:
+        description: Warm reload (IDB+SW page.reload) samples per route type (0-10)
+        type: number
+        required: true
+        default: 2
+      mobile:
+        description: Run under emulated mobile profile (390x844 DPR=2, touch, 4x CPU, Fast-4G)
+        type: boolean
+        required: true
+        default: false
+      enforce_budget:
+        description: Fail workflow with non-zero exit when latency/LoAF/duplicate-request budgets are exceeded
+        type: boolean
+        required: true
+        default: true
       timeout_ms:
         description: Per-switch readiness timeout in milliseconds (3000-120000)
         type: number
@@ -70,6 +85,9 @@ jobs:
           BENCH_ROUTES: ${{ inputs.routes }}
           BENCH_COLD_SAMPLES: ${{ inputs.cold_samples }}
           BENCH_WARM_SAMPLES: ${{ inputs.warm_samples }}
+          BENCH_WARM_RELOAD_SAMPLES: ${{ inputs.warm_reload_samples }}
+          BENCH_MOBILE: ${{ inputs.mobile }}
+          BENCH_ENFORCE_BUDGET: ${{ inputs.enforce_budget }}
           BENCH_TIMEOUT_MS: ${{ inputs.timeout_ms }}
         run: |
           set -euo pipefail
@@ -89,6 +107,18 @@ jobs:
             echo "Invalid warm_samples (expected 1-50): $BENCH_WARM_SAMPLES" >&2
             exit 1
           fi
+          if ! [[ "$BENCH_WARM_RELOAD_SAMPLES" =~ ^[0-9]+$ ]] || [ "$BENCH_WARM_RELOAD_SAMPLES" -lt 0 ] || [ "$BENCH_WARM_RELOAD_SAMPLES" -gt 10 ]; then
+            echo "Invalid warm_reload_samples (expected 0-10): $BENCH_WARM_RELOAD_SAMPLES" >&2
+            exit 1
+          fi
+          case "$BENCH_MOBILE" in
+            true|false) ;;
+            *) echo "Invalid mobile (expected true|false): $BENCH_MOBILE" >&2; exit 1 ;;
+          esac
+          case "$BENCH_ENFORCE_BUDGET" in
+            true|false) ;;
+            *) echo "Invalid enforce_budget (expected true|false): $BENCH_ENFORCE_BUDGET" >&2; exit 1 ;;
+          esac
           if ! [[ "$BENCH_TIMEOUT_MS" =~ ^[0-9]+$ ]] || [ "$BENCH_TIMEOUT_MS" -lt 3000 ] || [ "$BENCH_TIMEOUT_MS" -gt 120000 ]; then
             echo "Invalid timeout_ms (expected 3000-120000): $BENCH_TIMEOUT_MS" >&2
             exit 1
@@ -108,17 +138,30 @@ jobs:
           BENCH_ROUTES: ${{ inputs.routes }}
           BENCH_COLD_SAMPLES: ${{ inputs.cold_samples }}
           BENCH_WARM_SAMPLES: ${{ inputs.warm_samples }}
+          BENCH_WARM_RELOAD_SAMPLES: ${{ inputs.warm_reload_samples }}
+          BENCH_MOBILE: ${{ inputs.mobile }}
+          BENCH_ENFORCE_BUDGET: ${{ inputs.enforce_budget }}
           BENCH_TIMEOUT_MS: ${{ inputs.timeout_ms }}
           OUT_DIR: src/benchmark/artifacts/route-bench-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "$BENCH_MOBILE" = "true" ]; then
+            EXTRA_ARGS+=(--mobile)
+          fi
+          if [ "$BENCH_ENFORCE_BUDGET" = "true" ]; then
+            EXTRA_ARGS+=(--enforce-budget)
+          fi
           pnpm --filter @alook/benchmark exec tsx src/cli.mjs route-bench \
             --base-url "$LOADTEST_BASE_URL" \
             --scale "$BENCH_SCALE" \
             --routes "$BENCH_ROUTES" \
             --cold-samples "$BENCH_COLD_SAMPLES" \
             --warm-samples "$BENCH_WARM_SAMPLES" \
+            --warm-reload-samples "$BENCH_WARM_RELOAD_SAMPLES" \
             --timeout-ms "$BENCH_TIMEOUT_MS" \
-            --out-dir "$GITHUB_WORKSPACE/$OUT_DIR"
+            --out-dir "$GITHUB_WORKSPACE/$OUT_DIR" \
+            "${EXTRA_ARGS[@]}"
 
       - name: Publish step summary
         if: always()

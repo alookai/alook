@@ -242,6 +242,96 @@ export function analyzeInboxToggleFloor({
   }
 }
 
+export function analyzeRichPreviewRevisitFloor({
+  scenario = 'warm_rich_preview_revisit',
+  skeletonCount = 0,
+  iframeRemountCount = 0,
+  blockingPreviewRequests = [],
+}) {
+  const hazards = []
+  if (skeletonCount > 0) {
+    hazards.push({
+      ruleId: 'runtime-rich-preview-revisit-skeleton-flash',
+      category: 'rich-preview-revisit-floor',
+      severity: 'error',
+      scenario,
+      skeletonCount,
+      reason: `Warm rich-preview revisit "${scenario}" flashed ${skeletonCount} skeleton node(s) (budget: 0).`,
+    })
+  }
+  if (iframeRemountCount > 0) {
+    hazards.push({
+      ruleId: 'runtime-rich-preview-revisit-iframe-remount',
+      category: 'rich-preview-revisit-floor',
+      severity: 'error',
+      scenario,
+      iframeRemountCount,
+      reason: `Warm rich-preview revisit "${scenario}" remounted ${iframeRemountCount} preview <iframe> node(s) (budget: 0).`,
+    })
+  }
+  if (blockingPreviewRequests.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-rich-preview-revisit-blocking-fetch',
+      category: 'rich-preview-revisit-floor',
+      severity: 'error',
+      scenario,
+      blockingPreviewRequests,
+      reason: `Warm rich-preview revisit "${scenario}" fired ${blockingPreviewRequests.length} blocking preview/attachment request(s) (budget: 0): ${blockingPreviewRequests.join(', ')}.`,
+    })
+  }
+  return {
+    scenario,
+    skeletonCount,
+    iframeRemountCount,
+    blockingPreviewRequests,
+    hazards,
+  }
+}
+
+export async function startIframeRemountObserver(page, key) {
+  if (typeof page?.evaluate !== 'function') return
+  await page.evaluate((observerKey) => {
+    const store = (window.__uiPerfIframeObservers ??= {})
+    store[observerKey]?.disconnect?.()
+    let disconnectedCount = 0
+    let connectedCount = 0
+    const countIframes = (node) => {
+      if (!(node instanceof Element)) return 0
+      let n = node.tagName === 'IFRAME' ? 1 : 0
+      if (node.childElementCount > 0) n += node.querySelectorAll('iframe').length
+      return n
+    }
+    const observer = new MutationObserver((records) => {
+      for (const rec of records) {
+        for (const removed of rec.removedNodes) disconnectedCount += countIframes(removed)
+        for (const added of rec.addedNodes) connectedCount += countIframes(added)
+      }
+    })
+    observer.observe(document.documentElement, { childList: true, subtree: true })
+    store[observerKey] = {
+      disconnect: () => {
+        observer.disconnect()
+        delete store[observerKey]
+        return {
+          disconnectedCount,
+          connectedCount,
+          remountCount: Math.min(disconnectedCount, connectedCount),
+        }
+      },
+    }
+  }, key)
+}
+
+export async function stopIframeRemountObserver(page, key) {
+  if (typeof page?.evaluate !== 'function') {
+    return { disconnectedCount: 0, connectedCount: 0, remountCount: 0 }
+  }
+  return page.evaluate((observerKey) => {
+    const store = window.__uiPerfIframeObservers
+    return store?.[observerKey]?.disconnect?.() ?? { disconnectedCount: 0, connectedCount: 0, remountCount: 0 }
+  }, key)
+}
+
 export async function startDomSelectorObserver(page, key, selector) {
   await page.evaluate(({ observerKey, targetSelector }) => {
     const store = (window.__uiPerfDomObservers ??= {})

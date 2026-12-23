@@ -271,12 +271,12 @@ export function renderAttributionMarkdown(report) {
   lines.push('## API Endpoint Latency & Server-Timing Breakdown', '')
   if (endpoints.length > 0) {
     lines.push(
-      '| Endpoint | N | TTFB (ms P50/P95) | Download (ms P50/P95) | Transfer (B P50) | Server Total (ms P50/P95) | Net Overhead (ms P50/P95) | D1 Max (ms P50/P95) | Server-Timing Stages (P50/P95) |',
-      '|---|---:|---:|---:|---:|---:|---:|---|---|',
+      '| Endpoint | N | TTFB (ms P50/P95) | Download (ms P50/P95) | Transfer (B P50) | Server Total (ms P50/P95) | Net Overhead (ms P50/P95) | D1 Rows Read (P50/P95) | D1 Max (ms P50/P95) | Server-Timing Stages (P50/P95) |',
+      '|---|---:|---:|---:|---:|---:|---:|---:|---|---|',
     )
     for (const [key, stat] of endpoints.slice(0, 20)) {
       lines.push(
-        `| \`${escapeMdCell(key)}\` | ${stat.count} | ${fmtPair(stat.ttfbMs)} | ${fmtPair(stat.downloadMs)} | ${fmtNum(stat.transferSize?.p50, 0)} | ${fmtPair(stat.serverTotalMs)} | ${fmtPair(stat.networkOverheadMs)} | ${formatD1MaxCell(stat.d1Max)} | ${formatStagesSummary(stat.stages)} |`,
+        `| \`${escapeMdCell(key)}\` | ${stat.count} | ${fmtPair(stat.ttfbMs)} | ${fmtPair(stat.downloadMs)} | ${fmtNum(stat.transferSize?.p50, 0)} | ${fmtPair(stat.serverTotalMs)} | ${fmtPair(stat.networkOverheadMs)} | ${fmtPair(stat.d1RowsRead, 0)} | ${formatD1MaxCell(stat.d1Max)} | ${formatStagesSummary(stat.stages)} |`,
       )
     }
     lines.push('')
