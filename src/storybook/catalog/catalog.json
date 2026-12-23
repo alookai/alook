@@ -5822,7 +5822,7 @@
         "TileAvatar",
         "TileIcon",
         "TilePulseDot",
-        "TileStepRow",
+        "TileStepRows",
         "TileSvg",
         "TileWindow"
       ],
