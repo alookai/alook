@@ -314,8 +314,12 @@ describe("account-env & dual launch injection", () => {
     vi.stubEnv("HTTP_PROXY", "");
     vi.stubEnv("HTTPS_PROXY", "");
     vi.stubEnv("ALL_PROXY", "socks5h://127.0.0.1:1080");
-    vi.stubEnv("NO_PROXY", "*.corp.local");
-    vi.stubEnv("no_proxy", "10.0.0.0/8");
+    if (process.platform === "win32") {
+      vi.stubEnv("NO_PROXY", "*.corp.local,10.0.0.0/8");
+    } else {
+      vi.stubEnv("NO_PROXY", "*.corp.local");
+      vi.stubEnv("no_proxy", "10.0.0.0/8");
+    }
 
     const broker = new CredentialBroker({ upstreamBaseUrl: "https://upstream.test", voucherDir: makeTmp() });
     const agyHost = createDaemonAgentDriverHost(makeContext(broker, {

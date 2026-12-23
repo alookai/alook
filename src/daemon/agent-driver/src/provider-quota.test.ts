@@ -494,7 +494,7 @@ describe("readBuiltinProviderQuota", () => {
       if (mode === "head") {
         const httpResp = `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(okPayload)}\r\nConnection: close\r\n\r\n${okPayload}`;
         clientSocket.write(`HTTP/1.1 200 Connection Established\r\n\r\n${httpResp}`);
-        clientSocket.end();
+        clientSocket.resume();
         return;
       }
       clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
