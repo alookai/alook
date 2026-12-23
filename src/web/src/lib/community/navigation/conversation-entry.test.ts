@@ -967,9 +967,14 @@ describe("local New boundary derivation and cross-window lookup", () => {
     // Before initial WS auth: stays at default 5_000ms.
     expect(getStaleTime(options)).toBe(CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS)
 
-    // Once WS authenticates and is connected with matching disconnectEpoch, pointer, and latestSeq: extends to 60_000ms.
+    // Pre-auth entries MUST NOT be promoted to 60_000ms after markAccessConnected(): they return 0 to revalidate once.
     runtime.ws.actions.markAccessConnected()
     runtime.ws.actions.setConnectionStatus("connected")
+    expect(getStaleTime(options)).toBe(0)
+
+    // A fresh entry fetched while WS is live stamps live disconnectEpoch and extends staleTime to 60_000ms.
+    load.mockResolvedValueOnce(entry())
+    await client.query({ ...conversationEntryOptions(client, target), select: undefined })
     expect(getStaleTime(options)).toBe(CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS)
 
     // Negative case 1: WS reconnecting or failed drops staleTime to 0 immediately.

@@ -201,4 +201,69 @@ describe("native navigation warming and DM consumer mounting", () => {
     }
   })
 
+  it("prevents cutoff ping-pong between concurrent useChannelMetadata and useDmMessages and skips hover prefetch on active channels", async () => {
+    const owner = await createCommunityQueryOwner()
+    owner.runtime.ws.actions.markAccessConnected()
+    owner.runtime.ws.actions.setConnectionStatus("connected")
+    const entry1 = dmConversationEntryFixture()
+    const entry2 = {
+      ...dmConversationEntryFixture(),
+      readState: { ...entry1.readState, lastReadMessageId: "m2", lastReadSeq: 2 },
+      readStateRevision: 5,
+      newBoundary: { afterSeq: 2, target: null },
+      messages: [...entry1.messages, { ...entry1.messages[0]!, id: "m2", seq: 2, content: "Second" }],
+      page: { ...entry1.page, latestSeq: 2 },
+    }
+    await publishCommunityLiveSnapshot(owner.client, {
+      snapshot: { kind: "dms", data: { conversations: [dmListRowFixture({ id: "c1", userId: "peer", name: "Peer", discriminator: "0042", avatarVersion: 0, avatar: "P", status: "offline", preview: "" })] } },
+      proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
+    })
+    load.mockImplementation(async (url: string) => (url.includes("newAfterSeq=2") ? entry2 : entry1))
+
+    let currentIntent = { href: "/c/me/c1", id: 1 }
+    const wrapper = ({ children }: React.PropsWithChildren) => (
+      <QueryClientProvider client={owner.client}>
+        <CommunityDbProvider registry={owner.registry}>
+          <CommunityRouteContext value={{ navigation: { entryIntent: currentIntent } } as never}>{children}</CommunityRouteContext>
+        </CommunityDbProvider>
+      </QueryClientProvider>
+    )
+
+    const view = renderHook(() => ({ metadata: useChannelMetadata(null, "c1"), messages: useDmMessages("c1") }), { wrapper })
+    await waitFor(() => expect(view.result.current.metadata.canRead).toBe(true))
+    expect(load).toHaveBeenCalledTimes(1)
+
+    // Advance read pointer while both observers are mounted -> hovering active channel must NOT trigger a refetch.
+    await act(async () => {
+      await ingestReadStateSnapshot(owner.registry, {
+        revision: 5,
+        readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadAt: "2026-10-01T00:02:00.000Z", lastReadSeq: 2 }],
+      })
+    })
+    await prepareNavigationMetadata(owner.client, "/c/me/c1")
+    expect(load).toHaveBeenCalledTimes(1)
+
+    // New entryIntent updates messages cutoff to 2 -> refetches exactly once (metadata observer does NOT ping-pong back to 1).
+    currentIntent = { href: "/c/me/c1", id: 2 }
+    view.rerender()
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    expect(load.mock.calls[1]![0]).toContain("newAfterSeq=2")
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(load).toHaveBeenCalledTimes(2)
+
+    // Subsequent hover after another read advance still skips active mounted query (0 wasted requests).
+    await act(async () => {
+      await ingestReadStateSnapshot(owner.registry, {
+        revision: 6,
+        readStates: [{ channelId: "c1", lastReadMessageId: "m3", lastReadAt: "2026-10-01T00:03:00.000Z", lastReadSeq: 3 }],
+      })
+    })
+    await prepareNavigationMetadata(owner.client, "/c/me/c1")
+    expect(load).toHaveBeenCalledTimes(2)
+    view.unmount()
+  })
+
 })

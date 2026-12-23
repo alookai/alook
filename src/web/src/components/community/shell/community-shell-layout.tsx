@@ -717,7 +717,7 @@ export function CommunityShellLayout({
   const isDesktop = breakpoint === "desktop"
   const isMobileList = breakpoint === "mobile" && surface === "list"
   const isMobileDetail = breakpoint === "mobile" && surface === "detail"
-  const { railHidden: mobileRailHidden, sidebarHidden: mobileSidebarHidden } = useStaggeredMobileBackground(isMobileDetail, breakpoint === "mobile")
+  const { railHidden: mobileRailHidden, sidebarHidden: mobileSidebarHidden } = useStaggeredMobileBackground(isMobileDetail)
   const isInitial = breakpoint === "unknown"
   const isInitialDetail = isInitial && surface === "detail"
   const sidebarMobileActive = breakpoint === "mobile" || (isInitial && surface === "list")

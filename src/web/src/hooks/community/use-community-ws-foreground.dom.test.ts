@@ -3,7 +3,7 @@ import { messageResourceFixture, currentCommunityEventFixture, forumSidebarEnvel
 import { getCapturedRuntime } from "../../test/community-ws/test-harness"
 import { act } from "@/test/react-dom-harness"
 import { conversationEntryFixture, conversationEntryTarget } from "@/test/conversation-entry-fixtures"
-import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
+import { CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS, conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { useMessages } from "./use-messages"
@@ -63,7 +63,7 @@ async function mountWarmEntryRecovery(recover: (fresh: ReturnType<typeof convers
     const resource = await publishConversationEntry(capturedQueryClient, target, packet, {
       token: captureCommunityLiveSnapshotToken(capturedQueryClient, target.channelId),
     })
-    capturedQueryClient.setQueryData(conversationEntryOptions(capturedQueryClient, target).queryKey, resource, { updatedAt: Date.now() - 6000 })
+    capturedQueryClient.setQueryData(conversationEntryOptions(capturedQueryClient, target).queryKey, resource, { updatedAt: Date.now() - (CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS + 1_000) })
     getCapturedRuntime().ui.actions.subscribe({ channelId: target.channelId })
   })
   const fresh = { ...packet, messages: [...packet.messages, { ...packet.messages[0], id: "m2", seq: 2, content: "Foreground body" }],
@@ -106,7 +106,7 @@ describe("community foreground message reconciliation", () => {
     const resource = await publishConversationEntry(client, target, packet, {
       token: captureCommunityLiveSnapshotToken(client, target.channelId),
     })
-    client.setQueryData(conversationEntryOptions(client, target).queryKey, resource, { updatedAt: Date.now() - 6000 })
+    client.setQueryData(conversationEntryOptions(client, target).queryKey, resource, { updatedAt: Date.now() - (CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS + 1_000) })
     await act(async () => { getCapturedRuntime().ui.actions.subscribe({ channelId: target.channelId }) })
     let rejectEntry!: (error: Error) => void
     const entryTransport = new Promise<never>((_, reject) => { rejectEntry = reject })

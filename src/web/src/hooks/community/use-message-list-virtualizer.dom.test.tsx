@@ -2405,34 +2405,64 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     view.unmount()
   })
 
-  it("avoids synchronous window.innerWidth reads in shouldDeferWarmOverscan on warm mobile renders once scroll rect is cached", () => {
-    const scopeKey = "scope-warm-mobile-no-inner-width"
-    recordObservedScrollRect(scopeKey, 390, 736)
-    const items = Array.from({ length: 12 }, (_, idx) => makeMessageItem(`mob-${idx}`, idx + 1))
-    const control = createMockScrollBridgeControl()
-    const view = render(
-      <VirtualListHarness
-        items={items}
-        scopeKey={scopeKey}
-        scrollBridgeControl={control}
-        scrollerStyle={{ overflow: "auto", height: 736, width: 390 }}
-      />,
-    )
+  it("defers overscan on cold mobile (!hasObserved, innerWidth < 640) and avoids innerWidth reads once scroll rect is cached", () => {
     const prevDescriptor = Object.getOwnPropertyDescriptor(window, "innerWidth")
-    const innerWidthGetter = vi.fn(() => 390)
-    Object.defineProperty(window, "innerWidth", { configurable: true, get: innerWidthGetter })
+    const rafCallbacks: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
     try {
-      view.rerender(
+      // Cold mobile (!hasObserved): innerWidth = 390 defers overscan until 2 rAFs complete.
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
+      const coldItems = Array.from({ length: 12 }, (_, idx) => makeMessageItem(`cold-mob-${idx}`, idx + 1))
+      const coldControl = createMockScrollBridgeControl()
+      let coldVirt: VirtualizerInstance | null = null
+      const coldView = render(
         <VirtualListHarness
-          items={[...items, makeMessageItem("mob-12", 13)]}
-          scopeKey={scopeKey}
-          scrollBridgeControl={control}
+          items={coldItems}
+          scopeKey="scope-cold-mobile-defer-overscan"
+          scrollBridgeControl={coldControl}
+          scrollerStyle={{ overflow: "auto", height: 736, width: 390 }}
+          onVirtualizer={(instance) => { coldVirt = instance }}
+        />,
+      )
+      expect(coldVirt!.options.overscan).toBe(0)
+      act(() => { rafCallbacks.shift()?.(16) })
+      expect(coldVirt!.options.overscan).toBe(0)
+      act(() => { rafCallbacks.shift()?.(32) })
+      expect(coldVirt!.options.overscan).toBeGreaterThan(0)
+      coldView.unmount()
+
+      // Warm mobile (hasObserved): rerender reads cached scopeObserved.rect.width with 0 window.innerWidth reads.
+      const warmScopeKey = "scope-warm-mobile-no-inner-width"
+      recordObservedScrollRect(warmScopeKey, 390, 736)
+      const warmItems = Array.from({ length: 12 }, (_, idx) => makeMessageItem(`mob-${idx}`, idx + 1))
+      const warmControl = createMockScrollBridgeControl()
+      const warmView = render(
+        <VirtualListHarness
+          items={warmItems}
+          scopeKey={warmScopeKey}
+          scrollBridgeControl={warmControl}
+          scrollerStyle={{ overflow: "auto", height: 736, width: 390 }}
+        />,
+      )
+      const innerWidthGetter = vi.fn(() => 390)
+      Object.defineProperty(window, "innerWidth", { configurable: true, get: innerWidthGetter })
+      warmView.rerender(
+        <VirtualListHarness
+          items={[...warmItems, makeMessageItem("mob-12", 13)]}
+          scopeKey={warmScopeKey}
+          scrollBridgeControl={warmControl}
           scrollerStyle={{ overflow: "auto", height: 736, width: 390 }}
         />,
       )
       expect(innerWidthGetter).not.toHaveBeenCalled()
-      view.unmount()
+      warmView.unmount()
     } finally {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
       if (prevDescriptor) Object.defineProperty(window, "innerWidth", prevDescriptor)
       else Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 })
     }

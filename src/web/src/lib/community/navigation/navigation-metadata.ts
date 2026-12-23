@@ -1,6 +1,7 @@
 import { forumTagFromUrl, readForumTagSelection } from "../channels/forum-tag-selection"
 import { noop, QueryObserver, type QueryClient } from "@tanstack/react-query"
-import { conversationEntryOptions } from "./conversation-entry"
+import { conversationEntryOptions, type ConversationEntryResource } from "./conversation-entry"
+import { isChannelMetadataTokenCurrent } from "./conversation-qualification"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import { communityKeys } from "@/lib/query-keys"
@@ -75,6 +76,10 @@ export function prepareNavigationMetadata(queryClient: QueryClient, href: string
     tag = selected === "All" ? null : selected
   }
   const options = conversationEntryOptions(queryClient, { serverId, channelId, anchorSeq, tag })
+  const existing = queryClient.getQueryCache().find<ConversationEntryResource>({ queryKey: options.queryKey, exact: true })
+  if (existing?.isActive() && existing.state.data && isChannelMetadataTokenCurrent(existing.state.data.proof)) {
+    return
+  }
   const observer = new QueryObserver(queryClient, { ...options, enabled: false })
   const unsubscribe = observer.subscribe(noop)
   return queryClient.query({ ...options, select: undefined }).catch(noop).finally(unsubscribe)

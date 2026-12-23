@@ -653,7 +653,11 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
       }
       const wsState = resource.proof.registry?.runtime.ws.get()
       if (!wsState) return CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS
-      if (wsState.disconnectEpoch !== resource.proof.disconnectEpoch || wsState.connectionStatus !== "connected") return 0
+      if (wsState.connectionStatus !== "connected") return 0
+      if (resource.proof.disconnectEpoch === null) {
+        return wsState.accessConnected ? 0 : CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS
+      }
+      if (wsState.disconnectEpoch !== resource.proof.disconnectEpoch) return 0
       return wsState.accessConnected ? CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS : CONVERSATION_ENTRY_DEFAULT_STALE_TIME_MS
     },
     gcTime: typeof window === "undefined" ? Infinity : 5 * 60 * 1000,

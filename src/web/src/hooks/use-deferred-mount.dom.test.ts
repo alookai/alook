@@ -195,22 +195,48 @@ describe("useStaggeredMobileBackground", () => {
     }
   })
 
-  it("skips window.matchMedia during render when isNarrowOverride is supplied", () => {
-    const matchMediaSpy = vi.spyOn(window, "matchMedia")
+  it("caches narrow viewport state across rerenders without calling window.matchMedia or window.innerWidth on transitions", () => {
+    const prevWidth = window.innerWidth
+    let width = 390
+    let matches = true
+    let changeHandler: (() => void) | null = null
+    const innerWidthGetter = vi.fn(() => width)
+    Object.defineProperty(window, "innerWidth", { configurable: true, get: innerWidthGetter })
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: query === "(max-width: 639px)" && matches,
+      addEventListener: (_event: string, listener: () => void) => { changeHandler = listener },
+      removeEventListener: vi.fn(),
+    }) as unknown as MediaQueryList)
     const { flush } = stubRaf()
-    function OverrideHarness({ detail, narrow }: { detail: boolean; narrow: boolean }) {
-      const { railHidden, sidebarHidden } = useStaggeredMobileBackground(detail, narrow)
-      return createElement("div", { "data-testid": "bg-override", "data-rail": String(railHidden), "data-sidebar": String(sidebarHidden) })
+    function BgHarness({ detail }: { detail: boolean }) {
+      const { railHidden, sidebarHidden } = useStaggeredMobileBackground(detail)
+      return createElement("div", { "data-testid": "bg-cached", "data-rail": String(railHidden), "data-sidebar": String(sidebarHidden) })
     }
-    const view = render(createElement(OverrideHarness, { detail: false, narrow: true }))
-    view.rerender(createElement(OverrideHarness, { detail: true, narrow: true }))
-    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-rail", "false")
-    act(flush)
-    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-rail", "true")
-    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-sidebar", "false")
-    act(flush)
-    expect(screen.getByTestId("bg-override")).toHaveAttribute("data-sidebar", "true")
-    expect(matchMediaSpy).not.toHaveBeenCalled()
-    view.unmount()
+    try {
+      const view = render(createElement(BgHarness, { detail: false }))
+      innerWidthGetter.mockClear()
+      matchMediaSpy.mockClear()
+
+      view.rerender(createElement(BgHarness, { detail: true }))
+      expect(screen.getByTestId("bg-cached")).toHaveAttribute("data-rail", "false")
+      act(flush)
+      expect(screen.getByTestId("bg-cached")).toHaveAttribute("data-rail", "true")
+      expect(screen.getByTestId("bg-cached")).toHaveAttribute("data-sidebar", "false")
+      act(flush)
+      expect(screen.getByTestId("bg-cached")).toHaveAttribute("data-sidebar", "true")
+      expect(matchMediaSpy).not.toHaveBeenCalled()
+      expect(innerWidthGetter).not.toHaveBeenCalled()
+
+      // Viewport resize across the 640px boundary updates cached isNarrow via MQL change listener.
+      width = 1024
+      matches = false
+      act(() => { changeHandler?.() })
+      view.rerender(createElement(BgHarness, { detail: false }))
+      expect(screen.getByTestId("bg-cached")).toHaveAttribute("data-rail", "false")
+      expect(screen.getByTestId("bg-cached")).toHaveAttribute("data-sidebar", "false")
+      view.unmount()
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth })
+    }
   })
 })
