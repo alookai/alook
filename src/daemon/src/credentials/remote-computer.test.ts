@@ -501,8 +501,18 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     fs.writeFileSync(path.join(dir, "b.txt"), "def");
 
     // Validation and boundary cases across host ops
-    await expect(executeHostComputerOp("hostInfo", "not-obj")).rejects.toMatchObject({ code: "invalid_argument" });
-    await expect(executeHostComputerOp("shell", { command: "" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(executeHostComputerOp("hostInfo", "not-obj")).rejects.toMatchObject({
+      code: "invalid_argument",
+      hint: expect.stringContaining("alook computer schema hostInfo"),
+    });
+    await expect(executeHostComputerOp("shell", { command: "" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      hint: expect.stringContaining("alook computer schema shell"),
+    });
+    await expect(executeHostComputerOp("readFile")).rejects.toMatchObject({
+      code: "invalid_argument",
+      hint: expect.stringContaining("alook computer schema readFile"),
+    });
     await expect(executeHostComputerOp("shell", { command: "x".repeat(70_000) })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(executeHostComputerOp("shell", { command: "echo hi", cwd: path.join(dir, "no-such-dir") })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(executeHostComputerOp("shell", { command: "echo hi", cwd: filePath })).rejects.toMatchObject({ code: "invalid_argument" });

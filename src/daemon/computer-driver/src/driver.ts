@@ -16,7 +16,7 @@ import {
 import { createBuiltinComputerProvider } from "./providers/registry.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
 import { assertAppAllowed, assertKeyComboAllowed } from "./safety.js";
-import { COMPUTER_BATCH_MAX_STEPS, isKnownComputerOp } from "./schema.js";
+import { COMPUTER_BATCH_MAX_STEPS, describeComputerSchema, isKnownComputerOp } from "./schema.js";
 import { ComputerTreeBaselines, DEFAULT_BASELINE_MAX_WINDOWS, filterTreeText, parseTreeLines } from "./tree.js";
 
 export const DEFAULT_WAIT_TIMEOUT_MS = 10_000;
@@ -106,8 +106,20 @@ function stripReservedKeys(value: unknown): unknown {
   return out;
 }
 
-function assertParamsObject<T>(value: unknown, op: string): T {
-  assertArg(Boolean(value) && typeof value === "object" && !Array.isArray(value), `Command "${op}" requires a params object.`);
+function schemaUsageHint(op: ComputerCommandOp): string {
+  const schema = describeComputerSchema(op);
+  const prefix = schema.example ? `Pass --json '${JSON.stringify(schema.example)}' or run ` : "Run ";
+  return `${prefix}\`alook computer schema ${op}\` to inspect required params.`;
+}
+
+function assertParamsObject<T>(value: unknown, op: ComputerCommandOp): T {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    const required = Object.entries(describeComputerSchema(op).params)
+      .filter(([, desc]) => /\(required[,)]/.test(desc))
+      .map(([name]) => name);
+    const suffix = required.length > 0 ? ` (required: ${required.join(", ")})` : "";
+    throw new ComputerError("invalid_argument", `Command "${op}" requires a params object${suffix}.`, schemaUsageHint(op));
+  }
   return stripReservedKeys(value) as T;
 }
 
@@ -654,7 +666,14 @@ export function createComputerDriverWithProvider(
   function execute(command: { op: string; params?: unknown }): Promise<unknown>;
   async function execute(command: { op: string; params?: unknown }): Promise<unknown> {
     assertArg(Boolean(command) && typeof command === "object" && isComputerCommandOp(command.op), `Unknown computer command op "${String((command as { op?: unknown } | undefined)?.op)}".`);
-    return commandHandlers[command.op]!(command.params);
+    try {
+      return await commandHandlers[command.op]!(command.params);
+    } catch (err) {
+      if (isComputerError(err) && err.code === "invalid_argument" && !err.hint) {
+        throw new ComputerError(err.code, err.message, schemaUsageHint(command.op), err.details);
+      }
+      throw err;
+    }
   }
 
   async function executeBatch(

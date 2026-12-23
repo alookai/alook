@@ -473,29 +473,43 @@ async function execStat(params: Record<string, unknown>): Promise<Record<string,
   }
 }
 
+function hostSchemaUsageHint(op: HostComputerOp): string {
+  const schema = HOST_SCHEMA_BY_OP.get(op);
+  const prefix = schema?.example ? `Pass --json '${JSON.stringify(schema.example)}' or run ` : "Run ";
+  return `${prefix}\`alook computer schema ${op}\` to inspect required params.`;
+}
+
 export async function executeHostComputerOp(op: HostComputerOp, rawParams?: unknown): Promise<unknown> {
-  const params = requireParamsObject(op, rawParams);
-  switch (op) {
-    case "hostInfo":
-      return {
-        platform: process.platform,
-        arch: process.arch,
-        hostname: os.hostname(),
-        homeDir: os.homedir(),
-        cwd: process.cwd(),
-        tmpdir: os.tmpdir(),
-        nodeVersion: process.version,
-      };
-    case "shell":
-      return execShell(params);
-    case "readFile":
-      return execReadFile(params);
-    case "writeFile":
-      return execWriteFile(params);
-    case "listDir":
-      return execListDir(params);
-    case "stat":
-      return execStat(params);
+  try {
+    const params = requireParamsObject(op, rawParams);
+    switch (op) {
+      case "hostInfo":
+        return {
+          platform: process.platform,
+          arch: process.arch,
+          hostname: os.hostname(),
+          homeDir: os.homedir(),
+          cwd: process.cwd(),
+          tmpdir: os.tmpdir(),
+          nodeVersion: process.version,
+        };
+      case "shell":
+        return await execShell(params);
+      case "readFile":
+        return await execReadFile(params);
+      case "writeFile":
+        return await execWriteFile(params);
+      case "listDir":
+        return await execListDir(params);
+      case "stat":
+        return await execStat(params);
+    }
+  } catch (err) {
+    const typed = err as { code?: unknown; hint?: unknown };
+    if (typed && typed.code === "invalid_argument" && !typed.hint) {
+      typed.hint = hostSchemaUsageHint(op);
+    }
+    throw err;
   }
 }
 
