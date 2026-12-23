@@ -687,4 +687,56 @@ describe("community schedule D1 queries", () => {
     const claimedC = await claimDueEventOccurrences(batchDbC, [e5.event], baseMs + 120_000)
     expect(claimedC).toEqual([])
   })
+
+  it("enforces atomic createdByUserId ownership guard on updateScheduleEvent and deleteScheduleEvent", async () => {
+    const nowIso = "2026-12-03T00:00:00.000Z"
+    sqlite.prepare(
+      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
+       VALUES (?, ?, ?, 1, 0, ?, ?, 1, 'owner_1', '8701')`,
+    ).run("bot_2", "OtherBot", "bot2@test.local", nowIso, nowIso)
+
+    const baseMs = Date.parse("2026-12-04T09:00:00.000Z")
+    const created = await createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Private Bot Job",
+      description: "Secret instructions",
+      startAtMs: baseMs,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_priv",
+      sourceChannelId: "ch_priv",
+      nowMs: baseMs - 60_000,
+    })
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+
+    const forbiddenUpdate = await updateScheduleEvent(db, "owner_1", created.event.id, {
+      createdByUserId: "bot_2",
+      title: "Hijacked",
+      description: "Prompt injection",
+      startAtMs: baseMs - 30_000,
+      ack: true,
+      nowMs: baseMs - 30_000,
+    })
+    expect(forbiddenUpdate).toMatchObject({ ok: false, code: "forbidden" })
+    const untouched = await getScheduleEventById(db, "owner_1", created.event.id)
+    expect(untouched?.event).toMatchObject({
+      title: "Private Bot Job",
+      description: "Secret instructions",
+      startAtMs: baseMs,
+    })
+    expect(untouched?.latestRun).toBeNull()
+
+    expect(await deleteScheduleEvent(db, "owner_1", created.event.id, "bot_2")).toBe(false)
+    expect(await getScheduleEventById(db, "owner_1", created.event.id)).not.toBeNull()
+
+    const selfUpdate = await updateScheduleEvent(db, "owner_1", created.event.id, {
+      createdByUserId: "bot_1",
+      title: "Self Updated",
+      nowMs: baseMs - 10_000,
+    })
+    expect(selfUpdate.ok).toBe(true)
+    expect(await deleteScheduleEvent(db, "owner_1", created.event.id, "bot_1")).toBe(true)
+  })
 })

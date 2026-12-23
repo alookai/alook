@@ -202,8 +202,9 @@ export async function issuePageViewer(
   if (!direct.ok) {
     return direct.status === 404 ? null : { unavailable: true as const }
   }
+  const isInteractivePage = page.type === "page"
   const access = await resolvePageDelegation(activeDb, page, linked, { kind: "human", userId })
-  const creatorBot = await resolvePageCreatorBot(activeDb, access, userId)
+  const creatorBot = isInteractivePage ? await resolvePageCreatorBot(activeDb, access, userId) : null
   const expiresAt = new Date(nowMs + PAGE_VIEWER_TTL_MS).toISOString()
   return {
     embedUrl: direct.directUrl,
@@ -214,7 +215,7 @@ export async function issuePageViewer(
     allowedOrigins: [direct.contentOrigin],
     expiresAt,
     canManageShare: access.canManageShare,
-    canWrite: access.canWrite,
+    canWrite: isInteractivePage && access.canWrite,
     canSend: creatorBot !== null,
     botName: creatorBot?.name ?? null,
   }

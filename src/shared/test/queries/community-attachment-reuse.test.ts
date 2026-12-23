@@ -415,5 +415,47 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     ).toBeNull();
     // Main bot on Machine A can still read Machine B's remote_clone attachment for download
     expect(await read(botARemoteB.id, "bot-a")).toMatchObject({ id: botARemoteB.id });
+
+    // 3: Private-category (community_category.private = 1) channels & their side threads cannot be exfiltrated outward by bots
+    fixture.sqlite.exec(`
+      INSERT INTO community_category(id, private) VALUES ('cat-priv', 1), ('cat-pub', 0);
+      INSERT INTO community_channel(id, server_id, category_id, type, creator_id, created_at) VALUES
+        ('priv-ch', 's1', 'cat-priv', 'text', 'owner-u', 'now'),
+        ('pub-cat-ch', 's1', 'cat-pub', 'text', 'owner-u', 'now');
+      INSERT INTO community_channel(id, server_id, parent_channel_id, type, creator_id, created_at) VALUES
+        ('priv-thread', 's1', 'priv-ch', 'thread', 'owner-u', 'now');
+      INSERT INTO community_channel_member(id, channel_id, user_id, relation, added_at) VALUES
+        ('priv-o', 'priv-ch', 'owner-u', 'access', 'now'),
+        ('priv-ba', 'priv-ch', 'bot-a', 'access', 'now');
+    `);
+    const privChFile = await upload("att-priv-ch", { uploaderId: "owner-u", uploadScope: "human" });
+    await send("owner-u", "priv-ch", [privChFile.id], { authorKind: "human" });
+    const privThreadFile = await upload("att-priv-thread", { uploaderId: "owner-u", uploadScope: "human" });
+    await send("owner-u", "priv-thread", [privThreadFile.id], { authorKind: "human" });
+    const pubCatFile = await upload("att-pub-cat", { uploaderId: "owner-u", uploadScope: "human" });
+    await send("owner-u", "pub-cat-ch", [pubCatFile.id], { authorKind: "human" });
+
+    // Bot can still read private-category attachments and reuse them inside the SAME channel/thread
+    expect(await read(privChFile.id, "bot-a")).toMatchObject({ id: privChFile.id });
+    expect(await read(privThreadFile.id, "bot-a")).toMatchObject({ id: privThreadFile.id });
+    expect(await getBotAttachableAttachmentById(fixture.db, privChFile.id, "bot-a", { targetChannelId: "priv-ch" })).toMatchObject({ id: privChFile.id });
+    expect(await getBotAttachableAttachmentById(fixture.db, privThreadFile.id, "bot-a", { targetChannelId: "priv-thread" })).toMatchObject({ id: privThreadFile.id });
+    const samePrivOk = await send("bot-a", "priv-ch", [privChFile.id], { authorKind: "bot" });
+    expect((await listMessageAttachments(fixture.db, samePrivOk!.id)).map((r) => r.id)).toEqual([privChFile.id]);
+
+    // Bot CANNOT exfiltrate private-category or side-thread attachments to another channel, stranger DM, Page, or external-send
+    for (const privId of [privChFile.id, privThreadFile.id]) {
+      expect(await getBotAttachableAttachmentById(fixture.db, privId, "bot-a")).toBeNull();
+      const crossChErr = await send("bot-a", "destination", [privId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(crossChErr), `${privId} -> destination`).toBe(true);
+      const dmErr = await send("bot-a", "other-dm", [privId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(dmErr), `${privId} -> other-dm`).toBe(true);
+    }
+    expect(await getBotAttachableAttachmentById(fixture.db, privThreadFile.id, "bot-a", { targetChannelId: "priv-ch" })).toBeNull();
+
+    // Non-private category (private = 0) shared server channel attachment remains reusable across channels
+    expect(await getBotAttachableAttachmentById(fixture.db, pubCatFile.id, "bot-a")).toMatchObject({ id: pubCatFile.id });
+    const pubCatFwd = await send("bot-a", "destination", [pubCatFile.id], { authorKind: "bot" });
+    expect((await listMessageAttachments(fixture.db, pubCatFwd!.id)).map((r) => r.id)).toEqual([pubCatFile.id]);
   });
 });

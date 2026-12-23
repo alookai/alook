@@ -6,7 +6,6 @@ import { recordAnalyticsEvent } from "../services/analytics"
 import { syncOwnerScheduleAlarm } from "../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../services/db"
 import { withIdempotency } from "../services/idempotency"
-import { requireMessageSurfaceAccess } from "../services/permissions"
 import { resolveMessageRefForBot } from "../services/resolve-ref"
 import {
   buildScheduleOccurrences,
@@ -20,6 +19,24 @@ import {
 } from "../services/schedule"
 import type { AppEnv } from "../types"
 import { parseJsonBody, parseValidatedJsonBody, requireBotActor } from "./route-helpers"
+
+async function requireScheduleEventCreator(
+  db: ReturnType<typeof getPrimaryDb>,
+  ownerUserId: string,
+  eventId: string,
+  botUserId: string,
+  action: "modify" | "delete",
+) {
+  const current = await withD1Retry(
+    () => queries.communitySchedule.getScheduleEventById(db, ownerUserId, eventId),
+    { route: `schedule:verify-${action}` },
+  )
+  if (!current) return Response.json({ error: "schedule event not found" }, { status: 404 })
+  if (current.event.createdByUserId !== botUserId) {
+    return Response.json({ error: `only the creator bot can ${action} this schedule event` }, { status: 403 })
+  }
+  return null
+}
 
 export const scheduleRoutes = new Hono<AppEnv>()
   .get("/events", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
@@ -70,6 +87,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
       ])
     }
 
+    const callerIsBot = actor.kind === "bot"
     const events = await hydrateScheduleEvents(
       db,
       ownerUserId,
@@ -77,12 +95,21 @@ export const scheduleRoutes = new Hono<AppEnv>()
       payload.events,
       payload.latestRunByEvent,
       creators,
+      { callerIsBot },
     )
+    const redactedEventIds = callerIsBot
+      ? new Set(
+          events
+            .filter((ev) => ev.createdBy.id !== actor.userId && !ev.sourceMessage.accessible)
+            .map((ev) => ev.id),
+        )
+      : undefined
     const occurrences = buildScheduleOccurrences(
       payload.events,
       payload.runsByEvent,
       range.fromMs,
       range.toMs,
+      redactedEventIds,
     )
 
     return c.json({ events, occurrences, creators }, 200)
@@ -211,6 +238,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
       [payload.event],
       { [payload.event.id]: payload.latestRun },
       creators,
+      { callerIsBot: actor.kind === "bot" },
     )
     return c.json({ event }, 200)
   })
@@ -243,6 +271,8 @@ export const scheduleRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const ownerUserId = bot.ownerUserId
+    const ownershipErr = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "modify")
+    if (ownershipErr) return ownershipErr
 
     let sourceMessageId: string | undefined
     let sourceChannelId: string | undefined
@@ -269,21 +299,6 @@ export const scheduleRoutes = new Hono<AppEnv>()
           { status: resolvedMessage.status },
         )
       }
-      const current = await withD1Retry(
-        () => queries.communitySchedule.getScheduleEventById(db, ownerUserId, eventId),
-        { route: "schedule:verify-event" },
-      )
-      if (!current) return c.json({ error: "schedule event not found" }, 404)
-      if (current.event.createdByUserId !== bot.userId) {
-        const creatorAccess = await requireMessageSurfaceAccess(
-          db,
-          resolvedMessage.channelId,
-          current.event.createdByUserId,
-        )
-        if (!creatorAccess.ok) {
-          return c.json({ error: "event creator bot cannot access the target message" }, 403)
-        }
-      }
       sourceMessageId = resolvedMessage.messageId
       sourceChannelId = resolvedMessage.channelId
     }
@@ -295,6 +310,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
     const updated = await withD1Retry(
       () =>
         queries.communitySchedule.updateScheduleEvent(db, ownerUserId, eventId, {
+          createdByUserId: bot.userId,
           ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
           ...(parsed.data.description !== undefined
             ? { description: parsed.data.description }
@@ -315,7 +331,8 @@ export const scheduleRoutes = new Hono<AppEnv>()
     )
 
     if (!updated.ok) {
-      return c.json({ error: updated.error }, updated.code === "not_found" ? 404 : 409)
+      const status = updated.code === "not_found" ? 404 : updated.code === "forbidden" ? 403 : 409
+      return c.json({ error: updated.error }, status)
     }
 
     await syncOwnerScheduleAlarm(c.env, ownerUserId, {
@@ -344,8 +361,10 @@ export const scheduleRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const ownerUserId = bot.ownerUserId
+    const ownershipErr = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "delete")
+    if (ownershipErr) return ownershipErr
     const deleted = await withD1Retry(
-      () => queries.communitySchedule.deleteScheduleEvent(db, ownerUserId, eventId),
+      () => queries.communitySchedule.deleteScheduleEvent(db, ownerUserId, eventId, bot.userId),
       { route: "schedule:delete" },
     )
     if (!deleted) return c.json({ error: "schedule event not found" }, 404)

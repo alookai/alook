@@ -676,6 +676,8 @@ describe("Page ownership, bindings, and public share", () => {
     expect(onlineRes.outcome).toBe("dispatched");
     expect(pushed).toHaveLength(1);
 
+    // Make bot visible in server so reader is authorized to notify bot while machine is offline
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id = 'owner'").run();
     const enqOffline = await enqueuePrivateInboxEvent(store.db, {
       ownerUserId: "owner",
       botUserId: "bot",
@@ -771,5 +773,115 @@ describe("Page ownership, bindings, and public share", () => {
       canWrite: true,
       visibilityScopes: readerSrvAccess!.visibilityScopes,
     }, "reader")).toBeNull();
+  });
+
+  it("isolates non-member, kicked, banned, private-excluded, perm_none, offline-revoked bots and rejects docs/slides on interactive access", async () => {
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    const docArchive = await createAttachment(store.db, { uploaderId: "bot", r2Key: "attachments/d.md", filename: "d.md", contentType: "text/markdown", size: 32 });
+    await createPage(store.db, { id: "doc-int", artifactId: "doc_int", archiveAttachmentId: docArchive.id, ownerUserId: "owner", botId: "bot", type: "docs", title: "Doc", createdAt: "now" });
+    const slidesArchive = await createAttachment(store.db, { uploaderId: "bot", r2Key: "attachments/s.md", filename: "s.md", contentType: "text/markdown", size: 32 });
+    await createPage(store.db, { id: "slides-int", artifactId: "sld_int", archiveAttachmentId: slidesArchive.id, ownerUserId: "owner", botId: "bot", type: "slides", title: "Slides", createdAt: "now" });
+    await pageBindingStatement(store.db, binding("doc-int", "public-message", "bot"));
+    await pageBindingStatement(store.db, binding("slides-int", "public-message", "bot"));
+    expect(await resolvePageInteractiveAccess(store.db, "doc-int", { kind: "human", userId: "owner" })).toBeNull();
+    expect(await resolvePageInteractiveAccess(store.db, "doc-int", { kind: "human", userId: "reader" }, "public-message")).toBeNull();
+    expect(await resolvePageInteractiveAccess(store.db, "slides-int", { kind: "human", userId: "owner" })).toBeNull();
+    expect(await resolvePageInteractiveAccess(store.db, "slides-int", { kind: "human", userId: "reader" }, "public-message")).toBeNull();
+
+    // Non-member private bot (sibling-bot is NOT in server) denied for external member, allowed for owner
+    const privBotArchive = await createAttachment(store.db, { uploaderId: "sibling-bot", r2Key: "attachments/pb.zip", filename: "pb.zip", contentType: "application/zip", size: 64 });
+    await createPage(store.db, { id: "priv-bot-page", artifactId: "art_pb", archiveAttachmentId: privBotArchive.id, ownerUserId: "owner", botId: "sibling-bot", type: "page", title: "Private Bot Page", createdAt: "now" });
+    store.sqlite.prepare("INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES ('owner-pub-msg','public','owner','shared','default',9,'now')").run();
+    await pageBindingStatement(store.db, binding("priv-bot-page", "owner-pub-msg", "owner"));
+    const nonMemberAccess = await resolvePageInteractiveAccess(store.db, "priv-bot-page", { kind: "human", userId: "reader" }, "owner-pub-msg");
+    expect(nonMemberAccess).toMatchObject({ canWrite: true });
+    expect(await resolvePageCreatorBot(store.db, nonMemberAccess!, "reader")).toBeNull();
+    const ownerPrivBotAccess = await resolvePageInteractiveAccess(store.db, "priv-bot-page", { kind: "human", userId: "owner" });
+    expect(await resolvePageCreatorBot(store.db, ownerPrivBotAccess!, "owner")).toMatchObject({ id: "sibling-bot" });
+
+    // Private-channel excluded bot: bot is in server, NOT in private-channel access roster
+    const page = await resource("iso-page");
+    await pageBindingStatement(store.db, binding(page.id, "public-message", "bot"));
+    store.sqlite.prepare("INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES ('priv-owner-msg','private-channel','owner','secret','default',2,'now')").run();
+    await pageBindingStatement(store.db, binding(page.id, "priv-owner-msg", "owner"));
+    const privExcludedAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "priv-owner-msg");
+    expect(privExcludedAccess).toMatchObject({ canWrite: true });
+    expect(await resolvePageCreatorBot(store.db, privExcludedAccess!, "reader")).toBeNull();
+
+    // Legitimate visible member bot in public channel succeeds with indexed plans
+    reads = [];
+    const pubAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "public-message");
+    expect(await resolvePageCreatorBot(store.db, pubAccess!, "reader")).toMatchObject({ id: "bot" });
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+
+    // perm_none bot denied
+    store.sqlite.prepare("INSERT INTO community_channel_member (id,channel_id,user_id,relation,added_at) VALUES ('pn-bot','public','bot','perm_none','now')").run();
+    expect(await resolvePageCreatorBot(store.db, pubAccess!, "reader")).toBeNull();
+    store.sqlite.prepare("DELETE FROM community_channel_member WHERE id='pn-bot'").run();
+
+    // Banned bot in community_server_ban denied even if member row remains
+    store.sqlite.prepare("INSERT INTO community_server_ban (server_id,user_id,banned_by,reason,created_at) VALUES ('server','bot','owner','abuse','now')").run();
+    expect(await resolvePageCreatorBot(store.db, pubAccess!, "reader")).toBeNull();
+    store.sqlite.prepare("DELETE FROM community_server_ban WHERE server_id='server' AND user_id='bot'").run();
+
+    // Offline revocation checked at dispatch time before pushAgentEvent
+    store.sqlite.exec(`
+      INSERT INTO community_machine (id,user_id,display_name,hostname,platform,arch,available_runtimes,status,created_at,updated_at)
+      VALUES ('mach-iso','owner','Mac','host','darwin','arm64','[]','online','now','now');
+      INSERT INTO community_bot_binding (user_id,machine_id,runtime,is_active,created_at)
+      VALUES ('bot','mach-iso','codex-cli',1,'now');
+    `);
+    const queued = await enqueuePrivateInboxEvent(store.db, {
+      ownerUserId: "owner",
+      botUserId: "bot",
+      sourceKind: "page",
+      sourceId: page.id,
+      sourceRefId: "public-message",
+      senderId: "reader",
+      senderLabel: "@reader#0002",
+      chatLabel: "Test",
+      eventType: "page.send",
+      summary: "@reader#0002: Run job",
+      promptText: "[Alook Page Notification]\n{}",
+      status: "pending",
+    });
+    const offlineAttempt = await dispatchBotPrivateInboxEvent(store.db, async () => ({ sent: 0 }), queued.event);
+    expect(offlineAttempt.outcome).toBe("pending");
+
+    // Kick bot from server while offline, then resync/dispatch -> blocked_access, marked failed, 0 pushes
+    store.sqlite.prepare("DELETE FROM community_server_member WHERE server_id='server' AND user_id='bot'").run();
+    expect(await resolvePageCreatorBot(store.db, pubAccess!, "reader")).toBeNull();
+    let pushCalls = 0;
+    const revokedDispatch = await dispatchBotPrivateInboxEvent(
+      store.db,
+      async () => { pushCalls += 1; return { sent: 1 }; },
+      offlineAttempt.event,
+    );
+    expect(revokedDispatch.outcome).toBe("blocked_access");
+    expect(revokedDispatch.event.status).toBe("failed");
+    expect(revokedDispatch.event.lastError).toBe("page_access_revoked");
+    expect(pushCalls).toBe(0);
+
+    // Owner's own queued page notification still dispatches even after bot is kicked from server
+    const ownerQueued = await enqueuePrivateInboxEvent(store.db, {
+      ownerUserId: "owner",
+      botUserId: "bot",
+      sourceKind: "page",
+      sourceId: page.id,
+      senderId: "owner",
+      senderLabel: "@owner#0001",
+      chatLabel: "Test",
+      eventType: "page.send",
+      summary: "@owner#0001: Owner ping",
+      promptText: "[Alook Page Notification]\n{}",
+      status: "pending",
+    });
+    const ownerDispatch = await dispatchBotPrivateInboxEvent(
+      store.db,
+      async () => { pushCalls += 1; return { sent: 1 }; },
+      ownerQueued.event,
+    );
+    expect(ownerDispatch.outcome).toBe("dispatched");
+    expect(pushCalls).toBe(1);
   });
 });

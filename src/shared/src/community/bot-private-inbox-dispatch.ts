@@ -19,6 +19,7 @@ import * as communitySchedule from "../db/queries/community/schedule"
 import { resolveModelConfig } from "./bot-model"
 import { makeRuntimeConfig } from "../runtime-config"
 import { buildScheduleEventPrompt } from "./schedule"
+import { resolvePageCreatorBot, resolvePageInteractiveAccess } from "./doc-storage"
 import { visibilityIsDmParticipant } from "../lib/community-roles"
 import { formatHandle } from "../lib/discriminator"
 
@@ -170,6 +171,30 @@ async function canBotAccessMessageSurface(
   return auth.ok
 }
 
+async function canDispatchPagePrivateInboxEvent(
+  db: Database,
+  event: StoredBotPrivateInboxEvent,
+): Promise<boolean> {
+  if (!event.senderId) return false
+  const isOwner = event.senderId === event.ownerUserId
+  const access = await withD1Retry(
+    () =>
+      resolvePageInteractiveAccess(
+        db,
+        event.sourceId,
+        { kind: "human", userId: event.senderId! },
+        isOwner ? undefined : (event.sourceRefId ?? undefined),
+      ),
+    { route: "bot-private-inbox:page-access" },
+  )
+  if (!access || access.page.ownerUserId !== event.ownerUserId) return false
+  const creatorBot = await withD1Retry(
+    () => resolvePageCreatorBot(db, access, event.senderId!),
+    { route: "bot-private-inbox:page-creator-bot" },
+  )
+  return creatorBot !== null && creatorBot.id === event.botUserId
+}
+
 export async function dispatchBotPrivateInboxEvent(
   db: Database,
   pushAgentEvent: PushAgentEventFn,
@@ -222,6 +247,20 @@ async function dispatchBotPrivateInboxEventInternal(
         { route: "bot-private-inbox:update-owner-mismatch" },
       )) ?? { ...event, status: "failed", lastError: "owner_mismatch" }
     return { outcome: "failed", event: updated }
+  }
+
+  if (event.sourceKind === "page" && !(await canDispatchPagePrivateInboxEvent(db, event))) {
+    const updated =
+      (await withD1Retry(
+        () =>
+          communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, {
+            status: "failed",
+            lastError: "page_access_revoked",
+            onlyIfStatus: "pending",
+          }),
+        { route: "bot-private-inbox:page-access-revoked" },
+      )) ?? { ...event, status: "failed", lastError: "page_access_revoked" }
+    return { outcome: "blocked_access", event: updated }
   }
 
   const push = await pushAgentEvent(botCtx.machineId, {
