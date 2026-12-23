@@ -17,6 +17,8 @@ import { CredentialBroker, startCredentialProxy } from "../credentials/index.js"
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
+import { TunnelIdempotencyStore, TunnelOutbox } from "../clones/tunnel-durability.js";
+import { UnknownBotError } from "../manager/agent-router.js";
 import { readHostFingerprint } from "../util/device-fingerprint.js";
 import { resolveDaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
@@ -403,8 +405,23 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const localClonesStateRoot = opts.fsmTraceDir ?? workingDirectoryBase;
-  const peerKeyPinStore = new PeerKeyPinStore(join(localClonesStateRoot, "local-clones", "peer-key-pins.json"));
+  const localClonesDir = join(localClonesStateRoot, "local-clones");
+  const peerKeyPinStore = new PeerKeyPinStore(join(localClonesDir, "peer-key-pins.json"));
   const tunnelReplayGuard = new TunnelReplayGuard();
+  const tunnelOutbox = new TunnelOutbox(join(localClonesDir, "tunnel-outbox.json"), {
+    onWarn: (msg) => log.warn(msg),
+    onDeadLetter: (entry, reason) =>
+      log.warn("dropped terminal/expired cross-machine tunnel outbox item", {
+        kind: entry.kind,
+        agentId: entry.agentId,
+        targetMachineId: entry.targetMachineId,
+        requestId: entry.requestId,
+        reason,
+      }),
+  });
+  const tunnelIdempotency = new TunnelIdempotencyStore(join(localClonesDir, "tunnel-idempotency.json"), {
+    onWarn: (msg) => log.warn(msg),
+  });
 
   const localClones = createDaemonLocalCloneRuntime({
     stateRootDir: localClonesStateRoot,
@@ -412,6 +429,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     e2eeKey,
     peerKeyPinStore,
     replayGuard: tunnelReplayGuard,
+    tunnelOutbox,
+    tunnelIdempotency,
     selfUploads: localSelfUploadCache,
     broker,
     machineService: localMachineService,
@@ -514,6 +533,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons,
     e2eeKey,
     peerKeyPinStore,
+    tunnelOutbox,
     timeline,
     memoryTurnTracker,
     workdirFor,
@@ -559,6 +579,29 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }),
   );
   localClones.setProxyUrl(proxy.url);
+  tunnelOutbox.setHandler("rpc", async (entry) => {
+    if (stopping) return { outcome: "retryable" };
+    let runnerKey = botSync.getEnrolledKey(entry.agentId);
+    if (!runnerKey) {
+      try {
+        await botSync.ensureBotEnrolled(entry.agentId);
+        runnerKey = botSync.getEnrolledKey(entry.agentId);
+      } catch (err) {
+        if (err instanceof UnknownBotError) {
+          return { outcome: "terminal", status: 404, code: "BOT_NOT_FOUND", error: err.message, purgeAgent: true };
+        }
+        return { outcome: "retryable", error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    if (!runnerKey) return { outcome: "retryable", error: "bot runner key unavailable" };
+    return proxy.deliverOutboxRpc(entry, {
+      agentId: entry.agentId,
+      launchId: `outbox_${entry.requestId}`,
+      capabilities: new Set(opts.capabilities),
+      voucherFile: "",
+      runnerKey,
+    });
+  });
 
   const bridgePath = opts.machineId
     ? resolveLocalBridgePath({
@@ -752,6 +795,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     e2eeKey,
     peerKeyPinStore,
     replayGuard: tunnelReplayGuard,
+    tunnelOutbox,
+    tunnelIdempotency,
     selfSleepScheduler,
     botSync,
     recovery,

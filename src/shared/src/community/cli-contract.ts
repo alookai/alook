@@ -451,8 +451,7 @@ export interface DaemonFollowListResponse {
 }
 
 /**
- * Sent: the message landed. Blocked: the channel has unseen messages the agent
- * must align to first (pull, then resend) — `latestSeq` is the current waterline.
+ * Sent, blocked (unaligned — `latestSeq` is waterline), or queued for offline cross-machine E2EE delivery.
  */
 export type SendResponse =
   | {
@@ -472,7 +471,8 @@ export type SendResponse =
       ackApplied?: Cursor[];
       ackFailed?: AckFailure[];
     }
-  | { state: "blocked"; reason: "unaligned"; unreadCount: number; latestSeq: Seq };
+  | { state: "blocked"; reason: "unaligned"; unreadCount: number; latestSeq: Seq }
+  | { state: "queued"; requestId: string; channel: string; targetMachineId: string; hint: string };
 
 import type {
   MessageMarkListResponse,

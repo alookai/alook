@@ -4,7 +4,8 @@ import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import type { ExternalSendResponse, Message, RemoteLocalClonesMainBotIdentity } from "../server/contract.js";
-import type { Capability } from "./credential-broker.js";
+import type { OutboxDeliveryResult, TunnelOutboxEntry } from "../clones/tunnel-durability.js";
+import type { Capability, InternalRegistration } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import type { InboxPullObservationFailure } from "./proxy-inbox-observer.js";
 import type { ComputerDriverFactory } from "./proxy-local-computer.js";
@@ -79,5 +80,6 @@ export interface RunningProxy {
   url: string;
   port: number;
   fetchUpstream(pathname: string, init: UpstreamFetchInit): Promise<UpstreamFetchResponse>;
+  deliverOutboxRpc(entry: TunnelOutboxEntry, reg: InternalRegistration): Promise<OutboxDeliveryResult>;
   close(): Promise<void>;
 }

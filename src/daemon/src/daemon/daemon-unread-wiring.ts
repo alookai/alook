@@ -8,6 +8,7 @@ import type {
 import type { RemoteLocalClonesMainBotIdentity } from "../server/contract.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
+import type { TunnelOutbox } from "../clones/tunnel-durability.js";
 import {
   accumulateMaxSeq,
   createMaxSeqIndex,
@@ -64,6 +65,7 @@ export interface DaemonLocalServicesDeps {
   inboxAckBeacons: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
+  tunnelOutbox?: TunnelOutbox;
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
   workdirFor: (agentId: string) => string;
@@ -142,6 +144,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ackBeacons: deps.inboxAckBeacons,
     ...(deps.e2eeKey ? { e2eeKey: deps.e2eeKey } : {}),
     ...(deps.peerKeyPinStore ? { peerKeyPinStore: deps.peerKeyPinStore } : {}),
+    ...(deps.tunnelOutbox ? { tunnelOutbox: deps.tunnelOutbox } : {}),
     wakeIngress: (frame) => {
       const channel = deps.getChannel();
       return channel ? channel.ingestLocalWake(frame) : Promise.resolve("rejected");

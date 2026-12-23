@@ -124,6 +124,21 @@ export function registerCloneCommands(program: Command, output: (value: { succes
     output({ success: created });
   });
 
+  const formatMutationResult = (parsed: unknown, action: "delete" | "recover", handle: string): unknown => {
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && (parsed as { state?: unknown }).state === "queued") {
+      const q = parsed as { requestId?: unknown; targetMachineId?: unknown; hint?: unknown };
+      return {
+        queued: true,
+        action,
+        handle,
+        ...(typeof q.requestId === "string" ? { requestId: q.requestId } : {}),
+        ...(typeof q.targetMachineId === "string" ? { targetMachineId: q.targetMachineId } : {}),
+        ...(typeof q.hint === "string" ? { hint: q.hint } : {}),
+      };
+    }
+    return parsed;
+  };
+
   const del = clone
     .command("delete <handle...>")
     .description("soft-delete a local clone (stops it and removes it from /.local/clones; keeps handle and session context for 72h before automatic hard-delete; optional leading @ and spaced handles supported)")
@@ -133,7 +148,8 @@ export function registerCloneCommands(program: Command, output: (value: { succes
   del.action(async (handleParts: string[]) => {
     const target = resolveMachineQuery(del.opts<{ machine?: string }>().machine);
     const clean = parseHandleArg(handleParts, "delete");
-    output({ success: await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}${target.query}`, "DELETE", undefined, target.isRemote) });
+    const parsed = await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}${target.query}`, "DELETE", undefined, target.isRemote);
+    output({ success: formatMutationResult(parsed, "delete", clean) });
   });
 
   const recover = clone
@@ -145,6 +161,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
   recover.action(async (handleParts: string[]) => {
     const target = resolveMachineQuery(recover.opts<{ machine?: string }>().machine);
     const clean = parseHandleArg(handleParts, "recover");
-    output({ success: await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}/recover${target.query}`, "POST", undefined, target.isRemote) });
+    const parsed = await requestJson(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}/recover${target.query}`, "POST", undefined, target.isRemote);
+    output({ success: formatMutationResult(parsed, "recover", clean) });
   });
 }

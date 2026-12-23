@@ -127,6 +127,7 @@ export async function startCredentialProxy(
     selfHostFingerprint: localServices?.hostFingerprint,
     e2eeKey: localServices?.e2eeKey,
     peerKeyPinStore: localServices?.peerKeyPinStore,
+    tunnelOutbox: localServices?.tunnelOutbox,
     ...(options.resolveMainBot ? { resolveMainBot: options.resolveMainBot } : {}),
     ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
   });
@@ -619,6 +620,7 @@ export async function startCredentialProxy(
     url,
     port,
     fetchUpstream,
+    deliverOutboxRpc: (entry, reg) => remoteTunnel.deliverOutboxRpc(entry, reg),
     close: async () => {
       await computerController.dispose().catch(() => undefined);
       await new Promise<void>((resolve) => {

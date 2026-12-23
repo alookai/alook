@@ -94,6 +94,15 @@ async function dispatchSend(
         `adjust, or skip your message.`,
     );
   }
+  if (res.state === "queued") {
+    return {
+      queued: true,
+      requestId: res.requestId,
+      target: channel,
+      targetMachineId: res.targetMachineId,
+      hint: res.hint,
+    };
+  }
   const sent = `${res.message.channel}${res.message.seq}`;
   const pii = { ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}), ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}) };
   return { sent, ...pii };

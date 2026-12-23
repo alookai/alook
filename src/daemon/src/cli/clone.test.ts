@@ -403,4 +403,84 @@ describe("alook clone CLI commands (black-box)", () => {
     ]);
     await expect(program.parseAsync(["node", "alook", "clone", "list", "--machine", "bad_id"])).rejects.toMatchObject({ code: "invalid_machine" });
   });
+
+  it("formats HTTP 202 queued responses consistently across message send, clone delete, and clone recover", async () => {
+    const handle = "Elwira#8700#4829";
+    await setupMockProxy((req, res) => {
+      req.resume();
+      res.statusCode = 202;
+      res.setHeader("content-type", "application/json");
+      if (req.url === `${LOCAL_CLONES_PATH}/messages`) {
+        res.end(JSON.stringify({
+          state: "queued",
+          queued: true,
+          requestId: "req_msg_q1",
+          channel: "/.local/cm_B",
+          targetMachineId: "cm_B",
+          hint: "Queued locally for E2EE delivery.",
+        }));
+        return;
+      }
+      res.end(JSON.stringify({
+        state: "queued",
+        queued: true,
+        requestId: req.method === "DELETE" ? "req_del_q1" : "req_rec_q1",
+        targetMachineId: "cm_B",
+        hint: "Queued locally for E2EE delivery.",
+      }));
+    });
+
+    const outputs: unknown[] = [];
+    const program = new Command().exitOverride();
+    registerCloneCommands(program, (v) => outputs.push(v));
+    await program.parseAsync(["node", "alook", "clone", "delete", handle, "--machine", "cm_B"]);
+    await program.parseAsync(["node", "alook", "clone", "recover", handle, "--machine", "cm_B"]);
+
+    const msgLogs: string[] = [];
+    const origWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      msgLogs.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      const msgProg = new Command().exitOverride();
+      const msgCmd = msgProg.command("message").exitOverride();
+      const stdin = Readable.from(["queued task for cm_B"]) as Readable & { isTTY?: boolean };
+      stdin.isTTY = false;
+      registerMessageSendCommand(msgCmd, msgProg, stdin);
+      await msgProg.parseAsync(["node", "alook", "message", "send", "--target", "/.local/cm_B", "--stdin"]);
+    } finally {
+      process.stdout.write = origWrite;
+    }
+
+    expect(outputs[0]).toEqual({
+      success: {
+        queued: true,
+        action: "delete",
+        handle,
+        requestId: "req_del_q1",
+        targetMachineId: "cm_B",
+        hint: "Queued locally for E2EE delivery.",
+      },
+    });
+    expect(outputs[1]).toEqual({
+      success: {
+        queued: true,
+        action: "recover",
+        handle,
+        requestId: "req_rec_q1",
+        targetMachineId: "cm_B",
+        hint: "Queued locally for E2EE delivery.",
+      },
+    });
+    expect(JSON.parse(msgLogs[0]!)).toEqual({
+      success: {
+        queued: true,
+        requestId: "req_msg_q1",
+        target: "/.local/cm_B",
+        targetMachineId: "cm_B",
+        hint: "Queued locally for E2EE delivery.",
+      },
+    });
+  });
 });

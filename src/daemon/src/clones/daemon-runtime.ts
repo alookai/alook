@@ -26,6 +26,7 @@ import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { runtimeModelName } from "../runtime-config.js";
 import {
   formatLocalClonesBase,
+  REMOTE_REQUEST_ID_RE,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
   type RemoteLocalClonesMainBot,
@@ -55,6 +56,13 @@ import {
   TunnelReplayGuard,
   tunnelErrFrame,
 } from "./e2ee-trust.js";
+import {
+  TunnelIdempotencyStore,
+  TunnelOutbox,
+  classifyTunnelFailure,
+  tunnelIdempotencyKey,
+  type OutboxDeliveryResult,
+} from "./tunnel-durability.js";
 import { sanitizeAgentId } from "./jsonl-log.js";
 import {
   LocalCloneRuntime,
@@ -71,15 +79,14 @@ interface PersistedRemoteMainBotMeta extends RemoteLocalClonesMainBot {
   channelBase: string;
 }
 
-const NONCE_TTL_MS = 5 * 60_000;
-const MAX_NONCE_ENTRIES = 256;
-
 export interface CreateDaemonLocalClonesRuntimeDeps {
   stateRootDir: string;
   selfMachineId?: string;
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   replayGuard?: TunnelReplayGuard;
+  tunnelOutbox?: TunnelOutbox;
+  tunnelIdempotency?: TunnelIdempotencyStore;
   selfUploads?: DaemonLocalServices["selfUploads"];
   piiProxy?: PiiProxy;
   broker: CredentialBroker;
@@ -115,6 +122,8 @@ export interface DaemonLocalClonesRuntime {
   readonly runtime: LocalCloneRuntime;
   readonly peerKeyPinStore: PeerKeyPinStore;
   readonly replayGuard: TunnelReplayGuard;
+  readonly tunnelOutbox: TunnelOutbox;
+  readonly tunnelIdempotency: TunnelIdempotencyStore;
   setProxyUrl(url: string): void;
   deliverLocalPromptToMain(agentId: string, message: AgentMsg): Promise<boolean>;
   handleTunnelReq(cmd: MachineTunnelReqFrame): Promise<MachineTunnelResFrame>;
@@ -131,9 +140,18 @@ export function createDaemonLocalCloneRuntime(
   const peerKeyPinStore =
     deps.peerKeyPinStore ?? new PeerKeyPinStore(path.join(stateDir, "peer-key-pins.json"));
   const replayGuard = deps.replayGuard ?? new TunnelReplayGuard();
+  const tunnelOutbox =
+    deps.tunnelOutbox
+    ?? new TunnelOutbox(path.join(stateDir, "tunnel-outbox.json"), {
+      onWarn: (msg) => deps.log.warn(msg),
+    });
+  const tunnelIdempotency =
+    deps.tunnelIdempotency
+    ?? new TunnelIdempotencyStore(path.join(stateDir, "tunnel-idempotency.json"), {
+      onWarn: (msg) => deps.log.warn(msg),
+    });
   const metaCache = new Map<string, PersistedRemoteMainBotMeta>();
   const agentQueues = new Map<string, Promise<void>>();
-  const nonceCache = new Map<string, { value: { status: number; body: unknown }; expiresAt: number }>();
 
   const metaPath = (agentId: string): string =>
     path.join(stateDir, `${sanitizeAgentId(agentId)}.remote.json`);
@@ -214,12 +232,21 @@ export function createDaemonLocalCloneRuntime(
     }
   };
 
+  const purgeAgentDurability = (agentId: string): boolean => {
+    let purged = false;
+    try { purged = tunnelOutbox.purgeAgent(agentId) || purged; } catch (err) {
+      deps.log.warn("failed to purge tunnel outbox for agent", { agentId, error: String(err) });
+    }
+    try { purged = tunnelIdempotency.purgeAgent(agentId) || purged; } catch (err) {
+      deps.log.warn("failed to purge tunnel idempotency for agent", { agentId, error: String(err) });
+    }
+    return purged;
+  };
+
   const deleteRemoteMainBot = (agentId: string): void => {
     metaCache.delete(agentId);
     peerKeyPinStore.clear(agentId);
-    for (const key of [...nonceCache.keys()]) {
-      if (key.startsWith(`${agentId}::`)) nonceCache.delete(key);
-    }
+    purgeAgentDurability(agentId);
     try {
       fs.rmSync(metaPath(agentId), { force: true });
     } catch {}
@@ -272,51 +299,87 @@ export function createDaemonLocalCloneRuntime(
     );
   };
 
-  const sendRemoteWakeOnce = async (
+  const sendRemoteWakeAttempt = async (
     agentId: string,
     remoteMeta: PersistedRemoteMainBotMeta,
     payload: { channel: string; messages: unknown[]; hasMore: boolean; ackBeaconId: string | null },
-  ): Promise<boolean> => {
-    if (!deps.sendMachineTunnelReq || !deps.e2eeKey || !deps.selfMachineId) return false;
+    logicalRequestId: string,
+  ): Promise<OutboxDeliveryResult> => {
+    if (!deps.sendMachineTunnelReq || !deps.e2eeKey || !deps.selfMachineId) {
+      return { outcome: "retryable", status: 503, code: "clones_unavailable" };
+    }
     let targetPubKey: string | undefined;
     try {
       targetPubKey = peerKeyPinStore.get(agentId, remoteMeta.sourceMachineId);
     } catch (err) {
       deps.log.warn(E2EE_PIN_STORE_CORRUPT_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId, error: String(err) });
-      return false;
+      return { outcome: "terminal", status: 503, code: E2EE_PIN_STORE_CORRUPT_CODE, error: E2EE_PIN_STORE_CORRUPT_ERROR };
     }
-    if (!targetPubKey) return false;
-    const requestId = randomUUID();
-    const aadCtx = { src: deps.selfMachineId, dst: remoteMeta.sourceMachineId, agentId, requestId, kind: "wake" as const };
-    const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, targetPubKey, aadCtx, payload);
+    if (!targetPubKey) {
+      return { outcome: "terminal", status: 403, code: E2EE_KEY_PIN_MISMATCH_CODE, error: "peer E2EE key not pinned", purgeAgent: true };
+    }
+    const attemptId = randomUUID();
+    const aadCtx = { src: deps.selfMachineId, dst: remoteMeta.sourceMachineId, agentId, requestId: attemptId, kind: "wake" as const };
+    const { envelope, resKey } = sealTunnelReq(
+      deps.e2eeKey,
+      targetPubKey,
+      aadCtx,
+      { ...payload, requestId: logicalRequestId },
+    );
     const res = await deps.sendMachineTunnelReq({
       type: "machine:tunnel_req",
-      requestId,
+      requestId: attemptId,
       kind: "wake",
       agentId,
       sourceMachineId: deps.selfMachineId,
       sourcePubKey: deps.e2eeKey.pubKeyB64Url,
       envelope,
     });
-    if (res?.status === 426 && res.code === E2EE_UPGRADE_REQUIRED_CODE) {
+    if (!res) return { outcome: "retryable", status: 503, code: "MACHINE_OFFLINE" };
+    if (res.status === 426 && res.code === E2EE_UPGRADE_REQUIRED_CODE) {
       deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId });
-      return false;
+      return { outcome: "terminal", status: 426, code: res.code, error: E2EE_UPGRADE_REQUIRED_ERROR };
     }
-    if ((res?.status === 409 && res.code === "E2EE_KEY_MISMATCH") || (res?.status === 403 && res.code === E2EE_KEY_PIN_MISMATCH_CODE)) {
+    if ((res.status === 409 && res.code === "E2EE_KEY_MISMATCH") || (res.status === 403 && res.code === E2EE_KEY_PIN_MISMATCH_CODE)) {
       deps.log.warn(E2EE_KEY_MISMATCH_ACTIONABLE_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId, status: res.status, code: res.code });
-      return false;
+      return { outcome: "terminal", status: res.status, code: res.code, error: E2EE_KEY_MISMATCH_ACTIONABLE_ERROR };
     }
-    if (!res || res.status !== 200 || !res.envelope) return false;
+    if (res.status !== 200 || !res.envelope) {
+      const cls = classifyTunnelFailure(res.status, res.code);
+      return cls.retryable
+        ? { outcome: "retryable", status: res.status, code: res.code, error: res.error }
+        : {
+            outcome: "terminal",
+            status: res.status,
+            code: res.code,
+            error: res.error,
+            ...(cls.purgeAgent ? { purgeAgent: true } : {}),
+            ...(cls.purgeTarget ? { purgeTarget: true } : {}),
+          };
+    }
     try {
-      return openTunnelRes<{ delivered?: boolean }>(resKey, aadCtx, res.envelope).delivered === true;
+      const opened = openTunnelRes<{ delivered?: boolean; permanent?: boolean }>(resKey, aadCtx, res.envelope);
+      if (opened.delivered === true) return { outcome: "delivered" };
+      if (opened.permanent === true) return { outcome: "terminal", error: "peer rejected wake payload" };
+      return { outcome: "retryable", error: "peer deferred wake delivery" };
     } catch (err) {
       if (err instanceof E2eeEnvelopeError && err.code === E2EE_UPGRADE_REQUIRED_CODE) {
         deps.log.warn(E2EE_UPGRADE_REQUIRED_ERROR, { agentId, targetMachineId: remoteMeta.sourceMachineId });
-        return false;
+        return { outcome: "terminal", status: 426, code: E2EE_UPGRADE_REQUIRED_CODE, error: E2EE_UPGRADE_REQUIRED_ERROR };
+      }
+      if (err instanceof E2eeEnvelopeError) {
+        return { outcome: "terminal", status: 409, code: err.code, error: err.message };
       }
       throw err;
     }
   };
+
+  tunnelOutbox.setHandler("wake", async (entry) => {
+    const remoteMeta = !deps.getBot(entry.agentId) ? getRemoteMainBot(entry.agentId) : null;
+    if (!remoteMeta) return { outcome: "terminal", purgeAgent: true };
+    const p = entry.payload as { channel: string; messages: unknown[]; hasMore: boolean; ackBeaconId: string | null };
+    return sendRemoteWakeAttempt(entry.agentId, remoteMeta, p, entry.requestId);
+  });
 
   const runtime: LocalCloneRuntime = new LocalCloneRuntime({
     stateDir,
@@ -485,10 +548,34 @@ export function createDaemonLocalCloneRuntime(
           hasMore: batchMeta.hasMore,
           ackBeaconId: batchMeta.ackBeaconId,
         };
-        return sendRemoteWakeOnce(agentId, remoteMeta, payload)
+        const logicalRequestId = randomUUID();
+        const enqueueWake = (): boolean => {
+          try {
+            tunnelOutbox.enqueue({
+              requestId: logicalRequestId,
+              kind: "wake",
+              agentId,
+              targetMachineId: remoteMeta.sourceMachineId,
+              payload: payload as unknown as Record<string, unknown>,
+            });
+            return true;
+          } catch (err) {
+            deps.log.warn("failed to enqueue remote wake in tunnel outbox", { agentId, error: String(err) });
+            return false;
+          }
+        };
+        return sendRemoteWakeAttempt(agentId, remoteMeta, payload, logicalRequestId)
+          .then((outcome) => {
+            if (outcome.outcome === "delivered") return true;
+            if (outcome.outcome === "terminal") {
+              if (outcome.purgeAgent) purgeAgentDurability(agentId);
+              return false;
+            }
+            return enqueueWake();
+          })
           .catch((err) => {
             deps.log.warn("remote local clone E2EE wake failed", { agentId, error: String(err) });
-            return false;
+            return enqueueWake();
           });
       }
       return deliverLocalPromptToMain(agentId, message);
@@ -544,10 +631,18 @@ export function createDaemonLocalCloneRuntime(
     return null;
   };
 
+  const origCloseAll = runtime.closeAll.bind(runtime);
+  runtime.closeAll = async () => {
+    tunnelOutbox.close();
+    await origCloseAll();
+  };
+
   return {
     runtime,
     peerKeyPinStore,
     replayGuard,
+    tunnelOutbox,
+    tunnelIdempotency,
     setProxyUrl: (url: string) => {
       proxyUrlRef = url;
     },
@@ -555,7 +650,10 @@ export function createDaemonLocalCloneRuntime(
     listRemoteAgentIds,
     async teardownRemoteAgent(agentId: string, issuedAt?: number): Promise<boolean> {
       return enqueueForAgent(agentId, async () => {
-        if (deps.getBot(agentId)) return peerKeyPinStore.clear(agentId);
+        if (deps.getBot(agentId)) {
+          const purged = purgeAgentDurability(agentId);
+          return peerKeyPinStore.clear(agentId) || purged;
+        }
         const meta = getRemoteMainBot(agentId);
         const nowMs = Date.now();
         const isTrustedAuthAt = meta && meta.authorizedAt <= nowMs + E2EE_MAX_CLOCK_SKEW_MS;
@@ -612,33 +710,45 @@ export function createDaemonLocalCloneRuntime(
             }
             peerKeyPinStore.pin(cmd.agentId, cmd.sourceMachineId, cmd.sourcePubKey, true);
             upsertRemoteMainBot(resolvedMainBot, cmd.sourceMachineId, mainBotAuthenticated);
-            const now = Date.now();
-            for (const [k, v] of nonceCache) {
-              if (v.expiresAt <= now) nonceCache.delete(k);
-            }
-            const nonce = typeof inner?.body?.nonce === "string" ? inner.body.nonce : null;
-            const key = nonce
-              ? `${cmd.agentId}::${inner.method}::${inner.pathname}::${nonce}`
-              : null;
-            if (key && (nonceCache.get(key)?.expiresAt ?? 0) > now) {
-              return nonceCache.get(key)!.value;
-            }
-            const out = await executeLocalClonesRequest(inner, {
-              agentId: cmd.agentId,
-              sender: { isMain: true },
-              selfMachineId: deps.selfMachineId,
-              remoteLocalOnly: true,
-              allowPreResolvedAttachments: true,
-              clonesService: runtime,
-              selfUploads: deps.selfUploads,
-            });
-            if (key && out.status >= 200 && out.status < 300) {
-              nonceCache.set(key, { value: out, expiresAt: now + NONCE_TTL_MS });
-              while (nonceCache.size > MAX_NONCE_ENTRIES) {
-                const oldest = nonceCache.keys().next().value;
-                if (oldest === undefined) break;
-                nonceCache.delete(oldest);
+            const isMutatingRpc =
+              inner.method !== "GET" && inner.pathname !== "/api/community/users/me/inbox/pull";
+            const rawReqId =
+              typeof inner.requestId === "string" && REMOTE_REQUEST_ID_RE.test(inner.requestId)
+                ? inner.requestId
+                : typeof inner?.body?.nonce === "string" && REMOTE_REQUEST_ID_RE.test(inner.body.nonce)
+                  ? inner.body.nonce
+                  : null;
+            const runExec = () =>
+              executeLocalClonesRequest(inner, {
+                agentId: cmd.agentId,
+                sender: { isMain: true },
+                selfMachineId: deps.selfMachineId,
+                remoteLocalOnly: true,
+                allowPreResolvedAttachments: true,
+                clonesService: runtime,
+                selfUploads: deps.selfUploads,
+              });
+            const out = isMutatingRpc && rawReqId
+              ? await tunnelIdempotency.runOnce(
+                  tunnelIdempotencyKey({
+                    kind: "rpc",
+                    agentId: cmd.agentId,
+                    sourceMachineId: cmd.sourceMachineId,
+                    scope: `${inner.method} ${inner.pathname}`,
+                    requestId: rawReqId,
+                  }),
+                  cmd.agentId,
+                  runExec,
+                  (res) => res.status >= 200 && res.status < 300,
+                )
+              : await runExec();
+            if (inner.pathname === "/api/community/users/me/inbox/pull" && out.status >= 200 && out.status < 300) {
+              if (!runtime.hasUnreadForMain(cmd.agentId)) {
+                try { tunnelOutbox.pruneWakes(cmd.agentId, () => true); } catch {}
               }
+            }
+            if (out.status >= 200 && out.status < 300) {
+              queueMicrotask(() => { void tunnelOutbox.kick(cmd.sourceMachineId); });
             }
             return out;
           }),

@@ -13,6 +13,11 @@ import {
   type PeerKeyPinStore,
   type TunnelReplayGuard,
 } from "../clones/e2ee-trust.js";
+import {
+  tunnelIdempotencyKey,
+  type TunnelIdempotencyStore,
+  type TunnelOutbox,
+} from "../clones/tunnel-durability.js";
 import { CLONE_HANDLE_RE } from "../clones/jsonl-log.js";
 import { formatLocalUnreadPrompt } from "../clones/prompt.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
@@ -24,6 +29,7 @@ import type { PiiStore } from "../pii/store.js";
 import {
   parseLocalClonesTarget,
   parseRemoteBeacon,
+  REMOTE_REQUEST_ID_RE,
   RemoteLocalCloneWireMessageSchema,
   type Message,
 } from "../server/contract.js";
@@ -137,6 +143,8 @@ export interface RegisterDaemonWsHandlersDeps {
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   replayGuard?: TunnelReplayGuard;
+  tunnelOutbox?: TunnelOutbox;
+  tunnelIdempotency?: TunnelIdempotencyStore;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   botSync: DaemonBotSyncController;
   recovery: DaemonRecoveryController;
@@ -173,6 +181,10 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     deps.peerKeyPinStore ?? deps.getLocalClones?.()?.peerKeyPinStore;
   const resolveReplayGuard = (): TunnelReplayGuard | undefined =>
     deps.replayGuard ?? deps.getLocalClones?.()?.replayGuard;
+  const resolveOutbox = (): TunnelOutbox | undefined =>
+    deps.tunnelOutbox ?? deps.getLocalClones?.()?.tunnelOutbox;
+  const resolveIdempotency = (): TunnelIdempotencyStore | undefined =>
+    deps.tunnelIdempotency ?? deps.getLocalClones?.()?.tunnelIdempotency;
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
   channel.onCommand((command) => {
@@ -217,6 +229,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
         });
       } else {
         try { resolvePinStore()?.clear(command.agentId); } catch {}
+        try { resolveOutbox()?.purgeAgent(command.agentId); } catch {}
+        try { resolveIdempotency()?.purgeAgent(command.agentId); } catch {}
       }
       return WS_CONTROL_COMMAND_CONSUMED;
     }
@@ -295,8 +309,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
         return;
       }
       const resFrame = await openAndSealTunnel<
-        { channel?: unknown; messages?: unknown; hasMore?: unknown; ackBeaconId?: unknown },
-        { delivered: boolean }
+        { channel?: unknown; messages?: unknown; hasMore?: unknown; ackBeaconId?: unknown; requestId?: unknown },
+        { delivered: boolean; permanent?: boolean }
       >({
         cmd: command,
         selfMachineId,
@@ -321,12 +335,12 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
               || rawMsgs.length < 1
               || rawMsgs.length > 20
             ) {
-              return { delivered: false };
+              return { delivered: false, permanent: true };
             }
             const validMsgs: Message[] = [];
             for (const raw of rawMsgs) {
               const parsedMsg = RemoteLocalCloneWireMessageSchema.safeParse(raw);
-              if (!parsedMsg.success) return { delivered: false };
+              if (!parsedMsg.success) return { delivered: false, permanent: true };
               const msgTarget = parseLocalClonesTarget(parsedMsg.data.channel);
               const replyToSender = parsedMsg.data.content.replyTo?.sender;
               if (
@@ -335,23 +349,45 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
                 || !isAllowedRemoteSender(parsedMsg.data.sender, mainHandle)
                 || (replyToSender !== undefined && !isAllowedRemoteSender(replyToSender, mainHandle))
               ) {
-                return { delivered: false };
+                return { delivered: false, permanent: true };
               }
               validMsgs.push(parsedMsg.data as unknown as Message);
             }
             const canonicalBeacon = parsedBeacon
               ? `${parsedBeacon.machineId}:${parsedBeacon.shortId}`
               : null;
+            const innerReqId =
+              typeof payload.requestId === "string" && REMOTE_REQUEST_ID_RE.test(payload.requestId)
+                ? payload.requestId
+                : null;
             const msg = {
-              id: `${command.agentId}:remote-local-clones:${command.requestId}`,
+              id: `${command.agentId}:remote-local-clones:${innerReqId ?? command.requestId}`,
               text: formatLocalUnreadPrompt(validMsgs, payload.hasMore === true, canonicalBeacon),
               includeWakeFooter: false,
             };
-            const lc = deps.getLocalClones?.();
-            const delivered = lc
-              ? await lc.deliverLocalPromptToMain(command.agentId, msg)
-              : await recovery.deliverLocalMessage(command.agentId, msg);
-            return { delivered };
+            const deliver = async (): Promise<{ delivered: boolean }> => {
+              const lc = deps.getLocalClones?.();
+              const delivered = lc
+                ? await lc.deliverLocalPromptToMain(command.agentId, msg)
+                : await recovery.deliverLocalMessage(command.agentId, msg);
+              return { delivered };
+            };
+            const idempotencyStore = resolveIdempotency();
+            if (innerReqId && idempotencyStore) {
+              return await idempotencyStore.runOnce(
+                tunnelIdempotencyKey({
+                  kind: "wake",
+                  agentId: command.agentId,
+                  sourceMachineId: command.sourceMachineId,
+                  scope: "wake",
+                  requestId: innerReqId,
+                }),
+                command.agentId,
+                deliver,
+                (res) => res.delivered === true,
+              );
+            }
+            return await deliver();
           } catch (err) {
             log.warn("remote local clones wake delivery failed", {
               agentId: command.agentId,
@@ -513,6 +549,12 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       } catch (err) {
         log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
       }
+      try { resolveOutbox()?.purgeAgent(agentId); } catch (err) {
+        log.warn("failed to purge tunnel outbox on bot removal", { agentId, error: String(err) });
+      }
+      try { resolveIdempotency()?.purgeAgent(agentId); } catch (err) {
+        log.warn("failed to purge tunnel idempotency on bot removal", { agentId, error: String(err) });
+      }
       deps.onBotRemoved?.(agentId);
     }
     inboxAckBeacons.clearAgent(agentId);
@@ -557,7 +599,11 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
 
   channel.onOpen(() => {
     if (deps.isStopping()) return;
-    void recovery.restoreLocalWork().catch((error) => log.warn("local work restore failed", { error: String(error) }));
+    void recovery.restoreLocalWork()
+      .then(() => {
+        if (!deps.isStopping()) void resolveOutbox()?.kick();
+      })
+      .catch((error) => log.warn("local work restore failed", { error: String(error) }));
     void recovery.resyncPendingDiagnostics();
     void syncImTriggers();
     if (deps.accountsService?.shouldPushInitialSnapshot()) {
