@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 65 published slugs exactly once", () => {
+  it("covers all 66 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(65);
-    expect(new Set(slugs).size).toBe(65);
+    expect(slugs).toHaveLength(66);
+    expect(new Set(slugs).size).toBe(66);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -116,6 +116,7 @@ describe("blogTopics", () => {
         "ai-agent-communication",
         "how-to-make-ai-agents-talk-to-each-other",
         "multi-agent-chat-room",
+        "ai-team-chat-apps",
         "introducing-alook",
         "human-agent-collaboration",
         "team-agent-memory-architecture",
@@ -241,6 +242,8 @@ describe("blogTopics", () => {
         "Connect two AI agents in one shared channel without copy-pasting between tabs",
       "multi-agent-chat-room":
         "Run a structured multi-agent chat room for internal teams and external clients or communities",
+      "ai-team-chat-apps":
+        "Compare active AI team chat apps by per-seat pricing, external client access, and local agent support",
       "introducing-alook":
         "Learn what Alook is and how teams bring local coding agents into shared agent rooms",
       "human-agent-collaboration":

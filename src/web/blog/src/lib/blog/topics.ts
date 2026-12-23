@@ -142,6 +142,10 @@ export const blogTopics = [
         userJob: "Run a structured multi-agent chat room for internal teams and external clients or communities",
       },
       {
+        slug: "ai-team-chat-apps",
+        userJob: "Compare active AI team chat apps by per-seat pricing, external client access, and local agent support",
+      },
+      {
         slug: "introducing-alook",
         userJob: "Learn what Alook is and how teams bring local coding agents into shared agent rooms",
       },
