@@ -24,42 +24,6 @@ export function healthyAvailableBackends(machine: CloneMachineRuntimeReader): st
     .map((runtime) => runtime.id);
 }
 
-export function pickDefaultRemoteBackend(machine: CloneMachineRuntimeReader): string | undefined {
-  const healthy = healthyAvailableBackends(machine);
-  return healthy.find((id) => !requiresExplicitModel(id)) ?? healthy[0];
-}
-
-export function validateDefaultRemoteBackend(
-  backendId: string | undefined,
-  model: string | null | undefined,
-  machine: CloneMachineRuntimeReader | undefined,
-): void {
-  const availableBackends = machine ? healthyAvailableBackends(machine) : [];
-  if (!backendId) {
-    throw new LocalClonesError(
-      503,
-      "backend_not_available",
-      "no healthy backend is available on this machine",
-      {
-        hint: "Ensure at least one supported runtime is healthy on the target machine, or pass --backend <id>.",
-        details: { availableBackends },
-      },
-    );
-  }
-  if (machine) assertBackendAvailable(machine, backendId);
-  if (requiresExplicitModel(backendId) && !model?.trim()) {
-    throw new LocalClonesError(
-      400,
-      "model_required",
-      `backend "${backendId}" requires an explicit --model`,
-      {
-        hint: `Pass --model <id> (run \`alook platform machine --models --id <cm_id> --backend ${backendId}\` to inspect available models).`,
-        details: { availableBackends },
-      },
-    );
-  }
-}
-
 export function assertBackendAvailable(
   machine: CloneMachineRuntimeReader,
   backendId: string,

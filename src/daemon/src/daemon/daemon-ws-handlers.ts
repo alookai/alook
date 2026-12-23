@@ -2,31 +2,19 @@ import { randomUUID } from "node:crypto";
 import type { DaemonImTriggerConfig } from "@alook/shared";
 import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
-import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
-import {
-  E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
-  E2EE_KEY_PIN_MISMATCH_CODE,
-  E2EE_PIN_STORE_CORRUPT_CODE,
-  E2EE_PIN_STORE_CORRUPT_ERROR,
-  E2eeTrustStoreError,
-  tunnelErrFrame,
-  type PeerKeyPinStore,
-  type TunnelReplayGuard,
-} from "../clones/e2ee-trust.js";
-import { CLONE_HANDLE_RE } from "../clones/jsonl-log.js";
-import { formatLocalUnreadPrompt } from "../clones/prompt.js";
+import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
+import type { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import {
+  createLazyComputerDriverController,
+  handleRemoteComputerTunnelReq,
+  type ComputerProxyController,
+} from "../credentials/proxy-local-computer.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { PiiStore } from "../pii/store.js";
-import {
-  parseLocalClonesTarget,
-  parseRemoteBeacon,
-  RemoteLocalCloneWireMessageSchema,
-  type Message,
-} from "../server/contract.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
 import type { WorkThreadManager } from "../work-threads/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
@@ -137,6 +125,7 @@ export interface RegisterDaemonWsHandlersDeps {
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   replayGuard?: TunnelReplayGuard;
+  computerController?: ComputerProxyController;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   botSync: DaemonBotSyncController;
   recovery: DaemonRecoveryController;
@@ -169,10 +158,9 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   } = deps;
 
   let imCommandGeneration = 0;
-  const resolvePinStore = (): PeerKeyPinStore | undefined =>
-    deps.peerKeyPinStore ?? deps.getLocalClones?.()?.peerKeyPinStore;
-  const resolveReplayGuard = (): TunnelReplayGuard | undefined =>
-    deps.replayGuard ?? deps.getLocalClones?.()?.replayGuard;
+  const resolvePinStore = (): PeerKeyPinStore | undefined => deps.peerKeyPinStore;
+  const resolveReplayGuard = (): TunnelReplayGuard | undefined => deps.replayGuard;
+  const remoteComputerController = deps.computerController ?? createLazyComputerDriverController();
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
   channel.onCommand((command) => {
@@ -195,174 +183,42 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     });
     return WS_CONTROL_COMMAND_CONSUMED;
   });
-  const isAllowedRemoteSender = (sender: string, mainHandle: string): boolean => {
-    const trimmed = sender.trim();
-    const lower = trimmed.toLowerCase();
-    if (lower === "@system") return true;
-    const mainLower = `@${mainHandle.toLowerCase()}`;
-    if (lower === mainLower) return true;
-    return (
-      trimmed.startsWith("@")
-      && CLONE_HANDLE_RE.test(trimmed.slice(1))
-      && lower.startsWith(`${mainLower}#`)
-    );
-  };
 
   channel.onCommand((command) => {
     if (command.type === "local_clones:teardown_remote") {
-      const lc = deps.getLocalClones?.();
-      if (lc) {
-        void lc.teardownRemoteAgent(command.agentId, command.issuedAt).catch((err) => {
-          log.warn("remote local clones teardown failed", { agentId: command.agentId, error: String(err) });
-        });
-      } else {
-        try { resolvePinStore()?.clear(command.agentId); } catch {}
+      try {
+        resolvePinStore()?.clear(command.agentId);
+      } catch (err) {
+        log.warn("failed to clear peer E2EE pins on remote teardown", { agentId: command.agentId, error: String(err) });
       }
       return WS_CONTROL_COMMAND_CONSUMED;
     }
     if (command.type !== "machine:tunnel_req") return;
-    if (command.kind === "rpc") {
-      const lc = deps.getLocalClones?.();
-      if (!lc) {
+    void handleRemoteComputerTunnelReq(command, {
+      selfMachineId,
+      e2eeKey,
+      peerKeyPinStore: resolvePinStore(),
+      replayGuard: resolveReplayGuard(),
+      computerController: remoteComputerController,
+      piiProxy: localPiiStore,
+      hasLocalBot: botSync.hasBot,
+      logWarn: (msg, fields) => log.warn(msg, fields),
+    }).then(
+      (res) => channel.reportMachineTunnelRes(res),
+      (err) => {
+        log.warn("machine tunnel rpc failed", {
+          requestId: command.requestId,
+          error: scrubAuditSecrets(err instanceof Error ? err.message : String(err)).slice(0, AUDIT_ERROR_MESSAGE_MAX_LEN),
+        });
         channel.reportMachineTunnelRes({
           type: "machine:tunnel_res",
           requestId: command.requestId,
-          status: 503,
-          error: "local clones service unavailable",
-          code: "clones_unavailable",
+          status: 500,
+          error: "internal error",
+          code: "internal_error",
         });
-        return WS_CONTROL_COMMAND_CONSUMED;
-      }
-      void lc.handleTunnelReq(command).then(
-        (res) => channel.reportMachineTunnelRes(res),
-        (err) => {
-          log.warn("machine tunnel rpc failed", {
-            requestId: command.requestId,
-            error: scrubAuditSecrets(err instanceof Error ? err.message : String(err)).slice(0, AUDIT_ERROR_MESSAGE_MAX_LEN),
-          });
-          channel.reportMachineTunnelRes({
-            type: "machine:tunnel_res",
-            requestId: command.requestId,
-            status: 500,
-            error: "internal error",
-            code: "internal_error",
-          });
-        },
-      );
-      return WS_CONTROL_COMMAND_CONSUMED;
-    }
-
-    void (async () => {
-      const localBot = botSync.getBot(command.agentId);
-      if (!localBot) {
-        channel.reportMachineTunnelRes({
-          type: "machine:tunnel_res",
-          requestId: command.requestId,
-          status: 404,
-          error: "bot is not bound to this machine",
-          code: "BOT_NOT_FOUND",
-        });
-        return;
-      }
-      const pinStore = resolvePinStore();
-      const replayGuard = resolveReplayGuard();
-      if (!pinStore || !replayGuard) {
-        channel.reportMachineTunnelRes(tunnelErrFrame(command.requestId, 503, "clones_unavailable", "remote E2EE trust store unavailable"));
-        return;
-      }
-      try {
-        const pinCheck = pinStore.check(command.agentId, command.sourceMachineId, command.sourcePubKey);
-        if (!pinCheck.ok || !pinCheck.pinned) {
-          log.warn("rejected remote clone wake due to unpinned or mismatched peer E2EE key", {
-            agentId: command.agentId,
-            sourceMachineId: command.sourceMachineId,
-          });
-          channel.reportMachineTunnelRes(tunnelErrFrame(command.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR));
-          return;
-        }
-      } catch (err) {
-        log.warn("rejected remote clone wake due to unreadable E2EE pin store", {
-          agentId: command.agentId,
-          sourceMachineId: command.sourceMachineId,
-          error: String(err),
-        });
-        channel.reportMachineTunnelRes(tunnelErrFrame(
-          command.requestId,
-          503,
-          err instanceof E2eeTrustStoreError ? err.code : E2EE_PIN_STORE_CORRUPT_CODE,
-          err instanceof E2eeTrustStoreError ? err.message : E2EE_PIN_STORE_CORRUPT_ERROR,
-        ));
-        return;
-      }
-      const resFrame = await openAndSealTunnel<
-        { channel?: unknown; messages?: unknown; hasMore?: unknown; ackBeaconId?: unknown },
-        { delivered: boolean }
-      >({
-        cmd: command,
-        selfMachineId,
-        e2eeKey,
-        replayGuard,
-        handle: async (payload) => {
-          try {
-            const mainHandle = `${localBot.name}#${localBot.discriminator}`;
-            const parsedChannel =
-              typeof payload.channel === "string" ? parseLocalClonesTarget(payload.channel) : null;
-            const parsedBeacon =
-              typeof payload.ackBeaconId === "string" ? parseRemoteBeacon(payload.ackBeaconId) : null;
-            const ackBeaconValid =
-              payload.ackBeaconId === null
-              || payload.ackBeaconId === undefined
-              || parsedBeacon?.machineId === command.sourceMachineId;
-            const rawMsgs = Array.isArray(payload.messages) ? payload.messages : [];
-            if (
-              parsedChannel?.machineId !== command.sourceMachineId
-              || parsedChannel.seq !== null
-              || !ackBeaconValid
-              || rawMsgs.length < 1
-              || rawMsgs.length > 20
-            ) {
-              return { delivered: false };
-            }
-            const validMsgs: Message[] = [];
-            for (const raw of rawMsgs) {
-              const parsedMsg = RemoteLocalCloneWireMessageSchema.safeParse(raw);
-              if (!parsedMsg.success) return { delivered: false };
-              const msgTarget = parseLocalClonesTarget(parsedMsg.data.channel);
-              const replyToSender = parsedMsg.data.content.replyTo?.sender;
-              if (
-                msgTarget?.machineId !== command.sourceMachineId
-                || msgTarget.seq !== null
-                || !isAllowedRemoteSender(parsedMsg.data.sender, mainHandle)
-                || (replyToSender !== undefined && !isAllowedRemoteSender(replyToSender, mainHandle))
-              ) {
-                return { delivered: false };
-              }
-              validMsgs.push(parsedMsg.data as unknown as Message);
-            }
-            const canonicalBeacon = parsedBeacon
-              ? `${parsedBeacon.machineId}:${parsedBeacon.shortId}`
-              : null;
-            const msg = {
-              id: `${command.agentId}:remote-local-clones:${command.requestId}`,
-              text: formatLocalUnreadPrompt(validMsgs, payload.hasMore === true, canonicalBeacon),
-              includeWakeFooter: false,
-            };
-            const lc = deps.getLocalClones?.();
-            const delivered = lc
-              ? await lc.deliverLocalPromptToMain(command.agentId, msg)
-              : await recovery.deliverLocalMessage(command.agentId, msg);
-            return { delivered };
-          } catch (err) {
-            log.warn("remote local clones wake delivery failed", {
-              agentId: command.agentId,
-              error: String(err),
-            });
-            return { delivered: false };
-          }
-        },
-      });
-      channel.reportMachineTunnelRes(resFrame);
-    })();
+      },
+    );
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {

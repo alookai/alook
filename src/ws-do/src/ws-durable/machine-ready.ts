@@ -5,7 +5,7 @@ import {
   MACHINE_ACCOUNTS_CAPABILITY,
   MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
   PII_CAPABILITY,
-  REMOTE_CLONES_CAPABILITY,
+  REMOTE_COMPUTER_CAPABILITY,
 } from "@alook/shared"
 import {
   COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
@@ -169,7 +169,7 @@ export async function handleReadyFrame(
       runtimeUpdate: ready.capabilities.includes(RUNTIME_UPDATE_CAPABILITY),
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
-      remoteClones: ready.capabilities.includes(REMOTE_CLONES_CAPABILITY),
+      remoteComputer: ready.capabilities.includes(REMOTE_COMPUTER_CAPABILITY),
       ...(controlHeartbeat ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
     })

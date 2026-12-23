@@ -40,8 +40,6 @@ export function buildCloneSystemPrompt(input: CloneSystemPromptInput): string {
       cloneHandle: safeCloneHandle,
       parentHandle: safeParentHandle,
       purpose: input.purpose,
-      ...(input.channelBase ? { channelBase: input.channelBase } : {}),
-      ...(input.remoteLocalOnly ? { remoteLocalOnly: true } : {}),
     },
   });
 }

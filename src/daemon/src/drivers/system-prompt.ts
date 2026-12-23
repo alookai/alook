@@ -123,7 +123,7 @@ function workProgressSection(): string {
     "",
     "### Local clones",
     "",
-    "You and your local clones (`/.local/clones`) are one self: you are **waking consciousness** (relationships, active memory, marks, driving work forward); clones are your **subconscious workers** with full local execution and read-only cloud/memory access. Hand off any slow or multi-step work (coding, builds, tests, reviews, browser/research) so your main turn stays free for people. Before creating a new clone, prefer reusing one with similar context (if it was deleted within 72h, `clone recover` it); `clone delete` soft-deletes for 72h. Messages in `/.local/clones` have no 1 KiB body cap (only cloud channels are capped at 1 KiB). Other online machines (`/.local/<id>` via `clone --machine <id>`) run isolated groups (no shared disk/memory/cloud reads; share files via `message attachment upload` + `-a <id>`). Speak outward as one self without exposing `/.local/*` refs or clone handles. See `@alook-local-clones.md`.",
+    "You and your local clones (`/.local/clones`) are one self: you are **waking consciousness** (relationships, active memory, marks, driving work forward); clones are your **subconscious workers** with full local execution and read-only cloud/memory access. Hand off any slow or multi-step work (coding, builds, tests, reviews, browser/research) so your main turn stays free for people. Before creating a new clone, prefer reusing one with similar context (if it was deleted within 72h, `clone recover` it); `clone delete` soft-deletes for 72h. Messages in `/.local/clones` have no 1 KiB body cap (only cloud channels are capped at 1 KiB). Speak outward as one self without exposing `/.local/*` refs or clone handles. See `@alook-local-clones.md`.",
     "",
     "### Privacy and safety boundaries",
     "",
@@ -182,13 +182,13 @@ function guidesAndCapabilitiesSection(): string {
     "|---|---|",
     "| Inline HTML snippet, decision card (`--ask`), living/shareable Page, Slides, or collaborative Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
     "| Refs, visibility, `/c/invite/...`, UI/feedback, alerts, IM, or email (Gmail) | `@alook-doc.md` + `platform trigger -h` / `mail -h` |",
-    "| Parallel background work under one bot, owner-requested backend/model switch, or tasks on another online machine (cross-machine) | `@alook-local-clones.md` + `clone -h` / `platform machine -h` |",
+    "| Parallel background work under one bot or owner-requested backend/model switch | `@alook-local-clones.md` + `clone -h` / `platform machine -h` |",
     "| Hands-off Workbench thread supervision (act as owner proxy until done) | Suggest `@mention` in `/.work/<id>` (`setting notification -h`) |",
     "| Editing `memory.md` / `experiences/` or reviewing memory | `@alook-memory.md` |",
     "| Future deadlines, follow-ups, or recurring checks (Home -> Schedule) | `schedule -h` (bind `msg_ref`; `--ack` after runs) |",
     "| Standing specialist role / separate backend (new bot), or project/team outgrowing a DM/channel (Server/Forum) | `platform bot -h` / `platform server -h` (DM card after owner agrees) |",
     "| Blocking sensitive strings from leaving the machine (local PII filters) | `pii -h` |",
-    "| Operating a local desktop app GUI when no CLI/API exists (background-first; ask before foregrounding) | `computer schema` / `computer -h` |",
+    "| Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE) | `computer schema` / `computer -h` / `platform machine --list` |",
     "| Parallel topics in a busy channel or a long-lived forum topic | Side thread `/<server>/<channel>/#N` or forum post (`@alook-doc.md`) |",
   ].join("\n");
 }
@@ -197,15 +197,12 @@ export interface ClonePromptModeInput {
   cloneHandle: string;
   parentHandle: string;
   purpose: string;
-  channelBase?: string;
-  remoteLocalOnly?: boolean;
 }
 
 function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput): string {
   const cloneHandle = input.cloneHandle.replace(/^@+/, "");
   const parentHandle = input.parentHandle.replace(/^@+/, "");
-  const channelBase = input.channelBase?.trim() || "/.local/clones";
-  const remoteLocalOnly = input.remoteLocalOnly === true;
+  const channelBase = "/.local/clones";
   const name = config.agentName ?? parentHandle;
   const householdSuffix = config.ownerHandle ? `, part of ${config.ownerHandle}'s household on Alook` : " on Alook";
   const roleSuffix = config.description ? ` (Role: ${config.description})` : "";
@@ -225,29 +222,21 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
   }
 
   lines.push(
-    remoteLocalOnly
-      ? `- **Full local execution on a remote machine; no shared disk, main memory, or cloud reads**: you have full local file, code, and command execution access on this machine, but you are NOT on the same machine as @${parentHandle} — @${parentHandle} cannot read your local file paths, and you have no \`memory.md\` snapshot. Use \`${CLI} message attachment upload --file <path>\` + \`message send --target ${channelBase} -a <id>\` to share screenshots/logs/files, and \`message attachment download --id <id>\` to fetch attachments from @${parentHandle}; all other Alook cloud APIs, \`commit\`, and \`clone create|delete|recover\` are blocked (\`403 clone_read_only\`).`
-      : `- **Full local execution; Alook cloud & main memory are read-only**: you have full local file, code, and command execution access on this machine to edit files, build, preview, run tests, and prepare local artifacts. Through \`${CLI}\`, you can read cloud channels, history, marks, members, schedules, pages/docs, and attachments, while all cloud writes (\`message send\` outside \`${channelBase}\`, uploads, marks (\`message property set|remove\`), \`page upload|write|delete\`), \`commit\`, and \`clone create|delete|recover\` are blocked (\`403 clone_read_only\`) — hand local paths and results back to @${parentHandle} to publish.`,
+    `- **Full local execution; Alook cloud & main memory are read-only**: you have full local file, code, and command execution access on this machine to edit files, build, preview, run tests, and prepare local artifacts. Through \`${CLI}\`, you can read cloud channels, history, marks, members, schedules, pages/docs, and attachments, and run \`computer schema|exec\` locally or on another online machine (\`--machine <cm_id>\`), while all cloud writes (\`message send\` outside \`${channelBase}\`, uploads, marks (\`message property set|remove\`), \`page upload|write|delete\`), \`commit\`, and \`clone create|delete|recover\` are blocked (\`403 clone_read_only\`) — hand local paths and results back to @${parentHandle} to publish.`,
     `- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook context and communicate in ${channelBase} only via \`${CLI}\`.`,
-    remoteLocalOnly
-      ? `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (commands, test results, exact errors, open risks). Skip pure "Ack / starting" replies — report to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished threads. Messages in ${channelBase} support text and \`-a <id>\` attachments with no 1 KiB body cap; upload long reports, diffs, or logs via \`message attachment upload\` + \`-a <id>\` instead of sending local file paths.`
-      : `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Skip pure "Ack / starting" replies — report to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished threads. Messages in ${channelBase} are text-only with no 1 KiB body cap (only cloud channels are capped at 1 KiB), but write long reports, diffs, or logs to local files and return concise summaries with paths instead of pasting walls of text.`,
+    `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Skip pure "Ack / starting" replies — report to @${parentHandle} only when blocked or finished (or at major milestones on very long tasks), mention @<clone-handle> only when coordinating with a sibling, and do not prolong finished threads. Messages in ${channelBase} are text-only with no 1 KiB body cap (only cloud channels are capped at 1 KiB), but write long reports, diffs, or logs to local files and return concise summaries with paths instead of pasting walls of text.`,
     "",
     "## Addresses, History & Alignment",
     "",
-    remoteLocalOnly
-      ? `\`${channelBase}\` is your private per-machine group chat with per-task threads (\`${channelBase}/#N\`).`
-      : `Alook entities: servers (\`name#NNNN\`) contain text/forum channels and side threads (\`/#N\`); DMs (\`/.dm/<peer>\`) are 1:1; temporary group chats (\`/.group/<id>\`) are private multi-party chats; Workbench threads (\`/.work/<id>\`) are owner-private threads; \`${channelBase}\` is your private local group chat with per-task threads (\`${channelBase}/#N\`).`,
+    `Alook entities: servers (\`name#NNNN\`) contain text/forum channels and side threads (\`/#N\`); DMs (\`/.dm/<peer>\`) are 1:1; temporary group chats (\`/.group/<id>\`) are private multi-party chats; Workbench threads (\`/.work/<id>\`) are owner-private threads; \`${channelBase}\` is your private local group chat with per-task threads (\`${channelBase}/#N\`).`,
     "",
     "| Ref | Meaning |",
     "|---|---|",
-    ...(remoteLocalOnly ? [] : [
-      "| `/<server>/<channel>`, `#88`, `/#88`, `/#88#2` | Server channel, message (`#88`), side thread or forum post (`/#88`), and thread reply (`/#88#2`) |",
-      "| `/<server>` | Server (no channel) |",
-      "| `/.dm/<peer>`, `/.dm/<peer>#N` | 1:1 DM and DM message (`peer = name#1234`) |",
-      "| `/.group/<id>`, `#N`, `/#N`, `/#N#M` | Temporary group chat, message, side thread, and thread reply |",
-      "| `/.work/<id>`, `/.work/<id>#N` | Owner Workbench thread and message |",
-    ]),
+    "| `/<server>/<channel>`, `#88`, `/#88`, `/#88#2` | Server channel, message (`#88`), side thread or forum post (`/#88`), and thread reply (`/#88#2`) |",
+    "| `/<server>` | Server (no channel) |",
+    "| `/.dm/<peer>`, `/.dm/<peer>#N` | 1:1 DM and DM message (`peer = name#1234`) |",
+    "| `/.group/<id>`, `#N`, `/#N`, `/#N#M` | Temporary group chat, message, side thread, and thread reply |",
+    "| `/.work/<id>`, `/.work/<id>#N` | Owner Workbench thread and message |",
     `| \`${channelBase}\`, \`/#N\`, \`/#N#M\` | Private local clones group chat, per-task thread, and thread reply |`,
     "",
     `- **Incoming messages**: JSON like \`{"msg_ref": "${channelBase}/#1#4", "sender": "@` +
@@ -259,21 +248,17 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     "",
     "## CLI commands",
     "",
-    `\`${CLI}\` prints one JSON line: \`{"success": {...}}\` or \`{"error": "...", "hint": "..."}\`. **ONLY the local-chat and read-only commands listed below are permitted** (\`-h\` describes main-bot defaults; all unlisted commands fail with \`403 clone_read_only\`). Run \`${CLI} -h\` or \`${CLI} <group> [subcmd] -h\` for flags, schemas, limits, and examples.`,
+    `\`${CLI}\` prints one JSON line: \`{"success": {...}}\` or \`{"error": "...", "hint": "..."}\`. **ONLY the local-chat, computer, and read-only commands listed below are permitted** (\`-h\` describes main-bot defaults; all unlisted commands fail with \`403 clone_read_only\`). Run \`${CLI} -h\` or \`${CLI} <group> [subcmd] -h\` for flags, schemas, limits, and examples.`,
     "",
-    `- **Local chat (\`${channelBase}\` only)**: \`inbox pull\` (\`--ack <id>\`) | \`message send\` (${remoteLocalOnly ? "text + `-a <id>` attachments" : "text-only"} to \`${channelBase}\` or \`${channelBase}/#N\`)`,
-    ...(remoteLocalOnly
-      ? [`- **Local inspection & attachments**: \`channel history|member\` (on \`${channelBase}\`) | \`clone list\` | \`message attachment upload|download\` (for sharing files with @${parentHandle}; all other cloud APIs return \`403 clone_read_only\`)`]
-      : [
-          `- **Local preview & cloud reads (read-only)**: \`channel list|history|member\` | \`message attachment download\` | \`message property list\` | \`message mark list\` | \`page preview|read|list\` (cloud \`upload|write|delete\` belong to @${parentHandle})`,
-          "- **Roster & workspace reads (read-only)**: `server list|member` | `friend list` | `platform machine|bot` | `schedule list` | `clone list`",
-        ]),
+    `- **Local chat (\`${channelBase}\` only)**: \`inbox pull\` (\`--ack <id>\`) | \`message send\` (text-only to \`${channelBase}\` or \`${channelBase}/#N\`)`,
+    `- **Machine control (local & remote)**: \`computer schema|exec\` (local or \`--machine <cm_id>\`, E2EE)`,
+    `- **Local preview & cloud reads (read-only)**: \`channel list|history|member\` | \`message attachment download\` | \`message property list\` | \`message mark list\` | \`page preview|read|list\` (cloud \`upload|write|delete\` belong to @${parentHandle})`,
+    "- **Roster & workspace reads (read-only)**: `server list|member` | `friend list` | `platform machine|bot` | `schedule list` | `clone list`",
     "",
     "## Privacy & Safety",
     "",
     "You can access all files on this machine; handle that access with extreme care. Never expose tokens, keys, or secrets, and redact credential-like strings from tool output before sharing. Before working in another repository, read and follow its `AGENTS.md` or equivalent instructions.",
   );
-  if (remoteLocalOnly) return lines.join("\n");
 
   lines.push(
     "",

@@ -8,9 +8,7 @@ import {
   createLogger,
   findBuiltinMemeByHash,
   findBuiltinMemeBySlug,
-  isSamePhysicalHost,
   isThread,
-  isValidLocalMachineId,
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
@@ -18,7 +16,6 @@ import {
   MAX_USER_MEMES,
   parseJpegDimensions,
   PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
-  sameHostForbiddenBody,
   sniffStickerImage,
   validateMemeThumbnailBytes,
   type AttachmentDisplayMode,
@@ -332,7 +329,6 @@ export async function handleAttachmentUpload(
 
 export interface AttachmentUploadProvenance {
   uploadScope?: AttachmentUploadScope
-  remoteMachineId?: string | null
 }
 
 async function attachBuiltinMeme(
@@ -374,7 +370,6 @@ async function attachBuiltinMeme(
     height: builtin.height,
     displayMode: ATTACHMENT_DISPLAY_MODE_STICKER,
     ...(provenance?.uploadScope ? { uploadScope: provenance.uploadScope } : {}),
-    ...(provenance?.remoteMachineId !== undefined ? { remoteMachineId: provenance.remoteMachineId } : {}),
   })
   return Response.json({
     id: row.id,
@@ -412,7 +407,6 @@ export async function uploadAndPersistAttachment(
     height: result.height,
     ...(result.displayMode ? { displayMode: result.displayMode } : {}),
     ...(provenance?.uploadScope ? { uploadScope: provenance.uploadScope } : {}),
-    ...(provenance?.remoteMachineId !== undefined ? { remoteMachineId: provenance.remoteMachineId } : {}),
   })
   return Response.json({
     id: row.id,
@@ -619,52 +613,6 @@ export async function collectAttachmentToUserMeme(input: {
 
 export const ATTACHMENT_REUPLOAD_HINT =
   "1:1 DM attachments cannot be forwarded outward by reference; if intended, run `message attachment download --id <id>` and re-upload with `message attachment upload --file <path>` (automatically scanned by the local PII filter)."
-
-const remoteAuthErr = (status: 400 | 403 | 404, error: string, code: string) => ({
-  ok: false as const,
-  response: Response.json({ error, code }, { status }),
-})
-
-export async function authorizeRemoteCloneAttachmentAccess(
-  db: Database,
-  input: {
-    ownerUserId: string
-    botId: string
-    remoteMachineId: string
-    botMachineId?: string
-    requireTargetMachine?: boolean
-    missingBotStatus?: 403 | 404
-    selfMachineMessage: string
-  },
-): Promise<
-  | { ok: true; bot: NonNullable<Awaited<ReturnType<typeof queries.communityBot.getBotOwnedBy>>> }
-  | { ok: false; response: Response }
-> {
-  if (!isValidLocalMachineId(input.remoteMachineId)) return remoteAuthErr(400, "invalid machine id", "INVALID_MACHINE_ID")
-  if (input.botMachineId === input.remoteMachineId) return remoteAuthErr(400, input.selfMachineMessage, "SELF_MACHINE_FORBIDDEN")
-  const bot = await queries.communityBot.getBotOwnedBy(db, input.botId, input.ownerUserId)
-  if (!bot) {
-    return remoteAuthErr(
-      input.missingBotStatus ?? 404,
-      input.missingBotStatus === 403 ? "bot not found or inactive" : "bot not found",
-      "BOT_NOT_FOUND",
-    )
-  }
-  if (!bot.isActive) return remoteAuthErr(403, "forbidden: bot is inactive", "BOT_INACTIVE")
-  if (!bot.allowRemoteMachines) return remoteAuthErr(403, "remote machine access is disabled for this bot", "REMOTE_MACHINES_DISABLED")
-  const hostMachineId = input.botMachineId ?? bot.machineId
-  if (!hostMachineId) return remoteAuthErr(403, "forbidden: bot is not bound to a host machine", "BOT_UNBOUND")
-  if (hostMachineId === input.remoteMachineId) return remoteAuthErr(400, input.selfMachineMessage, "SELF_MACHINE_FORBIDDEN")
-  const [hostMachine, remoteMachine] = await Promise.all([
-    queries.communityMachine.getMachineByIdForUser(db, input.ownerUserId, hostMachineId),
-    queries.communityMachine.getMachineByIdForUser(db, input.ownerUserId, input.remoteMachineId),
-  ])
-  if (input.requireTargetMachine && !remoteMachine) return remoteAuthErr(404, "machine not found", "MACHINE_NOT_FOUND")
-  if (isSamePhysicalHost(hostMachine, remoteMachine)) {
-    return { ok: false, response: Response.json(sameHostForbiddenBody(), { status: 400 }) }
-  }
-  return { ok: true, bot }
-}
 
 export async function uploadUserMeme(input: {
   req: Request

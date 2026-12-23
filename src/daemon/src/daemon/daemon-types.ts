@@ -166,7 +166,7 @@ export interface CreateDaemonOptions {
   daemonVersion?: string;
   deviceFingerprint?: string;
   installSource?: DaemonInstallSource;
-  /** Physical-host fingerprint for blocking same-host remote clones (tests may override). */
+  /** Physical-host fingerprint for blocking same-host remote computer tunnels (tests may override). */
   hostFingerprint?: string;
   /**
    * Shared logger for the whole daemon process. Defaults to

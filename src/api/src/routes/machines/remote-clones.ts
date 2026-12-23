@@ -1,28 +1,21 @@
 import {
   E2eeEnvelopeSchema,
   extractMachineE2eePubKey,
-  formatHandle,
   isSamePhysicalHost,
   isValidLocalMachineId,
   readBoundedJsonRequest,
-  REMOTE_CLONE_ATTACHMENT_ID_RE,
   REMOTE_REQUEST_ID_RE,
   REMOTE_TUNNEL_MAX_BYTES,
   REMOTE_TUNNEL_TIMEOUT_MS,
   sameHostForbiddenBody,
+  WORK_THREAD_HEADER,
 } from "@alook/shared"
-import { queries, type Database } from "@alook/shared/db"
+import { queries } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireDaemonAuth } from "../../middleware/auth"
-import {
-  authorizeRemoteCloneAttachmentAccess,
-  uploadAndPersistAttachment,
-} from "../../services/attachment-upload"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { getPrimaryDb } from "../../services/db"
-import { withR2Retry } from "../../services/r2-retry"
-import { checkRateLimit } from "../../services/rate-limit"
 import { wsDoFetch } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
 
@@ -41,96 +34,98 @@ function jsonError(
   return c.json({ error, code, ...(hint ? { hint } : {}) }, status)
 }
 
-function sanitizeHeaderMediaType(raw: string | null | undefined): string {
-  const cleaned = (raw ?? "").replace(/[\r\n]/g, "").trim()
-  return cleaned.length > 0 ? cleaned : "application/octet-stream"
-}
-
-async function resolveRemoteCloneAttachmentBot(c: Context<AppEnv>, db: Database) {
-  const daemon = c.get("daemonAuth")!
-  const botId = c.req.header("x-alook-remote-bot-id")?.trim() ?? ""
-  if (!botId) {
-    return {
-      ok: false as const,
-      response: jsonError(c, 400, "missing X-Alook-Remote-Bot-Id header", "INVALID_BOT_ID"),
-    }
+async function relayEncryptedTunnel(
+  c: Context<AppEnv>,
+  input: {
+    ownerUserId: string
+    sourceMachineId: string
+    targetId: string
+    agentId: string
+  },
+) {
+  if (!isValidLocalMachineId(input.targetId)) {
+    return jsonError(c, 400, "invalid machine id", "INVALID_MACHINE_ID")
   }
-  const authz = await authorizeRemoteCloneAttachmentAccess(db, {
-    ownerUserId: daemon.userId,
-    botId,
-    remoteMachineId: daemon.machineId,
-    selfMachineMessage: "cannot use remote clone attachment endpoint on bot's own machine",
-  })
-  return authz.ok ? { ok: true as const, bot: authz.bot, daemon } : authz
+  if (input.targetId === input.sourceMachineId) {
+    return jsonError(c, 400, "cannot tunnel to bot's own machine", "SELF_MACHINE_FORBIDDEN")
+  }
+  const read = await readBoundedJsonRequest(c.req.raw, REMOTE_TUNNEL_MAX_BYTES)
+  if (!read.ok) {
+    return read.reason === "oversized"
+      ? jsonError(c, 413, "request body too large", "PAYLOAD_TOO_LARGE")
+      : jsonError(c, 400, "invalid JSON payload", "INVALID_JSON")
+  }
+  const parsed = TunnelBodySchema.safeParse(read.value)
+  if (!parsed.success) {
+    return jsonError(c, 400, "invalid tunnel payload", "INVALID_TUNNEL")
+  }
+
+  const db = getPrimaryDb(c.env.DB)
+  const [target, source] = await Promise.all([
+    queries.communityMachine.getMachineByIdForUser(db, input.ownerUserId, input.targetId),
+    queries.communityMachine.getMachineByIdForUser(db, input.ownerUserId, input.sourceMachineId),
+  ])
+  if (!target) {
+    return jsonError(c, 404, "machine not found", "MACHINE_NOT_FOUND")
+  }
+  if (isSamePhysicalHost(source, target)) {
+    return c.json(sameHostForbiddenBody(), 400)
+  }
+  if (target.status !== "online") {
+    return jsonError(c, 503, "target machine is offline", "MACHINE_OFFLINE")
+  }
+  const sourcePubKey = extractMachineE2eePubKey(source?.metadata)
+  if (!sourcePubKey) {
+    return jsonError(c, 409, "source machine E2EE key unavailable", "E2EE_KEY_UNAVAILABLE")
+  }
+
+  const frame = {
+    type: "machine:tunnel_req" as const,
+    requestId: parsed.data.requestId,
+    kind: "rpc" as const,
+    agentId: input.agentId,
+    sourceMachineId: input.sourceMachineId,
+    sourcePubKey,
+    envelope: parsed.data.envelope,
+  }
+  try {
+    const res = await wsDoFetch(
+      c.env,
+      `/community-machine/by-id/${encodeURIComponent(input.targetId)}/tunnel`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(frame),
+        signal: AbortSignal.timeout(REMOTE_TUNNEL_TIMEOUT_MS + 4_000),
+      },
+      { label: "remote-computer-tunnel", type: "rpc" },
+    )
+    if (res.status !== 200 && (res.status < 400 || res.status > 599)) {
+      void res.body?.cancel()
+      return jsonError(c, 502, "remote tunnel returned invalid status", "INVALID_UPSTREAM_RESPONSE")
+    }
+    const text = await res.text().catch(() => "")
+    try {
+      const body = text.length > 0 ? JSON.parse(text) : {}
+      if (res.status === 200) {
+        recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: "remote_computer", target: "cross_machine" })
+      }
+      return c.json(body, res.status as 200)
+    } catch {
+      return jsonError(c, 502, "remote tunnel returned invalid response", "INVALID_UPSTREAM_RESPONSE")
+    }
+  } catch (err) {
+    const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
+    return jsonError(
+      c,
+      timeout ? 504 : 503,
+      timeout ? "remote tunnel timed out" : "remote tunnel unavailable",
+      timeout ? "RPC_TIMEOUT" : "RPC_UNAVAILABLE",
+    )
+  }
 }
 
 export const machineRemoteClonesRoutes = new Hono<AppEnv>()
-  .post("/self/local-clones/attachments", requireDaemonAuth(), async (c) => {
-    const db = getPrimaryDb(c.env.DB)
-    const resolved = await resolveRemoteCloneAttachmentBot(c, db)
-    if (!resolved.ok) return resolved.response
-    const rate = await checkRateLimit(c.env, "community:upload", resolved.daemon.userId)
-    if (!rate.allowed) {
-      return c.json(
-        { error: "Upload limit reached. Try again shortly." },
-        429,
-        { "Retry-After": String(rate.retryAfterSec) },
-      )
-    }
-    return uploadAndPersistAttachment(
-      c.req.raw,
-      db,
-      c.env.COMMUNITY_MEDIA,
-      resolved.bot.id,
-      "application/octet-stream",
-      { uploadScope: "remote_clone", remoteMachineId: resolved.daemon.machineId },
-    )
-  })
-  .get("/self/local-clones/attachments/:attachmentId", requireDaemonAuth(), async (c) => {
-    const db = getPrimaryDb(c.env.DB)
-    const resolved = await resolveRemoteCloneAttachmentBot(c, db)
-    if (!resolved.ok) return resolved.response
-    const attachmentId = c.req.param("attachmentId")?.trim() ?? ""
-    if (!REMOTE_CLONE_ATTACHMENT_ID_RE.test(attachmentId)) {
-      return jsonError(c, 400, "invalid attachment id", "INVALID_ATTACHMENT_ID")
-    }
-    const row = await queries.communityAttachment.getOwnedAttachmentById(
-      db,
-      attachmentId,
-      resolved.bot.id,
-      { uploadScope: "remote_clone", remoteMachineId: resolved.daemon.machineId },
-    )
-    if (
-      !row
-      || row.uploadScope !== "remote_clone"
-      || row.remoteMachineId !== resolved.daemon.machineId
-    ) {
-      return jsonError(
-        c,
-        404,
-        "attachment not found",
-        "ATTACHMENT_NOT_FOUND",
-        "Have the main bot re-upload this file with `message attachment upload --target /.local/<machineId> --file <path>` and resend with `-a <new_id>`.",
-      )
-    }
-    const obj = await withR2Retry(
-      () => c.env.COMMUNITY_MEDIA.get(row.r2Key),
-      { op: "get", retryNetworkLoss: true },
-    )
-    if (!obj) {
-      return jsonError(c, 404, "attachment object not found", "ATTACHMENT_NOT_FOUND")
-    }
-    const headers = new Headers({
-      "Content-Type": sanitizeHeaderMediaType(row.contentType),
-      "X-Alook-Filename": encodeURIComponent(row.filename),
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-    })
-    if (typeof row.size === "number" && Number.isFinite(row.size)) {
-      headers.set("Content-Length", String(row.size))
-    }
-    return new Response(obj.body, { status: 200, headers })
-  })
   .post("/:id/local-clones/tunnel", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     if (actor.kind !== "bot" || actor.delegatedByUserId) {
@@ -146,33 +141,8 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
     if (targetId === actor.machineId) {
       return jsonError(c, 400, "cannot tunnel to bot's own machine", "SELF_MACHINE_FORBIDDEN")
     }
-    const read = await readBoundedJsonRequest(c.req.raw, REMOTE_TUNNEL_MAX_BYTES)
-    if (!read.ok) {
-      return read.reason === "oversized"
-        ? jsonError(c, 413, "request body too large", "PAYLOAD_TOO_LARGE")
-        : jsonError(c, 400, "invalid JSON payload", "INVALID_JSON")
-    }
-    const parsed = TunnelBodySchema.safeParse(read.value)
-    if (!parsed.success) {
-      return jsonError(c, 400, "invalid tunnel payload", "INVALID_TUNNEL")
-    }
-
     const db = getPrimaryDb(c.env.DB)
-    const [target, source, bot, owner] = await Promise.all([
-      queries.communityMachine.getMachineByIdForUser(db, actor.ownerUserId, targetId),
-      queries.communityMachine.getMachineByIdForUser(db, actor.ownerUserId, actor.machineId),
-      queries.communityBot.getBotOwnedBy(db, actor.userId, actor.ownerUserId),
-      queries.user.getUserPublic(db, actor.ownerUserId),
-    ])
-    if (!target) {
-      return jsonError(c, 404, "machine not found", "MACHINE_NOT_FOUND")
-    }
-    if (isSamePhysicalHost(source, target)) {
-      return c.json(sameHostForbiddenBody(), 400)
-    }
-    if (target.status !== "online") {
-      return jsonError(c, 503, "target machine is offline", "MACHINE_OFFLINE")
-    }
+    const bot = await queries.communityBot.getBotOwnedBy(db, actor.userId, actor.ownerUserId)
     if (!bot || !bot.isActive) {
       return jsonError(c, 403, "bot not found or inactive", "BOT_NOT_FOUND")
     }
@@ -184,60 +154,28 @@ export const machineRemoteClonesRoutes = new Hono<AppEnv>()
         "REMOTE_MACHINES_DISABLED",
       )
     }
-    const sourcePubKey = extractMachineE2eePubKey(source?.metadata)
-    if (!sourcePubKey) {
-      return jsonError(c, 409, "source machine E2EE key unavailable", "E2EE_KEY_UNAVAILABLE")
-    }
-
-    const frame = {
-      type: "machine:tunnel_req" as const,
-      requestId: parsed.data.requestId,
-      kind: "rpc" as const,
-      agentId: bot.id,
+    return relayEncryptedTunnel(c, {
+      ownerUserId: actor.ownerUserId,
       sourceMachineId: actor.machineId,
-      sourcePubKey,
-      envelope: parsed.data.envelope,
-      mainBot: {
-        botId: bot.id,
-        handle: formatHandle(bot.name, bot.discriminator),
-        name: bot.name,
-        authorizedAt: Date.now(),
-        ...(owner ? { ownerHandle: formatHandle(owner.name, owner.discriminator) } : {}),
-      },
+      targetId,
+      agentId: bot.id,
+    })
+  })
+  .post("/:id/work-tunnel", requireDaemonAuth(), async (c) => {
+    const daemon = c.get("daemonAuth")!
+    const workThreadId = c.req.header(WORK_THREAD_HEADER)?.trim() ?? ""
+    if (!workThreadId) {
+      return jsonError(c, 400, "missing X-Work-Thread-Id header", "INVALID_WORK_THREAD")
     }
-    try {
-      const res = await wsDoFetch(
-        c.env,
-        `/community-machine/by-id/${encodeURIComponent(targetId)}/tunnel`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(frame),
-          signal: AbortSignal.timeout(REMOTE_TUNNEL_TIMEOUT_MS + 4_000),
-        },
-        { label: "remote-local-clones-tunnel", type: "rpc" },
-      )
-      if (res.status !== 200 && (res.status < 400 || res.status > 599)) {
-        void res.body?.cancel()
-        return jsonError(c, 502, "remote tunnel returned invalid status", "INVALID_UPSTREAM_RESPONSE")
-      }
-      const text = await res.text().catch(() => "")
-      try {
-        const body = text.length > 0 ? JSON.parse(text) : {}
-        if (res.status === 200) {
-          recordAnalyticsEvent(c.env, { kind: "feature", name: "feature.use", surface: "remote_clone", target: "cross_machine" })
-        }
-        return c.json(body, res.status as 200)
-      } catch {
-        return jsonError(c, 502, "remote tunnel returned invalid response", "INVALID_UPSTREAM_RESPONSE")
-      }
-    } catch (err) {
-      const timeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
-      return jsonError(
-        c,
-        timeout ? 504 : 503,
-        timeout ? "remote tunnel timed out" : "remote tunnel unavailable",
-        timeout ? "RPC_TIMEOUT" : "RPC_UNAVAILABLE",
-      )
+    const db = getPrimaryDb(c.env.DB)
+    const thread = await queries.communityWorkThread.getWorkThreadByChannelId(db, workThreadId)
+    if (!thread || thread.ownerUserId !== daemon.userId || thread.machineId !== daemon.machineId) {
+      return jsonError(c, 404, "work thread not found", "WORK_THREAD_NOT_FOUND")
     }
+    return relayEncryptedTunnel(c, {
+      ownerUserId: daemon.userId,
+      sourceMachineId: daemon.machineId,
+      targetId: c.req.param("id")?.trim() ?? "",
+      agentId: `work:${workThreadId}`,
+    })
   })

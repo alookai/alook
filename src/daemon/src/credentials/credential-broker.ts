@@ -32,7 +32,6 @@ export interface CredentialBrokerConfig {
 export interface CloneVoucherIdentity {
   parentAgentId: string;
   cloneHandle: string;
-  remoteLocalOnly?: true;
 }
 
 export interface WorkThreadVoucherIdentity {
@@ -145,10 +144,8 @@ export class CredentialBroker {
     cloneHandle: string,
     runnerKey: string,
     allowedCapabilities?: readonly Capability[],
-    options?: { remoteLocalOnly?: boolean },
   ): VoucherRegistration {
-    const remoteLocalOnly = options?.remoteLocalOnly === true;
-    if (!remoteLocalOnly && !runnerKey) throw new Error("CredentialBroker.mintClone: runnerKey is required");
+    if (!runnerKey) throw new Error("CredentialBroker.mintClone: runnerKey is required");
     const voucher = randomVoucher(this.voucherPrefix);
     const launchId = `clone-${sanitizePathSegment(cloneHandle, "identifier")}-${crypto.randomBytes(4).toString("hex")}`;
     // Keep each clone voucher in its own isolated directory outside `<voucherDir>/<agentId>`
@@ -164,15 +161,13 @@ export class CredentialBroker {
     const capabilities: Capability[] = allowedSet
       ? defaultCloneCaps.filter((cap) => allowedSet.has(cap))
       : defaultCloneCaps;
-    const clone: CloneVoucherIdentity = remoteLocalOnly
-      ? { parentAgentId: agentId, cloneHandle, remoteLocalOnly: true }
-      : { parentAgentId: agentId, cloneHandle };
+    const clone: CloneVoucherIdentity = { parentAgentId: agentId, cloneHandle };
     this.registrations.set(voucher, {
       agentId,
       launchId,
       capabilities: new Set(capabilities),
       voucherFile,
-      runnerKey: remoteLocalOnly ? "" : runnerKey,
+      runnerKey,
       clone,
     });
     return { voucher, agentId, launchId, capabilities, voucherFile, clone };
@@ -269,7 +264,7 @@ export class CredentialBroker {
     if (!runnerKey) throw new Error("CredentialBroker.updateRunnerKey: runnerKey is required (per-agent tier-2 credential)");
     let n = 0;
     for (const reg of this.registrations.values()) {
-      if (reg.agentId === agentId && !reg.workThread && !reg.clone?.remoteLocalOnly) {
+      if (reg.agentId === agentId && !reg.workThread) {
         reg.runnerKey = runnerKey;
         n++;
       }

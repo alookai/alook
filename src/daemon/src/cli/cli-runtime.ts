@@ -1,6 +1,5 @@
 import type { Command } from "commander";
 import type { ServerApi } from "../server/contract.js";
-import { parseRemoteBeacon } from "../server/contract.js";
 import { normalizeAckBeaconId } from "../credentials/inbox-ack-beacon-store.js";
 import { proxyServerApiFromEnv } from "./proxy-server-api.js";
 
@@ -165,9 +164,7 @@ export function contentTypeFromFilename(filename: string): string {
 
 export function parseAckBeaconOption(raw: unknown, commandName: string): string | undefined {
   if (raw === undefined) return undefined;
-  const s = String(raw).trim();
-  if (parseRemoteBeacon(s)) return s;
-  const normalized = normalizeAckBeaconId(s);
+  const normalized = normalizeAckBeaconId(String(raw).trim());
   if (!normalized) {
     throw new CliError(`${commandName}: --ack <id> must be a short alphanumeric delivery beacon id (e.g. a7f2)`);
   }

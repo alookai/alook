@@ -1,12 +1,14 @@
 import type { Command } from "commander";
-import type { ComputerBatchResult, ComputerDriver } from "@alook/computer-driver";
+import type { ComputerDriver } from "@alook/computer-driver";
 import { LOCAL_COMPUTER_PATH } from "../credentials/local-paths.js";
+import { isValidLocalMachineId } from "../server/contract.js";
 import { silentCommand } from "./command-helpers.js";
 import { createDaemonComputerDriver } from "./computer-driver-factory.js";
 import { proxyAuthHeaders, tryResolveProxyEnv } from "./proxy-env.js";
 import { CliError, type CliInputStream, printEnvelope, readLiteralInput } from "./cli-runtime.js";
 
 const PROXY_COMPUTER_TIMEOUT_MS = 130_000;
+const REMOTE_PROXY_COMPUTER_TIMEOUT_MS = 35_000;
 const COMPUTER_STDIN_MAX_BYTES = 256 * 1024;
 
 export interface ComputerCommandRuntime {
@@ -48,35 +50,38 @@ function attachEnvelopeError(error: unknown): Error {
   return out;
 }
 
-function batchFailureToEnvelope(batch: Extract<ComputerBatchResult, { ok: false }>): Error {
-  return attachEnvelopeError({
-    error: batch.error.message,
-    code: batch.error.code,
-    hint: batch.error.hint,
-    details: {
-      stoppedAt: batch.stoppedAt,
-      completed: batch.completed,
-      total: batch.total,
-      steps: batch.steps,
-    },
-  });
+function resolveMachineOption(raw?: string): { query: string; isRemote: boolean } {
+  if (raw === undefined) return { query: "", isRemote: false };
+  const clean = raw.trim();
+  if (clean === "self") return { query: "?machine=self", isRemote: false };
+  if (!isValidLocalMachineId(clean)) {
+    throw Object.assign(new Error('--machine must be "self" or a valid machine ID (cm_<id>)'), {
+      code: "invalid_machine",
+    });
+  }
+  return { query: `?machine=${encodeURIComponent(clean)}`, isRemote: true };
 }
 
 export async function dispatchComputerPayload(
   payload: unknown,
   runtimeOverride?: ComputerCommandRuntime,
+  options?: { machine?: string },
 ): Promise<unknown> {
   const runtime = runtimeOverride ?? testRuntimeOverride ?? {};
   const env = runtime.env ?? process.env;
+  const target = resolveMachineOption(options?.machine);
   const proxyResult = tryResolveProxyEnv("ALOOK", env);
 
   if (proxyResult.ok) {
-    const response = await (runtime.fetchImpl ?? fetch)(`${proxyResult.credentials.baseUrl}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: proxyAuthHeaders(proxyResult.credentials.voucher, { "content-type": "application/json" }),
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(PROXY_COMPUTER_TIMEOUT_MS),
-    });
+    const response = await (runtime.fetchImpl ?? fetch)(
+      `${proxyResult.credentials.baseUrl}${LOCAL_COMPUTER_PATH}${target.query}`,
+      {
+        method: "POST",
+        headers: proxyAuthHeaders(proxyResult.credentials.voucher, { "content-type": "application/json" }),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(target.isRemote ? REMOTE_PROXY_COMPUTER_TIMEOUT_MS : PROXY_COMPUTER_TIMEOUT_MS),
+      },
+    );
     const text = await response.text();
     let parsed: Record<string, unknown> | undefined;
     try {
@@ -95,35 +100,30 @@ export async function dispatchComputerPayload(
     );
   }
 
-  const { ComputerError, isKnownComputerOp } = await import("@alook/computer-driver");
-  const isBatch = Array.isArray(payload) || (isPlainObject(payload) && "steps" in payload);
-
-  let standaloneCommand: { op: string; params?: unknown } | null = null;
-  if (!isBatch) {
-    const cmd = isPlainObject(payload) ? payload : null;
-    const op = typeof cmd?.op === "string" ? cmd.op.trim() : "";
-    if (!op) throw new CliError('computer exec: payload must contain a non-empty string "op"');
-    if (!isKnownComputerOp(op)) {
-      throw attachEnvelopeError(
-        new ComputerError("unsupported_operation", `Unknown computer operation "${op}".`, "Run `alook computer schema` to list supported operations."),
-      );
-    }
-    standaloneCommand = "params" in cmd! ? { op, params: cmd!.params } : { op };
+  if (target.isRemote) {
+    throw new CliError(
+      "computer exec --machine <cm_id> requires the running bot's local daemon proxy",
+      "Run from a daemon-managed bot/clone/workbench session, or omit --machine to run on this machine.",
+    );
   }
 
-  const driver = await (runtime.createDriver ?? (() => createDaemonComputerDriver(env)))();
+  const { createLazyComputerDriverController, executeComputerPayload } = await import(
+    "../credentials/proxy-local-computer.js"
+  );
+  const controller = createLazyComputerDriverController(
+    runtime.createDriver ?? (() => createDaemonComputerDriver(env)),
+    1,
+  );
   try {
-    if (isBatch) {
-      const steps = Array.isArray(payload) ? payload : (payload as { steps: unknown }).steps;
-      const batch = await driver.executeBatch(steps as readonly { op: string; params?: unknown }[]);
-      if (!batch.ok) throw batchFailureToEnvelope(batch);
-      return batch;
-    }
-    return await driver.execute(standaloneCommand!);
-  } catch (error) {
-    throw attachEnvelopeError(error);
+    const result = await executeComputerPayload(payload, {
+      actorKey: "standalone",
+      allowMutations: true,
+      controller,
+    });
+    if (result.status !== 200) throw attachEnvelopeError(result.body);
+    return result.body.success;
   } finally {
-    await driver.dispose();
+    await controller.dispose();
   }
 }
 
@@ -131,36 +131,51 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
   const computer = silentCommand(
     program,
     "computer",
-    "inspect and interact with local desktop applications via OS accessibility APIs",
+    "inspect and control local or remote machines (shell, files, and desktop GUI over E2EE)",
   ).addHelpText("after", [
     "",
     "Examples:",
     "  alook computer schema",
+    "  alook computer schema shell",
     "  alook computer schema click",
-    "  alook computer exec status",
+    "  alook computer exec hostInfo --machine cm_1234",
+    '  alook computer exec readFile --machine cm_1234 --json \'{"path":"~/project/README.md"}\'',
+    "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"node -e \\\"console.log('ok')\\\"\",\"cwd\":\"~/project\"}\n  EOF",
+    '  alook computer exec captureDisplay --machine cm_1234 --json \'{"format":"jpeg","maxEdge":1280}\'',
     '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true,"maxElements":50}\'',
-    '  printf \'[{"op":"listApps"},{"op":"observe","params":{"app":"Notes","noScreenshot":true}}]\' | alook computer exec --stdin',
+    '  printf \'[{"op":"hostInfo"},{"op":"listDir","params":{"path":"~"}}]\' | alook computer exec --machine cm_1234 --stdin',
     "",
     "Notes:",
-    "  Standalone CLI exits after each call (use a batch array for multi-step flows); daemon proxy keeps snapshot caches warm for 2m.",
-    "  Bare elementIndex targets in a multi-step batch are only safe when earlier steps do not shift UI layout.",
+    "  Use `--stdin <<'EOF'` for `shell` or `writeFile` payloads with quotes/newlines to avoid shell-escaping errors.",
+    "  List online machines with `alook platform machine --list` and target one with `--machine <cm_id>` (zero cloud storage, E2EE).",
+    "  Target machines only need a lightweight running daemon (no AI CLI or model keys required); remote screenshots return to a local temp file.",
+    "  Standalone CLI exits after each call (use a batch array for multi-step flows); daemon proxy keeps GUI snapshot caches warm for 2m.",
   ].join("\n"));
 
-  silentCommand(computer, "schema [op]", "show static operation schemas without starting any native helper")
-    .action(async (op?: string) => {
-      const { describeComputerSchema } = await import("@alook/computer-driver");
+  silentCommand(computer, "schema [op]", "show compact op catalog (default), one op's full schema (`schema <op>`), or `--full`")
+    .option("--full", "include full params/returns/examples for every operation")
+    .action(async function (this: Command, op?: string) {
+      const opts = this.opts() as { full?: boolean };
       try {
-        printEnvelope({ success: describeComputerSchema(op) });
+        const { describeAllComputerSchemas } = await import("../credentials/computer-host-ops.js");
+        printEnvelope({ success: await describeAllComputerSchemas(op, { full: opts.full === true }) });
       } catch (error) {
         throw attachEnvelopeError(error);
       }
     });
 
-  silentCommand(computer, "exec [op]", "execute a single computer operation or a JSON batch of operations")
+  silentCommand(computer, "exec [op]", "execute a single computer operation or JSON batch locally or on --machine <cm_id>")
+    .option("--machine <id>", 'target online machine ID ("self" or "cm_<id>"; list via `platform machine --list`)')
     .option("--json <payload>", "JSON params (with <op>) or full command/batch payload (without <op>)")
     .option("--stdin", "read JSON payload from piped stdin (mutually exclusive with --json)")
+    .addHelpText("after", [
+      "",
+      "Examples:",
+      '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true}\'',
+      "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"uname -a && ls -la\",\"cwd\":\"~\"}\n  EOF",
+    ].join("\n"))
     .action(async function (this: Command, op?: string) {
-      const opts = this.opts() as { json?: string; stdin?: boolean };
+      const opts = this.opts() as { machine?: string; json?: string; stdin?: boolean };
       const hasJson = opts.json !== undefined;
       const useStdin = opts.stdin === true;
       if (hasJson && useStdin) {
@@ -210,6 +225,6 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
         payload = parsed;
       }
 
-      printEnvelope({ success: await dispatchComputerPayload(payload) });
+      printEnvelope({ success: await dispatchComputerPayload(payload, undefined, { machine: opts.machine }) });
     });
 }

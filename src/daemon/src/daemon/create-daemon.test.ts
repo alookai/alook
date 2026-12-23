@@ -76,7 +76,6 @@ const credentialProxyHarness = vi.hoisted(() => ({
   onMemoryCommit: undefined as import("../credentials/credential-proxy.js").CredentialProxyOptions["onMemoryCommit"],
   pii: undefined as import("../pii/proxy.js").PiiProxy | undefined,
   resolveOwnerHandle: undefined as import("../credentials/credential-proxy.js").CredentialProxyOptions["resolveOwnerHandle"],
-  resolveMainBot: undefined as import("../credentials/credential-proxy.js").CredentialProxyOptions["resolveMainBot"],
   onInboxPullStart: undefined as ((agentId: string) => unknown) | undefined,
   onInboxPullResponse: undefined as (
     ((
@@ -134,7 +133,6 @@ vi.mock("../credentials/index.js", async (importOriginal) => {
       credentialProxyHarness.onMemoryCommit = args[1]?.localServices?.memory?.commit ?? args[1]?.onMemoryCommit;
       credentialProxyHarness.pii = args[1]?.localServices?.pii ?? args[1]?.pii;
       credentialProxyHarness.resolveOwnerHandle = args[1]?.resolveOwnerHandle;
-      credentialProxyHarness.resolveMainBot = args[1]?.resolveMainBot;
       credentialProxyHarness.onInboxPullStart = args[1]?.onInboxPullStart;
       credentialProxyHarness.onInboxPullResponse = args[1]?.onInboxPullResponse as
         | ((
@@ -162,7 +160,6 @@ afterEach(() => {
   timelineSweepHarness.reset();
   credentialProxyHarness.pii = undefined;
   credentialProxyHarness.resolveOwnerHandle = undefined;
-  credentialProxyHarness.resolveMainBot = undefined;
   credentialProxyHarness.onInboxPullStart = undefined;
   credentialProxyHarness.onInboxPullResponse = undefined;
   credentialProxyHarness.onInboxPullSettled = undefined;
@@ -5871,7 +5868,7 @@ describe("createDaemon — follow hydration", () => {
     }
   });
 
-  it("wires resolveOwnerHandle and resolveMainBot for synced bots with and without owner metadata", async () => {
+  it("wires resolveOwnerHandle for synced bots with and without owner metadata", async () => {
     stubDaemonFetch({
       runnerKey: "rk_mainbot_identity",
       bots: [
@@ -5888,21 +5885,10 @@ describe("createDaemon — follow hydration", () => {
     try {
       sockets[0]!.emit("open");
       await vi.waitFor(() => expect(
-        credentialProxyHarness.resolveMainBot?.("bot_owned"),
-      ).toEqual({
-        botId: "bot_owned",
-        handle: "Maia#6751",
-        name: "Maia",
-        ownerHandle: "gus#1813",
-      }));
-      expect(credentialProxyHarness.resolveOwnerHandle?.("bot_owned")).toBe("gus#1813");
-      expect(credentialProxyHarness.resolveMainBot?.("bot_no_owner")).toEqual({
-        botId: "bot_no_owner",
-        handle: "Solo#0042",
-        name: "Solo",
-      });
+        credentialProxyHarness.resolveOwnerHandle?.("bot_owned"),
+      ).toBe("gus#1813"));
       expect(credentialProxyHarness.resolveOwnerHandle?.("bot_no_owner")).toBeUndefined();
-      expect(credentialProxyHarness.resolveMainBot?.("bot_missing")).toBeUndefined();
+      expect(credentialProxyHarness.resolveOwnerHandle?.("bot_missing")).toBeUndefined();
     } finally {
       await daemon.stop();
     }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const REMOTE_CLONES_CAPABILITY = "remote-clones-v1";
+export const REMOTE_COMPUTER_CAPABILITY = "remote-computer-v1";
 export const LOCAL_CLONES_MAX_TEXT_BYTES = 256 * 1024;
 export const REMOTE_TUNNEL_MAX_BYTES = 768 * 1024;
 export const REMOTE_TUNNEL_INTERNAL_MAX_BYTES = REMOTE_TUNNEL_MAX_BYTES + 4 * 1024;
@@ -11,13 +11,11 @@ export const E2EE_TAG_RE = /^[A-Za-z0-9_-]{22}$/;
 export const E2EE_CT_RE = /^[A-Za-z0-9_-]+$/;
 export const REMOTE_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export const HOST_FINGERPRINT_RE = /^[0-9a-f]{64}$/;
-export const REMOTE_CLONE_ATTACHMENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-export const MAX_REMOTE_CLONE_ATTACHMENTS = 10;
 export const SAME_HOST_FORBIDDEN_CODE = "SAME_HOST_FORBIDDEN";
 export const SAME_HOST_FORBIDDEN_ERROR =
-  "cannot run remote clones on another daemon on the same physical machine";
+  "cannot tunnel remote computer commands to another daemon on the same physical machine";
 export const SAME_HOST_FORBIDDEN_HINT =
-  "This machine is on the same physical computer as you — it's the same as your local clones. Use your local group chat (/.local/clones without --machine) instead.";
+  "This machine is on the same physical computer as you — omit --machine (or pass --machine self) to run locally instead.";
 
 export function sameHostForbiddenBody(): { error: string; code: string; hint: string } {
   return {
@@ -93,51 +91,6 @@ export const E2eeEnvelopeSchema = z.object({
 });
 export type E2eeEnvelope = z.infer<typeof E2eeEnvelopeSchema>;
 
-const NO_CONTROL_CHARS_RE = /^[^\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$/;
-const safeSingleLineField = () => z.string().min(1).max(128).regex(NO_CONTROL_CHARS_RE);
-
-export const RemoteLocalClonesMainBotIdentitySchema = z.object({
-  botId: safeSingleLineField(),
-  handle: safeSingleLineField(),
-  name: safeSingleLineField(),
-  ownerHandle: safeSingleLineField().optional(),
-});
-export type RemoteLocalClonesMainBotIdentity = z.infer<typeof RemoteLocalClonesMainBotIdentitySchema>;
-
-export const RemoteLocalClonesMainBotSchema = RemoteLocalClonesMainBotIdentitySchema.extend({
-  authorizedAt: z.number().int().nonnegative(),
-});
-export type RemoteLocalClonesMainBot = z.infer<typeof RemoteLocalClonesMainBotSchema>;
-
-export const RemoteLocalCloneWireAttachmentSchema = z.object({
-  id: z.string().regex(REMOTE_CLONE_ATTACHMENT_ID_RE),
-  filename: z.string().min(1).max(255),
-  contentType: z.string().min(1).max(128).nullable(),
-  size: z.number().int().nonnegative().nullable(),
-});
-
-export const RemoteLocalCloneWireMessageSchema = z.object({
-  seq: z.string().regex(/^#[1-9]\d*$/),
-  channel: z.string().min(1).max(128),
-  sender: z.string().min(2).max(160),
-  content: z.object({
-    text: z
-      .string()
-      .max(LOCAL_CLONES_MAX_TEXT_BYTES)
-      .refine(
-        (value) => new TextEncoder().encode(value).byteLength <= LOCAL_CLONES_MAX_TEXT_BYTES,
-        "message text exceeds 256 KiB UTF-8 limit",
-      ),
-    attachments: z.array(RemoteLocalCloneWireAttachmentSchema).max(MAX_REMOTE_CLONE_ATTACHMENTS).optional(),
-    replyTo: z.object({
-      seq: z.string().regex(/^#[1-9]\d*$/),
-      sender: z.string().min(2).max(160),
-    }).optional(),
-  }),
-  time: z.string().min(1).max(64),
-});
-export type RemoteLocalCloneWireMessage = z.infer<typeof RemoteLocalCloneWireMessageSchema>;
-
 export const MachineTunnelReqFrameSchema = z.object({
   type: z.literal("machine:tunnel_req"),
   requestId: z.string().regex(REMOTE_REQUEST_ID_RE),
@@ -146,7 +99,7 @@ export const MachineTunnelReqFrameSchema = z.object({
   sourceMachineId: z.string().min(1).max(128),
   sourcePubKey: z.string().regex(E2EE_PUBKEY_RE),
   envelope: E2eeEnvelopeSchema,
-  mainBot: RemoteLocalClonesMainBotSchema.optional(),
+  mainBot: z.unknown().optional(),
 });
 export type MachineTunnelReqFrame = z.infer<typeof MachineTunnelReqFrameSchema>;
 

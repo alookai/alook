@@ -3,7 +3,6 @@ import { type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import {
-  authorizeRemoteCloneAttachmentAccess,
   runHumanAttachmentUpload,
   uploadAndPersistAttachment,
 } from "../../services/attachment-upload"
@@ -34,29 +33,6 @@ async function authorizeBotUploadTarget(
     )
   }
   return null
-}
-
-async function authorizeBotRemoteMachineUpload(
-  db: Database,
-  actor: { userId: string; ownerUserId: string; machineId: string; isActive: boolean; delegatedByUserId?: string },
-  remoteMachineId: string,
-): Promise<Response | null> {
-  if (actor.delegatedByUserId) {
-    return Response.json({ error: "forbidden: bot actor required", code: "BOT_ACTOR_REQUIRED" }, { status: 403 })
-  }
-  if (!actor.isActive) {
-    return Response.json({ error: "forbidden: bot is inactive", code: "BOT_INACTIVE" }, { status: 403 })
-  }
-  const authz = await authorizeRemoteCloneAttachmentAccess(db, {
-    ownerUserId: actor.ownerUserId,
-    botId: actor.userId,
-    remoteMachineId,
-    botMachineId: actor.machineId,
-    requireTargetMachine: true,
-    missingBotStatus: 403,
-    selfMachineMessage: "cannot scope remote clone upload to bot's own machine",
-  })
-  return authz.ok ? null : authz.response
 }
 
 export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
@@ -110,38 +86,6 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
         const db = getPrimaryDb(c.env.DB)
         const url = new URL(c.req.url)
         const target = url.searchParams.get("target")
-        const rawRemoteMachineId = url.searchParams.get("remoteMachineId")
-        const remoteMachineId = rawRemoteMachineId?.trim() ?? null
-        if (target !== null && rawRemoteMachineId !== null) {
-          const rate = await rateLimitPromise
-          if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
-          return c.json({ error: "cannot combine target and remoteMachineId query params" }, 400)
-        }
-        if (rawRemoteMachineId !== null) {
-          if (!remoteMachineId) {
-            const rate = await rateLimitPromise
-            if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
-            return c.json({ error: "missing remoteMachineId query param", code: "INVALID_MACHINE_ID" }, 400)
-          }
-          const [rateSettled, remoteSettled] = await Promise.allSettled([
-            rateLimitPromise,
-            authorizeBotRemoteMachineUpload(db, actor, remoteMachineId),
-          ])
-          if (rateSettled.status === "rejected") throw rateSettled.reason
-          if (!rateSettled.value.allowed) {
-            return rateLimitExceededResponse(rateSettled.value.retryAfterSec)
-          }
-          if (remoteSettled.status === "rejected") throw remoteSettled.reason
-          if (remoteSettled.value) return remoteSettled.value
-          return await uploadAndPersistAttachment(
-            c.req.raw,
-            db,
-            c.env.COMMUNITY_MEDIA,
-            botUserId,
-            "application/octet-stream",
-            { uploadScope: "remote_clone", remoteMachineId },
-          )
-        }
         if (target !== null && target.length > 0) {
           const [rateSettled, targetSettled] = await Promise.allSettled([
             rateLimitPromise,

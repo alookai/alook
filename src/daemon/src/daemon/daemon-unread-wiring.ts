@@ -5,7 +5,7 @@ import type {
   CredentialProxyOptions,
   startCredentialProxy,
 } from "../credentials/index.js";
-import type { RemoteLocalClonesMainBotIdentity } from "../server/contract.js";
+import type { ComputerProxyController } from "../credentials/proxy-local-computer.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import {
@@ -162,7 +162,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   getChannel: () => WsControlChannel | null;
   getWorkThreads?: () => WorkThreadManager | null;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
-  resolveMainBot?: (agentId: string) => RemoteLocalClonesMainBotIdentity | undefined;
+  computerController?: ComputerProxyController;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -172,7 +172,7 @@ export function createDaemonCredentialProxyOptions(
   return {
     localServices: deps.localServices,
     ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
-    ...(deps.resolveMainBot ? { resolveMainBot: deps.resolveMainBot } : {}),
+    ...(deps.computerController ? { computerController: deps.computerController } : {}),
     onInboxPullStart: (agentId) => ({
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
       pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,

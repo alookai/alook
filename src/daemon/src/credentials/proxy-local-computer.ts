@@ -1,8 +1,38 @@
 import type * as http from "node:http";
+import type { URL } from "node:url";
 import type { ComputerBatchResult, ComputerDriver, ComputerErrorCode } from "@alook/computer-driver";
+import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
+import {
+  E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
+  E2EE_KEY_PIN_MISMATCH_CODE,
+  E2EE_PIN_STORE_CORRUPT_CODE,
+  E2EE_PIN_STORE_CORRUPT_ERROR,
+  E2eeTrustStoreError,
+  tunnelErrFrame,
+  type PeerKeyPinStore,
+  type TunnelReplayGuard,
+} from "../clones/e2ee-trust.js";
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
+import { PiiError } from "../pii/evaluator.js";
+import { writePiiError, type PiiProxy } from "../pii/proxy.js";
+import { WORK_THREADS_PII_ID } from "../pii/store.js";
+import {
+  isValidLocalMachineId,
+  type MachineTunnelReqFrame,
+  type MachineTunnelResFrame,
+} from "../server/contract.js";
+import {
+  checkComputerPii,
+  collectComputerPiiTexts,
+  executeHostComputerOp,
+  inlineRemoteScreenshots,
+  isHostComputerMutationOp,
+  isHostComputerOp,
+  materializeRemoteScreenshots,
+} from "./computer-host-ops.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import { readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
+import type { RemoteTunnelClient } from "./proxy-remote-tunnel.js";
 
 const LOCAL_COMPUTER_BODY_MAX_BYTES = 1024 * 1024;
 const MAX_ACTORS = 8;
@@ -99,19 +129,210 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+export interface ComputerHttpResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+function errorToHttpResult(error: unknown): ComputerHttpResult {
+  if (error instanceof PiiError) {
+    return {
+      status: 422,
+      body: {
+        error: error.message,
+        code: error.code,
+        ...(error.pluginId ? { pluginId: error.pluginId } : {}),
+        ...(error.hint ? { hint: error.hint } : {}),
+        ...(error.triggeredFilters?.length ? { triggeredFilters: error.triggeredFilters } : {}),
+      },
+    };
+  }
+  const err = error as { message?: unknown; code?: unknown; hint?: unknown; details?: unknown };
+  const code = (typeof err?.code === "string" && STATUS_BY_CODE.has(err.code) ? err.code : "accessibility_error") as ComputerErrorCode;
+  const message = typeof err?.message === "string" && err.message.trim() ? err.message : "Computer command failed.";
+  const body: Record<string, unknown> = { error: message, code };
+  if (typeof err?.hint === "string" && err.hint.trim()) body.hint = err.hint;
+  if (err?.details && typeof err.details === "object" && !Array.isArray(err.details)) body.details = err.details;
+  return { status: STATUS_BY_CODE.get(code) ?? 500, body };
+}
+
+type ValidatedComputerPayload =
+  | { ok: true; isBatch: false; step: ComputerStepPayload; steps: readonly ComputerStepPayload[] }
+  | { ok: true; isBatch: true; steps: readonly ComputerStepPayload[] }
+  | { ok: false; result: ComputerHttpResult };
+
+async function validateComputerPayload(
+  parsed: unknown,
+  allowMutations: boolean,
+): Promise<ValidatedComputerPayload> {
+  const fail = (status: number, code: ComputerErrorCode, error: string): ValidatedComputerPayload => ({
+    ok: false,
+    result: { status, body: { error, code } },
+  });
+  const { COMPUTER_BATCH_MAX_STEPS, isComputerMutationOp, isKnownComputerOp } = await loadDriverModule();
+  const isKnownOp = (op: string) => isHostComputerOp(op) || isKnownComputerOp(op);
+  const isMutationOp = (op: string) => isHostComputerMutationOp(op) || isComputerMutationOp(op);
+
+  const validateStep = (entry: unknown, label: string): { ok: true; step: ComputerStepPayload } | { ok: false; result: ComputerHttpResult } => {
+    if (!isPlainObject(entry)) {
+      return { ok: false, result: { status: 400, body: { error: `${label} must be a JSON object with a non-empty string \`op\`.`, code: "invalid_argument" } } };
+    }
+    const op = typeof entry.op === "string" ? entry.op.trim() : "";
+    if (!op) {
+      return { ok: false, result: { status: 400, body: { error: `${label} requires a non-empty string \`op\`.`, code: "invalid_argument" } } };
+    }
+    if (!isKnownOp(op)) {
+      return { ok: false, result: { status: 400, body: { error: `Unknown computer operation "${op}".`, code: "unsupported_operation" } } };
+    }
+    return { ok: true, step: entry.params !== undefined ? { op, params: entry.params } : { op } };
+  };
+
+  const isBatchArray = Array.isArray(parsed);
+  const isBatchWrapper = !isBatchArray && isPlainObject(parsed) && "steps" in parsed;
+
+  if (isBatchArray || isBatchWrapper) {
+    const rawSteps = isBatchArray ? parsed : (parsed as { steps: unknown }).steps;
+    if (!Array.isArray(rawSteps) || rawSteps.length < 1 || rawSteps.length > COMPUTER_BATCH_MAX_STEPS) {
+      return fail(400, "invalid_argument", `Computer batch must contain between 1 and ${COMPUTER_BATCH_MAX_STEPS} steps.`);
+    }
+    const steps: ComputerStepPayload[] = [];
+    for (let i = 0; i < rawSteps.length; i += 1) {
+      const checked = validateStep(rawSteps[i], `Batch step ${i}`);
+      if (!checked.ok) return checked;
+      steps.push(checked.step);
+    }
+    const deniedMutation = !allowMutations ? steps.find((s) => isMutationOp(s.op)) : undefined;
+    if (deniedMutation) {
+      return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${deniedMutation.op}".`);
+    }
+    return { ok: true, isBatch: true, steps };
+  }
+
+  const checked = validateStep(parsed, "Computer command");
+  if (!checked.ok) return checked;
+  if (isMutationOp(checked.step.op) && !allowMutations) {
+    return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${checked.step.op}".`);
+  }
+  return { ok: true, isBatch: false, step: checked.step, steps: [checked.step] };
+}
+
+function batchFailureResult(batch: Extract<ComputerBatchResult, { ok: false }>): ComputerHttpResult {
+  const code = STATUS_BY_CODE.has(batch.error.code) ? batch.error.code : "accessibility_error";
+  return {
+    status: STATUS_BY_CODE.get(code) ?? 500,
+    body: {
+      error: batch.error.message,
+      code,
+      ...(batch.error.hint ? { hint: batch.error.hint } : {}),
+      details: {
+        stoppedAt: batch.stoppedAt,
+        completed: batch.completed,
+        total: batch.total,
+        steps: batch.steps,
+      },
+    },
+  };
+}
+
+export async function executeComputerPayload(
+  parsed: unknown,
+  opts: { actorKey: string; allowMutations: boolean; controller: ComputerProxyController },
+): Promise<ComputerHttpResult> {
+  const validated = await validateComputerPayload(parsed, opts.allowMutations);
+  if (!validated.ok) return validated.result;
+
+  try {
+    if (!validated.isBatch) {
+      const step = validated.step;
+      const result = isHostComputerOp(step.op)
+        ? await executeHostComputerOp(step.op, step.params)
+        : await opts.controller.execute(opts.actorKey, step);
+      return { status: 200, body: { success: result } };
+    }
+
+    const { steps } = validated;
+    const hasHostStep = steps.some((s) => isHostComputerOp(s.op));
+    if (!hasHostStep) {
+      const batch = await opts.controller.executeBatch(opts.actorKey, steps);
+      return batch.ok ? { status: 200, body: { success: batch } } : batchFailureResult(batch);
+    }
+
+    const completedSteps: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i]!;
+      try {
+        const result = isHostComputerOp(step.op)
+          ? await executeHostComputerOp(step.op, step.params)
+          : await opts.controller.execute(opts.actorKey, step);
+        completedSteps.push({ index: i, op: step.op, ok: true, result });
+      } catch (err) {
+        const mapped = errorToHttpResult(err);
+        const stepError = {
+          code: String(mapped.body.code ?? "accessibility_error"),
+          message: String(mapped.body.error ?? "Computer command failed."),
+          ...(typeof mapped.body.hint === "string" ? { hint: mapped.body.hint } : {}),
+        };
+        completedSteps.push({ index: i, op: step.op, ok: false, error: stepError });
+        return {
+          status: mapped.status,
+          body: {
+            error: stepError.message,
+            code: stepError.code,
+            ...(stepError.hint ? { hint: stepError.hint } : {}),
+            details: {
+              stoppedAt: i,
+              completed: i,
+              total: steps.length,
+              steps: completedSteps,
+            },
+          },
+        };
+      }
+    }
+    return {
+      status: 200,
+      body: {
+        success: {
+          ok: true,
+          completed: steps.length,
+          total: steps.length,
+          steps: completedSteps,
+        },
+      },
+    };
+  } catch (error) {
+    return errorToHttpResult(error);
+  }
+}
+
 export async function handleLocalComputerRoute(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   reg: InternalRegistration,
   controller: ComputerProxyController,
+  deps?: {
+    requestUrl?: URL;
+    selfMachineId?: string;
+    remoteTunnel?: RemoteTunnelClient;
+    piiProxy?: PiiProxy;
+  },
 ): Promise<void> {
-  const fail = (status: number, code: ComputerErrorCode, error: string, extra?: Record<string, unknown>) =>
+  const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) =>
     writeJson(res, status, { error, code, ...extra });
 
-  if (reg.clone?.remoteLocalOnly) {
+  const machineValues = deps?.requestUrl?.searchParams.getAll("machine") ?? [];
+  if (machineValues.length > 1) {
     req.resume();
-    return fail(403, "permission_denied", "Remote local clones cannot access host desktop automation.");
+    return fail(400, "invalid_machine", "duplicate --machine query parameter");
   }
+  const rawMachine = machineValues[0]?.trim();
+  if (rawMachine !== undefined && rawMachine !== "self" && !isValidLocalMachineId(rawMachine)) {
+    req.resume();
+    return fail(400, "invalid_machine", '--machine must be "self" or a valid machine ID (cm_<id>)');
+  }
+  const remoteMachineId =
+    rawMachine && rawMachine !== "self" && rawMachine !== deps?.selfMachineId ? rawMachine : null;
+
   const raw = await readBoundedRawBody(req, LOCAL_COMPUTER_BODY_MAX_BYTES);
   if (res.destroyed || res.writableEnded) return;
   if (!raw.ok) {
@@ -125,79 +346,132 @@ export async function handleLocalComputerRoute(
     return fail(400, "invalid_argument", "Computer command body must be valid JSON.");
   }
 
-  const { COMPUTER_BATCH_MAX_STEPS, isComputerMutationOp, isKnownComputerOp } = await loadDriverModule();
-
-  const validateStep = (entry: unknown, label: string): { ok: true; step: ComputerStepPayload } | { ok: false } => {
-    if (!isPlainObject(entry)) {
-      fail(400, "invalid_argument", `${label} must be a JSON object with a non-empty string \`op\`.`);
-      return { ok: false };
+  const allowMutations = reg.capabilities.has("send") || Boolean(reg.clone);
+  if (remoteMachineId) {
+    const validated = await validateComputerPayload(parsed, allowMutations);
+    if (!validated.ok) return writeJson(res, validated.result.status, validated.result.body);
+    if (deps?.piiProxy) {
+      const piiTexts = collectComputerPiiTexts(validated.steps.map((s) => s.params));
+      if (piiTexts.length > 0) {
+        try {
+          await checkComputerPii(deps.piiProxy, reg.workThread ? WORK_THREADS_PII_ID : reg.agentId, piiTexts);
+        } catch (err) {
+          writePiiError(res, err);
+          return;
+        }
+      }
     }
-    const op = typeof entry.op === "string" ? entry.op.trim() : "";
-    if (!op) {
-      fail(400, "invalid_argument", `${label} requires a non-empty string \`op\`.`);
-      return { ok: false };
+    if (!deps?.remoteTunnel) {
+      return fail(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
     }
-    if (!isKnownComputerOp(op)) {
-      fail(400, "unsupported_operation", `Unknown computer operation "${op}".`);
-      return { ok: false };
-    }
-    return { ok: true, step: entry.params !== undefined ? { op, params: entry.params } : { op } };
-  };
-
-  const isBatchArray = Array.isArray(parsed);
-  const isBatchWrapper = !isBatchArray && isPlainObject(parsed) && "steps" in parsed;
-  const actorKey = reg.clone ? `clone:${reg.clone.parentAgentId}:${reg.clone.cloneHandle}` : (reg.agentId || "default");
-
-  try {
-    if (isBatchArray || isBatchWrapper) {
-      const rawSteps = isBatchArray ? parsed : (parsed as { steps: unknown }).steps;
-      if (!Array.isArray(rawSteps) || rawSteps.length < 1 || rawSteps.length > COMPUTER_BATCH_MAX_STEPS) {
+    const out = await deps.remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
+      kind: "computer",
+      payload: validated.isBatch ? validated.steps : validated.step,
+    });
+    if (res.destroyed || res.writableEnded) return;
+    if (out.status === 200) {
+      try {
+        materializeRemoteScreenshots(out.body);
+      } catch (err) {
         return fail(
-          400,
-          "invalid_argument",
-          `Computer batch must contain between 1 and ${COMPUTER_BATCH_MAX_STEPS} steps.`,
+          500,
+          "screenshot_failed",
+          `Failed to save remote screenshot locally (${err instanceof Error ? err.message : "disk error"}).`,
         );
       }
-      const steps: ComputerStepPayload[] = [];
-      for (let i = 0; i < rawSteps.length; i += 1) {
-        const checked = validateStep(rawSteps[i], `Batch step ${i}`);
-        if (!checked.ok) return;
-        steps.push(checked.step);
-      }
-      const deniedMutation = !reg.capabilities.has("send") ? steps.find((s) => isComputerMutationOp(s.op)) : undefined;
-      if (deniedMutation) {
-        return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${deniedMutation.op}".`);
-      }
-      const batch = await controller.executeBatch(actorKey, steps);
-      if (res.destroyed || res.writableEnded) return;
-      if (batch.ok) return writeJson(res, 200, { success: batch });
-      const code = STATUS_BY_CODE.has(batch.error.code) ? batch.error.code : "accessibility_error";
-      return fail(STATUS_BY_CODE.get(code) ?? 500, code as ComputerErrorCode, batch.error.message, {
-        ...(batch.error.hint ? { hint: batch.error.hint } : {}),
-        details: {
-          stoppedAt: batch.stoppedAt,
-          completed: batch.completed,
-          total: batch.total,
-          steps: batch.steps,
-        },
-      });
     }
-
-    const checked = validateStep(parsed, "Computer command");
-    if (!checked.ok) return;
-    if (isComputerMutationOp(checked.step.op) && !reg.capabilities.has("send")) {
-      return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${checked.step.op}".`);
-    }
-    const result = await controller.execute(actorKey, checked.step);
-    if (!res.destroyed && !res.writableEnded) writeJson(res, 200, { success: result });
-  } catch (error) {
-    if (res.destroyed || res.writableEnded) return;
-    const err = error as { message?: unknown; code?: unknown; hint?: unknown; details?: unknown };
-    const code = (typeof err?.code === "string" && STATUS_BY_CODE.has(err.code) ? err.code : "accessibility_error") as ComputerErrorCode;
-    const message = typeof err?.message === "string" && err.message.trim() ? err.message : "Computer command failed.";
-    const extra: Record<string, unknown> = {};
-    if (typeof err?.hint === "string" && err.hint.trim()) extra.hint = err.hint;
-    if (err?.details && typeof err.details === "object" && !Array.isArray(err.details)) extra.details = err.details;
-    fail(STATUS_BY_CODE.get(code) ?? 500, code, message, extra);
+    writeJson(res, out.status, out.body as Record<string, unknown>);
+    return;
   }
+
+  const actorKey = reg.clone
+    ? `clone:${reg.clone.parentAgentId}:${reg.clone.cloneHandle}`
+    : reg.workThread
+      ? `work:${reg.workThread.channelId}`
+      : (reg.agentId || "default");
+  const result = await executeComputerPayload(parsed, { actorKey, allowMutations, controller });
+  if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
+}
+
+export async function handleRemoteComputerTunnelReq(
+  cmd: MachineTunnelReqFrame,
+  deps: {
+    selfMachineId?: string;
+    e2eeKey?: MachineE2eeKeyPair;
+    peerKeyPinStore?: PeerKeyPinStore;
+    replayGuard?: TunnelReplayGuard;
+    computerController: ComputerProxyController;
+    piiProxy?: PiiProxy;
+    hasLocalBot: (agentId: string) => boolean;
+    logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
+  },
+): Promise<MachineTunnelResFrame> {
+  if (cmd.kind !== "rpc") {
+    return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid tunnel rpc frame");
+  }
+  if (deps.hasLocalBot(cmd.agentId) || (deps.selfMachineId && cmd.sourceMachineId === deps.selfMachineId)) {
+    return tunnelErrFrame(cmd.requestId, 400, "SELF_MACHINE_FORBIDDEN", "cannot tunnel to bot's own machine");
+  }
+  const { peerKeyPinStore, replayGuard } = deps;
+  if (!peerKeyPinStore || !replayGuard) {
+    return tunnelErrFrame(cmd.requestId, 503, "tunnel_unavailable", "remote E2EE trust store unavailable");
+  }
+  const isWork = cmd.agentId.startsWith("work:");
+  const pinAgentId = isWork ? WORK_THREADS_PII_ID : cmd.agentId;
+  const singleHost = !isWork;
+  try {
+    if (!peerKeyPinStore.check(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost).ok) {
+      deps.logWarn?.("rejected remote computer tunnel RPC due to E2EE key pin mismatch", {
+        agentId: cmd.agentId,
+        sourceMachineId: cmd.sourceMachineId,
+      });
+      return tunnelErrFrame(cmd.requestId, 403, E2EE_KEY_PIN_MISMATCH_CODE, E2EE_KEY_MISMATCH_ACTIONABLE_ERROR);
+    }
+  } catch (err) {
+    deps.logWarn?.("rejected remote computer tunnel RPC due to unreadable E2EE pin store", {
+      agentId: cmd.agentId,
+      sourceMachineId: cmd.sourceMachineId,
+      error: String(err),
+    });
+    return err instanceof E2eeTrustStoreError
+      ? tunnelErrFrame(cmd.requestId, 503, err.code, err.message)
+      : tunnelErrFrame(cmd.requestId, 503, E2EE_PIN_STORE_CORRUPT_CODE, E2EE_PIN_STORE_CORRUPT_ERROR);
+  }
+
+  return openAndSealTunnel<{ kind?: unknown; payload?: unknown }, { status: number; body: unknown }>({
+    cmd,
+    selfMachineId: deps.selfMachineId,
+    e2eeKey: deps.e2eeKey,
+    replayGuard,
+    handle: async (inner) => {
+      peerKeyPinStore.pin(pinAgentId, cmd.sourceMachineId, cmd.sourcePubKey, singleHost);
+      if (!isPlainObject(inner) || inner.kind !== "computer" || inner.payload === undefined) {
+        return {
+          status: 400,
+          body: {
+            error: "unsupported remote tunnel payload",
+            code: "unsupported_operation",
+            hint: "Cross-machine clones were retired; use `alook computer exec --machine <cm_id>`.",
+          },
+        };
+      }
+      const out = await executeComputerPayload(inner.payload, {
+        actorKey: `remote:${cmd.agentId}:${cmd.sourceMachineId}`,
+        allowMutations: true,
+        controller: deps.computerController,
+      });
+      if (deps.piiProxy) {
+        const texts = collectComputerPiiTexts(out.body);
+        if (texts.length > 0) {
+          try {
+            await checkComputerPii(deps.piiProxy, WORK_THREADS_PII_ID, texts);
+          } catch (err) {
+            return errorToHttpResult(err);
+          }
+        }
+      }
+      await inlineRemoteScreenshots(out.body, out.status === 200);
+      return out;
+    },
+  });
 }

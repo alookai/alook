@@ -43,7 +43,7 @@ export type ConnectionState =
     runtimeUpdate?: boolean
     machineRefresh?: boolean
     machineStop?: boolean
-    remoteClones?: boolean
+    remoteComputer?: boolean
     controlHeartbeat?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string

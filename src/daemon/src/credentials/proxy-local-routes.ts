@@ -23,8 +23,8 @@ import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
 import {
   handleClonesChatRoute,
   handleClonesManageRoute,
-  type RemoteTunnelClient,
 } from "./proxy-local-clones.js";
+import type { RemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   handleLocalComputerRoute,
   type ComputerProxyController,
@@ -136,7 +136,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  if (localVerdict.reg.workThread) {
+  if (localVerdict.reg.workThread && matched.spec.locality.handler !== "computerLocal") {
     writeJson(res, 403, {
       error: "work thread voucher cannot access local bot routes",
       code: "work_thread_scope_denied",
@@ -183,9 +183,6 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         matched,
         reg: localVerdict.reg,
         clonesService,
-        selfMachineId,
-        remoteTunnel,
-        piiProxy,
       });
       return;
     case "clonesChat":
@@ -198,14 +195,15 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         reg: localVerdict.reg,
         clonesService,
         pullSendAlignmentGuard,
-        selfMachineId,
-        remoteTunnel,
-        piiProxy,
-        selfUploads,
       });
       return;
     case "computerLocal":
-      await handleLocalComputerRoute(req, res, localVerdict.reg, computerController);
+      await handleLocalComputerRoute(req, res, localVerdict.reg, computerController, {
+        requestUrl,
+        selfMachineId,
+        remoteTunnel,
+        piiProxy,
+      });
       return;
     case "mailLocal":
       await handleLocalMailRoute({

@@ -9,13 +9,11 @@ import {
 } from "../contracts/remote-clones-contract"
 import { parseRef } from "./cli-contract"
 import {
-  formatLocalClonesBase,
   isLocalBeaconSyntax,
   isLocalClonesRef,
   isLocalRef,
   isValidLocalMachineId,
   parseLocalClonesTarget,
-  parseRemoteBeacon,
 } from "./local-clones-ref"
 import { LOCAL_CLONES_CHANNEL, LOCAL_SERVER } from "./ref-constants"
 
@@ -49,12 +47,10 @@ describe("zero-dependency local-clones-ref parity with parseRef", () => {
     }
   })
 
-  it("parses remote /.local/cm_<id> targets, stateless remote beacons, E2EE pubkeys, and tunnel frames", () => {
+  it("parses /.local/cm_<id> targets, E2EE pubkeys, and tunnel frames", () => {
     for (const [id, ok] of [["cm_abc", true], ["cm_A1-b_2", true], ["cm_", false], ["cm_" + "a".repeat(65), false], ["cm_bad!id", false], ["other_id", false]] as const) {
       expect(isValidLocalMachineId(id)).toBe(ok)
     }
-    expect(formatLocalClonesBase()).toBe("/.local/clones")
-    expect(formatLocalClonesBase("cm_abc")).toBe("/.local/cm_abc")
 
     const validTargets: Array<[string, ReturnType<typeof parseLocalClonesTarget>]> = [
       ["/.local/clones", { machineId: null, channelBase: "/.local/clones", threadSeq: null, seq: null }],
@@ -80,12 +76,6 @@ describe("zero-dependency local-clones-ref parity with parseRef", () => {
 
     expect(isLocalBeaconSyntax("l7f2")).toBe(true)
     expect(isLocalBeaconSyntax("r7f2")).toBe(false)
-    expect(parseRemoteBeacon("cm_MacB_1:ra3f")).toEqual({ machineId: "cm_MacB_1", shortId: "ra3f" })
-    expect(parseRemoteBeacon("cm_MacB_1:RA3F")).toEqual({ machineId: "cm_MacB_1", shortId: "ra3f" })
-    expect(parseRemoteBeacon("CM_MacB_1:ra3f")).toBeNull()
-    expect(parseRemoteBeacon("r7f2")).toBeNull()
-    expect(parseRemoteBeacon("cm_MacB_1:la3f")).toBeNull()
-    expect(parseRemoteBeacon("bad:ra3f")).toBeNull()
 
     const pub = "A".repeat(43)
     const fp = "a".repeat(64)
