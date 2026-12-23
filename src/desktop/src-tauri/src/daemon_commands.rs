@@ -586,6 +586,58 @@ fn verify_no_symlink_segments(
 }
 
 #[cfg(all(desktop, target_os = "macos"))]
+pub(crate) fn verify_codesign_identity_output(
+    codesign_dvvv_output: &str,
+    expected_identifier: &str,
+    expected_team_id: &str,
+) -> bool {
+    let mut saw_id = false;
+    let mut saw_team = false;
+    for raw_line in codesign_dvvv_output.lines() {
+        let line = raw_line.trim();
+        if line == format!("Identifier={expected_identifier}") {
+            saw_id = true;
+        } else if line == format!("TeamIdentifier={expected_team_id}") {
+            saw_team = true;
+        }
+    }
+    saw_id && saw_team
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
+fn verify_macos_helper_codesign(helper_app: &std::path::Path, expected_team_id: &str) -> bool {
+    let mut verify_cmd = Command::new("/usr/bin/codesign");
+    verify_cmd.args(["--verify", "--deep", "--strict"]);
+    verify_cmd.arg(helper_app);
+    let Ok(verify_out) = run_process_with_timeout(
+        verify_cmd,
+        Duration::from_secs(5),
+        "codesign verify timed out".to_string(),
+    ) else {
+        return false;
+    };
+    if !verify_out.success {
+        return false;
+    }
+    let mut info_cmd = Command::new("/usr/bin/codesign");
+    info_cmd.arg("-dvvv");
+    info_cmd.arg(helper_app);
+    let Ok(info_out) = run_process_with_timeout(
+        info_cmd,
+        Duration::from_secs(5),
+        "codesign inspect timed out".to_string(),
+    ) else {
+        return false;
+    };
+    if !info_out.success {
+        return false;
+    }
+    // `codesign -dvvv` writes metadata to stderr.
+    let combined = format!("{}\n{}", info_out.stdout, info_out.stderr);
+    verify_codesign_identity_output(&combined, "ai.alook.computer-use", expected_team_id)
+}
+
+#[cfg(all(desktop, target_os = "macos"))]
 pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
     let contents_dir = current_exe.parent()?.parent()?;
     verify_no_symlink_segments(
@@ -593,7 +645,7 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
         &["Helpers", "Alook Computer Use.app", "Contents", "Info.plist"],
         false,
     )?;
-    verify_no_symlink_segments(
+    let helper_bin = verify_no_symlink_segments(
         contents_dir,
         &[
             "Helpers",
@@ -603,7 +655,142 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
             "Alook Computer Use",
         ],
         true,
-    )
+    )?;
+    let expected_team_id = option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("").trim();
+    if !expected_team_id.is_empty() && !tauri::is_dev() {
+        let helper_app = contents_dir.join("Helpers").join("Alook Computer Use.app");
+        if !verify_macos_helper_codesign(&helper_app, expected_team_id) {
+            return None;
+        }
+    }
+    Some(helper_bin)
+}
+
+/// Spawn a detached managed daemon launcher without wrapping it in a `KILL_ON_JOB_CLOSE`
+/// Windows Job Object (so background daemons survive Desktop exit), while enforcing
+/// `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB` (falling back
+/// if an outer enterprise Job denies breakaway), optional `--credential-stdin` piping, and
+/// immediate secret buffer zeroization.
+#[cfg(desktop)]
+#[allow(dead_code, clippy::disallowed_methods)]
+pub(crate) fn spawn_detached_managed_process(
+    program: &std::path::Path,
+    args: &[std::ffi::OsString],
+    env_entries: &[(String, String)],
+    stdin_payload: Option<String>,
+    timeout: Duration,
+    timeout_message: String,
+) -> Result<DaemonOutput, String> {
+    use std::io::Write;
+    use zeroize::Zeroize;
+
+    let mut payload = stdin_payload;
+
+    let build_base_cmd = |#[cfg_attr(not(windows), allow(unused_variables))] breakaway: bool| {
+        let mut command = Command::new(program);
+        command.env_clear().envs(env_entries.iter().cloned());
+        command.args(args);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        if payload.is_some() {
+            command.stdin(Stdio::piped());
+        } else {
+            command.stdin(Stdio::null());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+            let flags = if breakaway {
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
+            } else {
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+            };
+            command.creation_flags(flags);
+        }
+        command
+    };
+
+    let spawn_result = {
+        let mut cmd = build_base_cmd(true);
+        match cmd.spawn() {
+            Ok(child) => Ok(child),
+            #[cfg(windows)]
+            Err(err) if err.raw_os_error() == Some(5) => {
+                // ERROR_ACCESS_DENIED when an outer Job Object disallows breakaway.
+                let mut fallback = build_base_cmd(false);
+                fallback.spawn()
+            }
+            Err(err) => Err(err),
+        }
+    };
+
+    let mut child = match spawn_result {
+        Ok(child) => child,
+        Err(err) => {
+            if let Some(ref mut secret) = payload {
+                secret.zeroize();
+            }
+            return Err(err.to_string());
+        }
+    };
+
+    if let Some(mut secret) = payload {
+        let write_res = if let Some(mut stdin) = child.stdin.take() {
+            let res = stdin
+                .write_all(secret.as_bytes())
+                .and_then(|_| stdin.flush());
+            drop(stdin);
+            res
+        } else {
+            Err(std::io::Error::other("child stdin pipe unavailable"))
+        };
+        secret.zeroize();
+        if let Err(err) = write_res {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("failed piping stdin credentials: {err}"));
+        }
+    }
+
+    let stdout = child
+        .stdout
+        .take()
+        .map(read_process_pipe)
+        .ok_or("failed to capture process stdout")?;
+    let stderr = child
+        .stderr
+        .take()
+        .map(read_process_pipe)
+        .ok_or("failed to capture process stderr")?;
+    let deadline = Instant::now() + timeout;
+
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait().map_err(|error| error.to_string())?;
+        }
+        if status.is_some() && stdout.is_finished() && stderr.is_finished() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout.join();
+            let _ = stderr.join();
+            return Err(timeout_message);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let stdout = stdout.join().map_err(|_| "stdout reader failed")?;
+    let stderr = stderr.join().map_err(|_| "stderr reader failed")?;
+    Ok(DaemonOutput {
+        success: status.is_some_and(|s| s.success()),
+        stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
+        stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+    })
 }
 
 #[cfg(desktop)]
@@ -1598,5 +1785,45 @@ mod tests {
         assert!(resolve_bundled_computer_helper(&exe).is_none());
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn verifies_macos_helper_codesign_identifier_and_team_id() {
+        let valid = "Executable=/Applications/Alook.app/Contents/Helpers/Alook Computer Use.app/Contents/MacOS/Alook Computer Use\nIdentifier=ai.alook.computer-use\nTeamIdentifier=5RF24VHDQB\n";
+        assert!(verify_codesign_identity_output(
+            valid,
+            "ai.alook.computer-use",
+            "5RF24VHDQB"
+        ));
+        assert!(!verify_codesign_identity_output(
+            valid,
+            "ai.alook.computer-use",
+            "WRONGTEAM1"
+        ));
+        assert!(!verify_codesign_identity_output(
+            "Identifier=ai.alook.other\nTeamIdentifier=5RF24VHDQB\n",
+            "ai.alook.computer-use",
+            "5RF24VHDQB"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_detached_managed_process_pipes_stdin_and_captures_output() {
+        let output = spawn_detached_managed_process(
+            std::path::Path::new("/bin/cat"),
+            &[],
+            &[("PATH".to_string(), "/usr/bin:/bin".to_string())],
+            Some(r#"{"type":"machine-key","machineKey":"cmt_test"}"#.to_string()),
+            Duration::from_secs(2),
+            "timeout".to_string(),
+        )
+        .unwrap();
+        assert!(output.success);
+        assert_eq!(
+            output.stdout,
+            r#"{"type":"machine-key","machineKey":"cmt_test"}"#
+        );
     }
 }
