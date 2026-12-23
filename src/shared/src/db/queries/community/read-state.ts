@@ -116,7 +116,7 @@ export const accountReadStateRevisionMetaBuilder = (db: Database, userId: string
     .where(eq(communityReadStateRevision.userId, userId))
     .limit(1);
 
-const accountReadStateColumns = () => ({
+export const accountReadStateColumns = () => ({
   channelId: accountChannelCursor.channelId,
   lastReadMessageId: accountChannelCursor.readMessageId,
   lastReadAt: sql<string>`COALESCE(${accountChannelCursor.readAt}, '')`.as("last_read_at"),

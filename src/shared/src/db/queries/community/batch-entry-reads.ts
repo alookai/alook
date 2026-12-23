@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import {
   accountChannelCursor,
   communityChannelPin,
@@ -30,7 +30,12 @@ import {
   type RawBatchedMessageWithProfileRow,
 } from "./message";
 import type { SummarizedReaction } from "./reaction";
-import { accountReadStateRevisionBuilder, channelReadStateBuilder, type AccountReadState } from "./read-state";
+import {
+  accountReadStateColumns,
+  accountReadStateRevisionBuilder,
+  channelReadStateBuilder,
+  type AccountReadState,
+} from "./read-state";
 import { type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildResourceProfilesQuery,
@@ -121,10 +126,7 @@ export async function batchReadEntryCore(
   const readPointerSlot = plan.addIf(isReadPointerMode, () =>
     db
       .select({
-        channelId: accountChannelCursor.channelId,
-        lastReadMessageId: accountChannelCursor.readMessageId,
-        lastReadAt: sql<string>`COALESCE(${accountChannelCursor.readAt}, '')`.as("last_read_at"),
-        lastReadSeq: accountChannelCursor.readSeq,
+        ...accountReadStateColumns(),
         anchorId: sql<string | null>`${communityMessage.id}`.as("read_anchor_id"),
         anchorCreatedAt: sql<string | null>`${communityMessage.createdAt}`.as("read_anchor_created_at"),
         anchorAuthorId: sql<string | null>`${user.id}`.as("read_anchor_author_id"),
@@ -142,6 +144,7 @@ export async function batchReadEntryCore(
         and(
           eq(accountChannelCursor.accountId, input.viewerId),
           eq(accountChannelCursor.channelId, input.channelId),
+          isNotNull(accountChannelCursor.readMessageId),
         ),
       )
       .limit(1),

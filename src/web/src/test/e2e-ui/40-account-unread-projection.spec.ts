@@ -187,12 +187,12 @@ test.describe("account unread projection", () => {
       await inboxRow.click()
 
       const response = await messagesResponse
+      const body = await response.json() as { messages: Array<{ id: string; seq: number }> }
       expect(readbackRequests).toBeGreaterThanOrEqual(1)
       expect(messagesRequests).toBeGreaterThanOrEqual(1)
       expect(await readSeq(page, channelId)).toBe(beforeReadSeq)
       await releaseRail()
 
-      const body = await response.json() as { messages: Array<{ id: string; seq: number }> }
       expect(body.messages.at(-1)?.id).toBe(latestId)
       await expect(page).toHaveURL(href)
       await expect(page.getByText(latestText, { exact: true })).toBeVisible({ timeout: 30_000 })

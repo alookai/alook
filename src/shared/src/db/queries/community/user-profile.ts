@@ -606,19 +606,23 @@ export type JoinedResourceProfileRow = {
   ownerHideMyBots?: boolean | null;
 };
 
+export const JOINED_PROFILE_EXTRA_COLUMNS = {
+  isBot: user.isBot,
+  profileUserId: sql<string | null>`${communityUserProfile.userId}`.as("profile_user_id"),
+  aboutMe: communityUserProfile.aboutMe,
+  bannerColor: communityUserProfile.bannerColor,
+  statusEmoji: communityUserProfile.statusEmoji,
+  statusText: communityUserProfile.statusText,
+} as const;
+
 export const RESOURCE_PROFILE_COLUMNS = {
   id: user.id,
   name: user.name,
   discriminator: user.discriminator,
   image: user.image,
   avatarVersion: user.avatarVersion,
-  isBot: user.isBot,
   ownerUserId: user.ownerUserId,
-  profileUserId: sql<string | null>`${communityUserProfile.userId}`.as("profile_user_id"),
-  aboutMe: communityUserProfile.aboutMe,
-  bannerColor: communityUserProfile.bannerColor,
-  statusEmoji: communityUserProfile.statusEmoji,
-  statusText: communityUserProfile.statusText,
+  ...JOINED_PROFILE_EXTRA_COLUMNS,
 } as const;
 
 export function buildResourceProfilesQuery(

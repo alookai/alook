@@ -15,6 +15,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
 import { buildWakeCandidatesQuery, mapWakeCandidateRows } from "./bot";
+import { buildActivePushTargetsQuery, mapActivePushTargetRows } from "./push-device";
 import type { NotificationLevelValue } from "../../../constants/community";
 import {
   isChannelDefaultNotificationLevel,
@@ -458,5 +459,42 @@ export async function batchResolveLocalMachineWakeCandidates(
     wakeCandidates: mapWakeCandidateRows(res.get(wakeSlot), input.newSeq),
     eligibility: mapNotificationEligibilityRows(res.get(eligSlot)),
     threadParticipantIds: threadRows !== undefined ? new Set(threadRows.map((r) => r.userId)) : null,
+  };
+}
+
+export async function batchResolveAudienceAndPush(
+  db: Database,
+  input: {
+    eligibilityUserIds: readonly string[];
+    notificationUserIds: readonly string[];
+    messageId: string;
+    channelId: string;
+    newSeq: number;
+    includePushTargets: boolean;
+  },
+) {
+  const uniqueElig = dedupNonEmptyIds(input.eligibilityUserIds);
+  const uniqueNotif = dedupNonEmptyIds(input.notificationUserIds);
+  const plan = createBatchPlan();
+  const eligSlot = plan.addIf(
+    uniqueElig.length > 0,
+    () => buildNotificationEligibilityQuery(db, uniqueElig, input.messageId),
+    [],
+  );
+  const wakeSlot = plan.addIf(
+    uniqueNotif.length > 0,
+    () => buildWakeCandidatesQuery(db, uniqueNotif, input.channelId),
+    [],
+  );
+  const pushSlot = plan.addIf(
+    input.includePushTargets && uniqueNotif.length > 0,
+    () => buildActivePushTargetsQuery(db, uniqueNotif),
+  );
+  const res = await plan.execute(db);
+  const rawPush = res.get(pushSlot);
+  return {
+    eligibility: mapNotificationEligibilityRows(res.get(eligSlot)),
+    wakeCandidates: mapWakeCandidateRows(res.get(wakeSlot), input.newSeq),
+    ...(rawPush !== undefined ? { pushTargets: mapActivePushTargetRows(rawPush) } : {}),
   };
 }

@@ -1,31 +1,44 @@
 import { and, desc, eq, getTableColumns, inArray, isNull, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
-  accountChannelCursor, communityAttachment, communityCategory, communityChannel,
-  communityChannelMember, communityForumPostCount, communityMessage, communityMessageAttachment,
-  communityServer, communityServerMember,
+  accountChannelCursor,
+  communityAttachment,
+  communityCategory,
+  communityChannel,
+  communityChannelMember,
+  communityForumPostCount,
+  communityMessage,
+  communityMessageAttachment,
+  communityServer,
+  communityServerMember,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { createBatchPlan, dedupNonEmptyIds, type BatchPlan, type BatchPlanResults } from "../../batch";
+import {
+  createBatchPlan,
+  dedupNonEmptyIds,
+  type BatchPlan,
+  type BatchPlanResults,
+} from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { formatCanonicalRef } from "../../../community/cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
 import { CHANNEL_COLUMNS } from "./channel";
 import {
-  buildMessagesWithAuthorProfilesByIdsInChannelsQuery, extractAuthorProfileRows,
-  listedMessageProjection, stripReplyAuthorProfileFields, type RawBatchedMessageWithProfileRow,
+  buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
+  extractAuthorProfileRows,
+  listedMessageProjection,
+  stripReplyAuthorProfileFields,
+  type RawBatchedMessageWithProfileRow,
 } from "./message";
 import {
   buildSummarizeReactionsQuery,
   foldSummarizedReactions,
   type SummarizedReaction,
 } from "./reaction";
-import { buildNotificationEligibilityQuery, mapNotificationEligibilityRows } from "./notification-eligibility";
-import { buildWakeCandidatesQuery, mapWakeCandidateRows } from "./bot";
-import { buildActivePushTargetsQuery, mapActivePushTargetRows } from "./push-device";
+export { batchResolveAudienceAndPush } from "./notification-eligibility";
 import { scopeForChannel, type ActorVisibilityScope } from "../../../community/actor-egress";
 import {
   buildGetProfileQuery,
@@ -952,42 +965,5 @@ export async function batchReadSelfProfile(
     profile: res.get(profileSlot)?.[0] ?? null,
     viewer: (res.get(viewerSlot)?.[0] as PublicUser | undefined) ?? null,
     pendingFirstHumanMessage: res.get(pendingSlot)?.[0] ?? null,
-  };
-}
-
-export async function batchResolveAudienceAndPush(
-  db: Database,
-  input: {
-    eligibilityUserIds: readonly string[];
-    notificationUserIds: readonly string[];
-    messageId: string;
-    channelId: string;
-    newSeq: number;
-    includePushTargets: boolean;
-  },
-) {
-  const uniqueElig = dedupNonEmptyIds(input.eligibilityUserIds);
-  const uniqueNotif = dedupNonEmptyIds(input.notificationUserIds);
-  const plan = createBatchPlan();
-  const eligSlot = plan.addIf(
-    uniqueElig.length > 0,
-    () => buildNotificationEligibilityQuery(db, uniqueElig, input.messageId),
-    [],
-  );
-  const wakeSlot = plan.addIf(
-    uniqueNotif.length > 0,
-    () => buildWakeCandidatesQuery(db, uniqueNotif, input.channelId),
-    [],
-  );
-  const pushSlot = plan.addIf(
-    input.includePushTargets && uniqueNotif.length > 0,
-    () => buildActivePushTargetsQuery(db, uniqueNotif),
-  );
-  const res = await plan.execute(db);
-  const rawPush = res.get(pushSlot);
-  return {
-    eligibility: mapNotificationEligibilityRows(res.get(eligSlot)),
-    wakeCandidates: mapWakeCandidateRows(res.get(wakeSlot), input.newSeq),
-    ...(rawPush !== undefined ? { pushTargets: mapActivePushTargetRows(rawPush) } : {}),
   };
 }

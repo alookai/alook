@@ -438,8 +438,16 @@ describe("QueryProvider real DbClient Strict Mode ownership", () => {
       expect(settled).toBe(false)
       expect(registry.collections.profiles.get("overlap-peer")).toBeUndefined()
 
+      const staleClient = new QueryClient()
+      staleClient.setQueryData(communityKeys.communityDbCollection("overlap-viewer", "profiles"), [
+        { id: "overlap-peer", name: "Stale Cached Peer", discriminator: "0042", avatar: null, avatarVersion: 0 },
+      ], { updatedAt: Date.now() - 60_000 })
       restoreResolved = true
-      await act(async () => resolveRestore(undefined))
+      await act(async () => resolveRestore({
+        timestamp: Date.now() - 10_000,
+        buster: PERSIST_BUSTER,
+        clientState: dehydrate(staleClient),
+      }))
       const data = await req
       expect(data.name).toBe("Overlap response")
       expect(registry.collections.profiles.get("overlap-peer")?.name).toBe("Overlap response")

@@ -1,4 +1,4 @@
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, createLogger, scopeForChannel, type ActorVisibilityScope, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, scopeForChannel, type ActorVisibilityScope, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { createMessageWithThread } from "./create-channels"
 import {
@@ -8,10 +8,10 @@ import {
   type ApiMessageTarget,
 } from "./message-create"
 import {
-  buildLocalMachineWakeCommands,
   buildLocalWakePrefetch,
   prefetchLocalMachineBotIds,
-  type ApiLocalWakeContext,
+  resolvePrefetchedLocalWakes,
+  scheduleDeferredBroadcast,
 } from "./message-dispatcher"
 import {
   mapPostedMessageForApi,
@@ -26,38 +26,6 @@ import {
 
 export { handleBotSend } from "./message-send-bot"
 export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
-
-const log = createLogger({ service: "api-community-message-send" })
-
-async function resolveHumanLocalWakes(
-  db: Database,
-  userId: string,
-  messageId: string,
-  localMachineId?: string,
-  prefetched?: {
-    candidateBotIds: readonly string[]
-    context: Omit<ApiLocalWakeContext, "candidateBotIds">
-  },
-): Promise<AgentWakeCommand[] | undefined> {
-  if (!localMachineId) return undefined
-  try {
-    if (prefetched) {
-      if (prefetched.candidateBotIds.length === 0) return undefined
-      const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId, {
-        ...prefetched.context,
-        candidateBotIds: prefetched.candidateBotIds,
-      })
-      return wakes.length > 0 ? wakes : undefined
-    }
-    const owned = await queries.communityMachine.getMachineByIdForUser(db, userId, localMachineId)
-    if (!owned) return undefined
-    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
-    return wakes.length > 0 ? wakes : undefined
-  } catch (err) {
-    log.warn("human_local_wakes_failed", { messageId, err: String(err) })
-    return undefined
-  }
-}
 
 async function humanMessageConfirmation(
   db: Database,
@@ -222,7 +190,14 @@ export async function handleHumanSend(
       }),
       created.deduped
         ? Promise.resolve(undefined)
-        : resolveHumanLocalWakes(db, userId, created.message.id, options.localMachineId),
+        : resolvePrefetchedLocalWakes(
+            db,
+            created.message.id,
+            options.localMachineId,
+            undefined,
+            async () => Boolean(await queries.communityMachine.getMachineByIdForUser(db, userId, options.localMachineId!)),
+            "human_local_wakes_failed",
+          ),
     ])
     return humanMessageConfirmation(
       db,
@@ -342,7 +317,14 @@ export async function handleHumanSend(
     }),
     result.deduped
       ? Promise.resolve(undefined)
-      : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId, localWakePrefetch),
+      : resolvePrefetchedLocalWakes(
+          db,
+          result.row.id,
+          options.localMachineId,
+          localWakePrefetch,
+          async () => Boolean(await queries.communityMachine.getMachineByIdForUser(db, userId, options.localMachineId!)),
+          "human_local_wakes_failed",
+        ),
   ])
   const response = await humanMessageConfirmation(
     db,
@@ -360,14 +342,7 @@ export async function handleHumanSend(
     }),
     result.deduped ? undefined : result.authorResourceProfile,
   )
-  if (result.broadcast) {
-    const broadcastFn = result.broadcast
-    deps.executionCtx?.waitUntil(
-      Promise.resolve().then(broadcastFn).catch((error) => {
-        log.warn("post_commit_notification_failed", { messageId: result.row.id, error: String(error) })
-      }),
-    )
-  }
+  await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
   return response
 }
 

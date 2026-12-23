@@ -693,18 +693,15 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     const attachments = toWorkAttachmentRefs(msgResult.attachments)
     const { ownerSender, ownerHandle } = await resolveOwnerSenderContext(msgResult.authorResourceProfile)
 
-    const [, dispatched] = await Promise.all([
-      deferWorkBroadcast(() => broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, updated)),
-      dispatchWorkCommand(
-        c.env,
-        machine.id,
-        buildWorkSendPayload(updated, turnId, msgResult.row.content, {
-          attachments,
-          ownerSender,
-          ownerHandle,
-        }),
-      ),
-    ])
+    const dispatched = await dispatchWorkCommand(
+      c.env,
+      machine.id,
+      buildWorkSendPayload(updated, turnId, msgResult.row.content, {
+        attachments,
+        ownerSender,
+        ownerHandle,
+      }),
+    )
 
     if (!dispatched.ok || dispatched.data.sent === 0) {
       const failed = await queries.communityWorkThread.failWorkTurn(db, {
@@ -724,6 +721,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       )
     }
 
+    await deferWorkBroadcast(() => broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, updated))
     const clearedMessageIds = await clearRetryMessages(msgResult.row.seq, turnId)
 
     return c.json(

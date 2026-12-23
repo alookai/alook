@@ -13,6 +13,7 @@ import type { Database } from "../..";
 import { createBatchPlan, dedupNonEmptyIds } from "../../batch";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
+import { canSeePrivateChannel } from "../../../lib/community-roles";
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
@@ -415,7 +416,7 @@ export async function batchResolveRefContainersAndTopLevelChannels(
 
   const readableThreadParentIds = new Set<string>([
     ...topLevelChannels
-      .filter((entry) => !entry.isPrivate || entry.isCreator || entry.isChannelMember)
+      .filter((entry) => !entry.isPrivate || canSeePrivateChannel(entry))
       .map((entry) => entry.channel.id),
     ...groups.map((group) => group.id),
   ]);

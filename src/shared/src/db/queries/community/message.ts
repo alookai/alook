@@ -13,7 +13,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
-import type { JoinedResourceProfileRow } from "./user-profile";
+import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import { appendMessage } from "../../../community/kernel/append";
 import type { KernelAppendMessageCommand, KernelMessageRecord } from "../../../community/kernel/types";
@@ -667,15 +667,8 @@ export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
     .select({
       ...listedMessageProjection,
       discriminator: user.discriminator,
-      replyAuthorIsBot: sql<boolean>`${user.isBot}`.as("reply_author_is_bot"),
-      replyProfileUserId: sql<string | null>`${communityUserProfile.userId}`.as("reply_profile_user_id"),
-      replyAboutMe: sql<string | null>`${communityUserProfile.aboutMe}`.as("reply_about_me"),
-      replyBannerColor: sql<string | null>`${communityUserProfile.bannerColor}`.as("reply_banner_color"),
-      replyStatusEmoji: sql<string | null>`${communityUserProfile.statusEmoji}`.as("reply_status_emoji"),
-      replyStatusText: sql<string | null>`${communityUserProfile.statusText}`.as("reply_status_text"),
-      ...(serverId
-        ? { replyOwnerHideMyBots: sql<boolean | null>`${replyBotOwnerMember.hideMyBots}`.as("reply_owner_hide_my_bots") }
-        : {}),
+      ...JOINED_PROFILE_EXTRA_COLUMNS,
+      ...(serverId ? { ownerHideMyBots: replyBotOwnerMember.hideMyBots } : {}),
     })
     .from(communityMessage)
     .innerJoin(user, eq(communityMessage.authorId, user.id))
@@ -691,13 +684,19 @@ export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
 
 export type RawBatchedMessageWithProfileRow =
   Awaited<ReturnType<typeof buildMessagesWithAuthorProfilesByIdsInChannelsQuery>>[number] & {
-    replyOwnerHideMyBots?: boolean | null;
+    ownerHideMyBots?: boolean | null;
   };
 
 export function stripReplyAuthorProfileFields<T extends Partial<RawBatchedMessageWithProfileRow>>(row: T) {
   const {
-    replyAuthorIsBot: _b, replyProfileUserId: _u, replyAboutMe: _a, replyBannerColor: _c,
-    replyStatusEmoji: _e, replyStatusText: _t, replyOwnerHideMyBots: _h, ...base
+    isBot: _b,
+    profileUserId: _u,
+    aboutMe: _a,
+    bannerColor: _c,
+    statusEmoji: _e,
+    statusText: _t,
+    ownerHideMyBots: _h,
+    ...base
   } = row;
   return base;
 }
@@ -707,11 +706,20 @@ export function extractAuthorProfileRows(
   includeServerHideFlag: boolean,
 ): JoinedResourceProfileRow[] {
   return rows.map((row) => ({
-    id: row.authorId, name: row.authorName, discriminator: row.discriminator,
-    image: row.authorImage, avatarVersion: row.authorAvatarVersion,
-    isBot: Boolean(row.replyAuthorIsBot), ownerUserId: row.authorOwnerUserId,
-    profileUserId: row.replyProfileUserId, aboutMe: row.replyAboutMe,
-    bannerColor: row.replyBannerColor, statusEmoji: row.replyStatusEmoji, statusText: row.replyStatusText,
-    ...(includeServerHideFlag ? { ownerHideMyBots: row.replyOwnerHideMyBots ?? null } : {}),
+    id: row.authorId,
+    name: row.authorName,
+    discriminator: row.discriminator,
+    image: row.authorImage,
+    avatarVersion: row.authorAvatarVersion,
+    isBot: Boolean(row.isBot),
+    ownerUserId: row.authorOwnerUserId,
+    profileUserId: row.profileUserId,
+    aboutMe: row.aboutMe,
+    bannerColor: row.bannerColor,
+    statusEmoji: row.statusEmoji,
+    statusText: row.statusText,
+    ...(includeServerHideFlag
+      ? { ownerHideMyBots: row.ownerHideMyBots == null ? null : Boolean(row.ownerHideMyBots) }
+      : {}),
   }));
 }

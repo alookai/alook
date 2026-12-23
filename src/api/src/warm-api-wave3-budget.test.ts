@@ -4,6 +4,7 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, LOCAL_MACHINE_ID_HE
 import { createDb, queries } from "@alook/shared/db"
 import { app } from "./app"
 import { hashBotWebhookToken } from "./services/bot-webhook-crypto"
+import { buildLocalMachineWakeCommands, scheduleDeferredBroadcast } from "./services/message-dispatcher"
 import { requireMessageSurfaceAccess } from "./services/permissions"
 import {
   createBudgetedD1,
@@ -1711,6 +1712,42 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       expect(budgeted.counters.d1Batches).toBe(2)
       expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
 
+      // 1b) Visible server bot (hide_my_bots = 0) appearing ONLY as a reply target MUST remain kind === "bot" (P1-1)
+      sqlite.prepare(
+        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
+      ).run()
+      const visibleBotRes = await callApi("/api/community/channels/ch-gen/messages?limit=1", {
+        headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+      })
+      expect(visibleBotRes.status).toBe(200)
+      const visibleBotBody = (await visibleBotRes.json()) as {
+        profiles: Array<{ id: string; kind: string; ownerUserId?: string | null }>
+      }
+      expect(visibleBotBody.profiles.find((p) => p.id === "b-scale-1")).toMatchObject({
+        id: "b-scale-1",
+        kind: "bot",
+        ownerUserId: "u-bob",
+      })
+      sqlite.prepare(
+        `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
+      ).run()
+
+      // 1c) Non-server channel (serverId == null, group_dm) reply target folds reply author profile cleanly
+      const gdmSeq = (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = 'ch-gdm-sched'`).get() as { s: number }).s + 1
+      sqlite.prepare(
+        `INSERT INTO community_message (id, channel_id, author_id, content, type, mention_type, reply_to_id, embeds, created_at, seq)
+         VALUES ('msg-w2-gdm-root', 'ch-gdm-sched', 'b-main', 'Group root', 'default', NULL, NULL, NULL, ?, ?),
+                ('msg-w2-gdm-reply', 'ch-gdm-sched', 'u-alice', 'Group reply', 'default', NULL, 'msg-w2-gdm-root', NULL, ?, ?)`,
+      ).run(new Date(baseMs).toISOString(), gdmSeq, new Date(baseMs + 1000).toISOString(), gdmSeq + 1)
+      sqlite.prepare(`UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = 'ch-gdm-sched'`).run(gdmSeq + 1, gdmSeq + 1)
+      const gdmLoadRes = await callApi("/api/community/channels/ch-gdm-sched/messages?limit=1", {
+        headers: humanHeaders("tok-alice", { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+      })
+      expect(gdmLoadRes.status).toBe(200)
+      const gdmLoadBody = (await gdmLoadRes.json()) as { profiles: Array<{ id: string }> }
+      expect(gdmLoadBody.profiles.some((p) => p.id === "b-main")).toBe(true)
+      sqlite.prepare(`DELETE FROM community_message WHERE id IN ('msg-w2-gdm-root', 'msg-w2-gdm-reply')`).run()
+
       // 2) entry=1 read_pointer mode with valid readMessageId -> skips getMessageInScope & overlaps refs
       sqlite.prepare(
         `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
@@ -1769,15 +1806,38 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     ).run(oldIso, oldIso)
 
     const getUserSelfSpy = vi.spyOn(queries.user, "getUserSelf")
-    const broadcastGate = createDeferred()
+    let broadcastGate = createDeferred()
+    let failNextDispatch = false
+    const workBroadcastStatuses: string[] = []
     ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
       wsDoCalls.push(url)
+      const bodyStr = typeof init?.body === "string" ? init.body : ""
       if (url.includes("/work/command")) {
+        if (failNextDispatch) {
+          return new Response(JSON.stringify({ ok: true, sent: 0 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        }
         return new Response(JSON.stringify({ ok: true, sent: 1 }), {
           status: 200,
           headers: { "content-type": "application/json" },
         })
+      }
+      if (bodyStr.includes(WS_EVENTS.WORK_THREAD_UPDATED)) {
+        try {
+          const parsed = JSON.parse(bodyStr) as {
+            thread?: { status?: string }
+            message?: { thread?: { status?: string } }
+            event?: { thread?: { status?: string } }
+            payload?: { thread?: { status?: string } }
+          }
+          const st = parsed.thread?.status ?? parsed.message?.thread?.status ?? parsed.event?.thread?.status ?? parsed.payload?.thread?.status
+          if (st) workBroadcastStatuses.push(st)
+        } catch {
+          // ignore
+        }
       }
       await broadcastGate.promise
       wsDoCompleted += 1
@@ -1797,8 +1857,24 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       })
       expect(offlineRes.status).toBe(409)
 
-      // 2) Online machine -> 201 before slow broadcast resolves, 0 getUserSelf calls, tightened D1 wave count
+      // 2) Dispatch failure (sent: 0) -> MUST NOT broadcast "running", ONLY broadcasts "failed" (P1-3)
       sqlite.prepare(`UPDATE community_machine SET status = 'online' WHERE id = 'mach-1'`).run()
+      failNextDispatch = true
+      workBroadcastStatuses.length = 0
+      broadcastGate.resolve()
+      const failRes = await callApi("/api/work/threads/wt-w2-1/send", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "Trigger dispatch failure" }),
+      })
+      await flushWaitUntil()
+      expect(failRes.status).toBe(409)
+      expect(workBroadcastStatuses).not.toContain("running")
+      expect(workBroadcastStatuses).toContain("failed")
+      failNextDispatch = false
+
+      // 3) Online machine -> 201 before slow broadcast resolves, 0 getUserSelf calls, tightened D1 wave count
+      broadcastGate = createDeferred()
       budgeted.reset()
       wsDoCompleted = 0
       const okRes = await callApi("/api/work/threads/wt-w2-1/send", {
@@ -1811,6 +1887,24 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       expect(wsDoCompleted).toBe(0)
       expect(getUserSelfSpy).not.toHaveBeenCalled()
       expect(okSyncWaves).toBeLessThanOrEqual(7)
+      broadcastGate.resolve()
+      await flushWaitUntil()
+
+      // 4) Steer while running + queue fallback when idle (not_busy)
+      const steerRes = await callApi("/api/work/threads/wt-w2-1/send", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "Steer mid-turn", mode: "steer" }),
+      })
+      expect(steerRes.status).toBe(201)
+      sqlite.prepare(`UPDATE work_thread_meta SET status = 'idle', active_turn_id = NULL WHERE channel_id = 'wt-w2-1'`).run()
+      const queueNotBusyRes = await callApi("/api/work/threads/wt-w2-1/send", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "Queue after idle", mode: "queue" }),
+      })
+      expect(queueNotBusyRes.status).toBe(201)
+      await flushWaitUntil()
     } finally {
       broadcastGate.resolve()
       await flushWaitUntil()
@@ -1821,5 +1915,100 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       sqlite.prepare(`DELETE FROM community_channel WHERE id = 'wt-w2-1'`).run()
     }
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+  })
+
+  it("WAE Wave 2: scheduleDeferredBroadcast runs directly when executionCtx is undefined, and buildLocalMachineWakeCommands handles system/dm/group_dm fast paths", async () => {
+    // 1) scheduleDeferredBroadcast without executionCtx awaits broadcast directly (P1-4)
+    let directRan = false
+    await scheduleDeferredBroadcast(undefined, "msg-no-ctx", async () => {
+      directRan = true
+    })
+    expect(directRan).toBe(true)
+
+    const db = createDb(budgeted.d1)
+    const baseMsg = {
+      id: "msg-fast-1",
+      channelId: "ch-gdm-sched",
+      authorId: "u-alice",
+      content: "hello",
+      type: "system",
+      mentionType: null,
+      replyToId: null,
+      embeds: undefined,
+      createdAt: nowIso,
+      deletedAt: null,
+      seq: 1,
+      clientNonce: null,
+      authorName: "Alice",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      authorOwnerUserId: null,
+      authorEmail: "alice@example.com",
+    }
+    const baseChannel = {
+      id: "ch-gdm-sched",
+      serverId: null,
+      categoryId: null,
+      name: "Sched Group",
+      type: "group_dm",
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      creatorId: "u-alice",
+      messageCount: 1,
+      archived: false,
+      parentMessageId: null,
+      lastMessageAt: nowIso,
+      createdAt: oldIso,
+      postingPolicy: "everyone",
+      botDefaultPermission: "write",
+      defaultNotificationLevel: "all",
+      lastSeq: 1,
+      lastVisibleSeq: 1,
+      defaultThreadAutoArchiveMinutes: null,
+      isSystem: false,
+    }
+    // 2) System message short-circuits immediately with 0 queries
+    expect(
+      await buildLocalMachineWakeCommands(db, "msg-fast-1", "mach-1", {
+        candidateBotIds: ["b-main"],
+        message: baseMsg,
+        channel: baseChannel,
+        attentionIds: [],
+      }),
+    ).toEqual([])
+
+    // 3) DM fast path filters out non-dmOtherUserId bots with 0 queries
+    expect(
+      await buildLocalMachineWakeCommands(db, "msg-fast-1", "mach-1", {
+        candidateBotIds: ["b-main"],
+        message: { ...baseMsg, type: "default", channelId: "ch-dm-1" },
+        channel: { ...baseChannel, id: "ch-dm-1", type: "dm" },
+        dmOtherUserId: "u-bob",
+        attentionIds: [],
+      }),
+    ).toEqual([])
+
+    // 4) group_dm auto-formats canonical ref without channelRef passed
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+       VALUES ('cm-gdm-bmain', 'ch-gdm-sched', 'b-main', 'access', 'added', ?, 0)`,
+    ).run(oldIso)
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+       VALUES ('b-main', 'ch-gdm-sched', 0, 0, 0, NULL, ?, 1, 0)`,
+    ).run(oldIso)
+    try {
+      const gdmWakes = await buildLocalMachineWakeCommands(db, "msg-gdm-root", "mach-1", {
+        candidateBotIds: ["b-main"],
+        message: { ...baseMsg, id: "msg-gdm-root", type: "default", channelId: "ch-gdm-sched", seq: 1 },
+        channel: baseChannel,
+        attentionIds: [],
+      })
+      expect(gdmWakes).toHaveLength(1)
+      expect(JSON.stringify(gdmWakes[0])).toContain("/.group/ch-gdm-sched")
+    } finally {
+      sqlite.prepare(`DELETE FROM community_channel_member WHERE id = 'cm-gdm-bmain'`).run()
+    }
   })
 })

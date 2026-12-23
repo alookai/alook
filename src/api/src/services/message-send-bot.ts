@@ -17,7 +17,11 @@ import {
   createCommunityMessage,
   getCommunityMessageReplay,
 } from "./message-create"
-import { buildLocalWakePrefetch, prefetchLocalMachineBotIds } from "./message-dispatcher"
+import {
+  buildLocalWakePrefetch,
+  prefetchLocalMachineBotIds,
+  scheduleDeferredBroadcast,
+} from "./message-dispatcher"
 import {
   autoWakeWorkThreadForBotMessage,
   prepareBotDecisionCard,
@@ -715,13 +719,6 @@ export async function handleBotSend(
     await emitWorkThreadSendReceipts(message.channel, result.row.seq, piggybackAck)
   }
   const response = botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })
-  if (result.broadcast) {
-    const broadcastFn = result.broadcast
-    deps.executionCtx?.waitUntil(
-      Promise.resolve().then(broadcastFn).catch((error) => {
-        log.warn("post_commit_notification_failed", { messageId: result.row.id, error: String(error) })
-      }),
-    )
-  }
+  await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
   return response
 }

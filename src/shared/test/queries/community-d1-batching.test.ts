@@ -438,8 +438,23 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       mode: { kind: "read_pointer" },
     });
     expect(readPtr.readState?.lastReadMessageId).toBe("m-1");
+    expect(readPtr.readPointerAnchor?.id).toBe("m-1");
+
+    // Cursor row with read_message_id IS NULL (participating/floor_seq set, never marked read) must return readState: null
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+       VALUES ('bob', 'th-1', 1, 5, 3, NULL, NULL, 1, 2)`,
+    ).run();
+    const nullReadPtr = await batchReadEntryCore(db, {
+      viewerId: "bob",
+      channelId: "th-1",
+      mode: { kind: "read_pointer" },
+    });
+    expect(nullReadPtr.readState).toBeNull();
+    expect(nullReadPtr.readPointerAnchor).toBeUndefined();
 
     // batchEnrichEntryMessages (normal thread with openerReplyTo + newBoundary + childChannels)
+    // Intentionally omit 'alice' from initialProfileIds to verify openerReplyTo author folding supplies it.
     const enrichedThread = await batchEnrichEntryMessages(db, {
       channelId: "th-1",
       viewerId: "alice",
@@ -447,7 +462,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       replyToIds: ["m-1"],
       includeChildChannels: true,
       childChannelType: null,
-      initialProfileIds: ["alice", "bob"],
+      initialProfileIds: ["bob"],
       openerReplyTo: { parentChannelId: "ch-forum", replyToId: "fm-reply" },
       newBoundary: { afterSeq: 1, isWorkThread: false },
     });

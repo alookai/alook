@@ -474,6 +474,57 @@ export function prefetchLocalMachineBotIds(
   ).catch(() => null)
 }
 
+export interface ApiLocalWakePrefetch {
+  candidateBotIds: readonly string[]
+  context: Omit<ApiLocalWakeContext, "candidateBotIds">
+}
+
+export async function scheduleDeferredBroadcast(
+  executionCtx: ApiDispatchDeps["executionCtx"],
+  messageId: string,
+  broadcast: (() => Promise<void>) | undefined,
+): Promise<void> {
+  if (!broadcast) return
+  const run = () =>
+    Promise.resolve()
+      .then(broadcast)
+      .catch((error) => {
+        log.warn("post_commit_notification_failed", { messageId, error: String(error) })
+      })
+  if (executionCtx) {
+    executionCtx.waitUntil(run())
+    return
+  }
+  await run()
+}
+
+export async function resolvePrefetchedLocalWakes(
+  db: Database,
+  messageId: string,
+  localMachineId: string | undefined,
+  prefetched: ApiLocalWakePrefetch | undefined,
+  verifyFallback: () => Promise<boolean>,
+  warnEvent: string,
+): Promise<AgentWakeCommand[] | undefined> {
+  if (!localMachineId) return undefined
+  try {
+    if (prefetched) {
+      if (prefetched.candidateBotIds.length === 0) return undefined
+      const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId, {
+        ...prefetched.context,
+        candidateBotIds: prefetched.candidateBotIds,
+      })
+      return wakes.length > 0 ? wakes : undefined
+    }
+    if (!(await verifyFallback())) return undefined
+    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
+    return wakes.length > 0 ? wakes : undefined
+  } catch (err) {
+    log.warn(warnEvent, { messageId, err: String(err) })
+    return undefined
+  }
+}
+
 export function buildLocalWakePrefetch(
   candidateBotIds: readonly string[] | null,
   channel: ApiCommittedMessageCore["channel"] | undefined,
@@ -481,7 +532,7 @@ export function buildLocalWakePrefetch(
     attentionIds?: readonly string[]
     channelRef?: string | null
   },
-): { candidateBotIds: readonly string[]; context: Omit<ApiLocalWakeContext, "candidateBotIds"> } | undefined {
+): ApiLocalWakePrefetch | undefined {
   if (candidateBotIds === null || !channel) return undefined
   return {
     candidateBotIds,
