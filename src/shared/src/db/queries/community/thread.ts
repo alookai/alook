@@ -36,7 +36,11 @@ export async function addThreadParticipant(
   db: Database,
   data: { threadChannelId: string; userId: string; source: ParticipantSource }
 ) {
-  const [rows] = (await db.batch([
+  const [, rows] = (await db.batch([
+    upsertParticipatingCursorsBuilder(db, data.threadChannelId, [data.userId], {
+      initialHasUnread: data.source === "mention",
+      floorMode: data.source === "mention" ? "head_minus_one" : "head",
+    }),
     db
       .insert(communityChannelMember)
       .values({
@@ -47,11 +51,7 @@ export async function addThreadParticipant(
       })
       .onConflictDoNothing({ target: [...NOTIFY_CONFLICT_TARGET] })
       .returning(),
-    upsertParticipatingCursorsBuilder(db, data.threadChannelId, [data.userId], {
-      initialHasUnread: data.source === "mention",
-      floorToCurrentHead: data.source !== "mention",
-    }),
-  ] as any)) as [Array<typeof communityChannelMember.$inferSelect>, unknown];
+  ] as any)) as [unknown, Array<typeof communityChannelMember.$inferSelect>];
   return rows[0] ?? null;
 }
 

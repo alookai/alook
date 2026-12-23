@@ -98,12 +98,9 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
     });
   });
 
-  async function seedKernelFixture(options?: { recursiveTriggers?: boolean }) {
+  async function seedKernelFixture() {
     const setup = createMigratedDb();
     sqlite = setup.sqlite;
-    if (options?.recursiveTriggers !== undefined) {
-      sqlite.pragma(`recursive_triggers = ${options.recursiveTriggers ? "ON" : "OFF"}`);
-    }
     const { db } = setup;
     const t0 = "2026-12-20T00:00:00.000Z";
 

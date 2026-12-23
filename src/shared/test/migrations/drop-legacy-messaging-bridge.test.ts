@@ -4,7 +4,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { advanceCursor, appendMessage } from "../../src/community/kernel";
-import { deleteThreadParticipantWithCreatorHandoff } from "../../src/db/queries/community/channel";
+import { deleteAccountRows, getAccountDeletionSnapshot } from "../../src/db/queries/account-deletion";
+import { createChannelMember, deleteThreadParticipantWithCreatorHandoff } from "../../src/db/queries/community/channel";
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
 import { addThreadParticipant } from "../../src/db/queries/community/thread";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -202,6 +203,132 @@ describe("0172 drop legacy messaging bridge migration", () => {
       sqlite.prepare("SELECT participating, has_unread FROM account_channel_cursor WHERE account_id = 'u_bob' AND channel_id = 'th_side'").get(),
     ).toEqual({ participating: 0, has_unread: 0 });
 
+    // 6. Rolling-deploy compatibility: v0.1.114 raw INSERT writing community_channel_member.has_unread still succeeds.
+    sqlite.exec(`
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+      VALUES ('cm_compat_v114', 'th_side', 'u_bob', 'access', 'added', '${t1}', 1);
+    `);
+    expect(
+      sqlite.prepare("SELECT id, has_unread FROM community_channel_member WHERE id = 'cm_compat_v114'").get(),
+    ).toEqual({ id: "cm_compat_v114", has_unread: 1 });
+
     expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("sets floor_seq = MAX(last_seq - 1, 0) for mention joins and re-entry in both addThreadParticipant and createChannelMember post-0172", async () => {
+    const setup = createMigratedDb();
+    sqlite = setup.sqlite;
+    const { db } = setup;
+    const t0 = "2026-12-23T00:00:00.000Z";
+
+    sqlite.exec(`
+      INSERT INTO user (id, name, email, createdAt, updatedAt, discriminator, isBot) VALUES
+        ('u_owner', 'Owner', 'owner@test.dev', '${t0}', '${t0}', '0001', 0),
+        ('u_first_th', 'FirstTh', 'fth@test.dev', '${t0}', '${t0}', '0002', 0),
+        ('u_first_ch', 'FirstCh', 'fch@test.dev', '${t0}', '${t0}', '0003', 0),
+        ('u_reenter_th', 'ReTh', 'rth@test.dev', '${t0}', '${t0}', '0004', 0),
+        ('u_reenter_ch', 'ReCh', 'rch@test.dev', '${t0}', '${t0}', '0005', 0);
+      INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+      VALUES ('srv_m', 'MentionSrv', '1000', 'u_owner', '${t0}');
+      INSERT INTO community_channel (id, server_id, name, type, creator_id, created_at)
+      VALUES ('ch_root', 'srv_m', 'general', 'text', 'u_owner', '${t0}');
+      INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq)
+      VALUES ('m_root', 'u_owner', 'root', '${t0}', 'ch_root', 1);
+      INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, creator_id, created_at)
+      VALUES ('th_m', 'srv_m', 'ch_root', 'm_root', 'Deep Thread', 'thread', 'u_owner', '${t0}');
+    `);
+
+    for (let i = 1; i <= 4; i += 1) {
+      await appendMessage(db, {
+        channelId: "th_m",
+        authorId: "u_owner",
+        authorKind: "human",
+        content: `thread message ${i}`,
+      });
+    }
+
+    // Seed participating = 0 cursors for re-entry users (e.g. previously left or read without joining).
+    sqlite.exec(`
+      INSERT INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev) VALUES
+        ('u_reenter_th', 'th_m', 0, 1, 1, 0, 0),
+        ('u_reenter_ch', 'th_m', 0, 0, 2, 0, 0);
+    `);
+
+    // First-time mention joins via BOTH addThreadParticipant and createChannelMember -> floor_seq = 4 - 1 = 3, has_unread = 1.
+    await addThreadParticipant(db, { threadChannelId: "th_m", userId: "u_first_th", source: "mention" });
+    await createChannelMember(db, { channelId: "th_m", userId: "u_first_ch", relation: "notify", source: "mention" });
+    expect(
+      sqlite.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_first_th' AND channel_id = 'th_m'").get(),
+    ).toEqual({ participating: 1, floor_seq: 3, has_unread: 1 });
+    expect(
+      sqlite.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_first_ch' AND channel_id = 'th_m'").get(),
+    ).toEqual({ participating: 1, floor_seq: 3, has_unread: 1 });
+
+    // Re-entry (participating = 0 -> 1) via BOTH paths -> floor_seq advances monotonically to 3, has_unread = 1.
+    await addThreadParticipant(db, { threadChannelId: "th_m", userId: "u_reenter_th", source: "mention" });
+    await createChannelMember(db, { channelId: "th_m", userId: "u_reenter_ch", relation: "notify", source: "mention" });
+    expect(
+      sqlite.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_reenter_th' AND channel_id = 'th_m'").get(),
+    ).toEqual({ participating: 1, floor_seq: 3, has_unread: 1 });
+    expect(
+      sqlite.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_reenter_ch' AND channel_id = 'th_m'").get(),
+    ).toEqual({ participating: 1, floor_seq: 3, has_unread: 1 });
+
+    // Already-participating row preserves its lower floor_seq when mentioned again at a higher head.
+    await appendMessage(db, { channelId: "th_m", authorId: "u_owner", authorKind: "human", content: "msg 5" });
+    await addThreadParticipant(db, { threadChannelId: "th_m", userId: "u_first_th", source: "mention" });
+    expect(
+      sqlite.prepare("SELECT participating, floor_seq, has_unread FROM account_channel_cursor WHERE account_id = 'u_first_th' AND channel_id = 'th_m'").get(),
+    ).toEqual({ participating: 1, floor_seq: 3, has_unread: 1 });
+  });
+
+  it("account deletion clears has_unread only when the deleted user authored all remaining unread messages", async () => {
+    const setup = createMigratedDb();
+    sqlite = setup.sqlite;
+    const { db } = setup;
+    const t0 = "2026-12-23T00:00:00.000Z";
+
+    sqlite.exec(`
+      INSERT INTO user (id, name, email, createdAt, updatedAt, discriminator, isBot) VALUES
+        ('u_alice', 'Alice', 'alice@del.test', '${t0}', '${t0}', '0001', 0),
+        ('u_bob', 'Bob', 'bob@del.test', '${t0}', '${t0}', '0002', 0),
+        ('u_carol', 'Carol', 'carol@del.test', '${t0}', '${t0}', '0003', 0);
+      INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+      VALUES ('srv_d', 'DelSrv', '1000', 'u_alice', '${t0}');
+      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+        ('sm_da', 'srv_d', 'u_alice', 'owner', '${t0}'),
+        ('sm_db', 'srv_d', 'u_bob', 'member', '${t0}'),
+        ('sm_dc', 'srv_d', 'u_carol', 'member', '${t0}');
+      INSERT INTO community_channel (id, server_id, name, type, creator_id, created_at)
+      VALUES ('ch_d', 'srv_d', 'general', 'text', 'u_alice', '${t0}');
+      INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES
+        ('m_d_root_1', 'u_alice', 'root 1', '${t0}', 'ch_d', 1),
+        ('m_d_root_2', 'u_alice', 'root 2', '${t0}', 'ch_d', 2);
+      INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, creator_id, created_at) VALUES
+        ('th_bob_tail', 'srv_d', 'ch_d', 'm_d_root_1', 'Bob Tail', 'thread', 'u_alice', '${t0}'),
+        ('th_carol_tail', 'srv_d', 'ch_d', 'm_d_root_2', 'Carol Tail', 'thread', 'u_alice', '${t0}');
+      INSERT INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev) VALUES
+        ('u_alice', 'th_bob_tail', 1, 0, 0, 0, 0),
+        ('u_alice', 'th_carol_tail', 1, 0, 0, 0, 0);
+    `);
+
+    // Thread 1: Alice reads seq 1; Bob authors sole unread tail seq 2 -> deleting Bob must clear Alice has_unread -> 0.
+    await appendMessage(db, { channelId: "th_bob_tail", authorId: "u_alice", authorKind: "human", content: "opening" });
+    await appendMessage(db, { channelId: "th_bob_tail", authorId: "u_bob", authorKind: "human", content: "bob tail" });
+
+    // Thread 2: Alice reads seq 1; Bob authors seq 2, Carol authors surviving tail seq 3 -> deleting Bob must keep Alice has_unread = 1.
+    await appendMessage(db, { channelId: "th_carol_tail", authorId: "u_alice", authorKind: "human", content: "opening" });
+    await appendMessage(db, { channelId: "th_carol_tail", authorId: "u_bob", authorKind: "human", content: "bob mid" });
+    await appendMessage(db, { channelId: "th_carol_tail", authorId: "u_carol", authorKind: "human", content: "carol tail" });
+
+    expect(sqlite.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_alice' AND channel_id = 'th_bob_tail'").get()).toEqual({ has_unread: 1 });
+    expect(sqlite.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_alice' AND channel_id = 'th_carol_tail'").get()).toEqual({ has_unread: 1 });
+
+    const snapshot = await getAccountDeletionSnapshot(db, "u_bob");
+    expect(snapshot).not.toBeNull();
+    await deleteAccountRows(db, snapshot!);
+
+    expect(sqlite.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_alice' AND channel_id = 'th_bob_tail'").get()).toEqual({ has_unread: 0 });
+    expect(sqlite.prepare("SELECT has_unread FROM account_channel_cursor WHERE account_id = 'u_alice' AND channel_id = 'th_carol_tail'").get()).toEqual({ has_unread: 1 });
   });
 });
