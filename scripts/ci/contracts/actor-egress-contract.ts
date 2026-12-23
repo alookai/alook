@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs"
-import { relative, resolve, sep } from "node:path"
+import { relative, resolve } from "node:path"
 import ts from "typescript"
+import { toPosix } from "./ast-scan-helpers"
 
 export type ActorEgressViolationKind =
   | "low-level-masking-helper"
@@ -153,10 +154,6 @@ const EGRESS_SINK_CALLEE_PATTERNS = [
   /^sendPresenceSnapshotFrame$/,
   /^sendWsFrame$/,
 ]
-
-function toPosix(path: string): string {
-  return path.split(sep).join("/")
-}
 
 function isProductionTsFile(relPath: string): boolean {
   return (

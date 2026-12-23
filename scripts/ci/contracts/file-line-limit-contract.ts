@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, relative, resolve } from "node:path"
+import { compareCodePoint } from "./ast-scan-helpers"
 
 export const MAX_PRODUCTION_FILE_LINES = 1_000
 
@@ -61,10 +62,6 @@ const DECLARATION_FILE_RE = /\.d\.(?:ts|mts|cts)$/
 const TEST_FILE_RE = /\.(?:test|spec|harness)\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts)$/
 const ALWAYS_TEST_DIR_RE = /(?:^|\/)(?:__tests__|test-fixtures|test-utils|fixtures)(?:\/|$)/
 const PACKAGE_TEST_ROOT_RE = /^(?:tests\/|src\/[^/]+\/(?:src\/)?tests?\/)/
-
-function compareCodePoint(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0
-}
 
 function isInGuardedRoot(relPath: string): boolean {
   return GUARDED_PRODUCTION_ROOTS.some(

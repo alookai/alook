@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { relative, resolve, sep } from "node:path"
+import { relative, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import ts from "typescript"
+import { toPosix, unwrap as unwrapExpr } from "./ast-scan-helpers"
 
 export interface SchemaMessageFk {
   exportName: string
@@ -48,28 +49,6 @@ export const RETIRED_SQLITE_FK_ALLOWLIST: Readonly<Record<string, string>> = {
 const DB_DIR_REL = "src/shared/src/db"
 const MESSAGE_DELETE_REL = "src/shared/src/db/queries/community/message-delete.ts"
 const MIGRATIONS_DIR_REL = "src/web/migrations"
-
-function toPosix(filePath: string): string {
-  return filePath.split(sep).join("/")
-}
-
-function unwrapExpr(node: ts.Expression): ts.Expression {
-  let current = node
-  while (true) {
-    if (ts.isParenthesizedExpression(current)) {
-      current = current.expression
-    } else if (
-      ts.isAsExpression(current)
-      || ts.isTypeAssertionExpression(current)
-      || ts.isSatisfiesExpression(current)
-      || ts.isNonNullExpression(current)
-    ) {
-      current = current.expression
-    } else {
-      return current
-    }
-  }
-}
 
 function getStringLiteral(node: ts.Expression | undefined): string | null {
   if (!node) return null

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { dirname, relative, resolve, sep } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
+import { scriptKindFor, toPosix } from "./ast-scan-helpers"
 
 export interface CliColdStartViolation {
   file: string
@@ -17,17 +18,6 @@ export interface CliColdStartReport {
 }
 
 const FORBIDDEN_ROOT_BARREL = "@alook/shared"
-
-function toPosix(filePath: string): string {
-  return filePath.split(sep).join("/")
-}
-
-function scriptKindFor(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX
-  if (filePath.endsWith(".jsx")) return ts.ScriptKind.JSX
-  if (filePath.endsWith(".js") || filePath.endsWith(".mjs") || filePath.endsWith(".cjs")) return ts.ScriptKind.JS
-  return ts.ScriptKind.TS
-}
 
 function isTypeOnlyImport(node: ts.ImportDeclaration): boolean {
   const clause = node.importClause

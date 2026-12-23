@@ -3,12 +3,10 @@ import {
   GROUP_SERVER,
   LOCAL_SERVER,
   WORK_SERVER,
-  formatRef,
   parseRef,
 } from "@alook/shared/community-cli-contract"
-import { GROUP_DM_ID_RE } from "@alook/shared/constants/community"
+import { asciiNoCase, parseChannelRefDestination, type CommunityChannelResource, type CommunityServerResource } from "@alook/shared/community-resources"
 import { parseNameAndTag } from "@alook/shared/lib/discriminator"
-import type { CommunityChannelResource, CommunityServerResource } from "@alook/shared/community-resources"
 import type { CommunityUiHandlers } from "@/stores/community/ui-store"
 import type { CommunityWsStoreState } from "@/stores/community/ws-store"
 
@@ -176,38 +174,7 @@ export function navigateToChannelRefTarget(
   return true
 }
 
-export function parseChannelRefDestination(ref: string) {
-  try {
-    const parsed = parseRef(ref)
-    if (parsed.server === DM_SERVER) return null
-    if (parsed.server === GROUP_SERVER) {
-      if (!GROUP_DM_ID_RE.test(parsed.channel)) return null
-      return {
-        ref: formatRef({ ...parsed, seq: undefined }),
-        server: GROUP_SERVER,
-        serverName: "",
-        channel: parsed.channel,
-        threadRootSeq: parsed.threadRootSeq,
-        messageSeq: parsed.seq,
-        isGroup: true as const,
-      }
-    }
-    const handle = parseNameAndTag(parsed.server)
-    if (!handle) return null
-    const server = `${asciiNoCase(handle.name)}#${handle.discriminator}`
-    return {
-      ref: formatRef({ ...parsed, server, seq: undefined }),
-      server,
-      serverName: handle.name,
-      channel: parsed.channel,
-      threadRootSeq: parsed.threadRootSeq,
-      messageSeq: parsed.seq,
-      isGroup: false as const,
-    }
-  } catch {
-    return null
-  }
-}
+export { parseChannelRefDestination }
 
 /**
  * Client-side "directory" of every channel-ref-resolvable server + channel —
@@ -302,8 +269,4 @@ function resolveDirectoryServer<T extends Pick<ChannelRefDirectoryServer, "id" |
     asciiNoCase(server.name) === asciiNoCase(handle.name)
     && server.discriminator === handle.discriminator
   ) ?? null
-}
-
-function asciiNoCase(value: string): string {
-  return value.replace(/[A-Z]/g, (char) => char.toLowerCase())
 }

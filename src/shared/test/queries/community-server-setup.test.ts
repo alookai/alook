@@ -1,9 +1,5 @@
 import { beforeEach, afterEach, describe, it, expect } from "vitest"
-import { readFileSync, readdirSync } from "node:fs"
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
-import { getTableName } from "drizzle-orm"
-import { getTableConfig } from "drizzle-orm/sqlite-core"
+import type Sqlite from "better-sqlite3"
 import { communityServerSetupRequest } from "../../src/db/server-setup-schema"
 import type { Database } from "../../src/db"
 import {
@@ -12,78 +8,42 @@ import {
   hydrateServerSetupRequestsForDmMessages,
   submitServerSetupRequest,
 } from "../../src/db/queries/community/server-setup"
+import { assertMigratedTableConstraints, createMigratedDb } from "../helpers/migrated-db"
 
 let sqlite: Sqlite.Database
 let db: Database
 let queryLog: { sql: string; params: unknown[] }[]
 
 beforeEach(() => {
-  sqlite = new Sqlite(":memory:")
-  sqlite.pragma("foreign_keys = ON")
-  const root = new URL("../../../web/migrations/", import.meta.url)
-  for (const file of readdirSync(root).filter((file) => file.endsWith(".sql")).sort()) {
-    sqlite.exec(readFileSync(new URL(file, root), "utf8"))
-  }
   queryLog = []
-  const orm = drizzle(sqlite, {
-    logger: {
-      logQuery(sql, params) {
-        queryLog.push({ sql, params })
-      },
+  ;({ sqlite, db } = createMigratedDb({
+    logQuery(sql, params) {
+      queryLog.push({ sql, params })
     },
-  })
-  db = orm as unknown as Database
-  ;(db as any).batch = async (statements: any[]) =>
-    sqlite.transaction(() =>
-      statements.map((statement) =>
-        sqlite.prepare(statement.toSQL().sql).reader ? statement.all() : statement.run(),
-      ),
-    )()
+  }))
 
-  sqlite
-    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
-    .run("owner", "Owner", "owner@test.local", 1, "now", "now", 0, null, "0001")
-  sqlite
-    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
-    .run("stranger", "Stranger", "stranger@test.local", 1, "now", "now", 0, null, "0099")
-  sqlite
-    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
-    .run("butler", "Mireille", "butler@test.local", 1, "now", "now", 1, "owner", "0002")
-  sqlite
-    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
-    .run("specialist", "Thiago", "specialist@test.local", 1, "now", "now", 1, "owner", "0003")
-  sqlite
-    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
-    .run("other-bot", "Foreign", "other-bot@test.local", 1, "now", "now", 1, "stranger", "0004")
+  const insertUser = sqlite.prepare(
+    "INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)",
+  )
+  insertUser.run("owner", "Owner", "owner@test.local", 1, "now", "now", 0, null, "0001")
+  insertUser.run("stranger", "Stranger", "stranger@test.local", 1, "now", "now", 0, null, "0099")
+  insertUser.run("butler", "Mireille", "butler@test.local", 1, "now", "now", 1, "owner", "0002")
+  insertUser.run("specialist", "Thiago", "specialist@test.local", 1, "now", "now", 1, "owner", "0003")
+  insertUser.run("other-bot", "Foreign", "other-bot@test.local", 1, "now", "now", 1, "stranger", "0004")
 })
 
 afterEach(() => sqlite.close())
 
 describe("server setup requests on real migrated SQLite", () => {
   it("matches migrated foreign keys, lookup indexes and constraints", async () => {
-    const config = getTableConfig(communityServerSetupRequest)
-    const declared = config.foreignKeys
-      .map((key) => {
-        const reference = key.reference()
-        return {
-          from: reference.columns[0]!.name,
-          table: getTableName(reference.foreignTable),
-          to: reference.foreignColumns[0]!.name,
-          on_delete: key.onDelete!.toUpperCase(),
-        }
-      })
-      .sort((a, b) => a.from.localeCompare(b.from))
-    const migrated = (sqlite.pragma("foreign_key_list(community_server_setup_request)") as typeof declared)
-      .map(({ from, table, to, on_delete }) => ({ from, table, to, on_delete }))
-      .sort((a, b) => a.from.localeCompare(b.from))
-
-    expect(declared).toHaveLength(4)
-    expect(migrated).toEqual(declared)
-    expect(config.indexes.map((index) => index.config.name).sort()).toEqual([
-      "idx_server_setup_channel",
-      "idx_server_setup_owner",
-      "idx_server_setup_requester",
-    ])
+    assertMigratedTableConstraints(sqlite, communityServerSetupRequest, {
+      expectedForeignKeyCount: 4,
+      expectedIndexes: [
+        "idx_server_setup_channel",
+        "idx_server_setup_owner",
+        "idx_server_setup_requester",
+      ],
+    })
   })
 
   it("rejects inviting non-owned bots or strangers before creating any card", async () => {

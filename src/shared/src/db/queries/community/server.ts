@@ -426,6 +426,14 @@ export async function listUserServers(db: Database, userId: string) {
     )
     .leftJoin(mentionCounts, eq(mentionCounts.serverId, communityServer.id))
     .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id));
+  return runServerRailSortedBatch(db, userId, serversQuery);
+}
+
+async function runServerRailSortedBatch<T extends { id: string }>(
+  db: Database,
+  userId: string,
+  serversQuery: Parameters<typeof runBatch>[1][number] & PromiseLike<T[]>,
+): Promise<T[]> {
   const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, userId);
   const [rows, membershipRows, folderRows, itemRows, railRows] = await runBatch(db, [
     serversQuery,
@@ -436,7 +444,7 @@ export async function listUserServers(db: Database, userId: string) {
   ]);
   return sortServerRailRows(
     projectServerRailSnapshot([membershipRows, folderRows, itemRows, railRows]),
-    rows,
+    rows as T[],
   );
 }
 
@@ -479,17 +487,10 @@ export async function listUserServerSummariesByIds(
 ) {
   const uniqueIds = [...new Set(serverIds.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return [];
-  const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, userId);
-  const [rows, membershipRows, folderRows, itemRows, railRows] = await runBatch(db, [
+  return runServerRailSortedBatch(
+    db,
+    userId,
     buildUserServerSummariesByIdsQuery(db, userId, uniqueIds),
-    memberships,
-    folders,
-    items,
-    rail,
-  ]);
-  return sortServerRailRows(
-    projectServerRailSnapshot([membershipRows, folderRows, itemRows, railRows]),
-    rows,
   );
 }
 

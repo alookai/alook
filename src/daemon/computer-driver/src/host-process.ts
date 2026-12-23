@@ -147,10 +147,10 @@ export interface NdjsonProcessHostOptions {
 export interface NdjsonCallOptions { replayable?: boolean; timeoutMs?: number }
 
 type ManagedChild = ChildProcessByStdio<Writable, Readable, Readable>;
-export interface ActiveNdjsonRequest<TTimer = unknown> {
+interface ActiveNdjsonRequest {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
-  timer: TTimer;
+  timer: unknown;
   replayable: boolean;
   written: boolean;
 }
@@ -180,14 +180,14 @@ export async function terminatePidWithEscalation(
 
 export function withUnprovenCommitment(
   err: ComputerError,
-  active: Pick<ActiveNdjsonRequest, "replayable" | "written"> | null,
+  active: { replayable: boolean; written: boolean } | null,
 ): ComputerError {
   if (!active || active.replayable || !active.written) return err;
   if (err.code !== "action_timeout" && err.code !== "helper_unavailable") return err;
   return new ComputerError(err.code, err.message, err.hint, { ...err.details, committed: "unproven" });
 }
 
-export function drainNdjsonChunk(
+function drainNdjsonChunk(
   buffer: Uint8Array,
   chunk: Uint8Array,
   maxBytes: number,
@@ -249,24 +249,24 @@ export function isTrustedNoSymlinkPath(
   }
 }
 
-export class NdjsonProcessHost {
-  private child: ManagedChild | null = null;
-  private stdoutBuffer: Uint8Array = Buffer.alloc(0);
-  private stderrTail = "";
-  private active: ActiveNdjsonRequest<NodeJS.Timeout> | null = null;
+export abstract class NdjsonSerializedHostBase {
+  protected active: ActiveNdjsonRequest | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
-  private queue: Promise<void> = Promise.resolve();
-  private pendingCount = 0;
-  private disposed = false;
-  constructor(private readonly options: NdjsonProcessHostOptions) {}
+  protected queue: Promise<void> = Promise.resolve();
+  protected pendingCount = 0;
+  protected disposed = false;
 
-  get isRunning(): boolean {
-    return this.child !== null && this.child.exitCode === null && this.child.signalCode === null;
-  }
+  protected constructor(
+    protected readonly baseOptions: {
+      requestTimeoutMs?: number;
+      idleTimeoutMs?: number;
+      maxBufferBytes?: number;
+    },
+  ) {}
 
-  get pid(): number | undefined {
-    return this.isRunning ? this.child?.pid : undefined;
-  }
+  abstract get isRunning(): boolean;
+  protected abstract sendSerializedPayload(payload: string, timeoutMs: number, replayable: boolean): Promise<unknown>;
+  protected abstract onIdleTimeout(): void;
 
   call<TReq, TRes = unknown>(request: TReq, options: NdjsonCallOptions = {}): Promise<TRes> {
     if (this.disposed) {
@@ -276,6 +276,119 @@ export class NdjsonProcessHost {
     const run = this.queue.then(() => this.runSerialized<TReq, TRes>(request, options));
     this.queue = run.then(() => undefined, () => undefined);
     return run;
+  }
+
+  private async runSerialized<TReq, TRes>(request: TReq, options: NdjsonCallOptions): Promise<TRes> {
+    if (this.disposed) {
+      this.pendingCount = Math.max(0, this.pendingCount - 1);
+      throw new ComputerError("helper_unavailable", "Helper host has been disposed.");
+    }
+    this.clearIdleTimer();
+    const payload = `${JSON.stringify(request)}\n`;
+    const timeoutMs = options.timeoutMs ?? this.baseOptions.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    const replayable = options.replayable === true;
+    try {
+      try {
+        return (await this.sendSerializedPayload(payload, timeoutMs, replayable)) as TRes;
+      } catch (error) {
+        if (replayable && !this.disposed && error instanceof ComputerError && error.code === "helper_unavailable") {
+          return (await this.sendSerializedPayload(payload, timeoutMs, true)) as TRes;
+        }
+        throw error;
+      }
+    } finally {
+      this.pendingCount = Math.max(0, this.pendingCount - 1);
+      if (!this.disposed && this.pendingCount === 0 && this.isRunning) this.armIdleTimer();
+    }
+  }
+
+  protected writeActiveRequest(
+    writable: { write: (data: string, encoding: "utf8", cb: (err?: Error | null) => void) => void },
+    payload: string,
+    timeoutMs: number,
+    replayable: boolean,
+    onTimeout: () => void,
+    onWriteError: (message: string) => void,
+  ): Promise<unknown> {
+    return new Promise<unknown>((resolvePromise, rejectPromise) => {
+      const timer = setTimeout(() => {
+        if (this.active?.timer !== timer) return;
+        onTimeout();
+      }, timeoutMs).unref();
+      const entry: ActiveNdjsonRequest = {
+        resolve: resolvePromise,
+        reject: rejectPromise,
+        timer,
+        replayable,
+        written: false,
+      };
+      this.active = entry;
+      try {
+        writable.write(payload, "utf8", (err) => {
+          if (err) onWriteError(err.message);
+          else entry.written = true;
+        });
+      } catch (err) {
+        onWriteError(err instanceof Error ? err.message : String(err));
+      }
+    });
+  }
+
+  protected processNdjsonChunk(
+    currentBuffer: Uint8Array,
+    chunk: Uint8Array,
+    onError: (error: ComputerError) => void,
+  ): Uint8Array {
+    const drained = drainNdjsonChunk(currentBuffer, chunk, this.baseOptions.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES);
+    for (const value of drained.values) {
+      if (this.active) this.settleActive("resolve", value);
+    }
+    if (drained.error) onError(drained.error);
+    return drained.buffer;
+  }
+
+  protected settleActive(kind: "resolve" | "reject", value: unknown): void {
+    const current = this.active;
+    if (!current) return;
+    this.active = null;
+    clearTimeout(current.timer as NodeJS.Timeout);
+    if (kind === "resolve") current.resolve(value);
+    else current.reject(value as Error);
+  }
+
+  protected armIdleTimer(): void {
+    this.clearIdleTimer();
+    const idleMs = this.baseOptions.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    if (idleMs <= 0) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.pendingCount > 0 || this.active) return;
+      this.onIdleTimeout();
+    }, idleMs).unref();
+  }
+
+  protected clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+}
+
+export class NdjsonProcessHost extends NdjsonSerializedHostBase {
+  private child: ManagedChild | null = null;
+  private stdoutBuffer: Uint8Array = Buffer.alloc(0);
+  private stderrTail = "";
+  constructor(private readonly options: NdjsonProcessHostOptions) {
+    super(options);
+  }
+
+  get isRunning(): boolean {
+    return this.child !== null && this.child.exitCode === null && this.child.signalCode === null;
+  }
+
+  get pid(): number | undefined {
+    return this.isRunning ? this.child?.pid : undefined;
   }
 
   async dispose(): Promise<void> {
@@ -288,28 +401,15 @@ export class NdjsonProcessHost {
     if (child) await this.terminateChild(child);
   }
 
-  private async runSerialized<TReq, TRes>(request: TReq, options: NdjsonCallOptions): Promise<TRes> {
-    if (this.disposed) {
-      this.pendingCount = Math.max(0, this.pendingCount - 1);
-      throw new ComputerError("helper_unavailable", "Helper host has been disposed.");
-    }
-    this.clearIdleTimer();
-    const payload = `${JSON.stringify(request)}\n`;
-    const timeoutMs = options.timeoutMs ?? this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-    const replayable = options.replayable === true;
-    try {
-      try {
-        return (await this.sendSingleRequest(this.ensureChild(), payload, timeoutMs, replayable)) as TRes;
-      } catch (error) {
-        if (replayable && !this.disposed && error instanceof ComputerError && error.code === "helper_unavailable") {
-          return (await this.sendSingleRequest(this.ensureChild(), payload, timeoutMs, true)) as TRes;
-        }
-        throw error;
-      }
-    } finally {
-      this.pendingCount = Math.max(0, this.pendingCount - 1);
-      if (!this.disposed && this.pendingCount === 0 && this.isRunning) this.armIdleTimer();
-    }
+  protected sendSerializedPayload(payload: string, timeoutMs: number, replayable: boolean): Promise<unknown> {
+    return this.sendSingleRequest(this.ensureChild(), payload, timeoutMs, replayable);
+  }
+
+  protected onIdleTimeout(): void {
+    if (!this.child) return;
+    const child = this.child;
+    this.detachChild(child);
+    void this.terminateChild(child);
   }
 
   private detachChild(child: ManagedChild): void {
@@ -331,23 +431,17 @@ export class NdjsonProcessHost {
     timeoutMs: number,
     replayable: boolean,
   ): Promise<unknown> {
-    return new Promise<unknown>((resolvePromise, rejectPromise) => {
-      const timer = setTimeout(() => {
-        if (this.active?.timer !== timer) return;
+    return this.writeActiveRequest(
+      child.stdin,
+      payload,
+      timeoutMs,
+      replayable,
+      () => {
         const hint = this.stderrTail ? `Helper stderr: ${this.stderrTail.trim()}` : undefined;
         this.failAndKill(child, new ComputerError("action_timeout", `Helper request timed out after ${timeoutMs}ms.`, hint));
-      }, timeoutMs).unref();
-      const entry: ActiveNdjsonRequest<NodeJS.Timeout> = { resolve: resolvePromise, reject: rejectPromise, timer, replayable, written: false };
-      this.active = entry;
-      try {
-        child.stdin.write(payload, "utf8", (err) => {
-          if (err) this.handleChildFailure(child, `Failed writing request to helper: ${err.message}`);
-          else entry.written = true;
-        });
-      } catch (err) {
-        this.handleChildFailure(child, `Failed writing request to helper: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    });
+      },
+      (message) => this.handleChildFailure(child, `Failed writing request to helper: ${message}`),
+    );
   }
 
   private ensureChild(): ManagedChild {
@@ -380,13 +474,7 @@ export class NdjsonProcessHost {
 
   private handleStdoutChunk(child: ManagedChild, chunk: Buffer): void {
     if (this.child !== child) return;
-    const maxBytes = this.options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
-    const drained = drainNdjsonChunk(this.stdoutBuffer, chunk, maxBytes);
-    this.stdoutBuffer = drained.buffer;
-    for (const value of drained.values) {
-      if (this.active) this.settleActive("resolve", value);
-    }
-    if (drained.error) this.failAndKill(child, drained.error);
+    this.stdoutBuffer = this.processNdjsonChunk(this.stdoutBuffer, chunk, (err) => this.failAndKill(child, err));
   }
 
   private handleChildFailure(child: ManagedChild, message: string): void {
@@ -396,35 +484,6 @@ export class NdjsonProcessHost {
     const hint = this.stderrTail.trim() ? `Helper stderr: ${this.stderrTail.trim()}` : undefined;
     const err = withUnprovenCommitment(new ComputerError("helper_unavailable", message, hint), this.active);
     this.settleActive("reject", err);
-  }
-
-  private settleActive(kind: "resolve" | "reject", value: unknown): void {
-    const current = this.active;
-    if (!current) return;
-    this.active = null;
-    clearTimeout(current.timer);
-    if (kind === "resolve") current.resolve(value);
-    else current.reject(value as Error);
-  }
-
-  private armIdleTimer(): void {
-    this.clearIdleTimer();
-    const idleMs = this.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
-    if (idleMs <= 0) return;
-    this.idleTimer = setTimeout(() => {
-      this.idleTimer = null;
-      if (this.pendingCount > 0 || this.active || !this.child) return;
-      const child = this.child;
-      this.detachChild(child);
-      void this.terminateChild(child);
-    }, idleMs).unref();
-  }
-
-  private clearIdleTimer(): void {
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
-    }
   }
 
   private terminateChild(child: ManagedChild): Promise<void> {

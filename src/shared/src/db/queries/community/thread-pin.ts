@@ -237,13 +237,7 @@ export async function pinThreadConversation(
     return { status: "limit-reached", limit: THREAD_PIN_MAX_PER_PARENT };
   }
 
-  await db
-    .insert(communityChannelPin)
-    .values({ userId, channelId, pinnedAt })
-    .onConflictDoUpdate({
-      target: [communityChannelPin.userId, communityChannelPin.channelId],
-      set: { pinnedAt: sql`excluded.pinned_at` },
-    });
+  await upsertChannelPin(db, userId, channelId, pinnedAt);
 
   return {
     status: "pinned",
@@ -254,19 +248,27 @@ export async function pinThreadConversation(
   };
 }
 
+export async function upsertChannelPin(
+  db: Database,
+  userId: string,
+  channelId: string,
+  pinnedAt: string,
+): Promise<void> {
+  await db
+    .insert(communityChannelPin)
+    .values({ userId, channelId, pinnedAt })
+    .onConflictDoUpdate({
+      target: [communityChannelPin.userId, communityChannelPin.channelId],
+      set: { pinnedAt: sql`excluded.pinned_at` },
+    });
+}
+
 export async function unpinThreadConversation(
   db: Database,
   userId: string,
   channelId: string,
 ): Promise<void> {
-  await db
-    .delete(communityChannelPin)
-    .where(
-      and(
-        eq(communityChannelPin.userId, userId),
-        eq(communityChannelPin.channelId, channelId),
-      ),
-    );
+  await buildDeleteChannelPinForUserStatement(db, userId, channelId);
 }
 
 export function buildDeleteChannelPinsForChannelStatement(db: Database, channelId: string) {

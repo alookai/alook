@@ -211,14 +211,57 @@ function withExactClass(container: HTMLElement, className: string): HTMLElement[
     .filter((node) => node.className === className)
 }
 
+function resetMachineMocks(latestVersion = "0.1.8") {
+  mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 }
+  mocks.apiFetch.mockReset()
+  mocks.query.mockReset()
+  mocks.toastSuccess.mockReset()
+  mocks.toastError.mockReset()
+  mocks.fetchLatestDaemonVersion.mockReset()
+  mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: latestVersion, package: "@alook/daemon" })
+  mocks.capacityPending.current = false
+  mocks.machinesLoading.current = false
+  mocks.machinesComplete.current = undefined
+  mocks.machinesObserved.current = undefined
+  mocks.machinesError.current = false
+  mocks.machines.current = []
+  mocks.tauri.current = false
+}
+
+function createOwnedElement(
+  owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>,
+  child: React.ReactElement = React.createElement(MachineList),
+) {
+  return React.createElement(
+    CommunityTestProvider,
+    { client: owner.client, registry: owner.registry, retainOwner: true },
+    child,
+  )
+}
+
+function renderOwnedMachineList(owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>) {
+  return renderNative(createOwnedElement(owner))
+}
+
+async function confirmMachineUpdate(view: ReturnType<typeof render>) {
+  fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
+  fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+}
+
+function confirmMachineStop(view: ReturnType<typeof render>) {
+  fireEvent.click(view.getByRole("button", { name: "Stop" }))
+  fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
+}
+
+function confirmMachineRefresh(view: ReturnType<typeof render>) {
+  fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
+  fireEvent.click(view.getByRole("button", { name: "Confirm refresh" }))
+}
+
 describe("SSR mobile Back footprint", () => {
   it("keeps reconnect and URL cleanup dormant until the target is committed", () => {
+    resetMachineMocks()
     mocks.machines.current = [machine()]
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
     mocks.replace.mockClear()
     const node = (routeCommitted: boolean) => React.createElement(CommunityModuleRouteContext, {value: {href: "/c/me/machines?reconnect=machine-1&keep=1", routeCommitted}}, React.createElement(MeMachinesPage))
     const view = render(node(false))
@@ -230,14 +273,12 @@ describe("SSR mobile Back footprint", () => {
   })
 
   it.each([false, true])("keeps the existing mobile header through hydrate with loading=%s", async loading => {
-    mocks.machines.current = []
+    resetMachineMocks()
     mocks.machinesLoading.current = loading
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue(null)
     mocks.goBackMobile.mockClear()
     const owner = await createCommunityQueryOwner()
-    const node = React.createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, retainOwner: true }, React.createElement(MeMachinesPage))
+    const node = createOwnedElement(owner, React.createElement(MeMachinesPage))
     const container = document.createElement("div")
     container.innerHTML = renderToString(node)
     document.body.appendChild(container)
@@ -262,23 +303,7 @@ describe("SSR mobile Back footprint", () => {
 describe("machine daemon update UI", () => {
   beforeEach(() => {
     resetDesktopLocalDaemonForTest()
-    mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 }
-    mocks.apiFetch.mockReset()
-    mocks.query.mockReset()
-    mocks.toastSuccess.mockReset()
-    mocks.toastError.mockReset()
-    mocks.fetchLatestDaemonVersion.mockReset()
-    mocks.fetchLatestDaemonVersion.mockResolvedValue({
-      version: "0.1.8",
-      package: "@alook/daemon",
-    })
-    mocks.capacityPending.current = false
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.machines.current = []
-    mocks.tauri.current = false
+    resetMachineMocks()
   })
 
   it("publishes a pending View plan click through the latest navigation owner", () => {
@@ -317,8 +342,7 @@ describe("machine daemon update UI", () => {
     let finish!: (value: unknown) => void
     mocks.apiFetch.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Stop" }))
-    fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
+    confirmMachineStop(view)
     expect(isLocalAutoRestartSuppressed("machine-1")).toBe(true)
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
@@ -338,14 +362,12 @@ describe("machine daemon update UI", () => {
     mocks.machines.current = [machine()]
     mocks.apiFetch.mockRejectedValueOnce(new Error(message)).mockResolvedValueOnce({ dispatched: true })
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Stop" }))
-    fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
+    confirmMachineStop(view)
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(message))
     expect(isLocalAutoRestartSuppressed("machine-1")).toBe(false)
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
-    fireEvent.click(view.getByRole("button", { name: "Stop" }))
-    fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
+    confirmMachineStop(view)
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Disconnect requested"))
     expect(isLocalAutoRestartSuppressed("machine-1")).toBe(true)
     expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
@@ -365,8 +387,7 @@ describe("machine daemon update UI", () => {
     let finish!: (value: unknown) => void
     mocks.apiFetch.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
-    fireEvent.click(view.getByRole("button", { name: "Confirm refresh" }))
+    confirmMachineRefresh(view)
     fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/machine-1/refresh", expect.objectContaining({ method: "POST" }))
@@ -384,12 +405,10 @@ describe("machine daemon update UI", () => {
     mocks.machines.current = [machine()]
     mocks.apiFetch.mockRejectedValueOnce(new Error("could not deliver the daemon refresh command")).mockResolvedValueOnce({ dispatched: true })
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
-    fireEvent.click(view.getByRole("button", { name: "Confirm refresh" }))
+    confirmMachineRefresh(view)
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("could not deliver the daemon refresh command"))
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
-    fireEvent.click(view.getByRole("button", { name: "Confirm refresh" }))
+    confirmMachineRefresh(view)
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Restart requested"))
     expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
   })
@@ -399,8 +418,7 @@ describe("machine daemon update UI", () => {
     let finish!: (value: unknown) => void
     mocks.apiFetch.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
-    fireEvent.click(view.getByRole("button", { name: "Confirm refresh" }))
+    confirmMachineRefresh(view)
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
     view.unmount()
     await act(async () => { finish({ dispatched: true }) })
@@ -597,22 +615,12 @@ describe("machine daemon update UI", () => {
   })
 
   it.each(["success", "error", "retired"] as const)("runs the real update command with a %s receipt", async (outcome) => {
-    mocks.apiFetch.mockReset()
-    mocks.toastSuccess.mockReset()
-    mocks.toastError.mockReset()
     mocks.machines.current = [machine()]
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
-    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
     let finish!: (value: unknown) => void
     let fail!: (error: Error) => void
     mocks.apiFetch.mockReturnValue(new Promise((resolve, reject) => { finish = resolve; fail = reject }))
     const view = render(React.createElement(MachineList))
-    fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
-    fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+    await confirmMachineUpdate(view)
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/machine-1/update", expect.objectContaining({ method: "POST" }))
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
@@ -631,12 +639,6 @@ describe("machine daemon update UI", () => {
   })
 
   it("fetches runtime latest-versions for manual-only online machines on /c/me/machines", async () => {
-    mocks.apiFetch.mockReset()
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
     mocks.machines.current = [
       machine({
@@ -655,13 +657,7 @@ describe("machine daemon update UI", () => {
       fetchedAt: "2026-12-14T10:00:00.000Z",
     })
 
-    renderNative(
-      React.createElement(
-        CommunityTestProvider,
-        { client: owner.client, registry: owner.registry, retainOwner: true },
-        React.createElement(MachineList),
-      ),
-    )
+    renderOwnedMachineList(owner)
 
     await waitFor(() =>
       expect(mocks.apiFetch).toHaveBeenCalledWith(
@@ -672,14 +668,6 @@ describe("machine daemon update UI", () => {
   })
 
   it("dispatches one-click batch agent updates from the machine card and omits the button for manual-only machines", async () => {
-    mocks.apiFetch.mockReset()
-    mocks.toastSuccess.mockReset()
-    mocks.toastError.mockReset()
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
     mocks.machines.current = [
       machine({
@@ -712,13 +700,7 @@ describe("machine daemon update UI", () => {
     })
 
     const owner = await createCommunityQueryOwner()
-    const view = renderNative(
-      React.createElement(
-        CommunityTestProvider,
-        { client: owner.client, registry: owner.registry, retainOwner: true },
-        React.createElement(MachineList),
-      ),
-    )
+    const view = renderOwnedMachineList(owner)
 
     const updateBtn = await view.findByRole("button", { name: "Update 2 agents" })
     const manualRow = view.getByTestId("machine-row-m-manual")
@@ -744,12 +726,6 @@ describe("machine daemon update UI", () => {
   it("latches Desktop and Web onboarding completion before clearing machines on delete", async () => {
     clearAccountLocalStorage()
     localStorage.clear()
-    mocks.apiFetch.mockReset()
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
     mocks.machines.current = [machine({ id: "m-delete-1", hostname: "MacBook Pro" })]
     mocks.apiFetch.mockResolvedValue(undefined)
@@ -759,13 +735,7 @@ describe("machine daemon update UI", () => {
     expect(isDesktopOnboardingCompleted(accountId)).toBe(false)
     expect(isWebDesktopDownloadPromptDismissed(accountId)).toBe(false)
 
-    const view = renderNative(
-      React.createElement(
-        CommunityTestProvider,
-        { client: owner.client, registry: owner.registry, retainOwner: true },
-        React.createElement(MachineList),
-      ),
-    )
+    const view = renderOwnedMachineList(owner)
 
     fireEvent.click(view.getByRole("button", { name: "Delete machine" }))
     fireEvent.click(view.getByRole("button", { name: "Delete" }))
@@ -787,12 +757,6 @@ describe("machine daemon update UI", () => {
   it("tracks desktop_download_clicked with surface=machines_empty on empty-state Download Desktop app click", async () => {
     const analytics = await import("@/lib/analytics")
     const spy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
-    mocks.machines.current = []
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
     try {
       const view = render(React.createElement(MachineList))
       const link = view.getByTestId(tid.machineEmptyDownloadDesktop)
@@ -815,26 +779,12 @@ describe("machine daemon update UI", () => {
       getMachineUpdateSnapshot,
       handleMachineUpdateStatus,
     } = await import("@/lib/community/ws/machine-update-status-events")
-    mocks.apiFetch.mockReset().mockResolvedValue({ dispatched: true })
-    mocks.toastSuccess.mockReset()
-    mocks.toastError.mockReset()
+    mocks.apiFetch.mockResolvedValue({ dispatched: true })
     mocks.machines.current = [machine({ id: "machine-u1", daemonVersion: "0.1.7" })]
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
-    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
 
     const owner = await createCommunityQueryOwner()
     try {
-      const mount = () => renderNative(
-        React.createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, retainOwner: true },
-          React.createElement(MachineList),
-        ),
-      )
+      const mount = () => renderOwnedMachineList(owner)
 
       // 1. Rail-started update immediately locks MachineCard (P1-7).
       const railReq = beginMachineUpdates(owner.client, [{ id: "machine-u1", daemonVersion: "0.1.7" }])
@@ -852,8 +802,7 @@ describe("machine daemon update UI", () => {
       // 3. Machines-started update writes into shared store AND WS failure arriving before POST 200 stays failed without false success toast (P1-6 + P1-7).
       let resolvePost!: (val: unknown) => void
       mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolvePost = resolve }))
-      fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
-      fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+      await confirmMachineUpdate(view)
 
       await waitFor(() => expect(getMachineUpdateSnapshot(owner.client).get("machine-u1")?.phase).toBe("pending"))
       expect(view.getByTestId("machine-row-machine-u1")).toHaveAttribute("data-updating", "true")
@@ -878,8 +827,7 @@ describe("machine daemon update UI", () => {
       // 4. 15s POST TimeoutError surfaces explicit guidance instead of silent abort (P2-1).
       mocks.toastError.mockReset()
       mocks.apiFetch.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"))
-      fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
-      fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
+      await confirmMachineUpdate(view)
       await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(
         "Couldn’t confirm the update started. Check the machine before retrying.",
       ))
@@ -897,20 +845,13 @@ describe("machine daemon update UI", () => {
       getMachineUpdateSnapshot,
       settleMachineUpdates,
     } = await import("@/lib/community/ws/machine-update-status-events")
-    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
 
     const owner = await createCommunityQueryOwner()
     try {
       const req = beginMachineUpdates(owner.client, [{ id: "machine-u1", daemonVersion: "0.1.7" }])
       settleMachineUpdates(owner.client, req, ["machine-u1"], [])
 
-      const element = () => React.createElement(
-        CommunityTestProvider,
-        { client: owner.client, registry: owner.registry, retainOwner: true },
-        React.createElement(MachineList),
-      )
+      const element = () => createOwnedElement(owner)
 
       // 1. Loading (isPending: true, empty list) must not wipe active store entry.
       mocks.machines.current = []
@@ -951,33 +892,17 @@ describe("machine daemon update UI", () => {
       clearMachineUpdates,
       getMachineUpdateSnapshot,
     } = await import("@/lib/community/ws/machine-update-status-events")
-    mocks.apiFetch.mockReset()
-    mocks.toastSuccess.mockReset()
-    mocks.toastError.mockReset()
-    mocks.machinesLoading.current = false
-    mocks.machinesComplete.current = undefined
-    mocks.machinesObserved.current = undefined
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
-    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
     mocks.machines.current = [machine({ id: "machine-nav-1", daemonVersion: "0.1.7" })]
 
     const owner = await createCommunityQueryOwner()
     try {
-      const mount = () => renderNative(
-        React.createElement(
-          CommunityTestProvider,
-          { client: owner.client, registry: owner.registry, retainOwner: true },
-          React.createElement(MachineList),
-        ),
-      )
+      const mount = () => renderOwnedMachineList(owner)
 
       // 1. Navigating away (unmounting MachineList) while POST is in flight still settles "accepted" without false toast.
       let resolveNavPost!: (value: unknown) => void
       mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolveNavPost = resolve }))
       const view1 = mount()
-      fireEvent.click(await view1.findByRole("button", { name: "Update", exact: true }))
-      fireEvent.click(view1.getByTestId(tid.machineUpdateConfirm))
+      await confirmMachineUpdate(view1)
       await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
       expect(getMachineUpdateSnapshot(owner.client).get("machine-nav-1")?.phase).toBe("pending")
 
@@ -992,8 +917,7 @@ describe("machine daemon update UI", () => {
       let resolveEpochPost!: (value: unknown) => void
       mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolveEpochPost = resolve }))
       const view2 = mount()
-      fireEvent.click(await view2.findByRole("button", { name: "Update", exact: true }))
-      fireEvent.click(view2.getByTestId(tid.machineUpdateConfirm))
+      await confirmMachineUpdate(view2)
       await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2))
 
       act(() => {
@@ -1008,8 +932,7 @@ describe("machine daemon update UI", () => {
       // 3. Genuine account/session retirement during in-flight POST clears the pending update entry.
       let resolveRetiredPost!: (value: unknown) => void
       mocks.apiFetch.mockReturnValueOnce(new Promise((resolve) => { resolveRetiredPost = resolve }))
-      fireEvent.click(await view2.findByRole("button", { name: "Update", exact: true }))
-      fireEvent.click(view2.getByTestId(tid.machineUpdateConfirm))
+      await confirmMachineUpdate(view2)
       await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(3))
       expect(getMachineUpdateSnapshot(owner.client).get("machine-nav-1")?.phase).toBe("pending")
 

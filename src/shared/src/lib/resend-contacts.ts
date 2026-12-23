@@ -112,25 +112,6 @@ export async function syncResendSignupContactWithClient(
   }
 }
 
-export async function unsubscribeResendContactWithClient(
-  env: { RESEND_API_KEY?: string },
-  email: string,
-  createClient: ResendClientFactory,
-): Promise<void> {
-  if (!env.RESEND_API_KEY) return
-  try {
-    const resend = createClient(env.RESEND_API_KEY)
-    const updated = await resend.contacts.update({ email, unsubscribed: true })
-    if (updated.error) logProviderFailure("account-deletion", "update", updated.error.statusCode)
-  } catch {
-    log.warn("resend_contact_sync_failed", {
-      action: "account-deletion",
-      stage: "update",
-      errorCategory: "exception",
-    })
-  }
-}
-
 export async function subscribeResendNewsletterWithClient(
   env: { RESEND_API_KEY?: string },
   email: string,

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { basename, relative, resolve, sep } from "node:path"
+import { basename, relative, resolve } from "node:path"
 import ts from "typescript"
+import { scriptKindFor, toPosix } from "./ast-scan-helpers"
 
 export interface RuntimePerfAntipatternViolation {
   file: string
@@ -107,17 +108,6 @@ function isFunctionOrLoopNode(node: ts.Node): boolean {
     || ts.isWhileStatement(node)
     || ts.isDoStatement(node)
   )
-}
-
-function toPosix(filePath: string): string {
-  return filePath.split(sep).join("/")
-}
-
-function scriptKindFor(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX
-  if (filePath.endsWith(".jsx")) return ts.ScriptKind.JSX
-  if (filePath.endsWith(".js") || filePath.endsWith(".mjs") || filePath.endsWith(".cjs")) return ts.ScriptKind.JS
-  return ts.ScriptKind.TS
 }
 
 function isProductionSource(relPath: string): boolean {

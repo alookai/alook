@@ -356,28 +356,21 @@ describe("useSendMessage — happy path", () => {
 
   it("keeps Query base-only and acknowledges the accepted overlay intent", async () => {
     capturedQc.setQueryData(communityKeys.channelMessages("ch_1"), makeCache([]))
-    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("server_id_1", 9, "ch_1", { clientNonce: "n1" })]), message: postedMessage("server_id_1", 9, "ch_1", { clientNonce: "n1" }) })
+    apiFetchMock.mockResolvedValueOnce(postedEnvelope("server_id_1", 9, "ch_1", { clientNonce: "n1" }))
 
     const mod = await loadMod()
-    const stream = await import("@/test/community-query-owner")
     canonicalRegistry.runtime.messageStream.actions.accept(
       { kind: "channel", id: "ch_1", serverId: "s1" },
       { nonce: "n1", tempId: "temp_n1", message: { type: "chat", content: "hi", authorId: "u_me" }, localUploads: [] },
     )
     mountHook(() => mod.useSendMessage()) // populate capturedConfig
-    await runMutation({
-      serverId: "s1",
-      channelId: "ch_1",
-      content: "hi",
-      nonce: "n1",
-      author: { id: "u_me", name: "me", avatar: "M" },
-    })
+    await runMutation(makeSendArgs("ch_1", "hi", "n1"))
 
     const cache = capturedQc.getQueryData<{ pages: { messages: Msg[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
-    const overlay = stream.getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" })
+    const overlay = getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" })
     expect(overlay.outboxByNonce.size).toBe(0)
     expect(overlay.liveIds.length).toBe(1)
     expect(overlay.liveIds).toContain("server_id_1")
@@ -387,43 +380,30 @@ describe("useSendMessage — happy path", () => {
   })
 
   it("re-ranks a loaded participating forum thread from the canonical send timestamp", async () => {
-    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("server_id_1", 9, "post_1")]), message: postedMessage("server_id_1", 9, "post_1") })
+    apiFetchMock.mockResolvedValueOnce(postedEnvelope("server_id_1", 9, "post_1"))
     const mod = await loadMod()
     await installCanonicalRegistry()
     await seedCanonicalSidebar()
     mountHook(() => mod.useSendMessage())
 
-    await runMutation({
-      serverId: "s1",
-      channelId: "post_1",
-      forumParentChannelId: "forum_1",
-      content: "hi",
-      author: { id: "u_me", name: "me", avatar: "M" },
-    })
+    await runMutation(makeSendArgs("post_1", "hi", undefined as unknown as string, { forumParentChannelId: "forum_1" }))
 
-    expect((await canonicalSidebar()).threads[0])
-      .toMatchObject({
-        activityAt: "2026-08-07T10:00:00.000Z",
-        expiresAt: "2026-08-10T10:00:00.000Z",
-      })
+    expect((await canonicalSidebar()).threads[0]).toMatchObject({
+      activityAt: "2026-08-07T10:00:00.000Z",
+      expiresAt: "2026-08-10T10:00:00.000Z",
+    })
   })
 
   it("invalidates the sidebar collection when a just-enrolled thread is not loaded", async () => {
     const sidebarKey = communityKeys.forumSidebarThreads("s1")
     capturedQc.setQueryData(sidebarKey, { ...sidebarData(), threads: [] })
-    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("server_id_1", 9, "post_new")]), message: postedMessage("server_id_1", 9, "post_new") })
+    apiFetchMock.mockResolvedValueOnce(postedEnvelope("server_id_1", 9, "post_new"))
     const mod = await loadMod()
     await installCanonicalRegistry()
     await seedCanonicalParent("forum")
     mountHook(() => mod.useSendMessage())
 
-    await runMutation({
-      serverId: "s1",
-      channelId: "post_new",
-      forumParentChannelId: "forum_1",
-      content: "hi",
-      author: { id: "u_me", name: "me", avatar: "M" },
-    })
+    await runMutation(makeSendArgs("post_new", "hi", undefined as unknown as string, { forumParentChannelId: "forum_1" }))
 
     await vi.waitFor(() => {
       expect(capturedQc.getQueryState(sidebarKey)?.isInvalidated).toBe(true)
@@ -440,17 +420,11 @@ describe("useSendMessage — happy path", () => {
       capturedQc.getQueryData(baseKey),
       capturedQc.getQueryData(retainedKey),
     ]
-    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("server_id_1", 9, "text_thread")]), message: postedMessage("server_id_1", 9, "text_thread") })
+    apiFetchMock.mockResolvedValueOnce(postedEnvelope("server_id_1", 9, "text_thread"))
     const mod = await loadMod()
     mountHook(() => mod.useSendMessage())
 
-    await runMutation({
-      serverId: "s1",
-      channelId: "text_thread",
-      forumParentChannelId: "text_parent",
-      content: "hi",
-      author: { id: "u_me", name: "me", avatar: "M" },
-    })
+    await runMutation(makeSendArgs("text_thread", "hi", undefined as unknown as string, { forumParentChannelId: "text_parent" }))
 
     expect(capturedQc.getQueryState(baseKey)?.isInvalidated).toBe(true)
     expect([
@@ -465,24 +439,17 @@ describe("useSendMessage — rollback", () => {
     capturedQc.setQueryData(communityKeys.channelMessages("ch_1"), makeCache([]))
     apiFetchMock.mockRejectedValueOnce(new Error("boom"))
     const mod = await loadMod()
-    const stream = await import("@/test/community-query-owner")
     canonicalRegistry.runtime.messageStream.actions.accept(
       { kind: "channel", id: "ch_1", serverId: "s1" },
       { nonce: "n1", tempId: "temp_n1", message: { type: "chat", content: "hi" }, localUploads: [] },
     )
     mountHook(() => mod.useSendMessage())
-    await runMutation({
-      serverId: "s1",
-      channelId: "ch_1",
-      content: "hi",
-      nonce: "n1",
-      author: { id: "u_me", name: "me", avatar: "M" },
-    }).catch(() => { })
+    await runMutation(makeSendArgs("ch_1", "hi", "n1")).catch(() => { })
     const cache = capturedQc.getQueryData<{ pages: { messages: { id: string; failed?: boolean }[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
-    expect(stream.getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
+    expect(getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
   })
 })
 
@@ -492,7 +459,6 @@ describe("useSendMessage — stamps authorId on optimistic row", () => {
   it("optimistic row carries the sender's authorId", async () => {
     capturedQc.setQueryData(communityKeys.channelMessages("ch_1"), makeCache([]))
     const mod = await loadMod()
-    const stream = await import("@/test/community-query-owner")
     canonicalRegistry.runtime.messageStream.actions.accept(
       { kind: "channel", id: "ch_1", serverId: "s1" },
       {
@@ -502,15 +468,14 @@ describe("useSendMessage — stamps authorId on optimistic row", () => {
         localUploads: [],
       },
     )
-    expect(stream.getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.message.authorId).toBe("u_me")
+    expect(getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.message.authorId).toBe("u_me")
     expect(mod.useSendMessage).toBeTypeOf("function")
   })
 })
 
 // ── useSendDmMessage ──────────────────────────────────────────────────────
 
-async function acceptDmIntent(nonce = "n1") {
-  const stream = await import("@/test/community-query-owner")
+function acceptDmIntent(nonce = "n1") {
   canonicalRegistry.runtime.messageStream.actions.accept(
     { kind: "dm", id: "dm_1" },
     {
@@ -520,15 +485,14 @@ async function acceptDmIntent(nonce = "n1") {
       localUploads: [],
     },
   )
-  return stream
 }
 
 describe("useSendDmMessage — overlay terminal emitter", () => {
   it("keeps Query base-only and emits exactly one postAck", async () => {
     capturedQc.setQueryData(communityKeys.dmMessages("dm_1"), makeCache([]))
-    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("server_1", 8, "dm_1", { clientNonce: "n1" })]), message: postedMessage("server_1", 8, "dm_1", { clientNonce: "n1" }) })
+    apiFetchMock.mockResolvedValueOnce(postedEnvelope("server_1", 8, "dm_1", { clientNonce: "n1" }))
     const mod = await loadMod()
-    const stream = await acceptDmIntent()
+    acceptDmIntent()
     const dispatch = vi.spyOn(canonicalRegistry.runtime.messageStream.actions, "dispatch")
     mountHook(() => mod.useSendDmMessage())
     await runMutation({ dmId: "dm_1", content: "hi", nonce: "n1" })
@@ -575,13 +539,13 @@ describe("useSendDmMessage — overlay terminal emitter", () => {
     capturedQc.setQueryData(communityKeys.dmMessages("dm_1"), makeCache([]))
     apiFetchMock.mockRejectedValueOnce(new Error("boom"))
     const mod = await loadMod()
-    const stream = await acceptDmIntent()
+    acceptDmIntent()
     const dispatch = vi.spyOn(canonicalRegistry.runtime.messageStream.actions, "dispatch")
     mountHook(() => mod.useSendDmMessage())
     await runMutation({ dmId: "dm_1", content: "hi", nonce: "n1" }).catch(() => { })
 
     expect(capturedQc.getQueryData(communityKeys.dmMessages("dm_1"))).toEqual(makeCache([]))
-    expect(stream.getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.get("n1")?.status).toBe("failed")
+    expect(getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.get("n1")?.status).toBe("failed")
     expect(dispatch).toHaveBeenCalledTimes(1)
     expect(dispatch).toHaveBeenCalledWith(
       { kind: "dm", id: "dm_1" },
@@ -590,7 +554,7 @@ describe("useSendDmMessage — overlay terminal emitter", () => {
   })
 
   it("continues the upload intent when its view retires after upload succeeds, before native POST", async () => {
-    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([messageResourceFixture({ id: "confirmed", channelId: "ch_1", seq: 12, content: "keep optimistic", authorId: "u_me", authorName: "Me", authorAvatar: null, authorAvatarVersion: 0, clientNonce: "upload-view", createdAt: "2026-10-09T01:00:00Z", embeds: [] })]), message: messageResourceFixture({ id: "confirmed", channelId: "ch_1", seq: 12, content: "keep optimistic", authorId: "u_me", authorName: "Me", authorAvatar: null, authorAvatarVersion: 0, clientNonce: "upload-view", createdAt: "2026-10-09T01:00:00Z", embeds: [] }) })
+    apiFetchMock.mockResolvedValueOnce(postedEnvelope("confirmed", 12, "ch_1", { content: "keep optimistic", authorName: "Me", authorAvatar: null, clientNonce: "upload-view", createdAt: "2026-10-09T01:00:00Z", embeds: [] }))
     const scope = { kind: "channel" as const, id: "ch_1", serverId: "s1" }, runtime = canonicalRegistry.runtime
     const file = new File(["x"], "x.txt", { type: "text/plain" })
     runtime.messageStream.actions.accept(scope, { nonce: "upload-view", tempId: "temp-upload-view", message: { type: "chat", content: "file", authorId: "u_me" }, localUploads: [{ file, previewObjectUrl: "blob:view" }] })
@@ -614,7 +578,7 @@ describe("useSendDmMessage — overlay terminal emitter", () => {
   })
 
   it("continues the accepted channel intent when its view retires before native POST starts", async () => {
-    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([messageResourceFixture({ id: "confirmed", channelId: "ch_1", seq: 12, content: "keep optimistic", authorId: "u_me", authorName: "Me", authorAvatar: null, authorAvatarVersion: 0, clientNonce: "retired_view", createdAt: "2026-10-09T01:00:00Z", embeds: [] })]), message: messageResourceFixture({ id: "confirmed", channelId: "ch_1", seq: 12, content: "keep optimistic", authorId: "u_me", authorName: "Me", authorAvatar: null, authorAvatarVersion: 0, clientNonce: "retired_view", createdAt: "2026-10-09T01:00:00Z", embeds: [] }) })
+    apiFetchMock.mockResolvedValueOnce(postedEnvelope("confirmed", 12, "ch_1", { content: "keep optimistic", authorName: "Me", authorAvatar: null, clientNonce: "retired_view", createdAt: "2026-10-09T01:00:00Z", embeds: [] }))
     const scope = { kind: "channel" as const, id: "ch_1", serverId: "s1" }
     const runtime = canonicalRegistry.runtime
     runtime.messageStream.actions.accept(scope, { nonce: "retired_view", tempId: "temp_retired_view",
@@ -644,24 +608,15 @@ describe("useSendDmMessage — 403 blocked special-case", () => {
   it("removes the temp row and fires the scoped toast, no failed:true state", async () => {
     capturedQc.setQueryData(communityKeys.dmMessages("dm_1"), makeCache([]))
     const mod = await loadMod()
-    // Import ApiError AFTER loadMod so it resolves against the SAME module
-    // instance the hook's `err instanceof ApiError` check will see.
     const { ApiError } = await import("@/lib/errors")
     apiFetchMock.mockRejectedValueOnce(new ApiError("blocked", 403))
-    const stream = await acceptDmIntent()
+    acceptDmIntent()
     const dispatch = vi.spyOn(canonicalRegistry.runtime.messageStream.actions, "dispatch")
     mountHook(() => mod.useSendDmMessage())
-    await runMutation({
-      dmId: "dm_1",
-      content: "hi",
-      nonce: "n1",
-    }).catch(() => { })
-    expect(stream.getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.size).toBe(0)
+    await runMutation({ dmId: "dm_1", content: "hi", nonce: "n1" }).catch(() => { })
+    expect(getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.size).toBe(0)
     expect(dispatch).toHaveBeenCalledTimes(1)
-    expect(dispatch).toHaveBeenCalledWith(
-      { kind: "dm", id: "dm_1" },
-      { type: "terminalReject", nonce: "n1" },
-    )
+    expect(dispatch).toHaveBeenCalledWith({ kind: "dm", id: "dm_1" }, { type: "terminalReject", nonce: "n1" })
     expect(capturedQc.getQueryData(communityKeys.dmMessages("dm_1"))).toEqual(makeCache([]))
     expect(toastMock).toHaveBeenCalledWith("You cannot send messages to this user")
   })
@@ -671,25 +626,16 @@ describe("useSendDmMessage — 403 blocked special-case", () => {
     const mod = await loadMod()
     const { ApiError } = await import("@/lib/errors")
     apiFetchMock.mockRejectedValueOnce(new ApiError("boom", 500))
-    const stream = await acceptDmIntent()
+    acceptDmIntent()
     mountHook(() => mod.useSendDmMessage())
-    await runMutation({
-      dmId: "dm_1",
-      content: "hi",
-      nonce: "n1",
-    }).catch(() => { })
-    expect(stream.getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.get("n1")?.status).toBe("failed")
+    await runMutation({ dmId: "dm_1", content: "hi", nonce: "n1" }).catch(() => { })
+    expect(getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.get("n1")?.status).toBe("failed")
     expect(capturedQc.getQueryData(communityKeys.dmMessages("dm_1"))).toEqual(makeCache([]))
-    // Not the blocked-specific copy — any other error falls through to the
-    // generic send-failed toast (see `useSendDmMessage`'s `onError` fallback).
     expect(toastMock).not.toHaveBeenCalledWith("You cannot send messages to this user")
     expect(toastMock).toHaveBeenCalledWith("boom")
   })
 })
 
-// 429 rate-limit toasts on both channel and DM send paths — the pill stays
-// as `failed: true` so the retry affordance is still visible, but a toast
-// fires so the user knows why the send didn't go through.
 describe("useSendMessage — 429 rate limit fires a toast + marks failed", () => {
   it("channel 429: toast fires and row is marked failed:true", async () => {
     capturedQc.setQueryData(communityKeys.channelMessages("ch_1"), makeCache([]))
@@ -697,23 +643,16 @@ describe("useSendMessage — 429 rate limit fires a toast + marks failed", () =>
     const { ApiError } = await import("@/lib/errors")
     apiFetchMock.mockRejectedValueOnce(new ApiError("rate_limited", 429))
     mountHook(() => mod.useSendMessage())
-    const stream = await import("@/test/community-query-owner")
     canonicalRegistry.runtime.messageStream.actions.accept(
       { kind: "channel", id: "ch_1", serverId: "s1" },
       { nonce: "n1", tempId: "temp_n1", message: { type: "chat", content: "hi" }, localUploads: [] },
     )
-    await runMutation({
-      serverId: "s1",
-      channelId: "ch_1",
-      content: "hi",
-      nonce: "n1",
-      author: { id: "u_me", name: "me", avatar: "M" },
-    }).catch(() => { })
+    await runMutation(makeSendArgs("ch_1", "hi", "n1")).catch(() => { })
     const cache = capturedQc.getQueryData<{ pages: { messages: { failed?: boolean }[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
-    expect(stream.getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
+    expect(getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
     expect(toastMock).toHaveBeenCalledWith(expect.stringContaining("sending messages too quickly"))
   })
 })
@@ -724,24 +663,15 @@ describe("useSendDmMessage — 429 rate limit fires a toast + marks failed", () 
     const mod = await loadMod()
     const { ApiError } = await import("@/lib/errors")
     apiFetchMock.mockRejectedValueOnce(new ApiError("rate_limited", 429))
-    const stream = await acceptDmIntent()
+    acceptDmIntent()
     mountHook(() => mod.useSendDmMessage())
-    await runMutation({
-      dmId: "dm_1",
-      content: "hi",
-      nonce: "n1",
-    }).catch(() => { })
-    expect(stream.getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.get("n1")?.status).toBe("failed")
+    await runMutation({ dmId: "dm_1", content: "hi", nonce: "n1" }).catch(() => { })
+    expect(getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.get("n1")?.status).toBe("failed")
     expect(capturedQc.getQueryData(communityKeys.dmMessages("dm_1"))).toEqual(makeCache([]))
     expect(toastMock).toHaveBeenCalledWith(expect.stringContaining("sending messages too quickly"))
   })
 })
 
-// Regression guard — channel path stays generic-error, never fires the DM's
-// specific blocked toast even on 403 (that shouldn't happen on channels;
-// ensure the hook doesn't accidentally add DM's onBlocked branch to
-// `useSendMessage`). It still falls through to the generic send-failed
-// toast, same as any other non-429 error.
 describe("useSendMessage — no blocked branch on channel path", () => {
   it("403 blocked on channel POST still marks failed:true and skips the DM-specific toast", async () => {
     capturedQc.setQueryData(communityKeys.channelMessages("ch_1"), makeCache([]))
@@ -749,23 +679,16 @@ describe("useSendMessage — no blocked branch on channel path", () => {
     const { ApiError } = await import("@/lib/errors")
     apiFetchMock.mockRejectedValueOnce(new ApiError("blocked", 403))
     mountHook(() => mod.useSendMessage())
-    const stream = await import("@/test/community-query-owner")
     canonicalRegistry.runtime.messageStream.actions.accept(
       { kind: "channel", id: "ch_1", serverId: "s1" },
       { nonce: "n1", tempId: "temp_n1", message: { type: "chat", content: "hi" }, localUploads: [] },
     )
-    await runMutation({
-      serverId: "s1",
-      channelId: "ch_1",
-      content: "hi",
-      nonce: "n1",
-      author: { id: "u_me", name: "me", avatar: "M" },
-    }).catch(() => { })
+    await runMutation(makeSendArgs("ch_1", "hi", "n1")).catch(() => { })
     const cache = capturedQc.getQueryData<{ pages: { messages: { failed?: boolean }[] }[] }>(
       communityKeys.channelMessages("ch_1"),
     )
     expect(cache?.pages[0].ids).toEqual([])
-    expect(stream.getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
+    expect(getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
     expect(toastMock).not.toHaveBeenCalledWith("You cannot send messages to this user")
     expect(toastMock).toHaveBeenCalledWith("blocked")
   })

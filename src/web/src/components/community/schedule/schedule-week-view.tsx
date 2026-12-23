@@ -10,6 +10,7 @@ import {
   type PointerEvent,
   type TransitionEvent,
 } from "react"
+import { prefersReducedMotion } from "@/lib/reduced-motion"
 import { CalendarDays, Check, RefreshCw, TriangleAlertIcon } from "@/components/icons/lucide"
 import { useScheduleSettleTimer } from "@/hooks/community/use-schedule-settle-timer"
 import { EmptyState } from "@/components/community/empty-state"
@@ -204,14 +205,6 @@ type MobileSwipeState =
   | { phase: "idle" }
   | { phase: "dragging"; offsetX: number; containerWidth: number }
   | { phase: "settling"; targetStep: ScheduleDaySwipeStep }
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  )
-}
 
 function hasActiveSelection(): boolean {
   if (typeof window === "undefined") return false

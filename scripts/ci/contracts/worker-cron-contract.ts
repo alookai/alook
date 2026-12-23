@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { dirname, extname, relative, resolve } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
 import { experimental_readRawConfig } from "wrangler"
+import { compareCodePoint, scriptKindFor, unwrap as unwrapExpression } from "./ast-scan-helpers"
 
 export interface WorkerCronEntryReport {
   configPath: string
@@ -45,20 +46,8 @@ const SKIPPED_DIRS = new Set([
 
 const RESOLVABLE_EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".cjs", ".jsx"] as const
 
-function compareCodePoint(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0
-}
-
 function isFile(filePath: string): boolean {
   return statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false
-}
-
-function scriptKindFor(filePath: string): ts.ScriptKind {
-  const ext = extname(filePath).toLowerCase()
-  if (ext === ".tsx") return ts.ScriptKind.TSX
-  if (ext === ".jsx") return ts.ScriptKind.JSX
-  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") return ts.ScriptKind.JS
-  return ts.ScriptKind.TS
 }
 
 export function discoverWranglerConfigs(root: string, scanSubdir = "src"): string[] {
@@ -95,20 +84,6 @@ function resolveEntryFile(configDir: string, specifier: string): string | null {
     if (isFile(indexCandidate)) return indexCandidate
   }
   return null
-}
-
-function unwrapExpression(expr: ts.Expression): ts.Expression {
-  let current = expr
-  while (
-    ts.isParenthesizedExpression(current)
-    || ts.isAsExpression(current)
-    || ts.isSatisfiesExpression(current)
-    || ts.isTypeAssertionExpression(current)
-    || ts.isNonNullExpression(current)
-  ) {
-    current = current.expression
-  }
-  return current
 }
 
 function staticPropertyName(name: ts.PropertyName): string | null {

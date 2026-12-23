@@ -49,3 +49,12 @@ export function sanitizeUtmValue(raw: string | null | undefined): string | null 
   const trimmed = raw?.trim() ?? "";
   return trimmed && ATTRIBUTION_UTM_RE.test(trimmed) ? trimmed : null;
 }
+
+export {
+  LAST_LOGIN_METHOD_COOKIE,
+  LAST_LOGIN_METHOD_MAX_AGE,
+  formatLastLoginMethodSetCookie,
+  normalizeLoginMethod,
+  resolveAuthPathLoginMethod,
+  type LoginMethod,
+} from "./last-login-method";

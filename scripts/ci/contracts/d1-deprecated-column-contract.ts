@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
-import { relative, resolve, sep } from "node:path"
+import { relative, resolve } from "node:path"
 import ts from "typescript"
+import { escapeRegExp, toPosix as toPosixPath, unwrap as unwrapExpression } from "./ast-scan-helpers"
 
 export type DeprecatedColumnMode = "write-mirror-only" | "zero-refs"
 
@@ -74,14 +75,6 @@ const SQL_KEYWORDS = new Set([
   "OR",
 ])
 
-function toPosixPath(filePath: string): string {
-  return filePath.split(sep).join("/")
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
 function collectSourceFiles(root: string, directory: string, out: string[] = []): string[] {
   if (!existsSync(directory)) return out
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -118,25 +111,6 @@ export function validateDeprecatedColumnManifest(entries: readonly DeprecatedCol
       throw new Error(`Duplicate deprecated column manifest entry for ${key}`)
     }
     seen.add(key)
-  }
-}
-
-function unwrapExpression(node: ts.Expression): ts.Expression {
-  let current = node
-  while (true) {
-    if (ts.isParenthesizedExpression(current)) {
-      current = current.expression
-      continue
-    }
-    if (ts.isAsExpression(current) || ts.isTypeAssertionExpression(current) || ts.isSatisfiesExpression(current)) {
-      current = current.expression
-      continue
-    }
-    if (ts.isNonNullExpression(current)) {
-      current = current.expression
-      continue
-    }
-    return current
   }
 }
 

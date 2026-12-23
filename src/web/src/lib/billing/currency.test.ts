@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { stripeAmountToMajorUnit } from "./currency"
+import { stripeAmountToMajorUnit } from "@alook/shared/analytics"
 
 describe("Stripe charge currency amounts", () => {
   it.each([

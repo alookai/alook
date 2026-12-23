@@ -1,4 +1,5 @@
 import { BOT_PRIVATE_INBOX_RESYNC_MAX_PER_BOT } from "./bot-private-inbox"
+import { mapWithConcurrency } from "../lib/concurrency"
 import type { HostCommand } from "./cli-contract"
 import type { Database } from "../db"
 import { withD1Retry } from "../db/resilience"
@@ -45,22 +46,6 @@ export interface BotAuditWakeBroadcastEvent {
 export type BroadcastBotAuditEventFn = (event: BotAuditWakeBroadcastEvent) => Promise<void>
 
 const RESYNC_BOT_CONCURRENCY = 6
-
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0
-  const workerCount = Math.min(concurrency, items.length)
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (next < items.length) {
-        await worker(items[next++]!)
-      }
-    }),
-  )
-}
 
 export interface DispatchPrivateInboxOpts {
   notifyScheduleChange?: NotifyScheduleChangeFn
@@ -591,7 +576,7 @@ export async function resyncBotPrivateInboxForBots(
     : null
 
   const cache = createPrivateInboxDispatchCache()
-  await runWithConcurrency(uniqueBotIds, RESYNC_BOT_CONCURRENCY, async (botId) => {
+  await mapWithConcurrency(uniqueBotIds, RESYNC_BOT_CONCURRENCY, async (botId) => {
     const pending = refreshedPendingByBot?.get(botId) ?? initialPendingByBot.get(botId) ?? []
     for (const item of pending) {
       if (item.ownerUserId !== ownerUserId) continue

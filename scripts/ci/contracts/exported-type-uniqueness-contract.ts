@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
+import { scriptKindFor } from "./ast-scan-helpers"
 
 export interface ExportedTypeMirrorEntry {
   files: string[]
@@ -43,11 +44,6 @@ const SKIPPED_DIRS = new Set([
 ])
 
 const EXCLUDED_RELATIVE_PATH_RE = /(^|\/)(__tests__|__mocks__|test|tests|test-runtime|test-fixtures|test-utils|testing|app-store-capture|readme-capture)\/|\.(test|spec|stories)\.(ts|tsx|mts)$|(^|\/)test-harness\.ts$/
-
-function scriptKindFor(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX
-  return ts.ScriptKind.TS
-}
 
 function collectProductionSourceFiles(root: string, directory: string, out: string[] = []): string[] {
   if (!existsSync(directory)) return out

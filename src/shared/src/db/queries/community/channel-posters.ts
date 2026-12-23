@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityChannelMember,
@@ -13,20 +13,6 @@ import { ROLES } from "../../../lib/community-roles";
 import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
 
 export const MAX_CHANNEL_POSTERS_LIMIT = 200;
-
-export function channelPermissionOverrideSql(
-  anchorChannelIdExpr: SQLWrapper | string,
-  userIdExpr: SQLWrapper | string,
-) {
-  return sql<string | null>`(
-    select ${communityChannelMember.relation} from ${communityChannelMember}
-    where ${communityChannelMember.channelId} = ${anchorChannelIdExpr}
-      and ${communityChannelMember.userId} = ${userIdExpr}
-      and ${communityChannelMember.relation} in ('poster', 'perm_read', 'perm_none')
-    order by case ${communityChannelMember.relation} when 'perm_none' then 0 when 'perm_read' then 1 else 2 end
-    limit 1
-  )`;
-}
 
 export async function listChannelRelationMembers(
   db: Database,

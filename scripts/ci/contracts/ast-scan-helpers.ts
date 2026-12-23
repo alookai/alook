@@ -11,6 +11,14 @@ export const DEFAULT_SCAN_SKIP_DIRS = new Set([
 
 export const toPosix = (p: string): string => p.split(sep).join("/")
 
+export function compareCodePoint(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+export function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
 export function walkRepoFiles(
   rootDir: string,
   roots: readonly string[],
@@ -48,6 +56,7 @@ export function unwrap(expr: ts.Expression): ts.Expression {
   while (
     ts.isParenthesizedExpression(cur)
     || ts.isAsExpression(cur)
+    || ts.isSatisfiesExpression(cur)
     || ts.isNonNullExpression(cur)
     || ts.isTypeAssertionExpression(cur)
   ) {

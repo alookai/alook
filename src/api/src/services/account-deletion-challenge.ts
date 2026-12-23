@@ -2,6 +2,7 @@ import {
   createLogger,
   resolveEnvRateLimitPolicy,
 } from "@alook/shared"
+import { getOtpSubject, renderOtpEmail } from "@alook/shared/email-templates"
 import { queries, type Database } from "@alook/shared/db"
 import { sendEmailWorkerOtp, type ApiEmailWorkerEnv } from "./email-worker-client"
 import { checkRateLimit, type ApiRateLimitEnv } from "./rate-limit"
@@ -31,44 +32,14 @@ export type ApiVerifyDeletionCodeResult =
   | { kind: "expired" }
   | { kind: "too_many_attempts" }
 
-function renderAccountDeletionOtpEmail(otp: string): string {
-  const heading = "Delete your Alook account"
-  const description = "Enter this code in User Settings to permanently delete your account."
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${heading}</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f5f3f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f5f3f0;padding:40px 20px;">
-<tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;background-color:#ffffff;border-radius:8px;padding:40px 36px;box-shadow:0 1px 3px rgba(0,0,0,0.06);">
-<tr><td>
-  <p style="margin:0 0 8px;font-size:14px;font-weight:600;color:#8c7e6f;letter-spacing:0.04em;text-transform:uppercase;">Alook</p>
-  <h1 style="margin:0 0 12px;font-size:22px;font-weight:600;color:#2c2825;line-height:1.3;">${heading}</h1>
-  <p style="margin:0 0 28px;font-size:15px;color:#6b6057;line-height:1.5;">${description}</p>
-  <div style="background-color:#faf8f6;border:1px solid #ebe7e2;border-radius:6px;padding:20px;text-align:center;margin:0 0 28px;">
-    <span style="font-size:32px;font-weight:700;letter-spacing:0.2em;color:#2c2825;font-family:'SF Mono',SFMono-Regular,Consolas,'Liberation Mono',Menlo,Courier,monospace;">${otp}</span>
-  </div>
-  <p style="margin:0;font-size:13px;color:#9b9189;line-height:1.5;">This code expires in 5 minutes. If you didn't request this, you can safely ignore this email.</p>
-</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>`
-}
-
 async function sendAccountDeletionOtpEmail(
   env: ApiDeletionChallengeEnv,
   input: { email: string; otp: string },
 ): Promise<void> {
   const response = await sendEmailWorkerOtp(env, {
     to: input.email,
-    subject: "Your Alook account deletion code",
-    html: renderAccountDeletionOtpEmail(input.otp),
+    subject: getOtpSubject("account-deletion"),
+    html: renderOtpEmail(input.otp, "account-deletion", 5),
   })
   if (!response.ok) {
     const errorBody = await response.text()

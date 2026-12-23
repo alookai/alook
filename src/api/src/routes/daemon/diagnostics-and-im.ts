@@ -6,6 +6,7 @@ import {
   DaemonImDeliveryReportSchema,
   DiagnosticReportIdSchema,
   createLogger,
+  mapWithConcurrency,
   type BotDaemonTriggerProvider,
   type DaemonImTriggerConfig,
   type DiagnosticReportFailureCode,
@@ -70,23 +71,6 @@ function parseFailureCode(value: unknown): DiagnosticReportFailureCode | null {
   return DAEMON_FAILURE_CODES.has(body.failureCode as DiagnosticReportFailureCode)
     ? (body.failureCode as DiagnosticReportFailureCode)
     : null
-}
-
-async function runWithConcurrency<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let nextIndex = 0
-  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (nextIndex < items.length) {
-      const current = nextIndex++
-      results[current] = await worker(items[current]!)
-    }
-  })
-  await Promise.all(runners)
-  return results
 }
 
 export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
@@ -428,7 +412,7 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
         )
       }
     } else {
-      unreadOutcomes = await runWithConcurrency(bots, RESYNC_BOT_CONCURRENCY, async (bot) => {
+      unreadOutcomes = await mapWithConcurrency(bots, RESYNC_BOT_CONCURRENCY, async (bot) => {
         const anchorScope = await withD1Retry(
           () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, bot.id),
           { route: "community/daemon/resync-wakes:visibility" },
@@ -492,7 +476,7 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
         markedBotIds = []
       }
     } else {
-      const markResults = await runWithConcurrency(
+      const markResults = await mapWithConcurrency(
         botsToCheckMarks,
         RESYNC_BOT_CONCURRENCY,
         async (bot) => {

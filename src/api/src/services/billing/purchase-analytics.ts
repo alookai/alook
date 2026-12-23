@@ -1,4 +1,5 @@
 import { queries, type Database } from "@alook/shared/db"
+import { stripeAmountToMajorUnit } from "@alook/shared/analytics"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
 import {
@@ -11,7 +12,6 @@ import {
   parseGaSessionId,
 } from "../analytics-consent"
 import { assertStripeMode, stripeId } from "./client"
-import { stripeAmountToMajorUnit } from "./currency"
 
 const GA_TIMEOUT_MS = 2_500
 const PLAN_NAMES = { studio: "Studio", house: "House" } as const

@@ -69,14 +69,6 @@ type CommittedDispatchHandle = ApiInFlightCommittedDispatch<
   ApiCommittedMessageRow
 >
 
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  await mapWithConcurrency(items, limit, (item) => worker(item))
-}
-
 type ApiWakeCommandMessage = Omit<ApiCommittedMessageCore["message"], "friendshipId"> & {
   friendshipId?: string | null
 }
@@ -235,7 +227,7 @@ async function dispatchDirectBotWakes(
 
   const sharedAuditSenderHandles = new Map<string, Promise<string | null>>()
   const machineEntries = [...built.byMachine.entries()]
-  await runWithConcurrency(
+  await mapWithConcurrency(
     machineEntries,
     DIRECT_WAKE_MACHINE_CONCURRENCY,
     async ([machineId, group]) => {

@@ -2,11 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 import { captureFlightRect, computeFlightTransform, FLIGHT_EASE, type FlightRect } from "@/lib/motion/lightbox-flight"
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-}
+import { prefersReducedMotion } from "@/lib/reduced-motion"
 
 /**
  * GPU FLIP morph for containers that smoothly change geometry on a discrete

@@ -74,34 +74,79 @@ function ipcRequest(
 }
 
 describe("WorkThreadManager Local-Win Coordinator", () => {
-  it("streams locally immediately while gating cloud uplink until ack-sync, and deduplicates cloud echoes", async () => {
+  function createManagerHarness(
+    options: {
+      cloudSyncFallbackMs?: number
+      terminalCacheTtlMs?: number
+      idleTimeoutMs?: number
+      now?: () => number
+      recordOpenInputs?: boolean
+    } = {},
+  ) {
     const cwd = makeTempDir();
-    const session = new FakeWorkSession();
+    const sessions: FakeWorkSession[] = [];
+    const openedInputs: Array<OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>> = [];
     const cloudFrames: WorkUplinkFrame[] = [];
     const localFrames: LocalBridgeWorkFrame[] = [];
 
     const manager = new WorkThreadManager({
       sendFrame: (frame) => cloudFrames.push(frame),
       streamFlushMs: 0,
-      cloudSyncFallbackMs: 5_000,
-      openSession: async () => ({ ok: true, session: session.asWorkSession("claude") }),
+      cloudSyncFallbackMs: options.cloudSyncFallbackMs ?? 5_000,
+      ...(options.terminalCacheTtlMs !== undefined ? { terminalCacheTtlMs: options.terminalCacheTtlMs } : {}),
+      ...(options.idleTimeoutMs !== undefined ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      openSession: async (input) => {
+        if (options.recordOpenInputs) openedInputs.push(input);
+        const session = new FakeWorkSession();
+        sessions.push(session);
+        return { ok: true, session: session.asWorkSession("claude") };
+      },
     });
     cleanups.push(() => manager.closeAll());
-    const unsub = manager.subscribeLocalEvents((frame) => localFrames.push(frame));
-    cleanups.push(unsub);
+    cleanups.push(manager.subscribeLocalEvents((frame) => localFrames.push(frame)));
 
-    const sendResult = manager.handleLocalSend({
-      machineId: "cm_1",
+    const localSend = (
+      overrides: Partial<Parameters<WorkThreadManager["handleLocalSend"]>[0]> & {
+        channelId: string
+        turnId: string
+        prompt: string
+      },
+    ) =>
+      manager.handleLocalSend({
+        machineId: "cm_1",
+        runtime: "claude",
+        cwd,
+        ...overrides,
+      });
+
+    const cloudSend = (overrides: { channelId: string; turnId: string; prompt: string }) =>
+      manager.handleCommand({
+        type: "work:send",
+        cwd,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        ...overrides,
+      });
+
+    return { cwd, sessions, openedInputs, cloudFrames, localFrames, manager, localSend, cloudSend };
+  }
+
+  it("streams locally immediately while gating cloud uplink until ack-sync, and deduplicates cloud echoes", async () => {
+    const { sessions, cloudFrames, localFrames, manager, localSend, cloudSend } = createManagerHarness();
+
+    const sendResult = localSend({
       channelId: "ch_lw_1",
       turnId: "turn_local_001",
       prompt: "hello local win",
       clientNonce: "nonce_local_1",
-      runtime: "claude",
-      cwd,
     });
     expect(sendResult).toEqual({ ok: true, turnId: "turn_local_001" });
 
-    await waitFor(() => session.started.length === 1);
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    const session = sessions[0]!;
 
     // Emit delta & interactive input BEFORE ack-sync
     session.emit({ type: "assistant_message_delta", text: "instant local token" });
@@ -186,17 +231,7 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     expect(session.interruptCalls).toBe(0);
 
     // Duplicate cloud work:send for same turnId must NOT start a second turn
-    await manager.handleCommand({
-      type: "work:send",
-      channelId: "ch_lw_1",
-      turnId: "turn_local_001",
-      cwd,
-      runtime: "claude",
-      model: null,
-      effort: null,
-      externalSessionId: null,
-      prompt: "hello local win",
-    });
+    await cloudSend({ channelId: "ch_lw_1", turnId: "turn_local_001", prompt: "hello local win" });
     expect(session.started).toHaveLength(1);
 
     // Finish turn -> cloud receives work:turn_done WITHOUT localOrigin (already synced)
@@ -207,39 +242,19 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("releases cloud gate via fallback timer with localOrigin attached on work:turn_done (both pre-finish and post-finish)", async () => {
-    const cwd = makeTempDir();
-    const session1 = new FakeWorkSession();
-    const session2 = new FakeWorkSession();
-    let opens = 0;
-    const cloudFrames: WorkUplinkFrame[] = [];
-    const localFrames: LocalBridgeWorkFrame[] = [];
-
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      cloudSyncFallbackMs: 50,
-      openSession: async () => ({
-        ok: true,
-        session: (++opens === 1 ? session1 : session2).asWorkSession("claude"),
-      }),
-    });
-    cleanups.push(() => manager.closeAll());
-    cleanups.push(manager.subscribeLocalEvents((f) => localFrames.push(f)));
+    const { sessions, cloudFrames, localFrames, localSend } = createManagerHarness({ cloudSyncFallbackMs: 50 });
 
     // Case 1: Turn finishes BEFORE 50ms fallback timer fires
-    manager.handleLocalSend({
-      machineId: "cm_1",
+    localSend({
       channelId: "ch_fb_1",
       turnId: "turn_fb_fast_1",
       prompt: "fast prompt",
       clientNonce: "nonce_fast",
       attachments: [{ id: "att_1", filename: "a.txt", contentType: "text/plain", size: 12 }],
-      runtime: "claude",
-      cwd,
     });
-    await waitFor(() => session1.started.length === 1);
-    session1.emit({ type: "assistant_message_delta", text: "fast reply" });
-    session1.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    sessions[0]!.emit({ type: "assistant_message_delta", text: "fast reply" });
+    sessions[0]!.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_fb_fast_1"));
 
     // Local SSE got turn_done without localOrigin; cloud still 0 before timer
@@ -262,19 +277,16 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     });
 
     // Case 2: Turn finishes AFTER 50ms fallback timer fires
-    manager.handleLocalSend({
-      machineId: "cm_1",
+    localSend({
       channelId: "ch_fb_2",
       turnId: "turn_fb_slow_2",
       prompt: "slow prompt",
       clientNonce: "nonce_slow",
-      runtime: "claude",
-      cwd,
     });
-    await waitFor(() => session2.started.length === 1);
-    session2.emit({ type: "assistant_message_delta", text: "slow reply" });
+    await waitFor(() => sessions.length === 2 && sessions[1]!.started.length === 1);
+    sessions[1]!.emit({ type: "assistant_message_delta", text: "slow reply" });
     await waitFor(() => cloudFrames.some((f) => f.type === "work:stream" && f.turnId === "turn_fb_slow_2"));
-    session2.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    sessions[1]!.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => cloudFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_fb_slow_2"));
     const cloudDone2 = cloudFrames.find((f) => f.type === "work:turn_done" && f.turnId === "turn_fb_slow_2")!;
     expect(cloudDone2).toMatchObject({
@@ -286,36 +298,12 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("cancel-unsynced aborts running turn and discards fast-finished buffered turn with ZERO cloud frames", async () => {
-    const cwd = makeTempDir();
-    const session1 = new FakeWorkSession();
-    const session2 = new FakeWorkSession();
-    let opens = 0;
-    const cloudFrames: WorkUplinkFrame[] = [];
-    const localFrames: LocalBridgeWorkFrame[] = [];
-
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      cloudSyncFallbackMs: 200,
-      openSession: async () => ({
-        ok: true,
-        session: (++opens === 1 ? session1 : session2).asWorkSession("claude"),
-      }),
-    });
-    cleanups.push(() => manager.closeAll());
-    cleanups.push(manager.subscribeLocalEvents((f) => localFrames.push(f)));
+    const { sessions, cloudFrames, localFrames, manager, localSend } = createManagerHarness({ cloudSyncFallbackMs: 200 });
 
     // 1. Cancel while running & waiting on input
-    manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_cancel_run",
-      turnId: "turn_cancel_01",
-      prompt: "should be rejected by cloud",
-      runtime: "claude",
-      cwd,
-    });
-    await waitFor(() => session1.started.length === 1);
-    session1.emit({
+    localSend({ channelId: "ch_cancel_run", turnId: "turn_cancel_01", prompt: "should be rejected by cloud" });
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    sessions[0]!.emit({
       type: "input_requested",
       request: { requestId: "req_c1", kind: "question", title: "Pick option?", options: [] },
     });
@@ -325,10 +313,10 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     // Excluded from reconcile while aborting
     expect(manager.buildReconcileFrame().activeTurns.some((t) => t.turnId === "turn_cancel_01")).toBe(false);
 
-    await waitFor(() => session1.interruptCalls === 1);
+    await waitFor(() => sessions[0]!.interruptCalls === 1);
     // Pending driver input was cancelled
-    expect(session1.responses).toEqual([{ requestId: "req_c1" }]);
-    session1.emit({ type: "turn_completed", result: { outcome: "interrupted" } });
+    expect(sessions[0]!.responses).toEqual([{ requestId: "req_c1" }]);
+    sessions[0]!.emit({ type: "turn_completed", result: { outcome: "interrupted" } });
     await waitFor(() => localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_cancel_01"));
     // Terminal cache NOT populated for cancelled-unsynced turn
     expect(manager.getLocalSnapshot("ch_cancel_run")).toEqual({
@@ -339,17 +327,10 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     });
 
     // 2. Cancel after local turn ALREADY finished within awaitingCloudSync window
-    manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_cancel_done",
-      turnId: "turn_cancel_02",
-      prompt: "fast turn then cloud 403",
-      runtime: "claude",
-      cwd,
-    });
-    await waitFor(() => session2.started.length === 1);
-    session2.emit({ type: "assistant_message_delta", text: "done fast" });
-    session2.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    localSend({ channelId: "ch_cancel_done", turnId: "turn_cancel_02", prompt: "fast turn then cloud 403" });
+    await waitFor(() => sessions.length === 2 && sessions[1]!.started.length === 1);
+    sessions[1]!.emit({ type: "assistant_message_delta", text: "done fast" });
+    sessions[1]!.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_cancel_02"));
     expect(manager.getLocalSnapshot("ch_cancel_done").terminal?.turnId).toBe("turn_cancel_02");
 
@@ -362,50 +343,24 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("treats cloud work:send for an awaitingCloudSync local turn as an idempotent ACK and expires 30s terminal cache", async () => {
-    const cwd = makeTempDir();
     let nowMs = 10_000;
-    const session = new FakeWorkSession();
-    const cloudFrames: WorkUplinkFrame[] = [];
-
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      cloudSyncFallbackMs: 5_000,
+    const { sessions, cloudFrames, manager, localSend, cloudSend } = createManagerHarness({
       terminalCacheTtlMs: 30_000,
       now: () => nowMs,
-      openSession: async () => ({ ok: true, session: session.asWorkSession("claude") }),
     });
-    cleanups.push(() => manager.closeAll());
 
-    manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_ack_ws",
-      turnId: "turn_ws_ack_01",
-      prompt: "race cloud send",
-      runtime: "claude",
-      cwd,
-    });
-    await waitFor(() => session.started.length === 1);
-    session.emit({ type: "assistant_message_delta", text: "hello" });
+    localSend({ channelId: "ch_ack_ws", turnId: "turn_ws_ack_01", prompt: "race cloud send" });
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    sessions[0]!.emit({ type: "assistant_message_delta", text: "hello" });
     await new Promise((r) => setTimeout(r, 20));
     expect(cloudFrames).toHaveLength(0);
 
     // Cloud WS work:send arrives for same turn -> opens gate & flushes without duplicating turn
-    await manager.handleCommand({
-      type: "work:send",
-      channelId: "ch_ack_ws",
-      turnId: "turn_ws_ack_01",
-      cwd,
-      runtime: "claude",
-      model: null,
-      effort: null,
-      externalSessionId: null,
-      prompt: "race cloud send",
-    });
-    expect(session.started).toHaveLength(1);
+    await cloudSend({ channelId: "ch_ack_ws", turnId: "turn_ws_ack_01", prompt: "race cloud send" });
+    expect(sessions[0]!.started).toHaveLength(1);
     expect(cloudFrames.some((f) => f.type === "work:stream")).toBe(true);
 
-    session.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    sessions[0]!.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => cloudFrames.some((f) => f.type === "work:turn_done"));
 
     // Terminal cache present within 30s TTL
@@ -464,11 +419,7 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     const unauthHealth = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
     expect(unauthHealth.status).toBe(401);
 
-    const health = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/health",
-      token: bridgeToken,
-    });
+    const health = await ipcRequest(socketPath, { method: "GET", path: "/v1/health", token: bridgeToken });
     expect(health.status).toBe(200);
     expect(health.json).toMatchObject({
       ok: true,
@@ -477,48 +428,36 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
       ownerUserId: "u_owner_e2e",
     });
 
+    const postBridge = (reqPath: string, payload: Record<string, unknown>) =>
+      ipcRequest(socketPath, { method: "POST", path: reqPath, token: bridgeToken, body: JSON.stringify(payload) });
+
     // Fabricated channelId is rejected with 403 and spawns 0 sessions.
-    const fabricated = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridgeToken,
-      body: JSON.stringify({
-        machineId: "cm_e2e_local_1",
-        channelId: "ch_fabricated_999",
-        turnId: "turn_fab_0001",
-        prompt: "should not run",
-        runtime: "claude",
-        cwd: dir,
-      }),
+    const fabricated = await postBridge("/v1/work/send", {
+      machineId: "cm_e2e_local_1",
+      channelId: "ch_fabricated_999",
+      turnId: "turn_fab_0001",
+      prompt: "should not run",
+      runtime: "claude",
+      cwd: dir,
     });
     expect(fabricated.status).toBe(403);
     expect(session.started).toHaveLength(0);
 
-    const sendRes = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/send",
-      token: bridgeToken,
-      body: JSON.stringify({
-        machineId: "cm_e2e_local_1",
-        channelId: "ch_e2e",
-        turnId: "turn_e2e_0001",
-        prompt: "run e2e",
-        runtime: "claude",
-        cwd: dir,
-      }),
+    const sendRes = await postBridge("/v1/work/send", {
+      machineId: "cm_e2e_local_1",
+      channelId: "ch_e2e",
+      turnId: "turn_e2e_0001",
+      prompt: "run e2e",
+      runtime: "claude",
+      cwd: dir,
     });
     expect(sendRes.status).toBe(200);
     await waitFor(() => session.started.length === 1);
 
-    const ackRes = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/ack-sync",
-      token: bridgeToken,
-      body: JSON.stringify({
-        machineId: "cm_e2e_local_1",
-        channelId: "ch_e2e",
-        turnId: "turn_e2e_0001",
-      }),
+    const ackRes = await postBridge("/v1/work/ack-sync", {
+      machineId: "cm_e2e_local_1",
+      channelId: "ch_e2e",
+      turnId: "turn_e2e_0001",
     });
     expect(ackRes.status).toBe(200);
     expect(ackRes.json).toEqual({ ok: true, acked: true });
@@ -542,31 +481,12 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("P1-1: includes fast-finished awaitingCloudSync turns in buildReconcileFrame activeTurns and excludes them from warmChannelIds", async () => {
-    const cwd = makeTempDir();
-    const session = new FakeWorkSession();
-    const cloudFrames: WorkUplinkFrame[] = [];
-    const localFrames: LocalBridgeWorkFrame[] = [];
+    const { sessions, cloudFrames, localFrames, manager, localSend } = createManagerHarness();
 
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      cloudSyncFallbackMs: 5_000,
-      openSession: async () => ({ ok: true, session: session.asWorkSession("claude") }),
-    });
-    cleanups.push(() => manager.closeAll());
-    cleanups.push(manager.subscribeLocalEvents((f) => localFrames.push(f)));
-
-    manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_rec_1",
-      turnId: "turn_rec_fast_1",
-      prompt: "reconcile me",
-      runtime: "claude",
-      cwd,
-    });
-    await waitFor(() => session.started.length === 1);
-    session.emit({ type: "assistant_message_delta", text: "done fast" });
-    session.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    localSend({ channelId: "ch_rec_1", turnId: "turn_rec_fast_1", prompt: "reconcile me" });
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    sessions[0]!.emit({ type: "assistant_message_delta", text: "done fast" });
+    sessions[0]!.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => localFrames.some((f) => f.type === "work:turn_done"));
 
     // Turn finished locally while awaitingCloudSync -> cloud has 0 frames yet
@@ -594,52 +514,29 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("P1-2: flushes buffered work:turn_done with localOrigin during beginShutdown for both fast-finished and running unsynced turns", async () => {
-    const cwd = makeTempDir();
-    const session1 = new FakeWorkSession();
-    const session2 = new FakeWorkSession();
-    let opens = 0;
-    const cloudFrames: WorkUplinkFrame[] = [];
-    const localFrames: LocalBridgeWorkFrame[] = [];
-
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      cloudSyncFallbackMs: 5_000,
-      openSession: async () => ({
-        ok: true,
-        session: (++opens === 1 ? session1 : session2).asWorkSession("claude"),
-      }),
-    });
-    cleanups.push(() => manager.closeAll());
-    cleanups.push(manager.subscribeLocalEvents((f) => localFrames.push(f)));
+    const { sessions, cloudFrames, localFrames, manager, localSend } = createManagerHarness();
 
     // 1. Fast-finished unsynced turn buffered in pendingSync
-    manager.handleLocalSend({
-      machineId: "cm_1",
+    localSend({
       channelId: "ch_shut_1",
       turnId: "turn_shut_done1",
       prompt: "finished before shutdown",
       clientNonce: "nonce_shut_1",
-      runtime: "claude",
-      cwd,
     });
-    await waitFor(() => session1.started.length === 1);
-    session1.emit({ type: "assistant_message_delta", text: "finished output" });
-    session1.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    sessions[0]!.emit({ type: "assistant_message_delta", text: "finished output" });
+    sessions[0]!.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_shut_done1"));
 
     // 2. Still-running unsynced turn interrupted by shutdown
-    manager.handleLocalSend({
-      machineId: "cm_1",
+    localSend({
       channelId: "ch_shut_2",
       turnId: "turn_shut_run_2",
       prompt: "running at shutdown",
       clientNonce: "nonce_shut_2",
-      runtime: "claude",
-      cwd,
     });
-    await waitFor(() => session2.started.length === 1);
-    session2.emit({ type: "assistant_message_delta", text: "partial output" });
+    await waitFor(() => sessions.length === 2 && sessions[1]!.started.length === 1);
+    sessions[1]!.emit({ type: "assistant_message_delta", text: "partial output" });
     await waitFor(() => localFrames.some((f) => f.type === "work:stream" && f.turnId === "turn_shut_run_2"));
     expect(cloudFrames).toHaveLength(0);
 
@@ -662,37 +559,18 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("P1-3: supports cancel-unsynced even after 5s fallback moved a still-running turn into fallbackOrigins", async () => {
-    const cwd = makeTempDir();
-    const session = new FakeWorkSession();
-    const cloudFrames: WorkUplinkFrame[] = [];
-    const localFrames: LocalBridgeWorkFrame[] = [];
+    const { sessions, cloudFrames, localFrames, manager, localSend } = createManagerHarness({ cloudSyncFallbackMs: 40 });
 
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      cloudSyncFallbackMs: 40,
-      openSession: async () => ({ ok: true, session: session.asWorkSession("claude") }),
-    });
-    cleanups.push(() => manager.closeAll());
-    cleanups.push(manager.subscribeLocalEvents((f) => localFrames.push(f)));
-
-    manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_fb_cancel",
-      turnId: "turn_fb_cancel1",
-      prompt: "slow cloud 403 after fallback",
-      runtime: "claude",
-      cwd,
-    });
-    await waitFor(() => session.started.length === 1);
-    session.emit({ type: "assistant_message_delta", text: "streamed before fallback" });
+    localSend({ channelId: "ch_fb_cancel", turnId: "turn_fb_cancel1", prompt: "slow cloud 403 after fallback" });
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    sessions[0]!.emit({ type: "assistant_message_delta", text: "streamed before fallback" });
     // Wait for 40ms fallback timer to move turn from pendingSync -> fallbackOrigins
     await waitFor(() => cloudFrames.some((f) => f.type === "work:stream" && f.turnId === "turn_fb_cancel1"));
 
     // Late cloud 403 triggers cancel-unsynced AFTER fallback fired
     expect(manager.cancelUnsyncedLocalTurn("ch_fb_cancel", "turn_fb_cancel1")).toBe(true);
-    await waitFor(() => session.interruptCalls === 1);
-    session.emit({ type: "turn_completed", result: { outcome: "interrupted" } });
+    await waitFor(() => sessions[0]!.interruptCalls === 1);
+    sessions[0]!.emit({ type: "turn_completed", result: { outcome: "interrupted" } });
     await waitFor(() => localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_fb_cancel1"));
 
     // ZERO cloud work:turn_done emitted!
@@ -700,36 +578,16 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("P1-5 & P2-1: resumes cached externalSessionId after idle eviction and suppresses late cloud work:stop after terminal cache expiry", async () => {
-    const cwd = makeTempDir();
     let nowMs = 50_000;
-    const openedInputs: Array<OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>> = [];
-    const sessions: FakeWorkSession[] = [];
-    const cloudFrames: WorkUplinkFrame[] = [];
-
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
+    const { sessions, openedInputs, cloudFrames, manager, localSend } = createManagerHarness({
       idleTimeoutMs: 40,
       terminalCacheTtlMs: 30_000,
       now: () => nowMs,
-      openSession: async (input) => {
-        openedInputs.push(input);
-        const s = new FakeWorkSession();
-        sessions.push(s);
-        return { ok: true, session: s.asWorkSession("claude") };
-      },
+      recordOpenInputs: true,
     });
-    cleanups.push(() => manager.closeAll());
 
     // Turn 1 establishes externalSessionId
-    manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_resume",
-      turnId: "turn_resume_01",
-      prompt: "first message",
-      runtime: "claude",
-      cwd,
-    });
+    localSend({ channelId: "ch_resume", turnId: "turn_resume_01", prompt: "first message" });
     await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
     sessions[0]!.emit({ type: "session_started", backendSessionId: "sess_persist_42" });
     sessions[0]!.emit({ type: "turn_completed", result: { outcome: "completed", backendSessionId: "sess_persist_42" } });
@@ -740,13 +598,10 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     await waitFor(() => sessions[0]!.stops.includes("idle_timeout"));
 
     // Turn 2 via local-win WITHOUT externalSessionId resumes cached sess_persist_42!
-    manager.handleLocalSend({
-      machineId: "cm_1",
+    localSend({
       channelId: "ch_resume",
       turnId: "turn_resume_02",
       prompt: "follow-up after idle close",
-      runtime: "claude",
-      cwd,
       externalSessionId: null,
     });
     await waitFor(() => sessions.length === 2 && sessions[1]!.started.length === 1);
@@ -782,73 +637,42 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
   });
 
   it("P2-1: deduplicates retried local send for already-settled cloud or cancelled-unsynced turns", async () => {
-    const cwd = makeTempDir();
-    const session = new FakeWorkSession();
-    const cloudFrames: WorkUplinkFrame[] = [];
-    const localFrames: LocalBridgeWorkFrame[] = [];
-
-    const manager = new WorkThreadManager({
-      sendFrame: (frame) => cloudFrames.push(frame),
-      streamFlushMs: 0,
-      cloudSyncFallbackMs: 5_000,
-      openSession: async () => ({ ok: true, session: session.asWorkSession("claude") }),
-    });
-    cleanups.push(() => manager.closeAll());
-    cleanups.push(manager.subscribeLocalEvents((f) => localFrames.push(f)));
+    const { sessions, cloudFrames, localFrames, manager, localSend, cloudSend } = createManagerHarness();
 
     // 1. Cloud-initiated turn completes (recorded in settledTurns, NOT knownLocalTurns).
-    await manager.handleCommand({
-      type: "work:send",
-      channelId: "ch_dedup_settled",
-      turnId: "turn_cloud_settled_1",
-      cwd,
-      runtime: "claude",
-      model: null,
-      effort: null,
-      externalSessionId: null,
-      prompt: "cloud prompt",
-    });
-    await waitFor(() => session.started.length === 1);
+    await cloudSend({ channelId: "ch_dedup_settled", turnId: "turn_cloud_settled_1", prompt: "cloud prompt" });
+    await waitFor(() => sessions.length === 1 && sessions[0]!.started.length === 1);
+    const session = sessions[0]!;
     session.emit({ type: "assistant_message_delta", text: "done" });
     session.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => cloudFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_cloud_settled_1"));
 
     // Retried local send for the same settled turnId MUST deduplicate without re-running!
-    expect(manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_dedup_settled",
+    expect(localSend({ channelId: "ch_dedup_settled", turnId: "turn_cloud_settled_1", prompt: "cloud prompt" })).toEqual({
+      ok: true,
       turnId: "turn_cloud_settled_1",
-      prompt: "cloud prompt",
-      runtime: "claude",
-      cwd,
-    })).toEqual({ ok: true, turnId: "turn_cloud_settled_1", deduped: true });
+      deduped: true,
+    });
     await new Promise((r) => setTimeout(r, 25));
     expect(session.started).toHaveLength(1);
     expect(session.sent).toHaveLength(0);
 
     // 2. Local turn cancelled via cancel-unsynced (deleted from knownLocalTurns, added to settledTurns).
-    expect(manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_dedup_settled",
+    expect(localSend({ channelId: "ch_dedup_settled", turnId: "turn_cancel_retry_2", prompt: "will cancel" })).toEqual({
+      ok: true,
       turnId: "turn_cancel_retry_2",
-      prompt: "will cancel",
-      runtime: "claude",
-      cwd,
-    })).toEqual({ ok: true, turnId: "turn_cancel_retry_2" });
+    });
     await waitFor(() => session.sent.length === 1);
     session.emit({ type: "turn_completed", result: { outcome: "completed" } });
     await waitFor(() => localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_cancel_retry_2"));
     expect(manager.cancelUnsyncedLocalTurn("ch_dedup_settled", "turn_cancel_retry_2")).toBe(true);
 
     // Retried local send for the cancelled-unsynced turnId MUST deduplicate without re-running!
-    expect(manager.handleLocalSend({
-      machineId: "cm_1",
-      channelId: "ch_dedup_settled",
+    expect(localSend({ channelId: "ch_dedup_settled", turnId: "turn_cancel_retry_2", prompt: "will cancel" })).toEqual({
+      ok: true,
       turnId: "turn_cancel_retry_2",
-      prompt: "will cancel",
-      runtime: "claude",
-      cwd,
-    })).toEqual({ ok: true, turnId: "turn_cancel_retry_2", deduped: true });
+      deduped: true,
+    });
     await new Promise((r) => setTimeout(r, 25));
     expect(session.sent).toHaveLength(1);
   });

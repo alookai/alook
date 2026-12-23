@@ -407,3 +407,31 @@ export function attachDeckTouchLockListeners(
     node.removeEventListener("touchcancel", clearTouchLock)
   }
 }
+
+export function attachDeckBlurGuard(onAbort: () => void): () => void {
+  if (typeof window === "undefined" || typeof document === "undefined") return () => {}
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onAbort()
+  }
+  window.addEventListener("blur", onAbort)
+  document.addEventListener("visibilitychange", onVisibilityChange)
+  return () => {
+    window.removeEventListener("blur", onAbort)
+    document.removeEventListener("visibilitychange", onVisibilityChange)
+  }
+}
+
+export function watchDeckTransformTransition(
+  slotEl: HTMLElement | null,
+  onComplete: () => void,
+): (() => void) | null {
+  if (!slotEl) return null
+  const onTransitionEnd = (event: TransitionEvent) => {
+    if (event.target !== slotEl || event.propertyName !== "transform") return
+    onComplete()
+  }
+  slotEl.addEventListener("transitionend", onTransitionEnd)
+  return () => {
+    slotEl.removeEventListener("transitionend", onTransitionEnd)
+  }
+}

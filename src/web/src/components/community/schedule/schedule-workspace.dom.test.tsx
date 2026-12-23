@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { act, fireEvent, mockElementGeometry, render, setupUser } from "@/test/react-dom-harness"
@@ -81,6 +81,61 @@ function makeFixtureOccurrences(): ScheduleOccurrenceItem[] {
       },
     },
   ]
+}
+
+function makeTaskOccurrence(
+  id: string,
+  title: string,
+  startAt: string,
+  creator: ScheduleActor,
+  options: {
+    endAt?: string | null
+    runStatus?: ScheduleOccurrenceItem["runStatus"]
+    ackedAt?: string | null
+    ackResult?: string | null
+    recurring?: boolean
+    label?: string
+  } = {},
+): ScheduleOccurrenceItem {
+  const endAt = options.endAt === undefined ? null : options.endAt
+  return {
+    occurrenceKey: `${id}:${startAt}`,
+    eventId: id,
+    startAt,
+    endAt,
+    runStatus: options.runStatus ?? "scheduled",
+    ackedAt: options.ackedAt ?? null,
+    ackResult: options.ackResult ?? null,
+    event: {
+      id,
+      title,
+      creator,
+      startAt,
+      durationMinutes: 30,
+      endAt,
+      timeZone: "Asia/Shanghai",
+      recurrence: { recurring: options.recurring ?? false, label: options.label ?? "One-time" },
+      sourceMessage: { messageId: `msg_${id}`, accessible: true },
+    },
+  }
+}
+
+function makeWorkspaceElement(
+  overrides: Partial<ComponentProps<typeof ScheduleWorkspace>> = {},
+) {
+  return (
+    <ScheduleWorkspace
+      view="agenda"
+      onViewChange={vi.fn()}
+      anchorDate={ANCHOR}
+      onAnchorDateChange={vi.fn()}
+      selectedBotId={null}
+      onSelectedBotIdChange={vi.fn()}
+      bots={[ALLI, ELWIRA]}
+      occurrences={makeFixtureOccurrences()}
+      {...overrides}
+    />
+  )
 }
 
 function Harness({
@@ -247,16 +302,7 @@ describe("ScheduleWorkspace", () => {
     }
     const elwiraOccurrence = makeFixtureOccurrences()[1]!
     const view = render(
-      <ScheduleWorkspace
-        view="agenda"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI, ELWIRA]}
-        occurrences={[completedOccurrence, upcomingOccurrence, elwiraOccurrence]}
-      />,
+      makeWorkspaceElement({ occurrences: [completedOccurrence, upcomingOccurrence, elwiraOccurrence] }),
     )
     expect(view.getByText("Completed")).toBeInTheDocument()
     const previews = view.container.querySelectorAll('[data-schedule-ack-result="preview"]')
@@ -297,78 +343,25 @@ describe("ScheduleWorkspace", () => {
     const ackLong = new Date(2026, 10, 25, 14, 30).toISOString()
 
     const occurrences: ScheduleOccurrenceItem[] = [
-      {
-        occurrenceKey: `sch_inc:${startInc}`,
-        eventId: "sch_inc",
-        startAt: startInc,
+      makeTaskOccurrence("sch_inc", "Morning digest", startInc, ALLI, {
         endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
         runStatus: "dispatched",
-        event: {
-          id: "sch_inc",
-          title: "Morning digest",
-          creator: ALLI,
-          startAt: startInc,
-          durationMinutes: 30,
-          endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
-          timeZone: "Asia/Shanghai",
-          recurrence: { recurring: false, label: "One-time" },
-          sourceMessage: { messageId: "m1", accessible: true },
-        },
-      },
-      {
-        occurrenceKey: `sch_short:${startShort}`,
-        eventId: "sch_short",
-        startAt: startShort,
+      }),
+      makeTaskOccurrence("sch_short", "Quick check", startShort, ELWIRA, {
         endAt: new Date(2026, 10, 25, 11, 30).toISOString(),
         runStatus: "completed",
         ackedAt: ackShort,
         ackResult: "Quick check passed.",
-        event: {
-          id: "sch_short",
-          title: "Quick check",
-          creator: ELWIRA,
-          startAt: startShort,
-          durationMinutes: 30,
-          endAt: new Date(2026, 10, 25, 11, 30).toISOString(),
-          timeZone: "Asia/Shanghai",
-          recurrence: { recurring: false, label: "One-time" },
-          sourceMessage: { messageId: "m2", accessible: true },
-        },
-      },
-      {
-        occurrenceKey: `sch_long:${startLong}`,
-        eventId: "sch_long",
-        startAt: startLong,
+      }),
+      makeTaskOccurrence("sch_long", "Visual QA sweep", startLong, ALLI, {
         endAt: new Date(2026, 10, 25, 13, 30).toISOString(),
         runStatus: "completed",
         ackedAt: ackLong,
         ackResult: "Completed full visual QA across light and dark modes.",
-        event: {
-          id: "sch_long",
-          title: "Visual QA sweep",
-          creator: ALLI,
-          startAt: startLong,
-          durationMinutes: 30,
-          endAt: new Date(2026, 10, 25, 13, 30).toISOString(),
-          timeZone: "Asia/Shanghai",
-          recurrence: { recurring: false, label: "One-time" },
-          sourceMessage: { messageId: "m3", accessible: true },
-        },
-      },
+      }),
     ]
 
-    const view = render(
-      <ScheduleWorkspace
-        view="week"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI, ELWIRA]}
-        occurrences={occurrences}
-      />,
-    )
+    const view = render(makeWorkspaceElement({ view: "week", occurrences }))
 
     const grid = view.getByTestId(tid.scheduleWeekGrid)
     const incBtn = grid.querySelector<HTMLButtonElement>(`button[data-testid="${tid.scheduleEvent("sch_inc")}"]`)!
@@ -417,19 +410,7 @@ describe("ScheduleWorkspace", () => {
   })
 
   it("keeps the workspace and grid mounted with inline shimmer skeleton while refreshing a new date range", () => {
-    const view = render(
-      <ScheduleWorkspace
-        view="week"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI]}
-        occurrences={makeFixtureOccurrences()}
-        refreshing
-      />,
-    )
+    const view = render(makeWorkspaceElement({ view: "week", bots: [ALLI], refreshing: true }))
 
     const page = view.getByTestId(tid.schedulePage)
     expect(page).toHaveAttribute("data-schedule-refreshing", "true")
@@ -437,19 +418,7 @@ describe("ScheduleWorkspace", () => {
     expect(view.getByRole("progressbar", { name: "Loading schedule range" })).toBeInTheDocument()
     expect(page.querySelector('[data-schedule-inline-skeleton="week"]')).not.toBeNull()
 
-    view.rerender(
-      <ScheduleWorkspace
-        view="agenda"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI]}
-        occurrences={makeFixtureOccurrences()}
-        refreshing
-      />,
-    )
+    view.rerender(makeWorkspaceElement({ view: "agenda", bots: [ALLI], refreshing: true }))
 
     expect(view.getByTestId(tid.scheduleAgenda)).toBeInTheDocument()
     expect(view.getByTestId(tid.schedulePage).querySelector('[data-schedule-inline-skeleton="agenda"]')).not.toBeNull()
@@ -464,56 +433,35 @@ describe("ScheduleWorkspace", () => {
       const restoreGeometry = mockElementGeometry(surface, { width: 390, height: 500, clientWidth: 390, clientHeight: 500 })
 
       const dayStrip = view.getByRole("tablist", { name: "Days of week" })
-      const selectedTabDate = () => {
-        const selected = dayStrip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-        return selected?.textContent ?? ""
-      }
+      const selectedTabDate = () => dayStrip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.textContent ?? ""
       expect(selectedTabDate()).toContain("25")
 
-      const pointer = (type: "pointerDown" | "pointerMove" | "pointerUp", clientX: number, clientY: number) => {
-        fireEvent[type](surface, {
-          pointerId: 1,
-          pointerType: "touch",
-          isPrimary: true,
-          clientX,
-          clientY,
-        })
+      const swipe = (target: HTMLElement, x1: number, y1: number, x2: number, y2: number, pointerId = 1) => {
+        const base = { pointerId, pointerType: "touch", isPrimary: true }
+        fireEvent.pointerDown(target, { ...base, clientX: x1, clientY: y1 })
+        fireEvent.pointerMove(target, { ...base, clientX: x2, clientY: y2 })
+        fireEvent.pointerUp(target, { ...base, clientX: x2, clientY: y2 })
+      }
+      const swipeAndSettle = (x1: number, y1: number, x2: number, y2: number) => {
+        swipe(surface, x1, y1, x2, y2)
+        act(() => { vi.advanceTimersByTime(250) })
       }
 
-      pointer("pointerDown", 240, 180)
-      pointer("pointerMove", 130, 184)
-      pointer("pointerUp", 130, 184)
-      act(() => {
-        vi.advanceTimersByTime(250)
-      })
+      swipeAndSettle(240, 180, 130, 184)
       expect(selectedTabDate()).toContain("26")
 
-      pointer("pointerDown", 140, 180)
-      pointer("pointerMove", 250, 182)
-      pointer("pointerUp", 250, 182)
-      act(() => {
-        vi.advanceTimersByTime(250)
-      })
+      swipeAndSettle(140, 180, 250, 182)
       expect(selectedTabDate()).toContain("25")
 
-      pointer("pointerDown", 200, 180)
-      pointer("pointerMove", 206, 260)
-      pointer("pointerUp", 206, 260)
-      act(() => {
-        vi.advanceTimersByTime(250)
-      })
+      swipeAndSettle(200, 180, 206, 260)
       expect(selectedTabDate()).toContain("25")
 
       const card = surface.querySelector<HTMLElement>(`[data-testid="${tid.scheduleEvent("sch_1")}"]`)!
       expect(card).not.toBeNull()
-      fireEvent.pointerDown(card, { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 240, clientY: 160 })
-      fireEvent.pointerMove(card, { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 150, clientY: 162 })
-      fireEvent.pointerUp(card, { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 150, clientY: 162 })
+      swipe(card, 240, 160, 150, 162, 2)
       fireEvent.click(card)
       expect(view.queryByTestId(tid.scheduleDetailSheet)).toBeNull()
-      act(() => {
-        vi.advanceTimersByTime(250)
-      })
+      act(() => { vi.advanceTimersByTime(250) })
       expect(selectedTabDate()).toContain("26")
 
       restoreGeometry()
@@ -551,62 +499,28 @@ describe("ScheduleWorkspace", () => {
     const start1000 = new Date(2026, 10, 25, 10, 0).toISOString()
     const ack1330 = new Date(2026, 10, 25, 13, 30).toISOString()
     const start1500 = new Date(2026, 10, 26, 15, 0).toISOString()
-    const makeTask = (
-      id: string,
-      title: string,
-      startAt: string,
-      creator: ScheduleActor,
-      extra?: { runStatus?: "scheduled" | "completed"; ackedAt?: string; ackResult?: string },
-    ): ScheduleOccurrenceItem => ({
-      occurrenceKey: `${id}:${startAt}`,
-      eventId: id,
-      startAt,
-      endAt: null,
-      runStatus: extra?.runStatus ?? "scheduled",
-      ackedAt: extra?.ackedAt ?? null,
-      ackResult: extra?.ackResult ?? null,
-      event: {
-        id,
-        title,
-        creator,
-        startAt,
-        durationMinutes: 30,
-        endAt: null,
-        timeZone: "Asia/Shanghai",
-        recurrence: { recurring: true, label: "Daily" },
-        sourceMessage: { messageId: `msg_${id}`, accessible: true },
-      },
-    })
+    const daily = { recurring: true, label: "Daily" }
 
     const occurrences: ScheduleOccurrenceItem[] = [
-      makeTask("long_a", "每日早报巡检", start0930, ALLI, {
+      makeTaskOccurrence("long_a", "每日早报巡检", start0930, ALLI, { // cjk-fixture
+        ...daily,
         runStatus: "completed",
         ackedAt: ack1320,
         ackResult: "2026-12-03 已完成全量检查",
       }),
-      makeTask("long_b", "每日代码审计", start1000, ELWIRA, {
+      makeTaskOccurrence("long_b", "每日代码审计", start1000, ELWIRA, { // cjk-fixture
+        ...daily,
         runStatus: "completed",
         ackedAt: ack1330,
         ackResult: "已发汇总到群里",
       }),
-      makeTask("dense_1", "站会同步", start1500, ALLI),
-      makeTask("dense_2", "构建巡检", start1500, ELWIRA),
-      makeTask("dense_3", "发布门禁", start1500, ALLI),
-      makeTask("dense_4", "日报归档", start1500, ELWIRA),
+      makeTaskOccurrence("dense_1", "站会同步", start1500, ALLI, daily), // cjk-fixture
+      makeTaskOccurrence("dense_2", "构建巡检", start1500, ELWIRA, daily), // cjk-fixture
+      makeTaskOccurrence("dense_3", "发布门禁", start1500, ALLI, daily), // cjk-fixture
+      makeTaskOccurrence("dense_4", "日报归档", start1500, ELWIRA, daily), // cjk-fixture
     ]
 
-    const view = render(
-      <ScheduleWorkspace
-        view="week"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI, ELWIRA]}
-        occurrences={occurrences}
-      />,
-    )
+    const view = render(makeWorkspaceElement({ view: "week", occurrences }))
 
     const grid = view.getByTestId(tid.scheduleWeekGrid)
     const longBBtn = grid.querySelector<HTMLButtonElement>(`button[data-testid="${tid.scheduleEvent("long_b")}"]`)!
@@ -642,28 +556,13 @@ describe("ScheduleWorkspace", () => {
   it("places time and bot identity in the top header and source msgref plus cadence/status in the bottom footer for Agenda and mobile Week cards", () => {
     const startAt = new Date(2026, 10, 25, 9, 30).toISOString()
     const ackedAt = new Date(2026, 10, 25, 9, 34).toISOString()
-    const occurrence: ScheduleOccurrenceItem = {
-      occurrenceKey: `sch_hier:${startAt}`,
-      eventId: "sch_hier",
-      startAt,
+    const occurrence = makeTaskOccurrence("sch_hier", "Daily summary check", startAt, ALLI, {
       endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
       runStatus: "completed",
       ackedAt,
-      event: {
-        id: "sch_hier",
-        title: "Daily summary check",
-        creator: ALLI,
-        startAt,
-        durationMinutes: 30,
-        endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
-        timeZone: "Asia/Shanghai",
-        recurrence: { recurring: true, label: "Daily" },
-        sourceMessage: {
-          messageId: "m_hier",
-          accessible: true,
-        },
-      },
-    }
+      recurring: true,
+      label: "Daily",
+    })
 
     const assertCardHierarchy = (card: Element) => {
       const header = card.querySelector('[data-slot="schedule-agenda-header"]')!
@@ -677,33 +576,11 @@ describe("ScheduleWorkspace", () => {
       expect(footer).toHaveTextContent("Linked chat")
     }
 
-    const agendaView = render(
-      <ScheduleWorkspace
-        view="agenda"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI]}
-        occurrences={[occurrence]}
-      />,
-    )
+    const agendaView = render(makeWorkspaceElement({ view: "agenda", bots: [ALLI], occurrences: [occurrence] }))
     assertCardHierarchy(agendaView.getByTestId(tid.scheduleEvent("sch_hier")))
     agendaView.unmount()
 
-    const weekView = render(
-      <ScheduleWorkspace
-        view="week"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI]}
-        occurrences={[occurrence]}
-      />,
-    )
+    const weekView = render(makeWorkspaceElement({ view: "week", bots: [ALLI], occurrences: [occurrence] }))
     const weekMobileCards = weekView.container.querySelectorAll(`[data-slot="schedule-agenda-header"]`)
     expect(weekMobileCards.length).toBeGreaterThanOrEqual(1)
     assertCardHierarchy(weekMobileCards[0]!.parentElement!)
@@ -712,19 +589,7 @@ describe("ScheduleWorkspace", () => {
   it("renders starter schedule catalog on empty desktop week view with inline multi-bot picker and fixes 0-bot agenda copy", async () => {
     const user = setupUser()
     const onAskBot = vi.fn()
-    const catalogView = render(
-      <ScheduleWorkspace
-        view="week"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI, ELWIRA]}
-        occurrences={[]}
-        onAskBot={onAskBot}
-      />,
-    )
+    const catalogView = render(makeWorkspaceElement({ view: "week", occurrences: [], onAskBot }))
     expect(catalogView.container.querySelector('[data-slot="schedule-empty-catalog"]')).not.toBeNull()
     await user.click(catalogView.getByRole("button", { name: /Daily standup digest/i }))
     expect(onAskBot).not.toHaveBeenCalled()
@@ -734,18 +599,7 @@ describe("ScheduleWorkspace", () => {
 
     const onOpenBots = vi.fn()
     const zeroBotAgenda = render(
-      <ScheduleWorkspace
-        view="agenda"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[]}
-        botsLoading={false}
-        occurrences={[]}
-        onOpenBots={onOpenBots}
-      />,
+      makeWorkspaceElement({ view: "agenda", bots: [], botsLoading: false, occurrences: [], onOpenBots }),
     )
     expect(zeroBotAgenda.queryByText(/Ask a bot to set up a schedule/i)).toBeNull()
     expect(zeroBotAgenda.getByTestId(tid.scheduleAskBot)).toHaveTextContent("Create a bot")
@@ -754,18 +608,7 @@ describe("ScheduleWorkspace", () => {
     zeroBotAgenda.unmount()
 
     const loadingBotsAgenda = render(
-      <ScheduleWorkspace
-        view="agenda"
-        onViewChange={vi.fn()}
-        anchorDate={ANCHOR}
-        onAnchorDateChange={vi.fn()}
-        selectedBotId={null}
-        onSelectedBotIdChange={vi.fn()}
-        bots={[]}
-        botsLoading
-        occurrences={[]}
-        onOpenBots={onOpenBots}
-      />,
+      makeWorkspaceElement({ view: "agenda", bots: [], botsLoading: true, occurrences: [], onOpenBots }),
     )
     expect(loadingBotsAgenda.queryByRole("button", { name: "Create a bot" })).toBeNull()
     loadingBotsAgenda.unmount()

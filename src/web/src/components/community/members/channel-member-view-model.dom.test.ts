@@ -234,8 +234,54 @@ function Harness({ modelProps }: { modelProps: ReturnType<typeof props> }) {
   return model.manageMembersDialog
 }
 
+function privateServer(channelIds = ["channel_1"]) {
+  return {
+    categories: [{ private: true, channels: channelIds.map((id) => ({ id })) }],
+  }
+}
+
+function privateThreadProps(overrides: Record<string, unknown> = {}) {
+  return props({
+    channelId: "thread_1",
+    channelName: "topic",
+    currentServer: privateServer(["parent_1"]),
+    channelInServer: null,
+    currentChannelMeta: { name: "topic", parentChannelId: "parent_1", creatorId: "viewer_1" },
+    isChildChannel: true,
+    isNotifyUnit: true,
+    ...overrides,
+  })
+}
+
+function seedPrivateThreadRoster() {
+  mocks.channelMembers.set("thread_1", [
+    member("viewer_1", "Viewer", { isCreator: true }),
+    member("alice_1", "Alice"),
+  ])
+  mocks.channelMembers.set("parent_1", [
+    member("viewer_1", "Viewer"),
+    member("alice_1", "Alice"),
+    member("bob_1", "Bob"),
+  ])
+}
+
 function renderHarness(modelProps: ReturnType<typeof props>) {
   return React.createElement(Harness, { modelProps })
+}
+
+function mountHarness(modelProps: ReturnType<typeof props>) {
+  let renderer!: ReturnType<typeof rtlRender>
+  act(() => {
+    renderer = rtlRender(renderHarness(modelProps))
+  })
+  return {
+    renderer,
+    rerender: (next: ReturnType<typeof props>) => {
+      act(() => {
+        renderer.rerender(renderHarness(next))
+      })
+    },
+  }
 }
 
 function latestModel(): ReturnType<typeof useChannelMemberViewModel> {
@@ -435,26 +481,8 @@ describe("useChannelMemberViewModel", () => {
   })
 
   it("uses participants for the notify panel and the parent roster for mentions and add candidates", async () => {
-    mocks.channelMembers.set("thread_1", [
-      member("viewer_1", "Viewer", { isCreator: true }),
-      member("alice_1", "Alice"),
-    ])
-    mocks.channelMembers.set("parent_1", [
-      member("viewer_1", "Viewer"),
-      member("alice_1", "Alice"),
-      member("bob_1", "Bob"),
-    ])
-    act(() => {
-      rtlRender(renderHarness(props({
-        channelId: "thread_1",
-        channelName: "topic",
-        currentServer: { categories: [{ private: true, channels: [{ id: "parent_1" }] }] },
-        channelInServer: null,
-        currentChannelMeta: { name: "topic", parentChannelId: "parent_1", creatorId: "viewer_1" },
-        isChildChannel: true,
-        isNotifyUnit: true,
-      })))
-    })
+    seedPrivateThreadRoster()
+    mountHarness(privateThreadProps())
 
     expect(mockedUseChannelMembers).toHaveBeenCalledWith("thread_1", true, "server_1", "notify")
     expect(mockedUseChannelMembers).toHaveBeenCalledWith("parent_1", true, "server_1", "access")
@@ -492,15 +520,14 @@ describe("useChannelMemberViewModel", () => {
     mocks.channelProfiles.set("parent_1", new Map([["peer", { id: "peer", name: "Canonical", discriminator: "0042", avatar: "C", avatarVersion: 2, presence: "online" }]]))
     mocks.channelQueryState.set("parent_1", { resolved: true, loading: true, failed: false })
     mocks.channelQueryState.set("thread_1", { resolved: false, isError: true, failed: true })
-    const modelProps = props({ channelId: "thread_1", currentServer: { categories: [{ private: true, channels: [{ id: "parent_1" }] }] }, channelInServer: null, currentChannelMeta: { parentChannelId: "parent_1" }, isChildChannel: true, isNotifyUnit: true })
-    let renderer!: ReturnType<typeof rtlRender>
-    act(() => { renderer = rtlRender(renderHarness(modelProps)) })
+    const modelProps = privateThreadProps({ channelName: "general", currentChannelMeta: { parentChannelId: "parent_1" } })
+    const { rerender } = mountHarness(modelProps)
     expect(latestModel().composerMentionCandidates).toEqual({ loading: true, failed: false })
     expect(latestModel().composerMembers).toEqual([expect.objectContaining({ userId: "peer", name: "Canonical", discriminator: "0042", avatar: "C", status: "online" })])
     const parentRefetch = vi.fn().mockResolvedValue({})
     mocks.channelRefetches.set("parent_1", parentRefetch)
     mocks.channelQueryState.set("parent_1", { resolved: true, loading: false, failed: true })
-    act(() => renderer.rerender(renderHarness(modelProps)))
+    rerender(modelProps)
     expect(latestModel().composerMentionCandidates).toEqual({
       loading: false,
       failed: true,
@@ -510,140 +537,76 @@ describe("useChannelMemberViewModel", () => {
     expect(parentRefetch).toHaveBeenCalledTimes(1)
     expect(latestModel().composerMembers).toHaveLength(1)
     mocks.channelQueryState.set("parent_1", { resolved: true, loading: false, failed: false })
-    act(() => renderer.rerender(renderHarness(modelProps)))
+    rerender(modelProps)
     expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: false })
-    act(() => renderer.rerender(renderHarness({ ...modelProps, accessAllowed: false })))
+    rerender({ ...modelProps, accessAllowed: false })
     expect(latestModel().composerMembers).toEqual([])
   })
 
   it("gates thread candidates on both query sources and retries only unresolved sources", () => {
-    mocks.channelMembers.set("thread_1", [
-      member("viewer_1", "Viewer", { isCreator: true }),
-      member("alice_1", "Alice"),
-    ])
-    mocks.channelMembers.set("parent_1", [
-      member("viewer_1", "Viewer"),
-      member("alice_1", "Alice"),
-      member("bob_1", "Bob"),
-    ])
-    mocks.channelQueryState.set("thread_1", { resolved: false, isLoading: true })
-    mocks.channelQueryState.set("parent_1", { resolved: false, isLoading: true })
+    seedPrivateThreadRoster()
     const participantRefetch = vi.fn().mockResolvedValue({})
     const parentRefetch = vi.fn().mockResolvedValue({})
     mocks.channelRefetches.set("thread_1", participantRefetch)
     mocks.channelRefetches.set("parent_1", parentRefetch)
-    const modelProps = props({
-      channelId: "thread_1",
-      channelName: "topic",
-      currentServer: { categories: [{ private: true, channels: [{ id: "parent_1" }] }] },
-      channelInServer: null,
-      currentChannelMeta: { name: "topic", parentChannelId: "parent_1", creatorId: "viewer_1" },
-      isChildChannel: true,
-      isNotifyUnit: true,
-    })
-    let renderer: ReturnType<typeof rtlRender>
-    act(() => {
-      renderer = rtlRender(renderHarness(modelProps))
-    })
+    const modelProps = privateThreadProps()
+    mocks.channelQueryState.set("thread_1", { resolved: false, isLoading: true })
+    mocks.channelQueryState.set("parent_1", { resolved: false, isLoading: true })
+    const { rerender } = mountHarness(modelProps)
     act(() => {
       latestModel().memberPanelProps.onAddMember?.()
     })
 
-    let dialogProps = mockedAddMembersDialog.mock.calls.at(-1)![0]
-    expect(dialogProps.candidates).toEqual([])
-    expect(dialogProps.queryState).toEqual(expect.objectContaining({
-      resolved: false,
-      loading: true,
-      error: false,
-    }))
-    act(() => dialogProps.queryState.retry())
-    expect(participantRefetch).toHaveBeenCalledTimes(1)
-    expect(parentRefetch).toHaveBeenCalledTimes(1)
+    const cases = [
+      {
+        thread: { resolved: false, isLoading: true },
+        parent: { resolved: false, isLoading: true },
+        expectedState: { resolved: false, loading: true, error: false },
+        expectedCalls: [1, 1] as const,
+        initial: true,
+      },
+      {
+        thread: { resolved: false, isError: true },
+        parent: { resolved: true },
+        expectedState: { resolved: false, loading: false, error: true },
+        expectedCalls: [1, 0] as const,
+      },
+      {
+        thread: { resolved: true },
+        parent: { resolved: false, isLoading: true },
+        expectedState: { resolved: false, loading: true, error: false },
+        expectedCalls: [0, 1] as const,
+      },
+      {
+        thread: { resolved: true },
+        parent: { resolved: false, isError: true },
+        expectedState: { resolved: false, loading: false, error: true },
+        expectedCalls: [0, 1] as const,
+      },
+    ]
 
-    participantRefetch.mockClear()
-    parentRefetch.mockClear()
-    mocks.channelQueryState.set("thread_1", { resolved: false, isError: true })
-    mocks.channelQueryState.set("parent_1", { resolved: true })
-    act(() => {
-      renderer!.rerender(renderHarness(modelProps))
-    })
-
-    dialogProps = mockedAddMembersDialog.mock.calls.at(-1)![0]
-    expect(dialogProps.candidates).toEqual([])
-    expect(dialogProps.queryState).toEqual(expect.objectContaining({
-      resolved: false,
-      loading: false,
-      error: true,
-    }))
-    act(() => dialogProps.queryState.retry())
-    expect(participantRefetch).toHaveBeenCalledTimes(1)
-    expect(parentRefetch).not.toHaveBeenCalled()
-
-    participantRefetch.mockClear()
-    parentRefetch.mockClear()
-    mocks.channelQueryState.set("thread_1", { resolved: true })
-    mocks.channelQueryState.set("parent_1", { resolved: false, isLoading: true })
-    act(() => {
-      renderer!.rerender(renderHarness(modelProps))
-    })
-
-    dialogProps = mockedAddMembersDialog.mock.calls.at(-1)![0]
-    expect(dialogProps.candidates).toEqual([])
-    expect(dialogProps.queryState).toEqual(expect.objectContaining({
-      resolved: false,
-      loading: true,
-      error: false,
-    }))
-    act(() => dialogProps.queryState.retry())
-    expect(participantRefetch).not.toHaveBeenCalled()
-    expect(parentRefetch).toHaveBeenCalledTimes(1)
-
-    participantRefetch.mockClear()
-    parentRefetch.mockClear()
-    mocks.channelQueryState.set("parent_1", { resolved: false, isError: true })
-    act(() => {
-      renderer!.rerender(renderHarness(modelProps))
-    })
-
-    dialogProps = mockedAddMembersDialog.mock.calls.at(-1)![0]
-    expect(dialogProps.candidates).toEqual([])
-    expect(dialogProps.queryState).toEqual(expect.objectContaining({
-      resolved: false,
-      loading: false,
-      error: true,
-    }))
-    act(() => dialogProps.queryState.retry())
-    expect(participantRefetch).not.toHaveBeenCalled()
-    expect(parentRefetch).toHaveBeenCalledTimes(1)
+    for (const c of cases) {
+      if (!c.initial) {
+        participantRefetch.mockClear()
+        parentRefetch.mockClear()
+        mocks.channelQueryState.set("thread_1", c.thread)
+        mocks.channelQueryState.set("parent_1", c.parent)
+        rerender(modelProps)
+      }
+      const dialogProps = mockedAddMembersDialog.mock.calls.at(-1)![0]
+      expect(dialogProps.candidates).toEqual([])
+      expect(dialogProps.queryState).toEqual(expect.objectContaining(c.expectedState))
+      act(() => dialogProps.queryState.retry())
+      expect(participantRefetch).toHaveBeenCalledTimes(c.expectedCalls[0])
+      expect(parentRefetch).toHaveBeenCalledTimes(c.expectedCalls[1])
+    }
   })
 
   it("keeps composite candidates visible but read-only during a cached participant background error", () => {
-    mocks.channelMembers.set("thread_1", [
-      member("viewer_1", "Viewer", { isCreator: true }),
-      member("alice_1", "Alice"),
-    ])
-    mocks.channelMembers.set("parent_1", [
-      member("viewer_1", "Viewer"),
-      member("alice_1", "Alice"),
-      member("bob_1", "Bob"),
-    ])
-    mocks.channelQueryState.set("thread_1", {
-      resolved: true,
-      isError: true,
-      isFetching: true,
-    })
+    seedPrivateThreadRoster()
+    mocks.channelQueryState.set("thread_1", { resolved: true, isError: true, isFetching: true })
     mocks.channelQueryState.set("parent_1", { resolved: true })
-    act(() => {
-      rtlRender(renderHarness(props({
-        channelId: "thread_1",
-        channelName: "topic",
-        currentServer: { categories: [{ private: true, channels: [{ id: "parent_1" }] }] },
-        channelInServer: null,
-        currentChannelMeta: { name: "topic", parentChannelId: "parent_1", creatorId: "viewer_1" },
-        isChildChannel: true,
-        isNotifyUnit: true,
-      })))
-    })
+    mountHarness(privateThreadProps())
     act(() => {
       latestModel().memberPanelProps.onAddMember?.()
     })

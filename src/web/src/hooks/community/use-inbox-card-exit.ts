@@ -1,6 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
+import { prefersReducedMotion } from "@/lib/reduced-motion"
+
+export { prefersReducedMotion }
 
 type CachedCardBox = {
   left: number
@@ -18,11 +21,6 @@ const STRIP_ATTRS = [
   "data-slot",
   "tabindex",
 ] as const
-
-export function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-}
 
 function sanitizeGhostTree(root: HTMLElement) {
   for (const attr of STRIP_ATTRS) root.removeAttribute(attr)

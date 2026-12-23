@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
-import { dirname, relative, resolve, sep } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
+import { toPosix as toPosixPath } from "./ast-scan-helpers"
 
 export const MUTATION_HTTP_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const
 export type MutationHttpMethod = (typeof MUTATION_HTTP_METHODS)[number] | "ALL"
@@ -49,10 +50,6 @@ interface ParsedModuleInfo {
   exportedDeclarations: Map<string, ts.Node>
   reexportedSymbols: Map<string, { targetRepoPath: string; exportedName: string }>
   importedServerSymbols: Map<string, { targetRepoPath: string; importedName: string }>
-}
-
-function toPosixPath(filePath: string): string {
-  return filePath.split(sep).join("/")
 }
 
 function listNextRouteFiles(directory: string): string[] {

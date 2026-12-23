@@ -478,3 +478,13 @@ const StoredCommunityChannelResourceSchema = CommunityChannelResourceSchema.stri
 export function communityChannelResourceFromStorage(value: unknown): CommunityChannelResource {
   return StoredCommunityChannelResourceSchema.parse(value)
 }
+
+export {
+  asciiNoCase,
+  buildSinceResponse,
+  groupAttachmentsWithUrls,
+  parseChannelRefDestination,
+  parseCommunityMessageWindow,
+  parsePositiveSeqParam,
+  type GroupableAttachmentRow,
+} from "./message-window-helpers"

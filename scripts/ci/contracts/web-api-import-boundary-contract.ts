@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { dirname, relative, resolve, sep } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
+import { scriptKindFor, toPosix } from "./ast-scan-helpers"
 
 export interface WebApiBoundaryViolation {
   file: string
@@ -41,17 +42,6 @@ const API_SERVICES_PREFILTER_RE = /\bhono\b|@alook\/api|\.\.(?:\/|['"`])/
 
 const ALLOWED_WEB_VALUE_SPECIFIER = "@alook/api/services"
 const ALLOWED_WEB_TYPE_SPECIFIERS = new Set(["@alook/api/services", "@alook/api/types"])
-
-function toPosix(filePath: string): string {
-  return filePath.split(sep).join("/")
-}
-
-function scriptKindFor(filePath: string): ts.ScriptKind {
-  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX
-  if (filePath.endsWith(".jsx")) return ts.ScriptKind.JSX
-  if (filePath.endsWith(".js") || filePath.endsWith(".mjs") || filePath.endsWith(".cjs")) return ts.ScriptKind.JS
-  return ts.ScriptKind.TS
-}
 
 function isProductionSource(relPath: string): boolean {
   if (!SOURCE_EXT_RE.test(relPath)) return false

@@ -937,7 +937,6 @@
     padding-bottom: 32px;
   }
 
-  .hero-section-split .hero-clipboard,
   .hero-section-split .hero-providers,
   .hero-section-split .hero-ctas {
     grid-column: 1;

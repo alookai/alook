@@ -569,10 +569,54 @@ async function runPublicSessionLifecycle(backend: BuiltinBackendId): Promise<voi
   expect(events.filter((event) => event.type === "command_accepted" && event.commandId === "busy")).toHaveLength(1);
 }
 
-async function openRegisteredHarness(backend: BuiltinBackendId, label: string) {
-  const harness = installVendorHarness(backend);
+const SPAWN_DRIVERS = {
+  agy: AgyDriver,
+  claude: ClaudeDriver,
+  codex: CodexDriver,
+  "codex-app": CodexDriver,
+  "codex-cli": CodexDriver,
+  cursor: CursorDriver,
+  devin: DevinDriver,
+  grok: GrokDriver,
+} as const;
+
+function driverOpenSpy(backend: BuiltinBackendId): ReturnType<typeof vi.fn> {
+  const laneOwned = backend === "pi" || backend === "opencode";
+  const method = laneOwned ? "openLane" : "spawn";
+  const prototype = backend === "pi"
+    ? PiDriver.prototype
+    : backend === "opencode"
+      ? OpenCodeDriver.prototype
+      : SPAWN_DRIVERS[backend as keyof typeof SPAWN_DRIVERS].prototype;
+  return (prototype as unknown as Record<string, ReturnType<typeof vi.fn>>)[method]!;
+}
+
+function spyLaneStop(backend: BuiltinBackendId) {
+  if (backend === "pi") return vi.spyOn(SdkLane.prototype, "stop");
+  if (backend === "agy") return vi.spyOn(AgyAcpLane.prototype, "stop");
+  if (backend === "cursor") return vi.spyOn(CursorAcpLane.prototype, "stop");
+  if (backend === "devin") return vi.spyOn(DevinAcpLane.prototype, "stop");
+  if (backend === "grok") return vi.spyOn(GrokAcpLane.prototype, "stop");
+  if (backend === "opencode") return vi.spyOn(HarnessRuntimeLane.prototype, "stop");
+  return vi.spyOn(ProcessLane.prototype, "stop");
+}
+
+async function openRegisteredHarness(
+  backend: BuiltinBackendId,
+  label: string,
+  options: {
+    harness?: VendorHarness;
+    hostReleaseTimeoutMs?: number;
+    collect?: boolean;
+  } = {},
+) {
+  const harness = options.harness ?? installVendorHarness(backend);
   const host = createFakeAgentDriverHost();
-  const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry(), hostReleaseTimeoutMs: 50 });
+  const sdk = createAgentDriverSdkWithRegistry({
+    host,
+    registry: createBuiltinAgentDriverRegistry(),
+    ...(options.hostReleaseTimeoutMs !== undefined ? { hostReleaseTimeoutMs: options.hostReleaseTimeoutMs } : {}),
+  });
   const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-${label}-${backend}-`));
   workingDirectories.push(workingDirectory);
   const opened = await sdk.open({
@@ -582,15 +626,18 @@ async function openRegisteredHarness(backend: BuiltinBackendId, label: string) {
   });
   if (!opened.ok) throw new Error(opened.error.message);
   const events: Array<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>> = [];
-  const collecting = (async () => { for await (const event of opened.session.events) events.push(event as never); })();
+  const collecting = options.collect === false
+    ? Promise.resolve()
+    : (async () => { for await (const event of opened.session.events) events.push(event as never); })();
   return { session: opened.session, harness, host, events, collecting };
 }
 
 async function stopRegisteredHarness(
   backend: BuiltinBackendId,
   fixture: Awaited<ReturnType<typeof openRegisteredHarness>>,
+  forceAfterMs = 25,
 ): Promise<void> {
-  const stopping = fixture.session.stop({ reason: "shutdown", forceAfterMs: 25 });
+  const stopping = fixture.session.stop({ reason: "shutdown", forceAfterMs });
   if (backend === "claude") fixture.harness.processes[0]?.finish();
   await stopping;
   await fixture.session.closed;
@@ -797,15 +844,7 @@ describe.each(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "o
       const harness = installVendorHarness(backend);
       let releaseOpen!: () => void;
       const openGate = new Promise<void>((resolve) => { releaseOpen = resolve; });
-      const laneOwned = backend === "pi" || backend === "opencode";
-      const method = laneOwned ? "openLane" : "spawn";
-      const prototype = backend === "pi"
-        ? PiDriver.prototype
-        : backend === "opencode"
-          ? OpenCodeDriver.prototype
-        : ({ agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, devin: DevinDriver, grok: GrokDriver, opencode: OpenCodeDriver } as const)[backend].prototype;
-      const existing = (prototype as unknown as Record<string, ReturnType<typeof vi.fn>>)[method]!;
-      existing.mockImplementationOnce(async (...args: unknown[]) => {
+      driverOpenSpy(backend).mockImplementationOnce(async () => {
         await openGate;
         if (backend === "pi") return harness.lanes[0] ?? new SdkLane({
           isStreaming: false,
@@ -816,62 +855,37 @@ describe.each(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "o
         harness.processes.push(process);
         return { process };
       });
-      const host = createFakeAgentDriverHost();
-      const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry(), hostReleaseTimeoutMs: 20 });
-      const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-race-${backend}-`));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend,
-        config: configs[backend] as never,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: `race-${backend}` },
+      const { session, host, events, collecting } = await openRegisteredHarness(backend, "race", {
+        harness,
+        hostReleaseTimeoutMs: 20,
       });
-      if (!opened.ok) throw new Error(opened.error.message);
-      const events: string[] = [];
-      const collecting = (async () => { for await (const event of opened.session.events) events.push(event.type); })();
       const settlementOrder: string[] = [];
-      void opened.session.closed.then(() => { settlementOrder.push("session_closed"); });
-      const starting = opened.session.start({ id: "racing", kind: "user", text: "racing" });
+      void session.closed.then(() => { settlementOrder.push("session_closed"); });
+      const starting = session.start({ id: "racing", kind: "user", text: "racing" });
       void starting.then(() => { settlementOrder.push("start_resolved"); });
-      const stopping = opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
+      const stopping = session.stop({ reason: "shutdown", forceAfterMs: 10 });
       releaseOpen();
       expect(await starting).toMatchObject({ status: "rejected" });
       expect(await stopping).toMatchObject({ status: "accepted" });
-      await opened.session.closed;
+      await session.closed;
       await starting;
       await collecting;
+      const eventTypes = events.map((event) => event.type);
       expect(settlementOrder.indexOf("session_closed")).toBeLessThan(settlementOrder.indexOf("start_resolved"));
-      expect(events.filter((type) => type === "command_failed")).toHaveLength(1);
-      expect(events).not.toContain("command_accepted");
-      expect(events.at(-1)).toBe("session_closed");
+      expect(eventTypes.filter((type) => type === "command_failed")).toHaveLength(1);
+      expect(eventTypes).not.toContain("command_accepted");
+      expect(eventTypes.at(-1)).toBe("session_closed");
       expect(host.releases).toHaveLength(1);
     });
 
     it("scrubs and releases a registered-adapter failed start", async () => {
-      installVendorHarness(backend);
-      const laneOwned = backend === "pi" || backend === "opencode";
-      const method = laneOwned ? "openLane" : "spawn";
-      const prototype = backend === "pi"
-        ? PiDriver.prototype
-        : backend === "opencode"
-          ? OpenCodeDriver.prototype
-          : ({ agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, devin: DevinDriver, grok: GrokDriver } as const)[backend].prototype;
-      (prototype as unknown as Record<string, ReturnType<typeof vi.fn>>)[method]!.mockRejectedValueOnce(
+      const harness = installVendorHarness(backend);
+      driverOpenSpy(backend).mockRejectedValueOnce(
         new Error("apiKey=supersecret failed at /Users/Alice Smith/private key.json"),
       );
-      const host = createFakeAgentDriverHost();
-      const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-      const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-failed-${backend}-`));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend,
-        config: configs[backend] as never,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: `failed-${backend}` },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
-      const events: Array<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>> = [];
-      const collecting = (async () => { for await (const event of opened.session.events) events.push(event as never); })();
-      expect(await opened.session.start({ id: "failed", kind: "user", text: "failed" })).toMatchObject({ status: "rejected" });
-      const closed = await opened.session.closed;
+      const { session, host, events, collecting } = await openRegisteredHarness(backend, "failed", { harness });
+      expect(await session.start({ id: "failed", kind: "user", text: "failed" })).toMatchObject({ status: "rejected" });
+      const closed = await session.closed;
       await collecting;
       expect(closed.outcome).toBe("failed_to_start");
       expect(JSON.stringify({ closed, events })).not.toMatch(/supersecret|Alice Smith|private key/);
@@ -880,100 +894,46 @@ describe.each(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "o
     });
 
     it("settles stop before start through the public session and releases exactly once", async () => {
-      installVendorHarness(backend);
-      const host = createFakeAgentDriverHost();
-      const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-      const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-prestart-${backend}-`));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend,
-        config: configs[backend] as never,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: `prestart-${backend}` },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
-      expect(await opened.session.stop({ reason: "shutdown", forceAfterMs: 10 })).toMatchObject({ status: "accepted" });
-      expect((await opened.session.closed).outcome).toBe("stopped");
+      const { session, host } = await openRegisteredHarness(backend, "prestart", { collect: false });
+      expect(await session.stop({ reason: "shutdown", forceAfterMs: 10 })).toMatchObject({ status: "accepted" });
+      expect((await session.closed).outcome).toBe("stopped");
       expect(host.releases).toHaveLength(1);
-      expect(await opened.session.start({ id: "late", kind: "user", text: "late" })).toMatchObject({ status: "rejected", reason: "closed" });
+      expect(await session.start({ id: "late", kind: "user", text: "late" })).toMatchObject({ status: "rejected", reason: "closed" });
     });
 
     it("settles a physical stop rejection as forced and still releases exactly once", async () => {
       const harness = installVendorHarness(backend);
-      const laneStop = backend === "pi"
-        ? vi.spyOn(SdkLane.prototype, "stop")
-        : backend === "agy"
-          ? vi.spyOn(AgyAcpLane.prototype, "stop")
-        : backend === "cursor"
-          ? vi.spyOn(CursorAcpLane.prototype, "stop")
-          : backend === "devin"
-            ? vi.spyOn(DevinAcpLane.prototype, "stop")
-          : backend === "grok"
-            ? vi.spyOn(GrokAcpLane.prototype, "stop")
-          : backend === "opencode"
-            ? vi.spyOn(HarnessRuntimeLane.prototype, "stop")
-          : vi.spyOn(ProcessLane.prototype, "stop");
-      laneStop.mockRejectedValueOnce(new Error("dispose rejected at /Users/Alice/private"));
-      const host = createFakeAgentDriverHost();
-      const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-      const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-reject-stop-${backend}-`));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend,
-        config: configs[backend] as never,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: `reject-stop-${backend}` },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
+      spyLaneStop(backend).mockRejectedValueOnce(new Error("dispose rejected at /Users/Alice/private"));
+      const { session, host } = await openRegisteredHarness(backend, "reject-stop", { harness, collect: false });
       await settlePromptAdmission(
         backend,
         harness,
         1,
-        opened.session.start({ id: "reject-stop", kind: "user", text: "start" }),
+        session.start({ id: "reject-stop", kind: "user", text: "start" }),
       );
-      const receipt = await opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
+      const receipt = await session.stop({ reason: "shutdown", forceAfterMs: 10 });
       expect(receipt.status).toBe("failed");
       expect(JSON.stringify(receipt)).not.toContain("/Users/Alice");
-      expect(await opened.session.closed).toMatchObject({ outcome: "forced", cleanup: { status: "failed", error: { code: "stop_failed" } } });
+      expect(await session.closed).toMatchObject({ outcome: "forced", cleanup: { status: "failed", error: { code: "stop_failed" } } });
       expect(host.releases).toHaveLength(1);
     });
 
     it("forces a bounded stop and releases the registered adapter when its physical lane hangs", async () => {
       const harness = installVendorHarness(backend);
-      const laneStop = backend === "pi"
-        ? vi.spyOn(SdkLane.prototype, "stop")
-        : backend === "agy"
-          ? vi.spyOn(AgyAcpLane.prototype, "stop")
-        : backend === "cursor"
-          ? vi.spyOn(CursorAcpLane.prototype, "stop")
-          : backend === "devin"
-            ? vi.spyOn(DevinAcpLane.prototype, "stop")
-          : backend === "grok"
-            ? vi.spyOn(GrokAcpLane.prototype, "stop")
-          : backend === "opencode"
-            ? vi.spyOn(HarnessRuntimeLane.prototype, "stop")
-          : vi.spyOn(ProcessLane.prototype, "stop");
-      laneStop.mockImplementationOnce(() => new Promise<void>(() => {}));
-      const host = createFakeAgentDriverHost();
-      const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-      const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-force-${backend}-`));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend,
-        config: configs[backend] as never,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: `force-${backend}` },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
+      spyLaneStop(backend).mockImplementationOnce(() => new Promise<void>(() => {}));
+      const { session, host } = await openRegisteredHarness(backend, "force", { harness, collect: false });
       await settlePromptAdmission(
         backend,
         harness,
         1,
-        opened.session.start({ id: "force", kind: "user", text: "force" }),
+        session.start({ id: "force", kind: "user", text: "force" }),
       );
       vi.useFakeTimers();
       try {
-        const stopPromise = opened.session.stop({ reason: "stalled", forceAfterMs: 1 });
+        const stopPromise = session.stop({ reason: "stalled", forceAfterMs: 1 });
         await vi.advanceTimersByTimeAsync(5_100);
         expect(await stopPromise).toMatchObject({ status: "accepted" });
-        const closed = await opened.session.closed;
+        const closed = await session.closed;
         expect(closed).toMatchObject({ outcome: "forced", cleanup: { status: "timed_out", error: { code: "lane_stop_timeout" } } });
       } finally {
         vi.useRealTimers();
@@ -983,32 +943,21 @@ describe.each(["claude", "codex-app", "codex-cli", "cursor", "devin", "grok", "o
     });
 
     it("closes as crashed on an unexpected registered-backend physical exit and releases exactly once", async () => {
-      const harness = installVendorHarness(backend);
-      const host = createFakeAgentDriverHost();
-      const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-      const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-crash-${backend}-`));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend,
-        config: configs[backend] as never,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: `crash-${backend}` },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
-      const events: string[] = [];
-      const collecting = (async () => { for await (const event of opened.session.events) events.push(event.type); })();
+      const { session, harness, host, events, collecting } = await openRegisteredHarness(backend, "crash");
       expect(await settlePromptAdmission(
         backend,
         harness,
         1,
-        opened.session.start({ id: "crash", kind: "user", text: "crash" }),
+        session.start({ id: "crash", kind: "user", text: "crash" }),
       )).toMatchObject({ status: "accepted" });
       if (backend === "pi") harness.lanes[0]!.reportUnexpectedExit();
       else if (backend === "opencode") harness.openCodeLanes[0]!.reportUnexpectedExit();
       else harness.processes[0]!.finish(17, null);
-      expect((await opened.session.closed).outcome).toBe("crashed");
+      expect((await session.closed).outcome).toBe("crashed");
       await collecting;
-      expect(events).toContain("session_failed");
-      expect(events.at(-1)).toBe("session_closed");
+      const eventTypes = events.map((event) => event.type);
+      expect(eventTypes).toContain("session_failed");
+      expect(eventTypes.at(-1)).toBe("session_closed");
       expect(host.releases).toHaveLength(1);
       expect(host.releases[0]?.reason).toBe("crash");
     });
@@ -1019,23 +968,13 @@ describe("pi registered public-session lifecycle conformance", () => {
   it("completes a clean SDK dispose before the force timer without waiting for its deadline", async () => {
     vi.useFakeTimers();
     try {
-      const harness = installVendorHarness("pi");
-      const host = createFakeAgentDriverHost();
-      const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-      const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-clean-dispose-pi-"));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend: "pi",
-        config: configs.pi,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "clean-dispose-pi" },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
-      await opened.session.start({ id: "clean-dispose", kind: "user", text: "clean" });
+      const { session, harness } = await openRegisteredHarness("pi", "clean-dispose", { collect: false });
+      await session.start({ id: "clean-dispose", kind: "user", text: "clean" });
       harness.handles[0]!.isStreaming = false;
       await vi.advanceTimersByTimeAsync(25);
-      const stopped = opened.session.stop({ reason: "shutdown", forceAfterMs: 60_000 });
+      const stopped = session.stop({ reason: "shutdown", forceAfterMs: 60_000 });
       expect(await stopped).toMatchObject({ status: "accepted" });
-      expect((await opened.session.closed).outcome).toBe("stopped");
+      expect((await session.closed).outcome).toBe("stopped");
       expect(harness.handles[0]!.dispose).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -1047,75 +986,48 @@ describe("pi registered public-session lifecycle conformance", () => {
 describe("codex persistent terminal ownership", () => {
   it("keeps turn B active when turn A's terminal is duplicated after B starts", async () => {
     const backend = "codex-cli" as const;
-    const harness = installVendorHarness(backend);
-    const host = createFakeAgentDriverHost();
-    const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-    const workingDirectory = mkdtempSync(join(tmpdir(), `agent-driver-terminal-owner-${backend}-`));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend,
-      config: configs[backend] as never,
-      launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: `terminal-owner-${backend}` },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event as never); })();
+    const fixture = await openRegisteredHarness(backend, "terminal-owner");
+    const { session, harness, events } = fixture;
 
-    const firstPending = opened.session.start({ id: "first", kind: "user", text: "first" });
+    const firstPending = session.start({ id: "first", kind: "user", text: "first" });
     const first = await settlePromptAdmission(backend, harness, 1, firstPending);
     expect(first.status).toBe("accepted");
     harness.completeTurn(1);
     await settle();
-    const secondPending = opened.session.send({ id: "second", kind: "user", text: "second" });
+    const secondPending = session.send({ id: "second", kind: "user", text: "second" });
     const second = await settlePromptAdmission(backend, harness, 2, secondPending);
     expect(second.status).toBe("accepted");
     await settle();
     harness.duplicateTurn(1);
     await settle();
-    expect(opened.session.snapshot().activeTurn?.turnId).toBe(second.status === "accepted" ? second.turnId : "unreachable");
+    expect(session.snapshot().activeTurn?.turnId).toBe(second.status === "accepted" ? second.turnId : "unreachable");
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(1);
     harness.completeTurn(2);
     await settle();
-    expect(opened.session.snapshot().activeTurn).toBeUndefined();
+    expect(session.snapshot().activeTurn).toBeUndefined();
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(2);
-    await opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    await stopRegisteredHarness(backend, fixture, 10);
   });
 });
 
 describe("cursor persistent ACP ownership", () => {
   it("steers a busy message on the wire and lets only the current JSON-RPC id settle the root", async () => {
-    const harness = installVendorHarness("cursor");
-    const host = createFakeAgentDriverHost();
-    const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-terminal-owner-cursor-"));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend: "cursor",
-      config: configs.cursor,
-      launch: {
-        workingDirectory,
-        instructions: { format: "markdown", content: "" },
-        launchId: "terminal-owner-cursor",
-      },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, "cursor">> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+    const fixture = await openRegisteredHarness("cursor", "terminal-owner");
+    const { session, harness, events } = fixture;
 
-    expect(await opened.session.start({ id: "first", kind: "user", text: "same" }))
+    expect(await session.start({ id: "first", kind: "user", text: "same" }))
       .toMatchObject({ status: "accepted" });
     expect(harness.stdinMessages.filter((message) => message.method === "session/prompt")).toHaveLength(1);
-    expect(await opened.session.send({ id: "second", kind: "user", text: "same" }))
+    expect(await session.send({ id: "second", kind: "user", text: "same" }))
       .toMatchObject({ status: "accepted", delivery: "steer", commandId: "second" });
     expect(harness.stdinMessages.filter((message) => message.method === "session/prompt")).toHaveLength(2);
-    expect(opened.session.snapshot().activeTurn?.commandIds).toEqual(["first", "second"]);
+    expect(session.snapshot().activeTurn?.commandIds).toEqual(["first", "second"]);
 
     harness.completeTurn(1);
     await settle();
     harness.duplicateTurn(1);
     await settle();
-    expect(opened.session.snapshot().activeTurn?.commandIds).toEqual(["first", "second"]);
+    expect(session.snapshot().activeTurn?.commandIds).toEqual(["first", "second"]);
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(0);
 
     harness.completeTurn(2);
@@ -1125,33 +1037,17 @@ describe("cursor persistent ACP ownership", () => {
       result: { outcome: "success" },
     }]);
     expect(harness.processes).toHaveLength(1);
-    await opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    await stopRegisteredHarness("cursor", fixture, 10);
   });
 
   it("keeps ten sequential public root turns on one process and one ACP session", async () => {
-    const harness = installVendorHarness("cursor");
-    const host = createFakeAgentDriverHost();
-    const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-ten-turn-cursor-"));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend: "cursor",
-      config: configs.cursor,
-      launch: {
-        workingDirectory,
-        instructions: { format: "markdown", content: "" },
-        launchId: "ten-turn-cursor",
-      },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, "cursor">> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+    const fixture = await openRegisteredHarness("cursor", "ten-turn");
+    const { session, harness, events } = fixture;
 
     for (let turn = 1; turn <= 10; turn += 1) {
       const receipt = turn === 1
-        ? await opened.session.start({ id: `cursor-${turn}`, kind: "user", text: "same" })
-        : await opened.session.send({ id: `cursor-${turn}`, kind: "user", text: "same" });
+        ? await session.start({ id: `cursor-${turn}`, kind: "user", text: "same" })
+        : await session.send({ id: `cursor-${turn}`, kind: "user", text: "same" });
       expect(receipt.status).toBe("accepted");
       harness.completeTurn(turn);
       await vi.waitFor(() => {
@@ -1162,34 +1058,21 @@ describe("cursor persistent ACP ownership", () => {
     expect(harness.contexts).toHaveLength(1);
     expect(harness.stdinMessages.filter((message) => message.method === "session/new")).toHaveLength(1);
     expect(harness.stdinMessages.filter((message) => message.method === "session/prompt")).toHaveLength(10);
-    await opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    await collecting;
+    await stopRegisteredHarness("cursor", fixture, 10);
   });
 });
 
 describe("claude persistent transport ownership", () => {
   it("accepts identical legitimate terminals while a late prior-turn duplicate stays fenced on one process", async () => {
-    const backend = "claude" as const;
-    const harness = installVendorHarness(backend);
-    const host = createFakeAgentDriverHost();
-    const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-terminal-owner-claude-"));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend,
-      config: configs.claude,
-      launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "terminal-owner-claude" },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, "claude">> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+    const fixture = await openRegisteredHarness("claude", "terminal-owner");
+    const { session, harness, events } = fixture;
 
-    const first = await opened.session.start({ id: "first", kind: "user", text: "same" });
+    const first = await session.start({ id: "first", kind: "user", text: "same" });
     expect(first.status).toBe("accepted");
     harness.sessionReady(1);
     harness.completeTurn(1);
     await settle();
-    const second = await opened.session.send({ id: "second", kind: "user", text: "same" });
+    const second = await session.send({ id: "second", kind: "user", text: "same" });
     expect(second.status).toBe("accepted");
     expect(harness.processes).toHaveLength(1);
     harness.sessionReady(2);
@@ -1198,42 +1081,26 @@ describe("claude persistent transport ownership", () => {
       harness.duplicateTurn(1);
     }
     await settle();
-    expect(opened.session.snapshot().activeTurn?.turnId).toBe(second.status === "accepted" ? second.turnId : "unreachable");
+    expect(session.snapshot().activeTurn?.turnId).toBe(second.status === "accepted" ? second.turnId : "unreachable");
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(1);
 
     harness.completeTurn(2);
     await settle();
-    expect(opened.session.snapshot().activeTurn).toBeUndefined();
+    expect(session.snapshot().activeTurn).toBeUndefined();
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(2);
     expect(harness.contexts).toHaveLength(1);
-    const stopping = opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    harness.processes[0]!.finish();
-    await stopping;
-    await collecting;
+    await stopRegisteredHarness("claude", fixture, 10);
   });
 
   it("drops stale errored-result side effects before they can poison the active turn", async () => {
-    const harness = installVendorHarness("claude");
-    const sdk = createAgentDriverSdkWithRegistry({
-      host: createFakeAgentDriverHost(),
-      registry: createBuiltinAgentDriverRegistry(),
-    });
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-stale-error-claude-"));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend: "claude",
-      config: configs.claude,
-      launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "stale-error-claude" },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, "claude">> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+    const fixture = await openRegisteredHarness("claude", "stale-error");
+    const { session, harness, events } = fixture;
 
-    await opened.session.start({ id: "first", kind: "user", text: "first" });
+    await session.start({ id: "first", kind: "user", text: "first" });
     harness.sessionReady(1);
     harness.completeTurn(1);
     await settle();
-    const second = await opened.session.send({ id: "second", kind: "user", text: "second" });
+    const second = await session.send({ id: "second", kind: "user", text: "second" });
     expect(second.status).toBe("accepted");
     harness.sessionReady(2);
     harness.duplicateTurn(1, {
@@ -1242,7 +1109,7 @@ describe("claude persistent transport ownership", () => {
       usage: { input_tokens: 99, output_tokens: 99 },
     });
     await settle();
-    expect(opened.session.snapshot().activeTurn?.turnId).toBe(second.status === "accepted" ? second.turnId : "unreachable");
+    expect(session.snapshot().activeTurn?.turnId).toBe(second.status === "accepted" ? second.turnId : "unreachable");
     expect(events.filter((event) => event.type === "diagnostic")).toHaveLength(0);
     expect(events.filter((event) => event.type === "token_usage")).toHaveLength(0);
 
@@ -1251,34 +1118,18 @@ describe("claude persistent transport ownership", () => {
     const completions = events.filter((event) => event.type === "turn_completed");
     expect(completions).toHaveLength(2);
     expect(completions.at(-1)).toMatchObject({ result: { outcome: "success" } });
-    const stopping = opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    harness.processes[0]!.finish();
-    await stopping;
-    await collecting;
+    await stopRegisteredHarness("claude", fixture, 10);
   });
 
   it("fences a prior-turn stdout tail until the next root replay acknowledgement", async () => {
-    const harness = installVendorHarness("claude");
-    const sdk = createAgentDriverSdkWithRegistry({
-      host: createFakeAgentDriverHost(),
-      registry: createBuiltinAgentDriverRegistry(),
-    });
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-cross-turn-tail-claude-"));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend: "claude",
-      config: configs.claude,
-      launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "cross-turn-tail-claude" },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, "claude">> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+    const fixture = await openRegisteredHarness("claude", "cross-turn-tail");
+    const { session, harness, events } = fixture;
 
-    await opened.session.start({ id: "first", kind: "user", text: "first" });
+    await session.start({ id: "first", kind: "user", text: "first" });
     harness.sessionReady(1);
     harness.completeTurn(1);
     await settle();
-    expect(await opened.session.send({ id: "second", kind: "user", text: "second" }))
+    expect(await session.send({ id: "second", kind: "user", text: "second" }))
       .toMatchObject({ status: "accepted" });
 
     harness.emitProvider({ type: "assistant", message: { content: [{ type: "text", text: "LATE_A" }] } });
@@ -1311,32 +1162,16 @@ describe("claude persistent transport ownership", () => {
     expect(events.filter((event) => event.type === "tool_started")).toMatchObject([{ name: "CurrentTool" }]);
     expect(harness.processes).toHaveLength(1);
 
-    const stopping = opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    harness.processes[0]!.finish();
-    await stopping;
-    await collecting;
+    await stopRegisteredHarness("claude", fixture, 10);
   });
 
   it.each([true, false] as const)(
     "drops provider work after a final result (%s chunk) and starts B on the same process",
     async (sameChunk) => {
-      const harness = installVendorHarness("claude");
-      const sdk = createAgentDriverSdkWithRegistry({
-        host: createFakeAgentDriverHost(),
-        registry: createBuiltinAgentDriverRegistry(),
-      });
-      const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-terminal-tail-claude-"));
-      workingDirectories.push(workingDirectory);
-      const opened = await sdk.open({
-        backend: "claude",
-        config: configs.claude,
-        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "terminal-tail-claude" },
-      });
-      if (!opened.ok) throw new Error(opened.error.message);
-      const events: Array<AgentEvent<BuiltinBackendSpecs, "claude">> = [];
-      const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+      const fixture = await openRegisteredHarness("claude", "terminal-tail");
+      const { session, harness, events } = fixture;
 
-      await opened.session.start({ id: "first", kind: "user", text: "first" });
+      await session.start({ id: "first", kind: "user", text: "first" });
       harness.sessionReady(1);
       harness.completeTurnWithTail(1, [
         { type: "assistant", message: { content: [{ type: "text", text: "late text" }] } },
@@ -1344,43 +1179,27 @@ describe("claude persistent transport ownership", () => {
         { type: "system", subtype: "status", status: "late-progress" },
       ], sameChunk);
       await settle();
-      expect(opened.session.snapshot().activeTurn).toBeUndefined();
+      expect(session.snapshot().activeTurn).toBeUndefined();
       expect(events.filter((event) => event.type === "assistant_message_completed")).toHaveLength(0);
       expect(events.filter((event) => event.type === "tool_started")).toHaveLength(0);
       expect(events.filter((event) => event.type === "internal_progress")).toHaveLength(0);
 
-      const second = await opened.session.send({ id: "second", kind: "user", text: "second" });
+      const second = await session.send({ id: "second", kind: "user", text: "second" });
       expect(second.status).toBe("accepted");
       expect(harness.processes).toHaveLength(1);
       harness.sessionReady(2);
       harness.completeTurn(2);
       await settle();
       expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(2);
-      const stopping = opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-      harness.processes[0]!.finish();
-      await stopping;
-      await collecting;
+      await stopRegisteredHarness("claude", fixture, 10);
     },
   );
 
   it("delivers high-frequency FIFO steering inside one turn and one process across a follow-on provider segment", async () => {
-    const harness = installVendorHarness("claude");
-    const sdk = createAgentDriverSdkWithRegistry({
-      host: createFakeAgentDriverHost(),
-      registry: createBuiltinAgentDriverRegistry(),
-    });
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-steering-claude-"));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend: "claude",
-      config: configs.claude,
-      launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "steering-claude" },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, "claude">> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+    const fixture = await openRegisteredHarness("claude", "steering");
+    const { session, harness, events } = fixture;
 
-    await opened.session.start({ id: "root", kind: "user", text: "root" });
+    await session.start({ id: "root", kind: "user", text: "root" });
     harness.sessionReady(1);
     harness.replayClaudeInput(0);
     harness.emitProvider({
@@ -1394,7 +1213,7 @@ describe("claude persistent transport ownership", () => {
       text: `steer-${index + 1}`,
     }));
     for (const message of steering) {
-      expect(await opened.session.send({ id: message.id, kind: "user", text: message.text }))
+      expect(await session.send({ id: message.id, kind: "user", text: message.text }))
         .toMatchObject({ status: "accepted", delivery: "steer", commandId: message.id });
     }
     expect(harness.stdinMessages).toHaveLength(9);
@@ -1416,7 +1235,7 @@ describe("claude persistent transport ownership", () => {
     expect(new Set(wireUuids).size).toBe(9);
     expect(wireUuids).toEqual(harness.claudeInputUuids.slice(1));
     await vi.waitFor(() => {
-      expect(opened.session.snapshot()).toMatchObject({
+      expect(session.snapshot()).toMatchObject({
         activeTurn: { commandIds: ["root", ...steering.map((message) => message.id)] },
         queuedCommands: [],
       });
@@ -1431,7 +1250,7 @@ describe("claude persistent transport ownership", () => {
     harness.resultForClaudeInput(0);
     await settle();
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(0);
-    expect(opened.session.snapshot().activeTurn).toBeDefined();
+    expect(session.snapshot().activeTurn).toBeDefined();
 
     for (let index = 1; index <= steering.length; index += 1) harness.replayClaudeInput(index);
     harness.resultForClaudeInput(1);
@@ -1448,30 +1267,16 @@ describe("claude persistent transport ownership", () => {
     });
     expect(harness.processes).toHaveLength(1);
 
-    const stopping = opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    harness.processes[0]!.finish();
-    await stopping;
-    await collecting;
+    await stopRegisteredHarness("claude", fixture, 10);
   });
 
   it("keeps ten sequential turns on one stdin/stdout process", async () => {
-    const harness = installVendorHarness("claude");
-    const host = createFakeAgentDriverHost();
-    const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });
-    const workingDirectory = mkdtempSync(join(tmpdir(), "agent-driver-terminal-tail-claude-"));
-    workingDirectories.push(workingDirectory);
-    const opened = await sdk.open({
-      backend: "claude",
-      config: configs.claude,
-      launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "terminal-tail-claude" },
-    });
-    if (!opened.ok) throw new Error(opened.error.message);
-    const events: Array<AgentEvent<BuiltinBackendSpecs, "claude">> = [];
-    const collecting = (async () => { for await (const event of opened.session.events) events.push(event); })();
+    const fixture = await openRegisteredHarness("claude", "terminal-tail");
+    const { session, harness, events } = fixture;
     for (let turn = 1; turn <= 10; turn += 1) {
       const receipt = turn === 1
-        ? await opened.session.start({ id: `message-${turn}`, kind: "user", text: `turn-${turn}` })
-        : await opened.session.send({ id: `message-${turn}`, kind: "user", text: `turn-${turn}` });
+        ? await session.start({ id: `message-${turn}`, kind: "user", text: `turn-${turn}` })
+        : await session.send({ id: `message-${turn}`, kind: "user", text: `turn-${turn}` });
       expect(receipt.status).toBe("accepted");
       harness.sessionReady(turn);
       harness.completeTurn(turn);
@@ -1480,10 +1285,7 @@ describe("claude persistent transport ownership", () => {
     expect(harness.processes).toHaveLength(1);
     expect(harness.contexts).toHaveLength(1);
     expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(10);
-    const stopping = opened.session.stop({ reason: "shutdown", forceAfterMs: 10 });
-    harness.processes[0]!.finish();
-    await stopping;
-    await collecting;
+    await stopRegisteredHarness("claude", fixture, 10);
   });
 });
 

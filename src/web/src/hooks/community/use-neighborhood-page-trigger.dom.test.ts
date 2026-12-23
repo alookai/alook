@@ -340,43 +340,59 @@ describe("bidirectional eviction ping-pong protection", () => {
 
   const flushRaf = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
 
-  it("stops ?since= <-> ?cursor= ping-pong on collapsed windows (scrollHeight <= 3.25*H) and only steps on explicit user input", async () => {
-    const { root, scrollRef, state } = makeMutableScrollRoot({ clientHeight: 800, scrollHeight: 2000, scrollTop: 1200 })
-    const olderCompletions: Array<(r: MessageRequestResult) => void> = []
-    const newerCompletions: Array<(r: MessageRequestResult) => void> = []
-    const onLoadOlder = vi.fn(() => ({
+  function makeDeferredLoader() {
+    const completions: Array<(r: MessageRequestResult) => void> = []
+    const onLoad = vi.fn(() => ({
       accepted: true as const,
-      completed: new Promise<MessageRequestResult>((resolve) => olderCompletions.push(resolve)),
+      completed: new Promise<MessageRequestResult>((resolve) => completions.push(resolve)),
     }))
-    const onLoadNewer = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>((resolve) => newerCompletions.push(resolve)),
-    }))
-    const w1 = {}
+    return { completions, onLoad }
+  }
+
+  function mountDual(
+    scroll: { clientHeight: number; scrollHeight: number; scrollTop: number },
+    overrides: Partial<DualProps> = {},
+  ) {
+    const { root, scrollRef, state } = makeMutableScrollRoot(scroll)
+    const older = makeDeferredLoader()
+    const newer = makeDeferredLoader()
     const base: DualProps = {
       scrollRef,
       count: 400,
       olderHasMore: false,
-      newerHasMore: true,
+      newerHasMore: false,
       olderCursor: "c_old_1",
       newerCursor: "c_new_1",
-      windowKey: w1,
+      windowKey: {},
       atWindowCapacity: true,
       headPageKey: "head-1",
       tailPageKey: "tail-1",
       resetKey: {},
-      onLoadOlder,
-      onLoadNewer,
+      onLoadOlder: older.onLoad,
+      onLoadNewer: newer.onLoad,
+      ...overrides,
     }
     const view = render(createElement(DualHarness, base))
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(1)
+    const rerender = (next: Partial<DualProps>) => view.rerender(createElement(DualHarness, { ...base, ...next }))
+    const scrollTo = async (top: number) => {
+      state.scrollTop = top
+      await act(async () => {
+        root.dispatchEvent(new Event("scroll"))
+        await flushRaf()
+      })
+    }
+    return { root, scrollRef, state, older, newer, base, view, rerender, scrollTo }
+  }
+
+  it("stops ?since= <-> ?cursor= ping-pong on collapsed windows (scrollHeight <= 3.25*H) and only steps on explicit user input", async () => {
+    const d = mountDual({ clientHeight: 800, scrollHeight: 2000, scrollTop: 1200 }, { newerHasMore: true })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(1)
 
     const w2 = {}
-    await act(async () => { newerCompletions[0]!({ status: "success", window: w2 }) })
+    await act(async () => { d.newer.completions[0]!({ status: "success", window: w2 }) })
     // Evicted oldest page (tailPageKey changed, olderCursor reverted) while folded page added 0 height (scrollHeight stays 2000, scrollTop 1200).
-    view.rerender(createElement(DualHarness, {
-      ...base,
+    d.rerender({
       olderHasMore: true,
       newerHasMore: true,
       olderCursor: "c_old_reverted",
@@ -384,22 +400,21 @@ describe("bidirectional eviction ping-pong protection", () => {
       windowKey: w2,
       headPageKey: "head-2",
       tailPageKey: "tail-2",
-    }))
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(1)
+    })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(1)
 
     // Deliberate downward wheel at clamped bottom steps newer once without unlocking older.
     await act(async () => {
-      root.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 }))
+      d.root.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 }))
       await flushRaf()
     })
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(2)
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(2)
 
     const w3 = {}
-    await act(async () => { newerCompletions[1]!({ status: "success", window: w3 }) })
-    view.rerender(createElement(DualHarness, {
-      ...base,
+    await act(async () => { d.newer.completions[1]!({ status: "success", window: w3 }) })
+    d.rerender({
       olderHasMore: true,
       newerHasMore: true,
       olderCursor: "c_old_reverted_2",
@@ -407,191 +422,82 @@ describe("bidirectional eviction ping-pong protection", () => {
       windowKey: w3,
       headPageKey: "head-3",
       tailPageKey: "tail-3",
-    }))
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(2)
+    })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(2)
 
     // Scrolling up to top clears older fence and triggers older while keeping newer fenced.
-    state.scrollTop = 0
-    await act(async () => {
-      root.dispatchEvent(new Event("scroll"))
-      await flushRaf()
-    })
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
-    expect(onLoadNewer).toHaveBeenCalledTimes(2)
-    view.unmount()
+    await d.scrollTo(0)
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(2)
+    d.view.unmount()
   })
 
   it("blocks automatic eviction when both boundary pages fit in one viewport and allows single-step touch drags", async () => {
-    const { root, scrollRef } = makeMutableScrollRoot({ clientHeight: 800, scrollHeight: 800, scrollTop: 0 })
-    const newerCompletions: Array<(r: MessageRequestResult) => void> = []
-    const onLoadOlder = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>(() => {}),
-    }))
-    const onLoadNewer = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>((resolve) => newerCompletions.push(resolve)),
-    }))
-    const w1 = {}
-    const base: DualProps = {
-      scrollRef,
-      count: 400,
-      olderHasMore: true,
-      newerHasMore: true,
-      olderCursor: "c_old_1",
-      newerCursor: "c_new_1",
-      windowKey: w1,
-      atWindowCapacity: true,
-      headPageKey: "head-1",
-      tailPageKey: "tail-1",
-      resetKey: {},
-      onLoadOlder,
-      onLoadNewer,
-    }
-    const view = render(createElement(DualHarness, base))
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(0)
+    const d = mountDual(
+      { clientHeight: 800, scrollHeight: 800, scrollTop: 0 },
+      { olderHasMore: true, newerHasMore: true },
+    )
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(0)
 
     // Touch drag upward (finger moves up = scroll down toward newer) triggers one newer fetch only.
     await act(async () => {
-      fireEvent.touchStart(root, { touches: [{ clientY: 400 }] })
-      fireEvent.touchMove(root, { touches: [{ clientY: 360 }] })
-      fireEvent.touchEnd(root, { touches: [] })
+      fireEvent.touchStart(d.root, { touches: [{ clientY: 400 }] })
+      fireEvent.touchMove(d.root, { touches: [{ clientY: 360 }] })
+      fireEvent.touchEnd(d.root, { touches: [] })
       await flushRaf()
     })
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(1)
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(1)
 
     const w2 = {}
-    await act(async () => { newerCompletions[0]!({ status: "success", window: w2 }) })
-    view.rerender(createElement(DualHarness, {
-      ...base,
-      olderCursor: "c_old_2",
-      newerCursor: "c_new_2",
-      windowKey: w2,
-      headPageKey: "head-2",
-      tailPageKey: "tail-2",
-    }))
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(1)
-    view.unmount()
+    await act(async () => { d.newer.completions[0]!({ status: "success", window: w2 }) })
+    d.rerender({ olderCursor: "c_old_2", newerCursor: "c_new_2", windowKey: w2, headPageKey: "head-2", tailPageKey: "tail-2" })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(1)
+    d.view.unmount()
   })
 
   it("keeps lookahead disjoint on tall viewports (scrollHeight <= 5.5*H) and preserves normal 2.25*H prefetch on tall content", async () => {
-    const { root, scrollRef, state } = makeMutableScrollRoot({ clientHeight: 2000, scrollHeight: 9000, scrollTop: 2500 })
-    const olderCompletions: Array<(r: MessageRequestResult) => void> = []
-    const onLoadOlder = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>((resolve) => olderCompletions.push(resolve)),
-    }))
-    const onLoadNewer = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>(() => {}),
-    }))
-    const w1 = {}
-    const base: DualProps = {
-      scrollRef,
-      count: 400,
-      olderHasMore: false,
-      newerHasMore: false,
-      olderCursor: "c_old_1",
-      newerCursor: "c_new_1",
-      windowKey: w1,
-      atWindowCapacity: true,
-      headPageKey: "head-1",
-      tailPageKey: "tail-1",
-      resetKey: {},
-      onLoadOlder,
-      onLoadNewer,
-    }
     // maxScroll = 7000, disjoint lookahead = min(4500, 3499) = 3499 -> older (2500 <= 3499) fires, newer (4500 > 3499) does not.
-    const view = render(createElement(DualHarness, base))
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
-    expect(onLoadNewer).toHaveBeenCalledTimes(0)
+    const d = mountDual({ clientHeight: 2000, scrollHeight: 9000, scrollTop: 2500 })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(0)
 
     // Prepend + eviction anchors scrollTop to 4500 (edgeDist grew 2500 -> 4500); distToEnd becomes 2500 <= 3499, but newer stays fenced.
-    state.scrollTop = 4500
+    d.state.scrollTop = 4500
     const w2 = {}
-    await act(async () => { olderCompletions[0]!({ status: "success", window: w2 }) })
-    view.rerender(createElement(DualHarness, {
-      ...base,
-      olderCursor: "c_old_2",
-      newerCursor: "c_new_reverted",
-      windowKey: w2,
-      headPageKey: "head-2",
-      tailPageKey: "tail-2",
-    }))
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
-    expect(onLoadNewer).toHaveBeenCalledTimes(0)
+    await act(async () => { d.older.completions[0]!({ status: "success", window: w2 }) })
+    d.rerender({ olderCursor: "c_old_2", newerCursor: "c_new_reverted", windowKey: w2, headPageKey: "head-2", tailPageKey: "tail-2" })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(0)
 
     // User scrolls downward -> clears newer fence and prefetches newer cleanly.
-    state.scrollTop = 5000
-    await act(async () => {
-      root.dispatchEvent(new Event("scroll"))
-      await flushRaf()
-    })
-    expect(onLoadNewer).toHaveBeenCalledTimes(1)
-    view.unmount()
+    await d.scrollTo(5000)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(1)
+    d.view.unmount()
   })
 
   it("preserves full 2.25*H prefetch on normal-density 8-page windows and allows manual retry or resetKey to clear fences", async () => {
-    const { root, scrollRef, state } = makeMutableScrollRoot({ clientHeight: 800, scrollHeight: 24000, scrollTop: 1800 })
-    const olderCompletions: Array<(r: MessageRequestResult) => void> = []
-    const onLoadOlder = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>((resolve) => olderCompletions.push(resolve)),
-    }))
-    const onLoadNewer = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>(() => {}),
-    }))
-    const w1 = {}
-    const base: DualProps = {
-      scrollRef,
-      count: 400,
-      olderHasMore: false,
-      newerHasMore: false,
-      olderCursor: "c_old_1",
-      newerCursor: "c_new_1",
-      windowKey: w1,
-      atWindowCapacity: true,
-      headPageKey: "head-1",
-      tailPageKey: "tail-1",
-      resetKey: {},
-      onLoadOlder,
-      onLoadNewer,
-    }
     // 1800 === 2.25 * 800, maxScroll/2 = 11600 >> 1800 -> full 2.25*H prefetch fires immediately.
-    const view = render(createElement(DualHarness, base))
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
-    expect(onLoadNewer).toHaveBeenCalledTimes(0)
+    const d = mountDual({ clientHeight: 800, scrollHeight: 24000, scrollTop: 1800 })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(0)
 
     // Anchor shifts scrollTop from 1800 -> 5300 (progress made, so older stays unfenced).
-    state.scrollTop = 5300
+    d.state.scrollTop = 5300
     const w2 = {}
-    await act(async () => { olderCompletions[0]!({ status: "success", window: w2 }) })
-    view.rerender(createElement(DualHarness, {
-      ...base,
-      olderCursor: "c_old_2",
-      newerCursor: "c_new_2",
-      windowKey: w2,
-      headPageKey: "head-2",
-      tailPageKey: "tail-2",
-    }))
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
+    await act(async () => { d.older.completions[0]!({ status: "success", window: w2 }) })
+    d.rerender({ olderCursor: "c_old_2", newerCursor: "c_new_2", windowKey: w2, headPageKey: "head-2", tailPageKey: "tail-2" })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
 
     // Scrolling back up to 1700 triggers next older page seamlessly.
-    state.scrollTop = 1700
-    await act(async () => {
-      root.dispatchEvent(new Event("scroll"))
-      await flushRaf()
-    })
-    expect(onLoadOlder).toHaveBeenCalledTimes(2)
+    await d.scrollTo(1700)
+    expect(d.older.onLoad).toHaveBeenCalledTimes(2)
 
     // Manual retry on newer bypasses fence when newer is at boundary and in error state.
-    view.rerender(createElement(DualHarness, {
-      ...base,
+    d.rerender({
       olderCursor: "c_old_2",
       newerCursor: "c_new_2",
       newerHasMore: true,
@@ -599,10 +505,10 @@ describe("bidirectional eviction ping-pong protection", () => {
       headPageKey: "head-2",
       tailPageKey: "tail-2",
       newerError: true,
-    }))
-    fireEvent.click(view.getByRole("button", { name: "Retry newer" }))
-    expect(onLoadNewer).toHaveBeenCalledTimes(1)
-    view.unmount()
+    })
+    fireEvent.click(d.view.getByRole("button", { name: "Retry newer" }))
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(1)
+    d.view.unmount()
   })
 
   it.each([
@@ -610,115 +516,56 @@ describe("bidirectional eviction ping-pong protection", () => {
     { name: "tall viewport at physical bottom (scrollHeight <= 3.25*H)", clientHeight: 2600, scrollHeight: 3600, scrollTop: 1000, olderHasMore: false },
     { name: "tall viewport at physical bottom with oldest page intersecting viewport", clientHeight: 2600, scrollHeight: 3600, scrollTop: 1000, olderHasMore: true },
   ])("does not auto-evict Page 1 on 8-page landing when oppositeHasMore is false: $name", async ({ clientHeight, scrollHeight, scrollTop, olderHasMore }) => {
-    const { root, scrollRef, state } = makeMutableScrollRoot({ clientHeight, scrollHeight, scrollTop })
-    const onLoadOlder = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>(() => {}),
-    }))
-    const onLoadNewer = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>(() => {}),
-    }))
-    const w1 = {}
-    const base: DualProps = {
-      scrollRef,
-      count: 400,
-      olderHasMore,
-      newerHasMore: false,
-      olderCursor: "c_old_8",
-      newerCursor: null,
-      windowKey: w1,
-      atWindowCapacity: true,
-      headPageKey: "head-newest",
-      tailPageKey: "tail-8",
-      resetKey: {},
-      onLoadOlder,
-      onLoadNewer,
-    }
-    const view = render(createElement(DualHarness, base))
-    expect(onLoadOlder).toHaveBeenCalledTimes(0)
-    expect(onLoadNewer).toHaveBeenCalledTimes(0)
+    const d = mountDual(
+      { clientHeight, scrollHeight, scrollTop },
+      { olderHasMore, olderCursor: "c_old_8", newerCursor: null, headPageKey: "head-newest", tailPageKey: "tail-8" },
+    )
+    expect(d.older.onLoad).toHaveBeenCalledTimes(0)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(0)
 
     // Deliberate upward user scroll/wheel still loads older cleanly.
     if (scrollHeight > clientHeight + 1) {
-      state.scrollTop = 200
-      await act(async () => {
-        root.dispatchEvent(new Event("scroll"))
-        await flushRaf()
-      })
+      await d.scrollTo(200)
     } else {
       await act(async () => {
-        root.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }))
+        d.root.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }))
         await flushRaf()
       })
     }
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
-    view.unmount()
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
+    d.view.unmount()
   })
 
   it("does not falsely fence older when a live WS update mutates windowKey while fetchOlder is in flight", async () => {
-    const { root, scrollRef, state } = makeMutableScrollRoot({ clientHeight: 800, scrollHeight: 24000, scrollTop: 1700 })
-    const olderCompletions: Array<(r: MessageRequestResult) => void> = []
-    const onLoadOlder = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>((resolve) => olderCompletions.push(resolve)),
-    }))
-    const onLoadNewer = vi.fn(() => ({
-      accepted: true as const,
-      completed: new Promise<MessageRequestResult>(() => {}),
-    }))
-    const w8 = {}
-    const base: DualProps = {
-      scrollRef,
-      count: 400,
-      olderHasMore: false,
-      newerHasMore: false,
-      olderCursor: "c_old_8",
-      newerCursor: null,
-      windowKey: w8,
-      atWindowCapacity: true,
-      headPageKey: "head-newest",
-      tailPageKey: "tail-8",
-      resetKey: {},
-      onLoadOlder,
-      onLoadNewer,
-    }
-    const view = render(createElement(DualHarness, base))
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
+    const d = mountDual(
+      { clientHeight: 800, scrollHeight: 24000, scrollTop: 1700 },
+      { olderCursor: "c_old_8", newerCursor: null, headPageKey: "head-newest", tailPageKey: "tail-8" },
+    )
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
 
     // Live WS append mints a fresh windowKey while fetchOlder is still in flight (headPageKey unchanged, scrollTop still 1700).
-    const w8Ws = {}
-    view.rerender(createElement(DualHarness, {
-      ...base,
-      count: 401,
-      windowKey: w8Ws,
-    }))
-    expect(onLoadOlder).toHaveBeenCalledTimes(1)
+    d.rerender({ count: 401, windowKey: {} })
+    expect(d.older.onLoad).toHaveBeenCalledTimes(1)
 
     // Now fetchOlder completes, evicting head-newest -> head-evicted and anchoring scrollTop 1700 -> 5200.
-    state.scrollTop = 5200
+    d.state.scrollTop = 5200
     const w9 = {}
-    await act(async () => { olderCompletions[0]!({ status: "success", window: w9 }) })
-    view.rerender(createElement(DualHarness, {
-      ...base,
+    await act(async () => { d.older.completions[0]!({ status: "success", window: w9 }) })
+    d.rerender({
       count: 400,
       olderCursor: "c_old_9",
       newerCursor: "c_new_evicted",
       windowKey: w9,
       headPageKey: "head-evicted",
       tailPageKey: "tail-9",
-    }))
-    expect(onLoadNewer).toHaveBeenCalledTimes(0)
+    })
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(0)
 
     // Because older made scroll progress (5200 > 1700 + 1), older must NOT be fenced on next upward scroll.
-    state.scrollTop = 1600
-    await act(async () => {
-      root.dispatchEvent(new Event("scroll"))
-      await flushRaf()
-    })
-    expect(onLoadOlder).toHaveBeenCalledTimes(2)
-    expect(onLoadNewer).toHaveBeenCalledTimes(0)
-    view.unmount()
+    await d.scrollTo(1600)
+    expect(d.older.onLoad).toHaveBeenCalledTimes(2)
+    expect(d.newer.onLoad).toHaveBeenCalledTimes(0)
+    d.view.unmount()
   })
 
   it("skips unsettled-jump DOM queries while scrolling mid-list, still prefetches near edge when hasMore is false, and stays inert when disabled", async () => {

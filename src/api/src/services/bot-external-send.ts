@@ -1,4 +1,6 @@
 import type { BotImFeishuRegion } from "@alook/shared"
+import { asString } from "./webhooks/bot-im-shared"
+import { telegramApiCall } from "./webhooks/bot-im-telegram"
 
 const FEISHU_INVALID_TOKEN_CODES = new Set([99991663, 99991661, 99991664, 99991668])
 const FEISHU_REPLY_UNAVAILABLE_CODES = new Set([230002, 230011, 231003])
@@ -19,10 +21,6 @@ export interface ApiImOutboundAttachment {
   size: number
 }
 
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null
-}
-
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength)
   copy.set(bytes)
@@ -37,24 +35,6 @@ function isRasterImageMime(contentType: string): boolean {
     || norm === "image/webp"
     || norm === "image/gif"
   )
-}
-
-async function telegramApiCall<T extends { ok?: boolean; description?: string }>(
-  botToken: string,
-  method: string,
-  init: RequestInit | undefined,
-  label: string,
-  fetchImpl: typeof fetch,
-): Promise<{ ok: true; json: T } | { ok: false; error: string }> {
-  const res = await fetchImpl(
-    `https://api.telegram.org/bot${encodeURIComponent(botToken)}/${method}`,
-    init,
-  )
-  const json = (await res.json().catch(() => null)) as T | null
-  if (!res.ok || !json?.ok) {
-    return { ok: false, error: json?.description || `Telegram ${label} failed (${res.status})` }
-  }
-  return { ok: true, json }
 }
 
 export async function sendTelegramMessage(

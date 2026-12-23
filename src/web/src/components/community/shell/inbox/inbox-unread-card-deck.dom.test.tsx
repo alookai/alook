@@ -43,6 +43,52 @@ function dispatchPointer(
   fireEvent(target, event)
 }
 
+function swipePointer(
+  target: Element,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  options: { pointerId?: number; pointerType?: string } = {},
+) {
+  dispatchPointer(target, "pointerdown", { clientX: fromX, clientY: fromY, ...options })
+  dispatchPointer(target, "pointermove", { clientX: toX, clientY: toY, ...options })
+  dispatchPointer(target, "pointerup", { clientX: toX, clientY: toY, ...options })
+}
+
+function fireNativeTouch(
+  target: EventTarget,
+  type: "touchstart" | "touchmove" | "touchend",
+  touches: Array<{ clientX: number; clientY: number }>,
+) {
+  const ev = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(ev, "touches", { value: touches })
+  target.dispatchEvent(ev)
+  return ev
+}
+
+function makeArticleDeck(
+  items: Array<{ id: string; label: string }>,
+  activeIndex: number,
+  onActiveIndexChange = vi.fn(),
+  extra: Partial<React.ComponentProps<typeof InboxUnreadCardDeck<{ id: string; label: string }>>> = {},
+) {
+  return (
+    <InboxUnreadCardDeck
+      items={items}
+      getKey={(item) => item.id}
+      activeIndex={activeIndex}
+      onActiveIndexChange={onActiveIndexChange}
+      renderCard={(item, meta) => (
+        <article data-testid={`card-${item.id}`} data-preview-only={String(meta.isPreviewOnly)}>
+          {item.label}
+        </article>
+      )}
+      {...extra}
+    />
+  )
+}
+
 const ITEMS = [
   { id: "c1", label: "general" },
   { id: "c2", label: "design-review" },
@@ -53,38 +99,20 @@ const ITEMS = [
 describe("InboxUnreadCardDeck", () => {
   it("switches cards on horizontal touch swipe and ignores vertical scrolling", () => {
     const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        getKey={(item) => item.id}
-        activeIndex={1}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item, meta) => (
-          <article data-testid={`card-${item.id}`} data-preview-only={String(meta.isPreviewOnly)}>
-            {item.label}
-          </article>
-        )}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS, 1, onActiveIndexChange))
     const activeCard = view.getByTestId("card-c2")
 
     // Vertical scroll gesture should not navigate
-    dispatchPointer(activeCard, "pointerdown", { clientX: 200, clientY: 200 })
-    dispatchPointer(activeCard, "pointermove", { clientX: 212, clientY: 290 })
-    dispatchPointer(activeCard, "pointerup", { clientX: 212, clientY: 290 })
+    swipePointer(activeCard, 200, 200, 212, 290)
     expect(onActiveIndexChange).not.toHaveBeenCalled()
 
     // Swipe left -> next card (index 2)
-    dispatchPointer(activeCard, "pointerdown", { clientX: 240, clientY: 200, pointerId: 2 })
-    dispatchPointer(activeCard, "pointermove", { clientX: 130, clientY: 204, pointerId: 2 })
-    dispatchPointer(activeCard, "pointerup", { clientX: 130, clientY: 204, pointerId: 2 })
+    swipePointer(activeCard, 240, 200, 130, 204, { pointerId: 2 })
     expect(onActiveIndexChange).toHaveBeenCalledWith(2)
 
     // Swipe right -> prev card (index 0)
     onActiveIndexChange.mockClear()
-    dispatchPointer(activeCard, "pointerdown", { clientX: 100, clientY: 200, pointerId: 3 })
-    dispatchPointer(activeCard, "pointermove", { clientX: 210, clientY: 202, pointerId: 3 })
-    dispatchPointer(activeCard, "pointerup", { clientX: 210, clientY: 202, pointerId: 3 })
+    swipePointer(activeCard, 100, 200, 210, 202, { pointerId: 3 })
     expect(onActiveIndexChange).toHaveBeenCalledWith(0)
   })
 
@@ -107,21 +135,15 @@ describe("InboxUnreadCardDeck", () => {
     const input = view.getByTestId("reply-c2")
 
     // Left edge guard
-    dispatchPointer(pane, "pointerdown", { clientX: 12, clientY: 200, pointerId: 1 })
-    dispatchPointer(pane, "pointermove", { clientX: 140, clientY: 202, pointerId: 1 })
-    dispatchPointer(pane, "pointerup", { clientX: 140, clientY: 202, pointerId: 1 })
+    swipePointer(pane, 12, 200, 140, 202, { pointerId: 1 })
     expect(onActiveIndexChange).not.toHaveBeenCalled()
 
     // Input exclusion
-    dispatchPointer(input, "pointerdown", { clientX: 240, clientY: 200, pointerId: 2 })
-    dispatchPointer(input, "pointermove", { clientX: 120, clientY: 202, pointerId: 2 })
-    dispatchPointer(input, "pointerup", { clientX: 120, clientY: 202, pointerId: 2 })
+    swipePointer(input, 240, 200, 120, 202, { pointerId: 2 })
     expect(onActiveIndexChange).not.toHaveBeenCalled()
 
     // Mouse drag exclusion (preserve text selection)
-    dispatchPointer(pane, "pointerdown", { clientX: 240, clientY: 200, pointerId: 3, pointerType: "mouse" })
-    dispatchPointer(pane, "pointermove", { clientX: 120, clientY: 202, pointerId: 3, pointerType: "mouse" })
-    dispatchPointer(pane, "pointerup", { clientX: 120, clientY: 202, pointerId: 3, pointerType: "mouse" })
+    swipePointer(pane, 240, 200, 120, 202, { pointerId: 3, pointerType: "mouse" })
     expect(onActiveIndexChange).not.toHaveBeenCalled()
   })
 
@@ -200,51 +222,24 @@ describe("InboxUnreadCardDeck", () => {
   })
 
   it("cancels native touchmove on horizontal swipe to prevent vertical scroll jitter while preserving vertical scroll", () => {
-    const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        getKey={(item) => item.id}
-        activeIndex={1}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS, 1))
     const viewport = view.getByTestId("community-inbox-unread-deck").querySelector('[data-deck-phase]')!
 
-    const fireTouch = (type: "touchstart" | "touchmove" | "touchend", clientX: number, clientY: number) => {
-      const event = new Event(type, { bubbles: true, cancelable: true })
-      Object.defineProperty(event, "touches", {
-        value: type === "touchend" ? [] : [{ clientX, clientY }],
-      })
-      viewport.dispatchEvent(event)
-      return event
-    }
-
     // Horizontal swipe -> preventDefault called so Inbox doesn't bounce vertically
-    fireTouch("touchstart", 200, 200)
-    const horizMove = fireTouch("touchmove", 180, 204)
+    fireNativeTouch(viewport, "touchstart", [{ clientX: 200, clientY: 200 }])
+    const horizMove = fireNativeTouch(viewport, "touchmove", [{ clientX: 180, clientY: 204 }])
     expect(horizMove.defaultPrevented).toBe(true)
-    fireTouch("touchend", 180, 204)
+    fireNativeTouch(viewport, "touchend", [])
 
     // Vertical scroll -> preventDefault NOT called so inner messages scroll natively
-    fireTouch("touchstart", 200, 200)
-    const vertMove = fireTouch("touchmove", 202, 240)
+    fireNativeTouch(viewport, "touchstart", [{ clientX: 200, clientY: 200 }])
+    const vertMove = fireNativeTouch(viewport, "touchmove", [{ clientX: 202, clientY: 240 }])
     expect(vertMove.defaultPrevented).toBe(false)
-    fireTouch("touchend", 202, 240)
+    fireNativeTouch(viewport, "touchend", [])
   })
 
   it("isolates card swipes from outer drawer swipe-down and tracks drag direction for non-overlapping z-index stacking", () => {
-    const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        getKey={(item) => item.id}
-        activeIndex={2}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS, 2))
     const deck = view.getByTestId("community-inbox-unread-deck")
     expect(deck).toHaveAttribute("data-base-ui-swipe-ignore", "x")
 
@@ -261,15 +256,7 @@ describe("InboxUnreadCardDeck", () => {
 
   it("ignores bubbling lostpointercapture from child elements during horizontal card swipe", () => {
     const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        getKey={(item) => item.id}
-        activeIndex={1}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS, 1, onActiveIndexChange))
     const deck = view.getByTestId("community-inbox-unread-deck")
     const viewport = deck.querySelector<HTMLElement>("[data-deck-phase]")!
     const activeCard = view.getByTestId("card-c2")
@@ -575,28 +562,12 @@ describe("Inbox Unreads live reply stability", () => {
       { id: "c5", label: "release-room" },
       { id: "c6", label: "web-bugs" },
     ]
-    const view = render(
-      <InboxUnreadCardDeck
-        items={threeItems}
-        getKey={(item) => item.id}
-        activeIndex={0}
-        onActiveIndexChange={vi.fn()}
-        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-      />,
-    )
+    const view = render(makeArticleDeck(threeItems, 0))
 
     expect(view.container.querySelector('[data-deck-slot="3"]')).toBeNull()
     expect(view.getByTestId("community-inbox-deck-dots")).not.toHaveTextContent("1/3")
 
-    view.rerender(
-      <InboxUnreadCardDeck
-        items={sixItems}
-        getKey={(item) => item.id}
-        activeIndex={0}
-        onActiveIndexChange={vi.fn()}
-        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-      />,
-    )
+    view.rerender(makeArticleDeck(sixItems, 0))
 
     const nextTail = view.container.querySelector('[data-slot="inbox-deck-overflow-next"]')
     expect(nextTail).not.toBeNull()
@@ -606,15 +577,7 @@ describe("Inbox Unreads live reply stability", () => {
     expect(view.getByTestId("community-inbox-deck-dots")).toHaveTextContent("1/6")
 
     // Move to the end of the stack -> rear overflow shifts to slot -3
-    view.rerender(
-      <InboxUnreadCardDeck
-        items={sixItems}
-        getKey={(item) => item.id}
-        activeIndex={5}
-        onActiveIndexChange={vi.fn()}
-        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-      />,
-    )
+    view.rerender(makeArticleDeck(sixItems, 5))
 
     const prevTail = view.container.querySelector('[data-slot="inbox-deck-overflow-prev"]')
     expect(prevTail).not.toBeNull()
@@ -625,15 +588,7 @@ describe("Inbox Unreads live reply stability", () => {
 
   it("makes full exposed back slots (±1 and ±2) hoverable and clickable without dead zones", () => {
     const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        getKey={(item) => item.id}
-        activeIndex={0}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS, 0, onActiveIndexChange))
     const viewport = view.getByTestId("community-inbox-unread-deck").querySelector<HTMLElement>("[data-deck-phase]")!
     const slot1 = view.container.querySelector<HTMLElement>('[data-deck-slot="1"]')!
     const slot2 = view.container.querySelector<HTMLElement>('[data-deck-slot="2"]')!
@@ -780,15 +735,7 @@ describe("Inbox Unreads live reply stability", () => {
 
   it("keeps the dot indicator pill visible when only one unread card is present and keeps dot buttons above the touch hit-area pseudo-element", () => {
     const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={[{ id: "single-1", label: "Single unread card" }]}
-        activeIndex={0}
-        onActiveIndexChange={onActiveIndexChange}
-        getKey={(item) => item.id}
-        renderCard={(item) => <article>{item.label}</article>}
-      />,
-    )
+    const view = render(makeArticleDeck([{ id: "single-1", label: "Single unread card" }], 0, onActiveIndexChange))
     const dots = view.getByTestId(tid.inboxDeckDots)
     expect(dots).toHaveAttribute("aria-label", "Unread card 1 of 1")
     const pill = dots.firstElementChild as HTMLElement
@@ -799,71 +746,31 @@ describe("Inbox Unreads live reply stability", () => {
     expect(buttons[0]!.className).toContain("relative")
     expect(buttons[0]!.className).toContain("z-10")
 
-    view.rerender(
-      <InboxUnreadCardDeck
-        items={[
-          { id: "c-1", label: "First" },
-          { id: "c-2", label: "Second" },
-          { id: "c-3", label: "Third" },
-        ]}
-        activeIndex={0}
-        onActiveIndexChange={onActiveIndexChange}
-        getKey={(item) => item.id}
-        renderCard={(item) => <article>{item.label}</article>}
-      />,
-    )
+    view.rerender(makeArticleDeck([
+      { id: "c-1", label: "First" },
+      { id: "c-2", label: "Second" },
+      { id: "c-3", label: "Third" },
+    ], 0, onActiveIndexChange))
     fireEvent.click(view.getByTestId(tid.inboxDeckDots).querySelectorAll("button")[2]!)
     expect(onActiveIndexChange).toHaveBeenCalledWith(2)
   })
 
   it("exposes stack-size fan depth (0..3) and scales deck top headroom without overriding keyboard expansion", () => {
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS.slice(0, 1)}
-        activeIndex={0}
-        onActiveIndexChange={vi.fn()}
-        getKey={(item) => item.id}
-        renderCard={(item) => <article>{item.label}</article>}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS.slice(0, 1), 0))
     const deck = () => view.getByTestId(tid.inboxUnreadDeck)
     expect(deck()).toHaveAttribute("data-fanned", "false")
     expect(deck()).toHaveAttribute("data-fan-depth", "0")
 
-    view.rerender(
-      <InboxUnreadCardDeck
-        items={ITEMS.slice(0, 2)}
-        activeIndex={0}
-        onActiveIndexChange={vi.fn()}
-        getKey={(item) => item.id}
-        renderCard={(item) => <article>{item.label}</article>}
-      />,
-    )
+    view.rerender(makeArticleDeck(ITEMS.slice(0, 2), 0))
     expect(deck()).toHaveAttribute("data-fanned", "true")
     expect(deck()).toHaveAttribute("data-fan-depth", "1")
 
     // Swiping within a 3-card stack keeps stack-size fan depth stable so sibling header rows never jump vertically.
-    view.rerender(
-      <InboxUnreadCardDeck
-        items={ITEMS.slice(0, 3)}
-        activeIndex={1}
-        onActiveIndexChange={vi.fn()}
-        getKey={(item) => item.id}
-        renderCard={(item) => <article>{item.label}</article>}
-      />,
-    )
+    view.rerender(makeArticleDeck(ITEMS.slice(0, 3), 1))
     expect(deck()).toHaveAttribute("data-fanned", "true")
     expect(deck()).toHaveAttribute("data-fan-depth", "2")
 
-    view.rerender(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        activeIndex={0}
-        onActiveIndexChange={vi.fn()}
-        getKey={(item) => item.id}
-        renderCard={(item) => <article>{item.label}</article>}
-      />,
-    )
+    view.rerender(makeArticleDeck(ITEMS, 0))
     expect(deck()).toHaveAttribute("data-fanned", "true")
     expect(deck()).toHaveAttribute("data-fan-depth", "3")
 
@@ -1359,49 +1266,36 @@ describe("Inbox Unreads live reply stability", () => {
     const select = view.getByTestId("select-c1")
 
     // 1) Vertical drags starting inside [data-slot="inbox-card-preview"] or non-allowlisted role="alert" never start swipe-up.
-    dispatchPointer(previewScroller, "pointerdown", { clientX: 180, clientY: 400, pointerId: 1 })
-    dispatchPointer(previewScroller, "pointermove", { clientX: 180, clientY: 260, pointerId: 1 })
-    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    const expectIdleSwipeUp = (target: Element, startY: number, endY: number, pointerId: number) => {
+      dispatchPointer(target, "pointerdown", { clientX: 180, clientY: startY, pointerId })
+      dispatchPointer(target, "pointermove", { clientX: 180, clientY: endY, pointerId })
+      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+      dispatchPointer(target, "pointerup", { clientX: 180, clientY: endY, pointerId })
+    }
+    expectIdleSwipeUp(previewScroller, 400, 260, 1)
     expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("")
-    dispatchPointer(previewScroller, "pointerup", { clientX: 180, clientY: 260, pointerId: 1 })
-
-    dispatchPointer(alertBanner, "pointerdown", { clientX: 180, clientY: 240, pointerId: 101 })
-    dispatchPointer(alertBanner, "pointermove", { clientX: 180, clientY: 120, pointerId: 101 })
-    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-    dispatchPointer(alertBanner, "pointerup", { clientX: 180, clientY: 120, pointerId: 101 })
+    expectIdleSwipeUp(alertBanner, 240, 120, 101)
     expect(onTrigger).not.toHaveBeenCalled()
 
     // 2) Protected control (select) inside header does not start swipe-up.
-    dispatchPointer(select, "pointerdown", { clientX: 180, clientY: 200, pointerId: 2 })
-    dispatchPointer(select, "pointermove", { clientX: 180, clientY: 90, pointerId: 2 })
-    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-    dispatchPointer(select, "pointerup", { clientX: 180, clientY: 90, pointerId: 2 })
+    expectIdleSwipeUp(select, 200, 90, 2)
 
     // 3) Vertically overflowing footer scroller does not start swipe-up.
     const restoreScroll = mockElementGeometry(draftScroll, { clientHeight: 40, scrollHeight: 140 })
     try {
-      dispatchPointer(input, "pointerdown", { clientX: 180, clientY: 500, pointerId: 3 })
-      dispatchPointer(input, "pointermove", { clientX: 180, clientY: 380, pointerId: 3 })
-      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-      dispatchPointer(input, "pointerup", { clientX: 180, clientY: 380, pointerId: 3 })
+      expectIdleSwipeUp(input, 500, 380, 3)
     } finally {
       restoreScroll()
     }
 
     // 4) Focused input and focused isContentEditable element disable swipe-up even from card header.
     input.focus()
-    dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 4 })
-    dispatchPointer(header, "pointermove", { clientX: 180, clientY: 80, pointerId: 4 })
-    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-    dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 4 })
+    expectIdleSwipeUp(header, 200, 80, 4)
     input.blur()
 
     Object.defineProperty(editableHost, "isContentEditable", { value: true, configurable: true })
     editableHost.focus()
-    dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 41 })
-    dispatchPointer(header, "pointermove", { clientX: 180, clientY: 80, pointerId: 41 })
-    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-    dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 41 })
+    expectIdleSwipeUp(header, 200, 80, 41)
     editableHost.blur()
 
     // 4b) Async focus moving into input AFTER pointerdown but BEFORE vertical-up lock blocks lock in onPointerMove.
@@ -1415,10 +1309,7 @@ describe("Inbox Unreads live reply stability", () => {
     // 5) Keyboard-expanded ancestor disables swipe-up.
     const host = view.getByTestId("outer-host")
     host.setAttribute("data-inbox-keyboard-expanded", "true")
-    dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 5 })
-    dispatchPointer(header, "pointermove", { clientX: 180, clientY: 80, pointerId: 5 })
-    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-    dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 5 })
+    expectIdleSwipeUp(header, 200, 80, 5)
     host.removeAttribute("data-inbox-keyboard-expanded")
 
     // 6) Open portaled child overlay disables swipe-up.
@@ -1426,20 +1317,14 @@ describe("Inbox Unreads live reply stability", () => {
     dialog.setAttribute("data-slot", "dialog-content")
     document.body.appendChild(dialog)
     try {
-      dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 6 })
-      dispatchPointer(header, "pointermove", { clientX: 180, clientY: 80, pointerId: 6 })
-      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-      dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 6 })
+      expectIdleSwipeUp(header, 200, 80, 6)
     } finally {
       dialog.remove()
     }
 
     // 7) Downward drag on header yields (leaves phase idle for outer drawer dismiss),
     //    and horizontal edge swipe on first card rubber-bands without advancing.
-    dispatchPointer(header, "pointerdown", { clientX: 180, clientY: 200, pointerId: 7 })
-    dispatchPointer(header, "pointermove", { clientX: 180, clientY: 340, pointerId: 7 })
-    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-    dispatchPointer(header, "pointerup", { clientX: 180, clientY: 340, pointerId: 7 })
+    expectIdleSwipeUp(header, 200, 340, 7)
 
     dispatchPointer(header, "pointerdown", { clientX: 120, clientY: 200, pointerId: 8 })
     dispatchPointer(header, "pointermove", { clientX: 220, clientY: 202, pointerId: 8 })
@@ -1451,35 +1336,16 @@ describe("Inbox Unreads live reply stability", () => {
     dispatchPointer(header, "pointerup", { clientX: 120, clientY: 202, pointerId: 8 })
 
     // 8) Native touchmove calls preventDefault on vertical-up from header, never inside preview/alert or on downward drag.
-    const fireNativeTouch = (
-      target: HTMLElement,
-      type: "touchstart" | "touchmove" | "touchend",
-      touches: Array<{ clientX: number; clientY: number }>,
-    ) => {
-      const ev = new Event(type, { bubbles: true, cancelable: true })
-      Object.defineProperty(ev, "touches", { value: touches })
-      target.dispatchEvent(ev)
-      return ev
+    const checkTouchMovePrevented = (target: HTMLElement, x1: number, y1: number, x2: number, y2: number, prevented: boolean) => {
+      fireNativeTouch(target, "touchstart", [{ clientX: x1, clientY: y1 }])
+      const ev = fireNativeTouch(target, "touchmove", [{ clientX: x2, clientY: y2 }])
+      expect(ev.defaultPrevented).toBe(prevented)
+      fireNativeTouch(target, "touchend", [])
     }
-    fireNativeTouch(header, "touchstart", [{ clientX: 180, clientY: 220 }])
-    const earlyHorizMove = fireNativeTouch(header, "touchmove", [{ clientX: 175, clientY: 220 }])
-    expect(earlyHorizMove.defaultPrevented).toBe(true)
-    fireNativeTouch(header, "touchend", [])
-
-    fireNativeTouch(header, "touchstart", [{ clientX: 180, clientY: 220 }])
-    const upMove = fireNativeTouch(header, "touchmove", [{ clientX: 180, clientY: 200 }])
-    expect(upMove.defaultPrevented).toBe(true)
-    fireNativeTouch(header, "touchend", [])
-
-    fireNativeTouch(header, "touchstart", [{ clientX: 180, clientY: 220 }])
-    const downMove = fireNativeTouch(header, "touchmove", [{ clientX: 180, clientY: 250 }])
-    expect(downMove.defaultPrevented).toBe(false)
-    fireNativeTouch(header, "touchend", [])
-
-    fireNativeTouch(previewScroller, "touchstart", [{ clientX: 180, clientY: 400 }])
-    const previewUpMove = fireNativeTouch(previewScroller, "touchmove", [{ clientX: 180, clientY: 360 }])
-    expect(previewUpMove.defaultPrevented).toBe(false)
-    fireNativeTouch(previewScroller, "touchend", [])
+    checkTouchMovePrevented(header, 180, 220, 175, 220, true)
+    checkTouchMovePrevented(header, 180, 220, 180, 200, true)
+    checkTouchMovePrevented(header, 180, 220, 180, 250, false)
+    checkTouchMovePrevented(previewScroller, 180, 400, 180, 360, false)
 
     expect(onTrigger).not.toHaveBeenCalled()
     expect(onActiveIndexChange).not.toHaveBeenCalled()

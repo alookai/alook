@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, FLIGHT_EASE, type FlightRect } from "@/lib/motion/lightbox-flight"
+import { prefersReducedMotion } from "@/lib/reduced-motion"
 
 const OPEN_DURATION_MS = 300
 const INBOX_OPEN_DURATION_MS = 280
@@ -14,11 +15,6 @@ const MAX_POSITIONER_WAIT_FRAMES = 2
 type TrackedMorph = {
   animations: Animation[]
   detach: () => void
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
 
 function isPositionerHidden(element: HTMLElement): boolean {

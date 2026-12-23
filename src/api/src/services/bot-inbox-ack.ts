@@ -1,6 +1,6 @@
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { advanceCursor, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
-import { WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
+import { WS_EVENTS, mapWithConcurrency, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
 import { broadcastToUserSafe, type ApiFanoutDeps } from "./fanout"
 
 const ACK_CONCURRENCY = 6
@@ -27,23 +27,6 @@ const failOutcome = (
     error,
   },
 })
-
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  if (items.length === 0) return
-  let nextIndex = 0
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (nextIndex < items.length) {
-        const current = nextIndex++
-        await worker(items[current]!)
-      }
-    }),
-  )
-}
 
 export function mergeAckCursorResults(
   ...results: ReadonlyArray<CommunityCliAckResponse | null | undefined>
@@ -206,7 +189,7 @@ export async function applyBotAckCursors(
   }
 
   const serialAuthTargets = [...unresolvedIdTargets, ...refTargets]
-  await runWithConcurrency(serialAuthTargets, ACK_CONCURRENCY, async ([key, target]) => {
+  await mapWithConcurrency(serialAuthTargets, ACK_CONCURRENCY, async ([key, target]) => {
     channelResolutionByKey.set(
       key,
       await resolveTargetAuth(db, botUserId, target, isolateTransientErrors),
@@ -313,7 +296,7 @@ export async function applyBotAckCursors(
       }
     }
   } else if (!batchedBumpDone && !ownerSync) {
-    await runWithConcurrency(
+    await mapWithConcurrency(
       [...cursorsByChannelId.entries()],
       ACK_CONCURRENCY,
       async ([channelId, group]) => {

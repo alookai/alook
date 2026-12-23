@@ -32,6 +32,51 @@ async function flushIdleResize() {
   await flushFrame()
 }
 
+type TrackedResizeObserver = { callback: ResizeObserverCallback; targets: Element[] }
+
+function installResizeObserverTracker() {
+  const observers: TrackedResizeObserver[] = []
+  vi.stubGlobal("ResizeObserver", class {
+    private readonly entry: TrackedResizeObserver
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = { callback, targets: [] }
+      observers.push(this.entry)
+    }
+    observe(target: Element) { this.entry.targets.push(target) }
+    disconnect() {}
+    unobserve() {}
+  })
+  return {
+    observers,
+    forTarget: (target: Element) => observers.find((entry) => entry.targets.includes(target)),
+  }
+}
+
+function defineViewportSize(
+  viewport: HTMLElement,
+  dims: {
+    clientHeight?: number | (() => number)
+    scrollHeight?: number | (() => number)
+    clientWidth?: number
+    scrollWidth?: number
+  },
+) {
+  const ch = dims.clientHeight ?? 200
+  const sh = dims.scrollHeight ?? 1000
+  Object.defineProperty(viewport, "clientHeight", typeof ch === "function" ? { configurable: true, get: ch } : { configurable: true, value: ch })
+  Object.defineProperty(viewport, "scrollHeight", typeof sh === "function" ? { configurable: true, get: sh } : { configurable: true, value: sh })
+  Object.defineProperty(viewport, "clientWidth", { configurable: true, value: dims.clientWidth ?? 200 })
+  Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: dims.scrollWidth ?? 200 })
+}
+
+function setupThumbDrag(scrollbar: HTMLElement, thumb: HTMLElement, hasPointerCapture = true, thumbHeight = 40) {
+  Object.defineProperty(scrollbar, "offsetHeight", { configurable: true, value: 200 })
+  Object.defineProperty(thumb, "offsetHeight", { configurable: true, value: thumbHeight })
+  thumb.setPointerCapture = vi.fn()
+  thumb.releasePointerCapture = vi.fn()
+  thumb.hasPointerCapture = vi.fn(() => hasPointerCapture)
+}
+
 describe("ScrollArea", () => {
   it("renders a zero-gutter Base UI scroll viewport and ScrollAreaContent without fit-content minWidth", () => {
     const view = render(
@@ -87,22 +132,9 @@ describe("ScrollArea", () => {
   })
 
   it("mounts the vertical overlay scrollbar when async content grows past viewport height", async () => {
-    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
-    vi.stubGlobal("ResizeObserver", class {
-      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
-      constructor(callback: ResizeObserverCallback) {
-        this.entry = { callback, targets: [] }
-        observers.push(this.entry)
-      }
-      observe(target: Element) {
-        this.entry.targets.push(target)
-      }
-      disconnect() {}
-      unobserve() {}
-    })
+    const tracker = installResizeObserverTracker()
 
     let scrollHeight = 120
-    const clientHeight = 200
     const view = render(
       <ScrollAreaRoot className="h-50 w-40">
         <ScrollAreaViewport data-testid="async-viewport">
@@ -117,12 +149,9 @@ describe("ScrollArea", () => {
     const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
     const viewport = view.getByTestId("async-viewport")
     const content = view.getByTestId("async-content")
-    Object.defineProperty(viewport, "clientHeight", { configurable: true, get: () => clientHeight })
-    Object.defineProperty(viewport, "scrollHeight", { configurable: true, get: () => scrollHeight })
-    Object.defineProperty(viewport, "clientWidth", { configurable: true, get: () => 200 })
-    Object.defineProperty(viewport, "scrollWidth", { configurable: true, get: () => 200 })
+    defineViewportSize(viewport, { scrollHeight: () => scrollHeight })
 
-    const contentObserver = observers.find((entry) => entry.targets.includes(content))
+    const contentObserver = tracker.forTarget(content)
     expect(contentObserver).toBeDefined()
 
     await act(async () => {
@@ -161,10 +190,7 @@ describe("ScrollArea", () => {
 
       const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
       const viewport = view.getByTestId("perf-viewport")
-      Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
-      Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1200 })
-      Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
-      Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+      defineViewportSize(viewport, { scrollHeight: 1200 })
 
       await act(async () => {
         await Promise.resolve()
@@ -238,10 +264,7 @@ describe("ScrollArea", () => {
 
     const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
     const viewport = view.getByTestId("drag-viewport")
-    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1000 })
-    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+    defineViewportSize(viewport, {})
 
     await act(async () => {
       await Promise.resolve()
@@ -249,11 +272,7 @@ describe("ScrollArea", () => {
 
     const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
     const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
-    Object.defineProperty(scrollbar, "offsetHeight", { configurable: true, value: 200 })
-    Object.defineProperty(thumb, "offsetHeight", { configurable: true, value: 40 })
-    thumb.setPointerCapture = vi.fn()
-    thumb.releasePointerCapture = vi.fn()
-    thumb.hasPointerCapture = vi.fn(() => true)
+    setupThumbDrag(scrollbar, thumb, true)
 
     await act(async () => {
       fireEvent.pointerEnter(root, { pointerType: "mouse" })
@@ -281,10 +300,7 @@ describe("ScrollArea", () => {
     )
 
     const viewport = view.getByTestId("lost-capture-viewport")
-    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1000 })
-    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+    defineViewportSize(viewport, {})
 
     await act(async () => {
       await Promise.resolve()
@@ -294,11 +310,7 @@ describe("ScrollArea", () => {
     const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
     const child = document.createElement("span")
     thumb.appendChild(child)
-    Object.defineProperty(scrollbar, "offsetHeight", { configurable: true, value: 200 })
-    Object.defineProperty(thumb, "offsetHeight", { configurable: true, value: 40 })
-    thumb.setPointerCapture = vi.fn()
-    thumb.releasePointerCapture = vi.fn()
-    thumb.hasPointerCapture = vi.fn(() => false)
+    setupThumbDrag(scrollbar, thumb, false)
 
     await act(async () => {
       fireEvent.pointerDown(thumb, { button: 0, pointerId: 7, clientY: 10 })
@@ -348,17 +360,7 @@ describe("ScrollArea", () => {
   })
 
   it("defers initial scroll geometry reads until ResizeObserver delivers post-layout dimensions", async () => {
-    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
-    vi.stubGlobal("ResizeObserver", class {
-      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
-      constructor(callback: ResizeObserverCallback) {
-        this.entry = { callback, targets: [] }
-        observers.push(this.entry)
-      }
-      observe(target: Element) { this.entry.targets.push(target) }
-      disconnect() {}
-      unobserve() {}
-    })
+    const tracker = installResizeObserverTracker()
 
     let scrollHeightReads = 0
     const view = render(
@@ -373,23 +375,19 @@ describe("ScrollArea", () => {
     )
 
     const viewport = view.getByTestId("ro-viewport")
-    Object.defineProperty(viewport, "scrollHeight", {
-      configurable: true,
-      get() {
+    defineViewportSize(viewport, {
+      scrollHeight: () => {
         scrollHeightReads += 1
         return 800
       },
     })
-    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
 
     await act(async () => {
       await Promise.resolve()
     })
     expect(scrollHeightReads).toBe(0)
 
-    const viewportObserver = observers.find((entry) => entry.targets.includes(viewport))
+    const viewportObserver = tracker.forTarget(viewport)
     expect(viewportObserver).toBeDefined()
     await act(async () => {
       viewportObserver!.callback([], {} as ResizeObserver)
@@ -402,7 +400,7 @@ describe("ScrollArea", () => {
     expect(thumb).not.toBeNull()
 
     Object.defineProperty(scrollbar!, "offsetHeight", { configurable: true, value: 200 })
-    const scrollbarObserver = observers.find((entry) => entry.targets.includes(scrollbar!))
+    const scrollbarObserver = tracker.forTarget(scrollbar!)
     expect(scrollbarObserver).toBeDefined()
     await act(async () => {
       scrollbarObserver!.callback([], {} as ResizeObserver)
@@ -413,17 +411,7 @@ describe("ScrollArea", () => {
   })
 
   it("batches geometry reads before thumb style writes across concurrent ScrollAreas", async () => {
-    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
-    vi.stubGlobal("ResizeObserver", class {
-      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
-      constructor(callback: ResizeObserverCallback) {
-        this.entry = { callback, targets: [] }
-        observers.push(this.entry)
-      }
-      observe(target: Element) { this.entry.targets.push(target) }
-      disconnect() {}
-      unobserve() {}
-    })
+    const tracker = installResizeObserverTracker()
 
     const view = render(
       <>
@@ -451,13 +439,12 @@ describe("ScrollArea", () => {
       ["a", vpA, bars[0]!, thumbs[0]!],
       ["b", vpB, bars[1]!, thumbs[1]!],
     ] as const) {
-      Object.defineProperty(vp, "scrollHeight", {
-        configurable: true,
-        get() { order.push(`read:${label}`); return 1000 },
+      defineViewportSize(vp, {
+        scrollHeight: () => {
+          order.push(`read:${label}`)
+          return 1000
+        },
       })
-      Object.defineProperty(vp, "clientHeight", { configurable: true, value: 200 })
-      Object.defineProperty(vp, "scrollWidth", { configurable: true, value: 200 })
-      Object.defineProperty(vp, "clientWidth", { configurable: true, value: 200 })
       Object.defineProperty(bar, "offsetHeight", { configurable: true, value: 200 })
       const origSet = thumb.style.setProperty.bind(thumb.style)
       vi.spyOn(thumb.style, "height", "set").mockImplementation((value) => {
@@ -466,8 +453,8 @@ describe("ScrollArea", () => {
       })
     }
 
-    const obsA = observers.find((entry) => entry.targets.includes(vpA))!
-    const obsB = observers.find((entry) => entry.targets.includes(vpB))!
+    const obsA = tracker.forTarget(vpA)!
+    const obsB = tracker.forTarget(vpB)!
     await act(async () => {
       obsA.callback([], {} as ResizeObserver)
       obsB.callback([], {} as ResizeObserver)
@@ -496,10 +483,7 @@ describe("ScrollArea", () => {
     )
     const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
     const viewport = view.getByTestId("imperative-viewport")
-    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1200 })
-    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
-    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+    defineViewportSize(viewport, { scrollHeight: 1200 })
 
     await act(async () => { viewport.scrollTop = 1000; fireEvent.scroll(viewport); await Promise.resolve() })
     expect(root).not.toHaveAttribute("data-overflow-y-end")
@@ -517,17 +501,7 @@ describe("ScrollArea", () => {
   })
 
   it("caches viewport/track dimensions across rAF-coalesced scrolls, invalidates on empty-entries ResizeObserver and scrollbar mount, and keeps drag synchronous", async () => {
-    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
-    vi.stubGlobal("ResizeObserver", class {
-      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
-      constructor(callback: ResizeObserverCallback) {
-        this.entry = { callback, targets: [] }
-        observers.push(this.entry)
-      }
-      observe(target: Element) { this.entry.targets.push(target) }
-      disconnect() {}
-      unobserve() {}
-    })
+    const tracker = installResizeObserverTracker()
 
     const pendingRafs = new Map<number, FrameRequestCallback>()
     let nextRafId = 1
@@ -563,16 +537,10 @@ describe("ScrollArea", () => {
       let scrollHeight = 1000
       let clientHeightReads = 0
       let scrollHeightReads = 0
-      Object.defineProperty(viewport, "clientHeight", {
-        configurable: true,
-        get() { clientHeightReads += 1; return clientHeight },
+      defineViewportSize(viewport, {
+        clientHeight: () => { clientHeightReads += 1; return clientHeight },
+        scrollHeight: () => { scrollHeightReads += 1; return scrollHeight },
       })
-      Object.defineProperty(viewport, "scrollHeight", {
-        configurable: true,
-        get() { scrollHeightReads += 1; return scrollHeight },
-      })
-      Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
-      Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
 
       const flushRafAndPostFrame = async () => {
         await act(async () => {
@@ -587,7 +555,7 @@ describe("ScrollArea", () => {
       }
 
       // Initial ResizeObserver reveals vertical scrollbar and caches viewport clientHeight on the next frame.
-      const vpObs = observers.find((entry) => entry.targets.includes(viewport))!
+      const vpObs = tracker.forTarget(viewport)!
       act(() => { vpObs.callback([], {} as ResizeObserver) })
       await flushRafAndPostFrame()
       const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
@@ -675,17 +643,7 @@ describe("ScrollArea", () => {
   })
 
   it("reveals horizontal scrollbar on overflowing children, honors padded viewports, and tracks programmatic scrollTop updates", async () => {
-    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
-    vi.stubGlobal("ResizeObserver", class {
-      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
-      constructor(callback: ResizeObserverCallback) {
-        this.entry = { callback, targets: [] }
-        observers.push(this.entry)
-      }
-      observe(target: Element) { this.entry.targets.push(target) }
-      disconnect() {}
-      unobserve() {}
-    })
+    const tracker = installResizeObserverTracker()
 
     const view = render(
       <ScrollAreaRoot className="h-50 w-50">
@@ -704,20 +662,20 @@ describe("ScrollArea", () => {
     const content = view.getByTestId("geom-content")
     let scrollHeight = 600
     let scrollTop = 0
-    // Padded viewport: clientHeight (232) > contentRect.height (200).
-    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 232 })
-    Object.defineProperty(viewport, "scrollHeight", { configurable: true, get: () => scrollHeight })
-    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
-    // Child overflows horizontally (scrollWidth=500) even though ScrollAreaContent borderBoxSize === 200.
-    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 500 })
+    // Padded viewport: clientHeight (232) > contentRect.height (200); child overflows horizontally (scrollWidth=500).
+    defineViewportSize(viewport, {
+      clientHeight: 232,
+      scrollHeight: () => scrollHeight,
+      scrollWidth: 500,
+    })
     Object.defineProperty(viewport, "scrollTop", {
       configurable: true,
       get: () => scrollTop,
       set: (v: number) => { scrollTop = v },
     })
 
-    const vpObs = observers.find((e) => e.targets.includes(viewport))!
-    const contentObs = observers.find((e) => e.targets.includes(content))!
+    const vpObs = tracker.forTarget(viewport)!
+    const contentObs = tracker.forTarget(content)!
     // Deliver realistic ResizeObserver entries with padded contentRect and content borderBox === viewport width.
     vpObs.callback([{ contentRect: { width: 200, height: 200 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
     contentObs.callback([{
@@ -737,8 +695,7 @@ describe("ScrollArea", () => {
     // (b) Vertical thumb height must use padded clientHeight (232 / 600 * 232 = 90px), NOT contentRect (200).
     Object.defineProperty(vBar!, "offsetHeight", { configurable: true, value: 232 })
     const vThumb = vBar!.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
-    const vBarObs = observers.find((e) => e.targets.includes(vBar!))!
-    vBarObs.callback([], {} as ResizeObserver)
+    tracker.forTarget(vBar!)!.callback([], {} as ResizeObserver)
     await flushIdleResize()
     expect(vThumb.style.height).toBe("90px")
 
@@ -757,14 +714,7 @@ describe("ScrollArea", () => {
 
   it("flushes initial mount and scroll on next frame, coalesces per-instance idle ResizeObserver bursts without starving siblings, and flushes on hover", async () => {
     vi.useFakeTimers()
-    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
-    vi.stubGlobal("ResizeObserver", class {
-      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
-      constructor(callback: ResizeObserverCallback) { this.entry = { callback, targets: [] }; observers.push(this.entry) }
-      observe(target: Element) { this.entry.targets.push(target) }
-      disconnect() {}
-      unobserve() {}
-    })
+    const tracker = installResizeObserverTracker()
     const view = render(
       <>
         <ScrollAreaRoot className="h-50 w-40">
@@ -782,13 +732,10 @@ describe("ScrollArea", () => {
     const [ctA, ctB] = [view.getByTestId("ct-stream"), view.getByTestId("ct-sibling")]
     let hA = 600, hB = 600, readsA = 0, readsB = 0
     for (const [vp, getH, onRead] of [[vpA, () => hA, () => { readsA += 1 }], [vpB, () => hB, () => { readsB += 1 }]] as const) {
-      Object.defineProperty(vp, "clientHeight", { configurable: true, value: 200 })
-      Object.defineProperty(vp, "scrollHeight", { configurable: true, get() { onRead(); return getH() } })
-      Object.defineProperty(vp, "clientWidth", { configurable: true, value: 200 })
-      Object.defineProperty(vp, "scrollWidth", { configurable: true, value: 200 })
+      defineViewportSize(vp, { scrollHeight: () => { onRead(); return getH() } })
     }
-    const obsA = observers.find((e) => e.targets.includes(ctA))!
-    const obsB = observers.find((e) => e.targets.includes(ctB))!
+    const obsA = tracker.forTarget(ctA)!
+    const obsB = tracker.forTarget(ctB)!
 
     // (a) Initial mount and programmatic scrollTop + scroll defer past Frame 1 passive commits
     // and update overflow edges after Frame 2 paint (no 96ms idle delay).

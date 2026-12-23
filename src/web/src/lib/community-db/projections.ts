@@ -590,10 +590,6 @@ export function useFriendshipRows(ids?: readonly string[], enabled = true) {
 
 export function useCanonicalServersById(): ReadonlyMap<string, ServerRow> { return useCollectionById("servers") }
 
-export function useCanonicalCommunityServer(serverId: string | null | undefined) {
-  return useServerRows(serverId ?? "__inactive__")?.[0]
-}
-
 export function materializeCanonicalMessage(
   transport: Pick<Msg, "id">,
   canonical: ReadonlyMap<string, Msg> | undefined,
