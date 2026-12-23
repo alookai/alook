@@ -14,7 +14,7 @@ import {
   executeHostComputerOp,
   HOST_COMPUTER_OPS,
   inlineRemoteScreenshots,
-  materializeRemoteScreenshots,
+  materializeRemoteScreenshotsAsync,
 } from "./computer-host-ops.js";
 import { CredentialBroker, startCredentialProxy } from "./credential-proxy.js";
 import {
@@ -551,7 +551,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const matPayload: Record<string, unknown> = {
       screenshot: { format: "jpeg", dataBase64: Buffer.from("fakejpg").toString("base64") },
     };
-    materializeRemoteScreenshots(matPayload, shotCacheDir);
+    await materializeRemoteScreenshotsAsync(matPayload, { tempDir: shotCacheDir });
     expect(fs.existsSync(oldShot)).toBe(false);
     expect((matPayload.screenshot as { path?: string }).path).toMatch(/\.jpg$/);
 
@@ -1132,8 +1132,18 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     fs.symlinkSync(pullSourceB, symB);
     expect((await post(mainBot.voucher, { op: "readFile", params: { path: symB, saveTo: path.join(dirA, "sym-pull.bin") } }, "cm_B")).status).toBe(403);
     expect((await post(mainBot.voucher, [{ op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "b.bin") } }], "cm_B")).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "readFile", params: { path: pushSourceA, saveTo: path.join(dirA, "b-local.bin") } }])).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "captureDisplay", params: { saveTo: path.join(dirA, "b-shot.png") } }], "cm_B")).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "captureDisplay", params: { saveTo: path.join(dirA, "b-shot-local.png") } }])).status).toBe(400);
+    expect((await post(mainBot.voucher, [{ op: "captureDisplay", params: { mkdirp: true } }])).status).toBe(400);
     expect((await post(mainBot.voucher, { op: "readFile", params: { path: pullSourceB, saveTo: path.join(dirA, "c.bin"), maxBytes: 10 } }, "cm_B")).status).toBe(400);
     expect((await post(mainBot.voucher, { op: "writeFile", params: { path: path.join(dirB, "d.bin"), content: "x", fromPath: pushSourceA } }, "cm_B")).status).toBe(400);
+
+    // High-frequency GUI ops & JPEG observe skip transfer-ticket pre-mint (preserve 1-RTT fast path & rate limit budget)
+    const ticketsBeforeGui = ticketCounter;
+    expect((await post(mainBot.voucher, { op: "observe", params: { app: "Notes", screenshotFormat: "jpeg" } }, "cm_B")).status).toBe(200);
+    expect((await post(mainBot.voucher, { op: "status" }, "cm_B")).status).toBe(200);
+    expect(ticketCounter).toBe(ticketsBeforeGui);
 
     // 8. Local readFile(saveTo), writeFile(fromPath), and captureDisplay(saveTo) share the exact same unified contract
     const localCopyA = path.join(dirA, "local-copied.bin");
@@ -1191,7 +1201,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect((failShotPayload.screenshot as { hint?: string }).hint).toContain("ephemeral upload failed");
     // sanitizeTransferFilename strips Windows separators and rejects traversal
     const { sanitizeTransferFilename } = await import("./remote-transfer.js");
-    expect(sanitizeTransferFilename("C:\\Users\\a\\pic.png")).toBe("pic.png");
+    expect(sanitizeTransferFilename("D:\\tmp\\sub\\pic.png")).toBe("pic.png");
     expect(sanitizeTransferFilename("..")).toBeUndefined();
     expect(sanitizeTransferFilename("a\0b.png")).toBeUndefined();
     expect(() => expandTransferPath("   ", "path")).toThrow(/valid non-empty/);
@@ -1270,5 +1280,8 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect((await callB("r_push_notk", { kind: "file_push", path: "/tmp/x", bytes: 5, sha256: "0".repeat(64) })).status).toBe(400);
     expect((await callB("r_push_nosrv", { kind: "file_push", path: "/tmp/x", bytes: 5, sha256: "0".repeat(64), transfer: { transferId: tid, downloadToken: "t", ...k } })).status).toBe(503);
     expect((await callB("r_push_badempty", { kind: "file_push", path: "/tmp/x", bytes: 0, sha256: "0".repeat(64) })).status).toBe(500);
+    const unknownKind = await callB("r_unknown_kind", { kind: "future_op" });
+    expect(unknownKind.status).toBe(400);
+    expect(unknownKind.body).toMatchObject({ code: "unsupported_operation" });
   });
 });

@@ -55,17 +55,6 @@ import {
 
 const LOCAL_COMPUTER_BODY_MAX_BYTES = 1024 * 1024;
 const MAX_ACTORS = 8;
-const NO_SCREENSHOT_GUI_OPS = new Set([
-  "capabilities",
-  "permissions",
-  "status",
-  "listApps",
-  "launchApp",
-  "listWindows",
-  "wait",
-  "readClipboard",
-  "writeClipboard",
-]);
 
 const STATUS_GROUPS: ReadonlyArray<readonly [number, readonly ComputerErrorCode[]]> = [
   [400, ["invalid_argument", "unsupported_operation"]],
@@ -235,6 +224,9 @@ async function validateComputerPayload(
     }
     const denied = !allowMutations ? steps.find((s) => stepRequiresWriteCapability(s, isMutationOp)) : undefined;
     if (denied) return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${denied.op}".`);
+    if (steps.some(isBatchDisallowedTransferStep)) {
+      return fail(400, "invalid_argument", 'Binary/file transfer ("saveTo"/"fromPath") must run as a standalone `computer exec` call, not inside a batch.');
+    }
     return { ok: true, isBatch: true, steps };
   }
 
@@ -294,7 +286,7 @@ export async function executeComputerPayload(
       const result = isHostComputerOp(step.op)
         ? await executeHostComputerOp(step.op, step.params)
         : await opts.controller.execute(opts.actorKey, step);
-      if (step.op === "captureDisplay") await finalizeLocalScreenshot(result, saveTo);
+      await finalizeLocalScreenshot(result, saveTo);
       return { status: 200, body: { success: result } };
     }
 
@@ -339,9 +331,9 @@ export async function executeComputerPayload(
 
 function mightCaptureScreenshot(steps: readonly ComputerStepPayload[]): boolean {
   return steps.some((step) => {
-    if (isHostComputerOp(step.op) || NO_SCREENSHOT_GUI_OPS.has(step.op)) return false;
     const p = isPlainObject(step.params) ? step.params : undefined;
-    return p?.noScreenshot !== true && p?.textOnly !== true;
+    if (step.op === "captureDisplay") return p?.noScreenshot !== true;
+    return step.op === "observe" && p?.noScreenshot !== true && p?.textOnly !== true && p?.screenshotFormat !== "jpeg";
   });
 }
 
@@ -350,6 +342,13 @@ function isBinaryTransferStep(step: ComputerStepPayload): "pull" | "push" | null
   if (step.op === "readFile" && p?.saveTo !== undefined) return "pull";
   if (step.op === "writeFile" && p?.fromPath !== undefined) return "push";
   return null;
+}
+
+function isBatchDisallowedTransferStep(step: ComputerStepPayload): boolean {
+  const p = isPlainObject(step.params) ? step.params : undefined;
+  if (!p) return false;
+  return isBinaryTransferStep(step) !== null
+    || (step.op === "captureDisplay" && (p.saveTo !== undefined || p.mkdirp !== undefined));
 }
 
 function normalizeTransferRpcError(rpcRes: { status: number; body: unknown }, fallback: string, remoteMachineId: string): ComputerHttpResult {
@@ -544,10 +543,7 @@ export async function handleLocalComputerRoute(
     }
     if (!deps?.remoteTunnel) return fail(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
 
-    if (validated.steps.some((step) => isBinaryTransferStep(step) !== null)) {
-      if (validated.isBatch) {
-        return fail(400, "invalid_argument", 'Binary file transfer ("saveTo"/"fromPath") must run as a standalone `computer exec` call, not inside a batch.');
-      }
+    if (!validated.isBatch && isBinaryTransferStep(validated.step) !== null) {
       const result = await handleRemoteBinaryTransfer({
         mode: isBinaryTransferStep(validated.step)!,
         remoteMachineId,

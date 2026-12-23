@@ -125,12 +125,15 @@ async function putBoundedTransferStream(
     })
     const piped = body.pipeThrough(counter).pipeTo(fixed.writable).catch(() => undefined)
     try {
-      const stored = await withR2Retry(() => bucket.put(r2Key, fixed.readable, putOptions), { op: "put", retryNetworkLoss: false })
+      const stored = await bucket.put(r2Key, fixed.readable, putOptions)
       await piped
       return failReason ? { ok: false, reason: failReason } : { ok: true, stored }
     } catch (err) {
-      await piped
-      if (failReason) return { ok: false, reason: failReason }
+      if (!fixed.readable.locked) void fixed.readable.cancel(err).catch(() => undefined)
+      if (failReason) {
+        await piped
+        return { ok: false, reason: failReason }
+      }
       throw err
     }
   }
@@ -195,7 +198,7 @@ async function resolveWorkRemoteCaller(c: Context<AppEnv>): Promise<RemoteCaller
 
 async function mintTransferTicket(c: Context<AppEnv>, input: { ownerUserId: string; sourceMachineId: string; targetId: string }): Promise<Response> {
   if (!c.env.COMMUNITY_MEDIA || !c.env.BETTER_AUTH_SECRET) return jsonError(c, 503, "ephemeral transfer storage unavailable", "TRANSFER_UNAVAILABLE")
-  const limit = await checkRateLimit(c.env, "community:upload", input.ownerUserId)
+  const limit = await checkRateLimit(c.env, "community:transferTicket", input.ownerUserId)
   if (!limit.allowed) return jsonError(c, 429, "transfer rate limit exceeded", "RATE_LIMITED", { retryAfterSec: limit.retryAfterSec })
   const pair = await authorizeTargetMachinePair(c, input)
   if (!pair.ok) return pair.response

@@ -493,7 +493,7 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
       )).status,
     ).toBe(400)
 
-    // Rate-limited transfer-ticket returns 429 + Retry-After
+    // Rate-limited transfer-ticket uses dedicated community:transferTicket bucket and returns 429 + Retry-After
     mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 42 })
     const rlRes = await app.fetch(
       new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
@@ -501,6 +501,7 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
     )
     expect(rlRes.status).toBe(429)
     expect(rlRes.headers.get("Retry-After")).toBe("42")
+    expect(mockCheckRateLimit).toHaveBeenLastCalledWith(env, "community:transferTicket", "owner_1")
 
     // Expired HMAC token rejected with 401 after TTL elapses
     vi.useFakeTimers()
@@ -570,6 +571,26 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
         streamEnv,
       )
       expect(badStream.status).toBe(400)
+
+      // Streaming FixedLengthStream PUT must NOT retry a single-use ReadableStream on R2 10001 error
+      const noRetryTicket = (await (await app.fetch(
+        new Request("http://localhost/api/community/machines/cm_B/transfer-ticket", { method: "POST" }),
+        streamEnv,
+      )).json()) as { transferId: string; uploadToken: string }
+      const failOnceBucket = makeFakeR2Bucket()
+      failOnceBucket.put = vi.fn(async () => {
+        throw new Error("R2 internal error (10001)")
+      }) as typeof failOnceBucket.put
+      const failRes = await app.fetch(
+        new Request(`http://localhost/api/community/machines/transfer-blobs/${noRetryTicket.transferId}`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${noRetryTicket.uploadToken}`, "Content-Length": "3" },
+          body: new Uint8Array([1, 2, 3]),
+        }),
+        makeTransferEnv({ COMMUNITY_MEDIA: failOnceBucket }),
+      )
+      expect(failRes.status).toBe(500)
+      expect(failOnceBucket.put).toHaveBeenCalledTimes(1)
     } finally {
       if (prevFixed === undefined) delete (globalThis as Record<string, unknown>).FixedLengthStream
       else (globalThis as Record<string, unknown>).FixedLengthStream = prevFixed

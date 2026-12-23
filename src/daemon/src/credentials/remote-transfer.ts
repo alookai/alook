@@ -206,7 +206,7 @@ export async function readBinaryFileForTransfer(sourceRaw: unknown, field: strin
   }
   let fh: fs.promises.FileHandle;
   try {
-    fh = await fs.promises.open(resolved, fs.constants.O_RDONLY | noFollow);
+    fh = await fs.promises.open(resolved, fs.constants.O_RDONLY | noFollow | (fs.constants.O_NONBLOCK ?? 0));
   } catch (err) {
     throw mapTransferFsError(opLabel, resolved, err);
   }

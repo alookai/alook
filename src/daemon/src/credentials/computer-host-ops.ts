@@ -680,25 +680,6 @@ export async function finalizeLocalScreenshot(
   }
 }
 
-export function materializeRemoteScreenshots(
-  value: unknown,
-  tempDir = path.join(os.homedir(), ".alook", "cache", "remote-computer"),
-): void {
-  const dirState = { ready: false };
-  let usedBytes = 0;
-  visitScreenshotObjects(value, (shot) => {
-    if (typeof shot.dataBase64 !== "string" || !shot.dataBase64) return;
-    const rawBase64 = shot.dataBase64;
-    delete shot.dataBase64;
-    const buf = Buffer.from(rawBase64, "base64");
-    if (buf.byteLength === 0 || usedBytes + buf.byteLength > INLINE_SCREENSHOT_TOTAL_BUDGET) return;
-    usedBytes += buf.byteLength;
-    shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
-    shot.bytes = buf.byteLength;
-    shot.sha256 = sha256Hex(buf);
-  });
-}
-
 export async function materializeRemoteScreenshotsAsync(
   value: unknown,
   opts?: {
