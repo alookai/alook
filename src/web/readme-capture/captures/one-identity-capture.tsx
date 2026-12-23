@@ -56,8 +56,8 @@ const IDENTITY_FRAMES: IdentityFrameData[] = [
         authorId: "alli",
         authorName: "Alli",
         authorAvatar: "avatar:beam:Alli",
-        content: "@Tracy#2048 Can we confirm the Saturday plan we discussed?",
-        createdAt: "2026-08-07T08:32:00.000Z",
+        content: "@Tracy#2048 Can we confirm the Saturday dinner plan we discussed?",
+        createdAt: "2026-12-23T02:32:00.000Z",
         grouped: false,
       },
       {
@@ -67,7 +67,7 @@ const IDENTITY_FRAMES: IdentityFrameData[] = [
         authorName: "Tracy",
         authorAvatar: LANDING_HUMAN_AVATARS.tracy,
         content: "Saturday at six works. I’ve added the address to our plan.",
-        createdAt: "2026-08-07T08:32:04.000Z",
+        createdAt: "2026-12-23T02:32:20.000Z",
         grouped: false,
         reactions: [
           { emoji: "🎉", count: 2, me: true, userIds: ["alli", "tracy"] },
@@ -88,7 +88,7 @@ const IDENTITY_FRAMES: IdentityFrameData[] = [
         authorName: "Alli",
         authorAvatar: "avatar:beam:Alli",
         content: "@Shelly#3863 Have you checked the updated page on your phone?",
-        createdAt: "2026-08-07T08:31:00.000Z",
+        createdAt: "2026-12-23T02:31:00.000Z",
         grouped: false,
       },
       {
@@ -97,8 +97,8 @@ const IDENTITY_FRAMES: IdentityFrameData[] = [
         authorId: "shelly",
         authorName: "Shelly",
         authorAvatar: LANDING_HUMAN_AVATARS.shelly,
-        content: "Yes. The headline is clearer — ready to merge.",
-        createdAt: "2026-08-07T08:31:04.000Z",
+        content: "Yes! The headline is clearer and ready to merge.",
+        createdAt: "2026-12-23T02:31:20.000Z",
         grouped: false,
         reactions: [
           { emoji: "👍", count: 2, me: true, userIds: ["alli", "shelly"] },
