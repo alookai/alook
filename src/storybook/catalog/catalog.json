@@ -12741,42 +12741,6 @@
       "source": "src/storybook/stories/blog/recent-posts.stories.tsx"
     },
     {
-      "id": "web-business-concept-explainer-gallery--machines-tiles-grid",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Machines Tiles Grid",
-      "source": "src/storybook/stories/business/ConceptExplainerGallery.stories.tsx"
-    },
-    {
-      "id": "web-business-concept-explainer-gallery--bots-tiles-grid",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Bots Tiles Grid",
-      "source": "src/storybook/stories/business/ConceptExplainerGallery.stories.tsx"
-    },
-    {
-      "id": "web-business-concept-explainer-gallery--machines-help-dialog",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Machines Help Dialog",
-      "source": "src/storybook/stories/business/ConceptExplainerGallery.stories.tsx"
-    },
-    {
-      "id": "web-business-concept-explainer-gallery--bots-help-dialog",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Bots Help Dialog",
-      "source": "src/storybook/stories/business/ConceptExplainerGallery.stories.tsx"
-    },
-    {
-      "id": "web-business-concept-explainer-gallery--workbench-tiles-grid",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Workbench Tiles Grid",
-      "source": "src/storybook/stories/business/ConceptExplainerGallery.stories.tsx"
-    },
-    {
-      "id": "web-business-concept-explainer-gallery--workbench-help-dialog",
-      "title": "Web/Business/Concept Explainer Gallery",
-      "name": "Workbench Help Dialog",
-      "source": "src/storybook/stories/business/ConceptExplainerGallery.stories.tsx"
-    },
-    {
       "id": "web-business-ai-builders-theme--desktop-dark-shell",
       "title": "Web/Business/AI Builders Theme",
       "name": "Desktop Dark Shell",
@@ -13261,6 +13225,42 @@
       "title": "Web/Business/Computer Use Permissions",
       "name": "Advanced Non Macos Dark",
       "source": "src/storybook/stories/business/computer-use-permissions.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--machines-tiles-grid",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Machines Tiles Grid",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--bots-tiles-grid",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Bots Tiles Grid",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--machines-help-dialog",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Machines Help Dialog",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--bots-help-dialog",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Bots Help Dialog",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--workbench-tiles-grid",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Workbench Tiles Grid",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--workbench-help-dialog",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Workbench Help Dialog",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
     },
     {
       "id": "web-business-conversation-headers--desktop-default",
