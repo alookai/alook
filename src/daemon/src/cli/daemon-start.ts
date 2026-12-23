@@ -3,6 +3,7 @@ import { DEFAULT_BASE_DIR, daemonsDir, daemonDirById, validateMachineId, isDaemo
 import { sameDaemonOwnership } from "./daemon-ownership.js";
 import { stripSelfUpdateInheritedEnv } from "./daemon-self-update.js";
 import { type readShellEnvironment } from "./shell-environment.js";
+import { applyManagedComputerHelperEnv } from "./computer-driver-factory.js";
 import { ALOOK_INSTALL_SOURCE_ENV, resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 import { writeDaemonStartupReceipt } from "./daemon-startup-receipt.js";
 import { applyCachedPathSnapshot, refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
@@ -629,7 +630,11 @@ export async function daemonResume(opts: {
   }
   const runnerEnv = stripSelfUpdateInheritedEnv(process.env);
   if (record.installSource === "managed-slot") {
+    for (const key of Object.keys(runnerEnv)) {
+      if (key.toUpperCase() === ALOOK_INSTALL_SOURCE_ENV) delete runnerEnv[key];
+    }
     runnerEnv[ALOOK_INSTALL_SOURCE_ENV] = "managed-slot";
+    applyManagedComputerHelperEnv(runnerEnv, process.env);
   }
   await daemonStart({
     machineKey: record.credential,

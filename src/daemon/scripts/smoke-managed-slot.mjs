@@ -129,6 +129,12 @@ export function runManagedSlotSmoke({ tarball, expectedVersion, requireMacosHelp
     }
 
     const cliPath = join(isolatedRoot, "dist/cli/index.js");
+    const versionOut = execFileSync(process.execPath, [cliPath, "--version"], {
+      cwd: isolatedRoot,
+      encoding: "utf8",
+    });
+    assert.equal(versionOut, `${pkg.version}\n`, `CLI --version output mismatch: ${JSON.stringify(versionOut)}`);
+
     const helpOut = execFileSync(process.execPath, [cliPath, "--help"], {
       cwd: isolatedRoot,
       encoding: "utf8",

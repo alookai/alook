@@ -44,6 +44,21 @@ function walkTrustedSegments(root: string, segments: readonly string[], requireE
   }
 }
 
+const MANAGED_HELPER_EXACT_ENV_KEYS = new Set([
+  "ALOOK_COMPUTER_MACOS_HELPER",
+  "ALOOK_COMPUTER_WINDOWS_HELPER",
+  "ALOOK_COMPUTER_LINUX_HELPER",
+]);
+
+function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, targetUpper: string): string | undefined {
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() !== targetUpper) continue;
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
 function isComputerHelperDisabled(env: NodeJS.ProcessEnv): boolean {
   for (const [key, value] of Object.entries(env)) {
     if (key.toUpperCase() !== "ALOOK_COMPUTER_HELPER_DISABLED") continue;
@@ -53,12 +68,40 @@ function isComputerHelperDisabled(env: NodeJS.ProcessEnv): boolean {
   return false;
 }
 
+export function applyManagedComputerHelperEnv(
+  targetEnv: NodeJS.ProcessEnv,
+  currentEnv: NodeJS.ProcessEnv = process.env,
+  options: { platform?: NodeJS.Platform } = {},
+): NodeJS.ProcessEnv {
+  for (const key of Object.keys(targetEnv)) {
+    const upper = key.toUpperCase();
+    if (upper.startsWith("ALOOK_COMPUTER_HELPER") || MANAGED_HELPER_EXACT_ENV_KEYS.has(upper)) {
+      delete targetEnv[key];
+    }
+  }
+  const disabled = isComputerHelperDisabled(currentEnv);
+  const platform = options.platform ?? process.platform;
+  if (platform === "darwin") {
+    const trustedMacosHelper = !disabled
+      ? readEnvCaseInsensitive(currentEnv, "ALOOK_COMPUTER_MACOS_HELPER")
+      : undefined;
+    if (trustedMacosHelper) {
+      targetEnv.ALOOK_COMPUTER_MACOS_HELPER = trustedMacosHelper;
+    } else {
+      targetEnv.ALOOK_COMPUTER_HELPER_DISABLED = "1";
+    }
+  } else if (disabled) {
+    targetEnv.ALOOK_COMPUTER_HELPER_DISABLED = "1";
+  }
+  return targetEnv;
+}
+
 export function resolveDaemonMacosHelperPath(
   env: NodeJS.ProcessEnv = process.env,
   options: { platform?: NodeJS.Platform; searchRoots?: readonly string[] } = {},
 ): string | undefined {
   if (isComputerHelperDisabled(env)) return undefined;
-  const explicit = env.ALOOK_COMPUTER_MACOS_HELPER?.trim();
+  const explicit = readEnvCaseInsensitive(env, "ALOOK_COMPUTER_MACOS_HELPER");
   if (explicit) return explicit;
   if ((options.platform ?? process.platform) !== "darwin") return undefined;
   const roots = options.searchRoots ?? (() => {
@@ -99,14 +142,27 @@ export async function createDaemonComputerDriver(
   env: NodeJS.ProcessEnv = process.env,
   overrides: Partial<ComputerDriverOptions> = {},
 ): Promise<ComputerDriver> {
+  const isMacosTarget = overrides.platform
+    ? overrides.platform === "macos"
+    : process.platform === "darwin";
+  if (isMacosTarget && isComputerHelperDisabled(env)) {
+    const { ComputerError } = await import("@alook/computer-driver");
+    throw new ComputerError(
+      "helper_unavailable",
+      "macOS Computer Use helper is disabled for this daemon session.",
+      "Re-launch Alook Desktop from a signed application bundle so the verified helper can be enabled.",
+    );
+  }
   const { createComputerDriver } = await import("@alook/computer-driver");
   const assetsDir = overrides.assetsDir ?? resolveDaemonComputerAssetsDir(env);
   const cacheDir = overrides.cacheDir ?? resolveDaemonComputerCacheDir(env);
-  const macosHelper = resolveDaemonMacosHelperPath(env);
+  const macosHelper = resolveDaemonMacosHelperPath(env, { platform: isMacosTarget ? "darwin" : "linux" });
+  const windowsHelper = readEnvCaseInsensitive(env, "ALOOK_COMPUTER_WINDOWS_HELPER");
+  const linuxHelper = readEnvCaseInsensitive(env, "ALOOK_COMPUTER_LINUX_HELPER");
   const helperPaths = {
     ...(macosHelper ? { macos: macosHelper } : {}),
-    ...(env.ALOOK_COMPUTER_WINDOWS_HELPER?.trim() ? { windows: env.ALOOK_COMPUTER_WINDOWS_HELPER.trim() } : {}),
-    ...(env.ALOOK_COMPUTER_LINUX_HELPER?.trim() ? { linux: env.ALOOK_COMPUTER_LINUX_HELPER.trim() } : {}),
+    ...(windowsHelper ? { windows: windowsHelper } : {}),
+    ...(linuxHelper ? { linux: linuxHelper } : {}),
     ...overrides.helperPaths,
   };
   return createComputerDriver({

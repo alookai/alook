@@ -445,6 +445,7 @@ export async function runPreparedDaemon(
       handleRefresh: createDaemonRefreshHandler({
         machineId: prepared.machineId, baseDir: prepared.baseDir, pid: process.pid,
         startedAt: prepared.startedAt, ownerToken: prepared.ownerToken,
+        installSource: prepared.installSource,
       }),
       onStopRequested: () => { void shutdown(0); },
       handleDiagnosticCommand,

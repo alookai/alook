@@ -30,6 +30,7 @@ vi.mock("./daemon-refresh.js", async (importOriginal) => ({
   daemonRefreshFromIpc: mockDaemonRefreshFromIpc,
 }));
 import { main, setApiForTesting, setLocalPageCoverCapturerForTesting, decodeTextEscapes, type CliInputStream } from "./index";
+import { readDaemonVersion } from "../version";
 import { setLocalSlidesCoverCapturerForTesting } from "./cli-page-commands";
 import type { ServerApi } from "../server/contract";
 import { MAX_ICON_SOURCE_FILE_SIZE_BYTES } from "@alook/shared/constants/community";
@@ -408,6 +409,16 @@ describe("envelope contract", () => {
     expect(out).toContain("Usage:");
     expect(out.trimStart().startsWith("{")).toBe(false);
     expect(out).not.toMatch(/^\s+post\b/m);
+  });
+
+  it("`--version` and `-V` print the exact daemon version as plain text with exit code 0", async () => {
+    const expected = `${readDaemonVersion()}\n`;
+    for (const flag of ["--version", "-V"]) {
+      const { code, out } = await runHelp([flag]);
+      expect(code).toBe(0);
+      expect(out).toBe(expected);
+      expect(out.trimStart().startsWith("{")).toBe(false);
+    }
   });
 
   it("BOUNDARY: normal commands + errors still emit JSON (only -h is text)", async () => {
