@@ -571,6 +571,13 @@ const communityWorkThreadUpdatedSchema = z.strictObject({
   deleted: z.boolean().optional(),
 })
 
+const communityPageStateUpdatedSchema = z.strictObject({
+  type: z.literal("community:page.state_updated"),
+  pageId: string,
+  version: z.number().int().nonnegative(),
+  updatedAt: string,
+})
+
 const commonCommunityEventSchemas = [
   communityBotPiiSchema,
   communityMachineAccountsSchema,
@@ -628,6 +635,7 @@ const commonCommunityEventSchemas = [
   communityScheduleChangedSchema,
   communityWorkStreamSchema,
   communityWorkThreadUpdatedSchema,
+  communityPageStateUpdatedSchema,
 ] as const
 
 export const CommunityWsEventSchema = z.discriminatedUnion("type", [
@@ -668,6 +676,7 @@ export type CommunityChannelMembershipChange = Extract<CommunityWsEvent, { type:
 export type CommunityChannelPosterChange = Extract<CommunityWsEvent, { type: "community:channel.poster.change" }>
 export type CommunityChannelPermissionChange = Extract<CommunityWsEvent, { type: "community:channel.permission.change" }>
 export type CommunityCategoryCreate = Extract<CommunityWsEvent, { type: "community:category.create" }>
+export type CommunityPageStateUpdated = Extract<CommunityWsEvent, { type: "community:page.state_updated" }>
 export type CommunityCategoryUpdate = Extract<CommunityWsEvent, { type: "community:category.update" }>
 export type CommunityCategoryDelete = Extract<CommunityWsEvent, { type: "community:category.delete" }>
 export type CommunityCategoryReorder = Extract<CommunityWsEvent, { type: "community:category.reorder" }>
@@ -806,6 +815,7 @@ export const WS_EVENTS = {
   SCHEDULE_CHANGED: "community:schedule.changed",
   WORK_STREAM: "community:work.stream",
   WORK_THREAD_UPDATED: "community:work_thread.updated",
+  PAGE_STATE_UPDATED: "community:page.state_updated",
 } as const satisfies Record<string, CommunityWsEvent["type"]>
 
 type DeclaredCommunityEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS]

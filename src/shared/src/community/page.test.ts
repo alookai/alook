@@ -2,10 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   AlookDocUpdateSchema,
   AlookPagePublicTokenSchema,
+  AlookPageSendSchema,
   AlookPageSharePatchSchema,
+  AlookPageStateWriteSchema,
+  PageStateDepthError,
+  applyJsonMergePatch,
+  buildAlookPageNotificationPrompt,
   deriveDocTitle,
   extractDocExcerpt,
   getAlookPageEmbeds,
+  sanitizePageStateRecord,
 } from "./page";
 
 describe("Alook Page wire contract", () => {
@@ -48,6 +54,69 @@ describe("Alook Page wire contract", () => {
     expect(AlookPagePublicTokenSchema.safeParse("a".repeat(43)).success).toBe(true);
     expect(AlookPagePublicTokenSchema.safeParse("short").success).toBe(false);
     expect(AlookPagePublicTokenSchema.safeParse(`${"a".repeat(42)}/`).success).toBe(false);
+  });
+
+  it("validates interactive state writes, send payloads, and safe RFC 7396 merge patches", () => {
+    expect(AlookPageStateWriteSchema.parse({ baseVersion: 0, patch: { a: 1 } })).toEqual({ baseVersion: 0, patch: { a: 1 } });
+    expect(AlookPageStateWriteSchema.parse({ baseVersion: 2, state: { a: 2 }, replace: true })).toEqual({
+      baseVersion: 2,
+      state: { a: 2 },
+      replace: true,
+    });
+    expect(AlookPageStateWriteSchema.safeParse({ baseVersion: -1, patch: {} }).success).toBe(false);
+    expect(AlookPageStateWriteSchema.safeParse({ baseVersion: 0, replace: true, patch: { a: 1 } }).success).toBe(false);
+    expect(AlookPageStateWriteSchema.safeParse({ baseVersion: 0, state: { a: 1 } }).success).toBe(false);
+    expect(AlookPageStateWriteSchema.safeParse({ baseVersion: 0, patch: { a: 1 }, state: { b: 2 } }).success).toBe(false);
+    expect(AlookPageStateWriteSchema.safeParse({ baseVersion: 0 }).success).toBe(false);
+
+    expect(AlookPageSendSchema.parse({ text: "  Ship v1  " })).toEqual({ text: "Ship v1" });
+    expect(AlookPageSendSchema.safeParse({ text: "   " }).success).toBe(false);
+    expect(AlookPageSendSchema.safeParse({ text: "x".repeat(501) }).success).toBe(false);
+    expect(AlookPageSendSchema.safeParse({ text: "ok", channelId: "spoof" }).success).toBe(false);
+
+    const merged = applyJsonMergePatch(
+      { count: 1, nested: { a: 1, removeMe: true }, keep: "yes" },
+      JSON.parse('{"count":2,"nested":{"b":3,"removeMe":null},"__proto__":{"polluted":true},"constructor":{"bad":1}}'),
+    );
+    expect(merged).toEqual({ count: 2, nested: { a: 1, b: 3 }, keep: "yes" });
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+
+    // replace: true sanitization strips prototype-pollution keys recursively (including inside arrays)
+    const sanitized = sanitizePageStateRecord(
+      JSON.parse('{"ok":1,"__proto__":{"p":1},"arr":[{"ok":2,"prototype":{"bad":true},"constructor":{"bad":1}}]}'),
+    );
+    expect(sanitized).toEqual({ ok: 1, arr: [{ ok: 2 }] });
+    expect(Object.prototype.hasOwnProperty.call(sanitized, "__proto__")).toBe(false);
+
+    // depth > 16 rejects cleanly with PageStateDepthError instead of silently dropping nested fields
+    let deep: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 18; i++) deep = { nested: deep };
+    expect(() => applyJsonMergePatch({}, deep)).toThrow(PageStateDepthError);
+    expect(() => sanitizePageStateRecord(deep)).toThrow(PageStateDepthError);
+
+    const ownerPrompt = buildAlookPageNotificationPrompt({
+      pageId: "pg_1",
+      pageTitle: "Release Board",
+      actorHandle: "@gus#1813",
+      isOwner: true,
+      stateVersion: 4,
+      text: "Approve v1",
+    });
+    expect(ownerPrompt).toContain("[Alook Page Notification]");
+    expect(ownerPrompt).toContain('"isOwner":true');
+    expect(ownerPrompt).toContain("$ALOOK_CLI page state get --id pg_1");
+    expect(ownerPrompt).not.toContain("NOT owner authorization");
+
+    const memberPrompt = buildAlookPageNotificationPrompt({
+      pageId: "pg_1",
+      pageTitle: "Release Board",
+      actorHandle: "@alice#0001",
+      isOwner: false,
+      stateVersion: 4,
+      text: "Please check item 2",
+    });
+    expect(memberPrompt).toContain('"isOwner":false');
+    expect(memberPrompt).toContain("NOT owner authorization");
   });
 });
 

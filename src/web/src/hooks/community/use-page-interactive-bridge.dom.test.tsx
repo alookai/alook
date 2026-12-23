@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, renderHook, waitFor } from "@/test/react-dom-harness"
+import * as apiClient from "@/lib/api/client"
+import { emitPageStateUpdated } from "@/lib/community/media/open-artifact"
+import { ApiError } from "@/lib/errors"
+import { usePageInteractiveBridge } from "./use-page-interactive-bridge"
+
+const ALLOWED_ORIGIN = "https://art-demo.alook.page"
+
+function makeIframeRef() {
+  const postMessage = vi.fn()
+  const contentWindow = { postMessage } as unknown as Window
+  return {
+    iframeRef: { current: { contentWindow } as unknown as HTMLIFrameElement },
+    contentWindow,
+    postMessage,
+  }
+}
+
+describe("usePageInteractiveBridge", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("enforces strict event.origin/event.source and server-authoritative canWrite", async () => {
+    const apiSpy = vi.spyOn(apiClient, "apiFetch")
+    const { iframeRef, contentWindow, postMessage } = makeIframeRef()
+    renderHook(() =>
+      usePageInteractiveBridge({
+        iframeRef,
+        allowedOrigin: ALLOWED_ORIGIN,
+        pageId: "pg_1",
+        canWrite: false,
+        canSend: false,
+        botName: null,
+        enabled: true,
+      }),
+    )
+
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: "https://evil.example",
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "r1", method: "state.get" },
+    }))
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: window,
+      data: { channel: "alook-page-v1", id: "r2", method: "state.get" },
+    }))
+    expect(apiSpy).not.toHaveBeenCalled()
+    expect(postMessage).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "r3", method: "init" },
+    }))
+    expect(postMessage).toHaveBeenCalledWith(
+      {
+        channel: "alook-page-v1",
+        id: "r3",
+        ok: true,
+        result: { mode: "view", pageId: "pg_1", canWrite: false, canSend: false, botName: null },
+      },
+      ALLOWED_ORIGIN,
+    )
+
+    // View-only viewer cannot write state
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "r4", method: "state.set", params: { baseVersion: 0, patch: { x: 1 } } },
+    }))
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "r4", ok: false, error: { code: "FORBIDDEN", message: "This page is view only" } },
+      ALLOWED_ORIGIN,
+    )
+    expect(apiSpy).not.toHaveBeenCalled()
+  })
+
+  it("handles state.get, state.set (409 conflict refetch), WS dedup, WS reconnect resync, and visibilitychange refetch", async () => {
+    const { iframeRef, contentWindow, postMessage } = makeIframeRef()
+    const apiSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce({ pageId: "pg_1", state: { count: 1 }, version: 2, updatedAt: "2026-12-23T00:00:00Z" })
+      .mockRejectedValueOnce(new ApiError("Conflict", 409))
+      .mockResolvedValueOnce({ pageId: "pg_1", state: { count: 3 }, version: 3, updatedAt: "2026-12-23T00:01:00Z" })
+      .mockResolvedValueOnce({ pageId: "pg_1", state: { count: 4 }, version: 4, updatedAt: "2026-12-23T00:02:00Z" })
+      .mockResolvedValueOnce({ pageId: "pg_1", state: { count: 5 }, version: 5, updatedAt: "2026-12-23T00:03:00Z" })
+      .mockResolvedValueOnce({ pageId: "pg_1", state: { count: 6 }, version: 6, updatedAt: "2026-12-23T00:04:00Z" })
+
+    renderHook(() =>
+      usePageInteractiveBridge({
+        iframeRef,
+        allowedOrigin: ALLOWED_ORIGIN,
+        pageId: "pg_1",
+        canWrite: true,
+        canSend: true,
+        botName: "Cecilia",
+        enabled: true,
+      }),
+    )
+
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "g1", method: "state.get" },
+    }))
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "g1", ok: true, result: { state: { count: 1 }, version: 2, updatedAt: "2026-12-23T00:00:00Z" } },
+      ALLOWED_ORIGIN,
+    ))
+
+    act(() => {
+      emitPageStateUpdated({
+        type: "community:page.state_updated",
+        pageId: "pg_1",
+        version: 2,
+        updatedAt: "2026-12-23T00:00:00Z",
+      })
+    })
+    expect(apiSpy).toHaveBeenCalledTimes(1)
+
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "s1", method: "state.set", params: { baseVersion: 2, patch: { count: 2 } } },
+    }))
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+      {
+        channel: "alook-page-v1",
+        id: "s1",
+        ok: false,
+        error: { code: "CONFLICT", message: "Conflict", current: { state: { count: 3 }, version: 3, updatedAt: "2026-12-23T00:01:00Z" } },
+      },
+      ALLOWED_ORIGIN,
+    ))
+
+    act(() => {
+      emitPageStateUpdated({
+        type: "community:page.state_updated",
+        pageId: "pg_1",
+        version: 4,
+        updatedAt: "2026-12-23T00:02:00Z",
+      })
+    })
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", event: "state.changed", data: { state: { count: 4 }, version: 4, updatedAt: "2026-12-23T00:02:00Z" } },
+      ALLOWED_ORIGIN,
+    ))
+
+    // WS reconnect resync (null event) refetches state
+    act(() => { emitPageStateUpdated(null) })
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", event: "state.changed", data: { state: { count: 5 }, version: 5, updatedAt: "2026-12-23T00:03:00Z" } },
+      ALLOWED_ORIGIN,
+    ))
+
+    // Tab visibilitychange to visible refetches state
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", event: "state.changed", data: { state: { count: 6 }, version: 6, updatedAt: "2026-12-23T00:04:00Z" } },
+      ALLOWED_ORIGIN,
+    ))
+    expect(apiSpy).toHaveBeenCalledTimes(6)
+  })
+
+  it("gates send behind parent confirmation, blocks concurrent payload swap with BUSY, guards reqId, and omits internal eventId", async () => {
+    const { iframeRef, contentWindow, postMessage } = makeIframeRef()
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({ delivered: true, status: "dispatched", eventId: "bpi_99" })
+
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) =>
+        usePageInteractiveBridge({
+          iframeRef,
+          allowedOrigin: ALLOWED_ORIGIN,
+          pageId: "pg_1",
+          sourceMessageId: "src_1",
+          canWrite: true,
+          canSend: true,
+          botName: "Cecilia",
+          enabled,
+        }),
+      { initialProps: { enabled: true } },
+    )
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "send1", method: "send", params: { text: "Deploy now" } },
+      }))
+    })
+    expect(result.current.pendingSend).toEqual({ reqId: "send1", text: "Deploy now", pageId: "pg_1" })
+
+    // Concurrent send cannot clickjack/swap pending confirmation text
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "send_hijack", method: "send", params: { text: "Delete prod DB" } },
+      }))
+    })
+    expect(result.current.pendingSend).toEqual({ reqId: "send1", text: "Deploy now", pageId: "pg_1" })
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "send_hijack", ok: false, error: { code: "BUSY", message: "A message is already waiting for confirmation" } },
+      ALLOWED_ORIGIN,
+    )
+
+    // Mismatched reqId is ignored
+    await act(async () => { await result.current.confirmSend("wrong_id") })
+    expect(apiSpy).not.toHaveBeenCalled()
+
+    act(() => { result.current.cancelSend() })
+    expect(result.current.pendingSend).toBeNull()
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "send1", ok: true, result: { sent: false, cancelled: true } },
+      ALLOWED_ORIGIN,
+    )
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "send_close", method: "send", params: { text: "Pending when closed" } },
+      }))
+    })
+    rerender({ enabled: false })
+    expect(result.current.pendingSend).toBeNull()
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "send_close", ok: true, result: { sent: false, cancelled: true } },
+      ALLOWED_ORIGIN,
+    )
+    rerender({ enabled: true })
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "send2", method: "send", params: { text: "Ready to ship" } },
+      }))
+    })
+    await act(async () => { await result.current.confirmSend("send2") })
+    expect(apiSpy).toHaveBeenCalledWith(
+      "/api/community/pages/pg_1/send?sourceMessageId=src_1",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ text: "Ready to ship" }) }),
+    )
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "send2", ok: true, result: { sent: true, cancelled: false } },
+      ALLOWED_ORIGIN,
+    )
+  })
+})

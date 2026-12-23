@@ -1009,4 +1009,85 @@ describe("OpenArtifactSheet", () => {
     ])
     resetAnalyticsFoundationForTests()
   })
+
+  it("renders interactive send confirmation bar without line-clamp truncation (Cancel aborts, Send posts, neutral copy when botName null)", async () => {
+    let viewerBotName: string | null = "Cecilia"
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url, init) => {
+      const s = String(url)
+      if (s.endsWith("/viewer-token")) {
+        return {
+          embedUrl: "https://art-launch.alook.page/_p/v1/sig-int/index.html",
+          directUrl: "https://art-launch.alook.page/_p/v1/sig-int/index.html",
+          staticDirect: true,
+          contentOrigin: "https://art-launch.alook.page",
+          allowedOrigins: ["https://art-launch.alook.page"],
+          expiresAt: "2026-12-24T00:00:00Z",
+          canManageShare: true,
+          canWrite: true,
+          canSend: true,
+          botName: viewerBotName,
+        }
+      }
+      if (s.endsWith("/send") && init?.method === "POST") {
+        return { delivered: true, status: "dispatched", eventId: "bpi_confirmed_1" }
+      }
+      return {}
+    })
+
+    const { unmount } = renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
+    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+
+    const postMessage = vi.fn()
+    const fakeFrameWin = { postMessage } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { configurable: true, value: fakeFrameWin })
+
+    const multilineText = "Line 1\nLine 2\nLine 3 trailing instruction"
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeFrameWin,
+        data: { channel: "alook-page-v1", id: "req_cancel", method: "send", params: { text: multilineText } },
+      }))
+    })
+    const bar = await waitFor(() => screen.getByTestId(tid.openArtifactSendBar))
+    expect(bar.textContent).toContain("Notify Cecilia from this page")
+    expect(bar.textContent).toContain("Line 3 trailing instruction")
+    expect(bar.innerHTML).not.toContain("line-clamp-2")
+    expect(bar.innerHTML).toContain("whitespace-pre-wrap")
+    fireEvent.click(screen.getByTestId(tid.openArtifactSendCancel))
+    await waitFor(() => expect(screen.queryByTestId(tid.openArtifactSendBar)).toBeNull())
+    expect(apiSpy.mock.calls.filter(([u]) => String(u).endsWith("/send"))).toHaveLength(0)
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeFrameWin,
+        data: { channel: "alook-page-v1", id: "req_send", method: "send", params: { text: "Approved to ship" } },
+      }))
+    })
+    await waitFor(() => screen.getByTestId(tid.openArtifactSendBar))
+    fireEvent.click(screen.getByTestId(tid.openArtifactSendConfirm))
+    await waitFor(() => expect(screen.queryByTestId(tid.openArtifactSendBar)).toBeNull())
+    expect(apiSpy).toHaveBeenCalledWith(
+      `/api/community/pages/${samplePage.id}/send`,
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ text: "Approved to ship" }) }),
+    )
+    unmount()
+
+    // Neutral fallback when botName is null (never leaks "bot")
+    viewerBotName = null
+    renderCommunity(<OpenArtifactSheet page={{ ...samplePage, id: "pg_neutral_copy" }} open onOpenChange={vi.fn()} />)
+    const frame2 = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+    Object.defineProperty(frame2, "contentWindow", { configurable: true, value: fakeFrameWin })
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeFrameWin,
+        data: { channel: "alook-page-v1", id: "req_neutral", method: "send", params: { text: "Ping" } },
+      }))
+    })
+    const neutralBar = await waitFor(() => screen.getByTestId(tid.openArtifactSendBar))
+    expect(neutralBar.textContent).toContain("Send update from this page")
+    expect(neutralBar.textContent?.toLowerCase()).not.toContain("bot")
+  })
 })

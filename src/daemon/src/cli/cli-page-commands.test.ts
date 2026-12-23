@@ -1,0 +1,152 @@
+import * as fsp from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ServerApi } from "../server/contract";
+import { main, setApiForTesting, type CliInputStream } from "./index";
+import { createProxyServerApi } from "./proxy-server-api";
+
+function captureStdout() {
+  const chunks: string[] = [];
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+    chunks.push(String(chunk));
+    return true;
+  });
+  return {
+    text: () => chunks.join(""),
+    json: () => JSON.parse(chunks.join("")) as Record<string, unknown>,
+    restore: () => spy.mockRestore(),
+  };
+}
+
+function makeStdin(text: string, isTTY = false): CliInputStream {
+  const stream = Readable.from([Buffer.from(text, "utf8")]) as CliInputStream;
+  Object.defineProperty(stream, "isTTY", { value: isTTY });
+  return stream;
+}
+
+describe("CLI page state commands", () => {
+  afterEach(() => {
+    setApiForTesting(null);
+    vi.restoreAllMocks();
+  });
+
+  it("supports page state get and page state set (--patch, --replace, --stdin, --file)", async () => {
+    const pageStateGet = vi.fn(async () => ({
+      pageId: "pg_1",
+      state: { count: 1 },
+      version: 1,
+      updatedAt: "2026-12-23T00:00:00.000Z",
+      updatedBy: "u_1",
+      canWrite: true,
+    }));
+    const pageStateSet = vi.fn(async (req) => ({
+      pageId: req.id,
+      state: req.replace ? req.state! : { count: 1, ...(req.patch ?? {}) },
+      version: req.baseVersion + 1,
+      updatedAt: "2026-12-23T00:01:00.000Z",
+      updatedBy: "bot_1",
+    }));
+    setApiForTesting({ pageStateGet, pageStateSet } as unknown as ServerApi);
+
+    // get
+    let cap = captureStdout();
+    await main(["page", "state", "get", "--id", "pg_1"]);
+    expect(cap.json()).toEqual({
+      success: {
+        pageId: "pg_1",
+        state: { count: 1 },
+        version: 1,
+        updatedAt: "2026-12-23T00:00:00.000Z",
+        updatedBy: "u_1",
+        canWrite: true,
+      },
+    });
+    cap.restore();
+
+    // set --patch
+    cap = captureStdout();
+    await main(["page", "state", "set", "--id", "pg_1", "--base-version", "1", "--patch", '{"done":true}']);
+    expect(pageStateSet).toHaveBeenLastCalledWith({ id: "pg_1", baseVersion: 1, patch: { done: true } });
+    expect(cap.json()).toMatchObject({ success: { version: 2, state: { count: 1, done: true } } });
+    cap.restore();
+
+    // set --replace --stdin
+    cap = captureStdout();
+    await main(["page", "state", "set", "--id", "pg_1", "--base-version", "2", "--replace", "--stdin"], {
+      stdin: makeStdin('{"fresh":true}'),
+    });
+    expect(pageStateSet).toHaveBeenLastCalledWith({
+      id: "pg_1",
+      baseVersion: 2,
+      state: { fresh: true },
+      replace: true,
+    });
+    expect(cap.json()).toMatchObject({ success: { version: 3, state: { fresh: true } } });
+    cap.restore();
+
+    // set --file
+    const tmpDir = await fsp.mkdtemp(join(tmpdir(), "alook-page-state-cli-"));
+    try {
+      const jsonFile = join(tmpDir, "state.json");
+      await fsp.writeFile(jsonFile, '{"fromFile":42}', "utf8");
+      cap = captureStdout();
+      await main(["page", "state", "set", "--id", "pg_1", "--base-version", "3", "--file", jsonFile]);
+      expect(pageStateSet).toHaveBeenLastCalledWith({ id: "pg_1", baseVersion: 3, patch: { fromFile: 42 } });
+      expect(cap.json()).toMatchObject({ success: { version: 4 } });
+      cap.restore();
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("validates flags/JSON and surfaces 409 STATE_VERSION_CONFLICT with code, hint, and current", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      error: "Page was updated by someone else",
+      code: "STATE_VERSION_CONFLICT",
+      hint: "Re-read current state (version 5) with `page state get --id pg_1` (or inspect `current`), merge your changes, and retry with `--base-version 5`.",
+      current: { state: { step: 5 }, version: 5, updatedAt: "2026-12-23T00:05:00.000Z", updatedBy: "u_2" },
+    }), { status: 409, headers: { "content-type": "application/json" } }));
+    setApiForTesting(createProxyServerApi({ proxyUrl: "http://proxy.test", voucher: "vch_1", fetchImpl: fetchImpl as typeof fetch }));
+
+    let cap = captureStdout();
+    await main(["page", "state", "set", "--id", "pg_1", "--base-version", "4", "--patch", '{"step":6}']);
+    expect(cap.json()).toEqual({
+      error: "Page was updated by someone else",
+      code: "STATE_VERSION_CONFLICT",
+      hint: "Re-read current state (version 5) with `page state get --id pg_1` (or inspect `current`), merge your changes, and retry with `--base-version 5`.",
+      current: { state: { step: 5 }, version: 5, updatedAt: "2026-12-23T00:05:00.000Z", updatedBy: "u_2" },
+    });
+    cap.restore();
+
+    // Missing/bad inputs
+    for (const [argv, expected] of [
+      [["page", "state", "get"], "--id is required"],
+      [["page", "state", "set", "--id", "pg_1", "--base-version", "-1", "--patch", "{}"], "--base-version must be a non-negative integer"],
+      [["page", "state", "set", "--id", "pg_1", "--base-version", "0"], "pass exactly one of --patch"],
+      [["page", "state", "set", "--id", "pg_1", "--base-version", "0", "--patch", "[]"], "payload must be a JSON object"],
+      [["page", "state", "set", "--id", "pg_1", "--base-version", "0", "--patch", "{bad"], "payload must be valid JSON"],
+    ] as const) {
+      cap = captureStdout();
+      await main([...argv]);
+      expect(String(cap.json().error)).toContain(expected);
+      cap.restore();
+    }
+  });
+
+  it("renders self-consistent help for page, page state, page state get, and page state set", async () => {
+    for (const [argv, snippets] of [
+      [["page", "-h"], ["state", "page state get", "/_alook/sdk.js"]],
+      [["page", "state", "-h"], ["--base-version", "never wake bots", "get", "set"]],
+      [["page", "state", "get", "-h"], ["Returns:", '"version":0', '"canWrite":true']],
+      [["page", "state", "set", "-h"], ["--base-version", "--patch", "--file", "--stdin", "--replace", "STATE_VERSION_CONFLICT", "current.version"]],
+    ] as const) {
+      const cap = captureStdout();
+      await main([...argv]);
+      const help = cap.text();
+      for (const s of snippets) expect(help).toContain(s);
+      cap.restore();
+    }
+  });
+});

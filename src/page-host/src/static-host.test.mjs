@@ -983,13 +983,25 @@ describe("static HTML page host", () => {
       "alook-public-frame": makeEl(), "alook-public-loading": makeEl(),
       "alook-public-error": makeEl(true), "alook-public-retry": makeEl(),
     };
+    const postedToFrame = [];
+    const frameWindow = { postMessage: (msg, origin) => postedToFrame.push({ msg, origin }) };
+    els["alook-public-frame"].contentWindow = frameWindow;
+    const windowListeners = new Map();
     const fetchCalls = [];
+    let wsOpened = 0;
     const ctx = {
       Math, String, Error, encodeURIComponent, performance: { now: () => 100 },
       setTimeout: () => 1, clearTimeout: () => {},
       document: { getElementById: (id) => els[id] ?? null },
-      fetch: async (url) => {
-        fetchCalls.push(url);
+      window: {
+        addEventListener: (t, fn) => windowListeners.set(t, [...(windowListeners.get(t) ?? []), fn]),
+      },
+      WebSocket: function FakeWebSocket() { wsOpened += 1; throw new Error("Public page must never open WebSocket"); },
+      fetch: async (url, init) => {
+        fetchCalls.push({ url, credentials: init?.credentials, method: init?.method });
+        if (String(url).endsWith("/state")) {
+          return { ok: true, status: 200, json: async () => ({ state: { done: 2 }, version: 3, updatedAt: "2026-12-23T00:00:00Z" }) };
+        }
         return { ok: true, status: 200, json: async () => ({ contentOrigin: "https://art-vmcheck12345.alook.page", directUrl: "https://art-vmcheck12345.alook.page/_pub/v2/refreshed/index.html" }) };
       },
     };
@@ -1003,10 +1015,139 @@ describe("static HTML page host", () => {
     els["alook-public-frame"].emit("load");
     expect(els["alook-public-frame"].dataset.visible).toBe("true");
     expect(els["alook-public-loading"].classList.has("fade-out")).toBe(true);
+
+    const dispatchMsg = (event) => {
+      for (const fn of windowListeners.get("message") ?? []) fn(event);
+    };
+    // Spoofed origin or source must be ignored completely
+    dispatchMsg({ source: frameWindow, origin: "https://evil.example", data: { channel: "alook-page-v1", id: "bad1", method: "init" } });
+    dispatchMsg({ source: {}, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "bad2", method: "init" } });
+    expect(postedToFrame).toHaveLength(0);
+
+    // Valid init + state.get succeed; state.set & send are rejected with READ_ONLY; 0 WS opened
+    dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r1", method: "init" } });
+    dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r2", method: "state.get" } });
+    dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r3", method: "state.set", params: { baseVersion: 3, patch: { x: 1 } } } });
+    dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r4", method: "send", params: { text: "hello" } } });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(postedToFrame).toEqual([
+      { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r1", ok: true, result: { mode: "public", canWrite: false, canSend: false, botName: null } } },
+      { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r3", ok: false, error: { code: "READ_ONLY", message: "This shared link is view only" } } },
+      { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r4", ok: false, error: { code: "READ_ONLY", message: "This shared link is view only" } } },
+      { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r2", ok: true, result: { state: { done: 2 }, version: 3, updatedAt: "2026-12-23T00:00:00Z" } } },
+    ]);
+    expect(wsOpened).toBe(0);
+
     els["alook-public-retry"].emit("click");
     await new Promise((r) => setTimeout(r, 0));
-    expect(fetchCalls).toEqual([`/api/public/pages/${token}/viewer-token`]);
+    expect(fetchCalls).toEqual([
+      { url: `/api/public/pages/${token}/state`, credentials: "omit", method: "GET" },
+      { url: `/api/public/pages/${token}/viewer-token`, credentials: "omit", method: "POST" },
+    ]);
     expect(els["alook-public-frame"].src).toBe("https://art-vmcheck12345.alook.page/_pub/v2/refreshed/index.html");
     expect(els["alook-public-retry"].disabled).toBe(false);
+  });
+
+  it("serves /_alook/sdk.js with strict headers/CSP (no 15s send timeout) and proxies public state reads forwarding cf-connecting-ip and retry-after", async () => {
+    const bucket = createMemoryR2();
+    const token = "S".repeat(43);
+    const upstreamRequests = [];
+    let rateLimited = false;
+    const env = makeEnv(bucket, {
+      ALOOK_WEB: {
+        async fetch(req) {
+          upstreamRequests.push({
+            method: req.method,
+            url: req.url,
+            auth: req.headers.get("authorization"),
+            ip: req.headers.get("cf-connecting-ip"),
+          });
+          if (rateLimited) {
+            return new Response(JSON.stringify({ error: "Too many requests" }), {
+              status: 429,
+              headers: { "content-type": "application/json", "retry-after": "27" },
+            });
+          }
+          return Response.json({ state: { count: 7 }, version: 2, updatedAt: "2026-12-23T00:00:00Z" });
+        },
+      },
+    });
+
+    const sdkRes = await handleStaticPageHostRequest(new Request("https://art-sdkcheck1234.alook.page/_alook/sdk.js"), env);
+    expect(sdkRes.status).toBe(200);
+    expect(sdkRes.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(sdkRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(sdkRes.headers.get("content-security-policy")).toBe("default-src 'none'");
+    const sdkSource = await sdkRes.text();
+    const timers = [];
+    let onMsg;
+    const sentToParent = [];
+    const sdkWin = {
+      parent: { postMessage: (msg) => sentToParent.push(msg) },
+      addEventListener: (_type, fn) => { onMsg = fn; },
+    };
+    vm.runInNewContext(sdkSource, {
+      window: sdkWin, Map, Set, Promise, Error, Object,
+      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      clearTimeout: () => {},
+    });
+    expect(sdkWin.alook.__v).toBe(1);
+    expect(typeof sdkWin.alook.ready).toBe("function");
+    expect(typeof sdkWin.alook.state.get).toBe("function");
+    expect(typeof sdkWin.alook.state.set).toBe("function");
+    expect(typeof sdkWin.alook.state.onChange).toBe("function");
+    expect(typeof sdkWin.alook.send).toBe("function");
+
+    // ready() clears cached promise on failure so subsequent calls can retry
+    const failedReady = sdkWin.alook.ready();
+    onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[0].id, ok: false, error: { code: "TIMEOUT", message: "Host timed out" } } });
+    await expect(failedReady).rejects.toThrow("Host timed out");
+    const retriedReady = sdkWin.alook.ready();
+    expect(sentToParent).toHaveLength(2);
+    onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[1].id, ok: true, result: { mode: "collaborate" } } });
+    await expect(retriedReady).resolves.toEqual({ mode: "collaborate" });
+
+    // state.get arms a 15s timeout, while send omits the timeout so human confirmation >15s never spuriously rejects
+    const timersBeforeGet = timers.length;
+    const getPromise = sdkWin.alook.state.get();
+    expect(timers).toHaveLength(timersBeforeGet + 1);
+    expect(timers.at(-1).ms).toBe(15000);
+    onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[2].id, ok: true, result: { state: {}, version: 0 } } });
+    await expect(getPromise).resolves.toEqual({ state: {}, version: 0 });
+
+    const timersBeforeSend = timers.length;
+    const sendPromise = sdkWin.alook.send({ text: "Ship it" });
+    expect(timers).toHaveLength(timersBeforeSend);
+    onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[3].id, ok: true, result: { sent: true, cancelled: false } } });
+    await expect(sendPromise).resolves.toEqual({ sent: true, cancelled: false });
+
+    const headRes = await handleStaticPageHostRequest(new Request("https://art-sdkcheck1234.alook.page/_alook/sdk.js", { method: "HEAD" }), env);
+    expect(headRes.status).toBe(200);
+    expect(await headRes.text()).toBe("");
+
+    const stateRes = await handleStaticPageHostRequest(
+      new Request(`https://alook.page/api/public/pages/${token}/state`, {
+        headers: { "cf-connecting-ip": "203.0.113.42" },
+      }),
+      env,
+    );
+    expect(stateRes.status).toBe(200);
+    expect(stateRes.headers.get("cache-control")).toContain("no-store");
+    await expect(stateRes.json()).resolves.toEqual({ state: { count: 7 }, version: 2, updatedAt: "2026-12-23T00:00:00Z" });
+
+    rateLimited = true;
+    const limitedRes = await handleStaticPageHostRequest(
+      new Request(`https://alook.page/api/public/pages/${token}/state`, {
+        headers: { "cf-connecting-ip": "203.0.113.42" },
+      }),
+      env,
+    );
+    expect(limitedRes.status).toBe(429);
+    expect(limitedRes.headers.get("retry-after")).toBe("27");
+    expect(upstreamRequests).toEqual([
+      { method: "GET", url: `https://alook.ai/api/public/pages/${token}/state`, auth: null, ip: "203.0.113.42" },
+      { method: "GET", url: `https://alook.ai/api/public/pages/${token}/state`, auth: null, ip: "203.0.113.42" },
+    ]);
   });
 });

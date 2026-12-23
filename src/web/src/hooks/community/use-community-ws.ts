@@ -1,5 +1,6 @@
 "use client"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
+import { emitPageStateUpdated } from "@/lib/community/media/open-artifact"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { withCommunityCollectionWrites } from "@/lib/community-db/write"
 import { bindCommunityTransport, useCommunityRuntime, type CommunityRuntime } from "@/stores/community/runtime"
@@ -396,6 +397,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const handleReconnect = useCallback(async ({ reconnectDurationMs }: { reconnectDurationMs: number }) => {
     if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active) return
     resumeReadCoordinator(queryClient)
+    emitPageStateUpdated(null)
     await reconcileCommunityWsReconnect(queryClient, reconnectDurationMs, { viewerUserId: viewerUserIdRef.current })
   }, [queryClient, runtime.lifecycle, viewToken])
   const handleAuthenticated = useCallback(async () => {

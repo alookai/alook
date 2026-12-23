@@ -19,6 +19,7 @@ export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRe
 import type { BotMemoryUpdateAgentPayload } from "./bot-memory-update";
 import type { DecisionCardAgentPayload, DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
+import type { AlookPageStateServerApi } from "./page";
 import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
 /**
  * Server API contract — the agent ⇄ server boundary.
@@ -652,7 +653,7 @@ export interface FriendCard {
  * Channels are addressed by `ChannelRef` path strings (see `parseRef`/`formatRef`);
  * messages by channel + seq. No structured Target or message id crosses the wire.
  */
-export interface ServerApi extends MailServerApi {
+export interface ServerApi extends MailServerApi, AlookPageStateServerApi {
   platformMachine?(req: PlatformMachineRequest): Promise<Record<string, unknown>>;
   platformFeedback?(req: BotFeedbackInput): Promise<Record<string, unknown>>;
   platformBot?(req: PlatformBotRequest): Promise<Record<string, unknown>>;
@@ -684,7 +685,6 @@ export interface ServerApi extends MailServerApi {
   inboxPull(req: InboxPullRequest): Promise<InboxPullResponse>;
   /** A bodiless summary of pending unread, bucketed per channel. */
   inboxSnapshot(req: { agentId: AgentId }): Promise<InboxSnapshot>;
-
   /** Advance per-channel read waterlines (so drained messages stop reappearing). */
   ack(req: AckRequest): Promise<AckResponse>;
   /** Send a message to a channel ref. May be held by the freshness guard. */

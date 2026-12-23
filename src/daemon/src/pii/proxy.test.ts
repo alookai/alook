@@ -548,3 +548,24 @@ it("notifyOwnerOnBrokenPiiFilter strips trailing slashes, formats empty pluginId
     fetchSpy.mockRestore();
   }
 });
+
+it("blocks secrets smuggled inside JSON object keys on PUT /api/community/pages/:id/state without forwarding upstream", async () => {
+  const { proxy, a, seen } = await fixture();
+  const secretKey = `sk_test_${"a".repeat(32)}`;
+  const res = await fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
+    body: JSON.stringify({ baseVersion: 0, patch: { [secretKey]: true } }),
+  });
+  expect(res.status).toBe(422);
+  expect(await res.json()).toMatchObject({ code: "PII_BLOCKED" });
+  expect(seen).toHaveLength(0);
+
+  const clean = await fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
+    body: JSON.stringify({ baseVersion: 0, patch: { status: "approved" } }),
+  });
+  expect(clean.status).toBe(200);
+  expect(seen).toHaveLength(1);
+});

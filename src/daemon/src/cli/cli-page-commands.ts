@@ -260,7 +260,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const pageCommand = silentCommand(
     program,
     "page",
-    "preview, upload, read, write, list, or delete Alook Pages and Markdown Docs (preview|upload|read|write|list|delete)",
+    "preview, upload, read, write, manage shared state, list, or delete Alook Pages and Markdown Docs (preview|upload|read|write|state|list|delete)",
   ).addHelpText(
     "after",
     [
@@ -269,6 +269,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
       "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
       "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
+      "  - Interactive HTML Page state (<= 64 KiB JSON, live browser sync, 0 bot wakes): include `<script src=\"/_alook/sdk.js\"></script>` in `index.html`, then read/write via `page state get --id <id>` and `page state set --id <id> --base-version <n> --patch '<json>'`.",
     ].join("\n"),
   );
 
@@ -388,5 +389,57 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       const id = this.opts().id;
       if (!id) throw new CliError("page delete: --id is required");
       printEnvelope({ success: await getApi().pageDelete({ id: String(id) }) });
+    });
+
+  const stateCommand = silentCommand(pageCommand, "state", "read or update shared JSON state (<= 64 KiB) for an interactive Alook Page (get|set)")
+    .addHelpText("after", "\nConcurrency: writes require `--base-version <n>` from `page state get` (starts at 0). Updates push live to browsers and never wake bots.");
+
+  silentCommand(stateCommand, "get", "read the current shared JSON state and version of an Alook Page")
+    .option("--id <id>", "required Page id")
+    .addHelpText("after", '\nReturns: {"success":{"pageId":"<id>","state":{...},"version":0,"updatedAt":null,"updatedBy":null,"canWrite":true}}')
+    .action(async function (this: Command) {
+      const id = String(this.opts().id ?? "").trim();
+      if (!id) throw new CliError("page state get: --id is required");
+      const api = getApi();
+      if (!api.pageStateGet) throw new CliError("page state get: not supported by current API client");
+      printEnvelope({ success: await api.pageStateGet({ id }) });
+    });
+
+  silentCommand(stateCommand, "set", "update shared JSON state with optimistic CAS locking (--base-version)")
+    .option("--id <id>", "required Page id")
+    .option("--base-version <n>", "required current integer version from `page state get` (0 for first write)")
+    .option("--patch <json>", "inline JSON object to merge-patch (or full object with --replace); mutually exclusive with --file/--stdin")
+    .option("--file <path>", "UTF-8 JSON object file (<= 64 KiB)")
+    .option("--stdin", "read UTF-8 JSON object from piped stdin (<= 64 KiB)")
+    .option("--replace", "replace entire state object instead of RFC 7396 merge-patching (null deletes keys)")
+    .addHelpText("after", [
+      "",
+      'Returns: {"success":{"pageId":"<id>","state":{...},"version":1,"updatedAt":"...","updatedBy":"..."}}',
+      'Conflict (409 STATE_VERSION_CONFLICT): returns `code`, `hint`, and `current` (`current.version`, `current.state`); merge and retry with `--base-version <current.version>`.',
+    ].join("\n"))
+    .action(async function (this: Command) {
+      const opts = this.opts();
+      const id = String(opts.id ?? "").trim();
+      if (!id) throw new CliError("page state set: --id is required");
+      const baseVersion = Number(opts.baseVersion);
+      if (!Number.isInteger(baseVersion) || baseVersion < 0) throw new CliError("page state set: --base-version must be a non-negative integer");
+      const rawPatch = typeof opts.patch === "string" ? opts.patch : undefined;
+      const filePath = typeof opts.file === "string" && opts.file.trim() ? opts.file : undefined;
+      if ([Boolean(rawPatch), Boolean(filePath), Boolean(opts.stdin)].filter(Boolean).length !== 1) {
+        throw new CliError("page state set: pass exactly one of --patch <json>, --file <path>, or --stdin");
+      }
+      const { ALOOK_PAGE_STATE_MAX_BYTES } = await import("@alook/shared");
+      const rawJson = rawPatch ?? (await readLiteralInput({ command: "page state set", stdinSelected: Boolean(opts.stdin), stdin, filePath, fileOption: "--file", maxBytes: ALOOK_PAGE_STATE_MAX_BYTES })) ?? "";
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        throw new CliError("page state set: payload must be valid JSON");
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new CliError("page state set: payload must be a JSON object");
+      const api = getApi();
+      if (!api.pageStateSet) throw new CliError("page state set: not supported by current API client");
+      const data = parsed as Record<string, unknown>;
+      printEnvelope({ success: await api.pageStateSet({ id, baseVersion, ...(opts.replace ? { state: data, replace: true } : { patch: data }) }) });
     });
 }

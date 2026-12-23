@@ -8,22 +8,27 @@ import {
 } from "../../src/db/queries/product-plan";
 import { isMessagePageConflict } from "../../src/db/queries/community/message";
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
-import { resolveDocAccess } from "../../src/community/doc-storage";
+import { resolveDocAccess, resolvePageCreatorBot, resolvePageInteractiveAccess } from "../../src/community/doc-storage";
+import { dispatchBotPrivateInboxEvent } from "../../src/community/bot-private-inbox-dispatch";
+import { enqueuePrivateInboxEvent } from "../../src/db/queries/community/bot-private-inbox";
 import {
   createPage,
   deleteOwnedPage,
   getOwnedPage,
   getPageByPublicShareToken,
+  getPageState,
   getReadablePage,
   getReadableResource,
   listByMessageIds,
   listOwnedPages,
+  listPageLinkedChannelIds,
   listReadablePageChannels,
   pageBindingStatement,
   publicShareTokenHash,
   setPagePublicShareToken,
   updateOwnedStaticPage,
   updatePageTitle,
+  writePageStateCas,
 } from "../../src/db/queries/community/page";
 
 describe("Page ownership, bindings, and public share", () => {
@@ -308,8 +313,8 @@ describe("Page ownership, bindings, and public share", () => {
     reads = [];
     const readerChannels = await listReadablePageChannels(store.db, "doc-1", "reader");
     expect(readerChannels).toEqual(expect.arrayContaining([
-      { channelId: "public", channelType: "text", messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
-      { channelId: "dm", channelType: "dm", messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
+      { channelId: "public", channelType: "text", channelServerId: "server", messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
+      { channelId: "dm", channelType: "dm", channelServerId: null, messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
     ]));
     expect(await listReadablePageChannels(store.db, "doc-1", "outsider")).toEqual([]);
     expect(await updatePageTitle(store.db, "doc-1", "Renamed Spec")).toEqual({
@@ -470,7 +475,7 @@ describe("Page ownership, bindings, and public share", () => {
     await expect(getReadablePage(store.db, "soft-del-page", "reader", "public-message")).resolves.toBeNull();
     await expect(getReadablePage(store.db, "soft-del-page", "reader", "dm-message")).resolves.not.toBeNull();
     expect(await listReadablePageChannels(store.db, "soft-del-page", "reader")).toEqual([
-      { channelId: "dm", channelType: "dm", messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
+      { channelId: "dm", channelType: "dm", channelServerId: null, messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
     ]);
 
     store.sqlite.prepare("UPDATE community_message SET deleted_at = 'now' WHERE id = ?").run("dm-message");
@@ -568,5 +573,203 @@ describe("Page ownership, bindings, and public share", () => {
     expect(await preparePagePublication(store.db, "sibling-bot", "doc-authz")).toMatchObject({ ok: true });
 
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+  });
+
+  it("enforces atomic CAS on community_page_state, cascades on delete, checks interactive access, and delivers page private-inbox notifications", async () => {
+    const created = await resource("interactive-1");
+    expect(created).toMatchObject({ id: "interactive-1" });
+    expect(await getPageState(store.db, "interactive-1")).toBeNull();
+
+    // Non-zero baseVersion against missing row conflicts (returns null)
+    expect(await writePageStateCas(store.db, {
+      pageId: "interactive-1",
+      baseVersion: 1,
+      stateJson: '{"step":1}',
+      updatedAt: "2026-12-23T00:00:00Z",
+      updatedBy: "owner",
+    })).toBeNull();
+
+    // baseVersion 0 creates version 1
+    const v1 = await writePageStateCas(store.db, {
+      pageId: "interactive-1",
+      baseVersion: 0,
+      stateJson: '{"step":1}',
+      updatedAt: "2026-12-23T00:00:01Z",
+      updatedBy: "owner",
+    });
+    expect(v1).toMatchObject({ pageId: "interactive-1", stateJson: '{"step":1}', version: 1, updatedBy: "owner" });
+
+    // Stale baseVersion 0 conflicts without mutating row
+    expect(await writePageStateCas(store.db, {
+      pageId: "interactive-1",
+      baseVersion: 0,
+      stateJson: '{"step":99}',
+      updatedAt: "2026-12-23T00:00:02Z",
+      updatedBy: "reader",
+    })).toBeNull();
+
+    // Matching baseVersion 1 increments to version 2
+    const v2 = await writePageStateCas(store.db, {
+      pageId: "interactive-1",
+      baseVersion: 1,
+      stateJson: '{"step":2}',
+      updatedAt: "2026-12-23T00:00:03Z",
+      updatedBy: "reader",
+    });
+    expect(v2).toMatchObject({ pageId: "interactive-1", stateJson: '{"step":2}', version: 2, updatedBy: "reader" });
+
+    // Mismatched baseVersion 1 conflicts
+    expect(await writePageStateCas(store.db, {
+      pageId: "interactive-1",
+      baseVersion: 1,
+      stateJson: '{"step":3}',
+      updatedAt: "2026-12-23T00:00:04Z",
+      updatedBy: "bot",
+    })).toBeNull();
+    expect((await getPageState(store.db, "interactive-1"))?.version).toBe(2);
+
+    await pageBindingStatement(store.db, binding("interactive-1", "public-message", "bot"));
+    await pageBindingStatement(store.db, binding("interactive-1", "private-message", "bot"));
+
+    // resolvePageInteractiveAccess matrix (authenticated readers can collaborate; outsiders denied)
+    expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "human", userId: "reader" }, "public-message"))
+      .toMatchObject({ canWrite: true });
+    expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "human", userId: "owner" }))
+      .toMatchObject({ canWrite: true });
+    expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "bot", userId: "bot", ownerUserId: "owner" }))
+      .toMatchObject({ canWrite: true });
+    expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "human", userId: "outsider" }))
+      .toBeNull();
+
+    // Linked channels remain indexed without business table scans
+    reads = [];
+    const linkedChannels = await listPageLinkedChannelIds(store.db, "interactive-1");
+    expect(linkedChannels.sort()).toEqual(["public", "thread"]);
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+
+    // Private inbox page notification: online dispatch + offline pending persistence
+    store.sqlite.exec(`
+      INSERT INTO community_machine (id,user_id,display_name,hostname,platform,arch,available_runtimes,status,created_at,updated_at)
+      VALUES ('mach-1','owner','Mac','host','darwin','arm64','[]','online','now','now');
+      INSERT INTO community_bot_binding (user_id,machine_id,runtime,is_active,created_at)
+      VALUES ('bot','mach-1','codex-cli',1,'now');
+    `);
+    const enqOnline = await enqueuePrivateInboxEvent(store.db, {
+      ownerUserId: "owner",
+      botUserId: "bot",
+      sourceKind: "page",
+      sourceId: "interactive-1",
+      senderId: "owner",
+      senderLabel: "@owner#0001",
+      chatLabel: "Test",
+      eventType: "page.send",
+      summary: "@owner#0001: Approve release",
+      promptText: "[Alook Page Notification]\n{}",
+      status: "pending",
+    });
+    const pushed: unknown[] = [];
+    const onlineRes = await dispatchBotPrivateInboxEvent(
+      store.db,
+      async (_machineId, cmd) => { pushed.push(cmd); return { sent: 1 }; },
+      enqOnline.event,
+    );
+    expect(onlineRes.outcome).toBe("dispatched");
+    expect(pushed).toHaveLength(1);
+
+    const enqOffline = await enqueuePrivateInboxEvent(store.db, {
+      ownerUserId: "owner",
+      botUserId: "bot",
+      sourceKind: "page",
+      sourceId: "interactive-1",
+      senderId: "reader",
+      senderLabel: "@reader#0002",
+      chatLabel: "Test",
+      eventType: "page.send",
+      summary: "@reader#0002: Check item",
+      promptText: "[Alook Page Notification]\n{}",
+      status: "pending",
+    });
+    const offlineRes = await dispatchBotPrivateInboxEvent(
+      store.db,
+      async () => ({ sent: 0 }),
+      enqOffline.event,
+    );
+    expect(offlineRes.outcome).toBe("pending");
+    expect(offlineRes.event.lastError).toBe("machine_offline");
+
+    // ON DELETE CASCADE clears community_page_state when page is deleted
+    expect(await deleteOwnedPage(store.db, "interactive-1", "owner")).toEqual({ id: "interactive-1" });
+    expect(await getPageState(store.db, "interactive-1")).toBeNull();
+    expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_page_state").get()).toEqual({ n: 0 });
+  });
+
+  it("enforces Hide My Bots (server & Group DM), forwarded/read-only delegation, foreign bot, and blocked user guards against real SQLite", async () => {
+    const page = await resource("acl-page-1");
+    await pageBindingStatement(store.db, binding("acl-page-1", "public-message", "bot"));
+
+    // 1. Server with hide_my_bots=1 hides creator bot from non-owner, while owner still sees it
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    const readerSrvAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "public-message");
+    expect(readerSrvAccess).toMatchObject({ canWrite: true });
+    expect(await resolvePageCreatorBot(store.db, readerSrvAccess!, "reader")).toBeNull();
+    const ownerAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "owner" }, "public-message");
+    expect(await resolvePageCreatorBot(store.db, ownerAccess!, "owner")).toMatchObject({ id: "bot" });
+
+    // Flipping hide_my_bots=0 reveals bot in server to non-owner
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    expect(await resolvePageCreatorBot(store.db, readerSrvAccess!, "reader")).toMatchObject({ id: "bot" });
+
+    // 2. Blocked user cannot notify creator bot even when visible
+    store.sqlite.exec("INSERT INTO community_friendship (id,requester_id,addressee_id,status,created_at,updated_at) VALUES ('blk-1','reader','bot','blocked','now','now')");
+    expect(await resolvePageCreatorBot(store.db, readerSrvAccess!, "reader")).toBeNull();
+    store.sqlite.exec("DELETE FROM community_friendship WHERE id='blk-1'");
+
+    // 3. Group DM hides non-friend bot from non-owner
+    store.sqlite.exec(`
+      INSERT INTO community_channel (id,server_id,type,name,created_at) VALUES ('gdm-1',NULL,'group_dm','Team','now');
+      INSERT INTO community_channel_member (id,channel_id,user_id,relation,added_at) VALUES ('gm1','gdm-1','owner','access','now'),('gm2','gdm-1','reader','access','now'),('gm3','gdm-1','bot','access','now');
+      INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES ('gdm-msg','gdm-1','bot','hi','default',1,'now');
+    `);
+    await pageBindingStatement(store.db, binding(page.id, "gdm-msg", "bot"));
+    const gdmAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "gdm-msg");
+    expect(gdmAccess).toMatchObject({ canWrite: true });
+    expect(await resolvePageCreatorBot(store.db, gdmAccess!, "reader")).toBeNull();
+
+    // 4. Forwarded Page message yields canWrite: false and creatorBot: null
+    const fwdEmbedJson = JSON.stringify([{
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      sourceLabel: "#general",
+      sourceRef: "/srv#0001/general#1",
+      items: [{ authorId: "bot", authorName: "Bot", content: "Page", createdAt: "2026-12-23T00:00:00.000Z" }],
+    }]);
+    store.sqlite.prepare(
+      "INSERT INTO community_message (id,channel_id,author_id,content,type,seq,embeds,created_at) VALUES ('fwd-msg','public','bot','fwd','default',2,?,'now')",
+    ).run(fwdEmbedJson);
+    await pageBindingStatement(store.db, binding(page.id, "fwd-msg", "bot"));
+    const fwdAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "fwd-msg");
+    expect(fwdAccess).toMatchObject({ canWrite: false });
+    expect(await resolvePageCreatorBot(store.db, fwdAccess!, "reader")).toBeNull();
+
+    // 5. Read-only posting_policy='admins_only' channel yields canWrite: false for regular member
+    store.sqlite.exec(`
+      INSERT INTO community_channel (id,server_id,type,name,posting_policy,created_at)
+      VALUES ('ann-ch','server','text','announcements','admins_only','now');
+      INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at)
+      VALUES ('ann-msg','ann-ch','owner','announce','default',1,'now');
+    `);
+    await pageBindingStatement(store.db, binding(page.id, "ann-msg", "owner"));
+    const annAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "ann-msg");
+    expect(annAccess).toMatchObject({ canWrite: false });
+    expect(await resolvePageCreatorBot(store.db, annAccess!, "reader")).toBeNull();
+
+    // 6. Foreign bot (bot.ownerUserId !== page.ownerUserId) is rejected
+    store.sqlite.prepare('INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)')
+      .run("foreign-bot", "ForeignBot", "fb@t", "now", "now", 1, "outsider");
+    expect(await resolvePageCreatorBot(store.db, {
+      page: { botId: "foreign-bot", ownerUserId: "owner" },
+      canWrite: true,
+      visibilityScopes: readerSrvAccess!.visibilityScopes,
+    }, "reader")).toBeNull();
   });
 });

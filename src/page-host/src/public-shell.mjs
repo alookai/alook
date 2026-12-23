@@ -187,7 +187,7 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
   const directUrl = input.directUrl;
   const preconnects = contentOrigin ? `<link rel="preconnect" href="${escapeHtml(contentOrigin)}">` : "";
 
-  const configJson = escapeScriptJson({ token: input.token });
+  const configJson = escapeScriptJson({ token: input.token, contentOrigin: contentOrigin || "" });
   const scriptBody = `
 (function(){
   var cfg=${configJson};
@@ -214,6 +214,22 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
     if(overlay)overlay.hidden=true;
     if(errBox)errBox.hidden=false;
   }
+  function replyFrame(id,ok,payload){
+    if(frame&&frame.contentWindow&&cfg.contentOrigin)frame.contentWindow.postMessage(ok?{channel:'alook-page-v1',id:id,ok:true,result:payload}:{channel:'alook-page-v1',id:id,ok:false,error:payload},cfg.contentOrigin);
+  }
+  window.addEventListener('message',function(e){
+    var m=e.data;
+    if(!frame||e.source!==frame.contentWindow||!cfg.contentOrigin||e.origin!==cfg.contentOrigin||!m||typeof m!=='object'||m.channel!=='alook-page-v1'||typeof m.id!=='string')return;
+    if(m.method==='init')return replyFrame(m.id,true,{mode:'public',canWrite:false,canSend:false,botName:null});
+    if(m.method==='state.get'){
+      fetch('/api/public/pages/'+encodeURIComponent(cfg.token)+'/state',{method:'GET',credentials:'omit'})
+        .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+        .then(function(d){replyFrame(m.id,true,d);})
+        .catch(function(){replyFrame(m.id,false,{code:'LOAD_FAILED',message:'Could not load page data'});});
+      return;
+    }
+    replyFrame(m.id,false,{code:'READ_ONLY',message:'This shared link is view only'});
+  });
   if(frame){frame.addEventListener('load',function(){reveal();});}
   if(retryBtn){
     retryBtn.addEventListener('click',function(){

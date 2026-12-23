@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto"
 import { queries, type Database } from "../db/exports"
+import { resolvePageCreatorBot, resolvePageDelegation } from "./doc-storage"
 
 const PAGE_VIEWER_TTL_MS = 60_000
 
@@ -178,15 +179,21 @@ export async function issuePageViewer(
 ) {
   const findPage = async (targetDb: Database) => {
     const linked = await queries.communityPage.getReadablePage(targetDb, pageId, userId, sourceMessageId)
-    if (linked) return linked
-    if (!sourceMessageId) return queries.communityPage.getOwnedPage(targetDb, pageId, userId)
+    if (linked) return { page: linked, linked }
+    if (!sourceMessageId) {
+      const owned = await queries.communityPage.getOwnedPage(targetDb, pageId, userId)
+      if (owned) return { page: owned, linked: null }
+    }
     return null
   }
-  let page = await findPage(db)
-  if (!page && options?.fallbackDb && options.fallbackDb !== db) {
-    page = await findPage(options.fallbackDb)
+  let activeDb = db
+  let found = await findPage(db)
+  if (!found && options?.fallbackDb && options.fallbackDb !== db) {
+    activeDb = options.fallbackDb
+    found = await findPage(activeDb)
   }
-  if (!page) return null
+  if (!found) return null
+  const { page, linked } = found
   const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
     artifactId: page.artifactId,
     subject: userId,
@@ -195,6 +202,8 @@ export async function issuePageViewer(
   if (!direct.ok) {
     return direct.status === 404 ? null : { unavailable: true as const }
   }
+  const access = await resolvePageDelegation(activeDb, page, linked, { kind: "human", userId })
+  const creatorBot = await resolvePageCreatorBot(activeDb, access, userId)
   const expiresAt = new Date(nowMs + PAGE_VIEWER_TTL_MS).toISOString()
   return {
     embedUrl: direct.directUrl,
@@ -204,7 +213,10 @@ export async function issuePageViewer(
     contentOrigin: direct.contentOrigin,
     allowedOrigins: [direct.contentOrigin],
     expiresAt,
-    canManageShare: page.ownerUserId === userId,
+    canManageShare: access.canManageShare,
+    canWrite: access.canWrite,
+    canSend: creatorBot !== null,
+    botName: creatorBot?.name ?? null,
   }
 }
 
