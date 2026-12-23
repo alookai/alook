@@ -78,6 +78,9 @@ export const workThreadMeta = sqliteTable(
     index("idx_work_thread_meta_archived_at")
       .on(t.archivedAt, t.channelId)
       .where(sql`${t.archivedAt} IS NOT NULL`),
+    index("idx_work_thread_meta_auto_archive")
+      .on(t.updatedAt, t.channelId)
+      .where(sql`${t.archivedAt} IS NULL AND ${t.pinnedAt} IS NULL`),
   ],
 );
 

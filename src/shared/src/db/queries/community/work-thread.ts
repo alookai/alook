@@ -63,6 +63,75 @@ export async function listExpiredArchivedWorkThreads(
     .limit(limit);
 }
 
+function autoArchiveEligibleWorkThreadPredicate(cutoffIso: string) {
+  return and(
+    isNull(workThreadMeta.archivedAt),
+    isNull(workThreadMeta.pinnedAt),
+    or(eq(workThreadMeta.status, "idle"), eq(workThreadMeta.status, "failed")),
+    lte(workThreadMeta.updatedAt, cutoffIso),
+  );
+}
+
+function inactiveChannelMessagePredicate(cutoffIso: string) {
+  return or(isNull(communityChannel.lastMessageAt), lte(communityChannel.lastMessageAt, cutoffIso));
+}
+
+export async function listInactiveWorkThreadsForAutoArchive(
+  db: Database,
+  cutoffIso: string,
+  limit = 50,
+): Promise<Array<{ channelId: string; ownerUserId: string; machineId: string | null }>> {
+  return db
+    .select({
+      channelId: workThreadMeta.channelId,
+      ownerUserId: workThreadMeta.ownerUserId,
+      machineId: workThreadMeta.machineId,
+    })
+    .from(workThreadMeta)
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .where(and(autoArchiveEligibleWorkThreadPredicate(cutoffIso), inactiveChannelMessagePredicate(cutoffIso)))
+    .orderBy(asc(workThreadMeta.updatedAt), asc(workThreadMeta.channelId))
+    .limit(limit);
+}
+
+export async function autoArchiveInactiveWorkThread(
+  db: Database,
+  input: { channelId: string; ownerUserId: string; cutoffIso: string },
+): Promise<WorkThreadRecord | null> {
+  const now = new Date().toISOString();
+  const updateStmt = db
+    .update(workThreadMeta)
+    .set({
+      archivedAt: now,
+      queuedJson: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(workThreadMeta.channelId, input.channelId),
+        eq(workThreadMeta.ownerUserId, input.ownerUserId),
+        autoArchiveEligibleWorkThreadPredicate(input.cutoffIso),
+        exists(
+          db
+            .select({ id: communityChannel.id })
+            .from(communityChannel)
+            .where(and(eq(communityChannel.id, input.channelId), inactiveChannelMessagePredicate(input.cutoffIso))),
+        ),
+      ),
+    )
+    .returning({ channelId: workThreadMeta.channelId });
+  const selectQuery = selectWorkThreadJoined(db)
+    .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.ownerUserId, input.ownerUserId)))
+    .limit(1);
+  const [updated, rows] = (await runBatchDynamic(db, [updateStmt, selectQuery])) as [
+    Array<{ channelId: string }>,
+    Awaited<typeof selectQuery>,
+  ];
+  if (updated.length === 0) return null;
+  const row = rows[0]!;
+  return toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt });
+}
+
 export type CompleteWorkTurnResult =
   | {
       isDuplicate: false;
