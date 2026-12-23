@@ -448,4 +448,78 @@ describe("warmPublicAssets", () => {
     ).resolves.toBeUndefined()
     expect(network).not.toHaveBeenCalled()
   })
+
+  it("aborts hung entry-warm fetches after a bounded 5-8s timeout without throwing unhandled rejections or pinning subsequent assets", async () => {
+    vi.useFakeTimers()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      const { strategy, network, entries } = fixture()
+      const assetsHandler = strategy("assets")
+      const cacheName = publicWorkerRuntimeCacheNames().assets
+      const signals: Array<AbortSignal | undefined> = []
+
+      network.mockImplementation((input) => {
+        const req = input as Request
+        const pathname = new URL(urlOf(input)).pathname
+        signals.push(req.signal)
+        if (pathname.endsWith("hung-abortable.js")) {
+          return new Promise<Response>((_resolve, reject) => {
+            req.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"))
+            }, { once: true })
+          })
+        }
+        if (pathname.endsWith("hung-unresponsive.js")) {
+          return new Promise<Response>(() => {})
+        }
+        return Promise.resolve(response(`fresh:${pathname}`))
+      })
+
+      const event = new WorkerFetchEvent(request("/_next/static/chunks/hung-abortable.js")) as unknown as ExtendableEvent
+      let settled = false
+      const pending = warmPublicAssets(
+        origin,
+        [
+          "/_next/static/chunks/hung-abortable.js",
+          "/_next/static/chunks/after-hung.js",
+        ],
+        assetsHandler,
+        event,
+        1,
+      ).finally(() => { settled = true })
+
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(settled).toBe(false)
+      expect(signals[0]?.aborted).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(3_001)
+      await expect(pending).resolves.toBeUndefined()
+      await Promise.allSettled((event as unknown as WorkerFetchEvent).pending)
+
+      expect(signals[0]?.aborted).toBe(true)
+      expect(entries.get(cacheName)?.has(`${origin}/_next/static/chunks/hung-abortable.js`) ?? false).toBe(false)
+      expect(await entries.get(cacheName)?.get(`${origin}/_next/static/chunks/after-hung.js`)?.clone().text()).toBe("fresh:/_next/static/chunks/after-hung.js")
+
+      // Even a fetch that ignores AbortSignal cannot pin warmPublicAssets indefinitely
+      let unresponsiveSettled = false
+      const unresponsiveEvent = new WorkerFetchEvent(request("/_next/static/chunks/hung-unresponsive.js")) as unknown as ExtendableEvent
+      const unresponsivePending = warmPublicAssets(
+        origin,
+        ["/_next/static/chunks/hung-unresponsive.js"],
+        assetsHandler,
+        unresponsiveEvent,
+        1,
+      ).finally(() => { unresponsiveSettled = true })
+      await vi.advanceTimersByTimeAsync(8_000)
+      await expect(unresponsivePending).resolves.toBeUndefined()
+      expect(unresponsiveSettled).toBe(true)
+      expect(unhandled).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+      vi.useRealTimers()
+    }
+  })
 })

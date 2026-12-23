@@ -4,6 +4,7 @@ import { isMainAppPublicAssetPath, isPublicAssetRequest, isPublicAssetResponse, 
 import { createPublicWorkerScriptResponsePlugin } from "./worker-script-response"
 
 const WARM_PUBLIC_ASSETS_MAX_CONCURRENCY = 4
+const WARM_PUBLIC_ASSET_TIMEOUT_MS = 6_000
 
 export type PublicRuntimeLimits = Record<keyof ReturnType<typeof publicWorkerRuntimeCacheNames>, { maxEntries: number; maxAgeSeconds: number }>
 
@@ -101,11 +102,24 @@ export async function warmPublicAssets(
   const worker = async () => {
     while (index < misses.length) {
       const request = misses[index++]!
+      const controller = typeof AbortController === "function" ? new AbortController() : null
+      const warmRequest = controller ? new Request(request.url, { method: "GET", signal: controller.signal }) : request
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const timeoutPromise = new Promise<void>(resolve => {
+        timer = setTimeout(() => {
+          timer = undefined
+          controller?.abort()
+          resolve()
+        }, WARM_PUBLIC_ASSET_TIMEOUT_MS)
+      })
       try {
-        const [responsePromise, donePromise] = assetsHandler.handleAll({ request, event })
-        await Promise.allSettled([responsePromise, donePromise])
+        const [responsePromise, donePromise] = assetsHandler.handleAll({ request: warmRequest, event })
+        const settled = Promise.allSettled([responsePromise, donePromise]).then(() => undefined)
+        await Promise.race([settled, timeoutPromise])
       } catch {
         // Best-effort warming must never reject or disrupt worker lifecycle.
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
       }
     }
   }

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { WEB_BUILD_ID } from "./web-build"
-import { businessUpdateMarker } from "./service-worker/business-upgrade"
+import { businessUpdateMarker, writeUpdateTimingHandoff } from "./service-worker/business-upgrade"
+import * as clientErrorCollector from "@alook/shared/client-errors/collector"
 import {
   buildPlainTextComposerDoc,
   clearPendingComposerDrafts,
@@ -1741,6 +1742,72 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
       expect(businessSchemaLifecycle.get().phase).toBe("updating")
       await vi.advanceTimersByTimeAsync(15_000)
       expect(businessSchemaLifecycle.get().phase).toBe("current")
+    } finally {
+      removeProbe()
+    }
+  })
+
+  it("validates timing handoff against WEB_BUILD_ID, attempt, and freshness on arrival, drops stale attribution without blocking recovery, and clears stale timing on abandoned navigation", async () => {
+    const breadcrumbSpy = vi.spyOn(clientErrorCollector, "recordClientErrorBreadcrumb")
+    const now = Date.now()
+    const satisfiedHref = `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}~2`)}`
+
+    // 1. Valid matching toBuild + attempt + fresh handoff consumes cleanly and records sw:reload_ok breadcrumb
+    const hValid = setupHarness({ href: satisfiedHref })
+    writeUpdateTimingHandoff({
+      startedAt: now - 900,
+      readyAt: now - 500,
+      navAt: now - 200,
+      trigger: "auto_resume",
+      layer: "runtime_orchestrator",
+      fromBuild: "build-prev",
+      toBuild: WEB_BUILD_ID,
+      attempt: 2,
+    })
+    expect(rememberBusinessUpdateAttempt()).toBe(true)
+    expect(breadcrumbSpy).toHaveBeenCalledWith("sw:reload_ok:runtime_orchestrator:auto_resume")
+    expect(hValid.storage.has("alook:web-update-timing")).toBe(false)
+    expect(hValid.replaceState).toHaveBeenCalledWith({ keep: 1 }, "", "/c/me")
+
+    // 2. Mismatched toBuild, mismatched attempt, or expired handoff drops attribution ONLY without blocking reload recovery
+    for (const staleHandoff of [
+      { startedAt: now - 900, navAt: now - 200, trigger: "auto_resume", layer: "runtime_orchestrator" as const, toBuild: "different-build", attempt: 2 },
+      { startedAt: now - 900, navAt: now - 200, trigger: "auto_resume", layer: "runtime_orchestrator" as const, toBuild: WEB_BUILD_ID, attempt: 1 },
+      { startedAt: now - 300_000, navAt: now - 180_000, trigger: "auto_resume", layer: "runtime_orchestrator" as const, toBuild: WEB_BUILD_ID, attempt: 2 },
+    ]) {
+      breadcrumbSpy.mockClear()
+      resetBusinessSchemaLifecycleForTests()
+      const hStale = setupHarness({ href: satisfiedHref })
+      hStale.storage.set("alook:business-schema-update-attempt", JSON.stringify({
+        marker: businessUpdateMarker(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID),
+        attempts: 2,
+        at: now - 500,
+      }))
+      writeUpdateTimingHandoff(staleHandoff)
+      expect(rememberBusinessUpdateAttempt()).toBe(true)
+      expect(breadcrumbSpy).not.toHaveBeenCalledWith(expect.stringContaining("sw:reload_ok:"))
+      expect(hStale.storage.has("alook:web-update-timing")).toBe(false)
+      expect(hStale.storage.has("alook:business-schema-update-attempt")).toBe(false)
+      expect(hStale.replaceState).toHaveBeenCalledWith({ keep: 1 }, "", "/c/me")
+    }
+
+    // 3. Abandoned navigation (replace throws or navigation stall watchdog fires) clears stale timing handoff
+    resetBusinessSchemaLifecycleForTests()
+    const hThrow = setupHarness({ initialVersion: { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-next-throw" } })
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      hThrow.replace.mockImplementationOnce(() => { throw new Error("replace blocked") })
+      await discoverDocumentUpdate({ reloadIfClean: true, force: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(hThrow.storage.has("alook:web-update-timing")).toBe(false)
+
+      // Navigation stall clears stale timing handoff
+      hThrow.replace.mockImplementationOnce(() => undefined)
+      await discoverDocumentUpdate({ reloadIfClean: true, force: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(hThrow.storage.has("alook:web-update-timing")).toBe(true)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(hThrow.storage.has("alook:web-update-timing")).toBe(false)
     } finally {
       removeProbe()
     }

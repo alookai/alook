@@ -4,6 +4,7 @@ import { render, waitFor } from "@/test/react-dom-harness"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
+import { WEB_BUILD_ID } from "@/lib/web-build"
 import { useServiceWorkerEntryWarm } from "./use-service-worker-entry-warm"
 
 function Harness() {
@@ -172,6 +173,67 @@ describe("useServiceWorkerEntryWarm", () => {
       )
     } finally {
       second.unmount()
+    }
+  })
+
+  it("skips warming an obsolete active worker whose buildId mismatches WEB_BUILD_ID and warms a matching active worker normally", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    const idleCallbacks: Array<() => void> = []
+    vi.stubGlobal("requestIdleCallback", (cb: () => void) => {
+      idleCallbacks.push(cb)
+      return idleCallbacks.length
+    })
+    vi.stubGlobal("cancelIdleCallback", vi.fn())
+
+    // (a) Active SW build mismatch skips warming completely
+    const obsoleteActive = createFakeWorker("build-obsolete", "activated")
+    const regObsolete = Object.assign(new EventTarget(), {
+      waiting: null,
+      active: obsoleteActive.worker,
+      installing: null,
+    })
+    vi.stubGlobal("navigator", {
+      connection: { saveData: false },
+      serviceWorker: { getRegistration: vi.fn(async () => regObsolete) },
+    })
+
+    const viewObsolete = render(createElement(Harness))
+    try {
+      await waitFor(() => expect(idleCallbacks).toHaveLength(1))
+      idleCallbacks.shift()!()
+      await waitFor(() => expect(obsoleteActive.messages).toContainEqual({ type: WORKER_VERSION_PROBE }))
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(obsoleteActive.messages).not.toContainEqual(
+        expect.objectContaining({ type: WARM_COMMUNITY_ENTRY_ASSETS }),
+      )
+    } finally {
+      viewObsolete.unmount()
+    }
+
+    // (b) Active SW matching WEB_BUILD_ID warms normally
+    const matchingActive = createFakeWorker(WEB_BUILD_ID, "activated")
+    const regMatching = Object.assign(new EventTarget(), {
+      waiting: null,
+      active: matchingActive.worker,
+      installing: null,
+    })
+    vi.stubGlobal("navigator", {
+      connection: { saveData: false },
+      serviceWorker: { getRegistration: vi.fn(async () => regMatching) },
+    })
+
+    const viewMatching = render(createElement(Harness))
+    try {
+      await waitFor(() => expect(idleCallbacks).toHaveLength(1))
+      idleCallbacks.shift()!()
+      await waitFor(() =>
+        expect(matchingActive.messages).toContainEqual({
+          type: WARM_COMMUNITY_ENTRY_ASSETS,
+          buildId: WEB_BUILD_ID,
+        }),
+      )
+    } finally {
+      viewMatching.unmount()
     }
   })
 })

@@ -991,7 +991,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     }
   })
 
-  it("forces registration.update() after force-register only when resurrected registration has no installing/waiting worker, and handles rejection", async () => {
+  it("forces registration.update() after force-register when resurrected registration has no installing worker (including stale waiting), and handles rejection", async () => {
     vi.stubEnv("NODE_ENV", "production")
     const marker = `${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`
     const upgradeUrl = `https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(marker)}`
@@ -1029,7 +1029,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     expect(activeCall.getRegistration).not.toHaveBeenCalled()
     expect(activeUpdate).toHaveBeenCalledTimes(1)
 
-    // (b) shouldForceRegister + installing or waiting worker already present -> does NOT redundantly call update()
+    // (b) shouldForceRegister + installing worker already present -> does NOT redundantly call update()
     const installingUpdate = vi.fn(async () => undefined)
     await mountWithRegistration(upgradeUrl, {
       installing: { state: "installing" },
@@ -1039,6 +1039,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     })
     expect(installingUpdate).not.toHaveBeenCalled()
 
+    // (b2) shouldForceRegister + stale waiting worker present -> STILL invokes update() so newer /sw.js can supersede it
     const waitingUpdate = vi.fn(async () => undefined)
     await mountWithRegistration(upgradeUrl, {
       installing: null,
@@ -1046,7 +1047,7 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
       active: { state: "activated" },
       update: waitingUpdate,
     })
-    expect(waitingUpdate).not.toHaveBeenCalled()
+    expect(waitingUpdate).toHaveBeenCalledTimes(1)
 
     // (c) Normal registration (shouldForceRegister === false) -> does NOT redundantly call registration.update()
     const normalUpdate = vi.fn(async () => undefined)
@@ -1346,6 +1347,254 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
     } finally {
       vi.doUnmock("@alook/shared/client-errors/collector")
       vi.resetModules()
+    }
+  })
+
+  it("clears waiting-stuck timers across hidden/freeze/native-suspended, restarts a fresh 15s foreground window on resume, guards against swapped/late background callbacks, and reports genuinely stuck waiting B alongside active controller A", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+    sessionStorage.clear()
+
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibility: DocumentVisibilityState = "visible"
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+
+    const makeWorker = (initialState: ServiceWorkerState) => {
+      const target = new EventTarget()
+      return Object.assign(target, {
+        state: initialState,
+        postMessage: vi.fn(),
+      })
+    }
+
+    const makeRegistration = (opts: {
+      installing?: ReturnType<typeof makeWorker> | null
+      waiting?: ReturnType<typeof makeWorker> | null
+      active?: ReturnType<typeof makeWorker> | null
+    }) => {
+      const target = new EventTarget()
+      return Object.assign(target, {
+        installing: opts.installing ?? null,
+        waiting: opts.waiting ?? null,
+        active: opts.active ?? makeWorker("activated"),
+        update: vi.fn(async () => undefined),
+      })
+    }
+
+    const loadIsolated = async () => {
+      const reportClientErrorSpy = vi.fn()
+      let nativeHandlers: { resumed: () => void; suspended: () => void } | undefined
+      vi.resetModules()
+      vi.doMock("@alook/shared/client-errors/collector", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("@alook/shared/client-errors/collector")>()),
+        reportClientError: (...args: unknown[]) => reportClientErrorSpy(...args),
+      }))
+      vi.doMock("@/lib/native-window-lifecycle", () => ({
+        listenNativeWindowLifecycle: (handlers: { resumed: () => void; suspended: () => void }) => {
+          nativeHandlers = handlers
+          return () => { nativeHandlers = undefined }
+        },
+      }))
+      const mod = await import("./service-worker-registration")
+      return {
+        IsolatedRegistration: mod.ServiceWorkerRegistration,
+        reportClientErrorSpy,
+        getNativeHandlers: () => nativeHandlers,
+      }
+    }
+
+    try {
+      // (a) Background >15s (hidden, freeze, native suspended) then immediate activation -> 0 sw_waiting_stuck
+      {
+        const { IsolatedRegistration, reportClientErrorSpy, getNativeHandlers } = await loadIsolated()
+        stubLocation("https://alook.test/c/me")
+        const controllerA = makeWorker("activated")
+        const waitingB = makeWorker("installed")
+        const reg = makeRegistration({ active: controllerA, waiting: waitingB })
+        const swEvents = new EventTarget()
+        vi.stubGlobal("navigator", {
+          onLine: true,
+          serviceWorker: Object.assign(swEvents, {
+            controller: controllerA,
+            getRegistration: vi.fn(async () => reg),
+            register: vi.fn(async () => reg),
+          }),
+        })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+          // Hide before 15s and remain hidden > 15s
+          visibility = "hidden"
+          await act(async () => {
+            document.dispatchEvent(new Event("visibilitychange"))
+            await vi.advanceTimersByTimeAsync(25_000)
+          })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+          // Freeze + native suspended while waiting -> still 0 reports
+          await act(async () => {
+            document.dispatchEvent(new Event("freeze"))
+            getNativeHandlers()?.suspended()
+            await vi.advanceTimersByTimeAsync(25_000)
+          })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+          // Immediate activation right as foreground resumes -> 0 sw_waiting_stuck
+          visibility = "visible"
+          reg.waiting = null
+          waitingB.state = "activated"
+          await act(async () => {
+            document.dispatchEvent(new Event("resume"))
+            getNativeHandlers()?.resumed()
+            document.dispatchEvent(new Event("visibilitychange"))
+            waitingB.dispatchEvent(new Event("statechange"))
+            await vi.advanceTimersByTimeAsync(20_000)
+          })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+        } finally {
+          view.unmount()
+        }
+      }
+
+      // (b) Background >15s then foreground resume with still-stuck waiting worker -> fires only after a fresh continuous 15s foreground window
+      {
+        const { IsolatedRegistration, reportClientErrorSpy, getNativeHandlers } = await loadIsolated()
+        visibility = "visible"
+        stubLocation("https://alook.test/c/me")
+        const controllerA = makeWorker("activated")
+        const waitingB = makeWorker("installed")
+        const reg = makeRegistration({ active: controllerA, waiting: waitingB })
+        vi.stubGlobal("navigator", {
+          onLine: true,
+          serviceWorker: Object.assign(new EventTarget(), {
+            controller: controllerA,
+            getRegistration: vi.fn(async () => reg),
+            register: vi.fn(async () => reg),
+          }),
+        })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await act(async () => { await vi.advanceTimersByTimeAsync(12_000) })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+          // Background via native suspended for 30s
+          await act(async () => {
+            getNativeHandlers()?.suspended()
+            await vi.advanceTimersByTimeAsync(30_000)
+          })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+          // Resume foreground -> must require a fresh continuous 15s window (NOT leftover 3s)
+          await act(async () => {
+            getNativeHandlers()?.resumed()
+            await vi.advanceTimersByTimeAsync(14_999)
+          })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+          await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+          expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+          expect(reportClientErrorSpy).toHaveBeenCalledWith(
+            "Service worker waiting activation timed out",
+            expect.objectContaining({
+              kind: "sw_update_failed",
+              boundary: "service_worker_registration",
+              code: "sw_waiting_stuck",
+              noStack: true,
+              force: true,
+            }),
+          )
+        } finally {
+          view.unmount()
+        }
+      }
+
+      // (c) Controller A active + waiting B genuinely stuck in foreground -> emits sw_waiting_stuck at 15s
+      {
+        const { IsolatedRegistration, reportClientErrorSpy } = await loadIsolated()
+        visibility = "visible"
+        stubLocation("https://alook.test/c/me")
+        const controllerA = makeWorker("activated")
+        const waitingB = makeWorker("installed")
+        const reg = makeRegistration({ active: controllerA, waiting: waitingB })
+        vi.stubGlobal("navigator", {
+          onLine: true,
+          serviceWorker: Object.assign(new EventTarget(), {
+            controller: controllerA,
+            getRegistration: vi.fn(async () => reg),
+            register: vi.fn(async () => reg),
+          }),
+        })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+          await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+          expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+        } finally {
+          view.unmount()
+        }
+      }
+
+      // (d) Late async callback in background does not arm & swapped waiting worker resets/verifies current object
+      {
+        const { IsolatedRegistration, reportClientErrorSpy } = await loadIsolated()
+        visibility = "visible"
+        stubLocation("https://alook.test/c/me")
+        const waitingLate = makeWorker("installed")
+        const regLate = makeRegistration({ waiting: waitingLate })
+        let resolveReg!: (reg: typeof regLate) => void
+        vi.stubGlobal("navigator", {
+          onLine: true,
+          serviceWorker: Object.assign(new EventTarget(), {
+            getRegistration: vi.fn(() => new Promise<typeof regLate>(resolve => { resolveReg = resolve })),
+            register: vi.fn(async () => regLate),
+          }),
+        })
+        const view = render(<IsolatedRegistration />)
+        try {
+          // Document hides before getRegistration resolves
+          visibility = "hidden"
+          await act(async () => {
+            document.dispatchEvent(new Event("visibilitychange"))
+          })
+          // Late getRegistration and installing->installed fire while hidden -> MUST NOT arm timer
+          const installingBg = makeWorker("installing")
+          regLate.installing = installingBg
+          await act(async () => {
+            resolveReg(regLate)
+            await Promise.resolve()
+            installingBg.state = "installed"
+            regLate.waiting = installingBg
+            regLate.installing = null
+            installingBg.dispatchEvent(new Event("statechange"))
+            await vi.advanceTimersByTimeAsync(30_000)
+          })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+          // Return to foreground with waiting worker, then swap waiting worker at 10s
+          visibility = "visible"
+          await act(async () => {
+            document.dispatchEvent(new Event("visibilitychange"))
+            await vi.advanceTimersByTimeAsync(10_000)
+          })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+
+          // Swap registration.waiting to a new worker without triggering old worker's report at 15s
+          const swappedWorker = makeWorker("installed")
+          regLate.waiting = swappedWorker
+          await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+        } finally {
+          view.unmount()
+        }
+      }
+    } finally {
+      vi.doUnmock("@alook/shared/client-errors/collector")
+      vi.doUnmock("@/lib/native-window-lifecycle")
+      vi.resetModules()
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+      else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     }
   })
 })
