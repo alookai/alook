@@ -80,7 +80,7 @@ export async function prepareRequestBodyAndAckState(params: {
   const isWorkThreadPageArchive = Boolean(
     reg.workThread && isWorkThreadPageArchiveWrite(matched?.spec.id, req.method),
   );
-  const piiSubjectId = (reg.workThread || reg.clone?.remoteLocalOnly) ? WORK_THREADS_PII_ID : reg.agentId;
+  const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
   const extractAttachmentIds = (rawAttachments: unknown): string[] =>
     Array.isArray(rawAttachments)
       ? rawAttachments.filter((id): id is string => typeof id === "string" && id.trim().length > 0)

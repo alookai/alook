@@ -804,6 +804,7 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
   "- Share local files/screenshots in this thread: `$ALOOK_CLI message attachment upload --file <path>` (attaches automatically to your reply unless consumed by `message send -a <id>`; inline HTML previews follow `alook-inline-html.md` and use `[alook-html-preview](attachment-id)` in its own paragraph).",
   "- Download files attached by the owner or participating bots: `$ALOOK_CLI message attachment download --id <attachmentId> --out <path>`.",
   "- Inspect or request owner-approved platform actions: `$ALOOK_CLI platform machine|bot|server|feedback`.",
+  "- Run desktop GUI or shell/file commands on this or another online machine (E2EE): `$ALOOK_CLI computer schema` / `$ALOOK_CLI computer exec [--machine <cm_id>]`.",
   "",
   "## 2. Owner-Identity Alook Management (`$ALOOK_CLI`)",
   "- You run as the owner's proxy across servers, channels, DMs, groups, side threads, forum posts, marks, pages, schedules, friends, bots, and attachments.",

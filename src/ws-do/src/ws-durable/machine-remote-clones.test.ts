@@ -187,51 +187,6 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
     expect(timeoutCalls).toBe(1)
   })
 
-  it("enforces owner isolation, allowRemoteMachines, teardown push, and sourcePubKey match on uplink wake", async () => {
-    const ws = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true, remoteClones: true })
-    const wakeFrame = { type: "machine:tunnel_req", requestId: "w_1", kind: "wake", agentId: "bot_1", sourceMachineId: "cm_B", sourcePubKey: PUB_B, envelope: ENV }
-
-    // Cross-owner / disabled -> 403 + teardown_remote pushed back
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", isActive: true, allowRemoteMachines: false, machineId: "cm_A" })
-    await handleMachineTunnelUplinkFrame(makeContext([ws]), wakeFrame, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
-    expect(ws.sent[0]).toMatchObject({ type: "local_clones:teardown_remote", agentId: "bot_1" })
-    expect(ws.sent[1]).toMatchObject({ type: "machine:tunnel_res", requestId: "w_1", status: 403, code: "REMOTE_MACHINES_DISABLED" })
-
-    // sourcePubKey mismatch -> 409 E2EE_KEY_MISMATCH
-    ws.sent.length = 0
-    mockGetMachineByIdForUser.mockResolvedValueOnce({ id: "cm_B", status: "online", metadata: JSON.stringify({ e2eePubKey: PUB_A }) })
-    await handleMachineTunnelUplinkFrame(makeContext([ws]), wakeFrame, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
-    expect(ws.sent[0]).toMatchObject({ type: "machine:tunnel_res", requestId: "w_1", status: 409, code: "E2EE_KEY_MISMATCH" })
-
-    // Same physical host -> teardown_remote + 400 SAME_HOST_FORBIDDEN + hint
-    ws.sent.length = 0
-    mockGetMachineByIdForUser.mockImplementationOnce(async () => ({ id: "cm_B", status: "online", metadata: JSON.stringify({ e2eePubKey: PUB_B, hostFingerprint: "a".repeat(64) }) }))
-      .mockImplementationOnce(async () => ({ id: "cm_A", status: "online", metadata: JSON.stringify({ e2eePubKey: PUB_A, hostFingerprint: "a".repeat(64) }) }))
-    await handleMachineTunnelUplinkFrame(makeContext([ws]), wakeFrame, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
-    expect(ws.sent[0]).toMatchObject({ type: "local_clones:teardown_remote", agentId: "bot_1" })
-    expect(ws.sent[1]).toMatchObject({
-      type: "machine:tunnel_res",
-      requestId: "w_1",
-      status: 400,
-      code: "SAME_HOST_FORBIDDEN",
-      hint: "This machine is on the same physical computer as you — it's the same as your local clones. Use your local group chat (/.local/clones without --machine) instead.",
-    })
-
-    // Machine A 409 E2EE_KEY_MISMATCH must NOT attach unauthenticated targetPubKey auto-overrides
-    ws.sent.length = 0
-    const mismatchStub = vi.fn(async () => Response.json({ type: "machine:tunnel_res", requestId: "w_1", status: 409, code: "E2EE_KEY_MISMATCH", error: "mismatch" }))
-    await handleMachineTunnelUplinkFrame(makeContext([ws], mismatchStub), wakeFrame, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
-    expect(ws.sent[0]).toMatchObject({ type: "machine:tunnel_res", requestId: "w_1", status: 409, code: "E2EE_KEY_MISMATCH" })
-    expect(ws.sent[0]).not.toHaveProperty("targetPubKey")
-
-    // Happy path forwards to Machine A DO /tunnel and returns response to Machine B
-    ws.sent.length = 0
-    const stubFetch = vi.fn(async () => Response.json({ type: "machine:tunnel_res", requestId: "w_1", status: 200, envelope: ENV }))
-    await handleMachineTunnelUplinkFrame(makeContext([ws], stubFetch), wakeFrame, { userId: "owner_1", machineId: "cm_B", credentialHash: "h" }, ws as any)
-    expect(stubFetch).toHaveBeenCalledTimes(1)
-    expect(ws.sent[0]).toMatchObject({ type: "machine:tunnel_res", requestId: "w_1", status: 200, envelope: ENV })
-  })
-
   it("persists ready.e2eePubKey and ready.hostFingerprint in community_machine.metadata via transitionMachineSessionEpoch", async () => {
     const ws = makeSocket({ type: "community-machine", machineId: "cm_B", userId: "owner_1", authenticated: true })
     const ctx = makeContext([ws])

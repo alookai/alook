@@ -15,9 +15,9 @@ export const REMOTE_CLONE_ATTACHMENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_REMOTE_CLONE_ATTACHMENTS = 10;
 export const SAME_HOST_FORBIDDEN_CODE = "SAME_HOST_FORBIDDEN";
 export const SAME_HOST_FORBIDDEN_ERROR =
-  "cannot run remote clones on another daemon on the same physical machine";
+  "cannot tunnel remote computer commands to another daemon on the same physical machine";
 export const SAME_HOST_FORBIDDEN_HINT =
-  "This machine is on the same physical computer as you — it's the same as your local clones. Use your local group chat (/.local/clones without --machine) instead.";
+  "This machine is on the same physical computer as you — omit --machine (or pass --machine self) to run locally instead.";
 
 export function sameHostForbiddenBody(): { error: string; code: string; hint: string } {
   return {

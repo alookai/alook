@@ -76,7 +76,7 @@ export interface ProxyRouteSpec {
    * When set, raw request URL must match exactly (rejects query strings).
    * `mismatchStatus` controls whether a query-string mismatch returns 404 or 405.
    */
-  exactUrl?: { path: string; queryMismatchStatus: 404 | 405; methodMismatchStatus: 405 };
+  exactUrl?: { path: string; allowedQueryKeys?: readonly string[]; queryMismatchStatus: 404 | 405; methodMismatchStatus: 405 };
   capability?: string | ((method: string) => string | undefined);
   auditOperation?: string | null | ((method: string) => string | null);
   propertyAuditQuery?: boolean;
@@ -156,7 +156,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     id: "local.computer",
     methods: ["POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_COMPUTER_PATH)}$`),
-    exactUrl: { path: LOCAL_COMPUTER_PATH, queryMismatchStatus: 405, methodMismatchStatus: 405 },
+    exactUrl: { path: LOCAL_COMPUTER_PATH, allowedQueryKeys: ["machine"], queryMismatchStatus: 405, methodMismatchStatus: 405 },
     capability: "read",
     auditOperation: null,
     locality: { kind: "local_only", handler: "computerLocal" },
@@ -874,7 +874,12 @@ export function matchProxyRoute(
     const match = spec.pattern.exec(canonicalPath);
     if (!match) continue;
     if (spec.exactUrl) {
-      if (requestUrl !== spec.exactUrl.path) {
+      let queryAllowed = requestUrl === spec.exactUrl.path;
+      if (!queryAllowed && spec.exactUrl.allowedQueryKeys && requestUrl.startsWith(`${spec.exactUrl.path}?`)) {
+        const params = new URL(requestUrl, "http://placeholder").searchParams;
+        queryAllowed = [...params.keys()].every((key) => spec.exactUrl!.allowedQueryKeys!.includes(key));
+      }
+      if (!queryAllowed) {
         return {
           spec,
           params: {},

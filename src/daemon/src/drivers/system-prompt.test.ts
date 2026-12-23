@@ -98,25 +98,8 @@ describe("buildCliSystemPrompt", () => {
     expect(mainBytes).toBeGreaterThan(0);
     expect(mainBytes).toBeLessThanOrEqual(14_280);
     expect(mainRendered).toContain('"blockedBy": ["@handle#NNNN"]');
-
-    const remoteCloneRendered = buildCliSystemPrompt(realistic, {
-      clone: {
-        cloneHandle: "Nova#7392#0261",
-        parentHandle: "Nova#7392",
-        purpose: "Run remote task",
-        channelBase: "/.local/cm_remote_1",
-        remoteLocalOnly: true,
-      },
-    });
-    expect(remoteCloneRendered).toContain("message attachment upload|download");
-    expect(remoteCloneRendered).toContain("403 clone_read_only");
-    expect(remoteCloneRendered).toContain("text and `-a <id>` attachments with no 1 KiB body cap");
-    expect(remoteCloneRendered).not.toContain("text-only");
-    expect(remoteCloneRendered).not.toContain("return concise summaries with paths");
-    expect(remoteCloneRendered).not.toContain("/.dm/<peer>");
-    expect(remoteCloneRendered).not.toContain("/.group/<id>");
-    expect(remoteCloneRendered).not.toContain("/.work/<id>");
-    expect(remoteCloneRendered).not.toContain("## Memory (Read-Only)");
+    expect(mainRendered).toContain("--machine <cm_id>");
+    expect(mainRendered).not.toContain("clone --machine");
 
     const cloneRendered = buildCliSystemPrompt(realistic, {
       clone: {
@@ -125,6 +108,8 @@ describe("buildCliSystemPrompt", () => {
         purpose: "Verify AGENTS.md progressive-disclosure slimming",
       },
     });
+    expect(cloneRendered).toContain("computer schema|exec");
+    expect(cloneRendered).toContain("--machine <cm_id>");
     const cloneBytes = Buffer.byteLength(cloneRendered, "utf8");
     expect(cloneBytes).toBeGreaterThan(0);
     expect(cloneBytes).toBeLessThan(8 * 1024);
@@ -220,7 +205,8 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
     expect(guidesSection).not.toMatch(/multi-backend/i);
-    expect(guidesSection).toContain("Parallel background work under one bot, owner-requested backend/model switch, or tasks on another online machine (cross-machine)");
+    expect(guidesSection).toContain("Parallel background work under one bot or owner-requested backend/model switch");
+    expect(guidesSection).toContain("Operating desktop GUI or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE)");
     expect(guidesSection).toContain("Hands-off Workbench thread supervision (act as owner proxy until done)");
     expect(guidesSection).toContain("platform machine -h");
   });

@@ -14,66 +14,28 @@ import {
   E2EE_PUBKEY_RE,
   REMOTE_TUNNEL_TIMEOUT_MS,
   isSamePhysicalHost,
-  parseLocalClonesTarget,
   sameHostForbiddenBody,
   type MachineTunnelResFrame,
-  type RemoteLocalClonesMainBotIdentity,
 } from "../server/contract.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
 
-export interface LocalClonesInnerRequest {
-  method: string;
-  pathname: string;
-  query?: Record<string, string>;
-  body?: Record<string, unknown>;
-  mainBot?: RemoteLocalClonesMainBotIdentity;
+export interface RemoteComputerTunnelRequest {
+  kind: "computer";
+  payload: unknown;
 }
 
 export interface RemoteTunnelClient {
   sendTunnelRpc(
     targetMachineId: string,
     reg: InternalRegistration,
-    inner: LocalClonesInnerRequest,
+    inner: RemoteComputerTunnelRequest,
   ): Promise<{ status: number; body: unknown }>;
 }
 
 interface CachedPeerInfo {
   pubKey: string;
   hostFingerprint?: string;
-}
-
-function validateRemoteChannels(
-  pathname: string,
-  method: string,
-  status: number,
-  body: unknown,
-  remoteMachineId: string,
-): boolean {
-  if (status < 200 || status >= 300) return true;
-  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-  const obj = body as Record<string, unknown>;
-  const okChannel = (channel: unknown): boolean => {
-    if (typeof channel !== "string") return false;
-    const parsed = parseLocalClonesTarget(channel);
-    return parsed?.machineId === remoteMachineId && parsed.seq === null;
-  };
-  if (pathname === "/__alook/local/clones/messages" && method === "GET") {
-    return Array.isArray(obj.items)
-      && obj.items.every((m) => okChannel((m as { channel?: unknown })?.channel));
-  }
-  if (pathname === "/__alook/local/clones/messages" && method === "POST") {
-    return obj.state !== "sent" || okChannel((obj.message as { channel?: unknown })?.channel);
-  }
-  if (pathname === "/api/community/users/me/inbox/pull") {
-    return (
-      Array.isArray(obj.messages)
-      && obj.messages.every((m) => okChannel((m as { channel?: unknown })?.channel))
-      && (!Array.isArray(obj.ackApplied)
-        || obj.ackApplied.every((c) => okChannel((c as { channel?: unknown })?.channel)))
-    );
-  }
-  return true;
 }
 
 export function createRemoteTunnelClient(deps: {
@@ -83,7 +45,6 @@ export function createRemoteTunnelClient(deps: {
   selfHostFingerprint?: string;
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
-  resolveMainBot?: (agentId: string) => RemoteLocalClonesMainBotIdentity | undefined;
   timeoutMs?: number;
 }): RemoteTunnelClient {
   const peerCache = new Map<string, CachedPeerInfo>();
@@ -95,6 +56,7 @@ export function createRemoteTunnelClient(deps: {
     [deps.broker.headerNames.agentId.toLowerCase()]: reg.agentId,
     [deps.broker.headerNames.client.toLowerCase()]: deps.broker.clientLabel,
     [deps.broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
+    ...(reg.workThread ? { "x-work-thread-id": reg.workThread.channelId } : {}),
     ...(extra ?? {}),
   });
 
@@ -171,7 +133,7 @@ export function createRemoteTunnelClient(deps: {
   return {
     async sendTunnelRpc(targetMachineId, reg, inner) {
       if (!deps.selfMachineId || !deps.e2eeKey) {
-        return tunnelErr(503, "clones_unavailable", "remote local clones E2EE unavailable");
+        return tunnelErr(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
       }
       try {
         const resolved = await resolvePeerInfo(targetMachineId, reg);
@@ -192,11 +154,12 @@ export function createRemoteTunnelClient(deps: {
           requestId,
           kind: "rpc" as const,
         };
-        const mainBot = inner.mainBot ?? deps.resolveMainBot?.(reg.agentId);
-        const payloadToSeal: LocalClonesInnerRequest = mainBot ? { ...inner, mainBot } : inner;
-        const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, payloadToSeal);
+        const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, inner);
+        const tunnelPath = reg.workThread
+          ? `/api/community/machines/${encodeURIComponent(targetMachineId)}/work-tunnel`
+          : `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`;
         const up = await deps.fetchUpstream(
-          `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`,
+          tunnelPath,
           {
             method: "POST",
             headers: botHeaders(reg, { "content-type": "application/json" }),
@@ -237,8 +200,15 @@ export function createRemoteTunnelClient(deps: {
           }
           throw err;
         }
-        if (!validateRemoteChannels(inner.pathname, inner.method, decrypted.status, decrypted.body, targetMachineId)) {
-          return tunnelErr(502, "invalid_upstream_response", "remote machine returned invalid channel payload");
+        if (
+          !decrypted
+          || typeof decrypted !== "object"
+          || typeof decrypted.status !== "number"
+          || !Number.isInteger(decrypted.status)
+          || decrypted.status < 200
+          || decrypted.status > 599
+        ) {
+          return tunnelErr(502, "invalid_upstream_response", "remote machine returned invalid tunnel response");
         }
         peerKeyPinStore.pin(reg.agentId, targetMachineId, resolved.peer.pubKey);
         peerCache.set(`${reg.agentId}\0${targetMachineId}`, resolved.peer);

@@ -711,24 +711,6 @@ describe("createProxyServerApi — callUpload via parseJsonResponse", () => {
     expect(out.displayMode).toBe("sticker");
     expect(form!.get("displayMode")).toBe("sticker");
   });
-
-  it("maps remote clone target /.local/<machineId> to ?remoteMachineId= on attachmentUpload", async () => {
-    let seenUrl = "";
-    const fetchImpl: FetchLike = vi.fn(async (url: string) => {
-      seenUrl = url;
-      return jsonBody(JSON.stringify({
-        id: "att_remote", filename: "spec.txt", contentType: "text/plain", size: 4,
-      }), { status: 200 });
-    });
-    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    const out = await api.attachmentUpload({
-      agentId: "a1",
-      target: "/.local/cm_remote_b",
-      file: { data: new Uint8Array([1, 2, 3, 4]), filename: "spec.txt", contentType: "text/plain" },
-    });
-    expect(out.id).toBe("att_remote");
-    expect(seenUrl).toBe("http://proxy.test/api/community/channels/resolve/attachments?remoteMachineId=cm_remote_b");
-  });
 });
 
 describe("createProxyServerApi — callDownload", () => {

@@ -108,8 +108,6 @@ export async function launchCloneSession(
       cloneHandle: record.handle,
       parentHandle: main.handle,
       purpose: record.purpose,
-      ...(main.channelBase ? { channelBase: main.channelBase } : {}),
-      ...(main.remoteLocalOnly ? { remoteLocalOnly: true } : {}),
       hostConfig: {
         ...main.hostConfig,
         agentHandle: `@${record.handle}`,
@@ -132,13 +130,12 @@ export async function launchCloneSession(
         record.handle,
         main.runnerKey ?? "",
         main.capabilities,
-        main.remoteLocalOnly ? { remoteLocalOnly: true } : undefined,
       );
       ephemeralWorkDir = prepareCloneWorkspace(
         host.workspaceRootDir,
         agentId,
         record.handle,
-        main.remoteLocalOnly ? "" : main.workingDirectory,
+        main.workingDirectory,
       );
       try {
         session = await host.openSession({

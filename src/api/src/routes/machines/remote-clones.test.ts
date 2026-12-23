@@ -5,9 +5,7 @@ import type { AppEnv } from "../../types"
 const mockGetMachineByIdForUser = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
 const mockGetUserPublic = vi.fn()
-const mockGetOwnedAttachmentById = vi.fn()
-const mockUploadAndPersistAttachment = vi.fn()
-const mockCheckRateLimit = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockWsDoFetch = vi.fn()
 const mockGetPrimaryDb = vi.fn((..._args: unknown[]) => ({}))
 const mockGetDb = vi.fn((..._args: unknown[]) => ({}))
@@ -20,7 +18,7 @@ vi.mock("@alook/shared/db", () => ({
     communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args) },
     communityBot: { getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args) },
     user: { getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args) },
-    communityAttachment: { getOwnedAttachmentById: (...args: unknown[]) => mockGetOwnedAttachmentById(...args) },
+    communityWorkThread: { getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args) },
   },
 }))
 vi.mock("../../middleware/auth", () => ({
@@ -37,20 +35,12 @@ vi.mock("../../services/db", () => ({
   getDb: (...args: unknown[]) => mockGetDb(...args),
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
-vi.mock("../../services/attachment-upload", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../services/attachment-upload")>()
-  return {
-    ...actual,
-    uploadAndPersistAttachment: (...args: unknown[]) => mockUploadAndPersistAttachment(...args),
-  }
-})
-vi.mock("../../services/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args) }))
 vi.mock("../../services/ws-do-client", () => ({ wsDoFetch: (...args: unknown[]) => mockWsDoFetch(...args) }))
 
 import { machineRemoteClonesRoutes } from "./remote-clones"
 
 const SAME_HOST_HINT =
-  "This machine is on the same physical computer as you — it's the same as your local clones. Use your local group chat (/.local/clones without --machine) instead."
+  "This machine is on the same physical computer as you — omit --machine (or pass --machine self) to run locally instead."
 
 const PUB_A = "A".repeat(43)
 const SAMPLE_ENV = { epk: PUB_A, iv: "a".repeat(16), tag: "b".repeat(22), ct: "Y2lwaGVydGV4dA" }
@@ -59,16 +49,11 @@ function makeApp() {
   return new Hono<AppEnv>().route("/api/community/machines", machineRemoteClonesRoutes)
 }
 
-function makeEnv(r2Body?: Uint8Array | null) {
-  return {
-    DB: {},
-    COMMUNITY_MEDIA: {
-      get: vi.fn(async () => (r2Body ? { body: new ReadableStream({ start(ctrl) { ctrl.enqueue(r2Body); ctrl.close() } }) } : null)),
-    },
-  } as any
+function makeEnv() {
+  return { DB: {} } as any
 }
 
-describe("POST /api/community/machines/:id/local-clones/tunnel & remote clone attachments", () => {
+describe("POST /api/community/machines/:id/local-clones/tunnel & work-tunnel", () => {
   const postTunnel = (machineId: string, body: unknown = { requestId: "req_1", envelope: SAMPLE_ENV }) =>
     makeApp().fetch(
       new Request(`http://localhost/api/community/machines/${machineId}/local-clones/tunnel`, {
@@ -77,10 +62,27 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & remote clone at
       makeEnv(),
     )
 
+  const postWorkTunnel = (
+    machineId: string,
+    workThreadId?: string,
+    body: unknown = { requestId: "req_wt_1", envelope: SAMPLE_ENV },
+  ) =>
+    makeApp().fetch(
+      new Request(`http://localhost/api/community/machines/${machineId}/work-tunnel`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(workThreadId !== undefined ? { "x-work-thread-id": workThreadId } : {}),
+        },
+        body: JSON.stringify(body),
+      }),
+      makeEnv(),
+    )
+
   beforeEach(() => {
     vi.clearAllMocks()
     currentActor = { kind: "bot", userId: "bot_1", ownerUserId: "owner_1", machineId: "cm_A", isActive: true }
-    currentDaemonAuth = { userId: "owner_1", machineId: "cm_B" }
+    currentDaemonAuth = { userId: "owner_1", machineId: "cm_A" }
     mockGetMachineByIdForUser.mockImplementation(async (_db: unknown, _owner: string, id: string) =>
       id === "cm_A"
         ? { id: "cm_A", status: "online", metadata: JSON.stringify({ e2eePubKey: PUB_A, hostFingerprint: "a".repeat(64) }) }
@@ -92,8 +94,7 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & remote clone at
     )
     mockGetBotOwnedBy.mockResolvedValue({ id: "bot_1", name: "Elwira", discriminator: "8700", isActive: true, allowRemoteMachines: true, machineId: "cm_A" })
     mockGetUserPublic.mockResolvedValue({ id: "owner_1", name: "gus", discriminator: "1813" })
-    mockCheckRateLimit.mockResolvedValue({ allowed: true, retryAfterSec: 0 })
-    mockUploadAndPersistAttachment.mockResolvedValue(Response.json({ id: "att_1", filename: "report.txt", contentType: "text/plain", size: 64 }))
+    mockGetWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "owner_1", machineId: "cm_A" })
     mockWsDoFetch.mockResolvedValue(Response.json({ type: "machine:tunnel_res", requestId: "req_1", status: 200, envelope: SAMPLE_ENV }, { status: 200 }))
   })
 
@@ -152,89 +153,33 @@ describe("POST /api/community/machines/:id/local-clones/tunnel & remote clone at
     expect(typeof forwarded.mainBot.authorizedAt).toBe("number")
   })
 
-  it("scopes remote clone attachment upload/download to owner + bot + allowRemoteMachines + different physical host", async () => {
-    const app = makeApp()
-    const form = new FormData()
-    form.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "text/plain" }), "report.txt")
+  it("authorizes work-tunnel via daemon auth + bound work thread and enforces owner/same-host isolation", async () => {
+    expect((await postWorkTunnel("cm_B")).status).toBe(400)
 
-    const up = await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments", {
-      method: "POST", headers: { "x-alook-remote-bot-id": "bot_1" }, body: form,
-    }), makeEnv())
-    expect(up.status).toBe(200)
-    expect(mockUploadAndPersistAttachment).toHaveBeenCalledWith(
-      expect.any(Request),
-      expect.anything(),
-      expect.anything(),
-      "bot_1",
-      "application/octet-stream",
-      { uploadScope: "remote_clone", remoteMachineId: "cm_B" },
-    )
+    mockGetWorkThreadByChannelId.mockResolvedValueOnce(null)
+    expect((await postWorkTunnel("cm_B", "wt_missing")).status).toBe(404)
 
-    // Download uses getPrimaryDb, enforces uploadScope='remote_clone' + remoteMachineId='cm_B', and streams with original content-type + x-alook-filename
-    mockGetPrimaryDb.mockClear(); mockGetDb.mockClear()
-    mockGetOwnedAttachmentById.mockResolvedValueOnce({
-      id: "att_1",
-      r2Key: "k/1",
-      filename: "report.txt",
-      contentType: "text/plain",
-      size: 4,
-      uploadScope: "remote_clone",
-      remoteMachineId: "cm_B",
+    mockGetWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "other_owner", machineId: "cm_A" })
+    expect((await postWorkTunnel("cm_B", "wt_1")).status).toBe(404)
+
+    mockGetWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "owner_1", machineId: "cm_OTHER" })
+    expect((await postWorkTunnel("cm_B", "wt_1")).status).toBe(404)
+
+    expect((await postWorkTunnel("cm_A", "wt_1")).status).toBe(400)
+    expect((await postWorkTunnel("cm_A2", "wt_1")).status).toBe(400)
+
+    const ok = await postWorkTunnel("cm_B", "wt_1")
+    expect(ok.status).toBe(200)
+    const forwarded = JSON.parse(mockWsDoFetch.mock.calls.at(-1)![2].body)
+    expect(forwarded).toMatchObject({
+      type: "machine:tunnel_req",
+      requestId: "req_wt_1",
+      kind: "rpc",
+      agentId: "work:wt_1",
+      sourceMachineId: "cm_A",
+      sourcePubKey: PUB_A,
+      envelope: SAMPLE_ENV,
     })
-    const dl = await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments/att_1", {
-      method: "GET", headers: { "x-alook-remote-bot-id": "bot_1" },
-    }), makeEnv(new Uint8Array([9, 8, 7, 6])))
-    expect(dl.status).toBe(200)
-    expect(mockGetOwnedAttachmentById).toHaveBeenCalledWith(
-      expect.anything(),
-      "att_1",
-      "bot_1",
-      { uploadScope: "remote_clone", remoteMachineId: "cm_B" },
-    )
-    expect(dl.headers.get("content-type")).toBe("text/plain")
-    expect(dl.headers.get("x-alook-filename")).toBe("report.txt")
-    expect(dl.headers.get("cache-control")).toBe("private, no-store")
-    expect(new Uint8Array(await dl.arrayBuffer())).toEqual(new Uint8Array([9, 8, 7, 6]))
-    expect(mockGetPrimaryDb).toHaveBeenCalled()
-    expect(mockGetDb).not.toHaveBeenCalled()
-
-    // Reject historical cloud attachments ('bot'/'human'/'work_thread') and cross-machine ('cm_C') attachments with 404
-    for (const leakedRow of [
-      { id: "att_cloud_bot", r2Key: "k/2", filename: "secret.txt", contentType: "text/plain", size: 4, uploadScope: "bot", remoteMachineId: null },
-      { id: "att_cloud_human", r2Key: "k/3", filename: "dm.txt", contentType: "text/plain", size: 4, uploadScope: "human", remoteMachineId: null },
-      { id: "att_other_machine", r2Key: "k/4", filename: "other.txt", contentType: "text/plain", size: 4, uploadScope: "remote_clone", remoteMachineId: "cm_C" },
-    ]) {
-      mockGetOwnedAttachmentById.mockResolvedValueOnce(leakedRow)
-      const blocked = await app.fetch(
-        new Request(`http://localhost/api/community/machines/self/local-clones/attachments/${leakedRow.id}`, {
-          method: "GET", headers: { "x-alook-remote-bot-id": "bot_1" },
-        }),
-        makeEnv(new Uint8Array([1, 2, 3, 4])),
-      )
-      expect(blocked.status).toBe(404)
-      await expect(blocked.json()).resolves.toMatchObject({
-        code: "ATTACHMENT_NOT_FOUND",
-        hint: "Have the main bot re-upload this file with `message attachment upload --target /.local/<machineId> --file <path>` and resend with `-a <new_id>`.",
-      })
-    }
-
-    // Reject cross-owner (404), disabled allowRemoteMachines (403), unbound bot (403), self-machine (400), same physical host (400 SAME_HOST_FORBIDDEN)
-    mockGetBotOwnedBy.mockResolvedValueOnce(null)
-    expect((await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments/att_1", { headers: { "x-alook-remote-bot-id": "bot_x" } }), makeEnv())).status).toBe(404)
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", isActive: true, allowRemoteMachines: false, machineId: "cm_A" })
-    expect((await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments/att_1", { headers: { "x-alook-remote-bot-id": "bot_1" } }), makeEnv())).status).toBe(403)
-    mockGetBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", isActive: true, allowRemoteMachines: true, machineId: null })
-    const unbound = await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments/att_1", { headers: { "x-alook-remote-bot-id": "bot_1" } }), makeEnv())
-    expect(unbound.status).toBe(403)
-    await expect(unbound.json()).resolves.toMatchObject({ code: "BOT_UNBOUND" })
-    currentDaemonAuth = { userId: "owner_1", machineId: "cm_A" }
-    expect((await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments/att_1", { headers: { "x-alook-remote-bot-id": "bot_1" } }), makeEnv())).status).toBe(400)
-    currentDaemonAuth = { userId: "owner_1", machineId: "cm_A2" }
-    const sameHostAtt = await app.fetch(new Request("http://localhost/api/community/machines/self/local-clones/attachments/att_1", { headers: { "x-alook-remote-bot-id": "bot_1" } }), makeEnv())
-    expect(sameHostAtt.status).toBe(400)
-    await expect(sameHostAtt.json()).resolves.toMatchObject({
-      code: "SAME_HOST_FORBIDDEN",
-      hint: SAME_HOST_HINT,
-    })
+    expect(forwarded.mainBot).toBeUndefined()
   })
 })

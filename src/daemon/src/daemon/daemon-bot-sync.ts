@@ -142,28 +142,12 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     let attempt = 0;
     while (!deps.isStopping() && Date.now() - start < WARMUP_CEILING_MS) {
       try {
-        const warmupStartedAt = Date.now();
-        const { bots, allowedRemoteBotIds, serverTimeMs, hasActiveSchedules } = await fetchMyBotsPayload();
+        const { bots, hasActiveSchedules } = await fetchMyBotsPayload();
         if (deps.isStopping()) return false;
 
         replaceBotCache(bots);
         if (hasActiveSchedules !== undefined) {
           deps.onSchedulesStatus?.(hasActiveSchedules);
-        }
-        const lc = deps.getLocalClones?.();
-        if (lc && Array.isArray(allowedRemoteBotIds)) {
-          const allowed = new Set(allowedRemoteBotIds);
-          const pruneIssuedAt = serverTimeMs ?? warmupStartedAt;
-          for (const id of lc.listRemoteAgentIds()) {
-            if (!allowed.has(id) && !botsById.has(id)) {
-              await lc.teardownRemoteAgent(id, pruneIssuedAt).catch((e) =>
-                log.warn("reconnect remote local clones prune failed", {
-                  agentId: id,
-                  error: String(e),
-                }),
-              );
-            }
-          }
         }
         log.info("cold-start bot-cache warmup succeeded", { bots: bots.length, attempt });
         return true;

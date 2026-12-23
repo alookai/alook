@@ -40,7 +40,6 @@ import {
 import {
   assertBackendAvailable,
   validateCloneOverride,
-  validateDefaultRemoteBackend,
   type CloneMachineRuntimeReader,
   type CreateCloneOptions,
 } from "./clone-validation.js";
@@ -102,8 +101,6 @@ export interface MainAgentCloneContext {
   handle: string;
   name: string;
   runnerKey?: string;
-  remoteLocalOnly?: boolean;
-  channelBase?: string;
   capabilities?: readonly string[];
   online: boolean;
   idle?: boolean;
@@ -127,7 +124,6 @@ export interface LocalCloneRuntimeOptions {
   scrubNoticeText?: (agentId: string, handle: string, text: string) => Promise<string>;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onClonesChanged?: (agentId: string) => void;
-  onAllClonesPurged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
@@ -191,8 +187,7 @@ export class LocalCloneRuntime {
     this.store = new LocalClonesStore(opts.stateDir, {
       ...opts.storeOptions,
       resolveChannelBase: (agentId) =>
-        this.opts.resolveMainAgent(agentId)?.channelBase
-        ?? opts.storeOptions?.resolveChannelBase?.(agentId)
+        opts.storeOptions?.resolveChannelBase?.(agentId)
         ?? LOCAL_CLONES_REF,
       ...(opts.softDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.softDeleteTtlMs } : {}),
       onAgentLoaded: (agentId) => {
@@ -288,7 +283,6 @@ export class LocalCloneRuntime {
     }
     if (handles.length > 0 && !hasRemainingClones) {
       try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
-      this.opts.onAllClonesPurged?.(agentId);
     }
   }
 
@@ -330,14 +324,14 @@ export class LocalCloneRuntime {
   workingCloneAgentIds(): string[] {
     const ids = new Set<string>();
     for (const entry of this.entries.values()) {
-      if (!entry.stopping && entry.busy && !this.opts.resolveMainAgent(entry.agentId)?.remoteLocalOnly) ids.add(entry.agentId);
+      if (!entry.stopping && entry.busy) ids.add(entry.agentId);
     }
     return [...ids];
   }
 
   loadedCloneAgentIds(): string[] {
-    const ids = new Set<string>(this.store.loadedAgentIdsWithClones().filter((id) => !this.opts.resolveMainAgent(id)?.remoteLocalOnly));
-    for (const entry of this.entries.values()) if (!entry.stopping && !this.opts.resolveMainAgent(entry.agentId)?.remoteLocalOnly) ids.add(entry.agentId);
+    const ids = new Set<string>(this.store.loadedAgentIdsWithClones());
+    for (const entry of this.entries.values()) if (!entry.stopping) ids.add(entry.agentId);
     return [...ids];
   }
 
@@ -392,16 +386,8 @@ export class LocalCloneRuntime {
     if (this.closing) return;
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) return;
-    let safeText = reasonText;
-    if (main.remoteLocalOnly && this.opts.scrubNoticeText) {
-      try {
-        safeText = await this.opts.scrubNoticeText(agentId, handle, reasonText);
-      } catch {
-        safeText = `Local clone @${handle} encountered an error (details redacted by local PII filter).`;
-      }
-    }
     if (this.closing || !this.opts.resolveMainAgent(agentId)) return;
-    this.store.appendCloneNotice(agentId, handle, mainHandle, null, safeText);
+    this.store.appendCloneNotice(agentId, handle, mainHandle, null, reasonText);
     this.wakeMainBot(agentId, mainHandle);
   }
 
@@ -426,7 +412,7 @@ export class LocalCloneRuntime {
       return;
     }
     const main = this.opts.resolveMainAgent(agentId);
-    const autoAck = !main?.remoteLocalOnly && main?.idle === true;
+    const autoAck = main?.idle === true;
     const batch = this.store.issueUnreadBatch(agentId, mainHandle, { isMain: true, max: 20, autoAck });
     if (batch.messages.length === 0) return;
     const msg: AgentMsg = {
@@ -435,7 +421,7 @@ export class LocalCloneRuntime {
       includeWakeFooter: false,
     };
     const batchMeta: MainWakeBatchMeta = {
-      channel: main?.channelBase ?? LOCAL_CLONES_REF,
+      channel: LOCAL_CLONES_REF,
       messages: batch.messages,
       hasMore: batch.hasMore,
       ackBeaconId: batch.ackBeaconId,
@@ -496,9 +482,6 @@ export class LocalCloneRuntime {
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
 
     const override = validateCloneOverride(options, main.backendId, this.opts.machineService);
-    if (!override && main.remoteLocalOnly) {
-      validateDefaultRemoteBackend(main.backendId, main.model, this.opts.machineService);
-    }
     this.purgeExpiredDeletedClones(Date.now(), agentId);
     this.expireInactiveClones(agentId);
     const record = this.store.createClone(agentId, main.handle, purpose, override);
@@ -507,7 +490,7 @@ export class LocalCloneRuntime {
     return {
       handle: record.handle,
       purpose: record.purpose,
-      channel: main.channelBase ?? LOCAL_CLONES_REF,
+      channel: LOCAL_CLONES_REF,
       status: "idle",
       ...this.describeCloneRuntime(record, main, this.entries.get(entryKey(agentId, record.handle))),
       createdAt: record.createdAt,
@@ -595,7 +578,6 @@ export class LocalCloneRuntime {
           cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
           if (this.store.listPreservedCloneHandles(agentId).length === 0) {
             try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
-            this.opts.onAllClonesPurged?.(agentId);
           }
         }
       }
@@ -648,7 +630,7 @@ export class LocalCloneRuntime {
       recovered: record.handle,
       handle: record.handle,
       purpose: record.purpose,
-      channel: main.channelBase ?? LOCAL_CLONES_REF,
+      channel: LOCAL_CLONES_REF,
       status: "idle",
       ...this.describeCloneRuntime(record, main),
       createdAt: record.createdAt,

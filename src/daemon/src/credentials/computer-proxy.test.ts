@@ -100,7 +100,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("enforces read-vs-write capabilities on single and batch payloads, denies remoteLocalOnly clones and work threads, and sanitizes internal error codes", async () => {
+  it("enforces read-vs-write capabilities on single and batch payloads, allows local clones and work threads, and sanitizes internal error codes", async () => {
     const upstream = await startDummyUpstream();
     const voucherRoot = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherRoot, { recursive: true, force: true }));
@@ -108,7 +108,6 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const readOnlyReg = broker.mint("bot-ro", "launch-ro", ["read"], "crk_test_key");
     const rwReg = broker.mint("bot-rw", "launch-rw", ["read", "send"], "crk_test_key");
     const cloneReg = broker.mintClone("bot-1", "Bot#0001#1111", "crk_test_key");
-    const remoteCloneReg = broker.mintClone("bot-1", "Bot#0001#2222", "", undefined, { remoteLocalOnly: true });
     const workReg = broker.mintWorkThread("wt-1", "cmk_test_key");
 
     const providerCalls: string[] = [];
@@ -226,12 +225,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
       },
     });
 
-    // remoteLocalOnly clone is DENIED (403) even on read ops!
-    const remoteRes = await postComputer(proxy.url, remoteCloneReg.voucher, { op: "status" });
-    expect(remoteRes.status).toBe(403);
-    expect(await remoteRes.json()).toMatchObject({ code: "permission_denied" });
-
-    // Local clone allowed on read ops, preserves ComputerError details, and maps unknown Node ENOENT -> accessibility_error.
+    // Local clone allowed on read and mutation ops, preserves ComputerError details, and maps unknown Node ENOENT -> accessibility_error.
     const staleRes = await postComputer(proxy.url, cloneReg.voucher, { op: "observe", params: { app: "StaleTest" } });
     expect(staleRes.status).toBe(409);
     expect(await staleRes.json()).toEqual({
@@ -245,9 +239,11 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(enoentRes.status).toBe(500);
     expect(await enoentRes.json()).toEqual({ error: "no such file", code: "accessibility_error" });
 
+    // Work threads are allowed on computer ops (both read and mutation) with isolated actorKey.
     const workRes = await postComputer(proxy.url, workReg.voucher, { op: "status" });
-    expect(workRes.status).toBe(403);
-    expect(await workRes.json()).toMatchObject({ code: "work_thread_scope_denied" });
+    expect(workRes.status).toBe(200);
+    const workHostRes = await postComputer(proxy.url, workReg.voucher, { op: "hostInfo" });
+    expect(workHostRes.status).toBe(200);
   });
 
   it("disposes cleanly when proxy closes without ever initializing ComputerDriver", async () => {

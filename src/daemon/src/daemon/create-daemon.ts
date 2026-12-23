@@ -14,6 +14,7 @@ import {
   type AccountPool,
 } from "../accounts/index.js";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
+import { createLazyComputerDriverController } from "../credentials/proxy-local-computer.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
@@ -405,14 +406,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const localClonesStateRoot = opts.fsmTraceDir ?? workingDirectoryBase;
   const peerKeyPinStore = new PeerKeyPinStore(join(localClonesStateRoot, "local-clones", "peer-key-pins.json"));
   const tunnelReplayGuard = new TunnelReplayGuard();
+  const computerController = createLazyComputerDriverController();
 
   const localClones = createDaemonLocalCloneRuntime({
     stateRootDir: localClonesStateRoot,
-    selfMachineId: opts.machineId,
-    e2eeKey,
-    peerKeyPinStore,
-    replayGuard: tunnelReplayGuard,
-    selfUploads: localSelfUploadCache,
     broker,
     machineService: localMachineService,
     capabilities: opts.capabilities,
@@ -422,7 +419,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getBot: botSync.getBot,
     getEnrolledKey: botSync.getEnrolledKey,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
-    sendMachineTunnelReq: (frame) => channelRef?.sendMachineTunnelReq(frame) ?? Promise.resolve(null),
     piiProxy: localPiiStore,
     getManager: () => managerRef,
     onCloneActivityChange: (clone, working) => {
@@ -543,18 +539,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           ? formatHandle(bot.ownerName, bot.ownerDiscriminator)
           : undefined;
       },
-      resolveMainBot: (agentId) => {
-        const bot = botSync.getBot(agentId);
-        if (!bot) return undefined;
-        return {
-          botId: agentId,
-          handle: formatHandle(bot.name, bot.discriminator),
-          name: bot.name,
-          ...(bot.ownerName && bot.ownerDiscriminator
-            ? { ownerHandle: formatHandle(bot.ownerName, bot.ownerDiscriminator) }
-            : {}),
-        };
-      },
+      computerController,
       emitBotAuditEvent,
     }),
   );
@@ -752,6 +737,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     e2eeKey,
     peerKeyPinStore,
     replayGuard: tunnelReplayGuard,
+    computerController,
     selfSleepScheduler,
     botSync,
     recovery,
@@ -820,6 +806,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
             if (result.status === "rejected") failures.push(result.reason);
           }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
+          try { await computerController.dispose(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }
         } finally {

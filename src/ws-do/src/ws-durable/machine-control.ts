@@ -9,9 +9,7 @@ import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machin
 import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
 import {
-  extractMachineE2eePubKey,
   ImCommandSchema,
-  isSamePhysicalHost,
   isValidCommunityUserTarget,
   isReactiveOnlyAccountPool,
   MACHINE_ACCOUNTS_REQUEST_MAX_BYTES,
@@ -27,7 +25,6 @@ import {
   REMOTE_TUNNEL_TIMEOUT_MS,
   RuntimeModelDiscoveryCommandSchema,
   RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
-  sameHostForbiddenBody,
   WS_EVENTS,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
@@ -685,105 +682,16 @@ export async function relayTunnelToMachine(
 export async function handleMachineTunnelUplinkFrame(
   context: WsDurableContext,
   parsed: unknown,
-  identity: CommunityMachineIdentity,
-  ws: WebSocket,
+  _identity: CommunityMachineIdentity,
+  _ws: WebSocket,
 ): Promise<void> {
   const frameType = (parsed as { type?: unknown })?.type
-  if (frameType === "machine:tunnel_res") {
-    const res = MachineTunnelResFrameSchema.safeParse(parsed)
-    const entry = res.success ? context.pendingTunnels?.get(res.data.requestId) : undefined
-    if (res.success && entry) {
-      context.pendingTunnels?.delete(res.data.requestId)
-      clearTimeout(entry.timer)
-      entry.resolve(res.data)
-    }
-    return
+  if (frameType !== "machine:tunnel_res") return
+  const res = MachineTunnelResFrameSchema.safeParse(parsed)
+  const entry = res.success ? context.pendingTunnels?.get(res.data.requestId) : undefined
+  if (res.success && entry) {
+    context.pendingTunnels?.delete(res.data.requestId)
+    clearTimeout(entry.timer)
+    entry.resolve(res.data)
   }
-
-  const req = frameType === "machine:tunnel_req"
-    ? MachineTunnelReqFrameSchema.safeParse(parsed)
-    : null
-  if (!req?.success || req.data.kind !== "wake" || req.data.sourceMachineId !== identity.machineId) {
-    return
-  }
-
-  const send = (frame: unknown) => {
-    try {
-      ws.send(JSON.stringify(frame))
-    } catch {}
-  }
-
-  let bot: Awaited<ReturnType<typeof queries.communityBot.getBotOwnedBy>>
-  let src: Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
-  let targetMachine: Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>> = null
-  try {
-    const db = createDb(context.env.DB)
-    ;[bot, src] = await Promise.all([
-      queries.communityBot.getBotOwnedBy(db, req.data.agentId, identity.userId),
-      queries.communityMachine.getMachineByIdForUser(db, identity.userId, identity.machineId),
-    ])
-    if (
-      !bot
-      || !bot.isActive
-      || !bot.allowRemoteMachines
-      || !bot.machineId
-      || bot.machineId === identity.machineId
-    ) {
-      send({
-        type: "local_clones:teardown_remote",
-        agentId: req.data.agentId,
-        issuedAt: Date.now(),
-      })
-      send(tunnelErr(req.data.requestId, 403, "remote machine access disabled", "REMOTE_MACHINES_DISABLED"))
-      return
-    }
-    targetMachine = await queries.communityMachine.getMachineByIdForUser(
-      db,
-      identity.userId,
-      bot.machineId,
-    )
-  } catch {
-    send(tunnelErr(req.data.requestId, 503, "failed to verify remote clone wake", "RPC_UNAVAILABLE"))
-    return
-  }
-
-  if (isSamePhysicalHost(src, targetMachine)) {
-    const sameHost = sameHostForbiddenBody()
-    send({
-      type: "local_clones:teardown_remote",
-      agentId: req.data.agentId,
-      issuedAt: Date.now(),
-    })
-    send(tunnelErr(req.data.requestId, 400, sameHost.error, sameHost.code, { hint: sameHost.hint }))
-    return
-  }
-
-  const sourcePubKey = extractMachineE2eePubKey(src?.metadata)
-  if (!sourcePubKey || sourcePubKey !== req.data.sourcePubKey) {
-    send(tunnelErr(req.data.requestId, 409, "E2EE key mismatch", "E2EE_KEY_MISMATCH"))
-    return
-  }
-
-  const body = JSON.stringify({
-    type: "machine:tunnel_req" as const,
-    requestId: req.data.requestId,
-    kind: "wake" as const,
-    agentId: req.data.agentId,
-    sourceMachineId: identity.machineId,
-    sourcePubKey,
-    envelope: req.data.envelope,
-  })
-  try {
-    const relayed = await relayTunnelToMachine(context.env, bot.machineId, body)
-    const valid = MachineTunnelResFrameSchema.safeParse(relayed.parsed)
-    if (valid.success && valid.data.code !== "MACHINE_OFFLINE") {
-      send({
-        ...valid.data,
-        requestId: req.data.requestId,
-      })
-      return
-    }
-  } catch {}
-
-  send(tunnelErr(req.data.requestId, 503, "host machine is offline", "MACHINE_OFFLINE"))
 }
