@@ -1,4 +1,38 @@
+fn is_valid_apple_team_id(value: &str) -> bool {
+    value.len() == 10
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+}
+
+fn configure_apple_team_id() {
+    println!("cargo:rerun-if-env-changed=APPLE_TEAM_ID");
+    println!("cargo:rerun-if-env-changed=ALOOK_REQUIRE_APPLE_TEAM_ID");
+
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let require_team_id = std::env::var("ALOOK_REQUIRE_APPLE_TEAM_ID")
+        .ok()
+        .is_some_and(|raw| raw.trim() == "1");
+    let raw_team_id = std::env::var("APPLE_TEAM_ID").unwrap_or_default();
+    let team_id = raw_team_id.trim();
+
+    if target_os == "macos" {
+        if require_team_id && !is_valid_apple_team_id(team_id) {
+            panic!(
+                "APPLE_TEAM_ID must be a valid 10-character uppercase alphanumeric ID when ALOOK_REQUIRE_APPLE_TEAM_ID=1"
+            );
+        }
+        if !team_id.is_empty() && !is_valid_apple_team_id(team_id) {
+            panic!("APPLE_TEAM_ID must be a valid 10-character uppercase alphanumeric ID");
+        }
+        println!("cargo:rustc-env=ALOOK_APPLE_TEAM_ID={team_id}");
+    } else {
+        println!("cargo:rustc-env=ALOOK_APPLE_TEAM_ID=");
+    }
+}
+
 fn main() {
+    configure_apple_team_id();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
         println!("cargo:rerun-if-changed=src/startup_log_ios.c");
         let ios_minimum =
@@ -18,6 +52,8 @@ fn main() {
             "daemon_local_machines",
             "daemon_start_local",
             "daemon_pair",
+            "desktop_set_active_account",
+            "daemon_auto_pair_eligibility",
             "daemon_local_bridge_status",
             "daemon_local_bridge_push_wakes",
             "daemon_local_bridge_work_command",

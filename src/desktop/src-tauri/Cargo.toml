@@ -44,6 +44,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["macros", "time", "net", "io-util", "sync", "rt"] }
 command-group = "5.0.1"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+flate2 = "1.1.9"
+minisign-verify = "0.3.0"
+tar = "0.4.46"
+tempfile = "3.27.0"
+zeroize = "1.8.2"
+zip = { version = "9.4.1", default-features = false, features = ["deflate-flate2"] }
 
 [target."cfg(any(target_os = \"macos\", target_os = \"ios\"))".dependencies]
 objc2 = "=0.6.5"
@@ -58,7 +64,7 @@ objc2-web-kit = { version = "=0.3.2", features = ["WKWebView", "WKWebViewConfigu
 
 [target."cfg(windows)".dependencies]
 webview2-com = "=0.39.1"
-windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target."cfg(target_os = \"linux\")".dependencies]
 notify-rust = "=4.19.0"
@@ -75,6 +81,7 @@ opt-level = 3
 
 [workspace]
 members = [
+  "crates/alook-cli-shim",
   "plugins/file-save",
   "plugins/mobile-push",
   "plugins/mobile-share-image",

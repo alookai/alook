@@ -24,9 +24,14 @@ import type { MachineSummary } from "@/hooks/community/use-machines"
 const mocks = vi.hoisted(() => ({
   isTauri: { current: true },
   isDesktop: { current: true },
+  onlineAccount: { current: true },
   tauriInvoke: vi.fn(),
   apiFetch: vi.fn(),
   refreshLocalBridgeStatus: vi.fn(),
+  syncDesktopActiveAccount: vi.fn(),
+  syncedAccount: {
+    current: { userId: "u_alice", authGeneration: 7 } as { userId: string | null; authGeneration: number } | null,
+  },
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   machines: { current: [] as MachineSummary[] },
@@ -66,8 +71,18 @@ vi.mock("@/lib/api/client", () => ({
 }))
 
 vi.mock("@/lib/community/notifications/desktop-local-bridge", () => ({
+  getSyncedDesktopAccountSnapshot: () => mocks.syncedAccount.current,
   refreshLocalBridgeStatus: () => mocks.refreshLocalBridgeStatus(),
+  syncDesktopActiveAccount: (...args: unknown[]) => mocks.syncDesktopActiveAccount(...args),
 }))
+
+vi.mock("@/hooks/community/community-origin", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/community/community-origin")>()
+  return {
+    ...actual,
+    useCommunityOnlineAccount: () => mocks.onlineAccount.current,
+  }
+})
 
 vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => ({
@@ -158,17 +173,26 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
   beforeEach(() => {
     vi.clearAllMocks()
     resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
     mocks.isTauri.current = true
     mocks.isDesktop.current = true
     mocks.complete.current = true
     mocks.observed.current = true
     mocks.machines.current = [makeMachine()]
+    mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 7 }
+    mocks.syncDesktopActiveAccount.mockImplementation(async (userId: string | null) => {
+      mocks.syncedAccount.current = {
+        userId,
+        authGeneration: (mocks.syncedAccount.current?.authGeneration ?? 0) + 1,
+      }
+    })
     mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: true, machineId: "cm_local00001" })
   })
 
   afterEach(() => {
     vi.useRealTimers()
     resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
   })
 
   it("auto-restarts an offline local machine with no running daemon and clears reconnecting once online", async () => {
@@ -187,6 +211,8 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
     await waitFor(() => {
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_start_local", {
         machineId: "cm_local00001",
+        expectedOwnerUserId: "u_alice",
+        authGeneration: expect.any(Number),
       })
     })
     expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(1)
@@ -325,6 +351,8 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_pair", {
       machineKey: "cmt_0123456789abcdef0123456789abcdef",
       machineId: "cm_local00001",
+      expectedOwnerUserId: "u_alice",
+      authGeneration: expect.any(Number),
     })
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Reconnecting machine…")
 
@@ -343,6 +371,7 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
 
     // MACHINE_LIMIT_REACHED surfaces limit_reached.
     resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
     mocks.apiFetch.mockRejectedValueOnce(new Error("MACHINE_LIMIT_REACHED"))
     outcomes.length = 0
     view.rerender(
@@ -358,6 +387,7 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
 
     // Older Desktop binary (real Tauri 2.12.2 ACL error) degrades cleanly to not_local.
     resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
     const tauri212Error = "daemon_local_machines not allowed. Command not found"
     expect(isOutdatedNativeError(tauri212Error)).toBe(true)
     mocks.tauriInvoke.mockRejectedValueOnce(new Error(tauri212Error))
@@ -422,6 +452,8 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
     await waitFor(() => {
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_start_local", {
         machineId: "cm_local00001",
+        expectedOwnerUserId: "u_alice",
+        authGeneration: expect.any(Number),
       })
     })
   })
@@ -505,6 +537,7 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
 
     // Native "already in progress" rejection maps cleanly to already_in_progress with no error toast.
     resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "daemon_local_machines") return [makeLocalRecord()]
       if (cmd === "daemon_runtime_capability") {
@@ -527,5 +560,230 @@ describe("Desktop local daemon auto-restart & zero-terminal local reconnect", ()
       expect(outcomes).toEqual([{ status: "already_in_progress" }])
     })
     expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it("syncs active account to Rust and executes silent headless cmt_ auto-pair only when online and cleanly eligible", async () => {
+    mocks.machines.current = []
+    mocks.onlineAccount.current = true
+    const pairToken = `cmt_${"c".repeat(32)}`
+
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_machines") return []
+      if (cmd === "daemon_auto_pair_eligibility") {
+        return {
+          eligible: true,
+          pairGuardBlocked: false,
+          hasOwnedLocalMachine: false,
+          manualStopSuppressed: false,
+        }
+      }
+      if (cmd === "daemon_pair") {
+        return { success: true, message: "This computer is connected." }
+      }
+      throw new Error(`unexpected ${cmd}`)
+    })
+    mocks.apiFetch.mockResolvedValueOnce({
+      tokenId: pairToken,
+      expiresAt: "2026-12-23T01:00:00Z",
+    })
+
+    const view = renderCommunity(<AutoRestartHarness accountId="u_alice" />)
+    await waitFor(() => {
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_pair", {
+        machineKey: pairToken,
+        machineId: null,
+        expectedOwnerUserId: "u_alice",
+        authGeneration: expect.any(Number),
+      })
+    })
+    expect(mocks.syncDesktopActiveAccount).toHaveBeenCalledWith("u_alice")
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/community/machines/pair",
+      expect.objectContaining({ method: "POST" }),
+    )
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+
+    view.unmount()
+    expect(mocks.syncDesktopActiveAccount).toHaveBeenCalledWith(null)
+
+    // When offline / unauthenticated, auto-pair must NEVER fire.
+    vi.clearAllMocks()
+    resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = false
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_machines") return []
+      throw new Error(`unexpected ${cmd}`)
+    })
+    const offlineView = renderCommunity(<AutoRestartHarness accountId="u_bob" />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_pair", expect.anything())
+    offlineView.unmount()
+  })
+
+  it("awaits slow syncDesktopActiveAccount before requesting eligibility and does not poison autoPairAttemptedRef on transient null eligibility", async () => {
+    mocks.machines.current = []
+    mocks.onlineAccount.current = true
+    const pairToken = `cmt_${"f".repeat(32)}`
+
+    let resolveSync: (() => void) | null = null
+    const events: string[] = []
+    mocks.syncDesktopActiveAccount.mockImplementation((userId: string | null) => {
+      events.push(`sync:start:${String(userId)}`)
+      if (userId === "u_slow") {
+        return new Promise<void>((resolve) => {
+          resolveSync = () => {
+            mocks.syncedAccount.current = { userId: "u_slow", authGeneration: 19 }
+            events.push("sync:done:u_slow")
+            resolve()
+          }
+        })
+      }
+      mocks.syncedAccount.current = { userId, authGeneration: 20 }
+      return Promise.resolve()
+    })
+
+    let eligibilityCalls = 0
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_machines") return []
+      if (cmd === "daemon_auto_pair_eligibility") {
+        eligibilityCalls += 1
+        events.push(`eligibility:${eligibilityCalls}`)
+        if (eligibilityCalls === 1) {
+          // Simulate a transient IPC failure / null eligibility on first attempt.
+          throw new Error("temporary bridge startup failure")
+        }
+        return {
+          eligible: true,
+          pairGuardBlocked: false,
+          hasOwnedLocalMachine: false,
+          manualStopSuppressed: false,
+        }
+      }
+      if (cmd === "daemon_pair") {
+        events.push("pair")
+        return { success: true, message: "This computer is connected." }
+      }
+      throw new Error(`unexpected ${cmd}`)
+    })
+    mocks.apiFetch.mockResolvedValueOnce({
+      tokenId: pairToken,
+      expiresAt: "2026-12-23T01:00:00Z",
+    })
+
+    const view = renderCommunity(<AutoRestartHarness accountId="u_slow" />)
+
+    // Flush microtasks while syncDesktopActiveAccount is still pending:
+    // eligibility MUST NOT be requested yet!
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_auto_pair_eligibility")
+    expect(events).toEqual(["sync:start:u_slow"])
+
+    // Release slow account sync: first eligibility call runs strictly after sync finishes and returns null (rejected).
+    await act(async () => {
+      resolveSync?.()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(eligibilityCalls).toBe(1)
+    })
+    expect(events.indexOf("sync:done:u_slow")).toBeLessThan(events.indexOf("eligibility:1"))
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+    // Trigger a wake event: because the transient null eligibility did NOT poison autoPairAttemptedRef,
+    // the retry fetches valid eligibility and completes auto-pair cleanly.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_pair", {
+        machineKey: pairToken,
+        machineId: null,
+        expectedOwnerUserId: "u_slow",
+        authGeneration: 19,
+      })
+    })
+    expect(eligibilityCalls).toBe(2)
+    expect(events).toEqual([
+      "sync:start:u_slow",
+      "sync:done:u_slow",
+      "eligibility:1",
+      "eligibility:2",
+      "pair",
+    ])
+    view.unmount()
+  })
+
+  it("defers auto-pair without minting a token or poisoning autoPairAttemptedRef while pairInProgress is true", async () => {
+    mocks.machines.current = []
+    mocks.onlineAccount.current = true
+    const pairToken = `cmt_${"d".repeat(32)}`
+
+    let eligibilityCalls = 0
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_machines") return []
+      if (cmd === "daemon_auto_pair_eligibility") {
+        eligibilityCalls += 1
+        if (eligibilityCalls === 1) {
+          return {
+            eligible: false,
+            pairGuardBlocked: false,
+            pairInProgress: true,
+            hasOwnedLocalMachine: false,
+            manualStopSuppressed: false,
+          }
+        }
+        return {
+          eligible: true,
+          pairGuardBlocked: false,
+          pairInProgress: false,
+          hasOwnedLocalMachine: false,
+          manualStopSuppressed: false,
+        }
+      }
+      if (cmd === "daemon_pair") {
+        return { success: true, message: "This computer is connected." }
+      }
+      throw new Error(`unexpected ${cmd}`)
+    })
+    mocks.apiFetch.mockResolvedValueOnce({
+      tokenId: pairToken,
+      expiresAt: "2026-12-23T01:00:00Z",
+    })
+
+    const view = renderCommunity(<AutoRestartHarness accountId="u_busy" />)
+    await waitFor(() => {
+      expect(eligibilityCalls).toBe(1)
+    })
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("daemon_pair", expect.anything())
+
+    // Once the in-flight pair finishes, a subsequent wake can auto-pair cleanly.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_pair", {
+        machineKey: pairToken,
+        machineId: null,
+        expectedOwnerUserId: "u_busy",
+        authGeneration: expect.any(Number),
+      })
+    })
+    expect(eligibilityCalls).toBe(2)
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
+    view.unmount()
   })
 })

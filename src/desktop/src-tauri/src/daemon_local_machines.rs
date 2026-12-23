@@ -126,6 +126,9 @@ fn parse_credential_record(
     if parsed.server_url.as_deref().map(normalize_url).is_some_and(|url| !url.is_empty() && url != expected_server) {
         return None;
     }
+    if parsed.ws_url.as_deref().map(normalize_url).is_some_and(|url| !url.is_empty() && url != expected_ws) {
+        return None;
+    }
     let owner_user_id = parsed
         .owner_user_id
         .as_deref()
@@ -178,6 +181,71 @@ pub(crate) fn inspect_local_daemon_machines_in(
     machines
 }
 
+/// Fail-closed ownership check for `daemon_pair` reconnect (`machine_id: Some(id)`):
+/// distinguishes a truly absent local instance (`NotFound`) from an unreadable, corrupt,
+/// legacy-unowned, wrong-environment, or foreign-account local record.
+pub(crate) fn inspect_reconnect_local_ownership(
+    base_dir: &Path,
+    machine_id: &str,
+    expected_server_url: &str,
+    expected_ws_url: &str,
+    active_owner: &str,
+) -> Result<(), String> {
+    if !valid_machine_id(machine_id) {
+        return Err("invalid Community machine identity".to_string());
+    }
+    let owner = active_owner.trim();
+    if owner.is_empty() {
+        return Err("active desktop account is required".to_string());
+    }
+    let daemons_dir = base_dir.join("daemons");
+    let cred_path = daemons_dir.join(format!("{machine_id}.credential.json"));
+    match std::fs::symlink_metadata(&cred_path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let machine_dir = daemons_dir.join(machine_id);
+            match std::fs::symlink_metadata(&machine_dir) {
+                Err(dir_err) if dir_err.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) => {
+                    return Err(
+                        "Local machine directory exists without a readable credential record."
+                            .to_string(),
+                    );
+                }
+                Err(_) => {
+                    return Err("Unable to verify local machine directory ownership.".to_string());
+                }
+            }
+            let legacy_key = base_dir.join("machine.key");
+            match std::fs::symlink_metadata(&legacy_key) {
+                Err(key_err) if key_err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Ok(_) => Err(
+                    "Legacy local machine credential cannot be verified for this account."
+                        .to_string(),
+                ),
+                Err(_) => Err("Unable to verify legacy local machine credential.".to_string()),
+            }
+        }
+        Err(_) => Err("Unable to verify local machine ownership.".to_string()),
+        Ok(_) => {
+            let Some((record_owner, _)) =
+                parse_credential_record(&cred_path, machine_id, expected_server_url, expected_ws_url)
+            else {
+                return Err(
+                    "Local machine record is unreadable or belongs to another environment."
+                        .to_string(),
+                );
+            };
+            match record_owner.as_deref() {
+                Some(found) if found == owner => Ok(()),
+                Some(_) => Err("This machine belongs to a different account.".to_string()),
+                None => Err(
+                    "Unable to confirm local machine ownership for this account.".to_string(),
+                ),
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LocalStartPlan {
     AlreadyRunning,
@@ -190,16 +258,23 @@ pub(crate) fn plan_local_daemon_start(
     machines: &[LocalDaemonMachine],
     machine_id: &str,
     data_dir: &Path,
+    active_owner: Option<&str>,
 ) -> Result<LocalStartPlan, String> {
     if !valid_machine_id(machine_id) {
         return Err("invalid Community machine identity".to_string());
     }
+    let Some(owner) = active_owner.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(LocalStartPlan::Unavailable("Active desktop account is required."));
+    };
     let Some(base_dir) = data_dir.to_str().filter(|value| !value.is_empty()) else {
         return Ok(LocalStartPlan::Unavailable("Alook local data folder path is invalid."));
     };
     let Some(entry) = machines.iter().find(|item| item.machine_id == machine_id) else {
         return Ok(LocalStartPlan::Unavailable("This machine is not connected on this computer."));
     };
+    if entry.owner_user_id.as_deref() != Some(owner) {
+        return Ok(LocalStartPlan::Unavailable("This machine belongs to a different account."));
+    }
     if entry.running {
         return Ok(LocalStartPlan::AlreadyRunning);
     }
@@ -238,11 +313,18 @@ pub async fn daemon_local_machines(
 pub async fn daemon_start_local(
     window: tauri::WebviewWindow,
     machine_id: String,
+    expected_owner_user_id: Option<String>,
+    auth_generation: Option<u64>,
+    coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
 ) -> Result<LocalDaemonStartResult, String> {
     crate::native_command_guard::guard(&window)?;
     if !valid_machine_id(&machine_id) {
         return Err("invalid Community machine identity".to_string());
     }
+    let (owner, auth_gen) = crate::local_bridge::require_matching_active_account_snapshot(
+        expected_owner_user_id.as_deref(),
+        auth_generation,
+    )?;
     let Some(_pair_guard) = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT) else {
         return Ok(LocalDaemonStartResult::new(false, true, "A connection request is already in progress."));
     };
@@ -251,13 +333,44 @@ pub async fn daemon_start_local(
     };
     let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
     let machines = inspect_local_daemon_machines_in(&data_dir, server_url, ws_url, false);
-    let args = match plan_local_daemon_start(&machines, &machine_id, &data_dir)? {
+    let args = match plan_local_daemon_start(&machines, &machine_id, &data_dir, Some(&owner))? {
         LocalStartPlan::AlreadyRunning => return Ok(LocalDaemonStartResult::new(true, true, "This computer is already connected.")),
         LocalStartPlan::Busy => return Ok(LocalDaemonStartResult::new(false, true, "A connection request is already in progress.")),
         LocalStartPlan::Unavailable(reason) => return Ok(LocalDaemonStartResult::new(false, false, reason)),
         LocalStartPlan::Ready(args) => args,
     };
+
+    crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
+    if let Err(err) = crate::managed_runtime::ensure_private_daemon_data_dirs(&data_dir) {
+        return Ok(LocalDaemonStartResult::new(false, false, err));
+    }
+
+    if !tauri::is_dev() {
+        match crate::daemon_coordinator::run_managed_daemon_command(
+            &args,
+            None,
+            &data_dir,
+            Some(&machine_id),
+            Some(&owner),
+            Some(auth_gen),
+            Some(&coordinator),
+        )
+        .await
+        {
+            Ok(_) => {
+                crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
+                coordinator.set_phase("running", None);
+                return Ok(LocalDaemonStartResult::new(true, false, "This computer is connected."));
+            }
+            Err(err) => {
+                coordinator.set_phase("error", Some(err.clone()));
+                return Ok(LocalDaemonStartResult::new(false, false, err));
+            }
+        }
+    }
+
     let output = run_daemon(&args).await?;
+    crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
     Ok(if output.success {
         LocalDaemonStartResult::new(true, false, "This computer is connected.")
     } else {
@@ -506,7 +619,7 @@ mod tests {
 
         let data_dir = Path::new("/tmp/alook-daemon-test");
         assert_eq!(
-            plan_local_daemon_start(&machines, "cm_ready0001", data_dir).unwrap(),
+            plan_local_daemon_start(&machines, "cm_ready0001", data_dir, Some("u_1")).unwrap(),
             LocalStartPlan::Ready(vec![
                 "daemon".into(),
                 "start".into(),
@@ -516,13 +629,119 @@ mod tests {
                 "/tmp/alook-daemon-test".into(),
             ])
         );
-        assert_eq!(plan_local_daemon_start(&machines, "cm_running02", data_dir).unwrap(), LocalStartPlan::AlreadyRunning);
-        assert_eq!(plan_local_daemon_start(&machines, "cm_busy00003", data_dir).unwrap(), LocalStartPlan::Busy);
-        assert!(matches!(plan_local_daemon_start(&machines, "cm_legacy004", data_dir).unwrap(), LocalStartPlan::Unavailable(_)));
-        assert!(matches!(plan_local_daemon_start(&machines, "cm_missing05", data_dir).unwrap(), LocalStartPlan::Unavailable(_)));
+        // Fail closed when active owner is missing or mismatched.
+        assert!(matches!(
+            plan_local_daemon_start(&machines, "cm_ready0001", data_dir, None).unwrap(),
+            LocalStartPlan::Unavailable(_)
+        ));
+        assert!(matches!(
+            plan_local_daemon_start(&machines, "cm_ready0001", data_dir, Some("u_other")).unwrap(),
+            LocalStartPlan::Unavailable(_)
+        ));
+        assert_eq!(plan_local_daemon_start(&machines, "cm_running02", data_dir, Some("u_1")).unwrap(), LocalStartPlan::AlreadyRunning);
+        assert_eq!(plan_local_daemon_start(&machines, "cm_busy00003", data_dir, Some("u_1")).unwrap(), LocalStartPlan::Busy);
+        assert!(matches!(plan_local_daemon_start(&machines, "cm_legacy004", data_dir, Some("u_1")).unwrap(), LocalStartPlan::Unavailable(_)));
+        assert!(matches!(plan_local_daemon_start(&machines, "cm_missing05", data_dir, Some("u_1")).unwrap(), LocalStartPlan::Unavailable(_)));
         for invalid in ["bad-id", "cm_bad spaces", "../escape"] {
-            assert!(plan_local_daemon_start(&machines, invalid, data_dir).is_err());
+            assert!(plan_local_daemon_start(&machines, invalid, data_dir, Some("u_1")).is_err());
         }
+    }
+
+    #[test]
+    fn reconnect_ownership_distinguishes_absent_from_foreign_corrupt_unowned_and_orphan() {
+        let root = make_temp_dir("reconnect-owner");
+
+        // Truly absent local instance -> Ok.
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_absent01", PROD_SERVER, PROD_WS, "u_alice")
+                .is_ok()
+        );
+
+        // Matching owned record -> Ok; foreign owner -> Err.
+        write_cred(
+            &root,
+            "cm_alice001",
+            r#"{"schemaVersion":1,"credential":"cmk_secret_a","machineId":"cm_alice001","ownerUserId":"u_alice","serverUrl":"https://alook.ai","wsUrl":"wss://alook.ai/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+        );
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_alice001", PROD_SERVER, PROD_WS, "u_alice")
+                .is_ok()
+        );
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_alice001", PROD_SERVER, PROD_WS, "u_bob")
+                .is_err()
+        );
+
+        // Missing ownerUserId -> fail closed.
+        write_cred(
+            &root,
+            "cm_unowned1",
+            r#"{"schemaVersion":1,"credential":"cmk_secret_u","machineId":"cm_unowned1","serverUrl":"https://alook.ai","wsUrl":"wss://alook.ai/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+        );
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_unowned1", PROD_SERVER, PROD_WS, "u_alice")
+                .is_err()
+        );
+
+        // Corrupt JSON -> fail closed.
+        write_cred(&root, "cm_corrupt1", "{not valid json");
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_corrupt1", PROD_SERVER, PROD_WS, "u_alice")
+                .is_err()
+        );
+
+        // Wrong server environment -> fail closed.
+        write_cred(
+            &root,
+            "cm_wrongenv",
+            r#"{"schemaVersion":1,"credential":"cmk_secret_d","machineId":"cm_wrongenv","ownerUserId":"u_alice","serverUrl":"http://localhost:3000","wsUrl":"ws://localhost:8789/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+        );
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_wrongenv", PROD_SERVER, PROD_WS, "u_alice")
+                .is_err()
+        );
+
+        // Matching (or omitted) serverUrl with explicit mismatched wsUrl -> fail closed.
+        write_cred(
+            &root,
+            "cm_wrongws1",
+            r#"{"schemaVersion":1,"credential":"cmk_secret_w1","machineId":"cm_wrongws1","ownerUserId":"u_alice","serverUrl":"https://alook.ai","wsUrl":"wss://staging.alook.ai/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+        );
+        let ws_err = inspect_reconnect_local_ownership(
+            &root,
+            "cm_wrongws1",
+            PROD_SERVER,
+            PROD_WS,
+            "u_alice",
+        )
+        .unwrap_err();
+        assert!(ws_err.contains("environment"), "unexpected err: {ws_err}");
+
+        write_cred(
+            &root,
+            "cm_wrongws2",
+            r#"{"schemaVersion":1,"credential":"cmk_secret_w2","machineId":"cm_wrongws2","ownerUserId":"u_alice","wsUrl":"ws://localhost:8789/api/ws/community-daemon","daemonVersion":"0.1.115"}"#,
+        );
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_wrongws2", PROD_SERVER, PROD_WS, "u_alice")
+                .is_err()
+        );
+
+        // Orphan machine directory without credential -> fail closed.
+        std::fs::create_dir_all(root.join("daemons/cm_orphan01")).unwrap();
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_orphan01", PROD_SERVER, PROD_WS, "u_alice")
+                .is_err()
+        );
+
+        // Legacy machine.key present -> fail closed for absent id.
+        std::fs::write(root.join("machine.key"), "cmk_legacy").unwrap();
+        assert!(
+            inspect_reconnect_local_ownership(&root, "cm_absent01", PROD_SERVER, PROD_WS, "u_alice")
+                .is_err()
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1375,6 +1375,7 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq -o APT::Update::Error-Mode=any update
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
       - run: cargo test --locked
+      - run: cargo test --locked -p alook-cli-shim
       - run: cargo machete
 
   desktop-rust:
@@ -1413,6 +1414,10 @@ jobs:
           workspaces: src/desktop/src-tauri
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods
+      - name: Test Windows CLI shim
+        run: cargo test --locked --target x86_64-pc-windows-msvc -p alook-cli-shim
+      - name: Build Windows CLI shim
+        run: cargo build --locked --target x86_64-pc-windows-msvc -p alook-cli-shim
       - name: Build desktop binary for WebView2 smoke
         run: cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop
       - name: Download Desktop web upgrade bundles

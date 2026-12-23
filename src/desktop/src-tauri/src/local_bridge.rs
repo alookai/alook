@@ -1,27 +1,106 @@
 use serde::{Deserialize, Serialize};
 #[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::RwLock;
 use std::time::Duration;
 use tauri::{State, WebviewWindow};
 
 use crate::local_bridge_work::{
-    execute_work_command_at, LocalBridgeWorkCommandResult, LocalBridgeWorkState,
+    execute_work_command_for_target, LocalBridgeWorkCommandResult, LocalBridgeWorkState,
     LocalBridgeWorkStreamEvent, WORK_COMMAND_TIMEOUT,
 };
 
 const PROTOCOL_VERSION: u64 = 1;
-const STATUS_TIMEOUT: Duration = Duration::from_millis(50);
+const STATUS_TIMEOUT: Duration = Duration::from_millis(500);
 const WAKE_TIMEOUT: Duration = Duration::from_millis(200);
 const MAX_WAKE_FRAMES: usize = 32;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_BRIDGE_TOKEN_BYTES: usize = 512;
 const LOCAL_BRIDGE_TOKEN_FILENAME: &str = "local-bridge.token";
+pub(crate) const EXPECTED_OWNER_HEADER: &str = "X-Alook-Expected-Owner";
 #[cfg(any(windows, test))]
 const WINDOWS_PIPE_PREFIX: &str = r"\\.\pipe\alook-daemon-bridge-";
+
+static AUTH_SESSION_GENERATION: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_ACCOUNT_USER_ID: RwLock<Option<String>> = RwLock::new(None);
+
+fn sanitize_owner_user_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return None;
+    }
+    if trimmed.bytes().any(|b| !(0x21..=0x7e).contains(&b)) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+pub(crate) fn set_active_account_user_id(user_id: Option<String>) -> u64 {
+    let normalized = user_id.and_then(|raw| sanitize_owner_user_id(&raw));
+    if let Ok(mut guard) = ACTIVE_ACCOUNT_USER_ID.write() {
+        *guard = normalized;
+    }
+    AUTH_SESSION_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+pub(crate) fn active_account_user_id() -> Option<String> {
+    ACTIVE_ACCOUNT_USER_ID
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+pub(crate) fn current_auth_session_generation() -> u64 {
+    AUTH_SESSION_GENERATION.load(Ordering::Acquire)
+}
+
+pub(crate) fn require_active_account_snapshot() -> Result<(String, u64), String> {
+    let generation = current_auth_session_generation();
+    let owner = active_account_user_id()
+        .ok_or_else(|| "active desktop account is required".to_string())?;
+    if current_auth_session_generation() != generation {
+        return Err("active desktop account changed".to_string());
+    }
+    Ok((owner, generation))
+}
+
+pub(crate) fn require_matching_active_account_snapshot(
+    expected_owner: Option<&str>,
+    expected_generation: Option<u64>,
+) -> Result<(String, u64), String> {
+    let expected_owner = expected_owner
+        .and_then(sanitize_owner_user_id)
+        .ok_or_else(|| "expected desktop account is required".to_string())?;
+    let expected_generation = expected_generation
+        .ok_or_else(|| "expected desktop account generation is required".to_string())?;
+    let (owner, generation) = require_active_account_snapshot()?;
+    if owner != expected_owner || generation != expected_generation {
+        return Err("active desktop account changed".to_string());
+    }
+    Ok((owner, generation))
+}
+
+pub(crate) fn ensure_active_account_unchanged(
+    expected_owner: &str,
+    expected_generation: u64,
+) -> Result<(), String> {
+    if current_auth_session_generation() != expected_generation
+        || active_account_user_id().as_deref() != Some(expected_owner)
+    {
+        return Err("active desktop account changed".to_string());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedBridgeTarget {
+    pub(crate) endpoint: String,
+    pub(crate) token_path: Option<PathBuf>,
+    pub(crate) expected_owner: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +109,8 @@ pub struct LocalBridgeStatus {
     pub protocol_version: Option<u64>,
     pub machine_id: Option<String>,
     pub owner_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_source: Option<String>,
 }
 
 impl LocalBridgeStatus {
@@ -39,6 +120,7 @@ impl LocalBridgeStatus {
             protocol_version: None,
             machine_id: None,
             owner_user_id: None,
+            install_source: None,
         }
     }
 }
@@ -70,6 +152,8 @@ struct HealthResponse {
     protocol_version: Option<u64>,
     machine_id: Option<String>,
     owner_user_id: Option<String>,
+    #[serde(default)]
+    install_source: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,22 +208,6 @@ pub(crate) fn resolve_daemon_data_dir() -> Option<PathBuf> {
     home.map(|dir| PathBuf::from(dir).join(".alook").join("daemon"))
 }
 
-fn resolve_bridge_endpoint() -> Option<String> {
-    if let Some(override_path) = non_empty_env("ALOOK_LOCAL_BRIDGE_PATH") {
-        return Some(override_path);
-    }
-    let data_dir = resolve_daemon_data_dir()?;
-    #[cfg(windows)]
-    {
-        let dir_str = data_dir.to_string_lossy();
-        Some(windows_pipe_name_for_dir(&dir_str))
-    }
-    #[cfg(not(windows))]
-    {
-        Some(data_dir.join("local-bridge.sock").to_string_lossy().into_owned())
-    }
-}
-
 fn resolve_bridge_token_path(endpoint: &str) -> Option<PathBuf> {
     if let Some(override_path) = non_empty_env("ALOOK_LOCAL_BRIDGE_TOKEN_PATH") {
         return Some(PathBuf::from(override_path));
@@ -169,11 +237,68 @@ pub(crate) fn read_bridge_token_for_endpoint(endpoint: &str) -> Option<String> {
     sanitize_bridge_token(&raw)
 }
 
+pub(crate) fn read_bridge_token_for_target(target: &ResolvedBridgeTarget) -> Option<String> {
+    if let Some(token_path) = target.token_path.as_ref() {
+        if let Ok(meta) = std::fs::symlink_metadata(token_path) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                if let Ok(raw) = std::fs::read_to_string(token_path) {
+                    if let Some(tok) = sanitize_bridge_token(&raw) {
+                        return Some(tok);
+                    }
+                }
+            }
+        }
+    }
+    read_bridge_token_for_endpoint(&target.endpoint)
+}
+
+pub(crate) fn resolve_bridge_target_in(
+    data_dir: &Path,
+    expected_owner: Option<&str>,
+) -> ResolvedBridgeTarget {
+    #[cfg(windows)]
+    let endpoint = windows_pipe_name_for_dir(&data_dir.to_string_lossy());
+    #[cfg(not(windows))]
+    let endpoint = data_dir
+        .join("local-bridge.sock")
+        .to_string_lossy()
+        .into_owned();
+    let token_path = data_dir.join(LOCAL_BRIDGE_TOKEN_FILENAME);
+    ResolvedBridgeTarget {
+        endpoint,
+        token_path: Some(token_path),
+        expected_owner: expected_owner.map(str::to_string),
+    }
+}
+
+pub(crate) fn resolve_bridge_target(expected_owner: Option<&str>) -> Option<ResolvedBridgeTarget> {
+    if let Some(override_path) = non_empty_env("ALOOK_LOCAL_BRIDGE_PATH") {
+        return Some(ResolvedBridgeTarget {
+            token_path: resolve_bridge_token_path(&override_path),
+            endpoint: override_path,
+            expected_owner: expected_owner.map(str::to_string),
+        });
+    }
+    let data_dir = resolve_daemon_data_dir()?;
+    Some(resolve_bridge_target_in(&data_dir, expected_owner))
+}
+
+#[cfg(test)]
 pub(crate) fn format_http_request(
     method: &str,
     path: &str,
     body: Option<&[u8]>,
     bearer_token: Option<&str>,
+) -> Vec<u8> {
+    format_http_request_with_owner(method, path, body, bearer_token, None)
+}
+
+pub(crate) fn format_http_request_with_owner(
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    bearer_token: Option<&str>,
+    expected_owner: Option<&str>,
 ) -> Vec<u8> {
     let mut request = String::new();
     request.push_str(method);
@@ -183,6 +308,12 @@ pub(crate) fn format_http_request(
     if let Some(token) = bearer_token.and_then(sanitize_bridge_token) {
         request.push_str("Authorization: Bearer ");
         request.push_str(&token);
+        request.push_str("\r\n");
+    }
+    if let Some(owner) = expected_owner.and_then(sanitize_owner_user_id) {
+        request.push_str(EXPECTED_OWNER_HEADER);
+        request.push_str(": ");
+        request.push_str(&owner);
         request.push_str("\r\n");
     }
     if let Some(payload) = body {
@@ -271,13 +402,21 @@ pub(crate) async fn send_ipc_http_bounded(
     request_bytes: Vec<u8>,
     timeout: Duration,
     max_response_bytes: usize,
+    auth_guard: Option<(&str, u64)>,
 ) -> Option<HttpResponse> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::UnixStream;
 
+    if let Some((owner, generation)) = auth_guard {
+        ensure_active_account_unchanged(owner, generation).ok()?;
+    }
+    let guard_owned = auth_guard.map(|(owner, generation)| (owner.to_string(), generation));
     let path = Path::new(endpoint);
     let fut = async move {
         let mut stream = UnixStream::connect(path).await.ok()?;
+        if let Some((owner, generation)) = guard_owned.as_ref() {
+            ensure_active_account_unchanged(owner, *generation).ok()?;
+        }
         stream.write_all(&request_bytes).await.ok()?;
         stream.flush().await.ok()?;
 
@@ -305,14 +444,22 @@ pub(crate) async fn send_ipc_http_bounded(
     request_bytes: Vec<u8>,
     timeout: Duration,
     max_response_bytes: usize,
+    auth_guard: Option<(&str, u64)>,
 ) -> Option<HttpResponse> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::ClientOptions;
 
     const ERROR_PIPE_BUSY: i32 = 231;
+    if let Some((owner, generation)) = auth_guard {
+        ensure_active_account_unchanged(owner, generation).ok()?;
+    }
+    let guard_owned = auth_guard.map(|(owner, generation)| (owner.to_string(), generation));
     let pipe_path = endpoint.to_string();
     let fut = async move {
         let mut pipe = loop {
+            if let Some((owner, generation)) = guard_owned.as_ref() {
+                ensure_active_account_unchanged(owner, *generation).ok()?;
+            }
             match ClientOptions::new().open(&pipe_path) {
                 Ok(client) => break client,
                 Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
@@ -321,6 +468,9 @@ pub(crate) async fn send_ipc_http_bounded(
                 Err(_) => return None,
             }
         };
+        if let Some((owner, generation)) = guard_owned.as_ref() {
+            ensure_active_account_unchanged(owner, *generation).ok()?;
+        }
         pipe.write_all(&request_bytes).await.ok()?;
         pipe.flush().await.ok()?;
 
@@ -348,14 +498,24 @@ async fn send_ipc_http(
     endpoint: &str,
     request_bytes: Vec<u8>,
     timeout: Duration,
+    auth_guard: Option<(&str, u64)>,
 ) -> Option<HttpResponse> {
-    send_ipc_http_bounded(endpoint, request_bytes, timeout, MAX_RESPONSE_BYTES).await
+    send_ipc_http_bounded(endpoint, request_bytes, timeout, MAX_RESPONSE_BYTES, auth_guard).await
 }
 
-pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalBridgeStatus {
-    let token = read_bridge_token_for_endpoint(endpoint);
-    let request = format_http_request("GET", "/v1/health", None, token.as_deref());
-    let Some(response) = send_ipc_http(endpoint, request, timeout).await else {
+pub(crate) async fn fetch_health_for_target(
+    target: &ResolvedBridgeTarget,
+    timeout: Duration,
+) -> LocalBridgeStatus {
+    let token = read_bridge_token_for_target(target);
+    let request = format_http_request_with_owner(
+        "GET",
+        "/v1/health",
+        None,
+        token.as_deref(),
+        target.expected_owner.as_deref(),
+    );
+    let Some(response) = send_ipc_http(&target.endpoint, request, timeout, None).await else {
         return LocalBridgeStatus::unavailable();
     };
     if response.status != 200 {
@@ -364,9 +524,10 @@ pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalB
     let Ok(parsed) = serde_json::from_slice::<HealthResponse>(&response.body) else {
         return LocalBridgeStatus::unavailable();
     };
-    if parsed.ok != Some(true) || parsed.protocol_version != Some(PROTOCOL_VERSION) {
+    if parsed.protocol_version != Some(PROTOCOL_VERSION) || parsed.ok != Some(true) {
         return LocalBridgeStatus::unavailable();
     }
+    let protocol_version = PROTOCOL_VERSION;
     let Some(machine_id) = parsed
         .machine_id
         .map(|id| id.trim().to_string())
@@ -378,23 +539,63 @@ pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalB
         .owner_user_id
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty());
+    // Fail closed client-side when an authenticated account is active (covers legacy npm daemons).
+    if let Some(expected_owner) = target.expected_owner.as_deref() {
+        if owner_user_id.as_deref() != Some(expected_owner) {
+            return LocalBridgeStatus::unavailable();
+        }
+    }
+    let install_source = parsed
+        .install_source
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     LocalBridgeStatus {
         available: true,
-        protocol_version: Some(PROTOCOL_VERSION),
+        protocol_version: Some(protocol_version),
         machine_id: Some(machine_id),
         owner_user_id,
+        install_source,
     }
 }
 
-pub(crate) async fn push_wakes_at(
-    endpoint: &str,
+#[cfg(all(test, unix))]
+pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalBridgeStatus {
+    let target = ResolvedBridgeTarget {
+        endpoint: endpoint.to_string(),
+        token_path: resolve_bridge_token_path(endpoint),
+        expected_owner: None,
+    };
+    fetch_health_for_target(&target, timeout).await
+}
+
+async fn resolve_active_bridge_target_and_status(
+    timeout: Duration,
+) -> Option<(ResolvedBridgeTarget, LocalBridgeStatus, String, u64)> {
+    let (expected_owner, auth_gen) = require_active_account_snapshot().ok()?;
+    let target = resolve_bridge_target(Some(expected_owner.as_str()))?;
+    let status = fetch_health_for_target(&target, timeout).await;
+    if !status.available {
+        return None;
+    }
+    ensure_active_account_unchanged(&expected_owner, auth_gen).ok()?;
+    Some((target, status, expected_owner, auth_gen))
+}
+
+pub(crate) async fn push_wakes_for_target(
+    target: &ResolvedBridgeTarget,
     machine_id: String,
     frames: Vec<serde_json::Value>,
     timeout: Duration,
+    auth_guard: Option<(&str, u64)>,
 ) -> LocalBridgePushResult {
     let trimmed_id = machine_id.trim();
     if trimmed_id.is_empty() || frames.is_empty() || frames.len() > MAX_WAKE_FRAMES {
         return LocalBridgePushResult::undelivered();
+    }
+    if let Some((owner, generation)) = auth_guard {
+        if ensure_active_account_unchanged(owner, generation).is_err() {
+            return LocalBridgePushResult::undelivered();
+        }
     }
     let Ok(payload) = serde_json::to_vec(&serde_json::json!({
         "machineId": trimmed_id,
@@ -405,9 +606,15 @@ pub(crate) async fn push_wakes_at(
     if payload.len() > MAX_BODY_BYTES {
         return LocalBridgePushResult::undelivered();
     }
-    let token = read_bridge_token_for_endpoint(endpoint);
-    let request = format_http_request("POST", "/v1/wake", Some(&payload), token.as_deref());
-    let Some(response) = send_ipc_http(endpoint, request, timeout).await else {
+    let token = read_bridge_token_for_target(target);
+    let request = format_http_request_with_owner(
+        "POST",
+        "/v1/wake",
+        Some(&payload),
+        token.as_deref(),
+        target.expected_owner.as_deref(),
+    );
+    let Some(response) = send_ipc_http(&target.endpoint, request, timeout, auth_guard).await else {
         return LocalBridgePushResult::undelivered();
     };
     if response.status != 200 {
@@ -424,13 +631,27 @@ pub(crate) async fn push_wakes_at(
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) async fn push_wakes_at(
+    endpoint: &str,
+    machine_id: String,
+    frames: Vec<serde_json::Value>,
+    timeout: Duration,
+) -> LocalBridgePushResult {
+    let target = ResolvedBridgeTarget {
+        endpoint: endpoint.to_string(),
+        token_path: resolve_bridge_token_path(endpoint),
+        expected_owner: None,
+    };
+    push_wakes_for_target(&target, machine_id, frames, timeout, None).await
+}
+
 #[tauri::command]
 pub async fn daemon_local_bridge_status(window: WebviewWindow) -> Result<LocalBridgeStatus, String> {
     crate::native_command_guard::guard(&window)?;
-    let Some(endpoint) = resolve_bridge_endpoint() else {
-        return Ok(LocalBridgeStatus::unavailable());
-    };
-    Ok(fetch_health_at(&endpoint, STATUS_TIMEOUT).await)
+    Ok(resolve_active_bridge_target_and_status(STATUS_TIMEOUT)
+        .await
+        .map_or_else(LocalBridgeStatus::unavailable, |(_, status, _, _)| status))
 }
 
 #[tauri::command]
@@ -440,10 +661,26 @@ pub async fn daemon_local_bridge_push_wakes(
     frames: Vec<serde_json::Value>,
 ) -> Result<LocalBridgePushResult, String> {
     crate::native_command_guard::guard(&window)?;
-    let Some(endpoint) = resolve_bridge_endpoint() else {
+    let Some((target, _, owner, auth_gen)) =
+        resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
+    else {
         return Ok(LocalBridgePushResult::undelivered());
     };
-    Ok(push_wakes_at(&endpoint, machine_id, frames, WAKE_TIMEOUT).await)
+    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
+        return Ok(LocalBridgePushResult::undelivered());
+    }
+    let result = push_wakes_for_target(
+        &target,
+        machine_id,
+        frames,
+        WAKE_TIMEOUT,
+        Some((&owner, auth_gen)),
+    )
+    .await;
+    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
+        return Ok(LocalBridgePushResult::undelivered());
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -454,10 +691,27 @@ pub async fn daemon_local_bridge_work_command(
     body: Option<serde_json::Value>,
 ) -> Result<LocalBridgeWorkCommandResult, String> {
     crate::native_command_guard::guard(&window)?;
-    let Some(endpoint) = resolve_bridge_endpoint() else {
+    let Some((target, _, owner, auth_gen)) =
+        resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
+    else {
         return Ok(LocalBridgeWorkCommandResult::unreachable());
     };
-    execute_work_command_at(&endpoint, &path, method.as_deref(), body, WORK_COMMAND_TIMEOUT).await
+    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
+        return Ok(LocalBridgeWorkCommandResult::unreachable());
+    }
+    let res = execute_work_command_for_target(
+        &target,
+        &path,
+        method.as_deref(),
+        body,
+        WORK_COMMAND_TIMEOUT,
+        Some((&owner, auth_gen)),
+    )
+    .await?;
+    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
+        return Ok(LocalBridgeWorkCommandResult::unreachable());
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -467,12 +721,33 @@ pub async fn daemon_local_bridge_work_subscribe(
     state: State<'_, LocalBridgeWorkState>,
 ) -> Result<u64, String> {
     crate::native_command_guard::guard(&window)?;
-    let Some(endpoint) = resolve_bridge_endpoint() else {
+    let Ok((expected_owner, auth_gen)) = require_active_account_snapshot() else {
         let registration_id = state.register_unavailable();
         let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
         return Ok(registration_id);
     };
-    Ok(state.subscribe(endpoint, channel))
+    let target = match resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await {
+        Some((target, _, _, _)) => target,
+        None => {
+            if ensure_active_account_unchanged(&expected_owner, auth_gen).is_err() {
+                let registration_id = state.register_unavailable();
+                let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
+                return Ok(registration_id);
+            }
+            let Some(fallback) = resolve_bridge_target(Some(expected_owner.as_str())) else {
+                let registration_id = state.register_unavailable();
+                let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
+                return Ok(registration_id);
+            };
+            fallback
+        }
+    };
+    if ensure_active_account_unchanged(&expected_owner, auth_gen).is_err() {
+        let registration_id = state.register_unavailable();
+        let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
+        return Ok(registration_id);
+    }
+    Ok(state.subscribe_for_target(target, auth_gen, channel))
 }
 
 #[tauri::command]
@@ -719,6 +994,7 @@ mod tests {
                 protocol_version: Some(1),
                 machine_id: Some("cm_localtest1".to_string()),
                 owner_user_id: Some("u_owner_9".to_string()),
+                install_source: None,
             }
         );
 
@@ -861,11 +1137,208 @@ mod tests {
                 protocol_version: Some(1),
                 machine_id: Some("cm_auth_ok".to_string()),
                 owner_user_id: Some("u_1".to_string()),
+                install_source: None,
             }
         );
 
         handle.abort();
         let _ = std::fs::remove_file(&token_path);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn enforces_protocol_v1_sends_expected_owner_and_fails_closed_on_owner_mismatch() {
+        let (path, handle) = spawn_unix_mock_server(|req| async move {
+            if req.contains("X-Alook-Expected-Owner: u_alice\r\n") {
+                http_json(
+                    200,
+                    r#"{"ok":true,"protocolVersion":1,"machineId":"cm_managed1","ownerUserId":"u_alice","installSource":"managed-slot"}"#,
+                )
+            } else if req.contains("X-Alook-Expected-Owner: u_bob\r\n") {
+                // Simulate a daemon that ignores X-Alook-Expected-Owner and returns u_alice.
+                http_json(
+                    200,
+                    r#"{"ok":true,"protocolVersion":1,"machineId":"cm_legacy1","ownerUserId":"u_alice"}"#,
+                )
+            } else if req.contains("X-Alook-Expected-Owner: u_unsupported\r\n") {
+                http_json(
+                    200,
+                    r#"{"ok":true,"protocolVersion":99,"machineId":"cm_unsupported","ownerUserId":"u_unsupported"}"#,
+                )
+            } else {
+                http_json(
+                    200,
+                    r#"{"ok":true,"protocolVersion":1,"machineId":"cm_missing_owner"}"#,
+                )
+            }
+        })
+        .await;
+
+        let endpoint = path.to_string_lossy().into_owned();
+        let alice_target = ResolvedBridgeTarget {
+            endpoint: endpoint.clone(),
+            token_path: None,
+            expected_owner: Some("u_alice".to_string()),
+        };
+        let alice_status = fetch_health_for_target(&alice_target, STATUS_TIMEOUT).await;
+        assert_eq!(
+            alice_status,
+            LocalBridgeStatus {
+                available: true,
+                protocol_version: Some(1),
+                machine_id: Some("cm_managed1".to_string()),
+                owner_user_id: Some("u_alice".to_string()),
+                install_source: Some("managed-slot".to_string()),
+            }
+        );
+
+        // Client-side owner verification blocks Bob from accessing Alice's bridge.
+        let bob_target = ResolvedBridgeTarget {
+            endpoint: endpoint.clone(),
+            token_path: None,
+            expected_owner: Some("u_bob".to_string()),
+        };
+        assert_eq!(
+            fetch_health_for_target(&bob_target, STATUS_TIMEOUT).await,
+            LocalBridgeStatus::unavailable()
+        );
+
+        // Unsupported protocol version fails closed.
+        let unsupported_target = ResolvedBridgeTarget {
+            endpoint: endpoint.clone(),
+            token_path: None,
+            expected_owner: Some("u_unsupported".to_string()),
+        };
+        assert_eq!(
+            fetch_health_for_target(&unsupported_target, STATUS_TIMEOUT).await,
+            LocalBridgeStatus::unavailable()
+        );
+
+        // Missing ownerUserId also fails closed when expected_owner is set.
+        let carol_target = ResolvedBridgeTarget {
+            endpoint,
+            token_path: None,
+            expected_owner: Some("u_carol".to_string()),
+        };
+        assert_eq!(
+            fetch_health_for_target(&carol_target, STATUS_TIMEOUT).await,
+            LocalBridgeStatus::unavailable()
+        );
+
+        handle.abort();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn resolves_standard_bridge_v1_target_with_expected_owner() {
+        let dir = std::env::temp_dir().join(format!(
+            "alook-bridge-v1-{}-{}",
+            std::process::id(),
+            current_auth_session_generation()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let target = resolve_bridge_target_in(&dir, Some("u_alice"));
+        #[cfg(windows)]
+        assert_eq!(target.endpoint, windows_pipe_name_for_dir(&dir.to_string_lossy()));
+        #[cfg(not(windows))]
+        assert_eq!(
+            target.endpoint,
+            dir.join("local-bridge.sock").to_string_lossy().into_owned()
+        );
+        assert_eq!(target.token_path, Some(dir.join(LOCAL_BRIDGE_TOKEN_FILENAME)));
+        assert_eq!(target.expected_owner.as_deref(), Some("u_alice"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_account_snapshot_fails_closed_when_empty_or_changed() {
+        let _ = set_active_account_user_id(None);
+        assert!(require_active_account_snapshot().is_err());
+
+        let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
+        let (owner, snap_gen) = require_active_account_snapshot().unwrap();
+        assert_eq!(owner, "u_alice");
+        assert_eq!(snap_gen, gen1);
+        assert!(ensure_active_account_unchanged(&owner, snap_gen).is_ok());
+
+        // Switching account invalidates prior snapshot immediately.
+        let _gen2 = set_active_account_user_id(Some("u_bob".to_string()));
+        assert!(ensure_active_account_unchanged(&owner, snap_gen).is_err());
+
+        // Clearing account also fails closed.
+        let _ = set_active_account_user_id(None);
+        assert!(require_active_account_snapshot().is_err());
+
+        // Matching helper rejects missing/mismatched owner or generation.
+        let gen3 = set_active_account_user_id(Some("u_carol".to_string()));
+        assert_eq!(
+            require_matching_active_account_snapshot(Some("u_carol"), Some(gen3)).unwrap(),
+            ("u_carol".to_string(), gen3)
+        );
+        assert!(require_matching_active_account_snapshot(None, Some(gen3)).is_err());
+        assert!(require_matching_active_account_snapshot(Some("u_carol"), None).is_err());
+        assert!(require_matching_active_account_snapshot(Some("u_other"), Some(gen3)).is_err());
+        assert!(require_matching_active_account_snapshot(Some("u_carol"), Some(gen3 + 1)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn push_wakes_aborts_before_writing_when_auth_generation_changes() {
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        use std::sync::Arc;
+        use tokio::io::AsyncReadExt;
+        use tokio::net::UnixListener;
+
+        let dir = std::env::temp_dir().join(format!(
+            "alook-bridge-auth-guard-{}-{}",
+            std::process::id(),
+            current_auth_session_generation()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("local-bridge.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let saw_bytes = Arc::new(AtomicBool::new(false));
+        let saw_bytes_task = saw_bytes.clone();
+        let server = tokio::spawn(async move {
+            if let Ok(Ok((mut stream, _))) =
+                tokio::time::timeout(Duration::from_millis(250), listener.accept()).await
+            {
+                let mut buf = [0u8; 64];
+                if let Ok(Ok(n)) =
+                    tokio::time::timeout(Duration::from_millis(100), stream.read(&mut buf)).await
+                {
+                    if n > 0 {
+                        saw_bytes_task.store(true, AtomicOrdering::SeqCst);
+                    }
+                }
+            }
+        });
+
+        let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
+        let target = ResolvedBridgeTarget {
+            endpoint: sock.to_string_lossy().into_owned(),
+            token_path: None,
+            expected_owner: Some("u_alice".to_string()),
+        };
+        // Simulate account switch right before async Bridge write executes.
+        let _gen2 = set_active_account_user_id(Some("u_bob".to_string()));
+        let res = push_wakes_for_target(
+            &target,
+            "cm_alice01".to_string(),
+            vec![serde_json::json!({ "type": "agent:wake" })],
+            Duration::from_millis(200),
+            Some(("u_alice", gen1)),
+        )
+        .await;
+        assert!(!res.delivered);
+        let _ = server.await;
+        assert!(!saw_bytes.load(AtomicOrdering::SeqCst));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

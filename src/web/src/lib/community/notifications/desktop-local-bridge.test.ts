@@ -26,11 +26,13 @@ import {
   ensureLocalBridgeStatus,
   getCachedLocalBridgeStatus,
   getLocalBridgeHeader,
+  getSyncedDesktopAccountSnapshot,
   markLocalBridgeUnavailable,
   pushLocalWakesBestEffort,
   refreshLocalBridgeStatus,
   resetDesktopLocalBridgeForTest,
   subscribeLocalBridgeStatus,
+  syncDesktopActiveAccount,
 } from "./desktop-local-bridge"
 
 const postedBody = (localWakes?: unknown[]) => ({
@@ -194,5 +196,86 @@ describe("desktop-local-bridge", () => {
     expect(getCachedLocalBridgeStatus()).toEqual({ available: false, machineId: null })
     expect(listener).toHaveBeenCalledTimes(2)
     unsubscribe()
+  })
+
+  it("Desktop: caches Bridge v1 installSource and syncs active account transitions cleanly", async () => {
+    runtime.tauri = true
+    runtime.desktop = true
+    runtime.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_bridge_status") {
+        return {
+          available: true,
+          protocolVersion: 1,
+          machineId: "cm_managed_1",
+          ownerUserId: "u_alice",
+          installSource: "managed-slot",
+        }
+      }
+      if (cmd === "desktop_set_active_account") return 2
+      throw new Error(`unexpected ${cmd}`)
+    })
+
+    const status = await refreshLocalBridgeStatus()
+    expect(status).toEqual({
+      available: true,
+      protocolVersion: 1,
+      machineId: "cm_managed_1",
+      ownerUserId: "u_alice",
+      installSource: "managed-slot",
+    })
+
+    await syncDesktopActiveAccount("u_bob")
+    expect(runtime.tauriInvoke).toHaveBeenCalledWith("desktop_set_active_account", { userId: "u_bob" })
+    expect(getCachedLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+  })
+
+  it("Desktop: serializes sync/clear/switch transitions, caches generation only after resolve, and retries on failure", async () => {
+    runtime.tauri = true
+    runtime.desktop = true
+
+    // Failed invoke must NOT cache the account and must propagate for retry.
+    runtime.tauriInvoke.mockRejectedValueOnce(new Error("transient IPC failure"))
+    await expect(syncDesktopActiveAccount("u_alice")).rejects.toThrow("transient IPC failure")
+    expect(getSyncedDesktopAccountSnapshot()).toBeNull()
+
+    runtime.tauriInvoke.mockResolvedValueOnce(1)
+    await syncDesktopActiveAccount("u_alice")
+    expect(runtime.tauriInvoke).toHaveBeenCalledTimes(2)
+    expect(getSyncedDesktopAccountSnapshot()).toEqual({ userId: "u_alice", authGeneration: 1 })
+
+    // Repeat call for same already-synced account is deduplicated.
+    await syncDesktopActiveAccount("u_alice")
+    expect(runtime.tauriInvoke).toHaveBeenCalledTimes(2)
+
+    // Serialized clear -> switch ordering: u_bob must NOT invoke Tauri until slow clear(null) finishes.
+    const order: string[] = []
+    let resolveClear!: (value: number) => void
+    runtime.tauriInvoke
+      .mockImplementationOnce((_cmd: string, args: { userId: string | null }) => {
+        order.push(`start:${String(args.userId)}`)
+        return new Promise<number>((resolve) => {
+          resolveClear = (gen) => {
+            order.push(`done:${String(args.userId)}`)
+            resolve(gen)
+          }
+        })
+      })
+      .mockImplementationOnce(async (_cmd: string, args: { userId: string | null }) => {
+        order.push(`start:${String(args.userId)}`)
+        order.push(`done:${String(args.userId)}`)
+        return 3
+      })
+
+    const clearPromise = syncDesktopActiveAccount(null)
+    const bobPromise = syncDesktopActiveAccount("u_bob")
+    await Promise.resolve()
+    await Promise.resolve()
+    // Only clear(null) has started; u_bob is strictly queued behind it.
+    expect(order).toEqual(["start:null"])
+
+    resolveClear(2)
+    await Promise.all([clearPromise, bobPromise])
+    expect(order).toEqual(["start:null", "done:null", "start:u_bob", "done:u_bob"])
+    expect(getSyncedDesktopAccountSnapshot()).toEqual({ userId: "u_bob", authGeneration: 3 })
   })
 })

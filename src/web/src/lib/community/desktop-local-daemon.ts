@@ -1,5 +1,6 @@
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
 import { isOutdatedNativeError } from "./native-error"
+import { getSyncedDesktopAccountSnapshot } from "./notifications/desktop-local-bridge"
 
 export type DaemonRuntimeCapability = {
   available: boolean
@@ -21,6 +22,14 @@ export type LocalDaemonStartResult = {
   message: string
 }
 
+export type AutoPairEligibility = {
+  eligible: boolean
+  pairGuardBlocked: boolean
+  pairInProgress?: boolean
+  hasOwnedLocalMachine: boolean
+  manualStopSuppressed: boolean
+}
+
 export type LocalDaemonStateSnapshot = {
   localMachines: readonly LocalDaemonMachine[]
   reconnectingMachineIds: ReadonlySet<string>
@@ -32,6 +41,7 @@ const SUPPRESSED_STORAGE_PREFIX = "alook:desktop-auto-restart-suppressed:"
 const EMPTY_MACHINES: readonly LocalDaemonMachine[] = Object.freeze([])
 
 let outdatedBinary = false
+let coordinatorOutdated = false
 let localMachinesCache: readonly LocalDaemonMachine[] = EMPTY_MACHINES
 let reconnectingIds = new Set<string>()
 let suppressedIds = new Set<string>()
@@ -153,14 +163,42 @@ export async function listLocalDaemonMachines(): Promise<readonly LocalDaemonMac
   }
 }
 
-export async function startLocalDaemon(machineId: string): Promise<LocalDaemonStartResult> {
+type DesktopDaemonOwnerContext = {
+  expectedOwnerUserId?: string | null
+  authGeneration?: number | null
+}
+
+function resolveOwnerInvocationArgs(context?: DesktopDaemonOwnerContext): {
+  expectedOwnerUserId: string | null
+  authGeneration: number | null
+} {
+  const synced = getSyncedDesktopAccountSnapshot()
+  return {
+    expectedOwnerUserId:
+      context?.expectedOwnerUserId !== undefined
+        ? context.expectedOwnerUserId
+        : (synced?.userId ?? null),
+    authGeneration:
+      context?.authGeneration !== undefined
+        ? context.authGeneration
+        : (synced?.authGeneration ?? null),
+  }
+}
+
+export async function startLocalDaemon(
+  machineId: string,
+  ownerContext?: DesktopDaemonOwnerContext,
+): Promise<LocalDaemonStartResult> {
   if (!isDesktopLocalDaemonSupported()) {
     return { success: false, alreadyRunning: false, message: "Local reconnection is unavailable on this client." }
   }
   try {
     const result = await tauriInvoke<{ success?: unknown; alreadyRunning?: unknown; message?: unknown }>(
       "daemon_start_local",
-      { machineId },
+      {
+        machineId,
+        ...resolveOwnerInvocationArgs(ownerContext),
+      },
     )
     return {
       success: result?.success === true,
@@ -171,6 +209,53 @@ export async function startLocalDaemon(machineId: string): Promise<LocalDaemonSt
     if (isOutdatedNativeError(error)) outdatedBinary = true
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Couldn't reconnect this computer."
     return { success: false, alreadyRunning: false, message }
+  }
+}
+
+export async function fetchDaemonAutoPairEligibility(): Promise<AutoPairEligibility | null> {
+  if (!isDesktopLocalDaemonSupported() || coordinatorOutdated) return null
+  try {
+    return await tauriInvoke<AutoPairEligibility>("daemon_auto_pair_eligibility")
+  } catch (error) {
+    if (isOutdatedNativeError(error)) coordinatorOutdated = true
+    return null
+  }
+}
+
+export async function pairLocalDaemon(
+  machineKey: string,
+  machineId: string | null = null,
+  ownerContext?: DesktopDaemonOwnerContext,
+): Promise<{ success: boolean; message: string; machineId: string | null }> {
+  if (!isDesktopLocalDaemonSupported()) {
+    return { success: false, message: "Local pairing is unavailable on this client.", machineId: null }
+  }
+  const trimmedKey = machineKey.trim()
+  if (!trimmedKey.startsWith("cmt_") && !trimmedKey.startsWith("cmk_")) {
+    return { success: false, message: "Invalid pairing token.", machineId: null }
+  }
+  try {
+    const result = await tauriInvoke<{ success?: unknown; message?: unknown; machineId?: unknown }>("daemon_pair", {
+      machineKey: trimmedKey,
+      machineId,
+      ...resolveOwnerInvocationArgs(ownerContext),
+    })
+    const pairedMachineId =
+      typeof result?.machineId === "string" && result.machineId.trim().length > 0
+        ? result.machineId.trim()
+        : null
+    return {
+      success: result?.success === true,
+      message: typeof result?.message === "string" ? result.message : "",
+      machineId: pairedMachineId,
+    }
+  } catch (error) {
+    if (isOutdatedNativeError(error)) outdatedBinary = true
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : typeof error === "string" ? error : "",
+      machineId: null,
+    }
   }
 }
 
@@ -248,6 +333,7 @@ export function resetDesktopLocalDaemonForTest(): void {
     }
   } catch {}
   outdatedBinary = false
+  coordinatorOutdated = false
   reservedManualOps = 0
   localMachinesCache = EMPTY_MACHINES
   reconnectingIds = new Set<string>()
