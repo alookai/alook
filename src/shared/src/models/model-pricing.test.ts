@@ -276,6 +276,35 @@ describe("model pricing", () => {
     expect(resolveModelPricing("composer-2.5", "grok")).toBe(MODEL_PRICING["cursor/composer-2.5"]);
     expect(resolveModelPricing("grok-4.5", "grok")).toBe(MODEL_PRICING["cursor/grok-4.5"]);
     expect(resolveModelPricing("grok-4.5", "opencode")).toBe(MODEL_PRICING["grok-4.5"]);
+    expect(resolveModelPricing("grok-4.7-build-fast", "grok")).toBe(MODEL_PRICING["cursor/grok-4.7-fast"]);
+    expect(resolveModelPricing("grok-4.7-build-fast", "cursor")).toBe(MODEL_PRICING["cursor/grok-4.7-fast"]);
+    expect(resolveModelPricing("gpt-6.3-astra-persistent", "codex-cli")).toBe(MODEL_PRICING["gpt-6.3-astra"]);
+    expect(resolveModelPricing("openai/gpt-6.3-astra#persistent", "opencode")).toBe(MODEL_PRICING["gpt-6.3-astra"]);
+    expect(resolveModelPricing("openrouter/google/gemini-3.1-flash-lite-preview", "pi")).toBe(
+      MODEL_PRICING["gemini-3.1-flash-lite"],
+    );
+  });
+
+  it("normalizes Amazon Bedrock regional prefixes, bare -v1 suffixes, and non-Anthropic vendors", () => {
+    const opus46 = MODEL_PRICING["claude-opus-4-6"];
+    for (const id of [
+      "amazon-bedrock/anthropic.claude-opus-4-6-v1",
+      "amazon-bedrock/eu.anthropic.claude-opus-4-6-v1",
+      "amazon-bedrock/au.anthropic.claude-opus-4-6-v1",
+      "amazon-bedrock/ca.anthropic.claude-opus-4-6-v1",
+      "amazon-bedrock/in.anthropic.claude-opus-4-6-v1",
+      "amazon-bedrock/jp.anthropic.claude-opus-4-6-v1",
+    ]) {
+      expect(resolveModelPricing(id, "opencode"), id).toBe(opus46);
+    }
+
+    expect(resolveModelPricing("amazon-bedrock/global.openai.gpt-6.3-astra", "pi")).toBe(
+      MODEL_PRICING["gpt-6.3-astra"],
+    );
+    expect(resolveModelPricing("amazon-bedrock/global.xai.grok-4.7", "pi")).toBe(MODEL_PRICING["grok-4.7"]);
+    expect(resolveModelPricing("amazon-bedrock/global.zai.glm-5.4", "pi")).toBe(MODEL_PRICING["glm-5.4"]);
+    expect(resolveModelPricing("amazon-bedrock/global.moonshotai.kimi-k3", "pi")).toBe(MODEL_PRICING["kimi-k3"]);
+    expect(resolveModelPricing("openai.com/gpt-5", "opencode")).toBe(MODEL_PRICING["gpt-5"]);
   });
 
   it("refuses to guess unknown SKUs, bare family names, prototype keys, or double-tagged models", () => {
@@ -287,12 +316,16 @@ describe("model pricing", () => {
     expect(resolveModelPricing("<synthetic>", "claude")).toBeNull();
     expect(resolveModelPricing("auto", "opencode")).toBeNull();
     expect(resolveModelPricing("grok-4.6-fast", "opencode")).toBeNull();
+    expect(resolveModelPricing("grok-4.7-build-fast", "opencode")).toBeNull();
     expect(resolveModelPricing("grok-4.6[effort=high,fast=true]", "opencode")).toBeNull();
     expect(resolveModelPricing("claude-opus-5-6#unknown", "opencode")).toBeNull();
     expect(resolveModelPricing("opus#high", "opencode")).toBeNull();
     expect(resolveModelPricing("vendor/model:auto", "cursor-sdk")).toBeNull();
     expect(resolveModelPricing("anthropic/claude-sonnet-4-6:unknown", "opencode")).toBeNull();
     expect(resolveModelPricing("gpt-oss-120b", "opencode")).toBeNull();
+    expect(resolveModelPricing("amazon-bedrock/openai.gpt-oss-120b", "pi")).toBeNull();
+    expect(resolveModelPricing("openai.agy/gpt-oss-120b", "opencode")).toBeNull();
+    expect(resolveModelPricing("xai.cursor/grok-4.7-build-fast", "opencode")).toBeNull();
     expect(resolveModelPricing("claude-sonnet-4-6[1m][2m]", "claude")).toBeNull();
     expect(resolveModelPricing("gpt-5.4-experimental-unknown", "codex")).toBeNull();
     expect(resolveModelPricing("claude-opus-4-6-turbo", "claude")).toBeNull();
