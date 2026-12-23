@@ -84,11 +84,16 @@ export async function readHtmlPreviewHeight(
   url: string,
 ): Promise<number | null> {
   if (!accountId) return null
+  const expectedChannelId = attachmentChannelIdFromUrl(url)
   try {
     return await cacheTransaction("readonly", async (store) => {
+      const rawFences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
+      if (rawFences !== undefined && !isPersistedChannelFences(rawFences)) return null
+      if (expectedChannelId && rawFences?.has(expectedChannelId)) return null
       const raw = await promisifyRequest<unknown>(store.get(keyFor(accountId, url, attachmentId)))
       const record = validStoredRecord(raw)
-      return record ? clampHtmlPreviewHeight(record.height) : null
+      if (!record || record.channelId !== expectedChannelId) return null
+      return clampHtmlPreviewHeight(record.height)
     })
   } catch {
     return null

@@ -50,6 +50,13 @@ import {
   invalidateHtmlPreviewHeightMemoryCache,
   isHtmlPreviewHeightCacheKey,
 } from "./community/media/html-preview-height-cache"
+import { notifyAccountStorageReset } from "./account-storage-reset"
+import {
+  clearGenUiSourceChannels,
+  genUiSourceSizeBytes,
+  invalidateGenUiSourceMemoryCache,
+  isGenUiSourceCacheKey,
+} from "./community/media/genui-source-cache"
 import { PERSIST_MAX_AGE_MS } from "./query-client"
 export { PERSIST_VERSION, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_ACCOUNT_PREFIX, type PersistedAccountIdentity } from "./persisted-account-identity"
 export { CACHE_INVALIDATION_STORAGE_KEY, cacheInvalidation, PERSIST_MAX_AGE_MS }
@@ -550,6 +557,7 @@ export type QualifiedPersister = Persister & { stopPersisting: () => void; flush
 function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
   return isVideoPreviewCacheKey(key)
     || isHtmlPreviewHeightCacheKey(key)
+    || isGenUiSourceCacheKey(key)
     || typeof key === "string" && /^alook:(?:qc:[^:]+|business:v\d+):[^:]+(?::application)?:client$/.test(key)
 }
 
@@ -732,6 +740,7 @@ async function retireChannelRows(store: IDBObjectStore, key: string, userId: str
   store.put(fences, channelFenceKey(userId))
   await clearVideoPreviewChannels(store, userId, scopes)
   await clearHtmlPreviewHeightChannels(store, userId, scopes)
+  await clearGenUiSourceChannels(store, userId, scopes)
   const decoded = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
   if (decoded) {
     const snapshot = scrubDehydratedClient(decoded.snapshot, userId, changedChannelFences(fences, decoded.fences), undefined, domain)
@@ -743,6 +752,8 @@ export async function clearPersistedCache(userId: string | null): Promise<void> 
   invalidateColdIdentityHandoff()
   invalidateVideoMemoryDimensionsCache()
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateGenUiSourceMemoryCache()
+  notifyAccountStorageReset()
   await cacheTransaction("readwrite", (store) => clearAccountRows(store, userId), { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
   publishCacheInvalidation()
 }
@@ -766,6 +777,8 @@ export async function getPersistedCacheSizeBytes(signal?: AbortSignal): Promise<
         total += videoPreviewSizeBytes(cursor.value)
       } else if (isHtmlPreviewHeightCacheKey(cursor.key)) {
         total += htmlPreviewHeightSizeBytes(cursor.value)
+      } else if (isGenUiSourceCacheKey(cursor.key)) {
+        total += genUiSourceSizeBytes(cursor.value)
       }
       cursor.continue()
     }
@@ -782,6 +795,8 @@ export async function clearAllPersistedCaches(): Promise<void> {
   invalidateColdIdentityHandoff()
   invalidateVideoMemoryDimensionsCache()
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateGenUiSourceMemoryCache()
+  notifyAccountStorageReset()
   await cacheTransaction("readwrite", (store) => new Promise<void>((resolve, reject) => {
     store.delete(LAST_ACCOUNT_KEY)
     store.put(crypto.randomUUID(), DEVICE_EPOCH_KEY)

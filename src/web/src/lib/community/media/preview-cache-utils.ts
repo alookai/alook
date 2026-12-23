@@ -1,3 +1,5 @@
+const cacheTextEncoder = new TextEncoder()
+
 export function attachmentChannelIdFromUrl(url: string): string | undefined {
   if (url.length > 4096) return undefined
   try {
@@ -40,6 +42,10 @@ export function createEpochScopedLruCache<T>(maxEntries: number) {
         const oldest = map.keys().next().value
         if (oldest !== undefined) map.delete(oldest)
       }
+    },
+    delete(scope: object, key: string): void {
+      const existing = caches.get(scope)
+      if (existing && existing.epoch === epoch) existing.entries.delete(key)
     },
   }
 }
@@ -92,4 +98,33 @@ export async function deleteIdbPrefixCacheChannels(
       cursor.continue()
     }
   })
+}
+
+export function previewRecordSizeBytes(value: unknown): number {
+  if (!value || typeof value !== "object") return 0
+  try {
+    return cacheTextEncoder.encode(JSON.stringify(value)).byteLength
+  } catch {
+    return 0
+  }
+}
+
+export function parseAccountAttachmentKey(
+  key: IDBValidKey,
+  accountPrefix: string,
+): { channelId: string | undefined; attachmentId: string } | undefined {
+  if (typeof key !== "string" || !key.startsWith(accountPrefix)) return undefined
+  const rest = key.slice(accountPrefix.length)
+  const sep = rest.indexOf(":")
+  if (sep === -1 || rest.indexOf(":", sep + 1) !== -1) return undefined
+  const encodedChannel = rest.slice(0, sep)
+  const encodedAttachmentId = rest.slice(sep + 1)
+  if (!encodedAttachmentId) return undefined
+  try {
+    const channelId = encodedChannel ? decodeURIComponent(encodedChannel) : undefined
+    const attachmentId = decodeURIComponent(encodedAttachmentId)
+    return attachmentId ? { channelId, attachmentId } : undefined
+  } catch {
+    return undefined
+  }
 }

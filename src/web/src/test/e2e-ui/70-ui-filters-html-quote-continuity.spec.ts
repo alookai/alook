@@ -434,10 +434,14 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
     await ignoreNextDevToolsPointerCapture(page)
 
+    const tallSections = Array.from({ length: 18 }, (_, idx) => (
+      `<section class='sec'><h3>Section ${idx + 1}</h3><p>Vertical scroll verification row ${idx + 1} extending past the 2000px inline cap inside fullscreen host scroll.</p></section>`
+    )).join("")
     const wideTableHtml = [
       "<!doctype html><html><head><style>",
       "body{background:#f1f5f9;color:#0f172a;font-family:sans-serif;margin:0;padding:8px}",
       ".card{background:#ffffff;color:#1e293b;border-radius:16px;padding:16px}",
+      ".sec{background:#ffffff;color:#1e293b;border-radius:12px;padding:14px;margin-top:12px;min-height:110px}",
       "table{border-collapse:collapse;width:100%;font-size:13px}",
       "th{background:#f8fafc;white-space:nowrap;padding:8px 14px;text-align:left}",
       "td{white-space:nowrap;padding:8px 14px;color:#1e293b;border-bottom:1px solid #e2e8f0}",
@@ -449,7 +453,10 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
       "</tr></thead><tbody><tr>",
       "<td>37.5% / 3.170</td><td>38.0% / 37.1%</td><td>43.2%</td><td>29.2% / 2.801 (-2.4)</td><td id='rightmost-cell'>31.4% / 27.1%</td>",
       "</tr></tbody></table>",
-      "</div></body></html>",
+      "</div>",
+      tallSections,
+      "<footer id='doc-footer' class='sec'>End of tall HTML report</footer>",
+      "</body></html>",
     ].join("")
 
     const uploadRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {
@@ -511,16 +518,59 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
       expect(metrics.cardBg).toBe("rgb(255, 255, 255)")
     }
 
-    // 1. Mobile dark-mode inline preview keeps wide table contained inside white card
-    const inlineFrame = page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame()
+    // 1. Mobile dark-mode inline preview keeps wide table contained inside white card and stays capped <= 2000px
+    const inlineFrameLocator = page.getByTestId(tid.htmlPreviewFrame(attachmentId))
+    const inlineHeight = await inlineFrameLocator.evaluate((el) => parseFloat((el as HTMLIFrameElement).style.height || "0"))
+    expect(inlineHeight).toBeLessThanOrEqual(2000)
+    const inlineFrame = inlineFrameLocator.contentFrame()
     await assertContainedWideTable(inlineFrame)
 
-    // 2. Mobile dark-mode fullscreen modal keeps wide table contained inside white card
+    // 2. Mobile dark-mode fullscreen modal suppresses warm spinner, lifts 2000px cap inside host ScrollArea, scrolls vertically to bottom, and keeps wide table contained
+    await page.evaluate(() => {
+      ;(window as unknown as { __alookFsSpinnerCount?: number; __alookFsObs?: MutationObserver }).__alookFsSpinnerCount = 0
+      const obs = new MutationObserver(() => {
+        const modal = document.querySelector('[data-message-block-fullscreen="html"]')
+        if (modal?.querySelector('[role="status"][aria-label="Loading preview"]')) {
+          ;(window as unknown as { __alookFsSpinnerCount: number }).__alookFsSpinnerCount += 1
+        }
+      })
+      obs.observe(document.body, { childList: true, subtree: true })
+      ;(window as unknown as { __alookFsObs?: MutationObserver }).__alookFsObs = obs
+    })
     await previewRoot.getByRole("button", { name: "View fullscreen" }).click({ force: true })
     const fullscreenModal = page.locator('[data-message-block-fullscreen="html"]')
     await expect(fullscreenModal).toBeVisible({ timeout: 10_000 })
     const fullscreenFrame = fullscreenModal.locator("iframe").contentFrame()
     await assertContainedWideTable(fullscreenFrame)
+
+    const scrollStats = await fullscreenModal.evaluate(async (modal) => {
+      const obs = (window as unknown as { __alookFsObs?: MutationObserver }).__alookFsObs
+      obs?.disconnect()
+      const viewport = modal.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+      const iframe = modal.querySelector<HTMLIFrameElement>("iframe")!
+      const toolbar = modal.querySelector<HTMLElement>('[role="toolbar"]')!
+      await Promise.allSettled(toolbar.getAnimations({ subtree: true }).map((anim) => anim.finished))
+      const toolbarTopBefore = Math.round(toolbar.getBoundingClientRect().top)
+      const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+      viewport.scrollTop = maxScroll
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const toolbarTopAfter = Math.round(toolbar.getBoundingClientRect().top)
+      return {
+        spinnerCount: (window as unknown as { __alookFsSpinnerCount?: number }).__alookFsSpinnerCount ?? 0,
+        iframeHeight: parseFloat(iframe.style.height || "0"),
+        scrollHeight: viewport.scrollHeight,
+        clientHeight: viewport.clientHeight,
+        scrollTop: viewport.scrollTop,
+        toolbarTopBefore,
+        toolbarTopAfter,
+      }
+    })
+    expect(scrollStats.spinnerCount).toBe(0)
+    expect(scrollStats.iframeHeight).toBeGreaterThan(2000)
+    expect(scrollStats.scrollHeight).toBeGreaterThan(2000)
+    expect(scrollStats.scrollTop).toBeGreaterThan(1000)
+    expect(scrollStats.toolbarTopAfter).toBe(scrollStats.toolbarTopBefore)
+    await expect(fullscreenFrame.locator("#doc-footer")).toBeVisible({ timeout: 5_000 })
 
     // 3. Widening to desktop restores native display: table without horizontal overflow clamp
     await page.setViewportSize(DESKTOP_VIEWPORT)
@@ -943,6 +993,11 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
 
     const initialPreviewRes = await initialPreviewResPromise
     expect(initialPreviewRes.status()).toBe(200)
+    const initialCacheControl = initialPreviewRes.headers()["cache-control"] ?? ""
+    const initialCacheMatch = /^private, max-age=(\d+)$/.exec(initialCacheControl)
+    expect(initialCacheMatch, `expected bounded private max-age, got ${initialCacheControl}`).not.toBeNull()
+    expect(Number(initialCacheMatch![1])).toBeGreaterThan(0)
+    expect(Number(initialCacheMatch![1])).toBeLessThanOrEqual(900)
     const initialWireHeaders = await initialPreviewRes.request().allHeaders()
     expect(initialWireHeaders["sec-fetch-dest"]).toBe("iframe")
     expect(initialWireHeaders["sec-fetch-mode"]).toBe("navigate")
@@ -990,12 +1045,43 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
     await page.unroute(`**/preview.alook.page.localhost*/_att/*`)
 
-    // Warm remount path: switch away and back cleanly
+    // Upload a GenUI interactive card in the same channel and confirm warm revisit skips network refetch & spinner
+    const genUiUploadRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      multipart: {
+        file: {
+          name: "warm-probe.jsx",
+          mimeType: "text/jsx",
+          buffer: Buffer.from(`<Card title="Warm GenUI Probe"><Text>Cached smoothly</Text></Card>`),
+        },
+      },
+    }))
+    expect(genUiUploadRes.status()).toBe(200)
+    const { id: genUiAttachmentId } = (await genUiUploadRes.json()) as { id: string }
+    const genUiPostRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: {
+        content: `[alook-ui](${genUiAttachmentId})`,
+        attachments: [genUiAttachmentId],
+      },
+    }))
+    expect(genUiPostRes.status()).toBe(201)
+    await expect(page.locator("[data-genui-surface]", { hasText: "Warm GenUI Probe" })).toBeVisible({ timeout: 20_000 })
+
+    // Warm remount path: switch away and back cleanly with 0 redundant GenUI fetches and 0 warm spinners
     await gotoAfterUserWsAuth(page, secondChannelUrl)
     await expect(page.getByTestId(tid.messageScroller)).toContainText("Switch target anchor", { timeout: 15_000 })
+    let warmGenUiRequests = 0
+    const onWarmRequest = (req: { url(): string }) => {
+      if (req.url().includes(`/attachments/${genUiAttachmentId}`)) warmGenUiRequests += 1
+    }
+    page.on("request", onWarmRequest)
     await gotoAfterUserWsAuth(page, channelUrl)
     await expect(page.getByTestId(tid.htmlPreview(attachmentId))).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
     await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
+    await expect(page.locator("[data-genui-surface]", { hasText: "Warm GenUI Probe" })).toBeVisible({ timeout: 20_000 })
+    page.off("request", onWarmRequest)
+    expect(warmGenUiRequests).toBe(0)
 
     // Immediate post-warm top-level navigation to isolated preview URL must return 403 JSON
     const topLevelRes = await page.goto(previewSrc!, { waitUntil: "domcontentloaded" })

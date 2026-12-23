@@ -74,7 +74,7 @@ export function MessageBlockFullscreenModal({
           data-message-block-backdrop={backdrop}
           data-streamdown={dataStreamdown}
           className={cn(
-            "inset-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 text-foreground shadow-none ring-0 sm:max-w-none",
+            "inset-0 flex size-full max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 text-foreground shadow-none ring-0 sm:max-w-none",
             contentClassName,
           )}
           showCloseButton={false}

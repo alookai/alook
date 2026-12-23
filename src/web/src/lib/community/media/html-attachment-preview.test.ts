@@ -7,6 +7,7 @@ import {
   isBlockedHtmlPreviewFetchMetadata,
   prepareHtmlPreview,
   readHtmlPreview,
+  serveSandboxedHtmlPreview,
 } from "@alook/shared/html-attachment-preview"
 import { MAX_HTML_PREVIEW_BYTES, verifyHtmlPreviewUrl } from "./html-preview-policy"
 import { MAX_SELECTION_QUOTE_CHARS } from "../messages/message-selection-quote"
@@ -746,5 +747,150 @@ describe("generated HTML bootstrap", () => {
     ]) {
       expect(verifyHtmlPreviewUrl(bad, "https://alook.ai"), bad).toEqual({ ok: false })
     }
+  })
+
+  it("emits unclamped naturalHeight up to 20000px only above 2000px and omits it again after shrinking", async () => {
+    const post = vi.fn()
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    const dom = new JSDOM(prepareHtmlPreview("<!doctype html><html><body><p>Tall doc</p></body></html>"), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: post } })
+        window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId }
+        window.cancelAnimationFrame = (id) => { frames.delete(id) }
+      },
+    })
+    const flushFrames = () => {
+      for (const [id, callback] of [...frames]) {
+        frames.delete(id)
+        callback(0)
+      }
+    }
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      const root = dom.window.document.documentElement
+      const body = dom.window.document.body
+      let mockScrollH = 3450
+      let mockClientH = 800
+      let mockRectH = 3450
+      Object.defineProperty(root, "scrollHeight", { configurable: true, get: () => mockScrollH })
+      Object.defineProperty(root, "clientHeight", { configurable: true, get: () => mockClientH })
+      Object.defineProperty(body, "scrollHeight", { configurable: true, get: () => mockRectH })
+      root.getBoundingClientRect = () => ({
+        x: 0, y: 0, top: 0, left: 0, width: 390, height: mockRectH, right: 390, bottom: mockRectH, toJSON: () => ({}),
+      })
+
+      post.mockClear()
+      dom.window.dispatchEvent(new dom.window.Event("resize"))
+      flushFrames()
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-height", height: 2000, naturalHeight: 3450 }, "*")
+
+      // Pathologically tall document caps naturalHeight at 20000 while keeping inline height at 2000
+      post.mockClear()
+      mockScrollH = 45_000
+      mockRectH = 45_000
+      dom.window.dispatchEvent(new dom.window.Event("resize"))
+      flushFrames()
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-height", height: 2000, naturalHeight: 20_000 }, "*")
+
+      // Shrinking back <= 2000 omits naturalHeight cleanly
+      post.mockClear()
+      mockClientH = 20_000
+      mockScrollH = 20_000
+      mockRectH = 920
+      dom.window.dispatchEvent(new dom.window.Event("resize"))
+      flushFrames()
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-height", height: 920 }, "*")
+    } finally {
+      frames.clear()
+      dom.window.close()
+    }
+  })
+
+  it("emits bounded private Cache-Control in serveSandboxedHtmlPreview and falls back to private, no-store on zero/invalid/error responses", async () => {
+    const iframeHeaders = new Headers({
+      "sec-fetch-dest": "iframe",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-site": "cross-site",
+    })
+    const row = {
+      filename: "report.html",
+      contentType: "text/html",
+      size: 64,
+      r2Key: "att/report.html",
+    }
+    const bucket = (html: string | null) => ({
+      COMMUNITY_MEDIA: {
+        get: vi.fn(async () => (html === null ? null : { body: stream(html) })),
+      },
+    })
+
+    const bounded = await serveSandboxedHtmlPreview(
+      { signal: new AbortController().signal, headers: iframeHeaders },
+      bucket("<!doctype html><html><body><p>Cached</p></body></html>"),
+      row,
+      { allowCrossSite: true, frameAncestors: ["https://alook.ai"], parentOrigin: "https://alook.ai", cacheMaxAgeSec: 412.9 },
+    )
+    expect(bounded.status).toBe(200)
+    expect(bounded.headers.get("cache-control")).toBe("private, max-age=412")
+    expect(bounded.headers.get("content-security-policy")).toContain("sandbox allow-scripts;")
+    expect(bounded.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(bounded.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(bounded.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
+
+    const clamped = await serveSandboxedHtmlPreview(
+      { signal: new AbortController().signal, headers: iframeHeaders },
+      bucket("<!doctype html><html><body><p>Clamped</p></body></html>"),
+      row,
+      { allowCrossSite: true, cacheMaxAgeSec: 9999 },
+    )
+    expect(clamped.headers.get("cache-control")).toBe("private, max-age=900")
+
+    for (const cacheMaxAgeSec of [undefined, 0, -5, Number.NaN]) {
+      const noStore = await serveSandboxedHtmlPreview(
+        { signal: new AbortController().signal, headers: iframeHeaders },
+        bucket("<!doctype html><html><body><p>NoStore</p></body></html>"),
+        row,
+        { allowCrossSite: true, cacheMaxAgeSec },
+      )
+      expect(noStore.headers.get("cache-control")).toBe("private, no-store")
+    }
+
+    const nonHtml = await serveSandboxedHtmlPreview(
+      { signal: new AbortController().signal, headers: iframeHeaders },
+      bucket("x"),
+      { ...row, filename: "img.png", contentType: "image/png" },
+      { allowCrossSite: true, cacheMaxAgeSec: 600 },
+    )
+    expect(nonHtml.status).toBe(415)
+    expect(nonHtml.headers.get("cache-control")).toBe("private, no-store")
+
+    const oversized = await serveSandboxedHtmlPreview(
+      { signal: new AbortController().signal, headers: iframeHeaders },
+      bucket("x"),
+      { ...row, size: MAX_HTML_PREVIEW_BYTES + 1 },
+      { allowCrossSite: true, cacheMaxAgeSec: 600 },
+    )
+    expect(oversized.status).toBe(422)
+    expect(oversized.headers.get("cache-control")).toBe("private, no-store")
+
+    const missing = await serveSandboxedHtmlPreview(
+      { signal: new AbortController().signal, headers: iframeHeaders },
+      bucket(null),
+      row,
+      { allowCrossSite: true, cacheMaxAgeSec: 600 },
+    )
+    expect(missing.status).toBe(502)
+    expect(missing.headers.get("cache-control")).toBe("private, no-store")
+
+    const invalid = await serveSandboxedHtmlPreview(
+      { signal: new AbortController().signal, headers: iframeHeaders },
+      bucket("<style>body{height:100vh}</style>"),
+      row,
+      { allowCrossSite: true, cacheMaxAgeSec: 600 },
+    )
+    expect(invalid.status).toBe(422)
+    expect(invalid.headers.get("cache-control")).toBe("private, no-store")
   })
 })

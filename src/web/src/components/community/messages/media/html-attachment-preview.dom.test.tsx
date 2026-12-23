@@ -8,7 +8,11 @@ import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
 import { attachmentUrl } from "@/lib/community/storage"
-import { verifyHtmlPreviewUrl } from "@/lib/community/media/html-preview-policy"
+import {
+  clearKnownLoadedHtmlPreviewUrls,
+  isKnownLoadedHtmlPreviewUrl,
+  verifyHtmlPreviewUrl,
+} from "@/lib/community/media/html-preview-policy"
 import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 import { Message } from "../message"
 import { ThreadOpener } from "../thread-opener"
@@ -600,13 +604,13 @@ describe("HTML preview full message compositions", () => {
 
   it("demounts off-screen iframes while preserving reserved height and shares viewport listeners across previews", () => {
     const callbacks = new Set<IntersectionObserverCallback>()
-    const ioInstances: number[] = []
+    const ioInstances: Array<IntersectionObserverInit | undefined> = []
     class SharedIO {
       observe = vi.fn()
       unobserve = vi.fn()
       disconnect = vi.fn()
-      constructor(callback: IntersectionObserverCallback) {
-        ioInstances.push(ioInstances.length)
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        ioInstances.push(options)
         callbacks.add(callback)
       }
     }
@@ -622,6 +626,7 @@ describe("HTML preview full message compositions", () => {
     )
 
     expect(ioInstances).toHaveLength(1)
+    expect(ioInstances[0]?.rootMargin).toBe("1200px 0px")
     const firstRoot = view.getByTestId(tid.htmlPreview("a1"))
     const secondRoot = view.getByTestId(tid.htmlPreview("a2"))
 
@@ -760,5 +765,114 @@ describe("HTML preview full message compositions", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(getFullscreenFrame()).toHaveAttribute("src", mintedUrls[1])
+  })
+
+  it("expands fullscreen iframe past 2000px inside ScrollArea, supports scroll-metrics fallback, shrinks cleanly, and breaks consecutive growth loops", () => {
+    const view = setup()
+    const inlineFrame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
+    frameMessage(inlineFrame, { type: "alook-html-height", height: 2000, naturalHeight: 3450 })
+    frameMessage(inlineFrame, { type: "alook-html-ready" })
+    // Inline remains strictly capped at 2000px
+    expect(inlineFrame.style.height).toBe("2000px")
+
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
+    const scroller = modal.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    const fsFrame = modal.querySelector("iframe") as HTMLIFrameElement
+    expect(scroller.className).toContain("overflow-y-auto")
+    expect(scroller.className).toContain("overscroll-y-contain")
+    expect(scroller.className).toContain("[-webkit-overflow-scrolling:touch]")
+
+    // Fullscreen lifts the 2000px cap to measured naturalHeight
+    let currentWidth = 390
+    Object.defineProperty(fsFrame, "clientWidth", { configurable: true, get: () => currentWidth })
+    frameMessage(fsFrame, { type: "alook-html-height", height: 2000, naturalHeight: 3450 })
+    expect(fsFrame.style.height).toBe("3450px")
+
+    // Legacy cached frame fallback via alook-html-scroll expands when overflowing
+    frameMessage(fsFrame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 3820, clientHeight: 800 })
+    expect(fsFrame.style.height).toBe("3820px")
+
+    // Dynamic shrink updates fullscreen iframe height cleanly
+    frameMessage(fsFrame, { type: "alook-html-height", height: 920 })
+    expect(fsFrame.style.height).toBe("920px")
+
+    // Rapid consecutive growth loop at unchanged width is halted after 4 consecutive growths
+    const perfSpy = vi.spyOn(performance, "now")
+    let now = 1000
+    perfSpy.mockImplementation(() => now)
+    for (const h of [1000, 1040, 1080, 1120, 1160, 1200, 1240]) {
+      now += 16
+      frameMessage(fsFrame, { type: "alook-html-height", height: h })
+    }
+    expect(fsFrame.style.height).toBe("1120px")
+
+    // Viewport width change resets the loop breaker so reflowed height applies
+    currentWidth = 1280
+    now += 16
+    frameMessage(fsFrame, { type: "alook-html-height", height: 2000, naturalHeight: 2640 })
+    expect(fsFrame.style.height).toBe("2640px")
+  })
+
+  it("suppresses loading spinners on warm remounts and inline->fullscreen transitions, restores after 300ms stall, and clears on error/retry/account reset", () => {
+    vi.useFakeTimers()
+    let intersect: IntersectionObserverCallback | undefined
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: IntersectionObserverCallback) { intersect = callback }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    const view = setup()
+    const preview = view.getByTestId(tid.htmlPreview("a1"))
+    // Cold load shows skeleton spinner immediately
+    expect(view.getByRole("status", { name: "Loading preview" })).toBeInTheDocument()
+
+    act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
+    const url = frame.getAttribute("src")!
+    frameMessage(frame, { type: "alook-html-ready" })
+    frameMessage(frame, { type: "alook-html-theme-applied", colorScheme: "light" })
+    expect(isKnownLoadedHtmlPreviewUrl(view.owner.queryClient, url)).toBe(true)
+
+    // Inline -> Fullscreen transition suppresses fullscreen spinner while keeping opacity-0 until theme-applied
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
+    const fsFrame = modal.querySelector("iframe") as HTMLIFrameElement
+    expect(modal.querySelector('[role="status"][aria-label="Loading preview"]')).toBeNull()
+    expect(fsFrame).toHaveClass("opacity-0")
+
+    // If a warm load stalls past 300ms, the loading spinner gracefully appears
+    act(() => { vi.advanceTimersByTime(300) })
+    expect(modal.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
+
+    // Fullscreen ready clears spinner and keeps URL warm
+    frameMessage(fsFrame, { type: "alook-html-ready" })
+    frameMessage(fsFrame, { type: "alook-html-theme-applied", colorScheme: "light" })
+    expect(modal.querySelector('[role="status"][aria-label="Loading preview"]')).toBeNull()
+    expect(fsFrame).not.toHaveClass("opacity-0")
+
+    fireEvent.click(view.getByRole("button", { name: "Close" }))
+
+    // Warm off-screen -> on-screen remount suppresses inline skeleton spinner
+    act(() => intersect!([{ target: preview, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    expect(view.queryByRole("status", { name: "Loading preview" })).toBeNull()
+
+    // Timeout error forgets the warm URL so next load shows normal spinner
+    act(() => { vi.advanceTimersByTime(15_000) })
+    expect(isKnownLoadedHtmlPreviewUrl(view.owner.queryClient, url)).toBe(false)
+    seedPreviewToken(view.owner, file, "", 1)
+    fireEvent.click(view.getByRole("button", { name: "Retry" }))
+    expect(view.getByRole("status", { name: "Loading preview" })).toBeInTheDocument()
+
+    const retriedFrame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
+    const retriedUrl = retriedFrame.getAttribute("src")!
+    frameMessage(retriedFrame, { type: "alook-html-ready" })
+    expect(isKnownLoadedHtmlPreviewUrl(view.owner.queryClient, retriedUrl)).toBe(true)
+
+    // Account-cache reset hook invalidates known-loaded preview URLs immediately
+    clearKnownLoadedHtmlPreviewUrls()
+    expect(isKnownLoadedHtmlPreviewUrl(view.owner.queryClient, retriedUrl)).toBe(false)
   })
 })

@@ -4,13 +4,23 @@ import { Blob as NativeBlob } from "node:buffer"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryClient, useIsRestoring, useQueryClient } from "@tanstack/react-query"
 import { act, render, waitFor } from "@/test/react-dom-harness"
-import { clearAllPersistedCaches, createIdbPersister } from "@/lib/query-persister"
+import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister } from "@/lib/query-persister"
 import {
   invalidateHtmlPreviewHeightMemoryCache,
   readHtmlPreviewMemoryHeight,
   saveHtmlPreviewHeight,
 } from "@/lib/community/media/html-preview-height-cache"
 import * as htmlPreviewCache from "@/lib/community/media/html-preview-height-cache"
+import {
+  isKnownLoadedHtmlPreviewUrl,
+  markKnownLoadedHtmlPreviewUrl,
+} from "@/lib/community/media/html-preview-policy"
+import {
+  captureGenUiSourceOwner,
+  invalidateGenUiSourceMemoryCache,
+  readGenUiMemorySource,
+  saveGenUiSource,
+} from "@/lib/community/media/genui-source-cache"
 import {
   captureVideoPreviewOwner,
   invalidateVideoMemoryDimensionsCache,
@@ -19,6 +29,7 @@ import {
 } from "@/lib/community/media/video-preview-cache"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
+import { GenUiAttachmentPreview } from "@/components/community/messages/genui/genui-attachment-preview"
 import { HtmlAttachmentPreview } from "@/components/community/messages/media/html-attachment-preview"
 import { VideoAttachmentBlock } from "@/components/community/messages/media/video-attachment-block"
 import { tid } from "@/lib/community/testids"
@@ -55,6 +66,7 @@ beforeEach(async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined)
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined)
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateGenUiSourceMemoryCache()
   invalidateVideoMemoryDimensionsCache()
   await clearAllPersistedCaches()
 })
@@ -66,6 +78,7 @@ afterEach(async () => {
   if (popoverDescriptor) Object.defineProperty(HTMLElement.prototype, "popover", popoverDescriptor)
   if (audioTracksDescriptor) Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", audioTracksDescriptor)
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateGenUiSourceMemoryCache()
   invalidateVideoMemoryDimensionsCache()
   await clearAllPersistedCaches()
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -89,6 +102,17 @@ describe("QueryProvider cold-start preview cache warmup", () => {
       contentType: "text/html",
       size: "2 KB",
     }
+    const genUiAttachment: FileAttachment & { id: string } = {
+      id: "genui-1",
+      kind: "file",
+      name: "card.jsx",
+      url: "/api/community/channels/ch-1/attachments/genui-1",
+      contentType: "text/jsx",
+      size: "1 KB",
+    }
+    const genUiSource = `<Card title="Warmed GenUI"><Text>Instant</Text></Card>`
+    const fetchMock = vi.fn(() => Promise.reject(new Error("unexpected network fetch")))
+    vi.stubGlobal("fetch", fetchMock)
     const landscapeVideo: FileAttachment = {
       kind: "file",
       name: "wide.mp4",
@@ -110,12 +134,18 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     expect(await otherPersister.isCurrent()).toBe(true)
     await otherPersister.rememberAccountIdentity({ id: "account-b", email: "account-b@example.test" }, () => {})
     expect(await saveHtmlPreviewHeight("account-b", "html-other", "/api/community/channels/ch-9/attachments/html-other", 620)).toBe(true)
+    const otherGenUiOwner = await captureGenUiSourceOwner("account-b", "/api/community/channels/ch-9/attachments/genui-other")
+    expect(otherGenUiOwner).not.toBeNull()
+    expect(await saveGenUiSource(otherGenUiOwner!, "genui-other", "/api/community/channels/ch-9/attachments/genui-other", "<Text>Other</Text>")).toBe(true)
     otherPersister.stopPersisting()
 
     const persister = createIdbPersister("account-a")
     expect(await persister.isCurrent()).toBe(true)
     await persister.rememberAccountIdentity({ id: "account-a", email: "account-a@example.test" }, () => {})
     expect(await saveHtmlPreviewHeight("account-a", htmlAttachment.id, htmlAttachment.url, 480)).toBe(true)
+    const genUiOwner = await captureGenUiSourceOwner("account-a", genUiAttachment.url)
+    expect(genUiOwner).not.toBeNull()
+    expect(await saveGenUiSource(genUiOwner!, genUiAttachment.id, genUiAttachment.url, genUiSource)).toBe(true)
     const wideOwner = await captureVideoPreviewOwner("account-a", landscapeVideo.url)
     const tallOwner = await captureVideoPreviewOwner("account-a", portraitVideo.url)
     expect(wideOwner).not.toBeNull()
@@ -125,6 +155,7 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     persister.stopPersisting()
 
     invalidateHtmlPreviewHeightMemoryCache()
+    invalidateGenUiSourceMemoryCache()
     invalidateVideoMemoryDimensionsCache()
     const readHtmlSpy = vi.spyOn(htmlPreviewCache, "readHtmlPreviewHeight")
 
@@ -154,6 +185,7 @@ describe("QueryProvider cold-start preview cache warmup", () => {
       return (
         <div>
           <div ref={htmlWrap}><HtmlAttachmentPreview attachment={htmlAttachment} /></div>
+          <GenUiAttachmentPreview attachment={genUiAttachment} messageId="msg-genui-1" />
           <div ref={wideWrap}><VideoAttachmentBlock attachment={landscapeVideo} /></div>
           <div ref={tallWrap}><VideoAttachmentBlock attachment={portraitVideo} /></div>
         </div>
@@ -186,6 +218,10 @@ describe("QueryProvider cold-start preview cache warmup", () => {
       expect(observedFirstPaint.tallRatios).not.toContain("4/3")
       expect(readHtmlSpy).not.toHaveBeenCalled()
       expect(readHtmlPreviewMemoryHeight(mountedClient!, "html-other")).toBeUndefined()
+      expect(readGenUiMemorySource(mountedClient!, genUiAttachment.id)).toBe(genUiSource)
+      expect(readGenUiMemorySource(mountedClient!, "genui-other")).toBeUndefined()
+      await waitFor(() => expect(view.getByText("Warmed GenUI")).toBeInTheDocument())
+      expect(fetchMock).not.toHaveBeenCalledWith(genUiAttachment.url, expect.anything())
       expect(readVideoMemoryDimensions(mountedRegistry, landscapeVideo.url)).toEqual({ width: 1280, height: 720 })
       expect(readVideoMemoryDimensions(mountedRegistry, portraitVideo.url)).toEqual({ width: 720, height: 1280 })
       await waitFor(() => expect(createObjectUrl).toHaveBeenCalledTimes(2))
@@ -199,13 +235,18 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     expect(await persisterA.isCurrent()).toBe(true)
     await persisterA.rememberAccountIdentity({ id: "account-a", email: "account-a@example.test" }, () => {})
     const htmlUrlA = "/api/community/channels/ch-a/attachments/html-a"
+    const genUiUrlA = "/api/community/channels/ch-a/attachments/genui-a"
     const videoUrlA = "/api/community/channels/ch-a/attachments/video-a"
     expect(await saveHtmlPreviewHeight("account-a", "html-a", htmlUrlA, 510)).toBe(true)
+    const genUiOwnerA = await captureGenUiSourceOwner("account-a", genUiUrlA)
+    expect(genUiOwnerA).not.toBeNull()
+    expect(await saveGenUiSource(genUiOwnerA!, "genui-a", genUiUrlA, "<Text>SecretA</Text>")).toBe(true)
     const ownerA = await captureVideoPreviewOwner("account-a", videoUrlA)
     expect(await saveVideoPreview(ownerA!, videoUrlA, { width: 1920, height: 1080 })).toBe(true)
     persisterA.stopPersisting()
 
     invalidateHtmlPreviewHeightMemoryCache()
+    invalidateGenUiSourceMemoryCache()
     invalidateVideoMemoryDimensionsCache()
 
     let releaseWarmup!: () => void
@@ -246,6 +287,8 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     )
     try {
       await warmupStartedPromise
+      markKnownLoadedHtmlPreviewUrl(clients["account-a"]!, "https://preview.alook.page/_att/tok_a.sig")
+      expect(isKnownLoadedHtmlPreviewUrl(clients["account-a"]!, "https://preview.alook.page/_att/tok_a.sig")).toBe(true)
       session.viewer = "account-b"
       view.rerender(
         <QueryProvider userId="account-b">
@@ -259,6 +302,14 @@ describe("QueryProvider cold-start preview cache warmup", () => {
       })
       expect(readHtmlPreviewMemoryHeight(clients["account-a"]!, "html-a")).toBeUndefined()
       expect(readHtmlPreviewMemoryHeight(clients["account-b"]!, "html-a")).toBeUndefined()
+      expect(readGenUiMemorySource(clients["account-a"]!, "genui-a")).toBeUndefined()
+      expect(readGenUiMemorySource(clients["account-b"]!, "genui-a")).toBeUndefined()
+      expect(isKnownLoadedHtmlPreviewUrl(clients["account-a"]!, "https://preview.alook.page/_att/tok_a.sig")).toBe(false)
+      expect(isKnownLoadedHtmlPreviewUrl(clients["account-b"]!, "https://preview.alook.page/_att/tok_a.sig")).toBe(false)
+      markKnownLoadedHtmlPreviewUrl(clients["account-b"]!, "https://preview.alook.page/_att/tok_b.sig")
+      expect(isKnownLoadedHtmlPreviewUrl(clients["account-b"]!, "https://preview.alook.page/_att/tok_b.sig")).toBe(true)
+      await clearPersistedCache("account-b")
+      expect(isKnownLoadedHtmlPreviewUrl(clients["account-b"]!, "https://preview.alook.page/_att/tok_b.sig")).toBe(false)
       expect(readVideoMemoryDimensions(registries["account-b"], videoUrlA)).toBeNull()
     } finally {
       act(() => view.unmount())

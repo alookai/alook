@@ -1,1 +1,70 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>Tall HTML preview</title><style>body{margin:0;font:14px/1.5 var(--font-sans,sans-serif);color:var(--foreground)}main{padding:20px;display:grid;gap:12px}section{padding:12px 14px;border-radius:8px;border:1px solid var(--border,#e5e5e5)}h1{margin:0;font-size:18px}h2{margin:0 0 4px;font-size:14px}p{margin:0;opacity:.85}</style><main><h1>Quarterly architecture review</h1><section><h2>1. Ingestion pipeline</h2><p>Normalizes inbound events, validates payloads, and enforces idempotency keys across retries.</p></section><section><h2>2. Storage layer</h2><p>Partitions write-ahead logs by workspace with snapshot compaction every 15 minutes.</p></section><section><h2>3. Query planner</h2><p>Resolves indexed lookups with bounded pagination and deterministic cursor ordering.</p></section><section><h2>4. Sync transport</h2><p>Multiplexes live channel deltas over a single authenticated WebSocket connection.</p></section><section><h2>5. Client cache</h2><p>Merges optimistic mutations into normalized entity caches with automatic rollback on failure.</p></section><section><h2>6. Rendering pipeline</h2><p>Virtualizes long message feeds while preserving reading position across resize and media loads.</p></section><section><h2>7. Verification suite</h2><p>Combines unit, DOM, contract, and Playwright end-to-end checks on every pull request.</p></section><section><h2>8. Rollout checklist</h2><p>Stages releases behind feature flags with automated latency and error-budget gates.</p></section></main></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tall HTML preview</title>
+<style>
+  main { padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  section { min-width: 0; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--border, #e5e5e5); background: var(--card, transparent); }
+  h1 { margin: 0; font-size: 20px; }
+  h2 { margin: 0 0 6px; font-size: 15px; }
+  p { margin: 0; color: var(--muted-foreground, inherit); }
+  .lead { font-size: 13px; color: var(--muted-foreground, inherit); }
+  .wide-table th, .wide-table td { white-space: nowrap; }
+  footer { padding: 16px; border-radius: 10px; border: 1px dashed var(--border, #d4d4d4); text-align: center; font-size: 13px; color: var(--muted-foreground, inherit); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Quarterly architecture review</h1>
+    <p class="lead">End-to-end reliability, latency, and regional rollout readiness across 18 subsystems.</p>
+  </header>
+
+  <section id="rollout-matrix">
+    <h2>Regional rollout matrix (wide horizontal table)</h2>
+    <table id="wide-rollout-table" class="wide-table">
+      <thead>
+        <tr>
+          <th>Region</th>
+          <th>Cluster</th>
+          <th>p50 Latency</th>
+          <th>p95 Latency</th>
+          <th>p99 Latency</th>
+          <th>Error Budget</th>
+          <th>Cache Hit Rate</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>us-east-1</td><td>iad-core-01</td><td>12 ms</td><td>28 ms</td><td>44 ms</td><td>99.98%</td><td>94.6%</td><td>Ready</td></tr>
+        <tr><td>us-west-2</td><td>pdx-core-02</td><td>14 ms</td><td>31 ms</td><td>49 ms</td><td>99.97%</td><td>93.8%</td><td>Ready</td></tr>
+        <tr><td>eu-central-1</td><td>fra-edge-01</td><td>16 ms</td><td>35 ms</td><td>56 ms</td><td>99.95%</td><td>92.1%</td><td>Canary</td></tr>
+        <tr><td>ap-northeast-1</td><td>nrt-edge-03</td><td>18 ms</td><td>39 ms</td><td>62 ms</td><td>99.96%</td><td>91.4%</td><td>Ready</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section><h2>1. Ingestion pipeline</h2><p>Normalizes inbound events, validates payloads, and enforces idempotency keys across retries with bounded backoff windows.</p></section>
+  <section><h2>2. Storage layer</h2><p>Partitions write-ahead logs by workspace with snapshot compaction every 15 minutes and zero-downtime shard rebalancing.</p></section>
+  <section><h2>3. Query planner</h2><p>Resolves indexed lookups with bounded pagination, deterministic cursor ordering, and static D1 bind-site verification.</p></section>
+  <section><h2>4. Sync transport</h2><p>Multiplexes live channel deltas over a single authenticated WebSocket connection with automatic hibernation recovery.</p></section>
+  <section><h2>5. Client cache</h2><p>Merges optimistic mutations into normalized entity caches with automatic rollback on failure and strict account fencing.</p></section>
+  <section><h2>6. Rendering pipeline</h2><p>Virtualizes long message feeds while preserving reading position across resize, theme switches, and media loads.</p></section>
+  <section><h2>7. Sandbox isolation</h2><p>Serves untrusted HTML attachments on an opaque origin with strict CSP, no cookies, and explicit frame-ancestors locks.</p></section>
+  <section><h2>8. Preview caching</h2><p>Binds private HTTP cache lifetimes to remaining signed-token TTL and warms GenUI sources from account-scoped IndexedDB.</p></section>
+  <section><h2>9. Mobile touch physics</h2><p>Delegates vertical fullscreen scrolling to the host scroll container so touch momentum works cleanly inside GPU-composited drawers.</p></section>
+  <section><h2>10. Horizontal overflow containment</h2><p>Detects overflowing data tables without mutating DOM ancestry and restores native table layout when viewports widen.</p></section>
+  <section><h2>11. Theme synchronization</h2><p>Streams computed CSS custom properties and dark-mode state into sandboxed documents before initial reveal to prevent color flash.</p></section>
+  <section><h2>12. Selection quoting</h2><p>Bridges cross-origin text selections back to the message composer with sanitized bounds and blur cleanup.</p></section>
+  <section><h2>13. GenUI AST safety</h2><p>Validates declarative JSX via Acorn against strict component, SVG attribute, loop, and string-allocation budgets without eval.</p></section>
+  <section><h2>14. Account retirement</h2><p>Atomically rotates device/account epochs and clears memory LRUs, localStorage keys, and IndexedDB preview blobs on switch.</p></section>
+  <section><h2>15. Cold-boot budgets</h2><p>Keeps parser and chart bundles behind preloadable lazy boundaries while warming persisted metadata in one readonly transaction.</p></section>
+  <section><h2>16. Observability &amp; tracing</h2><p>Separates Worker execution outcomes from upstream HTTP status codes and tracks median LoAF budgets across core surfaces.</p></section>
+  <section><h2>17. Verification suite</h2><p>Combines unit, DOM, static AST contract, Storybook browser audit, and Playwright end-to-end checks on every pull request.</p></section>
+  <section id="section-18"><h2>18. Rollout checklist</h2><p>Stages releases behind feature flags with automated latency, error-budget, and mobile viewport visual acceptance gates.</p></section>
+
+  <footer id="doc-footer">End of quarterly architecture review · All 18 sections verified</footer>
+</main>
+</body>
+</html>
