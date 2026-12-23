@@ -4,7 +4,29 @@ import net from "node:net"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+const fsHooks: {
+  onExistsSync?: (path: unknown) => void
+  onReadFileSync?: (path: unknown) => void
+} = vi.hoisted(() => ({}))
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>()
+  return {
+    ...actual,
+    existsSync: ((path: Parameters<typeof actual.existsSync>[0]) => {
+      const result = actual.existsSync(path)
+      fsHooks.onExistsSync?.(path)
+      return result
+    }) as typeof actual.existsSync,
+    readFileSync: ((...args: Parameters<typeof actual.readFileSync>) => {
+      const result = actual.readFileSync(...args)
+      fsHooks.onReadFileSync?.(args[0])
+      return result
+    }) as typeof actual.readFileSync,
+  }
+})
 import {
   API_ROUTE_PREFIX,
   API_SUBPATH_PREFIXES,
@@ -21,6 +43,8 @@ import {
 const closers: Array<() => Promise<void>> = []
 
 afterEach(async () => {
+  fsHooks.onExistsSync = undefined
+  fsHooks.onReadFileSync = undefined
   await Promise.all(closers.splice(0).map((close) => close()))
 })
 
@@ -460,5 +484,119 @@ describe("QA upgrade delay fault injection", () => {
     expect(nestedReceipt.upgradeConsumed).toBe(true)
     expect(nestedReceipt.slowUpgradeNavigations).toBe(1)
     expect(nestedReceipt.slowUpgradeDelayMs).toBeGreaterThanOrEqual(60)
+  })
+
+  it("handles faults.json disappearing mid-request without crashing and resets fault state on ENOENT", async () => {
+    const controlDir = mkdtempSync(join(tmpdir(), "alook-dev-zone-ingress-race-"))
+    closers.push(async () => {
+      rmSync(controlDir, { recursive: true, force: true })
+    })
+
+    const mainPort = await listen(
+      http.createServer((request, response) => {
+        response.writeHead(200, { "content-type": "application/json" })
+        response.end(JSON.stringify({ url: request.url }))
+      }),
+    )
+    const blogPort = await listen(http.createServer())
+    const ingress = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+      },
+      qaFaultControlDir: controlDir,
+    })
+    await ingress.listen()
+    closers.push(() => ingress.close())
+    const ingressPort = (ingress.server.address() as AddressInfo).port
+    const faultsPath = join(controlDir, "faults.json")
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      writeFileSync(faultsPath, JSON.stringify({ id: "toctou-race", upgradeDelayMs: 60 }))
+      fsHooks.onExistsSync = (path) => {
+        if (String(path) === faultsPath) rmSync(faultsPath, { force: true })
+      }
+      const raceRes = await fetch(`http://127.0.0.1:${ingressPort}/c`, {
+        signal: AbortSignal.timeout(2_000),
+      })
+      fsHooks.onExistsSync = undefined
+      expect(raceRes.status).toBe(200)
+      await expect(raceRes.json()).resolves.toEqual({ url: "/c" })
+      expect(unhandled).toEqual([])
+
+      writeFileSync(faultsPath, JSON.stringify({ id: "rearm-after-enoent", upgradeDelayMs: 60 }))
+      const firstStartedAt = Date.now()
+      const firstRes = await fetch(`http://127.0.0.1:${ingressPort}/c?__alook_schema_update=26:next`)
+      expect(firstRes.status).toBe(200)
+      expect(Date.now() - firstStartedAt).toBeGreaterThanOrEqual(45)
+
+      rmSync(faultsPath, { force: true })
+      const missingRes = await fetch(`http://127.0.0.1:${ingressPort}/c`)
+      expect(missingRes.status).toBe(200)
+      await expect(missingRes.json()).resolves.toEqual({ url: "/c" })
+
+      writeFileSync(faultsPath, JSON.stringify({ id: "rearm-after-enoent", upgradeDelayMs: 60 }))
+      const secondStartedAt = Date.now()
+      const secondRes = await fetch(`http://127.0.0.1:${ingressPort}/c?__alook_schema_update=26:next`)
+      expect(secondRes.status).toBe(200)
+      expect(Date.now() - secondStartedAt).toBeGreaterThanOrEqual(45)
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+    }
+  })
+
+  it("ignores ENOENT if qaFaultControlDir disappears before writing a fault receipt", async () => {
+    const controlDir = mkdtempSync(join(tmpdir(), "alook-dev-zone-ingress-receipt-"))
+    closers.push(async () => {
+      rmSync(controlDir, { recursive: true, force: true })
+    })
+
+    const mainPort = await listen(
+      http.createServer((request, response) => {
+        response.writeHead(200, { "content-type": "application/json" })
+        response.end(JSON.stringify({ url: request.url }))
+      }),
+    )
+    const blogPort = await listen(http.createServer())
+    const ingress = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+      },
+      qaFaultControlDir: controlDir,
+    })
+    await ingress.listen()
+    closers.push(() => ingress.close())
+    const ingressPort = (ingress.server.address() as AddressInfo).port
+    const faultsPath = join(controlDir, "faults.json")
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      writeFileSync(faultsPath, JSON.stringify({ id: "disappearing-dir", upgradeDelayMs: 60 }))
+      fsHooks.onReadFileSync = (path) => {
+        if (String(path) === faultsPath) rmSync(controlDir, { recursive: true, force: true })
+      }
+      const res = await fetch(`http://127.0.0.1:${ingressPort}/c`, {
+        signal: AbortSignal.timeout(2_000),
+      })
+      fsHooks.onReadFileSync = undefined
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ url: "/c" })
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+    }
   })
 })
