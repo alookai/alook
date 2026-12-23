@@ -17,6 +17,8 @@ import { daemonDirById, isValidExternalPid, pidfilePathById, readPidFile } from 
 import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js";
 import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
+import { readDaemonVersion } from "../version.js";
+import { prepareManagedSlotUpdate, resolveManagedRoot } from "./managed-slot-update.js";
 
 const UPDATE_INTENT_SCHEMA_VERSION = 1;
 
@@ -93,10 +95,16 @@ export interface DaemonUpdateStatusEvent {
 export interface DaemonUpdateIntent extends DaemonOwnership {
   schemaVersion: 1;
   requestId: string;
+  priorVersion?: string;
+  targetVersion?: string;
+  minSecurityVersion?: string;
+  manifestTimestamp?: number;
+  publishedAt?: string;
 }
 
 export interface DaemonSelfUpdateContext extends DaemonOwnerContext {
   installSource?: DaemonInstallSource;
+  daemonVersion?: string;
 }
 
 export interface SelfUpdateDeps {
@@ -106,6 +114,9 @@ export interface SelfUpdateDeps {
   npmLaunchPlatform?: NodeJS.Platform;
   npmLaunchNodePath?: string;
   npmLaunchFileProbe?: NpmLaunchFileProbe;
+  managedSlotFetch?: typeof fetch;
+  managedSlotPublicKeys?: readonly string[];
+  managedSlotSkipHealthCheck?: boolean;
   detectSystemProxy?: (
     platform: NodeJS.Platform,
     options?: { signal?: AbortSignal },
@@ -508,6 +519,7 @@ function classifySpawnOrProcessError(error: unknown): DaemonUpdateStatusCode {
   if (code === "EACCES" || code === "EPERM" || PERMISSION_ERROR_RE.test(message)) return "permission_denied";
   if (code === "ENOENT" || NPM_MISSING_RE.test(message)) return "npm_not_found";
   if (/ownership changed/i.test(message)) return "ownership_mismatch";
+  if (NPM_TRANSIENT_RE.test(message) || /\b(?:HTTP [45]\d\d|ENOTFOUND|ECONNREFUSED)\b/i.test(message)) return "network_error";
   return "update_failed";
 }
 
@@ -600,9 +612,10 @@ export function createDaemonSelfUpdateHandler(
   const spawnPreparedAttempt = (
     attempt: number,
     platform: NodeJS.Platform,
-    npmLaunch: NpmLaunchCommand,
+    npmLaunch: NpmLaunchCommand | null,
     requestId: string,
     detectedProxyEnv?: Record<string, string>,
+    managedLaunch?: { file: string; args: string[]; env: NodeJS.ProcessEnv; envOverrides: Record<string, string | undefined> },
   ): void => {
     if (deps.stopSignal?.aborted) {
       removeIntentIfMatches(context.baseDir, context.machineId, requestId);
@@ -617,16 +630,19 @@ export function createDaemonSelfUpdateHandler(
     if (detectedProxyEnv) {
       try { injectedProxyKeys = applySystemProxyEnv(rawEnv, detectedProxyEnv, platform); } catch {}
     }
-    const childEnv = sanitizeChildEnv(rawEnv, {
-      npm_config_prefer_online: "true",
-      [SELF_UPDATE_INJECTED_PROXY_KEYS_ENV]: injectedProxyKeys.length > 0 ? injectedProxyKeys.join(",") : undefined,
-    });
+    const childEnv = sanitizeChildEnv(
+      managedLaunch ? managedLaunch.env : rawEnv,
+      managedLaunch ? managedLaunch.envOverrides : {
+        npm_config_prefer_online: "true",
+        [SELF_UPDATE_INJECTED_PROXY_KEYS_ENV]: injectedProxyKeys.length > 0 ? injectedProxyKeys.join(",") : undefined,
+      },
+    );
     const spawnFn = deps.spawnProcess ?? spawn;
     const logFd = openUpdateLog(context.baseDir, context.machineId);
     const logStartOffset = fs.fstatSync(logFd).size;
     try {
-      const child = spawnFn(npmLaunch.file, [
-        ...npmLaunch.prefixArgs,
+      const child = spawnFn(managedLaunch ? managedLaunch.file : npmLaunch!.file, managedLaunch ? managedLaunch.args : [
+        ...npmLaunch!.prefixArgs,
         ...fixedNpmArgs({
           packageSpec: packageSpec(context.baseDir, context.machineId, "latest"),
           command: "replace",
@@ -699,7 +715,8 @@ export function createDaemonSelfUpdateHandler(
         removeIntentIfMatches(context.baseDir, context.machineId, requestId);
         const delayMs = DEFAULT_RETRY_DELAYS_MS[attempt];
         if (
-          allowRetry
+          !managedLaunch
+          && allowRetry
           && delayMs !== undefined
           && !deps.stopSignal?.aborted
           && isRetryablePropagationOutput(attemptOutput)
@@ -754,19 +771,50 @@ export function createDaemonSelfUpdateHandler(
       const current = readDaemonOwnership(readPidFile(pidfilePathById(context.baseDir, context.machineId)));
       if (!current || !sameDaemonOwnership(current, context)) throw new Error("daemon ownership changed before update launch");
       const platform = deps.npmLaunchPlatform ?? process.platform;
-      const installSource = resolveDaemonInstallSource({
-        explicit: context.installSource,
-        env: deps.npmLaunchEnv ?? process.env,
-      });
+      const baseEnv = deps.npmLaunchEnv ?? process.env;
+      const installSource = resolveDaemonInstallSource({ explicit: context.installSource, env: baseEnv });
       if (installSource === "managed-slot") {
-        appendUpdateLog(context.baseDir, context.machineId, "self_update_managed_externally", {
-          installSource,
+        const managedRoot = resolveManagedRoot(baseEnv);
+        if (!managedRoot) throw new Error("managed runtime root unavailable");
+        const runningVersion = context.daemonVersion ?? readDaemonVersion();
+        requestId = crypto.randomUUID();
+        const saveIntent = (extra?: Partial<DaemonUpdateIntent>) => writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), {
+          schemaVersion: UPDATE_INTENT_SCHEMA_VERSION, requestId, priorVersion: runningVersion, ...extra, ...current,
         });
-        deps.logger?.warn("daemon self-update skipped: managed-slot updates are owned by desktop runtime", {
-          machineId: context.machineId,
-          installSource,
-        });
-        emitStatus({ phase: "failed", code: "update_failed" });
+        saveIntent();
+        preparingLaunch = true;
+        void prepareManagedSlotUpdate({
+          managedRoot, runningVersion, env: baseEnv, nodePath: deps.npmLaunchNodePath ?? process.execPath,
+          fetchFn: deps.managedSlotFetch, publicKeys: deps.managedSlotPublicKeys, signal: deps.stopSignal, skipHealthCheck: deps.managedSlotSkipHealthCheck,
+        })
+          .then((prepared) => {
+            preparingLaunch = false;
+            if (deps.stopSignal?.aborted) {
+              removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+              return;
+            }
+            if (prepared.status === "not_newer" || !prepared.nextVersion || !prepared.nextEntryPath) {
+              removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+              appendUpdateLog(context.baseDir, context.machineId, "managed_slot_not_newer", { runningVersion });
+              emitStatus({ phase: "failed", code: "not_newer" });
+              return;
+            }
+            saveIntent({ targetVersion: prepared.nextVersion, minSecurityVersion: prepared.minSecurityVersion, manifestTimestamp: prepared.manifestTimestamp, publishedAt: prepared.publishedAt });
+            spawnPreparedAttempt(0, platform, null, requestId, undefined, {
+              file: deps.npmLaunchNodePath ?? process.execPath,
+              args: ["--use-system-ca", prepared.nextEntryPath, "daemon", "replace", "--id", context.machineId, "--base-dir", context.baseDir, "--request-id", requestId],
+              env: baseEnv,
+              envOverrides: {
+                ALOOK_INSTALL_SOURCE: "managed-slot",
+                ALOOK_MANAGED_ROOT: prepared.managedRoot,
+                ALOOK_DAEMON_SLOT_ID: prepared.nextVersion,
+              },
+            });
+          })
+          .catch((error) => {
+            preparingLaunch = false;
+            handleLaunchError(error);
+          });
         return;
       }
       const npmLaunch = resolveNpmLaunchCommand({
@@ -783,7 +831,6 @@ export function createDaemonSelfUpdateHandler(
         ...current,
       };
       writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
-      const baseEnv = deps.npmLaunchEnv ?? process.env;
       const shouldDetectProxy = !hasExplicitProxyEnv(baseEnv)
         && !deps.stopSignal?.aborted
         && (deps.detectSystemProxy !== undefined || (process.env.NODE_ENV !== "test" && (platform === "darwin" || platform === "win32")));

@@ -15,6 +15,8 @@ mod daemon_manifest;
 #[cfg(desktop)]
 mod daemon_pair_guard;
 #[cfg(desktop)]
+mod external_daemon;
+#[cfg(desktop)]
 mod managed_runtime;
 #[cfg(any(desktop, test))]
 mod desktop_chrome;

@@ -25,7 +25,7 @@ it.each(["0", "1"])("resumes with the current executable and an owned startup re
   mkdirSync(machineDir, { recursive: true });
   const recordPath = join(baseDir, "daemons", `${machineId}.credential.json`);
   const record = JSON.stringify({ schemaVersion: 1, credential: "cmk_resume_spawn_fixture", machineId,
-    serverUrl: "http://fixture.invalid", wsUrl: "ws://fixture.invalid", daemonVersion: readDaemonVersion() });
+    serverUrl: "http://fixture.invalid", wsUrl: "ws://fixture.invalid", daemonVersion: readDaemonVersion(), installSource: "npm" });
   writeFileSync(recordPath, record, { mode: 0o600 });
   const child = new EventEmitter() as ChildProcess;
   Object.assign(child, { pid: 424242, exitCode: null, signalCode: null, unref: vi.fn(), kill: vi.fn(),
@@ -443,5 +443,5 @@ it("daemonStartById uses actual invocation installSource instead of inheriting s
 
   expect(preparedInstallSource).toBe("npm");
   const updatedCred = JSON.parse(readFileSync(recordPath, "utf8"));
-  expect(updatedCred.installSource).toBeUndefined();
+  expect(updatedCred.installSource).toBe("npm");
 });

@@ -824,7 +824,12 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
         return { available: true, reason: null, nodeVersion: "v22.14.0" }
       }
       if (cmd === "daemon_pair") {
-        throw new Error("A daemon pairing request is already in progress.")
+        return {
+          status: "busy",
+          success: false,
+          busy: true,
+          message: "A connection request is already in progress.",
+        }
       }
       throw new Error(`unexpected ${cmd}`)
     })
@@ -1248,9 +1253,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     expect(screen.getByTestId("has-continue-offline")).toHaveTextContent("false")
     fireEvent.click(screen.getByText("Retry"))
-    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry", {
-      bypassCachedSlot: true,
-    })
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
     expect(mocks.recordClientErrorBreadcrumb).toHaveBeenCalledWith("boot:retry")
     expect(mocks.reportClientError).toHaveBeenCalledWith(
       "Desktop runtime boot retry",
@@ -1383,24 +1386,17 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     okView.unmount()
   })
 
-  it("synchronously transitions to checking on Try again after local launch error and waits for native ready before re-launching", async () => {
+  it("re-runs local launch cleanly on Try again without Web deciding force-reprovision (single Rust retry authority)", async () => {
     let startCalls = 0
-    let resolveRetryInvoke: ((value: unknown) => void) | null = null
-
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
       if (cmd === "daemon_local_machines") return [makeLocalRecord({ running: false })]
       if (cmd === "daemon_start_local") {
         startCalls += 1
         if (startCalls === 1) {
-          return { success: false, alreadyRunning: false, message: "broken cached slot" }
+          return { status: "failed", success: false, alreadyRunning: false, busy: false, message: "broken cached slot" }
         }
-        return { success: true, alreadyRunning: false, message: "connected" }
-      }
-      if (cmd === "desktop_runtime_boot_retry") {
-        return await new Promise((resolve) => {
-          resolveRetryInvoke = resolve
-        })
+        return { status: "started", success: true, alreadyRunning: false, busy: false, message: "connected" }
       }
       return undefined
     })
@@ -1412,52 +1408,14 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
     expect(startCalls).toBe(1)
 
-    // Clicking Try again synchronously leaves native "ready" -> "checking" so daemon_start_local
-    // is NOT invoked on the old slot while Rust is still re-provisioning.
     fireEvent.click(screen.getByText("Retry"))
-    expect(screen.getByTestId("phase")).toHaveTextContent("checking")
-    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry", {
-      bypassCachedSlot: true,
-    })
-
-    // Flush microtasks/ticks while desktop_runtime_boot_retry is still in flight.
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(startCalls).toBe(1)
-    expect(screen.getByTestId("phase")).toHaveTextContent("checking")
-
-    // Resolve retry invoke (still checking/downloading) -> still must NOT launch yet.
-    await act(async () => {
-      resolveRetryInvoke?.({
-        phase: "checking",
-        downloadedBytes: 0,
-        totalBytes: null,
-        currentAsset: null,
-        errorMessage: null,
-        retryable: false,
-      })
-      await Promise.resolve()
-    })
-    expect(startCalls).toBe(1)
-
-    // Once Rust re-emits phase: "ready", local launch runs against the re-provisioned slot and unblocks.
-    act(() => {
-      channels[0]!.onmessage({
-        phase: "ready",
-        downloadedBytes: 0,
-        totalBytes: null,
-        currentAsset: null,
-        errorMessage: null,
-        retryable: false,
-      })
-    })
     await waitFor(() => {
       expect(screen.getByTestId("blocking")).toHaveTextContent("false")
       expect(screen.getByTestId("phase")).toHaveTextContent("ready")
     })
     expect(startCalls).toBe(2)
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry")
   })
 
   it("cancels in-flight auto-pair on timeout so a late eligibility reply never overwrites error back to starting", async () => {
@@ -1567,11 +1525,10 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
   })
 
-  it("skips bypassCachedSlot on auth/busy pair_failed Retry and sets bypassCachedSlot=true on genuine runtime pair_failed Retry", async () => {
+  it("never calls desktop_runtime_boot_retry on pair_failed Retry and lets Rust launcher own retry authority", async () => {
     const pairToken = `cmt_${"e".repeat(32)}`
 
-    // 1) Busy/auth pair_failed -> Try again must NOT call desktop_runtime_boot_retry(bypassCachedSlot: true).
-    let busyAttempt = 0
+    let attempt = 0
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
       if (cmd === "daemon_local_machines") return []
@@ -1584,11 +1541,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         }
       }
       if (cmd === "daemon_pair") {
-        busyAttempt += 1
-        if (busyAttempt === 1) {
-          return { success: false, message: "A connection request is already in progress." }
+        attempt += 1
+        if (attempt === 1) {
+          return { status: "busy", success: false, busy: true, message: "A connection request is already in progress." }
         }
-        return { success: true, message: "This computer is connected.", machineId: "cm_busy_ok" }
+        return { status: "started", success: true, busy: false, message: "This computer is connected.", machineId: "cm_busy_ok" }
       }
       return undefined
     })
@@ -1597,7 +1554,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       expiresAt: "2026-12-23T01:00:00Z",
     })
 
-    const busyView = renderBootHarness()
+    const view = renderBootHarness()
     await waitFor(() => {
       expect(screen.getByTestId("phase")).toHaveTextContent("error")
     })
@@ -1605,47 +1562,76 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     await waitFor(() => {
       expect(screen.getByTestId("blocking")).toHaveTextContent("false")
     })
+    expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry")
     expect(mocks.tauriInvoke).not.toHaveBeenCalledWith("desktop_runtime_boot_retry", expect.anything())
-    busyView.unmount()
+    view.unmount()
+  })
 
-    // 2) Genuine runtime/launch pair_failed -> Try again MUST call desktop_runtime_boot_retry({ bypassCachedSlot: true }).
-    resetDesktopRuntimeBootForTest()
-    resetDesktopLocalDaemonForTest()
+  it("bypasses Logo boot download immediately on explicit running external bridge (account-first) and emits external_bridge_reused", async () => {
     mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
-      if (cmd === "daemon_local_machines") return []
-      if (cmd === "daemon_auto_pair_eligibility") {
+      if (cmd === "desktop_runtime_boot_listen") {
         return {
-          eligible: true,
-          pairGuardBlocked: false,
-          hasOwnedLocalMachine: false,
-          manualStopSuppressed: false,
-        }
-      }
-      if (cmd === "daemon_pair") {
-        return { success: false, message: "ERR_MODULE_NOT_FOUND: broken managed slot" }
-      }
-      if (cmd === "desktop_runtime_boot_retry") {
-        return {
-          phase: "checking",
-          downloadedBytes: 0,
-          totalBytes: null,
-          currentAsset: null,
-          errorMessage: null,
-          retryable: false,
+          registrationId: 44,
+          snapshot: {
+            phase: "downloading",
+            downloadedBytes: 1_024,
+            totalBytes: 50_000_000,
+            currentAsset: "runtime",
+            errorMessage: null,
+            retryable: false,
+          },
         }
       }
       return undefined
     })
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: true,
+      machineId: "cm_ext000001",
+      ownerUserId: "u_alice",
+      installSource: "npm",
+    })
 
+    const view = renderBootHarness()
+    await waitFor(() => {
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+      expect(screen.getByTestId("phase")).toHaveTextContent("ready")
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+    })
+    expect(mocks.syncDesktopActiveAccount).toHaveBeenCalledWith("u_alice")
+    expect(mocks.reportClientError).toHaveBeenCalledWith(
+      "Desktop reused running external daemon bridge",
+      expect.objectContaining({
+        kind: "external_bridge_reused",
+        boundary: "desktop_runtime_boot",
+        code: "external_bridge_reused",
+        noStack: true,
+        breadcrumbs: [],
+        state: expect.objectContaining({
+          installSource: "external",
+          durationMs: expect.any(Number),
+        }),
+      }),
+    )
+    const callText = JSON.stringify(mocks.reportClientError.mock.calls)
+    expect(callText).not.toContain("cm_ext000001")
+    expect(callText).not.toContain("u_alice")
+    view.unmount()
+
+    // Missing/unknown installSource NEVER proves external and stays on downloading boot screen.
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.reportClientError.mockClear()
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: true,
+      machineId: "cm_unknown01",
+      ownerUserId: "u_alice",
+    })
     renderBootHarness()
     await waitFor(() => {
-      expect(screen.getByTestId("phase")).toHaveTextContent("error")
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+      expect(screen.getByTestId("phase")).toHaveTextContent("downloading")
     })
-    fireEvent.click(screen.getByText("Retry"))
-    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry", {
-      bypassCachedSlot: true,
-    })
+    expect(mocks.reportClientError).not.toHaveBeenCalled()
   })
 
   it("aligns LOCAL_BOOT_STEP_TIMEOUT_MS strictly above Rust DAEMON_PAIR_TIMEOUT (75s > 60s)", () => {
@@ -2192,9 +2178,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       expect(screen.getByTestId("blocking")).toHaveTextContent("false")
       expect(screen.getByTestId("phase")).toHaveTextContent("ready")
     })
-    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry", {
-      bypassCachedSlot: false,
-    })
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
   })
 
   it("tracks truthful startingStage (start_local vs auto_pair) and advances startingElapsedMs without silently skipping", async () => {
@@ -2662,5 +2646,161 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("bridge_unavailable")
     })
     wrongMachineView.unmount()
+  })
+
+  it("Account B signs in while Account A runs an external bridge: never reuses Account A bridge and never aborts in-flight daemon_pair on boot-phase updates", async () => {
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: true,
+      machineId: "cm_alice_ext01",
+      ownerUserId: "u_alice",
+      installSource: "external",
+    })
+
+    let resolvePair: ((value: unknown) => void) | null = null
+    let pairCalls = 0
+
+    mocks.apiFetch.mockResolvedValue({
+      tokenId: "cmt_0123456789abcdef0123456789abcdef",
+      expiresAt: "2026-12-24T12:15:00.000Z",
+    })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") {
+        return {
+          registrationId: 77,
+          snapshot: {
+            phase: "downloading",
+            downloadedBytes: 100,
+            totalBytes: 1000,
+            currentAsset: "runtime",
+            errorMessage: null,
+            retryable: false,
+          },
+        }
+      }
+      if (cmd === "desktop_runtime_boot_unlisten") return undefined
+      if (cmd === "desktop_set_active_account") return 1
+      if (cmd === "daemon_local_machines") return { status: "known", machines: [] }
+      if (cmd === "daemon_auto_pair_eligibility") {
+        return {
+          eligible: true,
+          pairGuardBlocked: false,
+          pairInProgress: false,
+          hasOwnedLocalMachine: false,
+          discoveryUnknown: false,
+        }
+      }
+      if (cmd === "daemon_pair") {
+        pairCalls += 1
+        return await new Promise((resolve) => {
+          resolvePair = resolve
+        })
+      }
+      return undefined
+    })
+
+    const view = renderBootHarness({ accountId: "u_bob" })
+    // While downloading, Account B MUST NOT reuse Account A's external bridge.
+    await waitFor(() => {
+      expect(screen.getByTestId("phase")).toHaveTextContent("downloading")
+      expect(screen.getByTestId("blocking")).toHaveTextContent("true")
+    })
+    expect(screen.getByTestId("connection-outcome")).not.toHaveTextContent("connected")
+
+    // Transition native boot to ready so Account B begins daemon_pair.
+    await act(async () => {
+      channels.at(-1)?.onmessage?.({
+        phase: "ready",
+        downloadedBytes: 1000,
+        totalBytes: 1000,
+        currentAsset: null,
+        errorMessage: null,
+        retryable: false,
+      })
+    })
+    await waitFor(() => expect(pairCalls).toBe(1))
+
+    // Unrelated native boot-phase flicker mid-pair MUST NOT abort the in-flight daemon_pair or trigger a second pair.
+    await act(async () => {
+      channels.at(-1)?.onmessage?.({
+        phase: "checking",
+        downloadedBytes: 0,
+        totalBytes: null,
+        currentAsset: null,
+        errorMessage: null,
+        retryable: false,
+      })
+      channels.at(-1)?.onmessage?.({
+        phase: "ready",
+        downloadedBytes: 1000,
+        totalBytes: 1000,
+        currentAsset: null,
+        errorMessage: null,
+        retryable: false,
+      })
+    })
+    expect(pairCalls).toBe(1)
+
+    await act(async () => {
+      resolvePair?.({
+        status: "started",
+        success: true,
+        busy: false,
+        message: "Connected",
+        machineId: "cm_bob_local01",
+      })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+      expect(screen.getByTestId("blocking")).toHaveTextContent("false")
+    })
+    expect(pairCalls).toBe(1)
+    view.unmount()
+  })
+
+  it("does not wedge in Starting when boot phase flickers mid-startLocalDaemon and launch then fails", async () => {
+    resetDesktopRuntimeBootForTest()
+    resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false, machineId: null, ownerUserId: null })
+    mocks.apiFetch.mockResolvedValue({ status: "offline" })
+
+    let rejectStart: ((err: Error) => void) | null = null
+    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "desktop_runtime_boot_listen") return READY_LISTEN_RESULT
+      if (cmd === "desktop_runtime_boot_unlisten") return undefined
+      if (cmd === "desktop_set_active_account") return 1
+      if (cmd === "daemon_local_machines") {
+        return { status: "known", machines: [makeLocalRecord({ machineId: "cm_owned01", running: false, hasLaunchRecord: true })] }
+      }
+      if (cmd === "daemon_start_local") {
+        return await new Promise((_resolve, reject) => {
+          rejectStart = reject
+        })
+      }
+      return undefined
+    })
+
+    const view = renderBootHarness()
+    await waitFor(() => expect(rejectStart).not.toBeNull())
+    expect(screen.getByTestId("phase")).toHaveTextContent("starting")
+
+    // Unrelated boot-phase flicker runs effect cleanup (effectDisposed = true) while startLocalDaemon stays in-flight.
+    await act(async () => {
+      channels.at(-1)?.onmessage?.({ phase: "checking", downloadedBytes: 0, totalBytes: null, currentAsset: null, errorMessage: null, retryable: false })
+      channels.at(-1)?.onmessage?.({ phase: "ready", downloadedBytes: 0, totalBytes: null, currentAsset: null, errorMessage: null, retryable: false })
+    })
+
+    // Failure after flicker MUST transition cleanly to error (NEVER wedge in Starting).
+    await act(async () => {
+      rejectStart?.(new Error("local start failed"))
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("error")
+      expect(screen.getByTestId("phase")).toHaveTextContent("error")
+    })
+    view.unmount()
   })
 })

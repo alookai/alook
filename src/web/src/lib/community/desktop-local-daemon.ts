@@ -27,18 +27,36 @@ export type LocalDaemonMachine = {
   running: boolean
   busy: boolean
   hasLaunchRecord: boolean
+  installSource?: "external" | "managed" | null
 }
 
 export type LocalDaemonDiscoveryResult =
   | { status: "known"; machines: readonly LocalDaemonMachine[] }
   | { status: "unknown"; reason: string }
 
+type LocalDaemonStartStatus = "started" | "already_running" | "busy" | "failed"
+type LocalDaemonPairStatus = "started" | "busy" | "cancelled" | "failed"
+
 export type LocalDaemonStartResult = {
+  status: LocalDaemonStartStatus
   success: boolean
   alreadyRunning: boolean
   busy: boolean
   message: string
   bootTiming?: DesktopBootReceiptTiming
+  failureStage?: string | null
+  credentialDelivered?: boolean
+}
+
+export type LocalDaemonPairResult = {
+  status: LocalDaemonPairStatus
+  success: boolean
+  busy: boolean
+  message: string
+  machineId: string | null
+  bootTiming?: DesktopBootReceiptTiming
+  failureStage?: string | null
+  credentialDelivered?: boolean
 }
 
 export type AutoPairEligibility = {
@@ -118,18 +136,26 @@ export function findLocalMachineForAccount(
   ) ?? null
 }
 
+function normalizeInstallSource(raw: unknown): "external" | "managed" | null {
+  if (raw === "external" || raw === "npm") return "external"
+  if (raw === "managed" || raw === "managed-slot") return "managed"
+  return null
+}
+
 function normalizeLocalMachine(raw: unknown): LocalDaemonMachine | null {
   if (!raw || typeof raw !== "object") return null
   const r = raw as Record<string, unknown>
   const machineId = typeof r.machineId === "string" ? r.machineId.trim() : ""
   if (!machineId) return null
   const ownerUserId = typeof r.ownerUserId === "string" && r.ownerUserId.trim() ? r.ownerUserId.trim() : null
+  const installSource = normalizeInstallSource(r.installSource)
   return {
     machineId,
     ownerUserId,
     running: r.running === true,
     busy: r.busy === true,
     hasLaunchRecord: r.hasLaunchRecord === true,
+    ...(installSource ? { installSource } : {}),
   }
 }
 
@@ -141,6 +167,7 @@ function localMachinesEqual(a: readonly LocalDaemonMachine[], b: readonly LocalD
       && item.running === other.running
       && item.busy === other.busy
       && item.hasLaunchRecord === other.hasLaunchRecord
+      && (item.installSource ?? null) === (other.installSource ?? null)
   })
 }
 
@@ -218,48 +245,42 @@ function resolveOwnerInvocationArgs(context?: DesktopDaemonOwnerContext): {
   }
 }
 
+type RawDaemonCmdResult = {
+  status?: unknown; success?: unknown; alreadyRunning?: unknown; busy?: unknown;
+  message?: unknown; machineId?: unknown; bootTiming?: unknown; failureStage?: unknown; credentialDelivered?: unknown;
+}
+
+function parseDaemonCmdMeta(result: RawDaemonCmdResult | undefined) {
+  const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
+  const failureStage = typeof result?.failureStage === "string" && result.failureStage.trim() ? result.failureStage.trim() : null
+  return {
+    message: typeof result?.message === "string" ? result.message : "",
+    ...(bootTiming ? { bootTiming } : {}),
+    ...(failureStage ? { failureStage } : {}),
+    ...(result?.credentialDelivered === true ? { credentialDelivered: true } : {}),
+  }
+}
+
 export async function startLocalDaemon(
   machineId: string,
   ownerContext?: DesktopDaemonOwnerContext,
 ): Promise<LocalDaemonStartResult> {
   if (!isDesktopLocalDaemonSupported()) {
-    return {
-      success: false,
-      alreadyRunning: false,
-      busy: false,
-      message: "Local reconnection is unavailable on this client.",
-    }
+    return { status: "failed", success: false, alreadyRunning: false, busy: false, message: "Local reconnection is unavailable on this client." }
   }
   try {
-    const result = await tauriInvoke<{
-      success?: unknown
-      alreadyRunning?: unknown
-      busy?: unknown
-      message?: unknown
-      bootTiming?: unknown
-    }>(
-      "daemon_start_local",
-      {
-        machineId,
-        ...resolveOwnerInvocationArgs(ownerContext),
-      },
-    )
-    const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
-    const success = result?.success === true
-    const rawAlreadyRunning = result?.alreadyRunning === true
-    const legacyBusy = !success && rawAlreadyRunning && result?.busy === undefined
-    const busy = result?.busy === true || legacyBusy
-    return {
-      success,
-      alreadyRunning: !busy && rawAlreadyRunning,
-      busy,
-      message: typeof result?.message === "string" ? result.message : "",
-      ...(bootTiming ? { bootTiming } : {}),
-    }
+    const result = await tauriInvoke<RawDaemonCmdResult>("daemon_start_local", { machineId, ...resolveOwnerInvocationArgs(ownerContext) })
+    const raw = result?.status
+    const status: LocalDaemonStartStatus = raw === "started" || raw === "already_running" || raw === "busy" || raw === "failed"
+      ? raw
+      : result?.busy === true || (result?.success !== true && result?.alreadyRunning === true && result?.busy === undefined)
+        ? "busy"
+        : result?.alreadyRunning === true ? "already_running" : result?.success === true ? "started" : "failed"
+    return { status, success: status === "started" || status === "already_running", alreadyRunning: status === "already_running", busy: status === "busy", ...parseDaemonCmdMeta(result) }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Couldn't reconnect this computer."
-    return { success: false, alreadyRunning: false, busy: false, message }
+    return { status: "failed", success: false, alreadyRunning: false, busy: false, message }
   }
 }
 
@@ -330,43 +351,31 @@ export async function pairLocalDaemon(
   machineKey: string,
   machineId: string | null = null,
   ownerContext?: DesktopDaemonOwnerContext,
-): Promise<{ success: boolean; message: string; machineId: string | null; bootTiming?: DesktopBootReceiptTiming }> {
+): Promise<LocalDaemonPairResult> {
   if (!isDesktopLocalDaemonSupported()) {
-    return { success: false, message: "Local pairing is unavailable on this client.", machineId: null }
+    return { status: "failed", success: false, busy: false, message: "Local pairing is unavailable on this client.", machineId: null }
   }
   const trimmedKey = machineKey.trim()
   if (!trimmedKey.startsWith("cmt_") && !trimmedKey.startsWith("cmk_")) {
-    return { success: false, message: "Invalid pairing token.", machineId: null }
+    return { status: "failed", success: false, busy: false, message: "Invalid pairing token.", machineId: null }
   }
   try {
-    const result = await tauriInvoke<{
-      success?: unknown
-      message?: unknown
-      machineId?: unknown
-      bootTiming?: unknown
-    }>("daemon_pair", {
+    const ownerArgs = resolveOwnerInvocationArgs(ownerContext)
+    const result = await tauriInvoke<RawDaemonCmdResult>("daemon_pair", {
       machineKey: trimmedKey,
       machineId,
-      ...resolveOwnerInvocationArgs(ownerContext),
+      ...(ownerArgs.expectedOwnerUserId !== null ? { expectedOwnerUserId: ownerArgs.expectedOwnerUserId } : {}),
+      ...(ownerArgs.authGeneration !== null ? { authGeneration: ownerArgs.authGeneration } : {}),
     })
-    const pairedMachineId =
-      typeof result?.machineId === "string" && result.machineId.trim().length > 0
-        ? result.machineId.trim()
-        : null
-    const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
-    return {
-      success: result?.success === true,
-      message: typeof result?.message === "string" ? result.message : "",
-      machineId: pairedMachineId,
-      ...(bootTiming ? { bootTiming } : {}),
-    }
+    const pairedMachineId = typeof result?.machineId === "string" && result.machineId.trim() ? result.machineId.trim() : null
+    const raw = result?.status
+    const status: LocalDaemonPairStatus = raw === "started" || raw === "busy" || raw === "cancelled" || raw === "failed"
+      ? raw
+      : result?.busy === true ? "busy" : result?.success === true ? "started" : "failed"
+    return { status, success: status === "started", busy: status === "busy", machineId: pairedMachineId, ...parseDaemonCmdMeta(result) }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : typeof error === "string" ? error : "",
-      machineId: null,
-    }
+    return { status: "failed", success: false, busy: false, message: error instanceof Error ? error.message : typeof error === "string" ? error : "", machineId: null }
   }
 }
 

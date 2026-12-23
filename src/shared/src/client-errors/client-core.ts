@@ -24,6 +24,8 @@ export type ClientErrorKind =
   | "native_boot_failed"
   | "updater_failed"
   | "daemon_lifecycle_event"
+  | "daemon_update_outcome"
+  | "external_bridge_reused"
 
 export const CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024
 export const CLIENT_ERROR_MAX_STACK_FRAMES = 8
@@ -60,6 +62,11 @@ export interface ClientErrorState {
   slowestProbeId?: string
   slowestProbeMs?: number
   bootTotalMs?: number
+  updateOutcome?: "updated" | "failed" | "rolled_back" | "timed_out"
+  installSource?: "external" | "managed"
+  fromVersion?: string
+  toVersion?: string
+  durationMs?: number
 }
 
 export interface ClientErrorEventInput {

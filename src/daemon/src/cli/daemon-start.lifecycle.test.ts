@@ -578,6 +578,7 @@ describe("daemon lifecycle ownership cleanup", () => {
       serverUrl: "http://server",
       wsUrl: "ws://server",
       daemonVersion: readDaemonVersion(),
+      installSource: "npm",
     });
     if (process.platform !== "win32") expect(fs.statSync(recordPath).mode & 0o777).toBe(0o600);
   });

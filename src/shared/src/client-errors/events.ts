@@ -89,6 +89,8 @@ export const CLIENT_ERROR_KINDS = [
   "native_boot_failed",
   "updater_failed",
   "daemon_lifecycle_event",
+  "daemon_update_outcome",
+  "external_bridge_reused",
 ] as const satisfies readonly ClientErrorKind[]
 
 export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
@@ -96,7 +98,15 @@ export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
   "sync_online_reconciled",
   "boot_timing",
   "daemon_lifecycle_event",
+  "daemon_update_outcome",
+  "external_bridge_reused",
 ] as const satisfies readonly ClientErrorKind[]
+
+export const DAEMON_UPDATE_OUTCOMES = ["updated", "failed", "rolled_back", "timed_out"] as const
+export const DAEMON_INSTALL_SOURCES = ["external", "managed"] as const
+
+const DAEMON_UPDATE_OUTCOME_SET = new Set<string>(DAEMON_UPDATE_OUTCOMES)
+const DAEMON_INSTALL_SOURCE_SET = new Set<string>(DAEMON_INSTALL_SOURCES)
 
 const LOW_SEVERITY_CLIENT_ERROR_KIND_SET = new Set<ClientErrorKind>(LOW_SEVERITY_CLIENT_ERROR_KINDS)
 
@@ -168,22 +178,8 @@ export interface NormalizedClientErrorEvent {
 
 export interface ClientErrorWaeDataPoint {
   indexes: [string]
-  blobs: [
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-  ]
-  doubles: [number, number]
+  blobs: string[]
+  doubles: number[]
 }
 
 function clampInt(v: unknown, max: number): number | undefined {
@@ -255,6 +251,20 @@ export function normalizeClientErrorEvent(
     if (slowestProbeMs !== undefined) state.slowestProbeMs = slowestProbeMs
     const bootTotalMs = clampInt(rawState.bootTotalMs, 86_400_000)
     if (bootTotalMs !== undefined) state.bootTotalMs = bootTotalMs
+    if (typeof rawState.updateOutcome === "string" && DAEMON_UPDATE_OUTCOME_SET.has(rawState.updateOutcome)) {
+      state.updateOutcome = rawState.updateOutcome as (typeof DAEMON_UPDATE_OUTCOMES)[number]
+    }
+    if (typeof rawState.installSource === "string" && DAEMON_INSTALL_SOURCE_SET.has(rawState.installSource)) {
+      state.installSource = rawState.installSource as (typeof DAEMON_INSTALL_SOURCES)[number]
+    }
+    if (typeof rawState.fromVersion === "string" && CLIENT_ERROR_SEMVER_RE.test(rawState.fromVersion)) {
+      state.fromVersion = rawState.fromVersion
+    }
+    if (typeof rawState.toVersion === "string" && CLIENT_ERROR_SEMVER_RE.test(rawState.toVersion)) {
+      state.toVersion = rawState.toVersion
+    }
+    const durationMs = clampInt(rawState.durationMs, 86_400_000)
+    if (durationMs !== undefined) state.durationMs = durationMs
   }
   const hasState = Object.keys(state).length > 0
   const fingerprint = typeof input.fingerprint === "string" && /^[a-z0-9_-]{4,48}$/.test(input.fingerprint)
@@ -283,7 +293,7 @@ export function normalizeClientErrorEvent(
 }
 
 export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): ClientErrorWaeDataPoint {
-  return {
+  const point: ClientErrorWaeDataPoint = {
     indexes: [`${e.platform}:${e.appVersion || "unknown"}:${e.kind}`.slice(0, CLIENT_ERROR_MAX_INDEX_BYTES)],
     blobs: [
       e.platform,
@@ -302,6 +312,11 @@ export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): Client
     ],
     doubles: [1, e.state?.bootTotalMs ?? e.state?.discoveryTotalMs ?? e.state?.recoveryAttempt ?? 0],
   }
+  if (e.kind === "daemon_update_outcome" || e.kind === "external_bridge_reused") {
+    point.blobs.push(e.state?.updateOutcome ?? "", e.state?.installSource ?? "")
+    point.doubles.push(e.state?.durationMs ?? 0)
+  }
+  return point
 }
 
 export function resetClientErrorTelemetryForTests(): void {

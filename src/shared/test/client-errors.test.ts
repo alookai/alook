@@ -491,18 +491,26 @@ describe("@alook/shared/client-errors", () => {
     expect(CLIENT_ERROR_KINDS).toContain("sync_online_reconciled")
     expect(CLIENT_ERROR_KINDS).toContain("boot_timing")
     expect(CLIENT_ERROR_KINDS).toContain("daemon_lifecycle_event")
+    expect(CLIENT_ERROR_KINDS).toContain("daemon_update_outcome")
+    expect(CLIENT_ERROR_KINDS).toContain("external_bridge_reused")
     expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("boot_timing")
+    expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("daemon_update_outcome")
+    expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("external_bridge_reused")
     expect(NATIVE_CLIENT_ERROR_KINDS).toContain("daemon_lifecycle_event")
     expect(LOW_SEVERITY_CLIENT_ERROR_KINDS).toEqual([
       "agent_runtime_error",
       "sync_online_reconciled",
       "boot_timing",
       "daemon_lifecycle_event",
+      "daemon_update_outcome",
+      "external_bridge_reused",
     ])
     expect(isLowSeverityClientErrorKind("agent_runtime_error")).toBe(true)
     expect(isLowSeverityClientErrorKind("sync_online_reconciled")).toBe(true)
     expect(isLowSeverityClientErrorKind("boot_timing")).toBe(true)
     expect(isLowSeverityClientErrorKind("daemon_lifecycle_event")).toBe(true)
+    expect(isLowSeverityClientErrorKind("daemon_update_outcome")).toBe(true)
+    expect(isLowSeverityClientErrorKind("external_bridge_reused")).toBe(true)
     expect(isLowSeverityClientErrorKind("js_error")).toBe(false)
     expect(isLowSeverityClientErrorKind("ui_load_failed")).toBe(false)
     expect(isLowSeverityClientErrorKind("rust_panic")).toBe(false)

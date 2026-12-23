@@ -592,7 +592,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       serverUrl,
       wsUrl,
       daemonVersion,
-      ...(installSource === "managed-slot" ? { installSource } : {}),
+      installSource,
     });
     if (
       process.env.NODE_ENV === "test" &&
@@ -639,9 +639,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
 }
 
 export async function daemonResume(opts: {
-  id: string;
-  baseDir?: string;
-  requestId: string;
+  id: string; baseDir?: string; requestId: string; startupReceiptPath?: string;
 }): Promise<void> {
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(opts.requestId)) throw new Error("invalid replacement request id");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
@@ -665,6 +663,7 @@ export async function daemonResume(opts: {
     expectedMachineId: record.machineId,
     ...(record.ownerUserId ? { expectedOwnerUserId: record.ownerUserId } : {}),
     resumeRequestId: opts.requestId,
+    ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
     ...(record.installSource ? { installSource: record.installSource } : {}),
     runnerEnv,
   });

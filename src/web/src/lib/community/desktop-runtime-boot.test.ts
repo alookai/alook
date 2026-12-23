@@ -221,9 +221,7 @@ describe("desktop-runtime-boot store", () => {
 
     const retried = await retryDesktopRuntimeBootNative()
     expect(retried.phase).toBe("checking")
-    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry", {
-      bypassCachedSlot: true,
-    })
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
 
     unsubscribe()
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_unlisten", {
@@ -286,9 +284,7 @@ describe("desktop-runtime-boot store", () => {
     // Calling retry must synchronously leave "ready" -> "checking" BEFORE the invoke resolves.
     const retryPromise = retryDesktopRuntimeBootNative()
     expect(getDesktopRuntimeBootSnapshot().phase).toBe("checking")
-    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry", {
-      bypassCachedSlot: true,
-    })
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
 
     // If the channel advances to downloading before the invoke returns checking, do not regress.
     createdChannels[0]!.onmessage({

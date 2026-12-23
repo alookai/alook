@@ -17,18 +17,18 @@ export type LocalBootStage =
   | { kind: "reconnect_required"; machineId?: string; reason: "missing_launch_record" | "auth_rejected" }
   | { kind: "incompatible_shell" }
   | { kind: "discovery_unknown"; reason: string }
-  | { kind: "error"; message: string; offline: boolean; retryBypassCachedSlot: boolean }
+  | { kind: "error"; message: string; offline: boolean }
 
 function isNonBlockingLocalBootStage(stage: LocalBootStage): boolean {
   return stage.kind === "connected" || stage.kind === "no_local_needed" || stage.kind === "reconnect_required" || stage.kind === "incompatible_shell"
 }
 
 export function makeOfflineBootErrorStage(): LocalBootStage {
-  return { kind: "error", message: OFFLINE_BOOT_ERROR_MESSAGE, offline: true, retryBypassCachedSlot: false }
+  return { kind: "error", message: OFFLINE_BOOT_ERROR_MESSAGE, offline: true }
 }
 
-export function makeGenericBootErrorStage(retryBypassCachedSlot = false): LocalBootStage {
-  return { kind: "error", message: GENERIC_BOOT_ERROR_MESSAGE, offline: false, retryBypassCachedSlot }
+export function makeGenericBootErrorStage(): LocalBootStage {
+  return { kind: "error", message: GENERIC_BOOT_ERROR_MESSAGE, offline: false }
 }
 
 export interface DesktopRuntimeBootStateProjection {
@@ -52,13 +52,16 @@ export function buildDesktopRuntimeBootState({
   if (!desktop) {
     return { ...base, downloadedBytes: 0, totalBytes: null, blocking: false, phase: "ready", connectionOutcome: { kind: "no_local_needed", reason: "signed_out_or_non_desktop" } }
   }
+  if (localStage.kind === "connected") {
+    return { ...base, blocking: false, phase: "ready", connectionOutcome: localStage }
+  }
   if (nativeSnapshot.phase === "downloading" || nativeSnapshot.phase === "verifying" || nativeSnapshot.phase === "checking" || nativeSnapshot.phase === "error") {
     const offline = isBrowserOffline()
     const errorMessage = offline ? OFFLINE_BOOT_ERROR_MESSAGE : nativeSnapshot.errorMessage
     return {
       ...base, blocking: true, phase: nativeSnapshot.phase, offline, errorMessage, checkingRevealed,
       connectionOutcome: nativeSnapshot.phase === "error"
-        ? { kind: "error", message: errorMessage ?? GENERIC_BOOT_ERROR_MESSAGE, offline, retryBypassCachedSlot: true }
+        ? { kind: "error", message: errorMessage ?? GENERIC_BOOT_ERROR_MESSAGE, offline }
         : { kind: "pending", step: "checking" },
     }
   }
@@ -90,15 +93,15 @@ export type UnifiedCmtAutoPairOutcome =
   | { kind: "pair_failed"; message: string }
   | { kind: "request_failed" }
 
-export function isNonRuntimePairFailure(message: string): boolean {
-  return /active desktop account|expected desktop account|belongs to a different account|already in progress|busy|cancelled|canceled|invalid pairing token|unavailable on this client/i.test(message)
+export function isExternalBridgeInstallSource(installSource: string | null | undefined): boolean {
+  return installSource === "npm" || installSource === "external"
 }
 
 export function isBridgeVerifiedForMachine(
-  bridge: { available?: boolean; ownerUserId?: string | null; machineId?: string | null } | null | undefined,
+  bridge: { available?: boolean; ownerUserId?: string | null; machineId?: string | null; installSource?: string | null } | null | undefined,
   accountId: string,
   expectedMachineId?: string | null,
-): bridge is { available: true; ownerUserId: string; machineId: string } {
+): bridge is { available: true; ownerUserId: string; machineId: string; installSource?: string | null } {
   if (!bridge?.available || bridge.ownerUserId !== accountId || !bridge.machineId) return false
   return !expectedMachineId || bridge.machineId === expectedMachineId
 }
@@ -195,7 +198,7 @@ export async function runUnifiedCmtAutoPair({
     if (!synced || synced.userId !== accountId) return { kind: "discovery_unknown", reason: "account_unsynced" }
     const paired = await pairLocalDaemon(tokenId, null, { expectedOwnerUserId: synced.userId, authGeneration: synced.authGeneration })
     if (isCancelled()) return { kind: "cancelled" }
-    if (!paired.success) return { kind: "pair_failed", message: paired.message }
+    if (!paired.success) return paired.busy ? { kind: "pair_in_progress" } : { kind: "pair_failed", message: paired.message }
     const [refreshedDiscovery, refreshedBridge] = await Promise.all([
       discoverLocalDaemonMachines(),
       refreshLocalBridgeStatus().catch(() => null),

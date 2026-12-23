@@ -19,6 +19,8 @@ pub struct LocalDaemonMachine {
     pub running: bool,
     pub busy: bool,
     pub has_launch_record: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_source: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,29 +50,45 @@ impl DeletedLocalMachineCleanupOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct DeletedLocalMachineCleanupResult { pub outcome: String }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LocalDaemonStartOutcome {
+    Started { message: String, boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming> },
+    AlreadyRunning { message: String },
+    Busy { message: String },
+    Failed { message: String, failure_stage: Option<String>, credential_delivered: bool },
+}
+
+impl LocalDaemonStartOutcome {
+    fn failed(msg: impl Into<String>, stage: &str, delivered: bool) -> Self {
+        Self::Failed { message: msg.into(), failure_stage: Some(stage.into()), credential_delivered: delivered }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalDaemonStartResult {
+    pub status: String,
     pub success: bool,
     pub already_running: bool,
     pub busy: bool,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_stage: Option<String>,
+    #[serde(default)]
+    pub credential_delivered: bool,
 }
 
-impl LocalDaemonStartResult {
-    fn new(success: bool, already_running: bool, busy: bool, message: impl Into<String>) -> Self {
-        Self { success, already_running, busy, message: message.into(), boot_timing: None }
-    }
-
-    fn with_boot_timing(
-        success: bool,
-        already_running: bool,
-        message: impl Into<String>,
-        boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
-    ) -> Self {
-        Self { success, already_running, busy: false, message: message.into(), boot_timing }
+impl From<LocalDaemonStartOutcome> for LocalDaemonStartResult {
+    fn from(outcome: LocalDaemonStartOutcome) -> Self {
+        let (status, success, already_running, busy, message, boot_timing, failure_stage, credential_delivered) = match outcome {
+            LocalDaemonStartOutcome::Started { message, boot_timing } => ("started", true, false, false, message, boot_timing, None, false),
+            LocalDaemonStartOutcome::AlreadyRunning { message } => ("already_running", true, true, false, message, None, None, false),
+            LocalDaemonStartOutcome::Busy { message } => ("busy", false, false, true, message, None, Some("busy".into()), false),
+            LocalDaemonStartOutcome::Failed { message, failure_stage, credential_delivered } => ("failed", false, false, false, message, None, failure_stage, credential_delivered),
+        };
+        Self { status: status.into(), success, already_running, busy, message, boot_timing, failure_stage, credential_delivered }
     }
 }
 
@@ -84,6 +102,15 @@ struct CredentialFileRecord {
     server_url: Option<String>,
     ws_url: Option<String>,
     daemon_version: Option<String>,
+    install_source: Option<String>,
+}
+
+pub(crate) fn normalize_install_source(raw: Option<&str>) -> Option<String> {
+    match raw.map(str::trim) {
+        Some("npm" | "external") => Some("external".to_string()),
+        Some("managed-slot" | "managed") => Some("managed".to_string()),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -150,7 +177,7 @@ fn parse_credential_record(
     expected_machine_id: &str,
     expected_server_url: &str,
     expected_ws_url: &str,
-) -> Result<Option<(Option<String>, bool)>, &'static str> {
+) -> Result<Option<(Option<String>, bool, Option<String>)>, &'static str> {
     let raw = read_bounded_regular_file(path).ok_or("credential_unreadable")?;
     let parsed: CredentialFileRecord = serde_json::from_str(&raw).map_err(|_| "credential_corrupt")?;
     let credential = parsed.credential.as_deref().ok_or("credential_invalid")?;
@@ -174,7 +201,8 @@ fn parse_credential_record(
         && parsed.server_url.as_deref().is_some_and(|url| normalize_url(url) == expected_server)
         && parsed.ws_url.as_deref().is_some_and(|url| normalize_url(url) == expected_ws)
         && parsed.daemon_version.as_deref().and_then(parse_semver).is_some();
-    Ok(Some((owner_user_id, has_launch_record)))
+    let install_source = normalize_install_source(parsed.install_source.as_deref());
+    Ok(Some((owner_user_id, has_launch_record, install_source)))
 }
 
 pub(crate) fn discover_local_daemons_with<F: FnMut(u32) -> ProcessLiveness>(
@@ -202,7 +230,7 @@ pub(crate) fn discover_local_daemons_with<F: FnMut(u32) -> ProcessLiveness>(
                 }
                 if let Some(machine_id) = name.strip_suffix(".credential.json") {
                     if !valid_machine_id(machine_id) { continue; }
-                    let (owner_user_id, has_launch_record) = match parse_credential_record(&entry_path, machine_id, expected_server_url, expected_ws_url) {
+                    let (owner_user_id, has_launch_record, install_source) = match parse_credential_record(&entry_path, machine_id, expected_server_url, expected_ws_url) {
                         Ok(Some(v)) => { known_machine_ids.push(machine_id.to_string()); v }
                         Ok(None) => { known_machine_ids.push(machine_id.to_string()); continue; }
                         Err(reason) => return LocalDaemonDiscoveryOutcome::Unknown { reason: reason.into() },
@@ -217,6 +245,7 @@ pub(crate) fn discover_local_daemons_with<F: FnMut(u32) -> ProcessLiveness>(
                             || pidfile_liveness_with(&machine_dir.join("daemon.launch.lock"), &mut probe) != ProcessLiveness::Dead
                             || pidfile_liveness_with(&machine_dir.join("daemon.replace.lock"), &mut probe) != ProcessLiveness::Dead,
                         has_launch_record,
+                        install_source,
                     });
                     continue;
                 }
@@ -252,7 +281,7 @@ pub(crate) fn inspect_reconnect_local_ownership(
     expected_server_url: &str,
     expected_ws_url: &str,
     active_owner: &str,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     if !valid_machine_id(machine_id) {
         return Err("invalid Community machine identity".to_string());
     }
@@ -279,7 +308,7 @@ pub(crate) fn inspect_reconnect_local_ownership(
             }
             let legacy_key = base_dir.join("machine.key");
             match std::fs::symlink_metadata(&legacy_key) {
-                Err(key_err) if key_err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(key_err) if key_err.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Ok(_) => Err(
                     "Legacy local machine credential cannot be verified for this account."
                         .to_string(),
@@ -289,7 +318,7 @@ pub(crate) fn inspect_reconnect_local_ownership(
         }
         Err(_) => Err("Unable to verify local machine ownership.".to_string()),
         Ok(_) => {
-            let Ok(Some((record_owner, _))) =
+            let Ok(Some((record_owner, _, install_source))) =
                 parse_credential_record(&cred_path, machine_id, expected_server_url, expected_ws_url)
             else {
                 return Err(
@@ -298,7 +327,7 @@ pub(crate) fn inspect_reconnect_local_ownership(
                 );
             };
             match record_owner.as_deref() {
-                Some(found) if found == owner => Ok(()),
+                Some(found) if found == owner => Ok(install_source),
                 Some(_) => Err("This machine belongs to a different account.".to_string()),
                 None => Err(
                     "Unable to confirm local machine ownership for this account.".to_string(),
@@ -433,7 +462,7 @@ fn cleanup_deleted_local_machine_with_ops<F: FnMut(u32) -> ProcessLiveness, R: F
     };
     match std::fs::symlink_metadata(&cred_path) {
         Ok(m) if !m.file_type().is_symlink() && m.file_type().is_file() => {
-            let Ok(Some((cred_owner, _))) = parse_credential_record(&cred_path, machine_id, expected_server_url, expected_ws_url) else { return Ok(DeletedLocalMachineCleanupOutcome::Rotated); };
+            let Ok(Some((cred_owner, _, _))) = parse_credential_record(&cred_path, machine_id, expected_server_url, expected_ws_url) else { return Ok(DeletedLocalMachineCleanupOutcome::Rotated); };
             if cred_owner.as_deref() != Some(owner) { return Ok(DeletedLocalMachineCleanupOutcome::Rotated); }
         }
         Ok(_) => return Err("Refusing to access unsafe credential file.".into()),
@@ -522,67 +551,51 @@ pub async fn daemon_start_local(
         auth_generation,
     )?;
     let Some(_pair_guard) = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT) else {
-        return Ok(LocalDaemonStartResult::new(false, false, true, "A connection request is already in progress."));
+        return Ok(LocalDaemonStartOutcome::Busy { message: "A connection request is already in progress.".into() }.into());
     };
     let Some(data_dir) = crate::local_bridge::resolve_daemon_data_dir() else {
-        return Ok(LocalDaemonStartResult::new(false, false, false, "Alook local data folder is unavailable."));
+        return Ok(LocalDaemonStartOutcome::failed("Alook local data folder is unavailable.", "data_dir_unavailable", false).into());
     };
-    let (server_url, ws_url) =
-        crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
+    let (server_url, ws_url) = crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
     let machines = match discover_local_daemons_in(Some(&data_dir), server_url, ws_url, false) {
         LocalDaemonDiscoveryOutcome::Known(d) => d.machines,
         LocalDaemonDiscoveryOutcome::Unknown { .. } => {
-            return Ok(LocalDaemonStartResult::new(false, false, false, "Unable to inspect local Alook connector state."));
+            return Ok(LocalDaemonStartOutcome::failed("Unable to inspect local Alook connector state.", "discovery_unknown", false).into());
         }
     };
+    let preferred_source = machines.iter().find(|m| m.machine_id == machine_id).and_then(|m| m.install_source.clone());
     let args = match plan_local_daemon_start(&machines, &machine_id, &data_dir, Some(&owner))? {
-        LocalStartPlan::AlreadyRunning => return Ok(LocalDaemonStartResult::new(true, true, false, "This computer is already connected.")),
-        LocalStartPlan::Busy => return Ok(LocalDaemonStartResult::new(false, false, true, "A connection request is already in progress.")),
-        LocalStartPlan::Unavailable(reason) => return Ok(LocalDaemonStartResult::new(false, false, false, reason)),
+        LocalStartPlan::AlreadyRunning => return Ok(LocalDaemonStartOutcome::AlreadyRunning { message: "This computer is already connected.".into() }.into()),
+        LocalStartPlan::Busy => return Ok(LocalDaemonStartOutcome::Busy { message: "A connection request is already in progress.".into() }.into()),
+        LocalStartPlan::Unavailable(reason) => return Ok(LocalDaemonStartOutcome::failed(reason, "unavailable", false).into()),
         LocalStartPlan::Ready(args) => args,
     };
 
     crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
     if let Err(err) = crate::managed_runtime::ensure_private_daemon_data_dirs(&data_dir) {
-        return Ok(LocalDaemonStartResult::new(false, false, false, err));
+        return Ok(LocalDaemonStartOutcome::failed(err, "data_dir_prepare", false).into());
     }
 
     if !crate::app_origin::is_dev_mode() {
-        match crate::daemon_coordinator::run_managed_daemon_command(
-            &args,
-            None,
-            &data_dir,
-            Some(&machine_id),
-            Some(&owner),
-            Some(auth_gen),
-            Some(&coordinator),
-        )
-        .await
-        {
+        return Ok(match crate::daemon_coordinator::run_daemon_command_external_first(
+            &args, None, &data_dir, Some(&machine_id), Some(&owner), Some(auth_gen),
+            preferred_source.as_deref(), Some(&coordinator),
+        ).await {
             Ok(receipt) => {
                 crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
-                coordinator.set_phase("running", None);
-                return Ok(LocalDaemonStartResult::with_boot_timing(
-                    true,
-                    false,
-                    "This computer is connected.",
-                    receipt.boot_timing,
-                ));
+                LocalDaemonStartOutcome::Started { message: "This computer is connected.".into(), boot_timing: receipt.boot_timing }
             }
-            Err(err) => {
-                coordinator.set_phase("error", Some(err.clone()));
-                return Ok(LocalDaemonStartResult::new(false, false, false, err));
-            }
-        }
+            Err(f) => LocalDaemonStartOutcome::failed(f.message, f.stage.as_str(), f.credential_delivered),
+        }.into());
     }
 
     let output = run_daemon(&args).await?;
     crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
     Ok(if output.success {
-        LocalDaemonStartResult::new(true, false, false, "This computer is connected.")
+        LocalDaemonStartOutcome::Started { message: "This computer is connected.".into(), boot_timing: None }
     } else {
-        LocalDaemonStartResult::new(false, false, false, daemon_failure_message(&output.stdout, &output.stderr))
-    })
+        LocalDaemonStartOutcome::failed(daemon_failure_message(&output.stdout, &output.stderr), "runtime_launch", false)
+    }.into())
 }
 
 #[cfg(test)]
@@ -658,6 +671,7 @@ mod tests {
                     running: false,
                     busy: false,
                     has_launch_record: false,
+                    install_source: None,
                 },
                 LocalDaemonMachine {
                     machine_id: "cm_prod00001".to_string(),
@@ -665,6 +679,7 @@ mod tests {
                     running: false,
                     busy: false,
                     has_launch_record: true,
+                    install_source: None,
                 },
             ]
         );
@@ -681,6 +696,7 @@ mod tests {
                     running: false,
                     busy: false,
                     has_launch_record: true,
+                    install_source: None,
                 },
                 LocalDaemonMachine {
                     machine_id: "cm_legacy003".to_string(),
@@ -688,9 +704,18 @@ mod tests {
                     running: false,
                     busy: false,
                     has_launch_record: false,
+                    install_source: None,
                 },
             ]
         );
+
+        // Explicit installSource normalization: missing/unknown never proves external.
+        assert_eq!(normalize_install_source(Some("npm")).as_deref(), Some("external"));
+        assert_eq!(normalize_install_source(Some("external")).as_deref(), Some("external"));
+        assert_eq!(normalize_install_source(Some("managed-slot")).as_deref(), Some("managed"));
+        assert_eq!(normalize_install_source(Some("managed")).as_deref(), Some("managed"));
+        assert_eq!(normalize_install_source(Some("unknown")), None);
+        assert_eq!(normalize_install_source(None), None);
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -805,6 +830,7 @@ mod tests {
                 running: false,
                 busy: false,
                 has_launch_record: true,
+                install_source: Some("external".into()),
             },
             LocalDaemonMachine {
                 machine_id: "cm_running02".into(),
@@ -812,6 +838,7 @@ mod tests {
                 running: true,
                 busy: false,
                 has_launch_record: true,
+                install_source: Some("managed".into()),
             },
             LocalDaemonMachine {
                 machine_id: "cm_busy00003".into(),
@@ -819,6 +846,7 @@ mod tests {
                 running: false,
                 busy: true,
                 has_launch_record: true,
+                install_source: None,
             },
             LocalDaemonMachine {
                 machine_id: "cm_legacy004".into(),
@@ -826,6 +854,7 @@ mod tests {
                 running: false,
                 busy: false,
                 has_launch_record: false,
+                install_source: None,
             },
         ];
 
@@ -986,21 +1015,43 @@ mod tests {
 
     #[test]
     fn local_daemon_start_result_serializes_optional_boot_timing() {
-        let without_timing = serde_json::to_value(LocalDaemonStartResult::new(
-            true,
-            true,
-            false,
-            "This computer is already connected.",
-        ))
-        .unwrap();
+        let already: LocalDaemonStartResult = LocalDaemonStartOutcome::AlreadyRunning {
+            message: "This computer is already connected.".to_string(),
+        }
+        .into();
+        let without_timing = serde_json::to_value(already).unwrap();
         assert!(without_timing.get("bootTiming").is_none());
+        assert_eq!(without_timing["status"], "already_running");
+        assert_eq!(without_timing["success"], true);
+        assert_eq!(without_timing["alreadyRunning"], true);
         assert_eq!(without_timing["busy"], false);
 
-        let with_timing = serde_json::to_value(LocalDaemonStartResult::with_boot_timing(
-            true,
-            false,
-            "This computer is connected.",
-            Some(crate::daemon_coordinator::DaemonStartupBootTiming {
+        let busy: LocalDaemonStartResult = LocalDaemonStartOutcome::Busy {
+            message: "A connection request is already in progress.".to_string(),
+        }
+        .into();
+        let busy_json = serde_json::to_value(busy).unwrap();
+        assert_eq!(busy_json["status"], "busy");
+        assert_eq!(busy_json["success"], false);
+        assert_eq!(busy_json["alreadyRunning"], false);
+        assert_eq!(busy_json["busy"], true);
+
+        let failed: LocalDaemonStartResult = LocalDaemonStartOutcome::Failed {
+            message: "Launch failed.".to_string(),
+            failure_stage: Some("runtime_launch".to_string()),
+            credential_delivered: true,
+        }
+        .into();
+        let failed_json = serde_json::to_value(failed).unwrap();
+        assert_eq!(failed_json["status"], "failed");
+        assert_eq!(failed_json["success"], false);
+        assert_eq!(failed_json["busy"], false);
+        assert_eq!(failed_json["failureStage"], "runtime_launch");
+        assert_eq!(failed_json["credentialDelivered"], true);
+
+        let started: LocalDaemonStartResult = LocalDaemonStartOutcome::Started {
+            message: "This computer is connected.".to_string(),
+            boot_timing: Some(crate::daemon_coordinator::DaemonStartupBootTiming {
                 path_refresh_ms: 14,
                 path_source: crate::daemon_coordinator::DaemonStartupBootPathSource::Cache,
                 discovery_total_ms: 210,
@@ -1008,8 +1059,10 @@ mod tests {
                 slowest_probe_id: crate::daemon_coordinator::DaemonStartupBootProbeId::CodexCli,
                 slowest_probe_ms: 195,
             }),
-        ))
-        .unwrap();
+        }
+        .into();
+        let with_timing = serde_json::to_value(started).unwrap();
+        assert_eq!(with_timing["status"], "started");
         assert_eq!(
             with_timing["bootTiming"],
             serde_json::json!({

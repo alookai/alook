@@ -2,16 +2,15 @@
 
 import { useCallback, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { tauriInvoke } from "@alook/shared"
 import { toast } from "sonner"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCancelTimerOnConnected } from "@/hooks/community/use-desktop-pair-sync"
 import {
   fetchDaemonRuntimeCapability,
+  pairLocalDaemon,
   type DaemonRuntimeCapability,
 } from "@/lib/community/desktop-local-daemon"
-import { getSyncedDesktopAccountSnapshot } from "@/lib/community/notifications/desktop-local-bridge"
 
 export type { DaemonRuntimeCapability }
 
@@ -115,17 +114,7 @@ export function useDesktopMachinePair({
         assert()
         machineKey = pair.tokenId
       }
-      const syncedAccount = getSyncedDesktopAccountSnapshot()
-      const result = await tauriInvoke<{ success: boolean; message: string }>("daemon_pair", {
-        machineKey,
-        machineId,
-        ...(syncedAccount?.userId
-          ? {
-              expectedOwnerUserId: syncedAccount.userId,
-              authGeneration: syncedAccount.authGeneration,
-            }
-          : {}),
-      })
+      const result = await pairLocalDaemon(machineKey, machineId)
       assert()
       if (!result.success) throw new Error(result.message || "Couldn't connect this computer.")
       return { key: machineKey }
