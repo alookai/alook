@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { STATUS_CODES } from "node:http"
 import { resolve } from "node:path"
@@ -137,8 +137,12 @@ export function createZoneIngress({
     if (!qaFaultControlDir || !faultState.id) return
     const receiptPath = resolve(qaFaultControlDir, "fault-receipt.json")
     const tmp = `${receiptPath}.${process.pid}.tmp`
-    writeFileSync(tmp, `${JSON.stringify(faultState)}\n`, { mode: 0o600 })
-    renameSync(tmp, receiptPath)
+    try {
+      writeFileSync(tmp, `${JSON.stringify(faultState)}\n`, { mode: 0o600 })
+      renameSync(tmp, receiptPath)
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error
+    }
   }
   const server = http.createServer((request, response) => {
     void (async () => {
@@ -152,10 +156,15 @@ export function createZoneIngress({
     if (request.destroyed || response.destroyed) return
     if (qaFaultControlDir) {
       const faultsPath = resolve(qaFaultControlDir, "faults.json")
-      if (!existsSync(faultsPath)) {
+      let faults = null
+      try {
+        faults = JSON.parse(readFileSync(faultsPath, "utf8"))
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error
+      }
+      if (!faults) {
         faultState.id = null
       } else {
-        const faults = JSON.parse(readFileSync(faultsPath, "utf8"))
         if (faults.id !== faultState.id) {
           faultState = {
             id: faults.id,

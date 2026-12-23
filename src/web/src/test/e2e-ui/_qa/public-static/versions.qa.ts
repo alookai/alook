@@ -842,11 +842,11 @@ test("@update-gate @update-webkit real previous published release upgrades clean
     await page.evaluate(({ key, value }) => localStorage.setItem(key, value), { key: gate.draftKey, value: persistedDraft })
   }
 
-  await gate.phase.switchTo("Nplus1")
   faults.set({
     id: `prev-release-upgrade-${Date.now()}`,
     upgradeDelayMs: 2_500,
   })
+  await gate.phase.switchTo("Nplus1")
 
   let navigatedFromMobileRail = false
   if (sameSchema) {
