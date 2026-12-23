@@ -112,7 +112,7 @@ pub async fn native_geometry_snapshot(window: WebviewWindow) -> Result<GeometryS
         return Err("untrusted_geometry_caller".into());
     }
     let url = window.url().map_err(|_| "geometry_document_unavailable")?;
-    if !caller_allowed(window.label(), &url, tauri::is_dev()) {
+    if !caller_allowed(window.label(), &url, crate::app_origin::is_dev_mode()) {
         return Err("untrusted_geometry_caller".into());
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();

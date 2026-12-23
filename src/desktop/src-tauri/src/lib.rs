@@ -1,4 +1,5 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+mod app_origin;
 mod commands;
 mod current_listener;
 #[cfg(desktop)]
@@ -403,7 +404,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             webview.label(),
             payload.event(),
             payload.url(),
-            tauri::is_dev(),
+            app_origin::is_dev_mode(),
         ) {
             if let Some(window) = webview.app_handle().get_webview_window("main") {
                 if let Err(error) = zoom::apply_restored(&window) {

@@ -378,7 +378,7 @@ pub fn native_oauth_open_start(
 ) -> Result<(), &'static str> {
     guard(&window)?;
     let state = oauth_state(&window)?;
-    state.transact(|record| record.open(&attempt_id, &start_url, tauri::is_dev()))?;
+    state.transact(|record| record.open(&attempt_id, &start_url, crate::app_origin::is_dev_mode()))?;
     #[cfg(target_os = "ios")]
     let opened = ios_bridge::start_session(&attempt_id, &start_url);
     #[cfg(not(target_os = "ios"))]

@@ -237,7 +237,9 @@ fn mapping_eligible(config: &WindowConfig, app: &AppHandle) -> bool {
         WebviewUrl::CustomProtocol(url) | WebviewUrl::External(url) => {
             crate::webview_recovery::is_original_bootstrap_url(url)
         }
-        WebviewUrl::App(path) if path.to_str() == Some("index.html") && !tauri::is_dev() => {
+        WebviewUrl::App(path)
+            if path.to_str() == Some("index.html") && !crate::app_origin::is_dev_mode() =>
+        {
             matches!(&app.config().build.frontend_dist, Some(FrontendDist::Url(url)) if crate::webview_recovery::is_original_bootstrap_url(url))
         }
         _ => false,

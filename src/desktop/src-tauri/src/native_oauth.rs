@@ -255,11 +255,7 @@ fn parse_callback(
 }
 
 pub fn valid_start(raw: &str, attempt: &str, debug: bool) -> bool {
-    let origin = if debug {
-        "http://localhost:3000"
-    } else {
-        "https://alook.ai"
-    };
+    let origin = crate::app_origin::app_origin(debug);
     token(attempt, 22, 64) && raw == format!("{origin}/auth/native/start?attempt={attempt}")
 }
 

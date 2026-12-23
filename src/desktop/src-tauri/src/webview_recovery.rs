@@ -40,9 +40,6 @@ pub(crate) const WINDOWS_BOOTSTRAP_URL: &str = "http://alook-recovery.localhost/
 const FRAME_READY_PATH: &str = "/frame-ready";
 const FRAME_READY_SCRIPT: &str = r#"(()=>{let sent=false;const ready=()=>{if(sent)return;sent=true;requestAnimationFrame(()=>requestAnimationFrame(()=>{const image=new Image();image.onerror=()=>{if(location.pathname==='/bootstrap')location.replace(new URL('/network-error#reason=initialization',location.href))};image.src=new URL('/frame-ready',location.href).href}))};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready()})()"#;
 const RECOVERY_PATH: &str = "/network-error";
-const PRODUCTION_TARGET: &str = "https://alook.ai/c";
-#[cfg(any(not(target_os = "android"), test))]
-const DEVELOPMENT_TARGET: &str = "http://localhost:3000/c";
 const SPLASH_BACKGROUND_LIGHT: &str = "#faf6ee";
 const SPLASH_BACKGROUND_DARK: &str = "#000";
 #[cfg(any(not(target_os = "android"), test))]
@@ -84,12 +81,8 @@ impl CrashRecoveryState {
         development: bool,
         http_transport: bool,
     ) -> CrashRecoveryAction {
-        let fallback = Url::parse(if development {
-            DEVELOPMENT_TARGET
-        } else {
-            PRODUCTION_TARGET
-        })
-        .expect("default target URL must parse");
+        let fallback = Url::parse(crate::app_origin::app_target(development))
+            .expect("default target URL must parse");
         let target = current_url
             .and_then(|value| Url::parse(value).ok())
             .filter(|url| {
@@ -400,7 +393,7 @@ fn embedded_page_navigation_allowed(url: &Url, development: bool) -> bool {
 
     if development
         && url.scheme() == "http"
-        && url.port() == Some(3000)
+        && url.port() == Some(crate::app_origin::DEFAULT_DEV_PORT)
         && url.host_str() == Some("preview.alook.page.localhost")
     {
         return true;
@@ -447,14 +440,12 @@ fn is_allowed_app_path(path: &str) -> bool {
         || matches_path_segment(path, "/api/auth")
 }
 
-const DEFAULT_DEVELOPMENT_PORT: u16 = 3000;
-
 pub(super) fn allow_local_development() -> bool {
     #[cfg(all(desktop, debug_assertions))]
     if cache_reset_smoke::smoke_port().is_some() {
         return true;
     }
-    tauri::is_dev()
+    crate::app_origin::is_dev_mode()
 }
 
 pub(super) fn development_port() -> u16 {
@@ -462,7 +453,7 @@ pub(super) fn development_port() -> u16 {
     if let Some(port) = cache_reset_smoke::smoke_port() {
         return port;
     }
-    DEFAULT_DEVELOPMENT_PORT
+    crate::app_origin::DEFAULT_DEV_PORT
 }
 
 #[cfg(desktop)]
@@ -481,10 +472,7 @@ fn navigation_allowed_with_transports(
     }
 
     let allowed_path = is_allowed_app_path(url.path());
-    let production = url.scheme() == "https"
-        && url.host_str() == Some("alook.ai")
-        && url.port_or_known_default() == Some(443)
-        && allowed_path;
+    let production = crate::app_origin::is_production_origin_url(url) && allowed_path;
     let recovery = url.query().is_none()
         && matches!(url.path(), BOOTSTRAP_PATH | RECOVERY_PATH)
         && ((url.scheme() == SCHEME
@@ -494,11 +482,8 @@ fn navigation_allowed_with_transports(
                 && url.scheme() == "http"
                 && url.host_str() == Some(HOST)
                 && url.port_or_known_default() == Some(80)));
-    let local_development = development
-        && url.scheme() == "http"
-        && url.host_str() == Some("localhost")
-        && url.port() == Some(development_port())
-        && allowed_path;
+    let local_development =
+        development && crate::app_origin::is_dev_origin_url(url, development_port()) && allowed_path;
 
     production || recovery || local_development || (windows_startup && is_mapped_bootstrap_url(url))
 }
@@ -1123,7 +1108,7 @@ pub fn on_page_load(
         } else if is_recovery_url(payload.url()) {
             crate::startup_log::abandon(crate::startup_log::Phase::RecoveryEntered);
         } else {
-            let development = tauri::is_dev();
+            let development = crate::app_origin::is_dev_mode();
             crate::native_command_guard::observe_main_page_load(payload.url(), development);
             let trusted = crate::native_command_guard::caller_allowed_with_taint(
                 "main",
@@ -1167,7 +1152,7 @@ fn initial_replace_script(
             .expect("validated development root must accept the main route")
             .to_string()
     } else {
-        PRODUCTION_TARGET.to_string()
+        crate::app_origin::PRODUCTION_APP_TARGET.to_string()
     };
     let target =
         serde_json::to_string(&target).expect("initial target must serialize as JavaScript string");
@@ -1623,7 +1608,7 @@ mod platform {
         };
         let target = match handle_process_terminated(
             current_url.as_deref(),
-            tauri::is_dev(),
+            crate::app_origin::is_dev_mode(),
             false,
             ProcessFailureKind::Exited,
         ) {
@@ -1790,7 +1775,7 @@ mod platform {
             let current = webview.uri().map(|uri| uri.to_string());
             let target = match handle_process_terminated(
                 current.as_deref(),
-                tauri::is_dev(),
+                crate::app_origin::is_dev_mode(),
                 false,
                 ProcessFailureKind::Exited,
             ) {
@@ -2014,7 +1999,7 @@ mod platform {
                 };
                 let target = match handle_process_terminated(
                     current.as_deref(),
-                    tauri::is_dev(),
+                    crate::app_origin::is_dev_mode(),
                     true,
                     failure_kind,
                 ) {
@@ -2038,7 +2023,7 @@ mod platform {
 }
 
 fn recovery_html() -> String {
-    recovery_html_for(tauri::is_dev())
+    recovery_html_for(crate::app_origin::is_dev_mode())
 }
 
 fn recovery_html_for(development: bool) -> String {
@@ -2148,7 +2133,7 @@ fn recovery_html_for(development: bool) -> String {
         const normalizePath=p=>{if(!p||p.includes("%")||p.includes("\\"))return "";const parts=p.toLowerCase().split("/").filter(Boolean);if(parts.some(s=>s==="."||s===".."))return "";return "/"+parts.join("/")};
         const isDeniedPath=p=>!p||p==="/c/preview"||p.startsWith("/c/preview/")||p==="/p"||p.startsWith("/p/");
         const allowedPath=raw=>{const p=normalizePath(raw);return !isDeniedPath(p)&&(p==="/c"||p.startsWith("/c/")||p==="/sign-in"||p.startsWith("/sign-in/")||p==="/auth"||p.startsWith("/auth/")||p==="/api/auth"||p.startsWith("/api/auth/"))};
-        const allowedOrigin=parsed.origin==="https://alook.ai"||(devAllowed&&parsed.origin==="http://localhost:3000");
+        const allowedOrigin=parsed.origin==="__ALOOK_PRODUCTION_ORIGIN__"||(devAllowed&&parsed.origin==="__ALOOK_DEV_ORIGIN__");
         if((parsed.protocol==="http:"||parsed.protocol==="https:")&&parsed.hostname!=="alook-recovery.localhost"&&allowedOrigin&&allowedPath(parsed.pathname)&&!parsed.username&&!parsed.password)target=candidate;
       }catch(_error){}
       if(params.get("reason")==="initialization")target="";
@@ -2194,6 +2179,11 @@ fn recovery_html_for(development: bool) -> String {
 </body>
 </html>"##;
     html.replace("__ALOOK_DEV_ALLOWED__", dev_flag)
+        .replace(
+            "__ALOOK_PRODUCTION_ORIGIN__",
+            crate::app_origin::PRODUCTION_ORIGIN,
+        )
+        .replace("__ALOOK_DEV_ORIGIN__", crate::app_origin::DEV_ORIGIN)
         .replacen("</script>", &format!("{FRAME_READY_SCRIPT}</script>"), 1)
 }
 
@@ -4160,7 +4150,7 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         );
         assert_eq!(
             preview_without_prior,
-            CrashRecoveryAction::Reload(Url::parse(PRODUCTION_TARGET).unwrap())
+            CrashRecoveryAction::Reload(Url::parse(crate::app_origin::PRODUCTION_APP_TARGET).unwrap())
         );
     }
 
@@ -4239,7 +4229,8 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
     fn desktop_commands_and_ios_handlers_enforce_origin_guards_and_release_gates() {
         let daemon = include_str!("daemon_commands.rs");
         assert!(!daemon.contains("cfg!(debug_assertions)"));
-        assert!(daemon.contains("tauri::is_dev()"));
+        assert!(daemon.contains("app_origin::is_dev_mode()"));
+        assert!(include_str!("app_origin.rs").contains("tauri::is_dev()"));
         assert!(daemon.matches("native_command_guard::guard(&window)?").count() >= 2);
 
         let commands = include_str!("commands.rs");

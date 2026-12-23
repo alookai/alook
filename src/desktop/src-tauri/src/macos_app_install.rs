@@ -58,7 +58,7 @@ pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 pub(crate) fn schedule_dmg_auto_eject(app: &AppHandle) {
-    if !should_run_install_lifecycle(cfg!(debug_assertions), tauri::is_dev()) {
+    if !should_run_install_lifecycle(cfg!(debug_assertions), crate::app_origin::is_dev_mode()) {
         return;
     }
     let expected_bundle_id = app.config().identifier.clone();
@@ -79,7 +79,7 @@ pub(crate) fn schedule_dmg_auto_eject(app: &AppHandle) {
 }
 
 fn maybe_prompt_move_to_applications<R: Runtime>(app: &AppHandle<R>) {
-    if !should_run_install_lifecycle(cfg!(debug_assertions), tauri::is_dev()) {
+    if !should_run_install_lifecycle(cfg!(debug_assertions), crate::app_origin::is_dev_mode()) {
         return;
     }
     let expected_bundle_id = app.config().identifier.clone();

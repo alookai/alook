@@ -39,7 +39,10 @@ fn original<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
     {
         return;
     }
-    match initial_replace_script(tauri::is_dev(), window.config().build.dev_url.as_ref()) {
+    match initial_replace_script(
+        crate::app_origin::is_dev_mode(),
+        window.config().build.dev_url.as_ref(),
+    ) {
         Ok(script) => {
             if window.eval(script).is_err() {
                 fail(window);
@@ -82,11 +85,7 @@ pub(super) fn try_deliver<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -
                     record(&queued, "retired_document_suppressed");
                     return;
                 }
-                let target = if tauri::is_dev() {
-                    "http://localhost:3000/c"
-                } else {
-                    PRODUCTION_TARGET
-                };
+                let target = crate::app_origin::app_target(crate::app_origin::is_dev_mode());
                 let observed = queued.clone();
                 if queued
                     .with_webview(move |platform| {

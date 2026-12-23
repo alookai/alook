@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const TELEMETRY_ENDPOINT: &str = "https://alook.ai/api/client-errors";
+const TELEMETRY_ENDPOINT: &str = crate::app_origin::PRODUCTION_TELEMETRY_ENDPOINT;
 #[cfg(desktop)]
 const NATIVE_CLIENT_HEADER: &str = "X-Alook-Client";
 #[cfg(desktop)]
@@ -174,7 +174,7 @@ fn telemetry_enabled() -> bool {
     should_enable_telemetry(
         cfg!(test),
         cfg!(debug_assertions),
-        tauri::is_dev(),
+        crate::app_origin::is_dev_mode(),
         TELEMETRY_ENDPOINT,
         |key| std::env::var(key).ok(),
     )

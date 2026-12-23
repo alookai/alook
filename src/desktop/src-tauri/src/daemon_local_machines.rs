@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use crate::daemon_commands::{
-    daemon_endpoints_for, daemon_failure_message, parse_semver, run_daemon, valid_machine_id,
-    DaemonPairGuard, DAEMON_PAIR_IN_FLIGHT,
+    daemon_failure_message, parse_semver, run_daemon, valid_machine_id, DaemonPairGuard,
+    DAEMON_PAIR_IN_FLIGHT,
 };
 
 const MAX_METADATA_FILE_BYTES: u64 = 16 * 1024;
@@ -300,7 +300,8 @@ pub async fn daemon_local_machines(
 ) -> Result<Vec<LocalDaemonMachine>, String> {
     crate::native_command_guard::guard(&window)?;
     let Some(data_dir) = crate::local_bridge::resolve_daemon_data_dir() else { return Ok(Vec::new()) };
-    let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
+    let (server_url, ws_url) =
+        crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
     Ok(inspect_local_daemon_machines_in(
         &data_dir,
         server_url,
@@ -331,7 +332,8 @@ pub async fn daemon_start_local(
     let Some(data_dir) = crate::local_bridge::resolve_daemon_data_dir() else {
         return Ok(LocalDaemonStartResult::new(false, false, "Alook local data folder is unavailable."));
     };
-    let (server_url, ws_url) = daemon_endpoints_for(tauri::is_dev());
+    let (server_url, ws_url) =
+        crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
     let machines = inspect_local_daemon_machines_in(&data_dir, server_url, ws_url, false);
     let args = match plan_local_daemon_start(&machines, &machine_id, &data_dir, Some(&owner))? {
         LocalStartPlan::AlreadyRunning => return Ok(LocalDaemonStartResult::new(true, true, "This computer is already connected.")),
@@ -345,7 +347,7 @@ pub async fn daemon_start_local(
         return Ok(LocalDaemonStartResult::new(false, false, err));
     }
 
-    if !tauri::is_dev() {
+    if !crate::app_origin::is_dev_mode() {
         match crate::daemon_coordinator::run_managed_daemon_command(
             &args,
             None,
