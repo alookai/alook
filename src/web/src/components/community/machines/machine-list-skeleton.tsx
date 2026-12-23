@@ -9,7 +9,7 @@ import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 
 const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
 const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-1 flex-col gap-1"
-const MACHINE_LIST_HEADING_ACTION_CLASS = "w-fit shrink-0"
+const MACHINE_LIST_HEADING_ACTION_CLASS = "flex w-fit shrink-0 items-center gap-1"
 
 function MachineCardSkeleton() {
   return (
@@ -47,6 +47,7 @@ export function MachineListSkeleton({
               <Skeleton aria-hidden className="h-11 w-36 max-w-full rounded-sm sm:h-6" />
             </div>
             <div data-slot="community-machines-heading-action" className={MACHINE_LIST_HEADING_ACTION_CLASS}>
+              <Skeleton className="size-8 rounded-md" />
               <Skeleton className="h-8 w-36 rounded-md" />
             </div>
           </header>

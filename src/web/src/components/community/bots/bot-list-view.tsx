@@ -54,6 +54,18 @@ export function renderBotListView(
   }
 
   const overlays = overlaySlots ?? renderBotListOverlaySlots(controller)
+  const helpButton = (
+    <IconButton
+      variant="ghost"
+      size="icon"
+      tooltip="How bots work"
+      aria-label="How bots work"
+      onClick={() => controller.setHelpOpen(true)}
+      className="text-muted-foreground hover:text-foreground max-sm:after:-inset-1.5"
+    >
+      <HelpCircle className="size-5" />
+    </IconButton>
+  )
 
   if (controller.bots.length === 0) {
     const machinesError = Boolean(controller.machinesError)
@@ -61,46 +73,61 @@ export function renderBotListView(
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {backBar}
-        <div data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 p-12 text-center">
-          <div className="w-full max-w-70 overflow-hidden rounded-xl">
-            <div className="aspect-200/130 w-full">
-              <CreateTile />
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportClassName="scroll-fade-y scroll-fade-4"
+          contentClassName="flex min-h-full flex-col gap-6 px-4 py-4 sm:p-6"
+        >
+          <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6`}>
+            <header className="flex items-center justify-between gap-4">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>My Bots</h1>
+              </div>
+              {helpButton}
+            </header>
+            <div data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center">
+              <div className="w-full max-w-70 overflow-hidden rounded-xl">
+                <div className="aspect-200/130 w-full">
+                  <CreateTile />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1">
+                <h2 className="text-lg font-medium text-foreground">
+                  {machinesError ? "Couldn’t check machines" : needsMachine ? "Connect a machine first" : "No bots yet"}
+                </h2>
+                <p className="max-w-md text-sm text-muted-foreground">
+                  {machinesError
+                    ? "We couldn’t load your machine status. Try again before creating a bot."
+                    : needsMachine
+                      ? "Bots need a connected machine to run. Connect one first, then come back to create your bot."
+                      : "Create a bot and chat with it from anywhere — spin up servers and share it with family and friends."}
+                </p>
+              </div>
+              <div data-onboarding-target="create-bot" className="w-fit">
+                {machinesError && controller.retryMachines ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={controller.retryMachines}
+                    disabled={controller.retryingMachines}
+                  >
+                    {controller.retryingMachines ? "Retrying…" : "Retry"}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={needsMachine ? controller.openMachines : controller.openCreate}
+                    disabled={controller.machinesLoading || controller.machinesUnknown || !needsMachine && controller.isCreateDisabled && !controller.canShowLimit}
+                    data-testid={!needsMachine ? tid.createBot : undefined}
+                  >
+                    {controller.machinesLoading ? "Checking machines…" : controller.machinesUnknown ? "Machine status unknown" : needsMachine ? "Connect a machine" : controller.createLabel}
+                  </Button>
+                )}
+              </div>
+              {controller.planSummary?.isFounder && <p className="text-sm text-muted-foreground">Founder plan</p>}
             </div>
           </div>
-          <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-medium text-foreground">
-              {machinesError ? "Couldn’t check machines" : needsMachine ? "Connect a machine first" : "No bots yet"}
-            </h2>
-            <p className="max-w-md text-sm text-muted-foreground">
-              {machinesError
-                ? "We couldn’t load your machine status. Try again before creating a bot."
-                : needsMachine
-                  ? "Bots need a connected machine to run. Connect one first, then come back to create your bot."
-                  : "Create a bot and chat with it from anywhere — spin up servers and share it with family and friends."}
-            </p>
-          </div>
-          <div data-onboarding-target="create-bot" className="w-fit">
-            {machinesError && controller.retryMachines ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={controller.retryMachines}
-                disabled={controller.retryingMachines}
-              >
-                {controller.retryingMachines ? "Retrying…" : "Retry"}
-              </Button>
-            ) : (
-              <Button
-                onClick={needsMachine ? controller.openMachines : controller.openCreate}
-                disabled={controller.machinesLoading || controller.machinesUnknown || !needsMachine && controller.isCreateDisabled && !controller.canShowLimit}
-                data-testid={!needsMachine ? tid.createBot : undefined}
-              >
-                {controller.machinesLoading ? "Checking machines…" : controller.machinesUnknown ? "Machine status unknown" : needsMachine ? "Connect a machine" : controller.createLabel}
-              </Button>
-            )}
-          </div>
-          {controller.planSummary?.isFounder && <p className="text-sm text-muted-foreground">Founder plan</p>}
-        </div>
+        </ScrollArea>
+        {overlays.help}
         {overlays.create}
         {overlays.billing}
       </div>
@@ -122,15 +149,7 @@ export function renderBotListView(
               ) : null}
             </div>
             <div className="flex items-center gap-1">
-              <IconButton
-                variant="ghost"
-                size="icon"
-                tooltip="How your agent works"
-                onClick={() => controller.setHelpOpen(true)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <HelpCircle className="size-5" />
-              </IconButton>
+              {helpButton}
               <div data-onboarding-target="create-bot" className="w-fit">
                 <Button
                   onClick={controller.openCreate}

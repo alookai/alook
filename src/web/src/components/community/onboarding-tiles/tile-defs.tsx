@@ -1,25 +1,29 @@
-// Shared SVG assets for the onboarding motion tiles (Connect / Create / Memory /
-// Workspace / Fresh start). Defined once and referenced by <use> inside each tile's SVG.
-// Real Alook assets: lucide icon paths (exact, from lucide-react@1.25.0), the app's
-// alook logo mark, beam faces from renderFaceSvg, and the circular avatar disc clip.
+// Shared SVG assets for the onboarding motion tiles. Defined once and referenced
+// by <use> inside each tile's SVG. Real Alook assets: lucide icon paths, beam
+// faces from renderFaceSvg, and the circular avatar disc clip.
 //
 // IMPORTANT: <use href="#id"> resolves against ids that must be unique in the
 // document. Each tile mounts its own copy of <TileDefs> with an `idPrefix` so
-// several tiles can coexist on one page without
-// id collisions. The tile passes the same prefix to its <use href> refs.
+// several tiles can coexist on one page without id collisions.
+// Also NOTE: this file is scanned by `public-utilities.css` for the landing page
+// (`ConnectTile`). Keep it free of Tailwind utility classes.
 
 export function tileIds(p: string) {
   return {
     disc: `${p}-disc`,
     monitor: `${p}-ic-monitor`,
-    file: `${p}-ic-file`,
-    refresh: `${p}-ic-refresh`,
     book: `${p}-ic-book`,
     layers: `${p}-ic-layers`,
     clock: `${p}-ic-clock`,
     phone: `${p}-ic-phone`,
+    shield: `${p}-ic-shield`,
+    lock: `${p}-ic-lock`,
+    check: `${p}-ic-check`,
+    mail: `${p}-ic-mail`,
+    folderLock: `${p}-ic-folder-lock`,
     faceA: `${p}-face-a`,
     faceB: `${p}-face-b`,
+    faceC: `${p}-face-c`,
   }
 }
 
@@ -27,33 +31,19 @@ export function TileDefs({ idPrefix }: { idPrefix: string }) {
   const id = tileIds(idPrefix)
   return (
     <defs>
-      {/* circular avatar crop (the app shows beam faces clipped to a disc) */}
       <clipPath id={id.disc} clipPathUnits="userSpaceOnUse">
         <circle cx="18" cy="18" r="18" />
       </clipPath>
 
-      {/* lucide icons — 24×24, exact path data from lucide-react@1.25.0 */}
       <g id={id.monitor}>
         <rect className="ot-art" width="20" height="14" x="2" y="3" rx="2" />
         <line className="ot-art" x1="8" x2="16" y1="21" y2="21" />
         <line className="ot-art" x1="12" x2="12" y1="17" y2="21" />
       </g>
-      <g id={id.file}>
-        <path className="ot-art" d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
-        <path className="ot-art" d="M14 2v5a1 1 0 0 0 1 1h5" />
-        <path className="ot-art" d="M10 9H8" />
-        <path className="ot-art" d="M16 13H8" />
-        <path className="ot-art" d="M16 17H8" />
-      </g>
-      <g id={id.refresh}>
-        <path className="ot-art" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-        <path className="ot-art" d="M3 3v5h5" />
-      </g>
       <g id={id.phone}>
         <rect className="ot-art" width="14" height="20" x="5" y="2" rx="2" ry="2" />
         <path className="ot-art" d="M12 18h.01" />
       </g>
-      {/* memory sources: memory.md=book-marked, experiences=layers, timeline=clock */}
       <g id={id.book}>
         <path className="ot-art" d="M10 2v8l3-3 3 3V2" />
         <path className="ot-art" d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
@@ -67,8 +57,26 @@ export function TileDefs({ idPrefix }: { idPrefix: string }) {
         <circle className="ot-art" cx="12" cy="12" r="10" />
         <path className="ot-art" d="M12 6v6l4 2" />
       </g>
+      <g id={id.shield}>
+        <path className="ot-art" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+      </g>
+      <g id={id.lock}>
+        <rect className="ot-art" width="18" height="11" x="3" y="11" rx="2" ry="2" />
+        <path className="ot-art" d="M7 11V7a5 5 0 0 1 10 0v4" />
+      </g>
+      <g id={id.check}>
+        <path className="ot-art" d="M20 6 9 17l-5-5" />
+      </g>
+      <g id={id.mail}>
+        <rect className="ot-art" width="20" height="16" x="2" y="4" rx="2" />
+        <path className="ot-art" d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+      </g>
+      <g id={id.folderLock}>
+        <rect className="ot-art" width="8" height="5" x="14" y="17" rx="1" />
+        <path className="ot-art" d="M10 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2.5" />
+        <path className="ot-art" d="M20 17v-2a2 2 0 1 0-4 0v2" />
+      </g>
 
-      {/* Real beam faces (renderFaceSvg). faceA = existing agent, faceB = new bot. */}
       <g id={id.faceA}>
         <rect width="36" height="36" fill="#2a5540" />
         <g transform="translate(1.38 0.40) rotate(-4 18 23.5) translate(-0.18 -0.24) scale(1.010)">
@@ -85,6 +93,15 @@ export function TileDefs({ idPrefix }: { idPrefix: string }) {
           <circle cx="13" cy="20" r="1.9" fill="#12241b" />
           <path d="M21.2 20 q1.8 1.7 3.6 0" stroke="#12241b" strokeWidth="1.6" fill="none" strokeLinecap="round" />
           <path d="M14.5 25q3.5 2.6 7 0" stroke="#12241b" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+        </g>
+      </g>
+      <g id={id.faceC}>
+        <rect width="36" height="36" fill="#34588f" />
+        <g transform="translate(0.4 0.35) rotate(3 18 23.5) scale(1.01)">
+          <circle cx="18" cy="23.5" r="14.2" fill="#ebf1fa" />
+          <circle cx="13.4" cy="20.4" r="1.8" fill="#172844" />
+          <circle cx="22.6" cy="20.4" r="1.8" fill="#172844" />
+          <path d="M14.6 24.8q3.4 2.4 6.8 0" stroke="#172844" strokeWidth="1.55" fill="none" strokeLinecap="round" />
         </g>
       </g>
     </defs>

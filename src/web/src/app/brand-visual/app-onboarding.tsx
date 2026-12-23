@@ -13,10 +13,27 @@ import type { BillingController } from "@/hooks/community/use-billing"
 import { DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
 import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
 import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
-import { MemoryTile } from "@/components/community/onboarding-tiles/memory-tile"
-import { NapTile } from "@/components/community/onboarding-tiles/nap-tile"
-import { WorkspaceTile } from "@/components/community/onboarding-tiles/workspace-tile"
-import { AgentHelpGallery } from "@/components/community/onboarding-tiles/agent-help-gallery"
+import { MachineConnectTile } from "@/components/community/onboarding-tiles/machine-connect-tile"
+import {
+  AgentHelpGallery,
+  BotParallelWorkTile,
+  BotPrivacyTile,
+  BotRichOutputTile,
+  BotScheduleTriggerTile,
+  MemoryTile,
+} from "@/components/community/onboarding-tiles/agent-help-gallery"
+import {
+  MachineBotsTile,
+  MachineCrossControlTile,
+  MachineHelpGallery,
+  MachinePrivacyTile,
+} from "@/components/community/onboarding-tiles/machine-help-gallery"
+import {
+  WorkbenchAgentTile,
+  WorkbenchHelpGallery,
+  WorkbenchMentionBotTile,
+  WorkbenchProjectTile,
+} from "@/components/community/onboarding-tiles/workbench-help-gallery"
 import { MachineList, MachineListSkeleton, MachineUpdateDialog } from "@/components/community/machines/machine-list"
 import { PairMachineSheet, PairMachineSteps, type PairMachineSheetMode } from "@/components/community/machines/pair-machine-sheet"
 import { MachineCapacityUsage, MachineLimitDialog } from "@/components/community/machines/machine-capacity"
@@ -124,24 +141,45 @@ function TileSlot({ children }: { children: ReactNode }) {
 }
 
 function TileSpecimens() {
-  const [helpOpen, setHelpOpen] = useState(false)
-  const [helpMounted, setHelpMounted] = useState(false)
+  const [botHelpOpen, setBotHelpOpen] = useState(false)
+  const [botHelpMounted, setBotHelpMounted] = useState(false)
+  const [machineHelpOpen, setMachineHelpOpen] = useState(false)
+  const [machineHelpMounted, setMachineHelpMounted] = useState(false)
+  const [workbenchHelpOpen, setWorkbenchHelpOpen] = useState(false)
+  const [workbenchHelpMounted, setWorkbenchHelpMounted] = useState(false)
   const tiles = [
-    ["Connect", "Machine empty state", <ConnectTile key="c" idPrefix="bv-connect" />],
+    ["Connect (landing)", "Landing showcase", <ConnectTile key="c" idPrefix="bv-connect" />],
     ["Create", "Bot empty state", <CreateTile key="cr" idPrefix="bv-create" />],
-    ["Memory", "Help gallery slide", <MemoryTile key="m" idPrefix="bv-memory" />],
-    ["Local folder", "Help gallery slide", <WorkspaceTile key="w" idPrefix="bv-workspace" />],
-    ["Fresh start", "Help gallery slide", <NapTile key="n" idPrefix="bv-fresh-start" />],
+    ["Machine connect", "Machines help #1", <MachineConnectTile key="mc" idPrefix="bv-mc" />],
+    ["Machine privacy", "Machines help #2", <MachinePrivacyTile key="mp" idPrefix="bv-mp" />],
+    ["Machine bots", "Machines help #3", <MachineBotsTile key="mb" idPrefix="bv-mb" />],
+    ["Cross-machine control", "Machines help #4", <MachineCrossControlTile key="mx" idPrefix="bv-mx" />],
+    ["Memory", "Bots help #1", <MemoryTile key="m" idPrefix="bv-memory" />],
+    ["Works in parallel", "Bots help #2", <BotParallelWorkTile key="bp" idPrefix="bv-bp" />],
+    ["Interactive cards & Docs", "Bots help #3", <BotRichOutputTile key="br" idPrefix="bv-br" />],
+    ["Schedules & triggers", "Bots help #4", <BotScheduleTriggerTile key="bs" idPrefix="bv-bs" />],
+    ["Private & in control", "Bots help #5", <BotPrivacyTile key="bv" idPrefix="bv-bv" />],
+    ["Local workspace", "Workbench help #1", <WorkbenchProjectTile key="wbp" idPrefix="bv-wbp" />],
+    ["Run any AI agent", "Workbench help #2", <WorkbenchAgentTile key="wba" idPrefix="bv-wba" />],
+    ["Pull in your bots", "Workbench help #3", <WorkbenchMentionBotTile key="wbm" idPrefix="bv-wbm" />],
   ] as const
   return (
     <div style={grid}>
       {tiles.map(([label, note, tile]) => (
         <Specimen key={label} label={`${label} tile`} note={note}><Pad><TileSlot>{tile}</TileSlot></Pad></Specimen>
       ))}
-      <Specimen label="How your agent works" note="Help gallery dialog">
-        <Pad><Button onClick={() => { setHelpMounted(true); setHelpOpen(true) }}>Open gallery</Button></Pad>
+      <Specimen label="How machines work" note="Machines help gallery">
+        <Pad><Button onClick={() => { setMachineHelpMounted(true); setMachineHelpOpen(true) }}>Open machines gallery</Button></Pad>
       </Specimen>
-      {helpMounted ? <AgentHelpGallery open={helpOpen} onOpenChange={setHelpOpen} /> : null}
+      <Specimen label="How your bots work" note="Bots help gallery">
+        <Pad><Button onClick={() => { setBotHelpMounted(true); setBotHelpOpen(true) }}>Open bots gallery</Button></Pad>
+      </Specimen>
+      <Specimen label="How Workbench works" note="Workbench help gallery">
+        <Pad><Button onClick={() => { setWorkbenchHelpMounted(true); setWorkbenchHelpOpen(true) }}>Open workbench gallery</Button></Pad>
+      </Specimen>
+      {machineHelpMounted ? <MachineHelpGallery open={machineHelpOpen} onOpenChange={setMachineHelpOpen} /> : null}
+      {botHelpMounted ? <AgentHelpGallery open={botHelpOpen} onOpenChange={setBotHelpOpen} /> : null}
+      {workbenchHelpMounted ? <WorkbenchHelpGallery open={workbenchHelpOpen} onOpenChange={setWorkbenchHelpOpen} /> : null}
     </div>
   )
 }

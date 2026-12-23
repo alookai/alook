@@ -453,6 +453,29 @@ export async function runHomeModuleRoutesProbe({
   }
   if (presentLinks.length < HOME_MODULE_ROUTE_PATHS.length) return
 
+  const exerciseMachineHelpGallery = async () => {
+    const helpBtn = page.locator('button[aria-label="How machines work"]:visible').first()
+    if ((await helpBtn.count()) === 0) return
+    const dialog = page.locator('[data-testid="machine-help-gallery"]').first()
+    await helpBtn.click()
+    if (typeof dialog.waitFor === 'function') {
+      await dialog.waitFor({ state: 'visible', timeout: 8000 })
+    }
+    await settleFramesFn(page, 2)
+    const nextBtn = page.locator('[data-testid="machine-help-gallery"] button:has-text("Next")').first()
+    if (await nextBtn.count()) {
+      await nextBtn.click()
+      await settleFramesFn(page, 2)
+    }
+    if (page.keyboard) {
+      await page.keyboard.press('Escape')
+    }
+    if (typeof dialog.waitFor === 'function') {
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+    }
+    await settleFramesFn(page, 2)
+  }
+
   const navigateRoute = async ({ href, loc }) => {
     await loc.click()
     await page.waitForFunction(
@@ -461,6 +484,9 @@ export async function runHomeModuleRoutesProbe({
       { timeout: 15000 },
     )
     await settleFramesFn(page, 2)
+    if (href === '/c/me/machines') {
+      await exerciseMachineHelpGallery()
+    }
   }
 
   for (const item of presentLinks) {

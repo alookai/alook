@@ -1,0 +1,453 @@
+/*
+ * Pure-GPU seamless-loop animations for community concept explainer tiles.
+ * Community-only: NEVER import into connect-tile.tsx or tile-defs.tsx so the
+ * public landing page CSS budget stays at +0 B.
+ *
+ * Rules enforced here:
+ * - Animate ONLY transform (translate3d / scale / scaleX / rotate) and opacity.
+ * - Zero filter, box-shadow, width/height, or stroke-dashoffset animation.
+ * - Zero animation-fill-mode: forwards | both (default none on infinite loops).
+ * - Master loop period = 6s with exact 0% === 100% continuity.
+ * - prefers-reduced-motion: reduce renders a complete, calm hero pose.
+ */
+
+.stage {
+  background-color: var(--tn-surface-2, var(--muted));
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--tn-muted, var(--muted-foreground)) 20%, transparent) 1px,
+    transparent 1.2px
+  );
+  background-size: 10px 10px;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--tn-muted, var(--muted-foreground));
+  font-family: var(--font-dm-sans), system-ui, sans-serif;
+}
+
+.surface {
+  fill: var(--tn-surface, var(--card));
+  stroke: var(--tn-line, var(--border));
+  stroke-width: 1.25;
+}
+
+.recessed {
+  fill: var(--tn-surface-2, var(--muted));
+  stroke: var(--tn-line, var(--border));
+  stroke-width: 1.2;
+}
+
+.screen {
+  fill: var(--tn-screen, var(--muted));
+  stroke: var(--tn-line, var(--border));
+  stroke-width: 1;
+}
+
+.track {
+  fill: none;
+  stroke: var(--tn-muted, var(--muted-foreground));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.34;
+}
+
+.trackDashed {
+  fill: none;
+  stroke: var(--tn-muted, var(--muted-foreground));
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-dasharray: 2.5 4.5;
+  opacity: 0.42;
+}
+
+.blueFill { fill: var(--tn-blue, var(--primary)); }
+.blueTint { fill: var(--tn-blue-tint, var(--accent)); }
+.onlineFill { fill: var(--status-online); }
+.offlineFill { fill: var(--status-offline, var(--muted-foreground)); }
+.roseFill { fill: var(--tn-rose, var(--destructive)); }
+.ink { fill: var(--foreground); }
+.mutedInk { fill: var(--muted-foreground); }
+.mono { font-family: var(--font-dm-mono), ui-monospace, monospace; }
+
+.blueStroke,
+.onlineStroke,
+.roseStroke {
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.blueStroke { stroke: var(--tn-blue, var(--primary)); }
+.onlineStroke { stroke: var(--status-online); }
+.roseStroke { stroke: var(--tn-rose, var(--destructive)); }
+
+.originCenter {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.originLeft {
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+/* ==========================================================================
+   Shared pure-GPU loop keyframes (all 6s period, exact 0% === 100%)
+   ========================================================================== */
+
+@keyframes ot-ring-pulse {
+  0%, 18%, 100% { transform: scale(0.76); opacity: 0; }
+  4% { transform: scale(0.95); opacity: 0.74; }
+  16% { transform: scale(1.4); opacity: 0; }
+}
+
+@keyframes ot-ring-pulse-double {
+  0%, 18%, 50%, 68%, 100% { transform: scale(0.76); opacity: 0; }
+  4%, 54% { transform: scale(0.95); opacity: 0.72; }
+  16%, 66% { transform: scale(1.4); opacity: 0; }
+}
+
+@keyframes ot-ring-pulse-mx {
+  0%, 14%, 30%, 72%, 88%, 100% { transform: scale(0.76); opacity: 0; }
+  18%, 76% { transform: scale(0.95); opacity: 0.72; }
+  28%, 86% { transform: scale(1.4); opacity: 0; }
+}
+
+@keyframes ot-packet {
+  0%, 36%, 100% { transform: translate3d(var(--ot-x0), var(--ot-y0), 0) scale(0.7); opacity: 0; }
+  5% { transform: translate3d(var(--ot-x1), var(--ot-y1), 0) scale(1); opacity: 1; }
+  18% { transform: translate3d(var(--ot-xm), var(--ot-ym), 0) scale(1); opacity: 1; }
+  30% { transform: translate3d(var(--ot-x2), var(--ot-y2), 0) scale(1); opacity: 1; }
+  34% { transform: translate3d(var(--ot-x3), var(--ot-y3), 0) scale(0.7); opacity: 0; }
+}
+
+@keyframes ot-packet-short {
+  0%, 25%, 100% { transform: translate3d(var(--ot-x0), var(--ot-y0), 0) scale(0.7); opacity: 0; }
+  5% { transform: translate3d(var(--ot-x1), var(--ot-y1), 0) scale(1); opacity: 1; }
+  19% { transform: translate3d(var(--ot-x2), var(--ot-y2), 0) scale(1); opacity: 1; }
+  23% { transform: translate3d(var(--ot-x3), var(--ot-y3), 0) scale(0.7); opacity: 0; }
+}
+
+@keyframes ot-reveal {
+  0%, 66%, 100% {
+    opacity: var(--ot-o0, 0);
+    transform: translate3d(var(--ot-dx, 0px), var(--ot-dy, 4px), 0) scale(var(--ot-s0, 1));
+  }
+  10%, 54% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ot-bump {
+  0%, 20%, 100% { transform: scale(1); }
+  10% { transform: scale(var(--ot-scale, 1.08)); }
+}
+
+@keyframes ot-bump-double {
+  0%, 14%, 50%, 64%, 100% { transform: scale(1); }
+  6%, 56% { transform: scale(var(--ot-scale, 1.08)); }
+}
+
+@keyframes ot-bar-sweep {
+  0%, 6%, 94%, 100% { transform: scaleX(0.08); opacity: 0.4; }
+  12% { transform: scaleX(0.18); opacity: 1; }
+  42%, 78% { transform: scaleX(1); opacity: 1; }
+  88% { transform: scaleX(0.08); opacity: 0.35; }
+}
+
+@keyframes ot-check-pop {
+  0%, 40%, 86%, 100% { opacity: 0; transform: scale(0.65); }
+  46% { opacity: 1; transform: scale(1.1); }
+  52%, 78% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes ot-carousel-card {
+  0%, 27% { opacity: 1; transform: translate3d(0, 0, 0); }
+  33% { opacity: 0; transform: translate3d(0, -6px, 0); }
+  93% { opacity: 0; transform: translate3d(0, 6px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ot-carousel-dot {
+  0%, 28%, 96%, 100% { opacity: 1; transform: scale(1.2); }
+  34%, 92% { opacity: 0.3; transform: scale(1); }
+}
+
+@keyframes ot-cycle-label {
+  0%, 22% { opacity: 1; transform: translate3d(0, 0, 0); }
+  27%, 91% { opacity: 0; transform: translate3d(0, 2px, 0); }
+  96%, 100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ot-bot-sleep {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  22% { opacity: 1; transform: scale(1.045); }
+  42% { opacity: 1; transform: scale(1); }
+  52%, 74% { opacity: 0.36; transform: scale(0.94); }
+  85% { opacity: 1; transform: scale(1.05); }
+  93% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes ot-dot-sleep {
+  0%, 42%, 86%, 100% { opacity: 1; }
+  50%, 76% { opacity: 0; }
+}
+
+/* ==========================================================================
+   Tile-specific choreography keyframes (unique multi-segment paths)
+   ========================================================================== */
+
+@keyframes mc-circuit {
+  0%, 100% { transform: translate3d(63px, 80px, 0) scale(0.75); opacity: 0; }
+  4% { transform: translate3d(66px, 76px, 0) scale(1); opacity: 1; }
+  20% { transform: translate3d(85px, 51.5px, 0) scale(1); opacity: 1; }
+  24% { transform: translate3d(88px, 47.5px, 0) scale(0.75); opacity: 0; }
+  26% { transform: translate3d(112px, 47.5px, 0) scale(0.75); opacity: 0; }
+  30% { transform: translate3d(115px, 51.5px, 0) scale(1); opacity: 1; }
+  46% { transform: translate3d(134px, 76px, 0) scale(1); opacity: 1; }
+  50% { transform: translate3d(137px, 80px, 0) scale(0.75); opacity: 0; }
+  54% { transform: translate3d(134px, 76px, 0) scale(1); opacity: 1; }
+  70% { transform: translate3d(115px, 51.5px, 0) scale(1); opacity: 1; }
+  74% { transform: translate3d(112px, 47.5px, 0) scale(0.75); opacity: 0; }
+  76% { transform: translate3d(88px, 47.5px, 0) scale(0.75); opacity: 0; }
+  80% { transform: translate3d(85px, 51.5px, 0) scale(1); opacity: 1; }
+  96% { transform: translate3d(66px, 76px, 0) scale(1); opacity: 1; }
+}
+
+@keyframes mp-safe-pass {
+  0%, 48%, 100% { transform: translate3d(58px, 56px, 0) scale(0.85); opacity: 0; }
+  6% { transform: translate3d(62px, 56px, 0) scale(1); opacity: 1; }
+  24% { transform: translate3d(118px, 56px, 0) scale(1); opacity: 1; }
+  40% { transform: translate3d(156px, 56px, 0) scale(1); opacity: 1; }
+  46% { transform: translate3d(164px, 56px, 0) scale(0.82); opacity: 0; }
+}
+
+@keyframes mp-secret-block {
+  0%, 50%, 96%, 100% { transform: translate3d(58px, 56px, 0) scale(0.85); opacity: 0; }
+  56% { transform: translate3d(64px, 56px, 0) scale(1); opacity: 1; }
+  68% { transform: translate3d(97px, 56px, 0) scale(1); opacity: 1; }
+  73% { transform: translate3d(92px, 56px, 0) scale(0.96); opacity: 1; }
+  84% { transform: translate3d(70px, 56px, 0) scale(0.95); opacity: 0.9; }
+  92% { transform: translate3d(62px, 56px, 0) scale(0.82); opacity: 0; }
+}
+
+@keyframes mp-shield-brace {
+  0%, 20%, 30%, 64%, 78%, 100% { transform: scale(1); }
+  24% { transform: scale(1.06); }
+  69% { transform: scale(1.13); }
+}
+
+@keyframes mb-machine-online {
+  0%, 42%, 82%, 100% { opacity: 1; transform: scale(1); }
+  49%, 73% { opacity: 0; transform: scale(0.8); }
+  79% { opacity: 1; transform: scale(1.22); }
+}
+
+@keyframes mb-branch-active {
+  0%, 42%, 86%, 100% { opacity: 0.85; }
+  50%, 74% { opacity: 0.1; }
+}
+
+@keyframes mx-lock-pulse {
+  0%, 13%, 25%, 71%, 83%, 100% { transform: scale(1); }
+  18%, 76% { transform: scale(1.1); }
+}
+
+@keyframes mx-check {
+  0%, 33%, 68%, 100% { transform: scale(0.65); opacity: 0; }
+  40% { transform: scale(1.08); opacity: 1; }
+  45%, 60% { transform: scale(1); opacity: 1; }
+  66% { transform: scale(0.8); opacity: 0; }
+}
+
+@keyframes mem-orbit {
+  0%, 18% { transform: rotate(0deg); }
+  33%, 51% { transform: rotate(120deg); }
+  66%, 84% { transform: rotate(240deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes mem-counter {
+  0%, 18% { transform: rotate(0deg); }
+  33%, 51% { transform: rotate(-120deg); }
+  66%, 84% { transform: rotate(-240deg); }
+  100% { transform: rotate(-360deg); }
+}
+
+@keyframes bp-chat-1 {
+  0%, 100% { opacity: 0.9; transform: translate3d(0, 0, 0); }
+  10%, 42% { opacity: 1; transform: translate3d(0, 0, 0); }
+  50% { opacity: 0.4; transform: translate3d(0, 2px, 0); }
+  60%, 92% { opacity: 0.9; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes bs-update-card {
+  0%, 19%, 47%, 69%, 97%, 100% { opacity: 0.28; transform: translate3d(-4px, 0, 0) scale(0.96); }
+  26%, 41%, 76%, 91% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes bv-bot-tag {
+  0%, 14%, 84%, 100% { opacity: 1; transform: translate3d(0, 0, 0); }
+  24%, 68% { opacity: 0; transform: translate3d(0, 2px, 0); }
+}
+
+@keyframes wb-switcher-knob {
+  0%, 24%, 100% { transform: translate3d(0, 0, 0); }
+  32%, 58% { transform: translate3d(39px, 0, 0); }
+  66%, 90% { transform: translate3d(78px, 0, 0); }
+}
+
+@keyframes cr-placeholder {
+  0%, 18%, 94%, 100% { opacity: 0.85; transform: scale(1); }
+  26%, 84% { opacity: 0; transform: scale(1.06); }
+}
+
+@keyframes cr-avatar {
+  0%, 19%, 90%, 100% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.9); }
+  27%, 36% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  46%, 76% { opacity: 1; transform: translate3d(-44px, -2px, 0) scale(0.78); }
+  84% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.9); }
+}
+
+@keyframes cr-online-dot {
+  0%, 26%, 84%, 100% { opacity: 0; transform: scale(0.75); }
+  32% { opacity: 1; transform: scale(1.25); }
+  37%, 78% { opacity: 1; transform: scale(1); }
+}
+
+/* ==========================================================================
+   Per-tile animated bindings (scoped under .svg for single-rule reduced-motion)
+   ========================================================================== */
+
+.svg .mcDot { animation: mc-circuit 6s ease-in-out infinite; }
+.svg .mcRingHub { animation: ot-ring-pulse-double 6s ease-out -4.74s infinite; }
+.svg .mcRingPhone { animation: ot-ring-pulse 6s ease-out -3.24s infinite; }
+.svg .mcRingPc { animation: ot-ring-pulse 6s ease-out -0.24s infinite; }
+
+.svg .mpSafeChip { animation: mp-safe-pass 6s ease-in-out infinite; }
+.svg .mpSecretChip { animation: mp-secret-block 6s ease-in-out infinite; }
+.svg .mpShieldGreenRing { animation: ot-ring-pulse 6s ease-out -4.8s infinite; }
+.svg .mpShieldRoseRing { animation: ot-ring-pulse 6s ease-out -2.16s infinite; }
+.svg .mpShieldBody { animation: mp-shield-brace 6s ease-in-out infinite; }
+
+.svg .mbMachineOnline { animation: mb-machine-online 6s ease-in-out infinite; }
+.svg .mbMachineWakeRing { animation: ot-ring-pulse 6s ease-out -1.5s infinite; }
+.svg .mbBranchActive { animation: mb-branch-active 6s ease-in-out infinite; }
+.svg .mbBotA { animation: ot-bot-sleep 6s ease-in-out 0s infinite; }
+.svg .mbBotB { animation: ot-bot-sleep 6s ease-in-out -5.85s infinite; }
+.svg .mbBotC { animation: ot-bot-sleep 6s ease-in-out -5.7s infinite; }
+.svg .mbBotDotA { animation: ot-dot-sleep 6s ease-in-out 0s infinite; }
+.svg .mbBotDotB { animation: ot-dot-sleep 6s ease-in-out -5.85s infinite; }
+.svg .mbBotDotC { animation: ot-dot-sleep 6s ease-in-out -5.7s infinite; }
+
+.svg .mxCmdPacket {
+  --ot-x0: 68px; --ot-y0: 65px; --ot-x1: 72px; --ot-y1: 65px;
+  --ot-xm: 100px; --ot-ym: 65px; --ot-x2: 130px; --ot-y2: 65px; --ot-x3: 136px; --ot-y3: 65px;
+  animation: ot-packet 6s ease-in-out 0s infinite;
+}
+.svg .mxAckPacket {
+  --ot-x0: 136px; --ot-y0: 65px; --ot-x1: 130px; --ot-y1: 65px;
+  --ot-xm: 100px; --ot-ym: 65px; --ot-x2: 72px; --ot-y2: 65px; --ot-x3: 66px; --ot-y3: 65px;
+  animation: ot-packet 6s ease-in-out -2.52s infinite;
+}
+.svg .mxLockPulse { animation: mx-lock-pulse 6s ease-in-out infinite; }
+.svg .mxLockRing { animation: ot-ring-pulse-mx 6s ease-out infinite; }
+.svg .mxCheck { animation: mx-check 6s ease-in-out infinite; }
+.svg .mxBotHalo { animation: ot-ring-pulse 6s ease-out -0.78s infinite; }
+
+.svg .memOrbit { animation: mem-orbit 6s ease-in-out infinite; }
+.svg .memCounter { animation: mem-counter 6s ease-in-out infinite; }
+.svg .memLabel0 { animation: ot-cycle-label 6s ease-in-out 0s infinite; }
+.svg .memLabel1 { animation: ot-cycle-label 6s ease-in-out -4s infinite; }
+.svg .memLabel2 { animation: ot-cycle-label 6s ease-in-out -2s infinite; }
+.svg .memBot { animation: ot-bot-sleep 6s ease-in-out infinite; }
+.svg .memDot { animation: ot-dot-sleep 6s ease-in-out infinite; }
+
+.svg .bpChat1 { animation: bp-chat-1 6s ease-in-out infinite; }
+.svg .bpChat2 { --ot-dy: 4px; animation: ot-reveal 6s ease-in-out -4.2s infinite; }
+.svg .stepBar1 { animation: ot-bar-sweep 6s ease-in-out 0s infinite; }
+.svg .stepBar2 { animation: ot-bar-sweep 6s ease-in-out -5.16s infinite; }
+.svg .stepCheck1 { animation: ot-check-pop 6s ease-in-out 0s infinite; }
+.svg .stepCheck2 { animation: ot-check-pop 6s ease-in-out -5.16s infinite; }
+
+.svg .brCard1 { animation: ot-carousel-card 6s ease-in-out 0s infinite; }
+.svg .brCard2 { animation: ot-carousel-card 6s ease-in-out -4s infinite; }
+.svg .brCard3 { animation: ot-carousel-card 6s ease-in-out -2s infinite; }
+.svg .brDot1 { animation: ot-carousel-dot 6s ease-in-out 0s infinite; }
+.svg .brDot2 { animation: ot-carousel-dot 6s ease-in-out -4s infinite; }
+.svg .brDot3 { animation: ot-carousel-dot 6s ease-in-out -2s infinite; }
+
+.svg .bsClockRing { animation: ot-ring-pulse 6s ease-out 0s infinite; }
+.svg .bsMailRing { animation: ot-ring-pulse 6s ease-out -3s infinite; }
+.svg .bsPulseClock {
+  --ot-x0: 42px; --ot-y0: 42px; --ot-x1: 46px; --ot-y1: 44px;
+  --ot-x2: 88px; --ot-y2: 60px; --ot-x3: 96px; --ot-y3: 64px;
+  animation: ot-packet-short 6s ease-in-out 0s infinite;
+}
+.svg .bsPulseMail {
+  --ot-x0: 42px; --ot-y0: 88px; --ot-x1: 46px; --ot-y1: 86px;
+  --ot-x2: 88px; --ot-y2: 70px; --ot-x3: 96px; --ot-y3: 66px;
+  animation: ot-packet-short 6s ease-in-out -3s infinite;
+}
+.svg .bsBotWake { --ot-scale: 1.07; animation: ot-bump-double 6s ease-in-out -5.04s infinite; }
+.svg .bsUpdateCard { animation: bs-update-card 6s ease-in-out infinite; }
+
+.svg .bvCloak { --ot-dy: 0px; --ot-s0: 0.94; animation: ot-reveal 6s ease-in-out -5.1s infinite; }
+.svg .bvBotTag { animation: bv-bot-tag 6s ease-in-out infinite; }
+.svg .bvShieldPill { --ot-o0: 0.52; --ot-dy: 0px; --ot-s0: 0.96; animation: ot-reveal 6s ease-in-out -5.1s infinite; }
+.svg .bvShieldRing { animation: ot-ring-pulse 6s ease-out -4.5s infinite; }
+
+.svg .wbFolderPulse { --ot-scale: 1.04; animation: ot-bump 6s ease-in-out infinite; }
+.svg .wbSpark {
+  --ot-x0: 74px; --ot-y0: 65px; --ot-x1: 76px; --ot-y1: 65px;
+  --ot-x2: 88px; --ot-y2: 65px; --ot-x3: 90px; --ot-y3: 65px;
+  animation: ot-packet-short 6s ease-in-out -5.4s infinite;
+}
+.svg .wbLockRing { animation: ot-ring-pulse 6s ease-out -4.5s infinite; }
+.svg .wbLine1 { --ot-o0: 0.32; --ot-dy: 2px; animation: ot-reveal 6s ease-in-out -5.1s infinite; }
+.svg .wbLine2 { --ot-dy: 4px; animation: ot-reveal 6s ease-in-out -4.2s infinite; }
+.svg .wbSwitcherKnob { animation: wb-switcher-knob 6s ease-in-out infinite; }
+.svg .wbMentionPill { --ot-o0: 0.32; --ot-dx: -4px; --ot-dy: 0px; --ot-s0: 0.96; animation: ot-reveal 6s ease-in-out 0s infinite; }
+.svg .wbBotJoin { --ot-o0: 0.45; --ot-dx: 8px; --ot-dy: 0px; --ot-s0: 0.94; animation: ot-reveal 6s ease-in-out -5.1s infinite; }
+.svg .wbBotRing { animation: ot-ring-pulse 6s ease-out -4.38s infinite; }
+.svg .wbReplyCard { --ot-dy: 4px; animation: ot-reveal 6s ease-in-out -4.2s infinite; }
+
+.svg .crPlaceholder { animation: cr-placeholder 6s ease-in-out infinite; }
+.svg .crPlus { --ot-scale: 1.12; animation: ot-bump 6s ease-in-out infinite; }
+.svg .crAvatar { animation: cr-avatar 6s ease-in-out infinite; }
+.svg .crOnlineDot { animation: cr-online-dot 6s ease-in-out infinite; }
+.svg .crMessage { --ot-dx: -6px; --ot-dy: 0px; animation: ot-reveal 6s ease-in-out -4.2s infinite; }
+
+/* ==========================================================================
+   Reduced Motion: crisp, complete, calm static hero compositions
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .svg * {
+    animation: none !important;
+  }
+
+  .svg [data-ot-anim] {
+    opacity: 1;
+    transform: none;
+  }
+
+  .svg [data-ot-rm="hide"] {
+    opacity: 0;
+  }
+
+  .svg .mcDot { transform: translate3d(76px, 63px, 0); }
+  .svg .mpSafeChip { transform: translate3d(139px, 56px, 0); }
+  .svg .mpSecretChip { transform: translate3d(84px, 56px, 0); }
+  .svg .mxCmdPacket { transform: translate3d(84px, 65px, 0); }
+  .svg .stepBar1 { transform: scaleX(1); }
+  .svg .stepBar2 { transform: scaleX(0.66); }
+  .svg .brDot2, .svg .brDot3 { opacity: 0.35; }
+  .svg .bsPulseClock { transform: translate3d(68px, 52px, 0); }
+  .svg .crAvatar { transform: translate3d(-44px, -2px, 0) scale(0.78); }
+}

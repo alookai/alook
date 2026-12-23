@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "policy": "Zero-growth interactive surface coverage ratchet. Every new community Dialog/AlertDialog/Drawer/Popover/Sheet/SwipePopup or /c route entry must map to an executed runtime CDP probe in scripts/ui-perf-check/runtime-probe.mjs under runtimeMapped. legacyBacklog and primitiveWrappers may only shrink.",
-  "maxLegacyBacklogCount": 46,
+  "maxLegacyBacklogCount": 45,
   "maxPrimitiveWrapperCount": 6,
   "runtimeMapped": {
     "overlay:src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": [
@@ -28,6 +28,9 @@
     ],
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "docs_sheet"
+    ],
+    "overlay:src/web/src/components/community/onboarding-tiles/help-gallery-dialog.tsx": [
+      "home_module_routes"
     ],
     "overlay:src/web/src/components/community/pages/alook-slides-sheet-body.tsx": [
       "docs_sheet"
@@ -175,7 +178,6 @@
     "overlay:src/web/src/components/community/messages/message-reactions.tsx": "Pre-existing reaction details dialog",
     "overlay:src/web/src/components/community/messages/message-share-dialog.tsx": "Pre-existing message share dialog",
     "overlay:src/web/src/components/community/messages/media/video-attachment-block.tsx": "Pre-existing video fullscreen dialog",
-    "overlay:src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx": "Pre-existing onboarding gallery dialog",
     "overlay:src/web/src/components/community/schedule/schedule-bot-notice.tsx": "Pre-existing schedule notice popover",
     "overlay:src/web/src/components/community/schedule/schedule-detail-sheet.tsx": "Pre-existing schedule detail sheet",
     "overlay:src/web/src/components/community/schedule/schedule-week-view.tsx": "Pre-existing schedule week popover",

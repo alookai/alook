@@ -549,7 +549,7 @@ describe("machine daemon update UI", () => {
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-copy"]')?.className)
       .toBe("flex min-w-0 flex-1 flex-col gap-1")
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-action"]')?.className)
-      .toBe("w-fit shrink-0")
+      .toBe("flex w-fit shrink-0 items-center gap-1")
     expect(withExactClass(renderer.container, "flex flex-col gap-3")).toHaveLength(1)
     expect(withExactClass(renderer.container, "h-8 w-36 rounded-md")).toHaveLength(1)
   })
@@ -563,7 +563,7 @@ describe("machine daemon update UI", () => {
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-copy"]')?.className)
       .toBe("flex min-w-0 flex-1 flex-col gap-1")
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-action"]')?.className)
-      .toBe("w-fit shrink-0")
+      .toBe("flex w-fit shrink-0 items-center gap-1")
     expect(renderer.getByTestId(tid.machinePairOpen).className).toBe("")
   })
 
@@ -966,5 +966,18 @@ describe("machine daemon update UI", () => {
     view.rerender(React.createElement(MeMachinesPage))
     expect(view.queryByTestId(tid.machinesCapacityBanner)).toBeNull()
     expect(view.getByTestId(tid.machinePairOpen)).toHaveAttribute("title", "Machine limit reached — remove a machine to free a slot")
+  })
+
+  it.each([false, true])("shows the How machines work help button in populated=%s state and opens the gallery", async (populated) => {
+    mocks.machines.current = populated ? [machine()] : []
+    const view = render(React.createElement(MeMachinesPage))
+    const helpButton = view.getByRole("button", { name: "How machines work" })
+    fireEvent.click(helpButton)
+    await waitFor(() => {
+      const dialog = document.querySelector('[data-testid="machine-help-gallery"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain("Connect to Alook")
+    })
+    view.unmount()
   })
 })

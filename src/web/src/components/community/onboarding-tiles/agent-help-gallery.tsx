@@ -1,46 +1,320 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { cn } from "@/lib/utils"
+import { HelpGalleryDialog, type HelpGallerySlide } from "./help-gallery-dialog"
+import { TileAvatar, TileIcon, TilePulseDot, TileStepRows, TileSvg, TileWindow } from "./tile-primitives"
+import styles from "./onboarding-tiles.module.css"
 
-import { ChevronLeft, ChevronRight, X } from "@/components/icons/lucide";
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { IconButton } from "@/components/ui/icon-button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { MemoryTile } from "./memory-tile"
-import { WorkspaceTile } from "./workspace-tile"
-import { NapTile } from "./nap-tile"
+function MemberSilhouette({ cx, cy }: { cx: number; cy: number }) {
+  return (
+    <g transform={`translate(${cx} ${cy})`}>
+      <circle cx="0" cy="0" r="15" className={styles.recessed} />
+      <circle cx="0" cy="-3.5" r="4.6" className={styles.mutedInk} opacity="0.62" />
+      <path d="M-8 9.2 C-7.2 4.6 -3.8 2.8 0 2.8 C3.8 2.8 7.2 4.6 8 9.2" className={styles.mutedInk} opacity="0.62" />
+    </g>
+  )
+}
 
-// "How your agent works" — a help gallery of the agent mechanics that don't get
-// their own empty state (Memory / Local workspace / Nap). One explainer per view,
-// stepped left/right (Gus's call: not all at once). Opened from the ? in the My
-// Bots header. Each slide mounts its own animated tile only while visible, so the
-// GSAP timelines don't run for hidden slides.
-const SLIDES = [
+export function MemoryTile({ idPrefix = "ot-memory" }: { idPrefix?: string }) {
+  return (
+    <TileSvg
+      idPrefix={idPrefix}
+      label="Your bot remembers your preferences, notes, and history across chats, even after a restart."
+    >
+      {(id) => (
+        <>
+          <rect x="64" y="6" width="72" height="16" rx="8" className={styles.surface} />
+          {(
+            [
+              ["Preferences", styles.memLabel0, false],
+              ["History", styles.memLabel1, true],
+              ["Notes", styles.memLabel2, true],
+            ] as const
+          ).map(([label, cls, rmHide]) => (
+            <text
+              key={label}
+              x="100"
+              y="16.5"
+              textAnchor="middle"
+              fontSize="8.5"
+              fontWeight="600"
+              data-ot-anim=""
+              data-ot-rm={rmHide ? "hide" : undefined}
+              className={cn(styles.ink, cls)}
+            >
+              {label}
+            </text>
+          ))}
+
+          <circle cx="100" cy="74" r="36" className={styles.trackDashed} />
+
+          <g transform="translate(100 74)">
+            <g data-ot-anim="" className={cn(styles.originCenter, styles.memBot)}>
+              <TileAvatar discId={id.disc} faceId={id.faceA} size={32} showStatus={false} />
+            </g>
+            <circle cx="12" cy="12" r="5" fill="var(--tn-surface-2, var(--muted))" />
+            <circle cx="12" cy="12" r="3.3" className={styles.offlineFill} />
+            <circle cx="12" cy="12" r="3.3" data-ot-anim="" className={cn(styles.onlineFill, styles.memDot)} />
+          </g>
+
+          <g transform="translate(100 74)">
+            <g data-ot-anim="" className={styles.memOrbit}>
+              {(
+                [
+                  { x: 0, y: -36, icon: id.book, accent: true },
+                  { x: 31.18, y: 18, icon: id.layers, accent: false },
+                  { x: -31.18, y: 18, icon: id.clock, accent: true },
+                ] as const
+              ).map((item) => (
+                <g key={item.icon} transform={`translate(${item.x} ${item.y})`}>
+                  <g data-ot-anim="" className={cn(styles.originCenter, styles.memCounter)}>
+                    <circle cx="0" cy="0" r="12" className={styles.surface} />
+                    <TileIcon
+                      id={item.icon}
+                      size={14}
+                      className={item.accent ? "ot-accent" : undefined}
+                      style={item.accent ? undefined : { color: "var(--tn-blue, var(--primary))" }}
+                    />
+                  </g>
+                </g>
+              ))}
+            </g>
+          </g>
+        </>
+      )}
+    </TileSvg>
+  )
+}
+
+export function BotParallelWorkTile({ idPrefix = "ot-bot-parallel" }: { idPrefix?: string }) {
+  return (
+    <TileSvg
+      idPrefix={idPrefix}
+      label="Your bot keeps chatting with you while handling longer work in the background and tracking active tasks."
+    >
+      {(id) => (
+        <>
+          <rect x="14" y="20" width="70" height="90" rx="11" className={styles.surface} />
+          <g transform="translate(34 40)">
+            <TileAvatar discId={id.disc} faceId={id.faceA} size={22} ringFill="var(--tn-surface, var(--card))" />
+          </g>
+          <text x="51" y="43" fontSize="8.5" fontWeight="600" className={styles.ink}>
+            Chat
+          </text>
+
+          <g data-ot-anim="" className={styles.bpChat1}>
+            <rect x="23" y="60" width="52" height="16" rx="6" className={styles.recessed} />
+            <rect x="29" y="66.5" width="30" height="3" rx="1.5" className={styles.mutedInk} opacity="0.55" />
+          </g>
+
+          <g data-ot-anim="" className={styles.bpChat2}>
+            <rect x="23" y="82" width="52" height="18" rx="6" className={styles.blueTint} />
+            <rect x="29" y="89.5" width="36" height="3" rx="1.5" className={styles.blueFill} opacity="0.8" />
+          </g>
+
+          <rect x="94" y="20" width="92" height="90" rx="11" className={styles.recessed} />
+          <text x="104" y="36" fontSize="8" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
+            Background
+          </text>
+
+          <TileStepRows variant="compact" labelWidths={[30, 34]} checkId={id.check} />
+        </>
+      )}
+    </TileSvg>
+  )
+}
+
+export function BotRichOutputTile({ idPrefix = "ot-bot-rich" }: { idPrefix?: string }) {
+  return (
+    <TileSvg
+      idPrefix={idPrefix}
+      label="Bots share interactive cards, live Docs, Slides, and shareable Pages right inside chat."
+    >
+      {(id) => (
+        <>
+          <g transform="translate(34 62)">
+            <TileAvatar discId={id.disc} faceId={id.faceB} size={32} />
+          </g>
+
+          <line x1="52" y1="62" x2="64" y2="62" className={styles.trackDashed} />
+
+          <TileWindow x={64} y={16} width={122} height={92} />
+
+          <g data-ot-anim="" className={styles.brCard1}>
+            <text x="176" y="27.5" textAnchor="end" fontSize="7.5" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
+              Card
+            </text>
+            <rect x="74" y="43" width="102" height="18" rx="6" className={styles.blueTint} />
+            <circle cx="84" cy="52" r="3" className={styles.blueFill} />
+            <rect x="92" y="50.5" width="52" height="3" rx="1.5" className={styles.blueFill} />
+            <rect x="74" y="66" width="102" height="16" rx="6" className={styles.recessed} />
+            <circle cx="84" cy="74" r="3" stroke="var(--tn-line, var(--border))" strokeWidth="1.4" fill="none" />
+            <rect x="92" y="72.5" width="44" height="3" rx="1.5" className={styles.mutedInk} opacity="0.55" />
+            <rect x="74" y="88" width="44" height="11" rx="5.5" className={styles.blueFill} />
+            <rect x="123" y="88" width="38" height="11" rx="5.5" className={styles.recessed} />
+          </g>
+
+          <g data-ot-anim="" data-ot-rm="hide" className={styles.brCard2}>
+            <text x="176" y="27.5" textAnchor="end" fontSize="7.5" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
+              Doc
+            </text>
+            <rect x="75" y="44" width="56" height="5" rx="2.5" className={styles.ink} opacity="0.8" />
+            <rect x="75" y="55" width="98" height="3" rx="1.5" className={styles.mutedInk} opacity="0.5" />
+            <rect x="75" y="62" width="88" height="3" rx="1.5" className={styles.mutedInk} opacity="0.5" />
+            <rect x="75" y="71" width="100" height="24" rx="6" className={styles.recessed} />
+            <rect x="82" y="78" width="4" height="10" rx="2" className={styles.onlineFill} />
+            <rect x="91" y="79" width="58" height="3" rx="1.5" className={styles.ink} opacity="0.7" />
+            <rect x="91" y="85" width="42" height="3" rx="1.5" className={styles.mutedInk} opacity="0.5" />
+          </g>
+
+          <g data-ot-anim="" data-ot-rm="hide" className={styles.brCard3}>
+            <text x="176" y="27.5" textAnchor="end" fontSize="7.5" fontWeight="600" className={cn(styles.mono, styles.mutedInk)}>
+              Slides
+            </text>
+            <rect x="74" y="42" width="102" height="54" rx="7" className={styles.screen} />
+            <rect x="82" y="50" width="38" height="4.5" rx="2" className={styles.ink} opacity="0.8" />
+            <rect x="82" y="58" width="26" height="3" rx="1.5" className={styles.mutedInk} opacity="0.55" />
+            <rect x="132" y="74" width="8" height="14" rx="2" className={styles.blueFill} opacity="0.55" />
+            <rect x="144" y="64" width="8" height="24" rx="2" className={styles.blueFill} opacity="0.8" />
+            <rect x="156" y="54" width="8" height="34" rx="2" className={styles.onlineFill} />
+          </g>
+
+          <g transform="translate(125 118)">
+            <circle cx="-10" cy="0" r="2.2" data-ot-anim="" className={cn(styles.ink, styles.originCenter, styles.brDot1)} />
+            <circle cx="0" cy="0" r="2.2" data-ot-anim="" className={cn(styles.ink, styles.originCenter, styles.brDot2)} />
+            <circle cx="10" cy="0" r="2.2" data-ot-anim="" className={cn(styles.ink, styles.originCenter, styles.brDot3)} />
+          </g>
+        </>
+      )}
+    </TileSvg>
+  )
+}
+
+export function BotScheduleTriggerTile({ idPrefix = "ot-bot-schedule" }: { idPrefix?: string }) {
+  return (
+    <TileSvg
+      idPrefix={idPrefix}
+      label="Set recurring schedules or connect email and webhooks so your bot follows up on time."
+    >
+      {(id) => (
+        <>
+          <line x1="49" y1="45" x2="82" y2="58" className={styles.trackDashed} />
+          <line x1="49" y1="85" x2="82" y2="72" className={styles.trackDashed} />
+          <line x1="118" y1="65" x2="136" y2="65" className={styles.track} />
+
+          <g transform="translate(36 40)">
+            <circle cx="0" cy="0" r="15" data-ot-anim="" data-ot-rm="hide" className={cn(styles.blueStroke, styles.originCenter, styles.bsClockRing)} opacity="0" />
+            <circle cx="0" cy="0" r="14" className={styles.surface} />
+            <TileIcon id={id.clock} size={15} style={{ color: "var(--tn-blue, var(--primary))" }} />
+          </g>
+
+          <g transform="translate(36 90)">
+            <circle cx="0" cy="0" r="15" data-ot-anim="" data-ot-rm="hide" className={cn(styles.onlineStroke, styles.originCenter, styles.bsMailRing)} opacity="0" />
+            <circle cx="0" cy="0" r="14" className={styles.surface} />
+            <TileIcon id={id.mail} size={15} className="ot-accent" />
+          </g>
+
+          <TilePulseDot haloR={6} coreR={3.4} fillClassName={styles.blueFill} className={styles.bsPulseClock} />
+          <TilePulseDot haloR={6} coreR={3.4} fillClassName={styles.onlineFill} className={styles.bsPulseMail} rmHide />
+
+          <g transform="translate(100 65)">
+            <g data-ot-anim="" className={cn(styles.originCenter, styles.bsBotWake)}>
+              <TileAvatar discId={id.disc} faceId={id.faceA} size={32} />
+            </g>
+          </g>
+
+          <g transform="translate(136 38)">
+            <g data-ot-anim="" className={cn(styles.originCenter, styles.bsUpdateCard)}>
+              <rect x="0" y="0" width="50" height="54" rx="10" className={styles.surface} />
+              <circle cx="11" cy="13" r="3" className={styles.onlineFill} />
+              <rect x="18" y="11.5" width="21" height="3" rx="1.5" className={styles.ink} opacity="0.78" />
+              <rect x="8" y="24" width="34" height="3" rx="1.5" className={styles.mutedInk} opacity="0.52" />
+              <rect x="8" y="31" width="26" height="3" rx="1.5" className={styles.mutedInk} opacity="0.52" />
+              <rect x="8" y="40" width="22" height="6" rx="3" className={styles.blueTint} />
+            </g>
+          </g>
+        </>
+      )}
+    </TileSvg>
+  )
+}
+
+export function BotPrivacyTile({ idPrefix = "ot-bot-privacy" }: { idPrefix?: string }) {
+  return (
+    <TileSvg
+      idPrefix={idPrefix}
+      label="Hide your bots as regular members in servers, block sensitive data locally, and choose where they act."
+    >
+      {(id) => (
+        <>
+          <g transform="translate(100 26)">
+            <rect x="-32" y="-11" width="64" height="22" rx="11" data-ot-anim="" data-ot-rm="hide" className={cn(styles.blueStroke, styles.originCenter, styles.bvShieldRing)} opacity="0" />
+            <g data-ot-anim="" className={cn(styles.originCenter, styles.bvShieldPill)}>
+              <rect x="-32" y="-11" width="64" height="22" rx="11" className={styles.surface} />
+              <rect x="-32" y="-11" width="64" height="22" rx="11" className={styles.blueTint} opacity="0.65" />
+              <TileIcon id={id.shield} x={-24} y={-6.5} size={13} style={{ color: "var(--tn-blue, var(--primary))" }} />
+              <text x="6" y="3" textAnchor="middle" fontSize="8" fontWeight="600" className={styles.ink}>
+                Hidden
+              </text>
+            </g>
+          </g>
+
+          <rect x="20" y="48" width="160" height="62" rx="14" className={styles.surface} />
+
+          <MemberSilhouette cx={54} cy={76} />
+          <MemberSilhouette cx={146} cy={76} />
+
+          <g transform="translate(100 76)">
+            <TileAvatar discId={id.disc} faceId={id.faceA} size={30} showStatus={false} />
+
+            <g data-ot-anim="" className={cn(styles.originCenter, styles.bvCloak)}>
+              <MemberSilhouette cx={0} cy={0} />
+              <circle cx="0" cy="0" r="17.5" className={styles.trackDashed} stroke="var(--tn-blue, var(--primary))" opacity="0.65" />
+            </g>
+
+            <g data-ot-anim="" data-ot-rm="hide" className={styles.bvBotTag}>
+              <rect x="-12" y="18" width="24" height="11" rx="5.5" className={styles.blueTint} />
+              <text x="0" y="25.8" textAnchor="middle" fontSize="7" fontWeight="600" className={styles.ink}>
+                Bot
+              </text>
+            </g>
+          </g>
+        </>
+      )}
+    </TileSvg>
+  )
+}
+
+export const AGENT_HELP_SLIDES: readonly HelpGallerySlide[] = [
   {
     key: "memory",
-    title: "Memory",
+    title: "Remembers what matters",
     tile: MemoryTile,
-    body: "Your bot remembers your preferences and ongoing work across chats, even after a restart.",
+    body: "Your bot remembers your preferences, rules, and context across chats — even after a restart.",
   },
   {
-    key: "workspace",
-    title: "Local folder",
-    tile: WorkspaceTile,
-    body: "Each bot gets its own private folder on your machine. Your files and AI agent stay local — nothing is uploaded automatically.",
+    key: "parallel",
+    title: "Works in parallel",
+    tile: BotParallelWorkTile,
+    body: "Keep chatting while your bot handles longer work in the background and tracks active tasks.",
   },
   {
-    key: "fresh-start",
-    title: "Fresh start",
-    tile: NapTile,
-    body: "Over long conversations, a bot's short-term memory fills up. Start a fresh chat anytime — it keeps your saved preferences and notes.",
+    key: "rich-output",
+    title: "Interactive cards & Docs",
+    tile: BotRichOutputTile,
+    body: "Beyond plain text — bots share interactive cards, live Docs, Slides, and shareable Pages right in chat.",
+  },
+  {
+    key: "schedules",
+    title: "Schedules & triggers",
+    tile: BotScheduleTriggerTile,
+    body: "Set recurring schedules or connect email and webhooks so your bot follows up on time.",
+  },
+  {
+    key: "privacy",
+    title: "Private & in your control",
+    tile: BotPrivacyTile,
+    body: "Hide your bots as regular members in servers, block sensitive data locally, and choose where they act.",
   },
 ] as const
 
@@ -51,86 +325,15 @@ export function AgentHelpGallery({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const [i, setI] = useAtom(useCreateAtom(0))
-  const hoverCapable = useHoverCapable()
-  const slide = SLIDES[i]
-  const Tile = slide.tile
-  const go = (dir: 1 | -1) => setI((n) => (n + dir + SLIDES.length) % SLIDES.length)
-  const closeButton = (
-    <Button variant="ghost" size="icon-sm" aria-label="Close" className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground" />
-  )
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        data-own-padding=""
-        showCloseButton={false}
-        className="flex w-full max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
-      >
-        <header className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <DialogTitle className="text-base font-medium">How your bots work</DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              Three things worth knowing about the bots you own.
-            </DialogDescription>
-          </div>
-          {hoverCapable ? (
-            <Tooltip>
-              <DialogClose render={<TooltipTrigger render={closeButton} />}>
-                <X className="size-4" />
-              </DialogClose>
-              <TooltipContent>Close</TooltipContent>
-            </Tooltip>
-          ) : (
-            <DialogClose render={closeButton}>
-              <X className="size-4" />
-            </DialogClose>
-          )}
-        </header>
-
-        <div className="flex flex-col gap-3 px-5 pb-5">
-          {/* the animated explainer for the current slide. No border here: the
-              Workspace tile draws its own pane frame, so a wrapper border would
-              double up — a soft fill gives containment without a second stroke. */}
-          <div className="overflow-hidden rounded-xl bg-muted/40">
-            <div className="aspect-200/130 w-full">
-              {/* key remounts the tile per slide so its GSAP timeline restarts */}
-              <Tile key={slide.key} />
-            </div>
-          </div>
-          {/* fixed height so the dialog doesn't wobble as slides swap (bodies
-              differ in length); sized to the tallest copy. */}
-          <div className="flex h-28 flex-col gap-1 text-center">
-            <h3 className="text-sm font-medium text-foreground">{slide.title}</h3>
-            <p className="text-sm leading-relaxed text-muted-foreground">{slide.body}</p>
-          </div>
-
-          {/* stepper: prev · dots · next */}
-          <div className="mt-1 flex items-center justify-between">
-            <IconButton variant="ghost" size="icon-sm" tooltip="Previous" onClick={() => go(-1)} className="text-muted-foreground hover:text-foreground">
-              <ChevronLeft className="size-5" />
-            </IconButton>
-            <div className="flex items-center gap-1.5">
-              {SLIDES.map((s, n) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  aria-label={`Go to ${s.title}`}
-                  aria-current={n === i}
-                  onClick={() => setI(n)}
-                  className={
-                    "size-1.5 rounded-full transition-colors " +
-                    (n === i ? "bg-foreground" : "bg-border hover:bg-muted-foreground")
-                  }
-                />
-              ))}
-            </div>
-            <IconButton variant="ghost" size="icon-sm" tooltip="Next" onClick={() => go(1)} className="text-muted-foreground hover:text-foreground">
-              <ChevronRight className="size-5" />
-            </IconButton>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <HelpGalleryDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="How your bots work"
+      description="Five things your bots can do for you."
+      slides={AGENT_HELP_SLIDES}
+      idPrefixBase="agent-help"
+      testId="agent-help-gallery"
+    />
   )
 }
