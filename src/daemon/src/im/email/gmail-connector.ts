@@ -164,7 +164,13 @@ export class GmailConnector {
     }
   }
 
-  private upsertReplyRef(parsed: ParsedEmailHeaders, uid: number, uidValidity: number, threadId?: string): StoredEmailReplyRef {
+  private upsertReplyRef(
+    parsed: ParsedEmailHeaders,
+    uid: number,
+    uidValidity: number,
+    threadId?: string,
+    deferPersist = false,
+  ): StoredEmailReplyRef {
     return this.store.createReplyRef("gmail", {
       uid,
       uidValidity,
@@ -178,7 +184,7 @@ export class GmailConnector {
       toAddresses: parsed.to.map((p) => p.address),
       ccAddresses: parsed.cc.map((p) => p.address),
       subject: parsed.subject,
-    });
+    }, deferPersist ? { deferPersist: true } : undefined);
   }
 
   private advanceCursor(uidValidity: number, uid: number): void {
@@ -267,76 +273,93 @@ export class GmailConnector {
         const headers = (await client.fetchHeaders(batchUids)).sort((a, b) => a.uid - b.uid);
         let delivered = 0;
         let blocked = 0;
+        let pendingSkippedUid: number | null = null;
+        let loopFailed = false;
         const folderScope = this.isFolderScope();
 
-        for (const hdr of headers) {
-          let parsedHdr: ParsedEmailHeaders;
-          try {
-            parsedHdr = parseEmailHeaderBlock(hdr.rawHeaders);
-          } catch {
-            this.opts.logger?.warn("skipping malformed inbound email headers", { triggerId: this.config.triggerId, uid: hdr.uid });
+        try {
+          for (const hdr of headers) {
+            let parsedHdr: ParsedEmailHeaders;
+            try {
+              parsedHdr = parseEmailHeaderBlock(hdr.rawHeaders);
+            } catch {
+              this.opts.logger?.warn("skipping malformed inbound email headers", { triggerId: this.config.triggerId, uid: hdr.uid });
+              pendingSkippedUid = hdr.uid;
+              continue;
+            }
+            const deliveryId = `imap:${info.uidValidity}:${hdr.uid}`;
+            if (isAutoOrLoopMessage(parsedHdr, this.store)) {
+              pendingSkippedUid = hdr.uid;
+              continue;
+            }
+            if (!folderScope && !isEmailSenderAllowed(parsedHdr.rawFrom, this.config.allowedSenders)) {
+              await this.opts.onBlockedEmail({
+                trigger: this.config,
+                senderAddress: parsedHdr.from.address,
+                senderLabel: parsedHdr.from.name || parsedHdr.from.address,
+                subject: parsedHdr.subject,
+                externalDeliveryId: deliveryId,
+              });
+              blocked += 1;
+              this.advanceCursor(info.uidValidity, hdr.uid);
+              pendingSkippedUid = null;
+              continue;
+            }
+            if (hdr.size > IMAP_MAX_LITERAL_BYTES) {
+              this.opts.logger?.warn("skipping oversized inbound email", { triggerId: this.config.triggerId, uid: hdr.uid, size: hdr.size });
+              pendingSkippedUid = hdr.uid;
+              continue;
+            }
+            const fetched = await client.fetchMessage(hdr.uid);
+            if (!fetched) {
+              pendingSkippedUid = hdr.uid;
+              continue;
+            }
+            let wakeupLine: string;
+            let payload: EmailWakeupPayload;
+            try {
+              const parsed = parseRawEmail(fetched.raw);
+              const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, fetched.threadId ?? hdr.threadId);
+              payload = {
+                kind: "email",
+                platform: "gmail",
+                trigger: this.config.name || "Gmail",
+                ref: replyRef.ref,
+                threadId: replyRef.threadId,
+                from: parsed.from,
+                to: parsed.to,
+                cc: parsed.cc,
+                subject: parsed.subject,
+                snippet: parsed.snippet.slice(0, EMAIL_SNIPPET_MAX_LENGTH),
+                text: parsed.text.slice(0, EMAIL_WAKEUP_TEXT_MAX_LENGTH),
+                attachments: parsed.attachments,
+                outboundPolicy: this.outboundPolicy,
+                time: parsed.dateIso,
+                untrustedExternalContent: true,
+                ...(this.config.instruction.trim() ? { instruction: this.config.instruction.trim() } : {}),
+              };
+              wakeupLine = buildEmailWakeupLine(payload);
+            } catch {
+              this.opts.logger?.warn("skipping unparseable inbound email poison pill", { triggerId: this.config.triggerId, uid: hdr.uid });
+              pendingSkippedUid = hdr.uid;
+              continue;
+            }
+            await this.opts.onInboundEmail({ trigger: this.config, wakeupLine, payload, externalDeliveryId: deliveryId });
+            delivered += 1;
             this.advanceCursor(info.uidValidity, hdr.uid);
-            continue;
+            pendingSkippedUid = null;
           }
-          const deliveryId = `imap:${info.uidValidity}:${hdr.uid}`;
-          if (isAutoOrLoopMessage(parsedHdr, this.store)) {
-            this.advanceCursor(info.uidValidity, hdr.uid);
-            continue;
+        } catch (err) {
+          loopFailed = true;
+          throw err;
+        } finally {
+          if (pendingSkippedUid !== null) {
+            if (loopFailed) {
+              try { this.advanceCursor(info.uidValidity, pendingSkippedUid); } catch { /* keep primary error */ }
+            } else {
+              this.advanceCursor(info.uidValidity, pendingSkippedUid);
+            }
           }
-          if (!folderScope && !isEmailSenderAllowed(parsedHdr.rawFrom, this.config.allowedSenders)) {
-            await this.opts.onBlockedEmail({
-              trigger: this.config,
-              senderAddress: parsedHdr.from.address,
-              senderLabel: parsedHdr.from.name || parsedHdr.from.address,
-              subject: parsedHdr.subject,
-              externalDeliveryId: deliveryId,
-            });
-            blocked += 1;
-            this.advanceCursor(info.uidValidity, hdr.uid);
-            continue;
-          }
-          if (hdr.size > IMAP_MAX_LITERAL_BYTES) {
-            this.opts.logger?.warn("skipping oversized inbound email", { triggerId: this.config.triggerId, uid: hdr.uid, size: hdr.size });
-            this.advanceCursor(info.uidValidity, hdr.uid);
-            continue;
-          }
-          const fetched = await client.fetchMessage(hdr.uid);
-          if (!fetched) {
-            this.advanceCursor(info.uidValidity, hdr.uid);
-            continue;
-          }
-          let wakeupLine: string;
-          let payload: EmailWakeupPayload;
-          try {
-            const parsed = parseRawEmail(fetched.raw);
-            const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, fetched.threadId ?? hdr.threadId);
-            payload = {
-              kind: "email",
-              platform: "gmail",
-              trigger: this.config.name || "Gmail",
-              ref: replyRef.ref,
-              threadId: replyRef.threadId,
-              from: parsed.from,
-              to: parsed.to,
-              cc: parsed.cc,
-              subject: parsed.subject,
-              snippet: parsed.snippet.slice(0, EMAIL_SNIPPET_MAX_LENGTH),
-              text: parsed.text.slice(0, EMAIL_WAKEUP_TEXT_MAX_LENGTH),
-              attachments: parsed.attachments,
-              outboundPolicy: this.outboundPolicy,
-              time: parsed.dateIso,
-              untrustedExternalContent: true,
-              ...(this.config.instruction.trim() ? { instruction: this.config.instruction.trim() } : {}),
-            };
-            wakeupLine = buildEmailWakeupLine(payload);
-          } catch {
-            this.opts.logger?.warn("skipping unparseable inbound email poison pill", { triggerId: this.config.triggerId, uid: hdr.uid });
-            this.advanceCursor(info.uidValidity, hdr.uid);
-            continue;
-          }
-          await this.opts.onInboundEmail({ trigger: this.config, wakeupLine, payload, externalDeliveryId: deliveryId });
-          delivered += 1;
-          this.advanceCursor(info.uidValidity, hdr.uid);
         }
         this.lastError = null;
         return { reanchored: false, delivered, blocked };
@@ -365,44 +388,48 @@ export class GmailConnector {
       let windowsScanned = 0;
       let lowestScannedUid = hi;
 
-      while (hi >= 1 && messages.length < limit && scannedUids < LIST_SCAN_WINDOW_UIDS && windowsScanned < MAX_SCAN_WINDOWS) {
-        const lo = Math.max(1, hi - LIST_SCAN_WINDOW_UIDS + 1);
-        windowsScanned += 1;
-        const criteria = query.unread ? `UID ${lo}:${hi} UNSEEN` : `UID ${lo}:${hi}`;
-        const chunkUids = (await client.searchUids(criteria))
-          .filter((u) => u >= lo && u <= hi)
-          .sort((a, b) => b - a);
-        lowestScannedUid = lo;
-        if (chunkUids.length > 0) {
-          const remaining = LIST_SCAN_WINDOW_UIDS - scannedUids;
-          const toFetch = chunkUids.slice(0, remaining);
-          scannedUids += toFetch.length;
-          const fetched = (await client.fetchHeaders(toFetch)).sort((a, b) => b.uid - a.uid);
-          for (const hdr of fetched) {
-            lowestScannedUid = hdr.uid;
-            const parsed = parseEmailHeaderBlock(hdr.rawHeaders);
-            if (!folderScope && !isEmailSenderAllowed(parsed.rawFrom, this.config.allowedSenders)) continue;
-            if (needle) {
-              const hay = [parsed.from.address, parsed.from.name ?? "", parsed.subject, ...parsed.to.map((p) => p.address), ...parsed.cc.map((p) => p.address)].join(" ").toLowerCase();
-              if (!hay.includes(needle)) continue;
+      try {
+        while (hi >= 1 && messages.length < limit && scannedUids < LIST_SCAN_WINDOW_UIDS && windowsScanned < MAX_SCAN_WINDOWS) {
+          const lo = Math.max(1, hi - LIST_SCAN_WINDOW_UIDS + 1);
+          windowsScanned += 1;
+          const criteria = query.unread ? `UID ${lo}:${hi} UNSEEN` : `UID ${lo}:${hi}`;
+          const chunkUids = (await client.searchUids(criteria))
+            .filter((u) => u >= lo && u <= hi)
+            .sort((a, b) => b - a);
+          lowestScannedUid = lo;
+          if (chunkUids.length > 0) {
+            const remaining = LIST_SCAN_WINDOW_UIDS - scannedUids;
+            const toFetch = chunkUids.slice(0, remaining);
+            scannedUids += toFetch.length;
+            const fetched = (await client.fetchHeaders(toFetch)).sort((a, b) => b.uid - a.uid);
+            for (const hdr of fetched) {
+              lowestScannedUid = hdr.uid;
+              const parsed = parseEmailHeaderBlock(hdr.rawHeaders);
+              if (!folderScope && !isEmailSenderAllowed(parsed.rawFrom, this.config.allowedSenders)) continue;
+              if (needle) {
+                const hay = [parsed.from.address, parsed.from.name ?? "", parsed.subject, ...parsed.to.map((p) => p.address), ...parsed.cc.map((p) => p.address)].join(" ").toLowerCase();
+                if (!hay.includes(needle)) continue;
+              }
+              const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, hdr.threadId, true);
+              messages.push({
+                mailRef: replyRef.ref,
+                triggerId: this.config.triggerId,
+                threadId: replyRef.threadId,
+                from: parsed.from,
+                to: parsed.to,
+                subject: parsed.subject,
+                snippet: "",
+                time: parsed.dateIso,
+                unread: !hdr.flags.some((f) => f.toLowerCase() === "\\seen"),
+                hasAttachments: false,
+              });
+              if (messages.length >= limit) break;
             }
-            const replyRef = this.upsertReplyRef(parsed, hdr.uid, info.uidValidity, hdr.threadId);
-            messages.push({
-              mailRef: replyRef.ref,
-              triggerId: this.config.triggerId,
-              threadId: replyRef.threadId,
-              from: parsed.from,
-              to: parsed.to,
-              subject: parsed.subject,
-              snippet: "",
-              time: parsed.dateIso,
-              unread: !hdr.flags.some((f) => f.toLowerCase() === "\\seen"),
-              hasAttachments: false,
-            });
-            if (messages.length >= limit) break;
           }
+          hi = lo - 1;
         }
-        hi = lo - 1;
+      } finally {
+        this.store.flushReplyRefs();
       }
 
       return { messages, ...(lowestScannedUid > 1 ? { nextCursor: `uid:${lowestScannedUid}` } : {}) };

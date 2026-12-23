@@ -8,8 +8,10 @@ import { settleWithConcurrency } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 import {
   broadcastRoomPresenceUpdates,
+  fanOutBatchToRecipientsWithRelay,
   MAX_RELAY_HOPS,
   parsePresenceUserIds,
+  partitionRelay,
   postDirectUserBroadcast,
   postRelayBroadcast,
   ROOM_HOP_MAX_RECIPIENTS,
@@ -306,36 +308,6 @@ async function scheduleScopeRoomAlarm(context: WsDurableContext, room: ScopeRoom
       room.alarmKnown = true
     }
   } catch { }
-}
-
-function partitionRelay<T>(
-  items: readonly T[],
-  maxPerHop: number,
-  hop: number,
-  directCap = maxPerHop,
-): { direct: readonly T[]; relayChunks: Array<{ hop: number; items: readonly T[] }> } {
-  if (items.length <= directCap) return { direct: items, relayChunks: [] }
-  if (hop > 0) {
-    return {
-      direct: items.slice(0, maxPerHop),
-      relayChunks: hop < MAX_RELAY_HOPS ? [{ hop: hop + 1, items: items.slice(maxPerHop) }] : [],
-    }
-  }
-  const maxTotalSubrequests = maxPerHop + 1
-  let relayCount = Math.min(MAX_RELAY_HOPS, Math.ceil((items.length - maxPerHop) / maxPerHop))
-  while (relayCount < MAX_RELAY_HOPS && (maxTotalSubrequests - relayCount) + relayCount * maxPerHop < items.length) {
-    relayCount += 1
-  }
-  const directCount = Math.max(0, maxTotalSubrequests - relayCount)
-  const direct = items.slice(0, directCount)
-  const relayChunks: Array<{ hop: number; items: readonly T[] }> = []
-  let cursor = directCount
-  for (let h = 1; h <= relayCount && cursor < items.length; h += 1) {
-    const end = h === MAX_RELAY_HOPS ? items.length : Math.min(items.length, cursor + maxPerHop)
-    relayChunks.push({ hop: h, items: items.slice(cursor, end) })
-    cursor = end
-  }
-  return { direct, relayChunks }
 }
 
 export async function handleScopeRoomAlarm(context: WsDurableContext): Promise<boolean> {
@@ -825,7 +797,7 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/relay-broadcast") {
-    const parsed = await readJsonBody<{ recipients?: unknown; payload?: unknown; hop?: unknown }>(request)
+    const parsed = await readJsonBody<{ recipients?: unknown; payload?: unknown; payloads?: unknown; hop?: unknown }>(request)
     if (!parsed.ok) return parsed.response
     const { body } = parsed
     if (!Array.isArray(body.recipients) || !body.recipients.every((id) => isValidCommunityUserTarget(id))) {
@@ -834,6 +806,11 @@ export async function handleScopeRoomFetch(
     const hop = parseRelayHop(body.hop)
     if (hop === null) {
       return Response.json({ error: "invalid relay hop" }, { status: 400 })
+    }
+    if (Array.isArray(body.payloads)) {
+      const result = await fanOutBatchToRecipientsWithRelay(context, body.recipients, body.payloads, hop)
+      if (!result.ok) return Response.json({ error: "invalid relay payload" }, { status: 400 })
+      return Response.json({ ok: true, notified: result.notified })
     }
     const normalized = validateCommunityWsEvent(body.payload)
     if (!normalized.ok) {

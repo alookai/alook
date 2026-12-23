@@ -15,6 +15,7 @@ const RESERVED_WIN_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 const MARKER_FILE = ".alook-account";
 export const MAX_ACCOUNTS = 32;
 const MAX_LABEL_LEN = 64;
+const MAX_VERIFIED_HOME_CACHE = 256;
 
 export type AccountPool = MachineAccountPoolId;
 export const ACCOUNT_POOLS: readonly AccountPool[] = ["claude", "codex", "agy", "devin", "opencode"] as const;
@@ -104,12 +105,42 @@ function normalizeLabel(raw: string): string {
   return trimmed;
 }
 
+function lstatBigIntIfExists(filePath: string) {
+  try { return lstatSync(filePath, { bigint: true }); }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+function statSignature(stat: ReturnType<typeof lstatBigIntIfExists>): string | null {
+  if (!stat) return "missing";
+  if (stat.isSymbolicLink()) return null;
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+function pathChainSignature(paths: readonly string[]): string | null {
+  const parts: string[] = [];
+  for (const p of paths) {
+    const sig = statSignature(lstatBigIntIfExists(p));
+    if (!sig) return null;
+    parts.push(sig);
+  }
+  return parts.join("|");
+}
+
+function clonePoolState(state: PersistedPoolState): PersistedPoolState {
+  return { ...state, accounts: state.accounts.map((a) => ({ ...a })) };
+}
+
 export class AccountStore {
   readonly accountsDir: string;
   readonly hostHomeDir: string;
   private readonly platform: NodeJS.Platform;
   private readonly now: () => number;
   private readonly deleteKeychain: (serviceName: string) => Promise<void> | void;
+  private readonly stateCache = new Map<AccountPool, { sig: string; state: PersistedPoolState }>();
+  private readonly verifiedHomeCache = new Map<string, string>();
 
   constructor(opts: {
     alookHome?: string; accountsDir?: string; hostHomeDir?: string;
@@ -202,8 +233,21 @@ export class AccountStore {
   }
 
   accountHomeDir(pool: AccountPool, accountId: string): string {
-    const home = join(this.accountDir(pool, accountId), "home");
+    if (!isValidManagedId(accountId)) throw new AccountStoreError("INVALID_REQUEST", "Invalid managed account identifier");
+    const poolDir = join(this.accountsDir, pool);
+    const dir = join(poolDir, accountId);
+    const home = join(dir, "home");
+    const sig = pathChainSignature([this.accountsDir, poolDir, dir, home]);
+    if (sig && !sig.includes("missing") && this.verifiedHomeCache.get(home) === sig) return home;
+    this.assertSafePath(this.accountsDir, dir);
     this.assertSafePath(this.accountsDir, home);
+    if (sig && !sig.includes("missing")) {
+      if (!this.verifiedHomeCache.has(home) && this.verifiedHomeCache.size >= MAX_VERIFIED_HOME_CACHE) {
+        const oldest = this.verifiedHomeCache.keys().next().value;
+        if (oldest !== undefined) this.verifiedHomeCache.delete(oldest);
+      }
+      this.verifiedHomeCache.set(home, sig);
+    }
     return home;
   }
 
@@ -236,26 +280,43 @@ export class AccountStore {
     }
     renameSync(stagingDir, homeDir);
     this.chmod(homeDir, 0o700);
+    this.verifiedHomeCache.delete(homeDir);
     return homeDir;
   }
 
   removeAccountDirUnsafe(pool: AccountPool, accountId: string): void {
     const dir = this.accountDir(pool, accountId);
+    this.verifiedHomeCache.delete(join(dir, "home"));
     if (!lstatIfExists(dir)) return;
     this.verifyMarker(pool, accountId, dir);
     rmSync(dir, { recursive: true, force: true });
   }
 
   getState(pool: AccountPool): PersistedPoolState {
-    const filePath = join(this.accountsDir, pool, "state.json");
+    const poolDir = join(this.accountsDir, pool);
+    const filePath = join(poolDir, "state.json");
+    const baseSig = pathChainSignature([this.accountsDir, poolDir]);
+    const fileStat = lstatBigIntIfExists(filePath);
+    const fileSig = statSignature(fileStat);
+    const sig = baseSig && fileSig ? `${baseSig}|${fileSig}` : null;
+    if (sig) {
+      const cached = this.stateCache.get(pool);
+      if (cached && cached.sig === sig) return clonePoolState(cached.state);
+    }
     this.assertSafePath(this.accountsDir, filePath);
-    if (!lstatIfExists(filePath)) return defaultState();
+    const cacheAndReturn = (state: PersistedPoolState): PersistedPoolState => {
+      if (sig) this.stateCache.set(pool, { sig, state });
+      return clonePoolState(state);
+    };
+    if (!fileStat) return cacheAndReturn(defaultState());
     let parsed: z.infer<typeof RawStateSchema>;
     try {
       const res = RawStateSchema.safeParse(JSON.parse(readFileSync(filePath, "utf8")));
       if (!res.success) return defaultState();
       parsed = res.data;
-    } catch { return defaultState(); }
+    } catch {
+      return defaultState();
+    }
     const accounts: PersistedAccountEntry[] = parsed.accounts.flatMap((item, idx) => {
       const r = RawAccountSchema.safeParse(item);
       if (!r.success || !isValidManagedId(r.data.id)) return [];
@@ -267,13 +328,13 @@ export class AccountStore {
         ...(d.cooldownUntil ? { cooldownUntil: d.cooldownUntil } : {}),
       }];
     });
-    return {
+    return cacheAndReturn({
       revision: parsed.revision, autoSwitchEnabled: parsed.autoSwitchEnabled,
       switchThresholdPercent: parsed.switchThresholdPercent, defaultOrder: parsed.defaultOrder,
       activeAccountId: parsed.activeAccountId && accounts.some((a) => a.id === parsed.activeAccountId) ? parsed.activeAccountId : null,
       ...(parsed.defaultCooldownUntil ? { defaultCooldownUntil: parsed.defaultCooldownUntil } : {}),
       accounts,
-    };
+    });
   }
 
   readAllPools(): { revision: number; states: Record<AccountPool, PersistedPoolState> } {
@@ -293,6 +354,7 @@ export class AccountStore {
   private persist(pool: AccountPool, state: PersistedPoolState): PersistedPoolState {
     const filePath = join(this.accountsDir, pool, "state.json");
     this.assertSafePath(this.accountsDir, filePath);
+    this.stateCache.delete(pool);
     this.writeAtomic(filePath, JSON.stringify(state, null, 2) + "\n");
     return state;
   }

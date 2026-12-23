@@ -1,9 +1,9 @@
 import * as crypto from "node:crypto";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { computeEmailApprovalPayloadDigest, EMAIL_REFERENCES_MAX_LENGTH } from "@alook/shared";
 import {
   BoundedSocketReader,
@@ -727,5 +727,218 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     }) as typeof authFailStream.write;
     const authFailSmtp = new GmailSmtpClient({ testTransport: { connect: async () => authFailStream }, timeoutMs: 200 });
     await expect(authFailSmtp.verifyCredentials("owner@example.test", "abcdefghijklmnop")).rejects.toMatchObject({ code: "invalid_credentials" });
+  });
+
+  it("EmailStore supports O(1) uid dedupe, deferred batch persistence, and stat-validated credential caching", () => {
+    const stateDir = path.join(tmpDir, "store-cache-test");
+    const store = new EmailStore(stateDir, "bot_cache", "trg_cache");
+    store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+    expect(store.loadCredentials()?.accountEmail).toBe("owner@example.test");
+    expect(store.loadCredentials()?.accountEmail).toBe("owner@example.test");
+
+    // External update to credentials.json is detected immediately
+    const credsPath = path.join(stateDir, "email", "bot_cache", "trg_cache", "credentials.json");
+    fs.writeFileSync(
+      credsPath,
+      JSON.stringify({ accountEmail: "updated@example.test", appPassword: "ponmlkjihgfedcba", updatedAt: "2026-12-23T00:00:00.000Z" }),
+      { mode: 0o600 },
+    );
+    expect(store.loadCredentials()?.accountEmail).toBe("updated@example.test");
+
+    // Deferred persistence keeps refs in memory without writing until flushReplyRefs()
+    const refsPath = path.join(stateDir, "email", "bot_cache", "trg_cache", "reply-refs.json");
+    const refInput = {
+      uid: 101,
+      uidValidity: 9,
+      folder: "INBOX",
+      references: [] as string[],
+      threadId: "t1",
+      fromAddress: "boss@example.test",
+      toAddresses: ["owner@example.test"],
+      ccAddresses: [] as string[],
+      subject: "Deferred 1",
+    };
+    const r1 = store.createReplyRef("gmail", refInput, { deferPersist: true });
+    expect(store.createReplyRef("gmail", refInput, { deferPersist: true }).ref).toBe(r1.ref);
+    expect(fs.existsSync(refsPath)).toBe(false);
+    store.flushReplyRefs();
+    expect(fs.existsSync(refsPath)).toBe(true);
+
+    // Reloading a fresh EmailStore sees the flushed ref and dedupes via hydrated O(1) index
+    const reloaded = new EmailStore(stateDir, "bot_cache", "trg_cache");
+    expect(reloaded.getReplyRef(r1.ref)?.subject).toBe("Deferred 1");
+    expect(reloaded.createReplyRef("gmail", refInput).ref).toBe(r1.ref);
+  });
+
+  it("pollOnce persists email #1 reply-ref on disk before advancing cursor and survives mid-batch failure on email #2", async () => {
+    const stateDir = path.join(tmpDir, "poll-durability-test");
+    const imapState: MockImapState = {
+      uidValidity: 3003,
+      uidNext: 4,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n") }],
+        [2, { flags: [], threadId: "thr-2", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: First\r\nDate: Tue, 22 Dec 2026 06:00:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nBody 1\r\n") }],
+        [3, { flags: [], threadId: "thr-3", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Second\r\nDate: Tue, 22 Dec 2026 06:01:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody 2\r\n") }],
+      ]),
+      appendedDrafts: [],
+      loginLiterals: [],
+      searchCommands: [],
+      fullBodyFetchedUids: [],
+      headerFetchedUids: [],
+      selectedMailboxes: [],
+    };
+    const imaps = await startMockImapsServer(certPair, imapState);
+    try {
+      let firstRef = "";
+      let firstRefPersistedBeforeSecondFailed = false;
+      let cursorBeforeSecondFailed: number | null = null;
+      const connector = new GmailConnector(
+        stateDir,
+        {
+          triggerId: "bwh_dur",
+          botId: "bot_dur",
+          provider: "gmail",
+          name: "Durability Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async (ev) => {
+            if (!firstRef) {
+              firstRef = ev.payload.ref;
+              return;
+            }
+            // Inspect disk before throwing (simulates abrupt process crash right after email #1 cursor advance)
+            const diskProbe = new EmailStore(stateDir, "bot_dur", "bwh_dur");
+            cursorBeforeSecondFailed = diskProbe.loadCursor()?.lastUid ?? null;
+            firstRefPersistedBeforeSecondFailed = diskProbe.getReplyRef(firstRef) !== null;
+            throw new Error("simulated delivery crash on email #2");
+          },
+          onBlockedEmail: async () => {},
+          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+          disableBackgroundLoop: true,
+        },
+      );
+      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      connector.store.saveCursor({ uidValidity: 3003, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+
+      await expect(connector.pollOnce()).rejects.toThrow("simulated delivery crash on email #2");
+      expect(firstRef).toBeTruthy();
+      expect(cursorBeforeSecondFailed).toBe(2);
+      expect(firstRefPersistedBeforeSecondFailed).toBe(true);
+
+      const restarted = new EmailStore(stateDir, "bot_dur", "bwh_dur");
+      expect(restarted.loadCursor()?.lastUid).toBe(2);
+      expect(restarted.getReplyRef(firstRef)?.subject).toBe("First");
+    } finally {
+      await imaps.close();
+    }
+  });
+
+  it("EmailStore flushes dirty deferred refs on non-deferred hit, does not poison cache on transient read errors, and evicts uid index past MAX_REPLY_REFS", () => {
+    const stateDir = path.join(tmpDir, "store-p1-guards");
+    const store = new EmailStore(stateDir, "bot_p1", "trg_p1");
+    const refsPath = path.join(stateDir, "email", "bot_p1", "trg_p1", "reply-refs.json");
+    const refInput = {
+      uid: 501,
+      uidValidity: 42,
+      folder: "INBOX",
+      references: [] as string[],
+      threadId: "thr-501",
+      fromAddress: "boss@example.test",
+      toAddresses: ["owner@example.test"],
+      ccAddresses: [] as string[],
+      subject: "Concurrent list + poll",
+    };
+
+    // P1 #2: deferred createReplyRef followed by non-deferred createReplyRef on same UID must flush immediately
+    const deferred = store.createReplyRef("gmail", refInput, { deferPersist: true });
+    expect(fs.existsSync(refsPath)).toBe(false);
+    const durable = store.createReplyRef("gmail", refInput);
+    expect(durable.ref).toBe(deferred.ref);
+    expect(fs.existsSync(refsPath)).toBe(true);
+    expect(new EmailStore(stateDir, "bot_p1", "trg_p1").getReplyRef(deferred.ref)?.subject).toBe("Concurrent list + poll");
+
+    // P1 #3: transient EBUSY on loadCredentials must NOT poison subsequent reads
+    store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+    const openSpy = vi.spyOn(fs, "openSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    });
+    try {
+      expect(store.loadCredentials()).toBeNull();
+    } finally {
+      openSpy.mockRestore();
+    }
+    expect(store.loadCredentials()?.accountEmail).toBe("owner@example.test");
+
+    // P2 #7: exceeding MAX_REPLY_REFS (2,000) evicts oldest ref from BOTH primary and secondary uid index
+    const evictStore = new EmailStore(path.join(tmpDir, "store-evict"), "bot_ev", "trg_ev");
+    const oldest = evictStore.createReplyRef("gmail", { ...refInput, uid: 1 }, { deferPersist: true });
+    for (let uid = 2; uid <= 2001; uid += 1) {
+      evictStore.createReplyRef("gmail", { ...refInput, uid }, { deferPersist: true });
+    }
+    expect(evictStore.getReplyRef(oldest.ref)).toBeNull();
+    const recreated = evictStore.createReplyRef("gmail", { ...refInput, uid: 1 }, { deferPersist: true });
+    expect(recreated.ref).not.toBe(oldest.ref);
+  });
+
+  it("pollOnce does not mask upstream delivery errors if finally cursor flush fails", async () => {
+    const stateDir = path.join(tmpDir, "poll-no-mask-test");
+    const imapState: MockImapState = {
+      uidValidity: 4004,
+      uidNext: 4,
+      messages: new Map([
+        [1, { flags: ["\\Seen"], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n") }],
+        [2, { flags: [], raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAuto\r\n") }],
+        [3, { flags: [], threadId: "thr-3", raw: Buffer.from("From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Real\r\nDate: Tue, 22 Dec 2026 07:00:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody\r\n") }],
+      ]),
+      appendedDrafts: [],
+      loginLiterals: [],
+      searchCommands: [],
+      fullBodyFetchedUids: [],
+      headerFetchedUids: [],
+      selectedMailboxes: [],
+    };
+    const imaps = await startMockImapsServer(certPair, imapState);
+    try {
+      const connector = new GmailConnector(
+        stateDir,
+        {
+          triggerId: "bwh_mask",
+          botId: "bot_mask",
+          provider: "gmail",
+          name: "Mask Gmail",
+          enabled: true,
+          accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.test"],
+          instruction: "",
+          folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required",
+          readScope: "allowed_senders",
+        },
+        {
+          onInboundEmail: async () => {
+            throw new Error("primary upstream failure");
+          },
+          onBlockedEmail: async () => {},
+          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
+          disableBackgroundLoop: true,
+        },
+      );
+      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      connector.store.saveCursor({ uidValidity: 4004, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+      vi.spyOn(connector.store, "saveCursor").mockImplementation(() => {
+        throw new Error("disk full on cursor.json");
+      });
+
+      await expect(connector.pollOnce()).rejects.toThrow("primary upstream failure");
+    } finally {
+      await imaps.close();
+    }
   });
 });

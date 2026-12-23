@@ -132,11 +132,29 @@ function hydrateMap<T extends object>(filePath: string, keyField: keyof T): Map<
   return map;
 }
 
+function replyRefUidKey(folder: string, uidValidity: number, uid: number): string {
+  return `${folder}\0${uidValidity}\0${uid}`;
+}
+
+function fileStatSignature(filePath: string): string | null {
+  try {
+    const stat = fs.lstatSync(filePath, { bigint: true });
+    if (stat.isSymbolicLink() || !stat.isFile()) return null;
+    return `${stat.dev}:${stat.ino}:${stat.uid}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.mode}`;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return "missing";
+    return null;
+  }
+}
+
 export class EmailStore {
   private readonly rootDir: string;
   private readonly blobDir: string;
   private readonly inFlightApprovals = new Set<string>();
   private replyRefCache: Map<string, StoredEmailReplyRef> | null = null;
+  private replyRefByUidKey: Map<string, StoredEmailReplyRef> | null = null;
+  private replyRefsDirty = false;
+  private credsCache: { sig: string; value: StoredEmailCredentials | null } | null = null;
   private approvalCache: Map<string, StoredEmailApproval> | null = null;
   private sentMessageIdCache: Set<string> | null = null;
 
@@ -148,16 +166,27 @@ export class EmailStore {
   private file(name: string): string { return path.join(this.rootDir, name); }
 
   loadCredentials(): StoredEmailCredentials | null {
-    const raw = readPrivateJson<Record<string, unknown>>(this.file("credentials.json"));
+    const filePath = this.file("credentials.json");
+    const sig = fileStatSignature(filePath);
+    if (sig && this.credsCache && this.credsCache.sig === sig) {
+      return this.credsCache.value ? { ...this.credsCache.value } : null;
+    }
+    if (sig === "missing") {
+      this.credsCache = { sig, value: null };
+      return null;
+    }
+    const raw = readPrivateJson<Record<string, unknown>>(filePath);
     if (!raw) return null;
     const email = StrictEmailAddressSchema.safeParse(raw.accountEmail);
     const pwd = GmailAppPasswordSchema.safeParse(raw.appPassword);
     if (!email.success || !pwd.success) return null;
-    return {
+    const value: StoredEmailCredentials = {
       accountEmail: email.data,
       appPassword: pwd.data,
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString(),
     };
+    if (sig) this.credsCache = { sig, value };
+    return { ...value };
   }
 
   saveCredentials(accountEmail: string, appPassword: string): StoredEmailCredentials {
@@ -166,6 +195,7 @@ export class EmailStore {
       appPassword: GmailAppPasswordSchema.parse(appPassword),
       updatedAt: new Date().toISOString(),
     };
+    this.credsCache = null;
     writePrivateJsonAtomic(this.file("credentials.json"), creds);
     return creds;
   }
@@ -180,14 +210,30 @@ export class EmailStore {
   }
 
   private replyRefs(): Map<string, StoredEmailReplyRef> {
-    if (!this.replyRefCache) this.replyRefCache = hydrateMap<StoredEmailReplyRef>(this.file("reply-refs.json"), "ref");
+    if (!this.replyRefCache) {
+      this.replyRefCache = hydrateMap<StoredEmailReplyRef>(this.file("reply-refs.json"), "ref");
+      const byUid = new Map<string, StoredEmailReplyRef>();
+      for (const entry of this.replyRefCache.values()) {
+        const key = replyRefUidKey(entry.folder, entry.uidValidity, entry.uid);
+        if (!byUid.has(key)) byUid.set(key, entry);
+      }
+      this.replyRefByUidKey = byUid;
+    }
     return this.replyRefCache;
   }
 
-  createReplyRef(provider: BotEmailProvider, data: Omit<StoredEmailReplyRef, "ref" | "createdAt">): StoredEmailReplyRef {
+  createReplyRef(
+    provider: BotEmailProvider,
+    data: Omit<StoredEmailReplyRef, "ref" | "createdAt">,
+    opts?: { deferPersist?: boolean },
+  ): StoredEmailReplyRef {
     const map = this.replyRefs();
-    for (const ex of map.values()) {
-      if (ex.uid === data.uid && ex.uidValidity === data.uidValidity && ex.folder === data.folder) return ex;
+    const byUid = this.replyRefByUidKey!;
+    const key = replyRefUidKey(data.folder, data.uidValidity, data.uid);
+    const existing = byUid.get(key);
+    if (existing) {
+      if (!opts?.deferPersist && this.replyRefsDirty) this.flushReplyRefs();
+      return existing;
     }
     const entry: StoredEmailReplyRef = {
       ...data,
@@ -195,13 +241,26 @@ export class EmailStore {
       createdAt: new Date().toISOString(),
     };
     map.set(entry.ref, entry);
+    byUid.set(key, entry);
     while (map.size > MAX_REPLY_REFS) {
       const oldest = map.keys().next().value;
       if (oldest === undefined) break;
+      const evicted = map.get(oldest);
       map.delete(oldest);
+      if (evicted) {
+        const evictedKey = replyRefUidKey(evicted.folder, evicted.uidValidity, evicted.uid);
+        if (byUid.get(evictedKey)?.ref === oldest) byUid.delete(evictedKey);
+      }
     }
-    writePrivateJsonAtomic(this.file("reply-refs.json"), Object.fromEntries(map.entries()));
+    this.replyRefsDirty = true;
+    if (!opts?.deferPersist) this.flushReplyRefs();
     return entry;
+  }
+
+  flushReplyRefs(): void {
+    if (!this.replyRefsDirty || !this.replyRefCache) return;
+    writePrivateJsonAtomic(this.file("reply-refs.json"), Object.fromEntries(this.replyRefCache.entries()));
+    this.replyRefsDirty = false;
   }
 
   getReplyRef(ref: string): StoredEmailReplyRef | null { return this.replyRefs().get(ref) ?? null; }
@@ -374,6 +433,9 @@ export class EmailStore {
   clearAll(): void {
     this.inFlightApprovals.clear();
     this.replyRefCache = null;
+    this.replyRefByUidKey = null;
+    this.replyRefsDirty = false;
+    this.credsCache = null;
     this.approvalCache = null;
     this.sentMessageIdCache = null;
     try { fs.rmSync(this.rootDir, { recursive: true, force: true }); } catch { /* ignore */ }

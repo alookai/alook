@@ -19,6 +19,7 @@ import {
   createInternalCommunityUserBatchRequest,
   createInternalCommunityUserBroadcastRequest,
   getInternalCommunityUserTarget,
+  INTERNAL_USER_BATCH_MAX_FRAMES,
   prepareInternalBrowserBroadcastPayload,
 } from "../internal-user-broadcast"
 import type { WsDurableContext } from "./internal"
@@ -27,7 +28,6 @@ import { notifyUserDO } from "./presence-typing"
 import { normalizeBrowserPayload } from "./typing-fanout"
 
 const MAX_USER_BROADCAST_BATCH_EVENTS = 400
-const NOTIFY_BATCH_MAX_FRAMES = 128
 
 export async function handleUserBroadcastBatch(
   context: WsDurableContext,
@@ -152,7 +152,7 @@ export async function notifyUserDOBatch(
   if (encodedBodies.length === 0) return allOk
 
   const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + userId))
-  for (const chunk of chunkEncodedCommunityBodies(encodedBodies, NOTIFY_BATCH_MAX_FRAMES)) {
+  for (const chunk of chunkEncodedCommunityBodies(encodedBodies, INTERNAL_USER_BATCH_MAX_FRAMES)) {
     if (opts?.shouldContinue && !opts.shouldContinue()) break
     try {
       const req = chunk.length === 1

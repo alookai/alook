@@ -9,6 +9,7 @@ import {
 } from "@alook/shared"
 
 export const INTERNAL_USER_TARGET_HEADER = "x-alook-internal-user-target"
+export const INTERNAL_USER_BATCH_MAX_FRAMES = 128
 
 export function createInternalUserBroadcastRequest(
   targetUserId: string,
@@ -52,9 +53,9 @@ export function createInternalCommunityUserBroadcastRequest(
   })
 }
 
-export function createInternalCommunityUserBatchRequest(
+export function createPreparedInternalCommunityUserBatchRequest(
   targetUserId: string,
-  preEncodedEventBodies: readonly string[],
+  serializedBatchBody: string,
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
   signal?: AbortSignal,
 ): Request {
@@ -65,9 +66,23 @@ export function createInternalCommunityUserBatchRequest(
       [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
       [COMMUNITY_CONTRACT_HEADER]: String(contract),
     }),
-    body: `{"events":[${preEncodedEventBodies.join(",")}]}`,
+    body: serializedBatchBody,
     ...(signal ? { signal } : {}),
   })
+}
+
+export function createInternalCommunityUserBatchRequest(
+  targetUserId: string,
+  preEncodedEventBodies: readonly string[],
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  signal?: AbortSignal,
+): Request {
+  return createPreparedInternalCommunityUserBatchRequest(
+    targetUserId,
+    `{"events":[${preEncodedEventBodies.join(",")}]}`,
+    contract,
+    signal,
+  )
 }
 
 export function chunkEncodedCommunityBodies(

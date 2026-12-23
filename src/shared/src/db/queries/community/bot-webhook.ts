@@ -141,6 +141,7 @@ export async function listBotWebhooks(
   db: Database,
   ownerUserId: string,
   botUserId: string,
+  options?: { includeLastDelivery?: boolean },
 ): Promise<{
   webhooks: StoredBotWebhook[]
   lastDeliveryByWebhookId: Record<string, StoredBotWebhookLastDelivery>
@@ -158,11 +159,13 @@ export async function listBotWebhooks(
     .limit(BOT_WEBHOOK_MAX_PER_BOT)
 
   const webhooks = rows.map(mapWebhookRow)
-  const lastDeliveryByWebhookId = await getLatestPrivateInboxEventsBySources(
-    db,
-    "webhook",
-    webhooks.map((w) => w.id),
-  )
+  const lastDeliveryByWebhookId = options?.includeLastDelivery === false
+    ? {}
+    : await getLatestPrivateInboxEventsBySources(
+        db,
+        "webhook",
+        webhooks.map((w) => w.id),
+      )
 
   return { webhooks, lastDeliveryByWebhookId }
 }

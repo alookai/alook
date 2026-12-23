@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
 import Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as coreSchema from "../../schema"
 import * as communitySchema from "../../community-schema"
 import * as machineSchema from "../../community-machine-schema"
@@ -542,5 +542,91 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(parsedEmbeds[0]?.status).toBe("approved")
     expect(parsedEmbeds[0]?.sentMessageId).toBe("<m1@example.test>")
     expect(parsedEmbeds[0]?.decidedAt).toBeTruthy()
+  })
+
+  it("batches getLatestPrivateInboxEventsBySources via runBatchDynamic and supports includeLastDelivery: false", async () => {
+    const baseMs = 1_760_000_000_000
+    const wh1 = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Hook A",
+      provider: "github",
+      tokenHash: "h_batch_a",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "handle a",
+      nowMs: baseMs,
+    })
+    const wh2 = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Hook B",
+      provider: "github",
+      tokenHash: "h_batch_b",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "handle b",
+      nowMs: baseMs + 1,
+    })
+    expect(wh1.ok && wh2.ok).toBe(true)
+    if (!wh1.ok || !wh2.ok) return
+    await createBotWebhookDelivery(db, {
+      webhookId: wh1.webhook.id,
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      externalDeliveryId: "d-a-1",
+      eventType: "push",
+      summary: "older",
+      promptText: "p1",
+      status: "dispatched",
+      nowMs: baseMs + 1000,
+    })
+    await createBotWebhookDelivery(db, {
+      webhookId: wh1.webhook.id,
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      externalDeliveryId: "d-a-2",
+      eventType: "push",
+      summary: "latest-a",
+      promptText: "p2",
+      status: "dispatched",
+      nowMs: baseMs + 2000,
+    })
+    await createBotWebhookDelivery(db, {
+      webhookId: wh2.webhook.id,
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      externalDeliveryId: "d-b-1",
+      eventType: "issues",
+      summary: "latest-b",
+      promptText: "p3",
+      status: "dispatched",
+      nowMs: baseMs + 3000,
+    })
+
+    const withDelivery = await listBotWebhooks(db, "owner_1", "bot_1")
+    expect(withDelivery.webhooks.map((w) => w.id)).toContain(wh1.webhook.id)
+    expect(withDelivery.lastDeliveryByWebhookId[wh1.webhook.id]?.summary).toBe("latest-a")
+    expect(withDelivery.lastDeliveryByWebhookId[wh2.webhook.id]?.summary).toBe("latest-b")
+
+    const withoutDelivery = await listBotWebhooks(db, "owner_1", "bot_1", { includeLastDelivery: false })
+    expect(withoutDelivery.webhooks).toHaveLength(withDelivery.webhooks.length)
+    expect(withoutDelivery.lastDeliveryByWebhookId).toEqual({})
+
+    // Verify native-batch D1-shaped adapter invokes db.batch once for multiple sources
+    const batchSpy = vi.fn(async (stmts: Array<Promise<unknown>>) => {
+      const out: unknown[] = []
+      for (const stmt of stmts) out.push(await stmt)
+      return out
+    })
+    const d1ShapedDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      batch: batchSpy,
+      $client: { batch: batchSpy },
+    }) as Database
+    const batched = await listBotWebhooks(d1ShapedDb, "owner_1", "bot_1")
+    expect(batchSpy).toHaveBeenCalledTimes(1)
+    expect(batchSpy.mock.calls[0]?.[0]).toHaveLength(withDelivery.webhooks.length)
+    expect(batched.lastDeliveryByWebhookId[wh1.webhook.id]?.summary).toBe("latest-a")
+    expect(batched.lastDeliveryByWebhookId[wh2.webhook.id]?.summary).toBe("latest-b")
   })
 })
