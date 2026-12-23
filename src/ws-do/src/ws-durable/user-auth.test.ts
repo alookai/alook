@@ -296,6 +296,7 @@ describe("WebSocketDurableObject", () => {
         eventCount: body.events.length,
       })
       expect(ws.send).not.toHaveBeenCalled()
+      expect(ws.close).not.toHaveBeenCalled()
       expect(ws.deserializeAttachment()).toEqual(original)
 
       const cause = new Error("D1_ERROR: Failed to get session commit token")
@@ -306,6 +307,7 @@ describe("WebSocketDurableObject", () => {
         targetUserId: "user-42", error: String(error), cause: cause.message,
       })
       expect(ws.send).not.toHaveBeenCalled()
+      expect(ws.close).not.toHaveBeenCalled()
 
       expect((await durable.fetch(request.clone())).status).toBe(200)
       expect(ws.send).toHaveBeenCalledTimes(1)
@@ -322,6 +324,28 @@ describe("WebSocketDurableObject", () => {
       expect((await (await durable.fetch(request.clone())).json()).status).toBe("cancelled")
       expect((await durable.fetch(request.clone())).status).toBe(200)
       expect(ws.send).toHaveBeenCalledTimes(3)
+    })
+
+    it("closes only the throwing socket with 4000 when ws.send throws while keeping healthy sibling sockets open", async () => {
+      const { durable, getWebSockets } = setupAuthUserDO()
+      const broken = createAuthUserSocket()
+      const healthy = createAuthUserSocket()
+      broken.send.mockImplementation(() => {
+        throw new Error("socket send failed")
+      })
+      getWebSockets.mockReturnValue([broken, healthy])
+
+      const response = await durable.fetch(await requestFor())
+      expect(response.status).toBe(503)
+      expect(await response.json()).toMatchObject({
+        status: "incomplete",
+        matched: 2,
+        enqueued: 1,
+        failed: 1,
+      })
+      expect(broken.close).toHaveBeenCalledExactlyOnceWith(4000, "Delivery failed")
+      expect(healthy.send).toHaveBeenCalledTimes(1)
+      expect(healthy.close).not.toHaveBeenCalled()
     })
 
     it("reads current sockets only after concurrent authorization awaits", async () => {

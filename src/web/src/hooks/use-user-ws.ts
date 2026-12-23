@@ -8,9 +8,7 @@ import {
   communityBrowserEventBatchType,
   isCommunityBrowserEventBatchCandidate,
   isCommunityEventCandidate,
-  isCommunityEventType,
   isUserWsConnectionPong,
-  type CommunityBrowserEventFailureReason,
   type CommunityContract,
   type CommunityWsEvent,
 } from "@alook/shared"
@@ -21,6 +19,16 @@ import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/util
 import { websocketUrl } from "@/lib/websocket-url"
 import { authClient } from "@/lib/auth-client"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
+import {
+  currentSdkWsSession,
+  isBrowserOffline,
+  isCurrentWsAccount,
+  isPageHidden,
+  isWsCredentialRejection,
+  reconcileOnlineManager,
+  reportDroppedFrame,
+  runLifecycleCallback,
+} from "./use-user-ws-helpers"
 
 const useLocalServices = isLocalServiceEnvironment()
 const WS_RECONNECT_INIT = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_DELAY_MS) || 1000
@@ -52,38 +60,6 @@ type CredentialRetry = {
   refetchUsed: boolean
 }
 
-function currentSdkWsSession(viewerUserId: string | null | undefined) {
-  if (!viewerUserId) return
-  const current = authClient.$store.atoms.session.get()
-  const data = current.data
-  const session = data?.session
-  if (current.isPending || current.error || data?.user?.id !== viewerUserId
-    || !session || session.userId !== viewerUserId || !session.id || !session.token) return
-  const expiresAt = session.expiresAt
-  if (!(expiresAt instanceof Date) || !Number.isFinite(expiresAt.getTime())
-    || expiresAt.getTime() <= Date.now()) return
-  return data
-}
-
-function isCurrentWsAccount(viewerUserId: string | null | undefined) {
-  if (viewerUserId === undefined) return true
-  if (!viewerUserId) return false
-  const current = authClient.$store.atoms.session.get()
-  return current.isPending || Boolean(current.error) || current.data?.user?.id === viewerUserId
-}
-
-function isWsCredentialRejection(event?: Pick<CloseEvent, "code" | "reason">) {
-  return event?.code === 1008 && event.reason === "Unauthorized"
-}
-
-function isPageHidden(): boolean {
-  return typeof document !== "undefined" && document.visibilityState === "hidden"
-}
-
-function isBrowserOffline(): boolean {
-  return typeof navigator !== "undefined" && navigator.onLine === false
-}
-
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
 
 export type UserWsConnectionPhase = "authenticated" | "reconnecting" | "suspended" | "offline"
@@ -97,38 +73,6 @@ export type UseUserWsOptions = {
   onInitialAuthenticated?: () => void | Promise<void>
   onForeground?: (info?: { willReconnect?: boolean }) => void | Promise<void>
   onConnectionStateChange?: (phase: UserWsConnectionPhase) => void | Promise<void>
-}
-
-function runLifecycleCallback(
-  name: "authenticated" | "initial-authenticated" | "connection-state" | "disconnect" | "foreground" | "reconnect",
-  callback: (() => void | Promise<void>) | undefined,
-) {
-  if (!callback) return
-  try {
-    const result = callback()
-    if (result && typeof result.then === "function") {
-      void result.catch(() => {
-        console.warn("[ws] lifecycle callback rejected", { callback: name })
-      })
-    }
-  } catch {
-    console.warn("[ws] lifecycle callback threw", { callback: name })
-  }
-}
-
-function reportDroppedFrame(
-  reason: CommunityBrowserEventFailureReason,
-  value?: Record<string, unknown>,
-  byteCount?: number,
-) {
-  const rawType = value?.type
-  const type = isCommunityEventType(rawType) ? rawType : "unknown"
-  const metadata = {
-    reason,
-    type,
-    ...(byteCount === undefined ? {} : { byteCount }),
-  }
-  console.warn("[ws] frame dropped", { event: "community_ws_frame_dropped", ...metadata })
 }
 
 export function useUserWs(
@@ -177,7 +121,6 @@ export function useUserWs(
   const offlineRef = useRef(isBrowserOffline())
   const offlineCleanupAppliedRef = useRef(false)
   const isOffline = useCallback(() => {
-    if (offlineRef.current) return true
     if (!isBrowserOffline()) return false
     offlineRef.current = true
     return true
@@ -633,6 +576,7 @@ export function useUserWs(
             isOffline()
             || !ownsAuthenticatedConnection(ws, generation)
           ) return
+          reconcileOnlineManager()
           if (disconnectedAt !== null) {
             disconnectedAtRef.current = null
             runLifecycleCallback("reconnect", () =>
@@ -671,6 +615,7 @@ export function useUserWs(
         disconnectedAtRef.current = null
         publishConnectionPhase("authenticated")
         if (!ownsAuthenticatedConnection(ws, generation) || isOffline()) return
+        reconcileOnlineManager()
         runLifecycleCallback("authenticated", onAuthenticatedRef.current)
         if (!ownsAuthenticatedConnection(ws, generation) || isOffline()) return
         if (isReconnect) {
@@ -840,11 +785,25 @@ export function useUserWs(
     stopHeartbeat,
   ])
 
+  const consumeOfflineRecoveryEdge = useCallback(() => {
+    if (isBrowserOffline()) {
+      suspendForOffline()
+      return false
+    }
+    if (!offlineRef.current && !offlineCleanupAppliedRef.current) return false
+    offlineRef.current = false
+    offlineCleanupAppliedRef.current = false
+    connectionValidationNeededRef.current = true
+    reconcileOnlineManager()
+    return true
+  }, [suspendForOffline])
+
   const requestForegroundRecovery = useCallback((
     trigger: CommunityWsLifecycleRecoveryTrigger,
     forceValidation: boolean,
     observedSuspendMs?: number,
   ) => {
+    consumeOfflineRecoveryEdge()
     if (isOffline()) {
       connectionValidationNeededRef.current = true
       publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
@@ -921,6 +880,7 @@ export function useUserWs(
 
     void connectRef.current?.()
   }, [
+    consumeOfflineRecoveryEdge,
     isBackground,
     isOffline,
     publishConnectionPhase,
@@ -1013,11 +973,17 @@ export function useUserWs(
       requestForegroundRecovery("focus", true)
     }
     const onOnline = () => {
-      if (!offlineRef.current) return
-      offlineRef.current = false
-      offlineCleanupAppliedRef.current = false
-      connectionValidationNeededRef.current = true
-      requestForegroundRecovery("online", true)
+      if (consumeOfflineRecoveryEdge()) {
+        if (!isBackground() && !frozenRef.current) requestForegroundRecovery("online", true)
+        return
+      }
+      if (isOffline() || isBackground() || frozenRef.current || pendingTokenRef.current) return
+      const ws = wsRef.current
+      const generation = connectionGenerationRef.current
+      if (ws && ownsAuthenticatedConnection(ws, generation)) {
+        reconcileOnlineManager()
+        validateCurrentConnection(ws, generation)
+      }
     }
     const onOffline = () => suspendForOffline()
     if (typeof document !== "undefined") {
@@ -1035,6 +1001,10 @@ export function useUserWs(
       const now = Date.now()
       const elapsedMs = Math.max(0, now - lastSentinelTickAtRef.current)
       lastSentinelTickAtRef.current = now
+      if (consumeOfflineRecoveryEdge()) {
+        if (!isBackground() && !frozenRef.current) requestForegroundRecovery("online", true)
+        return
+      }
       if (
         isBackground()
         || isOffline()
@@ -1075,9 +1045,9 @@ export function useUserWs(
       retireSocket(false)
     }
   }, [
-    abortPendingToken, clearConnectionValidation, connect, isBackground, isOffline,
-    ownsAuthenticatedConnection, requestForegroundRecovery, retireSocket, stopHeartbeat,
-    suspendConnection, suspendForOffline,
+    abortPendingToken, clearConnectionValidation, connect, consumeOfflineRecoveryEdge,
+    isBackground, isOffline, ownsAuthenticatedConnection, requestForegroundRecovery,
+    retireSocket, stopHeartbeat, suspendConnection, suspendForOffline, validateCurrentConnection,
   ])
 
   const send = useCallback((msg: object) => {
@@ -1098,6 +1068,7 @@ export function useUserWs(
       reconnectTimerRef.current = null
     }
     abortPendingToken()
+    consumeOfflineRecoveryEdge()
     if (isOffline()) {
       connectionValidationNeededRef.current = true
       stopHeartbeat()
@@ -1110,10 +1081,12 @@ export function useUserWs(
       publishConnectionPhase("suspended")
       return
     }
+    connectionValidationNeededRef.current = false
     void connectRef.current?.()
   }, [
     abortPendingToken,
     clearConnectionValidation,
+    consumeOfflineRecoveryEdge,
     isBackground,
     isOffline,
     publishConnectionPhase,

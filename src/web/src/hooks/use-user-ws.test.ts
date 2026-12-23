@@ -2867,4 +2867,137 @@ describe("useUserWs", () => {
       else (mockWindow as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = prevRuntime
     }
   })
+
+  it("recovers after a missed browser online event on foreground, regular 10s sentinel tick, and manual Retry while keeping hidden deferred", async () => {
+    const onForeground = vi.fn()
+    const onReconnect = vi.fn()
+    const { mod, ws } = await mountAuthenticated({ onForeground, onReconnect })
+
+    // 1. Missed online event -> regular 10s sentinel tick (before 30s sleep gap) recovers once navigator.onLine is true.
+    goOffline()
+    mockNavigator.onLine = true
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
+    expect(onForeground).toHaveBeenCalledTimes(1)
+    const [{ nonce: sentinelNonce }] = connectionPings(ws)
+    ws.pong(sentinelNonce)
+    expect(onReconnect).toHaveBeenCalledTimes(1)
+
+    // Subsequent ordinary 10s tick with no offline edge does not poll.
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
+    expect(onForeground).toHaveBeenCalledTimes(1)
+    expect(connectionPings(ws)).toHaveLength(1)
+
+    // 2. Missed online event -> foreground focus recovers without waiting for online event.
+    goOffline()
+    mockNavigator.onLine = true
+    dispatchWindowFocus()
+    expect(onForeground).toHaveBeenCalledTimes(2)
+    const secondNonce = connectionPings(ws).at(-1)!.nonce
+    expect(secondNonce).not.toBe(sentinelNonce)
+    ws.pong(secondNonce)
+    expect(onReconnect).toHaveBeenCalledTimes(2)
+
+    // 3. Missed online event while hidden retains pending validation until visible (zero requests while hidden).
+    setVisibility("hidden")
+    goOffline()
+    mockNavigator.onLine = true
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
+    expect(onForeground).toHaveBeenCalledTimes(2)
+    expect(connectionPings(ws)).toHaveLength(2)
+
+    setVisibility("visible")
+    expect(onForeground).toHaveBeenCalledTimes(3)
+    const thirdNonce = connectionPings(ws).at(-1)!.nonce
+    ws.pong(thirdNonce)
+    expect(onReconnect).toHaveBeenCalledTimes(3)
+
+    // 4. Missed online event -> manual reconnectNow() recovers immediately when navigator.onLine is true.
+    goOffline()
+    mockNavigator.onLine = true
+    setupTokenFetch()
+    latestHookResult!.reconnectNow()
+    await flushPromises()
+    expect(ws.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    MockWebSocket.instances[1]!.authenticate()
+    expect(onReconnect).toHaveBeenCalledTimes(4)
+  })
+
+  it("validates a live authenticated OPEN socket on online without prior offline edge without aborting healthy handshakes or repeating foreground work", async () => {
+    const onForeground = vi.fn()
+    const { ws } = await mountAuthenticated({ onForeground })
+
+    // No prior offline edge: online validates live OPEN socket once without triggering duplicate onForeground.
+    mockWindow.dispatch("online")
+    expect(onForeground).not.toHaveBeenCalled()
+    expect(connectionPings(ws)).toHaveLength(1)
+
+    // Coalesces while validation is already in flight.
+    mockWindow.dispatch("online")
+    expect(connectionPings(ws)).toHaveLength(1)
+
+    const [{ nonce }] = connectionPings(ws)
+    ws.pong(nonce)
+    expect(ws.closed).toBe(false)
+
+    // Healthy in-flight token fetch or pre-auth handshake is NOT aborted by online without offline edge.
+    effectCleanup?.()
+    MockWebSocket.instances.length = 0
+    mockFetch.mockReset()
+    const pendingToken = deferred<Response>()
+    mockFetch.mockReturnValueOnce(pendingToken.promise)
+    await mountHook(vi.fn(), { onForeground })
+    const tokenSignal = (mockFetch.mock.calls[0]?.[1] as RequestInit).signal
+    mockWindow.dispatch("online")
+    expect(tokenSignal?.aborted).toBe(false)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+
+    pendingToken.resolve(tokenResponse("user-1", "tok-fresh"))
+    await flushPromises()
+    const connectingWs = MockWebSocket.instances[0]!
+    expect(connectingWs.readyState).toBe(MockWebSocket.CONNECTING)
+    mockWindow.dispatch("online")
+    expect(connectingWs.closed).toBe(false)
+  })
+
+  it("reconciles stuck TanStack Query onlineManager once on recovery so paused default online queries resume", async () => {
+    const { QueryClient, QueryObserver, onlineManager } = await import("@tanstack/react-query")
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.mount()
+    const fetchSpy = vi.fn(async () => ({ ok: true }))
+    let unsubscribe: (() => void) | undefined
+    try {
+      const { mod, ws } = await mountAuthenticated()
+      goOffline()
+      onlineManager.setOnline(false)
+      expect(onlineManager.isOnline()).toBe(false)
+
+      const observer = new QueryObserver(queryClient, {
+        queryKey: ["offline-stuck-online-manager-test"],
+        queryFn: fetchSpy,
+        staleTime: Infinity,
+      })
+      unsubscribe = observer.subscribe(() => undefined)
+      expect(queryClient.getQueryState(["offline-stuck-online-manager-test"])?.fetchStatus).toBe("paused")
+      expect(fetchSpy).not.toHaveBeenCalled()
+
+      // Browser recovers online without emitting window "online".
+      mockNavigator.onLine = true
+      await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
+      await flushPromises()
+
+      expect(onlineManager.isOnline()).toBe(true)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(queryClient.getQueryState(["offline-stuck-online-manager-test"])?.status).toBe("success")
+
+      const [{ nonce }] = connectionPings(ws)
+      ws.pong(nonce)
+      expect(onlineManager.isOnline()).toBe(true)
+    } finally {
+      unsubscribe?.()
+      queryClient.unmount()
+      queryClient.clear()
+      onlineManager.setOnline(true)
+    }
+  })
 })

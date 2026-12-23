@@ -37,7 +37,7 @@ const subscriptions: Array<() => void> = []
 const message = (channelId: string, id: string, seq = 1) => messageResourceFixture({
   channelId,
   id, seq, type: "chat" as const, content: id, authorId: "author",
-  createdAt: `2026-08-15T00:00:0${seq}.000Z`,
+  createdAt: new Date(Date.UTC(2026, 7, 15, 0, 0, seq)).toISOString(),
 })
 const page = (channelId: string, id: string) => (messageReadPageFixture({ messages: [message(channelId, id)], latestSeq: 1, hasMore: false }))
 
@@ -331,13 +331,14 @@ describe("community foreground message reconciliation", () => {
         messages: [message("focused", "missed", 2), message("focused", "live", 3)], latestSeq: 3, hasMoreNewer: false,
       })
       if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (String(path).startsWith("/api/community/users/me/attention")) return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
       throw new Error(`unexpected fetch: ${String(path)}`)
     })
     const cancel = vi.spyOn(capturedQueryClient, "cancelQueries")
     let foreground!: void | Promise<void>; act(() => { foreground = capturedUseUserWsOptions!.onForeground!() })
     await vi.waitFor(() => expect(release).toBeTypeOf("function"))
-    let duplicate!: void | Promise<void>, reconnect!: void | Promise<void>
-    act(() => { duplicate = capturedUseUserWsOptions!.onForeground!(); reconnect = capturedOnReconnect!({ reconnectDurationMs: 1_000 }) })
+    let duplicate!: void | Promise<void>
+    act(() => { duplicate = capturedUseUserWsOptions!.onForeground!() })
     expect(capturedQueryClient.getQueryState([...key, "reconcile"])?.fetchStatus).toBe("fetching")
     const event = messageCreate("focused", "live")
     event.message.seq = 3
@@ -346,9 +347,218 @@ describe("community foreground message reconciliation", () => {
     expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/focused/messages?includeRefs=1")).toHaveLength(1)
     expect(cancel.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(key))).toHaveLength(1)
     await act(async () => { release(page("focused", "snapshot-before-gap")) })
-    await act(async () => { await Promise.all([foreground, duplicate, reconnect]) })
+    await act(async () => { await Promise.all([foreground, duplicate]) })
     expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => String(path).includes("/channels/focused/messages"))).toHaveLength(2)
     expect(cancel.mock.calls.filter(([filters]) => JSON.stringify(filters.queryKey) === JSON.stringify(key))).toHaveLength(1)
+  })
+
+  it("cancels a stale in-flight focused-message repair at handleReconnect without touching unrelated channels and lands post-reconnect msg 101", async () => {
+    await act(async () => { getCapturedRuntime().ui.actions.setCurrentServerId("server") })
+    await act(async () => { getCapturedRuntime().ui.actions.subscribe({ channelId: "focused" }) })
+    const msg99 = message("focused", "m-99", 99)
+    const focusedKey = communityKeys.channelMessages("focused")
+    seedCanonicalMessages("focused", [msg99])
+    capturedQueryClient.setQueryData(focusedKey, {
+      pages: [messageWindowPage(messageReadPageFixture({ messages: [msg99], latestSeq: 99, hasMore: false, hasMoreNewer: false }))],
+      pageParams: [{ mode: "newest" }],
+    })
+    const focusedObserver = new QueryObserver(capturedQueryClient, {
+      queryKey: focusedKey,
+      queryFn: async () => ({
+        pages: [messageWindowPage(messageReadPageFixture({ messages: [msg99], latestSeq: 99, hasMore: false, hasMoreNewer: false }))],
+        pageParams: [{ mode: "newest" }],
+      }),
+      staleTime: Infinity,
+    })
+    subscriptions.push(focusedObserver.subscribe(() => undefined))
+    const unrelatedKey = seed("unrelated")
+    await mountHook()
+    flushEffects()
+
+    const releases: Array<{ signal?: AbortSignal; resolve: (value: unknown) => void }> = []
+    let unrelatedRelease!: (value: unknown) => void
+    let unrelatedSignal: AbortSignal | undefined
+    getCommunityApiFetchMock().mockImplementation(async (path, opts) => {
+      const signal = (opts as { signal?: AbortSignal } | undefined)?.signal
+      if (path === "/api/community/channels/focused/messages?includeRefs=1") {
+        return new Promise((resolve) => { releases.push({ signal, resolve }) })
+      }
+      if (path === "/api/community/channels/unrelated/messages?includeRefs=1") {
+        unrelatedSignal = signal
+        return new Promise((resolve) => { unrelatedRelease = resolve })
+      }
+      if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (String(path).startsWith("/api/community/users/me/attention")) {
+        return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+      }
+      throw new Error(`unexpected fetch: ${String(path)}`)
+    })
+
+    // Start an unrelated channel repair and a pre-reconnect focused foreground repair.
+    const { reconcileWindow } = await import("@/lib/community/messages/message-reconcile")
+    const unrelatedRepair = reconcileWindow(capturedQueryClient, { kind: "channel", scopeId: "unrelated" }, unrelatedKey, 0)
+    await vi.waitFor(() => expect(unrelatedRelease).toBeTypeOf("function"))
+
+    let foreground!: void | Promise<void>
+    act(() => { foreground = capturedUseUserWsOptions!.onForeground!() })
+    await vi.waitFor(() => expect(releases).toHaveLength(1))
+
+    // Reconnect boundary (covers both fresh auth.ok and retained-socket pong) cancels the stale focused repair
+    // and starts a fresh post-reconnect read without canceling the unrelated channel repair.
+    let reconnect!: void | Promise<void>
+    act(() => { reconnect = capturedOnReconnect!({ reconnectDurationMs: 800 }) })
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+
+    expect(releases[0]!.signal?.aborted).toBe(true)
+    expect(unrelatedSignal?.aborted).toBe(false)
+
+    // Even if the stale pre-reconnect response resolves late with seq 100, the fresh post-reconnect read lands seq 101.
+    const msg100 = message("focused", "m-100", 100)
+    const msg101 = message("focused", "m-101", 101)
+    await act(async () => {
+      releases[0]!.resolve(messageReadPageFixture({ messages: [msg99, msg100], latestSeq: 100, hasMore: false, hasMoreNewer: false }))
+      releases[1]!.resolve(messageReadPageFixture({ messages: [msg99, msg100, msg101], latestSeq: 101, hasMore: false, hasMoreNewer: false }))
+      unrelatedRelease(page("unrelated", "unrelated-fresh"))
+      await Promise.all([foreground, reconnect, unrelatedRepair])
+    })
+
+    const ids = capturedQueryClient.getQueryData<{ pages: Array<{ messages: Array<{ id: string }> }> }>(focusedKey)
+      ?.pages.flatMap((entry) => entry.messages.map((row) => row.id))
+    expect(ids).toContain("m-101")
+  })
+
+  it("chains a fresh post-reconnect focused read after an in-flight uncached initial window fetch completes", async () => {
+    await act(async () => { getCapturedRuntime().ui.actions.setCurrentServerId("server") })
+    await act(async () => { getCapturedRuntime().ui.actions.subscribe({ channelId: "uncached" }) })
+    const key = communityKeys.channelMessages("uncached")
+    let releaseInitial!: (value: unknown) => void
+    const observer = new QueryObserver(capturedQueryClient, {
+      queryKey: key,
+      queryFn: () => new Promise((resolve) => { releaseInitial = resolve }),
+      staleTime: Infinity,
+    })
+    subscriptions.push(observer.subscribe(() => undefined))
+    await vi.waitFor(() => expect(releaseInitial).toBeTypeOf("function"))
+
+    await mountHook()
+    flushEffects()
+
+    const msg100 = message("uncached", "m-100", 100)
+    const msg101 = message("uncached", "m-101", 101)
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      if (path === "/api/community/channels/uncached/messages?includeRefs=1") {
+        return messageReadPageFixture({ messages: [msg100, msg101], latestSeq: 101, hasMore: false })
+      }
+      if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (String(path).startsWith("/api/community/users/me/attention")) {
+        return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+      }
+      throw new Error(`unexpected fetch: ${String(path)}`)
+    })
+
+    let reconnect!: void | Promise<void>
+    act(() => { reconnect = capturedOnReconnect!({ reconnectDurationMs: 500 }) })
+
+    // Pre-reconnect uncached initial fetch resolves with only seq 100; reconnect must follow up with a fresh fetch landing seq 101.
+    await act(async () => {
+      seedCanonicalMessages("uncached", [msg100])
+      releaseInitial({
+        pages: [messageWindowPage(messageReadPageFixture({ messages: [msg100], latestSeq: 100, hasMore: false }))],
+        pageParams: [{ mode: "newest" }],
+      })
+      await reconnect
+    })
+
+    const ids = capturedQueryClient.getQueryData<{ pages: Array<{ messages: Array<{ id: string }> }> }>(key)
+      ?.pages.flatMap((entry) => entry.messages.map((row) => row.id))
+    expect(ids).toContain("m-101")
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/uncached/messages?includeRefs=1"),
+    ).toHaveLength(1)
+  })
+
+  it("refreshes active untagged, tagged, thread-parent, and multi-page forumFeeds on foreground with zero requests when inactive", async () => {
+    await act(async () => {
+      getCapturedRuntime().ui.actions.setCurrentServerId("srv_forum")
+      getCapturedRuntime().ui.actions.subscribe({ channelId: "forum_1" })
+    })
+    await mountHook({ viewerUserId: "u_me" })
+    flushEffects()
+
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (String(path).startsWith("/api/community/users/me/attention")) {
+        return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+      }
+      throw new Error(`unexpected fetch: ${String(path)}`)
+    })
+
+    // 1. Inactive cached forum feed -> zero requests on foreground.
+    const inactiveKey = communityKeys.forumFeed("forum_inactive", null)
+    const inactiveFn = vi.fn(async () => ({ pages: [{ threads: [] }], pageParams: [null] }))
+    capturedQueryClient.setQueryData(inactiveKey, { pages: [{ threads: [] }], pageParams: [null] })
+    const inactiveObserver = new QueryObserver(capturedQueryClient, {
+      queryKey: inactiveKey,
+      queryFn: inactiveFn,
+      staleTime: Infinity,
+      enabled: false,
+    })
+    subscriptions.push(inactiveObserver.subscribe(() => undefined))
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(inactiveFn).not.toHaveBeenCalled()
+
+    // 2. Active untagged (multi-page InfiniteData) and tagged forum feeds refresh on foreground.
+    const { InfiniteQueryObserver } = await import("@tanstack/react-query")
+    const fetchedAllPages: Array<string | null> = []
+    let tagPageFetches = 0
+    const allFeedObserver = new InfiniteQueryObserver(capturedQueryClient, {
+      queryKey: communityKeys.forumFeed("forum_1", null),
+      initialPageParam: null as string | null,
+      getNextPageParam: (lastPage: { threads: string[]; nextCursor: string | null }) => lastPage.nextCursor ?? undefined,
+      queryFn: async ({ pageParam }) => {
+        fetchedAllPages.push(pageParam)
+        if (pageParam === null) return { threads: ["p1"], nextCursor: "c2" }
+        return { threads: ["p2"], nextCursor: null }
+      },
+      staleTime: Infinity,
+    })
+    const taggedFeedObserver = new InfiniteQueryObserver(capturedQueryClient, {
+      queryKey: communityKeys.forumFeed("forum_1", "bug"),
+      initialPageParam: null as string | null,
+      getNextPageParam: () => undefined,
+      queryFn: async () => {
+        tagPageFetches += 1
+        return { threads: ["bug-1"], nextCursor: null }
+      },
+      staleTime: Infinity,
+    })
+    subscriptions.push(allFeedObserver.subscribe(() => undefined))
+    subscriptions.push(taggedFeedObserver.subscribe(() => undefined))
+    await vi.waitFor(() => {
+      expect(allFeedObserver.getCurrentResult().isSuccess).toBe(true)
+      expect(taggedFeedObserver.getCurrentResult().isSuccess).toBe(true)
+    })
+    expect(fetchedAllPages).toEqual([null])
+    expect(tagPageFetches).toBe(1)
+    // Load page 2 (multi-page scroll).
+    await act(async () => { await allFeedObserver.fetchNextPage() })
+    expect(fetchedAllPages).toEqual([null, "c2"])
+
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(fetchedAllPages).toEqual([null, "c2", null, "c2"])
+    expect(tagPageFetches).toBe(2)
+
+    // 3. Thread-detail coexistence: focused on a child thread whose parentChannelId is forum_1 still refreshes active forum_1 feed.
+    await act(async () => {
+      getCapturedRuntime().ws.get().channelAccessScopes.set("thread_1", {
+        serverId: "srv_forum",
+        parentChannelId: "forum_1",
+      })
+      getCapturedRuntime().ui.actions.subscribe({ channelId: "thread_1" })
+    })
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(fetchedAllPages).toEqual([null, "c2", null, "c2", null, "c2"])
+    expect(tagPageFetches).toBe(3)
   })
 
   it("reconciles a new target independently and never applies the previous target response to it", async () => {
@@ -386,9 +596,20 @@ describe("community foreground message reconciliation", () => {
     await mountHook({ viewerUserId: "b" })
     await old()
     expect(getCommunityApiFetchMock()).not.toHaveBeenCalled()
-    getCommunityApiFetchMock().mockResolvedValue(page("account-target", "current-account"))
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      if (path === "/api/community/channels/account-target/messages?includeRefs=1") {
+        return page("account-target", "current-account")
+      }
+      if (path === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (String(path).startsWith("/api/community/users/me/attention")) {
+        return { resources: { viewerId: "b", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+      }
+      throw new Error(`unexpected fetch: ${String(path)}`)
+    })
     await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
-    expect(getCommunityApiFetchMock()).toHaveBeenCalledOnce()
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/account-target/messages?includeRefs=1"),
+    ).toHaveLength(1)
   })
 
   it("does not let a disposed owner start work from an old foreground callback", async () => {
@@ -479,32 +700,33 @@ describe("community foreground message reconciliation", () => {
 
     await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
 
-    // Reconnect within the dedup window does not re-fire core lists or focused messages,
-    // while still marking inactive cached servers stale locally.
-    expect(dmFetches).toBe(2)
+    // Reconnect within the dedup window still deduplicates server-rail and active-server,
+    // while NEVER skipping authoritative post-reconnect reads for focused-messages and active inbox-dms,
+    // and marking inactive cached servers stale locally.
+    expect(dmFetches).toBe(3)
     expect(serversFetches).toBe(2)
     expect(activeServerFetches).toBe(2)
     expect(
       getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
-    ).toHaveLength(1)
+    ).toHaveLength(2)
     expect(capturedQueryClient.getQueryState(communityKeys.server("srv_inactive"))?.isInvalidated).toBe(true)
 
-    // A new disconnect AFTER the foreground run completed invalidates dedup so the next reconnect refetches fresh.
+    // A new disconnect AFTER the foreground run completed invalidates remaining list dedup so the next reconnect refetches fresh.
     act(() => { capturedUseUserWsOptions!.onDisconnect!() })
     await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
-    expect(dmFetches).toBe(3)
+    expect(dmFetches).toBe(4)
     expect(serversFetches).toBeGreaterThanOrEqual(3)
     expect(activeServerFetches).toBe(3)
     expect(
       getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
-    ).toHaveLength(2)
+    ).toHaveLength(3)
 
     // Dedup also expires naturally once the window elapses.
     await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
-    expect(dmFetches).toBe(4)
+    expect(dmFetches).toBe(5)
     vi.advanceTimersByTime(FOREGROUND_RECONCILE_DEDUP_WINDOW_MS + 1)
     await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
-    expect(dmFetches).toBe(5)
+    expect(dmFetches).toBe(6)
     vi.useRealTimers()
   })
 })

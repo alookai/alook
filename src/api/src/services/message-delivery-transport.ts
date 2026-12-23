@@ -183,6 +183,7 @@ async function sendChunk(
     if (attempt === MAX_ATTEMPTS) {
       throw new Error(`message delivery exhausted for ${failed.length} user(s)`)
     }
+    await waitRetryDelay(attempt)
     pending = selectTargets(initial.batch, new Set(failed))
     pendingBody = undefined
   }
