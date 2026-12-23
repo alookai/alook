@@ -638,7 +638,8 @@ describe("GET /p/:token public share route", () => {
       if (!entry) return undefined
       return new Response(entry.body.slice(), { status: entry.status, headers: entry.headers })
     })
-    vi.stubGlobal("caches", { default: { match: cacheMatch, put: cachePut, delete: vi.fn() } })
+    const cacheDelete = vi.fn(async (req: Request) => cacheStore.delete(req.url))
+    vi.stubGlobal("caches", { default: { match: cacheMatch, put: cachePut, delete: cacheDelete } })
 
     const counts = new Map<string, number>()
     mocks.rate.mockImplementation(async (_env: unknown, policy: string, key: string) => {
@@ -667,7 +668,8 @@ describe("GET /p/:token public share route", () => {
       const firstStored = cacheStore.values().next().value!
       expect(new Headers(firstStored.headers).get("cache-control")).toBe("public, max-age=15")
 
-      // Reload hits edge cache with zero D1/R2 reads for both 200 and If-None-Match 304
+      // Reload hits edge cache with zero RateLimit DO RPCs, zero D1 reads, and zero R2 reads for both 200 and If-None-Match 304
+      mocks.rate.mockClear()
       mocks.byToken.mockClear()
       r2Get.mockClear()
       const hit200 = await app.request(
@@ -677,6 +679,7 @@ describe("GET /p/:token public share route", () => {
       )
       expect(hit200.status).toBe(200)
       expect(hit200.headers.get("cache-control")).toBe("private, no-cache")
+      expect(mocks.rate).not.toHaveBeenCalled()
       expect(mocks.byToken).not.toHaveBeenCalled()
       expect(r2Get).not.toHaveBeenCalled()
 
@@ -687,8 +690,19 @@ describe("GET /p/:token public share route", () => {
       )
       expect(hit304.status).toBe(304)
       expect(hit304.headers.get("etag")).toBe('"etag_1"')
+      expect(hit304.headers.get("content-length")).toBeNull()
+      expect(mocks.rate).not.toHaveBeenCalled()
       expect(mocks.byToken).not.toHaveBeenCalled()
       expect(r2Get).not.toHaveBeenCalled()
+
+      // Miss 304 also omits Content-Length (matching hit 304 headers)
+      const miss304 = await app.request(
+        `https://alook.page/p/${validToken}/assets/slide-36.png`,
+        { headers: { "cf-connecting-ip": "203.0.113.9", "If-None-Match": '"etag_36"' } },
+        env,
+      )
+      expect(miss304.status).toBe(304)
+      expect(miss304.headers.get("content-length")).toBeNull()
 
       // Oversized (>2 MiB) asset streams 200 and skips edge cache put
       cachePut.mockClear()
@@ -701,7 +715,7 @@ describe("GET /p/:token public share route", () => {
       expect((await hugeRes.arrayBuffer()).byteLength).toBe(oversizedBytes.byteLength)
       expect(cachePut).not.toHaveBeenCalled()
 
-      // Missing (404) and revoked uncached assets are never cached
+      // Missing (404) asset is never cached
       const missingRes = await app.request(
         `https://alook.page/p/${validToken}/assets/missing.png`,
         { headers: { "cf-connecting-ip": "203.0.113.9" } },
@@ -710,7 +724,9 @@ describe("GET /p/:token public share route", () => {
       expect(missingRes.status).toBe(404)
       expect(cachePut).not.toHaveBeenCalled()
 
-      cacheStore.clear()
+      // Real same-isolate revocation via purgePublicDocEdgeCache evicts cached slide assets immediately -> 404
+      const { purgePublicDocEdgeCache } = await import("@alook/shared/doc-storage")
+      await purgePublicDocEdgeCache(validToken)
       mocks.byToken.mockResolvedValueOnce(null)
       const revokedRes = await app.request(
         `https://alook.page/p/${validToken}/assets/slide-1.png`,
@@ -719,6 +735,23 @@ describe("GET /p/:token public share route", () => {
       )
       expect(revokedRes.status).toBe(404)
       expect(cachePut).not.toHaveBeenCalled()
+
+      // Failed cache.put cancels cloned body stream without leaking or failing the HTTP response
+      const cancelSpy = vi.fn(async () => {})
+      const { putPublicSlideAssetEdgeCache } = await import("@alook/shared/doc-storage")
+      cachePut.mockRejectedValueOnce(new Error("cache full"))
+      const fakeResponse = {
+        status: 200,
+        headers: new Headers({ "Content-Type": "image/png", "Content-Length": "4", "Cache-Control": "private, no-cache" }),
+        clone: () => ({
+          status: 200,
+          statusText: "OK",
+          headers: new Headers({ "Content-Type": "image/png", "Content-Length": "4", "Cache-Control": "private, no-cache" }),
+          body: { cancel: cancelSpy },
+        }),
+      } as unknown as Response
+      await putPublicSlideAssetEdgeCache(validToken, "leak-check.png", fakeResponse)
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
     } finally {
       vi.unstubAllGlobals()
     }

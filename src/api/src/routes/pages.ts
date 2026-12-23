@@ -166,11 +166,13 @@ export async function servePageAssetResponse(
     "Cache-Control": cacheControl,
     "X-Content-Type-Options": "nosniff",
     ...(asset.etag ? { ETag: `"${asset.etag}"` } : {}),
-    ...(typeof asset.size === "number" ? { "Content-Length": String(asset.size) } : {}),
   }
   if (matchesIfNoneMatch(req.headers.get("if-none-match"), asset.etag)) {
     await asset.body?.cancel().catch(() => {})
     return new Response(null, { status: 304, headers })
+  }
+  if (typeof asset.size === "number") {
+    headers["Content-Length"] = String(asset.size)
   }
   if (asset.body) {
     return new Response(asset.body, { status: 200, headers })

@@ -15,6 +15,7 @@ import {
 } from "@/hooks/use-user-ws"
 
 import {
+  consumeReconnectBoundaryForegroundRuns,
   recordForegroundRun,
 } from "@/lib/community/ws/foreground-reconcile-runs"
 import {
@@ -219,6 +220,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       const reconcileAfterBatchFailure = (
         reason: "digest-conflict" | "projection-failed",
       ) => {
+        consumeReconnectBoundaryForegroundRuns(queryClient, ["cached-read-state"])
         void reconcileCommunityWsReconnect(
           queryClient,
           0,
@@ -416,14 +418,17 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     resumeReadCoordinator(queryClient)
     const viewerId = viewerUserIdRef.current
     const registry = getCommunityDbRegistry(queryClient)
-    if (viewerId && registry) {
-      await withCommunityCollectionWrites(registry, () => runtime.ws.actions.setPresence(viewerId, "online"))
-    }
-    if (isReconnect || !deferInitialReadStateRef.current) {
-      await recordForegroundRun(queryClient, "cached-read-state", "cached-read-state", async () => {
-        await reconcileAccountReadState(queryClient)
-      })
-    }
+    const presenceTask = viewerId && registry
+      ? withCommunityCollectionWrites(registry, () => runtime.ws.actions.setPresence(viewerId, "online"))
+      : null
+    const readStateTask = isReconnect || !deferInitialReadStateRef.current
+      ? recordForegroundRun(queryClient, "cached-read-state", "cached-read-state", async () => {
+          if (presenceTask) await presenceTask
+          await reconcileAccountReadState(queryClient)
+        })
+      : null
+    if (presenceTask) await presenceTask
+    if (readStateTask) await readStateTask
   }, [publishFocus, queryClient, runtime.ws.actions, runtime.lifecycle, viewToken])
   const isCurrentActiveViewer = useCallback(
     () => activeViewRef.current === viewToken && runtime.lifecycle.get().active

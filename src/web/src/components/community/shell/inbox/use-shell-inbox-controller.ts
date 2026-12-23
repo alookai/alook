@@ -215,7 +215,7 @@ export function useShellInboxController({
     onClose: onCloseExtension,
   })
   const inboxMarked = useInboxMarked(markedTabOpened)
-  const dmsQuery = useDms(pinnedTabOpened, true, { includePresence: inbox.open && pinnedTabOpened })
+  const dmsQuery = useDms(pinnedTabOpened, true, { includePresence: inbox.open && activeTab === "pinned" })
   const dms = dmsQuery.dms
   const { blocked } = useFriends({ enabled: false, includePresence: false })
   const pinDm = usePinDm()

@@ -757,7 +757,11 @@ async function handleContentHost(request, url, env, ctx, origins) {
       const isHtml = (headers.get("content-type") ?? "").includes("text/html");
       headers.set("cache-control", isHtml ? "private, no-cache" : "private, max-age=31536000, immutable");
       headers.set("x-alook-cache", "HIT");
-      return new Response(request.method === "HEAD" ? null : hit.body, { status: 200, headers });
+      if (request.method === "HEAD") {
+        await Promise.resolve(hit.body?.cancel?.()).catch(() => {});
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(hit.body, { status: 200, headers });
     }
   }
 
@@ -765,10 +769,21 @@ async function handleContentHost(request, url, env, ctx, origins) {
   const assetKey = `pages/${artifactId}/${ver}/${normalized}`;
   let object;
   if (isPublic) {
-    const [pub, fetched] = await Promise.all([
+    const [pubResult, assetResult] = await Promise.allSettled([
       readR2Json(bucket, `pages/${artifactId}/public.json`),
       bucket.get(assetKey),
     ]);
+    if (pubResult.status === "rejected") {
+      if (assetResult.status === "fulfilled") {
+        await Promise.resolve(assetResult.value?.body?.cancel?.()).catch(() => {});
+      }
+      throw pubResult.reason;
+    }
+    if (assetResult.status === "rejected") {
+      throw assetResult.reason;
+    }
+    const pub = pubResult.value;
+    const fetched = assetResult.value;
     if (!pub || pub.tokenHash !== tokenHash) {
       await Promise.resolve(fetched?.body?.cancel?.()).catch(() => {});
       return new Response("Not Found\n", { status: 404, headers: { "cache-control": "no-store" } });
@@ -824,7 +839,11 @@ async function handleContentHost(request, url, env, ctx, origins) {
     return new Response(bodyBuf, { status: 200, headers });
   }
 
-  return new Response(request.method === "HEAD" ? null : object.body, { status: 200, headers });
+  if (request.method === "HEAD") {
+    await Promise.resolve(object.body?.cancel?.()).catch(() => {});
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(object.body, { status: 200, headers });
 }
 
 export async function handleStaticPageHostRequest(request, env, ctx) {

@@ -1,5 +1,7 @@
+import { hashKey } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 import type { AccountAttentionSnapshot } from "@alook/shared"
+import { communityKeys } from "@/lib/query-keys"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import {
   absorbPassiveUnreadBumpInMemory,
@@ -194,11 +196,23 @@ describe("work_thread attention sync invariants", () => {
 
   it("uses O(1) message lookups in clearAttentionScopeOptimistically and short-circuits when items are empty or readTarget.seq is present", async () => {
     const { registry } = await createCommunityQueryOwner("viewer")
+    const emptyResources = {
+      viewerId: "viewer",
+      servers: [],
+      serverMemberships: [],
+      channels: [],
+      memberships: [],
+      profiles: [],
+      messages: [],
+    }
+    const emptyIncluded = { servers: [], channels: [], dms: [], profiles: [], messages: [] }
     ingestMessages(registry, "ch-1", [
       messageResourceFixture({ id: "m-read-target", channelId: "ch-1", seq: 4 }),
       messageResourceFixture({ id: "m-lookup", channelId: "ch-1", seq: 5 }),
       messageResourceFixture({ id: "m-surviving", channelId: "ch-1", seq: 9 }),
     ])
+
+    // 1. Scopes with empty items or items already carrying readTarget.seq -> zero messages collection reads (RED on origin/main)
     ingestAttentionSnapshot(registry, {
       scopes: [
         {
@@ -221,16 +235,6 @@ describe("work_thread attention sync invariants", () => {
           lastAttentionSeq: null,
           attentionCount: 0,
         },
-        {
-          scopeId: "ch-1",
-          channelId: "ch-1",
-          serverId: "s1",
-          parentChannelId: null,
-          ordinaryUnread: true,
-          lastUnreadSeq: 9,
-          lastAttentionSeq: 9,
-          attentionCount: 2,
-        },
       ],
       items: [
         {
@@ -245,6 +249,43 @@ describe("work_thread attention sync invariants", () => {
           readTarget: { channelId: "ch-forum", seq: 4 },
           createdAt: "2026-10-01T00:00:04.000Z",
         },
+      ],
+      limit: 100,
+      truncated: false,
+      included: emptyIncluded,
+      resources: emptyResources,
+    })
+
+    const valuesSpy = vi.spyOn(registry.collections.messages, "values")
+    const messagesHash = hashKey(communityKeys.communityDbCollection(registry.scopeId, "messages"))
+    const cacheGetSpy = vi.spyOn(registry.queryClient.getQueryCache(), "get")
+    const messageCollectionReads = () =>
+      cacheGetSpy.mock.calls.filter(([hash]) => hash === messagesHash)
+
+    clearAttentionScopeOptimistically(registry, "ch-empty", 3)
+    expect(valuesSpy).not.toHaveBeenCalled()
+    expect(messageCollectionReads()).toHaveLength(0)
+
+    const forumSnapshot = clearAttentionScopeOptimistically(registry, "ch-forum", 4)
+    expect(valuesSpy).not.toHaveBeenCalled()
+    expect(messageCollectionReads()).toHaveLength(0)
+    expect(forumSnapshot.itemIds).toEqual(new Set(["forum_post:post-1"]))
+
+    // 2. Scope whose items lack readTarget.seq -> O(1) lookup via readCommunityCollectionRow (never full-table Map scan)
+    ingestAttentionSnapshot(registry, {
+      scopes: [
+        {
+          scopeId: "ch-1",
+          channelId: "ch-1",
+          serverId: "s1",
+          parentChannelId: null,
+          ordinaryUnread: true,
+          lastUnreadSeq: 9,
+          lastAttentionSeq: 9,
+          attentionCount: 2,
+        },
+      ],
+      items: [
         {
           id: "reply:lookup",
           kind: "reply",
@@ -266,35 +307,10 @@ describe("work_thread attention sync invariants", () => {
       ],
       limit: 100,
       truncated: false,
-      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-      resources: {
-        viewerId: "viewer",
-        servers: [],
-        serverMemberships: [],
-        channels: [],
-        memberships: [],
-        profiles: [],
-        messages: [],
-      },
+      included: emptyIncluded,
+      resources: emptyResources,
     })
 
-    const valuesSpy = vi.spyOn(registry.collections.messages, "values")
-    const getQueryDataSpy = vi.spyOn(registry.queryClient, "getQueryData")
-    const messageCollectionReads = () =>
-      getQueryDataSpy.mock.calls.filter(([key]) => Array.isArray(key) && key[3] === "messages")
-
-    // Empty items scope -> zero message collection reads
-    clearAttentionScopeOptimistically(registry, "ch-empty", 3)
-    expect(valuesSpy).not.toHaveBeenCalled()
-    expect(messageCollectionReads()).toHaveLength(0)
-
-    // Item already carrying readTarget.seq -> short-circuits without touching messages collection
-    const forumSnapshot = clearAttentionScopeOptimistically(registry, "ch-forum", 4)
-    expect(valuesSpy).not.toHaveBeenCalled()
-    expect(messageCollectionReads()).toHaveLength(0)
-    expect(forumSnapshot.itemIds).toEqual(new Set(["forum_post:post-1"]))
-
-    // Items needing message seq -> O(1) per-message lookup (zero full-table values() scan)
     const snapshot = clearAttentionScopeOptimistically(registry, "ch-1", 6)
     expect(valuesSpy).not.toHaveBeenCalled()
     expect(snapshot.itemIds).toEqual(new Set(["reply:lookup"]))

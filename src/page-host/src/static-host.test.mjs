@@ -1299,6 +1299,64 @@ describe("static HTML page host", () => {
       expect(smallHit.status).toBe(200);
       expect(smallHit.headers.get("x-alook-cache")).toBe("HIT");
       expect(await smallHit.text()).toBe("tiny-payload");
+
+      // P2-2: Rejecting public.json still cancels fulfilled asset stream, and HEAD cancels hit/object bodies
+      const rejectCancelSpy = vi.fn(async () => {});
+      bucket.get = async (key) => {
+        if (key === `pages/${artifactId}/public.json`) throw new Error("R2 transient error");
+        return {
+          httpMetadata: { contentType: "application/octet-stream" },
+          size: 10,
+          body: { cancel: rejectCancelSpy },
+        };
+      };
+      const errRes = await handleStaticPageHostRequest(
+        new Request(openData.directUrl.replace(/index\.html$/, "err.bin"), {
+          headers: { "sec-fetch-site": "same-origin" },
+        }),
+        env,
+      );
+      expect(errRes.status).toBe(500);
+      expect(rejectCancelSpy).toHaveBeenCalledTimes(1);
+
+      const headHitCancel = vi.fn(async () => {});
+      const headObjCancel = vi.fn(async () => {});
+      globalThis.caches = {
+        default: {
+          async match(key) {
+            if (key.endsWith("/small.bin")) {
+              return { status: 200, headers: new Headers({ "content-type": "application/octet-stream" }), body: { cancel: headHitCancel } };
+            }
+            return undefined;
+          },
+          put: cachePut,
+          delete: async () => false,
+        },
+      };
+      const headHit = await handleStaticPageHostRequest(
+        new Request(smallUrl, { method: "HEAD", headers: { "sec-fetch-site": "same-origin" } }),
+        env,
+      );
+      expect(headHit.status).toBe(200);
+      expect(headHitCancel).toHaveBeenCalledTimes(1);
+
+      bucket.get = async (key) => {
+        if (key === `pages/${artifactId}/public.json`) return origGet(key);
+        return {
+          httpMetadata: { contentType: "application/octet-stream" },
+          size: 10,
+          body: { cancel: headObjCancel },
+        };
+      };
+      const headMiss = await handleStaticPageHostRequest(
+        new Request(openData.directUrl.replace(/index\.html$/, "miss-head.bin"), {
+          method: "HEAD",
+          headers: { "sec-fetch-site": "same-origin" },
+        }),
+        env,
+      );
+      expect(headMiss.status).toBe(200);
+      expect(headObjCancel).toHaveBeenCalledTimes(1);
     } finally {
       globalThis.caches = prevCaches;
     }

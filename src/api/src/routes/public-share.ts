@@ -192,14 +192,6 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   }
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
-  const rateKey = await publicPageOpenRateKey(c.req.raw, isProductionMode(c.env))
-  const rate = await checkRateLimit(c.env, "community:publicPageAsset", rateKey)
-  if (!rate.allowed) {
-    return new Response("Too many requests", {
-      status: 429,
-      headers: { "Cache-Control": "private, no-store", "Retry-After": String(rate.retryAfterSec) },
-    })
-  }
   const cachedAsset = await matchPublicSlideAssetEdgeCache(parsed.data, name)
   if (cachedAsset) {
     const cachedEtag = cachedAsset.headers.get("etag")
@@ -215,6 +207,14 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
       })
     }
     return cachedAsset
+  }
+  const rateKey = await publicPageOpenRateKey(c.req.raw, isProductionMode(c.env))
+  const rate = await checkRateLimit(c.env, "community:publicPageAsset", rateKey)
+  if (!rate.allowed) {
+    return new Response("Too many requests", {
+      status: 429,
+      headers: { "Cache-Control": "private, no-store", "Retry-After": String(rate.retryAfterSec) },
+    })
   }
   const db = getDb(c.env.DB)
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
