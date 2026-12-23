@@ -387,3 +387,22 @@ export async function getReadState(db: Database, target: { userId: string; chann
     .limit(1);
   return row ?? null;
 }
+
+export async function getEffectiveWatermarkSeq(
+  db: Database,
+  target: { userId: string; channelId: string },
+): Promise<number> {
+  const [row] = await db
+    .select({
+      watermarkSeq: sql<number>`MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`.as("watermark_seq"),
+    })
+    .from(accountChannelCursor)
+    .where(
+      and(
+        eq(accountChannelCursor.accountId, target.userId),
+        eq(accountChannelCursor.channelId, target.channelId),
+      ),
+    )
+    .limit(1);
+  return row?.watermarkSeq ?? 0;
+}

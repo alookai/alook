@@ -27,6 +27,12 @@ import type { KernelResolveInput, KernelResolveResult } from "./types";
 const NULL_STR = sql<string | null>`NULL`;
 
 const col = <T>(c: SQLWrapper, a: string) => sql<T>`${c}`.as(a);
+const viewerWatermarkCol = (cur: AuthAliases["cur"]) =>
+  sql<number | null>`CASE
+    WHEN ${cur.accountId} IS NOT NULL
+      THEN MAX(COALESCE(${cur.readSeq}, 0), COALESCE(${cur.floorSeq}, 0))
+    ELSE NULL
+  END`.as("k_viewer_read_seq");
 
 const projectChCols = (t: typeof communityChannel, p: string) => ({
   id: col<string | null>(t.id, `${p}_id`),
@@ -250,13 +256,15 @@ async function queryChannelIdAuthRow(
         dmPeerUserId: col<string | null>(dmPeer.userId, "k_dm_peer_uid"),
         dmPeerIsBot: col<boolean | number | null>(peerU.isBot, "k_dm_peer_is_bot"),
         dmPeerOwnerUserId: col<string | null>(peerU.ownerUserId, "k_dm_peer_owner_uid"),
+        viewerReadSeq: viewerWatermarkCol(a.cur),
         ...dmFriendshipCols(accountId, dmPeer.userId, includeComm, true),
       })
       .from(communityChannel)
       .leftJoin(a.parentCh, eq(a.parentCh.id, communityChannel.parentChannelId))
       .leftJoin(a.cat, eq(a.cat.id, anchorCatId))
       .leftJoin(a.srv, eq(a.srv.id, communityChannel.serverId))
-      .leftJoin(a.sm, and(eq(a.sm.serverId, communityChannel.serverId), eq(a.sm.userId, accountId))),
+      .leftJoin(a.sm, and(eq(a.sm.serverId, communityChannel.serverId), eq(a.sm.userId, accountId)))
+      .leftJoin(a.cur, and(eq(a.cur.accountId, accountId), eq(a.cur.channelId, communityChannel.id))),
     a,
     accountId,
     communityChannel.serverId,
@@ -347,7 +355,7 @@ async function resolveDmRef(
       dmPeerOwnerUserId: col<string | null>(peerU.ownerUserId, "k_dm_peer_owner_uid"),
       peerName: col<string>(peerU.name, "k_dm_peer_name"),
       peerDisc: col<string>(peerU.discriminator, "k_dm_peer_disc"),
-      viewerReadSeq: col<number | null>(a.cur.readSeq, "k_viewer_read_seq"),
+      viewerReadSeq: viewerWatermarkCol(a.cur),
       ...dmFriendshipCols(accountId, peerU.id, includeComm, false),
     })
     .from(peerU)
@@ -389,7 +397,7 @@ async function resolveGroupThreadRef(
           ...selfCols(a),
           rootMessageId: col<string | null>(a.rootMsg.id, "k_root_id"),
           th: projectChCols(a.th, "k_th"),
-          viewerReadSeq: col<number | null>(a.cur.readSeq, "k_viewer_read_seq"),
+          viewerReadSeq: viewerWatermarkCol(a.cur),
           viewerNotifyId: col<string | null>(a.notify.id, "k_viewer_notify_id"),
         })
         .from(communityChannel),
@@ -421,7 +429,7 @@ async function resolveServerRef(
         ch: projectChCols(communityChannel, "k_ch"),
         ...selfCols(a),
         ...srvPermCols(a),
-        viewerReadSeq: col<number | null>(a.cur.readSeq, "k_viewer_read_seq"),
+        viewerReadSeq: viewerWatermarkCol(a.cur),
         viewerNotifyId: (lookupSeq !== null ? col<string | null>(a.notify.id, "k_viewer_notify_id") : NULL_STR.as("k_viewer_notify_id")),
         rootMessageId: (lookupSeq !== null ? col<string | null>(a.rootMsg.id, "k_root_id") : NULL_STR.as("k_root_id")),
         ...(lookupSeq !== null ? { th: projectChCols(a.th, "k_th") } : {}),

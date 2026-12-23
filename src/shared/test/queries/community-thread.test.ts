@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import * as threadQueries from "../../src/db/queries/community/thread";
+import { createChannelMember } from "../../src/db/queries/community/channel";
+import { appendMessage } from "../../src/community/kernel";
 import { FORUM_ARCHIVE_TAG, type ParticipantSource } from "../../src/constants/community";
 import { communityChannel, communityChannelMember, communityMessage, communityMessageTag, communityServer } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
@@ -451,5 +453,132 @@ describe("listParticipatingThreadIds", () => {
     for (const id of ["t1", "t2", "t3", "t4"]) f.thread({ id });
     f.member("t1", "u1"); f.member("t3", "u1"); f.member("t2", "u2"); f.member("t2", "u1", "access", "added"); f.member("t4", "u1");
     expect((await threadQueries.listParticipatingThreadIds(f.db, ["t1", "t2", "t3"], "u1")).sort()).toEqual(["t1", "t3"]);
+  });
+});
+
+describe.each([
+  { label: "with 0168 bridge triggers active", dropTriggers: false },
+  { label: "with 0168 bridge triggers dropped", dropTriggers: true },
+])("addThreadParticipant & cursor floorMode parity ($label)", ({ dropTriggers }) => {
+  const getCursor = (sqlite: MigratedSqlite, accountId: string, channelId: string) =>
+    sqlite
+      .prepare("SELECT participating, floor_seq, read_seq, has_unread FROM account_channel_cursor WHERE account_id = ? AND channel_id = ?")
+      .get(accountId, channelId) as
+      | { participating: number; floor_seq: number; read_seq: number; has_unread: number }
+      | undefined;
+
+  it("enforces floorMode ('zero' | 'head' | 'head_minus_one') without 0168 trigger clobber and self-heals participating=1 on author write", async () => {
+    const f = createForumFixture();
+    if (dropTriggers) {
+      f.sqlite.exec("DROP TRIGGER IF EXISTS trg_bridge_channel_member_ins");
+      f.sqlite.exec("DROP TRIGGER IF EXISTS trg_bridge_channel_member_del");
+    }
+    f.user("u_zero");
+    f.user("u_head");
+    f.user("u_mention");
+    f.user("u_notify_mention");
+    f.user("u_rejoin");
+    f.user("u_heal");
+    f.thread({ id: "t_floor" });
+    f.sqlite
+      .prepare("UPDATE community_channel SET last_seq = 5, last_visible_seq = 5, message_count = 5 WHERE id = 't_floor'")
+      .run();
+
+    // 1. Explicit floorMode: 'zero' + initialHasUnread: true -> floor_seq=0, has_unread=1 even with 0168 triggers active!
+    await threadQueries.addThreadParticipant(f.db, {
+      threadChannelId: "t_floor",
+      userId: "u_zero",
+      source: "added",
+      floorMode: "zero",
+      initialHasUnread: true,
+    });
+    expect(getCursor(f.sqlite, "u_zero", "t_floor")).toEqual({
+      participating: 1,
+      floor_seq: 0,
+      read_seq: 0,
+      has_unread: 1,
+    });
+
+    // 2. Default source='added' -> floorMode: 'head' (floor_seq=5, has_unread=0).
+    await threadQueries.addThreadParticipant(f.db, {
+      threadChannelId: "t_floor",
+      userId: "u_head",
+      source: "added",
+    });
+    expect(getCursor(f.sqlite, "u_head", "t_floor")).toEqual({
+      participating: 1,
+      floor_seq: 5,
+      read_seq: 0,
+      has_unread: 0,
+    });
+
+    // 3. Default source='mention' -> floorMode: 'head_minus_one' (floor_seq=4, has_unread=1) in BOTH trigger regimes!
+    await threadQueries.addThreadParticipant(f.db, {
+      threadChannelId: "t_floor",
+      userId: "u_mention",
+      source: "mention",
+    });
+    expect(getCursor(f.sqlite, "u_mention", "t_floor")).toEqual({
+      participating: 1,
+      floor_seq: 4,
+      read_seq: 0,
+      has_unread: 1,
+    });
+
+    // 4. createChannelMember(relation='notify', source='mention') matches head_minus_one in BOTH trigger regimes!
+    await createChannelMember(f.db, {
+      channelId: "t_floor",
+      userId: "u_notify_mention",
+      relation: "notify",
+      source: "mention",
+    });
+    expect(getCursor(f.sqlite, "u_notify_mention", "t_floor")).toEqual({
+      participating: 1,
+      floor_seq: 4,
+      read_seq: 0,
+      has_unread: 1,
+    });
+
+    // 5. Rejoin from participating=0 with stale floor_seq=5, read_seq=2 using floorMode='zero' resets floor_seq=0 and sets has_unread=1.
+    f.sqlite
+      .prepare(
+        `INSERT INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev)
+         VALUES ('u_rejoin', 't_floor', 0, 5, 2, 0, 0)`,
+      )
+      .run();
+    await threadQueries.addThreadParticipant(f.db, {
+      threadChannelId: "t_floor",
+      userId: "u_rejoin",
+      source: "added",
+      floorMode: "zero",
+      initialHasUnread: true,
+    });
+    expect(getCursor(f.sqlite, "u_rejoin", "t_floor")).toEqual({
+      participating: 1,
+      floor_seq: 0,
+      read_seq: 2,
+      has_unread: 1,
+    });
+
+    // 6. buildAuthorCursorStatements self-heals participating=1 on conflict when a participating channel row had participating=0.
+    f.sqlite
+      .prepare(
+        `INSERT INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev)
+         VALUES ('u_heal', 't_floor', 0, 0, 1, 0, 0)`,
+      )
+      .run();
+    const res = await appendMessage(f.db, {
+      authorId: "u_heal",
+      authorKind: "bot",
+      channelId: "t_floor",
+      channelType: "thread",
+      content: "Heal participating cursor",
+    });
+    expect(res.kind).toBe("committed");
+    expect(getCursor(f.sqlite, "u_heal", "t_floor")).toMatchObject({
+      participating: 1,
+      read_seq: 6,
+      has_unread: 0,
+    });
   });
 });
