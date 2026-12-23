@@ -115,7 +115,6 @@ export async function createOrGetDM(
         source: sql<string>`${PARTICIPANT_SOURCE.ADDED}`.as("source"),
         addedBy: sql`NULL`.as("added_by"),
         addedAt: sql<string>`${now}`.as("added_at"),
-        hasUnread: sql<number>`1`.as("has_unread"),
       }).from(communityChannel).where(eq(communityChannel.id, id))
     )
   );

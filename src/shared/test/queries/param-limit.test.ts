@@ -59,14 +59,14 @@ describe("real emitted params per row (pins the insert caps)", () => {
     expect(p).toBe(9);
   });
 
-  it("communityChannelMember = 7", () => {
+  it("communityChannelMember = 6", () => {
     const p = paramsPerRow(communityChannelMember, {
       channelId: "c1",
       userId: "u1",
       relation: "notify",
       source: "mention",
     });
-    expect(p).toBe(7);
+    expect(p).toBe(6);
   });
 
   it("communityServerFolderItem = 3", () => {

@@ -42,6 +42,52 @@ export function createMigratedSqlite(options?: {
   return sqlite
 }
 
+export function syncSeededKernelState(sqlite: Sqlite.Database): void {
+  sqlite.exec(`
+    UPDATE community_channel
+    SET
+      last_seq = MAX(
+        last_seq,
+        COALESCE((SELECT MAX(m.seq) FROM community_message m WHERE m.channel_id = community_channel.id), 0)
+      ),
+      last_visible_seq = COALESCE((
+        SELECT MAX(m.seq) FROM community_message m
+        WHERE m.channel_id = community_channel.id
+          AND m.deleted_at IS NULL
+          AND COALESCE(m.type, 'default') != 'system'
+      ), 0);
+
+    INSERT OR IGNORE INTO account_channel_cursor (
+      account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev
+    )
+    SELECT cm.user_id, cm.channel_id, 1, 0, 0, 0, 0
+    FROM community_channel_member cm
+    INNER JOIN community_channel c ON c.id = cm.channel_id
+    WHERE (c.type = 'thread' AND cm.relation = 'notify')
+       OR (c.type IN ('dm', 'group_dm', 'work_thread') AND cm.relation = 'access');
+
+    UPDATE account_channel_cursor
+    SET has_unread = CASE
+      WHEN participating = 1
+        AND EXISTS (
+          SELECT 1
+          FROM community_channel c
+          INNER JOIN community_message m ON m.channel_id = c.id
+          WHERE c.id = account_channel_cursor.channel_id
+            AND c.type IN ('dm', 'group_dm', 'thread', 'work_thread')
+            AND COALESCE(c.archived, 0) = 0
+            AND m.deleted_at IS NULL
+            AND COALESCE(m.type, 'default') != 'system'
+            AND m.seq > MAX(account_channel_cursor.read_seq, account_channel_cursor.floor_seq)
+            AND (m.author_id != account_channel_cursor.account_id OR (c.type = 'work_thread' AND m.author_role = 'work_agent'))
+        )
+      THEN 1
+      ELSE 0
+    END
+    WHERE participating = 1;
+  `)
+}
+
 export function createMigratedDb(options?: {
   logQuery?(sql: string, params: unknown[]): void
   foreignKeys?: boolean

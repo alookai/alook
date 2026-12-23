@@ -187,11 +187,11 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
     expect(chanAfterRepeat?.message_count).toBe(2);
   });
 
-  it("0152 trigger clears community_channel_member.has_unread when tail unread message is soft-deleted and cascades attached side thread deletion", async () => {
+  it("clears account_channel_cursor.has_unread when tail unread message is soft-deleted and cascades attached side thread deletion", async () => {
     const { id, t2, t3 } = await seedChannel();
     await run(
-      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
-       VALUES (?, ?, ?, 'notify', 'joined', ?, 1), (?, ?, ?, 'notify', 'joined', ?, 1)`,
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
+       VALUES (?, ?, ?, 'notify', 'joined', ?), (?, ?, ?, 'notify', 'joined', ?)`,
       `cm_r_${id.channel}`, id.channel, id.reader, t2,
       `cm_b_${id.channel}`, id.channel, id.bot, t2,
     );
@@ -217,8 +217,8 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
       id.reader, id.thread,
     );
     await run(
-      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
-       VALUES (?, ?, ?, 'notify', 'spoke', ?, 1)`,
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
+       VALUES (?, ?, ?, 'notify', 'spoke', ?)`,
       `cm_r_${id.thread}`, id.thread, id.reader, t3,
     );
     // Two distinct attachment rows sharing content-addressed SHA-256 keys (one on thread reply, one on surviving msg1)
@@ -283,8 +283,8 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
   it("excludes soft-deleted tail messages from bot inbox alignment and human unread queries", async () => {
     const { id, t2 } = await seedChannel();
     await run(
-      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
-       VALUES (?, ?, ?, 'notify', 'joined', ?, 1)`,
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
+       VALUES (?, ?, ?, 'notify', 'joined', ?)`,
       `cm_bot_${id.channel}`, id.channel, id.bot, t2,
     );
     // Bot has read through seq 2; only seq 3 (author's message) is above cursor.

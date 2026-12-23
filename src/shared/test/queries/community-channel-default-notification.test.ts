@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMigratedDb } from "../helpers/migrated-db";
+import { createMigratedDb, syncSeededKernelState } from "../helpers/migrated-db";
 import * as agentInbox from "../../src/db/queries/community/agent-inbox";
 import * as inboxQueries from "../../src/db/queries/community/inbox";
 import * as mentionQueries from "../../src/db/queries/community/mention";
@@ -83,6 +83,7 @@ describe("per-channel default_notification_level (SQL + JS parity on migrated SQ
           ('ns_thread_all', 'u_thread_all', NULL, 'th_under_mentions', 'all'),
           ('ns_thread_parent_nothing', 'u_thread_all', NULL, 'ch_mentions', 'nothing');
       `);
+      syncSeededKernelState(sqlite);
 
       // 1. Single-user & multi-user batched lookups both populate channelDefaultByChannelId
       const plainLookup = await loadUserNotificationSettingLookup(db, "u_default", {

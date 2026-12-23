@@ -391,13 +391,18 @@ export function upsertParticipatingCursorsBuilder(
     initialHasUnread?: boolean;
     floorSeq?: number;
     floorToCurrentHead?: boolean;
+    floorMode?: "zero" | "head" | "head_minus_one";
     requireAccessRelation?: boolean;
   },
 ) {
   const encoded = JSON.stringify([...new Set(userIds.filter(Boolean))]);
-  const floorSeqExpr = opts?.floorToCurrentHead
-    ? sql<number>`COALESCE(${communityChannel.lastSeq}, 0)`
-    : sql<number>`${opts?.floorSeq ?? 0}`;
+  const floorMode = opts?.floorMode ?? (opts?.floorToCurrentHead ? "head" : "zero");
+  const floorSeqExpr =
+    floorMode === "head"
+      ? sql<number>`COALESCE(${communityChannel.lastSeq}, 0)`
+      : floorMode === "head_minus_one"
+        ? sql<number>`MAX(COALESCE(${communityChannel.lastSeq}, 0) - 1, 0)`
+        : sql<number>`${opts?.floorSeq ?? 0}`;
   const uidExpr = sql<string>`CAST(k_part_uid.value AS TEXT)`;
   const baseSelect = db
     .select(
@@ -428,6 +433,14 @@ export function upsertParticipatingCursorsBuilder(
           ),
         )
     : baseSelect;
+  const effectiveFloorOnConflict =
+    floorMode !== "zero"
+      ? sql`CASE
+          WHEN ${accountChannelCursor.participating} = 0
+            THEN MAX(${accountChannelCursor.floorSeq}, excluded.floor_seq)
+          ELSE ${accountChannelCursor.floorSeq}
+        END`
+      : accountChannelCursor.floorSeq;
   return db
     .insert(accountChannelCursor)
     .select(selected)
@@ -435,28 +448,14 @@ export function upsertParticipatingCursorsBuilder(
       target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
       set: {
         participating: 1,
-        ...(opts?.floorToCurrentHead
-          ? {
-              floorSeq: sql`CASE
-                WHEN ${accountChannelCursor.participating} = 0 THEN excluded.floor_seq
-                ELSE ${accountChannelCursor.floorSeq}
-              END`,
-            }
-          : {}),
+        ...(floorMode !== "zero" ? { floorSeq: effectiveFloorOnConflict } : {}),
         hasUnread: opts?.initialHasUnread
           ? sql`
               CASE
                 WHEN (
                   SELECT c.last_visible_seq FROM community_channel c
                   WHERE c.id = excluded.channel_id
-                ) > MAX(
-                  ${accountChannelCursor.readSeq},
-                  CASE
-                    WHEN ${accountChannelCursor.participating} = 0 AND excluded.floor_seq > 0
-                      THEN excluded.floor_seq
-                    ELSE ${accountChannelCursor.floorSeq}
-                  END
-                ) THEN 1
+                ) > MAX(${accountChannelCursor.readSeq}, ${effectiveFloorOnConflict}) THEN 1
                 ELSE 0
               END
             `

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMigratedDb } from "../helpers/migrated-db";
+import { createMigratedDb, syncSeededKernelState } from "../helpers/migrated-db";
 import {
   accountChannelCursor,
   communityBotChannelFollow,
@@ -601,6 +601,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       }).run();
       await db.insert(communityMessage).values({ id: "m_th", channelId: thFeed.id, authorId: "u_owner", content: "thread msg", seq: 1, createdAt: "2026-12-11T00:02:00.000Z" }).run();
       await db.insert(communityMention).values({ id: "mn_bm", messageId: "m_ann", channelId: chAdminsOnly.id, userId: "b_mentions", kind: "mention", messageSeq: 1 }).run();
+      syncSeededKernelState(sqlite);
 
       const bots = ["b_all", "b_mentions", "b_nothing", "b_none"];
       const elig = await resolveNotificationEligibilityForUsers(db, bots, "m_feed");

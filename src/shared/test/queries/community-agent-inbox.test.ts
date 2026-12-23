@@ -10,7 +10,7 @@ import { buildBotErrorEmbed, formatBotErrorFallbackContent } from "../../src/com
 import { buildBotMemoryUpdateEmbed } from "../../src/community/bot-memory-update";
 import { formatRef, formatSeq, DM_SERVER } from "../../src/community/cli-contract";
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community/decision-card";
-import { createMigratedDb } from "../helpers/migrated-db";
+import { createMigratedDb, syncSeededKernelState } from "../helpers/migrated-db";
 
 /**
  * Generic chainable + thenable mock. Every builder method (`select`, `from`,
@@ -1198,6 +1198,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
         INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES
           ('men_ping', 'm_ping', 'bot_1', 'mention', 0);
       `);
+      syncSeededKernelState(sqlite);
 
       const unread = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 20 });
       expect(unread.map((m) => m.id)).toEqual(["m_ping", "m_firehose"]);
@@ -1224,6 +1225,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
         agentInbox.getLatestUnreadMessageForAgent(db, "bot_1", { settings: batched.get("bot_1") }),
       ).resolves.toEqual({ messageId: "m_firehose" });
       sqlite.exec("DELETE FROM community_message WHERE id = 'm_firehose'");
+      syncSeededKernelState(sqlite);
       await expect(
         agentInbox.getLatestUnreadMessageForAgent(db, "bot_1", { settings: batched.get("bot_1") }),
       ).resolves.toEqual({ messageId: "m_ping" });
@@ -1268,6 +1270,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
           ('men_muted', 'm_muted', 'bot_1', 'mention', 0),
           ('men_legacy', 'm_legacy_none', 'bot_1', 'mention', 0);
       `);
+      syncSeededKernelState(sqlite);
 
       const unread = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 20 });
       expect(unread.map((m) => m.id)).toEqual(["m_all", "m_men_ping"]);

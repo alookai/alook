@@ -104,6 +104,17 @@ afterEach(async () => {
   expect(await rows("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'sql171_*'")).toEqual([]);
 });
 
+async function syncChannelHeads(prefix: string) {
+  await run(
+    `UPDATE community_channel
+     SET
+       last_seq = MAX(last_seq, COALESCE((SELECT MAX(m.seq) FROM community_message m WHERE m.channel_id = community_channel.id), 0)),
+       last_visible_seq = COALESCE((SELECT MAX(m.seq) FROM community_message m WHERE m.channel_id = community_channel.id AND m.deleted_at IS NULL AND COALESCE(m.type, 'default') != 'system'), 0)
+     WHERE id GLOB ?`,
+    `${prefix}*`,
+  );
+}
+
 describe("whole-statement SQL correctness on native D1", () => {
 
   it("joins the latest eligible snapshot sender across 87/88/90/125 scopes and preserves read, join, policy and notify gates", async () => {
@@ -121,6 +132,7 @@ describe("whole-statement SQL correctness on native D1", () => {
     await run("INSERT INTO community_category (id, server_id, name, private) VALUES (?, ?, 'Private', 1)", `${f.prefix}_category`, f.server);
     await run("INSERT INTO community_channel (id, server_id, category_id, name, type, created_at) VALUES (?, ?, ?, 'hidden', 'text', ?)", privateId, f.server, `${f.prefix}_category`, baseline);
     await run("INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES (?, ?, 'hidden', ?, ?, 1)", `${f.prefix}_hidden_msg`, f.sender, later, privateId);
+    await syncChannelHeads(f.prefix);
     const excluded = new Set([0, 1, 2, 3, 6].map((i) => f.channels[i]));
     const { db, record } = recordedDb("K5");
     for (const count of [1, 87, 88, 90, 125]) {
@@ -137,10 +149,12 @@ describe("whole-statement SQL correctness on native D1", () => {
     expect(defaultOut.some(({ channelId }) => channelId === privateId)).toBe(false);
     expect(defaultOut.find(({ channelId }) => channelId === f.channels[7])).toMatchObject({ pendingCount: 1, firstPendingSeq: 1, latestSeq: 1 });
     await seedBatch([2, 3].map((seq) => runtimeEnv.DB.prepare("INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES (?, ?, 'more pending', ?, ?, ?)").bind(`${f.prefix}_extra_${seq}`, f.other, later, f.channels[8], seq)));
+    await syncChannelHeads(f.prefix);
     expect(await queries.communityAgentInbox.getInboxSnapshotForAgent(db, f.viewer, { accessVisibleChannelIds: [f.channels[8]] })).toMatchObject([{ pendingCount: 3, firstPendingSeq: 1, latestSeq: 3, latestSender: `@${f.prefix}Bob#1712` }]);
     const thread = `${f.prefix}_thread`;
     await run("INSERT INTO community_channel (id, server_id, parent_channel_id, name, type, created_at) VALUES (?, ?, ?, 'thread', 'thread', ?)", thread, f.server, f.channels[8], baseline);
     await run("INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES (?, ?, 'thread', ?, ?, 1)", `${f.prefix}_thread_msg`, f.sender, later, thread);
+    await syncChannelHeads(f.prefix);
     expect(await queries.communityAgentInbox.getInboxSnapshotForAgent(db, f.viewer, { accessVisibleChannelIds: [thread] })).toEqual([]);
     await run("INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES (?, ?, ?, 'notify', 'added', ?)", `${f.prefix}_notify`, thread, f.viewer, baseline);
     await run("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev) VALUES (?, ?, 1, 0, 0, 1, 0)", f.viewer, thread);
@@ -161,6 +175,7 @@ describe("whole-statement SQL correctness on native D1", () => {
     await run("UPDATE community_channel SET type = 'text' WHERE id IN (?, ?)", f.channels[2], children[3]);
     await run("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES (?, ?, 0, 0, 1, ?, ?, 0, 0)", f.viewer, f.channels[4], `${f.prefix}_opener_4`, later);
     await run("INSERT INTO community_notification_setting (id, user_id, channel_id, level) VALUES (?, ?, ?, 'none')", `${f.prefix}_mute`, f.viewer, f.channels[7]);
+    await syncChannelHeads(f.prefix);
     const { db, record } = recordedDb("K6-K7");
     for (const count of [1, 88, 89, 90, 125]) {
       const parents = f.channels.slice(0, count);

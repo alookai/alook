@@ -509,13 +509,13 @@ export async function createChannelMember(
     .onConflictDoNothing({ target: CHANNEL_MEMBER_CONFLICT_TARGET })
     .returning();
   if (relation === "notify" && typeof db.batch === "function") {
-    const [rows] = (await db.batch([
-      insertMember,
+    const [, rows] = (await db.batch([
       upsertParticipatingCursorsBuilder(db, data.channelId, [data.userId], {
         initialHasUnread: data.source === "mention",
-        floorToCurrentHead: data.source !== "mention",
+        floorMode: data.source === "mention" ? "head_minus_one" : "head",
       }),
-    ] as any)) as [Array<typeof communityChannelMember.$inferSelect>, unknown];
+      insertMember,
+    ] as any)) as [unknown, Array<typeof communityChannelMember.$inferSelect>];
     return rows[0] ?? null;
   }
   return (await insertMember)[0] ?? null;

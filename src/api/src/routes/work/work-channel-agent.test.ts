@@ -1207,7 +1207,6 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
       relation: "access",
       source: "mention",
       addedAt: "2020-01-01T00:00:00.000Z",
-      hasUnread: 0,
     })
     database.sqlite
       .prepare(

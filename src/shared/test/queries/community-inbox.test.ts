@@ -4,7 +4,7 @@ import * as inboxQueries from "../../src/db/queries/community/inbox";
 import * as agentInbox from "../../src/db/queries/community/agent-inbox";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
-import { createMigratedDb } from "../helpers/migrated-db";
+import { createMigratedDb, syncSeededKernelState } from "../helpers/migrated-db";
 
 describe("listUnreadForumOpeners — scoped forum projection", () => {
   function createForumOpenerMock(responseSets: any[][]) {
@@ -264,6 +264,7 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
           ('ns_2', 'viewer', NULL, 'ch_muted', 'nothing'),
           ('ns_3', 'viewer', NULL, 'dm_muted', 'nothing');
       `);
+      syncSeededKernelState(sqlite);
 
       const settings = await loadUserNotificationSettingLookup(db, "viewer");
       const channels = await inboxQueries.listEligibleUnreadChannels(
@@ -339,6 +340,7 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
           ('men_new', 'rs_m_50', 'viewer', 'mention', 0),
           ('men_post', 'nors_post_50', 'viewer', 'reply', 0);
       `);
+      syncSeededKernelState(sqlite);
 
       const settings = await loadUserNotificationSettingLookup(db, "viewer");
       const unreadChannels = await inboxQueries.listEligibleUnreadChannels(
@@ -428,6 +430,7 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
           ('men_arch_v', 'op_archived', 'viewer', 'mention', 0),
           ('men_arch_vmen', 'op_archived', 'viewer_mentions', 'mention', 0);
       `);
+      syncSeededKernelState(sqlite);
 
       // Mixed active + archived: only the unarchived post surfaces; archived opener & its mention stay excluded.
       const mixedActive = await getAccountAttentionProjection(db, "viewer", 20);
@@ -581,6 +584,7 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
           ('m_gdm_1', 'gdm_msg_1', 'bot_m', 'mention', 0),
           ('m_gdm_2', 'gdm_msg_1', 'bot_m', 'reply', 0);
       `);
+      syncSeededKernelState(sqlite);
 
       // Verify trigger populated denormalized (channel_id, message_seq)
       const backfilled = sqlite.prepare("SELECT channel_id, message_seq FROM community_mention WHERE id = 'm_dual_1'").get() as { channel_id: string; message_seq: number };
