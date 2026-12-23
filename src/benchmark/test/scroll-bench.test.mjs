@@ -248,9 +248,9 @@ test('Seeder topology, batched reset, and complete teardown pass against real D1
 
     const memberCount = db.prepare('SELECT COUNT(*) AS n FROM "community_server_member" WHERE "server_id" = ?').get(SCROLL_BENCH_SERVER_ID).n
     assert.equal(memberCount, 4)
-    const readStates = db.prepare('SELECT "user_id", "last_read_seq" FROM "community_read_state" WHERE "channel_id" = ? ORDER BY "user_id"').all(SCROLL_BENCH_CHANNEL_ID)
-    assert.equal(readStates.length, 4)
-    assert.ok(readStates.every(r => r.last_read_seq === 400))
+    const readCursors = db.prepare('SELECT "account_id", "read_seq" FROM "account_channel_cursor" WHERE "channel_id" = ? ORDER BY "account_id"').all(SCROLL_BENCH_CHANNEL_ID)
+    assert.equal(readCursors.length, 4)
+    assert.ok(readCursors.every(r => r.read_seq === 400))
     const rxCount = db.prepare('SELECT COUNT(*) AS n FROM "community_reaction" WHERE "id" GLOB ?').get('lt_scroll_*').n
     assert.ok(rxCount > 0)
 
@@ -264,7 +264,7 @@ test('Seeder topology, batched reset, and complete teardown pass against real D1
     }
     db.prepare('UPDATE "community_channel" SET "message_count" = 650, "last_message_at" = ? WHERE "id" = ?')
       .run('2026-07-01T00:00:00.000Z', SCROLL_BENCH_CHANNEL_ID)
-    db.prepare('UPDATE "community_read_state" SET "last_read_seq" = 650 WHERE "user_id" = ? AND "channel_id" = ?')
+    db.prepare('UPDATE "account_channel_cursor" SET "read_seq" = 650 WHERE "account_id" = ? AND "channel_id" = ?')
       .run(accounts[1].userId, SCROLL_BENCH_CHANNEL_ID)
     db.prepare('INSERT INTO "community_mention" ("id", "message_id", "user_id", "kind", "read", "created_at", "channel_id", "message_seq") VALUES (?, ?, ?, ?, 0, ?, ?, ?)')
       .run('lt_scroll_mn_0001', topology.messages[0].id, accounts[0].userId, 'mention', '2026-07-01T00:00:00.000Z', SCROLL_BENCH_CHANNEL_ID, 1)
@@ -282,9 +282,9 @@ test('Seeder topology, batched reset, and complete teardown pass against real D1
     const chAfterReset = db.prepare('SELECT "message_count", "last_message_at" FROM "community_channel" WHERE "id" = ?').get(SCROLL_BENCH_CHANNEL_ID)
     assert.equal(chAfterReset.message_count, 400)
     assert.equal(chAfterReset.last_message_at, topology.lastMessageAt)
-    const rsAfterReset = db.prepare('SELECT "last_read_seq" FROM "community_read_state" WHERE "channel_id" = ?').all(SCROLL_BENCH_CHANNEL_ID)
+    const rsAfterReset = db.prepare('SELECT "read_seq" FROM "account_channel_cursor" WHERE "channel_id" = ?').all(SCROLL_BENCH_CHANNEL_ID)
     assert.equal(rsAfterReset.length, 4)
-    assert.ok(rsAfterReset.every(r => r.last_read_seq === 400))
+    assert.ok(rsAfterReset.every(r => r.read_seq === 400))
 
     // Teardown and verify 0 remaining rows across all 15 tables including community_reaction & community_mention
     assert.ok(SCROLL_TEARDOWN_VERIFY_TABLES.some(t => t.table === 'community_reaction'))

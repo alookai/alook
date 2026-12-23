@@ -187,7 +187,7 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
     expect(chanAfterRepeat?.message_count).toBe(2);
   });
 
-  it("0152 trigger clears community_channel_member.has_unread when tail unread message is soft-deleted and cascades attached side thread deletion", async () => {
+  it("clears account_channel_cursor.has_unread when tail unread message is soft-deleted and cascades attached side thread deletion", async () => {
     const { id, t2, t3 } = await seedChannel();
     await run(
       `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)

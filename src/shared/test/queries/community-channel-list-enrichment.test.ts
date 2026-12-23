@@ -24,12 +24,12 @@ function seedMsg(
   seq: number,
   content: string,
   createdAt: string,
-  opts?: { type?: string; deletedAt?: string | null; clientNonce?: string | null; embeds?: string | null },
+  opts?: { type?: string; deletedAt?: string | null; clientNonce?: string | null; embeds?: string | null; authorRole?: string },
 ) {
   handle.sqlite.prepare(
-    `INSERT INTO community_message (id, channel_id, author_id, seq, content, type, created_at, deleted_at, client_nonce, embeds)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, channelId, authorId, seq, content, opts?.type ?? "default", createdAt, opts?.deletedAt ?? null, opts?.clientNonce ?? null, opts?.embeds ?? null);
+    `INSERT INTO community_message (id, channel_id, author_id, seq, content, type, created_at, deleted_at, client_nonce, embeds, author_role)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, channelId, authorId, seq, content, opts?.type ?? "default", createdAt, opts?.deletedAt ?? null, opts?.clientNonce ?? null, opts?.embeds ?? null, opts?.authorRole ?? "member");
   handle.sqlite.prepare(
     `UPDATE community_channel SET last_seq = MAX(last_seq, ?), last_visible_seq = MAX(last_visible_seq, CASE WHEN ? IS NULL AND ? != 'system' THEN ? ELSE 0 END) WHERE id = ?`,
   ).run(seq, opts?.deletedAt ?? null, opts?.type ?? "default", seq, channelId);
@@ -107,6 +107,7 @@ describe("community channel-list enrichment queries", () => {
     seedMsg(handle, "w2", "wt_1", "u_me", 3, "assistant reply", "2026-01-02T00:04:00.000Z", {
       clientNonce: "srv:work-turn:t1",
       embeds: JSON.stringify([{ kind: "work_turn", runtime: "claude" }]),
+      authorRole: "work_agent",
     });
 
     handle.sqlite.exec(`

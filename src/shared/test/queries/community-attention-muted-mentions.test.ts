@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMigratedDb } from "../helpers/migrated-db";
+import { createMigratedDb, syncSeededKernelState } from "../helpers/migrated-db";
 import {
   accountChannelCursor,
   communityCategory,
@@ -102,7 +102,7 @@ async function seedWorkspace(
 
 describe("HTTP account attention muted mention suppression", () => {
   it("suppresses level='nothing' mentions across public text, private text, thread, forum, and group_dm while keeping unmuted scopes", async () => {
-    await withMigratedDb(async ({ db }) => {
+    await withMigratedDb(async ({ db, sqlite }) => {
       await seedWorkspace(db, {
         users: [
           { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
@@ -171,6 +171,7 @@ describe("HTTP account attention muted mention suppression", () => {
         { id: "ns_forum", userId: "viewer", channelId: "ch_forum_muted", level: "nothing" },
         { id: "ns_grp", userId: "viewer", channelId: "grp_muted", level: "nothing" },
       ]).run();
+      syncSeededKernelState(sqlite);
 
       const snapshot = await getAccountAttentionProjection(db, "viewer", 1);
 
@@ -213,7 +214,7 @@ describe("HTTP account attention muted mention suppression", () => {
   });
 
   it("enforces thread > parent > server precedence and accurate truncation when muted mentions outnumber the limit", async () => {
-    await withMigratedDb(async ({ db }) => {
+    await withMigratedDb(async ({ db, sqlite }) => {
       await seedWorkspace(db, { serverId: "srv_muted", serverName: "Muted Server" });
       await db.insert(communityChannel).values([
         { id: "ch_inherit_muted", serverId: "srv_muted", name: "inherit", type: "text", createdAt: BASE_TS },
@@ -270,6 +271,7 @@ describe("HTTP account attention muted mention suppression", () => {
           createdAt: ts,
         }).run();
       }
+      syncSeededKernelState(sqlite);
 
       const exactFit = await getAccountAttentionProjection(db, "viewer", 2);
       expect(exactFit.scopes.filter((s) => s.ordinaryUnread || s.attentionCount > 0).map((s) => s.scopeId).sort()).toEqual(["ch_parent_mentions", "th_unmuted_override"]);
@@ -290,7 +292,7 @@ describe("HTTP account attention muted mention suppression", () => {
   });
 
   it("suppresses regular mentions in a Nothing-muted channel while keeping an assigned question card pending and hydrated for Inbox", async () => {
-    await withMigratedDb(async ({ db }) => {
+    await withMigratedDb(async ({ db, sqlite }) => {
       await seedWorkspace(db, {
         serverName: "Ops",
         users: [
@@ -346,6 +348,7 @@ describe("HTTP account attention muted mention suppression", () => {
         channelId: "ch_nothing",
         createdAt: "2026-01-02T00:02:00.000Z",
       }).run();
+      syncSeededKernelState(sqlite);
 
       const snapshot = await getAccountAttentionProjection(db, "viewer", 50);
 
@@ -438,6 +441,7 @@ describe("HTTP account attention muted mention suppression", () => {
         read: 0,
         createdAt: "2026-01-02T00:02:00.000Z",
       }).run();
+      syncSeededKernelState(sqlite);
 
       const initial = await getAccountAttentionProjection(db, "viewer", 50);
       expect(initial.scopes.map((s) => s.scopeId).sort()).toEqual([
@@ -616,6 +620,7 @@ describe("HTTP account attention muted mention suppression", () => {
         );
       }
       await db.insert(communityMessage).values(backlog).run();
+      syncSeededKernelState(sqlite);
 
       const capturedSql: Array<{ sql: string; plan: string[] }> = [];
       const origPrepare = sqlite.prepare.bind(sqlite);
@@ -723,6 +728,7 @@ describe("HTTP account attention muted mention suppression", () => {
         { id: "men_5", messageId: "m5", channelId: "ch_mentions", messageSeq: 5, userId: "viewer", kind: "mention", read: 0, createdAt: "2026-01-02T00:00:05.000Z" },
         { id: "men_f1", messageId: "mf1", channelId: "ch_forum_mentions", messageSeq: 1, userId: "viewer", kind: "mention", read: 0, createdAt: "2026-01-02T00:00:07.000Z" },
       ]).run();
+      syncSeededKernelState(sqlite);
 
       const snap1 = await getAccountAttentionProjection(db, "viewer", 50);
       expect(snap1.scopes.find((s) => s.scopeId === "ch_mentions")).toEqual({
@@ -762,6 +768,7 @@ describe("HTTP account attention muted mention suppression", () => {
         read: 0,
         createdAt: "2026-01-02T00:00:09.000Z",
       }).run();
+      syncSeededKernelState(sqlite);
       const snapAfterNewPing = await getAccountAttentionProjection(db, "viewer", 50);
       expect(snapAfterNewPing.scopes.find((s) => s.scopeId === "ch_mentions")).toMatchObject({
         ordinaryUnread: false,

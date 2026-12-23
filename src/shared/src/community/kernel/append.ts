@@ -524,7 +524,6 @@ async function commitAppendBatch(
         userId: cmd.authorId,
         relation: "notify",
         source: "spoke",
-        hasUnread: 0,
       }),
     );
   }

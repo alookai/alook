@@ -28,8 +28,7 @@ export function buildCommonTeardownVerifyTables(globPattern) {
     { table: 'community_channel_member', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}'` },
     { table: 'community_friendship', predicate: `"id" GLOB '${globPattern}' OR "requester_id" GLOB '${globPattern}' OR "addressee_id" GLOB '${globPattern}'` },
     { table: 'community_message', predicate: `"id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}'` },
-    { table: 'community_message_seq', predicate: `"channel_id" GLOB '${globPattern}'` },
-    { table: 'community_read_state', predicate: `"id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}'` },
+    { table: 'account_channel_cursor', predicate: `"account_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}'` },
     { table: 'community_read_state_revision', predicate: `"user_id" GLOB '${globPattern}'` },
     { table: 'community_forum_post_count', predicate: `"server_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}'` },
   ]
@@ -147,8 +146,8 @@ export function buildCommunityCoreSeedStatements({
   categories = [],
   channels = [],
   channelMembers = [],
-  messageSeqs = [],
-  readStates = [],
+  channelHeads = [],
+  accountCursors = [],
 }) {
   const out = []
   if (servers.length > 0) {
@@ -181,23 +180,21 @@ export function buildCommunityCoreSeedStatements({
   }
   if (channelMembers.length > 0) {
     out.push(...buildInsertStatements(
-      'INSERT INTO "community_channel_member" ("id", "channel_id", "user_id", "relation", "source", "added_at", "has_unread") VALUES',
+      'INSERT INTO "community_channel_member" ("id", "channel_id", "user_id", "relation", "source", "added_at") VALUES',
       channelMembers,
-      'ON CONFLICT("channel_id", "user_id", "relation") DO UPDATE SET "has_unread" = excluded."has_unread";',
+      'ON CONFLICT("channel_id", "user_id", "relation") DO NOTHING;',
     ))
   }
-  if (messageSeqs.length > 0) {
-    out.push(...buildInsertStatements(
-      'INSERT INTO "community_message_seq" ("channel_id", "next_seq") VALUES',
-      messageSeqs,
-      'ON CONFLICT("channel_id") DO UPDATE SET "next_seq" = excluded."next_seq";',
-    ))
+  for (const [channelId, lastSeq] of channelHeads) {
+    out.push(
+      `UPDATE "community_channel" SET "last_seq" = ${sqlLit(lastSeq)}, "last_visible_seq" = ${sqlLit(lastSeq)} WHERE "id" = ${sqlLit(channelId)};`,
+    )
   }
-  if (readStates.length > 0) {
+  if (accountCursors.length > 0) {
     out.push(...buildInsertStatements(
-      'INSERT INTO "community_read_state" ("id", "user_id", "channel_id", "last_read_at", "last_read_message_id", "last_read_seq") VALUES',
-      readStates,
-      'ON CONFLICT("user_id", "channel_id") DO UPDATE SET\n  "last_read_at" = excluded."last_read_at",\n  "last_read_message_id" = excluded."last_read_message_id",\n  "last_read_seq" = excluded."last_read_seq";',
+      'INSERT INTO "account_channel_cursor" ("account_id", "channel_id", "participating", "floor_seq", "read_seq", "read_message_id", "read_at", "has_unread", "updated_rev") VALUES',
+      accountCursors,
+      'ON CONFLICT("account_id", "channel_id") DO UPDATE SET\n  "participating" = excluded."participating",\n  "read_at" = excluded."read_at",\n  "read_message_id" = excluded."read_message_id",\n  "read_seq" = excluded."read_seq",\n  "has_unread" = excluded."has_unread";',
     ))
   }
   return out
@@ -245,8 +242,8 @@ export function buildRouteBenchSeedChunks({
   topology.dms.forEach((dm, idx) => {
     const selfRowId = assertScalePrefixId(`lt_scale_cm_dm_a_${pad(idx + 1)}`, 'channelMemberId')
     const peerRowId = assertScalePrefixId(`lt_scale_cm_dm_b_${pad(idx + 1)}`, 'channelMemberId')
-    dmMemberRows.push(`(${sqlLit(selfRowId)}, ${sqlLit(dm.id)}, ${sqlLit(topology.viewer.id)}, 'access', 'added', ${sqlLit(dm.createdAt)}, 0)`)
-    dmMemberRows.push(`(${sqlLit(peerRowId)}, ${sqlLit(dm.id)}, ${sqlLit(dm.peerUserId)}, 'access', 'added', ${sqlLit(dm.createdAt)}, 0)`)
+    dmMemberRows.push(`(${sqlLit(selfRowId)}, ${sqlLit(dm.id)}, ${sqlLit(topology.viewer.id)}, 'access', 'added', ${sqlLit(dm.createdAt)})`)
+    dmMemberRows.push(`(${sqlLit(peerRowId)}, ${sqlLit(dm.id)}, ${sqlLit(dm.peerUserId)}, 'access', 'added', ${sqlLit(dm.createdAt)})`)
   })
   statements.push(...buildCommunityCoreSeedStatements({
     servers: serverRows,
@@ -280,9 +277,7 @@ export function buildRouteBenchSeedChunks({
     const prev = forumMaxSeq.get(post.parentChannelId) ?? 0
     if (post.openerSeq > prev) forumMaxSeq.set(post.parentChannelId, post.openerSeq)
   }
-  const forumSeqRows = [...forumMaxSeq.entries()].map(([channelId, nextSeq]) =>
-    `(${sqlLit(channelId)}, ${sqlLit(nextSeq)})`,
-  )
+  const forumHeadUpdates = [...forumMaxSeq.entries()]
 
   // 9. Forum post thread channels + notify membership (triggers maintain community_forum_post_count)
   const forumPostChannelRows = topology.forumPosts.map(post =>
@@ -290,20 +285,19 @@ export function buildRouteBenchSeedChunks({
   )
   const forumNotifyRows = topology.forumPosts.map((post, idx) => {
     const rowId = assertScalePrefixId(`lt_scale_cm_fp_${pad(idx + 1)}`, 'channelMemberId')
-    return `(${sqlLit(rowId)}, ${sqlLit(post.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(post.createdAt)}, 0)`
+    return `(${sqlLit(rowId)}, ${sqlLit(post.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(post.createdAt)})`
   })
   statements.push(...buildCommunityCoreSeedStatements({
     channels: forumPostChannelRows,
     channelMembers: forumNotifyRows,
-    messageSeqs: forumSeqRows,
+    channelHeads: forumHeadUpdates,
   }))
 
   // 10. Text channel messages FIRST (so side-thread parent_message_id FK exists before thread insert)
   const textPlans = topology.messagePlans.filter(plan => plan.kind === 'text')
   const nonTextPlans = topology.messagePlans.filter(plan => plan.kind !== 'text')
-  const seqRows = []
-  const readStateRows = []
-  let readStateOrdinal = 1
+  const channelHeads = []
+  const cursorRows = []
 
   const emitMessagePlans = (plans) => {
     const batchRows = []
@@ -332,11 +326,11 @@ export function buildRouteBenchSeedChunks({
         lastMessageId = msgId
         lastMessageAt = createdAt
       }
-      seqRows.push(`(${sqlLit(plan.channelId)}, ${sqlLit(plan.count)})`)
+      channelHeads.push([plan.channelId, plan.count])
       if (lastMessageId && lastMessageAt) {
-        const rsId = assertScalePrefixId(`lt_scale_rs_${pad(readStateOrdinal++, 5)}`, 'readStateId')
-        readStateRows.push(
-          `(${sqlLit(rsId)}, ${sqlLit(topology.viewer.id)}, ${sqlLit(plan.channelId)}, ${sqlLit(lastMessageAt)}, ${sqlLit(lastMessageId)}, ${sqlLit(plan.count)})`,
+        const participating = plan.kind === 'text' ? 0 : 1
+        cursorRows.push(
+          `(${sqlLit(topology.viewer.id)}, ${sqlLit(plan.channelId)}, ${participating}, 0, ${sqlLit(plan.count)}, ${sqlLit(lastMessageId)}, ${sqlLit(lastMessageAt)}, 0, 0)`,
         )
       }
     }
@@ -351,7 +345,7 @@ export function buildRouteBenchSeedChunks({
   )
   const threadNotifyRows = topology.textThreads.map((th, idx) => {
     const rowId = assertScalePrefixId(`lt_scale_cm_th_${pad(idx + 1)}`, 'channelMemberId')
-    return `(${sqlLit(rowId)}, ${sqlLit(th.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(th.createdAt)}, 0)`
+    return `(${sqlLit(rowId)}, ${sqlLit(th.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(th.createdAt)})`
   })
   statements.push(...buildCommunityCoreSeedStatements({
     channels: textThreadChannelRows,
@@ -361,10 +355,10 @@ export function buildRouteBenchSeedChunks({
   // 12. Forum post replies, side-thread replies, and DM messages
   emitMessagePlans(nonTextPlans)
 
-  // 13. Message sequence watermarks & read states (triggers stamp read_state_revision + notify unread)
+  // 13. Channel head watermarks & account read cursors
   statements.push(...buildCommunityCoreSeedStatements({
-    messageSeqs: seqRows,
-    readStates: readStateRows,
+    channelHeads,
+    accountCursors: cursorRows,
   }))
 
   return packSqlChunks(statements)
@@ -389,9 +383,8 @@ export function buildCommonTeardownChunks({
 
   statements.push(
     `DELETE FROM "community_message" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "author_id" GLOB '${globPattern}';`,
-    `DELETE FROM "community_read_state" WHERE "id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}';`,
+    `DELETE FROM "account_channel_cursor" WHERE "account_id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}';`,
     `DELETE FROM "community_channel_member" WHERE "id" GLOB '${globPattern}' OR "channel_id" GLOB '${globPattern}' OR "user_id" GLOB '${globPattern}';`,
-    `DELETE FROM "community_message_seq" WHERE "channel_id" GLOB '${globPattern}';`,
     `DELETE FROM "community_channel" WHERE "parent_channel_id" IS NOT NULL AND ("id" GLOB '${globPattern}' OR "parent_channel_id" GLOB '${globPattern}');`,
     `DELETE FROM "community_channel" WHERE "id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}';`,
     `DELETE FROM "community_category" WHERE "id" GLOB '${globPattern}' OR "server_id" GLOB '${globPattern}';`,

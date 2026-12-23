@@ -393,7 +393,7 @@ export function buildScrollBenchSeedChunks({
   )
   const threadNotifyRows = topology.threads.map((th, idx) => {
     const rowId = assertScrollPrefixId(`${SCROLL_PREFIX}cm_th_${pad(idx + 1)}`, 'channelMemberId')
-    return `(${sqlLit(rowId)}, ${sqlLit(th.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(th.createdAt)}, 0)`
+    return `(${sqlLit(rowId)}, ${sqlLit(th.id)}, ${sqlLit(topology.viewer.id)}, 'notify', 'spoke', ${sqlLit(th.createdAt)})`
   })
   statements.push(...buildCommunityCoreSeedStatements({
     channels: threadChannelRows,
@@ -421,25 +421,23 @@ export function buildScrollBenchSeedChunks({
     'ON CONFLICT("message_id", "user_id", "emoji") DO UPDATE SET "created_at" = excluded."created_at";',
   ))
 
-  // 10-11. Sequence watermarks & read states (ALL 4 accounts to seq 400 + side threads)
-  const seqRows = [
-    `(${sqlLit(ch.id)}, ${sqlLit(topology.lastMessageSeq)})`,
-    ...topology.threads.map(th => `(${sqlLit(th.id)}, ${sqlLit(th.messageCount)})`),
+  // 10-11. Channel head watermarks & account read cursors (ALL 4 accounts to seq 400 + side threads)
+  const channelHeads = [
+    [ch.id, topology.lastMessageSeq],
+    ...topology.threads.map(th => [th.id, th.messageCount]),
   ]
-  const readStateRows = topology.users.map((user, idx) => {
-    const rsId = assertScrollPrefixId(`${SCROLL_PREFIX}rs_ch_${pad(idx + 1)}`, 'readStateId')
-    return `(${sqlLit(rsId)}, ${sqlLit(user.id)}, ${sqlLit(ch.id)}, ${sqlLit(topology.lastMessageAt)}, ${sqlLit(topology.lastMessageId)}, ${sqlLit(topology.lastMessageSeq)})`
-  })
-  topology.threads.forEach((th, idx) => {
+  const cursorRows = topology.users.map((user) =>
+    `(${sqlLit(user.id)}, ${sqlLit(ch.id)}, 0, 0, ${sqlLit(topology.lastMessageSeq)}, ${sqlLit(topology.lastMessageId)}, ${sqlLit(topology.lastMessageAt)}, 0, 0)`,
+  )
+  topology.threads.forEach((th) => {
     const lastReply = th.replies[th.replies.length - 1]
-    const rsId = assertScrollPrefixId(`${SCROLL_PREFIX}rs_th_${pad(idx + 1)}`, 'readStateId')
-    readStateRows.push(
-      `(${sqlLit(rsId)}, ${sqlLit(topology.viewer.id)}, ${sqlLit(th.id)}, ${sqlLit(lastReply.createdAt)}, ${sqlLit(lastReply.id)}, ${sqlLit(lastReply.seq)})`,
+    cursorRows.push(
+      `(${sqlLit(topology.viewer.id)}, ${sqlLit(th.id)}, 1, 0, ${sqlLit(lastReply.seq)}, ${sqlLit(lastReply.id)}, ${sqlLit(lastReply.createdAt)}, 0, 0)`,
     )
   })
   statements.push(...buildCommunityCoreSeedStatements({
-    messageSeqs: seqRows,
-    readStates: readStateRows,
+    channelHeads,
+    accountCursors: cursorRows,
   }))
 
   return packSqlChunks(statements)

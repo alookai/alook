@@ -208,7 +208,6 @@ export async function createWorkThread(
           source: "added",
           addedBy: ownerUserId,
           addedAt: now,
-          hasUnread: 0,
         }),
         db.insert(workThreadMeta).values({
           channelId: candidateId,

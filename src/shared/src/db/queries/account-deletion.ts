@@ -411,6 +411,7 @@ export async function deleteAccountRows(
           FROM community_message m
           INNER JOIN community_channel c ON c.id = ${accountChannelCursor.channelId}
           WHERE m.channel_id = ${accountChannelCursor.channelId}
+            AND m.author_id NOT IN (${identitiesQuery})
             AND m.deleted_at IS NULL
             AND COALESCE(m.type, 'default') != 'system'
             AND (
