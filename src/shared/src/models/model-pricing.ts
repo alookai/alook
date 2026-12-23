@@ -225,7 +225,7 @@ const UNPRICEABLE_MODELS: ReadonlySet<string> = new Set([
 ]);
 
 const BEDROCK_VENDOR_RE =
-  /^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global|au|ca|in|jp)\.)?(?:anthropic|openai|xai|zai|moonshotai|deepseek|qwen|minimax|google)\.(.+)$/;
+  /^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global|au|ca|in|jp)\.)?(?:anthropic|openai|xai|zai|moonshotai|deepseek|qwen|minimax|google)\.([^/]+)$/;
 const BEDROCK_VERSION_RE = /-v\d+(?::\d+)?$/;
 const DATE_OR_LATEST_RE = /(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest)$/;
 const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra|persistent)$/;

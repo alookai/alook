@@ -304,6 +304,7 @@ describe("model pricing", () => {
     expect(resolveModelPricing("amazon-bedrock/global.xai.grok-4.7", "pi")).toBe(MODEL_PRICING["grok-4.7"]);
     expect(resolveModelPricing("amazon-bedrock/global.zai.glm-5.4", "pi")).toBe(MODEL_PRICING["glm-5.4"]);
     expect(resolveModelPricing("amazon-bedrock/global.moonshotai.kimi-k3", "pi")).toBe(MODEL_PRICING["kimi-k3"]);
+    expect(resolveModelPricing("openai.com/gpt-5", "opencode")).toBe(MODEL_PRICING["gpt-5"]);
   });
 
   it("refuses to guess unknown SKUs, bare family names, prototype keys, or double-tagged models", () => {
@@ -323,6 +324,8 @@ describe("model pricing", () => {
     expect(resolveModelPricing("anthropic/claude-sonnet-4-6:unknown", "opencode")).toBeNull();
     expect(resolveModelPricing("gpt-oss-120b", "opencode")).toBeNull();
     expect(resolveModelPricing("amazon-bedrock/openai.gpt-oss-120b", "pi")).toBeNull();
+    expect(resolveModelPricing("openai.agy/gpt-oss-120b", "opencode")).toBeNull();
+    expect(resolveModelPricing("xai.cursor/grok-4.7-build-fast", "opencode")).toBeNull();
     expect(resolveModelPricing("claude-sonnet-4-6[1m][2m]", "claude")).toBeNull();
     expect(resolveModelPricing("gpt-5.4-experimental-unknown", "codex")).toBeNull();
     expect(resolveModelPricing("claude-opus-4-6-turbo", "claude")).toBeNull();
