@@ -159,22 +159,15 @@ async function deliverAuditBroadcastGroup(
           signal,
         ),
       )
-      if (response?.status === 426) {
-        void response.body?.cancel()?.catch(() => {})
-        for (const item of chunkItems) {
-          if (!(await deliverAuditBroadcast(stub, item, log))) allOk = false
-        }
-      } else {
-        void response?.body?.cancel()?.catch(() => {})
-        if (!response?.ok) {
-          log.warn("internal_broadcast_bot_audit_event_failed", {
-            status: response?.status,
-            ownerUserId,
-            botId: chunkItems[0]!.botId,
-            batchSize: chunkItems.length,
-          })
-          allOk = false
-        }
+      void response?.body?.cancel()?.catch(() => {})
+      if (!response?.ok) {
+        log.warn("internal_broadcast_bot_audit_event_failed", {
+          status: response?.status,
+          ownerUserId,
+          botId: chunkItems[0]!.botId,
+          batchSize: chunkItems.length,
+        })
+        allOk = false
       }
     } catch (err) {
       log.warn("internal_broadcast_bot_audit_event_failed", {

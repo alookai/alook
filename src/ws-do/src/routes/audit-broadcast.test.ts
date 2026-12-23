@@ -279,49 +279,7 @@ describe("ws-do router", () => {
       expect(owner2Call?.body.id).toBe("evt_3")
     })
 
-    it("falls back to single-frame /community-broadcast when target UserDO returns 426 on batch", async () => {
-      const seenUrls: string[] = []
-      suite.doMock.stubFetch.mockImplementation(async (callReq: Request) => {
-        seenUrls.push(callReq.url)
-        if (callReq.url.endsWith("/community-broadcast-batch")) {
-          return new Response("upgrade required", { status: 426 })
-        }
-        return new Response("ok")
-      })
-      const req = new Request("http://localhost/internal/broadcast-bot-audit-events", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          events: [
-            {
-              botId: "bot_1",
-              ownerUserId: "owner_1",
-              id: "evt_a",
-              kind: "wake_trigger",
-              payload: { seq: 1 },
-              createdAt: "2026-12-14T08:00:00.000Z",
-            },
-            {
-              botId: "bot_2",
-              ownerUserId: "owner_1",
-              id: "evt_b",
-              kind: "wake_trigger",
-              payload: { seq: 2 },
-              createdAt: "2026-12-14T08:00:01.000Z",
-            },
-          ],
-        }),
-      })
-      const res = await suite.handler.fetch(req, suite.env as any)
-      expect(res.status).toBe(204)
-      expect(seenUrls).toEqual([
-        "http://internal/community-broadcast-batch",
-        "http://internal/community-broadcast",
-        "http://internal/community-broadcast",
-      ])
-    })
-
-    it("returns 503 on non-ok UserDO batch response, batch throw/timeout, or 426 single fallback failure, and splits >256 KiB batches with trailing single frame", async () => {
+    it("returns 503 on non-ok UserDO batch response or batch throw/timeout, and splits >256 KiB batches with trailing single frame", async () => {
       const makeEvent = (id: string, text = "ok") => ({
         botId: "bot_1",
         ownerUserId: "owner_1",
@@ -345,16 +303,7 @@ describe("ws-do router", () => {
       suite.doMock.stubFetch.mockRejectedValue(new Error("network fail"))
       expect((await postBatch([makeEvent("e1"), makeEvent("e2")])).status).toBe(503)
 
-      // 3. 426 fallback where one single-frame delivery fails -> 503
-      let singleAttempts = 0
-      suite.doMock.stubFetch.mockImplementation(async (callReq: Request) => {
-        if (callReq.url.endsWith("/community-broadcast-batch")) return new Response("upgrade", { status: 426 })
-        singleAttempts += 1
-        return singleAttempts === 1 ? new Response("ok") : new Response("err", { status: 503 })
-      })
-      expect((await postBatch([makeEvent("e1"), makeEvent("e2")])).status).toBe(503)
-
-      // 4. Multi-chunk >COMMUNITY_BULK_BODY_MAX_BYTES (837 KiB) split with trailing 1-item chunk (14 x 60KB -> [13 batch, 1 single])
+      // 3. Multi-chunk >COMMUNITY_BULK_BODY_MAX_BYTES (837 KiB) split with trailing 1-item chunk (14 x 60KB -> [13 batch, 1 single])
       const chunkUrls: string[] = []
       suite.doMock.stubFetch.mockImplementation(async (callReq: Request) => {
         chunkUrls.push(callReq.url)
