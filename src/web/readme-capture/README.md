@@ -13,11 +13,14 @@ The command finds an unused local port, starts this app, captures the elements b
 | Selector | Output | Pixel size |
 | --- | --- | --- |
 | `#capture-overview` | `assets/readme/overview.png` | 2364×1594 |
-| `#capture-identity` | `assets/readme/one-identity.png` | 1280×720 |
-| `#capture-memory` | `assets/readme/memory.png` | 1280×720 |
-| `#capture-reach` | `assets/readme/reach.png` | 1280×720 |
-| `#capture-local` | `assets/readme/local-first.png` | 1280×720 |
-| `#capture-collaboration` | `assets/readme/collaboration.png` | 1280×720 |
+| `#capture-identity` | `assets/readme/one-identity.png` | 2560×1440 |
+| `#capture-memory` | `assets/readme/memory.png` | 2560×1440 |
+| `#capture-reach` | `assets/readme/reach.png` | 2560×1440 |
+| `#capture-local` | `assets/readme/local-first.png` | 2560×1440 |
+| `#capture-collaboration` | `assets/readme/collaboration.png` | 2560×1440 |
+| `#capture-privacy` | `assets/readme/privacy.png` | 2560×1440 |
+| `#capture-autonomy` | `assets/readme/autonomy.png` | 2560×1440 |
+| `#capture-usage` | `assets/readme/usage.png` | 2560×1440 |
 | `.card` in `assets/social-preview/readme-banner.html` | `assets/readme/banner.png` | 1280×500 |
 
 The generator must launch the installed Chrome browser with `channel: "chrome"`. Do not switch it to Playwright’s bundled Chromium: that renderer can flatten the banner’s nested 3D typewriter layers and hide the paper.

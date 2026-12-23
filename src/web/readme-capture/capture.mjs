@@ -18,6 +18,9 @@ const featureCaptures = [
   ["#capture-reach", "reach.png"],
   ["#capture-local", "local-first.png"],
   ["#capture-collaboration", "collaboration.png"],
+  ["#capture-privacy", "privacy.png"],
+  ["#capture-autonomy", "autonomy.png"],
+  ["#capture-usage", "usage.png"],
 ]
 
 function availablePort() {
@@ -98,8 +101,13 @@ async function captureReadmeApp(browser, url) {
 
   const features = await openCapturePage(browser, url, {
     viewport: { width: 1280, height: 720 },
-    deviceScaleFactor: 1,
+    deviceScaleFactor: 2,
   })
+  const marksTab = features.page.locator('#capture-memory [role="tab"]', { hasText: /Marks/i }).first()
+  if (await marksTab.count()) {
+    await marksTab.click()
+    await features.page.waitForTimeout(150)
+  }
   for (const [selector, filename] of featureCaptures) {
     await features.page.locator(selector).screenshot({
       path: path.join(readmeAssetsRoot, filename),

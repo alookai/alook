@@ -2,12 +2,15 @@
 
 import { useState, type CSSProperties } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { AutonomyCapture } from "../captures/autonomy-capture"
 import { CollaborationCapture } from "../captures/collaboration-capture"
 import { LocalFirstCapture } from "../captures/local-first-capture"
 import { MemoryCapture } from "../captures/memory-capture"
 import { OneIdentityCapture } from "../captures/one-identity-capture"
 import { OverviewCapture } from "../captures/overview-capture"
+import { PrivacyCapture } from "../captures/privacy-capture"
 import { ReachCapture } from "../captures/reach-capture"
+import { UsageCapture } from "../captures/usage-capture"
 
 export default function ReadmeCapturePage() {
   const [queryClient] = useState(
@@ -23,6 +26,9 @@ export default function ReadmeCapturePage() {
         <ReachCapture />
         <LocalFirstCapture />
         <CollaborationCapture />
+        <PrivacyCapture />
+        <AutonomyCapture />
+        <UsageCapture />
 
         <style jsx global>{`
           html,

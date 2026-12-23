@@ -8,9 +8,16 @@ import { CommunityPreviewNavigation } from "@/components/community/shell/communi
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
 import { Button } from "@/components/ui/button"
+import type { NavigationServer } from "@/lib/community/models/navigation"
 import type { DM } from "@/lib/community/models/people"
 
 const ignore = () => {}
+
+const LOCAL_SERVERS: NavigationServer[] = [
+  { id: "loc-studio", name: "Studio", initial: "S", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
+  { id: "loc-home", name: "Home", initial: "H", active: false, unread: false, mentions: 0, isOwner: false, icon: null },
+  { id: "loc-alook", name: "Alook", initial: "A", active: false, unread: true, mentions: 2, isOwner: true, icon: null },
+]
 
 const LOCAL_DMS: DM[] = [
   { id: "loc-dm-alli", userId: "loc-alli", name: "Alli", discriminator: "6011", avatar: "avatar:beam:Alli", avatarVersion: 0, status: "online", preview: "Claude Code · Online" },
@@ -26,7 +33,7 @@ function buildLocalMachine(nowIso: string): CommunityMachineSummary {
     platform: "darwin",
     arch: "arm64",
     osRelease: "15.6",
-    daemonVersion: "0.1.71",
+    daemonVersion: "0.1.113",
     status: "online",
     lastSeenAt: nowIso,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -35,20 +42,21 @@ function buildLocalMachine(nowIso: string): CommunityMachineSummary {
       { id: "claude", status: "healthy" },
       { id: "codex-cli", status: "healthy" },
       { id: "cursor", status: "healthy" },
-      { id: "antigravity", status: "healthy" },
-      { id: "grok", status: "healthy" },
       { id: "opencode", status: "healthy" },
       { id: "pi", status: "healthy" },
       { id: "copilot", status: "healthy" },
+      { id: "devin", status: "healthy" },
+      { id: "grok", status: "healthy" },
+      { id: "agy", status: "healthy" },
       { id: "qoder", status: "healthy" },
     ],
   } as CommunityMachineSummary
 }
 
 const LOCAL_BOTS = [
-  { id: "loc-alli", name: "Alli", image: "avatar:beam:Alli", runtime: "claude", modelName: "claude-opus-5-5", lastRefreshContextAt: null },
-  { id: "loc-claudette", name: "Claudette", image: "avatar:beam:Claudette", runtime: "codex-cli", modelName: "gpt-5.4", lastRefreshContextAt: null },
-  { id: "loc-austina", name: "Austina", image: "avatar:beam:Austina", runtime: "antigravity", modelName: null, lastRefreshContextAt: null },
+  { id: "loc-alli", name: "Alli", image: "avatar:beam:Alli", runtime: "claude", modelName: "opus-latest", lastRefreshContextAt: null },
+  { id: "loc-claudette", name: "Claudette", image: "avatar:beam:Claudette", runtime: "codex-cli", modelName: "codex-latest", lastRefreshContextAt: null },
+  { id: "loc-austina", name: "Austina", image: "avatar:beam:Austina", runtime: "agy", modelName: null, lastRefreshContextAt: null },
   { id: "loc-evan", name: "Evan", image: "avatar:beam:Evan", runtime: "cursor", modelName: null, lastRefreshContextAt: null },
 ] as const
 
@@ -63,6 +71,7 @@ export function LocalFirstCapture() {
             <LandingShellMotion
               scene="machine"
               beat={0}
+              previewServers={LOCAL_SERVERS}
               dms={LOCAL_DMS}
               userAvatar={LANDING_HUMAN_AVATARS.gus}
             >
@@ -117,7 +126,7 @@ export function LocalFirstCapture() {
           <div className="local-terminal-body">
             <div><span className="t-prompt">$</span> npx @alook/app onboard</div>
             <div className="t-ok">✓ Paired Gus’s MacBook Pro (darwin · arm64)</div>
-            <div className="t-ok">✓ 9 local runtimes ready · agents stay on your machine</div>
+            <div className="t-ok">✓ 10 local runtimes ready · agents stay on your machine</div>
           </div>
         </div>
       </section>

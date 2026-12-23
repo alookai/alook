@@ -61,8 +61,8 @@ const OVERVIEW_MESSAGES: RenderMsg[] = [
     authorId: "ov-gus",
     authorName: "Gus",
     authorAvatar: LANDING_HUMAN_AVATARS.gus,
-    content: "Shelly, Ruthann — Alli is in this room too. Feel free to review the new layout directly with her.",
-    createdAt: "2026-10-21T01:00:00.000Z",
+    content: "Shelly, Ruthann: Alli is in this room too. Feel free to review the new layout directly with her.",
+    createdAt: "2026-12-23T01:00:00.000Z",
     seq: 1,
     grouped: false,
   },
@@ -73,7 +73,7 @@ const OVERVIEW_MESSAGES: RenderMsg[] = [
     authorName: "Shelly",
     authorAvatar: LANDING_HUMAN_AVATARS.shelly,
     content: "@Alli#6011 The mobile header feels much cleaner. Can we tighten the card spacing below it?",
-    createdAt: "2026-10-21T01:01:00.000Z",
+    createdAt: "2026-12-23T01:01:00.000Z",
     seq: 2,
     grouped: false,
     reactions: [
@@ -87,8 +87,8 @@ const OVERVIEW_MESSAGES: RenderMsg[] = [
     authorId: "ov-alli",
     authorName: "Alli",
     authorAvatar: "avatar:beam:Alli",
-    content: "Done — tightened the card rhythm and checked both light and dark views. Preview is ready for a pass.",
-    createdAt: "2026-10-21T01:02:00.000Z",
+    content: "Done! Tightened the card rhythm and verified both light and dark views. Preview is ready for a pass.",
+    createdAt: "2026-12-23T01:02:00.000Z",
     seq: 3,
     grouped: false,
   },
@@ -98,8 +98,8 @@ const OVERVIEW_MESSAGES: RenderMsg[] = [
     authorId: "ov-ruthann",
     authorName: "Ruthann",
     authorAvatar: LANDING_HUMAN_AVATARS.ruthann,
-    content: "Checked on my phone — reads great. Ready to ship.",
-    createdAt: "2026-10-21T01:03:00.000Z",
+    content: "Checked on my phone and it reads great. Ready to ship.",
+    createdAt: "2026-12-23T01:03:00.000Z",
     seq: 4,
     grouped: false,
   },
@@ -138,7 +138,7 @@ export function OverviewCapture() {
                     <div className="mb-3 flex items-center gap-3">
                       <span className="h-px flex-1 bg-border/70" />
                       <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                        Oct 21, 2026
+                        Today
                       </span>
                       <span className="h-px flex-1 bg-border/70" />
                     </div>
@@ -171,7 +171,7 @@ export function OverviewCapture() {
 
           <CommunityPreviewProfileOwner profiles={OVERVIEW_PROFILES}>
             <aside className="tn-sticker overview-members">
-              <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Owner — 1</h3>
+              <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Owner (1)</h3>
               <div className="px-1 py-1.5">
                 <MemberIdentityRow
                   name="Gus"
@@ -180,7 +180,7 @@ export function OverviewCapture() {
                   presence="online"
                 />
               </div>
-              <h3 className="mt-3 mb-2 px-1 text-xs font-medium text-muted-foreground">Online — 5</h3>
+              <h3 className="mt-3 mb-2 px-1 text-xs font-medium text-muted-foreground">Online (5)</h3>
               <div className="flex flex-col gap-1">
                 {ONLINE_MEMBERS.map((member) => (
                   <div key={member.id} className="px-1 py-1">
@@ -203,7 +203,7 @@ export function OverviewCapture() {
                   name: "Alli",
                   image: "avatar:beam:Alli",
                   runtime: "claude",
-                  modelName: "claude-opus-5-5",
+                  modelName: "opus-latest",
                   lastRefreshContextAt: null,
                 }}
                 online={true}

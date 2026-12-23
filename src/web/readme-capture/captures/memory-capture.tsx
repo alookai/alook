@@ -38,7 +38,7 @@ const DM_MESSAGES: RenderMsg[] = [
     authorName: "Gus",
     authorAvatar: LANDING_HUMAN_AVATARS.gus,
     content: "Alli, follow up on the homepage review and our weekend plan.",
-    createdAt: "2026-10-21T08:30:00.000Z",
+    createdAt: "2026-12-23T02:30:00.000Z",
     grouped: false,
   },
   {
@@ -48,7 +48,7 @@ const DM_MESSAGES: RenderMsg[] = [
     authorName: "Alli",
     authorAvatar: "avatar:beam:Alli",
     content: "Got it. I’ll check the mobile layout with Shelly in Studio, then confirm Saturday with Tracy.",
-    createdAt: "2026-10-21T08:30:20.000Z",
+    createdAt: "2026-12-23T02:30:20.000Z",
     grouped: false,
   },
 ]
@@ -60,8 +60,8 @@ const STUDIO_MESSAGES: RenderMsg[] = [
     authorId: "mem-alli",
     authorName: "Alli",
     authorAvatar: "avatar:beam:Alli",
-    content: "@Shelly#3863 Mobile headline is updated on preview — does the spacing feel right?",
-    createdAt: "2026-10-21T08:32:00.000Z",
+    content: "@Shelly#3863 Mobile headline is updated on preview. Does the spacing feel right?",
+    createdAt: "2026-12-23T02:32:00.000Z",
     grouped: false,
   },
   {
@@ -71,7 +71,7 @@ const STUDIO_MESSAGES: RenderMsg[] = [
     authorName: "Shelly",
     authorAvatar: LANDING_HUMAN_AVATARS.shelly,
     content: "Much sharper on phone now. Good to ship.",
-    createdAt: "2026-10-21T08:32:18.000Z",
+    createdAt: "2026-12-23T02:32:18.000Z",
     grouped: false,
     reactions: [
       { emoji: "👍", count: 2, me: true, userIds: ["mem-gus", "mem-alli"] },
@@ -80,9 +80,8 @@ const STUDIO_MESSAGES: RenderMsg[] = [
 ]
 
 const BOT_MARKS: Marked[] = [
-  { id: "mem-mk-1", server: "Studio", serverId: "studio", channel: "frontend-design", channelId: "ch-fe", note: "Shelly signed off on the mobile headline rhythm — ready to ship.", markedAt: "2026-10-21T08:32:05.000Z", noteUpdatedAt: "2026-10-21T08:32:30.000Z", m: STUDIO_MESSAGES[0] },
-  { id: "mem-mk-2", server: "", serverId: null, channel: "Gus", channelId: "dm-gus", note: "Next: confirm Saturday dinner with Tracy in /Home/family.", markedAt: "2026-10-21T08:30:25.000Z", noteUpdatedAt: "2026-10-21T08:33:00.000Z", m: DM_MESSAGES[0] },
-  { id: "mem-mk-3", server: "Home", serverId: "home", channel: "family", channelId: "ch-fam", note: null, markedAt: "2026-10-21T08:30:40.000Z", noteUpdatedAt: "2026-10-21T08:30:40.000Z", m: DM_MESSAGES[1] },
+  { id: "mem-mk-1", server: "Studio", serverId: "studio", channel: "frontend-design", channelId: "ch-fe", note: "Shelly signed off on the mobile headline rhythm. Ready to ship.", markedAt: "2026-12-23T02:32:05.000Z", noteUpdatedAt: "2026-12-23T02:32:30.000Z", m: STUDIO_MESSAGES[0] },
+  { id: "mem-mk-2", server: "", serverId: null, channel: "Gus", channelId: "dm-gus", note: "Next: confirm Saturday dinner with Tracy in /Home/family.", markedAt: "2026-12-23T02:30:25.000Z", noteUpdatedAt: "2026-12-23T02:33:00.000Z", m: DM_MESSAGES[0] },
 ]
 
 export function MemoryCapture() {
@@ -161,8 +160,11 @@ export function MemoryCapture() {
                 stopPending={false}
                 onStop={ignore}
                 marks={BOT_MARKS}
+                fallbackModelProvider="claude"
+                fallbackModelLabel="opus-latest"
                 isLoading={false}
                 isError={false}
+                marksKnown={true}
               />
             </div>
           </div>

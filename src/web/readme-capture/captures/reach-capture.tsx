@@ -21,8 +21,9 @@ const REACH_PROFILES = new Map<string, CommunityProfile>([
 ])
 
 const REACH_SERVERS: NavigationServer[] = [
-  { id: "rc-gus", name: "Gus", initial: "G", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
-  { id: "rc-studio", name: "Studio", initial: "S", active: false, unread: false, mentions: 0, isOwner: true, icon: null },
+  { id: "rc-studio", name: "Studio", initial: "S", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
+  { id: "rc-home", name: "Home", initial: "H", active: false, unread: false, mentions: 0, isOwner: false, icon: null },
+  { id: "rc-alook", name: "Alook", initial: "A", active: false, unread: true, mentions: 2, isOwner: true, icon: null },
 ]
 
 const REACH_CHANNELS: Category[] = [
@@ -55,7 +56,7 @@ const REACH_MESSAGES: RenderMsg[] = [
     authorName: "Gus",
     authorAvatar: LANDING_HUMAN_AVATARS.gus,
     content: "The headline is hard to read on my phone. Can you make it larger?",
-    createdAt: "2026-08-06T04:20:00.000Z",
+    createdAt: "2026-12-23T01:20:00.000Z",
     seq: 1,
     grouped: false,
   },
@@ -66,7 +67,7 @@ const REACH_MESSAGES: RenderMsg[] = [
     authorName: "Alli",
     authorAvatar: "avatar:beam:Alli",
     content: "I’ve made it larger and checked the phone layout. Preview is ready.",
-    createdAt: "2026-08-06T04:21:00.000Z",
+    createdAt: "2026-12-23T01:21:00.000Z",
     seq: 2,
     grouped: false,
     reactions: [
@@ -80,7 +81,7 @@ const REACH_MESSAGES: RenderMsg[] = [
     authorName: "Ruthann",
     authorAvatar: LANDING_HUMAN_AVATARS.ruthann,
     content: "The headline is clearer. Can you update the button text to match?",
-    createdAt: "2026-08-06T04:22:00.000Z",
+    createdAt: "2026-12-23T01:22:00.000Z",
     seq: 3,
     grouped: false,
   },
@@ -90,8 +91,8 @@ const REACH_MESSAGES: RenderMsg[] = [
     authorId: "rc-shelly",
     authorName: "Shelly",
     authorAvatar: LANDING_HUMAN_AVATARS.shelly,
-    content: "Reviewed the updated page on mobile — ready to ship.",
-    createdAt: "2026-08-06T04:23:00.000Z",
+    content: "Reviewed the updated page on mobile, ready to ship.",
+    createdAt: "2026-12-23T01:23:00.000Z",
     seq: 4,
     grouped: false,
   },
