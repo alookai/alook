@@ -392,11 +392,11 @@ function matchingUnreadMentionIdsQuery(
   return db
     .select({ id: communityMention.id })
     .from(sql`json_each(${encodedTargets}) AS mention_target`)
-    .innerJoin(
-      communityMention,
+    .crossJoin(communityMention)
+    .where(
       and(
         eq(communityMention.userId, userId),
-        eq(communityMention.read, 0),
+        sql`${communityMention.read} = 0`,
         eq(communityMention.channelId, targetChannelId),
         lte(communityMention.messageSeq, targetSeq),
       ),

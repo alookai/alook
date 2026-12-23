@@ -424,3 +424,73 @@ test('historical regression (2026-12-16): detects mentionsOnly community_message
   assert.deepEqual(goodAgentRes.unscopedSearches, [])
   assert.equal(goodAgentRes.plan.some(row => row.detail.includes('idx_mention_user_channel_seq')), true)
 })
+
+test('historical regression (2026-12-23 v0.1.114): detects OR-collapsed single-channel cursor unread scan and inverted json_each mention update, passes fixed plans', t => {
+  const db = openAlookDb(t)
+
+  const preFixSingleChannelUnread = `
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, m.reply_to_id, m.type, m.embeds, u.name, u.discriminator
+    FROM community_channel c
+    LEFT JOIN account_channel_cursor rs ON rs.account_id = ? AND rs.channel_id = c.id
+    LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = ?
+    LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    CROSS JOIN community_message m
+    INNER JOIN user u ON u.id = m.author_id
+    WHERE c.id = ? AND m.author_id <> ?
+      AND (
+        ((rs.read_message_id IS NOT NULL OR COALESCE(rs.floor_seq, 0) > 0)
+          AND m.channel_id = c.id AND m.deleted_at IS NULL AND COALESCE(m.type, 'default') != 'system'
+          AND m.seq > MAX(COALESCE(rs.read_seq, 0), COALESCE(rs.floor_seq, 0))
+          AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        OR
+        (rs.read_message_id IS NULL AND COALESCE(rs.floor_seq, 0) = 0
+          AND m.channel_id = c.id AND m.deleted_at IS NULL AND COALESCE(m.type, 'default') != 'system'
+          AND +m.seq > 0
+          AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+      )
+    LIMIT ?
+  `
+  const badUnread = analyzeQuery(db, preFixSingleChannelUnread, ['b1', 'b1', 'access', 'b1', 'ch1', 'b1', 50])
+  assert.equal(badUnread.error, undefined)
+  assert.equal(badUnread.unscopedSearches.some(r => r.index === 'idx_message_channel_created' && r.unboundedColumn === 'seq'), true)
+
+  const fixedSingleChannelUnread = preFixSingleChannelUnread.replace(
+    `AND m.created_at > COALESCE(cm.added_at, sm.joined_at, '')`,
+    `AND +m.created_at > COALESCE(cm.added_at, sm.joined_at, '')`,
+  )
+  const goodUnread = analyzeQuery(db, fixedSingleChannelUnread, ['b1', 'b1', 'access', 'b1', 'ch1', 'b1', 50])
+  assert.equal(goodUnread.error, undefined)
+  assert.deepEqual(goodUnread.scans, [])
+  assert.deepEqual(goodUnread.unscopedSearches, [])
+  assert.equal(goodUnread.plan.some(row => row.detail.includes('idx_message_channel_seq')), true)
+
+  const preFixMentionUpdate = `
+    UPDATE community_mention SET read = ? WHERE id IN (
+      SELECT community_mention.id
+      FROM json_each(?) AS mention_target
+      INNER JOIN community_mention
+        ON community_mention.user_id = ? AND community_mention.read = ?
+        AND community_mention.channel_id = CAST(json_extract(mention_target.value, '$[0]') AS TEXT)
+        AND community_mention.message_seq <= CAST(json_extract(mention_target.value, '$[1]') AS INTEGER)
+    )
+  `
+  const badMention = analyzeQuery(db, preFixMentionUpdate, [1, '[["ch1",100]]', 'u1', 0])
+  assert.equal(badMention.error, undefined)
+  assert.equal(badMention.unscopedSearches.some(r => r.table === 'community_mention' && /CROSS JOIN/.test(r.reason)), true)
+
+  const fixedMentionUpdate = `
+    UPDATE community_mention SET read = ? WHERE id IN (
+      SELECT community_mention.id
+      FROM json_each(?) AS mention_target
+      CROSS JOIN community_mention
+      WHERE community_mention.user_id = ? AND community_mention.read = 0
+        AND community_mention.channel_id = CAST(json_extract(mention_target.value, '$[0]') AS TEXT)
+        AND community_mention.message_seq <= CAST(json_extract(mention_target.value, '$[1]') AS INTEGER)
+    )
+  `
+  const goodMention = analyzeQuery(db, fixedMentionUpdate, [1, '[["ch1",100]]', 'u1'])
+  assert.equal(goodMention.error, undefined)
+  assert.deepEqual(goodMention.scans, [])
+  assert.deepEqual(goodMention.unscopedSearches, [])
+  assert.equal(goodMention.plan.some(row => row.detail.includes('idx_mention_user_channel_unread_seq')), true)
+})

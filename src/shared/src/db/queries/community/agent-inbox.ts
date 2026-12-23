@@ -103,6 +103,13 @@ const channelJoinBaselineGuard = sql`
     ''
   )
 `;
+const channelJoinBaselinePostFilter = sql`
+  +${communityMessage.createdAt} > COALESCE(
+    ${communityChannelMember.addedAt},
+    ${communityServerMember.joinedAt},
+    ''
+  )
+`;
 
 function chunkedQuery<T>(
   ids: string[],
@@ -592,7 +599,7 @@ const agentUnreadMessageWindow = or(
     isNull(communityMessage.deletedAt),
     nonSystemAgentMessage,
     sql`${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))`,
-    channelJoinBaselineGuard,
+    channelJoinBaselinePostFilter,
   ),
   and(
     isNull(accountChannelCursor.readMessageId),
@@ -640,7 +647,7 @@ function applyPolicyUnread<T extends { leftJoin: any; crossJoin: any; where: any
       ),
     );
   const chanPred =
-    ids.length === 1
+    ids.length === 1 && explicitSeenSeq !== undefined
       ? eq(communityChannel.id, ids[0]!)
       : inArray(communityChannel.id, jsonTextSet(db, ids));
   if (mentionsOnly) {
@@ -675,7 +682,7 @@ function applyPolicyUnread<T extends { leftJoin: any; crossJoin: any; where: any
               gt(communityMessage.seq, explicitSeenSeq),
               isNull(communityMessage.deletedAt),
               nonSystemAgentMessage,
-              channelJoinBaselineGuard,
+              channelJoinBaselinePostFilter,
             ),
       ),
     );

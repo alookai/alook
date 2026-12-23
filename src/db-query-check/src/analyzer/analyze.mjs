@@ -10,8 +10,10 @@ import {
   inListNullPlannerTrapRisks,
   literalNullSeeks,
   offsetClauseRisks,
+  orCollapsedStreamSeekRisks,
   partialIndexBindPeekRisks,
   rangeScanCorrelatedExistsRisks,
+  uncorrelatedVirtualTableJoinRisks,
 } from './planner-traps.mjs'
 import {
   defaultOrderedStreamColumn,
@@ -280,6 +282,8 @@ function unscopedSearches(db, sql, plan, schema, bytecode, params, roots, option
   const partialRisks = partialIndexBindPeekRisks(db, sql, params, plan, schema)
   const inNullRisks = inListNullPlannerTrapRisks(db, sql, params, schema, tenantOwned, lowCardinality, risks, boundedIndexWork)
   const rangeExistsRisks = rangeScanCorrelatedExistsRisks(db, plan, schema, getForeignKeys)
+  const vtabJoinRisks = uncorrelatedVirtualTableJoinRisks(db, bytecode, roots, params, recordBound, boundedIndexWork)
+  const orStreamRisks = orCollapsedStreamSeekRisks(db, bytecode, roots, schema, params, recordBound, boundedIndexWork, orderedStreamColumn)
   const extendedRisks = extendedSeekRisks(
     db,
     bytecode,
@@ -292,7 +296,7 @@ function unscopedSearches(db, sql, plan, schema, bytecode, params, roots, option
     boundedIndexWork,
     orderedStreamColumn,
   )
-  return { risks: [...risks, ...rangeRisks, ...correlatedRisks, ...offsetRisks, ...partialRisks, ...inNullRisks, ...rangeExistsRisks, ...extendedRisks], bounded }
+  return { risks: [...risks, ...rangeRisks, ...correlatedRisks, ...offsetRisks, ...partialRisks, ...inNullRisks, ...rangeExistsRisks, ...vtabJoinRisks, ...orStreamRisks, ...extendedRisks], bounded }
 }
 
 export function analyzeQuery(

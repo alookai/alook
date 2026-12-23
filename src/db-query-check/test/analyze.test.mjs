@@ -414,3 +414,108 @@ test('rangeScanCorrelatedExistsRisks rejects parent range scan + EXISTS(child) w
   )
   assert.deepEqual(allLevelScalarCount.unscopedSearches, [])
 })
+
+test('flags inverted uncorrelated json_each joins and OR-collapsed multi-stream seeks while passing CROSS JOIN, correlated json_each, and MULTI-INDEX OR', t => {
+  const db = new Sqlite(':memory:')
+  db.pragma('foreign_keys = ON')
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE user (id TEXT PRIMARY KEY);
+    CREATE TABLE room (id TEXT PRIMARY KEY, joined_at TEXT NOT NULL DEFAULT '');
+    CREATE TABLE read_cursor (
+      user_id TEXT NOT NULL REFERENCES user(id),
+      room_id TEXT NOT NULL REFERENCES room(id),
+      read_post_id TEXT,
+      floor_seq INTEGER NOT NULL DEFAULT 0,
+      read_seq INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, room_id)
+    );
+    CREATE TABLE post (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES room(id),
+      author_id TEXT NOT NULL REFERENCES user(id),
+      seq INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      tags_json TEXT
+    );
+    CREATE INDEX idx_post_room_seq ON post (room_id, seq);
+    CREATE INDEX idx_post_room_created ON post (room_id, created_at);
+    CREATE TABLE alert (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES user(id),
+      room_id TEXT NOT NULL REFERENCES room(id),
+      post_seq INTEGER,
+      read INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX idx_alert_user_read ON alert (user_id, read);
+    CREATE INDEX idx_alert_user_room_unread_seq ON alert (user_id, room_id, post_seq, id) WHERE read = 0;
+  `)
+
+  const invertedJsonEach = analyzeQuery(
+    db,
+    `UPDATE alert SET read = ? WHERE id IN (
+      SELECT alert.id FROM json_each(?) AS target
+      INNER JOIN alert ON alert.user_id = ? AND alert.read = ?
+        AND alert.room_id = CAST(json_extract(target.value, '$[0]') AS TEXT)
+        AND alert.post_seq <= CAST(json_extract(target.value, '$[1]') AS INTEGER)
+    )`,
+    [1, '[["r1",100]]', 'u1', 0],
+  )
+  assert.equal(invertedJsonEach.unscopedSearches.some(r => r.table === 'alert' && /CROSS JOIN/.test(r.reason)), true)
+
+  const fixedJsonEach = analyzeQuery(
+    db,
+    `UPDATE alert SET read = ? WHERE id IN (
+      SELECT alert.id FROM json_each(?) AS target
+      CROSS JOIN alert
+      WHERE alert.user_id = ? AND alert.read = 0
+        AND alert.room_id = CAST(json_extract(target.value, '$[0]') AS TEXT)
+        AND alert.post_seq <= CAST(json_extract(target.value, '$[1]') AS INTEGER)
+    )`,
+    [1, '[["r1",100]]', 'u1'],
+  )
+  assert.deepEqual(fixedJsonEach.unscopedSearches, [])
+
+  const correlatedJsonEach = analyzeQuery(
+    db,
+    `SELECT p.id, t.value FROM post p CROSS JOIN json_each(p.tags_json) AS t WHERE p.room_id = ? AND p.seq > ?`,
+    ['r1', 10],
+  )
+  assert.deepEqual(correlatedJsonEach.unscopedSearches, [])
+
+  const collapsedOrStream = analyzeQuery(
+    db,
+    `SELECT p.id FROM room rm
+     LEFT JOIN read_cursor rc ON rc.user_id = ? AND rc.room_id = rm.id
+     CROSS JOIN post p
+     INNER JOIN user u ON u.id = p.author_id
+     WHERE rm.id = ? AND p.author_id <> ? AND (
+       ((rc.read_post_id IS NOT NULL OR COALESCE(rc.floor_seq, 0) > 0)
+         AND p.room_id = rm.id AND p.seq > MAX(COALESCE(rc.read_seq, 0), COALESCE(rc.floor_seq, 0))
+         AND p.created_at > rm.joined_at)
+       OR
+       (rc.read_post_id IS NULL AND COALESCE(rc.floor_seq, 0) = 0
+         AND p.room_id = rm.id AND +p.seq > 0 AND p.created_at > rm.joined_at)
+     ) LIMIT ?`,
+    ['u1', 'r1', 'u1', 50],
+  )
+  assert.equal(collapsedOrStream.unscopedSearches.some(r => r.index === 'idx_post_room_created' && r.unboundedColumn === 'seq'), true)
+
+  const fixedMultiIndexOr = analyzeQuery(
+    db,
+    `SELECT p.id FROM room rm
+     LEFT JOIN read_cursor rc ON rc.user_id = ? AND rc.room_id = rm.id
+     CROSS JOIN post p
+     INNER JOIN user u ON u.id = p.author_id
+     WHERE rm.id = ? AND p.author_id <> ? AND (
+       ((rc.read_post_id IS NOT NULL OR COALESCE(rc.floor_seq, 0) > 0)
+         AND p.room_id = rm.id AND p.seq > MAX(COALESCE(rc.read_seq, 0), COALESCE(rc.floor_seq, 0))
+         AND +p.created_at > rm.joined_at)
+       OR
+       (rc.read_post_id IS NULL AND COALESCE(rc.floor_seq, 0) = 0
+         AND p.room_id = rm.id AND +p.seq > 0 AND p.created_at > rm.joined_at)
+     ) LIMIT ?`,
+    ['u1', 'r1', 'u1', 50],
+  )
+  assert.deepEqual(fixedMultiIndexOr.unscopedSearches, [])
+})

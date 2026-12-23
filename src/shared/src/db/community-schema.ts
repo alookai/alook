@@ -548,6 +548,9 @@ export const communityMention = sqliteTable(
       .where(sql`${t.read} = 0`),
     index("idx_mention_message").on(t.messageId),
     index("idx_mention_user_channel_seq").on(t.userId, t.channelId, t.messageSeq, t.messageId),
+    index("idx_mention_user_channel_unread_seq")
+      .on(t.userId, t.channelId, t.messageSeq, t.id)
+      .where(sql`${t.read} = 0`),
   ]
 );
 
