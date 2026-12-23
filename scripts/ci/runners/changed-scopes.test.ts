@@ -1688,6 +1688,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "d1-dynamic-bind-contract",
         "shared-extensionless-import-contract",
         "soft-delete-message-fk-contract",
+        "workers-stream-and-r2-contract",
       ),
     ],
     [
@@ -1727,6 +1728,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       ciContracts(
         "cli-cold-start-contract",
         "d1-deprecated-column-contract",
+        "daemon-security-contract",
         "subprocess-env-hygiene-contract",
       ),
     ],

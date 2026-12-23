@@ -800,11 +800,7 @@
     {
       "file": "scripts/ci/contracts/daemon-security-contract.test.ts",
       "prefixes": [
-        "src/daemon/src/credentials/proxy-local-computer.ts",
-        "src/daemon/src/credentials/remote-transfer.ts",
-        "src/daemon/src/daemon/daemon-bot-sync.ts",
-        "src/daemon/src/daemon/daemon-ws-handlers.ts",
-        "src/daemon/src/im/email/"
+        "src/daemon/src/"
       ]
     },
     {
@@ -1107,7 +1103,8 @@
       "file": "scripts/ci/contracts/workers-stream-and-r2-contract.test.ts",
       "prefixes": [
         "src/api/src/",
-        "src/page-host/src/"
+        "src/page-host/src/",
+        "src/shared/src/"
       ]
     },
     {

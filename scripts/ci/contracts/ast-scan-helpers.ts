@@ -83,3 +83,29 @@ export function enclosingFn(node: ts.Node): string {
   }
   return "<module>"
 }
+
+export function lineOf(sf: ts.SourceFile, node: ts.Node): number {
+  return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+}
+
+export function collectImportAliases(sf: ts.SourceFile): Map<string, string> {
+  const aliases = new Map<string, string>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt)) continue
+    const named = stmt.importClause?.namedBindings
+    if (!named || !ts.isNamedImports(named)) continue
+    for (const el of named.elements) {
+      if (!el.isTypeOnly && el.propertyName) {
+        aliases.set(el.name.text, el.propertyName.text)
+      }
+    }
+  }
+  return aliases
+}
+
+export function canonicalCallee(expr: ts.Expression, aliases: ReadonlyMap<string, string>): string | null {
+  const inner = unwrap(expr)
+  if (ts.isIdentifier(inner)) return aliases.get(inner.text) ?? inner.text
+  if (ts.isPropertyAccessExpression(inner)) return inner.name.text
+  return null
+}

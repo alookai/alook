@@ -2,8 +2,11 @@ import { resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import {
+  canonicalCallee,
+  collectImportAliases,
   compareCodePoint,
   enclosingFn,
+  lineOf,
   propName,
   scriptKindFor,
   TEST_FILE_RE,
@@ -12,7 +15,7 @@ import {
 } from "./ast-scan-helpers"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
-const WORKERS_SCAN_ROOTS = ["src/api/src", "src/page-host/src"] as const
+const WORKERS_SCAN_ROOTS = ["src/api/src", "src/page-host/src", "src/shared/src"] as const
 const SCRIPTS_SCAN_ROOTS = ["scripts"] as const
 const WORKER_EXT_RE = /\.(?:ts|mjs|js)$/
 const SCRIPT_EXT_RE = /\.(?:[cm]?[jt]s)$/
@@ -53,28 +56,6 @@ const LEGACY_UNBOUNDED_REQUEST_READ_SITES = new Set<string>([
 const SYNC_SUBPROCESS_CALLEES = new Set(["execFileSync", "spawnSync"])
 const NON_REPLAYABLE_STREAM_CTORS = new Set(["FixedLengthStream", "ReadableStream", "TransformStream"])
 const NON_REPLAYABLE_STREAM_PROPS = new Set(["readable", "body"])
-
-function collectImportAliases(sf: ts.SourceFile): Map<string, string> {
-  const aliases = new Map<string, string>()
-  for (const stmt of sf.statements) {
-    if (!ts.isImportDeclaration(stmt)) continue
-    const named = stmt.importClause?.namedBindings
-    if (!named || !ts.isNamedImports(named)) continue
-    for (const el of named.elements) {
-      if (!el.isTypeOnly && el.propertyName) {
-        aliases.set(el.name.text, el.propertyName.text)
-      }
-    }
-  }
-  return aliases
-}
-
-function canonicalCallee(expr: ts.Expression, aliases: Map<string, string>): string | null {
-  const inner = unwrap(expr)
-  if (ts.isIdentifier(inner)) return aliases.get(inner.text) ?? inner.text
-  if (ts.isPropertyAccessExpression(inner)) return inner.name.text
-  return null
-}
 
 function collectEnclosingVars(target: ts.Node): Map<string, ts.Expression> {
   const vars = new Map<string, ts.Expression>()
@@ -234,7 +215,7 @@ export function scanWorkersStreamAndR2Source(relPath: string, source: string): W
   const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
   const aliases = collectImportAliases(sf)
   const violations: WorkersStreamAndR2Violation[] = []
-  const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  const getLine = (n: ts.Node) => lineOf(sf, n)
 
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node)) {
@@ -255,7 +236,7 @@ export function scanWorkersStreamAndR2Source(relPath: string, source: string): W
             if (badStream) {
               violations.push({
                 file: relPath,
-                line: lineOf(inner),
+                line: getLine(inner),
                 rule: "no-r2-retry-non-replayable-stream",
                 detail: `withR2Retry wraps bucket.put(..., ${badStream}), which cannot be replayed on retry; buffer into Uint8Array or call bucket.put without withR2Retry.`,
               })
@@ -282,7 +263,7 @@ export function scanWorkersStreamAndR2Source(relPath: string, source: string): W
             if (!hasCursorParam || !checksTruncated || !checksCursor) {
               violations.push({
                 file: relPath,
-                line: lineOf(node),
+                line: getLine(node),
                 rule: "no-unpaginated-r2-list",
                 detail: "R2 .list({ prefix }) loop must pass cursor and check both .truncated and .cursor.",
               })
@@ -294,7 +275,7 @@ export function scanWorkersStreamAndR2Source(relPath: string, source: string): W
             if (isMaintenance || !checksTruncated) {
               violations.push({
                 file: relPath,
-                line: lineOf(node),
+                line: getLine(node),
                 rule: "no-unpaginated-r2-list",
                 detail: isMaintenance
                   ? "R2 .list({ prefix }) in maintenance/GC code must run inside a cursor pagination loop checking .truncated and .cursor."
@@ -310,7 +291,7 @@ export function scanWorkersStreamAndR2Source(relPath: string, source: string): W
       if (unboundedCall) {
         violations.push({
           file: relPath,
-          line: lineOf(node),
+          line: getLine(node),
           rule: "no-unbounded-request-body-read",
           siteId: `${relPath}:${unboundedCall}`,
           detail: `Unbounded request body read "${unboundedCall}" in ${enclosingFn(node)}(); use readBoundedJsonRequest / readBoundedTextRequest / bounded stream reader.`,
@@ -352,7 +333,7 @@ export function scanScriptsPromiseAllSyncSubprocess(relPath: string, source: str
   }
   const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
   const aliases = collectImportAliases(sf)
-  const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  const getLine = (n: ts.Node) => lineOf(sf, n)
 
   const syncHelperFns = new Map<string, string>()
   const collectSyncHelpers = (node: ts.Node) => {
@@ -378,7 +359,7 @@ export function scanScriptsPromiseAllSyncSubprocess(relPath: string, source: str
       if (ts.isCallExpression(n)) {
         const callee = canonicalCallee(n.expression, aliases)
         if (callee && SYNC_SUBPROCESS_CALLEES.has(callee)) {
-          const line = lineOf(n)
+          const line = getLine(n)
           if (!reportedLines.has(line)) {
             reportedLines.add(line)
             violations.push({
@@ -389,7 +370,7 @@ export function scanScriptsPromiseAllSyncSubprocess(relPath: string, source: str
             })
           }
         } else if (ts.isIdentifier(n.expression) && syncHelperFns.has(n.expression.text)) {
-          const line = lineOf(n)
+          const line = getLine(n)
           if (!reportedLines.has(line)) {
             reportedLines.add(line)
             const helperSync = syncHelperFns.get(n.expression.text)!
@@ -402,7 +383,7 @@ export function scanScriptsPromiseAllSyncSubprocess(relPath: string, source: str
           }
         }
       } else if (ts.isIdentifier(n) && syncHelperFns.has(n.text) && ts.isCallExpression(n.parent) && n.parent.arguments.includes(n)) {
-        const line = lineOf(n)
+        const line = getLine(n)
         if (!reportedLines.has(line)) {
           reportedLines.add(line)
           const helperSync = syncHelperFns.get(n.text)!
