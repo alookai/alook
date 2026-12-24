@@ -1,9 +1,9 @@
+import { queries } from "@alook/shared/db"
 import { describe, expect, it, vi } from "vitest"
+import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
 import {
   dispatchWorkCommand,
-  fetchLiveWorkTurn,
   scheduleWorkSessionClose,
-  type ApiWorkCwdCheckResponse,
 } from "./work-thread"
 import type { ApiWsDoEnv } from "./ws-do-client"
 
@@ -27,7 +27,7 @@ describe("work-thread service", () => {
     fetchMock.mockResolvedValueOnce(
       Response.json({ ok: true, exists: true, isGitRepo: true, gitBranch: "main" }),
     )
-    const okRes = await dispatchWorkCommand<ApiWorkCwdCheckResponse>(env, "mach/1", {
+    const okRes = await dispatchWorkCommand<{ ok: boolean; exists: boolean; isGitRepo: boolean; gitBranch?: string }>(env, "mach/1", {
       type: "work:check_cwd",
       requestId: "req_1",
       cwd: "/repo",
@@ -60,41 +60,6 @@ describe("work-thread service", () => {
     expect(errRes).toEqual({ ok: false, status: 503, error: "Machine dispatch unavailable" })
   })
 
-  it("fetches live work turns, cancels unread !res.ok bodies, and returns null on failure", async () => {
-    const fetchMock = vi.fn<NonNullable<ApiWsDoEnv["WS_DO_WORKER"]>["fetch"]>()
-    const env: ApiWsDoEnv = { WS_DO_WORKER: { fetch: fetchMock } }
-
-    fetchMock.mockResolvedValueOnce(
-      Response.json({
-        live: {
-          channelId: "wt-1",
-          turnId: "turn-1",
-          runtime: "claude",
-          streamSeq: 3,
-          blocks: [{ kind: "text", text: "running" }],
-          startedAt: "2026-01-01T00:00:00.000Z",
-        },
-      }),
-    )
-    const live = await fetchLiveWorkTurn(env, "mach-1", "wt/1")
-    expect(live).toMatchObject({ channelId: "wt-1", turnId: "turn-1", streamSeq: 3 })
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://internal/community-machine/by-id/mach-1/work/live?channelId=wt%2F1",
-      expect.objectContaining({ method: "GET" }),
-    )
-
-    fetchMock.mockResolvedValueOnce(Response.json({}))
-    expect(await fetchLiveWorkTurn(env, "mach-1", "wt-1")).toBeNull()
-
-    const { body, cancel } = makeBodyWithCancelSpy()
-    fetchMock.mockResolvedValueOnce(new Response(body, { status: 500 }))
-    expect(await fetchLiveWorkTurn(env, "mach-1", "wt-1")).toBeNull()
-    expect(cancel).toHaveBeenCalledOnce()
-
-    fetchMock.mockRejectedValueOnce(new Error("boom"))
-    expect(await fetchLiveWorkTurn(env, "mach-1", "wt-1")).toBeNull()
-  })
-
   it("schedules work:session_close via executionCtx.waitUntil and skips empty machineId", async () => {
     const fetchMock = vi.fn<NonNullable<ApiWsDoEnv["WS_DO_WORKER"]>["fetch"]>(async () =>
       Response.json({ sent: 1, unsupported: 0 }),
@@ -120,5 +85,16 @@ describe("work-thread service", () => {
     scheduleWorkSessionClose(env, undefined, "mach-1", "wt-2")
     await Promise.resolve()
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("executes remaining shared read-state and work-thread queries against migrated SQLite", async () => {
+    const handle = createMigratedDb()
+    try {
+      expect(await queries.communityReadState.getReadState(handle.db, { userId: "u_1", channelId: "ch_1" })).toBeNull()
+      expect(await queries.communityWorkThread.listWorkThreadAllNotifyBotIds(handle.db, "ch_1", "u_1")).toEqual([])
+      expect(await queries.communityWorkThread.getWorkThreadForOwnerWithMachine(handle.db, "u_1", "ch_1")).toBeNull()
+    } finally {
+      handle.sqlite.close()
+    }
   })
 })

@@ -1,5 +1,5 @@
 import { createCipheriv, createHash, createHmac } from "node:crypto"
-import { DEFAULT_BOT_IM_CONFIG, type StoredBotWebhook } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, DEFAULT_BOT_IM_CONFIG, type StoredBotWebhook } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 import type Stripe from "stripe"
@@ -47,9 +47,6 @@ const q = vi.hoisted(() => ({
   },
   accountDeletion: {
     upsertDeletionChallenge: vi.fn(),
-  },
-  communityWorkThread: {
-    getWorkThreadDailyUsage: vi.fn(),
   },
 }))
 
@@ -127,37 +124,31 @@ describe("RedTeam R1 API security regressions", () => {
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
   })
 
-  it("#1 rejects revoked sessions on /api/work/* despite valid cookie cache and sets private no-store + Vary: Cookie", async () => {
+  it("#1 rejects revoked sessions on authenticated human routes despite valid cookie cache and returns 404 for retired /api/work/*", async () => {
     const cookieHeader = `${makeCookie("tok_revoked")}; ${makeSignedSessionDataCookie("u1")}`
     q.session.getSessionWithUserByToken.mockResolvedValueOnce(null)
 
-    const revokedRes = await app.request(
+    const retiredRes = await app.request(
       "https://alook.ai/api/work/usage",
       { headers: { Cookie: cookieHeader } },
       makeEnv(),
     )
-    expect(revokedRes.status).toBe(401)
-    expect(q.session.getSessionWithUserByToken).toHaveBeenCalledTimes(1)
-    expect(revokedRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
-    expect(revokedRes.headers.get("Vary")).toContain("Cookie")
+    expect(retiredRes.status).toBe(404)
 
-    q.session.getSessionWithUserByToken.mockResolvedValueOnce({
-      sessionId: "sess_live",
-      userId: "u1",
-      email: "u1@example.test",
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      isBot: false,
-      deletedAt: null,
-    })
-    q.communityWorkThread.getWorkThreadDailyUsage.mockResolvedValueOnce({ days: 30, totals: {}, daily: [] })
-    const okRes = await app.request(
-      "https://alook.ai/api/work/usage",
-      { headers: { Cookie: makeCookie("tok_live") } },
+    const revokedRes = await app.request(
+      "https://alook.ai/api/community/users/me/read-state",
+      {
+        headers: {
+          Cookie: cookieHeader,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
       makeEnv(),
     )
-    expect(okRes.status).toBe(200)
-    expect(okRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
-    expect(okRes.headers.get("Vary")).toContain("Cookie")
+    expect(revokedRes.status).toBe(401)
+    expect(q.session.getSessionWithUserByToken).toHaveBeenCalledTimes(1)
+    expect(revokedRes.headers.get("Cache-Control")).toContain("no-store")
+    expect(revokedRes.headers.get("Vary")).toContain("Cookie")
   })
 
   it("#2 blocks non-admin automation friend invite when server invitePolicy is admins_only", async () => {
