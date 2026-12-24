@@ -110,6 +110,7 @@
     "@types/mdast": "^4.0.4",
     "@types/node": "^25.9.4",
     "better-sqlite3": "^12.11.1",
+    "fast-check": "^5.0.1",
     "knip": "^6.32.2",
     "typescript": "^6.0.3",
     "vitest": "5.1.2"
