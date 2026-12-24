@@ -63,12 +63,12 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
         ('wt_1', NULL, 'Ship 397', 'work_thread', 0, '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z', 'u_owner');
       INSERT INTO work_thread_meta (channel_id, owner_user_id, machine_id, runtime, status, created_at, updated_at) VALUES ('wt_1', 'u_owner', 'mach_1', 'claude', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-02T00:05:00.000Z');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
-        ('m_dm_a1', 'dm_alice', 'u_owner', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_a2', 'dm_alice', 'u_alice', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-        ('m_dm_b1', 'dm_blocked', 'u_owner', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_b2', 'dm_blocked', 'u_blocked', 'access', 'added', '2026-01-01T00:00:00.000Z'),
-        ('m_dm_d1', 'dm_deleted', 'u_owner', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_d2', 'dm_deleted', 'u_deleted', 'access', 'added', '2026-01-01T00:00:00.000Z'),
+        ('m_dm_a1', 'dm_alice', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_a2', 'dm_alice', 'u_alice', 'access', 'added', '2026-01-01T00:00:00.000Z'),
+        ('m_dm_b1', 'dm_blocked', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_b2', 'dm_blocked', 'u_blocked', 'access', 'added', '2026-01-01T00:00:00.000Z'),
+        ('m_dm_d1', 'dm_deleted', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_dm_d2', 'dm_deleted', 'u_deleted', 'access', 'added', '2026-01-01T00:00:00.000Z'),
         ('m_grp_1', 'grp_1', 'u_owner', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_grp_2', 'grp_1', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_grp_3', 'grp_1', 'u_alice', 'access', 'added', '2026-01-01T00:00:00.000Z'),
         ('m_wt_1', 'wt_1', 'u_owner', 'access', 'added', '2026-01-01T00:00:00.000Z'), ('m_wt_2', 'wt_1', 'u_bot', 'access', 'added', '2026-01-01T00:00:00.000Z');
-      INSERT INTO community_friendship (id, requester_id, addressee_id, status, blocker_id, created_at, updated_at) VALUES ('fr_block', 'u_owner', 'u_blocked', 'blocked', 'u_owner', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, blocker_id, created_at, updated_at) VALUES ('fr_block', 'u_bot', 'u_blocked', 'blocked', 'u_bot', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
     `)
 
     seedMsg("op_397", "ch_forum", "u_owner", 397, "Issue 397", "2026-01-02T00:01:00.000Z")
@@ -109,8 +109,9 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
 
   afterEach(() => handle.sqlite.close())
 
-  it("serves global recent list (?view=recent) for Work Thread sorted by last.at DESC, excluding archived posts and blocked/deleted DMs", async () => {
-    const res = await req("/servers/channels?view=recent&limit=10", WT_HDRS)
+  it("serves global recent list (?view=recent) for Bot sorted by last.at DESC, excluding archived posts and blocked/deleted DMs, and rejects machine keys with 403", async () => {
+    expect((await req("/servers/channels?view=recent&limit=10", WT_HDRS)).status).toBe(403)
+    const res = await req("/servers/channels?view=recent&limit=10", BOT_HDRS)
     expect(res.status).toBe(200)
     const body = (await res.json()) as { channels: ChannelListItem[] }
     const refs = body.channels.map((c) => c.ref)
@@ -122,7 +123,7 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
     }
     expect(body.channels[0]).toMatchObject({
       ref: "/Alook#5620/issues/#397",
-      unread: 0,
+      unread: 1,
       unrepliedMention: true,
       unrepliedMentionRef: "/Alook#5620/issues/#397#1",
       last: { at: "2026-01-02T00:07:00.000Z", from: "@Alice#0001", text: "please check @Gus#1813 @Maia#6751" },
@@ -130,18 +131,11 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
     const serialized = JSON.stringify(body)
     expect(serialized).not.toContain("isBot")
     expect(serialized).not.toContain("ownerUserId")
-
-    // Bot caller: covers bot-accessible work_thread_meta join + participating thread opener seq parity
-    const botRecentRes = await req("/servers/channels?view=recent&limit=10", BOT_HDRS)
-    expect(botRecentRes.status).toBe(200)
-    const botRecentBody = (await botRecentRes.json()) as { channels: ChannelListItem[] }
-    expect(botRecentBody.channels.map((c) => c.ref)).toEqual([
-      "/Alook#5620/issues/#397", "/.work/wt_1", "/.group/grp_1", "/Alook#5620/general", "/Alook#5620/issues",
-    ])
   })
 
   it("serves --server .dm with Direct Messages category excluding blocked/deleted peers, and enriched --server <handle> for Bot", async () => {
-    const dmRes = await req("/servers/resolve/channels?server=.dm", WT_HDRS)
+    expect((await req("/servers/resolve/channels?server=.dm", WT_HDRS)).status).toBe(403)
+    const dmRes = await req("/servers/resolve/channels?server=.dm", BOT_HDRS)
     expect(dmRes.status).toBe(200)
     const dmBody = (await dmRes.json()) as { groups: CommunityCliChannelGroup<ChannelListItem["type"]>[] }
     expect(dmBody.groups).toEqual([{
@@ -172,7 +166,7 @@ describe("CLI channel list routes (real migrated SQLite, Bot + Work Thread)", ()
       }],
     })
 
-    const sideRes = await req(`/servers/resolve/channels?channel=${encodeURIComponent("/Alook#5620/general")}`, WT_HDRS)
+    const sideRes = await req(`/servers/resolve/channels?channel=${encodeURIComponent("/Alook#5620/general")}`, BOT_HDRS)
     expect(sideRes.status).toBe(200)
     expect(((await sideRes.json()) as { channels: ChannelListItem[] }).channels.map((c) => c.ref)).toEqual(["/Alook#5620/general/#1"])
 

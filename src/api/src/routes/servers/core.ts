@@ -34,7 +34,7 @@ const REF_PLACEHOLDER_ID = "resolve"
 const serverLog = createLogger({ service: "community/servers" })
 
 export const serverCoreRoutes = new Hono<AppEnv>()
-  .get("/channels", requireCommunityActor({ allowInactiveBot: true, allowWorkThreadMachine: true }), async (c) => {
+  .get("/channels", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
     const actor = c.get("actor")!
     if (!isAgentActor(actor)) {
       return c.json({ error: "not found" }, 404)
@@ -50,7 +50,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     const summary = await listBotServerChannels(db, actor.userId)
     return c.json(summary, 200)
   })
-  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
     if (isAgentActor(actor)) {

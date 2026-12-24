@@ -39,7 +39,7 @@ async function requireScheduleEventCreator(
 }
 
 export const scheduleRoutes = new Hono<AppEnv>()
-  .get("/events", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/events", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const ownerUserId = scheduleOwnerUserId(actor)
@@ -236,7 +236,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
       },
     )
   })
-  .get("/events/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/events/:id", requireCommunityActor(), async (c) => {
     const eventId = c.req.param("id")?.trim()
     if (!eventId) return c.json({ error: "missing event id" }, 400)
 

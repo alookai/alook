@@ -167,7 +167,7 @@ async function handleBotChannelMember(
 }
 
 export const channelMembersRoutes = new Hono<AppEnv>()
-  .get("/:id/members", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id/members", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const isCliActor = isAgentActor(actor)
     const db = getDb(c.env.DB)

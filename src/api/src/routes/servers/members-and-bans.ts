@@ -182,7 +182,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       route: "community/servers/members:search",
     })
   })
-  .get("/:id/members", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id/members", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const url = new URL(c.req.url)

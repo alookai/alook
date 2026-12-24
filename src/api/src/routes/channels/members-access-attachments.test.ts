@@ -318,40 +318,15 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     expect(botRes.status).toBe(200)
   })
 
-  it("uploads attachments for work_thread_machine actors with owner uploaderId and rejects pins on work_thread", async () => {
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "human_1", machineId: "mach_1" })
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_1", ownerUserId: "human_1", machineId: "mach_1" })
-    q.communityAttachment.createAttachment.mockResolvedValueOnce({
-      id: "att_wt_1",
-      uploaderId: "human_1",
-      r2Key: "attachments/att_wt_1/demo.html",
-      thumbnailR2Key: null,
-      filename: "demo.html",
-      contentType: "text/html",
-      size: 20,
-      width: null,
-      height: null,
-      createdAt: "2026-01-01T00:00:00.000Z",
-    })
-
+  it("rejects machine credentials with 403 on attachment uploads and rejects pins on work_thread", async () => {
     const env = makeEnv()
     const uploadRes = await req.raw("POST", "/api/community/channels/resolve/attachments", {
       headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
       rawBody: makeFileForm("<h1>hello</h1>", "demo.html", "text/html"),
       env,
     })
-    expect(uploadRes.status).toBe(200)
-    await expect(uploadRes.json()).resolves.toEqual({
-      id: "att_wt_1",
-      filename: "demo.html",
-      contentType: "text/html",
-      size: 14,
-      hasThumbnail: false,
-    })
-    expect(q.communityAttachment.createAttachment).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ uploaderId: "human_1", filename: "demo.html", uploadScope: "work_thread" }),
-    )
+    expect(uploadRes.status).toBe(403)
+    expect(q.communityAttachment.createAttachment).not.toHaveBeenCalled()
 
     q.communityChannel.getChannel.mockResolvedValueOnce({ id: "wt_1", type: "work_thread", creatorId: "other_user", serverId: null })
     const pinNonOwner = await req.human("POST", "/api/community/channels/wt_1/pins", {
@@ -666,24 +641,5 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     })
     expect(bot503.status).toBe(503)
     expect(bot503.headers.get("Retry-After")).toBe("1")
-
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValueOnce({
-      userId: "human_1",
-      machineId: "m_1",
-      credentialId: "cred_1",
-    })
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValueOnce({
-      channelId: "wt_1",
-      ownerUserId: "human_1",
-      machineId: "m_1",
-    })
-    q.communityAttachment.createAttachment.mockRejectedValueOnce(makeD1Error("internal_error"))
-    const wt503 = await req.raw("POST", "/api/community/channels/wt_1/attachments", {
-      headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
-      rawBody: makeFileForm("hello", "a.txt", "text/plain"),
-      env: okEnv,
-    })
-    expect(wt503.status).toBe(503)
-    expect(wt503.headers.get("Retry-After")).toBe("1")
   })
 })

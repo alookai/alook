@@ -147,7 +147,7 @@ async function handleBotResolve(db: Database, botUserId: string, url: URL): Prom
 }
 
 export const messageItemRoutes = new Hono<AppEnv>()
-  .get("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const db = getDb(c.env.DB)
 

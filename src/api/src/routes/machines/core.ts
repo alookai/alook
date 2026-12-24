@@ -41,7 +41,7 @@ export function buildMachinePairPayload(
 }
 
 export const machineCoreRoutes = new Hono<AppEnv>()
-  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const db = getDb(c.env.DB)
     if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
@@ -96,7 +96,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       throw error
     }
   })
-  .get("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const id = c.req.param("id")
     const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
@@ -244,7 +244,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
 
     return c.body(null, 204)
   })
-  .get("/:id/models", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id/models", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const id = c.req.param("id")
     const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
@@ -275,7 +275,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
   })
   .post(
     "/:id/discover-models",
-    requireCommunityActor({ allowWorkThreadMachine: true }),
+    requireCommunityActor(),
     async (c) => {
       const actor = c.get("actor")!
       const targetMachineId = c.req.param("id")

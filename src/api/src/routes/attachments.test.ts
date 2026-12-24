@@ -295,40 +295,11 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(thumbArrayBuffer).not.toHaveBeenCalled()
   })
 
-  it("allows work-thread machine actors on attachment downloads scoped to their thread and blocks thumbnails", async () => {
-    m.findActiveCredentialByBearer.mockResolvedValue({ userId: "u1", machineId: "m_1" })
-    m.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_dl_1", ownerUserId: "u1", machineId: "m_1" })
-    const payload = new TextEncoder().encode("work-thread-secret")
+  it("rejects machine credentials fail-closed with 403 on attachment downloads and thumbnails", async () => {
     const wtHeaders = { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_dl_1" }
-    m.getReadableAttachmentById.mockResolvedValueOnce(
-      persistedRow({ id: "att_wt_1", filename: "report.txt", contentType: "text/plain", size: payload.byteLength }),
-    )
-    m.r2Get.mockResolvedValueOnce(r2Object({}, payload))
-
-    const ok = await reqAttachment("wt_dl_1/attachments/att_wt_1", { headers: wtHeaders })
-    expect(ok.status).toBe(200)
-    expect(ok.headers.get("X-Alook-Filename")).toBe("report.txt")
-    expect(await ok.text()).toBe("work-thread-secret")
-    expect(m.getReadableAttachmentById).toHaveBeenCalledWith(expect.anything(), "att_wt_1", "u1", {
-      channelId: "wt_dl_1",
-      ownUploadScope: "work_thread",
-      excludeRemoteClone: true,
-    })
-
-    // Mismatched channelId (e.g., DM or another work thread) is rejected with 404 without querying DB
-    m.getReadableAttachmentById.mockClear()
-    expect((await reqAttachment("dm_other/attachments/att_dm_1", { headers: wtHeaders })).status).toBe(404)
-    expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
-
-    // remote_clone uploadScope is rejected even if returned
-    m.getReadableAttachmentById.mockResolvedValueOnce(
-      persistedRow({ id: "att_rc_1", uploadScope: "remote_clone" } as Record<string, unknown>),
-    )
-    expect((await reqAttachment("wt_dl_1/attachments/att_rc_1", { headers: wtHeaders })).status).toBe(404)
-
-    m.getReadableAttachmentById.mockResolvedValueOnce(null)
-    expect((await reqAttachment("wt_dl_1/attachments/att_other", { headers: wtHeaders })).status).toBe(404)
+    expect((await reqAttachment("wt_dl_1/attachments/att_wt_1", { headers: wtHeaders })).status).toBe(403)
     expect((await reqAttachment("wt_dl_1/attachments/att_wt_1/thumbnail", { headers: wtHeaders })).status).toBe(403)
+    expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
   })
 
   it("returns private immutable cache + ETag + 304 and stored thumbnail Content-Type for displayMode=sticker", async () => {
@@ -455,7 +426,7 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(m.r2Get).toHaveBeenCalledTimes(2)
   })
 
-  it("streams attachments over API_BUFFERED_ATTACHMENT_MAX_BYTES for bot and work_thread_machine without calling obj.arrayBuffer(), while buffering small ones", async () => {
+  it("streams attachments over API_BUFFERED_ATTACHMENT_MAX_BYTES for bots without calling obj.arrayBuffer(), while buffering small ones", async () => {
     const largeSize = 25 * 1024 * 1024
     const chunk = new Uint8Array([9, 8, 7, 6])
 
@@ -494,40 +465,6 @@ describe("GET attachment download and thumbnail routes", () => {
     botAc.abort()
     expect((await botReader.read()).done).toBe(true)
     expect(botCancel).toHaveBeenCalledOnce()
-
-    m.findActiveCredentialByBearer.mockResolvedValueOnce({ userId: "u1", machineId: "m_1" })
-    m.getWorkThreadByChannelId.mockResolvedValueOnce({ channelId: "wt_1", ownerUserId: "u1", machineId: "m_1" })
-    const wtCancel = vi.fn()
-    const wtArrayBuffer = vi.fn(async () => {
-      throw new Error("must not buffer oversized work_thread attachment")
-    })
-    m.getReadableAttachmentById.mockResolvedValueOnce(
-      persistedRow({ id: "att_wt_large", filename: "archive.tar", contentType: "application/x-tar", size: largeSize }),
-    )
-    m.r2Get.mockResolvedValueOnce(
-      r2Object({
-        size: largeSize,
-        httpEtag: '"etag-wt-large"',
-        body: new ReadableStream({
-          start(controller) {
-            controller.enqueue(chunk)
-            controller.close()
-          },
-          cancel: wtCancel,
-        }),
-        arrayBuffer: wtArrayBuffer,
-      }),
-    )
-
-    const wtRes = await reqAttachment("wt_1/attachments/att_wt_large", {
-      headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_1" },
-    })
-    expect(wtRes.status).toBe(200)
-    expect(wtRes.headers.get("Content-Length")).toBe(String(largeSize))
-    expect(wtRes.headers.get("X-Alook-Filename")).toBe("archive.tar")
-    expect(wtRes.headers.get("ETag")).toBe('"etag-wt-large"')
-    expect(wtArrayBuffer).not.toHaveBeenCalled()
-    expect(new Uint8Array(await wtRes.arrayBuffer())).toEqual(chunk)
 
     const smallBytes = new Uint8Array([1, 2, 3, 4])
     const smallArrayBuffer = vi.fn(async () => smallBytes.slice().buffer)

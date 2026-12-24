@@ -257,100 +257,24 @@ describe("pages & public-pages routes", () => {
     expect(viewerData.title).toBe("Shared HTML")
   })
 
-  it("grants owner-identity edit access (without share management) for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
-    const wtActor = {
-      kind: "work_thread_machine" as const,
-      userId: "owner_1",
-      ownerUserId: "owner_1",
-      machineId: "machine_1",
-      workThreadId: "wt_1",
-    }
-    const access = await resolveDocAccess({} as Database, "page_doc_1", wtActor)
-    expect(access).toMatchObject({
-      page: { id: "page_doc_1", ownerUserId: "owner_1" },
-      canEdit: true,
-      canManageShare: false,
-    })
-
-    await env.COMMUNITY_MEDIA.put("docs/page_doc_1/content.md", "# Launch Notes\n\nHello")
-    mockResolveWorkThreadMachineActor.mockResolvedValue({ kind: "work_thread_machine", actor: wtActor })
-
-    const readable = await reqPage("/page_doc_1/doc", {
-      method: "GET",
-      headers: makeWtHeaders(CONTRACT_HEADERS),
-    })
-    expect(readable.status).toBe(200)
-    const docBody = (await readable.json()) as { canEdit: boolean; canManageShare: boolean; etag: string }
-    expect(docBody.canEdit).toBe(true)
-    expect(docBody.canManageShare).toBe(false)
-
-    const editableWrite = await reqPage("/page_doc_1/doc", {
+  it("rejects machine credentials fail-closed with 403 on pages routes", async () => {
+    expect((await reqPage("/page_doc_1/doc", { method: "GET", headers: makeWtHeaders(CONTRACT_HEADERS) })).status).toBe(403)
+    expect((await reqPage("/page_doc_1/doc", {
       method: "PUT",
       headers: makeWtHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ markdown: "# Launch Notes\n\nUpdated", ifMatch: docBody.etag }),
-    })
-    expect(editableWrite.status).toBe(200)
-
-    const forbiddenShare = await reqPage("/page_doc_1/share", {
-      method: "PATCH",
-      headers: makeWtHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ publicAccess: true }),
-    })
-    expect(forbiddenShare.status).toBe(403)
-
-    // work_thread_machine POST /pages enforces 1:1 DM non-forwarding (getBotAttachableAttachmentById returns null)
-    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
-    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce(null)
-    const wtHumanCreate = await reqPage("", {
+      body: JSON.stringify({ markdown: "# Blocked", ifMatch: "etag-1" }),
+    })).status).toBe(403)
+    expect((await reqPage("", {
       method: "POST",
       headers: makeWtHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ archiveAttachmentId: "att_human_dm_doc", type: "docs" }),
-    })
-    expect(wtHumanCreate.status).toBe(403)
-    await expect(wtHumanCreate.json()).resolves.toMatchObject({
-      code: "ATTACHMENT_FORWARD_FORBIDDEN",
-      hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
-    })
-    expect(q.communityAttachment.getBotAttachableAttachmentById).toHaveBeenLastCalledWith(
-      expect.anything(),
-      "att_human_dm_doc",
-      "owner_1",
-      { ownUploadScope: "work_thread" },
-    )
-
-    // work_thread_machine CANNOT edit OTHER user's collaborative Docs/Slides (canEdit: false -> 403)
-    const otherUserDoc = makePageRecord({
-      id: "page_other_doc",
-      artifactId: "doc_other",
-      archiveAttachmentId: "att_other",
-      ownerUserId: "other_user_2",
-      botId: "other_user_2",
-      title: "Other User Doc",
-      createdAt: "2026-12-16T05:00:00.000Z",
-    })
-    q.communityPage.getReadableResource.mockResolvedValueOnce(otherUserDoc)
-    const crossTenantAccess = await resolveDocAccess(
-      {} as never,
-      "page_other_doc",
-      { kind: "work_thread_machine", userId: "owner_1", ownerUserId: "owner_1" },
-    )
-    expect(crossTenantAccess).toEqual({
-      page: otherUserDoc,
-      canEdit: false,
-      canManageShare: false,
-    })
-
-    q.communityPage.getReadableResource.mockResolvedValueOnce(otherUserDoc)
-    const crossTenantPut = await reqPage("/page_other_doc/doc", {
-      method: "PUT",
+    })).status).toBe(403)
+    expect((await reqPage("/page_doc_1/share", {
+      method: "PATCH",
       headers: makeWtHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ markdown: "# Hijacked", ifMatch: "etag-1" }),
-    })
-    expect(crossTenantPut.status).toBe(403)
-
-    // work_thread_machine CANNOT delete any page (403)
-    const wtDelete = await reqPage("/page_doc_1", { method: "DELETE", headers: makeWtHeaders() })
-    expect(wtDelete.status).toBe(403)
+      body: JSON.stringify({ publicAccess: true }),
+    })).status).toBe(403)
+    expect((await reqPage("/page_doc_1", { method: "DELETE", headers: makeWtHeaders() })).status).toBe(403)
   })
 
   it("supports slides read/write preserving theme.css, page-scoped asset upload/immutable read, and R2 cascade delete", async () => {

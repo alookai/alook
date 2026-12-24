@@ -242,14 +242,7 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
   })
 
-  it("allows work-thread machine actors on POST /api/community/bots/creation-requests with work-thread targeting", async () => {
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-99", ownerUserId: "owner-1", machineId: "mach-1" })
-    q.communityBotCreation.submitCreationRequest.mockResolvedValueOnce({
-      isNew: true,
-      row: { id: "cr-wt-1", status: "pending", bots: [{ name: "Helper" }], messageId: "msg-cr-wt-1" },
-    })
-
+  it("fails closed with 403 for machine credentials on POST /api/community/bots/creation-requests", async () => {
     const res = await req.bot("POST", "/api/community/bots/creation-requests", {
       bearer: "cmk_valid",
       headers: { [WORK_THREAD_HEADER]: "wt-99" },
@@ -259,24 +252,8 @@ describe("community bots creation-requests and trigger-requests routes", () => {
       },
     })
 
-    expect(res.status).toBe(201)
-    expect(q.communityBotCreation.submitCreationRequest).toHaveBeenCalledWith(
-      expect.anything(),
-      "owner-1",
-      "owner-1",
-      expect.objectContaining({ requestId: "req-cr-wt-1" }),
-      { targetChannelId: "wt-99" },
-    )
-    expect(q.user.getUserPublic).not.toHaveBeenCalled()
-    await expect(res.json()).resolves.toEqual({
-      kind: "bot_creation_request",
-      requestId: "cr-wt-1",
-      status: "pending",
-      count: 1,
-      cardMessageId: "msg-cr-wt-1",
-      dmRef: null,
-      hint: "Your owner must approve this request in the work thread before any bots are created.",
-    })
+    expect(res.status).toBe(403)
+    expect(q.communityBotCreation.submitCreationRequest).not.toHaveBeenCalled()
   })
 
   it("round-trips payloadFilter and coalesce through trigger-request approval (create & update clear)", async () => {

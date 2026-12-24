@@ -219,23 +219,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     await expect(approveRes.json()).resolves.toEqual({ serverSetup: { id: "req_1", status: "approved" } })
   })
 
-  it("allows work-thread machine actors on POST /setup-requests and fails closed on GET /servers", async () => {
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "human_1", machineId: "mach_1" })
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt_srv_1", ownerUserId: "human_1", machineId: "mach_1" })
-    q.communityServerSetup.submitServerSetupRequest.mockResolvedValueOnce({
-      isNew: true,
-      row: {
-        id: "req_wt_1",
-        status: "pending",
-        messageId: "msg_wt_card_1",
-        spec: {
-          name: "Ops Space",
-          categories: [{ name: "Core", channels: [{ name: "general", type: "text" }] }],
-          members: [],
-        },
-      },
-    })
-
+  it("fails closed with 403 for machine credentials on POST /setup-requests and POST /servers", async () => {
     const setupRes = await req.raw("POST", "/api/community/servers/setup-requests", {
       headers: { Authorization: "Bearer cmk_valid", [WORK_THREAD_HEADER]: "wt_srv_1" },
       body: {
@@ -246,26 +230,8 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
         bots: [],
       },
     })
-    expect(setupRes.status).toBe(201)
-    expect(q.communityServerSetup.submitServerSetupRequest).toHaveBeenCalledWith(
-      expect.anything(),
-      "human_1",
-      "human_1",
-      expect.objectContaining({ name: "Ops Space" }),
-      { targetChannelId: "wt_srv_1" },
-    )
-    expect(q.user.getUserPublic).not.toHaveBeenCalled()
-    await expect(setupRes.json()).resolves.toEqual({
-      kind: "server_setup_request",
-      requestId: "req_wt_1",
-      status: "pending",
-      serverName: "Ops Space",
-      channelCount: 1,
-      memberCount: 0,
-      cardMessageId: "msg_wt_card_1",
-      dmRef: null,
-      hint: "Your owner must approve this request in the work thread before the server is created.",
-    })
+    expect(setupRes.status).toBe(403)
+    expect(q.communityServerSetup.submitServerSetupRequest).not.toHaveBeenCalled()
 
     const serversWriteBlocked = await req.human("POST", "/api/community/servers", {
       headers: { Authorization: "Bearer cmk_invalid_probe" },

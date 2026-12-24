@@ -39,7 +39,6 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/soft-delete-message-fk-contract.test.ts",
   "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
   "scripts/ci/contracts/web-view-effect-contract.test.ts",
-  "scripts/ci/contracts/work-thread-machine-route-contract.test.ts",
   "scripts/ci/contracts/worker-cron-contract.test.ts",
 ])
 

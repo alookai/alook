@@ -30,7 +30,7 @@ import {
 } from "../route-helpers"
 
 export const serverSetupRequestRoutes = new Hono<AppEnv>()
-  .post("/setup-requests", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .post("/setup-requests", requireCommunityActor(), async (c) => {
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const actor = gate.actor

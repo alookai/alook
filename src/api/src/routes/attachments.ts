@@ -45,7 +45,7 @@ type ThumbnailLoadResult =
 export const attachmentsRoutes = new Hono<AppEnv>()
   .get(
     "/:id/attachments/:attachmentId",
-    requireCommunityActor({ allowWorkThreadMachine: true }),
+    requireCommunityActor(),
     async (c) => {
     const attachmentId = c.req.param("attachmentId")
     if (!attachmentId) {

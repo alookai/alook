@@ -100,7 +100,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       },
     )
   })
-  .patch("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .patch("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const userId = actor.userId
     const reqUrl = new URL(c.req.url)

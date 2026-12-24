@@ -227,7 +227,7 @@ async function pruneOrphanSlidesAssetsOnCap(
 }
 
 export const pagesRoutes = new Hono<AppEnv>()
-  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
     const [params, paramsErr] = parsePageQuery(c.req.url, listPagesQuerySchema, "Invalid Page list query")
@@ -256,7 +256,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       { headers: PRIVATE_NO_STORE_HEADERS },
     )
   })
-  .post("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .post("/", requireCommunityActor(), async (c) => {
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor
@@ -327,7 +327,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       { status: result.ok ? 201 : result.status, headers: responseHeaders },
     )
   })
-  .put("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .put("/:id", requireCommunityActor(), async (c) => {
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor
@@ -390,7 +390,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       { headers: PRIVATE_NO_STORE_HEADERS },
     )
   })
-  .delete("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .delete("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     if (actor.kind === "work_thread_machine") {
       return Response.json({ error: "forbidden" }, { status: 403 })
@@ -473,7 +473,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
     }
   })
-  .get("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id/doc", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const pageId = c.req.param("id")
     const [source, sourceErr] = parsePageQuery(c.req.url, AlookPageSourceSchema, "Invalid Doc source", DOC_NO_CACHE_HEADERS)
@@ -531,7 +531,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       { headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag } },
     )
   })
-  .put("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .put("/:id/doc", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const ownerRateKey = actor.kind === "human" ? actor.userId : actor.ownerUserId
     const rate = await checkRateLimit(c.env, "community:pageStateWrite", ownerRateKey)
@@ -773,7 +773,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     }
     return new Response(image.body, { headers })
   })
-  .put("/:id/cover", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .put("/:id/cover", requireCommunityActor(), async (c) => {
     const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
     const agent = gate.actor

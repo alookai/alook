@@ -1116,16 +1116,6 @@
       ]
     },
     {
-      "file": "scripts/ci/contracts/work-thread-machine-route-contract.test.ts",
-      "prefixes": [
-        "src/api/src/app.ts",
-        "src/api/src/middleware/auth.ts",
-        "src/api/src/routes/",
-        "src/api/src/services/bot-webhook-mutations.ts",
-        "src/daemon/src/credentials/route-policy.ts"
-      ]
-    },
-    {
       "file": "scripts/ci/contracts/worker-cron-contract.test.ts",
       "prefixes": [
         "src/"

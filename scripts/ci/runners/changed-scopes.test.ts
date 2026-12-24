@@ -1797,7 +1797,6 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "d1-mutation-primary-session-contract",
         "rate-limit-policy-contract",
         "web-api-import-boundary-contract",
-        "work-thread-machine-route-contract",
         "worker-github-api-egress-contract",
         "workers-stream-and-r2-contract",
       ),
@@ -1824,20 +1823,6 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const result = plan([path])
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/soft-delete-message-fk-contract.test.ts")
-  })
-
-  it.each([
-    "src/api/src/app.ts",
-    "src/api/src/middleware/auth.ts",
-    "src/api/src/routes/bots/webhooks.ts",
-    "src/api/src/services/bot-webhook-mutations.ts",
-    "src/daemon/src/credentials/route-policy.ts",
-    "scripts/ci/contracts/work-thread-machine-route-contract.ts",
-    "scripts/ci/contracts/work-thread-machine-route-contract.test.ts",
-  ])("selects work-thread-machine-route-contract in affected mode for single-file change %s", (path) => {
-    const result = plan([path])
-    expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/work-thread-machine-route-contract.test.ts")
   })
 
   it.each([

@@ -471,54 +471,12 @@ describe("community bots core routes", () => {
     )
   })
 
-  it("honors allowWorkThreadMachine on GET /api/community/bots and fails closed on POST /api/community/bots", async () => {
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({
-      userId: "owner-1",
-      machineId: "mach-1",
-    })
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({
-      channelId: "wt-1",
-      ownerUserId: "owner-1",
-      machineId: "mach-1",
-    })
-    q.communityBot.listBotsForOwner.mockResolvedValueOnce([
-      {
-        id: "bot-1",
-        name: "Coder",
-        discriminator: "1234",
-        machineId: "mach-1",
-        runtime: "claude",
-        modelName: "claude-sonnet-4-6",
-        reasoningEffort: "medium",
-        isActive: true,
-        allowRemoteMachines: true,
-        presence: "online",
-      },
-    ])
-
-    const listRes = await req.bot("GET", "/api/community/bots", {
+  it("fails closed with 403 for machine credentials on GET and POST /api/community/bots", async () => {
+    const listBlocked = await req.bot("GET", "/api/community/bots", {
       bearer: "cmk_valid",
       headers: { [WORK_THREAD_HEADER]: "wt-1" },
     })
-    expect(listRes.status).toBe(200)
-    await expect(listRes.json()).resolves.toEqual({
-      bots: [
-        {
-          id: "bot-1",
-          handle: "Coder#1234",
-          name: "Coder",
-          machineId: "mach-1",
-          backendId: "claude",
-          model: "claude-sonnet-4-6",
-          reasoningEffort: "medium",
-          isActive: true,
-          allowRemoteMachines: true,
-          presence: "online",
-          status: "idle",
-          parallelCount: 0,
-        },
-      ],
-    })
+    expect(listBlocked.status).toBe(403)
 
     const createBlocked = await req.human("POST", "/api/community/bots", {
       headers: { Authorization: "Bearer cmk_valid" },
@@ -528,8 +486,6 @@ describe("community bots core routes", () => {
   })
 
   it("prefers User DO runtime online SSOT over stale D1 presence in both directions on GET /bots", async () => {
-    q.communityMachine.findActiveCredentialByBearer.mockResolvedValue({ userId: "owner-1", machineId: "mach-1" })
-    q.communityWorkThread.getWorkThreadByChannelId.mockResolvedValue({ channelId: "wt-1", ownerUserId: "owner-1", machineId: "mach-1" })
     q.communityBot.listBotsForOwner.mockResolvedValueOnce([
       { id: "bot-came-online", name: "OnlineBot", discriminator: "0001", machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, isActive: true, presence: "offline" },
       { id: "bot-went-offline", name: "OfflineBot", discriminator: "0002", machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, isActive: true, presence: "online", statusEmoji: "⚡", statusText: "Thinking" },
@@ -541,8 +497,7 @@ describe("community bots core routes", () => {
       },
     }))
     const res = await req.bot("GET", "/api/community/bots", {
-      bearer: "cmk_valid",
-      headers: { [WORK_THREAD_HEADER]: "wt-1" },
+      bearer: "crk_valid",
       env: makeEnv(wsFetch),
     })
     expect(res.status).toBe(200)

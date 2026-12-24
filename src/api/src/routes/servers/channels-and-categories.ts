@@ -279,7 +279,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     })
     return c.json({ ok: true }, 200)
   })
-  .get("/:id/channels", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id/channels", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
 

@@ -868,7 +868,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 }
 
 export const messagePropertiesRoutes = new Hono<AppEnv>()
-  .get("/:id/properties", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+  .get("/:id/properties", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     if (!isAgentActor(actor)) {
       return c.json({ error: "forbidden: bot-only endpoint" }, 403)
@@ -945,5 +945,5 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
     }
     return c.json({ capabilities, properties })
   })
-  .put("/:id/properties", requireCommunityActor({ allowWorkThreadMachine: true }), (c) => mutateProperty(c, "set"))
-  .delete("/:id/properties", requireCommunityActor({ allowWorkThreadMachine: true }), (c) => mutateProperty(c, "remove"))
+  .put("/:id/properties", requireCommunityActor(), (c) => mutateProperty(c, "set"))
+  .delete("/:id/properties", requireCommunityActor(), (c) => mutateProperty(c, "remove"))

@@ -38,7 +38,7 @@ async function authorizeBotUploadTarget(
 
 export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
   "/:id/attachments",
-  requireCommunityActor({ allowWorkThreadMachine: true }),
+  requireCommunityActor(),
   async (c) => {
     const actor = c.get("actor")!
     const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
