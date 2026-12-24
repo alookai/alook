@@ -1,5 +1,5 @@
 .sectionGrid { column-gap: clamp(32px, 5vw, 72px); }
-.heading { font-weight: 800; font-size: clamp(2.75rem, 5vw, 4.75rem); letter-spacing: -0.035em; line-height: 0.96; }
+.heading { font-weight: 800; font-size: clamp(2.5rem, 4.3vw, 3.85rem); letter-spacing: -0.035em; line-height: 0.96; }
 .countValue { font-size: 1.375rem; font-weight: 800; letter-spacing: -0.03em; }
 
 .heatmap {
@@ -19,7 +19,8 @@
   --hl2: #2b4f8c;
   --hl2s: 0 0 5px rgb(61 103 168 / 55%);
   --hd: rgb(35 66 115 / 72%);
-  margin-top: 28px;
+  margin-top: 20px;
+  margin-bottom: 16px;
   width: 100%;
   max-width: 376px;
 }
@@ -95,13 +96,24 @@
 .slidePane { animation: releaseSlideIn 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .backButton { color: var(--landing-accent-dim, var(--landing-accent)); font-size: 0.8125rem; }
 :is(:global(.dark), :global([data-tn-mode="dark"])) .backButton { color: var(--landing-accent); }
+.ctaWrap { width: 100%; max-width: 376px; }
 
 @media (max-width: 639px) {
-  .heatmap { margin-top: 20px; max-width: 100%; }
+  .heatmap, .ctaWrap { max-width: 100%; }
   .bezel { padding: 8px 8px 10px; border-radius: 12px; }
   .grid { gap: 6px 5px; }
   .cell { border-radius: 5px; }
   .keyLed { width: 8px; height: 2px; margin-bottom: 2.5px; }
+}
+
+@media (min-width: 640px) {
+  .ctaWrap > a { height: 40px; }
+}
+
+@media (min-width: 1024px) {
+  .ctaWrap { margin-top: auto; }
+  .sectionGrid > :last-child { display: flex; flex-direction: column; gap: 24px; }
+  .sectionGrid > :last-child > a { margin-top: auto; height: 40px; min-height: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

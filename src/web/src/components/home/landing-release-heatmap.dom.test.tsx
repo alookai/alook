@@ -1,10 +1,21 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { CHANGELOG_ENTRIES, type ChangelogEntry } from "@/lib/changelog"
 import {
   LandingReleaseSection,
   buildReleaseHeatmapWindow,
 } from "./landing-release-section"
+import heatmapStyles from "./landing-release-heatmap.module.css"
+
+const { trackLandingCtaClicked } = vi.hoisted(() => ({
+  trackLandingCtaClicked: vi.fn(),
+}))
+
+vi.mock("@/lib/analytics", () => ({ trackLandingCtaClicked }))
+
+beforeEach(() => {
+  trackLandingCtaClicked.mockClear()
+})
 
 function makeEntry(version: ChangelogEntry["version"], date: string, summary: string): ChangelogEntry {
   return {
@@ -75,8 +86,45 @@ describe("30-day release heatmap and slide-in section", () => {
         `/changelog#${entry.version}`,
       )
     }
-    expect(screen.getByTestId("landing-release-featured")).toHaveAttribute("href", "/download")
-    expect(screen.getByTestId("landing-release-explore-more")).toHaveAttribute("href", "/changelog")
+    const featured = screen.getByTestId("landing-release-featured")
+    expect(featured).toHaveAttribute("href", "/download")
+    expect(featured).toHaveAttribute("data-variant", "outline")
+    const exploreMore = screen.getByTestId("landing-release-explore-more")
+    expect(exploreMore).toHaveAttribute("href", "/changelog")
+    expect(exploreMore.parentElement?.parentElement).toHaveClass(heatmapStyles.sectionGrid)
+
+    const cta = screen.getByTestId("landing-release-cta")
+    expect(section).toHaveTextContent("We use Alook to ship Alook — and we ship a lot.")
+    expect(cta).toHaveTextContent("Ship with Alook")
+    expect(cta).toHaveAttribute("href", "/sign-in")
+    expect(cta).toHaveAttribute("data-variant", "default")
+    expect(cta).toHaveAttribute("data-size", "lg")
+    expect(cta.parentElement).toHaveClass(heatmapStyles.ctaWrap)
+    expect("cta" in heatmapStyles).toBe(false)
+    expect(section.querySelectorAll('[data-variant="default"]')).toHaveLength(1)
+  })
+
+  it.each([
+    { isLoggedIn: false, expectedLabel: "Ship with Alook", expectedHref: "/sign-in", expectedCta: "recently_shipped_get_started" },
+    { isLoggedIn: true, expectedLabel: "Open Alook", expectedHref: "/c/me", expectedCta: "recently_shipped_open_app" },
+  ])("wires auth-aware CTA label, href, and telemetry for signed-in=$isLoggedIn", ({ isLoggedIn, expectedLabel, expectedHref, expectedCta }) => {
+    render(
+      <div onClick={(event) => event.preventDefault()}>
+        <LandingReleaseSection entries={FIXED_ENTRIES} containerClassName="site-container" isLoggedIn={isLoggedIn} />
+      </div>,
+    )
+
+    const cta = screen.getByTestId("landing-release-cta")
+    expect(cta).toHaveTextContent(expectedLabel)
+    expect(cta).toHaveAttribute("href", expectedHref)
+    expect(cta).toHaveAttribute("data-variant", "default")
+
+    fireEvent.click(cta)
+    expect(trackLandingCtaClicked).toHaveBeenCalledTimes(1)
+    expect(trackLandingCtaClicked).toHaveBeenCalledWith(
+      { cta_name: expectedCta },
+      expect.objectContaining({ type: "click" }),
+    )
   })
 
   it("slides in selected day releases and restores focus via Back to latest, re-click, or Escape", () => {
@@ -98,6 +146,7 @@ describe("30-day release heatmap and slide-in section", () => {
     expect(screen.getByTestId("landing-release-card-v0.1.99")).toBeVisible()
     expect(screen.getByTestId("landing-release-card-v0.1.98")).toBeVisible()
     expect(screen.queryByTestId("landing-release-featured")).toBeNull()
+    expect(screen.getByTestId("landing-release-cta")).toBeVisible()
 
     const backButton = screen.getByTestId("landing-release-back-latest")
     expect(backButton).toHaveAttribute("data-slot", "button")

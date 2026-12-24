@@ -5,8 +5,10 @@ import { ArrowRight, ChevronRight } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { trackLandingCtaClicked } from "@/lib/analytics"
 import type { ChangelogEntry } from "@/lib/changelog"
 import { cn } from "@/lib/utils"
+import { DocumentNavigationLink } from "./document-navigation-link"
 import heatmapStyles from "./landing-release-heatmap.module.css"
 
 const HEATMAP_DAY_MS = 86_400_000
@@ -170,7 +172,15 @@ function ReleaseRow({ entry }: { entry: ChangelogEntry }) {
   )
 }
 
-export function LandingReleaseSection({ entries, containerClassName }: { entries: readonly ChangelogEntry[]; containerClassName: string }) {
+export function LandingReleaseSection({
+  entries,
+  containerClassName,
+  isLoggedIn = false,
+}: {
+  entries: readonly ChangelogEntry[]
+  containerClassName: string
+  isLoggedIn?: boolean
+}) {
   const recentReleases = useMemo(() => entries.slice(0, 5), [entries])
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [hasInteracted, setHasInteracted] = useState(false)
@@ -207,6 +217,27 @@ export function LandingReleaseSection({ entries, containerClassName }: { entries
               Recently <HandAccent>shipped</HandAccent>
             </h2>
             <LandingReleaseHeatmap entries={entries} selectedDate={selectedDate} onSelectDate={handleSelectDate} />
+            <div className={cn("border-t border-border/70 pt-4", heatmapStyles.ctaWrap)}>
+              <p className="text-balance text-base font-medium leading-snug text-foreground">
+                We use Alook to ship Alook — and we ship a lot.
+              </p>
+              <DocumentNavigationLink
+                href={isLoggedIn ? "/c/me" : "/sign-in"}
+                data-variant="default"
+                data-size="lg"
+                data-testid="landing-release-cta"
+                className={cn(buttonVariants({ size: "lg" }), "mt-3 h-11 px-5 sm:px-6")}
+                onClick={(event) =>
+                  trackLandingCtaClicked(
+                    { cta_name: isLoggedIn ? "recently_shipped_open_app" : "recently_shipped_get_started" },
+                    event,
+                  )
+                }
+              >
+                <span>{isLoggedIn ? "Open Alook" : "Ship with Alook"}</span>
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </DocumentNavigationLink>
+            </div>
           </div>
 
           <div className="min-w-0 lg:col-span-7">
@@ -271,9 +302,9 @@ export function LandingReleaseSection({ entries, containerClassName }: { entries
                             <Link
                               href="/download"
                               prefetch={false}
-                              data-variant="default"
+                              data-variant="outline"
                               data-testid="landing-release-featured"
-                              className={cn(buttonVariants({ size: "sm" }), "shrink-0 gap-1.5")}
+                              className={cn(buttonVariants({ variant: "outline", size: "sm" }), "shrink-0 gap-1.5")}
                             >
                               <span>Try latest</span>
                               <ArrowRight className="size-3.5" aria-hidden="true" />
@@ -291,7 +322,7 @@ export function LandingReleaseSection({ entries, containerClassName }: { entries
               href="/changelog"
               prefetch={false}
               data-testid="landing-release-explore-more"
-              className="group mt-6 -ml-3 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-primary transition-colors duration-150 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
+              className="group mt-6 -ml-3 inline-flex min-h-11 items-center gap-1.5 self-start rounded-lg px-3 text-sm font-medium text-primary transition-colors duration-150 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
             >
               <span>Explore more</span>
               <ArrowRight className="size-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
