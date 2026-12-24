@@ -98,12 +98,17 @@ export function evaluateVisualCommitReady({
     return true
   }
 
+  const hasListLevelSkeleton = (root) => {
+    const skeletons = [...(root.querySelectorAll?.('[data-slot="skeleton"], [data-message-list-skeleton]') ?? [])]
+    return skeletons.some(el => !el.closest?.('[data-msg-id]'))
+  }
+
   if (surfaceKind === 'forum') {
     const list = querySelector('[data-testid="community-forum-post-list"]')
     const surfacePresent = Boolean(list && visible(list))
     if (!surfacePresent) return false
     const ariaBusy = list.getAttribute?.('aria-busy') === 'true'
-    const skeletonPresent = Boolean(list.querySelector?.('[data-slot="skeleton"], [data-message-list-skeleton]'))
+    const skeletonPresent = hasListLevelSkeleton(list)
     if (ariaBusy || skeletonPresent) return false
     const readyNode = list.getAttribute?.('data-read-position-ready') === 'true'
       ? list
@@ -131,9 +136,7 @@ export function evaluateVisualCommitReady({
 
   const scroller = surface.querySelector?.('[data-testid="community-message-scroller"]')
   const ariaBusy = surface.getAttribute?.('aria-busy') === 'true' || scroller?.getAttribute?.('aria-busy') === 'true'
-  const skeletonPresent = Boolean(
-    surface.querySelector?.('[data-slot="skeleton"], [data-message-list-skeleton]'),
-  )
+  const skeletonPresent = hasListLevelSkeleton(surface)
   if (ariaBusy || skeletonPresent) return false
 
   if (!scroller || !visible(scroller)) return false

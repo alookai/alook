@@ -35,7 +35,9 @@ export async function waitConversationInteractive(page, { channelId, pathFragmen
       if (surface.getAttribute('aria-busy') === 'true') return false
       const scroller = surface.querySelector('[data-testid="community-message-scroller"]')
       if (!scroller || !isVisible(scroller) || scroller.getAttribute('aria-busy') === 'true') return false
-      if (scroller.querySelector('[data-slot="skeleton"]')) return false
+      const hasListSkeleton = [...scroller.querySelectorAll('[data-slot="skeleton"], [data-message-list-skeleton]')]
+        .some(el => !el.closest('[data-msg-id]'))
+      if (hasListSkeleton) return false
       const content = scroller.querySelector('[data-message-list-content]')
       if (!content || !isVisible(content)) return false
       if (content.getAttribute('data-initial-position-phase') !== 'revealed') return false

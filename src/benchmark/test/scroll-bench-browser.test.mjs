@@ -16,6 +16,7 @@ import {
   readScrollControlStateInPage,
   waitForNumberFlowSettled,
 } from '../src/scroll-bench/browser-probe.mjs'
+import { waitConversationReady } from '../src/scroll-bench/scroll-oracle.mjs'
 
 function encodeWsTextFrame(text) {
   const payload = Buffer.from(text, 'utf8')
@@ -771,6 +772,60 @@ test('Legacy Shadow DOM <number-flow-react> fallback still reads active digits, 
     const settled = await waitForNumberFlowSettled(page, SCROLL_BENCH_CHANNEL_ID, 1000)
     assert.equal(settled.renderedCount, 15)
     assert.equal(settled.activeAnimations, 0)
+
+    await context.close()
+  } finally {
+    if (browser) await browser.close().catch(() => {})
+    server.closeAllConnections?.()
+    await new Promise(resolveClose => server.close(resolveClose))
+  }
+})
+
+test('waitConversationReady ignores lazy-image skeletons inside [data-msg-id] while blocking list-level skeletons', async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html><html><body>
+      <div data-slot="community-conversation-surface" data-channel-id="${SCROLL_BENCH_CHANNEL_ID}" aria-busy="false">
+        <div data-testid="community-message-scroller" style="height: 240px; overflow-y: auto">
+          <div data-slot="skeleton" id="list-skeleton">loading list...</div>
+          <div data-message-list-content data-initial-position-phase="revealed" data-read-position-ready="true">
+            <div data-msg-id="lt_scroll_msg_0390" style="height: 40px">
+              <div data-slot="skeleton" id="overscan-lazy-image-skeleton">pending lazy image</div>
+            </div>
+            <div data-msg-id="lt_scroll_msg_0400" style="height: 40px">visible tail message</div>
+          </div>
+        </div>
+        <div data-testid="community-composer-input"><div contenteditable="true"></div></div>
+      </div>
+    </body></html>`)
+  })
+  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
+  const { port } = server.address()
+  const executablePath = await resolveChromiumExecutablePath()
+  let browser = null
+  try {
+    browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) })
+    const context = await browser.newContext({ viewport: { width: 800, height: 400 }, serviceWorkers: 'block' })
+    const page = await context.newPage()
+    await page.goto(`http://127.0.0.1:${port}/c/channels/srv/${SCROLL_BENCH_CHANNEL_ID}`, { waitUntil: 'domcontentloaded' })
+
+    // List-level skeleton outside [data-msg-id] must keep waitConversationReady blocked.
+    await assert.rejects(
+      waitConversationReady(page, {
+        channelId: SCROLL_BENCH_CHANNEL_ID,
+        pathFragment: `/${SCROLL_BENCH_CHANNEL_ID}`,
+        timeoutMs: 250,
+      }),
+    )
+
+    // Removing the list-level skeleton while leaving the [data-msg-id] lazy-image skeleton must resolve immediately.
+    await page.evaluate(() => document.getElementById('list-skeleton')?.remove())
+    await waitConversationReady(page, {
+      channelId: SCROLL_BENCH_CHANNEL_ID,
+      pathFragment: `/${SCROLL_BENCH_CHANNEL_ID}`,
+      timeoutMs: 2000,
+    })
+    assert.equal(await page.locator('#overscan-lazy-image-skeleton').count(), 1)
 
     await context.close()
   } finally {
