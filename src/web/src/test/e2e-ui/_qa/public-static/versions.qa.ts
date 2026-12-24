@@ -838,7 +838,10 @@ test("@update-gate @update-webkit real previous published release upgrades clean
     await expect.poll(() => page.evaluate(key => localStorage.getItem(key), gate.draftKey)).toContain(draftText)
     persistedDraft = await page.evaluate(key => localStorage.getItem(key), gate.draftKey)
   } else {
-    persistedDraft = JSON.stringify({ text: draftText })
+    persistedDraft = JSON.stringify({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: draftText }] }],
+    })
     await page.evaluate(({ key, value }) => localStorage.setItem(key, value), { key: gate.draftKey, value: persistedDraft })
   }
 
