@@ -88,6 +88,22 @@ it.each([
   await expect(run("list")).rejects.toMatchObject({ message: code, code });
 });
 
+it("handles non-JSON error responses cleanly and preserves safe hint alongside code", async () => {
+  const { run } = await fixture();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("<html>502 Bad Gateway</html>", { status: 502 })));
+  await expect(run("list")).rejects.toMatchObject({ message: "PII_UNAVAILABLE", code: "PII_UNAVAILABLE" });
+
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(
+    JSON.stringify({ code: "PII_CONFIG_UNAVAILABLE", error: "PRIVATE_INTERNAL", hint: "Check pipelines.json" }),
+    { status: 422 },
+  )));
+  await expect(run("list")).rejects.toMatchObject({
+    message: "PII_CONFIG_UNAVAILABLE",
+    code: "PII_CONFIG_UNAVAILABLE",
+    hint: "Check pipelines.json",
+  });
+});
+
 it("does not accept invalid success payloads or expose mutation commands", async () => {
   const { run } = await fixture();
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ revision: "invalid", plugins: [] })));

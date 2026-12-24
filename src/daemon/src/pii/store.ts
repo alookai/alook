@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { PiiPluginSchema, PiiPreviewTextSchema, PiiErrorCodeSchema, PII_MAX_PLUGINS, PII_SOURCE_MAX_BYTES, type PiiLocalRequest, type PiiOperation, type PiiResult, type PiiSnapshot } from "@alook/shared";
 import { LEGACY_BUILTIN_SOURCE_SHA256, PII_DEFAULTS } from "./defaults.js";
-import { compilePiiSource, PiiError, PiiRunner, type PiiBatchOptions } from "./evaluator.js";
+import { compilePiiSource, PiiError, PiiRunner, type PiiBatchOptions, type PiiRunnerOptions } from "./evaluator.js";
 import { isTrustedNativeBuiltinSource } from "./native-builtins.js";
 
 export const WORK_THREADS_PII_ID = "work_threads";
@@ -15,6 +15,13 @@ const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.numbe
 type Pipeline = z.infer<typeof storedPipeline>;
 
 const DEFAULTS_BY_ID = new Map<string, (typeof PII_DEFAULTS)[number]>(PII_DEFAULTS.map((plugin) => [plugin.id, plugin]));
+const DEFAULT_PIPELINE: Pipeline = Object.freeze({
+  version: 1 as const,
+  revision: 0,
+  plugins: Object.freeze(
+    PII_DEFAULTS.map((plugin) => Object.freeze({ ...plugin, enabled: true })),
+  ) as Pipeline["plugins"],
+});
 const REGISTRATION_PROBE_TEXTS = ["", "Hello world", "Hello world\nSecond line 123"] as const;
 
 const isUnmodifiedBuiltin = (plugin: Pick<Pipeline["plugins"][number], "id" | "source">): boolean =>
@@ -55,18 +62,26 @@ function annotatePluginError(pipeline: Pipeline, error: unknown): never {
   throw error;
 }
 
+interface PiiStoreLogger {
+  warn(message: string, fields?: Record<string, unknown>): void;
+}
+
 export interface PiiStoreOptions {
   getActiveBotIds?: () => readonly string[] | undefined;
   onTelemetry?: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
+  log?: PiiStoreLogger;
+  runnerOptions?: PiiRunnerOptions;
 }
 
 export class PiiStore {
-  private readonly runner = new PiiRunner();
+  private readonly runner: PiiRunner;
   private readonly pipelines = new Map<string, Pipeline>();
   private readonly compiled = new WeakMap<Pipeline, readonly { id: string; code: string }[]>();
   private mutationVersion = 0;
   private inheritedCache: { key: string; pipeline: Pipeline } | null = null;
-  constructor(private readonly directory: string, private readonly options?: PiiStoreOptions) {}
+  constructor(private readonly directory: string, private readonly options?: PiiStoreOptions) {
+    this.runner = new PiiRunner(options?.runnerOptions);
+  }
 
   close(): Promise<void> { return this.runner.close(); }
 
@@ -80,8 +95,9 @@ export class PiiStore {
     const cached = this.pipelines.get(botId);
     if (cached) return cached;
     if (!existsSync(directory)) {
+      if (!persist) return DEFAULT_PIPELINE;
       const created: Pipeline = { version: 1, revision: 0, plugins: PII_DEFAULTS.map((plugin) => ({ ...plugin, enabled: true })) };
-      if (persist) this.save(botId, created);
+      this.save(botId, created);
       return created;
     }
     let parsed: Pipeline;
@@ -90,7 +106,10 @@ export class PiiStore {
       if (statSync(file).size > 16 * 1024 * 1024) throw 0;
       parsed = storedPipeline.parse(JSON.parse(readFileSync(file, "utf8")));
     } catch {
-      throw new PiiError("PII_CONFIG_UNAVAILABLE");
+      throw new PiiError("PII_CONFIG_UNAVAILABLE", undefined, {
+        hint: "Local privacy filter config is missing or unreadable (pipelines.json). "
+          + "Inspect or restore it in Home -> Privacy -> Privacy filters.",
+      });
     }
     const { pipeline, upgraded } = upgradeLegacyBuiltins(parsed);
     if (upgraded) {
@@ -102,11 +121,7 @@ export class PiiStore {
     return pipeline;
   }
 
-  private resolveInheritedBotIds(): string[] {
-    const active = this.options?.getActiveBotIds?.();
-    if (active !== undefined) {
-      return [...new Set(active)].filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id)).sort();
-    }
+  private scanOnDiskBotIds(): string[] {
     if (!existsSync(this.directory)) return [];
     return readdirSync(this.directory, { withFileTypes: true })
       .filter((e) => e.isDirectory() && e.name !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(e.name))
@@ -114,17 +129,43 @@ export class PiiStore {
       .sort();
   }
 
+  private resolveInheritedBotIds(): { ready: boolean; botIds: string[] } {
+    if (this.options?.getActiveBotIds) {
+      const active = this.options.getActiveBotIds();
+      if (active !== undefined) {
+        return {
+          ready: true,
+          botIds: [...new Set(active)]
+            .filter((id) => id !== WORK_THREADS_PII_ID && BOT_ID_SEGMENT_RE.test(id))
+            .sort(),
+        };
+      }
+      return { ready: false, botIds: this.scanOnDiskBotIds() };
+    }
+    return { ready: true, botIds: this.scanOnDiskBotIds() };
+  }
+
   private readMachineInherited(persist = true): Pipeline {
     const base = this.readOwn(WORK_THREADS_PII_ID, persist);
-    const botIds = this.resolveInheritedBotIds();
-    const key = `${this.mutationVersion}|${base.revision}|${botIds.join(",")}`;
+    const { ready, botIds } = this.resolveInheritedBotIds();
+    const key = `${this.mutationVersion}|${base.revision}|${ready ? 1 : 0}|${botIds.join(",")}`;
     if (this.inheritedCache?.key === key) return this.inheritedCache.pipeline;
     const plugins = base.plugins.map((p) => ({ ...p }));
     const usedIds = new Set(plugins.map((p) => p.id));
     const seenSources = new Set(plugins.filter((p) => p.enabled && !isUnmodifiedBuiltin(p)).map((p) => p.source));
     for (const botId of botIds) {
       if (!existsSync(join(this.directory, botId, "pii"))) continue;
-      for (const p of this.readOwn(botId, false).plugins) {
+      let botPipeline: Pipeline;
+      try {
+        botPipeline = this.readOwn(botId, false);
+      } catch (err) {
+        this.options?.log?.warn("pii_inherited_bot_config_unavailable", {
+          botId,
+          code: err instanceof PiiError ? err.code : "PII_CONFIG_UNAVAILABLE",
+        });
+        continue;
+      }
+      for (const p of botPipeline.plugins) {
         if (!p.enabled || isUnmodifiedBuiltin(p) || seenSources.has(p.source)) continue;
         seenSources.add(p.source);
         let id = p.id;
@@ -144,19 +185,54 @@ export class PiiStore {
 
   private save(botId: string, pipeline: Pipeline): void {
     const directory = this.directoryFor(botId);
-    const temporary = join(directory, `.${randomUUID()}.tmp`);
-    try {
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      chmodSync(directory, 0o700);
-      writeFileSync(temporary, JSON.stringify(pipeline), { mode: 0o600, flag: "wx" });
-      renameSync(temporary, join(directory, "pipelines.json"));
+    const serialized = JSON.stringify(pipeline);
+    const markSaved = () => {
       this.pipelines.set(botId, pipeline);
       this.mutationVersion += 1;
       this.inheritedCache = null;
+    };
+    const saveFailedError = () => new PiiError("PII_CONFIG_UNAVAILABLE", undefined, {
+      hint: "Local privacy filter config could not be saved; "
+        + "check disk space and permissions for the daemon state directory.",
+    });
+    if (!existsSync(directory)) {
+      const botDir = join(this.directory, botId);
+      const initDir = join(botDir, `.pii-init-${randomUUID()}`);
+      let moved = false;
+      try {
+        mkdirSync(botDir, { recursive: true, mode: 0o700 });
+        mkdirSync(initDir, { mode: 0o700 });
+        if (process.platform !== "win32") chmodSync(initDir, 0o700);
+        writeFileSync(join(initDir, "pipelines.json"), serialized, { mode: 0o600, flag: "wx" });
+        try {
+          renameSync(initDir, directory);
+          moved = true;
+        } catch {
+          if (!existsSync(directory)) throw 0;
+        }
+        if (moved) {
+          markSaved();
+          return;
+        }
+      } catch {
+        throw saveFailedError();
+      } finally {
+        if (!moved) {
+          try { rmSync(initDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 }); } catch {}
+        }
+      }
+    }
+    const temporary = join(directory, `.${randomUUID()}.tmp`);
+    try {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      if (process.platform !== "win32") chmodSync(directory, 0o700);
+      writeFileSync(temporary, serialized, { mode: 0o600, flag: "wx" });
+      renameSync(temporary, join(directory, "pipelines.json"));
+      markSaved();
     } catch {
-      throw new PiiError("PII_CONFIG_UNAVAILABLE");
+      throw saveFailedError();
     } finally {
-      rmSync(temporary, { force: true });
+      try { rmSync(temporary, { force: true, maxRetries: 3, retryDelay: 25 }); } catch {}
     }
   }
 
@@ -183,7 +259,8 @@ export class PiiStore {
   policyRevision(botId: string): string {
     if (botId === WORK_THREADS_PII_ID) {
       const base = this.readOwn(WORK_THREADS_PII_ID, false);
-      return `${this.mutationVersion}|${base.revision}|${this.resolveInheritedBotIds().join(",")}`;
+      const { ready, botIds } = this.resolveInheritedBotIds();
+      return `${this.mutationVersion}|${base.revision}|${ready ? 1 : 0}|${botIds.join(",")}`;
     }
     return String(this.readOwn(botId, false).revision);
   }
@@ -244,9 +321,13 @@ export class PiiStore {
     return (await this.filterWithResult(botId, text)).triggeredFilters.length > 0;
   }
 
-  async filterWithResult(botId: string, text: string): Promise<{ text: string; triggeredFilters: { id: string; name: string }[] }> {
+  async filterWithResult(
+    botId: string,
+    text: string,
+    options?: { excludePluginIds?: ReadonlySet<string> },
+  ): Promise<{ text: string; triggeredFilters: { id: string; name: string }[] }> {
     const pipeline = this.read(botId);
-    return this.filterPipelineWithResult(pipeline, text);
+    return this.filterPipelineWithResult(pipeline, text, options?.excludePluginIds);
   }
 
   async filterBatchWithResult(
@@ -255,7 +336,7 @@ export class PiiStore {
     options?: PiiBatchOptions,
   ): Promise<{ texts: string[]; triggeredFilters: { id: string; name: string }[] }> {
     const pipeline = this.read(botId);
-    const plugins = this.compiledPlugins(pipeline);
+    const plugins = this.selectCompiledPlugins(pipeline, options?.excludePluginIds);
     let evaluations;
     try {
       evaluations = await this.runner.evaluateBatchWithResult(plugins, texts, options);
@@ -268,8 +349,8 @@ export class PiiStore {
     for (const evaluation of evaluations) {
       for (const trigger of evaluation.triggers) {
         if (!trigger.triggered || triggeredById.has(trigger.pluginId)) continue;
-        const plugin = pluginById.get(trigger.pluginId)!;
-        triggeredById.set(plugin.id, { id: plugin.id, name: plugin.name });
+        const plugin = pluginById.get(trigger.pluginId);
+        triggeredById.set(trigger.pluginId, { id: trigger.pluginId, name: plugin?.name ?? trigger.pluginId });
       }
     }
     if (triggeredById.size > 0) this.emitTelemetry({ outcome: "blocked" });
@@ -291,10 +372,14 @@ export class PiiStore {
     }
   }
 
-  private async filterPipelineWithResult(pipeline: Pipeline, text: string) {
+  private async filterPipelineWithResult(
+    pipeline: Pipeline,
+    text: string,
+    excludePluginIds?: ReadonlySet<string>,
+  ) {
     let result;
     try {
-      result = await this.runner.evaluateWithResult(this.compiledPlugins(pipeline), text);
+      result = await this.runner.evaluateWithResult(this.selectCompiledPlugins(pipeline, excludePluginIds), text);
     } catch (error) {
       this.reportTelemetryError(error);
       annotatePluginError(pipeline, error);
@@ -303,11 +388,20 @@ export class PiiStore {
     const triggeredFilters = result.triggers
       .filter((trigger) => trigger.triggered)
       .map((trigger) => {
-        const plugin = pluginById.get(trigger.pluginId)!;
-        return { id: plugin.id, name: plugin.name };
+        const plugin = pluginById.get(trigger.pluginId);
+        return { id: trigger.pluginId, name: plugin?.name ?? trigger.pluginId };
       });
     if (triggeredFilters.length > 0) this.emitTelemetry({ outcome: "blocked" });
     return { text, triggeredFilters };
+  }
+
+  private selectCompiledPlugins(
+    pipeline: Pipeline,
+    excludePluginIds?: ReadonlySet<string>,
+  ): readonly { id: string; code: string }[] {
+    const plugins = this.compiledPlugins(pipeline);
+    if (!excludePluginIds || excludePluginIds.size === 0) return plugins;
+    return plugins.filter((plugin) => !excludePluginIds.has(plugin.id));
   }
 
   private compiledPlugins(pipeline: Pipeline): readonly { id: string; code: string }[] {
@@ -318,7 +412,13 @@ export class PiiStore {
           return { id: plugin.id, code: plugin.source };
         }
         try { return { id: plugin.id, code: compilePiiSource(plugin.source) }; }
-        catch { throw new PiiError("PII_INVALID_SOURCE", plugin.id); }
+        catch {
+          throw new PiiError("PII_INVALID_SOURCE", plugin.id, {
+            pluginName: plugin.name,
+            hint: `Privacy filter "${plugin.name}" (${plugin.id}) has invalid TypeScript source. `
+              + "Disable or fix it in Home -> Privacy -> Privacy filters.",
+          });
+        }
       });
       this.compiled.set(pipeline, plugins);
     }

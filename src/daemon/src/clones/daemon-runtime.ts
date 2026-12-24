@@ -8,7 +8,6 @@ import type { Logger } from "../logger.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import { isActivelyWorking, type AgentProcessManager, type SessionFactory } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
-import type { PiiProxy } from "../pii/proxy.js";
 import { runtimeModelName } from "../runtime-config.js";
 import {
   assertBackendAvailable,
@@ -26,7 +25,6 @@ import { adaptDaemonSessionForClone, buildBotHostConfig } from "./workspace.js";
 
 export interface CreateDaemonLocalClonesRuntimeDeps {
   stateRootDir: string;
-  piiProxy?: PiiProxy;
   broker: CredentialBroker;
   machineService?: CloneMachineRuntimeReader;
   capabilities: string[];
@@ -215,14 +213,6 @@ export function createDaemonLocalCloneRuntime(
       return adaptDaemonSessionForClone(session, { backendId, configuredModel });
     },
     deliverToMain: (agentId, message) => deliverLocalPromptToMain(agentId, message),
-    scrubNoticeText: async (agentId, handle, text) => {
-      if (!deps.piiProxy) return text;
-      const filtered = await deps.piiProxy.filterWithResult(agentId, text);
-      if (filtered.triggeredFilters.length > 0) {
-        return `Local clone @${handle} encountered an error (details redacted by local PII filter).`;
-      }
-      return text;
-    },
     onCloneActivityChange: deps.onCloneActivityChange,
     onClonesChanged: deps.onClonesChanged,
     onCloneTokenUsage: deps.onCloneTokenUsage,

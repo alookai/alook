@@ -24,6 +24,10 @@ const SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 
+function mapAttachmentErrorStatus(status: number): number {
+  return status === 403 || status === 404 || status === 503 || status === 504 ? status : 502;
+}
+
 export type LocalExternalSendAttachment = CachedSelfUploadAttachment;
 
 export interface UpstreamFetchInit {
@@ -123,7 +127,7 @@ export function fetchUpstreamAttachmentViaPool(
             }
           });
           res.on("end", () => {
-            const outStatus = status === 403 || status === 404 ? status : 502;
+            const outStatus = mapAttachmentErrorStatus(status);
             let error = `Attachment unavailable (${attachmentId}: HTTP ${status})`;
             let code: string | undefined;
             let hint: string | undefined;
@@ -146,7 +150,7 @@ export function fetchUpstreamAttachmentViaPool(
           res.on("error", () => {
             finish({
               ok: false,
-              status: status === 403 || status === 404 ? status : 502,
+              status: mapAttachmentErrorStatus(status),
               error: `Attachment unavailable (${attachmentId}: HTTP ${status})`,
             });
           });
@@ -179,11 +183,7 @@ export function fetchUpstreamAttachmentViaPool(
         });
         res.on("end", () => {
           if (settled) return;
-          if (total === 0) {
-            finish({ ok: false, status: 413, error: `Attachment size invalid (${attachmentId})` });
-            return;
-          }
-          const combined = Buffer.concat(chunks, total);
+          const combined = total === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, total);
           const bytes = new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength);
           const rawContentType = firstHeaderValue(res.headers["content-type"]) ?? "application/octet-stream";
           finish({

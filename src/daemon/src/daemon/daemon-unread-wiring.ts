@@ -77,15 +77,9 @@ export interface DaemonLocalServicesDeps {
 }
 
 export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): DaemonLocalServices {
-  const pii = {
-    hasEnabledFilters: (botId: string) => deps.localPiiStore.hasEnabledFilters(botId),
-    filterWithResult: (botId: string, text: string) => deps.localPiiStore.filterWithResult(botId, text),
-    filterBatchWithResult: (botId: string, texts: readonly string[], options?: Parameters<PiiStore["filterBatchWithResult"]>[2]) =>
-      deps.localPiiStore.filterBatchWithResult(botId, texts, options),
-    local: (botId: string, input: Parameters<PiiStore["local"]>[1]) => deps.localPiiStore.local(botId, input),
-  };
+  const piiLog = typeof deps.log.child === "function" ? deps.log.child("pii") : deps.log;
   deps.imConnectorManager?.setEmailApproveSendExecutor?.((command) =>
-    executeEmailApproveSendCommand(deps.imConnectorManager, pii, command),
+    executeEmailApproveSendCommand(deps.imConnectorManager, deps.localPiiStore, command, undefined, { log: piiLog }),
   );
   return {
     ...(deps.machineId ? { machineId: deps.machineId } : {}),
@@ -95,7 +89,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.installSource ? { installSource: deps.installSource } : {}),
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
-    pii,
+    pii: deps.localPiiStore,
     im: {
       sendExternalReply: ({ agentId, externalRef, text, attachments }) =>
         deps.imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
@@ -172,6 +166,7 @@ export function createDaemonCredentialProxyOptions(
 ): CredentialProxyOptions {
   return {
     localServices: deps.localServices,
+    log: typeof deps.log.child === "function" ? deps.log.child("pii") : deps.log,
     ...(deps.resolveOwnerHandle ? { resolveOwnerHandle: deps.resolveOwnerHandle } : {}),
     ...(deps.computerController ? { computerController: deps.computerController } : {}),
     ...(deps.onOpTelemetry ? { onOpTelemetry: deps.onOpTelemetry } : {}),

@@ -2,7 +2,7 @@ import type { ChannelFollowMutation } from "../daemon/channel-follow-watchdog.js
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
-import type { PiiProxy } from "../pii/proxy.js";
+import type { PiiLogSink, PiiProxy } from "../pii/proxy.js";
 import type { ExternalSendResponse, Message } from "../server/contract.js";
 import type { Capability } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
@@ -28,6 +28,7 @@ export interface CredentialProxyOptions {
   onMemoryCommit?: (identity: { agentId: string; launchId: string }, input: { log: string; reset: boolean }) => LocalCommitResult;
   onMemoryCommitResetError?: (agentId: string, error: unknown) => void;
   pii?: PiiProxy;
+  log?: PiiLogSink;
   host?: string;
   port?: number;
   capabilityResolver?: CapabilityResolver;

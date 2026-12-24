@@ -1,12 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { PassThrough } from "node:stream";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
-import { LOCAL_PII_PATH } from "./proxy.js";
+import { filterPiiRequest, LOCAL_PII_PATH, notifyOwnerOnBrokenPiiFilter, writePiiError, type PiiLogSink } from "./proxy.js";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -15,7 +16,7 @@ afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice
 async function fixture(
   withPii = true,
   reply?: { status?: number; body?: string; abort?: boolean },
-  proxyOpts?: { resolveOwnerHandle?: (agentId: string) => string | undefined; piiErrorAlertCooldownMs?: number },
+  proxyOpts?: { resolveOwnerHandle?: (agentId: string) => string | undefined; piiErrorAlertCooldownMs?: number; log?: PiiLogSink },
 ) {
   const directory = mkdtempSync(join(tmpdir(), "pii-proxy-"));
   cleanup.push(() => rmSync(directory, { force: true, recursive: true }));
@@ -573,4 +574,111 @@ it("blocks secrets smuggled inside JSON object keys on PUT /api/community/pages/
   });
   expect(clean.status).toBe(200);
   expect(seen).toHaveLength(1);
+});
+
+it("logs structured metadata without leaking raw content, alerts on PII_CONFIG_UNAVAILABLE/PII_INVALID_SOURCE (not PII_SCAN_TIMEOUT), and logs alert failures", async () => {
+  const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+  const log: PiiLogSink = { warn: (message, fields) => warnings.push({ message, fields }) };
+  const { store, request, seen } = await fixture(true, undefined, {
+    resolveOwnerHandle: () => "gus#1813",
+    piiErrorAlertCooldownMs: 60_000,
+    log,
+  });
+
+  // Normal PII_BLOCKED logs metadata only (zero raw text) and sends no broken-filter DM
+  const blocked = await request("/api/community/channels/resolve/messages", {
+    channel: "/test#1234/general",
+    content: { text: "SUPER_SENSITIVE_alice@example.com" },
+  });
+  expect(blocked.status).toBe(422);
+  expect(warnings).toContainEqual({
+    message: "pii_request_rejected",
+    fields: { botId: "a", route: "channels.messages.send", code: "PII_BLOCKED", filterIds: ["builtin.emails"] },
+  });
+  expect(JSON.stringify(warnings)).not.toContain("SUPER_SENSITIVE");
+  expect(JSON.stringify(warnings)).not.toContain("alice@example.com");
+
+  // PII_CONFIG_UNAVAILABLE and PII_INVALID_SOURCE both fire owner DM alerts
+  vi.spyOn(store, "filterWithResult").mockRejectedValueOnce(new PiiError("PII_CONFIG_UNAVAILABLE"));
+  expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "hello" } })).status).toBe(422);
+  await vi.waitFor(() => expect(seen).toHaveLength(1));
+  expect(seen[0]!.body.content).toMatchObject({ text: expect.stringContaining("configuration is missing or unreadable") });
+
+  vi.spyOn(store, "filterWithResult").mockRejectedValueOnce(new PiiError("PII_INVALID_SOURCE", "custom.broken", { pluginName: "BadSyntax" }));
+  expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "hello" } })).status).toBe(422);
+  await vi.waitFor(() => expect(seen).toHaveLength(2));
+  expect(seen[1]!.body.content).toMatchObject({ text: expect.stringContaining("invalid TypeScript source") });
+
+  // PII_SCAN_TIMEOUT must NOT fire broken-filter owner DM alerts
+  vi.spyOn(store, "filterWithResult").mockRejectedValueOnce(new PiiError("PII_SCAN_TIMEOUT"));
+  expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "hello" } })).status).toBe(422);
+  await new Promise((r) => setTimeout(r, 25));
+  expect(seen).toHaveLength(2);
+
+  // Alert delivery failure logs pii_owner_alert_failed instead of swallowing silently
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("ECONNREFUSED"));
+  try {
+    notifyOwnerOnBrokenPiiFilter({
+      botId: "a",
+      upstreamBaseUrl: "https://alook.test",
+      upstreamToken: "tok",
+      ownerHandle: "gus#1813",
+      error: new PiiError("PII_PLUGIN_FAILED", "custom.x"),
+      cooldowns: new Map(),
+      log,
+    });
+    await vi.waitFor(() => expect(warnings.some((w) => w.message === "pii_owner_alert_failed")).toBe(true));
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+it("windows >16 KiB doc and JSON string payloads, guards writePiiError on closed responses, and settles readJson on close", async () => {
+  const { proxy, store, a, seen } = await fixture();
+  const largeClean = "Ordinary status paragraph without secrets.\n".repeat(700);
+  expect(largeClean.length).toBeGreaterThan(24_000);
+
+  // Clean >16 KiB doc passes via sliding window
+  const docClean = await fetch(`${proxy.url}/api/community/pages/pg_1/doc`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
+    body: JSON.stringify({ markdown: largeClean, title: "Report", ifMatch: '"v1"' }),
+  });
+  expect(docClean.status).toBe(200);
+  expect(seen).toHaveLength(1);
+
+  // Secret at end of >16 KiB doc is caught by windowed scan
+  const docBlocked = await fetch(`${proxy.url}/api/community/pages/pg_1/doc`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
+    body: JSON.stringify({ markdown: `${largeClean}\nContact leak@example.com`, title: "Report", ifMatch: '"v1"' }),
+  });
+  expect(docBlocked.status).toBe(422);
+  expect(await docBlocked.json()).toMatchObject({ code: "PII_BLOCKED" });
+  expect(seen).toHaveLength(1);
+
+  // Secret at end of >16 KiB JSON string value is also caught
+  const jsonBlocked = await fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
+    body: JSON.stringify({ baseVersion: 0, patch: { notes: `${largeClean}\nContact leak2@example.com` } }),
+  });
+  expect(jsonBlocked.status).toBe(422);
+  expect(await jsonBlocked.json()).toMatchObject({ code: "PII_BLOCKED" });
+  expect(seen).toHaveLength(1);
+
+  // writePiiError on destroyed or already-ended response does not throw
+  const destroyedRes = { destroyed: true, writableEnded: false, headersSent: false, writeHead: vi.fn(), end: vi.fn() } as unknown as ServerResponse;
+  expect(() => writePiiError(destroyedRes, new PiiError("PII_UNAVAILABLE"))).not.toThrow();
+  expect(destroyedRes.writeHead).not.toHaveBeenCalled();
+
+  // readJson settles cleanly when client disconnects with close before end
+  const stream = new PassThrough();
+  const fakeReq = Object.assign(stream, {
+    headers: { "content-type": "application/json" },
+  }) as unknown as IncomingMessage;
+  const pending = filterPiiRequest(fakeReq, "a", store);
+  stream.write('{"channel":"/test#1234/general"');
+  stream.destroy();
+  await expect(pending).rejects.toMatchObject({ code: "PII_INVALID_REQUEST" });
 });

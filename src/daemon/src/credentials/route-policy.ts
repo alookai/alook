@@ -1,3 +1,4 @@
+import { isEmailReplyRef } from "@alook/shared/email-trigger-contract";
 import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
@@ -43,7 +44,7 @@ export type RequestTransform =
   | "piiAttachmentUpload"
   | "piiJsonStrings"
   | "piiPageUpload";
-export type ResponseTransform = "syncChannelFollow" | "annotatePii" | "ingestLocalWakes";
+export type ResponseTransform = "syncChannelFollow" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
 export interface LocalityPredicateContext {
@@ -337,13 +338,12 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "send",
     auditOperation: "send",
     requestTransform: "piiExternalSend",
-    responseTransform: ["annotatePii"],
     locality: {
       kind: "local_first",
       shouldHandleLocally: (ctx) =>
         Boolean(
-          ctx.externalRef?.startsWith("ext_wx_")
-          || ctx.externalRef?.startsWith("ext_gm_"),
+          ctx.externalRef
+          && (ctx.externalRef.startsWith("ext_wx_") || isEmailReplyRef(ctx.externalRef)),
         ),
       handler: "localExternalSend",
     },
@@ -368,7 +368,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: "send",
     workThreadAllowed: true,
     requestTransform: "piiSend",
-    responseTransform: ["annotatePii", "ingestLocalWakes"],
+    responseTransform: ["ingestLocalWakes"],
     locality: { kind: "cloud_only" },
   },
   {
@@ -400,7 +400,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: "attachmentUpload",
     workThreadAllowed: true,
     requestTransform: "piiAttachmentUpload",
-    responseTransform: ["annotatePii"],
     responseObserver: "selfUploadCache",
     locality: { kind: "cloud_only" },
   },
@@ -758,7 +757,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     workThreadAllowed: true,
     locality: { kind: "cloud_only" },
     requestTransform: "piiDocWrite",
-    responseTransform: ["annotatePii"],
   },
   {
     id: "pages.state.read",

@@ -99,7 +99,7 @@ describe("Step 1.1: Declarative PROXY_ROUTE_TABLE fail-closed invariants", () =>
 });
 
 describe("Step 1.2: Composable JsonResponsePipeline", () => {
-  it("composes annotatePii on message send and syncChannelFollow on mark property mutations while stripping internal follow delta", async () => {
+  it("enforces local PII blocking on message send and composes syncChannelFollow on mark property mutations while stripping internal follow delta", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pipeline-pii-"));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
     const piiStore = new PiiStore(path.join(dir, "state"));

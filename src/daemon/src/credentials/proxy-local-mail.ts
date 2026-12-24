@@ -29,7 +29,14 @@ import {
   scanTextForPii,
 } from "../pii/attachment-filter.js";
 import { PiiError } from "../pii/evaluator.js";
-import { notifyOwnerOnBrokenPiiFilter, writePiiError, type PiiProxy } from "../pii/proxy.js";
+import {
+  checkTextsForPii,
+  createBotPiiErrorReporter,
+  logPiiFailure,
+  writePiiError,
+  type PiiLogSink,
+  type PiiProxy,
+} from "../pii/proxy.js";
 import { stripTrailingSlashes, type CredentialBroker, type InternalRegistration } from "./credential-broker.js";
 import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
 import type { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
@@ -39,6 +46,7 @@ const APPROVAL_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_RATE_LIMIT_MAX = 20;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const MAX_RATE_LIMIT_KEYS = 256;
+const EMAIL_RECIPIENT_EXCLUDED_FILTERS: ReadonlySet<string> = new Set(["builtin.emails"]);
 
 export interface EmailRateLimitOptions {
   maxRequests?: number;
@@ -98,6 +106,7 @@ export interface LocalMailRouteContext {
   piiAlertCooldowns?: Map<string, number>;
   piiErrorAlertCooldownMs?: number;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
+  log?: PiiLogSink;
 }
 
 type MailOutboundDeps = Omit<LocalMailRouteContext, "req" | "res" | "method" | "requestUrl" | "matched">;
@@ -146,17 +155,40 @@ async function postOwnerApprovalCard(
   return ref ? { ok: true, approvalRef: ref } : { ok: true };
 }
 
+type EmailPiiAlertContext = Partial<
+  Pick<
+    MailOutboundDeps,
+    "broker" | "reg" | "resolveOwnerHandle" | "piiAlertCooldowns" | "piiErrorAlertCooldownMs" | "log"
+  >
+>;
+
 async function enforceEmailPii(
   piiProxy: PiiProxy | undefined,
   botId: string,
-  scan: { subject: string; text: string; to: readonly string[]; cc: readonly string[]; bcc: readonly string[]; attachments: readonly ResolvedApprovalAttachment[] },
-  alert?: Pick<MailOutboundDeps, "broker" | "reg" | "resolveOwnerHandle" | "piiAlertCooldowns" | "piiErrorAlertCooldownMs">,
+  scan: {
+    subject: string;
+    text: string;
+    to: readonly string[];
+    cc: readonly string[];
+    bcc: readonly string[];
+    attachments: readonly ResolvedApprovalAttachment[];
+  },
+  alert?: EmailPiiAlertContext,
 ): Promise<{ ok: true } | { ok: false; error: unknown }> {
-  if (!piiProxy) return { ok: false, error: new PiiError("PII_UNAVAILABLE") };
+  if (!piiProxy) {
+    const err = new PiiError("PII_UNAVAILABLE");
+    logPiiFailure(err, { botId, route: "local.mail", log: alert?.log });
+    return { ok: false, error: err };
+  }
   const deadlineMs = Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS;
   try {
-    for (const value of [scan.subject, scan.text, ...scan.to, ...scan.cc, ...scan.bcc]) {
-      if (value.trim().length > 0) await scanTextForPii(piiProxy, botId, value, deadlineMs);
+    const contentFields = [scan.subject, scan.text].filter((value) => value.trim().length > 0);
+    if (contentFields.length > 0) {
+      await checkTextsForPii(piiProxy, botId, contentFields);
+    }
+    const recipientFields = [...scan.to, ...scan.cc, ...scan.bcc].filter((value) => value.trim().length > 0);
+    if (recipientFields.length > 0) {
+      await checkTextsForPii(piiProxy, botId, recipientFields, { excludePluginIds: EMAIL_RECIPIENT_EXCLUDED_FILTERS });
     }
     for (const att of scan.attachments) {
       const nameStrings: string[] = [];
@@ -176,17 +208,15 @@ async function enforceEmailPii(
     }
     return { ok: true };
   } catch (error) {
-    if (alert?.piiAlertCooldowns) {
-      notifyOwnerOnBrokenPiiFilter({
-        botId,
-        upstreamBaseUrl: alert.broker.upstreamBaseUrl,
-        upstreamToken: alert.reg.runnerKey,
-        ownerHandle: alert.resolveOwnerHandle?.(botId),
-        error,
-        cooldowns: alert.piiAlertCooldowns,
-        ...(alert.piiErrorAlertCooldownMs !== undefined ? { cooldownMs: alert.piiErrorAlertCooldownMs } : {}),
-      });
-    }
+    logPiiFailure(error, { botId, route: "local.mail", log: alert?.log });
+    createBotPiiErrorReporter({
+      broker: alert?.broker,
+      reg: alert?.reg,
+      resolveOwnerHandle: alert?.resolveOwnerHandle,
+      cooldowns: alert?.piiAlertCooldowns,
+      cooldownMs: alert?.piiErrorAlertCooldownMs,
+      log: alert?.log,
+    })(error);
     return { ok: false, error };
   }
 }
@@ -384,6 +414,7 @@ export async function executeEmailApproveSendCommand(
   piiProxy: PiiProxy | undefined,
   command: EmailApproveSendCommand,
   nowMs = Date.now(),
+  opts?: { log?: PiiLogSink },
 ): Promise<EmailApproveSendResultFrame> {
   const base = { type: EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE, requestId: command.requestId, botId: command.botId, approvalId: command.approvalId };
   const fail = (code: Extract<EmailApproveSendResultFrame, { ok: false }>["code"], error: string): EmailApproveSendResultFrame => ({
@@ -417,8 +448,12 @@ export async function executeEmailApproveSendCommand(
     const { payload } = verified.approval;
     const pii = await enforceEmailPii(piiProxy, command.botId, {
       subject: payload.subject, text: payload.body, to: payload.to, cc: payload.cc, bcc: payload.bcc, attachments: verified.attachments,
-    });
-    if (!pii.ok) return fail("pii_blocked", "Blocked by local privacy filter before sending.");
+    }, { log: opts?.log });
+    if (!pii.ok) {
+      const piiCode = pii.error instanceof PiiError ? pii.error.code : "PII_UNAVAILABLE";
+      const suffix = piiCode !== "PII_BLOCKED" ? ` (${piiCode})` : "";
+      return fail("pii_blocked", `Blocked by local privacy filter before sending${suffix}.`);
+    }
 
     const targetRes = connector.resolveOutboundTarget({
       ...(payload.replyRef ? { replyRef: payload.replyRef } : {}),

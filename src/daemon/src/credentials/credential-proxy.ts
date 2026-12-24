@@ -13,7 +13,7 @@ import {
 } from "./credential-broker.js";
 import { isLocalRef } from "../server/contract.js";
 import { PiiError } from "../pii/evaluator.js";
-import { notifyOwnerOnBrokenPiiFilter, writePiiError } from "../pii/proxy.js";
+import { createBotPiiErrorReporter, handlePiiFailure, writePiiError } from "../pii/proxy.js";
 import { WORK_THREADS_PII_ID } from "../pii/store.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
@@ -209,6 +209,7 @@ export async function startCredentialProxy(
           piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
           sendOwnerApprovalCard: options.sendOwnerApprovalCard,
           onOpTelemetry: options.onOpTelemetry,
+          log: options.log,
           emitProxyRequestObservation,
         });
         return;
@@ -308,31 +309,23 @@ export async function startCredentialProxy(
       }
 
       // ── 4. Request transforms (PII send / external-send / ack beacons) ───
+      const piiSubjectId = reg.workThread ? WORK_THREADS_PII_ID : reg.agentId;
       let piiPolicyRevision: string | undefined;
       if (piiProxy?.policyRevision) {
         try {
-          piiPolicyRevision = piiProxy.policyRevision(reg.workThread ? WORK_THREADS_PII_ID : reg.agentId);
+          piiPolicyRevision = piiProxy.policyRevision(piiSubjectId);
         } catch {
           piiPolicyRevision = undefined;
         }
       }
-      const reportPiiError = (error: unknown): void => {
-        if (reg.workThread) return;
-        notifyOwnerOnBrokenPiiFilter({
-          botId: reg.agentId,
-          upstreamBaseUrl: broker.upstreamBaseUrl,
-          upstreamToken: reg.runnerKey,
-          extraHeaders: {
-            [broker.headerNames.agentId]: reg.agentId,
-            [broker.headerNames.client]: broker.clientLabel,
-            [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
-          },
-          ownerHandle: options.resolveOwnerHandle?.(reg.agentId),
-          error,
-          cooldowns: piiAlertCooldowns,
-          cooldownMs: options.piiErrorAlertCooldownMs,
-        });
-      };
+      const reportPiiError = createBotPiiErrorReporter({
+        broker,
+        reg,
+        resolveOwnerHandle: options.resolveOwnerHandle,
+        cooldowns: piiAlertCooldowns,
+        cooldownMs: options.piiErrorAlertCooldownMs,
+        log: options.log,
+      });
       const prepared = await prepareRequestBodyAndAckState({
         req,
         res,
@@ -340,6 +333,7 @@ export async function startCredentialProxy(
         matched,
         piiProxy,
         ackBeacons,
+        log: options.log,
         onPiiError: reportPiiError,
       });
       if (prepared.handled) return;
@@ -348,7 +342,6 @@ export async function startCredentialProxy(
         filteredContentType,
         filteredSendChannel,
         sentAttachmentIds,
-        piiTriggeredFilters,
         extFiltered,
         requestHasAckCursors,
         requestAckPulled,
@@ -422,8 +415,8 @@ export async function startCredentialProxy(
           piiAlertCooldowns,
           piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
           sendOwnerApprovalCard: options.sendOwnerApprovalCard,
+          log: options.log,
           extFiltered,
-          piiTriggeredFilters,
           emitProxyRequestObservation,
         });
         if (handledLocally) return;
@@ -449,16 +442,36 @@ export async function startCredentialProxy(
         });
         if (!attCheck.ok) {
           if (attCheck.kind === "pii") {
-            writePiiError(res, attCheck.error);
-            reportPiiError(attCheck.error);
+            handlePiiFailure(res, attCheck.error, {
+              botId: piiSubjectId,
+              route: `${matched.spec.id}.attachments`,
+              log: options.log,
+              onPiiError: reportPiiError,
+            });
           } else {
-            writePiiError(
-              res,
-              new PiiError("PII_UNAVAILABLE", undefined, {
-                message: attCheck.error,
-                hint: attCheck.hint ?? "Unable to fetch referenced attachment for local PII verification; message was NOT sent.",
-              }),
-            );
+            options.log?.warn("pii_referenced_attachment_fetch_failed", {
+              botId: piiSubjectId,
+              route: `${matched.spec.id}.attachments`,
+              status: attCheck.status,
+              ...(attCheck.code ? { code: attCheck.code } : {}),
+            });
+            if (attCheck.status >= 500) {
+              writeJson(res, attCheck.status, {
+                error: attCheck.error,
+                code: attCheck.code ?? "attachment_fetch_failed",
+                ...(attCheck.hint ? { hint: attCheck.hint } : {}),
+              });
+            } else {
+              const fallbackHint = "Unable to fetch referenced attachment for local PII verification; "
+                + "message was NOT sent.";
+              writePiiError(
+                res,
+                new PiiError("PII_UNAVAILABLE", undefined, {
+                  message: attCheck.error,
+                  hint: attCheck.hint ?? fallbackHint,
+                }),
+              );
+            }
           }
           return;
         }
@@ -548,7 +561,6 @@ export async function startCredentialProxy(
         inboxPullObservationToken,
         filteredBody,
         filteredContentType,
-        piiTriggeredFilters,
         requestHasAckCursors,
         requestAckPulled,
         sentAckChannelIdByRef,
