@@ -16,6 +16,8 @@ import {
   extractChannelRefFromMessageRef,
   intersectWriteScope,
   isBotCapability,
+  isCursorInWriteScope,
+  isDmSidechatRefSyntax,
   isOwnerDmSidechatRef,
   localOnlyClonePolicy,
   normalizeChannelRef,
@@ -987,5 +989,101 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
     });
     expect(h.broker.updateCloneOwnerDm("bot_1", "Maia#6751#6006", BOUND_ID, "/.dm/gus_renamed#1813/#42")).toBe(0);
     expect(narrowedParentClone.clone?.ownerDmRef).toBe(BOUND_REF);
+  });
+
+  it("enforces proxy-scope-guard & proxy-body-helpers edge cases (unbound schedule/approval deny, malformed approval body, 415 gzip, 413 oversized) and bot-policy ref/cursor helpers", async () => {
+    // 1. bot-policy ref & cursor helper edge cases
+    expect(isDmSidechatRefSyntax("")).toBe(false);
+    expect(isDmSidechatRefSyntax("   ")).toBe(false);
+    expect(isDmSidechatRefSyntax("not-a-valid-ref")).toBe(false);
+    expect(isDmSidechatRefSyntax("/.dm/gus#1813/#7")).toBe(true);
+    expect(isOwnerDmSidechatRef("/.dm/gus#1813/#7", "   ")).toBe(false);
+    expect(isOwnerDmSidechatRef("", "gus#1813")).toBe(false);
+    expect(isOwnerDmSidechatRef("not-a-valid-ref", "gus#1813")).toBe(false);
+    expect(isCursorInWriteScope(MAIN_BOT_POLICY, { channel: "/demo#1234/general" })).toBe(true);
+    const allowlist = ownerDmClonePolicy(MAIN_BOT_POLICY, "ch_dm_sc_1", "/.dm/gus#1813/#42");
+    expect(isCursorInWriteScope(allowlist, { channel: "/.dm/gus#1813/#42" })).toBe(true);
+    expect(isCursorInWriteScope(allowlist, { channel: "/.dm/gus#1813/#42", channelId: "ch_other" })).toBe(false);
+
+    // 2. Live proxy edge cases (disablePii so raw approval body flows through readIdentityJsonBuffer)
+    const h = await startBypassHarness({ disablePii: true });
+    const rawPost = async (voucher: string, urlPath: string, body: string, headers: Record<string, string> = {}) => {
+      const res = await fetch(`http://127.0.0.1:${h.proxy.port}${urlPath}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${voucher}`,
+          "content-type": "application/json",
+          ...headers,
+        },
+        body,
+      });
+      return { status: res.status, json: () => res.json() };
+    };
+
+    // Unbound clone explicitly granted schedule:write & approval:request still gets 403 scope_denied
+    // without touching upstream when cloudChannelIds is empty!
+    const unboundSchedAndApproval = h.broker.mint(
+      "bot_1",
+      "unbound_sched_app",
+      {
+        capabilities: new Set<BotCapability>(["chat:read", "chat:write", "schedule:write", "artifact:write"]),
+        writeScope: { kind: "allowlist", localClones: true, cloudChannelIds: new Set(), cloudChannelRefs: new Set() },
+      },
+      "rk_main",
+    );
+    h.upstreamHits.length = 0;
+    const schedPatch = await fetch(
+      `http://127.0.0.1:${h.proxy.port}/api/community/schedule/events/ev_1`,
+      {
+        method: "PATCH",
+        headers: {
+          authorization: `Bearer ${unboundSchedAndApproval.voucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ title: "Updated" }),
+      },
+    );
+    expect(schedPatch.status).toBe(403);
+    expect(await schedPatch.json()).toMatchObject({ code: "scope_denied" });
+    expect(h.upstreamHits).toHaveLength(0);
+
+    const unboundApproval = await rawPost(
+      unboundSchedAndApproval.voucher,
+      "/api/community/bots/creation-requests",
+      JSON.stringify({ requestId: "req-unbound", bots: [] }),
+    );
+    expect(unboundApproval.status).toBe(403);
+    expect(await unboundApproval.json()).toMatchObject({ code: "scope_denied" });
+
+    // Bound clone sending non-object JSON to approval route passes raw buffer without crashing
+    const bound = h.broker.mintClone("bot_1", "Maia#6751#7777", "rk_main", {
+      ownerDmChannelId: "ch_dm_sc_77",
+      ownerDmRef: "/.dm/gus#1813/#77",
+    });
+    const nonObjApproval = await rawPost(
+      bound.voucher,
+      "/api/community/bots/creation-requests",
+      "[1,2,3]",
+    );
+    expect(nonObjApproval.status).toBe(200);
+
+    // Non-identity Content-Encoding (gzip) on policy-inspected JSON route -> 415 unsupported_media_type
+    const gzipRes = await rawPost(
+      bound.voucher,
+      "/api/community/bots/creation-requests",
+      JSON.stringify({ requestId: "req-gzip", bots: [] }),
+      { "content-encoding": "gzip" },
+    );
+    expect(gzipRes.status).toBe(415);
+    expect(await gzipRes.json()).toMatchObject({ code: "unsupported_media_type" });
+
+    // Oversized JSON body (>2 MiB) on policy-inspected JSON route -> 413 payload_too_large
+    const hugeRes = await rawPost(
+      bound.voucher,
+      "/api/community/bots/creation-requests",
+      JSON.stringify({ requestId: "req-huge", pad: "a".repeat(2 * 1024 * 1024 + 1024) }),
+    );
+    expect(hugeRes.status).toBe(413);
+    expect(await hugeRes.json()).toMatchObject({ code: "payload_too_large" });
   });
 });

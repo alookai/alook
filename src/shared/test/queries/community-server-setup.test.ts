@@ -215,6 +215,67 @@ describe("server setup requests on real migrated SQLite", () => {
     expect(replayWithoutTarget.isNew).toBe(false)
     expect(replayWithoutTarget.row.channelId).toBe("sc-setup-active")
 
+    await expect(
+      submitServerSetupRequest(
+        db,
+        "owner",
+        "butler",
+        { requestId: "sc-setup-1", name: "SideSpace", reason: "From sidechat" },
+        { targetChannelId: "other-ch" },
+      ),
+    ).rejects.toMatchObject({ code: "REQUEST_ID_CONFLICT", status: 409 })
+
+    // Simulate concurrent insert race: another request wins the same requestId right before insert.
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("sc-setup-active-2", null, "Setup Sidechat 2", "thread", dm.id, "owner", 0, "now")
+    const origBatch = (db as unknown as { batch: (...args: unknown[]) => Promise<unknown> }).batch
+    let injected = false
+    ;(db as unknown as { batch: (...args: unknown[]) => Promise<unknown> }).batch = async (...args: unknown[]) => {
+      if (!injected) {
+        injected = true
+        sqlite
+          .prepare(
+            "INSERT OR IGNORE INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES (?,?,?,?,?,?,?)",
+          )
+          .run("m-race-win", "sc-setup-active", "butler", "race", "server_setup_request", 99, "now")
+        sqlite
+          .prepare(
+            "INSERT INTO community_server_setup_request (id,requester_id,owner_id,channel_id,message_id,status,spec,created_at) VALUES (?,?,?,?,?,?,?,?)",
+          )
+          .run("sc-setup-race", "butler", "owner", "sc-setup-active", "m-race-win", "pending", JSON.stringify({ name: "RaceSpace", reason: "win", categories: [], channels: [], bots: [] }), "now")
+        throw new Error("UNIQUE constraint failed: community_server_setup_request.id")
+      }
+      return origBatch.apply(db, args)
+    }
+    try {
+      const raceDedup = await submitServerSetupRequest(
+        db,
+        "owner",
+        "butler",
+        { requestId: "sc-setup-race", name: "RaceSpace", reason: "From sidechat" },
+        { targetChannelId: "sc-setup-active" },
+      )
+      expect(raceDedup.isNew).toBe(false)
+      expect(raceDedup.row.channelId).toBe("sc-setup-active")
+
+      injected = false
+      sqlite.prepare("DELETE FROM community_server_setup_request WHERE id = ?").run("sc-setup-race")
+      await expect(
+        submitServerSetupRequest(
+          db,
+          "owner",
+          "butler",
+          { requestId: "sc-setup-race", name: "RaceSpace", reason: "From sidechat" },
+          { targetChannelId: "sc-setup-active-2" },
+        ),
+      ).rejects.toMatchObject({ code: "REQUEST_ID_CONFLICT", status: 409 })
+    } finally {
+      ;(db as unknown as { batch: (...args: unknown[]) => Promise<unknown> }).batch = origBatch
+    }
+
     for (const badChannelId of ["sc-setup-archived", "foreign-setup-ch", dm.id, "missing-ch"]) {
       await expect(
         submitServerSetupRequest(

@@ -203,6 +203,15 @@ vi.mock("@alook/shared/db", () =>
       },
       listEligibleUnreadDms: m.listEligibleUnreadDms,
       listEligibleUnreadGroupDms: m.listEligibleUnreadGroupDms,
+      listEligibleUnreadHomeAndSidechats: async (
+        db: unknown,
+        userId: string,
+        opts: { settings: unknown; dmChannelIds: readonly string[]; groupDmChannelIds: readonly string[]; includePassive?: boolean },
+      ) => ({
+        unreadRows: opts.dmChannelIds.length > 0 ? await m.listEligibleUnreadDms(db, userId, opts) : [],
+        unreadGroupRows: opts.groupDmChannelIds.length > 0 ? await m.listEligibleUnreadGroupDms(db, userId, opts) : [],
+        dmIdsWithSidechats: new Set<string>(),
+      }),
       dismissQuestionTodoWithRevision: m.dismissQuestionTodoWithRevision,
     },
     communityMessage: {

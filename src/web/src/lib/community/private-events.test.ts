@@ -390,4 +390,20 @@ describe("privateEventFromAuditEvent", () => {
       createdAt: "2026-12-20T09:05:00.000Z",
     })
   })
+
+  it("classifies Started sidechat system opener messages with the thread icon", () => {
+    expect(mutedSystemEventFromMessage({
+      id: "sc-sys-1",
+      authorName: "Alice",
+      content: "Started sidechat: Fix OAuth race",
+      createdAt: "2026-12-25T01:00:00.000Z",
+    })).toEqual({
+      id: "sc-sys-1",
+      eventKind: "system",
+      source: "Alice",
+      summary: "Started sidechat: Fix OAuth race",
+      systemIcon: "thread",
+      createdAt: "2026-12-25T01:00:00.000Z",
+    })
+  })
 })

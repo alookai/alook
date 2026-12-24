@@ -199,13 +199,6 @@ export async function resolveDesktopSystemNotificationCandidate(
         assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
         parent = getCommunityDbRegistry(queryClient)?.collections.channels.get(parentId)
       }
-      if (parent?.type === "dm") {
-        return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
-          conversationKind: "dm_thread",
-          channelName: channel.name,
-          parentChannelName: null,
-        })
-      }
       return buildDesktopSystemNotificationCandidate(create, bump, viewerUserId, {
         conversationKind: "group_dm_thread",
         channelName: channel.name,

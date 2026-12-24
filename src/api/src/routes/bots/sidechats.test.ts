@@ -7,6 +7,7 @@ import {
 import type { AnalyticsEngineDataPointShape } from "@alook/shared/analytics"
 import { queries } from "@alook/shared/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createBotSidechatOpenerAndThread } from "../../services/create-channels"
 import { dispatchCommittedMessage } from "../../services/message-dispatcher"
 import { handleHumanSend } from "../../services/message-send"
 import {
@@ -969,5 +970,261 @@ describe("Bot Sidechats, DM Child Threads, Inbox Isolation & Targeted Approval C
     const pullBody = (await pullRes.json()) as { messages: unknown[] }
     expect(pullBody.messages).toEqual([])
     h.sqlite.prepare("UPDATE community_channel SET archived = 0 WHERE id = ?").run(h.ids.dmAliceBotId)
+  })
+
+  it("validates POST /bots/:botId/sidechats error cases: invalid JSON, invalid payload, oversized body, blocked bot, and concurrent opener race recovery", async () => {
+    // 1. Invalid JSON body -> 400
+    const badJson = await h.callApi("/api/community/bots/bot-rw/sidechats", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: "{not-json",
+    })
+    expect(badJson.status).toBe(400)
+
+    // 2. Oversized body (>8 KiB) -> 413
+    const tooLarge = await h.callApi("/api/community/bots/bot-rw/sidechats", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({ title: "a".repeat(10_000) }),
+    })
+    expect(tooLarge.status).toBe(413)
+
+    // 3. Invalid Zod payload (non-string title) -> 400
+    const badPayload = await h.callApi("/api/community/bots/bot-rw/sidechats", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({ title: 12345 }),
+    })
+    expect(badPayload.status).toBe(400)
+
+    // 4. Blocked owner<->bot pair -> 403 blocked
+    h.sqlite
+      .prepare(
+        "INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES (?, ?, ?, 'blocked', '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')",
+      )
+      .run("fr-block-sc", "alice", "bot-rw")
+    const blockedRes = await createSidechat({ title: "Blocked" })
+    expect(blockedRes.status).toBe(403)
+    await expect(blockedRes.json()).resolves.toMatchObject({ error: { code: "blocked" } })
+    h.sqlite.prepare("DELETE FROM community_friendship WHERE id = 'fr-block-sc'").run()
+
+    // 5. Concurrent race dedup paths inside createBotSidechatOpenerAndThread:
+    //    (a) active thread dedup, (b) archived thread restore, (c) missing thread -> 409, (d) deleted opener -> 409
+    const dispatchDeps = { db: h.db, env: h.env, executionCtx: h.execCtx }
+    const fanoutDeps = { db: h.db, env: h.env, executionCtx: h.execCtx }
+    const nonce = "srv:sidechat:bot-rw:c_race_dedup_1"
+    const first = await createBotSidechatOpenerAndThread(dispatchDeps, fanoutDeps, {
+      ownerId: "alice",
+      botId: "bot-rw",
+      ownerBotDmId: h.ids.dmAliceBotId,
+      title: "Race Task",
+      cloneId: "c_race_dedup_1",
+      origin: "bot",
+      clientNonce: nonce,
+    })
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.created).toBe(true)
+
+    // (a) Active dedup replay
+    const replayActive = await createBotSidechatOpenerAndThread(dispatchDeps, fanoutDeps, {
+      ownerId: "alice",
+      botId: "bot-rw",
+      ownerBotDmId: h.ids.dmAliceBotId,
+      title: "Race Task",
+      cloneId: "c_race_dedup_1",
+      origin: "bot",
+      clientNonce: nonce,
+    })
+    expect(replayActive.ok).toBe(true)
+    if (replayActive.ok) {
+      expect(replayActive.created).toBe(false)
+      expect(replayActive.thread.id).toBe(first.thread.id)
+    }
+
+    // (b) Archived dedup replay restores thread to archived: 0
+    h.sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run(first.thread.id)
+    const replayArchived = await createBotSidechatOpenerAndThread(dispatchDeps, fanoutDeps, {
+      ownerId: "alice",
+      botId: "bot-rw",
+      ownerBotDmId: h.ids.dmAliceBotId,
+      title: "Race Task",
+      cloneId: "c_race_dedup_1",
+      origin: "bot",
+      clientNonce: nonce,
+    })
+    expect(replayArchived.ok).toBe(true)
+    if (replayArchived.ok) {
+      expect(replayArchived.created).toBe(false)
+      expect(replayArchived.thread.archived).toBe(0)
+    }
+
+    // (c) Missing thread row for existing opener -> 409
+    h.sqlite.prepare("DELETE FROM community_channel WHERE id = ?").run(first.thread.id)
+    const missingThread = await createBotSidechatOpenerAndThread(dispatchDeps, fanoutDeps, {
+      ownerId: "alice",
+      botId: "bot-rw",
+      ownerBotDmId: h.ids.dmAliceBotId,
+      title: "Race Task",
+      cloneId: "c_race_dedup_1",
+      origin: "bot",
+      clientNonce: nonce,
+    })
+    expect(missingThread).toEqual({
+      ok: false,
+      status: 409,
+      error: "sidechat thread missing for opener",
+    })
+
+    // (d) Soft-deleted opener -> 409
+    h.sqlite
+      .prepare("UPDATE community_message SET deleted_at = '2026-12-20T01:00:00.000Z' WHERE id = ?")
+      .run(first.openerId)
+    const deletedOpener = await createBotSidechatOpenerAndThread(dispatchDeps, fanoutDeps, {
+      ownerId: "alice",
+      botId: "bot-rw",
+      ownerBotDmId: h.ids.dmAliceBotId,
+      title: "Race Task",
+      cloneId: "c_race_dedup_1",
+      origin: "bot",
+      clientNonce: nonce,
+    })
+    expect(deletedOpener).toEqual({
+      ok: false,
+      status: 409,
+      error: "sidechat opener was deleted",
+    })
+  })
+
+  it("handles unassigned decision cards in DM sidechats, targeted inbox pull pre-ack/mentions/auth errors, DM child channel listing, and missing DM thread refs", async () => {
+    const sc = (await (await createSidechat({ title: "Decision & Pull" })).json()) as {
+      channelId: string
+      openerSeq: number
+    }
+    const botSidechatRef = `/.dm/Alice#0001/#${sc.openerSeq}`
+
+    // 1. Bot posts unassigned decision_card in DM sidechat -> auto-assigns owner & appears in owner's attention items
+    const askRes = await h.callApi("/api/community/channels/resolve/messages", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({
+        channel: botSidechatRef,
+        content: { text: "" },
+        question: {
+          summary: "Deploy R5?",
+          questions: [{ question: "Proceed with R5?", options: [{ label: "Ship it" }, { label: "Hold" }] }],
+        },
+      }),
+    })
+    expect(askRes.status).toBe(200)
+    const attentionRes = await h.callApi("/api/community/users/me/attention", {
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+    })
+    expect(attentionRes.status).toBe(200)
+    const attentionBody = (await attentionRes.json()) as {
+      items: Array<{ kind: string; scopeId?: string }>
+    }
+    expect(
+      attentionBody.items.some((item) => item.kind === "question" && item.scopeId === sc.channelId),
+    ).toBe(true)
+
+    // 1b. Decision cards in 1:1 DM, server channel with explicit mention, and unassigned server channel
+    const dmAskRes = await h.callApi("/api/community/channels/resolve/messages", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({
+        channel: "/.dm/Alice#0001",
+        content: { text: "" },
+        question: {
+          summary: "DM question?",
+          questions: [{ question: "Confirm?", options: [{ label: "Yes" }, { label: "No" }] }],
+        },
+      }),
+    })
+    expect(dmAskRes.status).toBe(200)
+
+    const srvMentionAskRes = await h.callApi("/api/community/channels/resolve/messages", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({
+        channel: "/Kernel#0001/general",
+        content: { text: "" },
+        question: {
+          summary: "Server mention question?",
+          mentions: ["@Alice#0001"],
+          questions: [{ question: "Confirm?", options: [{ label: "Yes" }, { label: "No" }] }],
+        },
+      }),
+    })
+    expect(srvMentionAskRes.status).toBe(200)
+
+    const srvUnassignedAskRes = await h.callApi("/api/community/channels/resolve/messages", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({
+        channel: "/Kernel#0001/general",
+        content: { text: "" },
+        question: {
+          summary: "Server unassigned question?",
+          questions: [{ question: "Confirm?", options: [{ label: "Yes" }, { label: "No" }] }],
+        },
+      }),
+    })
+    expect(srvUnassignedAskRes.status).toBe(200)
+
+    // 2. Targeted POST /users/me/inbox/pull error, pre-ack cursor, and mentions-only notification level
+    const badPull = await h.callApi("/api/community/users/me/inbox/pull", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({ channelId: "nonexistent-channel-id" }),
+    })
+    expect(badPull.status).toBe(404)
+
+    // Alice posts a message in sidechat so bot has an unread message to pre-ack and pull
+    const ownerMsg = await h.callApi(`/api/community/channels/${sc.channelId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({ content: "Check this sidechat message" }),
+    })
+    expect(ownerMsg.status).toBe(201)
+    const ownerMsgBody = (await ownerMsg.json()) as { message: { seq: number } }
+
+    // Set channel notification level for bot-rw on sidechat to 'mentions'
+    await queries.communityNotificationSetting.setChannelLevel(h.db, {
+      userId: "bot-rw",
+      channelId: sc.channelId,
+      level: "mentions",
+      actorKind: "bot",
+    })
+    const pullMentions = await h.callApi("/api/community/users/me/inbox/pull", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({
+        channelId: sc.channelId,
+        ack: [{ channel: botSidechatRef, upToSeq: ownerMsgBody.message.seq }],
+      }),
+    })
+    expect(pullMentions.status).toBe(200)
+    const pullMentionsBody = (await pullMentions.json()) as { messages: unknown[] }
+    expect(pullMentionsBody.messages).toEqual([])
+
+    // 3. List child threads under DM parent ref (covers list-channels.ts DM thread resolution)
+    const listChildRes = await h.callApi(
+      `/api/community/servers/resolve/channels?channel=${encodeURIComponent("/.dm/Alice#0001")}`,
+      { headers: h.botHeaders(h.tokens.botRwBearer) },
+    )
+    expect(listChildRes.status).toBe(200)
+    const listChildBody = (await listChildRes.json()) as {
+      channels: Array<{ ref: string; type: string }>
+    }
+    expect(listChildBody.channels.some((c) => c.ref === botSidechatRef && c.type === "thread")).toBe(true)
+
+    // 4. Sending to a non-existent DM sidechat thread ref -> 404 (covers resolve-ref.ts DM_SERVER miss)
+    const missingRefRes = await h.callApi("/api/community/channels/resolve/messages", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({ channel: "/.dm/Alice#0001/#99999", content: { text: "ghost" } }),
+    })
+    expect(missingRefRes.status).toBe(404)
   })
 })

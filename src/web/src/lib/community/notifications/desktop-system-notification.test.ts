@@ -841,4 +841,88 @@ describe("desktop system notification activation bridge", () => {
     expect(registry.collections.channels.get("dm_alli")?.type).toBe("dm")
   })
 
+  it("refetches missing title for a cached unnamed DM sidechat and falls back cleanly on fetch error", async () => {
+    const queryClient = await createClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    const parentDm = {
+      id: "dm_parent_only",
+      serverId: null,
+      categoryId: null,
+      name: null,
+      type: "dm" as const,
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      messageCount: 1,
+      archived: false,
+      lastMessageAt: "2026-12-25T00:00:00.000Z",
+      createdAt: "2026-12-25T00:00:00.000Z",
+    }
+    const unnamedCachedThread = {
+      id: "ch_sc_unnamed",
+      serverId: null,
+      categoryId: null,
+      name: "",
+      type: "thread" as const,
+      topic: "",
+      position: 0,
+      parentChannelId: "dm_parent_only",
+      parentMessageId: "op_unnamed",
+      creatorId: "viewer_1",
+      messageCount: 1,
+      archived: false,
+      lastMessageAt: "2026-12-25T00:03:00.000Z",
+      createdAt: "2026-12-25T00:03:00.000Z",
+    }
+    const toRow = (ch: typeof parentDm | typeof unnamedCachedThread) => ({
+      ...ch,
+      muted: false,
+      tags: [] as string[],
+      pending: false,
+    })
+    registry.collections.channels.utils.writeBatch(() => {
+      registry.collections.channels.utils.writeUpsert(toRow(parentDm))
+      registry.collections.channels.utils.writeUpsert(toRow(unnamedCachedThread))
+    })
+
+    // 1. Cached dm_thread with empty name fetches child metadata to hydrate title
+    channelMetadataMocks.fetch.mockReset()
+    channelMetadataMocks.fetch.mockResolvedValueOnce({
+      ...conversationEntryFromChannel({ ...unnamedCachedThread, name: "Fetched Title" }, "viewer_1"),
+      parent: parentDm,
+    })
+    const hydrated = await resolveDesktopSystemNotificationCandidate(
+      {
+        type: "community:message.create",
+        channelId: "ch_sc_unnamed",
+        parentChannelId: "dm_parent_only",
+        message: { ...create.message, authorId: "bot_alli", authorName: "Alli", content: "Updated" },
+      },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "ch_sc_unnamed" },
+      "viewer_1",
+      queryClient,
+    )
+    expect(hydrated?.title).toBe("Alli · Fetched Title")
+
+    // 2. Cached dm_thread with empty name falls back cleanly when metadata fetch fails
+    registry.collections.channels.utils.writeBatch(() => {
+      registry.collections.channels.utils.writeUpsert(toRow({ ...unnamedCachedThread, id: "ch_sc_fail", name: "" }))
+    })
+    channelMetadataMocks.fetch.mockRejectedValueOnce(new Error("network down"))
+    const fallbackRes = await resolveDesktopSystemNotificationCandidate(
+      {
+        type: "community:message.create",
+        channelId: "ch_sc_fail",
+        parentChannelId: "dm_parent_only",
+        message: { ...create.message, authorId: "bot_alli", authorName: "Alli", content: "Offline msg" },
+      },
+      { type: "community:unread.bump", userId: "viewer_1", channelId: "ch_sc_fail" },
+      "viewer_1",
+      queryClient,
+    )
+    expect(fallbackRes?.title).toBe("Alli")
+  })
+
 })

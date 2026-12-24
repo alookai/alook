@@ -6362,4 +6362,75 @@ describe("memory size reminder integration", () => {
       await h.daemon.stop();
     }
   });
+
+  it("wires sidechat.attach and cloud sidechat agent:wake admission through createDaemon to wake the bound clone directly", async () => {
+    const root = makeTempWorkdir("daemon-sidechat-wake-", "bot_sc_cd");
+    const sockets: FakeSocket[] = [];
+    const cloneDelivered: Array<{ id: string; text: string }> = [];
+    const mainDelivered: Array<{ id: string; text: string }> = [];
+    const cloneSessions: DaemonFakeSession[] = [];
+
+    stubDaemonFetch({
+      realFetch: reminderRealFetch,
+      runnerKey: "runner_bot_sc_cd",
+      bots: [{
+        id: "bot_sc_cd",
+        name: "SideBot",
+        discriminator: "6006",
+        runtime: "codex",
+        ownerName: "gus",
+        ownerDiscriminator: "1813",
+      }],
+      follows: {},
+    });
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_sidechat_cd",
+      serverUrl: "http://server.invalid",
+      workingDirectoryBase: root,
+      daemonDir: root,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => persistentDirectDriver(),
+      sessionFactory: ({ ctx }) => {
+        const isClone = Boolean(ctx.credentialProxy?.preMintedVoucher);
+        const bucket = isClone ? cloneDelivered : mainDelivered;
+        const session = daemonFakeSession({
+          onStart: (input) => bucket.push({ id: input.id, text: input.text }),
+          onSend: (input) => bucket.push({ id: input.id, text: input.text }),
+        });
+        if (isClone) cloneSessions.push(session);
+        return session;
+      },
+      capabilities: [...MAIN_BOT_CAPABILITIES],
+    });
+    try {
+      sockets[0]!.emit("open");
+      await drainEventTasks();
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "sidechat.attach",
+        botId: "bot_sc_cd",
+        channelId: "ch_sc_cd_1",
+        channelRef: "/.dm/gus#1813/#5",
+        title: "Daemon Wiring",
+        origin: "owner",
+      }));
+      await drainEventTasks();
+      mainDelivered.length = 0;
+
+      sockets[0]!.emit("message", makeWakeFrame("bot_sc_cd", {
+        launchId: "launch_sc_cd_1",
+        unreadNotice: {
+          kind: "unread_notice",
+          channel: "/.dm/gus#1813/#5",
+          channelId: "ch_sc_cd_1",
+          latestSeq: 1,
+        },
+      }));
+      await vi.waitFor(() => expect(cloneSessions).toHaveLength(1));
+      expect(cloneDelivered.some((m) => m.text.includes("/.dm/gus#1813/#5"))).toBe(true);
+      expect(mainDelivered).toHaveLength(0);
+    } finally {
+      await daemon.stop();
+    }
+  });
 });

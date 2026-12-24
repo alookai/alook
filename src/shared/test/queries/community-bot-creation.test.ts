@@ -229,6 +229,55 @@ describe("bot creation requests on real migrated SQLite", () => {
     expect(replayWithoutTarget.isNew).toBe(false)
     expect(replayWithoutTarget.row.channelId).toBe("sc-active")
 
+    await expect(
+      submitCreationRequest(
+        db,
+        "owner",
+        "requester",
+        { requestId: "sc-req", bots: [proposal("SideBot")] },
+        { targetChannelId: "other-ch" },
+      ),
+    ).rejects.toMatchObject({ code: "REQUEST_ID_CONFLICT", status: 409 })
+
+    // Simulate concurrent insert race with conflicting targetChannelId.
+    sqlite
+      .prepare(
+        "INSERT INTO community_channel(id,server_id,name,type,parent_channel_id,creator_id,archived,created_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run("sc-active-2", null, "Sidechat 2", "thread", dm.id, "owner", 0, "now")
+    const origBatch = (db as unknown as { batch: (...args: unknown[]) => Promise<unknown> }).batch
+    let injected = false
+    ;(db as unknown as { batch: (...args: unknown[]) => Promise<unknown> }).batch = async (...args: unknown[]) => {
+      if (!injected) {
+        injected = true
+        sqlite
+          .prepare(
+            "INSERT OR IGNORE INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES (?,?,?,?,?,?,?)",
+          )
+          .run("m-race-bot", "sc-active", "requester", "race", "bot_creation_request", 99, "now")
+        sqlite
+          .prepare(
+            "INSERT INTO community_bot_creation_request (id,requester_id,owner_id,channel_id,message_id,status,bots,created_at) VALUES (?,?,?,?,?,?,?,?)",
+          )
+          .run("sc-req-race", "requester", "owner", "sc-active", "m-race-bot", "pending", "[]", "now")
+        throw new Error("UNIQUE constraint failed: community_bot_creation_request.id")
+      }
+      return origBatch.apply(db, args)
+    }
+    try {
+      await expect(
+        submitCreationRequest(
+          db,
+          "owner",
+          "requester",
+          { requestId: "sc-req-race", bots: [proposal("RaceBot")] },
+          { targetChannelId: "sc-active-2" },
+        ),
+      ).rejects.toMatchObject({ code: "REQUEST_ID_CONFLICT", status: 409 })
+    } finally {
+      ;(db as unknown as { batch: (...args: unknown[]) => Promise<unknown> }).batch = origBatch
+    }
+
     for (const badChannelId of ["sc-archived", "foreign-ch", dm.id, "missing-ch"]) {
       await expect(
         submitCreationRequest(

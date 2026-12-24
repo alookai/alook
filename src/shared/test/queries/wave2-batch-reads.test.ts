@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FORUM_ARCHIVE_TAG } from "../../src/constants/community";
 import type { Database } from "../../src/db";
 import { runBatch } from "../../src/db/batch";
-import { batchReadSelfProfile } from "../../src/db/queries/community/batch-reads";
+import { batchReadSelfProfile, resolveChannelRefsBatch } from "../../src/db/queries/community/batch-reads";
 import { recordFirstHumanMessage, recordSignupBaseline } from "../../src/db/queries/product-analytics";
 import { updateProfile } from "../../src/db/queries/community/user-profile";
 import { user } from "../../src/db/schema";
@@ -517,5 +517,41 @@ describe("Wave 2 batched queries & deterministic SQL-wave parity", () => {
 
     const missing = await batchReadSelfProfile(db, "u-missing", { includePendingFirstHumanMessage: true });
     expect(missing).toEqual({ profile: null, viewer: null, pendingFirstHumanMessage: null });
+  });
+
+  it("batchResolveChannelCanonicalRefs resolves DM sidechat threads from both owner and bot perspectives when parent DM is omitted", async () => {
+    await seedUsers(db, [
+      { id: "u-owner", name: "Owner", discriminator: "1001", isBot: false },
+      { id: "u-bot", name: "Helper", discriminator: "2002", isBot: true, ownerUserId: "u-owner" },
+    ]);
+    const dm = await createOrGetDM(db, { userId1: "u-owner", userId2: "u-bot" });
+    await seedMessages(db, [
+      { id: "m-opener", channelId: dm.id, authorId: "u-owner", seq: 7, content: "Started sidechat: Review" },
+    ]);
+    await seedChannels(db, [
+      {
+        id: "ch-sidechat",
+        serverId: null,
+        name: "Review",
+        type: "thread",
+        parentChannelId: dm.id,
+        parentMessageId: "m-opener",
+      },
+    ]);
+
+    const sidechatRow = {
+      id: "ch-sidechat",
+      serverId: null,
+      name: "Review",
+      type: "thread",
+      parentChannelId: dm.id,
+      parentMessageId: "m-opener",
+    };
+
+    const ownerRefs = await resolveChannelRefsBatch(db, "u-owner", [sidechatRow]);
+    expect(ownerRefs.get("ch-sidechat")).toBe("/.dm/Helper#2002/#7");
+
+    const botRefs = await resolveChannelRefsBatch(db, "u-bot", [sidechatRow]);
+    expect(botRefs.get("ch-sidechat")).toBe("/.dm/Owner#1001/#7");
   });
 });

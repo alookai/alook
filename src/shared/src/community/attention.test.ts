@@ -628,3 +628,227 @@ it("accepts optional readState (full/delta) and strictly rejects unknown fields 
     readState: { ...fullReadState, unexpected: true },
   }).success).toBe(false)
 })
+
+it("validates DM sidechat threads and question items in AccountAttentionSnapshotSchema and rejects missing DM parent/profile", () => {
+  const dmSidechatResources = {
+    ...currentResources,
+    channels: [
+      ...currentChannels,
+      { ...fullChannel, id: "dm-1", serverId: null, name: null, type: "dm" as const },
+      { ...fullChannel, id: "dm-sc-1", serverId: null, name: "Sidechat", type: "thread" as const, parentChannelId: "dm-1", parentMessageId: "m-open" },
+    ],
+    memberships: [
+      ...currentResources.memberships,
+      { channelId: "dm-1", userId: "u1", relation: "access" as const, source: "explicit" as const },
+      { channelId: "dm-sc-1", userId: "u1", relation: "access" as const, source: "explicit" as const },
+    ],
+    profiles: [
+      ...currentResources.profiles,
+      { id: "u1", name: "Owner", discriminator: "0001", avatar: "O", avatarVersion: 1 },
+      { id: "u-bot", name: "Bot", discriminator: "0002", avatar: "B", avatarVersion: 1 },
+    ],
+    messages: [
+      ...currentResources.messages,
+      { ...fullMessage, id: "m-open", channelId: "dm-1", type: "system" as const, authorId: "u1", seq: 1, content: "Started sidechat" },
+      { ...fullMessage, id: "m-q1", channelId: "dm-sc-1", type: "question" as const, authorId: "u-bot", seq: 2, content: "Need decision" },
+    ],
+  }
+  const validDmSidechat = {
+    resources: dmSidechatResources,
+    scopes: [{
+      scopeId: "dm-sc-1",
+      serverId: null,
+      channelId: "dm-sc-1",
+      parentChannelId: "dm-1",
+      attentionCount: 1,
+      ordinaryUnread: true,
+      lastUnreadSeq: 2,
+      lastAttentionSeq: 2,
+    }],
+    items: [{
+      id: "question:m-q1",
+      kind: "question" as const,
+      sourceId: "m-q1",
+      scopeId: "dm-sc-1",
+      messageId: "m-q1",
+      actorUserId: "u-bot",
+      createdAt: "2026-09-27T00:01:00.000Z",
+    }],
+    limit: 50,
+    truncated: false,
+    included: {
+      servers: [],
+      channels: [{
+        id: "dm-sc-1",
+        serverId: null,
+        name: "Sidechat",
+        type: "thread" as const,
+        parentChannelId: "dm-1",
+        parentMessageId: "m-open",
+        openerSeq: 1,
+        openerUnread: false,
+        creatorId: "u1",
+        archived: false,
+        lastMessageAt: "2026-09-27T00:01:00.000Z",
+      }],
+      dms: [{
+        id: "dm-1",
+        userId: "u-bot",
+        name: "Bot",
+        discriminator: "0002",
+        avatar: "B",
+        avatarVersion: 1,
+        lastMessageAt: "2026-09-27T00:00:00.000Z",
+        lastUnreadSeq: 1,
+      }],
+      profiles: [{
+        userId: "u-bot",
+        name: "Bot",
+        discriminator: "0002",
+        avatar: "B",
+        avatarVersion: 1,
+      }],
+      messages: [
+        {
+          id: "m-open",
+          channelId: "dm-1",
+          type: "system" as const,
+          authorId: "u1",
+          authorName: "Owner",
+          seq: 1,
+          content: "Started sidechat",
+          createdAt: "2026-09-27T00:00:00.000Z",
+        },
+        {
+          id: "m-q1",
+          channelId: "dm-sc-1",
+          type: "question" as const,
+          authorId: "u-bot",
+          authorName: "Bot",
+          seq: 2,
+          content: "Need decision",
+          createdAt: "2026-09-27T00:01:00.000Z",
+        },
+      ],
+    },
+  }
+  expect(AccountAttentionSnapshotSchema.safeParse(validDmSidechat).success).toBe(true)
+
+  // Missing parent DM in included.dms must fail validation
+  const missingParentDm = structuredClone(validDmSidechat)
+  missingParentDm.included.dms = []
+  expect(AccountAttentionSnapshotSchema.safeParse(missingParentDm).success).toBe(false)
+
+  // Missing parent DM peer profile must fail validation on both scope and question item
+  const missingPeerProfile = structuredClone(validDmSidechat)
+  missingPeerProfile.included.profiles = []
+  expect(AccountAttentionSnapshotSchema.safeParse(missingPeerProfile).success).toBe(false)
+
+  // Group DM side-thread scope + question item (valid and missing memberPreview profile)
+  const groupDmResources = {
+    ...currentResources,
+    channels: [
+      ...currentChannels,
+      { ...fullChannel, id: "grp-1", serverId: null, name: "Squad", type: "group_dm" as const },
+      { ...fullChannel, id: "grp-th-1", serverId: null, name: "Thread", type: "thread" as const, parentChannelId: "grp-1", parentMessageId: "m-grp-open" },
+    ],
+    memberships: [
+      ...currentResources.memberships,
+      { channelId: "grp-1", userId: "u1", relation: "access" as const, source: "explicit" as const },
+      { channelId: "grp-th-1", userId: "u1", relation: "access" as const, source: "explicit" as const },
+    ],
+    profiles: [
+      ...currentResources.profiles,
+      { id: "u1", name: "Owner", discriminator: "0001", avatar: "O", avatarVersion: 1 },
+      { id: "u-bot", name: "Bot", discriminator: "0002", avatar: "B", avatarVersion: 1 },
+    ],
+    messages: [
+      ...currentResources.messages,
+      { ...fullMessage, id: "m-grp-open", channelId: "grp-1", type: "chat" as const, authorId: "u1", seq: 1, content: "Open" },
+      { ...fullMessage, id: "m-grp-q1", channelId: "grp-th-1", type: "question" as const, authorId: "u-bot", seq: 2, content: "Pick one" },
+    ],
+  }
+  const validGroupThread = {
+    resources: groupDmResources,
+    scopes: [{
+      scopeId: "grp-th-1",
+      serverId: null,
+      channelId: "grp-th-1",
+      parentChannelId: "grp-1",
+      attentionCount: 1,
+      ordinaryUnread: true,
+      lastUnreadSeq: 2,
+      lastAttentionSeq: 2,
+    }],
+    items: [{
+      id: "question:m-grp-q1",
+      kind: "question" as const,
+      sourceId: "m-grp-q1",
+      scopeId: "grp-th-1",
+      messageId: "m-grp-q1",
+      actorUserId: "u-bot",
+      createdAt: "2026-09-27T00:01:00.000Z",
+    }],
+    limit: 50,
+    truncated: false,
+    included: {
+      servers: [],
+      channels: [{
+        id: "grp-th-1",
+        serverId: null,
+        name: "Thread",
+        type: "thread" as const,
+        parentChannelId: "grp-1",
+        parentMessageId: "m-grp-open",
+        openerSeq: 1,
+        openerUnread: false,
+        creatorId: "u1",
+        archived: false,
+        lastMessageAt: "2026-09-27T00:01:00.000Z",
+      }],
+      dms: [],
+      groupDms: [{
+        id: "grp-1",
+        name: "Squad",
+        creatorId: "u1",
+        memberCount: 2,
+        memberPreviewIds: ["u-bot"],
+        lastMessageAt: "2026-09-27T00:00:00.000Z",
+        lastUnreadSeq: 1,
+      }],
+      profiles: [{
+        userId: "u-bot",
+        name: "Bot",
+        discriminator: "0002",
+        avatar: "B",
+        avatarVersion: 1,
+      }],
+      messages: [
+        {
+          id: "m-grp-open",
+          channelId: "grp-1",
+          type: "chat" as const,
+          authorId: "u1",
+          authorName: "Owner",
+          seq: 1,
+          content: "Open",
+          createdAt: "2026-09-27T00:00:00.000Z",
+        },
+        {
+          id: "m-grp-q1",
+          channelId: "grp-th-1",
+          type: "question" as const,
+          authorId: "u-bot",
+          authorName: "Bot",
+          seq: 2,
+          content: "Pick one",
+          createdAt: "2026-09-27T00:01:00.000Z",
+        },
+      ],
+    },
+  }
+  expect(AccountAttentionSnapshotSchema.safeParse(validGroupThread).success).toBe(true)
+  const missingGroupMemberProfile = structuredClone(validGroupThread)
+  missingGroupMemberProfile.included.groupDms[0]!.memberPreviewIds = ["u-missing"]
+  expect(AccountAttentionSnapshotSchema.safeParse(missingGroupMemberProfile).success).toBe(false)
+})

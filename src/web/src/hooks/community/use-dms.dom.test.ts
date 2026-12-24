@@ -490,4 +490,26 @@ describe("complete DM read prepublication refusal", () => {
     expect(registry.collections.channels.get("dm-extra")).not.toHaveProperty("futurePinOrder");
     expect(registry.collections.profiles.get("dm-extra-peer")?.name).toBe("dm-extra");
   });
+
+  it("extracts hasSidechatsIds from DM API responses and merges hasSidechats onto projected DMs in useDms", async () => {
+    const { useDms } = await import("./use-dms");
+    const { client, registry } = await createCommunityQueryOwner("viewer");
+    const botDm = Object.assign(dm("dm-bot-sc"), { hasSidechats: true });
+    const plainDm = dm("dm-plain-sc");
+    apiFetchMock.mockResolvedValueOnce({ conversations: [botDm, plainDm] });
+
+    const data = await client.query({ queryKey: communityKeys.dms(), queryFn: dmsProjectedQueryFn(client) });
+    expect(data).toEqual({ ids: ["dm-bot-sc", "dm-plain-sc"], hasSidechatsIds: ["dm-bot-sc"] });
+    expect(registry.collections.channels.get("dm-bot-sc")).toBeDefined();
+
+    let latest: ReturnType<typeof useDms> | undefined;
+    function Probe() {
+      latest = useDms(false, true);
+      return null;
+    }
+    const renderer = render(React.createElement(QueryClientProvider, { client }, React.createElement(Probe)));
+    expect(latest?.dms.find((d) => d.id === "dm-bot-sc")?.hasSidechats).toBe(true);
+    expect(latest?.dms.find((d) => d.id === "dm-plain-sc")?.hasSidechats).toBeUndefined();
+    await act(async () => renderer.unmount());
+  });
 });

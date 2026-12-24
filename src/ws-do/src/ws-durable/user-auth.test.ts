@@ -1586,6 +1586,107 @@ describe("current socket frame version admission", () => {
     }])
   })
 
+  it("splits oversized >64 KiB runtime_update, runtime_snapshot, and companion sidechat_runtime frames into bounded chunks", async () => {
+    const { durable, getWebSockets } = createDO()
+    mockGetValidSessionWithIdentity.mockResolvedValue(OWNER_IDENTITY)
+    const ws = createUnauthSocket("u_owner")
+    getWebSockets.mockReturnValue([ws])
+    await sendAuth(durable, ws)
+    await flushAsyncWork()
+
+    // Seed one existing bot so the oversized replace_machine also exercises removedBotIds splitting.
+    await postOwnedBotRuntime(durable, {
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: [{
+        botId: "bot_removed",
+        online: true,
+        state: "working",
+        clones: [{
+          id: "c_removed_00000001",
+          purpose: "Old task",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+          dmChannelId: "ch_removed",
+          dmChannelRef: "/.dm/gus#1813/#1",
+          origin: "owner",
+        }],
+      }],
+    })
+    ws.send.mockClear()
+
+    // 20 bots * 24 clones with long purpose + dmChannelRef easily exceeds the 64 KiB single-frame browser cap
+    // for BOTH community:bot.runtime_update and community:bot.sidechat_runtime.
+    const bigBots = Array.from({ length: 20 }, (_, bIdx) => ({
+      botId: `bot_big_${String(bIdx).padStart(2, "0")}`,
+      online: true,
+      state: "working" as const,
+      clones: Array.from({ length: 24 }, (_, cIdx) => ({
+        id: `c_b${String(bIdx).padStart(2, "0")}_${String(cIdx).padStart(2, "0")}_12345678`,
+        purpose: `Purpose ${bIdx}-${cIdx} ${"x".repeat(120)}`,
+        status: "working" as const,
+        createdAt: "2026-12-13T10:00:00.000Z",
+        dmChannelId: `ch_sidechat_${bIdx}_${cIdx}_${"y".repeat(48)}`,
+        dmChannelRef: `/.dm/owner_with_long_handle_${"z".repeat(120)}#1813/#${bIdx * 100 + cIdx + 1}`,
+        origin: "owner" as const,
+      })),
+    }))
+
+    const updateRes = await postOwnedBotRuntime(durable, {
+      op: "replace_machine",
+      machineId: "m_1",
+      bots: bigBots,
+    })
+    expect(updateRes.status).toBe(200)
+    await expect(updateRes.json()).resolves.toEqual({ sent: 1, changed: true })
+
+    const updateFrames = readSentFrames<{
+      type: string
+      mode?: string
+      bots?: Array<{ botId: string; clones?: Array<Record<string, unknown>>; bindings?: unknown[] }>
+      removedBotIds?: string[]
+    }>(ws)
+    const runtimeUpdateFrames = updateFrames.filter((f) => f.type === "community:bot.runtime_update")
+    const sidechatUpdateFrames = updateFrames.filter((f) => f.type === "community:bot.sidechat_runtime")
+    // Must split into removal frame + 20 per-bot update frames for both event families
+    expect(runtimeUpdateFrames.length).toBe(21)
+    expect(runtimeUpdateFrames[0]).toMatchObject({ bots: [], removedBotIds: ["bot_removed"] })
+    for (const frame of runtimeUpdateFrames.slice(1)) {
+      expect(frame.bots).toHaveLength(1)
+      for (const clone of frame.bots![0]!.clones ?? []) {
+        expect("dmChannelId" in clone).toBe(false)
+        expect("dmChannelRef" in clone).toBe(false)
+        expect("origin" in clone).toBe(false)
+      }
+    }
+    expect(sidechatUpdateFrames.length).toBe(21)
+    expect(sidechatUpdateFrames[0]).toMatchObject({ mode: "update", bots: [], removedBotIds: ["bot_removed"] })
+    expect(sidechatUpdateFrames.slice(1).every((f) => f.mode === "update" && f.bots?.length === 1 && (f.bots[0]?.bindings?.length ?? 0) === 24)).toBe(true)
+
+    // Authenticating a fresh user socket must split BOTH runtime_snapshot and sidechat_runtime(snapshot)
+    // into an empty snapshot frame followed by per-bot update frames.
+    const ws2 = createUnauthSocket("u_owner")
+    getWebSockets.mockReturnValue([ws, ws2])
+    await sendAuth(durable, ws2)
+    await flushAsyncWork()
+
+    const snapFrames = readSentFrames<{
+      type: string
+      mode?: string
+      bots?: Array<{ botId: string; bindings?: unknown[] }>
+    }>(ws2)
+    const runtimeSnaps = snapFrames.filter((f) => f.type === "community:bot.runtime_snapshot")
+    const runtimeFollowups = snapFrames.filter((f) => f.type === "community:bot.runtime_update")
+    const sidechatSnaps = snapFrames.filter((f) => f.type === "community:bot.sidechat_runtime" && f.mode === "snapshot")
+    const sidechatFollowups = snapFrames.filter((f) => f.type === "community:bot.sidechat_runtime" && f.mode === "update")
+    expect(runtimeSnaps).toHaveLength(1)
+    expect(runtimeSnaps[0]?.bots).toEqual([])
+    expect(runtimeFollowups).toHaveLength(20)
+    expect(sidechatSnaps).toHaveLength(1)
+    expect(sidechatSnaps[0]?.bots).toEqual([])
+    expect(sidechatFollowups).toHaveLength(20)
+  })
+
   it("bounds ownedBotRuntime to MAX_OWNED_BOT_RUNTIME_ENTRIES by evicting oldest bots on overflow", async () => {
     const { durable, getWebSockets } = createDO()
     getWebSockets.mockReturnValue([])

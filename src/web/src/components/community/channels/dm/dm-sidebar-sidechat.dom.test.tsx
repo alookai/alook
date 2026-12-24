@@ -866,4 +866,73 @@ describe("PR #2699 R2 P1 regressions (cold-load chevron, active-DM unread, ghost
     expect(onPickDm).not.toHaveBeenCalled()
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
+
+  it("surfaces toast errors when opening an unbound live sidechat or creating a new sidechat fails", async () => {
+    const failTask: BotCloneSummaryWithSidechat = {
+      id: "c_fail_open",
+      purpose: "Failing Task",
+      status: "working",
+      createdAt: "2026-12-25T01:00:00.000Z",
+      dmChannelId: null,
+    }
+    const { registry, queryClient } = createOwnedBotRegistry({ clones: [failTask] })
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+
+    fetchMock.mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input)
+      if (url.includes("/api/community/bots/bot_alli/sidechats")) {
+        return Promise.resolve(contractJsonResponse({ error: "boom" }, 500))
+      }
+      return Promise.resolve(contractJsonResponse({
+        contractVersion: BUSINESS_SCHEMA_VERSION,
+        channelId: "dm_alli",
+        channel: {
+          id: "dm_alli",
+          type: "dm",
+          serverId: null,
+          categoryId: null,
+          name: null,
+          topic: "",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: null,
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-25T00:00:00.000Z",
+          lastMessageAt: "2026-12-25T01:00:00.000Z",
+          messageCount: 1,
+        },
+        threads: [],
+        page: { hasMore: false, nextCursor: null },
+        included: { messages: [], profiles: [], members: [], tags: [], participantCounts: [] },
+      }))
+    })
+
+    const onPickDm = vi.fn()
+    const view = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmSidebar
+            dms={[botDmRow]}
+            activeDm="dm_alli"
+            onPickDm={onPickDm}
+            onShowFriends={vi.fn()}
+          />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(view.getByTestId(tid.dmBotTasksToggle("bot_alli")))
+    fireEvent.click(view.getByTestId(tid.dmBotTasksRow("c_fail_open")))
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalled()
+    })
+
+    mocks.toastError.mockClear()
+    fireEvent.click(view.getByLabelText("New sidechat"))
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalled()
+    })
+    expect(onPickDm).not.toHaveBeenCalled()
+  })
 })

@@ -938,4 +938,64 @@ describe("useCommunityWs — machines", () => {
       isTauriSpy.mockRestore()
     }
   })
+
+  it("applies community:bot.sidechat_runtime snapshot and update events via handleBotSidechatRuntime", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const { handleBotRuntimeSnapshot, handleBotSidechatRuntime } = await import("./presence-machine-events")
+    const { getCommunityRuntime } = await import("@/stores/community/runtime")
+
+    handleBotRuntimeSnapshot(
+      {
+        type: "community:bot.runtime_snapshot",
+        bots: [{
+          botId: "bot_sc_1",
+          machineId: "m_1",
+          online: true,
+          state: "working",
+          clones: [{
+            id: "c_sc_1",
+            purpose: "Audit",
+            status: "working",
+            createdAt: "2026-12-25T00:00:00.000Z",
+          }],
+        }],
+        snapshotAt: "2026-12-25T00:00:00.000Z",
+      },
+      { queryClient: capturedQueryClient },
+    )
+
+    handleBotSidechatRuntime(
+      {
+        type: "community:bot.sidechat_runtime",
+        mode: "snapshot",
+        bots: [{
+          botId: "bot_sc_1",
+          bindings: [{
+            cloneId: "c_sc_1",
+            dmChannelId: "ch_sc_1",
+            dmChannelRef: "/.dm/gus#1813/#3",
+            origin: "owner",
+          }],
+        }],
+      },
+      { queryClient: capturedQueryClient },
+    )
+    expect(getCommunityRuntime(capturedQueryClient).ws.get().botRuntimeById.get("bot_sc_1")?.clones[0]).toMatchObject({
+      id: "c_sc_1",
+      dmChannelId: "ch_sc_1",
+      dmChannelRef: "/.dm/gus#1813/#3",
+      origin: "owner",
+    })
+
+    handleBotSidechatRuntime(
+      {
+        type: "community:bot.sidechat_runtime",
+        mode: "update",
+        bots: [],
+        removedBotIds: ["bot_sc_1"],
+      },
+      { queryClient: capturedQueryClient },
+    )
+    expect(getCommunityRuntime(capturedQueryClient).ws.get().botRuntimeById.get("bot_sc_1")?.clones[0]?.dmChannelId).toBeUndefined()
+  })
 })

@@ -75,37 +75,14 @@ export const usersDmsRoutes = new Hono<AppEnv>()
     const ownedBotDmIds = rows
       .filter((r) => r.otherUserIsBot === true && r.otherUserOwnerUserId === auth.userId)
       .map((r) => r.id)
-    let unreadRows: Awaited<ReturnType<typeof queries.communityInbox.listEligibleUnreadDms>>
-    let unreadGroupRows: Awaited<ReturnType<typeof queries.communityInbox.listEligibleUnreadGroupDms>>
-    let dmIdsWithSidechats: Set<string>
-    if (typeof queries.communityInbox.listEligibleUnreadHomeAndSidechats === "function") {
-      ;({ unreadRows, unreadGroupRows, dmIdsWithSidechats } =
-        await queries.communityInbox.listEligibleUnreadHomeAndSidechats(db, auth.userId, {
-          settings,
-          dmChannelIds: readableDmIds,
-          groupDmChannelIds,
-          ownedBotDmIds,
-          includePassive: true,
-        }))
-    } else {
-      ;[unreadRows, unreadGroupRows] = await Promise.all([
-        readableDmIds.length > 0
-          ? queries.communityInbox.listEligibleUnreadDms(db, auth.userId, {
-              settings,
-              dmChannelIds: readableDmIds,
-              includePassive: true,
-            })
-          : Promise.resolve([]),
-        groupDmChannelIds.length > 0
-          ? queries.communityInbox.listEligibleUnreadGroupDms(db, auth.userId, {
-              settings,
-              groupDmChannelIds,
-              includePassive: true,
-            })
-          : Promise.resolve([]),
-      ])
-      dmIdsWithSidechats = new Set()
-    }
+    const { unreadRows, unreadGroupRows, dmIdsWithSidechats } =
+      await queries.communityInbox.listEligibleUnreadHomeAndSidechats(db, auth.userId, {
+        settings,
+        dmChannelIds: readableDmIds,
+        groupDmChannelIds,
+        ownedBotDmIds,
+        includePassive: true,
+      })
 
     const unreadByChannelId = new Map(unreadRows.map((row) => [row.channelId, row.lastUnreadSeq]))
     const unreadGroupByChannelId = new Map(

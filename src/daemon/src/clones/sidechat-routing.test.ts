@@ -1119,4 +1119,110 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
     });
     await vi.waitFor(() => expect(mainManagerDeliver).toHaveBeenCalledTimes(2));
   });
+
+  it("soft-deletes expired inactive owner-DM sidechat clones (active and hibernated), rejects duplicate soft-delete, and restores cloud wake when steer() throws", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-sidechat-lifecycle-"));
+    const mainWorkdir = path.join(tmpDir, "main-wd");
+    const stateDir = path.join(tmpDir, "clones-state");
+    fs.mkdirSync(mainWorkdir, { recursive: true });
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:1",
+      voucherDir: path.join(tmpDir, "vouchers"),
+    });
+
+    let steerShouldThrow = false;
+    const errors: unknown[] = [];
+    const sessions = new Map<string, ReturnType<typeof createFakeCloneSession>>();
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      inactivityDeleteMs: 50,
+      maxLifetimeMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Maia#6751",
+        name: "Maia",
+        ownerHandle: "gus#1813",
+        runnerKey: "rk_main",
+        capabilities: [...MAIN_BOT_CAPABILITIES],
+        online: true,
+        workingDirectory: mainWorkdir,
+      }),
+      openSession: async ({ clone }) => {
+        const fake = createFakeCloneSession({
+          onSend: async (input) => {
+            if (input.steer && steerShouldThrow) {
+              steerShouldThrow = false;
+              throw new Error("steer pipe broken");
+            }
+            return { delivered: true };
+          },
+        });
+        sessions.set(clone.handle, fake);
+        return fake.session;
+      },
+      deliverToMain: () => true,
+      onError: (_agentId, _handle, err) => {
+        errors.push(err);
+      },
+    });
+    cleanups.push(() => runtime.closeAll());
+
+    // 1. Active owner-DM sidechat clone expires via inactivity -> soft-deleted (preserved in deleted list, recoverable)
+    const attachedActive = await runtime.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_sc_exp_active",
+      channelRef: "/.dm/gus#1813/#11",
+      title: "Active Expire",
+      origin: "owner",
+    });
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_sc_exp_active", { channel: "/.dm/gus#1813/#11", latestSeq: 1 })).toBe(true);
+    await vi.waitFor(() => expect(sessions.has(attachedActive.handle)).toBe(true));
+    const activeFake = sessions.get(attachedActive.handle)!;
+    activeFake.emit({ type: "turn_started" });
+
+    // Also test steer() throwing mid-turn while delivering a cloud wake -> restores pending wake & calls onError
+    steerShouldThrow = true;
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_sc_exp_active", {
+      channel: "/.dm/gus#1813/#11",
+      latestSeq: 2,
+    })).toBe(true);
+    await vi.waitFor(() => expect(errors.length).toBeGreaterThanOrEqual(1));
+    // When the busy turn finishes, the restored pending cloud wake is delivered cleanly!
+    activeFake.emit({ type: "turn_completed" });
+    await vi.waitFor(() =>
+      expect(activeFake.sent.filter((s) => !s.steer && s.text.includes("/.dm/gus#1813/#11")).length).toBeGreaterThanOrEqual(2),
+    );
+    activeFake.emit({ type: "turn_completed" });
+
+    // 2. Hibernated (non-active) owner-DM sidechat clone also soft-deletes cleanly on inactivity expiry
+    const attachedHibernated = await runtime.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_sc_exp_hib",
+      channelRef: "/.dm/gus#1813/#12",
+      title: "Hibernated Expire",
+      origin: "owner",
+    });
+    expect(runtime.wakeCloneForOwnerDm("bot_1", "ch_sc_exp_hib", { channel: "/.dm/gus#1813/#12", latestSeq: 1 })).toBe(true);
+    await vi.waitFor(() => expect(sessions.has(attachedHibernated.handle)).toBe(true));
+    sessions.get(attachedHibernated.handle)!.emit({ type: "turn_completed" });
+    await runtime.hibernateAgentClones("bot_1");
+
+    // Wait past inactivityDeleteMs (50ms) and trigger expiry sweep via listActiveClones
+    await new Promise((r) => setTimeout(r, 90));
+    expect(runtime.listActiveClones("bot_1")).toEqual([]);
+
+    // Duplicate soft-delete on an already soft-deleted sidechat clone throws 404 with recover hint
+    await expect(runtime.deleteClone("bot_1", attachedHibernated.handle)).rejects.toMatchObject({
+      status: 404,
+      code: "clone_not_found",
+    });
+    const recovered = await runtime.recoverClone("bot_1", attachedHibernated.handle);
+    expect(recovered.recovered).toBe(attachedHibernated.handle);
+    expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_sc_exp_hib")?.handle).toBe(attachedHibernated.handle);
+  });
 });
