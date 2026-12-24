@@ -453,7 +453,12 @@ export async function removeCloneInHost(
     // Synchronously claim removal in the store BEFORE any `await` so concurrent
     // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
     const existing = isSoft
-      ? host.store.softDeleteClone(agentId, clean, now, (evicted) => host.cleanupPurgedAgentClones?.(agentId, evicted, true))
+      ? host.store.softDeleteClone(
+          agentId,
+          clean,
+          now,
+          (evicted) => host.cleanupPurgedAgentClones?.(agentId, evicted, true),
+        )
       : host.store.deleteClone(agentId, clean);
     host.clearGcTimer(key);
     const inFlight = host.inFlightStarts.get(key);

@@ -4,10 +4,10 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { gzipSync } from "node:zlib";
+import { MAIN_BOT_CAPABILITIES } from "./bot-policy";
 import {
   CredentialBroker,
   DEFAULT_CAPABILITY_RESOLVER,
-  MAIN_BOT_CAPABILITIES,
   startCredentialProxy,
   type Capability,
   type CredentialBrokerConfig,

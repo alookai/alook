@@ -6,7 +6,10 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete, scoped projection of main bot, max 32 active)")
+    .description(
+      "manage local clones in /.local/clones (list|create|delete|recover; 72h soft-delete,"
+      + " scoped projection of main bot, max 32 active)",
+    )
     .addHelpText(
       "after",
       [
@@ -17,7 +20,8 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         "  - Messages sent to /.local/clones have no 1 KiB body cap (only cloud channels are capped at 1 KiB; text-only, no attachments).",
         "  - One clone per task: before `clone create`, prefer reusing a clone with similar context (if that clone was deleted within 72h, run `clone list --deleted` and `clone recover --handle <handle>` to resume it).",
         "  - `clone delete --handle <handle>` soft-deletes the clone (stops it and removes it from /.local/clones, keeping its handle and session context for 72h before automatic hard-delete); run `clone list --deleted` to list recoverable clones.",
-        "  - Inspect active clones (handle, status, purpose, backend, model, ownerDmRef, origin, total) with `alook clone list`.",
+        "  - Inspect active clones (handle, status, purpose, backend, model, ownerDmRef, origin, total)"
+        + " with `alook clone list`.",
       ].join("\n"),
     )
     .exitOverride();

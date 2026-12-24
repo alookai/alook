@@ -216,16 +216,17 @@ describe("work_thread_machine route security contract", () => {
     const poisonedPolicyTable: readonly ProxyRouteSpec[] = [
       ...PROXY_ROUTE_TABLE,
       {
-        id: "synthetic.unmapped.read",
+        id: "synthetic.legacy.flags",
         methods: ["GET"],
         pattern: /^\/api\/community\/synthetic-unmapped$/,
-        capability: "read",
+        requiredCapability: "chat:read",
         auditOperation: null,
-        cloneReadAllowed: true,
         locality: { kind: "cloud_only" },
-      },
+        ...({ cloneReadAllowed: true, workThreadAllowed: true } as Record<string, unknown>),
+      } as ProxyRouteSpec,
     ]
-    const missingApiReport = crossCheckApiAndRoutePolicy(scanAllWorkThreadApiRoutes(ROOT), poisonedPolicyTable)
-    expect(missingApiReport.violations.some((v) => v.includes('route-policy -> API allowlist mismatch: GET "synthetic.unmapped.read"'))).toBe(true)
+    const legacyFlagReport = crossCheckApiAndRoutePolicy(scanAllWorkThreadApiRoutes(ROOT), poisonedPolicyTable)
+    expect(legacyFlagReport.violations.some((v) => v.includes('route-policy "synthetic.legacy.flags": legacy cloneReadAllowed'))).toBe(true)
+    expect(legacyFlagReport.violations.some((v) => v.includes('route-policy "synthetic.legacy.flags": legacy workThreadAllowed'))).toBe(true)
   })
 })

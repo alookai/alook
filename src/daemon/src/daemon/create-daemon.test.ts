@@ -37,7 +37,8 @@ import type {
 import { AgentRouter } from "../manager/agent-router";
 import { WsControlChannel } from "../server/ws-control-channel";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
-import { CredentialBroker, MAIN_BOT_CAPABILITIES, MAIN_BOT_POLICY } from "../credentials/credential-proxy";
+import { MAIN_BOT_CAPABILITIES, MAIN_BOT_POLICY } from "../credentials/bot-policy";
+import { CredentialBroker } from "../credentials/credential-proxy";
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import {
   DAEMON_SELF_SLEEP_TIMEOUT_MS,
@@ -1315,7 +1316,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       reg: {
         agentId: "bot_1",
         launchId: "launch_1",
-        capabilities: new Set(MAIN_BOT_CAPABILITIES),
+        policy: MAIN_BOT_POLICY,
         policy: MAIN_BOT_POLICY,
         voucherFile: "/unused",
         runnerKey: "runner_test",

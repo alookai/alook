@@ -2,33 +2,16 @@ import * as http from "http";
 import * as https from "https";
 import { URL } from "url";
 import {
-  BOT_CAPABILITIES,
-  CLONE_DENY,
-  MAIN_BOT_CAPABILITIES,
-  MAIN_BOT_POLICY,
-  attenuatePolicy,
   authorizeCapability,
-  authorizeProxyRequest,
-  bindOwnerDmScope,
-  isBotCapability,
-  localOnlyClonePolicy,
-  ownerDmClonePolicy,
-  policyFromCapabilities,
+  singleBoundCloudChannelId,
   type BotCapability,
   type BotPolicy,
-  type PolicyDecision,
-  type PolicyNarrowing,
-  type ProxyAuthorizationTarget,
-  type ScopeTargetKind,
-  type WriteScope,
 } from "./bot-policy.js";
 import {
   CredentialBroker,
   type Capability,
-  type CloneOrigin,
   type CloneVoucherIdentity,
   type CredentialBrokerConfig,
-  type MintCloneOptions,
   type ProxyHeaderNames,
   type VoucherCheck,
   type VoucherRegistration,
@@ -81,25 +64,12 @@ import { DEFAULT_UPSTREAM_TIMEOUT_MS, matchProxyRoute, type MatchedProxyRoute } 
 
 export type { ChannelFollowMutation as LocalChannelFollowMutationInput } from "../daemon/channel-follow-watchdog.js";
 export {
-  BOT_CAPABILITIES,
-  CLONE_DENY,
   CredentialBroker,
   DEFAULT_CAPABILITY_RESOLVER,
-  MAIN_BOT_CAPABILITIES,
-  MAIN_BOT_POLICY,
-  attenuatePolicy,
-  authorizeCapability,
-  authorizeProxyRequest,
-  bindOwnerDmScope,
-  isBotCapability,
-  localOnlyClonePolicy,
-  ownerDmClonePolicy,
-  policyFromCapabilities,
   type BotCapability,
   type BotPolicy,
   type Capability,
   type CapabilityResolver,
-  type CloneOrigin,
   type CloneVoucherIdentity,
   type CredentialBrokerConfig,
   type CredentialProxyOptions,
@@ -107,18 +77,12 @@ export {
   type InboxPullObservationFailure,
   type InboxPullObservationFailureReason,
   type LocalExternalSendAttachment,
-  type MintCloneOptions,
-  type PolicyDecision,
-  type PolicyNarrowing,
-  type ProxyAuthorizationTarget,
   type ProxyHeaderNames,
   type RunningProxy,
-  type ScopeTargetKind,
   type UpstreamFetchInit,
   type UpstreamFetchResponse,
   type VoucherCheck,
   type VoucherRegistration,
-  type WriteScope,
 };
 
 const DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS = 180_000;
@@ -300,8 +264,13 @@ export async function startCredentialProxy(
         return;
       }
 
-      // Unbound clone inbox pull resolves strictly locally in `/.local/clones` (identity routing, not permission).
-      if (reg.clone && !reg.clone.ownerDmChannelId && matched.spec.id === "users.inbox.pull" && clonesService) {
+      // Unbound scoped vouchers resolve `users.inbox.pull` strictly locally (fail-closed if clonesService is absent).
+      const boundCloudChannelId = singleBoundCloudChannelId(reg.policy);
+      if (
+        reg.policy.writeScope.kind === "allowlist"
+        && !boundCloudChannelId
+        && matched.spec.id === "users.inbox.pull"
+      ) {
         await dispatchLocalInboxPull({
           req,
           res,
@@ -429,9 +398,9 @@ export async function startCredentialProxy(
         if (handled) return;
       }
 
-      // Bound clone cloud `inbox pull` is strictly scoped to its `ownerDmChannelId`.
-      if (reg.clone?.ownerDmChannelId && matched.spec.id === "users.inbox.pull") {
-        filteredBody = injectBoundInboxPullChannelId(filteredBody, reg.clone.ownerDmChannelId);
+      // Bound scoped voucher cloud `inbox pull` is strictly scoped to its bound cloud channelId.
+      if (boundCloudChannelId && matched.spec.id === "users.inbox.pull") {
+        filteredBody = injectBoundInboxPullChannelId(filteredBody, boundCloudChannelId);
         filteredContentType = "application/json";
       }
 
@@ -623,7 +592,7 @@ export async function startCredentialProxy(
         onPullSettled: reg.clone ? undefined : onPullSettled,
         pendingPullObservations,
         reportInboxPullObservationError,
-        ...(isInboxPull && clonesService && (!reg.clone || Boolean(reg.clone.ownerDmChannelId))
+        ...(isInboxPull && clonesService && (reg.policy.writeScope.kind === "all" || Boolean(boundCloudChannelId))
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
                 try {

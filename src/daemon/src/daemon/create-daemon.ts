@@ -13,6 +13,7 @@ import {
   poolToBackends,
   type AccountPool,
 } from "../accounts/index.js";
+import { isOwnerDmSidechatRef } from "../credentials/bot-policy.js";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { createLazyComputerDriverController } from "../credentials/proxy-local-computer.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
@@ -627,8 +628,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onTelemetry: telemetry.recordWsControlTelemetry,
     shouldBypassWakeCoordinator: (cmd) =>
       Boolean(
-        cmd.unreadNotice.channelId
-        && localClonesRef?.runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId),
+        isOwnerDmSidechatRef(cmd.unreadNotice.channel)
+        || (cmd.unreadNotice.channelId
+          && localClonesRef?.runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId)),
       ),
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),

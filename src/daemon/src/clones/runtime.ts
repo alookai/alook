@@ -14,7 +14,7 @@ import type { CloneOrigin, CredentialBroker, VoucherRegistration } from "../cred
 import {
   attachCloneSidechatInHost,
   bindCloneOwnerDmInHost,
-  type PendingCloudWakeNotice,
+  SidechatCoordinator,
   type SidechatAttachInput,
   type SidechatAttachResult,
 } from "./sidechat.js";
@@ -173,7 +173,7 @@ export class LocalCloneRuntime {
   private readonly gcTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private softDeleteGcTimer: ReturnType<typeof setInterval> | null = null;
   private readonly clearEpochs = new Map<string, number>();
-  private readonly pendingCloudWakes = new Map<string, PendingCloudWakeNotice>();
+  private readonly sidechat = new SidechatCoordinator();
   private readonly mainWakeInFlight = new Set<string>();
   private readonly mainWakeDirty = new Map<string, string>();
   private readonly sendRetryBaseMs: number;
@@ -232,17 +232,9 @@ export class LocalCloneRuntime {
         this.terminateCloneWithNotice(agentId, handle, reasonText),
       postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
         this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
-      takePendingCloudWake: (agentId, handle) => {
-        const k = entryKey(agentId, handle);
-        const notice = this.pendingCloudWakes.get(k) ?? null;
-        if (notice) this.pendingCloudWakes.delete(k);
-        return notice;
-      },
-      restorePendingCloudWake: (agentId, handle, notice) => {
-        const k = entryKey(agentId, handle);
-        const existing = this.pendingCloudWakes.get(k);
-        if (!existing || notice.latestSeq >= existing.latestSeq) this.pendingCloudWakes.set(k, notice);
-      },
+      takePendingCloudWake: (agentId, handle) => this.sidechat.takePendingCloudWake(agentId, handle),
+      restorePendingCloudWake: (agentId, handle, notice) =>
+        this.sidechat.restorePendingCloudWake(agentId, handle, notice),
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
@@ -389,8 +381,16 @@ export class LocalCloneRuntime {
     );
   }
 
-  attachSidechat(input: SidechatAttachInput): Promise<SidechatAttachResult> {
-    return attachCloneSidechatInHost(
+  trackSidechatAttach<T>(botId: string, channelId: string, task: () => Promise<T>): Promise<T> {
+    return this.sidechat.queueAttach(botId, channelId, task);
+  }
+
+  awaitPendingSidechatAttach(botId: string, channelId: string): Promise<void> {
+    return this.sidechat.awaitPendingAttach(botId, channelId);
+  }
+
+  attachSidechat(input: SidechatAttachInput, options?: { alreadyQueued?: boolean }): Promise<SidechatAttachResult> {
+    const run = () => attachCloneSidechatInHost(
       {
         store: this.store,
         broker: this.opts.broker,
@@ -401,12 +401,14 @@ export class LocalCloneRuntime {
           this.expireInactiveClones(agentId);
         },
         armGcTimer: (agentId, handle) => this.armGcTimer(agentId, handle),
+        recoverClone: (agentId, handle) => this.recoverClone(agentId, handle),
         onClonesChanged: this.opts.onClonesChanged,
         postCloneNoticeAndWake: (agentId, handle, mainHandle, reasonText) =>
           this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       },
       input,
     );
+    return options?.alreadyQueued ? run() : this.sidechat.queueAttach(input.botId, input.channelId, run);
   }
 
   wakeCloneForOwnerDm(
@@ -417,11 +419,11 @@ export class LocalCloneRuntime {
     if (this.closing) return false;
     const clone = this.store.resolveCloneByOwnerDmChannelId(agentId, channelId);
     if (!clone) return false;
-    const k = entryKey(agentId, clone.handle);
-    const prev = this.pendingCloudWakes.get(k);
-    if (!prev || notice.latestSeq >= prev.latestSeq) {
-      this.pendingCloudWakes.set(k, { channelId, channel: notice.channel, latestSeq: notice.latestSeq });
-    }
+    this.sidechat.enqueueCloudWake(agentId, clone.handle, {
+      channelId,
+      channel: notice.channel,
+      latestSeq: notice.latestSeq,
+    });
     this.store.touchCloneActivity(agentId, clone.handle);
     this.wakeClone(agentId, clone.handle);
     return true;
@@ -468,9 +470,6 @@ export class LocalCloneRuntime {
     mainHandle: string,
     reasonText: string,
   ): Promise<void> {
-    if (this.closing) return;
-    const main = this.opts.resolveMainAgent(agentId);
-    if (!main) return;
     if (this.closing || !this.opts.resolveMainAgent(agentId)) return;
     this.store.appendCloneNotice(agentId, handle, mainHandle, null, reasonText);
     this.wakeMainBot(agentId, mainHandle);
@@ -608,7 +607,7 @@ export class LocalCloneRuntime {
     mode: "soft_delete" | "hard_delete",
   ): Promise<{ handle: string; deletedAtMs: number }> {
     const clean = normalizeHandle(handleRaw);
-    if (clean) this.pendingCloudWakes.delete(entryKey(agentId, clean));
+    if (clean) this.sidechat.clearCloneWake(agentId, clean);
     return removeCloneInHost(this.lifecycleHost, agentId, handleRaw, mode);
   }
 

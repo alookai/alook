@@ -1,6 +1,7 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import type { HostAgentActivity } from "@alook/shared";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
+import { isOwnerDmSidechatRef } from "../credentials/bot-policy.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { buildBotHostConfig } from "../clones/runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
@@ -381,12 +382,24 @@ export function createDaemonRouter(args: {
           routeWakeToClone: async (cmd) => {
             const channelId = cmd.unreadNotice.channelId;
             if (!channelId) return false;
-            if (!args.localClones!.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId)) {
+            const clones = args.localClones!;
+            await clones.awaitPendingSidechatAttach(cmd.agentId, channelId);
+            const existing = clones.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId);
+            const isSidechatRef = isOwnerDmSidechatRef(cmd.unreadNotice.channel);
+            if (!existing && !isSidechatRef) {
               return false;
             }
             await args.botSync.ensureBotEnrolled(cmd.agentId);
             args.ensureAgentWorkdir?.(cmd.agentId);
-            return args.localClones!.wakeCloneForOwnerDm(cmd.agentId, channelId, {
+            if (!existing) {
+              await clones.attachSidechat({
+                botId: cmd.agentId,
+                channelId,
+                channelRef: cmd.unreadNotice.channel,
+                origin: "owner",
+              });
+            }
+            return clones.wakeCloneForOwnerDm(cmd.agentId, channelId, {
               channel: cmd.unreadNotice.channel,
               latestSeq: cmd.unreadNotice.latestSeq,
             });

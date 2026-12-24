@@ -140,7 +140,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   });
 
   const responseTransforms: JsonResponseTransform[] = [];
-  if (declaredResponseTransforms.includes("syncChannelFollow")) {
+  if (declaredResponseTransforms.includes("syncChannelFollow") && reg.policy.writeScope.kind === "all") {
     responseTransforms.push(
       createSyncChannelFollowTransform({
         agentId: reg.agentId,
@@ -193,7 +193,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   }
   outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
   outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
-  outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
+  outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.policy.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {
     outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
   }

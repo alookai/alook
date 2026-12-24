@@ -10,7 +10,7 @@ import {
   bindOwnerDmScope,
   isBotCapability,
   localOnlyClonePolicy,
-  normalizeChannelRef,
+  normalizeChannelRefOrLower,
   ownerDmClonePolicy,
   policyFromCapabilities,
   type BotCapability,
@@ -72,7 +72,6 @@ export interface VoucherRegistration {
 export interface InternalRegistration {
   agentId: string;
   launchId: string;
-  capabilities: Set<Capability>;
   policy: BotPolicy;
   parentPolicy?: BotPolicy;
   voucherFile: string;
@@ -174,7 +173,6 @@ export class CredentialBroker {
     this.registrations.set(voucher, {
       agentId,
       launchId,
-      capabilities: new Set(capabilities),
       policy,
       voucherFile,
       runnerKey,
@@ -210,7 +208,7 @@ export class CredentialBroker {
 
     const cleanChannelId = opts.ownerDmChannelId?.trim() || undefined;
     const cleanChannelRef = opts.ownerDmRef?.trim()
-      ? (normalizeChannelRef(opts.ownerDmRef) ?? opts.ownerDmRef.trim().toLowerCase())
+      ? normalizeChannelRefOrLower(opts.ownerDmRef)
       : undefined;
     const policy = cleanChannelId && cleanChannelRef
       ? ownerDmClonePolicy(parentPolicy, cleanChannelId, cleanChannelRef)
@@ -226,7 +224,6 @@ export class CredentialBroker {
     this.registrations.set(voucher, {
       agentId,
       launchId,
-      capabilities: new Set(capabilities),
       policy,
       parentPolicy,
       voucherFile,
@@ -243,7 +240,7 @@ export class CredentialBroker {
     ownerDmRef: string,
   ): number {
     const cleanId = ownerDmChannelId.trim();
-    const cleanRef = normalizeChannelRef(ownerDmRef) ?? ownerDmRef.trim().toLowerCase();
+    const cleanRef = normalizeChannelRefOrLower(ownerDmRef);
     if (!cleanId || !cleanRef) return 0;
     const targetLower = cloneHandle.trim().replace(/^@+/, "").toLowerCase();
     let updated = 0;
@@ -261,7 +258,6 @@ export class CredentialBroker {
         ownerDmRef: cleanRef,
       };
       reg.policy = bindOwnerDmScope(reg.policy, cleanId, cleanRef, reg.parentPolicy ?? MAIN_BOT_POLICY);
-      reg.capabilities = new Set(reg.policy.capabilities);
       updated += 1;
     }
     return updated;

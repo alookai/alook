@@ -14,7 +14,7 @@ import {
 import { authorizeProxyRequest } from "./bot-policy.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import { normalizeContentEncoding, readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
+import { readIdentityJsonBuffer, writeJson } from "./proxy-body-helpers.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
 const STRICT_POS_INT_RE = /^[1-9]\d*$/;
@@ -95,21 +95,8 @@ async function readStrictJsonObject(
   res: http.ServerResponse,
   maxBytes = 32 * 1024,
 ): Promise<Record<string, unknown> | null> {
-  if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-    req.resume();
-    writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-    return null;
-  }
-  const raw = await readBoundedRawBody(req, maxBytes);
-  if (res.destroyed) return null;
-  if (!raw.ok) {
-    if (raw.reason === "too_large") {
-      writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-    } else if (!res.writableEnded) {
-      res.destroy();
-    }
-    return null;
-  }
+  const raw = await readIdentityJsonBuffer(req, res, maxBytes);
+  if (!raw.ok) return null;
   if (raw.body.byteLength === 0) return {};
   try {
     const parsed = JSON.parse(raw.body.toString("utf8")) as unknown;
@@ -155,21 +142,8 @@ export async function checkLocalRefBodyBarrier(params: {
     if (req.headers["content-length"] === undefined && req.headers["transfer-encoding"] === undefined) {
       return { handled: false };
     }
-    if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-      req.resume();
-      writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-      return { handled: true };
-    }
-    const raw = await readBoundedRawBody(req, 256 * 1024);
-    if (res.destroyed) return { handled: true };
-    if (!raw.ok) {
-      if (raw.reason === "too_large") {
-        writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-      } else if (!res.writableEnded) {
-        res.destroy();
-      }
-      return { handled: true };
-    }
+    const raw = await readIdentityJsonBuffer(req, res, 256 * 1024);
+    if (!raw.ok) return { handled: true };
     bodyBuf = raw.body;
   }
 

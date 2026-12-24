@@ -1,5 +1,5 @@
 import { assertNever } from "@alook/shared";
-import { formatRef, isLocalClonesRef, parseRef } from "../server/contract.js";
+import { formatRef, isLocalClonesRef, isLocalRef, parseRef } from "../server/contract.js";
 
 export const BOT_CAPABILITIES = [
   "chat:read",
@@ -42,7 +42,8 @@ export type ScopeTargetKind =
   | "body_channel_ref"
   | "query_ref"
   | "body_source_msg_ref"
-  | "schedule_item_guard";
+  | "schedule_item_guard"
+  | "ack_cursors_body";
 
 export interface PolicyNarrowing {
   readonly deny?: readonly BotCapability[];
@@ -61,6 +62,7 @@ export interface ProxyAuthorizationTarget {
   readonly scheduleItemSourceChannelId?: string | null;
   readonly scheduleItemNewSourceRef?: string | null;
   readonly scheduleItemReadFailed?: boolean;
+  readonly ackCursors?: readonly unknown[] | null;
 }
 
 export type PolicyDecision =
@@ -97,6 +99,28 @@ export function normalizeChannelRef(raw: string): string | null {
   }
 }
 
+export function isOwnerDmSidechatRef(raw: string): boolean {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return false;
+  try {
+    const parsed = parseRef(lower);
+    return parsed.server === ".dm" && parsed.threadRootSeq !== undefined && parsed.seq === undefined;
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeChannelRefOrLower(raw: string): string {
+  return normalizeChannelRef(raw) ?? raw.trim().toLowerCase();
+}
+
+export function singleBoundCloudChannelId(policy: BotPolicy): string | undefined {
+  if (policy.writeScope.kind !== "allowlist" || policy.writeScope.cloudChannelIds.size !== 1) {
+    return undefined;
+  }
+  return [...policy.writeScope.cloudChannelIds][0];
+}
+
 export function extractChannelRefFromMessageRef(raw: string): string | null {
   const lower = raw.trim().toLowerCase();
   if (!lower) return null;
@@ -122,7 +146,7 @@ function normalizeScope(scope: WriteScope): WriteScope {
   }
   const refs = new Set<string>();
   for (const ref of scope.cloudChannelRefs) {
-    const normalized = normalizeChannelRef(ref) ?? ref.trim().toLowerCase();
+    const normalized = normalizeChannelRefOrLower(ref);
     if (normalized) refs.add(normalized);
   }
   return {
@@ -196,14 +220,15 @@ export function ownerDmClonePolicy(
   parent: BotPolicy,
   ownerDmChannelId: string,
   ownerDmRef: string,
+  localClones = true,
 ): BotPolicy {
   const cleanId = ownerDmChannelId.trim();
-  const cleanRef = normalizeChannelRef(ownerDmRef) ?? ownerDmRef.trim().toLowerCase();
+  const cleanRef = normalizeChannelRefOrLower(ownerDmRef);
   return attenuatePolicy(parent, {
     deny: CLONE_DENY,
     writeScope: {
       kind: "allowlist",
-      localClones: true,
+      localClones,
       cloudChannelIds: cleanId ? new Set([cleanId]) : new Set<string>(),
       cloudChannelRefs: cleanRef ? new Set([cleanRef]) : new Set<string>(),
     },
@@ -220,7 +245,9 @@ export function bindOwnerDmScope(
     allow: [...policy.capabilities],
     deny: CLONE_DENY,
   });
-  return ownerDmClonePolicy(capBoundedParent, ownerDmChannelId, ownerDmRef);
+  const preserveLocalClones =
+    policy.writeScope.kind === "allowlist" ? policy.writeScope.localClones : true;
+  return ownerDmClonePolicy(capBoundedParent, ownerDmChannelId, ownerDmRef, preserveLocalClones);
 }
 
 function denyScope(error: string): PolicyDecision {
@@ -363,6 +390,31 @@ export function authorizeProxyRequest(
           : null;
         if (!nextChannelRef || !scope.cloudChannelRefs.has(nextChannelRef)) {
           return denyScope("updated schedule source message channel is outside voucher writeScope");
+        }
+      }
+      return { allowed: true };
+    }
+    case "ack_cursors_body": {
+      if (scope.cloudChannelIds.size === 0 && scope.cloudChannelRefs.size === 0) {
+        return denyScope("inbox ack is outside voucher writeScope");
+      }
+      const cursors = targetCtx.ackCursors;
+      if (!Array.isArray(cursors) || cursors.length === 0) {
+        return denyScope("inbox ack requires a non-empty cursors array within voucher writeScope");
+      }
+      for (const entry of cursors) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          return denyScope("inbox ack cursor entry is invalid");
+        }
+        const rec = entry as Record<string, unknown>;
+        const rawChannel = typeof rec.channel === "string" ? rec.channel.trim() : "";
+        if (!rawChannel || isLocalRef(rawChannel) || !refAllowed(rawChannel, scope.cloudChannelRefs)) {
+          return denyScope("inbox ack cursor channel is outside voucher writeScope");
+        }
+        if (rec.channelId !== undefined && rec.channelId !== null) {
+          if (typeof rec.channelId !== "string" || !scope.cloudChannelIds.has(rec.channelId.trim())) {
+            return denyScope("inbox ack cursor channelId is outside voucher writeScope");
+          }
         }
       }
       return { allowed: true };

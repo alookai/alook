@@ -1356,7 +1356,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     const makeDaemonClones = () => createDaemonLocalCloneRuntime({
       stateRootDir,
       broker,
-      capabilities: ["read", "send"],
+      capabilities: ["chat:read", "chat:write"],
       agentCliPath: undefined,
       workdirFor: () => mainDir,
       daemonSessionFactory: async ({ ctx, runtimeConfig }) => {

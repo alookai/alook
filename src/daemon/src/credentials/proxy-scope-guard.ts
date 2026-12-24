@@ -2,30 +2,16 @@ import type * as http from "http";
 import type { URL } from "url";
 import {
   authorizeProxyRequest,
+  singleBoundCloudChannelId,
   type ProxyAuthorizationTarget,
 } from "./bot-policy.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachment-transport.js";
-import { normalizeContentEncoding, readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
+import { parseJsonObjectFromBuffer, readIdentityJsonBuffer, writeJson } from "./proxy-body-helpers.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
 const APPROVAL_CARD_ROUTE_IDS = new Set(["bots.creationRequests", "servers.setupRequests"]);
 const MAX_POLICY_JSON_BODY_BYTES = 256 * 1024;
-
-function parseJsonObjectFromBuffer(body: Buffer | undefined): Record<string, unknown> | null {
-  if (!body || body.byteLength === 0) return null;
-  const sliced = body.byteLength >= 3 && body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf
-    ? body.subarray(3)
-    : body;
-  try {
-    const parsed = JSON.parse(new TextDecoder("utf-8").decode(sliced)) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 export function checkPreBodyScopePolicy(params: {
   res: http.ServerResponse;
@@ -77,7 +63,7 @@ async function fetchScheduleItemSourceChannelId(params: {
         authorization: `Bearer ${reg.runnerKey}`,
         [broker.headerNames.agentId.toLowerCase()]: reg.agentId,
         [broker.headerNames.client.toLowerCase()]: broker.clientLabel,
-        [broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
+        [broker.headerNames.capabilities.toLowerCase()]: [...reg.policy.capabilities].join(","),
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -88,8 +74,9 @@ async function fetchScheduleItemSourceChannelId(params: {
     const eventObj = root.event && typeof root.event === "object" && !Array.isArray(root.event)
       ? (root.event as Record<string, unknown>)
       : root;
-    const sourceMessage = eventObj.sourceMessage && typeof eventObj.sourceMessage === "object" && !Array.isArray(eventObj.sourceMessage)
-      ? (eventObj.sourceMessage as Record<string, unknown>)
+    const rawSourceMsg = eventObj.sourceMessage;
+    const sourceMessage = rawSourceMsg && typeof rawSourceMsg === "object" && !Array.isArray(rawSourceMsg)
+      ? (rawSourceMsg as Record<string, unknown>)
       : null;
     const candidate =
       (typeof sourceMessage?.channelId === "string" ? sourceMessage.channelId : null)
@@ -201,6 +188,12 @@ export async function checkPostBodyScopePolicy(params: {
         : { scheduleItemReadFailed: true };
       break;
     }
+    case "ack_cursors_body": {
+      target = {
+        ackCursors: Array.isArray(bodyObj?.cursors) ? bodyObj.cursors : null,
+      };
+      break;
+    }
   }
 
   const decision = authorizeProxyRequest(reg.policy, matched, target);
@@ -222,8 +215,8 @@ export async function maybeInjectBoundApprovalTargetChannelId(params: {
   if (!APPROVAL_CARD_ROUTE_IDS.has(matched.spec.id) || reg.policy.writeScope.kind === "all") {
     return { handled: false, filteredBody };
   }
-  const ownerDmChannelId = reg.clone?.ownerDmChannelId;
-  if (!ownerDmChannelId || !reg.policy.writeScope.cloudChannelIds.has(ownerDmChannelId)) {
+  const ownerDmChannelId = singleBoundCloudChannelId(reg.policy);
+  if (!ownerDmChannelId) {
     req.resume();
     writeJson(res, 403, {
       error: "approval card requests require a bound cloud channel in voucher writeScope",
@@ -233,21 +226,8 @@ export async function maybeInjectBoundApprovalTargetChannelId(params: {
   }
   let bodyBuf = filteredBody;
   if (bodyBuf === undefined) {
-    if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-      req.resume();
-      writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-      return { handled: true };
-    }
-    const raw = await readBoundedRawBody(req, MAX_POLICY_JSON_BODY_BYTES);
-    if (res.destroyed) return { handled: true };
-    if (!raw.ok) {
-      if (raw.reason === "too_large") {
-        writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-      } else if (!res.writableEnded) {
-        res.destroy();
-      }
-      return { handled: true };
-    }
+    const raw = await readIdentityJsonBuffer(req, res, MAX_POLICY_JSON_BODY_BYTES);
+    if (!raw.ok) return { handled: true };
     bodyBuf = raw.body;
   }
   const obj = parseJsonObjectFromBuffer(bodyBuf);

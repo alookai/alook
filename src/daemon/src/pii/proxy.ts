@@ -40,7 +40,7 @@ export function createBotPiiErrorReporter(params: {
   const extraHeaders = {
     [broker.headerNames.agentId]: reg.agentId,
     [broker.headerNames.client]: broker.clientLabel,
-    [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
+    [broker.headerNames.capabilities]: [...reg.policy.capabilities].join(","),
   };
   return (error: unknown) => {
     notifyOwnerOnBrokenPiiFilter({

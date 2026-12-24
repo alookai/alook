@@ -235,14 +235,18 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
   state.deletedClones.delete(lower);
   const savedThreads = state.deletedCloneThreads.get(lower);
   state.deletedCloneThreads.delete(lower);
+  const ownerDmConflict = Boolean(
+    deleted.ownerDmChannelId
+    && [...state.clones.values()].some((c) => c.ownerDmChannelId === deleted.ownerDmChannelId),
+  );
   const restored: LocalCloneRecord = {
     handle: deleted.handle, purpose: deleted.purpose, status: "idle", createdAt: deleted.createdAt,
     lastSpokeAt: now, recoveredAt: now,
     ...(deleted.externalSessionId ? { externalSessionId: deleted.externalSessionId } : {}),
     ...(deleted.backendId ? { backendId: deleted.backendId } : {}),
     ...(deleted.override ? { override: { ...deleted.override } } : {}),
-    ...(deleted.ownerDmChannelId ? { ownerDmChannelId: deleted.ownerDmChannelId } : {}),
-    ...(deleted.ownerDmRef ? { ownerDmRef: deleted.ownerDmRef } : {}),
+    ...(!ownerDmConflict && deleted.ownerDmChannelId ? { ownerDmChannelId: deleted.ownerDmChannelId } : {}),
+    ...(!ownerDmConflict && deleted.ownerDmRef ? { ownerDmRef: deleted.ownerDmRef } : {}),
     ...(deleted.origin ? { origin: deleted.origin } : {}),
   };
   state.clones.set(lower, restored);

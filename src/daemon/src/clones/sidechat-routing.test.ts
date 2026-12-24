@@ -4,12 +4,13 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CredentialBroker, MAIN_BOT_CAPABILITIES, startCredentialProxy } from "../credentials/credential-proxy.js";
+import { MAIN_BOT_CAPABILITIES, isOwnerDmSidechatRef } from "../credentials/bot-policy.js";
+import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
+import { createDaemonRouter } from "../daemon/daemon-manager-wiring.js";
 import { registerDaemonWsHandlers } from "../daemon/daemon-ws-handlers.js";
-import { AgentRouter } from "../manager/agent-router.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
-import { computeOpaqueCloneId, matchCloneRecordById } from "./sidechat.js";
+import { SidechatCoordinator, computeOpaqueCloneId, matchCloneRecordById } from "./sidechat.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -215,6 +216,48 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       ownerDmRef: "/.dm/gus#1813/#99",
       origin: "owner",
     });
+
+    // 5. P1 #2: Duplicate ownerDmChannelId on recover strips conflicting binding; attachSidechat refuses silent rebind hijack!
+    await rt2.deleteClone("bot_1", ownerAttached.handle, { soft: true });
+    // Bind a replacement clone to ch_dm_99 while old clone is soft-deleted
+    const freshClone = await rt2.createClone("bot_1", "Replacement sidechat owner");
+    expect(rt2.bindOwnerDm("bot_1", freshClone.handle, { channelId: "ch_dm_99", channelRef: "/.dm/gus#1813/#99" })).not.toBeNull();
+    // Recover old clone -> MUST recover as local-only (ownerDmChannelId stripped so two active clones never own ch_dm_99!)
+    rt2.recoverClone("bot_1", ownerAttached.handle);
+    const recoveredOld = rt2.store.getClone("bot_1", ownerAttached.handle)!;
+    expect(recoveredOld.ownerDmChannelId).toBeUndefined();
+    expect(recoveredOld.ownerDmRef).toBeUndefined();
+    expect(rt2.resolveCloneByOwnerDmChannelId("bot_1", "ch_dm_99")?.handle).toBe(freshClone.handle);
+
+    // Passing freshClone's cloneId for a DIFFERENT channelId must NOT hijack freshClone off ch_dm_99!
+    const freshOpaqueId = computeOpaqueCloneId("bot_1", freshClone.handle);
+    const nonHijacked = await rt2.attachSidechat({
+      botId: "bot_1",
+      channelId: "ch_dm_200",
+      channelRef: "/.dm/gus#1813/#200",
+      title: "Separate sidechat",
+      cloneId: freshOpaqueId,
+      origin: "bot",
+    });
+    expect(nonHijacked.created).toBe(true);
+    expect(nonHijacked.handle).not.toBe(freshClone.handle);
+    expect(rt2.resolveCloneByOwnerDmChannelId("bot_1", "ch_dm_99")?.handle).toBe(freshClone.handle);
+    expect(rt2.resolveCloneByOwnerDmChannelId("bot_1", "ch_dm_200")?.handle).toBe(nonHijacked.handle);
+    // Direct store bindOwnerDm also refuses to rebind an already-bound clone or duplicate an active channelId
+    expect(rt2.bindOwnerDm("bot_1", freshClone.handle, { channelId: "ch_dm_201", channelRef: "/.dm/gus#1813/#201" })).toBeNull();
+    expect(rt2.bindOwnerDm("bot_1", recoveredOld.handle, { channelId: "ch_dm_99", channelRef: "/.dm/gus#1813/#99" })).toBeNull();
+
+    // Direct SidechatCoordinator helper coverage (restorePendingCloudWake / clearAgent / clearAll)
+    const coord = new SidechatCoordinator();
+    coord.restorePendingCloudWake("bot_x", "Maia#6751#1111", { channelId: "c1", channel: "/.dm/gus#1813/#1", latestSeq: 2 });
+    coord.restorePendingCloudWake("bot_x", "Maia#6751#1111", { channelId: "c1", channel: "/.dm/gus#1813/#1", latestSeq: 5 });
+    expect(coord.takePendingCloudWake("bot_x", "Maia#6751#1111")?.latestSeq).toBe(5);
+    coord.enqueueCloudWake("bot_x", "Maia#6751#1111", { channelId: "c1", channel: "/.dm/gus#1813/#1", latestSeq: 6 });
+    coord.clearAgent("bot_x");
+    expect(coord.takePendingCloudWake("bot_x", "Maia#6751#1111")).toBeNull();
+    coord.enqueueCloudWake("bot_y", "Maia#6751#2222", { channelId: "c2", channel: "/.dm/gus#1813/#2", latestSeq: 7 });
+    coord.clearAll();
+    expect(coord.takePendingCloudWake("bot_y", "Maia#6751#2222")).toBeNull();
   });
 
   it("handles WS sidechat.attach frames and routes agent:wake by channelId strictly to the bound clone without waking main bot or stalling WakeCoordinator", async () => {
@@ -280,7 +323,10 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
         return sock as never;
       },
       shouldBypassWakeCoordinator: (cmd) =>
-        Boolean(cmd.unreadNotice.channelId && runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId)),
+        Boolean(
+          isOwnerDmSidechatRef(cmd.unreadNotice.channel)
+          || (cmd.unreadNotice.channelId && runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, cmd.unreadNotice.channelId)),
+        ),
     });
     channel.connect();
     await vi.waitFor(() => expect(channel.status).toBe("open"));
@@ -325,7 +371,16 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       refreshMachineQuotas: () => {},
     });
 
-    const router = new AgentRouter({
+    const downstreamCommandSpy = vi.fn();
+    channel.onCommand(downstreamCommandSpy);
+
+    const router = createDaemonRouter({
+      opts: {
+        runtimeReport: [{ id: "codex-cli", status: "healthy" }],
+        hostname: "test-host",
+        daemonVersion: "0.1.0",
+        deviceFingerprint: "fp",
+      },
       manager: {
         register: mainManagerRegister,
         deliver: mainManagerDeliver,
@@ -334,17 +389,19 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
         liveAgentActivities: () => [],
       } as never,
       channel,
-      runtimeReport: [{ id: "codex-cli", status: "healthy" }],
-      onBeforeAgent: ensureBotEnrolled,
-      routeWakeToClone: async (cmd) => {
-        const channelId = cmd.unreadNotice.channelId;
-        if (!channelId || !runtime.resolveCloneByOwnerDmChannelId(cmd.agentId, channelId)) return false;
-        await ensureBotEnrolled(cmd.agentId);
-        return runtime.wakeCloneForOwnerDm(cmd.agentId, channelId, {
-          channel: cmd.unreadNotice.channel,
-          latestSeq: cmd.unreadNotice.latestSeq,
-        });
-      },
+      machineService: undefined as never,
+      botSync: { ensureBotEnrolled } as never,
+      telemetry: {
+        dailyTokenUsage: { timeZone: "UTC" },
+        providerQuotaSnapshots: () => [],
+        activeAgentIds: () => [],
+        resyncActivities: () => [],
+      } as never,
+      localClones: runtime,
+      e2eePubKey: "pk",
+      hostFingerprint: "hfp",
+      appendRecentContext: async (prompt) => prompt,
+      log: { child: () => ({ info: () => {}, warn: warnLog, error: () => {}, debug: () => {} }) } as never,
     });
     await router.start();
 
@@ -414,7 +471,85 @@ describe("Clone Owner Sidechat persistence, hot-binding, sidechat.attach & agent
       status: "ok",
     });
 
-    // 5. Errors during sidechat.attach are caught & logged cleanly without crashing the daemon
+    // 5. P1 #1a: sidechat.attach + immediate agent:wake race while ensureBotEnrolled is still in-flight!
+    const existingForRace = await runtime.createClone("bot_1", "Race target clone");
+    const existingRaceId = computeOpaqueCloneId("bot_1", existingForRace.handle);
+    let releaseEnroll!: () => void;
+    ensureBotEnrolled.mockImplementationOnce(() => new Promise<void>((r) => { releaseEnroll = r; }));
+
+    downstreamCommandSpy.mockClear();
+    const raceAttachAccepted = await channel.ingestCommand({
+      type: "sidechat.attach",
+      botId: "bot_1",
+      channelId: "ch_race_55",
+      channelRef: "/.dm/gus#1813/#55",
+      title: "Raced attach",
+      cloneId: existingRaceId,
+      origin: "bot",
+    });
+    expect(raceAttachAccepted).toBe(true);
+    // sidechat.attach returned WS_CONTROL_COMMAND_CONSUMED so downstream listeners never received it
+    expect(downstreamCommandSpy).not.toHaveBeenCalled();
+
+    // Immediately fire agent:wake BEFORE ensureBotEnrolled completes!
+    const wakePromise = channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_race_55",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#55",
+        channelId: "ch_race_55",
+        latestSeq: 1,
+      },
+    });
+    // Release enroll -> attach finishes binding existingForRace, then wake delivers to THAT exact clone (no duplicate!)
+    releaseEnroll();
+    await wakePromise;
+    await vi.waitFor(() => {
+      expect(cloneSessions.get(existingForRace.handle)?.sent.length).toBe(1);
+    });
+    expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_race_55")?.handle).toBe(existingForRace.handle);
+    expect(mainManagerDeliver).toHaveBeenCalledTimes(1);
+
+    // 6. P1 #1b: unbound DM child thread agent:wake (offline creation) auto-attaches clone & delivers without waking main bot!
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_offline_88",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#88",
+        channelId: "ch_offline_88",
+        latestSeq: 4,
+      },
+    });
+    await vi.waitFor(() => expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_offline_88")).not.toBeNull());
+    const offlineClone = runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_offline_88")!;
+    await vi.waitFor(() => expect(cloneSessions.get(offlineClone.handle)?.sent.length).toBe(1));
+    expect(mainManagerDeliver).toHaveBeenCalledTimes(1);
+
+    // Soft-delete offlineClone, then wake again -> auto-RECOVERS the exact same clone (no duplicate spawned!)
+    await runtime.deleteClone("bot_1", offlineClone.handle, { soft: true });
+    expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_offline_88")).toBeNull();
+    await channel.ingestCommand({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_recover_88",
+      config: { runtime: "codex-cli" },
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/gus#1813/#88",
+        channelId: "ch_offline_88",
+        latestSeq: 5,
+      },
+    });
+    await vi.waitFor(() => expect(runtime.resolveCloneByOwnerDmChannelId("bot_1", "ch_offline_88")?.handle).toBe(offlineClone.handle));
+    expect(mainManagerDeliver).toHaveBeenCalledTimes(1);
+
+    // 7. Errors during sidechat.attach are caught & logged cleanly without crashing the daemon
     ensureBotEnrolled.mockRejectedValueOnce(new Error("enroll failed"));
     const errAccepted = await channel.ingestCommand({
       type: "sidechat.attach",

@@ -78,7 +78,7 @@ export function createRemoteTunnelClient(deps: {
     authorization: `Bearer ${reg.runnerKey}`,
     [deps.broker.headerNames.agentId.toLowerCase()]: reg.agentId,
     [deps.broker.headerNames.client.toLowerCase()]: deps.broker.clientLabel,
-    [deps.broker.headerNames.capabilities.toLowerCase()]: [...reg.capabilities].join(","),
+    [deps.broker.headerNames.capabilities.toLowerCase()]: [...reg.policy.capabilities].join(","),
     ...(extra ?? {}),
   });
 

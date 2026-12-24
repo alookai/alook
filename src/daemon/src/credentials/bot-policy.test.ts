@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildCliSystemPrompt } from "../drivers/system-prompt.js";
 import {
   BOT_CAPABILITIES,
   CLONE_DENY,
@@ -15,6 +16,7 @@ import {
   extractChannelRefFromMessageRef,
   intersectWriteScope,
   isBotCapability,
+  isOwnerDmSidechatRef,
   localOnlyClonePolicy,
   normalizeChannelRef,
   ownerDmClonePolicy,
@@ -47,6 +49,7 @@ const VALID_SCOPE_KINDS = new Set<ScopeTargetKind>([
   "query_ref",
   "body_source_msg_ref",
   "schedule_item_guard",
+  "ack_cursors_body",
 ]);
 
 describe("bot-policy: primitives, presets, monotonic attenuation & fail-closed authorization", () => {
@@ -119,6 +122,20 @@ describe("bot-policy: primitives, presets, monotonic attenuation & fail-closed a
     expect([...hotBound.capabilities].sort()).toEqual(["chat:read", "chat:write"]);
     expect(hotBound.capabilities.has("memory:write")).toBe(false);
     expect(hotBound.capabilities.has("artifact:write")).toBe(false);
+
+    // P2 #2: bindOwnerDmScope preserves localClones: false instead of widening it back to true
+    const noLocalClonePolicy = attenuatePolicy(localOnlyClonePolicy(), {
+      writeScope: { kind: "allowlist", localClones: false, cloudChannelIds: new Set(), cloudChannelRefs: new Set() },
+    });
+    const boundNoLocal = bindOwnerDmScope(noLocalClonePolicy, "ch_dm_8", "/.dm/gus#1813/#8");
+    expect(boundNoLocal.writeScope.kind === "allowlist" && boundNoLocal.writeScope.localClones).toBe(false);
+
+    // Canonical DM sidechat ref detection
+    expect(isOwnerDmSidechatRef("/.dm/gus#1813/#42")).toBe(true);
+    expect(isOwnerDmSidechatRef("/.DM/Gus#1813/#9")).toBe(true);
+    expect(isOwnerDmSidechatRef("/.dm/gus#1813")).toBe(false);
+    expect(isOwnerDmSidechatRef("/.dm/gus#1813/#42#3")).toBe(false);
+    expect(isOwnerDmSidechatRef("/demo#1234/general/#1")).toBe(false);
   });
 
   it("normalizes channel refs vs message refs fail-closed and rejects missing capability", () => {
@@ -232,7 +249,7 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
   const BOUND_ID = "ch_sidechat_42";
   const BOUND_REF = "/.dm/gus#1813/#42";
 
-  async function startBypassHarness(opts: { disablePii?: boolean } = {}) {
+  async function startBypassHarness(opts: { disablePii?: boolean; disableClones?: boolean } = {}) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-bot-policy-"));
     const mainWorkdir = path.join(tmpDir, "main-wd");
     fs.mkdirSync(mainWorkdir, { recursive: true });
@@ -277,6 +294,10 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
 
         if (req.method === "GET" && url.startsWith("/api/community/schedule/events/")) {
           const eventId = decodeURIComponent(url.slice("/api/community/schedule/events/".length).split("?")[0]!);
+          if (eventId === "sch_drop") {
+            req.socket.destroy();
+            return;
+          }
           const hit = scheduleById.get(eventId);
           if (!hit) {
             res.writeHead(404, { "content-type": "application/json" });
@@ -301,6 +322,15 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
               : [{ channel: "/demo#1234/general", channelId: "ch_general_99", seq: 9 }],
             ackApplied: parsed.ackCursors ?? [],
             ackFailed: [],
+          }));
+          return;
+        }
+        if (req.method === "PUT" && url === "/api/community/messages/resolve/properties") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            ok: true,
+            type: "mark",
+            follow: { state: "following", channelId: BOUND_ID, channel: BOUND_REF },
           }));
           return;
         }
@@ -354,12 +384,13 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       deliverToMain: () => true,
     });
 
+    const followApplyMutation = vi.fn();
     const proxy: RunningProxy = await startCredentialProxy(broker, {
       localServices: {
-        clones,
+        ...(opts.disableClones ? {} : { clones }),
         ...(opts.disablePii ? {} : { pii: piiProxy }),
         ackBeacons,
-        follow: { applyMutation: () => {} },
+        follow: { applyMutation: followApplyMutation },
       },
     });
 
@@ -379,7 +410,7 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       origin: "owner",
     });
 
-    return { proxy, broker, clones, ackBeacons, mainVch, unboundClone, boundClone, upstreamHits };
+    return { proxy, broker, clones, ackBeacons, mainVch, unboundClone, boundClone, upstreamHits, followApplyMutation };
   }
 
   it("enforces all 5 bypass defenses (negative 403 + positive 200) and preserves PII filtering on clones", async () => {
@@ -546,8 +577,57 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
     expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_main")).status).toBe(403);
     expect((await req(h.boundClone.voucher, "PATCH", "/api/community/schedule/events/sch_main", { title: "hijack" })).status).toBe(403);
     expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_err")).status).toBe(403);
+    expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_drop")).status).toBe(403);
     expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_badjson")).status).toBe(403);
     expect((await req(h.boundClone.voucher, "DELETE", "/api/community/schedule/events/sch_missing")).status).toBe(403);
+
+    // ── Vector 6 (P0 #1): ack_cursors_body (POST /users/me/inbox/ack) ────
+    // Unbound clone cannot ack ANY cloud channel (403 scope_denied)
+    expect((await req(h.unboundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: "/demo#1234/general", seq: 10 }],
+    })).status).toBe(403);
+    expect((await req(h.unboundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: BOUND_REF, channelId: BOUND_ID, seq: 1 }],
+    })).status).toBe(403);
+    // Bound clone cannot ack main DM, server channel, empty/invalid cursors, or cross-channel channelId
+    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: "/.dm/gus#1813", seq: 5 }],
+    })).status).toBe(403);
+    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: "/demo#1234/general", seq: 5 }],
+    })).status).toBe(403);
+    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: BOUND_REF, channelId: "ch_other_999", seq: 5 }],
+    })).status).toBe(403);
+    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [],
+    })).status).toBe(403);
+    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: ["invalid"],
+    })).status).toBe(403);
+    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {})).status).toBe(403);
+    // Bound clone CAN ack its own bound Sidechat; main bot CAN ack any channel
+    expect((await req(h.boundClone.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: BOUND_REF, channelId: BOUND_ID, seq: 5 }],
+    })).status).toBe(200);
+    expect((await req(h.mainVch.voucher, "POST", "/api/community/users/me/inbox/ack", {
+      cursors: [{ channel: "/demo#1234/general", seq: 10 }],
+    })).status).toBe(200);
+
+    // P1 #4b: bound clone property mutation must NOT contaminate main bot's ChannelFollowWatchdog
+    h.followApplyMutation.mockClear();
+    expect((await req(h.boundClone.voucher, "PUT", "/api/community/messages/resolve/properties", {
+      channel: BOUND_REF,
+      seq: 1,
+      property: { type: "mark", value: { note: "sidechat mark" } },
+    })).status).toBe(200);
+    expect(h.followApplyMutation).not.toHaveBeenCalled();
+    expect((await req(h.mainVch.voucher, "PUT", "/api/community/messages/resolve/properties", {
+      channel: BOUND_REF,
+      seq: 1,
+      property: { type: "mark", value: { note: "main mark" } },
+    })).status).toBe(200);
+    expect(h.followApplyMutation).toHaveBeenCalledTimes(1);
     expect((await req(h.boundClone.voucher, "PATCH", "/api/community/schedule/events/sch_own", {
       sourceMessageRef: "/demo#1234/general#9",
     })).status).toBe(403);
@@ -699,5 +779,34 @@ describe("CredentialProxy 5 bypass defenses, approval targetChannelId injection,
       body: JSON.stringify({ name: "Big", padding: "x".repeat(260 * 1024) }),
     });
     expect(bigRes.status).toBe(413);
+  });
+
+  it("P1 #3 fail-closes unbound clone users.inbox.pull with 503 when clonesService is absent and gates approval-card prompt copy on ownerDmRef", async () => {
+    const h = await startBypassHarness({ disableClones: true });
+    h.upstreamHits.length = 0;
+    const pullRes = await fetch(`${h.proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.unboundClone.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(pullRes.status).toBe(503);
+    expect(await pullRes.json()).toMatchObject({ code: "clones_unavailable" });
+    // Must NEVER fall through to main bot's cloud inbox!
+    expect(h.upstreamHits).toHaveLength(0);
+
+    // P2 #1: unbound clone prompt omits platform bot|server, bound clone prompt includes it
+    const unboundPrompt = buildCliSystemPrompt(
+      { agentId: "bot_1", agentName: "Maia" } as never,
+      { clone: { cloneHandle: "Maia#6751#1001", parentHandle: "Maia#6751", purpose: "Local work" } },
+    );
+    expect(unboundPrompt).not.toContain("platform bot|server");
+    expect(unboundPrompt).not.toContain("platform machine|bot|server|");
+
+    const boundPrompt = buildCliSystemPrompt(
+      { agentId: "bot_1", agentName: "Maia" } as never,
+      { clone: { cloneHandle: "Maia#6751#2002", parentHandle: "Maia#6751", purpose: "Sidechat", ownerDmRef: BOUND_REF } },
+    );
+    expect(boundPrompt).toContain("platform bot|server");
+    expect(boundPrompt).toContain("platform machine|bot|server|feedback");
   });
 });

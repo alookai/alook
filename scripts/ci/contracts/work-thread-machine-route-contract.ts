@@ -1,6 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, relative, resolve, sep } from "node:path"
 import ts from "typescript"
+import {
+  CLONE_DENY,
+  isBotCapability,
+  type BotCapability,
+  type ScopeTargetKind,
+} from "../../../src/daemon/src/credentials/bot-policy"
 import { matchProxyRoute, PROXY_ROUTE_TABLE, type ProxyRouteSpec } from "../../../src/daemon/src/credentials/route-policy"
 
 const API_APP_PATH = "src/api/src/app.ts"
@@ -468,9 +474,34 @@ const isSensitiveDenylisted = (repoPath: string): boolean =>
   repoPath.startsWith(API_ROUTES_PREFIX)
   && SENSITIVE_DENYLIST_PATHS.some((p) => { const rel = repoPath.slice(API_ROUTES_PREFIX.length); return p.endsWith("/") ? rel.startsWith(p) : rel === p })
 
-const isWorkThreadAllowedByPolicy = (spec: ProxyRouteSpec, method: string): boolean =>
-  spec.locality.kind !== "denied" && spec.locality.kind !== "local_only"
-  && (spec.workThreadAllowed === true || (Array.isArray(spec.workThreadAllowed) && spec.workThreadAllowed.includes(method)) || (method === "GET" && spec.cloneReadAllowed === true))
+const VALID_SCOPE_TARGET_KINDS: ReadonlySet<ScopeTargetKind> = new Set([
+  "none",
+  "local_clones_body",
+  "send_body_and_path",
+  "upload_target_or_unscoped",
+  "body_channel_ref",
+  "query_ref",
+  "body_source_msg_ref",
+  "schedule_item_guard",
+  "ack_cursors_body",
+])
+const CLONE_DENY_SET: ReadonlySet<BotCapability> = new Set(CLONE_DENY)
+
+const resolveSpecCapability = (spec: ProxyRouteSpec, method: string): BotCapability | undefined =>
+  typeof spec.requiredCapability === "function"
+    ? spec.requiredCapability(method)
+    : spec.requiredCapability
+
+const resolveSpecScopeTargetKind = (spec: ProxyRouteSpec, method: string): ScopeTargetKind =>
+  typeof spec.scopeTargetKind === "function"
+    ? spec.scopeTargetKind(method)
+    : (spec.scopeTargetKind ?? "none")
+
+const isScopedRouteAllowedByPolicy = (spec: ProxyRouteSpec, method: string): boolean => {
+  if (spec.locality.kind === "denied" || spec.locality.kind === "local_only") return false
+  const cap = resolveSpecCapability(spec, method)
+  return Boolean(cap && isBotCapability(cap) && !CLONE_DENY_SET.has(cap))
+}
 
 export function crossCheckApiAndRoutePolicy(
   apiRoutes: readonly ExtractedWorkThreadApiRoute[],
@@ -478,23 +509,34 @@ export function crossCheckApiAndRoutePolicy(
 ): { violations: string[]; pairs: Array<{ apiKey: string; proxySpecId: string; file: string }> } {
   const violations: string[] = []
   const pairs: Array<{ apiKey: string; proxySpecId: string; file: string }> = []
-  const policyEntries = new Map<string, { spec: ProxyRouteSpec; method: string }>()
 
   for (const spec of policyTable) {
-    if (spec.locality.kind === "denied" || spec.locality.kind === "local_only") {
-      if (spec.workThreadAllowed) violations.push(`route-policy "${spec.id}": ${spec.locality.kind} spec must not set workThreadAllowed`)
+    const raw = spec as unknown as Record<string, unknown>
+    if ("cloneReadAllowed" in raw) {
+      violations.push(`route-policy "${spec.id}": legacy cloneReadAllowed must not be declared`)
+    }
+    if ("workThreadAllowed" in raw) {
+      violations.push(`route-policy "${spec.id}": legacy workThreadAllowed must not be declared`)
+    }
+    if (spec.locality.kind === "denied") {
+      if (spec.requiredCapability !== undefined) {
+        violations.push(`route-policy "${spec.id}": denied spec must not declare requiredCapability`)
+      }
       continue
     }
     if (spec.methods === "*") {
-      if (spec.workThreadAllowed || spec.cloneReadAllowed) violations.push(`route-policy "${spec.id}": wildcard methods "*" must not allow work threads`)
+      violations.push(`route-policy "${spec.id}": non-denied spec must not use wildcard methods "*"`)
       continue
     }
     for (const method of spec.methods) {
-      if (!isWorkThreadAllowedByPolicy(spec, method)) continue
-      if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "PATCH" && method !== "DELETE") {
-        violations.push(`route-policy "${spec.id}": workThreadAllowed permits forbidden HTTP method ${method}`)
+      const cap = resolveSpecCapability(spec, method)
+      if (!cap || !isBotCapability(cap)) {
+        violations.push(`route-policy "${spec.id}": ${method} must declare a valid BotCapability`)
       }
-      policyEntries.set(`${method} ${spec.id}`, { spec, method })
+      const scopeKind = resolveSpecScopeTargetKind(spec, method)
+      if (!VALID_SCOPE_TARGET_KINDS.has(scopeKind)) {
+        violations.push(`route-policy "${spec.id}": ${method} has invalid scopeTargetKind "${String(scopeKind)}"`)
+      }
     }
   }
 
@@ -517,10 +559,10 @@ export function crossCheckApiAndRoutePolicy(
       policyTable === PROXY_ROUTE_TABLE
         ? (() => { const m = matchProxyRoute(route.method, candidate, candidate); return m && !m.methodMismatchStatus && !m.queryMismatchStatus ? m.spec : null })()
         : (policyTable.find((s) => s.pattern.test(candidate) && (s.methods === "*" || s.methods.includes(route.method))) ?? null)
-    const matched = samplePaths.map(findPolicyMatch).find((s) => s !== null && isWorkThreadAllowedByPolicy(s, route.method))
+    const matched = samplePaths.map(findPolicyMatch).find((s) => s !== null && isScopedRouteAllowedByPolicy(s, route.method))
       ?? findPolicyMatch(samplePaths[0]!)
-    if (!matched || !isWorkThreadAllowedByPolicy(matched, route.method)) {
-      violations.push(`API allowlist -> route-policy mismatch: "${apiKey}" (${route.file}) is not permitted for work threads in src/daemon/src/credentials/route-policy.ts`)
+    if (!matched || !isScopedRouteAllowedByPolicy(matched, route.method)) {
+      violations.push(`API allowlist -> route-policy mismatch: "${apiKey}" (${route.file}) is not permitted for scoped actors in src/daemon/src/credentials/route-policy.ts`)
       continue
     }
     const policyKey = `${route.method} ${matched.id}`
@@ -530,13 +572,11 @@ export function crossCheckApiAndRoutePolicy(
     pairs.push({ apiKey, proxySpecId: matched.id, file: route.file })
   }
 
-  for (const [key, { spec, method }] of policyEntries) {
-    const matchedList = matchedRoutesByPolicy.get(key) ?? []
+  for (const [key, matchedList] of matchedRoutesByPolicy) {
+    const [method, specId] = key.split(" ")
     const expected = EXPECTED_POLICY_ROUTE_COUNTS[key] ?? 1
-    if (matchedList.length === 0) {
-      violations.push(`route-policy -> API allowlist mismatch: ${method} "${spec.id}" (${spec.pattern}) is permitted for work threads in route-policy.ts but has no matching allowWorkThreadMachine: true API route`)
-    } else if (matchedList.length !== expected) {
-      violations.push(`route-policy cardinality mismatch for ${method} "${spec.id}": expected ${expected} API route(s), found ${matchedList.length} (${matchedList.join(", ")})`)
+    if (matchedList.length !== expected) {
+      violations.push(`route-policy cardinality mismatch for ${method} "${specId}": expected ${expected} API route(s), found ${matchedList.length} (${matchedList.join(", ")})`)
     }
   }
   return { violations, pairs }
