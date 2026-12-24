@@ -121,9 +121,7 @@ export const MODEL_PRICING = {
   "grok-4.5": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.3, cacheWritePerM: 2 },
   "grok-4.3": { inputPerM: 1.25, outputPerM: 2.5, cacheReadPerM: 0.2, cacheWritePerM: 1.25 },
   "grok-build-0.1": { inputPerM: 1, outputPerM: 2, cacheReadPerM: 0.2, cacheWritePerM: 1 },
-  "grok-4.20-multi-agent-0309": { inputPerM: 1.25, outputPerM: 2.5, cacheReadPerM: 0.2, cacheWritePerM: 1.25 },
-  "grok-4.20-0309-reasoning": { inputPerM: 1.25, outputPerM: 2.5, cacheReadPerM: 0.2, cacheWritePerM: 1.25 },
-  "grok-4.20-0309-non-reasoning": { inputPerM: 1.25, outputPerM: 2.5, cacheReadPerM: 0.2, cacheWritePerM: 1.25 },
+  "grok-4.20": { inputPerM: 1.25, outputPerM: 2.5, cacheReadPerM: 0.2, cacheWritePerM: 1.25 },
   "grok-4": { inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.75, cacheWritePerM: 3 },
   "grok-3": { inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.75, cacheWritePerM: 3 },
   "grok-3-mini": { inputPerM: 0.3, outputPerM: 0.5, cacheReadPerM: 0.075, cacheWritePerM: 0.3 },
@@ -136,9 +134,12 @@ export const MODEL_PRICING = {
   "qwen3.8-flash": { inputPerM: 0.15, outputPerM: 0.47, cacheReadPerM: 0.015, cacheWritePerM: 0.1875 },
   "qwen3.7-plus": { inputPerM: 0.4, outputPerM: 1.6, cacheReadPerM: 0.04, cacheWritePerM: 0.5 },
   "qwen3.6-flash": { inputPerM: 0.25, outputPerM: 1.5, cacheReadPerM: 0.025, cacheWritePerM: 0.3125 },
+  "kimi-k3.2-flash": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.006, cacheWritePerM: 0.3 },
   "kimi-k3.1-pro": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2, cacheWritePerM: 2 },
   "kimi-k3.1-pro-highspeed": { inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2, cacheWritePerM: 4 },
   "kimi-k3": { inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3 },
+  "kimi-k2.7-code": { inputPerM: 0.95, outputPerM: 4, cacheReadPerM: 0.19, cacheWritePerM: 0.95 },
+  "kimi-k2.7-code-highspeed": { inputPerM: 1.9, outputPerM: 8, cacheReadPerM: 0.38, cacheWritePerM: 1.9 },
   "kimi-k2.6": { inputPerM: 0.95, outputPerM: 4, cacheReadPerM: 0.16, cacheWritePerM: 0.95 },
   "minimax-m4": { inputPerM: 0.8, outputPerM: 3.1, cacheReadPerM: 0.05, cacheWritePerM: 0.8 },
   "minimax-m4-highspeed": { inputPerM: 1.6, outputPerM: 6.2, cacheReadPerM: 0.1, cacheWritePerM: 1.6 },
@@ -202,10 +203,18 @@ export const MODEL_ALIASES: Readonly<Record<string, CanonicalModelId>> = {
   "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash",
   "deepseek-v4-pro-0813": "deepseek-v4-pro",
 
+  // OpenAI & xAI Grok aliases
+  "gpt-5.6": "gpt-5.6-sol",
+  "grok-4.20-multi-agent": "grok-4.20",
+  "grok-4.20-multi-agent-0309": "grok-4.20",
+  "grok-4.20-0309-reasoning": "grok-4.20",
+  "grok-4.20-0309-non-reasoning": "grok-4.20",
+
   // Moonshot Kimi short aliases
   "k3": "kimi-k3",
   "k3.1-pro": "kimi-k3.1-pro",
   "k3.1-pro-highspeed": "kimi-k3.1-pro-highspeed",
+  "k3.2-flash": "kimi-k3.2-flash",
   "kimi-k2-6": "kimi-k2.6",
 
   // Provider-qualified Cursor / Grok Build aliases
