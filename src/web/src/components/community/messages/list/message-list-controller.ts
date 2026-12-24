@@ -97,18 +97,18 @@ export function useMessageListController({
   const createDividerLatch = () => ({
     scopeKey,
     entry: positionEntry,
-    initialized: newBoundary !== undefined || newDividerBefore !== undefined,
+    initialized: newBoundary !== undefined || newDividerBefore !== undefined || (messages.length > 0 && positionDataState === "ready"),
     target: newBoundary !== undefined ? newBoundary.target?.id ?? null : newDividerBefore ?? null,
   })
   const [dividerLatchState, setDividerLatchState] = useState(createDividerLatch)
   let dividerLatch = dividerLatchState
   if (dividerLatch.scopeKey !== scopeKey || dividerLatch.entry !== positionEntry) {
     dividerLatch = createDividerLatch()
-  } else if (!dividerLatch.initialized && newBoundary !== undefined) {
+  } else if (!dividerLatch.initialized && (newBoundary !== undefined || (messages.length > 0 && positionDataState === "ready"))) {
     dividerLatch = {
       ...dividerLatch,
       initialized: true,
-      target: newBoundary.target?.id ?? null,
+      target: newBoundary !== undefined ? newBoundary.target?.id ?? null : newDividerBefore ?? null,
     }
   } else if (dividerLatch.target && dividerLatch.target === retiredNewTargetId) {
     dividerLatch = { ...dividerLatch, target: null }
@@ -176,7 +176,14 @@ export function useMessageListController({
   } = useRememberedFoldGroups(rememberedMessageChainGroups, scopeKey, null, true)
   const toggleMessageChainGroup = useCallback((groupId: string, memberIds?: readonly string[]) => {
     pinFoldRowAnchorRef.current?.(`message-chain-fold:${groupId}`)
-    setRevealState({ scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: null })
+    setRevealState((prev) => (
+      prev.scopeKey === scopeKey
+      && prev.targetRevealProp === targetRevealId
+      && prev.dismissedProp
+      && prev.jumpedTargetId === null
+        ? prev
+        : { scopeKey, targetRevealProp: targetRevealId, dismissedProp: true, jumpedTargetId: null }
+    ))
     toggleMessageChainGroupRaw(groupId, memberIds)
   }, [scopeKey, targetRevealId, toggleMessageChainGroupRaw])
   const messageChainFoldConfig = useMemo(
@@ -672,6 +679,7 @@ export function useMessageListController({
   return {
     scopeKey,
     items,
+    itemsRef,
     isLoading,
     initialPosition,
     jumped,

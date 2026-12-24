@@ -717,4 +717,65 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
     })
     expect(CommunityConversationEntryReadSchema.parse(nextResult.entry)).toEqual(nextResult.entry)
   })
+
+  it("includes pinnedMessageIds for server channels in both batched and non-batched entry reads", async () => {
+    const store = createMigratedDb()
+    openDbs.push(store)
+    const stamp = "2026-11-04T00:10:00.000Z"
+
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?)',
+      )
+      .run("viewer", "viewer@example.test", "Viewer", "0001", stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_server (id,name,discriminator,owner_id,created_at) VALUES ('srv-pins','Pin Server','0002','viewer',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_server_member (id,server_id,user_id,role,joined_at) VALUES ('sm-pins-v','srv-pins','viewer','owner',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,last_seq,last_visible_seq,created_at,creator_id) VALUES ('ch-pins','srv-pins','general','text','',0,0,2,2,2,?,'viewer')",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('mp-1','viewer','Pinned root','default','ch-pins',1,?), ('mp-2','viewer','Latest reply','default','ch-pins',2,?)",
+      )
+      .run(stamp, "2026-11-04T00:10:01.000Z")
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_pin (id,channel_id,message_id,pinned_by,created_at) VALUES ('pin-1','ch-pins','mp-1','viewer',?)",
+      )
+      .run(stamp)
+
+    const resolved = await resolveMessageTarget(store.db, "viewer", { id: "ch-pins" }, "human")
+    if (!resolved.ok) throw new Error(JSON.stringify(resolved))
+
+    const batched = await readCommunityConversationEntry(store.db, {
+      viewerId: "viewer",
+      target: resolved.value,
+      window: parseCommunityMessageWindow(new URLSearchParams()),
+      preferTail: true,
+    })
+    if (!batched.ok) throw new Error(JSON.stringify(batched))
+    expect(batched.entry.pinnedMessageIds).toEqual(["mp-1"])
+    expect(CommunityConversationEntryReadSchema.parse(batched.entry)).toEqual(batched.entry)
+
+    const unbatchedDb = Object.create(store.db, { batch: { value: undefined } }) as typeof store.db
+    const fallback = await readCommunityConversationEntry(unbatchedDb, {
+      viewerId: "viewer",
+      target: resolved.value,
+      window: parseCommunityMessageWindow(new URLSearchParams()),
+      preferTail: true,
+    })
+    if (!fallback.ok) throw new Error(JSON.stringify(fallback))
+    expect(fallback.entry.pinnedMessageIds).toEqual(["mp-1"])
+    expect(CommunityConversationEntryReadSchema.parse(fallback.entry)).toEqual(fallback.entry)
+  })
 })

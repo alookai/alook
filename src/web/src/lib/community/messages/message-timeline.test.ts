@@ -5,7 +5,9 @@ import {
   buildMessageTimeline,
   computeTimelineMaxTicks,
   formatTimelineReplyCount,
+  resolveSampledActiveAnchorId,
   sampleTimelineAnchors,
+  type TimelineAnchor,
 } from "./message-timeline"
 
 function makeMsg(id: string, overrides: Partial<Msg> = {}): Msg {
@@ -272,22 +274,57 @@ describe("computeTimelineMaxTicks & sampleTimelineAnchors", () => {
     expect(computeTimelineMaxTicks(1200)).toBe(20)
   })
 
-  it("pins first, last, active, and hovered anchors within maxTicks in chronological order", () => {
-    const anchors = Array.from({ length: 40 }, (_, i) => ({
+  it("samples scroll-invariantly, pins endpoints + priority tasks (blocked > running > done), and maps activeId onto nearest sampled tick", () => {
+    const mkTask = (id: string, status: "blocked" | "running" | "done") => ({
+      id,
+      messageId: id,
+      channelId: "ch1",
+      title: `Task ${id}`,
+      status,
+      createdAt: "2026-12-22T01:00:00.000Z",
+      updatedAt: "2026-12-22T01:05:00.000Z",
+      participants: [],
+    })
+    const anchors: TimelineAnchor[] = Array.from({ length: 40 }, (_, i) => ({
       id: `a${i}`,
       orderIndex: i,
       author: "Maya",
       replyCount: 1,
       participants: [],
+      ...(i === 7 ? { botTask: mkTask("a7", "blocked") } : {}),
+      ...(i === 19 ? { botTask: mkTask("a19", "running") } : {}),
+      ...(i === 31 ? { botTask: mkTask("a31", "done") } : {}),
     }))
 
-    const sampled = sampleTimelineAnchors(anchors, 140, "a7", "a31")
+    const sampled = sampleTimelineAnchors(anchors, 140)
     expect(sampled).toHaveLength(computeTimelineMaxTicks(140))
     const ids = sampled.map((a) => a.id)
     expect(ids[0]).toBe("a0")
     expect(ids.at(-1)).toBe("a39")
     expect(ids).toContain("a7")
+    expect(ids).toContain("a19")
     expect(ids).toContain("a31")
     expect(sampled.map((a) => a.orderIndex)).toEqual([...sampled.map((a) => a.orderIndex)].sort((a, b) => a - b))
+
+    // Excess tasks prioritize blocked > running > done, newest-first within the same status.
+    const denseTasks: TimelineAnchor[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `t${i}`,
+      orderIndex: i,
+      author: "Maya",
+      replyCount: 1,
+      participants: [],
+      ...(i > 0 && i < 11
+        ? { botTask: mkTask(`t${i}`, i === 3 || i === 8 ? "blocked" : i === 5 ? "running" : "done") }
+        : {}),
+    }))
+    const tightSample = sampleTimelineAnchors(denseTasks, 70) // maxTicks = 4: [t0, t11] + 2 highest-priority tasks
+    expect(tightSample.map((a) => a.id)).toEqual(["t0", "t3", "t8", "t11"])
+
+    // resolveSampledActiveAnchorId keeps exact matches and snaps unsampled scroll positions to preceding sampled tick.
+    expect(resolveSampledActiveAnchorId(anchors, [], "a7")).toBeNull()
+    expect(resolveSampledActiveAnchorId(anchors, sampled, null)).toBe("a39")
+    expect(resolveSampledActiveAnchorId(anchors, sampled, "missing")).toBe("a39")
+    expect(resolveSampledActiveAnchorId(anchors, sampled, "a7")).toBe("a7")
+    expect(resolveSampledActiveAnchorId(anchors, sampled, "a8")).toBe("a7")
   })
 })

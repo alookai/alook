@@ -1,20 +1,34 @@
-import { useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
+import { DesktopChatPane } from "@/components/community/shell/desktop-tabs/desktop-chat-pane"
+import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { Composer } from "@/components/community/messages/composer/composer"
 import {
   ConversationFooterShell,
   ConversationFooterSlotProvider,
 } from "@/components/community/messages/composer/conversation-footer-shell"
+import { TaskDetailSheet } from "@/components/community/tasks/task-detail-sheet"
 import { AppSurface } from "@/components/ui/app-surface"
 import { DEMO_CHANNELS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
+import { formatTaskPlainText, type BotTask, type BotTaskDetailResponse } from "@/lib/community/models/bot-task"
 import type { Msg } from "@/lib/community/models/message"
-import type { Member } from "@/lib/community/models/people"
+import type { CommunityProfile, Member } from "@/lib/community/models/people"
+
+const STORY_PROFILES = new Map<string, CommunityProfile>([
+  ...DEMO_PROFILES.entries(),
+  ["story-viewer", { id: "story-viewer", name: "Maya", avatar: "avatar:beam:Maya", discriminator: "1001", presence: "online" }],
+  ["story-alex", { id: "story-alex", name: "Alex", avatar: "avatar:beam:Alex", discriminator: "1002", presence: "online" }],
+  ["story-sam", { id: "story-sam", name: "Sam", avatar: "avatar:beam:Sam", discriminator: "1003", presence: "online" }],
+  ["story-jordan", { id: "story-jordan", name: "Jordan", avatar: "avatar:beam:Jordan", discriminator: "1004", presence: "online" }],
+  ["story-priya", { id: "story-priya", name: "Priya", avatar: "avatar:beam:Priya", discriminator: "1005", presence: "online" }],
+])
 
 const MEMBERS: Member[] = [...DEMO_PROFILES.values()].map((person) => ({
   id: person.id,
@@ -178,76 +192,248 @@ const TIMELINE_CHANNEL_MESSAGES: Msg[] = [
   },
 ]
 
+const EXTRA_SCROLL_MESSAGES: Msg[] = Array.from({ length: 24 }, (_, i) => ({
+  id: `tl-extra-${i + 1}`,
+  type: "chat",
+  seq: 11 + i,
+  authorId: i === 6 ? "story-alex" : i === 12 ? "story-sam" : "story-viewer",
+  authorName: i === 6 ? "Alex" : i === 12 ? "Sam" : "Maya",
+  content: i === 5
+    ? "Server daemon telemetry and latency breakdown\n\n\n\nEnd-to-end API timing\n\nAlso audit cold-open layout stability during message-chain folding and verify multi-line preview cards truncate cleanly with an ellipsis instead of slicing text."
+    : i === 6
+      ? "Located the `activeId` eviction path in `sampleTimelineAnchors` — wiring hover bridge and `line-clamp-3` next."
+      : `Scroll checkpoint #${i + 1}: verifying stable timeline rail sampling and zero layout shift across long conversation windows.`,
+  ...(i === 6 ? {
+    replyTo: {
+      id: "tl-extra-6",
+      authorId: "story-viewer",
+      authorName: "Maya",
+      text: "Server daemon telemetry and latency breakdown",
+    },
+  } : {}),
+  createdAt: mkTime(55 + i * 4),
+}))
+
+const TIMELINE_ALL_MESSAGES: Msg[] = [
+  ...TIMELINE_CHANNEL_MESSAGES,
+  ...EXTRA_SCROLL_MESSAGES,
+]
+
+const TIMELINE_TASKS: BotTask[] = [
+  {
+    id: "tl-extra-6",
+    messageId: "tl-extra-6",
+    channelId: "story-timeline-general",
+    channelName: "design-review",
+    serverId: "demo-studio",
+    serverName: "Studio",
+    messageSeq: 16,
+    title: "Server daemon telemetry & Timeline hover preview polish",
+    status: "blocked",
+    latestNote: "Light and dark previews are ready — waiting for visual sign-off before running full CI.",
+    blockedBy: [{ id: "demo-gus", name: "Lin", avatar: "/landing/people/lin.webp" }],
+    createdAt: mkTime(76),
+    updatedAt: mkTime(118),
+    participants: [
+      {
+        botId: "tb-mira",
+        botName: "Mira",
+        botAvatar: "avatar:beam:Mira",
+        status: "blocked",
+        latestNote: "Light and dark previews are ready — waiting for visual sign-off before running full CI.",
+        blockedBy: [{ id: "demo-gus", name: "Lin", avatar: "/landing/people/lin.webp" }],
+        createdAt: mkTime(76),
+        updatedAt: mkTime(118),
+      },
+      {
+        botId: "tb-sam",
+        botName: "Sam",
+        botAvatar: "avatar:beam:Sam",
+        status: "done",
+        latestNote: "Verified scroll-invariant tick sampling across 400 messages.",
+        createdAt: mkTime(80),
+        updatedAt: mkTime(102),
+      },
+    ],
+  },
+  {
+    id: "tl-extra-13",
+    messageId: "tl-extra-13",
+    channelId: "story-timeline-general",
+    channelName: "design-review",
+    serverId: "demo-studio",
+    serverName: "Studio",
+    messageSeq: 23,
+    title: "Profile cold-open fold split latency",
+    status: "running",
+    latestNote: "Measuring warm-cache initial tail paint in Chromium",
+    createdAt: mkTime(104),
+    updatedAt: mkTime(122),
+    participants: [
+      {
+        botId: "tb-sam",
+        botName: "Sam",
+        botAvatar: "avatar:beam:Sam",
+        status: "running",
+        latestNote: "Measuring warm-cache initial tail paint in Chromium",
+        createdAt: mkTime(104),
+        updatedAt: mkTime(122),
+      },
+    ],
+  },
+  {
+    id: "tl-6",
+    messageId: "tl-6",
+    channelId: "story-timeline-general",
+    channelName: "design-review",
+    serverId: "demo-studio",
+    serverName: "Studio",
+    messageSeq: 6,
+    title: "Scroll budget & virtualization audit",
+    status: "done",
+    latestNote: "Verified 0px shift on split-pane width resize",
+    createdAt: mkTime(22),
+    updatedAt: mkTime(38),
+    participants: [
+      {
+        botId: "tb-mira",
+        botName: "Mira",
+        botAvatar: "avatar:beam:Mira",
+        status: "done",
+        latestNote: "Verified 0px shift on split-pane width resize",
+        createdAt: mkTime(22),
+        updatedAt: mkTime(38),
+      },
+    ],
+  },
+]
+
+const TIMELINE_TASKS_BY_MESSAGE_ID = new Map(TIMELINE_TASKS.map((t) => [t.messageId, t]))
+
+function previewTaskDetailFor(task: BotTask): BotTaskDetailResponse {
+  return {
+    task,
+    sourceMessage: TIMELINE_ALL_MESSAGES.find((m) => m.id === task.messageId) ?? TIMELINE_ALL_MESSAGES[0]!,
+    replies: TIMELINE_ALL_MESSAGES.filter((m) => m.replyTo?.id === task.messageId),
+    events: [
+      { id: `${task.id}-e1`, botId: "tb-mira", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "marked", note: "Started auditing Timeline dot stability and hover preview cards.", createdAt: mkTime(78) },
+      { id: `${task.id}-e2`, botId: "tb-mira", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "progress", note: "Switched TimelinePreviewCard to lightweight React.memo + line-clamp-3.", createdAt: mkTime(95) },
+      { id: `${task.id}-e3`, botId: "tb-mira", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "blocked", note: task.latestNote, blockedBy: task.blockedBy, createdAt: mkTime(118) },
+    ],
+    canReply: true,
+  }
+}
+
+function DesktopTimelinePaneContent({ onOpenedTask }: { onOpenedTask: (taskId: string) => void }) {
+  const openDesktopPane = useOpenDesktopPane()
+  const handleOpenTask = useCallback((task: BotTask) => {
+    onOpenedTask(task.id)
+    openDesktopPane?.({
+      key: `task:${task.id}`,
+      title: formatTaskPlainText(task.title, task.participants.map((p) => p.botName)),
+      icon: "tasks",
+      body: (dismiss) => (
+        <TaskDetailSheet
+          messageId={task.messageId}
+          previewData={previewTaskDetailFor(task)}
+          previewMembers={MEMBERS}
+          previewViewer={{ id: "story-viewer", name: "Maya", avatar: "avatar:beam:Maya" }}
+          open
+          embedded
+          onOpenChange={(next) => { if (!next) dismiss() }}
+        />
+      ),
+    })
+  }, [onOpenedTask, openDesktopPane])
+
+  return (
+    <AppSurface className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-(--shell-radius)">
+      <ChannelHeader
+        channel="design-review"
+        kind="text"
+        rightPanel={null}
+        onToggle={fn()}
+        onSetNotifLevel={fn()}
+      />
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <ConversationFooterSlotProvider reserveAccessorySlot>
+          <div data-slot="community-message-list-clip" className="relative z-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <MessageList
+              channelId="story-timeline-general"
+              channel="design-review"
+              messages={TIMELINE_ALL_MESSAGES}
+              viewerUserId="story-viewer"
+              historyStartKnown
+              tasksByMessageId={TIMELINE_TASKS_BY_MESSAGE_ID}
+              onOpenTask={handleOpenTask}
+              onOpenThread={fn()}
+              onReply={fn()}
+              onCopy={fn()}
+            />
+          </div>
+          <ConversationFooterShell className="relative z-1">
+            <Composer
+              channel="design-review"
+              context="channel"
+              members={MEMBERS}
+              sendContract="accepted"
+              autoFocus={false}
+              onAcceptSend={() => true}
+            />
+          </ConversationFooterShell>
+        </ConversationFooterSlotProvider>
+      </div>
+    </AppSurface>
+  )
+}
+
 function DesktopChannelTimelineScene() {
   const [serverId, setServerId] = useState(DEMO_SERVERS[0]!.id)
   const [channelId, setChannelId] = useState("demo-design-review")
+  const [openedTaskId, setOpenedTaskId] = useState<string | null>(null)
+  const handleOpenedTask = useMemo(() => (id: string) => setOpenedTaskId(id), [])
 
   return (
-    <div className="flex h-screen w-full gap-1.5 overflow-hidden bg-(--app-frame) p-1.5">
-      <div className="w-14 shrink-0 overflow-hidden">
-        <ServerRail
-          servers={DEMO_SERVERS}
-          folders={[]}
-          activeServerId={serverId}
-          view="server"
-          bottomInset={0}
-          onHome={fn()}
-          onServer={fn()}
-          onServerNavigate={setServerId}
-        />
-      </div>
-      <div className="w-60 shrink-0 overflow-hidden rounded-(--shell-radius) bg-sidebar">
-        <ChannelSidebarTreeOwner
-          scopeKey={`timeline-story:${serverId}`}
-          categories={DEMO_CHANNELS[serverId] ?? []}
-          serverName="Studio"
-          activeChannel={channelId}
-          setActiveChannel={setChannelId}
-          isAdmin
-          currentUserId="story-viewer"
-          serverId={serverId}
-          onOpenSettings={fn()}
-          onCreateChannel={fn()}
-          onCreateCategory={fn()}
-          onUpdateCategory={fn()}
-        />
-      </div>
-      <AppSurface className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-(--shell-radius)">
-        <ChannelHeader
-          channel="design-review"
-          kind="text"
-          rightPanel={null}
-          onToggle={fn()}
-          onSetNotifLevel={fn()}
-        />
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <ConversationFooterSlotProvider reserveAccessorySlot>
-            <div data-slot="community-message-list-clip" className="relative z-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              <MessageList
-                channelId="story-timeline-general"
-                channel="design-review"
-                messages={TIMELINE_CHANNEL_MESSAGES}
-                viewerUserId="story-viewer"
-                historyStartKnown
-                onOpenThread={fn()}
-                onReply={fn()}
-                onCopy={fn()}
-              />
-            </div>
-            <ConversationFooterShell className="relative z-1">
-              <Composer
-                channel="design-review"
-                context="channel"
-                members={MEMBERS}
-                sendContract="accepted"
-                autoFocus={false}
-                onAcceptSend={() => true}
-              />
-            </ConversationFooterShell>
-          </ConversationFooterSlotProvider>
+    <CommunityPreviewProfileOwner profiles={STORY_PROFILES}>
+      <div
+        data-last-opened-task-id={openedTaskId ?? undefined}
+        className="flex h-screen w-full gap-1.5 overflow-hidden bg-(--app-frame) p-1.5"
+      >
+        <div className="w-14 shrink-0 overflow-hidden">
+          <ServerRail
+            servers={DEMO_SERVERS}
+            folders={[]}
+            activeServerId={serverId}
+            view="server"
+            bottomInset={0}
+            onHome={fn()}
+            onServer={fn()}
+            onServerNavigate={setServerId}
+          />
         </div>
-      </AppSurface>
-    </div>
+        <div className="w-60 shrink-0 overflow-hidden rounded-(--shell-radius) bg-sidebar">
+          <ChannelSidebarTreeOwner
+            scopeKey={`timeline-story:${serverId}`}
+            categories={DEMO_CHANNELS[serverId] ?? []}
+            serverName="Studio"
+            activeChannel={channelId}
+            setActiveChannel={setChannelId}
+            isAdmin
+            currentUserId="story-viewer"
+            serverId={serverId}
+            onOpenSettings={fn()}
+            onCreateChannel={fn()}
+            onCreateCategory={fn()}
+            onUpdateCategory={fn()}
+          />
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <DesktopChatPane slotId="timeline-story">
+            <DesktopTimelinePaneContent onOpenedTask={handleOpenedTask} />
+          </DesktopChatPane>
+        </div>
+      </div>
+    </CommunityPreviewProfileOwner>
   )
 }
 

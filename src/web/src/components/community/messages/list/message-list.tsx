@@ -304,7 +304,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   const timelineSlot = (
     <MessageTimelineSlot
       messages={visibleMessages}
-      items={controller.items}
+      itemsRef={controller.itemsRef}
       viewerUserId={props.viewerUserId ?? props.positionScope?.proof.viewerId ?? undefined}
       resolveUserName={resolveUserName}
       botTasksByMessageId={tasksByMessageId}
@@ -317,6 +317,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
       ready={timelineReady}
       defaultWide={!resolvedProps.secondary}
       onJump={controller.jumpTo}
+      onOpenTask={resolvedProps.onOpenTask}
     />
   )
   const motionActive = resolvedProps.active === true && controller.initialPosition.contentInteractive && !reducedMotion

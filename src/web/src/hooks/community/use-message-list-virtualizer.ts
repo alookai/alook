@@ -587,9 +587,23 @@ export function useMessageListVirtualizer({
     [getScrollElement],
   )
 
+  const warmTailRowLimit = useMemo(() => {
+    if (!(hasWarmTailCache || coldDesktopSwitchOnMount) || warmSwitchOverscanReady) return null
+    const targetHeight = scopeObserved.rect.height
+    if (!Number.isFinite(targetHeight) || targetHeight <= 0 || items.length === 0) return 5
+    let total = 0
+    let count = 0
+    for (let i = items.length - 1; i >= 0 && count < 14; i -= 1) {
+      total += heightCache.resolveItemSize(scopeKey, items[i]!, viewportWidthBucket)
+      count += 1
+      if (count >= 5 && total >= targetHeight) break
+    }
+    return Math.max(5, Math.min(14, count))
+  }, [coldDesktopSwitchOnMount, hasWarmTailCache, heightCache, items, scopeKey, scopeObserved.rect.height, viewportWidthBucket, warmSwitchOverscanReady])
+
   const frameRowLimit = (coldDesktopSwitchOnMount ? hasExplicitJumpTarget : hasInitialPositionTarget)
     ? null
-    : (compactInitialRowLimit ?? ((hasWarmTailCache || coldDesktopSwitchOnMount) && !warmSwitchOverscanReady ? 5 : null))
+    : (compactInitialRowLimit ?? warmTailRowLimit)
   const rangeExtractor = useCallback(
     (range: Range) => {
       let base: number[]
@@ -630,19 +644,21 @@ export function useMessageListVirtualizer({
     [frameRowLimit, pinnedIndexes],
   )
 
-  const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
+  const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>, defer = true) => {
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
-      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true, totalSize: nextTotalSize })
+      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer, totalSize: nextTotalSize })
     }
   }, [])
 
   const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
     flushPendingMeasured()
     if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
-    flushTotalSizeNotification(instance)
+    flushTotalSizeNotification(instance, scrollBridgeControlRef.current?.getMode() !== "following")
   }, [flushPendingMeasured, flushTotalSizeNotification])
+
+  const mountMeasuredInCommitRef = useRef<WeakSet<HTMLElement> | null>(null)
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
@@ -688,6 +704,7 @@ export function useMessageListVirtualizer({
 
   useLayoutEffect(() => {
     isCommittingRowsRef.current = false
+    mountMeasuredInCommitRef.current = null
     const pendingNodes = pendingMountNodesRef.current
     if (pendingNodes.length > 0) {
       pendingMountNodesRef.current = []
@@ -758,6 +775,7 @@ export function useMessageListVirtualizer({
         connected.push(node)
       }
       if (connected.length > 0) {
+        mountMeasuredInCommitRef.current = new WeakSet(connected)
         applyPremeasuredBatch(virtualizer, connected, {
           sizes: premeasuredSizes,
           estimated: estimatedNodes.size > 0 ? estimatedNodes : undefined,
@@ -862,10 +880,13 @@ export function useMessageListVirtualizer({
       if (!nextItemKeys.has(prevKey)) virtualizer.itemSizeCache.delete(prevKey)
     }
 
+    const justMeasured = mountMeasuredInCommitRef.current
+    mountMeasuredInCommitRef.current = null
     const candidateNodes: Array<{ node: HTMLElement; index: number; key: string | number | bigint; item: FlatItem }> = []
     const mountedCandidateKeys = new Set<string>()
     for (let i = 0; i < connectedNodes.length; i += 1) {
       const node = connectedNodes[i]!
+      if (justMeasured?.has(node)) continue
       const index = virtualizer.indexFromElement(node)
       if (!Number.isInteger(index) || index < 0 || index >= items.length) continue
       const item = items[index]!

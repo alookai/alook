@@ -5,6 +5,7 @@ import {
   communityMessage,
   communityMessageAttachment,
   communityMessageTag,
+  communityPin,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -110,6 +111,7 @@ export async function batchReadEntryCore(
     opener?: { parentChannelId: string; parentMessageId: string };
     archivedOpenerId?: string;
     includeThreadPin?: boolean;
+    includePinnedMessageIds?: boolean;
     peerUserId?: string;
   },
 ): Promise<{
@@ -123,6 +125,7 @@ export async function batchReadEntryCore(
   openerAttachments: BatchedAttachmentRow[];
   openerReactionsByMessage: Record<string, SummarizedReaction[]>;
   threadPinnedAt?: string | null;
+  pinnedMessageIds?: string[];
   peerProfile?: ReturnType<typeof parseResourceProfileRows>[number] | null;
 }> {
   const plan = createBatchPlan();
@@ -283,6 +286,12 @@ export async function batchReadEntryCore(
       )
       .limit(1),
   );
+  const pinnedMessageIdsSlot = plan.addIf(Boolean(input.includePinnedMessageIds), () =>
+    db
+      .select({ messageId: communityPin.messageId })
+      .from(communityPin)
+      .where(eq(communityPin.channelId, input.channelId)),
+  );
   const peerSlot = plan.addIf(Boolean(input.peerUserId), () =>
     buildResourceProfilesQuery(db, [input.peerUserId!]),
   );
@@ -292,6 +301,7 @@ export async function batchReadEntryCore(
   const rawAnchor = res.get(anchorSlot);
   const rawOpener = res.get(openerMsgSlot);
   const rawPin = res.get(pinSlot);
+  const rawPinnedMessageIds = res.get(pinnedMessageIdsSlot);
   const rawPeer = res.get(peerSlot);
 
   const peerProfile = rawPeer !== undefined
@@ -343,6 +353,9 @@ export async function batchReadEntryCore(
     openerAttachments: sortBatchedAttachments(res.get(openerAttSlot)),
     openerReactionsByMessage: openerReactionSlots.read(res),
     ...(rawPin !== undefined ? { threadPinnedAt: rawPin[0]?.pinnedAt ?? null } : {}),
+    ...(rawPinnedMessageIds !== undefined
+      ? { pinnedMessageIds: rawPinnedMessageIds.map((row) => row.messageId) }
+      : {}),
     ...(peerProfile !== undefined ? { peerProfile } : {}),
   };
 }

@@ -78,10 +78,12 @@ function resolveRootByMessageId(
     if (m.replyTo?.id && m.replyTo.id !== m.id) parentById.set(m.id, m.replyTo.id)
   }
   const rootById = new Map<string, string>()
+  const path: string[] = []
+  const visited = new Set<string>()
   for (const startId of parentById.keys()) {
-    if (!isOtherById.get(startId)) continue
-    const path: string[] = []
-    const visited = new Set<string>()
+    if (!isOtherById.get(startId) || rootById.has(startId)) continue
+    path.length = 0
+    visited.clear()
     let cur: string | undefined = startId
     while (cur && !rootById.has(cur) && !visited.has(cur)) {
       visited.add(cur)
@@ -92,7 +94,8 @@ function resolveRootByMessageId(
       cur = parent
     }
     const root = (cur && rootById.get(cur)) ?? cur ?? startId
-    for (const id of path) {
+    for (let i = 0; i < path.length; i += 1) {
+      const id = path[i]!
       if (isOtherById.get(id)) rootById.set(id, root)
     }
   }
@@ -302,6 +305,16 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
     entries.length = 0
   }
 
+  const dateKeyCache = new Map<string, string>()
+  const cachedDateKey = (createdAt?: string): string => {
+    const raw = createdAt ?? ""
+    const hit = dateKeyCache.get(raw)
+    if (hit !== undefined) return hit
+    const computed = dateKey(createdAt)
+    dateKeyCache.set(raw, computed)
+    return computed
+  }
+
   let dividerEpoch = 0
   for (let idx = 0; idx < items.length; idx += 1) {
     const raw = items[idx]!
@@ -326,7 +339,7 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
     const rootId = rootById.get(item.m.id)
     if (!rootId || item.m.id === rootId) continue
 
-    const partition = `${dividerEpoch}:${dateKey(item.m.createdAt)}`
+    const partition = `${dividerEpoch}:${cachedDateKey(item.m.createdAt)}`
     const rootMessage = messageById.get(rootId)
     let state = activeRunByRoot.get(rootId)
     if (!state) {

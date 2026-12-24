@@ -10,6 +10,8 @@ import * as timelineModel from "@/lib/community/messages/message-timeline"
 import { useMessageTimeline } from "@/hooks/community/use-message-timeline"
 import { MessageOverlayHostProvider } from "../message-overlay-host"
 import { MessageTimelineRail, MessageTimelineSlot } from "./message-timeline-rail"
+import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import type { BotTask } from "@/lib/community/models/bot-task"
 import { tid } from "@/lib/community/testids"
 
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
@@ -138,6 +140,7 @@ function Harness({
   capsuleHeight = 40,
   firstVisibleIndexRef = { current: items.length - 1 },
   onJump = vi.fn(),
+  onOpenTask,
   botTasksByMessageId,
 }: {
   messages?: readonly Msg[]
@@ -149,7 +152,8 @@ function Harness({
   capsuleHeight?: number
   firstVisibleIndexRef?: { current: number }
   onJump?: (id: string, seq?: number) => void
-  botTasksByMessageId?: ReadonlyMap<string, import("@/lib/community/models/bot-task").BotTask>
+  onOpenTask?: (task: BotTask) => void
+  botTasksByMessageId?: ReadonlyMap<string, BotTask>
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
@@ -191,7 +195,7 @@ function Harness({
             }}
             data-testid="mock-scroller"
           />
-          <MessageTimelineRail timeline={timeline} capsuleHeight={capsuleHeight} viewerUserId="u-me" />
+          <MessageTimelineRail timeline={timeline} capsuleHeight={capsuleHeight} onOpenTask={onOpenTask} />
         </div>
       </MessageOverlayHostProvider>
     </QueryClientProvider>
@@ -303,13 +307,15 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
     expect(ticks).toHaveLength(3)
 
-    // 1. Rich root preview strips attachments/embeds/invites/mermaid & avoids getBoundingClientRect
+    // 1. Rich root preview strips attachments/embeds/invites/mermaid & avoids getBoundingClientRect / <Message>
     rectSpy.mockClear()
     fireEvent.pointerEnter(ticks[0]!, { pointerType: "mouse" })
     expect(rectSpy).not.toHaveBeenCalled()
     const card = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
-    expect(card).toHaveClass("pointer-events-none", "max-h-56", "overflow-hidden")
+    expect(card).toHaveClass("pointer-events-auto")
     expect(card.style.transform).toBe("translate3d(0, calc(50px - 50%), 0)")
+    expect(card.querySelector('[data-community-message-body]')).toBeNull()
+    expect(card.querySelector('[data-slot="timeline-preview-body"]')).toHaveClass("line-clamp-3")
     expect(card.querySelectorAll("iframe")).toHaveLength(0)
     expect(card.querySelectorAll("img")).toHaveLength(0)
     expect(card.querySelectorAll(`[data-testid="${tid.messageImage("m-rich", 0)}"]`)).toHaveLength(0)
@@ -539,6 +545,149 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     const previewTask = view.container.querySelector('[data-slot="timeline-preview-task"]')
     expect(previewTask?.textContent).toContain("Blocked")
     expect(previewTask?.textContent).toContain("Waiting on Gus")
+    view.unmount()
+  })
+
+  it("keeps preview open across hover bridge + grace delay, opens Task on click with zero-PII telemetry, collapses blank lines (incl. CJK), and keeps blocked dot stable on scroll", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn((_url: string | URL, _data?: BodyInit | null) => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: sendBeacon })
+
+    const manyMessages: Msg[] = Array.from({ length: 28 }, (_, i) => ({
+      id: `ms-${i + 1}`,
+      type: "chat",
+      seq: i + 1,
+      authorId: "u-me",
+      authorName: "Maya",
+      content: i === 6
+        // cjk-fixture: verify multi-paragraph CJK blank lines collapse before line-clamp-3
+        ? "@Mira#6011 包括比如说 server daemon侧的埋点\n\n\n\n比如api的端到端延时\n\n第三段完整保留"
+        : `Checkpoint message ${i + 1}`,
+      createdAt: `2026-12-21T10:${String(i).padStart(2, "0")}:00.000Z`,
+    }))
+    const blockedTask: BotTask = {
+      id: "ms-7",
+      messageId: "ms-7",
+      channelId: "ch1",
+      title: "Daemon telemetry audit",
+      status: "blocked",
+      latestNote: "Need visual sign-off",
+      blockedBy: [{ id: "u-owner", name: "Lin" }],
+      createdAt: "2026-12-21T10:06:00.000Z",
+      updatedAt: "2026-12-21T10:25:00.000Z",
+      participants: [{
+        botId: "b-mira",
+        botName: "Mira",
+        status: "blocked",
+        latestNote: "Need visual sign-off",
+        blockedBy: [{ id: "u-owner", name: "Lin" }],
+        createdAt: "2026-12-21T10:06:00.000Z",
+        updatedAt: "2026-12-21T10:25:00.000Z",
+      }],
+    }
+    const onJump = vi.fn()
+    const onOpenTask = vi.fn()
+    const firstVisibleIndexRef = { current: 27 }
+    const view = renderCommunity(
+      <Harness
+        messages={manyMessages}
+        botTasksByMessageId={new Map([["ms-7", blockedTask]])}
+        initialHeight={260}
+        firstVisibleIndexRef={firstVisibleIndexRef}
+        onJump={onJump}
+        onOpenTask={onOpenTask}
+      />,
+    )
+
+    const getSampledIds = () =>
+      [...view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')].map((b) =>
+        b.getAttribute("data-timeline-anchor-id"),
+      )
+    const idsBeforeScroll = getSampledIds()
+    expect(idsBeforeScroll).toContain("ms-7")
+
+    // Scrolling top -> middle -> bottom must never remove or replace the blocked tick
+    const scroller = view.getByTestId("mock-scroller")
+    for (const [top, visibleIdx] of [[0, 0], [1200, 12], [4800, 27]] as const) {
+      firstVisibleIndexRef.current = visibleIdx
+      scroller.scrollTop = top
+      fireEvent.scroll(scroller)
+      act(() => { vi.advanceTimersByTime(150) })
+      expect(getSampledIds()).toEqual(idsBeforeScroll)
+      expect(view.container.querySelector('[data-slot="timeline-tick-task-dot"][data-task-status="blocked"]')).not.toBeNull()
+    }
+
+    // Hover blocked tick -> verify collapsed blank lines & #NNNN stripped & line-clamp-3
+    const blockedTick = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="ms-7"]')!
+    fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
+    const card = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    expect(card.querySelector('[data-slot="timeline-preview-bridge"]')).not.toBeNull()
+    const body = card.querySelector<HTMLElement>('[data-slot="timeline-preview-body"]')!
+    expect(body).toHaveClass("line-clamp-3")
+    expect(body.textContent).not.toContain("#6011")
+    expect(body.textContent).not.toContain("\n\n")
+    expect(body.textContent).toContain("@Mira")
+
+    // Leaving toolbar and entering card before 200ms keeps card open
+    const toolbar = view.container.querySelector('[role="toolbar"]')!
+    fireEvent.pointerLeave(toolbar)
+    act(() => { vi.advanceTimersByTime(100) })
+    fireEvent.pointerEnter(card)
+    act(() => { vi.advanceTimersByTime(250) })
+    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).not.toBeNull()
+
+    // Clicking Task block opens TaskDetail, dismisses preview, and emits zero-PII telemetry
+    const taskBtn = card.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-task-button"]')!
+    expect(taskBtn.textContent).toContain("Waiting on")
+    expect(taskBtn.textContent).toContain("Lin")
+    fireEvent.click(taskBtn)
+    expect(onOpenTask).toHaveBeenCalledWith(blockedTask)
+    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+
+    // Clicking message body inside card jumps to message and emits timeline.jump (timeline_preview)
+    fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
+    const msgBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-message-button"]')!
+    fireEvent.click(msgBtn)
+    expect(onJump).toHaveBeenCalledWith("ms-7", 7)
+    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+
+    // Leaving card without re-entering dismisses after 200ms grace delay; Escape dismisses immediately
+    fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
+    const reopened = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    fireEvent.keyDown(reopened, { key: "Escape" })
+    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+
+    fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
+    fireEvent.pointerLeave(view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!)
+    act(() => { vi.advanceTimersByTime(220) })
+    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+
+    flushAnalyticsEvents()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
+      events: Array<Record<string, unknown>>
+    }
+    expect(payload.events.map((e) => ({ name: e.name, surface: e.surface, target: e.target }))).toEqual([
+      { name: "timeline.open_task", surface: "timeline_preview", target: "blocked" },
+      { name: "timeline.jump", surface: "timeline_preview", target: "blocked" },
+    ])
+    for (const ev of payload.events) {
+      expect(JSON.stringify(ev)).not.toContain("ms-7")
+      expect(JSON.stringify(ev)).not.toContain("u-owner")
+    }
+
+    // Privacy opt-out suppresses timeline telemetry cleanly
+    sendBeacon.mockClear()
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    try {
+      fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
+      fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-task-button"]')!)
+      flushAnalyticsEvents()
+      expect(sendBeacon).not.toHaveBeenCalled()
+    } finally {
+      document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
+    }
+
     view.unmount()
   })
 })

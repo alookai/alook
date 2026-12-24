@@ -143,6 +143,8 @@ const ALL_BOTS_TASKS: BotTask[] = [
 const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
   "msg-header-audit": [
     { id: "e-alli-1", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "marked", note: "Started redesigning `BotTasksOverview` card and `TaskDetailView` header to match `DESIGN.md` 8/16px spacing.", createdAt: ago(25) },
+    { id: "e-sam-1", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "marked", note: "Auditing `390px` horizontal overflow and touch-gesture clipping across mobile drawers.", createdAt: ago(22) },
+    { id: "e-alli-2", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "progress", note: "Removed `By Bot` tab and grouped open tasks into `Blocked by you`, `Blocked`, and `Running` tiers.", createdAt: ago(15) },
     { id: "e-sam-2", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
     { id: "e-alli-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "blocked", note: "Need visual sign-off on `Blocked by you` section", blockedBy: [BLOCKER_VIEWER], createdAt: ago(3) },
   ],

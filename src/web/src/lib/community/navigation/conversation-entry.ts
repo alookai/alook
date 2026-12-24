@@ -171,6 +171,22 @@ function publishConversationEntryResult(
     }
     void publishCommunityConversationReadState(client, entry.readState, entry.readStateRevision, proof)
     confirmCommunityConversationPresence(client, channel.id, proof)
+    if (entry.pinnedMessageIds !== undefined) {
+      const entryPinnedIds = entry.pinnedMessageIds
+      void afterCommunityCollectionWrites(registry, () => {
+        const existing = client.getQueryData<{ pins: Array<{ id: string }>; observed?: boolean }>(communityKeys.pins(channel.id))
+        const nextSet = new Set(entryPinnedIds)
+        const sameIds = existing !== undefined
+          && existing.pins.length === nextSet.size
+          && existing.pins.every((pin) => nextSet.has(pin.id))
+        if (!sameIds || (entryPinnedIds.length === 0 && existing?.observed !== true)) {
+          client.setQueryData(communityKeys.pins(channel.id), {
+            pins: entryPinnedIds.map((id) => ({ id })),
+            observed: entryPinnedIds.length === 0,
+          })
+        }
+      })
+    }
     if (entry.forumFeed) {
       const page = normalizeThreadResources(channel.id, entry.forumFeed)
       void publishCommunityForumFeed(client, channel.id, page, proof)

@@ -347,6 +347,7 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   forumFeed: z.lazy(() => CommunityThreadsReadSchema).optional(),
   opener: CommunityMessageResourceSchema.optional(),
   parent: CommunityChannelResourceSchema.optional(),
+  pinnedMessageIds: z.array(id).optional(),
   selection: z.object({
     reason: z.enum(["explicit_anchor", "read_pointer", "tail", "read_pointer_missing"]),
     anchorMessageId: nullableId,

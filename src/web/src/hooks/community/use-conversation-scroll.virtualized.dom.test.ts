@@ -1518,6 +1518,34 @@ describe("MessageList virtualized scroll integration", () => {
     runFrames()
     expect(scrollState.current!.followingTail).toBe(true)
 
+    // 7. A5: clicking a fold pill while a smooth jump is still in flight cancels the jump cleanly and holds 0px drift.
+    const onScrollTargetCancelled = vi.fn()
+    view.rerender(React.createElement(MessageList, {
+      channelId: "chan-fold-anchor-stability-2",
+      channel: "other",
+      messages,
+      viewerUserId: "human-gus",
+      foldMessageChains: true,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+      onScrollTargetCancelled,
+    }))
+    runFrames()
+    act(() => { scrollState.current!.jumpTo("b0") })
+    const foldDuringJump = getFoldRow("b1")!
+    expect(foldDuringJump).not.toBeNull()
+    const offsetDuringJump = viewportOffsetOf(foldDuringJump)
+    act(() => {
+      fireEvent.click(foldDuringJump.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageChainFold}"]`)!)
+    })
+    runFrames()
+    const foldAfterJumpCancel = getFoldRow("b1")!
+    expect(Math.abs(viewportOffsetOf(foldAfterJumpCancel) - offsetDuringJump)).toBeLessThanOrEqual(1)
+    expect(scrollState.current!.followingTail).toBe(false)
+
     view.unmount()
   })
 })

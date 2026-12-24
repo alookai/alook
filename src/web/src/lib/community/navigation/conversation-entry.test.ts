@@ -1152,4 +1152,24 @@ describe("local New boundary derivation and cross-window lookup", () => {
     }], (row) => row.channelId)
     expect(getStaleTime(conversationEntryOptions(client, target))).toBe(0)
   })
+
+  it("hydrates communityKeys.pins synchronously from entry.pinnedMessageIds (observed=true when empty, observed=false when non-empty)", async () => {
+    const { client } = await createCommunityQueryOwner()
+
+    // Non-empty pins seed cache with observed=false so pins drawer still hydrates full pin metadata on demand
+    load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: ["m1", "m2"] })
+    await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
+    const seeded = client.getQueryData<{ pins: Array<{ id: string }>; observed?: boolean }>(communityKeys.pins("c1"))
+    expect(seeded).toEqual({ pins: [{ id: "m1" }, { id: "m2" }], observed: false })
+
+    // Re-publishing identical pin IDs keeps the cached object reference intact (no spurious rerender)
+    load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: ["m2", "m1"] })
+    await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
+    expect(client.getQueryData(communityKeys.pins("c1"))).toBe(seeded)
+
+    // Empty pinnedMessageIds marks pins observed=true so empty-pin channels skip redundant /pins fetches
+    load.mockResolvedValueOnce({ ...entry(), pinnedMessageIds: [] })
+    await client.query({ ...conversationEntryOptions(client, target), staleTime: 0, select: undefined })
+    expect(client.getQueryData(communityKeys.pins("c1"))).toEqual({ pins: [], observed: true })
+  })
 })

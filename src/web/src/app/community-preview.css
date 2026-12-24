@@ -459,17 +459,68 @@ html[data-preview-root] .chat-input-line-height {
   animation: timeline-preview-fade-in 120ms ease-out backwards;
 }
 
-.timeline-preview-message [data-community-message-body] { font-size: 0.78125rem; line-height: 1.4; max-height: 2.9em; overflow: hidden; }
-.timeline-preview-message [data-community-message-body] :is(p, [data-md-p]) {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+.timeline-preview-message-btn {
+  transition: background-color 140ms ease-out;
+}
+
+.timeline-preview-task-btn {
+  --tb-preview-bg: #fffbeb;
+  --tb-preview-border: rgb(217 119 6 / 0.45);
+  --tb-preview-hover-bg: #fef3c7;
+  --tb-preview-hover-border: #d97706;
+  border: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
+  background-color: color-mix(in oklab, var(--muted) 45%, transparent);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 90ms ease-out;
+}
+
+.alook-tn[data-tn-mode="dark"] .timeline-preview-task-btn,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) .timeline-preview-task-btn,
+.dark .timeline-preview-task-btn {
+  --tb-preview-bg: rgb(245 158 11 / 0.11);
+  --tb-preview-border: rgb(251 191 36 / 0.4);
+  --tb-preview-hover-bg: rgb(245 158 11 / 0.18);
+  --tb-preview-hover-border: #fcd34d;
+}
+
+.timeline-preview-task-btn[data-task-status="blocked"] {
+  border-color: var(--tb-preview-border);
+  background-color: var(--tb-preview-bg);
+}
+
+.timeline-preview-task-arrow {
+  color: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
+  transition: transform 150ms ease-out, color 150ms ease-out;
+}
+
+.timeline-preview-task-btn:active {
+  transform: translate3d(0, 1px, 0);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .timeline-preview-message-btn:hover {
+    background-color: color-mix(in oklab, var(--accent) 55%, transparent);
+  }
+  .timeline-preview-task-btn:hover {
+    border-color: var(--border);
+    background-color: color-mix(in oklab, var(--accent) 70%, transparent);
+  }
+  .timeline-preview-task-btn[data-task-status="blocked"]:hover {
+    border-color: var(--tb-preview-hover-border);
+    background-color: var(--tb-preview-hover-bg);
+  }
+  .timeline-preview-task-btn:hover .timeline-preview-task-arrow {
+    transform: translate3d(2px, -2px, 0);
+    color: var(--foreground);
+  }
 }
 
 @keyframes timeline-preview-fade-in { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .timeline-tick-bar { transition: none; }
+  .timeline-tick-bar,
+  .timeline-preview-message-btn,
+  .timeline-preview-task-btn,
+  .timeline-preview-task-arrow { transition: none; }
   .timeline-preview-card { animation: none; }
+  .timeline-preview-task-btn:active { transform: none; }
 }

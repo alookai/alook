@@ -34,6 +34,14 @@ export async function unpinMessage(
   return deleted ?? null;
 }
 
+export async function listPinnedMessageIds(db: Database, channelId: string): Promise<string[]> {
+  const rows = await db
+    .select({ messageId: communityPin.messageId })
+    .from(communityPin)
+    .where(eq(communityPin.channelId, channelId));
+  return rows.map((row) => row.messageId);
+}
+
 export async function listPins(db: Database, channelId: string) {
   return db
     .select({

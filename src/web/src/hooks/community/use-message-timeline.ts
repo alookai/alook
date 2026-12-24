@@ -5,19 +5,23 @@ import type { Msg } from "@/lib/community/models/message"
 import type { BotTask } from "@/lib/community/models/bot-task"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
-  buildMessageTimeline, computeTimelineMaxTicks, sampleTimelineAnchors,
+  buildMessageTimeline, computeTimelineMaxTicks, resolveSampledActiveAnchorId, sampleTimelineAnchors,
   type MessageTimelineModel, type TimelineAnchor,
 } from "@/lib/community/messages/message-timeline"
 import type { VirtualizerScrollBridge } from "./use-conversation-scroll-geometry"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 
 const MIN_RAIL_WIDTH_PX = 512
 const SCROLL_DEBOUNCE_MS = 120
 const CLICK_HOLD_MS = 1100
+const PREVIEW_CLOSE_DELAY_MS = 200
 const TICK_PITCH_PX = 11
+const EMPTY_ITEMS: readonly FlatItem[] = []
 const EMPTY_TIMELINE: MessageTimelineModel = { anchors: [], rootByMessageId: new Map(), indexById: new Map() }
 const EMPTY_PREVIEW = { scopeKey: "", id: null as string | null, kind: null as "hover" | "focus" | null }
-type PreviewAction = { id: string; kind: "hover" | "focus" } | "leave" | "blur" | "dismiss"
+export type TimelinePreviewAction = { id: string; kind: "hover" | "focus" } | "enter-card" | "leave-card" | "leave" | "blur" | "dismiss"
+export type TimelineJumpSource = "timeline_rail" | "timeline_preview"
 
 export type MessageTimelineState = {
   containerRef: (node: HTMLDivElement | null) => void
@@ -30,8 +34,8 @@ export type MessageTimelineState = {
   previewAnchor: TimelineAnchor | null
   previewTopPx: number
   engaged: boolean
-  onPreview: (action: PreviewAction) => void
-  onSelectAnchor: (anchor: TimelineAnchor) => void
+  onPreview: (action: TimelinePreviewAction) => void
+  onSelectAnchor: (anchor: TimelineAnchor, source?: TimelineJumpSource) => void
   onWheelRail: (event: WheelEvent<HTMLDivElement>) => void
 }
 
@@ -87,9 +91,9 @@ function findActiveAnchor(
 }
 
 export function useMessageTimeline({
-  messages, items, viewerUserId, resolveUserName, botTasksByMessageId, scrollRef, containerRef: externalContainerRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
+  messages, items, itemsRef, viewerUserId, resolveUserName, botTasksByMessageId, scrollRef, containerRef: externalContainerRef, virtualizerBridge, capsuleHeight, scopeKey, enabled, ready = true, defaultWide = true, onJump,
 }: {
-  messages: readonly Msg[]; items: readonly FlatItem[]; viewerUserId?: string; resolveUserName?: (userId: string) => string
+  messages: readonly Msg[]; items?: readonly FlatItem[]; itemsRef?: RefObject<readonly FlatItem[]>; viewerUserId?: string; resolveUserName?: (userId: string) => string
   botTasksByMessageId?: ReadonlyMap<string, BotTask>
   scrollRef: RefObject<HTMLDivElement | null>; containerRef?: RefObject<HTMLDivElement | null>; virtualizerBridge?: VirtualizerScrollBridge
   capsuleHeight: number; scopeKey: string; enabled: boolean; ready?: boolean; defaultWide?: boolean
@@ -136,7 +140,17 @@ export function useMessageTimeline({
   const [active, setActive] = useState({ scopeKey, id: null as string | null })
   const heldIdRef = useRef<string | null>(null)
   const holdTimerRef = useRef<number | null>(null)
-  const syncCtx = useLatestRef({ items, virtualizerBridge, capsuleHeight, scopeKey, anchorIds, timeline })
+  const previewCloseTimerRef = useRef<number | null>(null)
+  const syncCtx = useLatestRef({ items, itemsRef, virtualizerBridge, capsuleHeight, scopeKey, anchorIds, timeline })
+
+  const clearPreviewCloseTimer = useCallback(() => {
+    if (previewCloseTimerRef.current !== null) {
+      window.clearTimeout(previewCloseTimerRef.current)
+      previewCloseTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearPreviewCloseTimer, [clearPreviewCloseTimer, scopeKey])
 
   const clearHold = useCallback(() => {
     heldIdRef.current = null
@@ -147,9 +161,10 @@ export function useMessageTimeline({
     const ctx = syncCtx.current
     const root = scrollRef.current
     if (!root || ctx.timeline.anchors.length === 0) return
+    const currentItems = ctx.itemsRef?.current ?? ctx.items ?? EMPTY_ITEMS
     const nextId = heldIdRef.current && ctx.anchorIds.has(heldIdRef.current)
       ? heldIdRef.current
-      : findActiveAnchor(root, ctx.items, ctx.virtualizerBridge, ctx.capsuleHeight, ctx.timeline, ctx.anchorIds)
+      : findActiveAnchor(root, currentItems, ctx.virtualizerBridge, ctx.capsuleHeight, ctx.timeline, ctx.anchorIds)
     setActive((prev) => (prev.scopeKey === ctx.scopeKey && prev.id === nextId ? prev : { scopeKey: ctx.scopeKey, id: nextId }))
   }, [scrollRef, syncCtx])
 
@@ -170,19 +185,37 @@ export function useMessageTimeline({
     return () => { clearHold(); if (timerId !== null) window.clearTimeout(timerId); ac.abort() }
   }, [clearHold, scrollRef, syncActive, visible, scopeKey, timeline.anchors.length])
 
-  const activeId = active.scopeKey === scopeKey && active.id && anchorIds.has(active.id) ? active.id : timeline.anchors.at(-1)?.id ?? null
-  const anchors = useMemo(() => sampleTimelineAnchors(timeline.anchors, size.height, activeId, scoped.id), [activeId, scoped.id, size.height, timeline.anchors])
+  const anchors = useMemo(() => sampleTimelineAnchors(timeline.anchors, size.height), [size.height, timeline.anchors])
+  const rawActiveId = active.scopeKey === scopeKey && active.id && anchorIds.has(active.id) ? active.id : timeline.anchors.at(-1)?.id ?? null
+  const activeId = useMemo(
+    () => resolveSampledActiveAnchorId(timeline.anchors, anchors, rawActiveId),
+    [anchors, rawActiveId, timeline.anchors],
+  )
 
-  const onPreview = useCallback((action: PreviewAction) => {
-    if (action === "dismiss") setPreview(EMPTY_PREVIEW)
-    else if (action === "leave" || action === "blur") {
-      const target = action === "leave" ? "hover" : "focus"
-      setPreview((p) => (p.scopeKey === scopeKey && p.kind === target ? EMPTY_PREVIEW : p))
-    } else setPreview({ scopeKey, id: action.id, kind: action.kind })
-  }, [scopeKey])
+  const onPreview = useCallback((action: TimelinePreviewAction) => {
+    if (action === "dismiss") {
+      clearPreviewCloseTimer()
+      setPreview(EMPTY_PREVIEW)
+    } else if (action === "enter-card") {
+      clearPreviewCloseTimer()
+    } else if (action === "leave" || action === "leave-card") {
+      clearPreviewCloseTimer()
+      previewCloseTimerRef.current = window.setTimeout(() => {
+        previewCloseTimerRef.current = null
+        setPreview((p) => (p.scopeKey === scopeKey && p.kind === "hover" ? EMPTY_PREVIEW : p))
+      }, PREVIEW_CLOSE_DELAY_MS)
+    } else if (action === "blur") {
+      clearPreviewCloseTimer()
+      setPreview((p) => (p.scopeKey === scopeKey && p.kind === "focus" ? EMPTY_PREVIEW : p))
+    } else {
+      clearPreviewCloseTimer()
+      setPreview({ scopeKey, id: action.id, kind: action.kind })
+    }
+  }, [clearPreviewCloseTimer, scopeKey])
 
-  const onSelectAnchor = useCallback((anchor: TimelineAnchor) => {
+  const onSelectAnchor = useCallback((anchor: TimelineAnchor, source: TimelineJumpSource = "timeline_rail") => {
     clearHold()
+    clearPreviewCloseTimer()
     setPreview(EMPTY_PREVIEW)
     heldIdRef.current = anchor.id
     setActive({ scopeKey, id: anchor.id })
@@ -191,8 +224,14 @@ export function useMessageTimeline({
       if (heldIdRef.current === anchor.id) heldIdRef.current = null
       syncActive()
     }, CLICK_HOLD_MS)
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "timeline.jump",
+      surface: source,
+      target: anchor.botTask ? anchor.botTask.status : "message",
+    })
     onJump(anchor.id, anchor.rootMessage?.seq)
-  }, [clearHold, onJump, scopeKey, syncActive])
+  }, [clearHold, clearPreviewCloseTimer, onJump, scopeKey, syncActive])
 
   const onWheelRail = useCallback((event: WheelEvent<HTMLDivElement>) => {
     const scroller = scrollRef.current
@@ -202,8 +241,9 @@ export function useMessageTimeline({
   }, [scrollRef])
 
   const previewIdx = scoped.id ? anchors.findIndex((a) => a.id === scoped.id) : -1
+  const previewAnchor = previewIdx >= 0 ? anchors[previewIdx]! : null
   const usable = Math.max(0, size.height - capsuleHeight)
-  const minMid = Math.min(96, Math.max(48, usable / 2))
+  const minMid = Math.min(previewAnchor?.botTask ? 148 : 112, usable / 2)
   const rawMid = usable / 2 + (previewIdx - (anchors.length - 1) / 2) * TICK_PITCH_PX
   const previewTopPx = previewIdx >= 0 ? Math.max(minMid, Math.min(Math.max(minMid, usable - minMid), rawMid)) : 0
 
@@ -211,7 +251,7 @@ export function useMessageTimeline({
     containerRef, reserveSlot, visible, anchors, activeId,
     highlightedId: scoped.id ?? activeId,
     focusedId: scoped.kind === "focus" ? scoped.id : null,
-    previewAnchor: previewIdx >= 0 ? anchors[previewIdx]! : null,
+    previewAnchor,
     previewTopPx, engaged: Boolean(scoped.id), onPreview, onSelectAnchor, onWheelRail,
   }
 }

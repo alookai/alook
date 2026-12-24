@@ -893,6 +893,9 @@ function createScrollEngine(
         && props.virtualizerBridge?.hasWarmObservedRect?.()
       ) {
         if ((!props.initialScrollReady && props.dataState === "pending") || !hasMessages) return
+        if (root.clientHeight > 0 && root.scrollHeight > root.clientHeight) {
+          writeScrollTopToRoot(root, root.scrollHeight - root.clientHeight, false, true)
+        }
         pendingInitialResizeSync = true
         scheduleFrame()
         return
@@ -1257,9 +1260,30 @@ function createScrollEngine(
       reconcileScroll("jump", { allowNotify: true }); syncIndicators(true)
     },
     pinFoldRowAnchor(rowKey: string) {
-      if (!props.visible || state.mode === "jumping") return
+      if (!props.visible) return
       const anchor = captureRowKeyAnchor(getRoot(), props.items, rowKey, props.virtualizerBridge)
       if (!anchor) return
+      if (state.mode === "jumping") {
+        const cancelledTarget = targetIntent && positionedTarget !== targetIntent ? targetIntent : null
+        clearSmoothSnapTimer()
+        jumpPassCount = 0
+        presentOp = null
+        writeFence = null
+        hiddenResumeFollowing = null
+        reattachFoldRowKey = null
+        epoch += 1
+        initialSettled = true
+        entryResolved = true
+        pendingInitialResizeSync = false
+        positionedTarget = targetIntent
+        lastSyncedLayout = null
+        scrollBookkeepingNeedsAnchor = false
+        state = { mode: "detached", reason: "user", anchor }
+        if (cancelledTarget) props.onScrollTargetCancelled?.(cancelledTarget)
+        setOutcomeOnce("user-cancelled")
+        syncIndicators(true)
+        return
+      }
       lastSyncedLayout = null
       scrollBookkeepingNeedsAnchor = false
       if (state.mode === "following") {
