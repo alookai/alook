@@ -15,7 +15,6 @@ import { CredentialBroker } from "../credentials/credential-broker.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
-import { WorkThreadManager } from "../work-threads/manager.js";
 import type { DaemonOpEvent } from "./op-telemetry-buffer.js";
 
 class MockSocket extends EventEmitter implements WebSocketLike {
@@ -67,12 +66,6 @@ function makeFakeSession(backendId: BuiltinBackendId = "claude-code") {
     stop: vi.fn(async () => { end(); return { status: "stopped" as const }; }),
   };
   return { session, push, end };
-}
-
-async function flushMicrotasks(turns = 6): Promise<void> {
-  for (let i = 0; i < turns; i += 1) {
-    await Promise.resolve();
-  }
 }
 
 describe("Track 3 daemon op telemetry hooks", () => {
@@ -128,7 +121,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
     }
   });
 
-  it("maps PII and WS control telemetry helpers and preserves buffered ops while WS is offline during reportWorkThreadUsage", async () => {
+  it("maps PII and WS control telemetry helpers and preserves buffered ops while WS is offline", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-daemon-op-offline-"));
     try {
       const sentFrames: Array<Record<string, unknown>> = [];
@@ -159,22 +152,12 @@ describe("Track 3 daemon op telemetry hooks", () => {
       telemetry.recordWsControlTelemetry({ kind: "reconnect", attempt: 2, durationMs: 420 });
       telemetry.recordWsControlTelemetry({ kind: "pong_timeout" });
 
-      telemetry.observeWorkThreadActivity("wt_offline", true, { backendId: "claude-code", model: "claude-sonnet-4-6" });
-      telemetry.recordWorkThreadTokenUsage({
-        channelId: "wt_offline",
-        backendId: "claude-code",
-        model: "claude-sonnet-4-6",
-        usage: { input: 50, output: 20, cache: 0 },
-      });
-      await telemetry.workThreadDailyUsage.usageWindow();
-
-      telemetry.reportWorkThreadUsage();
-      await telemetry.sealAndDrain();
+      expect(telemetry.flushOpTelemetry()).toBe(false);
       expect(sentFrames).toHaveLength(0);
 
       status = "open";
-      telemetry.reportWorkThreadUsage();
-      await vi.waitFor(() => expect(sentFrames).toHaveLength(1));
+      expect(telemetry.flushOpTelemetry()).toBe(true);
+      expect(sentFrames).toHaveLength(1);
       const events = sentFrames[0]!.analyticsEvents as DaemonOpEvent[];
       expect(events).toEqual(expect.arrayContaining([
         { kind: "operation", name: "daemon.pii_filter", surface: "pii_proxy", target: "blocked", outcome: "ok", value: 2 },
@@ -286,53 +269,6 @@ describe("Track 3 daemon op telemetry hooks", () => {
       await manager.stopAll();
     } finally {
       vi.useRealTimers();
-    }
-  });
-
-  it("emits daemon.work_ttft across all first-output event paths without timers", async () => {
-    const firstOutputEvents: Array<Record<string, unknown>> = [
-      { type: "assistant_reasoning_delta", text: "r" },
-      { type: "assistant_reasoning_completed", text: "rc" },
-      { type: "assistant_message_delta", text: "m" },
-      { type: "assistant_message_completed", text: "mc" },
-      { type: "tool_started", callId: "c1", name: "read", input: {} },
-    ];
-    for (let idx = 0; idx < firstOutputEvents.length; idx += 1) {
-      let clock = 5_000;
-      const events: DaemonOpEvent[] = [];
-      const fake = makeFakeSession("codex-cli");
-      const wt = new WorkThreadManager({
-        sendFrame: () => {},
-        openSession: async () => ({ ok: true as const, session: fake.session as never }),
-        now: () => clock,
-        onOpTelemetry: (ev) => events.push(ev),
-      });
-
-      await wt.handleCommand({
-        type: "work:send",
-        channelId: `ch_w${idx}`,
-        turnId: `turn_${idx}`,
-        cwd: null,
-        runtime: "codex-cli",
-        model: null,
-        effort: null,
-        externalSessionId: null,
-        prompt: "hello",
-      });
-      clock += 180;
-      fake.push(firstOutputEvents[idx]!);
-      await flushMicrotasks();
-      clock += 200;
-      fake.push({ type: "turn_completed", turnId: `turn_${idx}`, commandIds: [`turn_${idx}`], result: { outcome: "completed" } });
-      await vi.waitFor(() => expect(events).toContainEqual({
-        kind: "operation",
-        name: "daemon.work_ttft",
-        surface: "codex-cli",
-        target: "cloud",
-        outcome: "ok",
-        durationMs: 180,
-      }));
-      await wt.closeAll();
     }
   });
 

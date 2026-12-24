@@ -29,12 +29,9 @@ import {
   ActiveRuntimeTracker,
   DailyTokenUsageStore,
   OpTelemetryBuffer,
-  WorkThreadDailyUsageStore,
-  fingerprintWorkThreadUsageWindow,
   parentRuntimeWorkerKey,
   type DaemonOpEvent,
 } from "../telemetry/index.js";
-import type { WorkThreadRuntimeAttribution, WorkThreadTokenUsageEvent } from "../work-threads/turn-telemetry.js";
 import type { CreateDaemonOptions } from "./daemon-types.js";
 
 export interface DaemonTelemetryDeps {
@@ -48,7 +45,6 @@ export interface DaemonTelemetryDeps {
   getLocalClones?: () => LocalCloneRuntime | null;
   getChannel: () => WsControlChannel | null;
   getRouter: () => AgentRouter | null;
-  getWorkThreads?: () => { getThreadRuntimeAttribution: (channelId: string) => WorkThreadRuntimeAttribution | null } | null;
   accountCoordinator?: Pick<
     AccountAutoSwitchCoordinator,
     "resolveActiveQuotaReadTarget" | "isActiveAccount" | "tagObservation" | "observeActiveQuota"
@@ -57,9 +53,7 @@ export interface DaemonTelemetryDeps {
 
 export interface DaemonTelemetryController {
   readonly dailyTokenUsage: DailyTokenUsageStore;
-  readonly workThreadDailyUsage: WorkThreadDailyUsageStore;
   readonly activeRuntimeTracker: ActiveRuntimeTracker;
-  readonly workThreadActiveRuntimeTracker: ActiveRuntimeTracker;
   providerQuotaSnapshots: () => ProviderQuotaSnapshot[];
   refreshMachineQuota: (backend: string | undefined) => void;
   refreshMachineQuotas: () => void;
@@ -80,10 +74,6 @@ export interface DaemonTelemetryController {
     byModel?: readonly TokenUsageModelDelta[];
     identity?: TokenUsageIdentity;
   }) => void;
-  recordWorkThreadTokenUsage: (info: WorkThreadTokenUsageEvent) => void;
-  observeWorkThreadActivity: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
-  reportWorkThreadUsage: () => void;
-  resetWorkThreadUsageSync: () => void;
   recordOpTelemetry: (event: DaemonOpEvent) => void;
   incrementOpCounter: (key: string, base: Omit<DaemonOpEvent, "value">, delta?: number) => void;
   recordPiiTelemetry: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
@@ -123,11 +113,6 @@ function hasLocalBotState(dir: string, botId: string): boolean {
     );
 }
 
-function hasLocalWorkThreadState(dir: string): boolean {
-  return existsSync(join(dir, "work_threads", "pii"))
-    || existsSync(join(dir, "vouchers-work-threads"));
-}
-
 export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetryController {
   const { opts, log } = deps;
   const telemetryDir = deps.telemetryDir ?? deps.workingDirectoryBase;
@@ -143,25 +128,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       }
       : undefined,
   );
-  const workThreadDailyUsage = new WorkThreadDailyUsageStore(
-    telemetryDir,
-    undefined,
-    undefined,
-    deps.legacyTelemetryDir
-      ? {
-        legacyDir: deps.legacyTelemetryDir,
-        includeLegacy: () => hasLocalWorkThreadState(telemetryDir),
-      }
-      : undefined,
-  );
-  const activeWorkThreads = new Set<string>();
   const opTelemetry = new OpTelemetryBuffer();
   let lastWakeCounters = { localWin: 0, wsWin: 0, localErr: 0 };
   let opTelemetryTimer: ReturnType<typeof setInterval> | null = null;
-  let lastSentWorkThreadUsageFingerprint: string | null = null;
-  let workThreadUsageDirty = false;
-  let workThreadUsageSyncGen = 0;
-  let workThreadUsageReportTail: Promise<void> = Promise.resolve();
   let usageSealed = false;
   const telemetryTasks = new Set<Promise<unknown>>();
   const trackTelemetry = <T>(task: Promise<T>): Promise<T> => {
@@ -266,17 +235,6 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
   });
 
-  const workThreadActiveRuntimeTracker = new ActiveRuntimeTracker({
-    recordSegment: (_channelId, startMs, endMs, attribution) => {
-      if (usageSealed) return;
-      return trackTelemetry(workThreadDailyUsage.recordActiveDuration(startMs, endMs, attribution));
-    },
-    resolveAttribution: (channelId) => deps.getWorkThreads?.()?.getThreadRuntimeAttribution(channelId) ?? {},
-    onError: (channelId) => {
-      log.warn("work thread daily active runtime persistence failed", { channelId });
-    },
-  });
-
   const collectWakeCounterDeltas = (): void => {
     const c = deps.getChannel()?.getLocalWakeCounters?.();
     if (!c) return;
@@ -296,43 +254,6 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     collectWakeCounterDeltas();
     const analyticsEvents = opTelemetry.hasPending() ? opTelemetry.drain() : [];
     return analyticsEvents.length > 0 ? channel.reportMachineTelemetry({ analyticsEvents }) : false;
-  };
-
-  const reportWorkThreadUsage = (): void => {
-    if (deps.isStopping() || !workThreadDailyUsage.hasAnyUsage()) return;
-    workThreadUsageReportTail = workThreadUsageReportTail
-      .then(async () => {
-        if (deps.isStopping() || !workThreadDailyUsage.hasAnyUsage()) return;
-        const channel = deps.getChannel();
-        if (!channel?.reportMachineTelemetry || channel.status !== "open") return;
-        const capturedGen = workThreadUsageSyncGen;
-        const window = await workThreadDailyUsage.usageWindow();
-        if (deps.isStopping() || window.snapshots.length === 0) return;
-        const latestChannel = deps.getChannel();
-        if (!latestChannel?.reportMachineTelemetry || latestChannel.status !== "open") return;
-        const fingerprint = fingerprintWorkThreadUsageWindow(window);
-        if (workThreadUsageSyncGen === capturedGen && fingerprint === lastSentWorkThreadUsageFingerprint) {
-          workThreadUsageDirty = false;
-          return;
-        }
-        collectWakeCounterDeltas();
-        const analyticsEvents = opTelemetry.hasPending() ? opTelemetry.drain() : undefined;
-        const sent = latestChannel.reportMachineTelemetry({
-          usageTimeZone: window.usageTimeZone,
-          usageDay: window.usageDay,
-          workThreadUsage: window.snapshots,
-          ...(analyticsEvents && analyticsEvents.length > 0 ? { analyticsEvents } : {}),
-        });
-        if (sent && workThreadUsageSyncGen === capturedGen) {
-          lastSentWorkThreadUsageFingerprint = fingerprint;
-          workThreadUsageDirty = false;
-        } else if (sent) {
-          reportWorkThreadUsage();
-        }
-      })
-      .catch(() => {
-        log.warn("work thread daily token usage report failed");
-      });
   };
 
   const providerQuotaSnapshot = (
@@ -433,10 +354,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
   const activityPayload = async (
     info: { agentId: string; state: HostAgentActivity["state"] },
-    options?: { includeUsage?: boolean; includeDirtyWorkThreadUsage?: boolean; forceClones?: boolean },
-  ): Promise<{ payload: HostAgentActivity; workThreadUsageFingerprint?: string }> => {
-    const syncOptions = options?.forceClones ? { forceClones: true } : undefined
-    if (info.state !== "idle" && !options?.includeUsage) return { payload: syncActivityPayload(info, syncOptions) };
+    options?: { includeUsage?: boolean; forceClones?: boolean },
+  ): Promise<HostAgentActivity> => {
+    const syncOptions = options?.forceClones ? { forceClones: true } : undefined;
+    if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info, syncOptions);
     const mainBackendId = deps.getManager()?.agentBackendId(info.agentId) ?? null;
     const backendId = mainBackendId ?? deps.getLocalClones?.()?.activeBackendId(info.agentId) ?? undefined;
     const quota = isProviderQuotaBackend(backendId)
@@ -492,36 +413,14 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         ...(nextBreakdowns.length > 0 ? { breakdowns: nextBreakdowns } : {}),
       });
     }
-    let workThreadUsage: HostAgentActivity["workThreadUsage"];
-    let workThreadUsageFingerprint: string | undefined;
-    let calendarTimeZone = usageWindow?.usageTimeZone;
-    let calendarDay = usageWindow?.usageDay;
-    if (options?.includeDirtyWorkThreadUsage && workThreadUsageDirty && workThreadDailyUsage.hasAnyUsage()) {
-      const wtWindow = await workThreadDailyUsage.usageWindow();
-      if (wtWindow.snapshots.length > 0) {
-        const wtFingerprint = fingerprintWorkThreadUsageWindow(wtWindow);
-        const calendarCompatible = !usageWindow
-          || (usageWindow.usageTimeZone === wtWindow.usageTimeZone && usageWindow.usageDay === wtWindow.usageDay);
-        if (calendarCompatible && wtFingerprint !== lastSentWorkThreadUsageFingerprint) {
-          workThreadUsage = wtWindow.snapshots;
-          workThreadUsageFingerprint = wtFingerprint;
-          calendarTimeZone ??= wtWindow.usageTimeZone;
-          calendarDay ??= wtWindow.usageDay;
-        }
-      }
-    }
     return {
-      payload: {
-        ...syncActivityPayload(info, syncOptions),
-        ...(calendarTimeZone && calendarDay ? {
-          usageTimeZone: calendarTimeZone,
-          usageDay: calendarDay,
-        } : {}),
-        ...(usageWindow && usageWindow.snapshots.length > 0 ? { dailyUsage: usageWindow.snapshots } : {}),
-        ...(workThreadUsage ? { workThreadUsage } : {}),
-        ...(quota ? { quota: structuredClone(quota) } : {}),
-      },
-      ...(workThreadUsageFingerprint ? { workThreadUsageFingerprint } : {}),
+      ...syncActivityPayload(info, syncOptions),
+      ...(usageWindow?.usageTimeZone && usageWindow?.usageDay ? {
+        usageTimeZone: usageWindow.usageTimeZone,
+        usageDay: usageWindow.usageDay,
+      } : {}),
+      ...(usageWindow && usageWindow.snapshots.length > 0 ? { dailyUsage: usageWindow.snapshots } : {}),
+      ...(quota ? { quota: structuredClone(quota) } : {}),
     };
   };
 
@@ -556,39 +455,25 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         const requestedState = mode.kind === "idle"
           ? "idle"
           : (effectiveActivity(agentId) ?? "idle");
-        const wtSyncGen = workThreadUsageSyncGen;
-        const built = await activityPayload(
+        const payload = await activityPayload(
           { agentId, state: requestedState },
-          {
-            includeUsage: true,
-            includeDirtyWorkThreadUsage: mode.kind === "idle",
-          },
+          { includeUsage: true },
         );
         if (deps.isStopping()) return;
-        const canRecordSent = channel.status === "open";
         const stillCurrentIdle = mode.kind === "idle" && activityReportGenerations.get(agentId) === mode.gen;
         if (stillCurrentIdle) {
-          await channel.reportAgentActivity(built.payload, { syncWakeCoordinator: false });
-          if (canRecordSent && built.workThreadUsageFingerprint && workThreadUsageSyncGen === wtSyncGen) {
-            lastSentWorkThreadUsageFingerprint = built.workThreadUsageFingerprint;
-            workThreadUsageDirty = false;
-          }
+          await channel.reportAgentActivity(payload, { syncWakeCoordinator: false });
           return;
         }
-        const hasUsageOrQuota = built.payload.dailyUsage !== undefined
-          || built.payload.usageDay !== undefined
-          || built.payload.quota !== undefined
-          || built.payload.workThreadUsage !== undefined;
+        const hasUsageOrQuota = payload.dailyUsage !== undefined
+          || payload.usageDay !== undefined
+          || payload.quota !== undefined;
         if (!hasUsageOrQuota) return;
         const liveState = effectiveActivity(agentId) ?? "idle";
         await channel.reportAgentActivity(
-          { ...built.payload, state: liveState },
+          { ...payload, state: liveState },
           { syncWakeCoordinator: false },
         );
-        if (canRecordSent && built.workThreadUsageFingerprint && workThreadUsageSyncGen === wtSyncGen) {
-          lastSentWorkThreadUsageFingerprint = built.workThreadUsageFingerprint;
-          workThreadUsageDirty = false;
-        }
       })
       .catch(() => {
         log.warn("agent activity telemetry report failed", {
@@ -683,9 +568,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
 
   return {
     dailyTokenUsage,
-    workThreadDailyUsage,
     activeRuntimeTracker,
-    workThreadActiveRuntimeTracker,
     providerQuotaSnapshots,
     refreshMachineQuota,
     refreshMachineQuotas,
@@ -723,47 +606,6 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         .catch(() => {
           log.warn("daily token usage persistence failed", { agentId });
         }));
-    },
-    recordWorkThreadTokenUsage: ({ channelId, backendId, usage, model, byModel, identity }) => {
-      if (usageSealed) return;
-      workThreadUsageDirty = true;
-      workThreadUsageSyncGen += 1;
-      const resolvedModel = model ?? deps.getWorkThreads?.()?.getThreadRuntimeAttribution(channelId)?.model ?? null;
-      void trackTelemetry(workThreadDailyUsage.record(usage, identity, {
-        backendId,
-        model: resolvedModel,
-        ...(byModel && byModel.length > 0 ? { byModel } : {}),
-      })
-        .then(() => {
-          if (!activeWorkThreads.has(channelId)) {
-            reportWorkThreadUsage();
-          }
-        })
-        .catch(() => {
-          log.warn("work thread daily token usage persistence failed", { channelId });
-        }));
-    },
-    observeWorkThreadActivity: (channelId, active, attribution) => {
-      if (active) {
-        activeWorkThreads.add(channelId);
-        void workThreadActiveRuntimeTracker.observeActivity(channelId, "running", attribution);
-        return;
-      }
-      activeWorkThreads.delete(channelId);
-      workThreadUsageDirty = true;
-      workThreadUsageSyncGen += 1;
-      void workThreadActiveRuntimeTracker.observeActivity(channelId, "idle", attribution)
-        .finally(() => {
-          reportWorkThreadUsage();
-        });
-    },
-    reportWorkThreadUsage,
-    resetWorkThreadUsageSync: () => {
-      workThreadUsageSyncGen += 1;
-      lastSentWorkThreadUsageFingerprint = null;
-      if (workThreadDailyUsage.hasAnyUsage()) {
-        workThreadUsageDirty = true;
-      }
     },
     recordOpTelemetry: (event) => { if (!deps.isStopping()) opTelemetry.record(event); },
     incrementOpCounter: (key, base, delta) => { if (!deps.isStopping()) opTelemetry.increment(key, base, delta); },
@@ -863,7 +705,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         }
         const entries = [...byAgent.entries()].map(([agentId, state]) => ({ agentId, state }));
         const results = await Promise.allSettled(
-          entries.map((info) => activityPayload(info, { includeUsage: true, forceClones: true }).then((built) => built.payload)),
+          entries.map((info) => activityPayload(info, { includeUsage: true, forceClones: true })),
         );
         const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
         if (failed) throw failed.reason;
@@ -878,7 +720,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
     sealAndDrain: async () => {
       usageSealed = true;
-      await Promise.allSettled([...telemetryTasks, ...activityReportTails.values(), workThreadUsageReportTail]);
+      await Promise.allSettled([...telemetryTasks, ...activityReportTails.values()]);
     },
   };
 }
