@@ -5,6 +5,7 @@ import {
   communityUserAvatarUrl,
   HUMAN_STATUS_PRESETS,
   isHiddenServerBotRow,
+  pickMaskedBotStatus,
   projectActorFields,
   projectCliMember,
   projectCommunityResourceProfile,
@@ -62,6 +63,9 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
             expect(scope.kind).toBe(tc.channelType)
           }
 
+          const expectedMasked = pickMaskedBotStatus(tc.botId)
+          expect(PRESET_SET.has(`${expectedMasked.statusEmoji}\0${expectedMasked.statusText}`)).toBe(true)
+
           // Non-owner projection when hidden must leak ZERO bot-only fields
           if (isHidden) {
             const actor = projectActorFields({
@@ -84,7 +88,8 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
             expect(actor.ownerUserId).toBeUndefined()
             expect(actor.ownedByViewer).toBeUndefined()
             expect(actor.statusText).not.toContain("SECRET_BOT_STATUS_")
-            expect(PRESET_SET.has(`${actor.statusEmoji}\0${actor.statusText}`)).toBe(true)
+            expect(actor.statusEmoji).toBe(expectedMasked.statusEmoji)
+            expect(actor.statusText).toBe(expectedMasked.statusText)
             expect(actor.avatar).not.toContain("/bots/")
             expect(actor.avatar).toBe(communityUserAvatarUrl(tc.botId, tc.avatarVersion))
 
@@ -106,7 +111,8 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
             expect(profile.aboutMe).toBe("")
             expect(profile.ownerUserId).toBeUndefined()
             expect(profile.ownedByViewer).toBeUndefined()
-            expect(PRESET_SET.has(`${profile.statusEmoji}\0${profile.statusText}`)).toBe(true)
+            expect(profile.statusEmoji).toBe(expectedMasked.statusEmoji)
+            expect(profile.statusText).toBe(expectedMasked.statusText)
 
             const cliMember = projectCliMember(
               {
@@ -120,8 +126,12 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
               true,
               false,
             )
+            expect("isBot" in cliMember).toBe(false)
             expect(cliMember.status.text).not.toContain("SECRET_BOT_STATUS_")
-            expect(PRESET_SET.has(`${cliMember.status.emoji}\0${cliMember.status.text}`)).toBe(true)
+            expect(cliMember.status).toEqual({
+              emoji: expectedMasked.statusEmoji,
+              text: expectedMasked.statusText,
+            })
 
             const friendCard = projectPendingFriendCard(
               {
@@ -135,9 +145,11 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
               true,
               true,
             )
+            expect("isBot" in friendCard).toBe(false)
             expect(friendCard.bio).toBeNull()
             expect(friendCard.statusText).not.toContain("SECRET_BOT_STATUS_")
-            expect(PRESET_SET.has(`${friendCard.statusEmoji}\0${friendCard.statusText}`)).toBe(true)
+            expect(friendCard.statusEmoji).toBe(expectedMasked.statusEmoji)
+            expect(friendCard.statusText).toBe(expectedMasked.statusText)
 
             const nonOwnerBadge = projectServerActorBadge(
               {
@@ -153,6 +165,7 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
             expect(nonOwnerBadge.kind).toBe("human")
             expect(nonOwnerBadge.isBot).toBe(false)
             expect(nonOwnerBadge.avatar).not.toContain("/bots/")
+            expect(nonOwnerBadge.avatar).toBe(communityUserAvatarUrl(tc.botId, tc.avatarVersion))
 
             const ownerBadge = projectServerActorBadge(
               {
@@ -167,6 +180,8 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
             )
             expect(ownerBadge.kind).toBe("bot")
             expect(ownerBadge.isBot).toBe(true)
+            expect(ownerBadge.avatar).not.toContain("/bots/")
+            expect(ownerBadge.avatar).toBe(communityUserAvatarUrl(tc.botId, tc.avatarVersion))
           }
 
           // Split WS profile/status events must keep hidden stream completely scrubbed
@@ -183,6 +198,8 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
           expect(split.hiddenProfile.aboutMe).toBe("")
           expect(split.hiddenProfile.ownerUserId).toBeNull()
           expect(split.hiddenStatus?.statusText).not.toContain("SECRET_BOT_STATUS_")
+          expect(split.hiddenStatus?.statusEmoji).toBe(expectedMasked.statusEmoji)
+          expect(split.hiddenStatus?.statusText).toBe(expectedMasked.statusText)
           expect(split.visibleProfile.kind).toBe("bot")
           expect(split.visibleProfile.ownerUserId).toBe(tc.ownerId)
         },

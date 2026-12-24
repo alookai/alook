@@ -47,7 +47,7 @@ Write a local markdown plan in `plans/` directly (do not use plan mode) before i
 ## Database — Cloudflare D1 (SQLite) + Drizzle ORM
 - Schema lives in `src/shared/src/db/schema.ts` (and modular `*-schema.ts` files in `src/shared/src/db/`); shared queries live in `src/shared/src/db/queries/`.
 - Prefer Drizzle ORM operators with schema column references (`eq`, `gt`, `isNull`, `count`, etc.) so table aliases stay safe.
-- Use `sql` template literals with schema column refs only when SQLite/Drizzle has no ORM equivalent: atomic increments (`sql`${col} + 1``), upsert `excluded.*`, or literal constants required for SQLite partial-index matching (e.g., `sql`${col} = 0`` instead of a bound parameter).
+- Use `sql` template literals with schema column refs only when SQLite/Drizzle has no ORM equivalent: atomic increments (``sql`${col} + 1` ``), upsert `excluded.*`, or literal constants required for SQLite partial-index matching (e.g., ``sql`${col} = 0` `` instead of a bound parameter).
 
 ## Enforced Architectural Guardrails
 Core invariants are enforced statically in CI — keep code compliant rather than duplicating prose here:

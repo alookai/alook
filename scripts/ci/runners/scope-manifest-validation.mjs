@@ -94,10 +94,12 @@ function validateCiContractManifest(manifest, root) {
     if (!statSync(resolve(root, entry.file), { throwIfNoEntry: false })?.isFile()) {
       throw new Error(`missing CI contract test: ${entry.file}`)
     }
+    const isValidPrefix = (prefix) => {
+      if (typeof prefix !== "string" || prefix.includes("..") || prefix.includes("\\")) return false
+      return prefix.startsWith("src/") || prefix.startsWith("tests/") || /^[A-Za-z0-9._-]+\.md$/.test(prefix)
+    }
     if (!Array.isArray(entry.prefixes) || entry.prefixes.length === 0
-      || entry.prefixes.some((prefix) => typeof prefix !== "string"
-        || (!prefix.startsWith("src/") && !prefix.startsWith("tests/"))
-        || prefix.includes("..") || prefix.includes("\\"))) {
+      || entry.prefixes.some((prefix) => !isValidPrefix(prefix))) {
       throw new Error(`invalid CI contract prefixes for ${entry.file}`)
     }
   }

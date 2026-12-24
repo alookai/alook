@@ -70,7 +70,7 @@ const PNPM_BUILTINS = new Set([
 const BACKTICK_PATH_RE =
   /`((?:(?:\.\.\/)*(?:src|scripts|docs|tests|\.github|\.claude|\.impeccable)\/[^\s`]+|[A-Za-z0-9._-]+\/[A-Za-z0-9._/-]*AGENTS\.md|\.\.\/AGENTS\.md|(?:AGENTS|DESIGN|CONTRIBUTING|README)\.md|package\.json|pnpm-workspace\.yaml|codecov\.yml))`/g
 
-const MARKDOWN_LINK_RE = /\[[^\]]+\]\(([^)#\s]+)(?:#[^)\s]*)?\)/g
+const MARKDOWN_LINK_RE = /\[[^\]]+\]\(([^)#\s]*)(?:#([^)\s]+))?\)/g
 
 const PNPM_INVOCATION_RE =
   /\bpnpm(?:\s+(?:--filter(?:=|\s+)([^\s`"'|;&]+)))?(?:\s+run)?\s+([a-z][a-z0-9:_-]*)/g
@@ -139,12 +139,54 @@ function isPlaceholderOrExternalPath(candidate: string): boolean {
   )
 }
 
+function resolveTargetPath(root: string, docRelPath: string, candidate: string): string | null {
+  const cleaned = candidate.replace(/[.,:;!?]+$/, "")
+  if (!cleaned || isPlaceholderOrExternalPath(cleaned)) return null
+  const fromRoot = resolve(root, cleaned)
+  if (existsSync(fromRoot)) return fromRoot
+  const docDir = dirname(resolve(root, docRelPath))
+  const fromDoc = resolve(docDir, cleaned)
+  if (existsSync(fromDoc)) return fromDoc
+  return null
+}
+
 function pathExists(root: string, docRelPath: string, candidate: string): boolean {
   const cleaned = candidate.replace(/[.,:;!?]+$/, "")
   if (!cleaned || isPlaceholderOrExternalPath(cleaned)) return true
-  if (existsSync(resolve(root, cleaned))) return true
-  const docDir = dirname(resolve(root, docRelPath))
-  return existsSync(resolve(docDir, cleaned))
+  return resolveTargetPath(root, docRelPath, cleaned) !== null
+}
+
+function githubHeadingSlug(rawHeading: string): string {
+  const plain = rawHeading
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[*_~]/g, "")
+    .trim()
+    .toLowerCase()
+  return plain
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/\s/g, "-")
+}
+
+function extractMarkdownHeadingSlugs(markdown: string): Set<string> {
+  const slugs = new Set<string>()
+  const counts = new Map<string, number>()
+  let inFence = false
+  for (const line of markdown.replaceAll("\r\n", "\n").split("\n")) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const headingMatch = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/)
+    if (!headingMatch) continue
+    const base = githubHeadingSlug(headingMatch[1]!)
+    if (!base) continue
+    const seen = counts.get(base) ?? 0
+    counts.set(base, seen + 1)
+    slugs.add(seen === 0 ? base : `${base}-${seen}`)
+  }
+  return slugs
 }
 
 function extractInlineAndShellCodeSegments(markdown: string): string[] {
@@ -216,12 +258,37 @@ function validateAgentsDocs(root: string): {
       }
     }
 
+    const headingSlugsCache = new Map<string, Set<string>>()
+    const getHeadingSlugs = (targetAbsPath: string): Set<string> => {
+      let cached = headingSlugsCache.get(targetAbsPath)
+      if (!cached) {
+        cached = extractMarkdownHeadingSlugs(readFileSync(targetAbsPath, "utf8"))
+        headingSlugsCache.set(targetAbsPath, cached)
+      }
+      return cached
+    }
+
+    const checkedLinks = new Set<string>()
     for (const match of content.matchAll(MARKDOWN_LINK_RE)) {
-      const target = match[1]!
-      if (checkedPaths.has(target)) continue
-      checkedPaths.add(target)
-      if (!pathExists(root, relPath, target)) {
+      const target = match[1] ?? ""
+      const anchor = match[2]
+      const linkKey = `${target}#${anchor ?? ""}`
+      if (checkedLinks.has(linkKey)) continue
+      checkedLinks.add(linkKey)
+
+      if (target && isPlaceholderOrExternalPath(target)) continue
+      if (target && !pathExists(root, relPath, target)) {
         violations.push(`${relPath} contains broken markdown link (${target})`)
+        continue
+      }
+      if (anchor) {
+        const resolvedTarget = target ? resolveTargetPath(root, relPath, target) : absPath
+        if (resolvedTarget && resolvedTarget.toLowerCase().endsWith(".md")) {
+          const decodedAnchor = decodeURIComponent(anchor).toLowerCase()
+          if (!getHeadingSlugs(resolvedTarget).has(decodedAnchor)) {
+            violations.push(`${relPath} contains broken markdown anchor (${target}#${anchor})`)
+          }
+        }
       }
     }
 
@@ -275,10 +342,14 @@ describe("AGENTS.md anti-rot contract", () => {
         JSON.stringify({ name: "@fixture/web", scripts: { build: "echo build" } }),
       )
       writeFileSync(
+        resolve(fixtureRoot, "GUIDE.md"),
+        ["# Fixture Guide", "## Real Section"].join("\n"),
+      )
+      writeFileSync(
         resolve(fixtureRoot, "AGENTS.md"),
         [
           "# Fixture",
-          "See `src/shared/src/schema.ts` and [Missing](MISSING.md).",
+          "See `src/shared/src/schema.ts`, [Missing](MISSING.md), [Good](GUIDE.md#real-section), and [Stale](GUIDE.md#broken-heading).",
           "Run `pnpm ghost:script` and `pnpm --filter @fixture/web missing:cmd`.",
           "x".repeat(MAX_ROOT_AGENTS_BYTES + 10),
         ].join("\n"),
@@ -298,6 +369,7 @@ describe("AGENTS.md anti-rot contract", () => {
         expect.stringContaining("AGENTS.md exceeds byte ratchet:"),
         "AGENTS.md references missing path `src/shared/src/schema.ts`",
         "AGENTS.md contains broken markdown link (MISSING.md)",
+        "AGENTS.md contains broken markdown anchor (GUIDE.md#broken-heading)",
         'AGENTS.md references missing root script "pnpm ghost:script"',
         'AGENTS.md references missing script "missing:cmd" in workspace "@fixture/web"',
         "src/web/AGENTS.md references missing path `src/web/does-not-exist.ts`",

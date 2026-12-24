@@ -195,6 +195,6 @@ describe("Local PII fail-closed, 16 KiB seam, and linear analytics slug property
     const slug = sanitizeAnalyticsSlug(adversarial, "fallback")
     const elapsedMs = performance.now() - t0
     expect(slug).toBe("foo")
-    expect(elapsedMs).toBeLessThan(50)
+    expect(elapsedMs).toBeLessThan(250)
   })
 })

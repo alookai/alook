@@ -238,6 +238,10 @@ describe("Work-thread turn & steer queue state machine property invariants", () 
 
         // Invariant 4: every delivered steer was accepted in strict FIFO prefix order (0 out-of-order, 0 post-stop leak)
         expect(sentSteerIds).toEqual(expectedAcceptedOrder.slice(0, sentSteerIds.length))
+        // Invariant 4b: once admission completes without stop/settlement, all accepted steers must have drained (no silent drop)
+        if (!turn.admitting && !turn.stopRequested && !turn.settled) {
+          expect(sentSteerIds).toEqual(expectedAcceptedOrder)
+        }
         // Invariant 5: if stop was requested and turn settled, terminal status MUST be "interrupted"
         if (turn.stopRequested && settlements.length === 1) {
           expect(settlements[0]).toBe("interrupted")
