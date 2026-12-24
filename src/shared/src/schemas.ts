@@ -10,6 +10,7 @@ import {
 } from "./lib/attribution-validation";
 import { RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryErrorSchema } from "./models/runtime-models-contract";
 import { z } from "zod";
+import { ANALYTICS_MAX_BATCH_EVENTS } from "./analytics/events";
 import { BOT_MODEL_NAME_MAX_LENGTH } from "./community/bot-model";
 import {
   RuntimeInstallMethodSchema,
@@ -276,6 +277,7 @@ export const MachineTelemetryMessageSchema = z.object({
   usageTimeZone: z.string().min(1).max(128).optional(),
   usageDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   workThreadUsage: WorkThreadDailyUsageListSchema.optional(),
+  analyticsEvents: z.array(z.record(z.string(), z.unknown())).max(ANALYTICS_MAX_BATCH_EVENTS).optional(),
 });
 
 /**

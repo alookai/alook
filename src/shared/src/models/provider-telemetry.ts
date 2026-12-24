@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AnalyticsEventInput } from "../analytics/events";
 
 export const DAILY_TOKEN_USAGE_WINDOW_DAYS = 30;
 export const DAILY_QUOTA_HISTORY_WINDOW_DAYS = DAILY_TOKEN_USAGE_WINDOW_DAYS;
@@ -107,6 +108,7 @@ export interface HostMachineTelemetry {
   usageTimeZone?: string;
   usageDay?: string;
   workThreadUsage?: WorkThreadDailyUsageSnapshot[];
+  analyticsEvents?: readonly AnalyticsEventInput[];
 }
 
 export const QuotaProductIdentitySchema = z.discriminatedUnion("kind", [

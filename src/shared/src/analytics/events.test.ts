@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { MachineTelemetryMessageSchema } from "../schemas"
 import {
   ANALYTICS_EVENT_KINDS,
   ANALYTICS_MAX_BATCH_BYTES,
@@ -11,8 +12,11 @@ import {
   isPrivacyOptOutExempt,
   isValidAnalyticsSlug,
   isValidAnonymousActorId,
+  normalizeAnalyticsPlatform,
   parseAnalyticsEvent,
+  recordWorkerAnalyticsEvent,
   toAnalyticsEngineDataPoint,
+  writeNormalizedAnalyticsEvent,
 } from "./events"
 
 describe("unified analytics contract", () => {
@@ -142,5 +146,65 @@ describe("unified analytics contract", () => {
     expect(ANALYTICS_MAX_BATCH_BYTES).toBe(16 * 1024)
     expect(ANALYTICS_PUBLIC_MAX_VALUE).toBe(1_000)
     expect(ANALYTICS_PUBLIC_CLIENT_TYPES).toEqual(["web", "desktop", "mobile"])
+  })
+
+  it("normalizes OS/runtime platform aliases and writes worker events synchronously and fail-open", () => {
+    expect(normalizeAnalyticsPlatform("darwin")).toBe("macos")
+    expect(normalizeAnalyticsPlatform("MACOS")).toBe("macos")
+    expect(normalizeAnalyticsPlatform("win32")).toBe("windows")
+    expect(normalizeAnalyticsPlatform("Linux")).toBe("linux")
+    expect(normalizeAnalyticsPlatform("ios")).toBe("ios")
+    expect(normalizeAnalyticsPlatform("android")).toBe("android")
+    expect(normalizeAnalyticsPlatform("web")).toBe("web")
+    expect(normalizeAnalyticsPlatform("unknown", "web")).toBe("web")
+    expect(normalizeAnalyticsPlatform(null)).toBe("server")
+
+    const writeDataPoint = vi.fn()
+    const dataset = { writeDataPoint }
+    const normalized = parseAnalyticsEvent(
+      { kind: "operation", name: "queue.consume", outcome: "ok", durationMs: 12 },
+      { clientType: "api", platform: "server", appVersion: "0.1.114" },
+    )!
+
+    expect(writeNormalizedAnalyticsEvent(undefined, normalized)).toBe(false)
+    expect(writeNormalizedAnalyticsEvent({ writeDataPoint: () => { throw new Error("boom") } }, normalized)).toBe(false)
+    expect(writeNormalizedAnalyticsEvent(dataset, normalized)).toBe(true)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+
+    expect(recordWorkerAnalyticsEvent(dataset, { kind: "operation", name: "invalid name!" })).toBe(false)
+    expect(recordWorkerAnalyticsEvent(undefined, { kind: "operation", name: "queue.consume" })).toBe(false)
+    expect(
+      recordWorkerAnalyticsEvent(
+        dataset,
+        { kind: "operation", name: "email.send_otp", outcome: "ok", durationMs: 35 },
+        { clientType: "api", platform: "server", appVersion: "0.1.114" },
+      ),
+    ).toBe(true)
+    expect(writeDataPoint).toHaveBeenCalledTimes(2)
+    expect(writeDataPoint.mock.calls[1]?.[0]).toEqual({
+      indexes: ["operation:email.send_otp:api"],
+      blobs: ["operation", "email.send_otp", "", "api", "server", "0.1.114", "", "", "ok", "", ""],
+      doubles: [35, 1],
+    })
+  })
+
+  it("validates bounded analyticsEvents on machine_telemetry frames", () => {
+    const valid = MachineTelemetryMessageSchema.safeParse({
+      type: "machine_telemetry",
+      analyticsEvents: [{ kind: "operation", name: "bot.ttft", durationMs: 420, outcome: "ok" }],
+    })
+    expect(valid.success).toBe(true)
+
+    const empty = MachineTelemetryMessageSchema.safeParse({ type: "machine_telemetry" })
+    expect(empty.success).toBe(true)
+
+    const tooMany = MachineTelemetryMessageSchema.safeParse({
+      type: "machine_telemetry",
+      analyticsEvents: Array.from({ length: ANALYTICS_MAX_BATCH_EVENTS + 1 }, () => ({
+        kind: "operation",
+        name: "bot.ttft",
+      })),
+    })
+    expect(tooMany.success).toBe(false)
   })
 })

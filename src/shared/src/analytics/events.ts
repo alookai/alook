@@ -91,6 +91,30 @@ export interface AnalyticsEngineDataPointShape {
   doubles: [number, number]
 }
 
+export interface AnalyticsEngineDatasetLike {
+  writeDataPoint(event: AnalyticsEngineDataPointShape): void
+}
+
+const ANALYTICS_PLATFORM_ALIASES: Readonly<Record<string, AnalyticsPlatform>> = {
+  darwin: "macos",
+  macos: "macos",
+  win32: "windows",
+  windows: "windows",
+  linux: "linux",
+  ios: "ios",
+  android: "android",
+  web: "web",
+  server: "server",
+}
+
+export function normalizeAnalyticsPlatform(
+  raw: unknown,
+  fallback: AnalyticsPlatform = "server",
+): AnalyticsPlatform {
+  if (typeof raw !== "string") return fallback
+  return ANALYTICS_PLATFORM_ALIASES[raw.trim().toLowerCase()] ?? fallback
+}
+
 const ANALYTICS_OPTIONAL_OUTCOMES = [...ANALYTICS_EVENT_OUTCOMES, ""] as const
 const EVENT_NAME_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/
 const SLUG_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/
@@ -212,6 +236,33 @@ export function toAnalyticsEngineDataPoint(e: NormalizedAnalyticsEvent): Analyti
       e.entrySource,
     ],
     doubles: [e.durationMs, e.value],
+  }
+}
+
+export function writeNormalizedAnalyticsEvent(
+  dataset: AnalyticsEngineDatasetLike | undefined,
+  event: NormalizedAnalyticsEvent,
+): boolean {
+  try {
+    if (!dataset || typeof dataset.writeDataPoint !== "function") return false
+    dataset.writeDataPoint(toAnalyticsEngineDataPoint(event))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function recordWorkerAnalyticsEvent(
+  dataset: AnalyticsEngineDatasetLike | undefined,
+  event: AnalyticsEventInput | NormalizedAnalyticsEvent,
+  defaults?: AnalyticsEventDefaults,
+): boolean {
+  try {
+    const normalized = parseAnalyticsEvent(event, defaults)
+    if (!normalized) return false
+    return writeNormalizedAnalyticsEvent(dataset, normalized)
+  } catch {
+    return false
   }
 }
 
