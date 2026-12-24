@@ -245,7 +245,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         if (!deps.isStopping()) channel.clearWaitingForPull(agentId);
       }
       if (!deps.isStopping()) {
-        void deps.memoryTurnTracker?.finishTurn(agentId, { sessionId, launchId });
+        void deps.memoryTurnTracker?.finishTurn(agentId, { sessionId, launchId, sessionClosing });
         if (ok) {
           telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
         }

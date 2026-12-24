@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setImmediate as drainEventTasks } from "node:timers/promises";
 import { DailyTokenUsageStore } from "../telemetry/daily-token-usage.js";
 import { OpTelemetryBuffer } from "../telemetry/op-telemetry-buffer.js";
+import { PiiStore } from "../pii/store.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
@@ -199,6 +200,7 @@ function daemonFakeSession(options: {
   onStop?: () => void;
   establish?: boolean;
   emitTurnStarted?: boolean;
+  emitTurnStartedOnSend?: boolean;
   enforceCommandIdempotency?: boolean;
 } = {}): DaemonFakeSession {
   return fakeSession({
@@ -207,7 +209,7 @@ function daemonFakeSession(options: {
     immediateStart: true,
     emitOnImmediateStart: true,
     emitTurnStarted: options.emitTurnStarted !== false,
-    emitTurnStartedOnSend: false,
+    emitTurnStartedOnSend: options.emitTurnStartedOnSend === true,
     establish: options.establish !== false,
     closeOnStop: true,
     defaultExitRequested: true,
@@ -5952,79 +5954,98 @@ describe("createDaemon — follow hydration", () => {
   });
 });
 
+const reminderRealFetch = globalThis.fetch;
+const postReminderProxyJson = (proxyUrl: string, voucher: string, reqPath: string, body: unknown) =>
+  reminderRealFetch(`${proxyUrl}${reqPath}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+async function startReminderDaemon(opts: {
+  botId: string;
+  name: string;
+  discriminator: string;
+  serverUrl?: string;
+  passthroughProxyUrl?: string;
+  routes?: Parameters<typeof stubDaemonFetch>[0]["routes"];
+  logger?: Parameters<typeof makeTestDaemon>[1]["logger"];
+  emitTurnStartedOnSend?: boolean;
+}) {
+  const root = makeTempWorkdir(`daemon-reminder-${opts.botId}-`, opts.botId);
+  const sockets: FakeSocket[] = [];
+  const clock = makeFakeFollowClock({ now: 0 });
+  const mainDelivered: Array<{ id: string; text: string }> = [];
+  const cloneDelivered: Array<{ id: string; text: string }> = [];
+  const mainSessions: DaemonFakeSession[] = [];
+  const cloneSessions: DaemonFakeSession[] = [];
+  let mainVoucher = "";
+  let cloneVoucher = "";
+
+  const sessionFactory: SessionFactory = ({ ctx }) => {
+    const preMinted = ctx.credentialProxy?.preMintedVoucher;
+    if (preMinted) cloneVoucher = preMinted.voucher;
+    else if (ctx.credentialProxy) {
+      mainVoucher = ctx.credentialProxy.broker.mint(
+        ctx.agentId,
+        ctx.launchId ?? `launch_${opts.botId}`,
+        ["read", "send"],
+        ctx.credentialProxy.runnerKey,
+      ).voucher;
+    }
+    const bucket = preMinted ? cloneDelivered : mainDelivered;
+    const list = preMinted ? cloneSessions : mainSessions;
+    const session = daemonFakeSession({
+      emitTurnStartedOnSend: opts.emitTurnStartedOnSend,
+      onStart: (input) => bucket.push({ id: input.id, text: input.text }),
+      onSend: (input) => bucket.push({ id: input.id, text: input.text }),
+    });
+    list.push(session);
+    return session;
+  };
+
+  stubDaemonFetch({
+    realFetch: reminderRealFetch,
+    passthroughProxyUrl: opts.passthroughProxyUrl ?? "",
+    runnerKey: `runner_${opts.botId}`,
+    bots: [{ id: opts.botId, name: opts.name, discriminator: opts.discriminator, runtime: "codex" }],
+    follows: {},
+    ...(opts.routes ? { routes: opts.routes } : {}),
+  });
+
+  const daemon = await makeTestDaemon(sockets, {
+    machineKey: `cmk_reminder_${opts.botId}`,
+    serverUrl: opts.serverUrl ?? "http://server.invalid",
+    workingDirectoryBase: root,
+    daemonDir: root,
+    runtimeReport: [{ id: "codex" }],
+    driverFor: () => persistentDirectDriver(),
+    sessionFactory,
+    capabilities: ["read", "send"],
+    ...(opts.logger ? { logger: opts.logger } : {}),
+    runningLivenessClock: clock.clock,
+    memorySizeReminderClock: { now: clock.clock.now },
+  });
+  sockets[0]!.emit("open");
+  return {
+    daemon,
+    sockets,
+    clock,
+    memoryPath: join(root, opts.botId, "memory.md"),
+    mainDelivered,
+    cloneDelivered,
+    mainSessions,
+    cloneSessions,
+    getMainVoucher: () => mainVoucher,
+    getCloneVoucher: () => cloneVoucher,
+    livenessDeliveries: () => mainDelivered.filter((m) => m.id.includes(":liveness:")),
+    sizeReminders: () => mainDelivered.filter((m) => m.id.includes(":memory-size:")),
+  };
+}
+
 describe("running liveness reminder integration", () => {
-  const realFetch = globalThis.fetch;
-  const postProxyJson = (proxyUrl: string, voucher: string, reqPath: string, body: unknown) =>
-    realFetch(`${proxyUrl}${reqPath}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-  async function startLivenessDaemon(opts: {
-    botId: string;
-    name: string;
-    discriminator: string;
-    serverUrl?: string;
-    passthroughProxyUrl?: string;
-    routes?: Parameters<typeof stubDaemonFetch>[0]["routes"];
-    logger?: Parameters<typeof makeTestDaemon>[1]["logger"];
-  }) {
-    const root = makeTempWorkdir(`daemon-liveness-${opts.botId}-`, opts.botId);
-    const sockets: FakeSocket[] = [];
-    const clock = makeFakeFollowClock({ now: 0 });
-    const mainDelivered: Array<{ id: string; text: string }> = [];
-    const cloneDelivered: Array<{ id: string; text: string }> = [];
-    const mainSessions: DaemonFakeSession[] = [];
-    const cloneSessions: DaemonFakeSession[] = [];
-    let mainVoucher = "";
-    let cloneVoucher = "";
-
-    const sessionFactory: SessionFactory = ({ ctx }) => {
-      const preMinted = ctx.credentialProxy?.preMintedVoucher;
-      if (preMinted) cloneVoucher = preMinted.voucher;
-      else if (ctx.credentialProxy) {
-        mainVoucher = ctx.credentialProxy.broker.mint(ctx.agentId, ctx.launchId ?? `launch_${opts.botId}`, ["read", "send"], ctx.credentialProxy.runnerKey).voucher;
-      }
-      const bucket = preMinted ? cloneDelivered : mainDelivered;
-      const list = preMinted ? cloneSessions : mainSessions;
-      const session = daemonFakeSession({
-        onStart: (input) => bucket.push({ id: input.id, text: input.text }),
-        onSend: (input) => bucket.push({ id: input.id, text: input.text }),
-      });
-      list.push(session);
-      return session;
-    };
-
-    stubDaemonFetch({
-      realFetch,
-      passthroughProxyUrl: opts.passthroughProxyUrl ?? "",
-      runnerKey: `runner_${opts.botId}`,
-      bots: [{ id: opts.botId, name: opts.name, discriminator: opts.discriminator, runtime: "codex" }],
-      follows: {},
-      ...(opts.routes ? { routes: opts.routes } : {}),
-    });
-
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: `cmk_liveness_${opts.botId}`,
-      serverUrl: opts.serverUrl ?? "http://server.invalid",
-      workingDirectoryBase: root,
-      daemonDir: root,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => persistentDirectDriver(),
-      sessionFactory,
-      capabilities: ["read", "send"],
-      ...(opts.logger ? { logger: opts.logger } : {}),
-      runningLivenessClock: clock.clock,
-    });
-    sockets[0]!.emit("open");
-    return {
-      daemon, sockets, clock, mainDelivered, cloneDelivered, mainSessions, cloneSessions,
-      getMainVoucher: () => mainVoucher,
-      getCloneVoucher: () => cloneVoucher,
-      livenessDeliveries: () => mainDelivered.filter((m) => m.id.includes(":liveness:")),
-    };
-  }
+  const postProxyJson = postReminderProxyJson;
+  const startLivenessDaemon = startReminderDaemon;
 
   it("steers a running main bot every 30m without JIT inbox/pull, ignores /.local/clones, resets on 2xx cloud send, emits WAE telemetry, and cancels on agent:stop", async () => {
     const inboxPullUrls: string[] = [];
@@ -6183,6 +6204,231 @@ describe("running liveness reminder integration", () => {
       const beforeRemove = h.clock.activeTimers()[0]!;
       h.sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_cold" }));
       await vi.waitFor(() => expect(beforeRemove.cancelled).toBe(true));
+    } finally {
+      await h.daemon.stop();
+    }
+  });
+});
+
+describe("memory size reminder integration", () => {
+  it("reminds main bot only without wake footer or JIT inbox/pull, enforces 6h/+4 KiB/<=32 KiB cooldown, emits WAE telemetry, and never reminds clones", async () => {
+    const inboxPullUrls: string[] = [];
+    const recordedOpEvents: Array<Record<string, unknown>> = [];
+    const origRecord = OpTelemetryBuffer.prototype.record;
+    vi.spyOn(OpTelemetryBuffer.prototype, "record").mockImplementation(function (this: OpTelemetryBuffer, ev) {
+      recordedOpEvents.push(ev as unknown as Record<string, unknown>);
+      return origRecord.call(this, ev);
+    });
+    const h = await startReminderDaemon({
+      botId: "bot_mem",
+      name: "MemBot",
+      discriminator: "4004",
+      emitTurnStartedOnSend: true,
+      routes: [["/inbox/pull", (url) => { inboxPullUrls.push(url); return { messages: [], hasMore: false }; }]],
+    });
+
+    try {
+      h.clock.setNow(10_000);
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 1", { launchId: "launch_mem" }, "codex"));
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+      const payload35k = `## Red Lines\n\n- ${"x".repeat(36_230)}\n`;
+      writeFileSync(h.memoryPath, payload35k, "utf8");
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+
+      await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(1));
+      expect(h.sizeReminders()[0]!.text.endsWith(
+        "] [Memory Size Reminder] Your `memory.md` is now 35.4 KiB (target <= 32 KiB); "
+        + "read `@alook-memory.md` to deduplicate/trim entries and move multi-step detail into `experiences/` "
+        + "while preserving `## Red Lines` (no need to reply to this reminder).",
+      )).toBe(true);
+      expect(h.sizeReminders()[0]!.text).not.toContain("alook inbox pull");
+      expect(inboxPullUrls).toHaveLength(0);
+
+      // Local clone never receives any memory size reminder.
+      const createRes = await postReminderProxyJson(h.daemon.proxyUrl, h.getMainVoucher(), "/__alook/local/clones", { purpose: "helper" });
+      expect(createRes.status).toBe(200);
+      const created = (await createRes.json()) as { handle?: string; clone?: { handle: string } };
+      const cloneHandle = created.handle ?? created.clone?.handle ?? "";
+      expect((await postReminderProxyJson(h.daemon.proxyUrl, h.getMainVoucher(), "/__alook/local/clones/messages", {
+        channel: "/.local/clones",
+        text: `@${cloneHandle} check`,
+      })).status).toBe(200);
+      await vi.waitFor(() => expect(h.cloneSessions).toHaveLength(1));
+      await h.cloneSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      expect(h.cloneDelivered.some((m) => m.id.includes(":memory-size:") || m.text.includes("Memory Size Reminder"))).toBe(false);
+
+      // Unchanged turn does not re-remind; < 4 KiB growth within 6h suppressed; >= 4 KiB growth re-reminds.
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+      expect(h.sizeReminders()).toHaveLength(1);
+
+      h.clock.setNow(10_000 + 60 * 60 * 1000);
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 3", { launchId: "launch_mem" }, "codex"));
+      await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("work 3"))).toBe(true));
+      writeFileSync(h.memoryPath, `${payload35k}- ${"y".repeat(2 * 1024)}\n`, "utf8");
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+      expect(h.sizeReminders()).toHaveLength(1);
+
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 4", { launchId: "launch_mem" }, "codex"));
+      await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("work 4"))).toBe(true));
+      writeFileSync(h.memoryPath, `${payload35k}- ${"z".repeat(5 * 1024)}\n`, "utf8");
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(2));
+
+      // Trim <= 32 KiB clears cooldown immediately -> regrowth reminds promptly as initial.
+      writeFileSync(h.memoryPath, "## Red Lines\n\n- Compact.\n", "utf8");
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem", "work 6", { launchId: "launch_mem" }, "codex"));
+      await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("work 6"))).toBe(true));
+      writeFileSync(h.memoryPath, payload35k, "utf8");
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(3));
+      expect(h.cloneDelivered.some((m) => m.id.includes(":memory-size:") || m.text.includes("Memory Size Reminder"))).toBe(false);
+
+      await h.daemon.stop();
+      expect(recordedOpEvents.filter((e) => e.name === "daemon.memory_size_reminder")).toEqual([
+        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 36 },
+        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "growth", outcome: "ok", durationMs: 60 * 60 * 1000, value: 41 },
+        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 36 },
+      ]);
+    } finally {
+      await h.daemon.stop();
+    }
+  });
+
+  it("skips reminder on commit --reset without respawning or burning cooldown, clears cooldown on trim + commit --reset, fences agent:stop mid-PII-await, skips stopping silently, and clears on bot:removed", async () => {
+    const warnCalls: string[] = [];
+    const recordedOpEvents: Array<Record<string, unknown>> = [];
+    const origRecord = OpTelemetryBuffer.prototype.record;
+    vi.spyOn(OpTelemetryBuffer.prototype, "record").mockImplementation(function (this: OpTelemetryBuffer, ev) {
+      recordedOpEvents.push(ev as unknown as Record<string, unknown>);
+      return origRecord.call(this, ev);
+    });
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn((msg: string) => { warnCalls.push(msg); }),
+      error: vi.fn(),
+      child() { return this; },
+    };
+    const h = await startReminderDaemon({
+      botId: "bot_mem_life",
+      name: "LifeBot",
+      discriminator: "5005",
+      emitTurnStartedOnSend: true,
+      logger: logger as never,
+    });
+
+    try {
+      const payload35k = `## Red Lines\n\n- ${"m".repeat(35 * 1024)}\n`;
+      h.clock.setNow(10_000);
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "boot", { launchId: "launch_life_1" }, "codex"));
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+
+      // P1-1a: commit --reset with memory.md > 32 KiB skips reminder (0 respawn, 0 cooldown burned, 0 errors).
+      writeFileSync(h.memoryPath, payload35k, "utf8");
+      const commitOver = credentialProxyHarness.onMemoryCommit!(
+        { agentId: "bot_mem_life", launchId: "launch_life_1" },
+        { log: "review over limit", reset: true },
+      );
+      await commitOver.resetSession!();
+      await drainEventTasks();
+      expect(h.sizeReminders()).toHaveLength(0);
+      expect(h.mainSessions).toHaveLength(1);
+
+      // Next wake + edit > 32 KiB reminds immediately as initial (proving commit --reset did not burn cooldown).
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "after reset", { launchId: "launch_life_2" }, "codex"));
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(2));
+      writeFileSync(h.memoryPath, `${payload35k}- more\n`, "utf8");
+      await h.mainSessions[1]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(1));
+
+      // P1-1b: trim <= 32 KiB + commit --reset clears cooldown -> next wake + regrowth reminds immediately.
+      writeFileSync(h.memoryPath, "## Red Lines\n\n- Slim.\n", "utf8");
+      const commitSlim = credentialProxyHarness.onMemoryCommit!(
+        { agentId: "bot_mem_life", launchId: "launch_life_2" },
+        { log: "trimmed under 32k", reset: true },
+      );
+      await commitSlim.resetSession!();
+      await drainEventTasks();
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "regrow", { launchId: "launch_life_3" }, "codex"));
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(3));
+      writeFileSync(h.memoryPath, payload35k, "utf8");
+      await h.mainSessions[2]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(2));
+
+      // P1-2: delayed pii.filterWithResult during finishTurn + agent:stop mid-await -> 0 zombie respawn, 0 reminder, 0 error telemetry, cooldown preserved.
+      let releasePii!: () => void;
+      const piiGate = new Promise<void>((resolve) => { releasePii = resolve; });
+      const hasFiltersSpy = vi.spyOn(PiiStore.prototype, "hasEnabledFilters").mockReturnValue(true);
+      const filterSpy = vi.spyOn(PiiStore.prototype, "filterWithResult").mockImplementation(async (_botId, text) => {
+        await piiGate;
+        return { text, triggeredFilters: [] };
+      });
+      try {
+        h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "big growth", { launchId: "launch_life_3" }, "codex"));
+        await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("big growth"))).toBe(true));
+        writeFileSync(h.memoryPath, `${payload35k}- ${"g".repeat(5 * 1024)}\n`, "utf8");
+        await h.mainSessions[2]!.fire("runtime_event", { kind: "turn_end" });
+        await vi.waitFor(() => expect(filterSpy).toHaveBeenCalledTimes(1));
+
+        h.sockets[0]!.emit("message", JSON.stringify({ type: "agent:stop", agentId: "bot_mem_life" }));
+        releasePii();
+        await drainEventTasks();
+      } finally {
+        hasFiltersSpy.mockRestore();
+        filterSpy.mockRestore();
+      }
+      expect(h.mainSessions).toHaveLength(3);
+      expect(h.sizeReminders()).toHaveLength(2);
+
+      // Existing 6h cooldown is still intact after agent:stop (re-wake + < 4 KiB edit stays suppressed).
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "after stop", { launchId: "launch_life_4" }, "codex"));
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(4));
+      writeFileSync(h.memoryPath, `${payload35k}- ${"h".repeat(1024)}\n`, "utf8");
+      await h.mainSessions[3]!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+      expect(h.sizeReminders()).toHaveLength(2);
+
+      // P2-2: non-running/stopping state skips via canDeliver with 0 error telemetry and 0 warn logs.
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "stopping skip", { launchId: "launch_life_4" }, "codex"));
+      await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("stopping skip"))).toBe(true));
+      vi.spyOn(AgentProcessManager.prototype, "snapshot").mockReturnValueOnce({
+        agents: { bot_mem_life: { status: "stopping", resetting: false, inbox: [] } },
+      } as never);
+      writeFileSync(h.memoryPath, `${payload35k}- ${"s".repeat(5 * 1024)}\n`, "utf8");
+      await h.mainSessions[3]!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+      expect(h.sizeReminders()).toHaveLength(2);
+      expect(warnCalls.filter((m) => m.includes("memory size reminder"))).toHaveLength(0);
+      expect(recordedOpEvents.filter((e) => e.name === "daemon.memory_size_reminder" && e.outcome === "error")).toHaveLength(0);
+
+      // Genuine deliver throw logs warn and emits error telemetry without burning cooldown.
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "deliver boom", { launchId: "launch_life_4" }, "codex"));
+      await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("deliver boom"))).toBe(true));
+      vi.spyOn(AgentProcessManager.prototype, "deliver").mockImplementationOnce(() => { throw new Error("deliver boom"); });
+      writeFileSync(h.memoryPath, `${payload35k}- ${"e".repeat(5 * 1024)}\n`, "utf8");
+      await h.mainSessions[3]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(warnCalls).toContain("memory size reminder delivery failed"));
+      expect(recordedOpEvents.some((e) => e.name === "daemon.memory_size_reminder" && e.errorCode === "deliver_threw")).toBe(true);
+
+      // bot:removed clears cooldown -> re-adding and editing memory.md within 6h reminds immediately.
+      h.sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_mem_life" }));
+      await drainEventTasks();
+      h.sockets[0]!.emit("message", JSON.stringify({
+        type: "bot:added",
+        botId: "bot_mem_life",
+        name: "LifeBot",
+        discriminator: "5005",
+        runtime: "codex",
+      }));
+      h.sockets[0]!.emit("message", makeEventFrame("bot_mem_life", "reborn", { launchId: "launch_life_5" }, "codex"));
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(5));
+      writeFileSync(h.memoryPath, `${payload35k}- reborn\n`, "utf8");
+      await h.mainSessions[4]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(3));
     } finally {
       await h.daemon.stop();
     }

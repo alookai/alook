@@ -111,7 +111,10 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
           ...(entry.reset
             ? {
                 resetSession: async () => {
-                  await deps.memoryTurnTracker?.finishTurn(agentId, manager.auditContext(agentId));
+                  await deps.memoryTurnTracker?.finishTurn(agentId, {
+                    ...manager.auditContext(agentId),
+                    sessionClosing: true,
+                  });
                   await resetSession();
                   if (deps.getManager()?.snapshot().agents[agentId]?.status === "idle") {
                     deps.getRouter()?.markLocallyStopped(agentId);
