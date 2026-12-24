@@ -415,6 +415,16 @@ export function TaskDetailView({
                 nameClassName="text-foreground"
               />
             )}
+            {task.status === "hold" && (
+              <TaskWaitingOn
+                blockers={task.holdBy}
+                prefix="Held by"
+                dataSlot="task-detail-held-by"
+                avatarSize={16}
+                className="text-xs text-muted-foreground"
+                nameClassName="text-foreground"
+              />
+            )}
             <ChannelPill
               state="ready"
               showIcon={pill.showIcon}
@@ -523,6 +533,8 @@ export function TaskDetailView({
                   : null
                 const hasEventBlockers =
                   item.event.kind === "blocked" && Boolean(item.event.blockedBy?.length)
+                const hasEventHolders =
+                  item.event.kind === "hold" && Boolean(item.event.holdBy?.length)
                 return (
                   <div
                     key={item.id}
@@ -552,6 +564,19 @@ export function TaskDetailView({
                               blockers={item.event.blockedBy}
                               dataSlot="task-event-waiting-on"
                               prefix="waiting on"
+                              avatarSize={14}
+                              className="gap-1"
+                              nameClassName="text-foreground/85"
+                            />
+                          </>
+                        )}
+                        {hasEventHolders && (
+                          <>
+                            <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+                            <TaskWaitingOn
+                              blockers={item.event.holdBy}
+                              dataSlot="task-event-held-by"
+                              prefix="held by"
                               avatarSize={14}
                               className="gap-1"
                               nameClassName="text-foreground/85"

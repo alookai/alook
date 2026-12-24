@@ -468,6 +468,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         status: "hold",
         title: "Rewrite enterprise invoice export",
         latestNote: "Deferred until Q2",
+        holdBy: [{ id: "owner_1", name: "Lin" }],
         updatedAt: "2026-12-24T10:05:00.000Z",
       })
       const hold2 = makeTask({
@@ -517,7 +518,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const holdRow1 = view.getByTestId("overview-task-row-h_hold_1")
       expect(holdRow1.querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
       expect(holdRow1.querySelector('[data-task-status-glyph="running"]')).toBeNull()
+      const holdRow1HeldBy = holdRow1.querySelector('[data-slot="overview-task-held-by"]')!
+      expect(holdRow1HeldBy.textContent).toContain("Held by")
+      expect(holdRow1HeldBy.textContent).toContain("Lin")
+      expect(holdRow1HeldBy.getAttribute("title")).toBe("Held by Lin")
       expect(view.getByTestId("overview-task-row-h_hold_2").textContent).toContain("On hold")
+      expect(view.getByTestId("overview-task-row-h_hold_2").querySelector('[data-slot="overview-task-held-by"]')).toBeNull()
 
       flushAnalyticsEvents()
       expect(sendBeacon).toHaveBeenCalledTimes(1)
@@ -553,19 +559,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(holdOnly.getByTestId("overview-task-row-h_hold_1")).toBeTruthy()
       holdOnly.unmount()
 
-      // MessageTaskPill renders On hold with Pause glyph
+      // MessageTaskPill renders On hold · Name with Pause glyph and Held by tooltip / aria-label
       const holdPill = render(<MessageTaskPill task={hold1} onOpen={vi.fn()} />)
       const pillBtn = holdPill.getByTestId("message-task-pill-h_hold_1")
       expect(pillBtn.getAttribute("data-task-status")).toBe("hold")
-      expect(pillBtn.textContent).toContain("On hold")
+      expect(pillBtn.textContent).toContain("On hold · Lin")
+      expect(pillBtn.getAttribute("aria-label")).toContain("held by Lin")
+      expect(pillBtn.querySelector('[title="Held by Lin"]')).not.toBeNull()
       expect(pillBtn.querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
       holdPill.unmount()
 
-      // TaskDetailView renders On hold badge + latest 'hold' event glyph ONLY (earlier events show avatar)
+      // TaskDetailView renders On hold badge + Held by header + latest 'hold' event glyph & held by (earlier events show avatar)
       const holdEvents: BotTaskEvent[] = [
         { id: "ev_h1", botId: "b3", botName: "Alex", kind: "marked", note: "Started", createdAt: "2026-12-24T10:00:00.000Z" },
         { id: "ev_h2", botId: "b3", botName: "Alex", kind: "progress", note: "Drafted", createdAt: "2026-12-24T10:02:00.000Z" },
-        { id: "ev_h3", botId: "b3", botName: "Alex", kind: "hold", note: "Deferred until Q2", createdAt: "2026-12-24T10:05:00.000Z" },
+        { id: "ev_h3", botId: "b3", botName: "Alex", kind: "hold", note: "Deferred until Q2", holdBy: [{ id: "owner_1", name: "Lin" }], createdAt: "2026-12-24T10:05:00.000Z" },
       ]
       const detailView = render(
         <TaskDetailView
@@ -577,10 +585,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         />,
       )
       expect(detailView.container.querySelector('[data-slot="task-status-badge"]')?.getAttribute("data-task-status")).toBe("hold")
+      const headerHeldBy = detailView.container.querySelector('[data-slot="task-detail-held-by"]')!
+      expect(headerHeldBy.textContent).toContain("Held by")
+      expect(headerHeldBy.textContent).toContain("Lin")
       expect(detailView.getByTestId("task-event-ev_h1").querySelector('[data-task-status-glyph]')).toBeNull()
       expect(detailView.getByTestId("task-event-ev_h2").querySelector('[data-task-status-glyph]')).toBeNull()
       expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
       expect(detailView.getByTestId("task-event-ev_h3").textContent).toContain("put on hold")
+      expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-slot="task-event-held-by"]')?.textContent).toContain("held by")
+      expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-slot="task-event-held-by"]')?.textContent).toContain("Lin")
       detailView.unmount()
     } finally {
       resetAnalyticsFoundationForTests()

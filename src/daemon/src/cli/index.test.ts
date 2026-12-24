@@ -505,8 +505,9 @@ describe("message send without follow flags & mark-based follow hints", () => {
     expect(normalizedPropHelp).toContain('"blocked":true|false');
     expect(normalizedPropHelp).toContain('"blockedBy":["@handle#NNNN"]');
     expect(normalizedPropHelp).toContain('"hold":true|false');
+    expect(normalizedPropHelp).toContain('"holdBy":["@handle#NNNN"]');
     expect(normalizedPropHelp).toContain("pauses reminders");
-    expect(normalizedPropHelp).toContain("reminders on; auto-clears `hold`");
+    expect(normalizedPropHelp).toContain("reminders on; auto-clears `hold`/`holdBy`");
     expect(normalizedPropHelp).toContain("rejected with 400");
     expect(normalizedPropHelp).toContain("resume running with reminders on");
     expect(normalizedPropHelp).toContain("append-only history visible to all conversation readers incl. future members");

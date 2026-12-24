@@ -130,16 +130,18 @@ const ALL_BOTS_TASKS: BotTask[] = [
     serverId: "demo-studio", serverName: "Studio", messageSeq: 36,
     title: "Rewrite enterprise invoice PDF export",
     status: "hold", latestNote: "Deferred until after Q1 pricing lands",
+    holdBy: [BLOCKER_VIEWER],
     createdAt: ago(240), updatedAt: ago(70),
-    participants: [{ botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", status: "hold", latestNote: "Deferred until after Q1 pricing lands", createdAt: ago(240), updatedAt: ago(70) }],
+    participants: [{ botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", status: "hold", latestNote: "Deferred until after Q1 pricing lands", holdBy: [BLOCKER_VIEWER], createdAt: ago(240), updatedAt: ago(70) }],
   },
   {
     id: "msg-hold-theme", messageId: "msg-hold-theme", channelId: "demo-design-review", channelName: "design-review",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 35,
     title: "Explore seasonal soundpack for notifications",
     status: "hold", latestNote: "Revisit after mobile release wraps",
+    holdBy: [BLOCKER_MAYA],
     createdAt: ago(360), updatedAt: ago(180),
-    participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "hold", latestNote: "Revisit after mobile release wraps", createdAt: ago(360), updatedAt: ago(180) }],
+    participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "hold", latestNote: "Revisit after mobile release wraps", holdBy: [BLOCKER_MAYA], createdAt: ago(360), updatedAt: ago(180) }],
   },
   {
     id: "msg-empty-state", messageId: "msg-empty-state", channelId: "demo-design-review", channelName: "design-review",
@@ -161,7 +163,7 @@ const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
   "msg-hold-billing": [
     { id: "e-hold-1", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "marked", note: "Drafted invoice PDF layout spec and table pagination rules.", createdAt: ago(235) },
     { id: "e-hold-2", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "progress", note: "Prototyped header logo and VAT breakdown columns.", createdAt: ago(150) },
-    { id: "e-hold-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "hold", note: "Deferred until after Q1 pricing lands", createdAt: ago(70) },
+    { id: "e-hold-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "hold", note: "Deferred until after Q1 pricing lands", holdBy: [BLOCKER_VIEWER], createdAt: ago(70) },
   ],
 }
 

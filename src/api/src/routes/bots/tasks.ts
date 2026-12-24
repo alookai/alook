@@ -47,6 +47,7 @@ type ApiBotTaskParticipant = {
   status: ApiBotTaskStatus
   latestNote: string | null
   blockedBy?: ApiBotTaskBlocker[]
+  holdBy?: ApiBotTaskBlocker[]
   updatedAt: string
   createdAt: string
 }
@@ -257,13 +258,14 @@ function hydrateBlockers(raw: string | null | undefined, blockerById: ReadonlyMa
 function applyActiveMark(
   byBot: Map<string, ApiBotTaskParticipant>,
   bot: BotMeta,
-  m: { blocked: number; hold?: number; blockedBy?: string | null; note: string | null; createdAt: string; updatedAt: string | null },
+  m: { blocked: number; hold?: number; blockedBy?: string | null; holdBy?: string | null; note: string | null; createdAt: string; updatedAt: string | null },
   blockerById: ReadonlyMap<string, ApiBotTaskBlocker>,
   noteMax?: number,
 ) {
   const isBlocked = m.blocked !== 0
   const isHold = !isBlocked && Boolean(m.hold)
   const blockedBy = isBlocked ? hydrateBlockers(m.blockedBy, blockerById) : []
+  const holdBy = isHold ? hydrateBlockers(m.holdBy, blockerById) : []
   byBot.set(bot.id, {
     botId: bot.id,
     botName: bot.name,
@@ -271,6 +273,7 @@ function applyActiveMark(
     status: isBlocked ? "blocked" : isHold ? "hold" : "running",
     latestNote: noteMax ? clip(m.note, noteMax) : (m.note ?? null),
     ...(blockedBy.length > 0 ? { blockedBy } : {}),
+    ...(holdBy.length > 0 ? { holdBy } : {}),
     updatedAt: m.updatedAt ?? m.createdAt,
     createdAt: m.createdAt,
   })
@@ -400,19 +403,33 @@ function buildSummary(meta: TaskTargetMeta, byBot: Map<string, ApiBotTaskPartici
     ? [...pool].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!.latestNote
     : null
   const updatedAt = participants.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), meta.createdAt)
-  const blockedBy: ApiBotTaskBlocker[] = []
-  if (status === "blocked") {
+  const collectActors = (targetStatus: "blocked" | "hold") => {
+    const out: ApiBotTaskBlocker[] = []
+    if (status !== targetStatus) return out
     const seen = new Set<string>()
     for (const p of participants) {
-      if (p.status !== "blocked" || !p.blockedBy?.length) continue
-      for (const b of p.blockedBy) {
+      const list = targetStatus === "blocked" ? p.blockedBy : p.holdBy
+      if (p.status !== targetStatus || !list?.length) continue
+      for (const b of list) {
         if (seen.has(b.id)) continue
         seen.add(b.id)
-        blockedBy.push(b)
+        out.push(b)
       }
     }
+    return out
   }
-  return { id: meta.messageId, ...meta, status, latestNote, ...(blockedBy.length > 0 ? { blockedBy } : {}), updatedAt, participants }
+  const blockedBy = collectActors("blocked")
+  const holdBy = collectActors("hold")
+  return {
+    id: meta.messageId,
+    ...meta,
+    status,
+    latestNote,
+    ...(blockedBy.length > 0 ? { blockedBy } : {}),
+    ...(holdBy.length > 0 ? { holdBy } : {}),
+    updatedAt,
+    participants,
+  }
 }
 
 type TaskBucketTargetRow = {
@@ -505,22 +522,26 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       peerScopes.set(key, entry)
     }
 
-    const ownBlockerIds = new Set<string>()
-    for (const m of activeMarks) {
-      if (m.blocked !== 0 && botById.has(m.botId)) {
-        for (const id of parseMarkBlockedBy(m.blockedBy)) {
-          ownBlockerIds.add(id)
-        }
-      }
+    const collectMarkActorIds = (
+      m: { blocked: number; hold?: number; blockedBy?: string | null; holdBy?: string | null },
+      target: Set<string>,
+    ) => {
+      const rawIds = m.blocked !== 0 ? m.blockedBy : m.hold ? m.holdBy : null
+      for (const id of parseMarkBlockedBy(rawIds)) target.add(id)
     }
 
-    const hasBlockedPeerMarks = activePeerMarks.some(
-      (m) => m.blocked !== 0 && !botById.has(m.botId) && buckets.has(m.messageId),
+    const ownBlockerIds = new Set<string>()
+    for (const m of activeMarks) {
+      if (botById.has(m.botId)) collectMarkActorIds(m, ownBlockerIds)
+    }
+
+    const hasActorPeerMarks = activePeerMarks.some(
+      (m) => (m.blocked !== 0 || Boolean(m.hold)) && !botById.has(m.botId) && buckets.has(m.messageId),
     )
 
     let visiblePeersByScope: Map<string, Map<string, BotMeta>>
     let blockerById: Map<string, ApiBotTaskBlocker>
-    if (!hasBlockedPeerMarks) {
+    if (!hasActorPeerMarks) {
       ;[visiblePeersByScope, blockerById] = await Promise.all([
         resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerScopes),
         resolveBlockerMap(db, ownBlockerIds),
@@ -529,16 +550,14 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       visiblePeersByScope = await resolveVisiblePeerBotsByScope(db, authUser.userId, botById, peerScopes)
       const blockerIdsToHydrate = new Set(ownBlockerIds)
       for (const m of activePeerMarks) {
-        if (m.blocked === 0) continue
+        if (m.blocked === 0 && !m.hold) continue
         const b = buckets.get(m.messageId)
         if (!b) continue
         const isVisiblePeer =
           botById.has(m.botId)
           || visiblePeersByScope.get(peerScopeKey(b.meta.serverId, b.meta.channelType))?.has(m.botId)
         if (!isVisiblePeer) continue
-        for (const id of parseMarkBlockedBy(m.blockedBy)) {
-          blockerIdsToHydrate.add(id)
-        }
+        collectMarkActorIds(m, blockerIdsToHydrate)
       }
       blockerById = await resolveBlockerMap(db, blockerIdsToHydrate)
     }
@@ -680,18 +699,17 @@ export const botsTasksRoutes = new Hono<AppEnv>()
 
     const collectDetailBlockerIds = (
       eventsList: ReadonlyArray<{ kind: string; rawBlockedBy?: string | null }>,
-      marksList: ReadonlyArray<{ botId: string; blocked: number; blockedBy?: string | null }>,
+      marksList: ReadonlyArray<{ botId: string; blocked: number; hold?: number; blockedBy?: string | null; holdBy?: string | null }>,
     ) => {
       const ids = new Set<string>()
       for (const m of marksList) {
-        if (m.blocked !== 0) {
-          for (const id of parseMarkBlockedBy(m.blockedBy)) {
-            ids.add(id)
-          }
+        const rawIds = m.blocked !== 0 ? m.blockedBy : m.hold ? m.holdBy : null
+        for (const id of parseMarkBlockedBy(rawIds)) {
+          ids.add(id)
         }
       }
       for (const ev of eventsList) {
-        if (ev.kind === "blocked") {
+        if (ev.kind === "blocked" || ev.kind === "hold") {
           for (const id of parseMarkBlockedBy(ev.rawBlockedBy)) {
             ids.add(id)
           }
@@ -836,7 +854,12 @@ export const botsTasksRoutes = new Hono<AppEnv>()
 
     const pageEvents = sliced.pageEvents.map(({ rawBlockedBy, ...ev }) => {
       const blockedBy = ev.kind === "blocked" ? hydrateBlockers(rawBlockedBy, blockerById) : []
-      return blockedBy.length > 0 ? { ...ev, blockedBy } : ev
+      const holdBy = ev.kind === "hold" ? hydrateBlockers(rawBlockedBy, blockerById) : []
+      return {
+        ...ev,
+        ...(blockedBy.length > 0 ? { blockedBy } : {}),
+        ...(holdBy.length > 0 ? { holdBy } : {}),
+      }
     })
 
     const attachmentsByMessage = groupAttachments([

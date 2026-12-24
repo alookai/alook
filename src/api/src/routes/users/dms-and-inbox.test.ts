@@ -569,6 +569,7 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
           blocked: 0,
           hold: 1,
           blockedBy: null,
+          holdBy: '["u_gus","u_deleted"]',
           updatedAt: "2026-12-15T00:02:00.000Z",
           createdAt: "2026-12-15T00:02:00.000Z",
         },
@@ -600,9 +601,11 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
         following: false,
         blocked: false,
         hold: true,
+        holdBy: ["@gus#1813"],
       }),
     ])
     expect("blockedBy" in body.marked[1]!).toBe(false)
+    expect("holdBy" in body.marked[0]!).toBe(false)
 
     // Unblocked-only marks skip getUsersByIdsInternal completely (0 extra queries)
     m.getUsersByIdsInternal.mockClear()

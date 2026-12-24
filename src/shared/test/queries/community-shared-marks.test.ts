@@ -51,8 +51,13 @@ describe("shared bot progress with real SQLite permissions", () => {
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([
       { handle: "@b#0001", note: "Need review", blocked: true, blockedBy: ["@human#0001", "@human2#0001"], updatedAt: createdAt },
     ])
-    // Clearing blocked clears blockedBy
-    await markMessage(db, { userId: "b", messageId: "public", channelId: "public", blocked: false, following: true, blockedBy: null })
+    // Clearing blocked clears blockedBy; hold exposes hold:true and resolved active holdBy @handles (filtering deleted users)
+    await markMessage(db, { userId: "b", messageId: "public", channelId: "public", blocked: false, following: false, blockedBy: null, hold: true, holdBy: ["human", "gone", "human2"] })
+    expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([
+      { handle: "@b#0001", note: "Need review", blocked: false, hold: true, holdBy: ["@human#0001", "@human2#0001"], updatedAt: createdAt },
+    ])
+    // Clearing hold clears holdBy
+    await markMessage(db, { userId: "b", messageId: "public", channelId: "public", hold: false, holdBy: null, following: true })
     expect((await listOtherBotMarks(db, "a", ["public"])).get("public")).toEqual([
       { handle: "@b#0001", note: "Need review", blocked: false, updatedAt: createdAt },
     ])
